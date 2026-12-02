@@ -10,9 +10,10 @@ import {
   type AttachmentRef,
 } from '../../api/attachments'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
-import { bumpSessionEpoch, currentSessionEpoch, resolveWorkspaceUrl, authSession, setSingleUserToken } from '../../core/auth'
+import { bumpSessionEpoch, currentSessionEpoch, resolveWorkspaceUrl, authSession } from '../../core/auth'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import { shellToasts } from '../../shell/shell-state'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import {
   DocumentPageViewerHost,
   DocumentPageViewerModal,
@@ -75,7 +76,6 @@ function makeRenderedPayload(format: 'docx' | 'pdf' = 'docx', pageCount = 3) {
 afterEach(() => {
   closeDocumentPageViewer()
   cleanup()
-  setSingleUserToken(null)
   authSession.value = { kind: 'probing' }
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -818,58 +818,12 @@ describe('<DocumentPageViewerModal> & <DocumentPageViewerHost>', () => {
 })
 
 describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit', () => {
-  const DEFAULT_AUTH_METHODS = Object.freeze({ google: false, github: false, dev_token: false })
-
-  function setLocalAdmin(token: string) {
-    setSingleUserToken(token)
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-    }
+  function setLocalAdmin(accountId: string) {
+    authSession.value = makeSignedInSession({ accountId, role: 'admin' })
+    bumpSessionEpoch()
   }
 
-  it('skips /rendition (0x 404) when reading shared source and renders clean read-only card with download & copy buttons', async () => {
-    vi.stubGlobal('IntersectionObserver', undefined)
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acct-shared',
-      email: null,
-      displayName: 'shared-viewer',
-      role: 'worker',
-      csrfToken: 'csrf-shared',
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: true,
-    }
-    const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(new Response(null, { status: 404 })))
-    const hwpxDoc = makeDocAttachment({
-      filename: '공유문서.hwpx',
-      mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx,
-    })
-
-    const view = render(html`<${DocumentPreviewCard} attachment=${hwpxDoc} fetchImpl=${fetchMock} />`)
-
-    await waitFor(() => {
-      expect(view.getByTestId('dpv-shared-readonly-note')).toBeTruthy()
-    })
-    expect(fetchMock).not.toHaveBeenCalled()
-    expect(view.getByTestId('document-preview-card').getAttribute('data-shared-readonly')).toBe('true')
-    expect(view.getByRole('button', { name: '원본 다운로드' })).toBeTruthy()
-    expect(view.getByRole('button', { name: 'ID 복사' })).toBeTruthy()
-    expect(view.getByRole('button', { name: 'URL 복사' })).toBeTruthy()
-    expect(view.queryByRole('button', { name: '페이지 보기' })).toBeNull()
-    expect(view.queryByTestId('dpv-import-draft-btn')).toBeNull()
-    expect(view.queryByTestId('dpv-edit-hwp-btn')).toBeNull()
-  })
-
-  it('gates 「초안으로 가져오기」 on canUseSingleUserTokenAdmin and 「HWP 편집」 on isSingleUserMember for HWP/HWPX only', async () => {
+  it('gates 「초안으로 가져오기」 on Admin and 「HWP 편집」 on Member for HWP/HWPX only', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     const renderedFetch = vi.fn<typeof fetch>(async (input) => {
       const url = String(input)
@@ -892,87 +846,39 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
     const hwpxDoc = makeDocAttachment({ filename: '기안.hwpx', mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx })
     const pdfDoc = makeDocAttachment({ filename: '보고서.pdf', mime_type: DOCUMENT_FORMAT_WIRE_MIME.pdf })
 
-    // 1. multi_account admin (non-shared): neither import nor HWP edit shown
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acct-admin',
-      email: null,
-      displayName: 'admin',
-      role: 'admin',
-      csrfToken: 'csrf',
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
-    const maView = render(html`<${DocumentPreviewCard} attachment=${hwpxDoc} fetchImpl=${renderedFetch} />`)
-    expect(maView.queryByTestId('dpv-import-draft-btn')).toBeNull()
-    expect(maView.queryByTestId('dpv-edit-hwp-btn')).toBeNull()
-    maView.unmount()
+    // 1. Admin on HWPX: both import and HWP edit shown
+    authSession.value = makeSignedInSession({ accountId: 'acct-admin', role: 'admin' })
+    const adminView = render(html`<${DocumentPreviewCard} attachment=${hwpxDoc} fetchImpl=${renderedFetch} />`)
+    expect(adminView.queryByTestId('dpv-import-draft-btn')).not.toBeNull()
+    expect(adminView.queryByTestId('dpv-edit-hwp-btn')).not.toBeNull()
+    adminView.unmount()
 
-    // 2. single_user_local worker (canTokenAdmin=false): HWP edit allowed (isSingleUserMember), import hidden
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'worker',
-      canTokenAdmin: false,
-      canTokenRead: true,
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-    }
-    const suWorkerView = render(html`<${DocumentPreviewCard} attachment=${hwpxDoc} fetchImpl=${renderedFetch} />`)
-    expect(suWorkerView.queryByTestId('dpv-import-draft-btn')).toBeNull()
-    expect(suWorkerView.queryByTestId('dpv-edit-hwp-btn')).not.toBeNull()
-    suWorkerView.unmount()
+    // 2. Worker on HWPX: HWP edit allowed, import hidden
+    authSession.value = makeSignedInSession({ accountId: 'acct-worker', role: 'worker' })
+    const workerView = render(html`<${DocumentPreviewCard} attachment=${hwpxDoc} fetchImpl=${renderedFetch} />`)
+    expect(workerView.queryByTestId('dpv-import-draft-btn')).toBeNull()
+    expect(workerView.queryByTestId('dpv-edit-hwp-btn')).not.toBeNull()
+    workerView.unmount()
 
-    // 3. single_user_local player: neither shown
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'player',
-      canTokenAdmin: false,
-      canTokenRead: false,
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-    }
-    const suPlayerView = render(html`<${DocumentPreviewCard} attachment=${hwpxDoc} fetchImpl=${renderedFetch} />`)
-    expect(suPlayerView.queryByTestId('dpv-import-draft-btn')).toBeNull()
-    expect(suPlayerView.queryByTestId('dpv-edit-hwp-btn')).toBeNull()
-    suPlayerView.unmount()
+    // 3. Player on HWPX: neither shown
+    authSession.value = makePlayerSession()
+    const playerView = render(html`<${DocumentPreviewCard} attachment=${hwpxDoc} fetchImpl=${renderedFetch} />`)
+    expect(playerView.queryByTestId('dpv-import-draft-btn')).toBeNull()
+    expect(playerView.queryByTestId('dpv-edit-hwp-btn')).toBeNull()
+    playerView.unmount()
 
-    // 4. single_user_local admin (canTokenAdmin=true) on PDF: import shown, HWP edit hidden
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-    }
-    const suPdfView = render(html`<${DocumentPreviewCard} attachment=${pdfDoc} fetchImpl=${renderedFetch} />`)
-    expect(suPdfView.queryByTestId('dpv-import-draft-btn')).not.toBeNull()
-    expect(suPdfView.queryByTestId('dpv-edit-hwp-btn')).toBeNull()
-    suPdfView.unmount()
+    // 4. Admin on PDF: import shown, HWP edit hidden
+    authSession.value = makeSignedInSession({ accountId: 'acct-admin', role: 'admin' })
+    const pdfView = render(html`<${DocumentPreviewCard} attachment=${pdfDoc} fetchImpl=${renderedFetch} />`)
+    expect(pdfView.queryByTestId('dpv-import-draft-btn')).not.toBeNull()
+    expect(pdfView.queryByTestId('dpv-edit-hwp-btn')).toBeNull()
+    pdfView.unmount()
   })
 
   it('imports document to draft from DocumentPreviewCard and navigates with ?open_draft=1 when no callback is passed', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     resetRouterForTests('/knowledge/board')
-    setSingleUserToken('admin-tok')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const importedArtId = `artifact-${'9'.repeat(32)}`
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input)
@@ -1066,17 +972,7 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
 
   it('lazily loads hwp-editor-modal only when clicking 「HWP 편집」 on an HWPX card', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
-    setSingleUserToken('member-tok')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'worker',
-      canTokenAdmin: false,
-      canTokenRead: true,
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'worker' })
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = String(input)
       if (url.endsWith('/rendition')) {

@@ -24,7 +24,7 @@ import { goalPhaseSemanticTone } from '../../lib/goal-phase-tone'
 import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import type { GoalProof } from '../../types/core'
 import { ok, err, type Result } from '../../lib/result'
-import { authSession } from '../../core/auth'
+import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { apiGet, apiMutateText, type ApiError } from '../../core/transport'
 import { resourceCache, type Observed } from '../../core/resource-cache'
 
@@ -50,10 +50,6 @@ export function normalizeWorkSubroute(raw: string): WorkSubroute {
   const s = raw.trim().toLowerCase()
   if (s === 'tasks' || s === 'inbox' || s === 'candle' || s === 'goals') return s
   return 'goals'
-}
-
-export function isMultiAccountSession(): boolean {
-  return authSession.value.kind === 'multi_account_signed_in'
 }
 
 export interface ExpectedWorkspace {
@@ -121,19 +117,35 @@ function extractRuntimeInstanceId(health: Record<string, unknown>): string | nul
 }
 
 /**
- * Reads `GET /health?full=1` to obtain authoritative `expected_workspace`
- * (`effective_base_path`, `effective_masc_root`) and `runtime_instance_id`
- * matching `lib/masc_tui/protocol/wire_common.ml:521-525`.
+ * Reads authoritative `expected_workspace` (`effective_base_path`, `effective_masc_root`)
+ * and (for Admin) `runtime_instance_id`.
+ * - Admin (`canAccessAdmin`): reads `GET /health?full=1` (`CanAdmin` per D4) so
+ *   `runtime_instance_id` is available for `Confirm_completion`.
+ * - Worker (`canAccessMemberWorkspace` without Admin): reads `GET /api/v1/dashboard/shell?light=true`
+ *   (`Workspace_read`) to obtain workspace paths without firing a speculative 403 on `/health?full=1`.
+ *   Fails closed if `requireRuntimeInstanceId` is requested by a non-Admin session.
  */
 export async function readWorkspacePrecondition(
   signal?: AbortSignal,
+  opts?: { readonly requireRuntimeInstanceId?: boolean },
 ): Promise<Result<WorkspacePreconditionSnapshot, ApiError>> {
-  if (authSession.peek().kind !== 'single_user_local') {
+  const cur = authSession.peek()
+  if (!canAccessMemberWorkspace(cur)) {
     return err({
       kind: 'forbidden',
       status: null,
-      code: 'single_user_only',
-      message: '작업 공간 경로 조회(/health?full=1)는 호스트 운영자 세션에서만 제공됩니다.',
+      code: 'member_only',
+      message: '워크스페이스 구성원(Admin/Worker)만 작업 공간 경로를 조회할 수 있습니다.',
+      retryable: false,
+    })
+  }
+  const isAdmin = canAccessAdmin(cur)
+  if (opts?.requireRuntimeInstanceId && !isAdmin) {
+    return err({
+      kind: 'forbidden',
+      status: null,
+      code: 'admin_only',
+      message: '런타임 인스턴스 확인(/health?full=1)은 관리자 전용입니다.',
       retryable: false,
     })
   }
@@ -147,12 +159,15 @@ export async function readWorkspacePrecondition(
     })
   if (signal?.aborted) return abortedResult()
 
+  const endpoint = isAdmin ? '/health?full=1' : '/api/v1/dashboard/shell?light=true'
+  const cacheKey = isAdmin ? 'work:workspace-precondition' : 'work:workspace-precondition:member'
+
   // Decouple caller-scoped AbortSignal from the shared resourceCache flight so
   // one unmounting view cannot abort a shared fetch and leave the cache stuck.
   const sharedFetch = resourceCache.fetch<WorkspacePreconditionSnapshot>(
-    'work:workspace-precondition',
+    cacheKey,
     async (s) => {
-      const res = await apiGet<Record<string, unknown>>('/health?full=1', { signal: s })
+      const res = await apiGet<Record<string, unknown>>(endpoint, { signal: s })
       if (!res.ok) return res
       const paths = isRecord(res.value.paths) ? res.value.paths : null
       const basePath = paths
@@ -166,14 +181,14 @@ export async function readWorkspacePrecondition(
           kind: 'decode',
           status: 200,
           code: 'missing_workspace_paths',
-          message: '서버 /health?full=1 응답에서 작업 공간 경로(effective_base_path, effective_masc_root)를 확인하지 못했습니다.',
+          message: `서버 ${endpoint} 응답에서 작업 공간 경로(effective_base_path, effective_masc_root)를 확인하지 못했습니다.`,
           retryable: false,
         })
       }
       return ok({
         base_path: basePath,
         masc_root: mascRoot,
-        runtime_instance_id: extractRuntimeInstanceId(res.value),
+        runtime_instance_id: isAdmin ? extractRuntimeInstanceId(res.value) : null,
       })
     },
     { ttlMs: 30_000, topics: ['workspace', 'config'] },
@@ -217,12 +232,12 @@ export async function callMcpToolViaCore(
   args: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<Result<{ rawText: string; parsed: unknown }, ApiError>> {
-  if (authSession.peek().kind !== 'single_user_local') {
+  if (!canAccessMemberWorkspace(authSession.peek())) {
     return err({
       kind: 'forbidden',
       status: null,
-      code: 'single_user_only',
-      message: '워크스페이스 MCP 도구 호출은 호스트 운영자 세션에서만 제공됩니다.',
+      code: 'member_only',
+      message: '워크스페이스 MCP 도구 호출은 구성원(Admin/Worker) 세션 전용입니다.',
       retryable: false,
     })
   }

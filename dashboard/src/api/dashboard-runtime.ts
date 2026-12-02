@@ -1,8 +1,8 @@
 // MASC Dashboard — Runtime providers / model metrics / runtime.toml config.
 
 import { batch } from '@preact/signals'
-import { ApiRequestError, get, post, type AbortableRequestOptions } from './core'
-import { currentSessionEpoch, isEpochCurrent } from '../core/auth'
+import { ApiRequestError, get, type AbortableRequestOptions } from './core'
+import { authSession, currentSessionEpoch, isEpochCurrent } from '../core/auth'
 import { apiMutate } from '../core/transport'
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../lib/runtime-toml-source-generation'
 import { isRecord, asBoolean, asNumber, asNullableString, asRecordArray, asString, asStringArray } from '../components/common/normalize'
@@ -2336,13 +2336,54 @@ export async function fetchOfficialClientSession(
   return decoded
 }
 
+async function ensureLegacyDevTokenIfNeeded(): Promise<void> {
+  if (!('accountId' in authSession.peek())) {
+    await ensureDevToken()
+  }
+}
+
+async function postRuntimeViaCore(path: string, body: unknown): Promise<unknown> {
+  const res = await apiMutate<unknown>('POST', path, body)
+  if (res.ok) return res.value
+  if (res.error.kind === 'network' && res.error.status === null && res.error.cause instanceof Error) {
+    throw res.error.cause
+  }
+  const data = isRecord(res.error.body) ? res.error.body : null
+  const configApplied = data && typeof data.config_applied === 'boolean' ? data.config_applied : undefined
+  const configApplicationState = data && isRecord(data.config_application)
+    && data.config_application.state === 'indeterminate'
+    ? 'indeterminate'
+    : undefined
+  const runtimeSync = data && (data.runtime_sync === 'failed' || data.runtime_sync === 'not_attempted')
+    ? data.runtime_sync
+    : undefined
+  const authoritativeReloadRequired = data ? data.authoritative_reload_required === true : false
+  const authErrorCode = data && typeof data.auth_error_code === 'string' && data.auth_error_code.trim() !== ''
+    ? data.auth_error_code.trim()
+    : undefined
+  throw new ApiRequestError({
+    method: 'POST',
+    path,
+    status: res.error.status ?? undefined,
+    timeout: res.error.kind === 'timeout',
+    detail: res.error.message,
+    errorCode: res.error.code ?? undefined,
+    authErrorCode,
+    responseData: res.error.body,
+    configApplied,
+    configApplicationState,
+    runtimeSync,
+    authoritativeReloadRequired,
+  })
+}
+
 export async function resolveOfficialClientSession(
   keeperName: string,
   recoveryId: string,
   decision: DashboardOfficialClientRecoveryDecision,
 ): Promise<DashboardOfficialClientRecoveryResponse> {
-  await ensureDevToken()
-  const raw = await post<unknown>('/api/v1/runtime/sessions/official-client/resolve', {
+  await ensureLegacyDevTokenIfNeeded()
+  const raw = await postRuntimeViaCore('/api/v1/runtime/sessions/official-client/resolve', {
     keeper_name: keeperName,
     recovery_id: recoveryId,
     ...decision,
@@ -2355,8 +2396,8 @@ export async function resolveOfficialClientSession(
 export async function probeOfficialClientLogin(
   runtimeId: string,
 ): Promise<DashboardOfficialClientProbeResponse> {
-  await ensureDevToken()
-  const raw = await post<unknown>('/api/v1/runtime/official-client/probe', {
+  await ensureLegacyDevTokenIfNeeded()
+  const raw = await postRuntimeViaCore('/api/v1/runtime/official-client/probe', {
     runtime_id: runtimeId,
   })
   const decoded = decodeOfficialClientProbeResponse(raw)
@@ -2417,10 +2458,10 @@ export async function saveRuntimeTomlConfig(
   if (typeof options.expectedSourcePath !== 'string' || options.expectedSourcePath === '' || options.expectedSourcePath.includes('\0')) {
     throw new Error('runtime.toml 저장 기준 path가 유효하지 않습니다. 현재 파일을 다시 읽으세요.')
   }
-  await ensureDevToken()
+  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
   try {
-    const raw = await post<unknown>('/api/v1/runtime/config/raw', {
+    const raw = await postRuntimeViaCore('/api/v1/runtime/config/raw', {
       source_text: sourceText,
       expected_source_revision: expectedSourceRevision,
       expected_source_path: options.expectedSourcePath,
@@ -2462,9 +2503,9 @@ export async function saveRuntimeTomlConfig(
 }
 
 export async function previewRuntimeTomlConfig(sourceText: string, options: RuntimeTomlRequestOptions = {}): Promise<RuntimeConfigPreview> {
-  await ensureDevToken()
+  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
-  const raw = await post<unknown>('/api/v1/runtime/config/raw/preview', {
+  const raw = await postRuntimeViaCore('/api/v1/runtime/config/raw/preview', {
     source_text: sourceText,
   })
   if (!isRecord(raw)) throw new Error('유효하지 않은 runtime config preview payload')
@@ -2489,7 +2530,7 @@ type RuntimeTomlMutationPath =
 
 async function postRuntimeTomlMutation(path: RuntimeTomlMutationPath, body: object): Promise<unknown> {
   try {
-    return await post<unknown>(path, body)
+    return await postRuntimeViaCore(path, body)
   } catch (error) {
     if (error instanceof ApiRequestError && error.method === 'POST' && error.path === path
       && (error.status === 400 || error.status === 401 || error.status === 403)
@@ -2508,7 +2549,7 @@ export async function patchRuntimeApiConcurrency(
   expectedSourceRevision: string,
   options: RuntimeTomlRequestOptions = {},
 ): Promise<CommittedRuntimeTomlConfig> {
-  await ensureDevToken()
+  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
   const raw = await postRuntimeTomlMutation('/api/v1/runtime/config/routing', {
     action: 'api_concurrency',
@@ -2524,7 +2565,7 @@ export async function patchRuntimeRouting(
   routeId: string | null,
   options: RuntimeTomlRequestOptions = {},
 ): Promise<CommittedRuntimeTomlConfig> {
-  await ensureDevToken()
+  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
   return postRuntimeTomlMutation('/api/v1/runtime/config/routing', {
     lane,
@@ -2567,9 +2608,9 @@ export async function patchRuntimeLane(
   edit: RuntimeLaneEdit,
   options: RuntimeTomlRequestOptions = {},
 ): Promise<CommittedRuntimeTomlConfig> {
-  await ensureDevToken()
+  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
-  return post<unknown>('/api/v1/runtime/config/routing', runtimeLaneEditBody(lane, edit))
+  return postRuntimeViaCore('/api/v1/runtime/config/routing', runtimeLaneEditBody(lane, edit))
     .then(raw => receiveRuntimeTomlCommit(raw, options))
 }
 
@@ -2583,9 +2624,9 @@ export async function patchRuntimeExactSlot(
   direction?: RuntimeExactSlotDirection,
   options: RuntimeTomlRequestOptions = {},
 ): Promise<CommittedRuntimeTomlConfig> {
-  await ensureDevToken()
+  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
-  return post<unknown>('/api/v1/runtime/config/routing', {
+  return postRuntimeViaCore('/api/v1/runtime/config/routing', {
     lane: `exact/${laneId}`,
     action,
     runtime_id: runtimeId,
@@ -2603,7 +2644,7 @@ export async function patchRuntimeAssignment(
   applied: false
   assignment_revision: KeeperRuntimeAssignmentRevision
 }> {
-  await ensureDevToken()
+  await ensureLegacyDevTokenIfNeeded()
   options.beforeDispatch?.()
   const raw = await postRuntimeTomlMutation('/api/v1/runtime/config/assignment', {
     keeper_name: keeperName,
@@ -2703,10 +2744,10 @@ export async function fetchRuntimeParams(): Promise<RuntimeParam[]> {
  * The body field is `param_key` — `Server_runtime_param_request` rejects a
  * body without it as `Missing_param_key`, so `{ key }` never saved anything. */
 export async function setRuntimeParam(key: string, value: unknown): Promise<void> {
-  await post<unknown>('/api/v1/runtime/params/set', { param_key: key, value })
+  await postRuntimeViaCore('/api/v1/runtime/params/set', { param_key: key, value })
 }
 
 /** Drop the override, so the knob goes back to its env-backed default. */
 export async function clearRuntimeParam(key: string): Promise<void> {
-  await post<unknown>('/api/v1/runtime/params/clear', { param_key: key })
+  await postRuntimeViaCore('/api/v1/runtime/params/clear', { param_key: key })
 }

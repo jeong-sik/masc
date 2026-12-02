@@ -2,9 +2,10 @@
 
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { html } from 'htm/preact'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BoardTypedMediaList, WAVEFORM_BAR_COUNT, WAVEFORM_MAX_FILE_BYTES, WAVEFORM_MAX_SECONDS, waveformPeaks } from '../../components/attachments/board-typed-media'
 import { authSession } from '../../core/auth'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { decodeBoardPost } from './types'
 
 const SHA = 'c'.repeat(64)
@@ -103,6 +104,10 @@ function stubAudioClock(audio: HTMLMediaElement, duration: number) {
   }
 }
 
+beforeEach(() => {
+  authSession.value = makeSignedInSession({ role: 'admin' })
+})
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -161,16 +166,16 @@ describe('Board typed audio and MIDI attachments', () => {
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(`/api/v1/artifact-bytes/${SHA}`)
   })
 
-  it('offers no player on a multi-account installation and keeps the source link', () => {
+  it('offers no player for a non-member player session and keeps the source link', () => {
     const before = authSession.value
-    authSession.value = { ...before, kind: 'multi_account_signed_in' } as typeof authSession.value
+    authSession.value = makePlayerSession()
     try {
       const post = decodeBoardPost(rawPost([STORED_WAV, { kind: 'audio', url: 'https://example.com/a.mp3' }]))
       const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
 
       expect(view.container.querySelector('audio')).toBeNull()
       expect(view.queryByText('불러오기')).toBeNull()
-      expect(view.getAllByText('다중 계정 설치에서는 여기서 재생할 수 없습니다.')).toHaveLength(2)
+      expect(view.getAllByText('워크스페이스 멤버 권한이 있어야 여기서 재생할 수 있습니다.')).toHaveLength(2)
       expect(view.getByText('원본 열기').getAttribute('href')).toBe('https://example.com/a.mp3')
     } finally {
       cleanup()
@@ -307,24 +312,30 @@ describe('Board typed video and YouTube attachments', () => {
     expect(view.container.querySelector('audio')).toBeNull()
   })
 
-  it('offers no player on a multi-account installation for video and YouTube', () => {
+  it('offers no player for non-member sessions on video and YouTube, and enables playback for signed-in members', () => {
     const before = authSession.value
-    authSession.value = { ...before, kind: 'multi_account_signed_in' } as typeof authSession.value
     try {
       const post = decodeBoardPost(rawPost([
         { kind: 'video', url: 'https://example.com/a.mp4' },
         { kind: 'youtube', url: YOUTUBE_URL },
       ]))
-      const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
 
-      expect(view.container.querySelector('video')).toBeNull()
-      expect(view.container.querySelector('iframe')).toBeNull()
-      expect(view.queryByTestId('youtube-play-btn')).toBeNull()
-      expect(view.getAllByText('다중 계정 설치에서는 여기서 재생할 수 없습니다.')).toHaveLength(2)
-      expect(view.getAllByText('원본 열기').map((link) => link.getAttribute('href'))).toEqual([
+      authSession.value = makePlayerSession()
+      const lockedView = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+      expect(lockedView.container.querySelector('video')).toBeNull()
+      expect(lockedView.container.querySelector('iframe')).toBeNull()
+      expect(lockedView.queryByTestId('youtube-play-btn')).toBeNull()
+      expect(lockedView.getAllByText('워크스페이스 멤버 권한이 있어야 여기서 재생할 수 있습니다.')).toHaveLength(2)
+      expect(lockedView.getAllByText('원본 열기').map((link) => link.getAttribute('href'))).toEqual([
         'https://example.com/a.mp4',
         YOUTUBE_URL,
       ])
+      cleanup()
+
+      authSession.value = makeSignedInSession({ role: 'worker' })
+      const memberView = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+      expect(memberView.container.querySelector('video')?.getAttribute('src')).toBe('https://example.com/a.mp4')
+      expect(memberView.queryByTestId('youtube-play-btn')).not.toBeNull()
     } finally {
       cleanup()
       authSession.value = before

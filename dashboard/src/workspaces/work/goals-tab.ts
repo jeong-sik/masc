@@ -4,7 +4,7 @@
  * - `MasterDetail` (42%/58%) + `VirtualList` for bounded DOM (<1,200 nodes).
  * - Strict closed-sum `goal_phase` badges (rejecting legacy `status` field).
  * - Strict `decodeGoalConfirmation()` reading `verification.completion.verdict` + `/health?full=1` `runtime_instance_id`.
- * - Capability-gated in `multi_account_signed_in` mode (skips unbridged `/api/v1/verification/requests`).
+ * - Role-gated under unified RBAC (`canAccessMemberWorkspace` for member actions, `canAccessAdmin` for verification confirmation & deletion).
  * - Per-effect `AbortController` guards detail confirmation fetches against selection races.
  * - Verification verdicts strictly scoped to the selected Goal's linked tasks (zero unrelated fallback).
  */
@@ -14,8 +14,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { GoalSourceUnavailableError, goalSourceUnavailable } from '../../api/dashboard-goals'
-import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { isAdminLockedForSession } from '../../routes/router'
+import { activeWorkspaceId, authSession, canAccessAdmin, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { extractObserverTopics, markViewSynced, observerConnected, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
@@ -248,9 +247,8 @@ function actionLabel(action: GoalAction): string {
 export function GoalsTab(props: WorkspaceViewProps) {
   const epoch = currentSessionEpoch()
   const session = authSession.value
-  const isSingleUser = session.kind === 'single_user_local'
-  const multiAccount = !isSingleUser
-  const canAdminGoal = isSingleUser && !isAdminLockedForSession('admin', session)
+  const canReadMember = canAccessMemberWorkspace(session)
+  const canAdminGoal = canAccessAdmin(session)
   const goalObservation = resourceCache.observe<GoalListRead>(goalListKey).value
   const verificationObservation = resourceCache.observe<VerificationListRead>(verificationListKey).value
   const goalsLate = useLateRead(goalObservation)
@@ -261,7 +259,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
   const verificationRows = verificationRead?.rows ?? emptyRows
   const goalsCurrent = goalObservation.kind === 'value' && !goalObservation.stale
   const goalCountsKnown = goalsCurrent && goalRead?.rejectedCount === 0
-  const verificationsCurrent = !multiAccount && verificationObservation.kind === 'value'
+  const verificationsCurrent = canReadMember && verificationObservation.kind === 'value'
     && !verificationObservation.stale && verificationObservation.data.recovery === null
   const [phaseFilter, setPhaseFilter] = useState<GoalPhase | 'ALL'>('ALL')
   const [query, setQuery] = useState('')
@@ -298,9 +296,9 @@ export function GoalsTab(props: WorkspaceViewProps) {
   // Both reads start together. The promise ends when both have ended: the
   // refresh button waits on it.
   const loadData = useCallback((reason: FetchReason): Promise<unknown> => {
-    if (!isEpochCurrent(epoch)) return Promise.resolve()
-    return Promise.all([refreshGoalList(reason), multiAccount ? null : refreshVerificationList(reason)])
-  }, [epoch, multiAccount])
+    if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return Promise.resolve()
+    return Promise.all([refreshGoalList(reason), refreshVerificationList(reason)])
+  }, [epoch, canReadMember])
 
   useEffect(() => {
     void loadData('mount')
@@ -311,13 +309,14 @@ export function GoalsTab(props: WorkspaceViewProps) {
   }, [goalsCurrent])
 
   useEffect(() => {
+    if (!canReadMember) return undefined
     let timer: ReturnType<typeof setTimeout> | null = null
     let pendingGoals = false
     let pendingVerification = false
     const schedule = (goals: boolean, verification: boolean) => {
       if (!isEpochCurrent(epoch)) return
       pendingGoals ||= goals
-      pendingVerification ||= verification && !multiAccount
+      pendingVerification ||= verification
       if (timer !== null || (!pendingGoals && !pendingVerification)) return
       timer = setTimeout(() => {
         timer = null
@@ -332,7 +331,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
     const invalidateReads = () => {
       if (!isEpochCurrent(epoch)) return
       resourceCache.invalidateKey(goalListKey)
-      if (!multiAccount) resourceCache.invalidateKey(verificationListKey)
+      resourceCache.invalidateKey(verificationListKey)
     }
     const unsubscribe = subscribeObserverFrames((frame) => {
       const topics = extractObserverTopics(frame)
@@ -359,7 +358,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
       unsubscribeConnection()
       if (timer !== null) clearTimeout(timer)
     }
-  }, [epoch, multiAccount])
+  }, [epoch, canReadMember])
 
   useLayoutEffect(() => {
     setSelectedGoalId(props.entityId ?? null)
@@ -429,8 +428,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
       : '검증 증거'
 
   const loadConfirmation = useCallback(async (goalId: string, source: Observed<GoalListRead>) => {
-    const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur) || !isEpochCurrent(epoch) || source.kind !== 'value' || source.stale) return
+    if (!canAccessAdmin(authSession.peek()) || !isEpochCurrent(epoch) || source.kind !== 'value' || source.stale) return
     confirmAbortRef.current?.abort()
     const controller = new AbortController()
     confirmAbortRef.current = controller
@@ -443,7 +441,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
 
     setConfirmationRead((previous) => ({ ...owner, kind: 'loading', evidence: retainEvidence(previous) }))
 
-    const wsRes = await readWorkspacePrecondition()
+    const wsRes = await readWorkspacePrecondition(undefined, { requireRuntimeInstanceId: true })
     if (signal.aborted || !isEpochCurrent(epoch)) return
     if (!wsRes.ok) {
       const keep = isTransientFailure(wsRes.error.kind)
@@ -503,7 +501,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
 
   const handleCreateGoal = async (e: Event) => {
     e.preventDefault()
-    if (authSession.peek().kind !== 'single_user_local' || !isEpochCurrent(epoch) || creating) return
+    if (!canAccessMemberWorkspace(authSession.peek()) || !isEpochCurrent(epoch) || creating) return
     setCreateError(null)
     const validated = validateNewGoalInput({
       title,
@@ -556,7 +554,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
   }
 
   const handleTransition = async (goal: GoalItem, action: GoalAction) => {
-    if (authSession.peek().kind !== 'single_user_local' || !isEpochCurrent(epoch) || !goalsCurrent || actionBusy !== null) return
+    if (!canAccessMemberWorkspace(authSession.peek()) || !isEpochCurrent(epoch) || !goalsCurrent || actionBusy !== null) return
     setActionBusy(action)
     setActionFeedback(null)
     const wsRes = await readWorkspacePrecondition()
@@ -592,8 +590,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
   }
 
   const handleConfirmCompletion = async () => {
-    const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessAdmin(authSession.peek())) return
     const confirmation = currentConfirmation
     if (!confirmation || !confirmationCurrent || !isEpochCurrent(epoch) || actionBusy !== null
         || resourceCache.peek(goalListKey) !== goalObservation
@@ -636,8 +633,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
     req: VerificationRequestItem,
     verdict: 'approve' | 'reject',
   ) => {
-    const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessAdmin(authSession.peek())) return
     if (!isEpochCurrent(epoch) || !goalsCurrent || !verificationsCurrent || actionBusy !== null
         || resourceCache.peek(goalListKey) !== goalObservation
         || resourceCache.peek(verificationListKey) !== verificationObservation
@@ -697,8 +693,8 @@ export function GoalsTab(props: WorkspaceViewProps) {
   }, [selectedGoal])
 
   const goalSyncPill = readSyncPill('목표 목록', goalObservation, goalsLate)
-  const verifSyncPill = !multiAccount ? readSyncPill('검증 목록', verificationObservation, verificationsLate) : null
-  const confirmationSyncPill: SyncPillState | null = !multiAccount && currentConfirmation !== null
+  const verifSyncPill = canReadMember ? readSyncPill('검증 목록', verificationObservation, verificationsLate) : null
+  const confirmationSyncPill: SyncPillState | null = canReadMember && currentConfirmation !== null
     ? selectedConfirmationRead?.kind === 'loading'
       ? { tone: 'info', text: '증거 확인 중…' }
       : !confirmationCurrent
@@ -714,7 +710,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
           ${renderSyncPill(goalSyncPill)}
         </div>
         <div class="wk-actions">
-          ${!multiAccount && html`
+          ${canReadMember && html`
             <button type="button" class="btn-primary" onClick=${() => setShowCreate((v) => !v)}>
               ${showCreate ? '닫기' : '+ 새 목표'}
             </button>
@@ -1052,7 +1048,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
             `}
           </section>
 
-          ${!multiAccount && html`<section class="wk-section" aria-label="목표 단계 전환">
+          ${canReadMember && html`<section class="wk-section" aria-label="목표 단계 전환">
             <h3 class="wk-section-title">Phase Transition (POST /api/v1/tools/masc_goal_transition)</h3>
             <input
               type="text"
@@ -1103,7 +1099,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
               </div>
               ${!canAdminGoal && html`
                 <div class="wk-notice wk-notice--info" data-testid="goal-confirm-admin-locked">
-                  ${isSingleUser ? '목표 완료 확인 증거 조회 및 확정은 관리자 전용입니다.' : '이 세션에서는 완료 확인 증거를 조회할 수 없습니다.'}
+                  목표 완료 확인 증거 조회 및 확정은 관리자 전용입니다.
                 </div>
               `}
               ${!currentConfirmation && selectedConfirmationRead?.kind === 'loading' && html`
@@ -1224,12 +1220,12 @@ export function GoalsTab(props: WorkspaceViewProps) {
               <div class="wk-pane-status-slot">
                 ${renderSyncPill(verifSyncPill)}
               </div>
-              ${!multiAccount && html`
+              ${canReadMember && html`
                 <button type="button" class="btn-ghost" onClick=${() => void refreshVerificationList('manual')}>검증 다시 읽기</button>
               `}
             </div>
-            ${multiAccount
-              ? html`<div class="wk-notice wk-notice--info">이 세션에서는 검증 대기열을 조회할 수 없습니다.</div>`
+            ${!canReadMember
+              ? html`<div class="wk-notice wk-notice--info">워크스페이스 구성원(Admin/Worker)만 검증 대기열을 조회할 수 있습니다.</div>`
               : html`
                   ${showReadAlert('검증 목록', verificationObservation, verificationRead !== null)}
                   ${verificationRead?.recovery && html`

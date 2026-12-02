@@ -22,7 +22,8 @@ import {
   uploadAttachment,
   type AttachmentRef,
 } from './attachments'
-import { clearStoredToken, setStoredToken } from './core'
+import { authSession, resetAuthStateForTests } from '../core/auth'
+import { makeSignedInSession } from '../test-support/auth-session'
 import {
   ATTACHMENT_INPUT_ACCEPT,
   documentFormatBadge,
@@ -55,7 +56,7 @@ function makeDocRef(overrides: Partial<AttachmentRef> = {}): AttachmentRef {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  clearStoredToken()
+  resetAuthStateForTests()
 })
 
 describe('9-format closed document metadata & upload contract', () => {
@@ -94,7 +95,7 @@ describe('9-format closed document metadata & upload contract', () => {
   })
 
   it('uploads all 9 document formats with Content-Type: application/octet-stream (RFC §3.1)', async () => {
-    setStoredToken('tok-doc-1', { source: 'dev', actor: 'dashboard', role: 'admin' })
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-doc-1' })
     const sentContentTypes: string[] = []
     const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
       const headers = init?.headers as Record<string, string>
@@ -262,14 +263,15 @@ describe('document rendition decoders and HTTP API helpers', () => {
     ).toBeNull()
   })
 
-  it('fetches rendition, page PNG, PDF download (appending .pdf), and extracted markdown with auth headers', async () => {
-    setStoredToken('tok-rend-1', { source: 'dev', actor: 'dashboard', role: 'admin' })
+  it('fetches rendition, page PNG, PDF download (appending .pdf), and extracted markdown with same-origin cookie auth', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const requestedUrls: string[] = []
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       const url = String(input)
       requestedUrls.push(url)
-      const headers = init?.headers as Record<string, string>
-      expect(headers.Authorization).toBe('Bearer tok-rend-1')
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      expect(init?.credentials).toBe('same-origin')
+      expect(headers.Authorization).toBeUndefined()
       if (url.endsWith('/rendition')) {
         return new Response(
           JSON.stringify({

@@ -9,10 +9,6 @@
  *   - Safe sanitized Markdown preview (`marked` + `dompurify`).
  *   - CAS Markdown Editor (`PUT /api/v1/wiki/:slug` sending `expected_sha256` & `expected_revision`)
  *     with explicit **`409 conflict_cas` reload-and-diff recovery**!
- *
- * While the account server reads a shared source, the tab is read only: it has
- * no editor, lint, log, source filter or sort, and it draws no column the source
- * does not send (RFC accounts-read-a-running-installation 3.3, 3.6).
  */
 
 import { html } from 'htm/preact'
@@ -21,10 +17,11 @@ import { MarkdownContent, type LinkRewrite } from '../../components/common/markd
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   authSession,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
   isEpochCurrent,
-  isReadingSharedSource,
-  isSingleUserMember,
+  sessionEpoch,
 } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
 import { resourceCache, type Observed } from '../../core/resource-cache'
@@ -49,7 +46,7 @@ import {
   expectRequiredStringField,
   expectWireRecord,
 } from '../../lib/wire-decode'
-import { isAdminLockedForSession, navigate, resolveRoute } from '../../routes/router'
+import { navigate, resolveRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { WikiEmbedPicker, type WikiEmbedPages } from './wiki-embed-picker'
 import { DocumentTabs, reorderDocumentTabs, type DocumentTabItem } from './document-tabs'
@@ -275,6 +272,9 @@ function wikiIndexKey(query: string): string {
 }
 
 function readWikiIndex(query: string, reason: 'mount' | 'manual'): Promise<Observed<WikiIndexData>> {
+  if (!canAccessMemberWorkspace(authSession.peek())) {
+    return Promise.resolve(resourceCache.observe<WikiIndexData>(wikiIndexKey(query)).peek())
+  }
   return resourceCache.fetch<WikiIndexData>(
     wikiIndexKey(query),
     (signal) => apiGetV2<WikiIndexData>(`/api/v1/wiki?${query}`, {
@@ -353,12 +353,12 @@ function createEmptyNewPageDraft(): WikiDraftState {
 }
 
 export function WikiTab(props: WorkspaceViewProps) {
-  const adminLocked = isAdminLockedForSession('admin', authSession.value)
-  const readsShared = isReadingSharedSource(authSession.value)
-  const editLocked = adminLocked || readsShared
-  const canUploadAttachments = isSingleUserMember(authSession.value)
+  const session = authSession.value
+  const epoch = sessionEpoch.value
+  const canReadMember = canAccessMemberWorkspace(session)
+  const editLocked = !canAccessAdmin(session)
+  const canUploadAttachments = !editLocked
   const [leftView, setLeftView] = useState<WikiLeftView>('pages')
-  const shownView: WikiLeftView = readsShared ? 'pages' : leftView
   const [wikiIndex, setWikiIndex] = useState<WikiIndexData | null>(null)
   const lintObs = resourceCache.observe<WikiLintData>('kn:wiki:lint').value
   const logObs = resourceCache.observe<WikiLogData>('kn:wiki:log').value
@@ -457,6 +457,8 @@ export function WikiTab(props: WorkspaceViewProps) {
   })
   const resetUploadUi = mediaComposer.reset
 
+  const dropUploadAvailable = canUploadAttachments && editorViewMode !== 'preview' && !saving
+
   const handleBlockedDragOver = useCallback((e: DragEvent) => {
     if (!dataTransferHasFiles(e.dataTransfer)) return
     e.preventDefault()
@@ -467,14 +469,16 @@ export function WikiTab(props: WorkspaceViewProps) {
     if (!dataTransferHasFiles(e.dataTransfer)) return
     e.preventDefault()
     e.stopPropagation()
-    const msg = '첨부 업로드는 호스트 운영자 멤버 세션에서만 사용할 수 있습니다.'
+    const msg = canUploadAttachments
+      ? '현재 보기에서는 첨부 업로드 드롭을 사용할 수 없습니다. 편집 또는 분할 모드에서 올려 주세요.'
+      : '첨부 업로드는 관리자 세션에서만 사용할 수 있습니다.'
     setBlockedDropNotice(msg)
     pushShellToast(msg, 'info')
-  }, [])
+  }, [canUploadAttachments])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setBlockedDropNotice(null)
-  }, [canUploadAttachments, editorDraftKey])
+  }, [dropUploadAvailable, editorDraftKey])
 
   useEffect(() => {
     mountedRef.current = true
@@ -517,6 +521,10 @@ export function WikiTab(props: WorkspaceViewProps) {
   }, [editing, editorViewMode, editBody])
 
   const loadIndex = useCallback(async (reason: 'mount' | 'manual' = 'mount') => {
+    if (!canAccessMemberWorkspace(authSession.peek())) {
+      setLoading(false)
+      return
+    }
     const seq = ++indexSeqRef.current
     const startEpoch = currentSessionEpoch()
     setLoading(true)
@@ -542,8 +550,12 @@ export function WikiTab(props: WorkspaceViewProps) {
   }, [sort, tagFilter, sourceFilter, props.entityId])
 
   useEffect(() => {
+    if (!canReadMember) {
+      setLoading(false)
+      return
+    }
     void loadIndex('mount')
-  }, [loadIndex])
+  }, [loadIndex, canReadMember, epoch])
 
   // The picker offers every page. A filtered index lists only some pages, so
   // under a filter the picker reads the index of every page; without one the
@@ -554,6 +566,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   const pickerIndexQuery = pickerReadsAllPages ? ALL_PAGES_INDEX_QUERY : wikiIndexQuery(sort, '', '')
 
   const loadPickerPages = useCallback((reason: 'mount' | 'manual') => {
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     if (pickerReadsAllPages) {
       void readWikiIndex(ALL_PAGES_INDEX_QUERY, reason)
     } else if (reason === 'manual') {
@@ -562,6 +575,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   }, [pickerReadsAllPages, loadIndex])
 
   const loadLint = useCallback((reason: 'mount' | 'manual') => {
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     void resourceCache.fetch(
       'kn:wiki:lint',
       (signal) => apiGetV2<WikiLintData>('/api/v1/wiki/lint', { signal, decode: decodeWikiLintData }),
@@ -569,6 +583,7 @@ export function WikiTab(props: WorkspaceViewProps) {
     )
   }, [])
   const loadLog = useCallback((reason: 'mount' | 'manual') => {
+    if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
     return resourceCache.fetch(
       'kn:wiki:log',
       (signal) => apiGetV2<WikiLogData>('/api/v1/wiki/log?limit=100', { signal, decode: decodeWikiLogData }),
@@ -577,21 +592,18 @@ export function WikiTab(props: WorkspaceViewProps) {
   }, [])
 
   useEffect(() => {
-    if (shownView === 'lint') loadLint('mount')
-    if (shownView === 'log') void loadLog('mount')
-  }, [shownView, loadLint, loadLog])
-
-  // A shared source sends no link list, so a body link opens here when it names a
-  // listed page. A filtered list names only some pages, so under a filter the list
-  // of every page is read.
-  const allPagesObs = resourceCache.observe<WikiIndexData>(wikiIndexKey(ALL_PAGES_INDEX_QUERY)).value
-  useEffect(() => {
-    if (readsShared && tagFilter !== '') void readWikiIndex(ALL_PAGES_INDEX_QUERY, 'mount')
-  }, [readsShared, tagFilter])
+    if (!canReadMember) return
+    if (leftView === 'lint') loadLint('mount')
+    if (leftView === 'log') void loadLog('mount')
+  }, [leftView, loadLint, loadLog, canReadMember, epoch])
 
   // Live search via GET /api/v1/wiki/search?q=
   const runSearch = useCallback(async (qRaw: string) => {
     searchAbortRef.current?.abort()
+    if (!canAccessMemberWorkspace(authSession.peek())) {
+      setSearching(false)
+      return
+    }
     const q = qRaw.trim()
     if (!q) {
       setSearchResult(null)
@@ -713,6 +725,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   }, [mediaComposer])
 
   const loadPage = useCallback(async (slug: string, signal?: AbortSignal) => {
+    if (!canAccessMemberWorkspace(authSession.peek())) return null
     const startEpoch = currentSessionEpoch()
     setPageError(null)
     const res = await apiGetV2<WikiPageData>(`/api/v1/wiki/${encodeURIComponent(slug)}`, {
@@ -731,7 +744,7 @@ export function WikiTab(props: WorkspaceViewProps) {
 
   useEffect(() => {
     pageAbortRef.current?.abort()
-    if (!selectedSlug || creatingNew) return
+    if (!selectedSlug || creatingNew || !canReadMember) return
     resetUploadUi()
     setPageDetail(null)
     if (preserveFeedbackSlugRef.current === selectedSlug) {
@@ -745,23 +758,9 @@ export function WikiTab(props: WorkspaceViewProps) {
     return () => {
       ctrl.abort()
     }
-  }, [selectedSlug, creatingNew, loadPage, resetUploadUi])
+  }, [selectedSlug, creatingNew, canReadMember, epoch, loadPage, resetUploadUi])
 
-  // A shared source sends this screen no events, so a manual refresh is how its
-  // changes arrive: the open page is read again with the list, and under a tag
-  // filter so is the list of every page that body links are made from.
-  const refreshByHand = () => {
-    if (!readsShared) return loadIndex('manual')
-    const reads: Promise<unknown>[] = [loadIndex('manual')]
-    if (tagFilter !== '') reads.push(readWikiIndex(ALL_PAGES_INDEX_QUERY, 'manual'))
-    if (selectedSlug !== null) {
-      pageAbortRef.current?.abort()
-      const ctrl = new AbortController()
-      pageAbortRef.current = ctrl
-      reads.push(loadPage(selectedSlug, ctrl.signal))
-    }
-    return Promise.all(reads)
-  }
+  const refreshByHand = () => loadIndex('manual')
 
   const startEdit = (page: WikiPageData) => {
     if (editLocked) return
@@ -983,21 +982,19 @@ export function WikiTab(props: WorkspaceViewProps) {
   const masterPane = html`
     <div class="kn-pane-col">
       <div class="kn-pane-head kn-wiki-head">
-        ${readsShared ? html`<span>Pages (${pageCount})</span>` : html`
-          <select class="ap-select" aria-label="Wiki 보기" value=${shownView}
-            onChange=${(event: Event) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
-            <option value="pages">Pages (${pageCount})</option>
-            <option value="lint">Lint (${wikiIndex?.lint.total_findings ?? (loading ? '…' : '—')})</option>
-            <option value="log">Log</option>
-          </select>
-        `}
+        <select class="ap-select" aria-label="Wiki 보기" value=${leftView}
+          onChange=${(event: Event) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
+          <option value="pages">Pages (${pageCount})</option>
+          <option value="lint">Lint (${wikiIndex?.lint.total_findings ?? (loading ? '…' : '—')})</option>
+          <option value="log">Log</option>
+        </select>
         <div class="kn-actions">
           ${!editLocked && html`<button type="button" class="btn-primary" data-opens-detail onClick=${startNewPage}>+ 새 페이지</button>`}
           <${RefreshButton} onRefresh=${refreshByHand} />
         </div>
       </div>
 
-      ${shownView === 'pages' && html`
+      ${leftView === 'pages' && html`
         <div class="kn-filter-bar kn-wiki-filter-bar">
           <form
             class="kn-search-row"
@@ -1023,42 +1020,38 @@ export function WikiTab(props: WorkspaceViewProps) {
             </button>
           </form>
 
-          ${(!readsShared || tags.length > 0 || tagFilter) && html`
-            <details class="kn-wiki-filters">
-              <summary class="btn-ghost">필터${activeFilters > 0 ? ` (${activeFilters})` : ''}</summary>
-              <div class="kn-toolbar">
-                ${!readsShared && html`
-                  <select
-                    class="ap-select"
-                    value=${sourceFilter}
-                    onChange=${(e: Event) => setSourceFilter((e.target as HTMLSelectElement).value)}
-                    aria-label="출처 필터"
-                  >
-                    <option value="">전체 출처</option>
-                    ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
-                  </select>
-                  <select
-                    class="ap-select"
-                    value=${sort}
-                    onChange=${(e: Event) => setSort((e.target as HTMLSelectElement).value as 'updated' | 'title' | 'rank')}
-                    aria-label="페이지 정렬"
-                  >
-                    <option value="updated">최근 수정순</option>
-                    <option value="title">제목순</option>
-                    <option value="rank">연결 순위순</option>
-                  </select>
-                `}
-                ${(tags.length > 0 || tagFilter) && html`
-                  <select class="ap-select" aria-label="태그 필터" data-testid="wiki-tag-filter" value=${tagFilter}
-                    onChange=${(event: Event) => setTagFilter((event.currentTarget as HTMLSelectElement).value)}>
-                    <option value="">전체 태그 (${tags.length})</option>
-                    ${tagFilter && !tags.some(t => t.tag === tagFilter) && html`<option value=${tagFilter}>#${tagFilter}</option>`}
-                    ${tags.map(t => html`<option key=${t.tag} value=${t.tag}>#${t.tag} (${t.count})</option>`)}
-                  </select>
-                `}
-              </div>
-            </details>
-          `}
+          <details class="kn-wiki-filters">
+            <summary class="btn-ghost">필터${activeFilters > 0 ? ` (${activeFilters})` : ''}</summary>
+            <div class="kn-toolbar">
+              <select
+                class="ap-select"
+                value=${sourceFilter}
+                onChange=${(e: Event) => setSourceFilter((e.target as HTMLSelectElement).value)}
+                aria-label="출처 필터"
+              >
+                <option value="">전체 출처</option>
+                ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
+              </select>
+              <select
+                class="ap-select"
+                value=${sort}
+                onChange=${(e: Event) => setSort((e.target as HTMLSelectElement).value as 'updated' | 'title' | 'rank')}
+                aria-label="페이지 정렬"
+              >
+                <option value="updated">최근 수정순</option>
+                <option value="title">제목순</option>
+                <option value="rank">연결 순위순</option>
+              </select>
+              ${(tags.length > 0 || tagFilter) && html`
+                <select class="ap-select" aria-label="태그 필터" data-testid="wiki-tag-filter" value=${tagFilter}
+                  onChange=${(event: Event) => setTagFilter((event.currentTarget as HTMLSelectElement).value)}>
+                  <option value="">전체 태그 (${tags.length})</option>
+                  ${tagFilter && !tags.some(t => t.tag === tagFilter) && html`<option value=${tagFilter}>#${tagFilter}</option>`}
+                  ${tags.map(t => html`<option key=${t.tag} value=${t.tag}>#${t.tag} (${t.count})</option>`)}
+                </select>
+              `}
+            </div>
+          </details>
         </div>
 
         ${loadError && html`<div class="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}
@@ -1134,7 +1127,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               `}
       `}
 
-      ${shownView === 'lint' && html`
+      ${leftView === 'lint' && html`
         <div class="kn-detail-pad kn-scroll-pad">
           <div class="kn-section-head">
             <h3 class="kn-section-title">Wiki Lint Findings</h3>
@@ -1183,7 +1176,7 @@ export function WikiTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${shownView === 'log' && html`
+      ${leftView === 'log' && html`
         <div class="kn-detail-pad kn-scroll-pad">
           <div class="kn-section-head">
             <h3 class="kn-section-title">Wiki Revision Log</h3>
@@ -1221,13 +1214,10 @@ export function WikiTab(props: WorkspaceViewProps) {
 
   // Body links the server resolved to an existing page point at that page's
   // route: the server's `raw` is the target as written, which is also the
-  // rendered href because page names are [a-z0-9-] plus `.md`. A shared source
-  // sends no link list, so there a link to `<slug>.md` of a listed page points
-  // at it. The title shows the target page's summary on hover.
+  // rendered href because page names are [a-z0-9-] plus `.md`. The title shows
+  // the target page's summary on hover.
   const bodyPageLinks = useMemo(() => {
-    const listed = readsShared
-      ? (allPagesObs.kind === 'value' ? allPagesObs.data.pages : [])
-      : (wikiIndex?.pages ?? [])
+    const listed = wikiIndex?.pages ?? []
     const summaries = new Map(listed.map((page) => [page.slug, page.summary]))
     const rewrites = new Map<string, LinkRewrite>()
     const slugByHref = new Map<string, string>()
@@ -1236,15 +1226,11 @@ export function WikiTab(props: WorkspaceViewProps) {
       rewrites.set(raw, { href, title: summaries.get(target) || undefined })
       slugByHref.set(href, target)
     }
-    if (readsShared) {
-      for (const page of listed) point(`${page.slug}.md`, page.slug)
-    } else {
-      for (const link of pageDetail?.outgoing_links ?? []) {
-        if (link.kind === 'page' && link.exists === true) point(link.raw, link.target)
-      }
+    for (const link of pageDetail?.outgoing_links ?? []) {
+      if (link.kind === 'page' && link.exists === true) point(link.raw, link.target)
     }
     return { rewrites, slugByHref }
-  }, [pageDetail, wikiIndex, readsShared, allPagesObs])
+  }, [pageDetail, wikiIndex])
   // Picking a page from the list does not change the route, so the history
   // entry being left may name no page or another page. A plain click first
   // makes that entry name the page on screen, then pushes the linked page, so
@@ -1527,7 +1513,7 @@ export function WikiTab(props: WorkspaceViewProps) {
             </div>
           `}
 
-          ${!canUploadAttachments && blockedDropNotice && html`
+          ${!dropUploadAvailable && blockedDropNotice && html`
             <div class="kn-notice kn-notice--info" role="status" aria-live="polite" data-testid="wiki-editor-upload-blocked-notice">
               ${blockedDropNotice}
             </div>
@@ -1537,8 +1523,8 @@ export function WikiTab(props: WorkspaceViewProps) {
             class=${editorViewMode === 'split' ? 'kn-editor-workspace kn-editor-workspace--split' : 'kn-editor-workspace'}
             data-testid="wiki-editor-workspace"
             data-view-mode=${editorViewMode}
-            ondragover=${!canUploadAttachments ? handleBlockedDragOver : undefined}
-            ondrop=${!canUploadAttachments ? handleBlockedDrop : undefined}
+            ondragover=${!dropUploadAvailable ? handleBlockedDragOver : undefined}
+            ondrop=${!dropUploadAvailable ? handleBlockedDrop : undefined}
           >
             ${editorViewMode !== 'preview' && html`
               <div

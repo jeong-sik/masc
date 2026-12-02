@@ -16,17 +16,15 @@
 import { html } from 'htm/preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
-import { tCommon } from '../../lib/copy'
 import {
   acquireViewStream,
   apiGet,
   authSession,
+  canAccessAdmin,
   canAccessMemberWorkspace,
-  canUseSingleUserTokenRead,
   extractObserverTopics,
   formatObserved,
   isEpochCurrent,
-  isSingleUserMember,
   markViewSynced,
   observedAbsent,
   observedFailed,
@@ -46,7 +44,6 @@ import {
 } from '../../core'
 import { DataTable, RefreshButton, UPlotChart, type DataTableColumn, type UPlotSeriesSpec } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
-import { isAdminLockedForSession } from '../../routes/router'
 import {
   buildUsageHistoryChartData,
 } from './quotas-tab'
@@ -118,11 +115,9 @@ interface JoinedKeeperSpendRow {
 export function EfficiencyTab(props: WorkspaceViewProps) {
   const win = timeWindow.value
   const session = authSession.value
-  const isSingleUser = isSingleUserMember(session)
-  const isMultiAccountSignedIn = session.kind === 'multi_account_signed_in'
-  const adminLocked = isAdminLockedForSession('admin', session)
-  const canTokenRead = canUseSingleUserTokenRead(session)
-  const sseInstanceId = isSingleUser ? observerSseInstanceId.value : null
+  const canReadMember = canAccessMemberWorkspace(session)
+  const adminLocked = !canAccessAdmin(session)
+  const sseInstanceId = canReadMember ? observerSseInstanceId.value : null
   const epoch = sessionEpoch.value
   const params = windowToModelsParams(win)
   const providerDays = timeWindowProviderDays(win)
@@ -153,7 +148,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
   const loadSnapshots = (reason: 'mount' | 'sse' | 'manual' = 'mount') => {
     const curSession = authSession.peek()
     if (!canAccessMemberWorkspace(curSession)) return Promise.resolve()
-    const singleLocal = isSingleUserMember(curSession)
 
     const startEpoch = epoch
     const jobs: Promise<unknown>[] = [
@@ -162,8 +156,46 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
         (signal) => apiGet<CacheStatsPayload>('/api/v1/dashboard/cache-stats', { signal }),
         { ttlMs: 15_000, topics: ['cache_stats', 'model_metrics', 'telemetry'], reason },
       ),
+      resourceCache.fetch<ModelsMetricsPayload>(
+        modelsKey,
+        (signal) => apiGet<ModelsMetricsPayload>(
+          `/api/v1/models/metrics?window=${params.windowMinutes}&bucket_min=${params.bucketMinutes}`,
+          { signal, decode: decodeModelsMetricsPayload },
+        ),
+        { ttlMs: 20_000, topics: ['model_metrics', 'telemetry'], reason },
+      ),
+      resourceCache.fetch<ProviderUsageHistoryResponse>(
+        historyKey,
+        (signal) => loadProviderUsageHistory(providerDays, signal),
+        { ttlMs: 30_000, topics: ['provider_usage', 'runtime_resolved'], reason },
+      ),
+      resourceCache.fetch<ToolMetricsSeriesPayload>(
+        toolSeriesKey,
+        (signal) => apiGet<ToolMetricsSeriesPayload>(
+          `/api/v1/tool-metrics/series?since_hours=${params.sinceHours}&bucket=${params.bucket}&utc_offset_min=${utcOffsetMin}`,
+          { signal, decode: decodeToolMetricsSeriesPayload },
+        ),
+        { ttlMs: 20_000, topics: ['tool_metrics', 'telemetry'], reason },
+      ),
+      // Server enforces keeper_costs_max_window_minutes = 1440 (rejects >1440 with HTTP 400)
+      resourceCache.fetch<KeeperCostsPayload>(
+        costsKey,
+        (signal) => apiGet<KeeperCostsPayload>('/api/v1/dashboard/keeper-costs?window=1440', {
+          signal,
+          decode: decodeKeeperCostsPayload,
+        }),
+        { ttlMs: 20_000, topics: ['keeper_costs', 'model_metrics', 'keeper_turn_complete', 'cost'], reason },
+      ),
+      resourceCache.fetch<KeeperEfficiencyPayload>(
+        effKey,
+        (signal) => apiGet<KeeperEfficiencyPayload>('/api/v1/keeper-efficiency', {
+          signal,
+          decode: decodeKeeperEfficiencyPayload,
+        }),
+        { ttlMs: 60_000, topics: ['keeper_efficiency', 'model_metrics', 'keeper_turn_complete', 'cost'], reason },
+      ),
     ]
-    if (!isAdminLockedForSession('admin', curSession)) {
+    if (canAccessAdmin(curSession)) {
       jobs.push(
         resourceCache.fetch<LaneRunsResponse>(
           exactRunsKey,
@@ -171,52 +203,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           { ttlMs: 20_000, topics: ['exact_lane_runs', 'verification_requests'], reason },
         ),
       )
-    }
-    if (singleLocal) {
-      jobs.push(
-        resourceCache.fetch<ModelsMetricsPayload>(
-          modelsKey,
-          (signal) => apiGet<ModelsMetricsPayload>(
-            `/api/v1/models/metrics?window=${params.windowMinutes}&bucket_min=${params.bucketMinutes}`,
-            { signal, decode: decodeModelsMetricsPayload },
-          ),
-          { ttlMs: 20_000, topics: ['model_metrics', 'telemetry'], reason },
-        ),
-        resourceCache.fetch<ProviderUsageHistoryResponse>(
-          historyKey,
-          (signal) => loadProviderUsageHistory(providerDays, signal),
-          { ttlMs: 30_000, topics: ['provider_usage', 'runtime_resolved'], reason },
-        ),
-        resourceCache.fetch<ToolMetricsSeriesPayload>(
-          toolSeriesKey,
-          (signal) => apiGet<ToolMetricsSeriesPayload>(
-            `/api/v1/tool-metrics/series?since_hours=${params.sinceHours}&bucket=${params.bucket}&utc_offset_min=${utcOffsetMin}`,
-            { signal, decode: decodeToolMetricsSeriesPayload },
-          ),
-          { ttlMs: 20_000, topics: ['tool_metrics', 'telemetry'], reason },
-        ),
-        // Server enforces keeper_costs_max_window_minutes = 1440 (rejects >1440 with HTTP 400)
-        resourceCache.fetch<KeeperCostsPayload>(
-          costsKey,
-          (signal) => apiGet<KeeperCostsPayload>('/api/v1/dashboard/keeper-costs?window=1440', {
-            signal,
-            decode: decodeKeeperCostsPayload,
-          }),
-          { ttlMs: 20_000, topics: ['keeper_costs', 'model_metrics', 'keeper_turn_complete', 'cost'], reason },
-        ),
-      )
-      if (canUseSingleUserTokenRead(curSession)) {
-        jobs.push(
-          resourceCache.fetch<KeeperEfficiencyPayload>(
-            effKey,
-            (signal) => apiGet<KeeperEfficiencyPayload>('/api/v1/keeper-efficiency', {
-              signal,
-              decode: decodeKeeperEfficiencyPayload,
-            }),
-            { ttlMs: 60_000, topics: ['keeper_efficiency', 'model_metrics', 'keeper_turn_complete', 'cost'], reason },
-          ),
-        )
-      }
     }
     return Promise.all(jobs).then(() => {
       if (isEpochCurrent(startEpoch)) markViewSynced()
@@ -228,7 +214,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     setLiveMetrics(null)
     setStreamError(null)
     void loadSnapshots('mount')
-  }, [win, epoch, session.kind, isSingleUser, adminLocked, canTokenRead])
+  }, [win, epoch, session.kind, canReadMember, adminLocked])
 
   // Strict 2+1 SSE invariant (#26 SRE #3):
   // Acquire single view-scoped SSE ONLY on '24h' once observer x-masc-sse-instance-id is populated.
@@ -306,19 +292,19 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
       unsubResync()
       if (debounceTimerRef.current !== null) clearTimeout(debounceTimerRef.current)
     }
-  }, [win, epoch, session.kind, isSingleUser, adminLocked, canTokenRead])
+  }, [win, epoch, session.kind, canReadMember, adminLocked])
 
-  const effectiveModels = !isSingleUser
+  const effectiveModels = !canReadMember
     ? null
     : (win === '24h' && sseInstanceId && liveMetrics)
       ? liveMetrics
       : (modelsObs.kind === 'value' ? modelsObs.data : null)
-  const live = isSingleUser && win === '24h' && sseInstanceId !== null && streamLive
-  const snapshotError = isSingleUser
+  const live = canReadMember && win === '24h' && sseInstanceId !== null && streamLive
+  const snapshotError = canReadMember
     ? (streamError ?? (!effectiveModels ? snapshotUnavailableReason(modelsObs) : null))
     : null
   const modelsWindowLabel = win === '30d' ? '7d 상한' : win
-  const seriesSource = !isSingleUser ? tCommon('hostMetricsUnbridged')
+  const seriesSource = !canReadMember ? '○ MEMBER ONLY'
     : live ? '● LIVE SSE (models/metrics/stream)'
     : streamError ? `○ STREAM ERROR (${streamError})`
     : snapshotError ? '○ UNAVAILABLE'
@@ -567,12 +553,6 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
           <${RefreshButton} onRefresh=${() => loadSnapshots('manual')} />
         </div>
       </header>
-
-      ${isMultiAccountSignedIn && html`
-        <div class="wka-card" data-testid="efficiency-mode-notice" role="status" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-          계정 서버에서는 API 캐시 통계와 Exact-Output 지표(관리자 전용)만 브리지됩니다. 모델·도구·Keeper 비용 시계열은 호스트 운영자 세션에서 제공됩니다.
-        </div>
-      `}
 
       ${streamDecodeError && html`
         <div class="ap-error" role="alert">실시간 모델 지표 디코드 오류: ${streamDecodeError}</div>

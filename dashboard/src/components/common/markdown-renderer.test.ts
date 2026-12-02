@@ -7,8 +7,8 @@ import { fireEvent, waitFor } from '@testing-library/preact'
 import {
   authSession,
   bumpSessionEpoch,
-  setSingleUserToken,
 } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { resourceCache } from '../../core/resource-cache'
 import {
   clearWorkspaceMediaCache,
@@ -25,12 +25,9 @@ const PNG_1X1 = Uint8Array.from(atob(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=',
 ), byte => byte.charCodeAt(0))
 
-const DEFAULT_AUTH_METHODS = Object.freeze({ google: false, github: false, dev_token: false })
-
 afterEach(() => {
   clearWorkspaceMediaCache()
   clearEmbedMetadataCache()
-  setSingleUserToken(null)
   authSession.value = { kind: 'probing' }
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
@@ -341,7 +338,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     }
     vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver)
 
-    setSingleUserToken('md-bearer-tok')
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const fetchMock = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(new Response(PNG_1X1, { status: 200, headers: { 'Content-Type': 'image/png' } }))
@@ -370,7 +367,8 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       })
       expect(fetchMock).toHaveBeenCalledTimes(1)
       expect(String(fetchMock.mock.calls[0]?.[0])).toBe(window.location.origin + path)
-      expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBe('Bearer md-bearer-tok')
+      expect(fetchMock.mock.calls[0]?.[1]?.credentials).toBe('same-origin')
+      expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('Authorization')).toBeNull()
 
       // Click retry -> 200 PNG -> hydrated blob URL + caption
       const retryBtn = container.querySelector<HTMLButtonElement>('.masc-media-retry')!
@@ -416,7 +414,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       revokeObjectURL: vi.fn(),
     }))
     vi.stubGlobal('IntersectionObserver', undefined)
-    setSingleUserToken('md-bearer-tok')
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const originalAnswers = [503, 200]
     const fetchMock = vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = String(input)
@@ -482,7 +480,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       revokeObjectURL: vi.fn(),
     }))
     vi.stubGlobal('IntersectionObserver', undefined)
-    setSingleUserToken('md-bearer-tok')
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const fetchMock = vi.fn<typeof globalThis.fetch>(async () =>
       new Response(PNG_1X1, { headers: { 'Content-Type': 'image/png' } }))
     vi.stubGlobal('fetch', fetchMock)
@@ -604,17 +602,8 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       })
       expect(fetchMock).toHaveBeenCalledTimes(0)
 
-      // Authenticated single-user admin: enriches all 3 wiki cards via ONE /api/v1/wiki fetch + 1 /api/v1/published-artifacts fetch
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        role: 'admin',
-        canTokenAdmin: true,
-        canTokenRead: true,
-        authMethods: DEFAULT_AUTH_METHODS,
-        workspaceId: 'default',
-      }
+      // Authenticated admin: enriches all 3 wiki cards via ONE /api/v1/wiki fetch + 1 /api/v1/published-artifacts fetch
+      authSession.value = makeSignedInSession({ role: 'admin' })
       act(() => {
         bumpSessionEpoch()
       })
@@ -652,18 +641,13 @@ describe('MarkdownContent workspace media & rich embeds', () => {
       }
       return Promise.resolve(new Response(null, { status: 404 }))
     }))
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'acc-1',
       email: 'member@example.com',
       displayName: 'Member',
       role: 'worker',
       csrfToken: 'csrf-tok-1',
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
 
     const container = document.createElement('div')
     document.body.append(container)
@@ -713,16 +697,7 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     act(() => {
       bumpSessionEpoch()
     })

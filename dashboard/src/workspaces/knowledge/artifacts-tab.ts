@@ -35,11 +35,10 @@ import {
 import type { PublishedArtifact } from '../../api/published-artifacts'
 import {
   authSession,
-  canReadPublishedArtifacts,
-  canUseSingleUserTokenAdmin,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
   isEpochCurrent,
-  isReadingSharedSource,
   sessionEpoch,
 } from '../../core/auth'
 import { currentRoute } from '../../routes/router'
@@ -174,10 +173,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const routeQuery = currentRoute.value.query
-  const isSingleUser = session.kind === 'single_user_local'
-  const canListArtifacts = canReadPublishedArtifacts(session)
-  const canManageArtifacts = canUseSingleUserTokenAdmin(session)
-  const canImportDraft = canManageArtifacts && !isReadingSharedSource(session)
+  const canListArtifacts = canAccessMemberWorkspace(session)
+  const canManageArtifacts = canAccessAdmin(session)
+  const canImportDraft = canManageArtifacts
   const [bundle, setBundle] = useState<ArtifactListBundle>({ artifacts: [], diagnostics: [] })
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -269,7 +267,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const loadChecks = useCallback(async () => {
     checksAbortRef.current?.abort()
     const curSession = authSession.peek()
-    if (!canUseSingleUserTokenAdmin(curSession)) {
+    if (!canAccessAdmin(curSession)) {
       setChecksList(null)
       return
     }
@@ -286,12 +284,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   const loadList = useCallback(async (reason: 'mount' | 'manual' = 'mount') => {
     const curSession = authSession.peek()
-    if (!canReadPublishedArtifacts(curSession)) {
+    if (!canAccessMemberWorkspace(curSession)) {
       setBundle({ artifacts: [], diagnostics: [] })
-      if (curSession.kind !== 'single_user_local') {
-        setSelectedId(null)
-        setDoc(null)
-      }
+      setSelectedId(null)
+      setDoc(null)
       setLoading(false)
       setLoadError(null)
       return
@@ -325,10 +321,10 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
 
   useEffect(() => {
     void loadList('mount')
-  }, [loadList, isSingleUser, canListArtifacts, epoch])
+  }, [loadList, canListArtifacts, epoch])
 
   const loadDocument = useCallback(async (id: string, revision: number | null, signal?: AbortSignal) => {
-    if (!canReadPublishedArtifacts(authSession.peek())) return
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     setDocError(null)
     const revQuery = revision !== null ? `?revision=${revision}` : ''
     const res = await apiGet<unknown>(`/api/v1/published-artifacts/${encodeURIComponent(id)}${revQuery}`, { signal })
@@ -380,15 +376,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     }
   }, [selectedId, selectedRevision, epoch, loadDocument])
 
-  // A shared source sends this screen no events, so a manual refresh reads the
-  // open document again with the list.
-  const refreshByHand = () => {
-    if (!isReadingSharedSource(authSession.peek()) || selectedId === null) return loadList('manual')
-    docAbortRef.current?.abort()
-    const ctrl = new AbortController()
-    docAbortRef.current = ctrl
-    return Promise.all([loadList('manual'), loadDocument(selectedId, selectedRevision, ctrl.signal)])
-  }
+  const refreshByHand = () => loadList('manual')
 
   const htmlDocKey = doc && doc.artifact.format === 'html'
     ? `${epoch}:${doc.artifact.id}:${doc.artifact.revision}:${doc.artifact.sha256}:${doc.content.length}`
@@ -429,7 +417,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   }, [checksList])
 
   const toggleCheck = useCallback(async (item: PublishedArtifactItem) => {
-    if (!canUseSingleUserTokenAdmin(authSession.peek()) || !checksList || !item.sha256) return
+    if (!canAccessAdmin(authSession.peek()) || !checksList || !item.sha256) return
     const state = resolveArtifactCheck(toPublishedArtifactWire(item), checksList)
     if (state.kind !== 'known') {
       pushShellToast(state.message, 'warning')
@@ -587,7 +575,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
   const runImportByAttachmentId = useCallback(
     async (attachmentId: string, explicitTitle?: string) => {
       const curSession = authSession.peek()
-      if (!canUseSingleUserTokenAdmin(curSession) || isReadingSharedSource(curSession)) return
+      if (!canAccessAdmin(curSession)) return
       const trimmedId = attachmentId.trim()
       if (!trimmedId) {
         setImportNotice({ kind: 'error', message: '가져올 첨부 ID(att_...)를 입력하거나 문서 파일을 선택하세요.' })
@@ -647,7 +635,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       input.value = ''
       if (!file) return
       const curSession = authSession.peek()
-      if (!canUseSingleUserTokenAdmin(curSession) || isReadingSharedSource(curSession)) return
+      if (!canAccessAdmin(curSession)) return
       setImportingDoc(true)
       setImportNotice(null)
       const uploaded = await uploadAttachment(file, {
@@ -805,9 +793,9 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
         />
       </div>
 
-      ${isSingleUser && !canListArtifacts && html`
+      ${!canListArtifacts && html`
         <div class="kn-notice kn-notice--info kn-inset" data-testid="artifacts-admin-locked" role="status">
-          아티팩트 목록 조회(<code>/api/v1/published-artifacts</code>)는 토큰 기반 관리자 권한이 필요합니다.
+          아티팩트 목록 조회(<code>/api/v1/published-artifacts</code>)는 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
         </div>
       `}
       ${loadError && html`<div class="kn-notice kn-notice--err kn-inset" role="alert">${loadError}</div>`}

@@ -19,6 +19,8 @@ import {
   apiGet,
   apiMutate,
   authSession,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
   extractObserverTopics,
   formatObserved,
@@ -52,7 +54,7 @@ import { formatDuration } from '../../lib/format-time'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import type { Result } from '../../lib/result'
 import type { KeeperRuntimeAssignmentRevision } from '../../types'
-import { currentRoute, isAdminLockedForSession } from '../../routes/router'
+import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   buildLaneUnifiedDiff,
@@ -102,7 +104,7 @@ const fusionStageText: ReadonlyMap<string, string> = new Map([
 ])
 
 function loadFusion(reason: 'mount' | 'manual' | 'sse') {
-  if (authSession.peek().kind !== 'single_user_local') return
+  if (!canAccessMemberWorkspace(authSession.peek())) return
   return resourceCache.fetch(
     FUSION_RUNS_KEY,
     (signal) => apiGet('/api/v1/dashboard/fusion-runs', { signal, decode: parseFusionRunsResponse }),
@@ -111,7 +113,7 @@ function loadFusion(reason: 'mount' | 'manual' | 'sse') {
 }
 
 function FusionRunSnapshot({ row, epoch }: { row: FusionRunRecord; epoch: number }) {
-  const current = sessionEpoch.value === epoch && authSession.value.kind === 'single_user_local'
+  const current = sessionEpoch.value === epoch && canAccessMemberWorkspace(authSession.value)
   const [read, setRead] = useState<Result<unknown, ApiError> | null>(null)
   useEffect(() => {
     if (!current) return
@@ -254,10 +256,10 @@ function statusPillStyle(status: string) {
 
 export function LanesTab(props: WorkspaceViewProps) {
   const session = authSession.value
-  const isSingleUser = session.kind === 'single_user_local'
-  const adminLocked = isAdminLockedForSession('admin', session)
-  const canAdminLocalConfig = isSingleUser && !adminLocked
-  const canLaunchFusion = isSingleUser && session.role !== 'player'
+  const canReadMember = canAccessMemberWorkspace(session)
+  const adminLocked = !canAccessAdmin(session)
+  const canAdminLocalConfig = !adminLocked
+  const canLaunchFusion = canReadMember
   const [mode, setMode] = useState<LanesMode>(() => resolveInitialMode(props.entityTab))
   const [probeFilter, setProbeFilter] = useState<'all' | 'active_lane' | 'outside_lane'>('all')
   const [laneConfigOpen, setLaneConfigOpen] = useState(false)
@@ -354,10 +356,7 @@ export function LanesTab(props: WorkspaceViewProps) {
     setBusy((action) => action === 'lane-preview' ? null : action)
   }
 
-  const hasLocalConfigAdmin = (): boolean => {
-    const cur = authSession.peek()
-    return cur.kind === 'single_user_local' && !isAdminLockedForSession('admin', cur)
-  }
+  const hasLocalConfigAdmin = (): boolean => canAccessAdmin(authSession.peek())
 
   const laneEditActiveRef = useRef(false)
   laneEditActiveRef.current = lanePreview !== null || laneEditor !== null || laneDeleteConfirm !== null
@@ -373,36 +372,32 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   const loadFailover = (forceProbe = false, reason: 'mount' | 'sse' | 'manual' = 'mount') => {
     const curSession = authSession.peek()
-    const singleLocal = curSession.kind === 'single_user_local'
-    const multiSignedIn = curSession.kind === 'multi_account_signed_in'
     if (reason !== 'sse') {
       sourceRead.current?.abort()
       discardLanePreview()
       setRawConfig(null)
       setSourceRevision(null)
     }
-    if (!singleLocal && !multiSignedIn) {
+    if (!canAccessMemberWorkspace(curSession)) {
       setBanner((previous) => previous?.kind === 'lane-source-error' ? null : previous)
       return
     }
     const startEpoch = currentSessionEpoch()
-    const jobs: Promise<unknown>[] = [loadResolved(reason)]
-    if (singleLocal) {
-      jobs.push(
-        resourceCache.fetch<RuntimeProbePayload>(
-          'runtime:probe',
-          (signal) => apiGet<RuntimeProbePayload>(
-            `/api/v1/dashboard/runtime-probe${forceProbe ? '?force=true' : ''}`,
-            { signal, decode: decodeRuntimeProbePayload },
-          ),
-          { ttlMs: 20_000, topics: ['runtime_probe'], reason: forceProbe ? 'manual' : reason },
+    const jobs: Promise<unknown>[] = [
+      loadResolved(reason),
+      resourceCache.fetch<RuntimeProbePayload>(
+        'runtime:probe',
+        (signal) => apiGet<RuntimeProbePayload>(
+          `/api/v1/dashboard/runtime-probe${forceProbe ? '?force=true' : ''}`,
+          { signal, decode: decodeRuntimeProbePayload },
         ),
-      )
-    }
+        { ttlMs: 20_000, topics: ['runtime_probe'], reason: forceProbe ? 'manual' : reason },
+      ),
+    ]
     void Promise.all(jobs).then(() => {
       if (isEpochCurrent(startEpoch)) markViewSynced()
     })
-    if (!singleLocal || isAdminLockedForSession('admin', curSession)) {
+    if (!canAccessAdmin(curSession)) {
       setBanner((previous) => previous?.kind === 'lane-source-error' ? null : previous)
       return
     }
@@ -447,7 +442,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   }
 
   const loadExact = (reason: 'mount' | 'sse' | 'manual' = 'mount') => {
-    if (isAdminLockedForSession('admin', authSession.peek())) return
+    if (!canAccessAdmin(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     const query = {
       limit: 50,
@@ -501,7 +496,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   useEffect(() => {
     if (mode === 'failover') loadFailover(false, 'mount')
     else if (mode === 'exact') loadExact('mount')
-  }, [mode, runKindFilter, currentCursor, epoch, session.kind, adminLocked])
+  }, [mode, runKindFilter, currentCursor, epoch, session.kind, canReadMember, adminLocked])
 
   useEffect(() => {
     if (observedSourceGeneration.current === sourceGeneration) return
@@ -547,10 +542,10 @@ export function LanesTab(props: WorkspaceViewProps) {
       unsubscribeReconnect()
       unsubscribeResync()
     }
-  }, [mode, runKindFilter, currentCursor, epoch, session.kind, adminLocked])
+  }, [mode, runKindFilter, currentCursor, epoch, session.kind, canReadMember, adminLocked])
 
   useEffect(() => {
-    if (mode !== 'fusion' || !isSingleUser) return
+    if (mode !== 'fusion' || !canReadMember) return
     let disposed = false
     const unsubscribeFrames = subscribeObserverFrames((frame) => {
       if (extractObserverTopics(frame).includes(FUSION_RUNS_TOPIC)) void loadFusion('sse')
@@ -575,7 +570,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       unsubscribeConnection()
       unsubscribeResync()
     }
-  }, [mode, epoch, isSingleUser])
+  }, [mode, epoch, canReadMember])
 
   const resolvedData = resolvedObs.kind === 'value' ? resolvedObs.data : null
   const probeData = probeObs.kind === 'value' ? probeObs.data : null
@@ -1057,7 +1052,7 @@ export function LanesTab(props: WorkspaceViewProps) {
       render: () => html`<div class="dtable-absent">상세 페이로드 불러오는 중…</div>`,
     })
     const res = await loadLaneRun(row.runId, ctrl.signal)
-    if (ctrl.signal.aborted || isAdminLockedForSession('admin', authSession.peek())) return
+    if (ctrl.signal.aborted || !canAccessAdmin(authSession.peek())) return
     // A failed detail read keeps the listing row: its status and completion
     // gap are decoded already; only the payloads are missing.
     const record = res.ok ? res.value : null
@@ -1133,7 +1128,7 @@ export function LanesTab(props: WorkspaceViewProps) {
   }
 
   const handleInspectFusionRun = (row: FusionRunRecord) => {
-    if (authSession.peek().kind !== 'single_user_local') return
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     inspectRequest.current?.abort()
     props.onInspect({
       title: `Fusion · ${row.preset}`,
@@ -1145,8 +1140,7 @@ export function LanesTab(props: WorkspaceViewProps) {
 
   const handleLaunchFusion = async (ev: Event) => {
     ev.preventDefault()
-    const curSession = authSession.peek()
-    if (curSession.kind !== 'single_user_local' || curSession.role === 'player') return
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     if (!fusionKeeper.trim() || !fusionPrompt.trim()) return
     const startEpoch = currentSessionEpoch()
     const targetKeeper = fusionKeeper.trim()
@@ -1274,7 +1268,7 @@ export function LanesTab(props: WorkspaceViewProps) {
               Fusion
             </button>
           </div>
-          ${mode === 'failover' && isSingleUser && html`
+          ${mode === 'failover' && canReadMember && html`
             <button type="button" class="btn-ghost" onClick=${() => loadFailover(true, 'manual')}>
               강제 프로브
             </button>
@@ -1295,11 +1289,11 @@ export function LanesTab(props: WorkspaceViewProps) {
 
       ${mode === 'failover' && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-4)', minWidth: 0 }}>
-          ${(resolvedObs.kind === 'failed' || (isSingleUser && probeObs.kind === 'failed')) && html`
+          ${(resolvedObs.kind === 'failed' || (canReadMember && probeObs.kind === 'failed')) && html`
             <div class="ap-error" role="alert">
               ${resolvedObs.kind === 'failed' ? `런타임 레인 조회 실패: ${resolvedObs.error.message}` : ''}
-              ${resolvedObs.kind === 'failed' && isSingleUser && probeObs.kind === 'failed' ? ' · ' : ''}
-              ${isSingleUser && probeObs.kind === 'failed' ? `런타임 프로브 조회 실패: ${probeObs.error.message}` : ''}
+              ${resolvedObs.kind === 'failed' && canReadMember && probeObs.kind === 'failed' ? ' · ' : ''}
+              ${canReadMember && probeObs.kind === 'failed' ? `런타임 프로브 조회 실패: ${probeObs.error.message}` : ''}
             </div>
           `}
           ${resolvedData?.provider_admission && resolvedData.provider_admission.length > 0 && html`
@@ -1345,7 +1339,7 @@ export function LanesTab(props: WorkspaceViewProps) {
               <div class=${`ov-kpi-v ${probeObs.kind === 'failed' || resolvedObs.kind === 'failed' ? 'bad' : probeObs.kind === 'value' ? (activeFailed > 0 ? 'bad' : 'ok') : ''}`}>
                 ${probeObs.kind === 'value'
                   ? `${probePartition.active.length} (${activeFailed})`
-                  : isSingleUser
+                  : canReadMember
                     ? formatObserved(probeObs)
                     : '—'}
               </div>
@@ -1355,7 +1349,7 @@ export function LanesTab(props: WorkspaceViewProps) {
               <div class=${`ov-kpi-v ${probeObs.kind === 'failed' ? 'bad' : probeObs.kind === 'value' && outsideFailed > 0 ? 'warn' : ''}`}>
                 ${probeObs.kind === 'value'
                   ? `${probePartition.outside.length} (${outsideFailed})`
-                  : isSingleUser
+                  : canReadMember
                     ? formatObserved(probeObs)
                     : '—'}
               </div>
@@ -1391,9 +1385,7 @@ export function LanesTab(props: WorkspaceViewProps) {
             ${effectiveLaneConfigOpen && !canAdminLocalConfig && html`
               <div class="ap-disclosure-body" data-testid="lane-config-body">
                 <div class="dtable-absent" data-testid="lane-config-admin-locked" role="status">
-                  ${isSingleUser
-                    ? '라우팅 및 레인 설정 편집은 관리자 전용입니다.'
-                    : '라우팅 및 runtime.toml 편집은 호스트 운영자 세션에서만 제공됩니다.'}
+                  라우팅 및 레인 설정 편집은 관리자 전용입니다.
                 </div>
               </div>
             `}
@@ -2032,8 +2024,8 @@ export function LanesTab(props: WorkspaceViewProps) {
                 ariaLabel="런타임 프로브 목록"
                 getItemKey=${(r: ProbePartitionRow) => `${r.scopeBand}:${r.runtime_id}`}
                 empty=${html`
-                  ${!isSingleUser
-                    ? html`<div class="dtable-absent" data-testid="failover-probes-mode-notice" style=${{ padding: 'var(--sp-4)' }}>런타임 프로브(/api/v1/dashboard/runtime-probe)는 호스트 운영자 세션에서 제공됩니다.</div>`
+                  ${!canReadMember
+                    ? html`<div class="dtable-absent" data-testid="failover-probes-mode-notice" style=${{ padding: 'var(--sp-4)' }}>워크스페이스 구성원(Admin/Worker)만 런타임 프로브를 조회할 수 있습니다.</div>`
                     : probeObs.kind === 'failed'
                     ? html`<div class="ap-error" role="alert" style=${{ margin: 'var(--sp-3)' }}>런타임 프로브 조회 실패: ${probeObs.error.message}</div>`
                     : html`
@@ -2201,13 +2193,13 @@ export function LanesTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${mode === 'fusion' && !isSingleUser && html`
+      ${mode === 'fusion' && !canReadMember && html`
         <div class="wka-card" data-testid="fusion-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          Fusion 실행 이력 및 실행 요청(<span class="mono">/api/v1/dashboard/fusion-runs</span>)은 호스트 운영자 세션에서만 제공됩니다.
+          워크스페이스 구성원(Admin/Worker)만 Fusion 실행 이력 및 실행 요청을 사용할 수 있습니다.
         </div>
       `}
 
-      ${mode === 'fusion' && isSingleUser && html`
+      ${mode === 'fusion' && canReadMember && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
           ${canLaunchFusion && fusionModalOpen && html`
             <form

@@ -3,17 +3,16 @@
 import { html } from 'htm/preact'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, setSingleUserToken, type AuthSession } from '../../core/auth'
+import { authSession, bumpSessionEpoch, type AuthSession } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { clearWorkspaceMediaCache } from '../../lib/workspace-media-cache'
 import { resetRouterForTests } from '../../routes/router'
+import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { ArtifactsTab } from './artifacts-tab'
 
 const PNG_1X1 = Uint8Array.from(atob(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lXcAAAAASUVORK5CYII=',
 ), byte => byte.charCodeAt(0))
-
-const DEFAULT_AUTH_METHODS = Object.freeze({ google: false, github: false, dev_token: false })
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -40,81 +39,59 @@ function makeArtifactSummary(id: string, title: string, format: 'html' | 'markdo
 beforeEach(() => {
   resourceCache.clearAll()
   clearWorkspaceMediaCache()
-  setSingleUserToken('artifact-admin-token')
-  authSession.value = {
-    kind: 'single_user_local',
-    mode: 'single_user',
-    tokenPresent: true,
-    role: 'admin',
-    canTokenAdmin: true,
-    canTokenRead: true,
-    authMethods: DEFAULT_AUTH_METHODS,
-    workspaceId: 'default',
-  }
+  authSession.value = makeSignedInSession({ role: 'admin' })
 })
 
 afterEach(() => {
   cleanup()
   resourceCache.clearAll()
   clearWorkspaceMediaCache()
-  setSingleUserToken(null)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
-describe('ArtifactsTab reading a shared source', () => {
-  it('reads the open document again on a manual refresh, and says why when it cannot', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acct-member',
-      email: null,
-      displayName: 'member',
-      role: 'worker',
-      csrfToken: 'csrf',
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: true,
-    }
+describe('ArtifactsTab RBAC access control', () => {
+  it('allows Worker members to list/read artifacts and denies Player with zero fetches', async () => {
     const artId = `artifact-${'4'.repeat(32)}`
-    // null is what the source answers once it no longer shares the artifact.
-    let content: string | null = 'Read at open'
+    const seenUrls: string[] = []
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>((input) => {
       const url = String(input)
+      seenUrls.push(url)
       if (url.endsWith('/api/v1/published-artifacts')) {
         return Promise.resolve(jsonResponse({ artifacts: [makeArtifactSummary(artId, 'Report', 'markdown')], diagnostics: [] }))
       }
       if (url.endsWith(`/api/v1/published-artifacts/${artId}`)) {
-        return Promise.resolve(content === null
-          ? jsonResponse({ error: 'not_found' }, 404)
-          : jsonResponse({ artifact: makeArtifactSummary(artId, 'Report', 'markdown'), content, revisions: [] }))
+        return Promise.resolve(jsonResponse({ artifact: makeArtifactSummary(artId, 'Report', 'markdown'), content: 'Worker readable body', revisions: [] }))
       }
       return Promise.resolve(new Response(null, { status: 404 }))
     }))
 
+    // Worker can list & read published artifacts
+    authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-member', displayName: 'member' })
     const view = render(html`
       <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
     `)
-    await waitFor(() => expect(view.container.textContent).toContain('Read at open'))
+    await waitFor(() => expect(view.container.textContent).toContain('Worker readable body'))
 
-    content = 'Changed at the source'
-    view.container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
-    await waitFor(() => expect(view.container.textContent).toContain('Changed at the source'))
-
-    // The source stops sharing it: the read fails, and the document stays with the reason.
-    content = null
-    view.container.querySelector<HTMLButtonElement>('.refresh-btn')!.click()
-    await waitFor(() => expect(view.queryByRole('alert')?.textContent).toBe('not_found'))
-    expect(view.container.textContent).toContain('Changed at the source')
+    // Player is denied with zero fetches
+    cleanup()
+    resourceCache.clearAll()
+    seenUrls.length = 0
+    authSession.value = makePlayerSession()
+    const playerView = render(html`
+      <${ArtifactsTab} subroute="artifacts" entityId=${artId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+    await waitFor(() => expect(playerView.queryByTestId('artifacts-admin-locked')).not.toBeNull())
+    expect(seenUrls).toEqual([])
   })
 })
 
 describe('ArtifactsTab sandboxed HTML media hydration', () => {
-  it('gates srcDoc until workspace media resolves, keeps sandbox="", preserves DOCTYPE, and sends Bearer auth', async () => {
+  it('gates srcDoc until workspace media resolves, keeps sandbox="", preserves DOCTYPE, and uses same-origin cookie auth', async () => {
     const artId = `artifact-${'1'.repeat(32)}`
     const mediaPath = `/api/v1/media/${'b'.repeat(64)}`
     let resolveMedia!: (res: Response) => void
-    let mediaHeaders: HeadersInit | undefined
+    let mediaInit: RequestInit | undefined
 
     const fetchMock = vi.fn<typeof globalThis.fetch>((input, init) => {
       const url = String(input)
@@ -132,7 +109,7 @@ describe('ArtifactsTab sandboxed HTML media hydration', () => {
         }))
       }
       if (url.endsWith(mediaPath)) {
-        mediaHeaders = init?.headers
+        mediaInit = init
         return new Promise<Response>((resolve) => { resolveMedia = resolve })
       }
       return Promise.resolve(new Response(null, { status: 404 }))
@@ -148,7 +125,8 @@ describe('ArtifactsTab sandboxed HTML media hydration', () => {
       expect(view.queryByTestId('artifact-media-hydrating')).not.toBeNull()
     })
     expect(view.container.querySelector('iframe.kn-artifact-frame')).toBeNull()
-    expect(new Headers(mediaHeaders).get('Authorization')).toBe('Bearer artifact-admin-token')
+    expect(mediaInit?.credentials).toBe('same-origin')
+    expect(new Headers(mediaInit?.headers).get('Authorization')).toBeNull()
 
     // Resolve media fetch -> iframe mounts with strict sandbox="" and inline data: URI
     resolveMedia(new Response(PNG_1X1, { status: 200, headers: { 'Content-Type': 'image/png' } }))
@@ -463,53 +441,12 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
 })
 
 describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
-  it('fires zero /published-artifact-checks requests and hides checks, Draft edit, and Import across multi_account admin/worker/shared-source', async () => {
+  it('fires zero /published-artifact-checks requests and hides checks, Draft edit, and Import for worker sessions', async () => {
     const mdId = `artifact-${'5'.repeat(32)}`
     const sessions: readonly { readonly label: string; readonly session: AuthSession }[] = [
       {
-        label: 'multi_account admin (own)',
-        session: {
-          kind: 'multi_account_signed_in',
-          mode: 'multi_account',
-          accountId: 'acct-admin',
-          email: null,
-          displayName: 'admin',
-          role: 'admin',
-          csrfToken: 'csrf-a',
-          authMethods: DEFAULT_AUTH_METHODS,
-          workspaceId: 'default',
-          readsSharedSource: false,
-        },
-      },
-      {
-        label: 'multi_account worker (own)',
-        session: {
-          kind: 'multi_account_signed_in',
-          mode: 'multi_account',
-          accountId: 'acct-worker',
-          email: null,
-          displayName: 'worker',
-          role: 'worker',
-          csrfToken: 'csrf-w',
-          authMethods: DEFAULT_AUTH_METHODS,
-          workspaceId: 'default',
-          readsSharedSource: false,
-        },
-      },
-      {
-        label: 'multi_account worker (shared source)',
-        session: {
-          kind: 'multi_account_signed_in',
-          mode: 'multi_account',
-          accountId: 'acct-shared',
-          email: null,
-          displayName: 'shared',
-          role: 'worker',
-          csrfToken: 'csrf-s',
-          authMethods: DEFAULT_AUTH_METHODS,
-          workspaceId: 'default',
-          readsSharedSource: true,
-        },
+        label: 'worker session',
+        session: makeSignedInSession({ accountId: 'acct-worker', displayName: 'worker', role: 'worker' }),
       },
     ]
 
@@ -556,39 +493,11 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
     }
   })
 
-  it('fires zero artifact/check/draft fetches for single_user_local worker, player, and canTokenAdmin=false', async () => {
+  it('fires zero artifact/check/draft fetches for player and signed-out sessions', async () => {
     const mdId = `artifact-${'6'.repeat(32)}`
     const restrictedSessions: readonly AuthSession[] = [
-      {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        role: 'worker',
-        canTokenAdmin: false,
-        canTokenRead: true,
-        authMethods: DEFAULT_AUTH_METHODS,
-        workspaceId: 'default',
-      },
-      {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        role: 'player',
-        canTokenAdmin: false,
-        canTokenRead: false,
-        authMethods: DEFAULT_AUTH_METHODS,
-        workspaceId: 'default',
-      },
-      {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: false,
-        role: 'admin',
-        canTokenAdmin: false,
-        canTokenRead: false,
-        authMethods: DEFAULT_AUTH_METHODS,
-        workspaceId: 'default',
-      },
+      makePlayerSession(),
+      makeSignedOutSession(),
     ]
 
     for (const s of restrictedSessions) {
@@ -611,7 +520,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
     }
   })
 
-  it('clears editingDraftIds immediately when canUseSingleUserTokenAdmin becomes false', async () => {
+  it('clears editingDraftIds immediately when admin capability drops to worker', async () => {
     const mdId = `artifact-${'7'.repeat(32)}`
     const blockId = '01950000-0000-7000-8000-000000000077'
     const genId = '01950000-0000-7000-8000-000000000078'
@@ -677,18 +586,7 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
     })
 
     // Downgrade session -> editingDraftIds cleared & ArtifactDraftEditor unmounted immediately
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acct-admin',
-      email: null,
-      displayName: 'admin',
-      role: 'admin',
-      csrfToken: 'csrf',
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    authSession.value = makeSignedInSession({ accountId: 'acct-worker', displayName: 'worker', role: 'worker' })
     await waitFor(() => {
       expect(view.queryByTestId('artifact-draft-editor')).toBeNull()
       expect(view.queryByTestId('artifact-open-draft-btn')).toBeNull()

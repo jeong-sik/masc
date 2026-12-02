@@ -8,6 +8,7 @@ import { html } from 'htm/preact'
 import { cleanup, fireEvent, render } from '@testing-library/preact'
 import { observedLoading, observedValue, resourceCache } from '../../core/resource-cache'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { resetShellStateForTests } from '../../shell/shell-state'
@@ -130,13 +131,7 @@ describe('Keeper runtime account', () => {
     resetPortraitCacheForTests()
     resetShellStateForTests()
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
   })
 
   afterEach(() => {
@@ -199,36 +194,19 @@ describe('Keeper runtime account', () => {
     const alpha = keeper('alpha', READ_RUNTIME)
     await loadSetupInventory('mount')
     expect(rosterRowText([alpha], 'alpha')).toContain(EMAIL)
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      canTokenAdmin: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'worker' })
     // The cached read is still there; only the session decides it is not shown.
     expect(resourceCache.peek(SETUP_INVENTORY_KEY)?.kind).toBe('value')
     expect(rosterRowText([alpha], 'alpha')).not.toContain(EMAIL)
     expect(headerRuntimeRow(alpha)).toBe(READ_RUNTIME)
   })
 
-  it('does not read the inventory for a multi-account session', async () => {
+  it('does not read the inventory for a Worker or Player session', async () => {
     const fetchMock = stubInventoryFetch()
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'user-1',
-      email: null,
-      displayName: 'user-1',
-      role: 'admin',
-      csrfToken: 'csrf-1',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
-    const read = await loadSetupInventory('mount')
-    expect(read.kind).toBe('absent')
+    authSession.value = makeSignedInSession({ accountId: 'user-1', role: 'worker' })
+    expect((await loadSetupInventory('mount')).kind).toBe('absent')
+    authSession.value = makePlayerSession()
+    expect((await loadSetupInventory('mount')).kind).toBe('absent')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 })

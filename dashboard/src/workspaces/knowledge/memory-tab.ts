@@ -17,8 +17,13 @@ import { html } from 'htm/preact'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useCallback, useEffect, useMemo, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
-import { authSession, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { isAdminLockedForSession } from '../../routes/router'
+import {
+  authSession,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
+  isEpochCurrent,
+  sessionEpoch,
+} from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedValue, resourceCache } from '../../core/resource-cache'
@@ -95,6 +100,7 @@ interface WorldMemoryBundle {
 }
 
 function loadWorld(reason: 'mount' | 'manual') {
+  if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch<WorldMemoryBundle>(
     WORLD_KEY,
     async (signal) => {
@@ -112,7 +118,7 @@ function loadWorld(reason: 'mount' | 'manual') {
       if (
         world.ok
         || (world.error.kind !== 'not_found' && world.error.status !== 404)
-        || authSession.peek().kind !== 'single_user_local'
+        || !canAccessMemberWorkspace(authSession.peek())
       ) return world
       return apiGet('/api/v1/dashboard/workspace-memory-inventory', {
         signal,
@@ -131,6 +137,7 @@ function loadWorld(reason: 'mount' | 'manual') {
 }
 
 function loadMemoryDiff(win: TimeWindow, reason: 'mount' | 'manual') {
+  if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch<WorldDiffViewModel>(
     memoryDiffKey(win),
     (signal) => apiGetV2(buildWorldMemoryDiffUrl(win), {
@@ -148,7 +155,8 @@ function loadMemoryDiff(win: TimeWindow, reason: 'mount' | 'manual') {
 
 export function MemoryTab(_props: WorkspaceViewProps) {
   const session = authSession.value
-  const canAdminRecovery = session.kind === 'single_user_local' && !isAdminLockedForSession('admin', session)
+  const canReadMember = canAccessMemberWorkspace(session)
+  const canAdminRecovery = canAccessAdmin(session)
   const activeWin: TimeWindow = timeWindow.value
   const epoch = sessionEpoch.value
   const worldObs = resourceCache.observe<WorldMemoryBundle>(WORLD_KEY).value
@@ -183,7 +191,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [actFeedback, setActFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
 
   useEffect(() => {
-    void loadWorld('mount')
+    if (canReadMember) void loadWorld('mount')
     setActBusy(null)
     setActFeedback(null)
     setActKeeper(null)
@@ -191,11 +199,11 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     setFocusClaimReq(null)
     setMemorySelection({ claimId: null, dated: null })
     setChronologyView('list')
-  }, [epoch])
+  }, [epoch, canReadMember])
   useEffect(() => {
     setBrushRange(null)
-    void loadMemoryDiff(activeWin, 'mount')
-  }, [activeWin, epoch])
+    if (canReadMember) void loadMemoryDiff(activeWin, 'mount')
+  }, [activeWin, epoch, canReadMember])
   useEffect(() => {
     if (worldObs.kind === 'value' && !worldObs.stale
         && diffObs.kind === 'value' && !diffObs.stale) markViewSynced()
@@ -212,8 +220,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     kind: RecoveryActKind,
     override?: { observed?: string; turnLog?: string; line?: number; store?: string; at?: number; offset?: number },
   ) => {
-    const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessAdmin(authSession.peek())) return
     if (!isEpochCurrent(epoch)) return
     const payloadRes = buildMemoryRecoveryPayload({
       action: kind,
@@ -499,7 +506,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               </button>
             </div>
           `
-        : html`<span class="dtable-absent" data-testid="memory-recovery-admin-locked">호스트 관리자 전용</span>`,
+        : html`<span class="dtable-absent" data-testid="memory-recovery-admin-locked">관리자 전용</span>`,
     },
   ], [actBusy, epoch, canAdminRecovery])
 

@@ -9,6 +9,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { KnowledgeWorkspace, preloadKnowledgeSubroute } from './index'
 
 function jsonResponse(body: unknown): Response {
@@ -37,15 +38,7 @@ describe('WikiTab body links', () => {
 
   beforeEach(() => {
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
     resourceCache.clearAll()
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
@@ -455,29 +448,13 @@ describe('WikiTab body links', () => {
     expect(container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')?.value).toBe('')
   })
 
-  it('hides attachment upload controls and blocks paste/drop uploads in Multi-Account Admin (0x 404) while keeping CAS Markdown editing & WikiEmbedPicker active', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acc-admin',
-      email: 'admin@example.com',
-      displayName: 'Admin',
-      role: 'admin',
-      csrfToken: 'csrf-ma-admin',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+  it('enables attachment upload controls alongside CAS Markdown editing & WikiEmbedPicker for Admin', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'acc-admin', email: 'admin@example.com', displayName: 'Admin', role: 'admin', csrfToken: 'csrf-ma-admin' })
 
-    const calledUrls: string[] = []
     let putCalled = false
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
-      calledUrls.push(`${method} ${url}`)
-      if (url.startsWith('/api/v1/attachments')) {
-        return Promise.resolve(new Response(JSON.stringify({ error: 'not_bridged' }), { status: 404 }))
-      }
       if (url.startsWith('/api/v1/wiki?')) {
         return Promise.resolve(jsonResponse({
           schema_version: 1,
@@ -527,31 +504,15 @@ describe('WikiTab body links', () => {
     act(() => editBtn!.click())
     await settle()
 
-    // Attachment upload UI is hidden in Multi-Account Admin (POST /api/v1/attachments is unbridged)
-    expect(container.querySelector('[data-testid="wiki-editor-upload-btn"]')).toBeNull()
-    expect(container.querySelector('[data-testid="wiki-editor-file-input"]')).toBeNull()
-    expect(container.querySelector('[data-testid="upload-queue-panel"]')).toBeNull()
-    // WikiEmbedPicker & EditorFormatBar remain active
+    // Attachment upload UI, WikiEmbedPicker & EditorFormatBar are all available for Admin
+    expect(container.querySelector('[data-testid="wiki-editor-upload-btn"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="wiki-editor-file-input"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="wiki-embed-picker-trigger"]')).not.toBeNull()
 
-    // Pasting/dropping a file must not fire POST /api/v1/attachments
+    // CAS Markdown PUT save works for Admin
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea[aria-label="Markdown 본문 편집기"]')!
-    const dropzone = container.querySelector<HTMLElement>('[data-testid="wiki-editor-dropzone"]')!
-    const pngFile = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'clip.png', { type: 'image/png' })
-    const pasteEv = new Event('paste', { bubbles: true, cancelable: true }) as Event & { clipboardData: unknown }
-    Object.defineProperty(pasteEv, 'clipboardData', { value: { files: [pngFile], items: [{ kind: 'file', getAsFile: () => pngFile }] } })
-    const dropEv = new Event('drop', { bubbles: true, cancelable: true }) as Event & { dataTransfer: unknown }
-    Object.defineProperty(dropEv, 'dataTransfer', { value: { files: [pngFile], types: ['Files'] } })
     act(() => {
-      textarea.dispatchEvent(pasteEv)
-      dropzone.dispatchEvent(dropEv)
-    })
-    await settle()
-    expect(calledUrls.some((u) => u.includes('/api/v1/attachments'))).toBe(false)
-
-    // CAS Markdown PUT save still works for Multi-Account Admin
-    act(() => {
-      textarea.value = 'Updated in MA Admin'
+      textarea.value = 'Updated in Admin'
       textarea.dispatchEvent(new Event('input', { bubbles: true }))
     })
     await settle()
@@ -561,37 +522,20 @@ describe('WikiTab body links', () => {
     act(() => saveBtn!.click())
     await settle()
     expect(putCalled).toBe(true)
-    expect(calledUrls.some((u) => u.includes('/api/v1/attachments'))).toBe(false)
   })
 })
 
-describe('Knowledge reading a shared source', () => {
+describe('Knowledge unified RBAC (Wiki & Memory)', () => {
   let container: HTMLDivElement
   const origFetch = globalThis.fetch
   const requested: string[] = []
-  const pageABody = 'See [B](page-b.md) and [gone](page-gone.md).'
-  // What the source answers for page-a: a body, or null for a page it no longer shares.
-  let sourcePageABody: string | null = pageABody
 
   beforeAll(async () => {
-    await preloadKnowledgeSubroute('wiki')
+    await Promise.all([preloadKnowledgeSubroute('wiki'), preloadKnowledgeSubroute('memory')])
   })
 
   beforeEach(() => {
     resetAuthStateForTests()
-    // An account admin: the editor stays closed because of the source, not the role.
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acct-admin',
-      email: null,
-      displayName: 'admin',
-      role: 'admin',
-      csrfToken: 'csrf',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: true,
-    }
     resetObserverStateForTests()
     resourceCache.clearAll()
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
@@ -600,33 +544,70 @@ describe('Knowledge reading a shared source', () => {
     document.body.appendChild(container)
     window.history.replaceState(null, '', '#/knowledge/wiki')
     requested.length = 0
-    sourcePageABody = pageABody
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
       requested.push(url)
       if (url.startsWith('/api/v1/wiki?')) {
-        const tag = new URL(url, 'http://dashboard').searchParams.get('tag')
-        // The columns the shared routes send, and no others (RFC 3.3).
-        const rows = [
-          { slug: 'page-a', title: 'Page A', summary: '', revision: 2, tags: ['x'] },
-          { slug: 'page-b', title: 'Page B', summary: 'The second page', revision: 1, tags: [] as string[] },
-        ]
-        return Promise.resolve(jsonResponse(sharedEnvelope({
-          pages: tag === null ? rows : rows.filter((row) => row.tags.includes(tag)),
-          tags: [{ tag: 'x', count: 1 }],
-        })))
+        return Promise.resolve(jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1732430000,
+          data: {
+            pages_total: 1,
+            pages: [{ slug: 'page-a', title: 'Page A', summary: 'Summary A', source: 'observation', revision: 2, tags: ['x'], backlink_count: 1, updated: '2026-11-26T00:00:00Z' }],
+            tags: [{ tag: 'x', count: 1 }],
+            lint: { total_findings: 0 },
+          },
+        }))
       }
       if (url === '/api/v1/wiki/page-a') {
-        if (sourcePageABody === null) {
-          return Promise.resolve(new Response(JSON.stringify({ error: 'not_found' }), { status: 404 }))
-        }
-        return Promise.resolve(jsonResponse(sharedEnvelope({
-          slug: 'page-a',
-          sha256: 'a'.repeat(64),
-          body_markdown: sourcePageABody,
-          frontmatter: { title: 'Page A', revision: 2, tags: ['x'] },
-          media_refs: [],
-        })))
+        return Promise.resolve(jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1732430000,
+          data: {
+            slug: 'page-a',
+            sha256: 'a'.repeat(64),
+            body_markdown: 'Body content for page A.',
+            frontmatter: { title: 'Page A', summary: 'Summary A', source: 'observation', revision: 2, tags: ['x'] },
+            outgoing_links: [],
+            media_refs: [],
+          },
+        }))
+      }
+      if (url.startsWith('/api/v1/memory/world')) {
+        return Promise.resolve(jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1732430000,
+          data: {
+            source_kind: 'world_memory_db',
+            ledger_state: 'present',
+            claims_count: 0,
+            facts_count: 0,
+            conflicts_count: 0,
+            claims: [],
+            active_conflicts: [],
+            briefing: { status: 'missing', text: null, source_ids_count: 0 },
+            writers_mode: 'running',
+            writers: [],
+          },
+        }))
+      }
+      if (url.startsWith('/api/v1/memory/diff')) {
+        return Promise.resolve(jsonResponse({
+          schema_version: 1,
+          instance_id: 'inst-1',
+          generated_at_unix: 1732430000,
+          data: {
+            window: '24h',
+            revisions: [],
+            added: [],
+            updated: [],
+            retracted: [],
+            counts: { added: 0, updated: 0, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
+          },
+        }))
       }
       return Promise.resolve(jsonResponse({}))
     }) as typeof fetch
@@ -642,9 +623,6 @@ describe('Knowledge reading a shared source', () => {
     resetObserverStateForTests()
   })
 
-  const sharedEnvelope = (data: unknown) =>
-    ({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1732430000, data })
-
   async function openKnowledge(subroute: string): Promise<void> {
     act(() => {
       render(html`<${KnowledgeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
@@ -652,88 +630,33 @@ describe('Knowledge reading a shared source', () => {
     await settle()
   }
 
-  function selectTag(tag: string) {
-    act(() => {
-      const filters = container.querySelector<HTMLDetailsElement>('.kn-wiki-filters')!
-      filters.querySelector('summary')!.click()
-      const control = filters.querySelector<HTMLSelectElement>('[data-testid="wiki-tag-filter"]')!
-      control.value = tag
-      control.dispatchEvent(new Event('change', { bubbles: true }))
-    })
-  }
-  const byText = (text: string) =>
-    [...container.querySelectorAll<HTMLAnchorElement>('.kn-md-panel a')].find((a) => a.textContent === text)
   const buttonLabels = () =>
     [...container.querySelectorAll('button')].map((button) => (button.textContent ?? '').replace(/\s+/g, ' ').trim())
+  const viewOptions = () =>
+    [...container.querySelectorAll<HTMLOptionElement>('select[aria-label="Wiki 보기"] option')].map((o) => o.value)
 
-  it('shows only what the source sends, read only, and opens links to listed pages in the tab', async () => {
+  it('gives Worker read-only Wiki with full Lint/Log/filters and mounts Memory normally (no shared-source banner)', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
     await openKnowledge('wiki')
 
-    expect(container.querySelector('.kn-root > [role="note"]')?.textContent?.trim())
-      .toBe('다른 설치를 읽기 전용으로 보는 중입니다.')
-    expect(container.querySelector('.kn-md-panel')).not.toBeNull()
+    expect(container.querySelector('.kn-root > [role="note"]')).toBeNull()
     const labels = buttonLabels()
-    for (const label of ['+ 새 페이지', 'CAS 편집', 'Log']) expect(labels).not.toContain(label)
-    expect(labels.some((label) => label.startsWith('Lint'))).toBe(false)
-    expect(container.querySelector('select[aria-label="출처 필터"]')).toBeNull()
-    expect(container.querySelector('select[aria-label="페이지 정렬"]')).toBeNull()
-    const rowText = [...container.querySelectorAll('.kn-row-btn')].map((row) => row.textContent).join(' ')
-    expect(rowText).toContain('rev 2')
-    expect(rowText).not.toContain('←')
-    expect(container.textContent).not.toContain('수정:')
-    expect(container.querySelector('[data-testid="wiki-links-disclosure"]')).toBeNull()
+    expect(labels).not.toContain('+ 새 페이지')
+    expect(labels).not.toContain('CAS 편집')
+    expect(viewOptions()).toEqual(['pages', 'lint', 'log'])
+    expect(container.querySelector('select[aria-label="출처 필터"]')).not.toBeNull()
 
-    expect(byText('B')?.getAttribute('href')).toBe('#/knowledge/wiki/page-b')
-    expect(byText('B')?.getAttribute('title')).toBe('The second page')
-    expect(byText('B')?.hasAttribute('target')).toBe(false)
-    expect(byText('gone')?.getAttribute('href')).toBe('page-gone.md')
-    expect(requested.filter((url) => /\/api\/v1\/wiki\/(lint|log)/.test(url))).toEqual([])
-  })
-
-  it('keeps a body link in the tab when a tag filter leaves its page out of the list', async () => {
-    await openKnowledge('wiki')
-
-    selectTag('x')
-    await settle()
-
-    expect(requested.some((url) => url.startsWith('/api/v1/wiki?') && url.includes('tag=x'))).toBe(true)
-    const rowTitles = [...container.querySelectorAll('.kn-row-title')].map((title) => title.textContent)
-    expect(rowTitles).toEqual(['Page A'])
-    expect(byText('B')?.getAttribute('href')).toBe('#/knowledge/wiki/page-b')
-  })
-
-  it('reads the open page again on a manual refresh, and under a tag filter every page too', async () => {
-    await openKnowledge('wiki')
-    selectTag('x')
-    await settle()
-    requested.length = 0
-
-    sourcePageABody = 'Changed at the source.'
-    act(() => container.querySelector<HTMLButtonElement>('.refresh-btn')!.click())
-    await settle()
-
-    const lists = requested.filter((url) => url.startsWith('/api/v1/wiki?'))
-    expect(lists.some((url) => url.includes('tag=x'))).toBe(true)
-    expect(lists.some((url) => !url.includes('tag='))).toBe(true)
-    expect(requested).toContain('/api/v1/wiki/page-a')
-    expect(container.querySelector('.kn-md-panel')?.textContent).toContain('Changed at the source.')
-  })
-
-  it('keeps the open page and says why when a manual refresh cannot read it again', async () => {
-    await openKnowledge('wiki')
-
-    sourcePageABody = null
-    act(() => container.querySelector<HTMLButtonElement>('.refresh-btn')!.click())
-    await settle()
-
-    expect(container.querySelector('.kn-md-panel')?.textContent).toContain('See')
-    expect([...container.querySelectorAll('[role="alert"]')].some((alert) => alert.textContent?.includes('404'))).toBe(true)
-  })
-
-  it("does not mount Memory, which would show this server's own records", async () => {
+    render(null, container)
     await openKnowledge('memory')
+    expect(requested.some((url) => url.startsWith('/api/v1/memory/world'))).toBe(true)
+  })
 
-    expect(container.textContent).toContain('다른 설치를 읽는 동안에는 이 서버의 Memory 를 보여 주지 않습니다.')
-    expect(requested.filter((url) => url.includes('memory'))).toEqual([])
+  it('gives Admin full Wiki create and CAS edit controls', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    await openKnowledge('wiki')
+
+    const labels = buttonLabels()
+    expect(labels).toContain('+ 새 페이지')
+    expect(labels.some((label) => label.includes('CAS 편집'))).toBe(true)
   })
 })

@@ -16,10 +16,10 @@ import {
 import {
   apiGet,
   authSession,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
   getObserverSseInstanceId,
   observerFrame,
-  getSingleUserToken,
   isEpochCurrent,
   observedAbsent,
   observedUnreported,
@@ -1313,7 +1313,7 @@ export function openViewSseStream(
   onStatus?: (status: 'open' | 'error' | 'closed', detail?: string) => void,
   fetchImpl: typeof fetch = globalThis.fetch,
 ): void {
-  if (authSession.peek().kind !== 'single_user_local') return
+  if (!canAccessMemberWorkspace(authSession.peek())) return
   const startEpoch = currentSessionEpoch()
   if (!getObserverSseInstanceId()) {
     onStatus?.('closed', 'observer_instance_pending')
@@ -1334,8 +1334,6 @@ export function openViewSseStream(
         Accept: 'text/event-stream',
         [OBSERVER_INSTANCE_HEADER]: sseInstanceId,
       }
-      const token = getSingleUserToken()
-      if (token) headers.Authorization = `Bearer ${token}`
 
       let shouldReconnect = false
       try {

@@ -2,6 +2,7 @@ import { html } from 'htm/preact'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import {
   diskPressureSummary,
@@ -195,14 +196,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
   it('uses server critical status below 80% and refreshes recovery without mounting Pulse', async () => {
     resetRouterForTests('/infra/sandboxes')
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      role: 'admin',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const critical = {
       status: 'critical',
       filesystem: { total_bytes: 8 * GIB, available_bytes: 1.8 * GIB, capacity_percent: 77.5 },

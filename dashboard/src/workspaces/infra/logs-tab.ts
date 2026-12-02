@@ -16,8 +16,7 @@ import {
   acquireViewStream,
   apiGet,
   authSession,
-  canReadSuOrMaAdmin,
-  getSingleUserToken,
+  canAccessAdmin,
   isEpochCurrent,
   observerSseInstanceId,
   resolveWorkspaceUrl,
@@ -152,8 +151,8 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
   }, [])
   const streamObserved = useRef(false)
   const session = authSession.value
-  const canReadLogs = canReadSuOrMaAdmin(session)
-  const liveSupported = session.kind === 'single_user_local' && session.role !== 'player'
+  const canReadLogs = canAccessAdmin(session)
+  const liveSupported = canAccessAdmin(session)
   const sseInstanceId = liveSupported ? observerSseInstanceId.value : null
   const pausedByVisibility = sseInstanceId !== null && viewStreamPaused.value
 
@@ -285,16 +284,13 @@ function LogsTimeline({ epoch, ...props }: WorkspaceViewProps & { epoch: number 
   useEffect(() => {
     if (!sseInstanceId) return
     const handle = acquireViewStream('infra-logs', (signal) => {
-      const cur = authSession.peek()
-      if (cur.kind !== 'single_user_local' || cur.role === 'player') return
+      if (!canAccessAdmin(authSession.peek())) return
       setStreamStatus('connecting')
       const streamUrl = resolveWorkspaceUrl('/api/v1/dashboard/logs/stream?limit=200')
       const headers: Record<string, string> = {
         Accept: 'text/event-stream',
         [OBSERVER_INSTANCE_HEADER]: sseInstanceId,
       }
-      const token = getSingleUserToken()
-      if (token) headers.Authorization = `Bearer ${token}`
       void (async () => {
         try {
           const res = await fetchWithTimeout(streamUrl, {

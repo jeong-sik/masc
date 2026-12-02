@@ -24,6 +24,7 @@ import {
 } from '../../core'
 import * as observer from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { aggregateModelBuckets, cacheBucketCoverageLabel, modelCostCoverage, pairedCacheCoverage } from './efficiency-model'
 import {
@@ -307,13 +308,7 @@ describe('workspaces/runtime', () => {
       return 0
     })
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
     resetTimeWindowForTests('24h')
     releaseAllViewStreams()
@@ -700,42 +695,61 @@ describe('workspaces/runtime', () => {
   })
 
   it.each([
-    { subroute: 'tools', unbridgedPrefix: '/api/v1/tool-metrics/series', bridgedPrefix: '/api/v1/dashboard/tools', badge: 'tools-stream-badge' },
-    { subroute: 'efficiency', unbridgedPrefix: '/api/v1/models/metrics', bridgedPrefix: '/api/v1/dashboard/cache-stats', badge: 'efficiency-stream-badge' },
-  ])('skips unbridged single-user series and SSE in multi_account mode for $subroute (0x 404)', async ({ subroute, unbridgedPrefix, bridgedPrefix, badge }) => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    { subroute: 'tools', seriesPrefix: '/api/v1/tool-metrics/series', catalogPrefix: '/api/v1/dashboard/tools', badge: 'tools-stream-badge' },
+    { subroute: 'efficiency', seriesPrefix: '/api/v1/models/metrics', catalogPrefix: '/api/v1/dashboard/cache-stats', badge: 'efficiency-stream-badge' },
+  ])('grants live series to Worker and denies all fetches to Player for $subroute', async ({ subroute, seriesPrefix, catalogPrefix, badge }) => {
+    // 1. Player session makes zero fetches
+    authSession.value = makePlayerSession()
+    setObserverSseInstanceId('account-observer.1')
+    const playerUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      playerUrls.push(String(input))
+      return jsonResponse({ error: 'unexpected player route' }, 403)
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(25)
+    expect(activeViewStreamKey.value).toBeNull()
+    expect(playerUrls).toEqual([])
+
+    // 2. Worker session reads both catalog and series endpoints
+    render(null, container)
+    resourceCache.clearAll()
+    authSession.value = makeSignedInSession({
       accountId: 'ops-1',
       email: 'ops@example.com',
       displayName: 'Ops',
       role: 'worker',
       csrfToken: 'fixture-csrf',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
-    setObserverSseInstanceId('account-observer.1')
-    const urls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    })
+    const workerUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      urls.push(url)
+      workerUrls.push(url)
+      if (url.includes('/stream')) {
+        const hdrs = (init?.headers ?? {}) as Record<string, string>
+        return pendingSseResponse(hdrs[OBSERVER_INSTANCE_HEADER]!)
+      }
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
       if (url.startsWith('/api/v1/dashboard/cache-stats')) return jsonResponse({ hit_ratio: 0.5, entries: 1, max_entries: 10, fresh: 1 })
-      return jsonResponse({ error: 'unexpected unbridged route' }, 404)
+      if (url.startsWith('/api/v1/models/metrics')) return jsonResponse({ models: [] })
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/dashboard/keeper-costs')) return jsonResponse({ keepers: [] })
+      if (url.startsWith('/api/v1/keeper-efficiency')) return jsonResponse({ keepers: [] })
+      return jsonResponse({})
     }) as typeof fetch
 
     render(html`<${RuntimeWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await vi.waitFor(() => {
-      expect(container.querySelector(`[data-testid="${badge}"]`)?.textContent).toContain('○ 호스트 지표 미제공')
+      expect(workerUrls.some((url) => url.startsWith(catalogPrefix))).toBe(true)
+      expect(workerUrls.some((url) => url.startsWith(seriesPrefix))).toBe(true)
     })
+    expect(container.querySelector(`[data-testid="${badge}"]`)).not.toBeNull()
 
     setTimeWindow('7d')
-    await flushUi(20)
-    expect(activeViewStreamKey.value).toBeNull()
-    expect(urls.some((url) => url.startsWith(bridgedPrefix))).toBe(true)
-    expect(urls.some((url) => url.startsWith(unbridgedPrefix))).toBe(false)
-    expect(urls.some((url) => url.includes('/stream'))).toBe(false)
+    await vi.waitFor(() => {
+      expect(activeViewStreamKey.value).toBeNull()
+    })
   })
 
   it('enforces 2+1 SSE discipline on 4-panel Efficiency: live SSE ONLY on 24h, snapshot on 7d/30d, clamps keeper-costs?window=1440', async () => {
@@ -1276,19 +1290,14 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="runtime-addons-tab"]')?.classList.contains('ov--split')).toBe(true)
   })
 
-  it.each(['receipt received', 'receipt lost', 'rollback failed', 'session expired'] as const)('handles the key registration result (%s) and requires a real single-user revision', async outcome => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+  it.each(['receipt received', 'receipt lost', 'rollback failed', 'session expired'] as const)('handles the key registration result (%s) and requires a real host config revision', async outcome => {
+    authSession.value = makeSignedInSession({
       accountId: 'user-1',
       email: 'ops@example.com',
       displayName: 'Ops',
       role: 'worker',
       csrfToken: 'csrf-tok-1',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
 
     const postBodies: { url: string; body: Record<string, unknown> }[] = []
     const newAccount = { provider_account_id: 'pa-key-02', integration_id: 'openai_codex', kind: 'key' }
@@ -1449,13 +1458,7 @@ describe('workspaces/runtime', () => {
 
     // Single-user credential save MUST NOT fabricate source_revision: 'latest' when config/raw lacks revision
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resourceCache.clearAll()
     const singleUserPosts: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2199,18 +2202,13 @@ describe('workspaces/runtime', () => {
   })
 
   it('gates admin-only Runtime fetches and /settings deep-links for non-admin workers and tolerates omitted wire arrays', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'u-worker',
       email: 'worker@example.com',
       displayName: 'Worker',
       role: 'worker',
       csrfToken: 'csrf-worker',
-      workspaceId: 'default',
-      readsSharedSource: false,
-      authMethods: { google: true, github: false, dev_token: false },
-    }
+    })
     const seenUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -2283,44 +2281,32 @@ describe('workspaces/runtime', () => {
     )
     expect(settingsBtns).toHaveLength(0)
 
-    // 4. Addons tab skips unbridged single-user routes in multi_account mode (0x 404),
-    //    and tolerates omitted wire arrays ({}) in single_user mode without crashing
+    // 4. Addons tab: Worker reads lane-addons & browser-lane (tolerating omitted wire arrays {})
+    //    while Player sees addons-mode-notice with 0 fetches
+    render(null, container)
+    resourceCache.clearAll()
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(25)
+    expect(container.textContent).toContain('Lane-Addons 인스턴스 (0)')
+
+    seenUrls.length = 0
+    authSession.value = makePlayerSession()
     render(null, container)
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(25)
     expect(container.querySelector('[data-testid="addons-mode-notice"]')).not.toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/lane-addons') || u.includes('/api/v1/dashboard/browser-lane'))).toBe(false)
-
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'worker',
-      canTokenAdmin: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
-    render(null, container)
-    resourceCache.clearAll()
-    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(25)
-    expect(container.textContent).toContain('Lane-Addons 인스턴스 (0)')
   })
 
-  it('preserves multi_account worker Manage_own_provider OAuth while gating single-user setup routes and aborting on sign-out/epoch change', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+  it('preserves worker Manage_own_provider OAuth while gating host setup routes and aborting on sign-out/epoch change', async () => {
+    authSession.value = makeSignedInSession({
       accountId: 'u-worker',
       email: 'worker@example.com',
       displayName: 'Worker',
       role: 'worker',
       csrfToken: 'csrf-worker',
-      workspaceId: 'default',
-      readsSharedSource: false,
-      authMethods: { google: true, github: false, dev_token: false },
-    }
+    })
     const seenUrls: string[] = []
     const loginSignals: AbortSignal[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2397,11 +2383,7 @@ describe('workspaces/runtime', () => {
     expect(loginSignals[0]!.aborted).toBe(false)
 
     // Sign-out / epoch change immediately aborts the active login stream, clears loginReceipt, and hides triggers
-    authSession.value = {
-      kind: 'multi_account_signed_out',
-      mode: 'multi_account',
-      authMethods: { google: true, github: false, dev_token: false },
-    }
+    authSession.value = makeSignedOutSession({ google: true, github: false })
     bumpSessionEpoch()
     await flushUi(30)
     expect(loginSignals[0]!.aborted).toBe(true)
@@ -2521,18 +2503,13 @@ describe('workspaces/runtime', () => {
         for (const listener of observerListeners) listener(frame)
       }
 
-      authSession.value = {
-        kind: 'multi_account_signed_in',
-        mode: 'multi_account',
+      authSession.value = makeSignedInSession({
         accountId: 'acct-demoted',
         email: 'ops@example.com',
         displayName: 'Ops',
         role: 'admin',
         csrfToken: 'csrf-admin',
-        workspaceId: 'default',
-        readsSharedSource: false,
-        authMethods: { google: true, github: false, dev_token: false },
-      }
+      })
 
       const exactRunCalls: string[] = []
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -2559,24 +2536,21 @@ describe('workspaces/runtime', () => {
         return jsonResponse({})
       }) as typeof fetch
 
-      render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-      await vi.advanceTimersByTimeAsync(150)
+      await act(async () => {
+        render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+        await vi.advanceTimersByTimeAsync(150)
+      })
       expect(exactRunCalls).toHaveLength(1)
 
       // Schedule a pending debounce timer while still admin, then demote in-place without epoch bump
       emitObserverFrame({ id: '1', event: 'exact_lane_runs', data: { topic: 'exact_lane_runs' }, raw: '{}' })
-      authSession.value = {
-        kind: 'multi_account_signed_in',
-        mode: 'multi_account',
+      authSession.value = makeSignedInSession({
         accountId: 'acct-demoted',
         email: 'ops@example.com',
         displayName: 'Ops',
         role: 'worker',
         csrfToken: 'csrf-worker',
-        workspaceId: 'default',
-        readsSharedSource: false,
-        authMethods: { google: true, github: false, dev_token: false },
-      }
+      })
       await vi.advanceTimersByTimeAsync(700)
       expect(exactRunCalls).toHaveLength(1)
 
@@ -2592,19 +2566,14 @@ describe('workspaces/runtime', () => {
     }
   })
 
-  it('surfaces inline decode alert when multi-account /api/v1/auth/integrations payload is malformed', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+  it('surfaces inline decode alert when /api/v1/auth/integrations payload is malformed', async () => {
+    authSession.value = makeSignedInSession({
       accountId: 'acct-worker-bad-integ',
       email: 'worker@example.com',
       displayName: 'Worker',
       role: 'worker',
       csrfToken: 'csrf-w',
-      workspaceId: 'default',
-      readsSharedSource: false,
-      authMethods: { google: true, github: false, dev_token: false },
-    }
+    })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/api/v1/auth/provider-accounts') {
@@ -2640,13 +2609,7 @@ describe('workspaces/runtime', () => {
     })
   })
   it('rejects malformed null elements in /api/v1/setup/inventory integrations and /api/v1/lane-addons instances with explicit alert', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/api/v1/setup/inventory') {
@@ -2703,7 +2666,7 @@ describe('workspaces/runtime', () => {
     })
   })
 
-  it('enforces multi-account admin 0x 404 across Lanes/Quotas/Tools and single-user worker CanAdmin boundaries across Quotas/Tools/Addons', async () => {
+  it('enforces unified RBAC boundaries across Lanes/Quotas/Tools/Addons/Efficiency for Admin vs Worker', async () => {
     const seenUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -2722,9 +2685,29 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
         return jsonResponse({ runs: [], total: 0, has_more: false })
       }
-      if (url.startsWith('/api/v1/auth/provider-accounts')) return jsonResponse({ accounts: [] })
+      if (url.startsWith('/api/v1/dashboard/fusion-runs')) {
+        return jsonResponse({ runs: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
+        return jsonResponse({ probe: { providers: [] } })
+      }
+      if (url.startsWith('/api/v1/runtime/config/raw')) {
+        return jsonResponse({ source_revision: 'rev-admin-1', content: '[runtime]\n' })
+      }
+      if (url.startsWith('/api/v1/setup/inventory')) {
+        return jsonResponse({
+          integrations: [{ id: 'openai', display_name: 'OpenAI', setup_support: 'full', enabled: true }],
+          account_emails: [],
+        })
+      }
+      if (url.startsWith('/api/v1/auth/provider-accounts')) return jsonResponse({ provider_accounts: [], runtimes: [] })
       if (url.startsWith('/api/v1/auth/integrations')) return jsonResponse({ integrations: [] })
       if (url.startsWith('/api/v1/dashboard/tools')) return jsonResponse({ tools: [] })
+      if (url.startsWith('/api/v1/dashboard/cache-stats')) return jsonResponse({ hit_ratio: 0.5, entries: 1, max_entries: 10, fresh: 1 })
+      if (url.startsWith('/api/v1/models/metrics')) return jsonResponse({ models: [] })
+      if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
+      if (url.startsWith('/api/v1/dashboard/keeper-costs')) return jsonResponse({ keepers: [] })
+      if (url.startsWith('/api/v1/keeper-efficiency')) return jsonResponse({ keepers: [] })
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'disabled' })
       }
@@ -2735,6 +2718,18 @@ describe('workspaces/runtime', () => {
             snapshot_revision: 'rev-1',
             skills: [{ identity: { source_id: 'local', package_id: 'core', name: 'audit' }, content_revision: 'c1', description: 'Audit', body_bytes: 42 }],
           },
+        })
+      }
+      if (url.startsWith('/api/v1/gate/connectors')) {
+        return jsonResponse({
+          connectors: [{
+            connector_id: 'discord-main',
+            display_name: 'Discord',
+            channel: 'discord',
+            connected: true,
+            status: 'connected',
+            bindings: [{ channel_id: 'ch-1', keeper_name: 'sangsu' }],
+          }],
         })
       }
       if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [{ name: 'sangsu' }] })
@@ -2748,63 +2743,77 @@ describe('workspaces/runtime', () => {
           asks: [{ declaration_id: 'decl-1', ask_id: 'ask-1', title: 'Operator Quiz', questions: [{ id: 'q1', prompt: 'Approve?' }] }],
         })
       }
-      if (url.startsWith('/api/v1/lane-addons')) return jsonResponse({ instances: [] })
+      if (url.startsWith('/api/v1/lane-addons')) {
+        return jsonResponse({
+          instances: [{ instance_id: 'inst-1', addon_id: 'browser', status: 'running' }],
+          catalog: [{ id: 'browser', name: 'Browser', description: 'Browser addon' }],
+        })
+      }
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: true, data: { clients: [], inventoryComplete: true, inventoryIssues: [] } })
       }
-      return jsonResponse({ error: 'unexpected unbridged route' }, 404)
+      return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
-    // 1. Multi-account Admin on Lanes, Quotas, Tools: 0x SU-only 404s, keeps bridged routes
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    // 1. Admin on Lanes & Quotas: loads runtime-probe, config/raw, fusion-runs, provider-usage-history, AND dual Personal + Host inventory
+    authSession.value = makeSignedInSession({
       accountId: 'admin-rt',
       email: 'admin@example.com',
       displayName: 'Admin',
       role: 'admin',
       csrfToken: 'csrf-rt',
-      workspaceId: 'default',
-      readsSharedSource: false,
-      authMethods: { google: true, github: false, dev_token: false },
-    }
+    })
     render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(25)
     const fusionTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
       .find((b) => b.textContent?.trim() === 'Fusion')!
     fusionTab.click()
-    await flushUi(15)
-    expect(container.querySelector('[data-testid="fusion-mode-notice"]')).not.toBeNull()
+    await flushUi(20)
+    expect(container.querySelector('[data-testid="fusion-mode-notice"]')).toBeNull()
 
     render(null, container)
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(25)
-    expect(container.querySelector('[data-testid="provider-usage-mode-notice"]')).not.toBeNull()
+    await vi.waitFor(() => {
+      expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(true)
+      expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(true)
+      expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(true)
+    })
+    expect(container.querySelector('[data-testid="provider-usage-mode-notice"]')).toBeNull()
+    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/runtime-probe'))).toBe(true)
+    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(true)
+    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/fusion-runs'))).toBe(true)
 
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/runtime-probe'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/fusion-runs'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(false)
+    container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')!.click()
+    await flushUi(15)
+    expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull()
 
-    // 2. Single-user Worker: Quotas skips CanAdmin setup/inventory & raw config; Tools keeps OAuth Public_read while locking mutations & Skills editor; Addons locks CanAdmin ask-answer
+    // 2. Worker: Quotas skips CanAdmin setup/inventory & raw config; Tools locks Skills editor, Gate Connector bind/unbind (D4), & OAuth mutations; Addons locks Attach/Detach & Ask-Answer (D4); Efficiency skips exact-lane-runs
     seenUrls.length = 0
     render(null, container)
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
+    authSession.value = makeSignedInSession({
+      accountId: 'worker-rt',
+      email: 'worker@example.com',
+      displayName: 'Worker',
       role: 'worker',
-      canTokenAdmin: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+      csrfToken: 'csrf-worker',
+    })
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(25)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).not.toBeNull()
+    })
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
-    expect(container.textContent).not.toContain('+ API 키 등록')
+    const workerInvToggle = container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')!
+    if (workerInvToggle.getAttribute('aria-expanded') !== 'true') {
+      workerInvToggle.click()
+    }
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="provider-inventory-admin-locked"]')).not.toBeNull()
+    })
 
     render(null, container)
     resourceCache.clearAll()
@@ -2815,6 +2824,13 @@ describe('workspaces/runtime', () => {
     skillsTab.click()
     await flushUi(20)
     expect(container.querySelector('[data-testid="tools-skills-admin-locked"]')).not.toBeNull()
+
+    const connectorsTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
+      .find((b) => b.textContent?.includes('Gate 커넥터'))!
+    connectorsTab.click()
+    await flushUi(20)
+    const connBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
+    expect(connBtns.some((t) => t.includes('바인딩') || t.includes('해제'))).toBe(false)
 
     const oauthTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
       .find((b) => b.textContent?.includes('Keeper OAuth'))!
@@ -2831,57 +2847,86 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="addon-ask-admin-locked"]')).not.toBeNull()
     })
-    const submitBtns = [...container.querySelectorAll('button')].filter((b) =>
-      b.textContent?.includes('질문 응답 제출'),
-    )
-    expect(submitBtns).toHaveLength(0)
+    const addonBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
+    expect(addonBtns.some((t) => t.includes('질문 응답 제출') || t === '연결' || t === '해제' || t.includes('Attach') || t.includes('Detach'))).toBe(false)
 
-    // 3. Single-user auth_enabled=false (canTokenRead=false, canTokenAdmin=false): EfficiencyTab skips Token_permission /api/v1/keeper-efficiency & /exact-lane-runs
     seenUrls.length = 0
     render(null, container)
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      role: 'admin',
-      canTokenAdmin: false,
-      canTokenRead: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
     render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(25)
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/cache-stats'))).toBe(true)
-    expect(seenUrls.some((u) => u.includes('/api/v1/keeper-efficiency'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/keeper-efficiency'))).toBe(true)
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs'))).toBe(false)
 
-    // 4. AddonsTab under loopback auth_enabled=false allows Tool_actor CanAdmin ask-answer
+    // 3. Admin on Addons can submit Ask-Answer
     render(null, container)
     resourceCache.clearAll()
+    authSession.value = makeSignedInSession({ role: 'admin' })
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(25)
     expect(container.querySelector('[data-testid="addon-ask-admin-locked"]')).toBeNull()
-    const localSubmitBtns = [...container.querySelectorAll('button')].filter((b) =>
+    const adminSubmitBtns = [...container.querySelectorAll('button')].filter((b) =>
       b.textContent?.includes('질문 응답 제출'),
     )
-    expect(localSubmitBtns.length).toBeGreaterThan(0)
+    expect(adminSubmitBtns.length).toBeGreaterThan(0)
+  })
+
+  it('routes Admin Host CLI OAuth to /api/v1/setup/host-accounts/login while Personal OAuth stays on /api/v1/setup/accounts/login', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-host-oauth' })
+    const loginUrls: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/setup/host-accounts/login') && init?.method === 'POST') {
+        loginUrls.push(url)
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(
+              `event: started\ndata: ${JSON.stringify({ login_id: 'host-login-1', integration_id: 'openai', status: 'running' })}\n\n`,
+            ))
+            init.signal?.addEventListener('abort', () => controller.close(), { once: true })
+          },
+        })
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.startsWith('/api/v1/setup/inventory')) {
+        return jsonResponse({
+          integrations: [{ id: 'openai', display_name: 'OpenAI', setup_support: 'full', enabled: true }],
+          account_emails: [],
+        })
+      }
+      if (url.startsWith('/api/v1/auth/provider-accounts')) return jsonResponse({ provider_accounts: [], runtimes: [] })
+      if (url.startsWith('/api/v1/auth/integrations')) return jsonResponse({ integrations: [] })
+      if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-1', content: '' })
+      if (url.startsWith('/api/v1/runtime/resolved')) {
+        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [], provider_usage_windows: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'disabled' })
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(30)
+    container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')!.click()
+    await flushUi(15)
+    const hostOAuthBtn = container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-openai"]')!
+    expect(hostOAuthBtn).not.toBeNull()
+    hostOAuthBtn.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('host-login-1')
+    })
+    expect(loginUrls).toEqual(['/api/v1/setup/host-accounts/login?auth_hints=1'])
   })
 
   it('surfaces explicit failures in Tools/Quotas, hides remove on login accounts, and rejects deferred browser tab reads', async () => {
-    // 1. Multi-account QuotasTab hides 제거 on kind=login and keeps 제거 on kind=key
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    // 1. QuotasTab hides 제거 on kind=login and keeps 제거 on kind=key
+    authSession.value = makeSignedInSession({
       accountId: 'acc-r5',
       email: 'ops@example.com',
       displayName: 'Ops',
       role: 'admin',
       csrfToken: 'csrf-r5',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/api/v1/runtime/resolved')) {
@@ -2911,16 +2956,7 @@ describe('workspaces/runtime', () => {
     render(null, container)
     resourceCache.clearAll()
     bumpSessionEpoch()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/api/v1/dashboard/tools')) {
@@ -3186,18 +3222,13 @@ describe('workspaces/runtime', () => {
 
   it('surfaces HTTP 200 verification failure/unavailable/malformed payloads as errors instead of green success toast', async () => {
     resetShellStateForTests()
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'user-verify-1',
       email: 'ops@example.com',
       displayName: 'Ops',
       role: 'worker',
       csrfToken: 'csrf-verify',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
 
     const verifyPayloads: unknown[] = [
       {

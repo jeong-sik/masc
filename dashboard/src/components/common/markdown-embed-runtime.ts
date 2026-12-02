@@ -8,7 +8,6 @@ import type { AttachmentRef } from '../../api/attachments'
 import {
   authSession,
   canAccessMemberWorkspace,
-  canReadPublishedArtifacts,
   isEpochCurrent,
   isReadingSharedSource,
 } from '../../core/auth'
@@ -129,7 +128,7 @@ async function fetchWikiEmbedMeta(slug: string, epoch: number, signal: AbortSign
 }
 
 async function fetchArtifactEmbedMeta(id: string, epoch: number, signal: AbortSignal): Promise<EmbedMetadata | null> {
-  if (!canReadPublishedArtifacts(authSession.peek()) || !isEpochCurrent(epoch)) return null
+  if (!canAccessMemberWorkspace(authSession.peek()) || !isEpochCurrent(epoch)) return null
   const obs = await resourceCache.fetch<Map<string, EmbedMetadata>>(
     ARTIFACT_EMBED_META_KEY,
     loadArtifactIndexMetaMap,
@@ -210,7 +209,7 @@ export function hydrateEmbedCards(container: HTMLElement, epoch: number): () => 
         load()
       }
     } else if (kind === 'artifact' && isValidPublishedArtifactId(target) && href === `#/knowledge/artifacts/${encodeURIComponent(target)}`) {
-      if (!canReadPublishedArtifacts(authSession.peek())) continue
+      if (!canAccessMemberWorkspace(authSession.peek())) continue
       const load = () => {
         const controller = new AbortController()
         controllers.push(controller)

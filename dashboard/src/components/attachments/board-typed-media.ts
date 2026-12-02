@@ -31,7 +31,7 @@ import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { BoardTypedMedia } from '../../api/board'
 import { buildAttachmentAuthHeaders } from '../../api/attachments'
-import { authSession, currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { parseYoutubeUrl } from '../../lib/keeper-media'
 import { MidiScorePlayer } from '../common/alphatab-score'
 import { YoutubeEmbedCard } from './attachment-cards'
@@ -158,7 +158,7 @@ function BoardTypedYoutubeCard({
       </div>
       <div class="att-card-meta">
         ${target
-          ? '다중 계정 설치에서는 여기서 재생할 수 없습니다.'
+          ? '워크스페이스 멤버 권한이 있어야 여기서 재생할 수 있습니다.'
           : 'YouTube 영상 주소로 읽히지 않아 여기서 재생할 수 없습니다.'}
       </div>
     </div>
@@ -189,7 +189,7 @@ function BoardTypedMediaCard({
   if (workspaceEpoch !== sessionEpoch.value) return null
 
   const { kind, label, source } = media
-  const playable = authSession.value.kind !== 'multi_account_signed_in'
+  const playable = canAccessMemberWorkspace(authSession.value)
   if (kind === 'youtube') {
     // `typedMediaOf` lets only a URL through for YouTube.
     return source.kind === 'url'
@@ -299,7 +299,7 @@ function BoardTypedMediaCard({
           `}
         </div>
       </div>
-      ${!playable && html`<div class="att-card-meta">다중 계정 설치에서는 여기서 재생할 수 없습니다.</div>`}
+      ${!playable && html`<div class="att-card-meta">워크스페이스 멤버 권한이 있어야 여기서 재생할 수 있습니다.</div>`}
       ${error && html`<div class="ap-error" role="alert">${error}</div>`}
       ${kind === 'audio' && mediaSrc && html`
         <audio

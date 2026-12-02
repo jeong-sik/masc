@@ -11,9 +11,8 @@ import {
 } from '../../api/dashboard-runtime'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
-import { authSession, isEpochCurrent, sessionEpoch } from '../../core'
+import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../../core'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
-import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { buildLaneUnifiedDiff } from './lane-toml-editor'
 
@@ -25,14 +24,13 @@ type Operation = 'read' | 'preview' | 'save'
 type Feedback = { kind: 'error' | 'status'; lines: string[] }
 
 function canEditRuntime() {
-  const session = authSession.peek()
-  return session.kind === 'single_user_local' && !isAdminLockedForSession('admin', session)
+  return canAccessAdmin(authSession.peek())
 }
 
 export function RuntimeConfigTab() {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  return session.kind === 'single_user_local' && !isAdminLockedForSession('admin', session)
+  return canAccessAdmin(session)
     ? html`<${RuntimeTomlEditor} key=${epoch} epoch=${epoch} />`
     : html`<p class="ap-muted">워크스페이스 관리자 권한으로 런타임 설정을 열 수 있습니다.</p>`
 }

@@ -4,6 +4,7 @@ import { render } from 'preact'
 import { axe } from 'jest-axe'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   WikiEmbedPicker,
   formatArtifactEmbed,
@@ -83,16 +84,7 @@ describe('WikiEmbedPicker', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
   })
 
   afterEach(() => {
@@ -184,19 +176,14 @@ describe('WikiEmbedPicker', () => {
     expect(onInsertEmbed).toHaveBeenCalledWith(`![[artifact:${ARTIFACT_ID}]]`)
   })
 
-  it('lists published artifacts for a signed-in multi-account member', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+  it('lists published artifacts for a signed-in worker member', async () => {
+    authSession.value = makeSignedInSession({
       accountId: 'acc-2',
       email: 'worker@example.com',
       displayName: 'Worker',
       role: 'worker',
       csrfToken: 'csrf-2',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       expect(String(input)).toBe('/api/v1/published-artifacts')
       return jsonResponse({

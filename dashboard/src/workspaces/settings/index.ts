@@ -21,6 +21,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks'
 import {
   apiGet,
   authSession,
+  canAccessAdmin,
   currentSessionEpoch,
   isEpochCurrent,
   resourceCache,
@@ -28,7 +29,7 @@ import {
 } from '../../core'
 import { currentUiLang, tCommon } from '../../lib/copy'
 import { isImeComposing } from '../../lib/keyboard'
-import { currentRoute, isAdminLockedForSession } from '../../routes/router'
+import { currentRoute } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
@@ -139,8 +140,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const uiLang = currentUiLang()
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const adminLocked = isAdminLockedForSession('admin', session)
-  const canExportWorldConfig = session.kind === 'single_user_local' && !adminLocked
+  const adminLocked = !canAccessAdmin(session)
+  const canExportWorldConfig = canAccessAdmin(session)
 
   const target = props.entityId ? `keeper:${props.entityId}` : 'runtime'
   const schemaCacheKey = `settings:schema:${target}`
@@ -184,7 +185,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }, [])
 
   const loadSchema = (reason: 'mount' | 'manual' = 'mount') => {
-    if (isAdminLockedForSession('admin', authSession.peek())) return Promise.resolve()
+    if (!canAccessAdmin(authSession.peek())) return Promise.resolve()
     return resourceCache.fetch<ConfigSchemaData>(
       schemaCacheKey,
       (signal) => fetchConfigSchemaApi(target, signal),
@@ -260,7 +261,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }
 
   const handlePreviewDiff = async () => {
-    if (isAdminLockedForSession('admin', authSession.peek())) return
+    if (!canAccessAdmin(authSession.peek())) return
     if (!schemaData || hasInvalidNumber || stagedList.length === 0 || busy) return
     const startEpoch = currentSessionEpoch()
     const requestTarget = schemaData.target
@@ -296,7 +297,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }
 
   const handleApplyPatch = async () => {
-    if (isAdminLockedForSession('admin', authSession.peek())) return
+    if (!canAccessAdmin(authSession.peek())) return
     if (!preview || !dryRunResult?.changed || busy) return
     const startEpoch = currentSessionEpoch()
     const requestTarget = preview.target
@@ -336,8 +337,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }
 
   const handleExportWorldConfig = async () => {
-    const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessAdmin(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     setBusy('export')
     setErrorBanner(null)

@@ -14,8 +14,7 @@ import {
   apiGetV2,
   apiMutate,
   authSession,
-  canAccessTokenAdmin,
-  canReadSuOrMaAdmin,
+  canAccessAdmin,
   currentSessionEpoch,
   formatObserved,
   isEpochCurrent,
@@ -300,8 +299,8 @@ function decodeInfraSandboxesData(raw: unknown): SandboxFleetRead {
 export function SandboxesTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
   const session = authSession.value
-  const canReadSandboxes = canReadSuOrMaAdmin(session)
-  const canTriggerProbe = canAccessTokenAdmin(session)
+  const canReadSandboxes = canAccessAdmin(session)
+  const canTriggerProbe = canAccessAdmin(session)
   const obs = resourceCache.observe<SandboxFleetRead>('infra:sandboxes').value
   const [probing, setProbing] = useState(false)
   const [errorBanner, setErrorBanner] = useState<string | null>(null)
@@ -321,7 +320,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
   }, [props.onNavigate])
 
   const loadSandboxes = (reason: 'mount' | 'manual' = 'mount') => {
-    if (!canReadSuOrMaAdmin(authSession.peek())) return Promise.resolve()
+    if (!canAccessAdmin(authSession.peek())) return Promise.resolve()
     return resourceCache.fetch<SandboxFleetRead>(
       'infra:sandboxes',
       (signal) => apiGetV2<SandboxFleetRead>('/api/v1/infra/sandboxes', {
@@ -348,7 +347,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
   }, [epoch, canReadSandboxes])
 
   const handleTriggerProbe = async () => {
-    if (!canAccessTokenAdmin(authSession.peek())) return
+    if (!canAccessAdmin(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     setProbing(true)
     setErrorBanner(null)

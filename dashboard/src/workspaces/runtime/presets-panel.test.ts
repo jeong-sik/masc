@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { RuntimeWorkspace } from './index'
 import { committedRuntime, listing, manifest, restored, show } from './presets-wire.test-fixture'
 
@@ -98,13 +99,7 @@ describe('Runtime → Prompts → 프리셋', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resourceCache.clearAll()
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -489,16 +484,8 @@ describe('Runtime → Prompts → 프리셋', () => {
     expect(server.posts).toEqual([{ url: '/api/v1/presets/delete', body: { name: 'default' } }])
   })
 
-  it('offers no save, restore or delete to a session without the admin permission', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-      role: 'player',
-      canTokenAdmin: false,
-    }
+  it('offers no save, restore or delete to a worker session without the admin permission', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
     const server = serve(() => jsonResponse({}))
     await open('default')
     expect(container.querySelector('[data-testid="preset-save-form"]')).toBeNull()

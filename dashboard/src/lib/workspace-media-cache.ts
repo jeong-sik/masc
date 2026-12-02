@@ -18,9 +18,7 @@ import { decodeAttachmentRef, type AttachmentRef } from '../api/attachments'
 import { fetchWithTimeout } from '../api/core'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import {
-  authSession,
   currentSessionEpoch,
-  getSingleUserToken,
   isEpochCurrent,
   resolveWorkspaceUrl,
   sessionEpoch,
@@ -336,10 +334,6 @@ async function fetchMediaEntry(
     return err({ kind: 'cross_origin', path })
   }
 
-  const token = authSession.peek().kind === 'multi_account_signed_in'
-    ? null
-    : getSingleUserToken()
-
   try {
     const consumed = await fetchWithTimeout(
       destination.href,
@@ -349,7 +343,6 @@ async function fetchMediaEntry(
         redirect: 'error',
         cache: 'default',
         signal,
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       },
       DEFAULT_GET_TIMEOUT_MS,
       readValidatedRasterResponse,
@@ -585,10 +578,6 @@ export async function fetchWorkspaceAttachmentMeta(
     return err({ kind: 'cross_origin', path })
   }
 
-  const token = authSession.peek().kind === 'multi_account_signed_in'
-    ? null
-    : getSingleUserToken()
-
   try {
     const response = await fetchWithTimeout(
       destination.href,
@@ -600,7 +589,6 @@ export async function fetchWorkspaceAttachmentMeta(
         signal: options.signal,
         headers: {
           Accept: 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
         },
       },
       DEFAULT_GET_TIMEOUT_MS,

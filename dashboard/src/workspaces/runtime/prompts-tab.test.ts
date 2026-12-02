@@ -5,6 +5,7 @@ import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { RuntimeWorkspace } from './index'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -79,13 +80,7 @@ describe('Runtime → Prompts', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resourceCache.clearAll()
     resetShellStateForTests()
     container = document.createElement('div')
@@ -510,8 +505,8 @@ describe('Runtime → Prompts', () => {
     expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('<world>{{goal}}</world>')
   })
 
-  it('offers no editor to a session that cannot use the admin override tool', async () => {
-    authSession.value = { ...authSession.value, kind: 'single_user_local', role: 'player' } as typeof authSession.value
+  it('offers no editor to a worker session that lacks admin permission', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
     const server = serve([prompt('keeper.worldview')], () => applied('keeper.worldview', 'override'))
     mount()
     await pick('keeper.worldview')
@@ -520,21 +515,13 @@ describe('Runtime → Prompts', () => {
     expect(server.posts).toEqual([])
   })
 
-  it.each(['worker', 'admin'] as const)(
-    'gates unbridged /api/v1/prompts and /api/v1/presets in multi_account mode (%s) with zero fetches',
-    async (role) => {
-      authSession.value = {
-        kind: 'multi_account_signed_in',
-        mode: 'multi_account',
-        accountId: `ma-${role}`,
-        email: `${role}@example.com`,
-        displayName: `MA ${role}`,
-        role,
-        csrfToken: 'csrf-ma',
-        authMethods: { google: true, github: true, dev_token: false },
-        workspaceId: 'default',
-        readsSharedSource: false,
-      }
+  it.each([
+    ['player', () => makePlayerSession()],
+    ['signed_out', () => makeSignedOutSession()],
+  ] as const)(
+    'gates /api/v1/prompts and /api/v1/presets for %s sessions with zero fetches',
+    async (_label, makeSession) => {
+      authSession.value = makeSession()
       const fetchSpy = vi.fn(async () => jsonResponse({ error: 'not found' }, 404))
       globalThis.fetch = fetchSpy as typeof fetch
 

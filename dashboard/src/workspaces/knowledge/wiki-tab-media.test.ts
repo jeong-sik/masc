@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from 'htm/preact'
 import { render } from 'preact'
-import { authSession, setSingleUserToken, wipeTransientSecrets } from '../../core/auth'
+import { authSession, wipeTransientSecrets } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { resourceCache } from '../../core/resource-cache'
 import { shellToasts } from '../../shell/shell-state'
 import { WikiTab } from './wiki-tab'
@@ -179,17 +180,7 @@ describe('WikiTab authoring productivity UX', () => {
     document.body.appendChild(container)
     resourceCache.clearAll()
     wipeTransientSecrets()
-    setSingleUserToken('admin-secret-token')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'wiki-upload-csrf' })
   })
 
   afterEach(() => {
@@ -288,7 +279,8 @@ describe('WikiTab authoring productivity UX', () => {
     const uploadCall = fetchMock.mock.calls.find(([url, init]) => String(url) === '/api/v1/attachments' && init?.method === 'POST')
     expect(uploadCall).toBeDefined()
     expect((uploadCall![1]?.headers as Record<string, string>)['Content-Type']).toBe('image/png')
-    expect((uploadCall![1]?.headers as Record<string, string>).Authorization).toBe('Bearer admin-secret-token')
+    expect((uploadCall![1]?.headers as Record<string, string>)['x-masc-csrf-token']).toBe('wiki-upload-csrf')
+    expect((uploadCall![1]?.headers as Record<string, string>).Authorization).toBeUndefined()
   })
 
   it('shows drag-and-drop overlay, uploads dropped image, and rejects SVG with an explicit error', async () => {
@@ -624,34 +616,26 @@ describe('WikiTab authoring productivity UX', () => {
     expect(allPagesReads).toBe(2)
   })
 
-  it('prevents browser navigation on file dragover/drop when attachment upload is unavailable, preserving unsaved edits with a polite notice', async () => {
+  it('prevents browser navigation on file dragover/drop when upload dropzone is unavailable (preview mode), preserving unsaved edits with a polite notice', async () => {
     const fetchMock = makeWikiMocks()
     globalThis.fetch = fetchMock
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acc-admin',
-      email: 'admin@example.com',
-      displayName: 'Admin',
-      role: 'admin',
-      csrfToken: 'csrf-wiki',
-      authMethods: { google: true, github: true, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    authSession.value = makeSignedInSession({ accountId: 'acc-admin', role: 'admin' })
 
     const textarea = await enterWikiEditor()
     textarea.value = 'Unsaved edits must stay intact.'
     textarea.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi(2)
 
-    const dropzone = container.querySelector<HTMLElement>('[data-testid="wiki-editor-dropzone"]')!
-    expect(dropzone).not.toBeNull()
+    container.querySelector<HTMLButtonElement>('[data-testid="wiki-editor-mode-preview"]')!.click()
+    await flushUi(2)
+    expect(container.querySelector('[data-testid="wiki-editor-dropzone"]')).toBeNull()
+    const preview = container.querySelector<HTMLElement>('[data-testid="wiki-editor-live-preview"]')!
+    expect(preview.textContent).toContain('Unsaved edits must stay intact.')
 
     const dragOverTransfer = { types: ['Files'], files: [], dropEffect: 'copy' }
     const dragOver = new Event('dragover', { bubbles: true, cancelable: true })
     Object.defineProperty(dragOver, 'dataTransfer', { value: dragOverTransfer })
-    dropzone.dispatchEvent(dragOver)
+    preview.dispatchEvent(dragOver)
     expect(dragOver.defaultPrevented).toBe(true)
     expect(dragOverTransfer.dropEffect).toBe('none')
 
@@ -659,44 +643,32 @@ describe('WikiTab authoring productivity UX', () => {
     container.addEventListener('drop', parentDropSpy)
     const textOver = new Event('dragover', { bubbles: true, cancelable: true })
     Object.defineProperty(textOver, 'dataTransfer', { value: { types: ['text/plain'] } })
-    textarea.dispatchEvent(textOver)
+    preview.dispatchEvent(textOver)
     expect(textOver.defaultPrevented).toBe(false)
     const textDrop = new Event('drop', { bubbles: true, cancelable: true })
     Object.defineProperty(textDrop, 'dataTransfer', { value: { types: ['text/plain'] } })
-    textarea.dispatchEvent(textDrop)
+    preview.dispatchEvent(textDrop)
     expect(textDrop.defaultPrevented).toBe(false)
     expect(parentDropSpy).toHaveBeenCalledOnce()
     expect(container.querySelector('[data-testid="wiki-editor-upload-blocked-notice"]')).toBeNull()
     parentDropSpy.mockClear()
 
     const pngFile = new File([PNG_BYTES], 'dropped.png', { type: 'image/png' })
-    const dropEvt = new Event('drop', { bubbles: true, cancelable: true })
-    Object.defineProperty(dropEvt, 'dataTransfer', { value: { types: ['Files'], files: [pngFile], items: [] } })
-    dropzone.dispatchEvent(dropEvt)
+    const previewDrop = new Event('drop', { bubbles: true, cancelable: true })
+    Object.defineProperty(previewDrop, 'dataTransfer', { value: { types: ['Files'], files: [pngFile], items: [] } })
+    preview.dispatchEvent(previewDrop)
     await flushUi(4)
 
-    expect(dropEvt.defaultPrevented).toBe(true)
+    expect(previewDrop.defaultPrevented).toBe(true)
     expect(parentDropSpy).not.toHaveBeenCalled()
-    expect(textarea.value).toBe('Unsaved edits must stay intact.')
+    expect(preview.textContent).toContain('Unsaved edits must stay intact.')
     expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/v1/attachments')).toBe(false)
 
     const notice = container.querySelector('[data-testid="wiki-editor-upload-blocked-notice"]')
     expect(notice).not.toBeNull()
     expect(notice?.getAttribute('role')).toBe('status')
     expect(notice?.textContent ?? '').toContain('첨부 업로드')
-    expect(notice?.textContent ?? '').not.toMatch(/SINGLE-USER ONLY|싱글유저|단일 사용자/i)
+    expect(notice?.textContent ?? '').not.toMatch(/SINGLE-USER ONLY|싱글유저|단일 사용자|호스트 운영자/i)
     expect(shellToasts.value.some((t) => t.message.includes('첨부 업로드'))).toBe(true)
-
-    container.querySelector<HTMLButtonElement>('[data-testid="wiki-editor-mode-preview"]')!.click()
-    await flushUi(2)
-    expect(container.querySelector('[data-testid="wiki-editor-dropzone"]')).toBeNull()
-    const preview = container.querySelector<HTMLElement>('[data-testid="wiki-editor-live-preview"]')!
-    expect(preview.textContent).toContain('Unsaved edits must stay intact.')
-    const previewDrop = new Event('drop', { bubbles: true, cancelable: true })
-    Object.defineProperty(previewDrop, 'dataTransfer', { value: { types: ['Files'], files: [pngFile] } })
-    preview.dispatchEvent(previewDrop)
-    expect(previewDrop.defaultPrevented).toBe(true)
-    expect(parentDropSpy).not.toHaveBeenCalled()
-    expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/v1/attachments')).toBe(false)
   })
 })

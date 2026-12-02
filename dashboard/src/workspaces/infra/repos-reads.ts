@@ -8,9 +8,17 @@
  */
 
 import { useEffect } from 'preact/hooks'
-import { apiGet, apiRequest, authSession, resourceCache, type AuthSession, type Observed } from '../../core'
+import {
+  apiGet,
+  apiRequest,
+  authSession,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
+  resourceCache,
+  type AuthSession,
+  type Observed,
+} from '../../core'
 import { expectOptionalRecordArrayField, expectWireRecord } from '../../lib/wire-decode'
-import { isAdminLockedForSession } from '../../routes/router'
 import { decodeGitStatus, type RepoGitState } from './repos-git-model'
 import { decodeRepoList } from './repos-model'
 import { decodePullsSnapshot, type PullsSnapshot } from './repos-pulls-model'
@@ -27,16 +35,15 @@ const PULLS_TTL_MS = 30_000
 /** `manual` reads again even when the cached answer is still fresh. */
 export type Reason = 'mount' | 'manual'
 
-/** The repository routes are served in single_user mode only; a multi_account
- *  server answers them 404. The list, the pull requests and the git status
- *  are `Public_read` there. */
+/** The repository list, pull requests, and git status are `Workspace_read`
+ *  routes (admitted Admin and Worker sessions; Player denied). */
 export function canReadRepos(session: AuthSession): boolean {
-  return session.kind === 'single_user_local'
+  return canAccessMemberWorkspace(session)
 }
 
-/** Registering, syncing and the Keeper write record are `CanAdmin` routes. */
+/** Registering, syncing, and the Keeper write record are `CanAdmin` routes. */
 export function canAdminRepos(session: AuthSession): boolean {
-  return canReadRepos(session) && !isAdminLockedForSession('admin', session)
+  return canAccessAdmin(session)
 }
 
 /** What the cache holds for a key this session may not read: no request goes

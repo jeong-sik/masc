@@ -16,9 +16,8 @@ import type uPlot from 'uplot'
 import {
   activeWorkspaceId,
   authSession,
+  canAccessAdmin,
   canAccessMemberWorkspace,
-  canUseSingleUserTokenAdmin,
-  isSingleUserMember,
   sessionEpoch,
 } from '../../core/auth'
 import { markViewSynced } from '../../core/observer'
@@ -61,8 +60,7 @@ interface GoalCandleObservation {
 
 export function CandleTab(props: WorkspaceViewProps) {
   const session = authSession.value
-  const isSingleUser = isSingleUserMember(session)
-  const canInspectGoalCandle = canUseSingleUserTokenAdmin(session)
+  const canInspectGoalCandle = canAccessAdmin(session)
   const canReleaseHold = canInspectGoalCandle
   const [ledger, setLedger] = useState<CandleLedgerData | null>(null)
   const [loading, setLoading] = useState(true)
@@ -116,7 +114,7 @@ export function CandleTab(props: WorkspaceViewProps) {
   }, [loadLedger])
 
   const inspectGoalCandle = useCallback(async (goalIdRaw: string) => {
-    if (!canUseSingleUserTokenAdmin(authSession.peek())) return
+    if (!canAccessAdmin(authSession.peek())) return
     const goalId = goalIdRaw.trim()
     if (!goalId) return
     inspectAbortRef.current?.abort()
@@ -180,7 +178,7 @@ export function CandleTab(props: WorkspaceViewProps) {
   const heldVerificationId = asNonEmptyString(held?.verification_run_id)
 
   const handleReleaseHold = async (target: GoalCandleObservation, requestId: string, verificationRunId: string) => {
-    if (!canUseSingleUserTokenAdmin(authSession.peek())) return
+    if (!canAccessAdmin(authSession.peek())) return
     if (releaseBusy !== null || sessionEpoch.peek() !== target.epoch
         || activeWorkspaceId.peek() !== target.workspaceId || currentObservation !== target) return
     const { goalId } = target
@@ -444,17 +442,11 @@ export function CandleTab(props: WorkspaceViewProps) {
                     </button>
                   </div>
                 `
-              : isSingleUser
-                ? html`
-                    <div class="wk-notice wk-notice--info" data-testid="candle-goal-admin-locked" role="status">
-                      Goal별 Candle 지급 진단 및 보류 해제는 관리자(토큰 인증) 세션 전용입니다.
-                    </div>
-                  `
-                : html`
-                    <div class="wk-notice wk-notice--info" data-testid="candle-goal-mode-notice" role="status">
-                      Goal별 Candle 지급 진단 및 보류 해제는 호스트 운영자 세션에서만 제공됩니다.
-                    </div>
-                  `}
+              : html`
+                  <div class="wk-notice wk-notice--info" data-testid="candle-goal-admin-locked" role="status">
+                    Goal별 Candle 지급 진단 및 보류 해제는 관리자 세션 전용입니다.
+                  </div>
+                `}
 
             ${goalCandleError && html`<div class="wk-notice wk-notice--err" role="alert">${goalCandleError}</div>`}
             ${currentObservation && html`

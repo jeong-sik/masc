@@ -682,7 +682,7 @@ let test_a_login_names_the_callback_its_provider_accepts () =
    the attempt reads as expired. *)
 let test_a_login_gives_the_seconds_left_to_consent () =
   with_disconnect_router
-  @@ fun ~base_path ~clock ~router:_ ~token:_ ->
+  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
   with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
   let register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
     Ok

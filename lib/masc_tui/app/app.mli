@@ -162,7 +162,7 @@ val armed_expiry_deadline_ns : Model.t -> int64 option
     ([keeper_stop_armed] or [quit_armed_at]) expires, or [None] when unarmed. *)
 
 val should_emit_tick :
-  oauth_poll_deadline_ns:int64 option ->
+  oauth_read_deadline_ns:int64 option ->
   now_ns:int64 ->
   last_voice_tick_ns:int64 ->
   toast_expires_ns:int64 option ->
@@ -170,9 +170,9 @@ val should_emit_tick :
   voice_recording:bool ->
   bool * int64 option
 (** Pure active-timer gate returning [(emit_tick_now, next_extra_deadline_ns)].
-    Returns [(false, None)] when idle (0 Hz pure sleep). When voice recording or
-    an active keeper OAuth exchange poll is running, schedules wakeups strictly
-    at the active cadence rather than spinning idle ticks. Also schedules prompt
+    Returns [(false, None)] when idle (0 Hz pure sleep). While voice recording
+    it schedules wakeups at the recording cadence; a pending OAuth login wakes
+    once at its read deadline rather than spinning idle ticks. Also schedules prompt
     wakeups for toast and armed-guard ([arm_expires_ns]) expiry deadlines. *)
 
 val clock_minute_of_unix : float -> int64

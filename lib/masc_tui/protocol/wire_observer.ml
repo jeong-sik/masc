@@ -49,6 +49,7 @@ type dataset_invalidation =
   | Dataset_gate
   | Dataset_keepers
   | Dataset_lane_addons
+  | Dataset_keeper_oauth_attempts of string option
   | Dataset_other of string
 
 type agent_core_kind =
@@ -205,6 +206,7 @@ let dataset_of_wire ~keeper name =
   | "gate" -> Dataset_gate
   | "keepers" | "keeper_composite" -> Dataset_keepers
   | "lane_addons" | "lane_addon" | "browser_observation" -> Dataset_lane_addons
+  | "keeper_oauth_attempts" -> Dataset_keeper_oauth_attempts keeper
   | other -> Dataset_other other
 
 (* Custom agent-core payloads are not typed on the wire: sse_event.atd types

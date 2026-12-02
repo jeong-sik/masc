@@ -8785,7 +8785,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_oauth_attempt_status { keeper; provider; attempt_id; result } ->
       let ks = Keeper_context_store.get_keeper ~keeper m.keeper_context in
       (match ks.oauth_pending_login with
-      | Some (Wire_keeper_context.Oauth_login_exchange ex)
+      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange ex; reads }
         when String.equal ex.provider provider && String.equal ex.attempt_id attempt_id ->
           let stop = Keeper_context_store.set_oauth_pending_login ~keeper None in
           (match result with
@@ -8801,7 +8801,18 @@ let apply_http_reply ~now (m : Model.t) reply =
                 Keeper_context_store.set_oauth_attempt_status ~keeper (Some status)
                   m.keeper_context
               in
-              let next = { m with keeper_context = if settled then stop keeper_context else keeper_context } in
+              (* Only an attempt awaiting consent gives seconds left; any
+                 other answer keeps the window's end already set. *)
+              let keeper_context =
+                if settled then stop keeper_context
+                else
+                  match status.expires_in with
+                  | Some after_s ->
+                      Keeper_context_store.arm_oauth_window_end ~now ~keeper ~after_s
+                        keeper_context
+                  | None -> keeper_context
+              in
+              let next = { m with keeper_context } in
               let next =
                 if not changed then next
                 else Model.with_toast ~now ~level:Model.Toast_info
@@ -8832,18 +8843,22 @@ let apply_http_reply ~now (m : Model.t) reply =
               , [] )
           | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
                   | Msg.Decode_error _) as err) ->
+              (* A refused or unknown attempt ends the login. A retryable
+                 failure keeps it pending and owes another read. *)
               let retry = Msg.http_error_retryable err in
               let keeper_context =
-                if retry then Keeper_context_store.record_oauth_poll_error ~keeper m.keeper_context
+                if retry then Keeper_context_store.record_oauth_read_error ~now ~keeper m.keeper_context
                 else stop m.keeper_context
               in
-              if retry && ks.oauth_poll_consecutive_errors > 0 then ({ m with keeper_context }, [])
+              (* The first failure in a row says so; its retries stay quiet. *)
+              if retry && reads.failed_reads > 0 then ({ m with keeper_context }, [])
               else
                 let next, cmds = err_reply ~fail:(fun m0 -> { m0 with keeper_context })
                   ~source:Health.Source_client_http ~ko:"OAuth 로그인 상태 확인"
                   ~en:"OAuth attempt status" err in
                 (Model.with_toast ~now ~level:Model.Toast_warning (Msg.http_error_summary err) next, cmds))
-      | Some (Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _) | None ->
+      | Some { Keeper_context_store.login = Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _; _ }
+      | None ->
           (m, []))
   | Msg.Reply_oauth_mutation { keeper; label; result = Ok () } ->
       ( Model.with_toast ~now ~level:Model.Toast_success label m
@@ -8877,23 +8892,36 @@ let apply_http_reply ~now (m : Model.t) reply =
         Keeper_context_store.set_oauth_pending_login ~keeper (Some res)
           m.keeper_context
       in
+      let keeper_context =
+        match res with
+        | Wire_keeper_context.Oauth_login_exchange { expires_in = Some after_s; _ } ->
+            Keeper_context_store.arm_oauth_window_end ~now ~keeper ~after_s keeper_context
+        | Wire_keeper_context.Oauth_login_exchange { expires_in = None; _ }
+        | Wire_keeper_context.Oauth_login_direct _ -> keeper_context
+      in
       let m1 = { m with keeper_context } in
       let toast, extra =
         match res with
         | Wire_keeper_context.Oauth_login_exchange
-            { authorize_url; provider_label; _ } ->
+            { authorize_url; provider_label; provider; attempt_id; _ } ->
             let open_cmds =
               if String.equal (String.trim authorize_url) "" then []
               else [ Cmd.Open_external_url authorize_url ]
             in
+            (* A change announced before this answer, such as another client
+               taking over the login, named no attempt this TUI knew. *)
+            let read_cmd =
+              Cmd.Http_get
+                { epoch = m.epoch; req = Cmd.Get_oauth_attempt_status { keeper; provider; attempt_id } }
+            in
             ( Say.make
                 ~ko:
                   (provider_label
-                   ^ " 브라우저 인증 여는 중 · 자동 상태 확인 ([y] 복사 · [L] 즉시 확인)")
+                   ^ " 브라우저 인증 여는 중 · 결과는 바뀌면 자동 확인 ([y] 복사 · [L] 즉시 확인)")
                 ~en:
                   (provider_label
-                   ^ " opening browser auth · auto-polling ([y] copy · [L] poll now)")
-            , open_cmds )
+                   ^ " opening browser auth · the result is read when it changes ([y] copy · [L] check now)")
+            , open_cmds @ Rbac_policy.filter_cmds m.auth_session [ read_cmd ] )
         | Wire_keeper_context.Oauth_login_direct { provider_label; message; _ } ->
             ( Say.make
                 ~ko:(provider_label ^ ": " ^ message)

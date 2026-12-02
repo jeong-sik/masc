@@ -451,7 +451,9 @@ val classify_oauth_attempt_kind : string -> oauth_attempt_state
 
 type oauth_attempt_status = {
   kind : string;
-  expires_at : float option;
+  expires_in : float option;
+      (** Seconds of consent left when the server answered; only an attempt
+          awaiting consent carries them. *)
   detail : string option;
 }
 
@@ -461,7 +463,8 @@ type oauth_login_result =
       provider_label : string;
       authorize_url : string;
       attempt_id : string;
-      expires_at : float option;
+      expires_in : float option;
+          (** Length of the consent window in seconds. *)
     }
   | Oauth_login_direct of {
       provider : string;

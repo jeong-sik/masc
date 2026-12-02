@@ -895,7 +895,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     )
   }
 
-  // Keeper OAuth actions (synchronous popup + postMessage + 1.5s attempt-status poll + GitHub device SSE)
+  // Keeper OAuth actions (synchronous popup + postMessage + attempt-status reads on change + GitHub device SSE)
   const handleOAuthAttach = (providerRow: KeeperOAuthProviderRow) => {
     if (!hasAdminToolsAccess()) return
     const keeper = oauthKeeper.trim()

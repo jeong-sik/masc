@@ -126,6 +126,14 @@ let apply_sandbox_invalidation ?keeper (m : Model.t) =
   let detail_cmds = View_fetches.sandbox_detail_fetch ?keeper next in
   (next, fleet_cmds @ detail_cmds)
 
+(* A read of each pending login an announcement or a reconnect may have
+   changed; the reply settles it or sets when to read next. *)
+let read_oauth_attempts ?keeper (m : Model.t) =
+  List.map
+    (fun (keeper, provider, attempt_id) ->
+      get_cmd m.epoch (Cmd.Get_oauth_attempt_status { keeper; provider; attempt_id }))
+    (Keeper_context_store.pending_oauth_reads ?keeper m.keeper_context)
+
 let apply_dataset_invalidation (m : Model.t) ds =
   let e = m.epoch in
   let ws = m.nav.workspace in
@@ -480,6 +488,8 @@ let apply_dataset_invalidation (m : Model.t) ds =
         | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)
+  | Wire_observer.Dataset_keeper_oauth_attempts keeper ->
+      (m, read_oauth_attempts ?keeper m)
   | Wire_observer.Dataset_logs
   | Wire_observer.Dataset_activity
   | Wire_observer.Dataset_other _ ->
@@ -1349,6 +1359,14 @@ let apply_sse_event ~now (m : Model.t) = function
         }
       in
       let next = { m with server_identity } in
+      (* Frames may have been lost unless the stream resumed from its cursor,
+         and one of them may have announced a change to a pending login. *)
+      let oauth_reads =
+        match hs.handshake.replay with
+        | Resumed -> []
+        | Fresh | Resumed_after_gap _ | Reset _ ->
+            Rbac_policy.filter_cmds next.auth_session (read_oauth_attempts next)
+      in
       if hs.needs_cold_resync || instance_changed then
         let fleet =
           if instance_changed then
@@ -1361,7 +1379,7 @@ let apply_sse_event ~now (m : Model.t) = function
           { next with fleet; infra = Infra_store.forget_log_cursor next.infra }
           |> Model.mark_all_domains_stale
         in
-        (next, View_fetches.bootstrap_fetches next)
+        (next, View_fetches.bootstrap_fetches next @ oauth_reads)
       else
         let fresh_connection =
           match hs.handshake.replay with
@@ -1381,8 +1399,8 @@ let apply_sse_event ~now (m : Model.t) = function
             then Rbac_policy.filter_cmds next.auth_session [ get_cmd next.epoch Cmd.Get_fusion_runs ]
             else []
           in
-          ({ next with runtime }, cmds)
-        else (next, [])
+          ({ next with runtime }, cmds @ oauth_reads)
+        else (next, oauth_reads)
   | Msg.Sse_observer_delivery delivery -> (
       let freshness =
         match delivery.cursor with

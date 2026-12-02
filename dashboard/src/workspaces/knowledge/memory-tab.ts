@@ -44,7 +44,8 @@ import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-vi
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer } from './world-memory-category-explorer'
 import {
-  WorldMemoryChronology, WorldMemoryHistoryCoverage, WorldMemoryPeriodPicker, type WorldMemoryChronologyView,
+  WorldMemoryChronology, WorldMemoryHistoryCoverage, WorldMemoryPeriodPicker,
+  type WorldMemoryChronologySelection, type WorldMemoryChronologyView,
 } from './world-memory-chronology'
 import { buildWorldMemoryChronology, type WorldMemoryChronicleEvent } from './world-memory-chronology-model'
 import { WorldMemoryRelationMatrix } from './world-memory-relation-matrix'
@@ -166,7 +167,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [chronologyView, setChronologyView] = useState<WorldMemoryChronologyView>('list')
   const [memorySelection, setMemorySelection] = useState<{
     readonly claimId: string | null
-    readonly dated: { readonly key: string; readonly window: TimeWindow | null } | null
+    readonly dated: WorldMemoryChronologySelection | null
   }>({ claimId: null, dated: null })
 
   // Librarian Recovery Act panel state
@@ -311,16 +312,24 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const selectWorldEvent = (event: WorldMemoryChronicleEvent) => {
     setMemorySelection({
       claimId: event.currentClaimId,
-      dated: { key: event.key, window: event.seq === null ? activeWin : null },
+      dated: { key: event.key, sequence: event.seq, window: event.seq === null ? activeWin : null },
     })
   }
-  const openGraphClaim = useCallback((claimId: string) => {
-    selectWorldClaim(claimId)
+  const focusGraphClaim = useCallback((claimId: string) => {
     if (graphProjection && !graphProjection.visible.has(claimId)) {
       setGraphScope((current) => ({ ...emptyWorldMemoryScope, pinned: current.pinned }))
     }
     setFocusClaimReq((current) => ({ rawId: claimId, seq: (current?.seq ?? 0) + 1 }))
-  }, [graphProjection, selectWorldClaim])
+  }, [graphProjection])
+  const openGraphClaim = useCallback((claimId: string) => {
+    selectWorldClaim(claimId)
+    focusGraphClaim(claimId)
+  }, [focusGraphClaim, selectWorldClaim])
+  const openChronologyClaim = (event: WorldMemoryChronicleEvent) => {
+    if (event.currentClaimId === null) return
+    selectWorldEvent(event)
+    focusGraphClaim(event.currentClaimId)
+  }
   const chronology = useMemo(
     () => diffData ? buildWorldMemoryChronology(diffData, world?.claims ?? []) : null,
     [diffData, world?.claims],
@@ -334,10 +343,6 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     return ids
   }, [chronology])
   const selectedClaimId = memorySelection.claimId
-  const datedSelection = memorySelection.dated
-  const selectedEventKey = datedSelection && (datedSelection.window === null || datedSelection.window === activeWin)
-    ? datedSelection.key
-    : null
   const chronologyStatus = diffObs.kind === 'value' ? 'ready'
     : diffObs.kind === 'failed' ? 'failed'
       : diffObs.kind === 'absent' || diffObs.kind === 'unreported' ? 'unavailable' : 'loading'
@@ -348,10 +353,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       window=${activeWin}
       onWindowChange=${setTimeWindow}
       status=${chronologyStatus}
-      onOpenClaim=${openGraphClaim}
+      onOpenEventClaim=${openChronologyClaim}
       view=${chronologyView}
       onViewChange=${setChronologyView}
-      selectedEventKey=${selectedEventKey}
+      selectedChange=${memorySelection.dated}
       selectedClaimId=${selectedClaimId}
       onSelectEvent=${selectWorldEvent}
     />

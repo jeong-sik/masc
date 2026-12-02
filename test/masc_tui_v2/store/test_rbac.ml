@@ -240,6 +240,7 @@ let test_exhaustive_decision_matrix () =
       Rbac.Manage_own_keeper;
       Rbac.Own_keeper_sandbox_read;
       Rbac.Observer_sse;
+      Rbac.Keeper_operator_decision;
       Rbac.Machine_play;
     ]
   in
@@ -326,6 +327,13 @@ let test_exhaustive_decision_matrix () =
   check_verdict "admin PAT cannot watch the host machine"
     (Rbac.Denied Rbac.Requires_host_machine)
     (Rbac.decide Rbac.admin_pat Rbac.Machine_play);
+
+  List.iter (fun session ->
+      check_verdict "Keeper decisions keep account credential restrictions"
+        (Rbac.decide session Rbac.Admin_only)
+        (Rbac.decide session Rbac.Keeper_operator_decision))
+    [Rbac.admin_session; Rbac.admin_pat; Rbac.worker_session; Rbac.worker_pat;
+     Rbac.player_session; Rbac.service_worker];
 
   (* Worker Session: allowed everything except Admin_only *)
   check_verdict "worker_session Admin_only"
@@ -583,7 +591,7 @@ let test_streams_and_d4_elevations () =
        Rbac.Machine_play);
   check_verdict "a host without required bearer auth cannot watch the machine"
     (Rbac.Denied (Rbac.Auth_required Rbac.Token_required))
-    (Rbac.decide (host_player Host_local) Rbac.Machine_play);
+    (Rbac.decide (host_player (Host_local No_local_admin)) Rbac.Machine_play);
   Alcotest.(check bool) "player denied Get_keepers_roster" false
     (Rbac_policy.is_cmd_allowed Rbac.player_session
        (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_keepers_roster }));

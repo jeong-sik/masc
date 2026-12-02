@@ -269,14 +269,26 @@ let test_wire_common () =
     host_session
       (host_shell ~enabled:false ~require_token:false ~token_present:false ~token_valid:false
          ~effective_admin:true)
-      Rbac.Host_local
+      (Rbac.Host_local Local_admin)
   in
   let optional_bearer =
     host_session
       (host_shell ~enabled:true ~require_token:false ~token_present:true ~token_valid:true
          ~effective_admin:true)
-      Rbac.Host_bearer
+      (Rbac.Host_bearer No_local_admin)
   in
+  let local_without_proof =
+    host_session
+      (host_shell ~enabled:false ~require_token:false ~token_present:false ~token_valid:false
+         ~effective_admin:false)
+      (Rbac.Host_local No_local_admin)
+  in
+  Alcotest.(check bool) "local Keeper decisions use the server's effective Admin verdict" true
+    (Rbac.is_allowed local_admin Rbac.Keeper_operator_decision);
+  List.iter (fun session ->
+      Alcotest.(check bool) "a role alone cannot authorize a local Keeper decision" false
+        (Rbac.is_allowed session Rbac.Keeper_operator_decision))
+    [local_without_proof; optional_bearer];
   List.iter
     (fun session ->
       Alcotest.(check bool) "host roles retain workspace and Observer access" true

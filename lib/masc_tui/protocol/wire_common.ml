@@ -637,8 +637,13 @@ let decode_host_identity json =
             let host_kind =
               if token_required then
                 Rbac.Host_required_bearer { effective_admin = effective_admin = Some true }
-              else if token_valid then Rbac.Host_bearer
-              else Rbac.Host_local
+              else
+                let local_access =
+                  if not enabled && effective_admin = Some true then Rbac.Local_admin
+                  else Rbac.No_local_admin
+                in
+                if token_valid then Rbac.Host_bearer local_access
+                else Rbac.Host_local local_access
             in
             (* Key the host receipt by its admitted workspace agent. *)
             Ok (Some

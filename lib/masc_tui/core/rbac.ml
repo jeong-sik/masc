@@ -23,9 +23,11 @@ type principal = {
   id : string;
 }
 
+type local_operator_access = Local_admin | No_local_admin
+
 type host_binding =
-  | Host_local
-  | Host_bearer
+  | Host_local of local_operator_access
+  | Host_bearer of local_operator_access
   | Host_required_bearer of { effective_admin : bool }
 
 type binding_kind =
@@ -67,6 +69,7 @@ type route_access =
   | Workspace_read
   | Workspace_write
   | Member_read
+  | Keeper_operator_decision
   | Admin_only
   | Manage_own_provider
   | Manage_own_keeper
@@ -132,8 +135,8 @@ let binding_kind_to_string = function
   | Session -> "session"
   | Pat -> "pat"
   | Service_credential -> "service_credential"
-  | Host Host_local -> "host_local"
-  | Host (Host_bearer | Host_required_bearer _) -> "host_bearer"
+  | Host (Host_local _) -> "host_local"
+  | Host (Host_bearer _ | Host_required_bearer _) -> "host_bearer"
 
 let admin_session =
   Signed_in
@@ -239,12 +242,16 @@ let decide_signed_in ~(principal : principal) ~role
       | Host _, (Human | Service | Host_agent)
       | (Session | Pat | Service_credential), (Service | Host_agent) ->
           Denied Human_credential_required)
-  | Admin_only -> (
+  | (Admin_only | Keeper_operator_decision) -> (
       match (role, binding.kind) with
       | Admin, Session -> Allowed
       | Admin, Pat -> Denied Pat_cannot_admin
       | Admin, Host (Host_required_bearer { effective_admin = true }) -> Allowed
-      | Admin, Host (Host_local | Host_bearer) -> Denied (Auth_required Token_required)
+      | Admin, Host (Host_local Local_admin | Host_bearer Local_admin) ->
+          if req = Keeper_operator_decision then Allowed
+          else Denied (Auth_required Token_required)
+      | Admin, Host (Host_local No_local_admin | Host_bearer No_local_admin) ->
+          Denied (Auth_required Token_required)
       | Admin, (Service_credential | Host (Host_required_bearer { effective_admin = false }))
       | (Worker | Player), (Session | Pat | Service_credential | Host _) ->
           Denied Requires_admin)
@@ -256,7 +263,7 @@ let decide_signed_in ~(principal : principal) ~role
   | Machine_play -> (
       match binding.kind with
       | Host (Host_required_bearer _) -> Allowed
-      | Host (Host_local | Host_bearer) -> Denied (Auth_required Token_required)
+      | Host (Host_local _ | Host_bearer _) -> Denied (Auth_required Token_required)
       | Session | Pat | Service_credential -> Denied Requires_host_machine)
 
 let decide (session : auth_session) (req : route_access) : access_verdict =
@@ -273,6 +280,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Workspace_read
       | Workspace_write
       | Member_read
+      | Keeper_operator_decision
       | Admin_only
       | Manage_own_provider
       | Manage_own_keeper
@@ -285,6 +293,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
     , ( Workspace_read
       | Workspace_write
       | Member_read
+      | Keeper_operator_decision
       | Admin_only
       | Manage_own_provider
       | Manage_own_keeper
@@ -297,6 +306,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Workspace_read
       | Workspace_write
       | Member_read
+      | Keeper_operator_decision
       | Admin_only
       | Manage_own_provider
       | Manage_own_keeper
@@ -309,6 +319,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Workspace_read
       | Workspace_write
       | Member_read
+      | Keeper_operator_decision
       | Admin_only
       | Manage_own_provider
       | Manage_own_keeper
@@ -321,6 +332,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Workspace_read
       | Workspace_write
       | Member_read
+      | Keeper_operator_decision
       | Admin_only
       | Manage_own_provider
       | Manage_own_keeper
@@ -339,6 +351,7 @@ let tracked_capabilities =
     Workspace_read;
     Workspace_write;
     Member_read;
+    Keeper_operator_decision;
     Admin_only;
     Manage_own_provider;
     Manage_own_keeper;
@@ -432,6 +445,7 @@ let route_access_rank = function
   | Own_keeper_sandbox_read -> 8
   | Observer_sse -> 9
   | Machine_play -> 10
+  | Keeper_operator_decision -> 11
 
 let equal_route_access a b =
   Int.equal (route_access_rank a) (route_access_rank b)
@@ -471,8 +485,8 @@ let binding_label_short = function
   | Session -> "SES"
   | Pat -> "PAT"
   | Service_credential -> "SVC"
-  | Host Host_local -> "LOCAL"
-  | Host (Host_bearer | Host_required_bearer _) -> "TOKEN"
+  | Host (Host_local _) -> "LOCAL"
+  | Host (Host_bearer _ | Host_required_bearer _) -> "TOKEN"
 
 let session_badge ~compact = function
   | Probing_health | Probing_identity _ ->

@@ -188,6 +188,7 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_lane_addon_evidence _
   | Cmd.Post_lane_addon_act _ ->
       Rbac.Workspace_write
+  | Cmd.Post_ask_answer _ | Cmd.Post_tool_approval _ -> Rbac.Keeper_operator_decision
   (* Admin_only mutations (including D4 host-affecting connector/addon routes) *)
   | Cmd.Post_connector_bind _
   | Cmd.Post_connector_unbind _
@@ -196,8 +197,6 @@ let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   | Cmd.Post_lane_addon_declaration_save _
   | Cmd.Post_sandbox_probe _
   | Cmd.Post_config_patch _
-  | Cmd.Post_ask_answer _
-  | Cmd.Post_tool_approval _
   | Cmd.Post_keeper_tool_approval_mode _
   | Cmd.Post_lane_addon_ask_answer _
   | Cmd.Post_lane_addon_retain _
@@ -411,7 +410,8 @@ let route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
 let route_access_of_overlay : Nav.overlay -> Rbac.route_access = function
   | Nav.Palette | Nav.Account | Nav.Incidents | Nav.Help | Nav.System_gate _ ->
       Rbac.Always_public
-  | Nav.Settings _ | Nav.Ask_answer -> Rbac.Admin_only
+  | Nav.Ask_answer -> Rbac.Keeper_operator_decision
+  | Nav.Settings _ -> Rbac.Admin_only
   | Nav.Queue_context _ -> Rbac.Workspace_read
   | Nav.Inline_action kind -> route_access_of_inline_action kind
 
@@ -632,12 +632,12 @@ let route_access_of_keymap_action : Keymap.action -> Rbac.route_access =
       Rbac.Workspace_write
   | Keymap.Account_login | Keymap.Poll_account_login ->
       Rbac.Manage_own_provider
+  | Keymap.Fast_approve_top
+  | Keymap.Fast_deny_top
+  | Keymap.Ask_select_choice _ -> Rbac.Keeper_operator_decision
   | Keymap.Open_settings
   | Keymap.Open_external_editor
   | Keymap.Probe_sandbox
-  | Keymap.Fast_approve_top
-  | Keymap.Fast_deny_top
-  | Keymap.Ask_select_choice _
   | Keymap.Voice_ptt_toggle
   | Keymap.Open_model_switcher
   | Keymap.Toggle_artifact_share
@@ -983,9 +983,51 @@ let delete_selected_access (m : Model.t) : Rbac.route_access =
   then Rbac.Manage_own_keeper
   else Rbac.Admin_only
 
+let actionable_approval_item (m : Model.t) =
+  let on_work_inbox =
+    Option.is_none m.nav.overlay
+    && Option.is_none m.nav.inspector
+    && Nav.equal_workspace m.nav.workspace Nav.Work
+    && Nav.equal_work_tab m.work.active_tab Nav.Work_inbox
+  in
+  let on_pulse_attention =
+    Option.is_none m.nav.overlay
+    && Option.is_none m.nav.inspector
+    && Nav.equal_workspace m.nav.workspace Nav.Pulse
+    && Model.equal_pulse_pane (Model.active_pulse_pane m) Model.Pulse_attention
+  in
+  if on_work_inbox then
+    if
+      Work_store.equal_inbox_subview m.work.inbox_subview
+        Work_store.Inbox_queue
+    then
+      match
+        Attention.current_filtered_item ~query:m.work.filter_query m.attention
+      with
+      | Some e when not (Attention.is_in_flight ~id:e.id m.attention) -> Some e
+      | Some _ | None -> None
+    else None
+  else if on_pulse_attention then
+    match Attention.current_filtered_item ~query:"" m.attention with
+    | Some e when not (Attention.is_in_flight ~id:e.id m.attention) -> Some e
+    | Some _ | None -> None
+  else Model.fast_approval_strip_item m
+
+let approval_item_access (entry : Attention.entry option) =
+  match entry with
+  | Some { payload = Payload_ask _ | Payload_tool_approval _; _ } ->
+      Rbac.Keeper_operator_decision
+  | Some { payload = Payload_gate _ | Payload_goal_confirmation _; _ } | None ->
+      Rbac.Admin_only
+
+let fast_approval_target m =
+  let entry = actionable_approval_item m in
+  entry, approval_item_access entry
+
 let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
     Rbac.route_access =
   match act with
+  | Keymap.Fast_approve_top | Keymap.Fast_deny_top -> snd (fast_approval_target m)
   | Keymap.Edit_or_export -> edit_or_export_access m
   | Keymap.Launch_fusion -> launch_fusion_access m
   | Keymap.Probe_sandbox -> probe_sandbox_access m
@@ -1014,8 +1056,6 @@ let route_access_of_keymap_action_in_model (m : Model.t) (act : Keymap.action) :
   | Keymap.Teleport_blocked
   | Keymap.Open_incidents
   | Keymap.Voice_ptt_toggle
-  | Keymap.Fast_approve_top
-  | Keymap.Fast_deny_top
   | Keymap.Ask_select_choice _
   | Keymap.Open_help
   | Keymap.Open_palette

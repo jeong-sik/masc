@@ -29,9 +29,11 @@ type principal = {
   id : string;
 }
 
+type local_operator_access = Local_admin | No_local_admin
+
 type host_binding =
-  | Host_local
-  | Host_bearer
+  | Host_local of local_operator_access
+  | Host_bearer of local_operator_access
   | Host_required_bearer of { effective_admin : bool }
 
 type binding_kind =
@@ -93,6 +95,9 @@ type route_access =
           with {!Human_credential_required}. Covers Board, Fusion runs,
           published artifacts, and keeper-scoped memory diff. Host agents use
           the host workspace role. *)
+  | Keeper_operator_decision
+      (** Answer a Keeper Ask or approve or deny a held Keeper tool call.
+          A host with disabled HTTP auth requires explicit local Admin authority. *)
   | Admin_only
       (** [CanAdmin]: Account Admin with {!Session}, or a Host Admin with a
           required verified bearer and explicit effective-admin authority. *)

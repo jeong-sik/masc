@@ -222,6 +222,41 @@ let test_turned_off () =
         Fs_compat.mkdir_p operator_home;
         let operator = captured operator_home in
         let alice_account = captured alice.home in
+        (* A host declaration can have an operator home and a file under the
+           retained person's namespace. Check both boundaries without issuing
+           a request to any provider. *)
+        let private_file = Filename.concat alice.home "fixture.key" in
+        let key_refused = function Access.Off_person_key_file -> true | _ -> false in
+        (match Access.check_key_file_before_capture private_file with
+         | Error Access.Off_person_key_file -> ()
+         | Ok () | Error _ -> Alcotest.fail "personal key location admitted before capture");
+        Auth.save_private_text_file private_file "fixture-only";
+        let on_private_file =
+          match Account.capture_on_key ~declaration:(Some operator_home) ~key_file:private_file with
+          | Ok account -> account
+          | Error _ -> Alcotest.fail "cannot construct the synthetic account"
+        in
+        refused "the retained person's key with an operator home" Access.Operator_call
+          on_private_file key_refused;
+        let module Usage = Runtime_provider_usage_window in
+        let private_scope = Access.claude_quota_scope (Access.seal on_private_file) in
+        let ordinary_scope = Access.claude_quota_scope (Access.seal operator) in
+        let report : Usage.report =
+          { source = Claude_code_rate_limit_event
+          ; windows = [ { kind = Five_hour; utilization = Fraction 0.5; resets_at = None
+                        ; role = Gates_model_calls; limit_id = None } ] }
+        in
+        let observed = ref [] in
+        Usage.set_record_observer (fun ~scope ~observed_at:_ _ -> observed := scope :: !observed);
+        Fun.protect ~finally:(fun () -> Usage.set_record_observer (fun ~scope:_ ~observed_at:_ _ -> ()))
+          (fun () ->
+            Usage.record ~scope:private_scope ~observed_at:10. report;
+            Usage.restore ~scope:private_scope ~now:11. [10., report];
+            Usage.record ~scope:ordinary_scope ~observed_at:10. report;
+            Alcotest.(check bool) "operator usage excludes the private file on record and restore" true
+              (Usage.state ~scope:private_scope = Usage.Not_reported_since_start);
+            Alcotest.(check bool) "only the operator report reached the durable observer" true
+              (List.equal Runtime_quota_window.scope_equal !observed [ordinary_scope]));
         (* The person's Keeper runs no turn, even on a Runtime of the operator. *)
         refused "the person's Keeper" (person_turn alice ~runtime:operator_runtime) operator (function
           | Access.Off_keeper keeper_id -> String.equal (Keeper_id.to_string keeper_id) alice.keeper

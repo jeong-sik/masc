@@ -230,6 +230,11 @@ let official_client_home = function
   | Provider_row _ | Credential_env _ | Credential_file _ -> None
 ;;
 
+let credential_path = function
+  | Credential_file path | Official_client_home (_, path) -> Some path
+  | Provider_row _ | Credential_env _ -> None
+;;
+
 let official_client_scope ~client ~env_name ~default_subdir account_home =
   let selected =
     match account_home with
@@ -280,10 +285,12 @@ let scope_of_acp_driver ~driver =
   | None -> Provider_row client
 ;;
 
+let scope_of_key_file path = Credential_file path
+
 let scope_of_credential ~provider_id (credential : Runtime_schema.credential option) =
   match credential with
   | Some (Runtime_schema.Env key) -> Credential_env key
-  | Some (Runtime_schema.File path) -> Credential_file path
+  | Some (Runtime_schema.File path) -> scope_of_key_file path
   (* The inline carrier is the secret itself, so it cannot name a shared
      account without leaking; the row id is the narrowest honest scope. *)
   | Some (Runtime_schema.Inline _) | None -> Provider_row provider_id

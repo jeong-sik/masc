@@ -52,9 +52,19 @@ val seal_person
     Inside {!authorize}, the account record and (when keyed) current-generation
     key file are resolved on demand from the active authorization zone. *)
 
-(** The home of a sealed account. It names the account, as its quota window
-    does, and carries no credential. *)
+(** The home of a sealed account. It carries no credential. *)
 val home : 'client sealed -> string
+
+val claude_quota_scope :
+  Runtime_official_account.claude_code sealed -> Runtime_quota_window.scope
+(** The quota location of the selected Claude Code account. A person's
+    account keeps its home through rotations of its key. A host account
+    running on a declared key file shares the scope of that file. *)
+
+val claude_quota_scope_of_location :
+  home:string -> key_file:string option -> Runtime_quota_window.scope
+(** Project a Claude Code declaration for Setup without reading its key.
+    Homes in the reserved person namespace retain their private home scope. *)
 
 (** Whether two sealed accounts represent the same capture or person account
     reference, for a reload of the table. It renders no credential. *)
@@ -305,10 +315,18 @@ type refusal =
       (** A start on a home under the runtime roots of the persons
           ({!Runtime_account_home_layout.under_persons}), after the accounts
           were turned off. *)
+  | Off_person_key_file
+      (** The key file is under a person's runtime root after accounts were
+          turned off. The refusal contains no path or credential. *)
   | Off_own_account of Authz_types.User_id.t
       (** A person's own account, after the accounts were turned off. *)
 
 val refusal_to_string : refusal -> string
+
+val check_key_file_before_capture : string -> (unit, refusal) result
+(** Refuse a retained person's key location in a single-user installation
+    after accounts were turned off, before a host declaration reads the
+    file. Authorization checks the location again when the client starts. *)
 
 (** Authorizes [sealed] for [request] by the access the process published. *)
 val authorize : request -> 'client sealed -> ('client authorized, refusal) result

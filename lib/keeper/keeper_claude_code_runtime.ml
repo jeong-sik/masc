@@ -228,8 +228,7 @@ let model_input_projection_for_capacity ~input_source
       messages
 ;;
 
-(* Keep the account scope selected at turn start. Config may be reloaded while
-   the CLI runs; a late report still belongs to the home that produced it. *)
+(* A late usage report belongs to the credential selected at turn start. *)
 let record_usage_windows ~quota_scope report =
   if not (Runtime_provider_usage_window.is_person_or_multi_account_scope quota_scope)
   then Runtime_provider_usage_window.record
@@ -2107,10 +2106,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
     | Some flag -> flag
     | None -> Option.is_some on_event
   in
-  let quota_scope =
-    Runtime_quota_window.scope_of_claude_code_home
-      (Some (Runtime_official_account.home (Runtime_account_access.account account)))
-  in
+  let quota_scope = Runtime_account_access.claude_quota_scope config.account_home in
   let observed_capacity = ref Capacity.empty in
   let context_overflow_retry_safe = ref false in
   let rollover_anchor = ref (load_compaction_anchor ~base_path ~keeper_name) in

@@ -133,8 +133,7 @@ let quota_scope_of_materialized
     ~credential_admission =
   match execution with
   | Runtime_execution.Claude_code client ->
-    Ok (Runtime_quota_window.scope_of_claude_code_home
-      (Some (Runtime_account_access.home client.account_home)))
+    Ok (Runtime_account_access.claude_quota_scope client.account_home)
   | Runtime_execution.Codex_app_server client ->
     Ok (Runtime_quota_window.scope_of_codex_home
       (Some (Runtime_account_access.home client.account_home)))

@@ -176,6 +176,13 @@ val scope_equal : scope -> scope -> bool
 val official_client_home : scope -> string option
 (** The home path of an official-client quota scope, if [scope] names one. *)
 
+val credential_path : scope -> string option
+(** The file or client home whose location owns this quota. Used to exclude
+    personal storage from operator usage. Row and environment scopes have no path. *)
+
+val scope_of_key_file : string -> scope
+(** Quota charged to the key at this file location. *)
+
 val scope_of_credential :
   provider_id:string -> Runtime_schema.credential option -> scope
 (** Non-secret quota-scope identity for a provider row.  Provider hard quota

@@ -265,6 +265,47 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
   - owner 를 고르는 일, 재시도 때 비우는 일, `KEEPER_REPLY_DETAILS` 로 바꾸는 일, 도구 키(scope·block occurrence), 끝날 때 열린 도구를 「결과 미확인」으로 보이는 일, 기록 행으로 넘기는 일을 모두 따른다.
   - Dashboard 와 다르게 그리는 곳은 앱 PR 본문에 적는다. 둘을 맞추는 일은 이 RFC 밖이다(§3).
 
+### D6. Linux 앱은 `lablgtk3` 와 Eio 로 만들고, GTK 는 main domain 에서만 부른다
+
+2026-12-02~03 에 저장소 밖 Docker container 에서 확인했다. 환경은 Ubuntu 24.04, Xvfb, `masc.opam.locked` 의 버전(OCaml 5.5.2, dune 3.24.1, Eio 1.3, atdgen 4.2.0)이다.
+
+| 확인 | 결과 |
+|---|---|
+| `lablgtk3` 빌드 | opam 에 공개된 `lablgtk3`(3.1.4~3.1.5-1)는 모두 `dune < 3.24` 를 요구한다. PR garrigue/lablgtk#195 head `e0cd3a72` 를 path pin 하면 빌드된다. 그 PR 의 opam 파일에서 `{ dev }` 의존 두 줄(`camlp5`, `ocamlfind`)을 지워야 한다. |
+| 긴 목록 | `GtkTreeView` 10,000행, 실행마다 12/12 끝 행이 보였다. 끝으로 점프 4.5 ms(애니메이션 끔, 켜면 207.9 ms), 실행에서 첫 draw 까지 177~245 ms(중앙값). |
+| frame 전달 | Eio worker domain 이 `Mutex` + `Queue` 에 넣고 main domain 이 비운다. pipe 한 바이트 + `GMain.Io`, `GMain.Idle.add`, 16 ms `GMain.Timeout` 세 방식 모두 10,000/10,000, 순서·중복·누락 0. 초당 50개일 때 지연은 pipe 방식이 p50 0.10 ms, p99 10.4 ms. |
+| fixture 읽기 | 서버와 같은 atdgen 생성 타입으로 `agui_frames.json` 60/60, `agui_frames.sse` 60/60, 잘못된 frame 4/4 거부. |
+| 오래 돌리기 | `GMain.main` 으로 1,608회(pipe 804, idle 804) 돌려 멈춤 0. 이 조건의 멈춤 비율 95% 상한은 회당 0.19%. frame 사이 최대 간격 230.7 ms. 그동안 이 Mac 의 1분 부하 평균은 18~279 였다. |
+| 직접 짠 loop | `Glib.Main.wrap_poll_func` 를 부르지 않은 loop 는 멈춘다. 재현했고 backtrace 를 잡았다. |
+
+- 처음 62회 가운데 2회가 30초 넘게 멈췄다. 둘 다 같은 container 안에서 `apt-get install` 이 도는 동안이었다. 그 묶음은 `docker exec` 시작이 84~145초 늦었고, 실행 시간도 보통 20초 대신 57~80초였다.
+  - 두 회는 모양이 달랐다. 한 회는 worker 가 Eio backend 를 정하기도 전에 45초 동안 frame 0개였다. 다른 한 회는 frame 943개를 넘긴 뒤 32.5초 동안 끊겼다.
+  - 2026-12-03 apt 를 같이 돌려 12회씩 두 묶음을 다시 돌렸고, 멈춤은 0이었다. 둘째 묶음은 dpkg 가 실행마다 20초 중 17.5초(약 87%) 돌았다. frame 사이 최대 간격만 64.8~86.5 ms 로 늘었다(첫 묶음 29.1~51.4 ms).
+  - 그래서 dpkg 하나로는 멈추지 않는다고 본다(신뢰도 Medium, 근거는 주로 1,608회). 멈춘 묶음에서만 보인 차이는 Docker VM 이 밀린 상태(`docker exec` 시작 84~145초 지연)다. 이 상태와 멈춤의 관계는 시험하지 않았다. 공용 Mac 에 일부러 부하를 거는 일이라서다.
+- 앱은 다음을 지킨다.
+  1. main loop 는 `GMain.main` 으로만 돌린다. 직접 짜면 먼저 `Glib.Main.wrap_poll_func` 를 부른다. main domain 에서 runtime lock 을 쥔 채 막히는 C 호출을 하지 않는다.
+  2. GTK 호출과 `lablgtk3` 값은 main domain 에만 둔다. Eio worker 는 frame 을 잠긴 queue 에 넣고, pipe 한 바이트나 `GMain.Idle.add` 로 main 을 깨운다.
+  3. 앱 안에 멈춤 감지를 둔다. main loop 가 정한 시간 넘게 돌지 않으면 기록한다.
+- `lablgtk3` 는 PR #195 를 고정한 fork 로 들고 간다. upstream 은 2024-06-10 뒤 커밋이 없다.
+- 화면은 `GtkTreeView`·`GtkTextView` 로 만든다. `lablgtk3` 에는 `GtkListBox`, `HeaderBar`, `Popover`, `FlowBox` 바인딩이 없다. 행마다 widget 을 두는 말풍선이 필요하면 C stub 을 직접 쓴다.
+- `apps/linux/` 는 opam package `masc-desktop` 로 따로 둔다. 이 package 만 `cairo2`, `conf-gtk3`, `lablgtk3`, `eio_linux`, `uring` 을 요구한다. 다른 빌드와 CI 는 GTK 를 요구하지 않는다.
+- 대화 로직은 GTK 없는 OCaml library 로 둔다. `chat/stream` 보내기, SSE 읽기, 이어 받기(D3)를 담고, 서버와 같은 생성 타입을 쓴다.
+  - 진행 중인 답은 TUI 규칙을 따른다(D5). Swift 앱은 그 규칙을 옮겨 쓰지만, Linux 앱은 같은 언어다. 그래서 TUI 의 buffer reducer(`fleet_store.ml`)를 TUI 밖 library 로 빼서 부를 수 있는지 첫 층에서 본다. 빼지 못하면 옮겨 쓰고, 같은 응답 fixture(`agui_responses/*.sse`)로 시험한다.
+
+장점과 단점:
+
+- 장점: 서버와 같은 OCaml 생성 타입을 써서 세 번째 생성기가 필요 없다. TUI 규칙 코드를 그대로 부를 여지가 있다. 위 측정에서 목록, 전달, 읽기 모두 앱에 충분했다.
+- 단점:
+  - GTK 본가는 GTK4 로 옮겨 갔고, GTK3 는 유지보수만 받는다. opam 에 GTK4 바인딩은 없다.
+  - 유지보수자가 없는 바인딩의 fork 를 이 저장소가 진다.
+  - 위젯 바인딩이 모자라 화면 모양이 macOS·Android 앱과 다르다.
+  - OCaml 5 runtime lock 때문에, main domain 이 lock 을 쥔 채 막히면 창 전체가 멈춘다. 규칙 1 과 멈춤 감지로 막는다.
+- 확인하지 않은 것:
+  - 배포 package(deb, flatpak, 시스템 GTK 3.24 를 쓰는 AppImage).
+  - 창을 20초보다 오래 띄운 세션.
+  - 실제 네트워크 SSE.
+  - 부하 평균 200 이 넘게 이어지는 상태.
+
 ## 3. 하지 않는 것
 
 - 기기 안에서 서버 돌리기. iOS 는 Docker·Apple Container·VM 을 돌리지 못한다.
@@ -315,10 +356,11 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
    - 단계 3 의 SwiftUI 코드에 iOS target 을 더한다.
    - 확인: iOS 26.5 시뮬레이터에서 `xcodebuild test`, D4 측정, 같은 실서버 확인.
 5. **Linux 앱 v1 (OCaml + GTK3)**
-   - opam 의 OCaml GTK 바인딩은 `lablgtk3` 하나이고 GTK3 용이다. GTK4 바인딩은 opam 에 없다.
-   - `lablgtk3` 3.1.5 는 dune 3.24 에서 빌드가 깨진다(opam-repository `f7a6678`). 고치는 PR garrigue/lablgtk#195 는 아직 열려 있다.
-   - 그래서 코드를 넣기 전에 저장소 밖에서 넷을 확인한다: `lablgtk3` 빌드, 긴 목록 스크롤, Eio 와 GTK main loop 사이 frame 전달, 생성 OCaml 타입으로 fixture 읽기.
-   - 확인이 끝나면 D6(Linux 앱)을 이 RFC 에 더한다. `apps/linux/` 는 따로 opam package 로 두어, 다른 빌드와 CI 가 GTK 를 요구하지 않게 한다.
+   - 저장소 밖 확인은 끝났다(D6).
+   - 층 5-a: `masc-desktop` opam package, `lablgtk3` fork pin, lock 에 GTK 쪽 package 더하기.
+   - 층 5-b: GTK 없는 대화 library. `chat/stream`, SSE, 이어 받기, 진행 중인 답(TUI reducer 를 빼서 부를 수 있는지 먼저 본다).
+   - 층 5-c: GTK 화면. Keeper 목록, 기록 쪽, 보내기, 멈춤 감지.
+   - 확인: 대상별 `dune build --root .`, fixture decode, 응답 fixture 시험, 직접 짠 loop 가 멈추는 대조 시험과 짧은 `GMain.main` 반복 시험, Xvfb 스크린샷, 같은 실서버 확인. CI 에서 돌릴지는 Q3 를 따른다.
 6. **Android 앱 v1**
    - 확인: `gradle test`, 에뮬레이터 `connectedCheck`, D4 측정, 같은 실서버 확인.
 

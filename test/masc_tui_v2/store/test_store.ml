@@ -22871,12 +22871,17 @@ let test_oauth_read_lifecycle () =
   let outage = Error (Msg.Http_error { status = 503; body = "unavailable"; api_error = None }) in
   let first, _ = answer ~at:now pending outage in
   let repeated, _ = answer ~at:later first (Error (Msg.Transport Health.Stream_eof)) in
+  (* The window ends (now + 5 s) before the doubled wait (later + 4 s). *)
+  Alcotest.(check (option int64)) "the consent window's end comes first"
+    (Some (Clock.Mono.to_ns limit)) (deadline repeated);
+  let window_read, _ = Update.step ~now:limit repeated (Msg.Tick { wall_unix = 105. }) in
   Alcotest.(check (option int64)) "a second failure in a row reads again after twice the wait"
-    (Some (Clock.Mono.to_ns (Clock.Mono.after_s later 4.))) (deadline repeated);
+    (Some (Clock.Mono.to_ns (Clock.Mono.after_s later 4.))) (deadline window_read);
   Alcotest.(check int) "one incident for the outage" 1 (Incidents.count repeated.incidents);
   Alcotest.(check bool) "repeated transport errors preserve other notifications" true (first.toast = repeated.toast);
-  let recovered, _ = answer ~at:later repeated (status "awaiting_consent") in
-  let failed_again, _ = answer ~at:later recovered outage in
+  let recovered, _ = answer ~at:limit window_read (status "awaiting_consent") in
+  Alcotest.(check (option int64)) "a read that answers ends the owed retry" None (deadline recovered);
+  let failed_again, _ = answer ~at:limit recovered outage in
   Alcotest.(check int) "a recovered read separates outages" 2 (Incidents.count failed_again.incidents);
   let invalid, _ = answer ~at:now pending (Error (Msg.Decode_error "unknown OAuth status")) in
   Alcotest.(check (option int64)) "a malformed status stops immediately" None (deadline invalid);

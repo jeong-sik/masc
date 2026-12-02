@@ -1190,7 +1190,7 @@ let add_routes ~transport_sw:sw ~clock router =
             browser WebSocket cannot set an Authorization header, so the
             dashboard sends its bearer as the token query parameter, which
             [Server_auth] admits on this path. *)
-         with_token_permission_auth
+         Server_auth_gate_wrappers.with_token_permission_auth
            ~permission:Masc_domain.CanBroadcast
            (fun state _identity _req reqd ->
               let origin =

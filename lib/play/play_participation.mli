@@ -12,6 +12,12 @@ val read : transaction:Auth.credential_transaction -> base_path:string ->
 val write : transaction:Auth.credential_transaction -> base_path:string ->
   Masc_domain.agent_credential -> t -> (unit, string) result
 (** A committed participation write announces Play seat invalidation. *)
+val read_for_seat : transaction:Auth.credential_transaction -> base_path:string ->
+  name:string -> (t, string) result
+val write_for_seat : transaction:Auth.credential_transaction -> base_path:string ->
+  name:string -> t -> (unit, string) result
+(** Direct participation read/write keyed by an already-verified seat name
+    (for multi-account [Admin]/[Player] callers verified by {!Auth_gate}). *)
 val current : transaction:Auth.credential_transaction -> base_path:string ->
   name:string -> (t, string) result
 (** A principal without a named credential has no browser departure marker.

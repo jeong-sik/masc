@@ -265,18 +265,257 @@ end
 let invites_lock = Eio.Mutex.create ()
 let one_at_a_time f = Eio.Mutex.use_ro invites_lock f
 
+let iso8601_of_ms ms =
+  let s = float_of_int ms /. 1000.0 in
+  match Ptime.of_float_s s with
+  | Some t -> Ptime.to_rfc3339 ~tz_offset_s:0 t
+  | None -> ""
+;;
+
+let play_origin_of_request request =
+  match Env_config_core.masc_http_base_url_opt () with
+  | Some url ->
+    if Play_invite.is_http_public_base_url url
+    then Ok url
+    else Error Play_invite.Public_base_url_not_http
+  | None ->
+    ignore request;
+    (match Server_request_authority.current () with
+     | Some authority ->
+       Ok
+         (Printf.sprintf
+            "%s://%s"
+            (Server_request_authority.scheme_to_string (Server_request_authority.scheme authority))
+            (Server_request_authority.rendered authority))
+     | None -> Error Play_invite.No_public_base_url)
+;;
+
+let issue_multi_account ~zone ~now_ms ~author ~config ~request ~body =
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error detail ->
+    refuse Server_refusal.Code.Invalid_request detail
+  | json ->
+    (match workspace_precondition ~config json with
+     | Error refusal -> refusal
+     | Ok args ->
+       (match decode_issue (Yojson.Safe.to_string args) with
+        | Error message -> refuse Server_refusal.Code.Invalid_request message
+        | Ok (name, hours) ->
+          if hours < Masc_domain.min_token_expiry_hours || hours > Masc_domain.max_token_expiry_hours
+          then
+            refuse
+              Server_refusal.Code.Invalid_request
+              (Printf.sprintf
+                 "hours must be between %d and %d, got %d"
+                 Masc_domain.min_token_expiry_hours
+                 Masc_domain.max_token_expiry_hours
+                 hours)
+          else (
+            match play_origin_of_request request with
+            | Error gap ->
+              refuse
+                ~status:`Conflict
+                ~fields:
+                  [ "missing", `List [ `String (Play_invite.readiness_gap_to_string gap) ] ]
+                Server_refusal.Code.Not_ready
+                "MASC_HTTP_BASE_URL must be an http(s) origin to build a Play invite link"
+            | Ok origin ->
+              let raw_name = Play_invite.Name.to_string name in
+              (match Play_seat.keeper_names config with
+               | Error detail ->
+                 refuse Server_refusal.Code.(Play Keepers_unreadable) detail
+               | Ok keepers when Play_invite.is_keeper_name ~keepers name ->
+                 refuse
+                   ~fields:[ "taken_by", `String "keeper" ]
+                   Server_refusal.Code.(Play Name_taken)
+                   "another participant already has this name"
+               | Ok _ ->
+                 (match Authz_types.Player_name.of_string raw_name with
+                  | Error err ->
+                    refuse Server_refusal.Code.Invalid_request (Authz_id.error_to_string err)
+                  | Ok player_name ->
+                    (match Authz_zone.read zone with
+                     | Error uncertain ->
+                       refuse
+                         Server_refusal.Code.(Play Credentials_unreadable)
+                         (Authz_zone.uncertain_to_string uncertain)
+                     | Ok trusted ->
+                       let now = now_ms () in
+                       let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+                       if
+                         Authz_player_credential_state.active_for_name
+                           state.Authz_state.player_credentials
+                           ~now_ms:now
+                           player_name
+                         <> []
+                       then
+                         refuse
+                           ~fields:[ "taken_by", `String "invite" ]
+                           Server_refusal.Code.(Play Name_taken)
+                           "another participant already has this name"
+                       else (
+                         let expires_at_ms = now + (hours * 3_600_000) in
+                         match
+                           Authz_player_credential.issue
+                             zone
+                             ~author
+                             ~player_name
+                             ~expires_at_ms
+                             ~draw:Auth.generate_token
+                         with
+                         | Error err ->
+                           refuse
+                             Server_refusal.Code.(Play Not_saved)
+                             (Authz_player_credential.error_to_string err)
+                         | Ok token ->
+                           let raw_tok =
+                             Authz_credential_token.Player_credential.to_string token
+                           in
+                           let link = Printf.sprintf "%s%s#%s" origin Server_auth.play_page_path raw_tok in
+                           ( `Created
+                           , `Assoc
+                               [ "name", `String raw_name
+                               ; "expires_at", `String (iso8601_of_ms expires_at_ms)
+                               ; "link", `String link
+                               ] ))))))))
+;;
+
+let list_multi_account ~zone ~now_ms ~config =
+  match Authz_zone.read zone with
+  | Error uncertain ->
+    refuse
+      Server_refusal.Code.(Play Credentials_unreadable)
+      (Authz_zone.uncertain_to_string uncertain)
+  | Ok trusted ->
+    let now = now_ms () in
+    let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+    let invites =
+      Authz_player_credential_state.bindings state.Authz_state.player_credentials
+      |> List.filter_map (fun (_cred_id, (cred : Authz_player_credential_state.credential)) ->
+        match cred.status with
+        | Authz_player_credential_state.Revoked -> None
+        | Authz_player_credential_state.Open ->
+          Some
+            (`Assoc
+               [ "name", `String (Authz_types.Player_name.to_string cred.player_name)
+               ; "expires_at", `String (iso8601_of_ms cred.expires_at_ms)
+               ; "expired", `Bool (cred.expires_at_ms <= now)
+               ]))
+    in
+    let controller = current_controller ~config in
+    (match controller with
+     | Unobserved reason ->
+       Log.DosLog.warn "play invites listed without a controller observation: %s" reason
+     | Held_by _ | Free | No_machine -> ());
+    `OK, `Assoc [ "invites", `List invites; "controller", controller_json controller ]
+;;
+
+let revoke_multi_account ~zone ~author ~config ~by ~raw_name =
+  match Play_invite.Name.of_string raw_name with
+  | Error message -> refuse Server_refusal.Code.Invalid_request message
+  | Ok name ->
+    let holder = Play_invite.Name.to_string name in
+    (match Authz_types.Player_name.of_string holder with
+     | Error err ->
+       refuse Server_refusal.Code.Invalid_request (Authz_id.error_to_string err)
+     | Ok player_name ->
+       (match Authz_zone.read zone with
+        | Error uncertain ->
+          refuse
+            Server_refusal.Code.(Play Credentials_unreadable)
+            (Authz_zone.uncertain_to_string uncertain)
+        | Ok trusted ->
+          let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+          let matching =
+            Authz_player_credential_state.bindings state.Authz_state.player_credentials
+            |> List.filter_map (fun (cred_id, (cred : Authz_player_credential_state.credential)) ->
+              match cred.status with
+              | Authz_player_credential_state.Open
+                when Authz_types.Player_name.equal cred.player_name player_name -> Some cred_id
+              | Authz_player_credential_state.Open | Authz_player_credential_state.Revoked -> None)
+          in
+          let events = Machine_addon_host.dos_event_batch ~author:by in
+          let no_such_invite () =
+            refuse Server_refusal.Code.(Play No_such_invite) ("no invite is named " ^ raw_name)
+          in
+          let response =
+            Fun.protect
+              ~finally:(fun () -> Machine_addon_events.ready events)
+              (fun () ->
+                 match matching with
+                 | [] ->
+                   (match Play_seat.keeper_names config with
+                    | Error detail ->
+                      refuse Server_refusal.Code.(Play Keepers_unreadable) detail
+                    | Ok keepers when Play_invite.is_keeper_name ~keepers name -> no_such_invite ()
+                    | Ok _ ->
+                      (match release_controller ~config ~events ~holder ~by with
+                       | Released ->
+                         ( `OK
+                         , `Assoc
+                             (("name", `String holder)
+                              :: ("revoked", `Bool false)
+                              :: release_fields Released) )
+                       | Not_held -> no_such_invite ()
+                       | Release_failed message as failed ->
+                         refuse
+                           ~fields:(("name", `String holder) :: release_fields failed)
+                           Server_refusal.Code.(Play Release_failed)
+                           (Printf.sprintf
+                              "%s holds the DOS controller and it could not be released: %s"
+                              holder
+                              message)))
+                 | _ :: _ ->
+                   let rec revoke_all = function
+                     | [] -> Ok ()
+                     | cred_id :: rest ->
+                       (match Authz_player_credential.revoke zone ~author cred_id with
+                        | Ok () -> revoke_all rest
+                        | Error err -> Error err)
+                   in
+                   (match revoke_all matching with
+                    | Error err ->
+                      refuse
+                        Server_refusal.Code.(Play Not_deleted)
+                        (Authz_player_credential.error_to_string err)
+                    | Ok () ->
+                      ( `OK
+                      , `Assoc
+                          (("name", `String holder)
+                           :: ("revoked", `Bool true)
+                           :: release_fields (release_controller ~config ~events ~holder ~by)) )))
+          in
+          Machine_addon_events.drain ();
+          response))
+;;
+
 let add_routes router =
   router
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) invites_path (fun state _by request reqd ->
            let config = Mcp_server.workspace_config state in
            Http.Request.read_body_async reqd (fun body ->
-             let status, json = one_at_a_time (fun () -> issue_response ~config ~body) in
+             let status, json =
+               one_at_a_time (fun () ->
+                 match Runtime_account_access.current_multi_account_zone (), Server_auth_context.current () with
+                 | Some (zone, now_ms), Some { Server_auth_context.caller; _ } ->
+                   issue_multi_account
+                     ~zone
+                     ~now_ms
+                     ~author:(Authz_records.Author.Authenticated caller.Auth_gate.principal)
+                     ~config
+                     ~request
+                     ~body
+                 | None, (Some _ | None) | Some _, None -> issue_response ~config ~body)
+             in
              respond_json_value_with_cors ~status request reqd json))
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) invites_path (fun state _by request reqd ->
            let config = Mcp_server.workspace_config state in
            let status, json = match query_workspace_precondition ~config request with
              | Error refusal -> refusal
-             | Ok _ -> list_json ~config in
+             | Ok _ ->
+               (match Runtime_account_access.current_multi_account_zone () with
+                | Some (zone, now_ms) -> list_multi_account ~zone ~now_ms ~config
+                | None -> list_json ~config) in
            respond_json_value_with_cors ~status request reqd json)
   |> Server_route.prefix_delete (Server_route.Token_permission Masc_domain.CanAdmin) invite_prefix (fun state by request reqd ->
            let status, json =
@@ -287,6 +526,16 @@ let add_routes router =
                  let config = Mcp_server.workspace_config state in
                  match query_workspace_precondition ~config request with
                  | Error refusal -> refusal
-                 | Ok _ -> revoke_response ~config ~by ~raw_name)
+                 | Ok _ ->
+                   (match Runtime_account_access.current_multi_account_zone (), Server_auth_context.current () with
+                    | Some (zone, _), Some { Server_auth_context.caller; _ } ->
+                      revoke_multi_account
+                        ~zone
+                        ~author:(Authz_records.Author.Authenticated caller.Auth_gate.principal)
+                        ~config
+                        ~by
+                        ~raw_name
+                    | None, (Some _ | None) | Some _, None ->
+                      revoke_response ~config ~by ~raw_name))
            in
            respond_json_value_with_cors ~status request reqd json)

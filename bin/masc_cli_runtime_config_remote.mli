@@ -4,9 +4,9 @@
     the command writes the file itself only when nothing holds the lease. *)
 
 type server
-(** A server that {!find} or {!find_to_ask} named through the kernel. Only
-    those two make one, and every request below asks the kernel again right
-    before it sends the bearer. *)
+(** A server that {!find} named through the kernel. Only {!find} makes one,
+    and every request below asks the kernel again right before it sends the
+    bearer. *)
 
 type target =
   | Running_server of server
@@ -24,19 +24,6 @@ val find :
     user as lease owner and announcer of [port], it answers [/health/ready]
     with 200, and [agent] has a persisted sign-in. Every other answer is an
     [Error] that says what holds the workspace and that nothing was saved. *)
-
-val find_to_ask :
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  base_path:string -> port:int -> agent:string -> (target, string) result
-(** {!find} for a command that only asks the server a question. It finds the
-    same server under the same checks. Its [Error] says what holds the
-    workspace and does not say that anything was saved. *)
-
-val ask :
-  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> path:string ->
-  (Yojson.Safe.t, string) result
-(** [GET path] at [server] with its bearer, after the kernel confirmed again
-    that it is still the server. [Ok] is a 200 answer that is JSON. *)
 
 (** The runtime.toml text the server reads, with the revision and path it
     read it at. *)

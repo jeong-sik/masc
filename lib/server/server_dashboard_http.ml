@@ -849,14 +849,17 @@ let dashboard_goal_detail_http_json ~(config : Workspace.config) ~goal_id : Yojs
 ;;
 
 let explicit_operator_actor ~authorized_actor request =
-  match
-    Server_auth.auth_token_from_request request,
-    Server_auth.request_actor_hint request
-  with
-  | None, None -> Error "operator request actor is required"
-  | None, Some _
-  | Some _, None
-  | Some _, Some _ -> Ok authorized_actor
+  match Server_auth_context.current () with
+  | Some (_ : Server_auth_context.caller_context) -> Ok authorized_actor
+  | None ->
+    (match
+       Server_auth.auth_token_from_request request,
+       Server_auth.request_actor_hint request
+     with
+     | None, None -> Error "operator request actor is required"
+     | None, Some _
+     | Some _, None
+     | Some _, Some _ -> Ok authorized_actor)
 ;;
 
 let operator_control_context ~state ~sw ~clock ~config ~agent_name

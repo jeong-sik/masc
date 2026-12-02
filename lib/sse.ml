@@ -493,33 +493,36 @@ let invoke_disconnect_hook_for session_id client removal =
       Log.Server.error "SSE disconnect hook failed for %s: %s"
         session_id (Printexc.to_string exn)
 
-let registration_credential ~(auth : registration_auth) :
+let registration_credential ~verified_credential ~(auth : registration_auth) :
     (Masc_domain.agent_credential, registration_error) result =
-  let open Masc_domain in
-  match auth.token with
+  match verified_credential with
+  | Some credential -> Ok credential
   | None ->
-      Error Missing_token
-  | Some token ->
-    match Auth.find_credential_by_token auth.config ~token with
-    | Error (Auth (Auth_error.InvalidToken reason)) ->
-        Error (Invalid_token { reason })
-    | Error (Auth (Auth_error.TokenExpired agent_name)) ->
-        Error (Token_expired { agent_name })
-    | Error
-        ((Task _ | Agent _ | System _
-         | Auth
-             (Auth_error.Unauthorized _ | Auth_error.Forbidden _
-             | Auth_error.SameOriginBlocked))
-         as e) ->
-        Log.Server.warn "SSE registration auth lookup failed: %s"
-          (masc_error_to_string e);
-        Error (Auth_lookup_error { reason = e })
-    | Ok credential -> Ok credential
+    let open Masc_domain in
+    match auth.token with
+    | None ->
+        Error Missing_token
+    | Some token ->
+      match Auth.find_credential_by_token auth.config ~token with
+      | Error (Auth (Auth_error.InvalidToken reason)) ->
+          Error (Invalid_token { reason })
+      | Error (Auth (Auth_error.TokenExpired agent_name)) ->
+          Error (Token_expired { agent_name })
+      | Error
+          ((Task _ | Agent _ | System _
+           | Auth
+               (Auth_error.Unauthorized _ | Auth_error.Forbidden _
+               | Auth_error.SameOriginBlocked))
+           as e) ->
+          Log.Server.warn "SSE registration auth lookup failed: %s"
+            (masc_error_to_string e);
+          Error (Auth_lookup_error { reason = e })
+      | Ok credential -> Ok credential
 
 (** A supplied MCP session retains its existence, expiry and owner checks.
     Reading it must not create a session or refresh its activity window. *)
-let validate_registration ~auth session_id =
-  match registration_credential ~auth with
+let validate_registration ?verified_credential ~auth session_id =
+  match registration_credential ~verified_credential ~auth with
   | Error error -> Error error
   | Ok credential ->
     match Session.McpSessionStore.peek session_id with
@@ -634,8 +637,8 @@ let register_validated_client ~kind ~on_disconnect ?observer_instance_id
     Ok (client, previous)
 
 let register_with_client ?(kind = Agent_stream) ~on_disconnect ?observer_instance_id
-    ~(auth : registration_auth) session_id ~last_event_id =
-  match validate_registration ~auth session_id with
+    ?verified_credential ~(auth : registration_auth) session_id ~last_event_id =
+  match validate_registration ?verified_credential ~auth session_id with
   | Error error -> Error error
   | Ok credential ->
     register_validated_client ~kind ~on_disconnect ?observer_instance_id
@@ -657,23 +660,23 @@ let register_admitted_client ~kind ~on_disconnect ?observer_instance_id
       |> Result.map_error (fun error -> Credential_refused error)
 
 let register_standalone_observer_with_client ~on_disconnect ~observer_instance_id
-    ~admit ~(auth : registration_auth) session_id ~last_event_id =
-  registration_credential ~auth
+    ~admit ?verified_credential ~(auth : registration_auth) session_id ~last_event_id =
+  registration_credential ~verified_credential ~auth
   |> register_admitted_client ~kind:Observer ~on_disconnect ~observer_instance_id
        ~admit ~auth session_id ~last_event_id
 
 let register_session_with_client ?(kind = Agent_stream) ~on_disconnect ?observer_instance_id
-    ~admit ~(auth : registration_auth) session_id ~last_event_id =
-  validate_registration ~auth session_id
+    ~admit ?verified_credential ~(auth : registration_auth) session_id ~last_event_id =
+  validate_registration ?verified_credential ~auth session_id
   |> register_admitted_client ~kind ~on_disconnect ?observer_instance_id
        ~admit ~auth session_id ~last_event_id
 
 (** Register a new SSE client.
     Returns (client_id, event_stream). *)
 let register ?kind ~on_disconnect ?observer_instance_id
-    ~(auth : registration_auth) session_id ~last_event_id =
+    ?verified_credential ~(auth : registration_auth) session_id ~last_event_id =
   match register_with_client ?kind ~on_disconnect ?observer_instance_id
-    ~auth session_id ~last_event_id with
+    ?verified_credential ~auth session_id ~last_event_id with
   | Error _ as error -> error
   | Ok (client, _) -> Ok (client.id, client.event_stream)
 

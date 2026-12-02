@@ -482,10 +482,14 @@ let dashboard_actor_bearer_resolution_for_request ~base_path request =
   | Absent_credential -> Anonymous_actor_hint_bearer (request_actor_hint request)
 
 let dashboard_actor_resolution_for_request ~base_path request =
-  match dashboard_actor_bearer_resolution_for_request ~base_path request with
-  | Authenticated_actor_bearer (agent_name, _) -> Authenticated_actor agent_name
-  | Anonymous_actor_hint_bearer hint -> Anonymous_actor_hint hint
-  | Rejected_credential_bearer outcome -> Rejected_credential outcome
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller; _ } ->
+    Authenticated_actor (Server_auth_context.actor_of_principal caller.Auth_gate.principal)
+  | None ->
+    (match dashboard_actor_bearer_resolution_for_request ~base_path request with
+     | Authenticated_actor_bearer (agent_name, _) -> Authenticated_actor agent_name
+     | Anonymous_actor_hint_bearer hint -> Anonymous_actor_hint hint
+     | Rejected_credential_bearer outcome -> Rejected_credential outcome)
 
 let dashboard_actor_for_request ~base_path request =
   match dashboard_actor_resolution_for_request ~base_path request with
@@ -1152,39 +1156,47 @@ type request_credential_standing =
   | Unreadable_credential
 
 let request_credential_standing ~base_path request =
-  match token_of_request_auth_credential (request_auth_credential_from_request request) with
-  | None -> No_credential
-  | Some token when Auth.verify_internal_keeper_token base_path ~token -> (
-      match internal_keeper_agent_from_request request with
-      | Some _ -> Agent_credential
-      | None -> No_credential)
-  | Some token -> (
-      match Auth.find_credential_by_token base_path ~token with
-      | Ok { Masc_domain.role = Masc_domain.Admin; _ } -> Operator_credential
-      | Ok { Masc_domain.role = Masc_domain.Worker; _ } -> Agent_credential
-      | Ok { Masc_domain.role = Masc_domain.Player; _ } -> Player_credential
-      | Ok { Masc_domain.role = Masc_domain.Reader; _ } -> Reader_credential
-      (* A read failure is not an absent credential: the bearer may be
-         the operator's, and answering [No_credential] demoted it to an
-         unnamed caller. Only a store that failed to answer (I/O failure
-         or lock contention) is [Unreadable_credential]; a token the
-         store positively refused, and any other error, is
-         [No_credential]. Every constructor is named: no catch-all may
-         silently adopt a future error. *)
-      | Error
-          (Masc_domain.System
-             (Masc_domain.System_error.IoError _
-             | Masc_domain.System_error.LockContention _
-             | Masc_domain.System_error.StorageUnavailable _)) ->
-          Unreadable_credential
-      | Error
-          (Masc_domain.System
-             (Masc_domain.System_error.NotInitialized
-             | Masc_domain.System_error.ValidationError _
-             | Masc_domain.System_error.StructuredValidation _)
-          | Masc_domain.Task _
-          | Masc_domain.Agent _
-          | Masc_domain.Auth _) -> No_credential)
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller; _ } ->
+    (match Server_auth_context.effective_tool_role caller with
+     | Masc_domain.Admin -> Operator_credential
+     | Masc_domain.Worker -> Agent_credential
+     | Masc_domain.Player -> Player_credential
+     | Masc_domain.Reader -> Reader_credential)
+  | None ->
+    (match token_of_request_auth_credential (request_auth_credential_from_request request) with
+     | None -> No_credential
+     | Some token when Auth.verify_internal_keeper_token base_path ~token -> (
+         match internal_keeper_agent_from_request request with
+         | Some _ -> Agent_credential
+         | None -> No_credential)
+     | Some token -> (
+         match Auth.find_credential_by_token base_path ~token with
+         | Ok { Masc_domain.role = Masc_domain.Admin; _ } -> Operator_credential
+         | Ok { Masc_domain.role = Masc_domain.Worker; _ } -> Agent_credential
+         | Ok { Masc_domain.role = Masc_domain.Player; _ } -> Player_credential
+         | Ok { Masc_domain.role = Masc_domain.Reader; _ } -> Reader_credential
+         (* A read failure is not an absent credential: the bearer may be
+            the operator's, and answering [No_credential] demoted it to an
+            unnamed caller. Only a store that failed to answer (I/O failure
+            or lock contention) is [Unreadable_credential]; a token the
+            store positively refused, and any other error, is
+            [No_credential]. Every constructor is named: no catch-all may
+            silently adopt a future error. *)
+         | Error
+             (Masc_domain.System
+                (Masc_domain.System_error.IoError _
+                | Masc_domain.System_error.LockContention _
+                | Masc_domain.System_error.StorageUnavailable _)) ->
+             Unreadable_credential
+         | Error
+             (Masc_domain.System
+                (Masc_domain.System_error.NotInitialized
+                | Masc_domain.System_error.ValidationError _
+                | Masc_domain.System_error.StructuredValidation _)
+             | Masc_domain.Task _
+             | Masc_domain.Agent _
+             | Masc_domain.Auth _) -> No_credential))
 
 let authorize_tool_request ~base_path ~tool_name ~request_authority request :
     (unit, Masc_domain.masc_error) result =
@@ -1245,6 +1257,12 @@ let authorize_optional_token_bound_permission_request
   else Ok None
 
 let board_access_for_request ~base_path request =
+  match Server_auth_context.current () with
+  | Some { Server_auth_context.caller; state } ->
+    Ok
+      ( Server_auth_context.board_reader_of ~state caller
+      , Some (Server_auth_context.actor_of_principal caller.Auth_gate.principal) )
+  | None ->
   let credential = request_auth_credential_from_request request in
   let* () = reject_malformed_request_credential credential in
   let named = Masc_board_handlers.Board_access.named in

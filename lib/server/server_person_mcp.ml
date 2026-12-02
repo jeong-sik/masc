@@ -101,6 +101,10 @@ let definition_of =
 
 let definitions = List.map (fun tool -> tool, definition_of tool) tools
 
+let is_person_tool name =
+  List.exists (fun tool -> String.equal (name_of tool) name) tools
+;;
+
 let tool_json ((_ : tool), { Tool_definition_toml.schema; title; _ }) =
   `Assoc
     ([ "name", `String schema.Masc_domain.name ]
@@ -111,6 +115,8 @@ let tool_json ((_ : tool), { Tool_definition_toml.schema; title; _ }) =
        ; "inputSchema", schema.Masc_domain.input_schema
        ])
 ;;
+
+let tool_definitions_json () = List.map tool_json definitions
 
 (* The state of the snapshot that judges the request, as a route of a person
    reads it. *)
@@ -392,6 +398,10 @@ let call_tool installation caller ~id params =
   match call_of_params params with
   | Error message -> A.error ~id Mcp_error_code.Invalid_params message
   | Ok call_ -> P.make_response ~id (call installation caller call_)
+;;
+
+let call_tool_jsonrpc installation caller ~id ~params =
+  call_tool installation caller ~id params
 ;;
 
 let result installation caller ~id (request : P.jsonrpc_request) =

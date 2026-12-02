@@ -2523,18 +2523,60 @@ let member_lifecycle_over_http () =
     Alcotest.(check int) ("delete member via HTTP: " ^ deleted.body) 204 deleted.status)
 ;;
 
+let with_unified_router ~t ~sw ?state f =
+  let previous_state = Server_auth.For_testing.snapshot_server_state () in
+  let previous_startup = Masc.Server_startup_state.snapshot () in
+  let access =
+    Runtime_account_access.Multi_account
+      { zone = t.routes.R.zone
+      ; base_path = t.base
+      ; now = (fun () -> Ptime.to_float_s (t.routes.R.now ()))
+      }
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      Server_auth.For_testing.restore_server_state previous_state;
+      Masc.Server_startup_state.For_testing.restore previous_startup)
+    (fun () ->
+      (match state with
+       | None ->
+         Server_auth.clear_server_state ();
+         Masc.Server_startup_state.reset ()
+       | Some st ->
+         Server_auth.publish_server_state st;
+         Masc.Server_startup_state.For_testing.restore
+           { previous_startup with
+             state_ready = true
+           ; phase = Masc.Server_startup_state.Ready
+           });
+      Runtime_account_access.For_testing.with_published access (fun () ->
+        let router =
+          Server_routes_http.make_routes
+            ~port:0
+            ~host:""
+            ~sw
+            ~clock:(Eio.Stdenv.clock t.env)
+          |> Server_route.get
+               Server_route.Always_public
+               Server_health_paths.health
+               (Server_routes_http_runtime.multi_account_health_handler
+                  ~base_path:t.base
+                  ~login:t.routes)
+          |> Server_login_http.add_routes ~reads_shared_source:false t.routes
+          |> Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
+          |> Server_account_dashboard_bridge.add_routes
+               ~sw
+               ~clock:(Eio.Stdenv.clock t.env)
+               ~login:t.routes
+               ~engine_state:(fun () -> state)
+        in
+        f router))
+;;
+
 let dashboard_bridge_rbac_and_sse_matrix () =
   with_installation (fun t ->
     Eio.Switch.run (fun sw ->
-      let router =
-        Server_account_dashboard_bridge.add_routes
-          ~shared_source:None
-          ~sw
-          ~clock:(Eio.Stdenv.clock t.env)
-          ~login:t.routes
-          ~engine_state:(fun () -> None)
-          t.router
-      in
+      with_unified_router ~t ~sw (fun router ->
       let admin = fresh_browser () in
       Alcotest.(check int)
         "Admin signs in"
@@ -2812,35 +2854,76 @@ let dashboard_bridge_rbac_and_sse_matrix () =
        with
        | Ok (_ : Z.committed) -> ()
        | Error err -> Alcotest.failf "keeper commit failed: %s" (Z.error_detail err));
-      (* Keeper-scoped memory diff is strictly owner-only (even non-owner Admin -> 403) *)
-      Alcotest.(check int)
-        "Worker reading unowned Keeper memory diff is 403"
-        403
-        (send a_member router ~meth:"GET" ~path:"/api/v1/memory/diff?scope=keeper&keeper=other-keeper&window=24h")
-          .status;
-      Alcotest.(check int)
-        "non-owner Admin reading Worker Keeper memory diff is 403"
-        403
-        (send admin router ~meth:"GET" ~path:"/api/v1/memory/diff?scope=keeper&keeper=member-owned-keeper&window=24h")
-          .status;
-      Alcotest.(check int)
-        "owner Worker reading own Keeper memory diff passes ownership check (503 engine_starting)"
-        503
-        (send a_member router ~meth:"GET" ~path:"/api/v1/memory/diff?scope=keeper&keeper=member-owned-keeper&window=24h")
-          .status;
-      (* Keeper-scoped sandbox telemetry: Worker own -> 503, Worker other -> 403, Admin any -> 503 *)
-      Alcotest.(check int)
-        "Worker reading unowned Keeper sandbox is 403"
-        403
-        (send a_member router ~meth:"GET" ~path:"/api/v1/infra/sandboxes/other-keeper").status;
-      Alcotest.(check int)
-        "owner Worker reading own Keeper sandbox passes (503 engine_starting)"
-        503
-        (send a_member router ~meth:"GET" ~path:"/api/v1/infra/sandboxes/member-owned-keeper").status;
-      Alcotest.(check int)
-        "Admin reading any Keeper sandbox passes (503 engine_starting)"
-        503
-        (send admin router ~meth:"GET" ~path:"/api/v1/infra/sandboxes/member-owned-keeper").status;
+      (* Keeper-scoped memory diff is strictly owner-only (even non-owner Admin -> 403),
+         and sandbox telemetry admits owner OR Admin (non-owner Worker -> 403).
+         Publish a live engine state for these checks so Permission CanReadState
+         routes reach their handler's with_keeper_access guard rather than 503 engine_starting. *)
+      let previous_fs = Fs_compat.get_fs_opt () in
+      let previous_state = Server_auth.For_testing.snapshot_server_state () in
+      let previous_startup = Masc.Server_startup_state.snapshot () in
+      Fun.protect
+        ~finally:(fun () ->
+          Server_auth.For_testing.restore_server_state previous_state;
+          Masc.Server_startup_state.For_testing.restore previous_startup;
+          match previous_fs with
+          | Some fs -> Fs_compat.set_fs fs
+          | None -> Fs_compat.clear_fs ())
+        (fun () ->
+          Fs_compat.set_fs (Eio.Stdenv.fs t.env);
+          let clock = Eio.Stdenv.clock t.env in
+          let mono_clock = Eio.Stdenv.mono_clock t.env in
+          let net = Eio.Stdenv.net t.env in
+          let proc_mgr = Eio.Stdenv.process_mgr t.env in
+          let fs = Eio.Stdenv.fs t.env in
+          Eio_context.with_test_env ~net ~clock ~mono_clock ~sw (fun () ->
+            let live_state =
+              Masc.Mcp_server_eio.create_state_eio
+                ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path:t.base
+            in
+            ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config live_state) ~agent_name:None);
+            Server_auth.publish_server_state live_state;
+            Masc.Server_startup_state.For_testing.restore
+              { previous_startup with
+                state_ready = true
+              ; phase = Masc.Server_startup_state.Ready
+              };
+            Alcotest.(check int)
+              "Worker reading unowned Keeper memory diff is 403"
+              403
+              (send a_member router ~meth:"GET" ~path:"/api/v1/memory/diff?scope=keeper&keeper=other-keeper&window=24h")
+                .status;
+            Alcotest.(check int)
+              "non-owner Admin reading Worker Keeper memory diff is 403"
+              403
+              (send admin router ~meth:"GET" ~path:"/api/v1/memory/diff?scope=keeper&keeper=member-owned-keeper&window=24h")
+                .status;
+            Alcotest.(check bool)
+              "owner Worker reading own Keeper memory diff passes ownership check (not 401/403/503)"
+              true
+              (let status =
+                 (send a_member router ~meth:"GET" ~path:"/api/v1/memory/diff?scope=keeper&keeper=member-owned-keeper&window=24h")
+                   .status
+               in
+               status <> 401 && status <> 403 && status <> 503);
+            (* Keeper-scoped sandbox telemetry: Worker other -> 403, Worker own / Admin -> admitted *)
+            Alcotest.(check int)
+              "Worker reading unowned Keeper sandbox is 403"
+              403
+              (send a_member router ~meth:"GET" ~path:"/api/v1/infra/sandboxes/other-keeper").status;
+            Alcotest.(check bool)
+              "owner Worker reading own Keeper sandbox passes (not 401/403)"
+              true
+              (let status =
+                 (send a_member router ~meth:"GET" ~path:"/api/v1/infra/sandboxes/member-owned-keeper").status
+               in
+               status <> 401 && status <> 403);
+            Alcotest.(check bool)
+              "Admin reading any Keeper sandbox passes (not 401/403)"
+              true
+              (let status =
+                 (send admin router ~meth:"GET" ~path:"/api/v1/infra/sandboxes/member-owned-keeper").status
+               in
+               status <> 401 && status <> 403)));
       (* Direct unit checks: authorize, board_reader_of, observer_event_visible_to,
          strip_single_user_auth_headers, and live revocation on principal disable. *)
       let trusted =
@@ -3328,7 +3411,7 @@ let dashboard_bridge_rbac_and_sse_matrix () =
           "disabled Worker SSE session rejected with 401/403"
           true
           (let code = R.status_code answer.R.status in
-           code = 401 || code = 403)))
+           code = 401 || code = 403))))
 ;;
 
 let account_observer_retires_with_workspace () =
@@ -3338,7 +3421,7 @@ let account_observer_retires_with_workspace () =
       let clock = Eio.Stdenv.clock t.env in
       let router =
         Server_account_dashboard_bridge.add_routes
-          ~shared_source:None ~sw ~clock ~login:t.routes
+          ~sw ~clock ~login:t.routes
           ~engine_state:(fun () -> Some state) t.router
       in
       let admin = fresh_browser () in
@@ -3430,15 +3513,7 @@ let dashboard_bridge_live_engine_regressions () =
   with_installation (fun t ->
     Eio.Switch.run (fun sw ->
       let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
-      let router =
-        Server_account_dashboard_bridge.add_routes
-          ~shared_source:None
-          ~sw
-          ~clock:(Eio.Stdenv.clock t.env)
-          ~login:t.routes
-          ~engine_state:(fun () -> Some state)
-          t.router
-      in
+      with_unified_router ~t ~sw ~state (fun router ->
       let admin = fresh_browser () in
       Alcotest.(check int)
         "Admin signs in"
@@ -3538,7 +3613,7 @@ let dashboard_bridge_live_engine_regressions () =
            ~meth:"GET"
            ~path:Server_account_dashboard_bridge.observer_events_path
            ~headers:[ "Last-Event-ID", "not-an-int" ])
-          .status))
+          .status)))
 ;;
 
 let browser_operator_broadcast_provenance () =
@@ -3557,15 +3632,7 @@ let browser_operator_broadcast_provenance () =
       let state = Masc.Mcp_server.For_testing.create_state ~base_path:t.base in
       let config = Masc.Mcp_server.workspace_config state in
       ignore (Masc.Workspace.init config ~agent_name:None);
-      let router =
-        Server_account_dashboard_bridge.add_routes
-          ~shared_source:None
-          ~sw
-          ~clock:(Eio.Stdenv.clock t.env)
-          ~login:t.routes
-          ~engine_state:(fun () -> Some state)
-          t.router
-      in
+      with_unified_router ~t ~sw ~state (fun router ->
       let admin = fresh_browser () in
       Alcotest.(check int)
         "Admin signs in"
@@ -3638,7 +3705,7 @@ let browser_operator_broadcast_provenance () =
           ~clock:(Eio.Stdenv.clock t.env) ~authorized_actor:actor request
           ~args:(confirm_args token)
       in
-      assert_origin via_legacy Masc_domain.External_request (get_ok legacy_result)))
+      assert_origin via_legacy Masc_domain.External_request (get_ok legacy_result))))
 ;;
 
 (* A GIF header the attachment store accepts; the marker keeps records apart. *)
@@ -3783,15 +3850,7 @@ let a_member_reads_what_the_workspace_shares () =
           ~retention:(Attachment_store.Ephemeral { keeper = "kp-someone-else" })
           (gif_marked "others")
       in
-      let router =
-        Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base t.router
-        |> Server_account_dashboard_bridge.add_routes
-             ~shared_source:None
-             ~sw
-             ~clock:(Eio.Stdenv.clock t.env)
-             ~login:t.routes
-             ~engine_state:(fun () -> Some state)
-      in
+      with_unified_router ~t ~sw ~state (fun router ->
       let admin = fresh_browser () in
       Alcotest.(check int)
         "Admin signs in"
@@ -3981,23 +4040,26 @@ let a_member_reads_what_the_workspace_shares () =
         ; attachment_path own_frame
         ; attachment_path own_frame ^ "/meta"
         ];
-      List.iter
-        (fun (path, expected) ->
-          let reply =
-            send
-              admin
-              router
-              ~meth:"POST"
-              ~path
-              ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
-              ~body:{|{}|}
-          in
-          Alcotest.(check int) ("no write route at POST " ^ path) expected reply.status)
-        [ "/api/v1/published-artifacts", 405
-        ; "/api/v1/board/sub-boards", 405
-        ; "/api/v1/board/" ^ post_id, 404
-        ; "/api/v1/attachments", 404
-        ]))
+      (* On the unified table, write routes require valid CSRF and appropriate role:
+         Admin without CSRF gets 403; Worker on Admin-only publish gets 403. *)
+      Alcotest.(check int)
+        "POST /api/v1/published-artifacts without CSRF is 403"
+        403
+        (send admin router ~meth:"POST" ~path:"/api/v1/published-artifacts"
+           ~headers:(("Content-Type", "application/json") :: changing ()) ~body:{|{}|})
+          .status;
+      Alcotest.(check int)
+        "Worker POST /api/v1/published-artifacts is 403"
+        403
+        (send worker router ~meth:"POST" ~path:"/api/v1/published-artifacts"
+           ~headers:(("Content-Type", "application/json") :: changing ~csrf:worker_csrf ()) ~body:{|{}|})
+          .status;
+      Alcotest.(check int)
+        "POST /api/v1/board/sub-boards without CSRF is 403"
+        403
+        (send worker router ~meth:"POST" ~path:"/api/v1/board/sub-boards"
+           ~headers:(("Content-Type", "application/json") :: changing ()) ~body:{|{}|})
+          .status)))
 ;;
 
 let preview_return_to_and_http_diagnostic () =
@@ -4112,328 +4174,754 @@ let cookie_diagnostic_uses_browser_origin () =
     ~bind_host:"127.0.0.1" ~base_url:(Some "https://masc.example") "https_secure_cookies"
 ;;
 
-(* With a shared source the Board, wiki, published artifacts and attachments of
-   a member are those of the installation: the bridge asks it with the token of
-   the source and only its own query names and byte range, and the wiki routes
-   it does not show are closed. No route of either kind asks for the engine of
-   this server. *)
-let a_member_reads_what_the_installation_shares () =
+let send_async ~clock browser router ~meth ~path ?(headers = []) ?(body = "") () =
+  let headers = headers @ cookie_headers browser in
+  let output, drain = open_exchange ~authority router ~meth ~path ~headers ~body in
+  Eio.Time.with_timeout_exn clock 5.0 (fun () ->
+    let rec loop () =
+      if not (drain ()) then (
+        Eio.Fiber.yield ();
+        loop ())
+    in
+    loop ());
+  let reply = parse (Buffer.contents output) in
+  keep browser reply;
+  reply
+;;
+
+(* Unified L3 RBAC matrix covering D1, D2, D3, D4, and #55931 Keeper subpath privacy:
+   - D1: /auth/session always reports reads_shared_source=false; /api/v1/shared/* is 404.
+   - D2: Admin issues/lists/revokes Player credentials (mplay_...) via /api/v1/play/invites;
+         Player is strictly denied 403 on workspace/whoami/POST /mcp/POST /mcp/operator/
+         GET /health?full=1 and admitted on POST /mcp/play.
+   - D3: Unified POST /mcp on live engine merges masc_my_*/masc_whoami into Human Worker
+         tools/list and dispatches masc_whoami via Server_person_mcp; Admin PAT is denied
+         403 on POST /mcp/operator while Admin session is admitted.
+   - D4: GET /health?full=1 requires Admin session (401 anon, 403 Worker/PAT/Player);
+         invalid bearer on GET /health yields 401 (no anonymous fallback);
+         host-affecting routes (connector/bind, lane-addons/attach, sub-boards DELETE,
+         msx/load, logs/stream, setup/host-accounts/login) deny Worker and Admin PAT with 403;
+         #55931 Person Keeper private reads/writes deny Admin (403) and admit Owner, while
+         sandbox telemetry admits both Admin and Owner and denies unrelated Worker (403). *)
+let unified_rbac_d1_d2_d3_d4_matrix () =
   with_installation (fun t ->
+    let previous_fs = Fs_compat.get_fs_opt () in
+    Fun.protect
+      ~finally:(fun () ->
+        match previous_fs with
+        | Some fs -> Fs_compat.set_fs fs
+        | None -> Fs_compat.clear_fs ())
+    @@ fun () ->
+    Fs_compat.set_fs (Eio.Stdenv.fs t.env);
+    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
+    @@ fun () ->
     Eio.Switch.run (fun sw ->
-      Masc_http_client.with_scoped_pool ~sw ~env:t.env (fun () ->
-        let origin = Shared_origin_stub.start ~sw ~net:(Eio.Stdenv.net t.env) in
-        let token_file = Filename.concat t.base "shared-reader.token" in
-        Out_channel.with_open_bin token_file (fun out -> output_string out "shared-reader-token\n");
-        let source =
-          get_ok
-            (Masc.Shared_source.of_config
-               { Masc_domain.url = Shared_origin_stub.url origin; token_file })
+      let clock = Eio.Stdenv.clock t.env in
+      let mono_clock = Eio.Stdenv.mono_clock t.env in
+      let net = Eio.Stdenv.net t.env in
+      let proc_mgr = Eio.Stdenv.process_mgr t.env in
+      let fs = Eio.Stdenv.fs t.env in
+      Eio_context.with_test_env ~net ~clock ~mono_clock ~sw (fun () ->
+        let state =
+          Masc.Mcp_server_eio.create_state_eio
+            ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path:t.base
         in
-        let router =
-          Server_account_dashboard_bridge.add_routes
-            ~shared_source:(Some source)
+        ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
+        with_unified_router ~t ~sw ~state (fun router ->
+          (* Sign in Admin, Worker1, and Worker2. *)
+          let admin = fresh_browser () in
+          Alcotest.(check int)
+            "Admin signs in"
+            200
+            (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:801).status;
+          let admin_csrf = csrf_of t admin in
+          let (_ : string) =
+            registration_of (register t admin ~csrf:admin_csrf {|{"provider":"github","user_id":802}|})
+          in
+          let (_ : string) =
+            registration_of (register t admin ~csrf:admin_csrf {|{"provider":"github","user_id":803}|})
+          in
+          let worker1 = fresh_browser () in
+          Alcotest.(check int) "Worker1 joins" 200 (sign_in t worker1 ~user_id:802).status;
+          let worker1_csrf = csrf_of t worker1 in
+          let worker2 = fresh_browser () in
+          Alcotest.(check int) "Worker2 joins" 200 (sign_in t worker2 ~user_id:803).status;
+          (* Issue an Admin PAT (Read_state + Use_tool) — MUST NEVER hold CanAdmin. *)
+          let admin_pat_reply =
+            send
+              admin
+              router
+              ~meth:"POST"
+              ~path:"/api/v1/auth/pats"
+              ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
+              ~body:
+                {|{"scope":{"runtimes":"all","channels":["direct"],"allowed_effects":["read_state","use_tool"]},"expires_at_ms":null}|}
+          in
+          Alcotest.(check int) ("issue Admin PAT: " ^ admin_pat_reply.body) 200 admin_pat_reply.status;
+          let admin_pat =
+            match member "token" admin_pat_reply with
+            | Some (`String tok) -> tok
+            | _ -> Alcotest.failf "no Admin PAT token in %S" admin_pat_reply.body
+          in
+          let admin_pat_headers = [ "Authorization", "Bearer " ^ admin_pat ] in
+          (* D1: /auth/session always reports reads_shared_source=false; /api/v1/shared/* is 404. *)
+          let sess_reply = send worker1 router ~meth:"GET" ~path:"/auth/session" in
+          Alcotest.(check int) "GET /auth/session" 200 sess_reply.status;
+          Alcotest.(check (option bool))
+            "reads_shared_source is always false (D1)"
+            (Some false)
+            (Option.bind (member "reads_shared_source" sess_reply) (function
+               | `Bool b -> Some b
+               | _ -> None));
+          Alcotest.(check int)
+            "deleted /api/v1/shared/board/posts returns 404"
+            404
+            (send admin router ~meth:"GET" ~path:"/api/v1/shared/board/posts").status;
+          (* D2: Admin issues a Player credential (mplay_...) via POST /api/v1/play/invites. *)
+          Alcotest.(check int)
+            "Worker cannot issue play invites"
+            403
+            (send
+               worker1
+               router
+               ~meth:"POST"
+               ~path:"/api/v1/play/invites"
+               ~headers:(("Content-Type", "application/json") :: changing ~csrf:worker1_csrf ())
+               ~body:{|{"player_name":"arcadeguest"}|})
+              .status;
+          let invite_reply =
+            send
+              admin
+              router
+              ~meth:"POST"
+              ~path:"/api/v1/play/invites"
+              ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
+              ~body:{|{"name":"arcadeguest","hours":1}|}
+          in
+          Alcotest.(check int) ("Admin issues play invite: " ^ invite_reply.body) 201 invite_reply.status;
+          let player_token =
+            match member "link" invite_reply with
+            | Some (`String link) ->
+              (match String.index_opt link '#' with
+               | Some idx -> String.sub link (idx + 1) (String.length link - idx - 1)
+               | None -> Alcotest.failf "no #token fragment in invite link %S" link)
+            | _ -> Alcotest.failf "no player invite link in %S" invite_reply.body
+          in
+          Alcotest.(check bool)
+            "player token uses mplay_ prefix"
+            true
+            (String.starts_with ~prefix:"mplay_" player_token);
+          let invites_list = send admin router ~meth:"GET" ~path:"/api/v1/play/invites" in
+          Alcotest.(check int) "Admin lists play invites" 200 invites_list.status;
+          Alcotest.(check bool)
+            "play invites list includes arcadeguest"
+            true
+            (contains ~sub:"\"arcadeguest\"" invites_list.body);
+          let player_headers = [ "Authorization", "Bearer " ^ player_token ] in
+          (* Player is strictly denied all workspace/admin/whoami/MCP-full endpoints (403). *)
+          List.iter
+            (fun (meth, path) ->
+              let reply = send (fresh_browser ()) router ~meth ~path ~headers:player_headers in
+              Alcotest.(check int)
+                (Printf.sprintf "Player %s %s denied 403 (%s)" meth path reply.body)
+                403
+                reply.status)
+            [ "GET", "/api/v1/auth/whoami"
+            ; "GET", "/api/v1/dashboard/shell"
+            ; "GET", "/health"
+            ; "GET", "/health?full=1"
+            ; "POST", "/mcp"
+            ; "POST", "/mcp/operator"
+            ];
+          (* Player IS admitted on POST /mcp/play (Seat profile). *)
+          let mcp_accept =
+            [ "Content-Type", "application/json"
+            ; "Accept", "application/json, text/event-stream"
+            ]
+          in
+          let init_body ~id client_name =
+            rpc
+              ~id
+              "initialize"
+              ~params:
+                (`Assoc
+                   [ "protocolVersion", `String "2025-06-18"
+                   ; "capabilities", `Assoc []
+                   ; "clientInfo", `Assoc [ "name", `String client_name; "version", `String "1" ]
+                   ])
+          in
+          let play_init =
+            send_async
+              ~clock
+              (fresh_browser ())
+              router
+              ~meth:"POST"
+              ~path:"/mcp/play"
+              ~headers:(mcp_accept @ player_headers)
+              ~body:(init_body ~id:10 "player")
+              ()
+          in
+          Alcotest.(check int) ("Player POST /mcp/play initialize: " ^ play_init.body) 200 play_init.status;
+          (* Revoking the play invite immediately rejects the Player token with 401. *)
+          let revoke_reply =
+            send
+              admin
+              router
+              ~meth:"DELETE"
+              ~path:"/api/v1/play/invites/arcadeguest"
+              ~headers:(changing ~csrf:admin_csrf ())
+          in
+          Alcotest.(check int) ("Admin revokes play invite: " ^ revoke_reply.body) 200 revoke_reply.status;
+          Alcotest.(check int)
+            "Revoked Player token denied 401 on POST /mcp/play"
+            401
+            (send
+               (fresh_browser ())
+               router
+               ~meth:"POST"
+               ~path:"/mcp/play"
+               ~headers:(mcp_accept @ player_headers)
+               ~body:(init_body ~id:10 "player"))
+              .status;
+          (* D3: Unified POST /mcp merges masc_whoami & masc_my_* into Human Worker tools/list
+             and executes masc_whoami through Server_person_mcp. *)
+          let worker_mcp_headers =
+            mcp_accept @ changing ~csrf:worker1_csrf ()
+          in
+          let worker_init =
+            send_async
+              ~clock
+              worker1
+              router
+              ~meth:"POST"
+              ~path:"/mcp"
+              ~headers:worker_mcp_headers
+              ~body:(init_body ~id:11 "worker1")
+              ()
+          in
+          Alcotest.(check int) ("Worker unified POST /mcp initialize: " ^ worker_init.body) 200 worker_init.status;
+          let worker_mcp_session_headers =
+            match all "mcp-session-id" worker_init with
+            | [ sid ] -> ("Mcp-Session-Id", sid) :: worker_mcp_headers
+            | [] | _ :: _ :: _ -> worker_mcp_headers
+          in
+          let worker_list =
+            send_async
+              ~clock
+              worker1
+              router
+              ~meth:"POST"
+              ~path:"/mcp"
+              ~headers:worker_mcp_session_headers
+              ~body:(rpc ~id:12 "tools/list")
+              ()
+          in
+          Alcotest.(check int) ("Worker unified POST /mcp tools/list: " ^ worker_list.body) 200 worker_list.status;
+          Alcotest.(check bool)
+            "unified tools/list includes masc_whoami"
+            true
+            (contains ~sub:"\"masc_whoami\"" worker_list.body);
+          Alcotest.(check bool)
+            "unified tools/list includes masc_my_keepers"
+            true
+            (contains ~sub:"\"masc_my_keepers\"" worker_list.body);
+          let worker_whoami =
+            send_async
+              ~clock
+              worker1
+              router
+              ~meth:"POST"
+              ~path:"/mcp"
+              ~headers:worker_mcp_session_headers
+              ~body:(rpc ~id:13 "tools/call" ~params:(`Assoc [ "name", `String "masc_whoami"; "arguments", `Assoc [] ]))
+              ()
+          in
+          Alcotest.(check int) ("Worker unified POST /mcp masc_whoami: " ^ worker_whoami.body) 200 worker_whoami.status;
+          Alcotest.(check bool)
+            "unified masc_whoami returns Worker principal"
+            true
+            (contains ~sub:(User_id.to_string (user_of t worker1)) worker_whoami.body);
+          (* Admin PAT is DENIED 403 on POST /mcp/operator; Admin Session is ADMITTED. *)
+          Alcotest.(check int)
+            "Admin PAT denied 403 on POST /mcp/operator"
+            403
+            (send
+               (fresh_browser ())
+               router
+               ~meth:"POST"
+               ~path:"/mcp/operator"
+               ~headers:(mcp_accept @ admin_pat_headers)
+               ~body:(init_body ~id:14 "pat"))
+              .status;
+          let admin_op_mcp =
+            send_async
+              ~clock
+              admin
+              router
+              ~meth:"POST"
+              ~path:"/mcp/operator"
+              ~headers:(mcp_accept @ changing ~csrf:admin_csrf ())
+              ~body:(init_body ~id:15 "admin")
+              ()
+          in
+          Alcotest.(check int) ("Admin session POST /mcp/operator: " ^ admin_op_mcp.body) 200 admin_op_mcp.status;
+          (* D4: GET /health & GET /health?full=1 RBAC. *)
+          let anon_health = send (fresh_browser ()) router ~meth:"GET" ~path:"/health" in
+          Alcotest.(check int) "anonymous GET /health is 200" 200 anon_health.status;
+          Alcotest.(check bool)
+            "anonymous GET /health carries Multi_account"
+            true
+            (contains ~sub:"\"Multi_account\"" anon_health.body);
+          Alcotest.(check int)
+            "invalid bearer on GET /health is 401 (no anonymous fallback)"
+            401
+            (send
+               (fresh_browser ())
+               router
+               ~meth:"GET"
+               ~path:"/health"
+               ~headers:[ "Authorization", "Bearer invalid-token-value" ])
+              .status;
+          Alcotest.(check int)
+            "anonymous GET /health?full=1 is 401"
+            401
+            (send (fresh_browser ()) router ~meth:"GET" ~path:"/health?full=1").status;
+          Alcotest.(check int)
+            "Worker GET /health?full=1 is 403"
+            403
+            (send worker1 router ~meth:"GET" ~path:"/health?full=1").status;
+          Alcotest.(check int)
+            "Admin PAT GET /health?full=1 is 403"
+            403
+            (send (fresh_browser ()) router ~meth:"GET" ~path:"/health?full=1" ~headers:admin_pat_headers)
+              .status;
+          let full_health = send admin router ~meth:"GET" ~path:"/health?full=1" in
+          Alcotest.(check int) ("Admin session GET /health?full=1: " ^ full_health.body) 200 full_health.status;
+          Alcotest.(check bool)
+            "Admin GET /health?full=1 preserves account_mode Multi_account"
+            true
+            (contains ~sub:"\"Multi_account\"" full_health.body);
+          (* D4: Host-affecting route elevations deny Worker and Admin PAT with 403. *)
+          List.iter
+            (fun (meth, path) ->
+              let w_reply =
+                send worker1 router ~meth ~path
+                  ~headers:(("Content-Type", "application/json") :: changing ~csrf:worker1_csrf ())
+                  ~body:{|{}|}
+              in
+              Alcotest.(check int)
+                (Printf.sprintf "Worker denied 403 on elevated %s %s (%s)" meth path w_reply.body)
+                403
+                w_reply.status;
+              let pat_reply =
+                send (fresh_browser ()) router ~meth ~path
+                  ~headers:(("Content-Type", "application/json") :: admin_pat_headers)
+                  ~body:{|{}|}
+              in
+              Alcotest.(check int)
+                (Printf.sprintf "Admin PAT denied 403 on elevated %s %s (%s)" meth path pat_reply.body)
+                403
+                pat_reply.status)
+            [ "POST", "/api/v1/gate/connector/bind"
+            ; "POST", "/api/v1/lane-addons/attach"
+            ; "DELETE", "/api/v1/board/sub-boards/sb-1"
+            ; "POST", "/api/v1/msx/load"
+            ; "GET", "/api/v1/dashboard/logs/stream"
+            ; "POST", "/api/v1/setup/host-accounts/login"
+            ];
+          (* #55931 / D4: Person Keeper subpath privacy (Owner-only private reads/writes;
+             Admin OR Owner for sandbox telemetry). *)
+          let made =
+            send
+              worker1
+              router
+              ~meth:"POST"
+              ~path:Masc.Auth_preview_keeper.keepers_path
+              ~headers:(("Content-Type", "application/json") :: changing ~csrf:worker1_csrf ())
+              ~body:{|{"keeper_id":"priv-keeper"}|}
+          in
+          Alcotest.(check int) ("Worker1 creates Person Keeper: " ^ made.body) 200 made.status;
+          let person_keeper =
+            match Authz_zone.read t.routes.R.zone with
+            | Error _ -> Alcotest.fail "zone unreadable"
+            | Ok trusted ->
+              let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+              (match Authz_keeper_state.owned_by authz.Authz_state.keepers (user_of t worker1) with
+               | [ (_, keeper) ] -> Engine_name.to_string keeper.engine_name
+               | ks -> Alcotest.failf "expected 1 keeper, got %d" (List.length ks))
+          in
+          Alcotest.(check int)
+            "Admin DENIED 403 on Person Keeper private memory-journal"
+            403
+            (send admin router ~meth:"GET" ~path:("/api/v1/keepers/" ^ person_keeper ^ "/memory-journal"))
+              .status;
+          Alcotest.(check int)
+            "Worker2 DENIED 403 on Worker1 Person Keeper memory-journal"
+            403
+            (send worker2 router ~meth:"GET" ~path:("/api/v1/keepers/" ^ person_keeper ^ "/memory-journal"))
+              .status;
+          let chat_body =
+            Yojson.Safe.to_string
+              (`Assoc
+                 [ "name", `String person_keeper
+                 ; "message", `String "hi"
+                 ; "request_id", `String "req-admin-denied-1"
+                 ])
+          in
+          Alcotest.(check int)
+            "Admin DENIED 403 on Person Keeper private chat/stream (async body context preserved)"
+            403
+            (send
+               admin
+               router
+               ~meth:"POST"
+               ~path:"/api/v1/keepers/chat/stream"
+               ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
+               ~body:chat_body)
+              .status;
+          Alcotest.(check bool)
+            "Owner passes RBAC on own Person Keeper memory-journal (not 401/403)"
+            true
+            (let status =
+               (send worker1 router ~meth:"GET" ~path:("/api/v1/keepers/" ^ person_keeper ^ "/memory-journal"))
+                 .status
+             in
+             status <> 401 && status <> 403);
+          Alcotest.(check bool)
+            "Admin passes RBAC on Person Keeper sandbox telemetry (not 401/403)"
+            true
+            (let status =
+               (send admin router ~meth:"GET" ~path:("/api/v1/infra/sandboxes/" ^ person_keeper)).status
+             in
+             status <> 401 && status <> 403);
+          Alcotest.(check int)
+            "Worker2 DENIED 403 on Worker1 Person Keeper sandbox telemetry"
+            403
+            (send worker2 router ~meth:"GET" ~path:("/api/v1/infra/sandboxes/" ^ person_keeper)).status))))
+;;
+
+(* Regression for Play SSE (/api/v1/play/events) binding re-validation and expiry:
+   Session, PAT, Service_credential, and Player_credential bindings must all
+   be re-validated against the live authorization zone (closing the stream on
+   revocation, principal disable, or missing Use_tool PAT scope) and must
+   report accurate expiry deadlines for Session, bounded PAT, and Player_credential. *)
+let play_events_sse_binding_revocation_and_expiry () =
+  let module Play_events = Server_routes_http_routes_play_events.For_testing in
+  with_installation (fun t ->
+    let previous_fs = Fs_compat.get_fs_opt () in
+    Fun.protect
+      ~finally:(fun () ->
+        match previous_fs with
+        | Some fs -> Fs_compat.set_fs fs
+        | None -> Fs_compat.clear_fs ())
+    @@ fun () ->
+    Fs_compat.set_fs (Eio.Stdenv.fs t.env);
+    Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some t.base)
+    @@ fun () ->
+    Fun.protect ~finally:Masc.Board.reset_global_for_test
+    @@ fun () ->
+    Fun.protect ~finally:Masc.Board_dispatch.reset_for_test
+    @@ fun () ->
+    Masc.Board.reset_global_for_test ();
+    Masc.Board_dispatch.reset_for_test ();
+    Eio.Switch.run (fun sw ->
+      let clock = Eio.Stdenv.clock t.env in
+      let mono_clock = Eio.Stdenv.mono_clock t.env in
+      let net = Eio.Stdenv.net t.env in
+      Eio_context.with_test_env ~net ~clock ~mono_clock ~sw (fun () ->
+        let state =
+          Masc.Mcp_server_eio.create_state_eio
             ~sw
-            ~clock:(Eio.Stdenv.clock t.env)
-            ~login:t.routes
-            ~engine_state:(fun () -> Alcotest.fail "a shared route asked for the engine")
-            t.router
+            ~proc_mgr:(Eio.Stdenv.process_mgr t.env)
+            ~fs:(Eio.Stdenv.fs t.env)
+            ~clock
+            ~mono_clock
+            ~net
+            ~base_path:t.base
         in
+      ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
+      with_unified_router ~t ~sw ~state (fun router ->
         let admin = fresh_browser () in
         Alcotest.(check int)
           "Admin signs in"
           200
-          (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:701).status;
+          (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:851).status;
         let admin_csrf = csrf_of t admin in
         let (_ : string) =
-          registration_of (register t admin ~csrf:admin_csrf {|{"provider":"github","user_id":702}|})
+          registration_of (register t admin ~csrf:admin_csrf {|{"provider":"github","user_id":852}|})
         in
-        let a_member = fresh_browser () in
-        Alcotest.(check int) "Worker joins" 200 (sign_in t a_member ~user_id:702).status;
-        let service_headers =
+        let worker1 = fresh_browser () in
+        Alcotest.(check int) "Worker1 joins" 200 (sign_in t worker1 ~user_id:852).status;
+        let worker1_csrf = csrf_of t worker1 in
+        let worker1_uid = user_of t worker1 in
+        let admin_uid = user_of t admin in
+        let pat_expiry_ms = start_ms + 3_600_000 in
+        let issue_pat browser csrf ~effects ~expires_at_ms =
+          let body =
+            Yojson.Safe.to_string
+              (`Assoc
+                 [ ( "scope"
+                   , `Assoc
+                       [ "runtimes", `String "all"
+                       ; "channels", `List [ `String "direct" ]
+                       ; "allowed_effects", `List (List.map (fun e -> `String e) effects)
+                       ] )
+                 ; ( "expires_at_ms"
+                   , match expires_at_ms with
+                     | None -> `Null
+                     | Some ms -> `Int ms )
+                 ])
+          in
+          let reply =
+            send
+              browser
+              router
+              ~meth:"POST"
+              ~path:"/api/v1/auth/pats"
+              ~headers:(("Content-Type", "application/json") :: changing ~csrf ())
+              ~body
+          in
+          Alcotest.(check int) ("issue PAT: " ^ reply.body) 200 reply.status;
+          match member "pat_id" reply, member "token" reply with
+          | Some (`String pid), Some (`String tok) -> get_ok (Pat_id.of_string pid), tok
+          | _ -> Alcotest.failf "missing pat_id/token in %S" reply.body
+        in
+        let admin_pat_id, _admin_pat_tok =
+          issue_pat admin admin_csrf ~effects:[ "read_state"; "use_tool" ] ~expires_at_ms:(Some pat_expiry_ms)
+        in
+        let ro_pat_id, _ro_pat_tok =
+          issue_pat admin admin_csrf ~effects:[ "read_state" ] ~expires_at_ms:None
+        in
+        let worker_pat_id, _worker_pat_tok =
+          issue_pat worker1 worker1_csrf ~effects:[ "read_state"; "use_tool" ] ~expires_at_ms:None
+        in
+        let svc_id = get_ok (Service_id.of_string "svc-play-sse") in
+        let svc_cred_id =
           match
             Authz_service_credential.issue
               t.routes.R.zone
-              ~service_id:(get_ok (Service_id.of_string "svc-shared-reader"))
-              ~draw:(fun () -> "cred-svc-shared-1")
+              ~service_id:svc_id
+              ~draw:(fun () -> "cred-play-sse-1")
           with
-          | Ok token ->
-            [ "Authorization", "Bearer " ^ Authz_credential_token.Service_credential.to_string token ]
-          | Error error -> Alcotest.fail (Authz_service_credential.error_to_string error)
+          | Ok token -> Authz_credential_token.Service_credential.id token
+          | Error err -> Alcotest.fail (Authz_service_credential.error_to_string err)
         in
-        (* The session of the account server says whether it shows the
-           records of another installation, so the dashboard can hide what
-           it does not show. *)
-        List.iter
-          (fun (shared_source, expected) ->
-             let people =
-               Server_accounts.add_routes_of_people
-                 ~shared_source
-                 t.routes
-                 ~env:t.env
-                 ~base_path:t.base
-                 (Http.Router.create ())
-             in
-             let reply = send a_member people ~meth:"GET" ~path:"/auth/session" in
-             Alcotest.(check int) "the session reads" 200 reply.status;
-             Alcotest.(check (option bool))
-               "what the server reads"
-               (Some expected)
-               (Option.bind (member "reads_shared_source" reply) (function
-                  | `Bool said -> Some said
-                  | _ -> None)))
-          [ Some source, true; None, false ];
-        let asked_of_the_installation () = List.length (Shared_origin_stub.take origin) in
-        let refused_with error (reply : reply) =
-          Option.equal Yojson.Safe.equal (Some (`String error)) (member "error" reply)
+        let invite_reply =
+          send
+            admin
+            router
+            ~meth:"POST"
+            ~path:"/api/v1/play/invites"
+            ~headers:(("Content-Type", "application/json") :: changing ~csrf:admin_csrf ())
+            ~body:{|{"name":"sseguest","hours":1}|}
         in
-        let artifact = "/api/v1/published-artifacts/artifact-" ^ String.make 32 'a' in
-        let asked_artifact = "/api/v1/shared/artifacts/artifact-" ^ String.make 32 'a' in
-        let shared_answer = {|{"posts":[{"id":"p-of-the-installation"}]}|} in
-        Shared_origin_stub.answers origin (fun (_ : string) -> 200, shared_answer);
-        (* The member's path, and the one the installation is asked. *)
-        let relayed =
-          [ ( "/api/v1/dashboard/board?hearth=open&limit=5&agent=someone&exclude_system=true&signal_only=true"
-            , "/api/v1/shared/board/posts?hearth=open&limit=5&exclude_system=true&signal_only=true" )
-          ; ( "/api/v1/board/p-1?comment_offset=2&voter=someone"
-            , "/api/v1/shared/board/posts/p-1?comment_offset=2" )
-          ; "/api/v1/board/hearths", "/api/v1/shared/board/hearths"
-          ; "/api/v1/board/sub-boards", "/api/v1/shared/board/sub-boards"
-          ; "/api/v1/board/sub-boards/sb-1", "/api/v1/shared/board/sub-boards/sb-1"
-          ; ( "/api/v1/wiki?tag=ops&source=research&sort=updated&agent=someone"
-            , "/api/v1/shared/wiki?tag=ops" )
-          ; ( "/api/v1/wiki/search?q=x&limit=3&me=someone"
-            , "/api/v1/shared/wiki/search?q=x&limit=3" )
-          ; "/api/v1/wiki/search?query=y", "/api/v1/shared/wiki/search?q=y"
-          ; "/api/v1/wiki/a-page?agent=someone", "/api/v1/shared/wiki/a-page"
-          ; "/api/v1/published-artifacts?agent=someone", "/api/v1/shared/artifacts"
-          ; artifact ^ "?agent=someone", asked_artifact
-          ; artifact ^ "?revision=2", asked_artifact ^ "?revision=2"
-          ]
+        Alcotest.(check int) ("Admin issues play invite: " ^ invite_reply.body) 201 invite_reply.status;
+        let trusted_snap =
+          match Authz_zone.read t.routes.R.zone with
+          | Error _ -> Alcotest.fail "zone unreadable"
+          | Ok trusted -> trusted
         in
-        List.iter
-          (fun (path, (_ : string)) ->
-             Alcotest.(check int)
-               ("no session: " ^ path)
-               401
-               (send (fresh_browser ()) router ~meth:"GET" ~path).status;
-             Alcotest.(check int)
-               ("a service: " ^ path)
-               403
-               (send (fresh_browser ()) router ~meth:"GET" ~path ~headers:service_headers).status)
-          relayed;
-        Alcotest.(check int) "no one else reached the installation" 0 (asked_of_the_installation ());
-        List.iter
-          (fun (path, asked) ->
-             let reply = send a_member router ~meth:"GET" ~path in
-             Alcotest.(check int) (path ^ ": " ^ reply.body) 200 reply.status;
-             Alcotest.(check bool)
-               (path ^ ": the answer of the installation")
-               true
-               (Yojson.Safe.equal
-                  (Yojson.Safe.from_string shared_answer)
-                  (Yojson.Safe.from_string reply.body));
-             Alcotest.(check bool)
-               (path ^ ": kept by no cache")
-               true
-               (List.mem "private, no-store" (all "cache-control" reply));
-             match Shared_origin_stub.take origin with
-             | [ seen ] ->
-               Alcotest.(check string) (path ^ ": asked") asked seen.Shared_origin_stub.target;
-               Alcotest.(check (option string))
-                 (path ^ ": the token of the source")
-                 (Some "Bearer shared-reader-token")
-                 (List.assoc_opt "authorization" seen.Shared_origin_stub.headers);
-               Alcotest.(check (option string))
-                 (path ^ ": no cookie of the member")
-                 None
-                 (List.assoc_opt "cookie" seen.Shared_origin_stub.headers)
-             | received -> Alcotest.failf "%s: %d requests" path (List.length received))
-          relayed;
-        List.iter
-          (fun path ->
-             let reply = send a_member router ~meth:"GET" ~path in
-             Alcotest.(check int) ("not an id: " ^ path ^ " " ^ reply.body) 404 reply.status)
-          [ "/api/v1/board/p%2F1"
-          ; "/api/v1/wiki/a%2Fb"
-          ; "/api/v1/wiki/A-page"
-          ; "/api/v1/published-artifacts/artifact-1"
-          ; Attachment_store.url_prefix ^ String.make 64 'a'
-          ; Attachment_store.url_prefix ^ "att_" ^ String.make 63 'a'
-          ; Masc_network_defaults.media_path_prefix ^ String.make 32 'a'
-          ];
-        Alcotest.(check int) "an id that is not one is not asked" 0 (asked_of_the_installation ());
-        let bad_revision = send a_member router ~meth:"GET" ~path:(artifact ^ "?revision=0") in
-        Alcotest.(check int) ("a revision of 0: " ^ bad_revision.body) 400 bad_revision.status;
+        let authz_state = (trusted_snap :> Authz_zone.snapshot).Authz_zone.state in
+        let session_caller_of_browser browser =
+          match List.assoc_opt Q.session_cookie browser.cookies with
+          | None -> Alcotest.fail "browser has no session cookie"
+          | Some raw ->
+            let req =
+              { Masc.Auth_gate.credentials =
+                  { Authz_credential_presentation.authorization = []
+                  ; internal_token = []
+                  ; session_cookies = [ raw ]
+                  ; query_credential = false
+                  }
+              ; method_ = Q.Safe
+              ; origin = Q.No_origin
+              ; csrf = None
+              }
+            in
+            (match
+               Server_account_dashboard_bridge.authorize
+                 trusted_snap
+                 ~now_ms:start_ms
+                 Server_account_dashboard_bridge.Workspace_read
+                 req
+             with
+             | Error answer -> Alcotest.failf "session authorize failed: %s" answer.R.body
+             | Ok auth -> auth.Server_account_dashboard_bridge.caller)
+        in
+        let admin_sess_caller = session_caller_of_browser admin in
+        let worker_sess_caller = session_caller_of_browser worker1 in
+        let admin_sid =
+          match admin_sess_caller.Masc.Auth_gate.binding with
+          | Masc.Auth_gate.Session sid -> sid
+          | Masc.Auth_gate.Pat _ | Masc.Auth_gate.Service_credential _ | Masc.Auth_gate.Player_credential _ ->
+            Alcotest.fail "expected Session binding for admin"
+        in
+        let worker_sid =
+          match worker_sess_caller.Masc.Auth_gate.binding with
+          | Masc.Auth_gate.Session sid -> sid
+          | Masc.Auth_gate.Pat _ | Masc.Auth_gate.Service_credential _ | Masc.Auth_gate.Player_credential _ ->
+            Alcotest.fail "expected Session binding for worker1"
+        in
+        let player_cred_id =
+          match Authz_player_credential_state.bindings authz_state.Authz_state.player_credentials with
+          | (cid, _) :: _ -> cid
+          | [] -> Alcotest.fail "no player credential in authz state"
+        in
+        let make_caller ~principal ~role ~pat_binding binding : Masc.Auth_gate.authenticated =
+          { Masc.Auth_gate.principal; role; pat_binding; binding }
+        in
+        let admin_pat_caller =
+          make_caller
+            ~principal:(Principal.Human admin_uid)
+            ~role:Masc_domain.Admin
+            ~pat_binding:Pat_binding.Not_pat
+            (Masc.Auth_gate.Pat admin_pat_id)
+        in
+        let svc_caller =
+          make_caller
+            ~principal:(Principal.Service svc_id)
+            ~role:Masc_domain.Worker
+            ~pat_binding:Pat_binding.Not_pat
+            (Masc.Auth_gate.Service_credential svc_cred_id)
+        in
+        let player_caller =
+          make_caller
+            ~principal:(Principal.Human admin_uid)
+            ~role:Masc_domain.Player
+            ~pat_binding:Pat_binding.Not_pat
+            (Masc.Auth_gate.Player_credential player_cred_id)
+        in
+        (* Verify real expiry deadlines for Session, bounded PAT, Service_credential, and Player_credential. *)
+        let expected_session_exp =
+          match Authz_session_state.find authz_state.Authz_state.sessions admin_sid with
+          | Some s ->
+            Some
+              (float_of_int (s.Authz_session_state.issued_at_ms + Authz_session_state.lifetime_ms)
+               /. 1000.0)
+          | None -> Alcotest.fail "admin session not found in authz state"
+        in
+        Alcotest.(check (option (float 0.001)))
+          "Session reports real issued_at + lifetime expiry"
+          expected_session_exp
+          (Play_events.expires_at_of_multi_account ~authz_state admin_sess_caller);
+        Alcotest.(check (option (float 0.001)))
+          "Bounded PAT reports real expires_at_ms expiry"
+          (Some (float_of_int pat_expiry_ms /. 1000.0))
+          (Play_events.expires_at_of_multi_account ~authz_state admin_pat_caller);
+        Alcotest.(check (option (float 0.001)))
+          "Service_credential has no fixed expiry (revocation-only)"
+          None
+          (Play_events.expires_at_of_multi_account ~authz_state svc_caller);
         Alcotest.(check bool)
-          "refused as the server's own read refuses it"
+          "Player_credential reports real expiry"
           true
-          (Option.equal
-             Yojson.Safe.equal
-             (Some (`String "invalid_artifact_request"))
-             (member "code" bad_revision));
-        Alcotest.(check int) "a bad revision is not asked" 0 (asked_of_the_installation ());
-        (* A search with no words is answered here, as the server's own search
-           answers it. *)
-        List.iter
-          (fun path ->
-             let reply = send a_member router ~meth:"GET" ~path in
-             Alcotest.(check int) ("no words: " ^ path ^ " " ^ reply.body) 400 reply.status)
-          [ "/api/v1/wiki/search"; "/api/v1/wiki/search?q=" ];
-        Alcotest.(check int) "a search with no words is not asked" 0 (asked_of_the_installation ());
-        (* Attachment bytes carry the type and disposition of the installation
-           and the security headers of this server. *)
-        let digest = String.make 64 'b' in
-        let attachment_path = Attachment_store.url_prefix ^ "att_" ^ digest in
-        let asked_attachment = "/api/v1/shared/attachments/att_" ^ digest in
-        let disposition = {|inline; filename="a.gif"|} in
-        let bytes_headers =
-          [ "Content-Type", "image/gif"; "Content-Disposition", disposition ]
-        in
-        Shared_origin_stub.answers_with origin (fun (_ : string) ->
-          200, bytes_headers, "GIF89a");
-        let attachment_reads =
-          [ attachment_path
-          ; attachment_path ^ "?max_px=320&download=1&agent=someone"
-          ; Masc_network_defaults.media_path_prefix ^ digest
-          ]
-        in
-        List.iter
-          (fun path ->
-             Alcotest.(check int)
-               ("no session: " ^ path)
-               401
-               (send (fresh_browser ()) router ~meth:"GET" ~path).status;
-             Alcotest.(check int)
-               ("a service: " ^ path)
-               403
-               (send (fresh_browser ()) router ~meth:"GET" ~path ~headers:service_headers).status)
-          attachment_reads;
-        Alcotest.(check int) "no one else read an attachment" 0 (asked_of_the_installation ());
-        let asked_once label =
-          match Shared_origin_stub.take origin with
-          | [ seen ] ->
-            Alcotest.(check string)
-              (label ^ ": asked")
-              asked_attachment
-              seen.Shared_origin_stub.target;
-            Alcotest.(check (option string))
-              (label ^ ": the token of the source")
-              (Some "Bearer shared-reader-token")
-              (List.assoc_opt "authorization" seen.Shared_origin_stub.headers);
-            Alcotest.(check (option string))
-              (label ^ ": no cookie of the member")
-              None
-              (List.assoc_opt "cookie" seen.Shared_origin_stub.headers);
-            List.assoc_opt "range" seen.Shared_origin_stub.headers
-          | received -> Alcotest.failf "%s: %d requests" label (List.length received)
-        in
-        let secured label (reply : reply) =
-          List.iter
-            (fun (name, value) ->
-               Alcotest.(check bool)
-                 (label ^ ": " ^ name)
-                 true
-                 (List.mem value (all name reply)))
-            [ "cache-control", "private, no-store"
-            ; "x-content-type-options", "nosniff"
-            ; "content-security-policy", "default-src 'none'; sandbox"
-            ; "accept-ranges", "bytes"
-            ]
-        in
-        List.iter
-          (fun path ->
-             let reply = send a_member router ~meth:"GET" ~path in
-             Alcotest.(check int) (path ^ ": " ^ reply.body) 200 reply.status;
-             Alcotest.(check string) (path ^ ": the bytes") "GIF89a" reply.body;
-             Alcotest.(check string) (path ^ ": the type") "image/gif" (one "content-type" reply);
-             Alcotest.(check string)
-               (path ^ ": the disposition")
-               disposition
-               (one "content-disposition" reply);
-             secured path reply;
-             Alcotest.(check (option string)) (path ^ ": no range") None (asked_once path))
-          attachment_reads;
-        Shared_origin_stub.answers_with origin (fun (_ : string) ->
-          206, ("Content-Range", "bytes 0-3/6") :: bytes_headers, "GIF8");
-        let part =
-          send a_member router ~meth:"GET" ~path:attachment_path ~headers:[ "Range", "bytes=0-3" ]
-        in
-        Alcotest.(check int) ("a part: " ^ part.body) 206 part.status;
-        Alcotest.(check string) "the bytes of the part" "GIF8" part.body;
-        Alcotest.(check string) "its range" "bytes 0-3/6" (one "content-range" part);
-        secured "a part" part;
-        Alcotest.(check (option string)) "the range is asked" (Some "bytes=0-3") (asked_once "a part");
-        let bad_range =
-          send a_member router ~meth:"GET" ~path:attachment_path ~headers:[ "Range", "bytes=3-0" ]
-        in
-        Alcotest.(check int) ("a range that cannot be read: " ^ bad_range.body) 416 bad_range.status;
-        let bad_query = send a_member router ~meth:"GET" ~path:(attachment_path ^ "?max_px=0") in
-        Alcotest.(check int) ("max_px of 0: " ^ bad_query.body) 400 bad_query.status;
+          (Option.is_some (Play_events.expires_at_of_multi_account ~authz_state player_caller));
+        (* Active bindings are admitted; read-only PAT lacking Use_tool is refused;
+           Admin PAT never holds CanAdmin. *)
         Alcotest.(check bool)
-          "refused as the server's own attachment route refuses it"
+          "active Admin Session admitted"
           true
-          (Option.equal
-             Yojson.Safe.equal
-             (Some (`String "invalid_query"))
-             (member "code" bad_query));
-        Alcotest.(check int)
-          "neither is asked"
-          0
-          (asked_of_the_installation ());
-        (* What this server would read from its own base path. *)
-        let not_shared label (reply : reply) =
-          Alcotest.(check int) (label ^ ": " ^ reply.body) 404 reply.status;
-          Alcotest.(check bool) (label ^ ": not shared") true (refused_with "not_shared" reply)
+          (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Session admin_sid));
+        Alcotest.(check bool)
+          "active Worker Session admitted"
+          true
+          (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Session worker_sid));
+        Alcotest.(check bool)
+          "active Admin PAT with Use_tool admitted"
+          true
+          (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Pat admin_pat_id));
+        Alcotest.(check bool)
+          "active Worker PAT with Use_tool admitted"
+          true
+          (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Pat worker_pat_id));
+        Alcotest.(check bool)
+          "read-only PAT without Use_tool refused"
+          false
+          (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Pat ro_pat_id));
+        Alcotest.(check bool)
+          "Admin PAT never satisfies CanAdmin"
+          false
+          (Server_auth_context.multi_account_binding_active
+             ~permission:Masc_domain.CanAdmin
+             (Masc.Auth_gate.Pat admin_pat_id));
+        Alcotest.(check bool)
+          "active Service_credential admitted"
+          true
+          (Play_events.multi_account_binding_active
+             ~binding:(Masc.Auth_gate.Service_credential svc_cred_id));
+        Alcotest.(check bool)
+          "active Player_credential admitted"
+          true
+          (Play_events.multi_account_binding_active
+             ~binding:(Masc.Auth_gate.Player_credential player_cred_id));
+        (* Revoking each binding immediately closes the Play SSE guard. *)
+        let revoke_play =
+          send
+            admin
+            router
+            ~meth:"DELETE"
+            ~path:"/api/v1/play/invites/sseguest"
+            ~headers:(changing ~csrf:admin_csrf ())
         in
-        List.iter
-          (fun path ->
-             Alcotest.(check int)
-               ("no session: " ^ path)
-               401
-               (send (fresh_browser ()) router ~meth:"GET" ~path).status;
-             not_shared path (send a_member router ~meth:"GET" ~path))
-          [ "/api/v1/wiki/log"
-          ; "/api/v1/wiki/lint"
-          ; attachment_path ^ "/meta"
-          ; attachment_path ^ "?format=png"
-          ; attachment_path ^ "?poster=1"
-          ];
-        (* A write needs the CSRF token of the session, and is closed with it. *)
-        Alcotest.(check int)
-          "a write with no CSRF token"
-          403
-          (send admin router ~meth:"PUT" ~path:"/api/v1/wiki/a-page" ~headers:(changing ())).status;
-        not_shared
-          "a write"
-          (send
-             admin
-             router
-             ~meth:"PUT"
-             ~path:"/api/v1/wiki/a-page"
-             ~headers:(changing ~csrf:admin_csrf ()));
-        Alcotest.(check int) "a closed route asks nothing" 0 (asked_of_the_installation ());
-        (* What the member learns when the installation does not give an answer. *)
-        List.iter
-          (fun (label, path, origin_status, status, error) ->
-             Shared_origin_stub.answers origin (fun (_ : string) ->
-               origin_status, {|{"error":"installation-detail"}|});
-             let reply = send a_member router ~meth:"GET" ~path in
-             Alcotest.(check int) (label ^ ": " ^ reply.body) status reply.status;
-             Alcotest.(check bool) (label ^ ": " ^ error) true (refused_with error reply);
-             Alcotest.(check bool)
-               (label ^ ": the body of the installation is not passed on")
-               false
-               (contains ~sub:"installation-detail" reply.body))
-          [ "a refused token", "/api/v1/board/hearths", 403, 502, "shared_source_unauthorized"
-          ; "a broken installation", "/api/v1/board/hearths", 500, 502, "shared_source_unavailable"
-          ; "no such route", "/api/v1/board/hearths", 404, 502, "shared_source_unavailable"
-          ; "a post that is not shown", "/api/v1/board/p-1", 404, 404, "not_found"
-          ; "a page that is not shown", "/api/v1/wiki/a-page", 404, 404, "not_found"
-          ; "no wiki route", "/api/v1/wiki", 404, 502, "shared_source_unavailable"
-          ; "an artifact that is not shown", artifact, 404, 404, "not_found"
-          ; "an attachment that is not shown", attachment_path, 404, 404, "not_found"
-          ; "an attachment of a broken installation", attachment_path, 500, 502, "shared_source_unavailable"
-          ])))
+        Alcotest.(check int) ("revoke play invite: " ^ revoke_play.body) 200 revoke_play.status;
+        Alcotest.(check bool)
+          "revoked Player_credential closes Play SSE"
+          false
+          (Play_events.multi_account_binding_active
+             ~binding:(Masc.Auth_gate.Player_credential player_cred_id));
+        (match Authz_service_credential.revoke t.routes.R.zone svc_cred_id with
+         | Ok () -> ()
+         | Error err -> Alcotest.fail (Authz_service_credential.error_to_string err));
+        Alcotest.(check bool)
+          "revoked Service_credential closes Play SSE"
+          false
+          (Play_events.multi_account_binding_active
+             ~binding:(Masc.Auth_gate.Service_credential svc_cred_id));
+        let revoke_pat =
+          send
+            admin
+            router
+            ~meth:"DELETE"
+            ~path:("/api/v1/auth/pats/" ^ Pat_id.to_string admin_pat_id)
+            ~headers:(changing ~csrf:admin_csrf ())
+        in
+        Alcotest.(check int) ("revoke PAT: " ^ revoke_pat.body) 204 revoke_pat.status;
+        Alcotest.(check bool)
+          "revoked PAT closes Play SSE"
+          false
+          (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Pat admin_pat_id));
+        (* Disabling a Human principal immediately invalidates both its Session and its PAT. *)
+        let disable_worker =
+          send
+            admin
+            router
+            ~meth:"POST"
+            ~path:("/api/v1/auth/members/" ^ User_id.to_string worker1_uid ^ "/disable")
+            ~headers:(changing ~csrf:admin_csrf ())
+        in
+        Alcotest.(check int) ("disable worker1: " ^ disable_worker.body) 200 disable_worker.status;
+        Alcotest.(check bool)
+          "disabled principal's Session closes Play SSE"
+          false
+          (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Session worker_sid));
+        Alcotest.(check bool)
+          "disabled principal's PAT closes Play SSE"
+          false
+          (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Pat worker_pat_id));
+        (* Signing out revokes the Admin Session. *)
+        let logout =
+          send
+            admin
+            router
+            ~meth:"POST"
+            ~path:"/auth/logout"
+            ~headers:(changing ~csrf:admin_csrf ())
+        in
+        Alcotest.(check int) ("admin logout: " ^ logout.body) 204 logout.status;
+        Alcotest.(check bool)
+          "revoked Admin Session closes Play SSE"
+          false
+          (Play_events.multi_account_binding_active ~binding:(Masc.Auth_gate.Session admin_sid))))))
 ;;
 
 let () =
@@ -4484,9 +4972,13 @@ let () =
             `Quick
             a_member_reads_what_the_workspace_shares
         ; Alcotest.test_case
-            "a member reads what the installation shares"
+            "unified RBAC D1/D2/D3/D4 and #55931 Keeper subpath privacy matrix"
             `Quick
-            a_member_reads_what_the_installation_shares
+            unified_rbac_d1_d2_d3_d4_matrix
+        ; Alcotest.test_case
+            "play events SSE re-validates and expires Session, PAT, Service, and Player bindings"
+            `Quick
+            play_events_sse_binding_revocation_and_expiry
         ] )
     ]
 ;;

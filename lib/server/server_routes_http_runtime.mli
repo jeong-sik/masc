@@ -353,6 +353,15 @@ val keeper_fleet_runtime_resolution_light_fields :
     [keeper_board_event_collection] because the failure snapshot is in-memory
     and cheap to read. *)
 
+val full_health_requested : Httpun.Request.t -> bool
+
+val multi_account_health_handler :
+  base_path:string ->
+  login:Login_routes.t ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  unit
+
 val health_handler : Httpun.Request.t -> Http_reqd.t -> unit
 (** [health_handler request reqd] decides once who the requester is, with
     {!Server_auth.board_access_for_request}, and answers one of three ways.

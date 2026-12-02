@@ -533,6 +533,59 @@ let gate_stamp_settled ~now = function
   | None -> true
   | Some st -> now -. st.gp_mtime >= 0.05 && now -. st.gp_ctime >= 0.05
 
+let current_authz_snapshot () =
+  match Runtime_account_access.current_multi_account_zone () with
+  | Some (zone, _now_ms) ->
+    (match Authz_zone.read zone with
+     | Ok trusted ->
+       let snap = (trusted :> Authz_zone.snapshot) in
+       Some snap.Authz_zone.state, Some (Authz_record.next_seq snap.Authz_zone.head), true
+     | Error (_ : Authz_zone.uncertain) -> None, None, false)
+  | None ->
+    (match Server_auth_context.current () with
+     | Some { Server_auth_context.state; _ } -> Some state, None, false
+     | None -> None, None, true)
+
+let ownership_json_for_name (authz_state : Authz_state.t option) name =
+  match
+    Option.bind authz_state (fun state ->
+      Authz_keeper_state.engine_owner state.Authz_state.keepers name)
+  with
+  | Some Authz_keeper_state.Operator ->
+    `Assoc [ "kind", `String "operator" ]
+  | Some (Authz_keeper_state.Person (owner, _)) ->
+    `Assoc
+      [ "kind", `String "person"
+      ; "owner_account_id", `String (Authz_types.User_id.to_string owner)
+      ]
+  | None ->
+    `Assoc [ "kind", `String "unknown" ]
+
+let attach_ownership_to_row authz_state = function
+  | `Assoc fields as row ->
+    (match List.assoc_opt "name" fields with
+     | Some (`String name) ->
+       let ownership = ownership_json_for_name authz_state name in
+       `Assoc (("ownership", ownership) :: List.remove_assoc "ownership" fields)
+     | Some _ | None -> row)
+  | other -> other
+
+let attach_ownership_to_list authz_state = function
+  | `List rows -> `List (List.map (attach_ownership_to_row authz_state) rows)
+  | other -> other
+
+let with_keeper_ownership authz_state = function
+  | `Assoc fields ->
+    `Assoc
+      (List.map
+         (fun (key, value) ->
+            if String.equal key "keepers" || String.equal key "items" then
+              key, attach_ownership_to_list authz_state value
+            else
+              key, value)
+         fields)
+  | other -> other
+
 type gate_keepers_stamp = {
   gk_toml_dir : gate_path_stamp option;
   gk_meta_dir : gate_path_stamp option;
@@ -540,6 +593,7 @@ type gate_keepers_stamp = {
   gk_candle_config : gate_path_stamp option;
   gk_snapshot_gen : int;
   gk_registry_count : int;
+  gk_authz_head : int option;
 }
 
 let equal_gate_keepers_stamp a b =
@@ -549,6 +603,7 @@ let equal_gate_keepers_stamp a b =
   && equal_opt_gate_stamp a.gk_candle_config b.gk_candle_config
   && a.gk_snapshot_gen = b.gk_snapshot_gen
   && a.gk_registry_count = b.gk_registry_count
+  && Option.equal Int.equal a.gk_authz_head b.gk_authz_head
 
 let gate_keepers_stamp_settled ~now s =
   gate_stamp_settled ~now s.gk_toml_dir
@@ -556,7 +611,7 @@ let gate_keepers_stamp_settled ~now s =
   && gate_stamp_settled ~now s.gk_candle_ledger
   && gate_stamp_settled ~now s.gk_candle_config
 
-let current_gate_keepers_stamp ~(config : Workspace.config) =
+let current_gate_keepers_stamp ~(config : Workspace.config) ~authz_head =
   let base_path = config.base_path in
   { gk_toml_dir =
       stat_gate_path_opt (Config_dir_resolver.keepers_dir_for_base_path ~base_path)
@@ -566,6 +621,7 @@ let current_gate_keepers_stamp ~(config : Workspace.config) =
       stat_gate_path_opt (Config_dir_resolver.candle_toml_path_for_base_path ~base_path)
   ; gk_snapshot_gen = Dashboard_projection_cache.snapshot_invalidation_generation ()
   ; gk_registry_count = List.length (Keeper_registry.all ~base_path ())
+  ; gk_authz_head = authz_head
   }
 
 type cached_gate_keepers_http = {
@@ -662,10 +718,14 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
          | Some name -> [ ("name", `String (Keeper_id.Keeper_name.to_string name)) ])
   in
   let is_admin =
-    Result.is_ok
-      (authorize_token_bound_permission_request ~base_path:config.base_path
-         ~permission:Masc_domain.CanAdmin request)
+    match Server_auth_context.current () with
+    | Some { Server_auth_context.caller; _ } -> Server_auth_context.is_admin_session caller
+    | None ->
+      Result.is_ok
+        (authorize_token_bound_permission_request ~base_path:config.base_path
+           ~permission:Masc_domain.CanAdmin request)
   in
+  let authz_state, authz_head, authz_cacheable = current_authz_snapshot () in
   let read ~(config : Workspace.config) ~sw:_ =
     (* One worker owns this observation. Failures, portraits, accounts and
        the decay basis must all describe the same ledger read. *)
@@ -675,6 +735,7 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
         | None -> roster
         | Some observed -> Dashboard_projection_cache.with_current_gate_keeper_observations
             ~config ~candle:(Lazy.force observed) roster in
+      let roster = with_keeper_ownership authz_state roster in
       match roster with
       | `Assoc fields -> `Assoc (("observer_instance_id", `String instance) :: fields)
       | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as other -> other
@@ -689,9 +750,9 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
   else
     let key = instance, limit, detailed, is_admin in
     let now = Time_compat.now () in
-    let stamp_before = current_gate_keepers_stamp ~config in
+    let stamp_before = current_gate_keepers_stamp ~config ~authz_head in
     let hit =
-      if gate_keepers_stamp_settled ~now stamp_before then
+      if authz_cacheable && gate_keepers_stamp_settled ~now stamp_before then
         Stdlib.Mutex.protect gate_keepers_http_cache_mu (fun () ->
           match Hashtbl.find_opt gate_keepers_http_cache key with
           | Some cached
@@ -711,8 +772,11 @@ let handle_gate_keepers ~read_candle ~sw ~clock state request reqd =
       (match result with
        | Gate_tool_prepared prepared ->
          let now_after = Time_compat.now () in
-         let stamp_after = current_gate_keepers_stamp ~config in
-         if gate_keepers_stamp_settled ~now stamp_before
+         let _state_after, authz_head_after, authz_cacheable_after = current_authz_snapshot () in
+         let stamp_after = current_gate_keepers_stamp ~config ~authz_head:authz_head_after in
+         if authz_cacheable
+            && authz_cacheable_after
+            && gate_keepers_stamp_settled ~now stamp_before
             && equal_gate_keepers_stamp stamp_before stamp_after
             && gate_keepers_stamp_settled ~now:now_after stamp_after
          then
@@ -848,6 +912,11 @@ let handle_gate_keeper_sandbox_logs state request reqd =
   if String.equal keeper_name "" then
     respond ~status:`Bad_request (Channel_gate.error_json "name is required")
   else
+    Server_auth_gate_wrappers.with_keeper_access
+      reqd
+      ~scope:Server_auth_context.Sandbox_or_stop
+      ~keeper:keeper_name
+      (fun () ->
     let config = Mcp_server.workspace_config state in
     let tail = int_query_param request "tail" ~default:200 |> max 1 |> min 500 in
     let timeout_sec =
@@ -863,7 +932,7 @@ let handle_gate_keeper_sandbox_logs state request reqd =
        respond ~status:`Not_found
          (Channel_gate.error_json ("unknown keeper: " ^ keeper_name))
      | Error (Keeper_sandbox_control.Sandbox_logs_backend_failed detail) ->
-       respond ~status:`Bad_gateway (Channel_gate.error_json detail))
+       respond ~status:`Bad_gateway (Channel_gate.error_json detail)))
 
 (** GET /api/v1/gate/keeper-shims
 
@@ -1063,7 +1132,7 @@ let add_routes ~sw ~clock router =
          handle_gate_connector_status state request reqd
        )
 
-  |> Server_route.get Server_route.Public_read "/api/v1/gate/events" (fun state request reqd ->
+  |> Server_route.get Server_route.Read_auth "/api/v1/gate/events" (fun state request reqd ->
          handle_gate_events state request reqd
        )
 
@@ -1091,10 +1160,10 @@ let add_routes ~sw ~clock router =
            handle_gate_keeper_shims state request reqd)
 
   (* Generic connector routes — dispatch by ?name=<connector> *)
-  |> Server_route.post (Server_route.Tool { tool_name = "channel_gate" }) "/api/v1/gate/connector/bind" (fun state request reqd ->
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/bind" (fun state request reqd ->
          handle_gate_connector_bind ~sw ~clock state request reqd
        )
 
-  |> Server_route.post (Server_route.Tool { tool_name = "channel_gate" }) "/api/v1/gate/connector/unbind" (fun _state request reqd ->
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/unbind" (fun _state request reqd ->
          handle_gate_connector_unbind _state request reqd
        )

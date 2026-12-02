@@ -33,4 +33,13 @@ module For_testing : sig
   (** Read the actual credential transaction used by the stream's deadline
       worker. An unreadable credential store remains [Error ()]; a malformed
       expiry on one readable credential does not fail the store observation. *)
+
+  val multi_account_binding_active : binding:Auth_gate.binding -> bool
+  (** Live re-validation guard used by `/api/v1/play/events` for all
+      multi-account credential bindings ([Session], [Pat],
+      [Service_credential], [Player_credential]). *)
+
+  val expires_at_of_multi_account :
+    authz_state:Authz_state.t -> Auth_gate.authenticated -> float option
+  (** Expiry deadline used by `/api/v1/play/events` for multi-account bindings. *)
 end

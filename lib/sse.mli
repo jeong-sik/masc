@@ -123,6 +123,7 @@ val fresh_client_id : unit -> int
 
 val register :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
+  ?verified_credential:Masc_domain.agent_credential ->
   auth:registration_auth -> string -> last_event_id:int ->
   (int * delivery_stream, registration_error) result
 (** [register ~auth session_id ~last_event_id] validates the supplied
@@ -150,6 +151,7 @@ val register :
 
 val register_with_client :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
+  ?verified_credential:Masc_domain.agent_credential ->
   auth:registration_auth -> string -> last_event_id:int ->
   (client * client option, registration_error) result
 (** As {!register}, but returns the exact committed client and the replaced
@@ -163,6 +165,7 @@ type 'admission_error standalone_observer_error =
 val register_standalone_observer_with_client :
   on_disconnect:(removal -> unit) -> observer_instance_id:string ->
   admit:(Masc_domain.agent_credential -> (unit, 'admission_error) result) ->
+  ?verified_credential:Masc_domain.agent_credential ->
   auth:registration_auth -> string -> last_event_id:int ->
   (client * client option, 'admission_error standalone_observer_error) result
 (** Register a read-only Observer on a fresh server-generated connection id.
@@ -180,6 +183,7 @@ val register_standalone_observer_with_client :
 val register_session_with_client :
   ?kind:session_kind -> on_disconnect:(removal -> unit) -> ?observer_instance_id:string ->
   admit:(Masc_domain.agent_credential -> (unit, 'admission_error) result) ->
+  ?verified_credential:Masc_domain.agent_credential ->
   auth:registration_auth -> string -> last_event_id:int ->
   (client * client option, 'admission_error standalone_observer_error) result
 (** As {!register_with_client}, but invokes [admit credential] only after

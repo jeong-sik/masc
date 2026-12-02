@@ -309,6 +309,7 @@ type request_principal =
   | Bearer of
       { agent_name : string
       ; role : agent_role
+      ; pat_binding : Authz_types.Pat_binding.t
       ; resolved : resolved_bearer
       ; token : string
       }
@@ -316,6 +317,30 @@ type request_principal =
 type admission_refusal =
   | Token_required
   | Bearer_refused of masc_error
+
+let request_principal_of_auth_gate
+    ~agent_name
+    ~role
+    ~pat_binding
+    ~binding_id =
+  let credential =
+    { id = None
+    ; agent_id = None
+    ; agent_name
+    ; token = binding_id
+    ; role
+    ; created_at = ""
+    ; expires_at = None
+    }
+  in
+  Bearer
+    { agent_name
+    ; role
+    ; pat_binding
+    ; resolved = Token_credential (Auth_credential_token.static_bearer_of_verified credential)
+    ; token = ""
+    }
+;;
 
 let identify_bearer config ~token ~internal_keeper_agent
   : (string * resolved_bearer, masc_error) result
@@ -353,7 +378,60 @@ let admit_request config ~auth_cfg ~token ~internal_keeper_agent
        | Ok (agent_name, resolved) ->
          (match resolve_role_of_resolved_bearer config ~auth_cfg ~token resolved with
           | Error error -> Error (Bearer_refused error)
-          | Ok role -> Ok (Bearer { agent_name; role; resolved; token }))))
+          | Ok role ->
+            Ok
+              (Bearer
+                 { agent_name
+                 ; role
+                 ; pat_binding = Authz_types.Pat_binding.Not_pat
+                 ; resolved
+                 ; token
+                 }))))
+;;
+
+let pat_effect_of_permission : permission -> Authz_types.Effect.t option = function
+  | CanReadState -> Some Authz_types.Effect.Read_state
+  | CanAddTask
+  | CanClaimTask
+  | CanCompleteTask
+  | CanBroadcast
+  | CanVote
+  | CanPlayMachine -> Some Authz_types.Effect.Use_tool
+  | CanInit
+  | CanReset
+  | CanAdmin
+  | CanReadShared -> None
+;;
+
+let authorize_permission_for_pat_binding ~agent_name ~pat_binding ~permission
+  : (unit, masc_error) result
+  =
+  match pat_binding with
+  | Authz_types.Pat_binding.Not_pat -> Ok ()
+  | Authz_types.Pat_binding.Pat { Authz_types.Pat_scope.scope; expires_at = _ } ->
+    (match pat_effect_of_permission permission with
+     | None ->
+       Error
+         (Auth
+            (Auth_error.Forbidden
+               { agent = agent_name; action = permission_to_string permission }))
+     | Some effect_ ->
+       if
+         Authz_types.Effect_scope.mem
+           effect_
+           scope.Authz_types.Authorization_scope.allowed_effects
+       then Ok ()
+       else
+         Error
+           (Auth
+              (Auth_error.Forbidden
+                 { agent = agent_name
+                 ; action =
+                     Printf.sprintf
+                       "%s (PAT scope lacks %s)"
+                       (permission_to_string permission)
+                       (Authz_types.Effect.to_string effect_)
+                 })))
 ;;
 
 let unknown_tool_class tool_name =
@@ -375,6 +453,26 @@ let authorize_tool_for_role ~agent_name ~role ~tool_name : (unit, masc_error) re
     if has_permission role metadata.required_permission
     then Ok ()
     else Error (Auth (Auth_error.Forbidden { agent = agent_name; action = tool_name }))
+  | None ->
+    let () = record_strict_unknown_tool_denial ~agent_name ~tool_name in
+    Error
+      (Auth
+         (Auth_error.Forbidden
+            { agent = agent_name; action = "use unregistered tool: " ^ tool_name }))
+;;
+
+let authorize_tool_for_principal ~agent_name ~role ~pat_binding ~tool_name
+  : (unit, masc_error) result
+  =
+  match Tool_catalog.registered_metadata tool_name with
+  | Some metadata ->
+    if not (has_permission role metadata.required_permission)
+    then Error (Auth (Auth_error.Forbidden { agent = agent_name; action = tool_name }))
+    else
+      authorize_permission_for_pat_binding
+        ~agent_name
+        ~pat_binding
+        ~permission:metadata.required_permission
   | None ->
     let () = record_strict_unknown_tool_denial ~agent_name ~tool_name in
     Error

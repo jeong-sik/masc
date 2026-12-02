@@ -30,6 +30,17 @@ val make_routes :
     ([Channel_gate_discord_state], [Channel_gate_imessage_state]) on
     [Channel_gate_connector] before wiring routes. *)
 
+val add_routes_with_transport :
+  port:int ->
+  host:string ->
+  sw:Eio.Switch.t ->
+  transport_sw:Eio.Switch.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  Http.Router.t ->
+  Http.Router.t
+(** Register all workspace/dashboard/keeper/MCP HTTP routes onto an existing
+    router. *)
+
 val make_routes_with_transport :
   port:int ->
   host:string ->

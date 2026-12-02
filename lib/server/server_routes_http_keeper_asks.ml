@@ -117,6 +117,11 @@ let handle_keeper_ask_answer ~actor state request reqd =
           respond_json_value_with_cors ~status:`Bad_request request reqd
             (Stream.keeper_chat_stream_error_json message)
       | Ok (keeper_name, ask_id, submissions, session_id) ->
+            Server_auth_gate_wrappers.with_keeper_access
+              reqd
+              ~scope:Server_auth_context.Private_mutate
+              ~keeper:keeper_name
+              (fun () ->
             let responder =
               {
                 Keeper_ask.surface = Surface_ref.Dashboard { session_id };
@@ -142,7 +147,7 @@ let handle_keeper_ask_answer ~actor state request reqd =
                     ~open_remaining:
                       (Keeper_ask_store.open_ask_count ~base_path ~keeper_name)
                 in
-                respond_json_value_with_cors ~status request reqd body)
+                respond_json_value_with_cors ~status request reqd body))
 
 (* GET /api/v1/keepers/asks?name=<keeper>&include_resolved=<bool>
 
@@ -304,6 +309,11 @@ let handle_keeper_asks_list ~sw ~clock state request reqd =
   in
   match Server_utils.query_param request "name" with
   | Some keeper_name ->
+      Server_auth_gate_wrappers.with_keeper_access
+        reqd
+        ~scope:Server_auth_context.Private_read
+        ~keeper:keeper_name
+        (fun () ->
       (match Keeper_ask_store.rows_result ~base_path ~keeper_name with
        | Error error -> unavailable error
        | Ok Keeper_ask_store.Missing_log when not (Keeper_registry.is_registered ~base_path keeper_name) ->
@@ -347,7 +357,7 @@ let handle_keeper_asks_list ~sw ~clock state request reqd =
               ("open_count", `Int open_count);
               ("returned", `Int (List.length rows));
               ("asks", `List rows);
-            ] @ progress_fields)))
+            ] @ progress_fields))))
   | None ->
       (* A durable question survives its process registration. Discover its
          canonical owner from the owned Asked records, not the live registry
@@ -367,7 +377,16 @@ let handle_keeper_asks_list ~sw ~clock state request reqd =
            | Error error -> unavailable error
            | Ok owners ->
                let owners =
-                 List.sort (fun (ka, _) (kb, _) -> String.compare ka kb) owners
+                 owners
+                 |> List.filter (fun (keeper_name, _) ->
+                   match Server_auth_context.current () with
+                   | None -> true
+                   | Some { Server_auth_context.caller; state = authz_state } ->
+                     Server_auth_context.can_read_keeper_private
+                       ~state:authz_state
+                       caller
+                       ~keeper:keeper_name)
+                 |> List.sort (fun (ka, _) (kb, _) -> String.compare ka kb)
                in
                let open_total, rows =
                  List.fold_left (fun (total, all) (keeper_name, rows) ->

@@ -75,6 +75,7 @@ let is_unauthenticated = function
 
 let served_reason_label = function
   | Route_access.Oauth_protocol -> "the OAuth routes"
+  | Route_access.External_oauth_callback -> "an external OAuth callback"
   | Route_access.Loopback_dev_token -> "the loopback dev token"
   | Route_access.Mcp_transport -> "the MCP transport"
   | Route_access.Websocket_upgrade -> "a WebSocket upgrade"
@@ -162,7 +163,8 @@ let need_of : Route_access.t -> (need, reason) result = function
   | Route_access.Self_authenticated
       ( Route_access.Browser_session
       | Route_access.Person_mcp
-      | Route_access.Multi_account_dashboard ) -> Ok Judged_by_its_route
+      | Route_access.Multi_account_dashboard
+      | Route_access.External_oauth_callback ) -> Ok Judged_by_its_route
   | Route_access.Self_authenticated
       ((Route_access.Oauth_protocol | Route_access.Loopback_dev_token) as reason) ->
     Ok (Not_served reason)

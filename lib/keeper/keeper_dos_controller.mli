@@ -15,3 +15,8 @@ val set_participation : config:Workspace.config -> who:string -> token:string ->
     occurs after release of Auth. The bearer remains valid for explicit
     reconnect. A [Worker] credential is not a seat and is refused with
     [Not_a_seat] before any record is written or controller released. *)
+val set_participation_for_seat : config:Workspace.config -> who:string ->
+  role:Masc_domain.agent_role -> Play_participation.t -> (unit, participation_error) result
+(** Same seat participation update and controller release for a caller already
+    authenticated via {!Auth_gate.decide} in multi-account mode. Refuses
+    [Worker] and [Reader] with [Not_a_seat]. *)

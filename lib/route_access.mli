@@ -14,8 +14,14 @@ type self_authenticated_reason =
           [/events/presence]: the transport answers 401 with a
           [WWW-Authenticate] challenge. *)
   | Oauth_protocol
-      (** The OAuth endpoints, the discovery documents that go with them and the
-          callback pages, which run before the caller has a credential. *)
+      (** Legacy single-user MCP OAuth server endpoints and discovery documents
+          ([/.well-known/oauth-*], [/oauth/*]), not served in multi-account
+          mode. *)
+  | External_oauth_callback
+      (** Third-party external OAuth client callbacks
+          ([/api/v1/keepers/oauth/callback], [/addons/oauth/callback]):
+          browser redirects back from an external provider carrying a single-use
+          state nonce bound to an earlier authenticated Admin initiation. *)
   | Websocket_upgrade
       (** An upgrade route, the IDE LSP proxy: the handler checks the
           credential on every request before it upgrades. *)

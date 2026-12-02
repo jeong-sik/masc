@@ -74,10 +74,19 @@ let test_table_kinds () =
             Server_account_dashboard_bridge.observer_events_path
             nothing));
   Alcotest.(check string)
-    "a route behind a wrapper of the single-user server"
-    {|/api/v1/status is {"kind":"read_auth"}|}
+    "a unified Auth_gate route on the account server"
+    "served"
     (kind_label (fun router ->
        public router |> Server_route.get Server_route.Read_auth "/api/v1/status" nothing_with_state));
+  Alcotest.(check string)
+    "the legacy OAuth server protocol route is refused"
+    {|/oauth/token is {"kind":"self_authenticated","reason":"oauth_protocol"}|}
+    (kind_label (fun router ->
+       public router
+       |> Server_route.post
+            (Server_route.Self_authenticated Route_access.Oauth_protocol)
+            "/oauth/token"
+            nothing));
   Alcotest.(check string)
     "the dev-token route of the single-user server"
     {|/api/v1/dashboard/dev-token is {"kind":"self_authenticated","reason":"loopback_dev_token"}|}
@@ -1443,14 +1452,17 @@ let test_serves_its_table_alone () =
         Server_health_paths.readiness
         200
         {|{"ready":true}|};
-      (* The routes of the single-user server are not in the table, the ones
-         it answers without a credential included. *)
+      (* The deleted dev-token route is 404; unified workspace routes require
+         authentication via Auth_gate and return 401 without a credential. *)
+      Alcotest.(check int)
+        "GET /api/v1/dashboard/dev-token"
+        404
+        (fst (request ~net ~port ~meth:"GET" "/api/v1/dashboard/dev-token"));
       List.iter
         (fun (meth, path) ->
-          Alcotest.(check int) (meth ^ " " ^ path) 404 (fst (request ~net ~port ~meth path)))
-        [ "GET", "/api/v1/dashboard/dev-token"
-        ; "GET", "/api/v1/status"
-        ; "GET", "/api/v1/keepers"
+          Alcotest.(check int) (meth ^ " " ^ path) 401 (fst (request ~net ~port ~meth path)))
+        [ "GET", "/api/v1/status"
+        ; "GET", "/api/v1/keepers/turns"
         ];
       (* The callback of the client of config.json is found by the bytes of
          its path. A path that decodes or resolves to it is not in the table,
@@ -1467,13 +1479,13 @@ let test_serves_its_table_alone () =
         ; "/auth%2Fgithub/callback"
         ; "/auth/../auth/github/callback"
         ];
-      (* The MCP endpoint of a person takes one message for one answer: the
-         table holds no stream and no session to close on its path. *)
+      (* Unified MCP transport routes (GET/DELETE/POST /mcp) are mounted on the
+         unified table and refuse unauthenticated callers with 401. *)
       List.iter
         (fun meth ->
           Alcotest.(check int)
             (meth ^ " " ^ Server_person_mcp.path)
-            405
+            401
             (fst (request ~net ~port ~meth Server_person_mcp.path)))
         [ "GET"; "DELETE" ];
       (* The pages of a person are in the table, open, and each answer has

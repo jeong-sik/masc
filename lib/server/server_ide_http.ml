@@ -557,7 +557,7 @@ let add_routes router =
                         (cached_file_activity_json ~base_path:(base_path_of_state state)
                            ~codebase ~repo_id ~file_path ~window_hours))
                      reqd)))
-  |> Server_route.get Server_route.Public_read "/api/v1/ide/events" (fun state request reqd ->
+  |> Server_route.get Server_route.Read_auth "/api/v1/ide/events" (fun state request reqd ->
          let uri = Uri.of_string request.target in
          match event_kind_param uri with
          | Error msg ->

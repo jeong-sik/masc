@@ -100,7 +100,7 @@ let serve ~sw ~clock ~instance ~current ~replaced ~encode ~(query : Server_logs_
 
 let add_routes ~sw ~clock router =
   router
-  |> Server_route.get Server_route.Public_read stream_path (fun state request reqd ->
+  |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) stream_path (fun state request reqd ->
     Http_server_eio.Response.with_scoped_headers
       (Http_server_eio.Response.scoped_headers () @ Server_auth.public_read_cors_headers request) (fun () ->
     match Server_logs_query.of_request request with

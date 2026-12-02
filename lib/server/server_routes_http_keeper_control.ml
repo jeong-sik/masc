@@ -61,6 +61,11 @@ let handle_keeper_tool_approval ~actor state request reqd =
       respond_json_value_with_cors ~status:`Bad_request request reqd
         (Stream.keeper_chat_stream_error_json msg)
     | Ok (keeper_name, tool_call_id, approval_id, decision) ->
+      Server_auth_gate_wrappers.with_keeper_access
+        reqd
+        ~scope:Server_auth_context.Private_mutate
+        ~keeper:keeper_name
+        (fun () ->
       if not (Keeper_registry.is_registered ~base_path keeper_name)
       then
         respond_json_value_with_cors ~status:`Not_found request reqd
@@ -98,7 +103,7 @@ let handle_keeper_tool_approval ~actor state request reqd =
              ; ( "decision"
                , `String (Keeper_tool_approval_registry.decision_to_string decision) )
              ; ("actor", `String actor)
-             ])))
+             ]))))
 ;;
 
 (* The waits live only in the registry while their turns are parked, so this
@@ -113,6 +118,11 @@ let handle_keeper_tool_approvals_list state request reqd =
     Keeper_tool_approval_registry.pending
       ~base_path
       (Keeper_tool_approval_registry.shared ())
+    |> List.filter (fun (p : Keeper_tool_approval_registry.pending) ->
+      match Server_auth_context.current () with
+      | None -> true
+      | Some { Server_auth_context.caller; state = authz_state } ->
+        Server_auth_context.can_read_keeper_private ~state:authz_state caller ~keeper:p.keeper_name)
   in
   respond_json_value_with_cors ~status:`OK request reqd
     (`Assoc
@@ -257,6 +267,15 @@ let handle_keeper_turns_list state request reqd =
            , `String (Printf.sprintf "keeper name census failed: %s" detail) )
          ])
   | Ok (keeper_names, waiting_snapshot) ->
+    let keeper_names =
+      match Server_auth_context.current () with
+      | None -> keeper_names
+      | Some { Server_auth_context.caller; state = authz_state } ->
+        List.filter
+          (fun keeper ->
+            Server_auth_context.can_read_keeper_private ~state:authz_state caller ~keeper)
+          keeper_names
+    in
     let waiting_by_name, waiting_errors =
       match waiting_snapshot with
       | Error errors -> [], errors
@@ -338,7 +357,22 @@ let handle_keeper_turns_list state request reqd =
    the logs later. *)
 let handle_keeper_tool_approval_mode_get _state request reqd =
   let store = Keeper_tool_approval_mode.shared () in
-  let overrides = Keeper_tool_approval_mode.overrides store in
+  let overrides =
+    let rows = Keeper_tool_approval_mode.overrides store in
+    match Server_auth_context.current () with
+    | Some { Server_auth_context.caller; state = authz_state } ->
+      List.filter
+        (fun (keeper_name, _) ->
+          Server_auth_context.can_read_keeper_private
+            ~state:authz_state
+            caller
+            ~keeper:keeper_name)
+        rows
+    | None ->
+      (match Runtime_account_access.current_multi_account_zone () with
+       | Some _ -> []
+       | None -> rows)
+  in
   let restore_error = Keeper_tool_approval_mode.last_restore_error store in
   respond_json_value_with_cors ~status:`OK request reqd
     (`Assoc
@@ -386,6 +420,11 @@ let handle_keeper_tool_approval_mode_set ~actor state request reqd =
       respond_json_value_with_cors ~status:`Bad_request request reqd
         (Stream.keeper_chat_stream_error_json msg)
     | Ok (keeper_name, mode) ->
+      Server_auth_gate_wrappers.with_keeper_access
+        reqd
+        ~scope:Server_auth_context.Private_mutate
+        ~keeper:keeper_name
+        (fun () ->
       if not (Keeper_registry.is_registered ~base_path keeper_name)
       then
         respond_json_value_with_cors ~status:`Not_found request reqd
@@ -427,7 +466,7 @@ let handle_keeper_tool_approval_mode_set ~actor state request reqd =
                 @
                 match audit_error with
                 | None -> []
-                | Some detail -> [ ("audit_error", `String detail) ]))))
+                | Some detail -> [ ("audit_error", `String detail) ])))))
 ;;
 
 let control_public_error kind detail =
@@ -552,6 +591,11 @@ let handle_keeper_turn_interrupt ~actor state request reqd =
       respond_json_value_with_cors ~status:`Bad_request request reqd
         (control_error_json Invalid_input msg)
     | Ok (keeper_name, request_id, interrupt_token, expected_control_token) ->
+      Server_auth_gate_wrappers.with_keeper_access
+        reqd
+        ~scope:Server_auth_context.Private_mutate
+        ~keeper:keeper_name
+        (fun () ->
       if not (Keeper_registry.is_registered ~base_path keeper_name)
       then
         respond_json_value_with_cors ~status:`Not_found request reqd
@@ -640,7 +684,7 @@ let handle_keeper_turn_interrupt ~actor state request reqd =
                 @ control_failure_fields Interrupt_failed detail
                 @ (match turn_id with
                    | Some turn_id -> [ ("turn_id", `Int turn_id) ]
-                   | None -> [])))))
+                   | None -> []))))))
 ;;
 
 module For_testing = struct

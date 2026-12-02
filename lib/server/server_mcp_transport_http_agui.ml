@@ -17,6 +17,16 @@ let ag_ui_event_of_masc_event (delivery : Sse.delivery) =
 
 let presence_session_id raw_session_id = "presence:" ^ raw_session_id
 
+let verified_credential_of_principal principal =
+  if Runtime_account_access.is_multi_account () then
+    match principal with
+    | Auth.Bearer { resolved = Auth.Token_credential tc; _ } ->
+      Some (Auth.token_credential_agent_credential tc)
+    | Auth.Bearer { resolved = Auth.Internal_keeper_bearer; _ }
+    | Auth.Anonymous
+    | Auth.Auth_off -> None
+  else None
+
 let handle_ag_ui_events ~deps request reqd =
   let request_authority = Server_request_authority.current_exn () in
   let origin = deps.get_origin request in
@@ -35,7 +45,8 @@ let handle_ag_ui_events ~deps request reqd =
         ~session_id
         ~protocol_version
         failure
-  | Ok _ ->
+  | Ok principal ->
+      let verified_credential = verified_credential_of_principal principal in
       (match last_event_id with
       | Error error ->
           respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
@@ -58,7 +69,7 @@ let handle_ag_ui_events ~deps request reqd =
               let disconnected = Atomic.make false in
               (match
                  Auth_oauth.with_expected_resource expected_resource (fun () ->
-                   Sse.register ~kind:Sse.Observer ~auth session_id
+                   Sse.register ~kind:Sse.Observer ?verified_credential ~auth session_id
                      ~last_event_id:(Option.value ~default:0 last_event_id)
                      ~on_disconnect:(fun removal ->
                        Atomic.set disconnected true;
@@ -153,7 +164,8 @@ let handle_presence_events ~deps request reqd =
         ~session_id:raw_session_id
         ~protocol_version
         failure
-  | Ok _ ->
+  | Ok principal ->
+      let verified_credential = verified_credential_of_principal principal in
       let token = Server_auth.observer_sse_auth_token_from_request request in
       let auth = { Sse.config = base_path; token } in
       (match check_sse_connect_guard session_id with
@@ -168,7 +180,7 @@ let handle_presence_events ~deps request reqd =
           let disconnected = Atomic.make false in
           (match
              Auth_oauth.with_expected_resource expected_resource (fun () ->
-               Sse.register ~kind:Sse.Presence ~auth session_id ~last_event_id:0
+               Sse.register ~kind:Sse.Presence ?verified_credential ~auth session_id ~last_event_id:0
                  ~on_disconnect:(fun removal ->
                    Atomic.set disconnected true;
                    stop_removed_sse_conn ~session_id owned_info removal))

@@ -104,15 +104,7 @@ let form_of body =
 
 (* ---- writing an answer ---- *)
 
-let respond reqd { R.status; headers; body } =
-  let headers = headers @ [ "content-length", string_of_int (String.length body) ] in
-  Http_reqd.respond_with_string
-    reqd
-    (Httpun.Response.create
-       ~headers:(Httpun.Headers.of_list headers)
-       (Httpun.Status.of_code (R.status_code status)))
-    body
-;;
+let respond = Server_auth_context.respond
 
 let with_authority reqd f =
   match Server_request_authority.current () with
@@ -327,17 +319,7 @@ let ms_per_second = 1000.
 let now_ms (t : R.t) = int_of_float (Ptime.to_float_s (t.now ()) *. ms_per_second)
 
 let gate_request ~request_authority (request : Httpun.Request.t) =
-  { Auth_gate.credentials =
-      { Authz_credential_presentation.authorization =
-          Httpun.Headers.get_multi request.headers Server_auth.authorization_header_name
-      ; internal_token = Httpun.Headers.get_multi request.headers Server_auth.internal_token_header_name
-      ; session_cookies = session_cookie_values request
-      ; query_credential = Server_auth.request_carries_query_credential request
-      }
-  ; method_ = method_of request
-  ; origin = origin_of ~request_authority request
-  ; csrf = Http.Request.header request Q.csrf_header
-  }
+  Server_auth_gate_wrappers.gate_request ~request_authority request
 ;;
 
 let query_param request name =
@@ -578,29 +560,21 @@ let keeper_turn t ~env ~base_path request reqd =
            (Server_preview_keeper_turn.run ~env ~person:(person_of t person) ~pat ~base_path ~body)))
 ;;
 
-(* ---- the MCP endpoint of a person (plan S1b-1) ---- *)
+(* ---- the unified MCP endpoint (D3) ---- *)
 
 let mcp_access = Server_route.Self_authenticated Route_access.Person_mcp
 
-let respond_mcp reqd { Server_person_mcp.status; headers; body } =
-  let headers = headers @ [ "content-length", string_of_int (String.length body) ] in
-  Http_reqd.respond_with_string reqd (Httpun.Response.create ~headers:(Httpun.Headers.of_list headers) status) body
-;;
-
-(* The credential is judged before the body is read, and the tools judge the
-   same request on the same snapshot. *)
+(* The credential is judged via Auth_gate before the body is read; when the
+   engine is running, personal tools (masc_my_*, masc_whoami) route through
+   Server_person_mcp while workspace tools gate on Tool_catalog permissions. *)
 let person_mcp (t : R.t) ~env ~base_path request reqd =
-  with_authority reqd (fun request_authority ->
-    on_trusted t reqd (fun trusted ->
-      let installation = { Server_person_mcp.zone = t.zone; env; base_path } in
-      let caller =
-        { Server_person_mcp.trusted; now_ms = now_ms t; gate = gate_request ~request_authority request }
-      in
-      match Server_person_mcp.admitted caller with
-      | Error answer -> respond reqd answer
-      | Ok () ->
-        with_body ~max_bytes:Server_person_mcp.max_message_bytes reqd (fun body ->
-          respond_mcp reqd (Server_person_mcp.answer installation caller request ~body))))
+  let person_installation = { Server_person_mcp.zone = t.zone; env; base_path } in
+  Server_routes_http_common.handle_unified_post_mcp
+    ~person_installation
+    ~zone_override:(t.zone, fun () -> now_ms t)
+    ~profile:Server_mcp_transport_http.Full
+    request
+    reqd
 ;;
 
 let local_login (t : R.t) ~base_path request reqd =

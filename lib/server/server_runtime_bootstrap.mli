@@ -322,6 +322,7 @@ val start_engine
   -> runtime_sw:Eio.Switch.t
   -> env:Eio_unix.Stdenv.base
   -> ?input_base_path:string
+  -> ?request_authority:Server_request_authority.authority
   -> accept_store_quarantine:bool
   -> Runtime_account_access.published
   -> Mcp_server.server_state Eio.Promise.t

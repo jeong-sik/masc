@@ -17,14 +17,12 @@ let refusal_to_string { path; access } =
     (Yojson.Safe.to_string (Route_access.to_json access))
 ;;
 
-(* A route of any other kind reads the credentials of a single user, through
-   a wrapper of [Server_auth] or in its own handler. *)
+(* Every route served by the unified multi-account server runs through
+   [Auth_gate.decide] (via [Server_auth_gate_wrappers] or its own
+   self-authenticated handler). Legacy single-user OAuth server and loopback
+   dev-token routes remain refused at registration time. *)
 let served : Route_access.t -> bool = function
   | Route_access.Always_public
-  | Route_access.Self_authenticated
-      ( Route_access.Browser_session
-      | Route_access.Person_mcp
-      | Route_access.Multi_account_dashboard ) -> true
   | Route_access.Public_read
       (Route_access.Credential_when_strict | Route_access.Open_when_strict)
   | Route_access.Read_auth
@@ -37,11 +35,16 @@ let served : Route_access.t -> bool = function
   | Route_access.Manage_own_provider
   | Route_access.Manage_own_keeper
   | Route_access.Self_authenticated
-      ( Route_access.Mcp_transport
-      | Route_access.Oauth_protocol
+      ( Route_access.Browser_session
+      | Route_access.Person_mcp
+      | Route_access.Multi_account_dashboard
+      | Route_access.External_oauth_callback
+      | Route_access.Mcp_transport
       | Route_access.Websocket_upgrade
-      | Route_access.Loopback_dev_token
-      | Route_access.Subpath_dispatch ) -> false
+      | Route_access.Subpath_dispatch ) -> true
+  | Route_access.Self_authenticated
+      ( Route_access.Oauth_protocol
+      | Route_access.Loopback_dev_token ) -> false
 ;;
 
 (* A router is one shared table that a registration changes in place, and

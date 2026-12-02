@@ -957,26 +957,6 @@ let test_auth_refusals_preserve_next_authenticated_post () =
     |> member "data" |> member "status" |> member "project") in
   check bool "the next POST's query was executed" true (project <> `Null)
 
-let test_oauth_refusals_preserve_next_registration () =
-  with_gateway @@ fun ~base_path:_ ~clock handler ->
-  let session = create_session ~clock ~config:continuity_config ~handler () in
-  let headers = [ "content-type", "application/json" ] in
-  for _ = 1 to 3 do
-    let reply = exchange_on session ~headers
-      ~send:(send_whole continuity_body) "/oauth/register" in
-    check int "OAuth oversize refused" 400 reply.status;
-    check string "OAuth body limit produced the refusal" "request body is too large"
-      Yojson.Safe.Util.(Yojson.Safe.from_string reply.body
-        |> member "error_description" |> to_string)
-  done;
-  let body = String.make 10000 ' ' ^
-    {|{"redirect_uris":["http://127.0.0.1:48765/callback"]}|} in
-  let reply = exchange_on session ~headers ~send:(send_whole body) "/oauth/register" in
-  check int "next registration completes on the same connection" 201 reply.status;
-  let client_id = Yojson.Safe.Util.(Yojson.Safe.from_string reply.body
-    |> member "client_id" |> to_string) in
-  check bool "registration body was executed" true (String.length client_id > 0)
-
 let get_h2 ~clock ~handler ?token path =
   let headers = Option.fold ~none:[] ~some:(fun token -> ["authorization","Bearer " ^ token]) token in
   exchange ~clock ~handler ~meth:`GET ~headers ~send:H2.Body.Writer.close path
@@ -1139,8 +1119,6 @@ let () =
             (with_request_scope test_reset_after_eof_prevents_body_delivery)
         ; test_case "repeated 401 uploads preserve authenticated GraphQL POST" `Quick
             test_auth_refusals_preserve_next_authenticated_post
-        ; test_case "repeated OAuth oversize uploads preserve registration POST" `Quick
-            test_oauth_refusals_preserve_next_registration
         ] )
     ; ( "board read gate"
       , [ test_case "strict auth refuses token-less Board reads" `Quick

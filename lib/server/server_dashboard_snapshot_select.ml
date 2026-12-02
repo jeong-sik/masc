@@ -13,34 +13,20 @@ let select_shell_json
   then (
     match Dashboard_snapshot.shell_for_config config with
     | Some (_, trimmed) ->
-      let shell =
-        Server_timing.measure
-          timing_obj
-          (Server_timing.Custom "snapshot_read")
-          (fun () -> trimmed)
-      in
-      (match request with
-       | None -> shell
-       | Some request ->
-         Server_dashboard_http_core.dashboard_shell_with_request_auth_json
-           ~request config shell)
+      Server_timing.measure
+        timing_obj
+        (Server_timing.Custom "snapshot_read")
+        (fun () -> trimmed)
     | None ->
       Server_dashboard_http_core.dashboard_shell_http_json
         ?clock ?request ~timing:timing_obj ~light config)
   else (
     match Dashboard_snapshot.shell_for_config config with
     | Some (full, _) ->
-      let shell =
-        Server_timing.measure
-          timing_obj
-          (Server_timing.Custom "snapshot_read")
-          (fun () -> full)
-      in
-      (match request with
-       | None -> shell
-       | Some request ->
-         Server_dashboard_http_core.dashboard_shell_with_request_auth_json
-           ~request config shell)
+      Server_timing.measure
+        timing_obj
+        (Server_timing.Custom "snapshot_read")
+        (fun () -> full)
     | None ->
       Server_dashboard_http_core.dashboard_shell_http_json
         ?clock ?request ~timing:timing_obj ~light config)

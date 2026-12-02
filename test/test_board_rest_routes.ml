@@ -1919,17 +1919,16 @@ let test_board_reaction_optional_auth_rejects_malformed_credentials () =
 let test_dashboard_dev_token_can_vote_as_credential_owner () =
   with_reaction_auth_base (fun base_path ->
     match
-      Server_routes_http_dashboard_dev_token.ensure_dashboard_dev_token base_path
+      Auth.create_token base_path ~agent_name:"dashboard" ~role:Masc_domain.Worker
     with
     | Error error ->
-      fail
-        (Server_routes_http_dashboard_dev_token.token_error_to_string error)
-    | Ok token ->
+      fail (Masc_domain.masc_error_to_string error)
+    | Ok (raw_token, _) ->
       match
         Server_auth.authorize_token_bound_permission_request
           ~base_path
           ~permission:Masc_domain.CanVote
-          (reaction_auth_request ~token:token.raw ())
+          (reaction_auth_request ~token:raw_token ())
       with
       | Ok actor -> check string "dashboard credential owner" "dashboard" actor
       | Error error -> fail (Masc_domain.masc_error_to_string error))

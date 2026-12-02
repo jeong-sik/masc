@@ -935,7 +935,7 @@ let sandbox_keeper_prefix = "/api/v1/infra/sandboxes/"
 let add_routes ~sw ~clock router =
   router
   |> Server_route.get
-       (Server_route.Permission Masc_domain.CanReadState)
+       (Server_route.Permission Masc_domain.CanAdmin)
        "/api/v1/infra/sandboxes"
        (fun state req reqd ->
           let base_path = (Mcp_server.workspace_config state).base_path in
@@ -979,9 +979,14 @@ let add_routes ~sw ~clock router =
               reqd
           | Some raw ->
             let keeper = Uri.pct_decode raw |> String.trim in
-            (match get_keeper_json ~sw ~clock ~base_path ~keeper () with
-             | Ok json ->
-               Http.Response.json_value ~compress:true ~request:req json reqd
-             | Error (status, json) ->
-               Http.Response.json_value ~status ~compress:true ~request:req json reqd))
+            Server_auth_gate_wrappers.with_keeper_access
+              reqd
+              ~scope:Server_auth_context.Sandbox_or_stop
+              ~keeper
+              (fun () ->
+                 match get_keeper_json ~sw ~clock ~base_path ~keeper () with
+                 | Ok json ->
+                   Http.Response.json_value ~compress:true ~request:req json reqd
+                 | Error (status, json) ->
+                   Http.Response.json_value ~status ~compress:true ~request:req json reqd))
 ;;

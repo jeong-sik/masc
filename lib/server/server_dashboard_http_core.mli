@@ -51,17 +51,6 @@ val with_dashboard_timeout :
 
 val dashboard_cache_key : Workspace.config -> string -> string -> string
 
-(** {1 Sanitization and Request Helpers} *)
-
-val dashboard_shell_with_request_auth_json :
-  request:Httpun.Request.t ->
-  Workspace.config ->
-  Yojson.Safe.t ->
-  Yojson.Safe.t
-(** Inject the request-bound dashboard auth contract into a shell payload.
-    Snapshot shell payloads are process-wide and deliberately omit
-    per-request auth; HTTP handlers must add it back before responding. *)
-
 (** {1 Operator Snapshot/Digest} *)
 
 val start_operator_snapshot_refresh_loop :
@@ -133,27 +122,6 @@ val dashboard_health_line_for_request :
 (** {1 Shell and Data Helpers} *)
 
 val dashboard_shell_status_json : Workspace.config -> Yojson.Safe.t
-type shell_auth_summary = {
-  enabled : bool;
-  require_token : bool;
-  token_present : bool;
-  token_valid : bool;
-  token_agent : string option;
-  requested_agent : string option;
-  effective_agent : string option;
-  effective_role : string option;
-  auth_error_code : string option;
-  auth_error_detail : string option;
-  effective_admin : bool option;
-  can_keeper_msg : bool;
-  keeper_msg_error : string option;
-}
-
-val equal_shell_auth_summary : shell_auth_summary -> shell_auth_summary -> bool
-val hash_shell_auth_summary : shell_auth_summary -> int
-val dashboard_shell_auth_summary : request:Httpun.Request.t -> Workspace.config -> shell_auth_summary
-val shell_auth_summary_to_json : shell_auth_summary -> Yojson.Safe.t
-val dashboard_shell_auth_json : request:Httpun.Request.t -> Workspace.config -> Yojson.Safe.t
 val dashboard_tasks_safe : Workspace.config -> Masc_domain.task list
 val dashboard_agents_safe : Workspace.config -> Masc_domain.agent list
 val provider_capacity_json : unit -> Yojson.Safe.t

@@ -27,6 +27,7 @@ type bearer = private
       token : string;
       credential : Masc_domain.agent_credential;
       role : Masc_domain.agent_role;
+      pat_binding : Authz_types.Pat_binding.t;
     }
   | Unread of {
       token : string option;

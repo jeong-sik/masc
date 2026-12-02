@@ -1007,17 +1007,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
               let observer_headers =
                 match observer_handshake with
                 | None -> []
-                | Some handshake ->
-                    let missed_through =
-                      match replay with
-                      | Some { Sse.continuity = Sse.After_gap { missed_through }; _ } ->
-                          Some missed_through
-                      | Some { Sse.continuity = Sse.Continuous; _ } | None -> None
-                    in
-                    Sse_wire.observer_response_headers
-                      (Sse_wire.observer_after_replay handshake ~missed_through)
-                    @ [ Server_mcp_transport_http_headers.observer_idle_timeout_header,
-                        string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms ]
+                | Some handshake -> Server_observer_scope.replay_headers handshake replay
               in
               (* This receipt is emitted only after the exact requested scope
                  matched, the scope was still current, and readiness was

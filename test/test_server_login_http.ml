@@ -3182,16 +3182,21 @@ let account_observer_retires_with_workspace () =
       let admin = fresh_browser () in
       Alcotest.(check int) "Admin signs in" 200
         (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:501).status;
-      let open_observer () =
-        let headers = ("Origin", same_origin) :: cookie_headers admin in
+      let open_observer ~headers =
+        let headers = ("Origin", same_origin) :: cookie_headers admin @ headers in
         let output, drain =
           open_exchange ~authority router ~meth:"GET" ~path:"/api/v1/auth/events"
             ~headers ~body:""
         in
         Alcotest.(check bool) "observer stays open at admission" false (drain ());
-        Alcotest.(check int) "signed-in observer is admitted" 200
-          (parse (Buffer.contents output)).status;
-        drain
+        let reply = parse (Buffer.contents output) in
+        Alcotest.(check int) "signed-in observer is admitted" 200 reply.status;
+        let handshake =
+          match Sse_wire.decode_observer_response reply.headers with
+          | Ok handshake -> handshake
+          | Error detail -> Alcotest.fail detail
+        in
+        handshake, output, drain
       in
       let replace_workspace () =
         match Masc.Mcp_server.set_workspace_config state (Masc.Mcp_server.workspace_config state) with
@@ -3205,12 +3210,46 @@ let account_observer_retires_with_workspace () =
           in
           wait ())
       in
-      let old = open_observer () in
+      let first, _, close_first = open_observer ~headers:[] in
+      Alcotest.(check bool) "new session starts fresh" true (first.replay = Sse_wire.Fresh);
+      let cursor : Sse_wire.observer_cursor =
+        { instance_id = first.instance_id; event_id = Masc.Sse.current_id () }
+      in
+      let marker = "account-observer-resumed-event" in
+      Masc.Sse.broadcast_to (Masc.Sse.Instance_observers first.instance_id)
+        (`Assoc [ "type", `String "workspace_dataset_changed"; "dataset", `String marker ]);
+      let headers = Sse_wire.observer_cursor_headers (Some cursor) in
+      let resumed, output, close_resumed = open_observer ~headers in
+      Alcotest.(check bool) "matching cursor resumes" true (resumed.replay = Sse_wire.Resumed);
+      let await_frame output drain marker =
+        Eio.Time.with_timeout_exn clock 2. (fun () ->
+          let rec wait () =
+            ignore (drain () : bool);
+            if not (contains ~sub:marker (Buffer.contents output)) then
+              (Eio.Fiber.yield (); wait ())
+          in
+          wait ())
+      in
+      await_frame output close_resumed marker;
+      let unscoped, reset_output, close_unscoped =
+        open_observer ~headers:[ "Last-Event-ID", string_of_int cursor.event_id ]
+      in
+      Alcotest.(check bool) "an event ID alone requires a refresh" true
+        (unscoped.replay = Sse_wire.Reset Sse_wire.Unscoped_cursor);
+      await_frame reset_output close_unscoped "observer_resync_required";
+      Alcotest.(check bool) "no unscoped replay" false
+        (contains ~sub:marker (Buffer.contents reset_output));
       replace_workspace ();
-      await_close old;
-      let fresh = open_observer () in
+      await_close close_first;
+      await_close close_resumed;
+      await_close close_unscoped;
+      let changed, _, close_changed = open_observer ~headers in
+      Alcotest.(check bool) "old workspace cursor resets" true
+        (changed.replay = Sse_wire.Reset Sse_wire.Instance_changed);
+      Alcotest.(check bool) "replacement has its own instance" false
+        (String.equal first.instance_id changed.instance_id);
       replace_workspace ();
-      await_close fresh))
+      await_close close_changed))
 ;;
 
 let dashboard_bridge_live_engine_regressions () =
@@ -3970,7 +4009,7 @@ let a_member_reads_what_the_installation_shares () =
         (* The member's path, and the one the installation is asked. *)
         let relayed =
           [ ( "/api/v1/dashboard/board?hearth=open&limit=5&agent=someone&exclude_system=true&signal_only=true"
-            , "/api/v1/shared/board/posts?hearth=open&limit=5&exclude_system=true" )
+            , "/api/v1/shared/board/posts?hearth=open&limit=5&exclude_system=true&signal_only=true" )
           ; ( "/api/v1/board/p-1?comment_offset=2&voter=someone"
             , "/api/v1/shared/board/posts/p-1?comment_offset=2" )
           ; "/api/v1/board/hearths", "/api/v1/shared/board/hearths"

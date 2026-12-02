@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { observerHeaders } from '../../../fixtures/observer/headers'
 
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { html } from 'htm/preact'
@@ -646,7 +647,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
       if (url === '/api/v1/auth/events') {
-        return new Response(sseStream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+        return new Response(sseStream, { status: 200, headers: observerHeaders })
       }
       if (method === 'GET' && url === '/api/v1/auth/keepers') {
         keeperListCalls += 1
@@ -1020,7 +1021,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url === '/api/v1/auth/events') {
-        return new Response(sseStream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
+        return new Response(sseStream, { status: 200, headers: observerHeaders })
       }
       if (url === '/api/v1/auth/keepers') {
         return jsonResponse({

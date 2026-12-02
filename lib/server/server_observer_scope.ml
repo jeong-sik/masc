@@ -27,6 +27,17 @@ let response_headers ~instance =
          string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms ])
 ;;
 
+let replay_headers handshake replay =
+  let missed_through =
+    match replay with
+    | Some { Sse.continuity = Sse.After_gap { missed_through }; _ } -> Some missed_through
+    | Some { Sse.continuity = Sse.Continuous; _ } | None -> None
+  in
+  Sse_wire.observer_response_headers (Sse_wire.observer_after_replay handshake ~missed_through)
+  @ [ Server_mcp_transport_http_headers.observer_idle_timeout_header,
+      string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms ]
+;;
+
 let stream_is_current owner =
   Mcp_server.Workspace_scope_epoch.equal owner.scope.epoch
     (Mcp_server.workspace_scope owner.state).epoch

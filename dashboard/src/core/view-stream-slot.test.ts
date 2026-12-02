@@ -241,18 +241,15 @@ describe('core/observer & core/time-window', () => {
     const boardSig = resourceCache.observe<{ posts: number }>('board:feed')
     expect(boardSig.value.kind === 'value' && boardSig.value.stale).toBe(false)
 
-    const encoder = new TextEncoder()
-    const stream = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(
-          encoder.encode(
-            'id: 10\nevent: message\ndata: {"jsonrpc":"2.0","method":"notifications/board","params":{"type":"board_changed"}}\n\n',
-          ),
-        )
-        controller.enqueue(encoder.encode('event: observer_resync_required\ndata: {"reason":"gap"}\n\n'))
-        controller.close()
-      },
-    })
+    const fresh = new Response(
+      'id: 10\nevent: message\ndata: {"jsonrpc":"2.0","method":"notifications/board","params":{"type":"board_changed"}}\n\n',
+      { headers: observerHeaders },
+    )
+    const afterGap = new Response(
+      'event: observer_resync_required\ndata: {"type":"observer_resync_required","reason":"replay_gap","last_event_id":10,"missed_through":12}\n\n',
+      { headers: { ...observerHeaders, 'x-masc-sse-replay': 'resumed-after-gap', 'x-masc-sse-replay-missed-through': '12' } },
+    )
+    const responses = [fresh, afterGap]
 
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -268,10 +265,7 @@ describe('core/observer & core/time-window', () => {
         )
       }
       if (url === '/api/v1/auth/events') {
-        return new Response(stream, {
-          status: 200,
-          headers: { 'Content-Type': 'text/event-stream' },
-        })
+        return responses.shift()!
       }
       throw new Error(`unexpected ${url}`)
     })
@@ -280,7 +274,9 @@ describe('core/observer & core/time-window', () => {
     const resyncReasons: string[] = []
     const unsub = subscribeObserverResync((r) => resyncReasons.push(r))
 
-    await startObserverStream({ fetchImpl: fetchMock as unknown as typeof fetch })
+    const opts = { fetchImpl: fetchMock, autoReconnect: false }
+    await startObserverStream(opts)
+    await startObserverStream(opts)
     unsub()
 
     expect(observerLastEventId.value).toBe('10')
@@ -310,35 +306,63 @@ describe('core/observer & core/time-window', () => {
     expect(syncSpy).toHaveBeenCalledWith(CROSSHAIR_SYNC_KEY)
   })
 
-  it('resumes /mcp with its issuing instance and rejects an unscoped response before dispatch', async () => {
-    authSession.value = {
-      kind: 'single_user_local', mode: 'single_user', tokenPresent: true, workspaceId: 'default',
-      authMethods: { google: false, github: false, dev_token: false },
-    }
-    const frames = vi.fn()
-    const unsubscribe = subscribeObserverFrames(frames)
-    const connect = (headers: HeadersInit, id: number) => {
-      const fetchImpl: typeof fetch = vi.fn(async (_url, init) => {
-        const requested = new Headers(init?.headers)
-        if (id > 1) {
-          expect(requested.get('last-event-id')).toBe(String(id - 1))
-          expect(requested.get(OBSERVER_INSTANCE_HEADER)).toBe('test-observer')
+  it.each(['single_user', 'multi_account'] as const)(
+    'resumes %s with the issuing instance and rejects an unscoped response before dispatch',
+    async mode => {
+      const common = { authMethods: { google: false, github: false, dev_token: false }, workspaceId: 'default' }
+      authSession.value = mode === 'single_user'
+        ? { ...common, kind: 'single_user_local', mode, tokenPresent: true }
+        : {
+          ...common, kind: 'multi_account_signed_in', mode, accountId: 'a1', role: 'admin',
+          email: null, displayName: 'A1', csrfToken: 'csrf-1', readsSharedSource: false,
         }
-        return new Response(`id: ${id}\ndata: {}\n\n`, { headers })
+      const requests: Headers[] = []
+      const frames = vi.fn()
+      const unsubscribe = subscribeObserverFrames(frames)
+      const connect = (headers: HeadersInit, id: number) => startObserverStream({
+        fetchImpl: async (_url, init) => {
+          requests.push(new Headers(init?.headers))
+          return new Response(`id: ${id}\ndata: {}\n\n`, { headers })
+        },
+        autoReconnect: false,
       })
-      return startObserverStream({ fetchImpl, autoReconnect: false })
-    }
-    try {
-      await connect(observerHeaders, 1)
-      await connect({ ...observerHeaders, 'x-masc-sse-replay': 'resumed' }, 2)
-      expect(observerLastEventId.value).toBe('2')
-      await connect({ 'Content-Type': 'text/event-stream' }, 3)
-      expect(frames).toHaveBeenCalledTimes(2)
-      expect(observerLastEventId.value).toBeNull()
-      expect(viewProvenance.value).toBe('STREAM_GAP')
-    } finally {
-      unsubscribe()
-    }
+      try {
+        await connect(observerHeaders, 1)
+        await connect({ ...observerHeaders, 'x-masc-sse-replay': 'resumed' }, 2)
+        expect(observerLastEventId.value).toBe('2')
+        await connect({ 'Content-Type': 'text/event-stream' }, 3)
+        expect(requests.map(h => [h.get('Last-Event-ID'), h.get(OBSERVER_INSTANCE_HEADER)])).toEqual([
+          [null, null], ['1', 'test-observer'], ['2', 'test-observer'],
+        ])
+        expect(frames).toHaveBeenCalledTimes(2)
+        expect(observerLastEventId.value).toBeNull()
+        expect(viewProvenance.value).toBe('STREAM_GAP')
+      } finally {
+        unsubscribe()
+      }
+    },
+  )
+
+  it('starts a fresh observer after switching accounts even when the same server instance serves both', async () => {
+    const session = {
+      kind: 'multi_account_signed_in', mode: 'multi_account', accountId: 'first', role: 'worker',
+      authMethods: { google: true, github: false, dev_token: false }, workspaceId: 'default',
+      email: null, displayName: 'First', csrfToken: 'csrf-1', readsSharedSource: false,
+    } as const
+    const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) =>
+      new Response('id: 41\ndata: {}\n\n', { headers: observerHeaders }))
+    authSession.value = session
+    await startObserverStream({ fetchImpl: fetchMock, autoReconnect: false })
+    expect(observerLastEventId.value).toBe('41')
+
+    bumpSessionEpoch()
+    authSession.value = { ...session, accountId: 'second', csrfToken: 'csrf-2' }
+    await startObserverStream({ fetchImpl: fetchMock, autoReconnect: false })
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/api/v1/auth/events')
+    const headers = new Headers(fetchMock.mock.calls[1]?.[1]?.headers)
+    expect(headers.has('Last-Event-ID')).toBe(false)
+    expect(headers.has(OBSERVER_INSTANCE_HEADER)).toBe(false)
+    expect(observerLastEventId.value).toBe('41')
   })
 
   it('captures x-masc-sse-instance-id response header from observer stream, clears it on EOF/idle-timeout and sessionEpoch bump', async () => {

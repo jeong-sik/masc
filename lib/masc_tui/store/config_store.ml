@@ -414,6 +414,11 @@ let field_sub_group t (f : Wire_config.schema_field) =
             Some ("binding:" ^ model_id)
         | _ -> Some sg
       else Some sg
+  | Some { sub_group = None; entity_group = Some (Wire_config.Group_section _ | Wire_config.Group_custom _); _ } ->
+      (* The server already classified this field under a non-provider group
+         (e.g. [machines.msx] -> section:machines with sub_group=null): trust it
+         and never fall back to the local binding: heuristic. *)
+      None
   | Some { sub_group = None; _ } | None -> Wire_config.field_sub_group f
 
 let reload_rank = function
@@ -1144,26 +1149,6 @@ let preserve_selection_after_schema_update ~prev_sec_id ~prev_field_key next =
   in
   { next1 with selected_field_index = field_idx }
 
-let apply_schema_meta ~target meta t =
-  if equal_config_target target t.target then
-    let prev_sec_id =
-      Option.map (fun s -> s.section_id) (selected_section t)
-    in
-    let prev_field_key =
-      match selected_section t with
-      | Some s ->
-          Option.map
-            (fun (f : Wire_config.schema_field) -> f.full_key)
-            (List.nth_opt s.fields
-               (clamp_index (List.length s.fields) t.selected_field_index))
-      | None -> None
-    in
-    let next = { t with field_meta = field_meta_map_of_list meta } in
-    if Observed.is_value next.schema then
-      preserve_selection_after_schema_update ~prev_sec_id ~prev_field_key next
-    else next
-  else t
-
 let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t =
   if equal_config_target schema.target t.target then
     let prev_sec_id =
@@ -1181,7 +1166,7 @@ let apply_schema ?field_meta ~observed_at (schema : Wire_config.config_schema) t
     let field_meta =
       match field_meta with
       | Some pairs -> field_meta_map_of_list pairs
-      | None -> t.field_meta
+      | None -> String_map.empty
     in
     let normalized_schema =
       normalize_config_schema ~prefs:(Observed.to_option t.preferences) schema

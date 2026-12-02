@@ -2445,7 +2445,7 @@ let test_verifier_regressions () =
            epoch = m_kcfg.epoch;
            reply =
              Msg.Reply_config_schema
-               { target = keeper_schema.target; result = Ok keeper_schema };
+               { target = keeper_schema.target; meta = []; result = Ok keeper_schema };
          })
   in
   Alcotest.(check int) "Keeper_config visible_fields populated after reply" 1
@@ -2888,7 +2888,7 @@ let test_round2_store_regressions () =
            epoch = m_kcfg_beta.epoch;
            reply =
              Msg.Reply_config_schema
-               { target = beta_schema.target; result = Ok beta_schema };
+               { target = beta_schema.target; meta = []; result = Ok beta_schema };
          })
   in
   Alcotest.(check bool)
@@ -28250,6 +28250,81 @@ let test_keeper_runtime_account_email () =
   Alcotest.(check bool) "a fresh inventory in the store is not read again" false
     (List.mem inventory_path (sent { m0 with runtime = loaded }))
 
+let test_config_schema_meta_atomic_replace () =
+  let f_msx : Wire_config.schema_field =
+    {
+      table = "machines.msx";
+      key = "enabled";
+      full_key = "machines.msx.enabled";
+      label = "enabled";
+      env = None;
+      description = None;
+      kind = Wire_config.Field_bool;
+      value = Wire_config.Val_bool false;
+      default_value = None;
+      provenance = Wire_config.Prov_project;
+      reload_scope = Wire_config.Hot_reload;
+      secret = false;
+      writable = true;
+    }
+  in
+  let mk_schema target : Wire_config.config_schema =
+    {
+      target;
+      keeper = None;
+      file_exists = true;
+      file_sha256 = "sha-msx";
+      sections =
+        [
+          {
+            id = "gen";
+            category = Wire_config.Cat_general_ui;
+            title = "General";
+            fields = [ f_msx ];
+          };
+        ];
+    }
+  in
+  let section_meta =
+    [
+      ( f_msx.full_key,
+        {
+          Wire_config.entity_group = Some (Wire_config.Group_section "machines");
+          entity_title = None;
+          sub_group = None;
+        } );
+    ]
+  in
+  let schema_rt = mk_schema Wire_config.Target_runtime in
+  let t1 =
+    Config_store.apply_schema ~field_meta:section_meta ~observed_at:t0
+      schema_rt Config_store.empty
+  in
+  Alcotest.(check (option string))
+    "server section group wins over the local binding heuristic" None
+    (Config_store.field_sub_group t1 f_msx);
+  let t2 =
+    Config_store.apply_schema ~field_meta:[] ~observed_at:t0 schema_rt t1
+  in
+  Alcotest.(check (option string))
+    "second same-target response clears the group instead of restoring it"
+    (Some "binding:msx")
+    (Config_store.field_sub_group t2 f_msx);
+  let schema_beta = mk_schema (Wire_config.Target_keeper "beta") in
+  let t3 =
+    Config_store.apply_schema ~field_meta:section_meta ~observed_at:t0
+      schema_beta t2
+  in
+  Alcotest.(check bool)
+    "late other-target response keeps the current target schema" true
+    (match Observed.to_option t3.Config_store.schema with
+    | Some s -> Config_store.equal_config_target s.target Wire_config.Target_runtime
+    | None -> false);
+  Alcotest.(check (option string))
+    "late other-target response does not change current target groups"
+    (Some "binding:msx")
+    (Config_store.field_sub_group t3 f_msx)
+
 let () =
   Alcotest.run "masc_tui_store"
     [
@@ -28402,6 +28477,9 @@ let () =
             `Quick test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds;
           Alcotest.test_case "Keepers views request active schedules" `Quick
             test_keepers_views_request_active_schedules;
+          Alcotest.test_case
+            "config schema+meta applied atomically (task-3789/#53658)" `Quick
+            test_config_schema_meta_atomic_replace;
         ] );
       ( "arrow_nav_display_order"
       , [
@@ -36193,6 +36271,7 @@ let () =
                          Msg.Reply_config_schema
                            {
                              target = Wire_config.Target_keeper "alpha";
+                             meta = [];
                              result =
                                Error
                                  (Msg.Http_error

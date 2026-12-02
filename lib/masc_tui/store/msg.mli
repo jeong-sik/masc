@@ -463,11 +463,8 @@ type http_reply =
   | Reply_tui_preferences of (Wire_config.tui_preferences, http_error) result
   | Reply_config_schema of {
       target : Wire_config.config_target;
-      result : (Wire_config.config_schema, http_error) result;
-    }
-  | Reply_config_schema_meta of {
-      target : Wire_config.config_target;
       meta : (string * Wire_config.field_entity_meta) list;
+      result : (Wire_config.config_schema, http_error) result;
     }
   | Reply_config_patch of {
       target : Wire_config.config_target;

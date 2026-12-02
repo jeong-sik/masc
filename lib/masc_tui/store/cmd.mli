@@ -673,6 +673,7 @@ type editor_target =
   | Edit_wiki_page of string
 
 type terminal_program =
+  | Music_lane of string  (* live instance selected in Runtime > Addons *)
   | Music_workbench
   | Music_open_file of string
   | Music_import_midi of string  (* path of a Standard MIDI File *)

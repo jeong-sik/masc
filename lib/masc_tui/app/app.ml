@@ -1078,6 +1078,12 @@ let stop_input_reader handle =
   ignore (Eio.Promise.try_resolve handle.stop_u () : bool);
   Eio.Promise.await handle.stopped
 
+let music_handoff_allowed ~now (m : Model.t) =
+  not (Model.is_too_small_viewport m.viewport) && Option.is_none m.nav.overlay
+  && Rbac.is_allowed m.auth_session Rbac.Admin_only
+  && not m.nav.filter_focused && not (Typing_guard.is_holding ~now m.typing_guard)
+  && (not (Drafts.is_focused m.drafts) || String.equal (Drafts.current_draft m.drafts).text "")
+
 let can_launch_pending_wiki_editor (m : Model.t) =
   (not (Model.is_too_small_viewport m.viewport))
   && (not (Model.equal_breakpoint m.breakpoint Model.Micro))
@@ -1697,6 +1703,16 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
               drain_bus ~now ~deadline_ns:drain_deadline_ns;
               if not !should_quit then
                 Cmd_executor.run_pending_editor
+                  ~can_launch_music:(fun selected ->
+                    let m = !model in
+                    music_handoff_allowed ~now m
+                    && Option.fold ~none:true ~some:(fun id ->
+                         Nav.equal_workspace m.nav.workspace Nav.Runtime
+                         && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
+                         && Model.pane_focused m 0 && not m.runtime.addon_catalog_mode
+                         && Option.equal String.equal (Some id)
+                              (Option.bind (Runtime_store.selected_addon_instance m.runtime)
+                                 Masc_tui_protocol.Wire_music.studio_instance)) selected)
                   ~can_launch:(fun () ->
                     (not !should_quit)
                     && can_launch_pending_wiki_editor !model

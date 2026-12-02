@@ -323,7 +323,9 @@ val has_pending_editor : t -> bool
     and queued an interactive [$EDITOR] handoff waiting for the UI loop. *)
 
 val run_pending_editor :
-  ?can_launch:(unit -> bool) -> ?can_launch_runtime:(unit -> bool) -> t -> unit
+  ?can_launch:(unit -> bool) ->
+  ?can_launch_music:(string option -> bool) ->
+  ?can_launch_runtime:(unit -> bool) -> t -> unit
 (** Run any queued interactive [$EDITOR] handoff synchronously on the UI loop
     so terminal pause/resume never races frame presentation. When [can_launch]
     returns [false], any stale queued handoff is discarded cleanly without

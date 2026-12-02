@@ -467,6 +467,7 @@ let route_access_of_slash_command_id : Slash.command_id -> Rbac.route_access =
   | Slash.Cmd_skill
   | Slash.Cmd_preset
   | Slash.Cmd_lane
+  | Slash.Cmd_music
   | Slash.Cmd_browser ->
       Rbac.Admin_only
   | Slash.Cmd_account
@@ -477,7 +478,6 @@ let route_access_of_slash_command_id : Slash.command_id -> Rbac.route_access =
   | Slash.Cmd_lang
   | Slash.Cmd_help
   | Slash.Cmd_stop
-  | Slash.Cmd_music
   | Slash.Cmd_restart
   | Slash.Cmd_quit ->
       Rbac.Always_public

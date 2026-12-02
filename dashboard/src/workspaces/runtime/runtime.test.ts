@@ -1290,6 +1290,41 @@ describe('workspaces/runtime', () => {
     expect(container.querySelector('[data-testid="runtime-addons-tab"]')?.classList.contains('ov--split')).toBe(true)
   })
 
+  it('opens the matching live Music Lane and removes the entry after detach', async () => {
+    const id = 'music-worker'
+    let detached = false
+    const navigate = vi.fn()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/lane-addons/detach' && init?.method === 'POST') {
+        detached = true
+        return jsonResponse({ ok: true })
+      }
+      if (url === '/api/v1/music/capabilities') return jsonResponse({
+        protocol: 1, installed: true, revision: 'a'.repeat(64),
+        lanes: detached ? [] : [{ instance_id: id, incarnation: id }],
+      })
+      if (url === '/api/v1/lane-addons') return jsonResponse({
+        configuration: null, rows: [], coverage: [], instances: [{
+          instance_id: id, incarnation: id, addon_id: 'music-studio', run_id: 'music-studio',
+          title: 'Music Studio', revision: 'a'.repeat(64), observation_seq: 1, rows_count: 1,
+          runtime_presence: detached ? 'retained' : 'live', phase: { kind: detached ? 'detached' : 'attached' },
+        }],
+      })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${navigate} onInspect=${vi.fn()} />`, container)
+    const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
+      (entry) => entry.textContent?.trim() === label,
+    )
+    await vi.waitFor(() => expect(button('Music Studio 열기')).toBeDefined())
+    await act(() => button('Music Studio 열기')!.click())
+    expect(navigate).toHaveBeenCalledWith('/work/music')
+    await act(() => button('Detach')!.click())
+    await vi.waitFor(() => expect(button('Music Studio 열기')).toBeUndefined())
+    expect(detached).toBe(true)
+  })
+
   it.each(['receipt received', 'receipt lost', 'rollback failed', 'session expired'] as const)('handles the key registration result (%s) and requires a real host config revision', async outcome => {
     authSession.value = makeSignedInSession({
       accountId: 'user-1',

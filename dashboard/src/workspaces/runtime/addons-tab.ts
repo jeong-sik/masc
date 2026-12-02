@@ -37,6 +37,7 @@ import {
 } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
 import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
+import { isActiveMusicLane, refreshMusicInstallation, useMusicInstallation } from '../../api/music'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 import type {
   BrowserClientRow,
@@ -142,6 +143,7 @@ type BrowserLaneState =
   | { readonly kind: 'ready'; readonly data: BrowserClientsPayload }
 
 export function AddonsTab(props: WorkspaceViewProps) {
+  const music = useMusicInstallation()
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canUseAddons = canAccessMemberWorkspace(session)
@@ -178,6 +180,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     if (!hasAddonMemberAccess()) return Promise.resolve()
     const startEpoch = currentSessionEpoch()
     return Promise.all([
+      refreshMusicInstallation(startEpoch, reason),
       resourceCache.fetch<LaneAddonsPayload>(
         'runtime:lane-addons',
         (signal) => apiGet<LaneAddonsPayload>('/api/v1/lane-addons', {
@@ -271,6 +274,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     void loadBrowserLane()
 
     const watchedTopics = new Set([
+      'lanes',
       'lane_addon',
       'lane_addon_asks',
       'lane_addon_asks_changed',
@@ -596,6 +600,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
             <h3>${selectedInstance.title} 제어</h3>
             <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+              ${music === 'active' && selectedInstance.addon_id === 'music-studio'
+                && selectedInstance.runtime_presence === 'live'
+                && (selectedInstance.phase?.kind === 'attached' || selectedInstance.phase?.kind === 'observing')
+                && isActiveMusicLane(selectedInstance) && html`
+                <button type="button" class="btn-primary" onClick=${() => props.onNavigate('/work/music')}>Music Studio 열기</button>
+              `}
               ${selectedSource && html`
                 <button type="button" class="btn-ghost" onClick=${(event: MouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}

@@ -25,6 +25,30 @@ let executable () =
         (Printf.sprintf "%s is not installed; run scripts/install-alphatex.sh"
            executable_name)
 
+let lane_executable ~base_path ~executable ~selected
+    (cap : Masc_tui_protocol.Wire_music.capabilities) =
+  let admitted (id, incarnation) =
+    (* Native Lane v1 uses the instance id as the guarded incarnation,
+       as do the existing TUI operator actions. *)
+    String.equal id incarnation
+    && Option.fold ~none:true ~some:(String.equal id) selected in
+  match cap.revision with
+  | None -> Error "Install the Music Studio companion on the MASC server"
+  | Some _ when not (List.exists admitted cap.lanes) ->
+      Error "Music Studio Lane is unavailable. Check Runtime → Addons & Browser"
+  | Some revision ->
+      (try
+         if not (String.equal cap.base_path (Unix.realpath base_path)
+                 && String.equal cap.masc_root (Unix.realpath (Common.masc_dir_from_base_path ~base_path)))
+         then Error "The connected server and local Music Studio use different workspaces"
+         else
+           let path = Unix.realpath executable in
+           if String.equal (Filename.basename path) "viewer.mjs"
+              && String.equal (Filename.basename (Filename.dirname path)) revision
+           then Ok path
+           else Error "The local Music Studio companion differs from the server revision"
+       with Unix.Unix_error (err, fn, _) -> Error (fn ^ ": " ^ Unix.error_message err))
+
 let args ~base_path launch =
   let roots () =
     let music_dir =
@@ -97,7 +121,7 @@ let with_score_bundle sources k =
 
 let with_launch ~cell_pixels program k =
   match program with
-  | Cmd.Music_workbench -> k (Workbench cell_pixels)
+  | Cmd.Music_lane _ | Cmd.Music_workbench -> k (Workbench cell_pixels)
   | Cmd.Music_open_file path ->
       if is_regular_file path then k (Studio_file (path, cell_pixels))
       else Error (Printf.sprintf "Music file not found: %s" path)

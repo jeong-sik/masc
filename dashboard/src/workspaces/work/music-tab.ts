@@ -32,7 +32,7 @@ export function MusicTab() {
   const revision = musicRevision()
   useEffect(() => {
     const node = host.current
-    if (available !== 'installed' || !revision || !node) return
+    if (available !== 'active' || !revision || !node) return
     const abort = new AbortController()
     let cleanup: (() => void) | undefined
     const style = document.createElement('link')
@@ -106,10 +106,11 @@ export function MusicTab() {
   }, [available, project, epoch, revision])
   return html`<div class="wk-music wk-scroll-body">
     ${available === 'loading' && html`<p role="status">Music 설치 확인 중…</p>`}
-    ${(available === 'absent' || available === 'unavailable') &&
+    ${(available === 'absent' || available === 'inactive' || available === 'unavailable') &&
     html`<p>
       ${available === 'absent'
-        ? 'Music 애드온 설치 후 열 수 있습니다.'
+        ? 'Music Studio companion을 설치한 뒤 Runtime → Add-ons에서 Music Studio Lane을 연결하세요.'
+        : available === 'inactive' ? 'Music Studio Lane이 실행 중일 때 열 수 있습니다. Runtime → Add-ons에서 연결 상태를 확인하세요.'
         : 'Music 애드온을 확인할 수 없습니다.'}
       <button type="button" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
         다시 확인

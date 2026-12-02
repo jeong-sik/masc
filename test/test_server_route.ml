@@ -775,6 +775,9 @@ let test_music_studio_routes () =
   let available = caps () in
   check bool "complete bundle installed" true (available |> member "installed" |> to_bool);
   check string "module revision" revision (available |> member "revision" |> to_string);
+  check int "companion alone grants no Lane" 0 (List.length (available |> member "lanes" |> to_list));
+  check string "capability identifies its actual workspace" (Unix.realpath (Filename.concat base_path ".masc"))
+    (available |> member "workspace" |> member "masc_root" |> to_string);
   let asset rev name = dispatch router ("/api/v1/music/assets/" ^ rev ^ "/" ^ name) in
   let css = asset revision "studio.css" in
   check int "public immutable asset" 200 css.status;
@@ -784,6 +787,38 @@ let test_music_studio_routes () =
   check string "serves the versioned CPR reader" "reader" (asset revision "cubase-project.mjs").body;
   check int "old module import cannot mix revisions" 404 (asset (String.make 64 'b') "studio.css").status;
   check int "private command module has no asset route" 404 (asset revision "studio-command.mjs").status
+;;
+
+let test_music_lane_selection () =
+  let module Lane = Lane_addon_runtime in
+  let name = "music-studio" and revision = String.make 64 'a' in
+  let bundle = "/installed/" ^ revision in
+  let manifest workspace = workspace ^ "/.masc/packages/music-studio/" ^ revision ^ "/lane.toml" in
+  let command workspace companion = ["/bin/python3"; "-B"; "server.py"; "--node"; "/bin/node";
+    "--companion"; companion; "--project-root"; workspace ^ "/.masc/music/projects"] in
+  let bound manifest_path command = Server_routes_http_routes_music.For_testing.matches_workspace_manifest
+      ~masc_root:"/B/.masc" ~companion:bundle ~manifest_path ~command in
+  check bool "B's installed package and library" true (bound (manifest "/B") (command "/B" bundle));
+  check bool "A's declaration copied into B" false (bound (manifest "/A") (command "/A" bundle));
+  check bool "copied package still writes A" false (bound (manifest "/B") (command "/A" bundle));
+  check bool "different companion with same basename" false (bound (manifest "/B") (command "/B" ("/other/" ^ revision)));
+  let owner = Lane.{id=name;source_path="/workspace/music.toml";revision="applied"} in
+  let live : Lane.inventory_instance = {
+    instance_id="worker";incarnation="worker";run_id=name;package_id=name;title="Music Studio";
+    package_revision=revision;ui_category=None;configuration=Some owner;presence=Live;phase=Attached } in
+  let select ?(ready=true) instances =
+    Server_routes_http_routes_music.For_testing.active_lane ~revision ~ready:(fun _ -> ready) instances
+    |> Option.map (fun (i : Lane.inventory_instance) -> i.instance_id) in
+  check (option string) "matching current worker" (Some "worker") (select [live]);
+  check (option string) "during observation" (Some "worker") (select [{live with phase=Observing}]);
+  check (option string) "disabled, replaced or starting at live confirmation" None (select ~ready:false [live]);
+  check (option string) "ambiguous active owner" None (select [live;{live with instance_id="duplicate"}]);
+  List.iter (fun (label, row) -> check (option string) label None (select [row]))
+    ["retained", {live with presence=Retained}; "stopping", {live with phase=Detaching};
+     "stopped", {live with phase=Detached}; "failed", {live with phase=Failed "worker exited"};
+     "manually attached", {live with configuration=None}; "other run", {live with run_id="other"};
+     "other declaration", {live with configuration=Some {owner with id="other"}};
+     "other package", {live with package_id="other"}; "old companion", {live with package_revision="old"}]
 ;;
 
 (* The status each kind answers with no credential, a Player credential, a
@@ -1168,6 +1203,7 @@ let () =
         ; test_case "numeric memprof query and identity refusals" `Quick test_memprof_query_identity_refusals
         ; test_case "music routes protect songs and serve versioned assets" `Quick
             test_music_studio_routes
+        ; test_case "music admits the canonical ready Lane and companion revision" `Quick test_music_lane_selection
         ; test_case "world export requires Admin and preserves full documents" `Quick
             test_world_export_authority_and_documents
         ] )

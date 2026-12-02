@@ -23,6 +23,13 @@ val executable_name : string
 val executable : unit -> (string, string) result
 (** The viewer's absolute path. [Error] says it is not installed. *)
 
+val lane_executable :
+  base_path:string -> executable:string -> selected:string option ->
+  Masc_tui_protocol.Wire_music.capabilities -> (string, string) result
+(** Resolve the immutable local executable only if the server admitted a live
+    incarnation in this exact workspace and reported the same installed revision.
+    With [selected = None] the caller requested the workspace Lane via [/music]. *)
+
 val args : base_path:string -> launch -> string list
 (** The viewer's command-line arguments. Projects and recorded takes live
     under the workspace's [.masc/music] directory, so one workspace always

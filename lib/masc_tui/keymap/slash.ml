@@ -858,8 +858,8 @@ let all : spec list =
       Slash_interaction;
     mk Cmd_music "/music"
       ~arg_hint:(Say.make ~ko:"[open|midi <경로>]" ~en:"[open|midi <path>]")
-      ~ko:"음악 작업실에서 Guitar Pro·MIDI 파일 열기"
-      ~en:"Open Music Studio, a Guitar Pro score or MIDI file"
+      ~ko:"이 워크스페이스의 Music Studio 레인에서 프로젝트나 악보 열기"
+      ~en:"Open the workspace Music Studio Lane, a score or MIDI file"
       Slash_interaction;
     mk Cmd_discord_reply "/discord-reply"
       ~ko:"키퍼 채팅에서 Discord 원본을 골라 답장"

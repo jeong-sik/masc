@@ -330,6 +330,7 @@ type t = {
   quit_armed_at : Clock.Mono.t option;
   keeper_stop_armed : (string * Clock.Mono.t) option;
   unbind_armed : (unbind_target * Clock.Mono.t) option;
+  typing_guard : Typing_guard.t;
   keeper_resume_op_ids : (string * string * int) list;
   keeper_lifecycle_seq : int;
   modal_submission_seq : int;
@@ -709,6 +710,12 @@ val is_text_capture_active : t -> bool
 (** [true] when a free-text input surface (composer, filter bar, palette,
     settings field editor, retraction reason, or inline modal) owns printable
     characters. *)
+
+val is_typing_text : t -> bool
+(** {!is_text_capture_active}, less a form that was submitted and waits for its
+    reply and an [Inline_action] overlay with no modal behind it. Where
+    {!Typing_guard} starts: closing a field that takes typed keys is what turns
+    the next letters into hotkeys. *)
 
 val inline_modal_for : Nav.inline_action_kind -> inline_modal_state
 val is_viewing_wiki_slug : slug:string -> t -> bool

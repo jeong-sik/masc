@@ -86,6 +86,9 @@ let format_credit_balance ~currency ~total ~remaining =
       Printf.sprintf "%s / %s" rem (format_credit_amount ~currency tot)
   | Some _ | None -> rem
 
+let format_milli_candles milli =
+  Printf.sprintf "%s%d.%03d C" (if milli < 0 then "-" else "")
+    (abs (milli / 1000)) (abs (milli mod 1000))
 let format_value unit_kind v =
   if not (Float.is_finite v) then Glyph.to_utf8 Glyph.Missing_unreported
   else

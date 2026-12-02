@@ -101,6 +101,9 @@ type t = {
   late_approval_absent : bool;
   late_approval_auth_denied : bool;
   recent_decisions_24h : decision_audit_entry list;
+  wardrobe : (Wire_wardrobe.target * Wire_wardrobe.t Observed.t) option;
+  wardrobe_generation : int;
+  preview_item : Keeper_portrait_item.t option;
   candle_ledger : Wire_work.candle_ledger Observed.t;
   selected_index : int;
   scroll_offset : int;
@@ -172,6 +175,9 @@ val apply_asks :
   observed_at:Clock.Mono.t -> Wire_work.ask_row list -> t -> t
 val apply_tool_approvals :
   observed_at:Clock.Mono.t -> Wire_work.held_tool_approval list -> t -> t
+val wardrobe_for : Wire_wardrobe.target -> t -> Wire_wardrobe.t Observed.t
+val step_wardrobe_preview : Wire_wardrobe.target -> Keymap.cycle_dir -> t -> t
+
 val apply_candle_ledger :
   observed_at:Clock.Mono.t -> Wire_work.candle_ledger -> t -> t
 

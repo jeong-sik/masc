@@ -690,6 +690,12 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       |> add_if
            (needs_fetch ~force m.work.schedules)
            (Cmd.Get_schedules { cursor = None })
+      |> (fun requests -> match Model.wardrobe_target ~keeper:name m with
+          | None -> requests
+          | Some target ->
+              let obs = Work_store.wardrobe_for target m.work in
+              add_if (needs_fetch ~force obs && not (Observed.is_loading obs))
+                (Cmd.Get_keeper_items { target; generation = m.work.wardrobe_generation + 1 }) requests)
       |> add_if sandbox_needed (Cmd.Get_keeper_sandbox { keeper = name })
       |> candle_ledger_reqs ~force m
   | Nav.Keeper_config ->

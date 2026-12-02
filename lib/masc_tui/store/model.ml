@@ -882,6 +882,10 @@ let drawer_queue ~keeper m =
   in
   queue, remaining
 
+let wardrobe_target ~keeper m : Wire_wardrobe.target option =
+  Option.map (fun (ws : Wire_common.workspace_identity) ->
+    { Wire_wardrobe.keeper; workspace = ws.base_path }) m.server_identity.workspace
+
 let selected_keeper_name m =
   let explicit =
     Option.bind m.fleet.selected_keeper (fun s ->

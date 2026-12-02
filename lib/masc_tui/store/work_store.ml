@@ -94,6 +94,9 @@ type t = {
   late_approval_absent : bool;
   late_approval_auth_denied : bool;
   recent_decisions_24h : decision_audit_entry list;
+  wardrobe : (Wire_wardrobe.target * Wire_wardrobe.t Observed.t) option;
+  wardrobe_generation : int;
+  preview_item : Keeper_portrait_item.t option;
   candle_ledger : Wire_work.candle_ledger Observed.t;
   selected_index : int;
   scroll_offset : int;
@@ -159,6 +162,9 @@ let empty =
     late_approval_absent = false;
     late_approval_auth_denied = false;
     recent_decisions_24h = [];
+    wardrobe = None;
+    wardrobe_generation = 0;
+    preview_item = None;
     candle_ledger = Observed.unreported;
     selected_index = 0;
     scroll_offset = 0;
@@ -318,6 +324,22 @@ let apply_tool_approvals ~observed_at tool_approvals t =
     tool_approvals =
       Observed.settle (Observed.answer ~observed_at tool_approvals) t.tool_approvals;
   }
+
+let wardrobe_for target t =
+  match t.wardrobe with
+  | Some (held, obs) when held = target -> obs
+  | Some _ | None -> Observed.unreported
+
+let step_wardrobe_preview target direction t =
+  match wardrobe_for target t with
+  | Observed.Value { data = Wire_wardrobe.Ready account; freshness = Observed.Fresh; _ } ->
+      let choices = None :: List.map (fun (e : Wire_wardrobe.entry) -> Some e.item) account.catalog in
+      let length = List.length choices in
+      let index = List.find_index ((=) t.preview_item) choices |> Option.value ~default:0 in
+      let delta = match direction with Keymap.Prev -> -1 | Keymap.Next -> 1 in
+      { t with preview_item = List.nth choices ((index + delta + length) mod length) }
+  | Observed.Value _ | Observed.Failed _ | Observed.Loading _
+  | Observed.Absent | Observed.Unreported -> t
 
 let apply_candle_ledger ~observed_at candle_ledger t =
   {
@@ -1621,6 +1643,8 @@ let mark_stale_all t =
     late_approval_attempts = Observed.invalidate t.late_approval_attempts;
     late_approval_absent = false;
     late_approval_auth_denied = false;
+    wardrobe = None;
+    preview_item = None;
     candle_ledger = Observed.invalidate t.candle_ledger;
   }
 

@@ -333,9 +333,7 @@ let samples_of_floats xs =
          else Chart.Series.Value v)
        xs)
 
-let format_milli_candles milli =
-  let f = Float.of_int milli /. 1000.0 in
-  Format_val.format_value Format_val.Candles f
+let format_milli_candles = Format_val.format_milli_candles
 
 let format_milli_string raw =
   let trimmed = String.trim raw in
@@ -579,7 +577,7 @@ let keeper_candle_milli ~(model : Model.t) name =
               String.equal b.keeper name)
             l.balances
         with
-        | Some b -> Some (b.balance_milli, b.decayed_milli)
+        | Some b -> Some b.balance_milli
         | None -> None)
     | None -> None
   in
@@ -587,7 +585,7 @@ let keeper_candle_milli ~(model : Model.t) name =
   | Some _ as hit -> hit
   | None -> (
       match Fleet_store.String_map.find_opt name model.fleet.candle_balances_milli with
-      | Some m -> Some (m, Int.to_string m)
+      | Some m -> Some m
       | None -> None)
 
 (* A running turn's elapsed time rides the row so a turn stuck for hours

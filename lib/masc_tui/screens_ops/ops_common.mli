@@ -174,10 +174,8 @@ val human_runtime_label :
     followed by the account email {!Runtime_store.runtime_account_email}
     finds for the keeper's [runtime_id]. Without one, the label alone. *)
 
-val keeper_candle_milli :
-  model:Model.t -> string -> (int * string) option
-(** Return [(nominal_milli, decayed_milli_str)] for a keeper from the Candle
-    ledger or fleet roster fallback map. *)
+val keeper_candle_milli : model:Model.t -> string -> int option
+(** Spendable balance as observed by the ledger or the fleet roster. *)
 
 val keeper_turn_summary :
   model:Model.t -> Wire_fleet.keeper_summary -> string

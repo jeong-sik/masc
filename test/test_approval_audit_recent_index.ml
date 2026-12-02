@@ -431,26 +431,38 @@ let test_a_read_sees_rows_appended_before_it () =
   let answered = Atomic.make 0 in
   Eio_main.run @@ fun env ->
   let domain_mgr = Eio.Stdenv.domain_mgr env in
+  let first_append, notify_append = Eio.Promise.create () in
+  let first_read, notify_read = Eio.Promise.create () in
+  let append () =
+    append_lines file [ row "alpha" ];
+    Atomic.set published !serial
+  in
   let write () =
-    for _ = 1 to appends do
-      append_lines file [ row "alpha" ];
-      Atomic.set published !serial
-    done;
+    append ();
+    Eio.Promise.resolve notify_append ();
+    (* Establish an interleaving even if the writer's domain is scheduled
+       long before the readers. The remaining appends race their reads. *)
+    Eio.Promise.await first_read;
+    for _ = 2 to appends do append () done;
     Atomic.set writing false
   in
+  let read_once () =
+    let before = Atomic.get published in
+    match Audit.read_recent ~base_path ~keeper_name:"alpha" ~n:1 () with
+    | Ok [ newest ] ->
+      Atomic.incr answered;
+      (match serial_of newest with
+       | Some serial when serial >= before -> ()
+       | Some _ | None -> Atomic.incr stale)
+    | Ok [] -> if before > 0 then Atomic.incr stale
+    | Ok (_ :: _ :: _) -> Atomic.incr stale
+    | Error _ -> ()
+  in
   let read () =
-    while Atomic.get writing do
-      let before = Atomic.get published in
-      match Audit.read_recent ~base_path ~keeper_name:"alpha" ~n:1 () with
-      | Ok [ newest ] ->
-        Atomic.incr answered;
-        (match serial_of newest with
-         | Some serial when serial >= before -> ()
-         | Some _ | None -> Atomic.incr stale)
-      | Ok [] -> if before > 0 then Atomic.incr stale
-      | Ok (_ :: _ :: _) -> Atomic.incr stale
-      | Error _ -> ()
-    done
+    Eio.Promise.await first_append;
+    read_once ();
+    ignore (Eio.Promise.try_resolve notify_read ());
+    while Atomic.get writing do read_once () done
   in
   Eio.Fiber.all
     ((fun () -> Eio.Domain_manager.run domain_mgr write)

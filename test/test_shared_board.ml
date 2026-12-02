@@ -568,13 +568,17 @@ let break_comments_source () =
 
 (* The post and its comments come from one observation, and an observation
    whose comments did not load whole is still the post and the rows that
-   loaded. *)
+   loaded. A post the caller does not choose is not found, and its comments
+   are not collected, so a comments source that did not load whole does not
+   show in the answer for it. *)
 let test_a_thread_is_observed_in_one_read () =
   let fixture = make_fixture () in
   let reader = Masc_board_handlers.Board_access.Anonymous in
   let post_id = id_of fixture.public_open in
   let first = add_comment ~post_id ~author:"bob" "first comment" in
-  let observe id = Board_dispatch.observe_post_and_comments ~reader ~post_id:id in
+  let observe ?(choose = fun (_ : Board.post) -> true) id =
+    Board_dispatch.observe_post_and_comments ~reader ~choose ~post_id:id
+  in
   (match observe post_id with
    | Error error -> fail (Board.show_board_read_error error)
    | Ok (post, observation) ->
@@ -596,7 +600,16 @@ let test_a_thread_is_observed_in_one_read () =
        | Error error -> failf "%s: another error: %s" label (Board.show_board_read_error error)
        | Ok _ -> failf "%s: an anonymous reader was given the post" label)
     [ "a Direct post", id_of fixture.direct_open; "an id nobody wrote", "p-nobody" ];
+  let refuse_all (_ : Board.post) = false in
+  let not_chosen what =
+    match observe ~choose:refuse_all post_id with
+    | Error (Board.Read_post_not_found _) -> ()
+    | Error error -> failf "%s: another error: %s" what (Board.show_board_read_error error)
+    | Ok _ -> failf "%s: a post the caller did not choose was given" what
+  in
+  not_chosen "a post the caller does not choose";
   break_comments_source ();
+  not_chosen "a post the caller does not choose, its comments source not whole";
   match observe post_id with
   | Error error -> fail (Board.show_board_read_error error)
   | Ok (_, observation) ->

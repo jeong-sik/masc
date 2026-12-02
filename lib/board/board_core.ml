@@ -64,7 +64,7 @@ let list_posts_by_run_origin store =
        | order -> order)
 ;;
 
-let observe_post_and_comments store ~post_id
+let observe_post_and_comments store ~post_id ~visible
   : (post * comments_observation, board_read_error) Result.t =
   maybe_sweep store;
   match Post_id.of_string_for_read post_id with
@@ -77,12 +77,13 @@ let observe_post_and_comments store ~post_id
         with_lock store (fun () ->
           match Hashtbl.find_opt store.posts (Post_id.to_string pid) with
           | None -> Error (Read_post_not_found post_id)
+          | Some post when not (visible post) -> Error (Read_post_not_found post_id)
           | Some post -> Ok (post, Board_comments.observe_comments_unlocked store pid)))
 ;;
 
 let read_post_and_comments store ~post_id
   : (post * comment list, board_read_error) Result.t =
-  match observe_post_and_comments store ~post_id with
+  match observe_post_and_comments store ~post_id ~visible:(fun _ -> true) with
   | Error _ as error -> error
   | Ok (post, { comments; completeness = Source_complete }) -> Ok (post, comments)
   | Ok (_, { completeness = Source_incomplete error; comments = _ }) ->

@@ -425,11 +425,15 @@ val list_posts_by_run_origin : store -> post list
 val observe_post_and_comments
   : store
   -> post_id:string
+  -> visible:(post -> bool)
   -> (post * comments_observation, board_read_error) Result.t
 (** Capture a post, indexed comments and comments-source completeness together
     under persistence then state locks. Retains comment display rows when that
     source is incomplete. Refuses an incomplete posts source before looking up
-    any post, so a source failure cannot distinguish hidden from absent posts. *)
+    any post, so a source failure cannot distinguish hidden from absent posts.
+    [visible] is asked about the post under both locks, before its comments are
+    collected. A post it refuses answers [Read_post_not_found], as an absent post
+    does, and its comments are not read. It must not call the Board. *)
 
 (** Complete thread in {!read_comments} order, observed in one persistence
     then state critical section. Refuses an incomplete posts or comments source

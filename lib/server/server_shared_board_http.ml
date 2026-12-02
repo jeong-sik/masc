@@ -227,14 +227,16 @@ let comment_page_request request =
 ;;
 
 (* The post and its comments are observed together, so the comments are those
-   of the post that was read and not of a later one. A post that was not chosen
-   answers 404 whether or not its comments read whole; the observation collects
-   them first, and the answer does not depend on them. *)
+   of the post that was read and not of a later one. The observation asks
+   whether the post is chosen before it collects the comments, so a post that
+   was not chosen answers 404 without its comments being read, whether or not
+   they would read whole. *)
 let chosen_thread config ~post_id =
-  match Board_dispatch.observe_post_and_comments ~reader ~post_id with
-  | Error error -> Error (of_read_error error)
-  | Ok (post, observation) ->
-    if Shared_post.selected config post then Ok (post, observation) else Error not_found
+  Board_dispatch.observe_post_and_comments
+    ~reader
+    ~choose:(Shared_post.selected config)
+    ~post_id
+  |> Result.map_error of_read_error
 ;;
 
 (* The comments of an observation whose comments source loaded whole. *)

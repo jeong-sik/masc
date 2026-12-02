@@ -850,7 +850,7 @@ let get_post_and_comments_unchecked ~post_id =
 
 let get_post_and_comments ~reader ~post_id =
   let store = backend () in
-  match Board.observe_post_and_comments store ~post_id
+  match Board.observe_post_and_comments store ~post_id ~visible:(fun _ -> true)
         |> Result.map_error Board.board_error_of_read_error with
   | Ok (post, observation) ->
     if not (Board_access.can_read ~reader post) then Error (Board.Post_not_found post_id)
@@ -860,13 +860,10 @@ let get_post_and_comments ~reader ~post_id =
         Error (Board.board_error_of_read_error (Board.Read_source_unavailable error)))
   | Error _ as error -> error
 
-let observe_post_and_comments ~reader ~post_id =
+let observe_post_and_comments ~reader ~choose ~post_id =
   let store = backend () in
-  match Board.observe_post_and_comments store ~post_id with
-  | Ok (post, _) when not (Board_access.can_read ~reader post) ->
-    Error (Board.Read_post_not_found post_id)
-  | Ok _ as observed -> observed
-  | Error _ as error -> error
+  Board.observe_post_and_comments store ~post_id ~visible:(fun post ->
+    Board_access.can_read ~reader post && choose post)
 
 (* One owner for board-operation failure lines. A re-vote is a routine
    re-click at debug, a missing target is an ordinary race at info, and
@@ -1319,26 +1316,25 @@ let find_attachment_listing ~reader ~choose ~attachment_id =
         let shown (post : Board.post) =
           Board_access.can_read ~reader post && choose post
         in
-        let on_post =
-          Hashtbl.to_seq_values store.Board.posts
-          |> Seq.find (fun (post : Board.post) ->
-            lists post.attachment_ids && shown post)
+        (* Only a shown post is looked at: its own attachment ids, then the
+           comments the per-post index names for it. The attachment ids of a
+           post that is not shown, and of the comments on it, are not read. *)
+        let on_comment (post : Board.post) =
+          Hashtbl.find_opt store.Board.comments_by_post (Board.Post_id.to_string post.id)
+          |> Option.value ~default:[]
+          |> List.find_map (fun comment_id ->
+            match Hashtbl.find_opt store.Board.comments comment_id with
+            | Some (comment : Board.comment) when lists comment.attachment_ids ->
+              Some (On_comment (post, comment))
+            | Some _ | None -> None)
         in
-        match on_post with
-        | Some post -> Some (On_post post)
-        | None ->
-          Hashtbl.to_seq_values store.Board.comments
-          |> Seq.find_map (fun (comment : Board.comment) ->
-            if not (lists comment.attachment_ids)
-            then None
-            else (
-              match
-                Hashtbl.find_opt
-                  store.Board.posts
-                  (Board.Post_id.to_string comment.post_id)
-              with
-              | Some post when shown post -> Some (On_comment (post, comment))
-              | Some _ | None -> None)))
+        Hashtbl.to_seq_values store.Board.posts
+        |> Seq.find_map (fun (post : Board.post) ->
+          if not (shown post)
+          then None
+          else if lists post.attachment_ids
+          then Some (On_post post)
+          else on_comment post))
     in
     match found with
     | Some _ -> Ok found

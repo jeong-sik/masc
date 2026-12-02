@@ -41,10 +41,11 @@ val post :
 
     The post and its comments are read in one observation, so the comments are
     those of the post that was read. A post that was not chosen answers 404
-    whether or not its comments loaded whole; a chosen post whose comments did
-    not load whole answers 503. A posts source that did not load whole answers
-    503 for every well-formed id, a post that is in memory included; a
-    malformed id answers 404 before the source is asked. *)
+    before its comments are collected, so it does not matter whether they
+    loaded whole; a chosen post whose comments did not load whole answers 503.
+    A posts source that did not load whole answers 503 for every well-formed
+    id, a post that is in memory included; a malformed id answers 404 before
+    the source is asked. *)
 
 val hearths : Share_config.t -> response
 (** [GET /api/v1/shared/board/hearths]: each chosen hearth that holds a chosen

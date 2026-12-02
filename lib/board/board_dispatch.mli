@@ -466,19 +466,21 @@ val get_post_and_comments : reader:Board_access.reader ->
   (Board.post * Board.comment list, Board.board_error) Result.t
 
 val observe_post_and_comments : reader:Board_access.reader ->
+  choose:(Board.post -> bool) ->
   post_id:string ->
   (Board.post * Board.comments_observation, Board.board_read_error) Result.t
-(** A post [reader] can read and its comments, observed together under one
-    persistence lock and one state lock, so the comments are those of the post
-    that was read. A missing post and one [reader] cannot read both answer
-    [Read_post_not_found]; a posts source that did not load whole answers
-    [Read_source_unavailable] for every well-formed id, and a malformed id
-    answers [Read_invalid_id] before the source is asked. A comments
-    source that did not load whole does not fail the read: the observation
-    keeps the rows that loaded and says so in its [completeness].
+(** A post that [reader] can read and [choose] accepts, and its comments,
+    observed together under one persistence lock and one state lock, so the
+    comments are those of the post that was read. A missing post, one [reader]
+    cannot read and one [choose] refuses all answer [Read_post_not_found], and
+    the comments of the last two are not collected. A posts source that did not
+    load whole answers [Read_source_unavailable] for every well-formed id, and a
+    malformed id answers [Read_invalid_id] before the source is asked. A
+    comments source that did not load whole does not fail the read: the
+    observation keeps the rows that loaded and says so in its [completeness].
     {!get_post_and_comments} turns that into an error before the caller has
     seen the post, which lets the status tell a post that exists from one that
-    does not. *)
+    does not. [choose] runs under both locks and must not call the Board. *)
 
 val comment_intake : Board.post -> Board.comment_intake
 (** {!Board.comment_intake} on the live store, for a post the caller already
@@ -495,11 +497,13 @@ val find_attachment_listing :
   choose:(Board.post -> bool) ->
   attachment_id:string ->
   (attachment_listing option, Board.board_read_error) Result.t
-(** A post that [reader] can read, that [choose] accepts and that lists
-    [attachment_id] in its [attachment_ids], or else a comment on such a post
-    that lists it. A listing that is found is returned, also from a source that
-    did not load whole. [Ok None] only when the posts and comments sources are
-    both complete: with nothing found and one of them incomplete the answer is
+(** The first post that [reader] can read, that [choose] accepts and that lists
+    [attachment_id] in its [attachment_ids], or comment on such a post that
+    lists it. Only such posts are searched: the attachment ids of a post that
+    is not shown, and of the comments on it, are not looked at. A listing that
+    is found is returned, also from a source that did not load whole. [Ok None]
+    only when the posts and comments sources are both complete: with nothing
+    found and one of them incomplete the answer is
     [Error (Read_source_unavailable _)], since a row that did not load could
     list it. The persistence lock and then the state lock are taken once each,
     and the search stops at the first listing found; nothing is sorted.

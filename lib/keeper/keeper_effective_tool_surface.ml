@@ -184,11 +184,13 @@ let project
       then []
       else
         match
-          ( readable_instruction_skills
-          , Keeper_capability_surface.skill_available_list capability_surface )
+          Keeper_instruction_skill.listing
+            ~available_list:
+              (Keeper_capability_surface.skill_available_list capability_surface)
+            readable_instruction_skills
         with
-        | [], (Some _ | None) -> []
-        | (_ :: _ as skills), Some available_list ->
+        | Ok None -> []
+        | Ok (Some (available_list, skills)) ->
           let schema_tool =
             Keeper_instruction_skill.instruction_skill_schema_tool
               ~available_list
@@ -196,7 +198,7 @@ let project
           in
           [ Result.map (fun (tool : Agent_core.Tool.t) ->
               { name = tool.schema.name; origin = Instruction_skill }, tool) schema_tool ]
-        | _ :: _, None -> [ Error Keeper_instruction_skill.available_list_missing ]
+        | Error error -> [ Error error ]
     in
     let* rows =
       collect_rows (descriptor_rows descriptors @ instruction_rows)

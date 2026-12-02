@@ -69,7 +69,6 @@ module For_testing : sig
     -> ?hitl_resolutions:Keeper_hitl_resolution_batch.t
     -> ?on_gate_deferred:(string -> unit)
     -> ?capability_surface:Keeper_capability_surface.t
-    -> ?skill_catalog:Keeper_skill_catalog.t
     -> ?turn_ctx_cell:Keeper_tool_call_log.turn_ctx_cell
     -> ?execution_scope:Keeper_execution_scope_id.t
     -> unit
@@ -82,7 +81,6 @@ module For_testing : sig
          Keeper_publication_recovery_availability.turn_context
     -> ctx_snapshot:Keeper_types.working_context
     -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
-    -> ?skill_catalog:Keeper_skill_catalog.t
     -> ?turn_ctx_cell:Keeper_tool_call_log.turn_ctx_cell
     -> unit
     -> Agent_core.Tool.t list
@@ -94,7 +92,6 @@ module For_testing : sig
          Keeper_publication_recovery_availability.turn_context
     -> ctx_snapshot:Keeper_types.working_context
     -> descriptors:Keeper_tool_descriptor.t list
-    -> ?skill_catalog:Keeper_skill_catalog.t
     -> unit
     -> Agent_core.Tool.t list
   (** Test seam for a closed per-turn descriptor set. Production obtains the

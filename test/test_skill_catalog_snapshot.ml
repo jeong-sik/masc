@@ -245,6 +245,26 @@ let test_the_tui_reads_the_shadows_this_snapshot_writes () =
     wire_shadows;
   check int "the fixture carries one shadow" 1 (List.length wire_shadows)
 
+(* GET /api/v1/skills reports the list shape the workspace runs with. *)
+let test_public_projection_reports_the_available_list () =
+  let reported skills_lines =
+    let config =
+      parse_config
+        (config_text ~skills_lines (source_row ~id:"only" ~path:"skills"))
+    in
+    configured_snapshot ~config (scans ~base_path:"/workspace" config [ [] ])
+    |> Snapshot.to_public_yojson
+    |> fun public ->
+    let open Yojson.Safe.Util in
+    public |> member "config" |> member "available_list" |> to_string
+  in
+  check string "an absent key reports names" "names" (reported "");
+  check string
+    "names-and-descriptions is reported as written"
+    "names-and-descriptions"
+    (reported "available-list = \"names-and-descriptions\"\n")
+;;
+
 let test_reversing_sources_reverses_winner () =
   let reversed_sources =
     source_row ~id:"second" ~path:"second-skills"
@@ -680,6 +700,8 @@ let () =
             test_precedence_and_exact_identity
         ; test_case "the TUI reads the shadows this snapshot writes" `Quick
             test_the_tui_reads_the_shadows_this_snapshot_writes
+        ; test_case "public projection reports the available list" `Quick
+            test_public_projection_reports_the_available_list
         ; test_case "reversed source order" `Quick
             test_reversing_sources_reverses_winner
         ; test_case "scan order cannot override config" `Quick

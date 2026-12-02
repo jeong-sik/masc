@@ -11,7 +11,7 @@ name = "identity"
 type = "object"
 required = true
 additional_properties = false
-description = "The Skill to read. `name` is one row of the Available list."
+description = "The Skill to read. `name` is a name in the Available list."
 
 # source_id and package_id are optional. A Keeper's list holds a name once
 # unless a Task pins another source or revision of it; the handler refuses a

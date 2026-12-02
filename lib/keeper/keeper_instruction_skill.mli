@@ -46,6 +46,15 @@ val available_list_missing : Tool_bridge.schema_error
 (** Skills are listed but the turn's Skill snapshot has no accepted [[skills]]
     table to say how to list them. *)
 
+val listing
+  :  available_list:Skill_source_config.available_list option
+  -> instruction_skill list
+  -> ( (Skill_source_config.available_list * instruction_skill list) option
+     , Tool_bridge.schema_error )
+     result
+(** The Available list a turn shows: [None] when it carries no Skill. Skills
+    without a list setting are [available_list_missing], never a default. *)
+
 val instruction_skill_schema_tool
   :  available_list:Skill_source_config.available_list
   -> instruction_skills:instruction_skill list

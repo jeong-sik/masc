@@ -245,7 +245,6 @@ let make_tool_bundle_for_descriptors_with_policy
       ?gate_context
       ?(hitl_resolutions = Keeper_hitl_resolution_batch.empty)
       ?on_gate_deferred
-      ?(skill_catalog = Keeper_skill_catalog.empty)
       ?(identity_surface : Keeper_tools_agent_core.attached_surface option)
       ?on_inline_receipt_committed
       ?turn_ctx_cell
@@ -319,19 +318,22 @@ let make_tool_bundle_for_descriptors_with_policy
       (descriptor, schema) :: rest
   in
   let* validated_descriptors = validate_descriptors descriptors in
+  (* The Skill catalog and the list setting come from the same frozen surface. *)
+  let skill_catalog =
+    match capability_surface with
+    | Some surface -> Keeper_capability_surface.skill_catalog surface
+    | None -> Keeper_skill_catalog.empty
+  in
   let instruction_skills =
     Keeper_instruction_skill.instruction_skills_of_catalog skill_catalog
   in
   (* How the Available list prints a row comes from the turn's frozen Skill
      snapshot. Skills without that setting are an error, never a default. *)
   let* listed_instruction_skills =
-    match
-      ( instruction_skills
-      , Option.bind capability_surface Keeper_capability_surface.skill_available_list )
-    with
-    | [], (Some _ | None) -> Ok None
-    | (_ :: _ as skills), Some available_list -> Ok (Some (available_list, skills))
-    | _ :: _, None -> Error Keeper_instruction_skill.available_list_missing
+    Keeper_instruction_skill.listing
+      ~available_list:
+        (Option.bind capability_surface Keeper_capability_surface.skill_available_list)
+      instruction_skills
   in
   let* () =
     match listed_instruction_skills with
@@ -1115,7 +1117,6 @@ let make_tool_bundle_for_capability_surface
     ?gate_context
     ?hitl_resolutions
     ?on_gate_deferred
-    ~skill_catalog:(Keeper_capability_surface.skill_catalog capability_surface)
     ?identity_surface
     ?on_inline_receipt_committed
     ?turn_ctx_cell
@@ -1139,7 +1140,6 @@ module For_testing = struct
         ?hitl_resolutions
         ?on_gate_deferred
         ?capability_surface
-        ?skill_catalog
         ?turn_ctx_cell
         ?execution_scope
         ()
@@ -1158,7 +1158,6 @@ module For_testing = struct
       ?gate_context
       ?hitl_resolutions
       ?on_gate_deferred
-      ?skill_catalog
       ?turn_ctx_cell
       ?execution_scope
       ()
@@ -1171,7 +1170,6 @@ module For_testing = struct
         ~publication_recovery
         ~ctx_snapshot
         ?clock
-        ?skill_catalog
         ?turn_ctx_cell
         ()
     =
@@ -1181,7 +1179,6 @@ module For_testing = struct
        ~publication_recovery
        ~ctx_snapshot
        ?clock
-       ?skill_catalog
        ?turn_ctx_cell
        ())
       .tools
@@ -1193,7 +1190,6 @@ module For_testing = struct
         ~publication_recovery
         ~ctx_snapshot
         ~descriptors
-        ?skill_catalog
         ()
     =
     (make_tool_bundle_for_descriptors_with_policy
@@ -1202,7 +1198,6 @@ module For_testing = struct
        ~publication_recovery
        ~ctx_snapshot
        ~descriptors
-       ?skill_catalog
        () |> Result.get_ok)
       .tools
   ;;

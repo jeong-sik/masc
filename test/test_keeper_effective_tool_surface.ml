@@ -505,6 +505,37 @@ let test_available_list_reaches_the_tool_surface () =
     (names_only.tool_surface_sha256 <> with_descriptions.tool_surface_sha256)
 ;;
 
+(* Skills are listed only with a list setting from the same frozen snapshot;
+   Skills without one are an error, never a default. *)
+let test_listing_needs_the_setting () =
+  let snapshot = skill_snapshot () in
+  let rows = instruction_entries snapshot [ reference_by_name snapshot "guide" ] in
+  check bool "no Skill and no setting lists nothing" true
+    (match Keeper_instruction_skill.listing ~available_list:None [] with
+     | Ok None -> true
+     | Ok (Some _) | Error _ -> false);
+  check bool "no Skill with a setting lists nothing" true
+    (match
+       Keeper_instruction_skill.listing
+         ~available_list:(Some Skill_source_config.Names)
+         []
+     with
+     | Ok None -> true
+     | Ok (Some _) | Error _ -> false);
+  check bool "Skills with a setting are listed in that shape" true
+    (match
+       Keeper_instruction_skill.listing
+         ~available_list:(Some Skill_source_config.Names_and_descriptions)
+         rows
+     with
+     | Ok (Some (Skill_source_config.Names_and_descriptions, listed)) -> listed == rows
+     | Ok (Some (Skill_source_config.Names, _)) | Ok None | Error _ -> false);
+  check bool "Skills without a setting are the missing-setting error" true
+    (match Keeper_instruction_skill.listing ~available_list:None rows with
+     | Error error -> error = Keeper_instruction_skill.available_list_missing
+     | Ok _ -> false)
+;;
+
 let test_available_list_row_shape () =
   let snapshot = skill_snapshot () in
   let rows = instruction_entries snapshot [ reference_by_name snapshot "guide" ] in
@@ -1148,6 +1179,7 @@ let () =
         ; test_case "available list reaches the tool surface" `Quick
             test_available_list_reaches_the_tool_surface
         ; test_case "available list row shape" `Quick test_available_list_row_shape
+        ; test_case "listing needs the setting" `Quick test_listing_needs_the_setting
         ; test_case "turn admission uses dedicated instruction reader" `Quick
             test_turn_admission_uses_dedicated_instruction_reader
         ; test_case "turn admission covers held tasks beyond the current one" `Quick

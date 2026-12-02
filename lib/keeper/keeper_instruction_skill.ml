@@ -147,6 +147,13 @@ let available_list_missing =
     }
 ;;
 
+let listing ~available_list skills =
+  match skills, available_list with
+  | [], (Some _ | None) -> Ok None
+  | _ :: _, Some available_list -> Ok (Some (available_list, skills))
+  | _ :: _, None -> Error available_list_missing
+;;
+
 let instruction_skill_schema_tool
       ~available_list
       ~(instruction_skills : instruction_skill list)

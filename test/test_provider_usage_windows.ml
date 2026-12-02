@@ -991,6 +991,36 @@ let test_kimi_booster_wallet () =
   check (list string) "an empty wallet or another balance type adds no credit" []
     (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"
        {|{"limits":[],"booster_wallet":{"balance":{"type":"SUBSCRIPTION"}}}|});
+  let latest_seq () =
+    match Log.Ring.recent ~limit:1 () with
+    | entry :: _ -> entry.Log.Ring.seq
+    | [] -> -1
+  in
+  let has_booster_warn since_seq =
+    Log.Ring.recent ~limit:Log.Ring.capacity ~since_seq ()
+    |> List.exists (fun (entry : Log.Ring.entry) ->
+      String_util.contains_substring entry.message "Kimi booster wallet not read")
+  in
+  let before_omitted = latest_seq () in
+  check (list string) "proto3-omitted zero BOOSTER amount adds no credit and no warning" []
+    (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"
+       {|{"limits":[],"booster_wallet":{"balance":{"type":"BOOSTER","unit":"UNIT_CURRENCY"}}}|});
+  check bool "no warning logged when BOOSTER amount is omitted with zero amountLeft" false
+    (has_booster_warn before_omitted);
+  let before_contradiction = latest_seq () in
+  check (list string) "missing amount with positive amountLeft warns and keeps plan window"
+    [ "limit=- label \"usage (provider resetTime)\" fraction 0.15 resets=1790763016 role=gates" ]
+    (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"
+       {|{"limits":[],"usage":{"limit":"100","used":"15","remaining":"85","resetTime":"2026-09-30T10:10:16.485718Z"},"booster_wallet":{"balance":{"type":"BOOSTER","amountLeft":"100","unit":"UNIT_CURRENCY"}}}|});
+  check bool "warning logged when amountLeft is positive but amount is missing" true
+    (has_booster_warn before_contradiction);
+  let before_zero_contradiction = latest_seq () in
+  check (list string) "zero amount with positive amountLeft warns and keeps plan window"
+    [ "limit=- label \"usage (provider resetTime)\" fraction 0.15 resets=1790763016 role=gates" ]
+    (decoded_windows Usage.decode_kimi_coding_usages ~source:"kimi_coding.usages"
+       {|{"limits":[],"usage":{"limit":"100","used":"15","remaining":"85","resetTime":"2026-09-30T10:10:16.485718Z"},"booster_wallet":{"balance":{"type":"BOOSTER","amount":"0","amountLeft":"100","unit":"UNIT_CURRENCY"}}}|});
+  check bool "warning logged when amountLeft is positive but amount is zero" true
+    (has_booster_warn before_zero_contradiction);
   List.iter
     (fun (name, wallet) ->
       check (list string) name

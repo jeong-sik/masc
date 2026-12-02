@@ -19974,8 +19974,9 @@ let test_active_turn_preview_visibility_and_queued_followup () =
   Alcotest.(check bool) "Esc closes orphaned Inline_action overlay" true
     (Option.is_none m_escaped.nav.overlay)
 
-(* The TUI shows host storage from the Infra sandbox read: a host disk change
-   reads it again on Infra and only marks it stale elsewhere. *)
+(* The TUI draws host storage from the sandbox list on every screen, so a
+   host disk change reads the list on any screen; a sandbox change reads it
+   only on Infra. Keeper sandbox details carry no disk. *)
 let test_host_disk_rereads_infra_sandboxes () =
   let initial = Model.initial ~auth_session:Rbac.admin_session () in
   let base, _ =

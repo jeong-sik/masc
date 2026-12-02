@@ -183,15 +183,22 @@ let project
       if not masc_enabled
       then []
       else
-        match readable_instruction_skills with
-        | [] -> []
-        | skills ->
+        match
+          Keeper_instruction_skill.listing
+            ~available_list:
+              (Keeper_capability_surface.skill_available_list capability_surface)
+            readable_instruction_skills
+        with
+        | Ok None -> []
+        | Ok (Some (available_list, skills)) ->
           let schema_tool =
             Keeper_instruction_skill.instruction_skill_schema_tool
+              ~available_list
               ~instruction_skills:skills
           in
           [ Result.map (fun (tool : Agent_core.Tool.t) ->
               { name = tool.schema.name; origin = Instruction_skill }, tool) schema_tool ]
+        | Error error -> [ Error error ]
     in
     let* rows =
       collect_rows (descriptor_rows descriptors @ instruction_rows)

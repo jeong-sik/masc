@@ -22,8 +22,14 @@ type source = private
   ; access : access
   }
 
+type available_list =
+  | Names
+  | Names_and_descriptions
+(** What one row of the [keeper_skill] Available list carries. *)
+
 type t = private
   { resource_read_max_bytes : resource_read_max_bytes option
+  ; available_list : available_list
   ; sources : source list
   }
 
@@ -60,6 +66,8 @@ type diagnostic =
   | Toml_syntax of string
   | Missing_resource_read_policy
   | Unexpected_skill_field of string
+  | Invalid_available_list_type of value_kind
+  | Unsupported_available_list of string
   | Invalid_sources_type of value_kind
   | Invalid_source_entry_type of
       { index : int
@@ -137,6 +145,8 @@ val read_only_absolute_source :
 val append_sources : t -> source list -> (t, diagnostic list) result
 (** Preserve source order and the configured read policy. Package sources
     require a [skills] policy; absent policies and duplicate IDs are errors. *)
+val available_list_to_string : available_list -> string
+(** The spelling [runtime.toml] uses: ["names"], ["names-and-descriptions"]. *)
 val to_yojson : t -> Yojson.Safe.t
 (** Canonical Skill-only projection used for configuration revisions and
     observation. Source order is preserved. *)

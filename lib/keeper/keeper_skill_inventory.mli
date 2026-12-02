@@ -38,6 +38,9 @@ type t
 val of_prepared : Keeper_skill_catalog.prepared -> t
 val of_snapshot : ?descriptors:Keeper_tool_descriptor.t list -> Skill_catalog_snapshot.t -> t
 val snapshot_revision : t -> Skill_catalog_snapshot.snapshot_revision
+val available_list : t -> Skill_source_config.available_list option
+(** The row shape this snapshot's [[skills]] table chose. [None] when the
+    table was rejected or unreadable; such a snapshot holds no Skill. *)
 val items : t -> skill_inventory_item list
 val exact_absence_proven : t -> Skill_reference.t -> bool
 val changed_reference_proven : t -> Skill_reference.t -> bool

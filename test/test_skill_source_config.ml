@@ -322,6 +322,94 @@ let test_projection_names_policy () =
   | _ -> fail "Skill source projection was not an object"
 ;;
 
+let available_list_testable =
+  testable
+    (fun formatter value -> Format.pp_print_string formatter (available_list_to_string value))
+    ( = )
+;;
+
+(* The key sits directly under [skills], above the first source table. *)
+let with_available_list line = "[skills]\n" ^ line ^ source ""
+
+let test_available_list_values () =
+  check
+    available_list_testable
+    "no [skills] table lists names"
+    Names
+    (parse_exn "[runtime]\ndefault = \"provider.model\"\n").available_list;
+  check
+    available_list_testable
+    "absent key lists names"
+    Names
+    (parse_exn (with_available_list "")).available_list;
+  check
+    available_list_testable
+    "names"
+    Names
+    (parse_exn (with_available_list "available-list = \"names\"\n")).available_list;
+  check
+    available_list_testable
+    "names-and-descriptions"
+    Names_and_descriptions
+    (parse_exn (with_available_list "available-list = \"names-and-descriptions\"\n"))
+      .available_list
+;;
+
+let test_available_list_rejections () =
+  expect_error
+    (with_available_list "available-list = \"name\"\n")
+    (function
+      | Unsupported_available_list "name" -> true
+      | _ -> false);
+  expect_error
+    (with_available_list "available-list = true\n")
+    (function
+      | Invalid_available_list_type Boolean -> true
+      | _ -> false);
+  expect_error
+    (with_available_list "available_list = \"names\"\n")
+    (function
+      | Unexpected_skill_field "available_list" -> true
+      | _ -> false);
+  (* Below a [[skills.sources]] line TOML reads the key as that source's field. *)
+  expect_error
+    (configured (source "available-list = \"names\"\n"))
+    (function
+      | Unexpected_source_field { index = 0; field = "available-list" } -> true
+      | _ -> false);
+  check
+    string
+    "the refusal names the values to write"
+    "skills.available-list is unsupported: \"name\" (use \"names\" or \"names-and-descriptions\")"
+    (diagnostic_to_string (Unsupported_available_list "name"))
+;;
+
+let projected_available_list text =
+  match to_yojson (parse_exn text) with
+  | `Assoc fields ->
+    (match List.assoc_opt "available_list" fields with
+     | Some (`String value) -> value
+     | _ -> fail "available_list projection was not a string")
+  | _ -> fail "Skill source projection was not an object"
+;;
+
+(* The projection feeds the config revision. A value missing from it would
+   leave a changed setting at the same revision, and the publish would say
+   Unchanged. *)
+let test_projection_available_list () =
+  check
+    string
+    "names"
+    "names"
+    (projected_available_list (with_available_list "available-list = \"names\"\n"));
+  check
+    string
+    "names-and-descriptions"
+    "names-and-descriptions"
+    (projected_available_list
+       (with_available_list "available-list = \"names-and-descriptions\"\n"))
+;;
+
 let () =
   run
     "skill_source_config"
@@ -340,6 +428,9 @@ let () =
         ; test_case "invalid anchor inputs" `Quick test_invalid_anchor_inputs_are_visible
         ; test_case "seed declares sources" `Quick test_seed_declares_sources
         ; test_case "projection names policy" `Quick test_projection_names_policy
+        ; test_case "available list values" `Quick test_available_list_values
+        ; test_case "available list rejections" `Quick test_available_list_rejections
+        ; test_case "projection available list" `Quick test_projection_available_list
         ] )
     ]
 ;;

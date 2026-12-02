@@ -112,7 +112,8 @@ Task Skill도 실행 projection과 prompt에서 unavailable이며 admission 전�
 - 설정에만 있는 이름은 `Configured_skill_name_unavailable`로 남기며 다른 Skill은 막지 않는다.
 - `keeper_skill` 도구 하나가 표면에 오른다(`make_instruction_skill_tool`,
   `keeper_instruction_skill.ml`). 본문은 이 도구가 서빙한다(#30635 이후
-  파일시스템 프로비저닝 불필요).
+  파일시스템 프로비저닝 불필요). 도구 설명의 Available 목록은 행마다 이름을 싣고,
+  `[skills] available-list`가 `"names-and-descriptions"`일 때만 설명을 덧붙인다(4절).
 
 #### 턴 준비 재사용과 준비 단계 관측
 
@@ -207,5 +208,8 @@ Keeper별 effective tool surface에는 전체 schema 바이트와 그중 Skill �
 
 파일 위치와 우선순위는 `<base>/.masc/config/runtime.toml`의
 `[[skills.sources]]`만이 정한다. source 수나 Skill 이름을 코드·문서에 고정하지 않는다.
+Available 목록의 행 모양(이름만, 또는 `이름: 설명`)은 같은 파일의 `[skills]
+available-list`가 정한다. 키가 없으면 이름만 싣고, 첫 `[[skills.sources]]` 앞에
+써야 한다.
 서버는 발행 snapshot revision을 API/effective surface에 투영하며, 새 배치 후에는
 `/health`의 `binary_commit`과 snapshot revision을 함께 확인한다.

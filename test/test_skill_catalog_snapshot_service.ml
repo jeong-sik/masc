@@ -182,6 +182,29 @@ let test_unchanged_and_workspace_isolation () =
     (snapshot first_publication != snapshot second_publication)
 ;;
 
+(* A saved change to [skills] available-list reaches Keepers only when the
+   refresh publishes. An [Unchanged] here would leave the old list in place. *)
+let test_available_list_change_is_published () =
+  with_workspace @@ fun base_path ->
+  let text value =
+    config
+      (Printf.sprintf "available-list = %S\n" value ^ source_row "skills" "skills")
+  in
+  ignore (refresh base_path (text "names"));
+  match refresh base_path (text "names-and-descriptions") with
+  | Service.Published published ->
+    (match Snapshot.config_state published with
+     | Snapshot.Configured { config; _ } ->
+       check
+         string
+         "the published snapshot carries the new value"
+         "names-and-descriptions"
+         (Skill_source_config.available_list_to_string config.available_list)
+     | Config_rejected _ | Config_unreadable _ ->
+       fail "available-list change was rejected")
+  | Unchanged _ | Workspace_retired -> fail "available-list change was not republished"
+;;
+
 let test_rejected_config_replaces_previous_snapshot () =
   with_workspace @@ fun base_path ->
   let valid = config (source_row "skills" "skills") in
@@ -366,6 +389,8 @@ let () =
             test_links_that_lead_to_no_directory_are_not_packages
         ; test_case "unchanged and workspace isolation" `Quick
             test_unchanged_and_workspace_isolation
+        ; test_case "available list change is published" `Quick
+            test_available_list_change_is_published
         ; test_case "rejected config replaces snapshot" `Quick
             test_rejected_config_replaces_previous_snapshot
         ; test_case "serialized latest refresh wins" `Quick

@@ -58,14 +58,23 @@ let on_one_line text =
   |> String.concat " "
 ;;
 
-let instruction_skill_description (instruction_skills : instruction_skill list) =
+let instruction_skill_row
+      ~(available_list : Skill_source_config.available_list)
+      (skill : instruction_skill)
+  =
+  let name = skill.reference.identity.name in
+  match available_list with
+  | Names -> name
+  | Names_and_descriptions -> Printf.sprintf "%s: %s" name (on_one_line skill.description)
+;;
+
+let instruction_skill_description
+      ~available_list
+      (instruction_skills : instruction_skill list)
+  =
   let listed =
     instruction_skills
-    |> List.map (fun (skill : instruction_skill) ->
-         Printf.sprintf
-           "%s: %s"
-           skill.reference.identity.name
-           (on_one_line skill.description))
+    |> List.map (instruction_skill_row ~available_list)
     |> String.concat "\n"
   in
   skill_tool_schema.description ^ "\n\nAvailable:\n" ^ listed
@@ -129,10 +138,29 @@ let selector_admits selector (skill : instruction_skill) =
        (Skill_reference.content_revision_to_string skill.reference.content_revision)
 ;;
 
-let instruction_skill_schema_tool ~(instruction_skills : instruction_skill list) =
+let available_list_missing =
+  Tool_bridge.Invalid_tool_schema
+    { name = skill_tool_name
+    ; detail =
+        "Skills are listed but the turn's Skill snapshot has no accepted [skills] \
+         table to say how to list them"
+    }
+;;
+
+let listing ~available_list skills =
+  match skills, available_list with
+  | [], (Some _ | None) -> Ok None
+  | _ :: _, Some available_list -> Ok (Some (available_list, skills))
+  | _ :: _, None -> Error available_list_missing
+;;
+
+let instruction_skill_schema_tool
+      ~available_list
+      ~(instruction_skills : instruction_skill list)
+  =
   Tool_bridge.agent_core_tool_of_masc_with_execution_env
     ~name:skill_tool_name
-    ~description:(instruction_skill_description instruction_skills)
+    ~description:(instruction_skill_description ~available_list instruction_skills)
     ~input_schema:skill_reference_input_schema
     (fun _ _ -> invalid_arg "schema-only instruction Skill tool cannot execute")
 ;;
@@ -243,11 +271,12 @@ let make_instruction_skill_tool
       ?keeper_name
       ?assess_applicability
       ?on_result
+      ~available_list
       ~instruction_skills
       ()
   =
   let name = skill_tool_name in
-  let description = instruction_skill_description instruction_skills in
+  let description = instruction_skill_description ~available_list instruction_skills in
   let observe handler execution_env input =
     let result = handler execution_env input in
     Tool_dispatch.run_dispatch_observers Dispatch_outcome.Handled (Some result);

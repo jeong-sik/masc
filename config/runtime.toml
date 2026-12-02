@@ -54,6 +54,13 @@ https_port = 8938
 # a preview. An older runtime.toml that still sets resource-read-max-bytes
 # logs a WARN and the key is ignored; the next version refuses it (#39284).
 
+# What one row of the keeper_skill Available list carries: "names", or
+# "names-and-descriptions". A Keeper reads a description through
+# keeper_capability_search either way. Keep this line above the first
+# [[skills.sources]]: below one, TOML reads it as that source's field and the
+# whole [skills] table is refused.
+available-list = "names"
+
 # Skill sources are searched in this declared order. The runtime has no hidden
 # source roots; existing workspaces must add the sources they want explicitly.
 [[skills.sources]]

@@ -4,8 +4,10 @@ module Inventory = Masc.Keeper_skill_inventory
 module Snapshot = Skill_catalog_snapshot
 module Tool_descriptor = Masc.Keeper_tool_descriptor
 
-let config_text sources =
+(* [skills_lines] are written under [skills], above the first source table. *)
+let config_text ?(skills_lines = "") sources =
   "[skills]\nresource-read-max-bytes = 16384\n"
+  ^ skills_lines
   ^ sources
 ;;
 
@@ -92,6 +94,39 @@ kind = "literal"
 value = {}
 ```
 |}
+;;
+
+(* The row shape follows the [skills] table the snapshot froze; a table the
+   snapshot refused or could not read has none. *)
+let test_available_list_follows_the_config_state () =
+  let configured skills_lines =
+    let config =
+      parse_config
+        (config_text ~skills_lines (source_row ~id:"only" ~path:"skills"))
+    in
+    snapshot config [ [] ]
+  in
+  let available_list_of snapshot = Inventory.available_list (Inventory.of_snapshot snapshot) in
+  let shape = function
+    | Some value -> Skill_source_config.available_list_to_string value
+    | None -> "none"
+  in
+  check string "an absent key lists names" "names" (shape (available_list_of (configured "")));
+  check string
+    "names-and-descriptions"
+    "names-and-descriptions"
+    (shape
+       (available_list_of (configured "available-list = \"names-and-descriptions\"\n")));
+  check string
+    "a refused table has no setting"
+    "none"
+    (shape
+       (available_list_of
+          (Snapshot.config_rejected ~source_text:"not toml" ~diagnostics:[])));
+  check string
+    "an unreadable table has no setting"
+    "none"
+    (shape (available_list_of (Snapshot.config_unreadable ~detail:"disk gone")))
 ;;
 
 let valid_items inventory =
@@ -1112,7 +1147,9 @@ let () =
             test_duplicate_public_diagnostic_retains_first_directory
         ; test_case "Skill content revision changes surface digest" `Quick
             test_surface_digest_changes_with_skill_content_revision
-        
+        ; test_case "available list follows the config state" `Quick
+            test_available_list_follows_the_config_state
+
 ] )
     ]
 ;;

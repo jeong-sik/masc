@@ -137,11 +137,14 @@ let instruction_document =
   "---\nname: gate-instruction\ndescription: what the gate reads\n---\n\nbody\n"
 ;;
 
-let skill_snapshot_and_catalog ?(deferred = false) () =
+(* [skills_lines] are written under [skills], above the source table. *)
+let skill_snapshot_and_catalog ?(deferred = false) ?(skills_lines = "") () =
   let source_config =
     match
       Skill_source_config.parse_text
-        "[skills]\nresource-read-max-bytes = 16384\n[[skills.sources]]\nid = \"bundle-fixture\"\nanchor = \"base-path\"\npath = \"skills\"\naccess = \"read-only\"\n"
+        (Printf.sprintf
+           "[skills]\nresource-read-max-bytes = 16384\n%s[[skills.sources]]\nid = \"bundle-fixture\"\nanchor = \"base-path\"\npath = \"skills\"\naccess = \"read-only\"\n"
+           skills_lines)
     with
     | Ok config -> config
     | Error _ -> fail "bundle Skill source config was rejected"
@@ -296,6 +299,7 @@ let snapshot_reference snapshot name =
 let with_bundle_tools
       ?(agent_core = false)
       ?(deferred_compositions = false)
+      ?skills_lines
       ?(current_task_id = None)
       ?(tool_deny = [])
       ?(addon_exports = [])
@@ -322,7 +326,9 @@ let with_bundle_tools
          match Keeper_id.Task_id.of_string task_id with
          | Ok task_id -> task_id | Error detail -> fail detail) current_task_id in
        let meta = {meta with current_task_id} in
-       let skill_snapshot, skill_catalog = skill_snapshot_and_catalog ~deferred:deferred_compositions () in
+       let skill_snapshot, skill_catalog =
+         skill_snapshot_and_catalog ~deferred:deferred_compositions ?skills_lines ()
+       in
        let trace_id = meta.runtime.trace_id in
        let session_dir =
          Keeper_fs.keeper_session_dir
@@ -998,6 +1004,48 @@ let test_the_bundle_is_not_empty () =
 ;;
 
 
+(* The rows after the "Available:" line of a keeper_skill description. *)
+let available_rows description =
+  let rec after_header = function
+    | [] -> []
+    | "Available:" :: rows -> rows
+    | _ :: rest -> after_header rest
+  in
+  after_header (String.split_on_char '\n' description)
+;;
+
+(* The production bundle reads the row shape from the frozen capability
+   surface, which got it from the published Skill snapshot's [skills]
+   table. *)
+let check_listed_row ?skills_lines ~expected_row () =
+  with_bundle_tools ?skills_lines
+  @@ fun _config _meta _snapshot () _surface tools ->
+  match
+    List.find_opt
+      (fun (tool : Agent_core.Tool.t) ->
+         String.equal tool.schema.name Keeper_instruction_skill.skill_tool_name)
+      tools
+  with
+  | None -> fail "the instruction skill put no tool on the surface"
+  | Some tool ->
+    check bool
+      (Printf.sprintf "the list has the row %S" expected_row)
+      true
+      (List.mem expected_row (available_rows tool.schema.description))
+;;
+
+let test_the_skill_tool_lists_rows_as_the_workspace_chose () =
+  check_listed_row ~expected_row:"gate-instruction" ();
+  check_listed_row
+    ~skills_lines:"available-list = \"names\"\n"
+    ~expected_row:"gate-instruction"
+    ();
+  check_listed_row
+    ~skills_lines:"available-list = \"names-and-descriptions\"\n"
+    ~expected_row:"gate-instruction: what the gate reads"
+    ()
+;;
+
 (* The point of the tool is that a body reaches the keeper. A tool that is on
    the surface and classifiable but answers nothing would pass every other
    assertion here. *)
@@ -1243,6 +1291,8 @@ let () =
             test_tools_list_reads_the_supplied_capability_surface
         ; test_case "the skill tool serves the body" `Quick
             test_the_skill_tool_serves_the_body
+        ; test_case "the skill tool lists rows as the workspace chose" `Quick
+            test_the_skill_tool_lists_rows_as_the_workspace_chose
         ; test_case "a revisionless ask is taught the exact reference" `Quick
             test_a_revisionless_ask_is_taught_the_exact_reference
         

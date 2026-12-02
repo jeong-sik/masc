@@ -245,7 +245,6 @@ let make_tool_bundle_for_descriptors_with_policy
       ?gate_context
       ?(hitl_resolutions = Keeper_hitl_resolution_batch.empty)
       ?on_gate_deferred
-      ?(skill_catalog = Keeper_skill_catalog.empty)
       ?(identity_surface : Keeper_tools_agent_core.attached_surface option)
       ?on_inline_receipt_committed
       ?turn_ctx_cell
@@ -319,15 +318,30 @@ let make_tool_bundle_for_descriptors_with_policy
       (descriptor, schema) :: rest
   in
   let* validated_descriptors = validate_descriptors descriptors in
+  (* The Skill catalog and the list setting come from the same frozen surface. *)
+  let skill_catalog =
+    match capability_surface with
+    | Some surface -> Keeper_capability_surface.skill_catalog surface
+    | None -> Keeper_skill_catalog.empty
+  in
   let instruction_skills =
     Keeper_instruction_skill.instruction_skills_of_catalog skill_catalog
   in
+  (* How the Available list prints a row comes from the turn's frozen Skill
+     snapshot. Skills without that setting are an error, never a default. *)
+  let* listed_instruction_skills =
+    Keeper_instruction_skill.listing
+      ~available_list:
+        (Option.bind capability_surface Keeper_capability_surface.skill_available_list)
+      instruction_skills
+  in
   let* () =
-    match instruction_skills with
-    | [] -> Ok ()
-    | skills ->
+    match listed_instruction_skills with
+    | None -> Ok ()
+    | Some (available_list, skills) ->
       let+ _ =
         Keeper_instruction_skill.instruction_skill_schema_tool
+          ~available_list
           ~instruction_skills:skills
       in
       ()
@@ -725,13 +739,14 @@ let make_tool_bundle_for_descriptors_with_policy
     if not masc_tools_enabled
     then Ok []
     else
-      match instruction_skills with
-      | [] -> Ok []
-      | skills ->
+      match listed_instruction_skills with
+      | None -> Ok []
+      | Some (available_list, skills) ->
         let+ tool =
           Keeper_instruction_skill.make_instruction_skill_tool
             ~config
             ~keeper_name:meta.name
+            ~available_list
             ~instruction_skills:skills
             ()
         in
@@ -1102,7 +1117,6 @@ let make_tool_bundle_for_capability_surface
     ?gate_context
     ?hitl_resolutions
     ?on_gate_deferred
-    ~skill_catalog:(Keeper_capability_surface.skill_catalog capability_surface)
     ?identity_surface
     ?on_inline_receipt_committed
     ?turn_ctx_cell
@@ -1126,7 +1140,6 @@ module For_testing = struct
         ?hitl_resolutions
         ?on_gate_deferred
         ?capability_surface
-        ?skill_catalog
         ?turn_ctx_cell
         ?execution_scope
         ()
@@ -1145,7 +1158,6 @@ module For_testing = struct
       ?gate_context
       ?hitl_resolutions
       ?on_gate_deferred
-      ?skill_catalog
       ?turn_ctx_cell
       ?execution_scope
       ()
@@ -1158,7 +1170,6 @@ module For_testing = struct
         ~publication_recovery
         ~ctx_snapshot
         ?clock
-        ?skill_catalog
         ?turn_ctx_cell
         ()
     =
@@ -1168,7 +1179,6 @@ module For_testing = struct
        ~publication_recovery
        ~ctx_snapshot
        ?clock
-       ?skill_catalog
        ?turn_ctx_cell
        ())
       .tools
@@ -1180,7 +1190,6 @@ module For_testing = struct
         ~publication_recovery
         ~ctx_snapshot
         ~descriptors
-        ?skill_catalog
         ()
     =
     (make_tool_bundle_for_descriptors_with_policy
@@ -1189,7 +1198,6 @@ module For_testing = struct
        ~publication_recovery
        ~ctx_snapshot
        ~descriptors
-       ?skill_catalog
        () |> Result.get_ok)
       .tools
   ;;

@@ -4111,6 +4111,7 @@
   alcotest
   masc.skill_snapshot_service
   masc.skill_snapshot
+  masc.skill_config
   unix))
 
 (test

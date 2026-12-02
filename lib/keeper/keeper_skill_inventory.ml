@@ -95,6 +95,13 @@ let of_snapshot ?(descriptors = Keeper_tool_descriptor.all_descriptors ()) snaps
 ;;
 
 let snapshot_revision inventory = inventory.snapshot_revision
+
+let available_list inventory =
+  match Skill_catalog_snapshot.config_state inventory.snapshot with
+  | Configured { config; _ } -> Some config.available_list
+  | Config_rejected _ | Config_unreadable _ -> None
+;;
+
 let items inventory = inventory.items
 
 let exact_absence_proven inventory (reference : Skill_reference.t) =

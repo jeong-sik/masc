@@ -3,10 +3,16 @@ open Alcotest
 module Snapshot = Skill_catalog_snapshot
 module Reference = Skill_reference
 
-let config_text ?(runtime = "one") ?(resource_read_max_bytes = 16384) sources =
+let config_text
+      ?(runtime = "one")
+      ?(resource_read_max_bytes = 16384)
+      ?(skills_lines = "")
+      sources
+  =
   Printf.sprintf
-    "[skills]\nresource-read-max-bytes = %d\n%s\n[runtime]\ndefault = %S\n"
+    "[skills]\nresource-read-max-bytes = %d\n%s%s\n[runtime]\ndefault = %S\n"
     resource_read_max_bytes
+    skills_lines
     sources
     runtime
 ;;
@@ -239,6 +245,26 @@ let test_the_tui_reads_the_shadows_this_snapshot_writes () =
     wire_shadows;
   check int "the fixture carries one shadow" 1 (List.length wire_shadows)
 
+(* GET /api/v1/skills reports the list shape the workspace runs with. *)
+let test_public_projection_reports_the_available_list () =
+  let reported skills_lines =
+    let config =
+      parse_config
+        (config_text ~skills_lines (source_row ~id:"only" ~path:"skills"))
+    in
+    configured_snapshot ~config (scans ~base_path:"/workspace" config [ [] ])
+    |> Snapshot.to_public_yojson
+    |> fun public ->
+    let open Yojson.Safe.Util in
+    public |> member "config" |> member "available_list" |> to_string
+  in
+  check string "an absent key reports names" "names" (reported "");
+  check string
+    "names-and-descriptions is reported as written"
+    "names-and-descriptions"
+    (reported "available-list = \"names-and-descriptions\"\n")
+;;
+
 let test_reversing_sources_reverses_winner () =
   let reversed_sources =
     source_row ~id:"second" ~path:"second-skills"
@@ -358,7 +384,37 @@ let test_revisions_track_only_skill_truth () =
   check string "ignored resource bound keeps snapshot revision"
     (Snapshot.snapshot_revision_to_string (Snapshot.snapshot_revision first))
     (Snapshot.snapshot_revision_to_string
-       (Snapshot.snapshot_revision resource_bound_change))
+       (Snapshot.snapshot_revision resource_bound_change));
+  (* The available-list choice changes what a Keeper reads, so it moves the
+     config and snapshot revisions. The Skills are the same, so the catalog
+     revision stays. *)
+  let with_available_list value =
+    parse_config
+      (config_text
+         ~runtime:"provider.one"
+         ~skills_lines:(Printf.sprintf "available-list = %S\n" value)
+         sources)
+  in
+  let names = build (with_available_list "names") original in
+  let names_and_descriptions =
+    build (with_available_list "names-and-descriptions") original
+  in
+  check bool
+    "available-list changes the config revision"
+    true
+    (Snapshot.config_revision_to_string (Option.get (Snapshot.config_revision names))
+     <> Snapshot.config_revision_to_string
+          (Option.get (Snapshot.config_revision names_and_descriptions)));
+  check bool
+    "available-list changes the snapshot revision"
+    true
+    (Snapshot.snapshot_revision_to_string (Snapshot.snapshot_revision names)
+     <> Snapshot.snapshot_revision_to_string
+          (Snapshot.snapshot_revision names_and_descriptions));
+  check string
+    "available-list keeps the catalog revision"
+    (Snapshot.catalog_revision_to_string (Snapshot.catalog_revision names))
+    (Snapshot.catalog_revision_to_string (Snapshot.catalog_revision names_and_descriptions))
 ;;
 
 let test_exact_duplicate_is_rejected () =
@@ -644,6 +700,8 @@ let () =
             test_precedence_and_exact_identity
         ; test_case "the TUI reads the shadows this snapshot writes" `Quick
             test_the_tui_reads_the_shadows_this_snapshot_writes
+        ; test_case "public projection reports the available list" `Quick
+            test_public_projection_reports_the_available_list
         ; test_case "reversed source order" `Quick
             test_reversing_sources_reverses_winner
         ; test_case "scan order cannot override config" `Quick

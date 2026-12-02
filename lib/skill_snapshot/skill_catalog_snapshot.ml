@@ -689,6 +689,8 @@ let config_state_to_public_yojson = function
           | Some value ->
             `Int (Skill_source_config.resource_read_max_bytes_to_int value)
           | None -> `Null )
+      ; ( "available_list"
+        , `String (Skill_source_config.available_list_to_string config.available_list) )
       ]
   | Config_rejected { source_revision; diagnostics } ->
     `Assoc

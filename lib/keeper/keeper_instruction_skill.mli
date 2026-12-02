@@ -34,12 +34,30 @@ val instruction_skills_of_catalog : Keeper_skill_catalog.t -> instruction_skill 
 (** Extract readable instruction entries with their frozen exact references and
     resource roots from [skill_catalog]. *)
 
-val instruction_skill_description : instruction_skill list -> string
+val instruction_skill_description
+  :  available_list:Skill_source_config.available_list
+  -> instruction_skill list
+  -> string
 (** Render the progressive-disclosure [keeper_skill] tool description: one row
-    per carried Skill, its name and its one-line description. *)
+    per carried Skill. A row is the Skill's name, followed by its one-line
+    description when [available_list] is [Names_and_descriptions]. *)
+
+val available_list_missing : Tool_bridge.schema_error
+(** Skills are listed but the turn's Skill snapshot has no accepted [[skills]]
+    table to say how to list them. *)
+
+val listing
+  :  available_list:Skill_source_config.available_list option
+  -> instruction_skill list
+  -> ( (Skill_source_config.available_list * instruction_skill list) option
+     , Tool_bridge.schema_error )
+     result
+(** The Available list a turn shows: [None] when it carries no Skill. Skills
+    without a list setting are [available_list_missing], never a default. *)
 
 val instruction_skill_schema_tool
-  :  instruction_skills:instruction_skill list
+  :  available_list:Skill_source_config.available_list
+  -> instruction_skills:instruction_skill list
   -> (Agent_core.Tool.t, Tool_bridge.schema_error) result
 (** Handler-free [keeper_skill] schema tool with the exact same description and
     input schema as {!make_instruction_skill_tool}. *)
@@ -50,6 +68,7 @@ val make_instruction_skill_tool
   -> ?assess_applicability:
        (reference:Skill_reference.t -> body:string -> Typesafeai_skill_applicability.t)
   -> ?on_result:(input:Yojson.Safe.t -> Tool_result.result -> unit)
+  -> available_list:Skill_source_config.available_list
   -> instruction_skills:instruction_skill list
   -> unit
   -> (Agent_core.Tool.t, Tool_bridge.schema_error) result

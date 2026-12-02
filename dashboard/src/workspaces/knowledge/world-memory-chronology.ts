@@ -14,14 +14,13 @@ type ChronicleKind = WorldMemoryChronicleEvent['kind']
 export type WorldMemoryChronologyView = 'list' | 'lanes' | 'slices'
 
 export interface WorldMemoryChronologySelection {
-  readonly key: string
-  readonly sequence: number | null
-  readonly window: TimeWindow | null
+  readonly event: WorldMemoryChronicleEvent
+  readonly snapshot: WorldDiffViewModel | null
 }
 
 interface ChronologyProps {
   readonly chronology: WorldMemoryChronologyData | null
-  readonly historyCoverage?: WorldDiffViewModel['historyCoverage']
+  readonly diff: WorldDiffViewModel | null
   readonly window: TimeWindow
   readonly onWindowChange: (window: TimeWindow) => void
   readonly status: 'loading' | 'failed' | 'unavailable' | 'ready'
@@ -238,7 +237,7 @@ export function WorldMemoryHistoryCoverage({ coverage }: {
 }
 
 export function WorldMemoryChronology({
-  chronology, historyCoverage, window, onWindowChange, status, onOpenEventClaim, view, onViewChange,
+  chronology, diff, window, onWindowChange, status, onOpenEventClaim, view, onViewChange,
   selectedChange, selectedClaimId, onSelectEvent,
 }: ChronologyProps) {
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
@@ -265,13 +264,15 @@ export function WorldMemoryChronology({
   const end = Math.min(start + PAGE_SIZE, matches.length)
   const days = useMemo(() => view === 'list' ? groupDays(matches.slice(start, end)) : [], [matches, start, end, view])
   const axis = useMemo(() => chronology && view === 'list' ? buildAxis(chronology, matches) : null, [chronology, matches, view])
-  const exactKey = selectedChange && (selectedChange.window === null || selectedChange.window === window)
-    ? selectedChange.key
-    : null
-  const selectedEvent = selectedChange ? matches.find((event) => event.key === exactKey) : (selectedClaimId === null ? undefined : (
-    matches.find((event) => event.currentClaimId === selectedClaimId && event.claimLabel !== null)
+  const selectedRecord = selectedChange?.event
+  // Row-index keys only identify records within the response that contained them.
+  const exactEvent = selectedRecord && (selectedRecord.seq !== null || selectedChange?.snapshot === diff)
+    ? matches.find((event) => event.key === selectedRecord.key && event.factId === selectedRecord.factId
+      && event.timestampSec === selectedRecord.timestampSec)
+    : undefined
+  const selectedEvent = selectedRecord || selectedClaimId === null ? exactEvent
+    : matches.find((event) => event.currentClaimId === selectedClaimId && event.claimLabel !== null)
       ?? matches.find((event) => event.currentClaimId === selectedClaimId)
-  ))
   const showSelectedDetail = selectedEvent && (view !== 'list' || !days.some((day) => day.events.includes(selectedEvent)))
   const detailTitle = selectedChange ? '선택한 변경' : '선택한 기억의 관련 변경'
   const filteredChronology = useMemo(() => chronology && { ...chronology, events: matches }, [chronology, matches])
@@ -295,12 +296,12 @@ export function WorldMemoryChronology({
         <${WorldMemoryPeriodPicker} window=${window} onWindowChange=${changeWindow} />
       </header>
 
-      ${status === 'ready' && html`<${WorldMemoryHistoryCoverage} coverage=${historyCoverage} />`}
+      ${status === 'ready' && html`<${WorldMemoryHistoryCoverage} coverage=${diff?.historyCoverage} />`}
       ${status === 'loading' && html`<p class="wc-empty" role="status">변경 기록을 불러오는 중입니다.</p>`}
       ${status === 'failed' && html`<p class="wc-empty" role="status">변경 기록을 불러오지 못했습니다.</p>`}
       ${status === 'unavailable' && html`<p class="wc-empty" role="status">변경 기록을 확인할 수 없습니다.</p>`}
-      ${status === 'ready' && selectedChange && !selectedEvent && html`
-        <p class="wc-coverage" role="status">선택한 변경${selectedChange.sequence === null ? '' : ` (r${NUMBER.format(selectedChange.sequence)})`}이 현재 조회 결과에 없습니다.</p>
+      ${status === 'ready' && selectedRecord && !selectedEvent && html`
+        <p class="wc-coverage" role="status">선택한 변경${selectedRecord.seq === null ? '' : ` (r${NUMBER.format(selectedRecord.seq)})`}이 현재 조회 결과에 없습니다.</p>
       `}
       ${status === 'ready' && (events.length === 0
         ? html`<p class="wc-empty" role="status">이 기간에 기록된 변경이 없습니다.</p>`

@@ -156,8 +156,11 @@ ln -sf "$PWD/_build/default/bin/masc_tui.exe" ~/.local/bin/masc-tui
 
 대신 `scripts/install-local-build.sh`를 쓰면 `masc`, `masc-tui`와
 배포 사전점검 도구를 한 번에 빌드해 `~/.local/bin`에 복사합니다.
-`make build`가 만든 dashboard bundle 은 그 옆 `~/.local/bin/assets/dashboard`에
-두므로, 그 `masc`로 띄운 workspace 는 모두 같은 bundle 을 읽습니다.
+pnpm이나 Corepack이 있으면 같은 체크아웃 소스 신원(clean 커밋 또는 로컬 수정 상태)의
+Dashboard bundle도 함께 준비해 `~/.local/bin/assets/dashboard`에 두므로, 그 `masc`로
+띄운 workspace 는 모두 같은 bundle 을 읽습니다. `--skip-build`를 쓸 때는 서버와
+Dashboard를 같은 체크아웃 상태에서 먼저 빌드해야 하며, 체크아웃과 설치 경로 양쪽에
+bundle이 없으면 바이너리만 설치할 수 있습니다.
 `eval "$(opam env)"`를 적용한 셸에서 실행하세요. 업데이트로 `masc.opam.locked`가
 바뀌었다면 같은 스위치에서 `opam install ./masc.opam --deps-only --locked`를
 다시 실행한 뒤 빌드하세요. 새 작업 공간은 경로를 명시합니다.
@@ -169,7 +172,7 @@ scripts/install-local-build.sh --base-path "$HOME/MASC"
 
 설치하는 동안 다른 세션이 체크아웃을 pull 하거나 고친다면 `--from` 으로 커밋을 지정합니다.
 그 커밋을 detached worktree `.worktrees/deploy` 에서 빌드해 설치합니다.
-이 worktree 는 `--from` 만 옮기므로, 서버와 게스트 exec shim 이 같은 소스에서 나옵니다.
+이 worktree 는 `--from` 만 옮기므로, 서버, Dashboard와 게스트 exec shim 이 모두 선택한 커밋에서 나옵니다.
 
 ```bash
 git fetch origin main && scripts/install-local-build.sh --from origin/main

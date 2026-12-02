@@ -323,13 +323,57 @@ let dashboard_asset_root () =
 
 type bundle_freshness =
   | Fresh
-  | Mismatched of { dashboard_commit : string; binary_commit : string }
+  | Mismatched of
+      { dashboard_commit : string
+      ; binary_commit : string
+      ; dashboard_source_identity : string
+      ; binary_source_identity : string
+      }
   | Unknown_identity
+
+let has_duplicate_keys fields =
+  let rec loop seen = function
+    | [] -> false
+    | (k, _) :: rest ->
+      if List.mem k seen then true else loop (k :: seen) rest
+  in
+  loop [] fields
+;;
+
+let parse_dashboard_source_identity body =
+  try
+    match Yojson.Safe.from_string body with
+    | `Assoc fields when not (has_duplicate_keys fields) ->
+      (match List.assoc_opt "schema" fields with
+       | Some (`String "masc.dashboard-build.v1") ->
+         let source_commit = List.assoc_opt "source_commit" fields in
+         let source_identity = List.assoc_opt "source_identity" fields in
+         (match source_identity with
+          | Some (`String raw) ->
+            (match Source_identity.of_string raw with
+             | Some ({ Source_identity.commit; state = Clean } as id) ->
+               (match source_commit with
+                | Some (`String c) when String.equal c commit -> Some id
+                | _ -> None)
+             | Some ({ Source_identity.state = Modified _; _ } as id) ->
+               (match source_commit with
+                | None | Some `Null -> Some id
+                | Some _ -> None)
+             | None -> None)
+          | Some _ -> None
+          | None ->
+            (match source_commit with
+             | Some (`String c) -> Source_identity.of_string (c ^ "/clean")
+             | None | Some _ -> None))
+       | _ -> None)
+    | _ -> None
+  with Yojson.Json_error _ -> None
+;;
 
 (* Unbound assets declare their build source; this does not verify the served
    asset tree. Installed and source-bound manifests retain their own integrity
    checks. File timestamps are observations, never source identity. *)
-let source_bundle_freshness ~binary_commit () =
+let source_bundle_freshness ~binary_source () =
   match Build_identity.resolve_dashboard_asset "index.html" with
   | Build_identity.Dashboard_asset_bound _ ->
     (match Build_identity.resolve_dashboard_asset ".build-stamp" with
@@ -340,23 +384,21 @@ let source_bundle_freshness ~binary_commit () =
   | Build_identity.Dashboard_assets_unavailable
   | Build_identity.Dashboard_asset_not_manifested -> Unknown_identity
   | Build_identity.Dashboard_assets_unbound ->
-    (match binary_commit,
+    (match binary_source,
            load_dashboard_asset_for_selection Installed_dashboard.Not_installed
              ".build-identity.json" with
-     | Some binary_commit, Ok { body; version = _ } ->
-       (try
-          match Yojson.Safe.from_string body with
-          | `Assoc fields ->
-            (match List.assoc_opt "schema" fields,
-                   List.assoc_opt "source_commit" fields with
-             | Some (`String "masc.dashboard-build.v1"), Some (`String dashboard_commit)
-               when String.length dashboard_commit = 40
-                    && String.for_all (function '0' .. '9' | 'a' .. 'f' -> true | _ -> false) dashboard_commit ->
-               if String.equal dashboard_commit binary_commit then Fresh
-               else Mismatched { dashboard_commit; binary_commit }
-             | _ -> Unknown_identity)
-          | _ -> Unknown_identity
-        with Yojson.Json_error _ -> Unknown_identity)
+     | Some binary_source, Ok { body; version = _ } ->
+       (match parse_dashboard_source_identity body with
+        | Some dashboard_source ->
+          if Source_identity.equal dashboard_source binary_source then Fresh
+          else
+            Mismatched
+              { dashboard_commit = dashboard_source.commit
+              ; binary_commit = binary_source.commit
+              ; dashboard_source_identity = Source_identity.to_string dashboard_source
+              ; binary_source_identity = Source_identity.to_string binary_source
+              }
+        | None -> Unknown_identity)
      | None, (Ok _ | Error _) | Some _, Error _ -> Unknown_identity)
 
 (* Request-local observation: installed freshness and the final health verdict
@@ -366,8 +408,8 @@ type bundle_observation =
   | Installed_unavailable of Installed_dashboard.error
   | Installed_stamp of (unit, Installed_dashboard.error) result
 
-let observe_bundle ~binary_commit = function
-  | Installed_dashboard.Not_installed -> Source_bundle (source_bundle_freshness ~binary_commit ())
+let observe_bundle ~binary_source = function
+  | Installed_dashboard.Not_installed -> Source_bundle (source_bundle_freshness ~binary_source ())
   | Installed_dashboard.Unavailable e -> Installed_unavailable e
   | Installed_dashboard.Bound binding ->
     Installed_stamp
@@ -379,7 +421,7 @@ let observed_freshness = function
   | Installed_stamp (Error _) | Installed_unavailable _ -> Unknown_identity
 
 let bundle_freshness () =
-  observed_freshness (observe_bundle ~binary_commit:Build_identity.embedded_commit (installed_selection ()))
+  observed_freshness (observe_bundle ~binary_source:Source_identity.current (installed_selection ()))
 
 (** Emit the same provenance verdict exposed by health. *)
 let log_bundle_freshness_warning () =
@@ -388,10 +430,10 @@ let log_bundle_freshness_warning () =
   | Unknown_identity ->
     Log.Dashboard.warn
       "dashboard source identity unavailable — inspect /health dashboard_surface.recovery with the workspace credential"
-  | Mismatched { dashboard_commit; binary_commit } ->
+  | Mismatched { dashboard_source_identity; binary_source_identity; _ } ->
     Log.Dashboard.warn
       "dashboard source %s differs from server source %s — inspect /health dashboard_surface.recovery with the workspace credential"
-      dashboard_commit binary_commit
+      dashboard_source_identity binary_source_identity
 
 type recovery_reason =
   | Unbound_assets_missing
@@ -481,7 +523,17 @@ let surface_recovery_json = function
 
 (** Source identity and asset availability remain separate in health. *)
 let surface_status_json_for_selection
-      ?(binary_commit = Build_identity.embedded_commit) installed =
+      ?binary_source
+      ?binary_commit
+      installed =
+  let binary_source =
+    match binary_source, binary_commit with
+    | Some (Some raw), _ -> Source_identity.of_string raw
+    | Some None, _ -> None
+    | None, Some (Some commit) -> Source_identity.of_string (commit ^ "/clean")
+    | None, Some None -> None
+    | None, None -> Source_identity.current
+  in
   let asset_resolution = Build_identity.resolve_dashboard_asset "index.html" in
   let manifest_identity = Build_identity.dashboard_manifest_identity () in
   let loaded_index =
@@ -489,7 +541,7 @@ let surface_status_json_for_selection
       (fun (asset : loaded_asset) -> asset.body)
       (load_dashboard_asset_for_selection installed "index.html")
   in
-  let bundle = observe_bundle ~binary_commit installed in
+  let bundle = observe_bundle ~binary_source installed in
   let freshness = observed_freshness bundle in
   let index_present = Result.is_ok loaded_index in
   let bound_invalid =
@@ -503,10 +555,18 @@ let surface_status_json_for_selection
   let freshness_status, freshness_fields =
     match freshness with
     | Unknown_identity -> ("unknown", [])
-    | Mismatched { dashboard_commit; binary_commit } ->
+    | Mismatched
+        { dashboard_commit
+        ; binary_commit
+        ; dashboard_source_identity
+        ; binary_source_identity
+        } ->
       ( "mismatched"
       , [ "dashboard_source_commit", `String dashboard_commit
-        ; "binary_source_commit", `String binary_commit ] )
+        ; "binary_source_commit", `String binary_commit
+        ; "dashboard_source_identity", `String dashboard_source_identity
+        ; "binary_source_identity", `String binary_source_identity
+        ] )
     | Fresh ->
       let stamp = match installed with
         | Installed_dashboard.Bound binding -> Installed_dashboard.build_stamp_mtime binding

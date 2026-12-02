@@ -164,12 +164,12 @@ ln -sf "$PWD/_build/default/bin/masc_tui.exe" ~/.local/bin/masc-tui
 
 Alternatively, `scripts/install-local-build.sh` builds and copies `masc`,
 `masc-tui` and the deployment preflight tools into `~/.local/bin` in one step.
-From a clean checkout with pnpm or Corepack, it prepares the Dashboard
-for the same commit and puts it in `~/.local/bin/assets/dashboard`. Every
-workspace started with that `masc` serves the same bundle. With
-`--skip-build`, prepare the server and Dashboard from the same clean
-checkout first. A server built from local edits can install without a
-Dashboard when neither the checkout nor the prefix holds a bundle.
+When pnpm or Corepack is available, it prepares the Dashboard for the same
+checkout source identity (clean commit or local edits) and puts it in
+`~/.local/bin/assets/dashboard`. Every workspace started with that `masc`
+serves the same bundle. With `--skip-build`, prepare the server and Dashboard
+from the same checkout state first; if neither the checkout nor the prefix
+holds a bundle, a binary-only install is allowed.
 Run it in the shell where you applied `eval "$(opam env)"`. If an update
 changes `masc.opam.locked`, rerun `opam install ./masc.opam --deps-only --locked`
 in that switch before rebuilding. For a new workspace:

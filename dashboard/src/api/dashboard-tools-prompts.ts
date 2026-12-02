@@ -701,6 +701,8 @@ export interface DashboardSurfaceHealth {
   build_stamp_at?: string
   dashboard_source_commit?: string
   binary_source_commit?: string
+  dashboard_source_identity?: string
+  binary_source_identity?: string
   source_provenance?: string
 }
 

@@ -23,6 +23,14 @@ make_bundle() {
     touch -t "$4" "$1/.build-stamp"
 }
 
+make_modified_bundle() {
+    mkdir -p "$1/assets"
+    printf '%s\n' "$2" >"$1/index.html"
+    printf '%s\n' "$2" >"$1/assets/app.js"
+    printf '{"schema":"masc.dashboard-build.v1","source_commit":null,"source_identity":"%s"}\n' "$3" >"$1/.build-identity.json"
+    touch -t "$4" "$1/.build-stamp"
+}
+
 make_server() {
     printf '#!/usr/bin/env bash\n# MASC_SOURCE_IDENTITY=%s;\nexit 0\n' "$2" >"$1"
     chmod +x "$1"
@@ -41,14 +49,22 @@ run_pair() (
     install_server_and_dashboard "$1" "$2" "$3" "${4:-:}"
 )
 
+assert_server_source() {
+    [ "$(source_identity_of "$1/masc")" = "$2" ] || fail "wrong server identity at $1"
+}
+
 assert_server() {
-    [ "$(source_identity_of "$1/masc")" = "$2/clean" ] || fail "wrong server identity at $1"
+    assert_server_source "$1" "$2/clean"
+}
+
+assert_bundle_source() {
+    [ "$(dashboard_bundle_source_identity "$1/assets/dashboard")" = "$2" ] ||
+        fail "wrong Dashboard identity at $1"
+    [ "$(cat "$1/assets/dashboard/index.html")" = "$3" ] || fail "wrong Dashboard bytes at $1"
 }
 
 assert_bundle() {
-    [ "$(dashboard_bundle_commit "$1/assets/dashboard")" = "$2" ] ||
-        fail "wrong Dashboard identity at $1"
-    [ "$(cat "$1/assets/dashboard/index.html")" = "$3" ] || fail "wrong Dashboard bytes at $1"
+    assert_bundle_source "$1" "$2/clean" "$3"
 }
 
 new_binary="$FIXTURE_DIR/new-server"
@@ -99,6 +115,43 @@ if run_pair "$checkout" "$prefix" "$FIXTURE_DIR/dirty-server" >"$OUT" 2>"$ERR"; 
 fi
 assert_server "$prefix" "$new_commit"
 assert_bundle "$prefix" "$new_commit" selected
+
+# A modified Dashboard with a different change-set digest or inconsistent
+# clean/modified fields must also be refused.
+make_modified_bundle "$checkout" other-edit "$old_commit/modified:$old_commit" 202612011723
+if run_pair "$checkout" "$prefix" "$FIXTURE_DIR/dirty-server" >"$OUT" 2>"$ERR"; then
+    fail "modified Dashboard with a different digest was paired with a modified server"
+fi
+for bad_marker in \
+    "{\"schema\":\"masc.dashboard-build.v1\",\"source_commit\":\"$old_commit\",\"source_identity\":\"$old_commit/modified:$new_commit\"}" \
+    "{\"schema\":\"masc.dashboard-build.v1\",\"source_commit\":\"$old_commit\",\"source_identity\":\"$new_commit/clean\"}" \
+    "{\"schema\":\"masc.dashboard-build.v1\",\"source_commit\":null,\"source_identity\":\"$old_commit/clean\"}" \
+    "{\"schema\":\"masc.dashboard-build.v1\",\"source_commit\":\"$old_commit\",\"source_identity\":null}" \
+    "{\"schema\":\"masc.dashboard-build.v1\",\"source_commit\":null,\"source_identity\":null}"; do
+    printf '%s\n' "$bad_marker" >"$checkout/.build-identity.json"
+    if run_pair "$checkout" "$prefix" "$FIXTURE_DIR/dirty-server" >"$OUT" 2>"$ERR"; then
+        fail "inconsistent marker accepted: $bad_marker"
+    fi
+    if run_pair "$checkout" "$prefix" "$old_binary" >"$OUT" 2>"$ERR"; then
+        fail "inconsistent marker accepted for clean server: $bad_marker"
+    fi
+done
+assert_server "$prefix" "$new_commit"
+assert_bundle "$prefix" "$new_commit" selected
+
+# A modified server and modified Dashboard built from the exact same checkout
+# state install together and back up the previous bundle.
+modified_prefix="$FIXTURE_DIR/modified-pair"
+make_bundle "$modified_prefix/assets/dashboard" before-edit "$new_commit" 202611071722
+cp "$new_binary" "$modified_prefix/masc"
+make_modified_bundle "$checkout" dirty-ui "$old_commit/modified:$new_commit" 202612011724
+run_pair "$checkout" "$modified_prefix" "$FIXTURE_DIR/dirty-server" >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "matching modified pair did not install"; }
+assert_server_source "$modified_prefix" "$old_commit/modified:$new_commit"
+assert_bundle_source "$modified_prefix" "$old_commit/modified:$new_commit" dirty-ui
+[ "$(count_backups "$modified_prefix")" = 1 ] || fail "previous bundle was not backed up for modified pair"
+# Restore clean checkout fixture for the rollback/symlink cases below.
+make_bundle "$checkout" unrelated "$old_commit" 202612011722
 
 # A binary-only install still works if neither side has a bundle.
 headless="$FIXTURE_DIR/headless"
@@ -241,12 +294,13 @@ if run_installer "$dir" >"$OUT" 2>"$ERR"; then fail "CLI installed a mismatched 
 assert_server "$dir/prefix" "$new_commit"
 assert_bundle "$dir/prefix" "$new_commit" selected
 
-# Use the real Make target, builder, and installer for a Git checkout. The
-# tool stand-ins only provide the outputs of Dune and Vite.
+# Use the real Make target, probe-commit.sh, builder, and installer for a Git
+# checkout. The tool stand-ins only provide the outputs of Dune and Vite.
 dir="$FIXTURE_DIR/source-workflow"
 configure_installer "$dir"
 repo="$dir/repo"
-mkdir -p "$repo/dashboard" "$repo/mk" "$dir/tools"
+mkdir -p "$repo/dashboard" "$repo/mk" "$repo/lib/build_commit" "$dir/tools"
+cp "$ROOT_DIR/lib/build_commit/probe-commit.sh" "$repo/lib/build_commit/"
 cp "$ROOT_DIR/scripts/build-dashboard-if-needed.sh" "$repo/scripts/"
 cp "$ROOT_DIR/mk/build.mk" "$repo/mk/"
 cp -R "$repo/_build/default/bin" "$dir/build-outputs"
@@ -259,9 +313,20 @@ cat >"$repo/scripts/dune-local.sh" <<'DUNE'
 set -euo pipefail
 mkdir -p _build/default/bin
 cp "$MASC_TEST_BUILD_OUTPUTS"/*.exe _build/default/bin/
-printf '#!/usr/bin/env bash\n# MASC_SOURCE_IDENTITY=%s/clean;\nexit 0\n' \
-  "$(git rev-parse HEAD)" >_build/default/bin/main_eio.exe
+commit=""
+state=""
+while IFS= read -r line; do
+  case "$line" in
+    MASC_BUILD_COMMIT=*) commit=${line#MASC_BUILD_COMMIT=} ;;
+    MASC_BUILD_SOURCE_STATE=*) state=${line#MASC_BUILD_SOURCE_STATE=} ;;
+  esac
+done < <(sh lib/build_commit/probe-commit.sh --print-env)
+printf '#!/usr/bin/env bash\n# MASC_SOURCE_IDENTITY=%s/%s;\nexit 0\n' \
+  "$commit" "$state" >_build/default/bin/main_eio.exe
 chmod +x _build/default/bin/main_eio.exe
+if [ -n "${MASC_TEST_MUTATE_AFTER_BUILD:-}" ]; then
+  printf 'concurrent-edit\n' >>"$MASC_TEST_MUTATE_AFTER_BUILD"
+fi
 DUNE
 cat >"$dir/tools/pnpm" <<'PNPM'
 #!/usr/bin/env bash
@@ -271,14 +336,27 @@ case "$1" in
   install) mkdir -p node_modules ;;
   run)
     [ "$2" = build ]
-    [ -z "$(git status --porcelain --untracked-files=normal)" ]
-    commit=$(git rev-parse HEAD)
+    commit=""
+    state=""
+    while IFS= read -r line; do
+      case "$line" in
+        MASC_BUILD_COMMIT=*) commit=${line#MASC_BUILD_COMMIT=} ;;
+        MASC_BUILD_SOURCE_STATE=*) state=${line#MASC_BUILD_SOURCE_STATE=} ;;
+      esac
+    done < <(cd .. && sh lib/build_commit/probe-commit.sh --print-env)
+    identity="$commit/$state"
     out=../assets/dashboard
     mkdir -p "$out/accounts"
-    printf '%s\n' "$commit" >"$out/index.html"
-    printf '%s\n' "$commit" >"$out/accounts/index.html"
-    printf '{"schema":"masc.dashboard-build.v1","source_commit":"%s"}\n' "$commit" >"$out/.build-identity.json"
-    printf '%s\n' "$commit" >>"$MASC_TEST_DASHBOARD_BUILDS"
+    printf '%s\n' "$identity" >"$out/index.html"
+    printf '%s\n' "$identity" >"$out/accounts/index.html"
+    if [ "$state" = clean ]; then
+      printf '{"schema":"masc.dashboard-build.v1","source_commit":"%s","source_identity":"%s"}\n' \
+        "$commit" "$identity" >"$out/.build-identity.json"
+    else
+      printf '{"schema":"masc.dashboard-build.v1","source_commit":null,"source_identity":"%s"}\n' \
+        "$identity" >"$out/.build-identity.json"
+    fi
+    printf '%s\n' "$identity" >>"$MASC_TEST_DASHBOARD_BUILDS"
     ;;
   *) exit 2 ;;
 esac
@@ -290,7 +368,7 @@ git -C "$repo" config user.name fixture
 git -C "$repo" config user.email fixture@example.invalid
 commit_fixture() {
     printf '%s\n' "$1" >"$repo/core.ml"
-    git -C "$repo" add -- .gitignore core.ml scripts mk dashboard
+    git -C "$repo" add -- .gitignore core.ml lib scripts mk dashboard
     git -C "$repo" commit -qm "$1"
     git -C "$repo" rev-parse HEAD
 }
@@ -299,13 +377,13 @@ first=$(commit_fixture first)
 (cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "first make build failed"; }
 run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "first install failed"; }
 assert_server "$dir/prefix" "$first"
-assert_bundle "$dir/prefix" "$first" "$first"
+assert_bundle "$dir/prefix" "$first" "$first/clean"
 
 second=$(commit_fixture second)
 (cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "second make build failed"; }
 run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "server-only source change did not install"; }
 assert_server "$dir/prefix" "$second"
-assert_bundle "$dir/prefix" "$second" "$second"
+assert_bundle "$dir/prefix" "$second" "$second/clean"
 (cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || fail "unchanged make build failed"
 [ "$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')" = 2 ] ||
     fail "unchanged clean build rebuilt the Dashboard"
@@ -315,8 +393,8 @@ third=$(commit_fixture third)
     --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR" ||
     { cat "$ERR" >&2; fail "selected worktree did not build and install its Dashboard"; }
 assert_server "$dir/prefix" "$third"
-assert_bundle "$dir/prefix" "$third" "$third"
-[ "$(dashboard_bundle_commit "$repo/.worktrees/deploy/assets/dashboard" checkout)" = "$third" ] ||
+assert_bundle "$dir/prefix" "$third" "$third/clean"
+[ "$(dashboard_bundle_source_identity "$repo/.worktrees/deploy/assets/dashboard" checkout)" = "$third/clean" ] ||
     fail "the deploy worktree did not build its own Dashboard"
 
 # A prefix with the right Dashboard can reinstall offline even if this
@@ -326,6 +404,56 @@ mv "$repo/.worktrees/deploy/assets/dashboard" "$dir/removed-deploy-dashboard"
     --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR" ||
     { cat "$ERR" >&2; fail "matching prefix bundle did not reinstall offline"; }
 assert_server "$dir/prefix" "$third"
-assert_bundle "$dir/prefix" "$third" "$third"
+assert_bundle "$dir/prefix" "$third" "$third/clean"
+
+# A modified local checkout (tracked edit + untracked file) builds and installs
+# its matching server and Dashboard pair, and skips redundant rebuilds while
+# the working tree is unchanged.
+printf 'local wip edit\n' >>"$repo/core.ml"
+printf 'untracked note\n' >"$repo/notes.tmp"
+modified_one=$(dashboard_checkout_source_identity "$repo")
+case "$modified_one" in
+  "$third/modified:"*) ;;
+  *) fail "expected modified source identity for dirty checkout, got: $modified_one" ;;
+esac
+(cd "$repo" && bash scripts/install-local-build.sh \
+    --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "modified checkout did not build and install its matching pair"; }
+assert_server_source "$dir/prefix" "$modified_one"
+assert_bundle_source "$dir/prefix" "$modified_one" "$modified_one"
+builds_after_modified_one=$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')
+(cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "unchanged modified make build failed"; }
+[ "$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')" = "$builds_after_modified_one" ] ||
+    fail "unchanged modified checkout rebuilt the Dashboard"
+(cd "$repo" && MASC_TEST_FORBID_DASHBOARD_BUILD=1 bash scripts/install-local-build.sh \
+    --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "matching modified prefix bundle did not reinstall offline"; }
+
+# A further local edit produces a new modified identity and replaces the pair.
+printf 'second local edit\n' >>"$repo/core.ml"
+modified_two=$(dashboard_checkout_source_identity "$repo")
+[ "$modified_two" != "$modified_one" ] || fail "second edit did not change modified identity"
+(cd "$repo" && bash scripts/install-local-build.sh \
+    --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR" ||
+    { cat "$ERR" >&2; fail "updated modified checkout did not install"; }
+assert_server_source "$dir/prefix" "$modified_two"
+assert_bundle_source "$dir/prefix" "$modified_two" "$modified_two"
+
+# If another session mutates the checkout during the OCaml build of a new
+# state, the installer skips a pointless Dashboard rebuild and refuses without
+# altering the prefix.
+printf 'third local edit before build\n' >>"$repo/core.ml"
+builds_before_race=$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')
+if (cd "$repo" && MASC_TEST_MUTATE_AFTER_BUILD="$repo/core.ml" bash scripts/install-local-build.sh \
+    --prefix "$dir/prefix" --base-path "$dir/runtime") >"$OUT" 2>"$ERR"; then
+    fail "concurrent edit during build should have refused mismatched pair"
+fi
+grep -q 'checkout source changed during build' "$ERR" ||
+    fail "missing concurrent-edit diagnostic: $(cat "$ERR")"
+[ "$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')" = "$builds_before_race" ] ||
+    fail "concurrent edit during build still triggered a Dashboard rebuild"
+assert_server_source "$dir/prefix" "$modified_two"
+assert_bundle_source "$dir/prefix" "$modified_two" "$modified_two"
 
 echo "local installer publishes the selected server and matching Dashboard, or preserves the previous pair"

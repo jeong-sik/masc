@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process'
+import { lstatSync, realpathSync } from 'node:fs'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type HtmlTagDescriptor, type Plugin } from 'vite'
 import preact from '@preact/preset-vite'
@@ -72,31 +74,104 @@ function dashboardModulePreloadContractPlugin(): Plugin {
 
 // Emit the marker with the bundle itself: pnpm build, Docker, and the shell
 // wrapper all run Vite, whose emptyOutDir removes any previous marker.
-// Time is diagnostic; source identity is declared only for a clean checkout.
+// Time is diagnostic; source_commit is declared only for a clean checkout,
+// while source_identity uses lib/build_commit/probe-commit.sh so local builds
+// from modified checkouts declare the same identity as the server binary.
 function dashboardBuildStampPlugin(): Plugin {
   const cwd = fileURLToPath(new URL('..', import.meta.url))
-  const cleanSourceCommit = (): string | null => {
+  const objectIdPattern = /^[0-9a-f]{40}([0-9a-f]{24})?$/
+  const modifiedStatePattern = /^modified:[0-9a-f]{40}([0-9a-f]{24})?$/
+  type BuildSourceDeclaration = {
+    sourceCommit: string | null
+    sourceIdentity: string
+  }
+  const hasGitMarker = (dir: string): boolean => {
     try {
-      const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
-      return git('status', '--porcelain', '--untracked-files=normal') === ''
-        ? git('rev-parse', 'HEAD') : null
+      lstatSync(join(dir, '.git'))
+      return true
+    } catch {
+      return false
+    }
+  }
+  const probeSourceIdentity = (): BuildSourceDeclaration | null => {
+    try {
+      const canonicalRoot = realpathSync(cwd)
+      const probeScript = join(canonicalRoot, 'lib/build_commit/probe-commit.sh')
+      let inGitWorktree = false
+      try {
+        const gitTop = execFileSync('git', ['rev-parse', '--show-toplevel'], {
+          cwd: canonicalRoot,
+          encoding: 'utf8',
+          stdio: ['ignore', 'pipe', 'ignore'],
+        }).trim()
+        if (realpathSync(gitTop) !== canonicalRoot) {
+          return null
+        }
+        inGitWorktree = true
+      } catch {
+        // Fail closed if .git exists here yet git failed (e.g. broken .git or
+        // safe.directory refusal); only a non-Git build tree may read ambient
+        // MASC_BUILD_COMMIT + MASC_BUILD_SOURCE_STATE variables.
+        if (hasGitMarker(canonicalRoot)) {
+          return null
+        }
+      }
+      const env: NodeJS.ProcessEnv = { ...process.env }
+      if (inGitWorktree) {
+        delete env.MASC_BUILD_COMMIT
+        delete env.MASC_BUILD_COMMIT_UNIX_TS
+        delete env.MASC_BUILD_SOURCE_STATE
+      }
+      const raw = execFileSync('sh', [probeScript, '--print-env'], {
+        cwd: canonicalRoot,
+        encoding: 'utf8',
+        env,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      })
+      let commit = ''
+      let state = ''
+      for (const line of raw.split(/\r?\n/)) {
+        if (line.startsWith('MASC_BUILD_COMMIT=')) {
+          commit = line.slice('MASC_BUILD_COMMIT='.length).trim()
+        } else if (line.startsWith('MASC_BUILD_SOURCE_STATE=')) {
+          state = line.slice('MASC_BUILD_SOURCE_STATE='.length).trim()
+        }
+      }
+      if (!objectIdPattern.test(commit)) return null
+      if (state === 'clean') {
+        return { sourceCommit: commit, sourceIdentity: `${commit}/clean` }
+      }
+      if (modifiedStatePattern.test(state)) {
+        return { sourceCommit: null, sourceIdentity: `${commit}/${state}` }
+      }
+      return null
     } catch {
       return null
     }
   }
-  let startedFrom: string | null = null
+  let startedFrom: BuildSourceDeclaration | null = null
   return {
     apply: 'build',
     name: 'masc-dashboard-build-stamp',
     buildStart() {
-      startedFrom = cleanSourceCommit()
+      startedFrom = probeSourceIdentity()
     },
     generateBundle() {
-      const sourceCommit = startedFrom === cleanSourceCommit() ? startedFrom : null
+      const finishedAt = probeSourceIdentity()
+      const matched =
+        startedFrom !== null
+        && finishedAt !== null
+        && startedFrom.sourceIdentity === finishedAt.sourceIdentity
+          ? startedFrom
+          : null
       this.emitFile({
         type: 'asset',
         fileName: '.build-identity.json',
-        source: `${JSON.stringify({ schema: 'masc.dashboard-build.v1', source_commit: sourceCommit })}\n`,
+        source: `${JSON.stringify({
+          schema: 'masc.dashboard-build.v1',
+          source_commit: matched?.sourceCommit ?? null,
+          source_identity: matched?.sourceIdentity ?? null,
+        })}\n`,
       })
       this.emitFile({
         type: 'asset',

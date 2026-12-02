@@ -21,7 +21,11 @@
   ; and git does not track it. Read as data, it is still walked, so one link
   ; to an ancestor stops every build with "Path artifacts has already been
   ; scanned".
-  artifacts))
+  artifacts
+  ; Rocq proof sources (.v) and standalone verification scripts. Extracted
+  ; OCaml modules are committed under lib/ so normal OCaml/opam builds never
+  ; require a Coq/Rocq toolchain.
+  proofs))
 
 ; Warning 32 (unused value declaration) is set here, once, for the whole
 ; tree. It used to be decided per library: of 121 stanzas under lib/, 84

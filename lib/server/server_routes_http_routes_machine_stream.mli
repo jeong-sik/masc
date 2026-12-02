@@ -1,6 +1,9 @@
 (** Read-only stream of the shared machine's completed screen publications.
     [GET /api/v1/machines/stream?machine=...] requires a [CanPlayMachine]
-    bearer and stays scoped to the admitted workspace generation. It cannot
+    bearer and stays scoped to the admitted workspace generation. The
+    response includes its [X-Masc-Sse-Instance-Id]. A reconnect can supply
+    that instance in the request. A retired instance is refused with 409.
+    The stream cannot
     advance a machine, call a worker, or join a Play room.
 
     A connection first sends the latest available sample and follows its

@@ -1,7 +1,8 @@
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { getSingleUserToken, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
-import { readObserverIdleTimeout } from '../../lib/observer-protocol'
+import { getObserverSseInstanceId, observerSseInstanceId } from '../../core/observer'
+import { isObserverInstance, OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import { isJsonRecord } from '../../lib/wire-decode'
 
@@ -63,15 +64,40 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     const controller = new AbortController()
     const { signal } = controller
     const current = () => !signal.aborted && isEpochCurrent(epoch)
+    const sharedInstance = getObserverSseInstanceId()
+    let instance = isObserverInstance(sharedInstance) ? sharedInstance : null
     let retry: (() => void) | undefined
+    const clearFrame = () => {
+      const screen = canvas.current
+      if (screen) {
+        screen.width = 0
+        const { ownerDocument } = screen
+        if (ownerDocument.fullscreenElement === screen) void ownerDocument.exitFullscreen?.().catch(() => {})
+      }
+      setHasFrame(false)
+    }
+    const stopForScopeChange = () => {
+      clearFrame()
+      setStatus('워크스페이스 연결을 확인할 수 없습니다. 관전을 다시 여세요.')
+      controller.abort()
+      retry?.()
+    }
+    const unsubscribe = observerSseInstanceId.subscribe((observed) => {
+      // A transport gap clears the shared signal temporarily. It does not
+      // release this viewer's pin or authorize a replacement workspace.
+      if (!current() || !isObserverInstance(observed)) return
+      if (instance !== null && instance !== observed) stopForScopeChange()
+      else instance = observed
+    })
 
     const connect = async (attempt: number) => {
       if (!current()) return
       let retryAttempt = attempt + 1
+      const headers: Record<string, string> = { Accept: 'text/event-stream', Authorization: 'Bearer ' + token }
+      if (instance !== null) headers[OBSERVER_INSTANCE_HEADER] = instance
       try {
         const response = await fetch(resolveWorkspaceUrl('/api/v1/machines/stream?machine=' + source.id), {
-          signal, credentials: 'same-origin', cache: 'no-store',
-          headers: { Accept: 'text/event-stream', Authorization: 'Bearer ' + token },
+          signal, credentials: 'same-origin', cache: 'no-store', headers,
         })
         const isStream = isSseResponse(response)
         if (!current()) {
@@ -79,15 +105,26 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           return
         }
         if (response.status === 401 || response.status === 403) {
-          setHasFrame(false)
+          clearFrame()
           setStatus('머신 관전 권한을 확인하세요.')
           return
         }
+        if (response.status === 409) {
+          stopForScopeChange()
+          return
+        }
         if (!isStream) throw new Error('Machine stream unavailable')
+        const responseInstance = response.headers.get(OBSERVER_INSTANCE_HEADER)
+        if (!isObserverInstance(responseInstance) || (instance !== null && responseInstance !== instance)) {
+          void response.body.cancel().catch(() => {})
+          stopForScopeChange()
+          return
+        }
+        instance = responseInstance
         await readSse(response.body, (event, data) => {
           if (!current()) return
           if (event === 'unavailable') {
-            setHasFrame(false)
+            clearFrame()
             setStatus('현재 화면을 받아올 수 없습니다.')
             return
           }
@@ -95,7 +132,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
           const frame = decodeFrame(JSON.parse(data), source)
           retryAttempt = 0
           if (frame.kind === 'no_machine') {
-            setHasFrame(false)
+            clearFrame()
             setStatus('현재 실행 중인 머신이 없습니다.')
           } else if (canvas.current) {
             drawFrame(canvas.current, frame)
@@ -112,7 +149,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     }
 
     void connect(0)
-    return () => { controller.abort(); retry?.() }
+    return () => { unsubscribe(); controller.abort(); retry?.() }
   }, [source, epoch])
 
   return html`

@@ -77,7 +77,7 @@ let is_access_refusal = function
   | Masc_tui_core.Health.Reconnecting { reason; _ }
   | Masc_tui_core.Health.Disconnected { reason; _ } -> (
       match reason with
-      | Http_status (401 | 403) -> true
+      | Http_status (401 | 403 | 409) -> true
       | Connect_refused | Timeout | Timeout_detail _ | Http_status _
       | Stream_eof | Protocol_error _ | Other_io _ -> false)
   | Connecting | Live _ | Stale _ | Workspace_mismatch _ -> false

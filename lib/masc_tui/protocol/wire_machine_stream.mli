@@ -25,6 +25,7 @@ type publication =
 
 val is_publication_event : string option -> bool
 val is_access_refusal : Masc_tui_core.Health.source_freshness -> bool
+(** A rejected credential or stream scope clears the view's cached publication. *)
 
 val decode_event :
   source:source -> name:string option -> data:string ->

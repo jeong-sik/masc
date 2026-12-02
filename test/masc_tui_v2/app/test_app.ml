@@ -2385,6 +2385,87 @@ let test_sse_disconnect_uses_the_subscription_owner () =
       [ Epoch.to_int older; Epoch.to_int current ]
       (List.rev !disconnected))
 
+let test_machine_stream_pins_view_scope () =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn env#clock 5. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let listener =
+    Eio.Net.listen ~sw ~backlog:2 env#net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
+  in
+  let port = match Eio.Net.listening_addr listener with
+    | `Tcp (_, port) -> port | `Unix _ -> Alcotest.fail "expected TCP listener" in
+  let request_count = ref 0 in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+    let rec accept () =
+      Eio.Net.accept_fork ~sw listener ~on_error:raise (fun flow _ ->
+        let reader = Eio.Buf_read.of_flow flow ~max_size:4096 in
+        (match String.split_on_char ' ' (Eio.Buf_read.line reader) with
+        | ["GET"; "/api/v1/machines/stream?machine=dos"; _] -> ()
+        | _ -> Alcotest.fail "expected machine stream GET");
+        let headers = Eio.Buf_read.lines reader
+          |> Seq.take_while (fun line -> line <> "") |> List.of_seq in
+        let instance_headers = headers |> List.filter_map (fun line ->
+          match String.split_on_char ':' line with
+          | [name; value] when String.lowercase_ascii name = Sse_wire.instance_header ->
+              Some (String.trim value)
+          | _ -> None) in
+        incr request_count;
+        let frame data = Sse_wire.format_event ~event_type:"machine_frame" data in
+        let expected, status, content_type, instance, body = match !request_count with
+          | 1 -> [], "200 OK", "text/event-stream", "server.old", frame "old"
+          | 2 -> ["server.old"], "200 OK", "text/event-stream", "server.new", frame "rejected"
+          | 3 -> [], "200 OK", "text/event-stream", "server.new", frame "new"
+          | 4 -> ["server.new"], "409 Conflict", "application/json", "server.new",
+                 {|{"code":"observer_instance_changed"}|}
+          | 5 -> [], "409 Conflict", "application/json", "server.new",
+                 {|{"code":"workspace_mismatch","expected_instance":"server","observed_instance":"other"}|}
+          | _ -> Alcotest.fail "a stopped machine view attempted another request" in
+        Alcotest.(check (list string)) "only reconnect sends the exact pinned instance"
+          expected instance_headers;
+        Eio.Flow.copy_string (Printf.sprintf
+          "HTTP/1.1 %s\r\nContent-Type: %s\r\n%s: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+          status content_type Sse_wire.instance_header instance (String.length body) body) flow);
+      accept () in
+    accept ());
+  let io = Io_domain.start ~sw ~env in
+  let endpoint = Http_client.make_endpoint ~host:"127.0.0.1" ~port () in
+  let hub = Sse_hub.create ~io ~clock:env#clock ~endpoint in
+  let module Machine = Masc_tui_protocol.Wire_machine_stream in
+  let frames = Atomic.make [] in
+  let on_event stop = function
+    | Sse_hub.Raw_frame { frame; _ } -> Atomic.set frames (frame.data :: Atomic.get frames)
+    | Sse_hub.Freshness
+        { freshness = (Health.Disconnected { reason = Health.Http_status 409; _ }
+                     | Health.Workspace_mismatch _) as rejection; _ } ->
+        Eio.Promise.resolve stop rejection
+    | _ -> () in
+  let sync ~on_event specs = match Sse_hub.sync_streams hub ~on_event specs with
+    | Ok diff -> diff | Error message -> Alcotest.fail message in
+  let desired id = [ Sse_hub.Stream_spec.machine { Machine.source = Machine.Dos; id } ] in
+  let start id =
+    let stopped, stop = Eio.Promise.create () in
+    ignore (sync ~on_event:(on_event stop) (desired id) : Sse_hub.sync_diff);
+    Eio.Promise.await stopped in
+  let expect_scope_rejection = function
+    | Health.Disconnected { reason = Health.Http_status 409; _ } -> ()
+    | _ -> Alcotest.fail "expected terminal view scope rejection" in
+  Fun.protect ~finally:(fun () -> Sse_hub.shutdown hub) (fun () ->
+    expect_scope_rejection (start 1);
+    Alcotest.(check (list string)) "a different instance delivered no frame"
+      ["old"] (List.rev (Atomic.get frames));
+    let diff = sync ~on_event:ignore (desired 1) in
+    Alcotest.(check int) "sync leaves a rejected view stopped" 0 (List.length diff.to_start);
+    ignore (sync ~on_event:ignore [] : Sse_hub.sync_diff);
+    expect_scope_rejection (start 2);
+    Alcotest.(check (list string)) "a reopened view pins the new scope and stops on 409"
+      ["old"; "new"] (List.rev (Atomic.get frames));
+    ignore (sync ~on_event:ignore [] : Sse_hub.sync_diff);
+    match start 3 with
+    | Health.Workspace_mismatch { expected_instance; observed_instance } ->
+        Alcotest.(check (pair string string)) "workspace refusal retains the global receipt"
+          ("server", "other") (expected_instance, observed_instance)
+    | _ -> Alcotest.fail "expected workspace mismatch receipt")
+
 let test_queue_drawer_walks_all_http_pages () =
   let alpha = "alpha" and beta = "beta" and stalled = "stalled" in
   let start keeper = "/api/v1/keepers/" ^ keeper ^ "/chat/operations?state=queued" in
@@ -2586,16 +2667,21 @@ let test_bus_key_hash_and_stream_frames () =
   let stream = (Sse_hub.Stream_spec.machine subscription).kind in
   Alcotest.(check string) "the DOS view opens the shared machine endpoint"
     "/api/v1/machines/stream?machine=dos" (Sse_hub.Stream_spec.path stream);
+  let publish_machine event =
+    Cmd_executor.decode_hub_event_msgs ~epoch:current ~observed_at:Clock.Mono.zero event
+    |> Cmd_executor.publish_hub_messages bus
+  in
+  let publish_frame_data data =
+    publish_machine (Sse_hub.Raw_frame
+       { stream; name = Some "machine_frame"; frame = { Sse_wire.id = None; data } })
+  in
   let publish_frame count rgb =
     let data =
       Printf.sprintf
         {|{"source_kind":"dos_capture","state":"changed","incarnation":"worker","change_count":%d,"screen":{"format":"rgb8","width":1,"height":1,"rgb_base64":"%s"}}|}
         count rgb
     in
-    Cmd_executor.decode_hub_event_msgs ~epoch:current ~observed_at:Clock.Mono.zero
-      (Sse_hub.Raw_frame
-         { stream; name = Some "machine_frame"; frame = { Sse_wire.id = None; data } })
-    |> Cmd_executor.publish_hub_messages bus
+    publish_frame_data data
   in
   publish_frame 1 "/wAA";
   publish_frame 2 "AP8A";
@@ -2610,21 +2696,28 @@ let test_bus_key_hash_and_stream_frames () =
   Alcotest.(check (list (pair int string)))
     "queued machine frames coalesce to the most recent RGBA raster"
     [ (2, "\000\255\000\255") ] latest_frames;
-  publish_frame 3 "/wAA";
-  Cmd_executor.decode_hub_event_msgs ~epoch:current ~observed_at:Clock.Mono.zero
-    (Sse_hub.Freshness
-       { stream; freshness = Health.Reconnecting
-           { last_live_ns = None; attempt = 1; reason = Health.Http_status 403 } })
-  |> Cmd_executor.publish_hub_messages bus;
-  let pending_machine_states =
-    Ui_bus.drain bus
-    |> List.filter_map (function
-      | Ui_bus.Snapshot (_, Msg.Sse_event
-          { event = Msg.Sse_machine_publication (_, latest); _ }) -> Some latest
-      | _ -> None)
+  let check_unavailable message invalidate =
+    publish_frame 3 "/wAA";
+    invalidate ();
+    let pending_machine_states =
+      Ui_bus.drain bus
+      |> List.filter_map (function
+        | Ui_bus.Snapshot (_, Msg.Sse_event
+            { event = Msg.Sse_machine_publication (_, latest); _ }) -> Some latest
+        | _ -> None)
+    in
+    Alcotest.(check bool) message true (pending_machine_states = [Machine.Unavailable])
   in
-  Alcotest.(check bool) "a reconnect refusal also clears an undrained raster" true
-    (pending_machine_states = [ Machine.Unavailable ]);
+  check_unavailable "a reconnect refusal clears an undrained raster" (fun () ->
+    publish_machine (Sse_hub.Freshness
+      { stream; freshness = Health.Reconnecting
+          { last_live_ns = None; attempt = 1; reason = Health.Http_status 403 } }));
+  check_unavailable "a scope conflict clears an undrained raster" (fun () ->
+    publish_machine (Sse_hub.Freshness
+      { stream; freshness = Health.Disconnected
+          { since_ns = Clock.Mono.zero; reason = Health.Http_status 409 } }));
+  check_unavailable "a malformed refreshed frame clears an undrained raster" (fun () ->
+    publish_frame_data {|{"state":"changed"}|});
 
   (* /api/v1/dashboard/logs/stream sends newest-first batch frames
      {"reset": true, "entries": [seq=2, seq=1]}; the frame reaches the store
@@ -4697,6 +4790,8 @@ let () =
             `Quick test_roster_replies_survive_an_older_epoch_finishing_last;
           Alcotest.test_case "SSE subscriptions disconnect through their own callbacks"
             `Quick test_sse_disconnect_uses_the_subscription_owner;
+          Alcotest.test_case "machine streams pin the view scope through reconnect"
+            `Quick test_machine_stream_pins_view_scope;
           Alcotest.test_case "setup login stream propagates non-terminal error & delivers terminal receipt once"
             `Quick test_setup_login_stream_error_and_single_delivery;
           Alcotest.test_case "setup login EOF closes only the matching input form"

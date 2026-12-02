@@ -309,17 +309,21 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
       let ep = Atomic.get t.endpoint in
       let stream_path = Stream_spec.path spec.kind in
       let url = Http_client.build_url ep ~path:stream_path in
-      let cursor_headers =
+      let stream_headers =
         match spec.kind with
         | Stream_spec.Observer ->
             Sse_wire.observer_cursor_headers (Atomic.get cursor_ref)
+        | Stream_spec.Machine _ ->
+            Option.fold ~none:[]
+              ~some:(fun instance -> [Sse_wire.instance_header, instance])
+              (Atomic.get instance_id_ref)
         | Stream_spec.Fleet | Stream_spec.Model_metrics
-        | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ | Stream_spec.Machine _ ->
+        | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ ->
             []
       in
       let headers =
         Http_client.build_headers
-          ~extra:(("Accept", "text/event-stream") :: cursor_headers)
+          ~extra:(("Accept", "text/event-stream") :: stream_headers)
           ep
       in
       let decoder = Sse_wire.create_decoder () in
@@ -331,14 +335,18 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
           | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ -> false)
       in
       let exception Stream_closed_by_server in
+      let exception Machine_scope_rejected in
       let on_response ~status ~headers:resp_headers =
         if status = 204 then raise Stream_closed_by_server;
         if status >= 200 && status <= 299 then begin
-          (match Http_client.validate_event_stream ~status ~headers:resp_headers with
+          let validate_event_stream () =
+            match Http_client.validate_event_stream ~status ~headers:resp_headers with
            | Ok () -> ()
-           | Error message -> raise (Handshake_rejected (Handshake_invalid message)));
+           | Error message -> raise (Handshake_rejected (Handshake_invalid message))
+          in
           (match spec.kind with
           | Stream_spec.Observer -> (
+              validate_event_stream ();
               let requested_cursor = Atomic.get cursor_ref in
               match
                 evaluate_observer_handshake ~cursor:requested_cursor
@@ -352,9 +360,17 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
               | (Handshake_retry_without_cursor _ | Handshake_invalid _) as bad
                 ->
                   raise (Handshake_rejected bad))
+          | Stream_spec.Machine _ ->
+              (match Http_client.single_response_token ~name:Sse_wire.instance_header resp_headers with
+              | Some instance
+                when Option.fold ~none:true ~some:(String.equal instance)
+                       (Atomic.get instance_id_ref) ->
+                  validate_event_stream ();
+                  Atomic.set instance_id_ref (Some instance)
+              | Some _ | None -> raise Machine_scope_rejected)
           | Stream_spec.Fleet | Stream_spec.Model_metrics
-          | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ | Stream_spec.Machine _ ->
-              ());
+          | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ ->
+              validate_event_stream ());
           if not !waiting_for_publication then mark_live ()
         end
       in
@@ -381,6 +397,7 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
             raise cancelled_exn
         | exception Handshake_rejected outcome -> `Handshake_rejected outcome
         | exception Stream_closed_by_server -> `Closed_by_server
+        | exception Machine_scope_rejected -> `Machine_scope_rejected
       in
       Atomic.set is_connected false;
       let schedule_reconnect reason =
@@ -399,10 +416,17 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
         Eio.Time.sleep t.clock delay;
         loop ~attempt:next_attempt
       in
+      let refuse_machine_scope () =
+        (* Keep the subscription in the plan until the operator leaves it.
+           A new view can pin a fresh workspace identity. *)
+        emit_freshness (Health.Disconnected
+          { since_ns = Clock.Mono.now (); reason = Health.Http_status 409 })
+      in
       match outcome with
       | `Closed_by_server ->
           emit_freshness (Health.Disconnected
             { since_ns = Clock.Mono.now (); reason = Health.Http_status 204 })
+      | `Machine_scope_rejected -> refuse_machine_scope ()
       | `Handshake_rejected
           (Handshake_retry_without_cursor { stale_cursor; reason }) ->
           (match Atomic.get cursor_ref with
@@ -440,7 +464,11 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
               | Http_client.Http_error _
               | Http_client.Decode_error _ )
           | Ok _ ->
-              schedule_reconnect (Health.Http_status resp.status))
+              (match spec.kind with
+              | Stream_spec.Machine _ when resp.status = 409 -> refuse_machine_scope ()
+              | Stream_spec.Observer | Stream_spec.Fleet | Stream_spec.Model_metrics
+              | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ | Stream_spec.Machine _ ->
+                  schedule_reconnect (Health.Http_status resp.status)))
       | `Result (Ok (Masc_http_client.Pool.Streamed _)) ->
           schedule_reconnect Health.Stream_eof
       | `Result (Error failure) ->

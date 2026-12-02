@@ -868,8 +868,8 @@ let test_the_machine_stream_is_passive () =
               Masc.Lane_addon_runtime.For_testing.reset ();
               let add_routes = Server_routes_http_routes_machine_stream.add_routes in
               let target = "/api/v1/machines/stream?machine=msx" in
-              let get authorization path =
-                dispatch_get ~add_routes ~sw ~clock ~state ~authorization path
+              let get ?headers authorization path =
+                dispatch_get ?headers ~add_routes ~sw ~clock ~state ~authorization path
                 |> status_of_response in
               check int "a bearer is required" 401 (get None target);
               check int "an unrelated Reader role is refused" 403 (get (Some reader) target);
@@ -877,6 +877,12 @@ let test_the_machine_stream_is_passive () =
                 (get (Some operator) (target ^ "&machine=dos"));
               check int "presence parameters are refused" 400
                 (get (Some operator) (target ^ "&client_id=observer"));
+              let owner_header = Sse_wire.instance_header in
+              check int "a retired observer instance is refused" 409
+                (get ~headers:[owner_header, "other-workspace"] (Some operator) target);
+              check int "an ambiguous observer instance is refused" 400
+                (get ~headers:[owner_header, "first"; owner_header, "second"]
+                   (Some operator) target);
               let router = add_routes ~sw ~clock (Masc.Http_server_eio.Router.create ()) in
               let authority = loopback_request_authority () in
               let socket = Eio.Net.listen ~sw ~backlog:8 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
@@ -890,27 +896,31 @@ let test_the_machine_stream_is_passive () =
                       Masc.Http_server_eio.Router.dispatch router request
                         (Masc.Http_reqd.of_gluten wrapped)));
                 `Stop_daemon);
-              let subscribe ~client_sw bearer =
+              let subscribe ?expected_instance ~client_sw bearer =
                 let events = Eio.Stream.create max_int in
                 let head, respond = Eio.Promise.create () in
                 let decoder = Sse_wire.create_decoder () in
                 let url = Printf.sprintf "http://127.0.0.1:%d%s" port target in
                 let result = Eio.Fiber.fork_promise ~sw:client_sw (fun () ->
                   Masc_http_client.get_stream ~clock ~idle_timeout_sec:5. ~url
-                    ~headers:["Authorization", "Bearer " ^ bearer; "Accept", "text/event-stream"]
+                    ~headers:(["Authorization", "Bearer " ^ bearer; "Accept", "text/event-stream"]
+                      @ Option.to_list (Option.map (fun instance -> owner_header, instance) expected_instance))
                     ~on_response:(fun ~status ~headers -> Eio.Promise.resolve respond (status, headers))
                     ~on_chunk:(fun chunk ->
                       Sse_wire.feed_named decoder chunk |> List.iter (Eio.Stream.add events)) ()) in
                 let status, headers = Eio.Promise.await head in
                 check int "a machine viewer gets the stream" 200 status;
+                let headers = Httpun.Headers.of_list headers in
+                let instance = match Httpun.Headers.get headers owner_header with
+                  | Some value -> value | None -> fail "missing stream instance" in
                 let deadline_header = Server_mcp_transport_http_headers.observer_idle_timeout_header in
                 let deadline = Server_mcp_transport_http_headers.observer_idle_timeout_ms in
                 check (option string) "the idle deadline is advertised" (Some (string_of_int deadline))
-                  (Httpun.Headers.get (Httpun.Headers.of_list headers) deadline_header);
+                  (Httpun.Headers.get headers deadline_header);
                 let next () =
                   let name, (frame : Sse_wire.frame) = Eio.Stream.take events in
                   name, Yojson.Safe.from_string frame.data in
-                next, result in
+                next, result, instance in
               let expect_event next event_type =
                 let name, json = next () in
                 check (option string) "the expected SSE event" (Some event_type) name;
@@ -925,7 +935,7 @@ let test_the_machine_stream_is_passive () =
               Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
                 Eio.Switch.run (fun client_sw ->
                   Masc_http_client.with_scoped_pool ~sw:client_sw ~env (fun () ->
-                    let player_next, player_finished = subscribe ~client_sw player in
+                    let player_next, player_finished, player_instance = subscribe ~client_sw player in
                     let absent = expect_event player_next "machine_frame" in
                     check string "a missing worker has no frame" "no_machine"
                       (string_member "state" absent);
@@ -935,7 +945,9 @@ let test_the_machine_stream_is_passive () =
                         Server_machine_spectator.For_testing.with_step
                           (fun ~config:_ ~machine:_ -> incr automatic_steps; Ok ())
                           (fun () ->
-                            let operator_next, operator_finished = subscribe ~client_sw operator in
+                            let operator_next, operator_finished, operator_instance =
+                              subscribe ~expected_instance:player_instance ~client_sw operator in
+                            check string "both viewers bind to the same workspace" player_instance operator_instance;
                             let before = count () in
                             let rec await_frame next =
                               match next () with
@@ -979,7 +991,9 @@ let test_the_machine_stream_is_passive () =
                              | Error error ->
                                  fail (Masc.Mcp_server.workspace_switch_error_to_string error));
                             ignore (expect_event operator_next "unavailable" : Yojson.Safe.t);
-                            expect_eof operator_finished)))))))))))
+                            expect_eof operator_finished;
+                            check int "the retired stream cannot resume in the replacement workspace" 409
+                              (get ~headers:[owner_header, operator_instance] (Some operator) target))))))))))))
 
 let () =
   run "lane addon live route"

@@ -69,12 +69,25 @@ let http_error_to_string = function
       Printf.sprintf "HTTP %d: %s" status body
   | Decode_error msg -> "decode error: " ^ msg
 
-(* RFC 7230 token characters allowed in HTTP header field-names. *)
-let is_header_name_char = function
+(* RFC 7230 token characters. *)
+let is_http_token_char = function
   | '!' | '#' | '$' | '%' | '&' | '\'' | '*' | '+' | '-' | '.' | '^' | '_' | '`'
   | '|' | '~' | '0' .. '9' | 'A' .. 'Z' | 'a' .. 'z' ->
       true
   | _ -> false
+
+let single_response_token ~name headers =
+  let name = String.lowercase_ascii name in
+  let values =
+    List.filter_map
+      (fun (key, value) ->
+        if String.equal (String.lowercase_ascii key) name then Some value else None)
+      headers
+  in
+  match values with
+  | [value] when String.length value > 0 && String.for_all is_http_token_char value ->
+      Some value
+  | _ -> None
 
 let sanitize_header_name name =
   let trimmed = String.trim name in
@@ -83,7 +96,7 @@ let sanitize_header_name name =
   else
     let rec check i =
       if i = len then Some trimmed
-      else if is_header_name_char trimmed.[i] then check (i + 1)
+      else if is_http_token_char trimmed.[i] then check (i + 1)
       else None
     in
     check 0

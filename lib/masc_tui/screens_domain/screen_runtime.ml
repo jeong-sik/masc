@@ -7678,6 +7678,8 @@ let render_machine_stream ~(model : Model.t) ~(view : Runtime_store.machine_view
   let lang = model.lang in
   let status, tone =
     match model.freshness.view_stream, view.publication with
+    | Some (Health.Disconnected { reason; _ }), _ when reason = Health.Http_status 409 ->
+        (Say.make ~ko:"스트림을 다시 열어 주세요" ~en:"Reopen the stream", Theme.Status_attention)
     | Some (Health.Reconnecting _ | Health.Disconnected _ | Health.Workspace_mismatch _), _ ->
         (Say.make ~ko:"연결 끊김" ~en:"Disconnected", Theme.Status_attention)
     | Some (Health.Stale _), _ ->

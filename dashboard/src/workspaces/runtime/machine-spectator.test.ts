@@ -3,7 +3,8 @@
 import { act, cleanup, render, waitFor } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { afterEach, expect, it, vi } from 'vitest'
-import { OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
+import { setObserverSseInstanceId } from '../../core/observer'
+import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 
 vi.mock('../../core/auth', () => ({
@@ -12,8 +13,19 @@ vi.mock('../../core/auth', () => ({
   resolveWorkspaceUrl: (url: string) => url,
 }))
 
+vi.mock('../../core/observer', async () => {
+  const { signal } = await import('@preact/signals')
+  const observerSseInstanceId = signal<string | null>(null)
+  return {
+    observerSseInstanceId,
+    getObserverSseInstanceId: () => observerSseInstanceId.peek(),
+    setObserverSseInstanceId: (instance: string | null) => { observerSseInstanceId.value = instance },
+  }
+})
+
 afterEach(() => {
   cleanup()
+  setObserverSseInstanceId(null)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -29,8 +41,11 @@ function capturePixels() {
 }
 
 const encoder = new TextEncoder()
+const fixtureInstance = 'native.fixture'
 
-function machineStream(idleTimeoutMs?: number) {
+function machineStream({ idleTimeoutMs, instance = fixtureInstance }: {
+  idleTimeoutMs?: number; instance?: string | null
+} = {}) {
   let source!: ReadableStreamDefaultController<Uint8Array>
   const cancel = vi.fn()
   const body = new ReadableStream<Uint8Array>({
@@ -38,11 +53,13 @@ function machineStream(idleTimeoutMs?: number) {
     cancel,
   })
   const headers = new Headers({ 'Content-Type': 'text/event-stream' })
+  if (instance !== null) headers.set(OBSERVER_INSTANCE_HEADER, instance)
   if (idleTimeoutMs !== undefined) headers.set(OBSERVER_IDLE_TIMEOUT_HEADER, String(idleTimeoutMs))
   const send = (line: string) => source.enqueue(encoder.encode(line))
   return {
     body,
     cancel,
+    close() { source.close() },
     response: new Response(body, { headers }),
     send,
     push(event: string, data: unknown) { send('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n') },
@@ -58,6 +75,7 @@ function frame(source: MachineStreamSource, rgb: string, count: number) {
 
 it.each(machineStreamSources)('draws successive $id frames from one request and closes on unmount', async (machine) => {
   const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(stream.response)
   vi.stubGlobal('fetch', fetchMock)
   const putImageData = capturePixels()
@@ -66,7 +84,9 @@ it.each(machineStreamSources)('draws successive $id frames from one request and 
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
     '/api/v1/machines/stream?machine=' + machine.id,
     expect.objectContaining({
-      signal: expect.any(AbortSignal), headers: { Accept: 'text/event-stream', Authorization: 'Bearer fixture-token' },
+      signal: expect.any(AbortSignal), headers: {
+        Accept: 'text/event-stream', Authorization: 'Bearer fixture-token', [OBSERVER_INSTANCE_HEADER]: fixtureInstance,
+      },
     }),
   ))
   stream.push('play', { change: 'snapshot' })
@@ -95,8 +115,8 @@ it('cancels a silent stream and keeps the last frame until the new stream publis
   vi.useFakeTimers()
   const idleTimeoutMs = 30
   const machine = machineStreamSources[0]
-  const first = machineStream(idleTimeoutMs)
-  const next = machineStream(idleTimeoutMs)
+  const first = machineStream({ idleTimeoutMs })
+  const next = machineStream({ idleTimeoutMs })
   first.push('machine_frame', frame(machine, '/wAA', 1))
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(first.response).mockResolvedValueOnce(next.response)
   vi.stubGlobal('fetch', fetchMock)
@@ -124,6 +144,8 @@ it('cancels a silent stream and keeps the last frame until the new stream publis
 
   await advance(1_000)
   expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(fetchMock.mock.calls[0]?.[1]?.headers).not.toHaveProperty(OBSERVER_INSTANCE_HEADER)
+  expect(fetchMock.mock.calls[1]?.[1]?.headers).toHaveProperty([OBSERVER_INSTANCE_HEADER], fixtureInstance)
   expect(putImageData).toHaveBeenCalledTimes(1)
   next.push('machine_frame', frame(machine, 'AP8A', 3))
   await advance(0)
@@ -159,4 +181,69 @@ it('cancels a late response after switching sources and rejects a foreign frame'
   await waitFor(() => expect(active.cancel).toHaveBeenCalledTimes(1))
   expect(putImageData).toHaveBeenCalledTimes(1)
   expect(view.getByRole('status').textContent).toContain('다시 연결하는 중')
+})
+
+it.each(['replacement.workspace', null])('stops after EOF when the response authority changes to %s', async (replacement) => {
+  vi.useFakeTimers()
+  const machine = machineStreamSources[0]
+  const first = machineStream()
+  const foreign = machineStream({ instance: replacement })
+  first.push('machine_frame', frame(machine, '/wAA', 1))
+  foreign.push('machine_frame', frame(machine, 'AP8A', 2))
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(first.response).mockResolvedValueOnce(foreign.response)
+  vi.stubGlobal('fetch', fetchMock)
+  const putImageData = capturePixels()
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${1} />`)
+  const canvas = view.getByLabelText(machine.label + ' 실시간 화면') as HTMLCanvasElement
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  await advance(0)
+  expect(putImageData).toHaveBeenCalledTimes(1)
+  expect(canvas.hidden).toBe(false)
+
+  first.close()
+  await advance(1_000)
+  expect(fetchMock.mock.calls[1]?.[1]?.headers).toHaveProperty([OBSERVER_INSTANCE_HEADER], fixtureInstance)
+  expect(foreign.cancel).toHaveBeenCalledTimes(1)
+  expect(putImageData).toHaveBeenCalledTimes(1)
+  expect(canvas.hidden).toBe(true)
+  expect(canvas.width).toBe(0)
+  expect(view.getByRole('status').textContent).toContain('관전을 다시 여세요')
+  await advance(30_000)
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+})
+
+it('keeps the current stream through an observer gap but stops if the shared workspace changes', async () => {
+  const machine = machineStreamSources[0]
+  const stream = machineStream()
+  setObserverSseInstanceId(fixtureInstance)
+  stream.push('machine_frame', frame(machine, '/wAA', 1))
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(stream.response)
+  vi.stubGlobal('fetch', fetchMock)
+  const putImageData = capturePixels()
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${1} />`)
+  const canvas = view.getByLabelText(machine.label + ' 실시간 화면') as HTMLCanvasElement
+  await waitFor(() => expect(putImageData).toHaveBeenCalledTimes(1))
+
+  act(() => setObserverSseInstanceId(null))
+  expect(canvas.hidden).toBe(false)
+  expect(stream.cancel).not.toHaveBeenCalled()
+  act(() => setObserverSseInstanceId('replacement.workspace'))
+  await waitFor(() => expect(stream.cancel).toHaveBeenCalledTimes(1))
+  expect(canvas.hidden).toBe(true)
+  expect(view.getByRole('status').textContent).toContain('관전을 다시 여세요')
+  expect(fetchMock).toHaveBeenCalledTimes(1)
+})
+
+it('requires reopening if the server refuses the expected workspace', async () => {
+  vi.useFakeTimers()
+  setObserverSseInstanceId(fixtureInstance)
+  const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 409 }))
+  vi.stubGlobal('fetch', fetchMock)
+  const putImageData = capturePixels()
+  const view = render(html`<${MachineSpectator} source=${machineStreamSources[0]} epoch=${1} />`)
+  await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+  expect(fetchMock.mock.calls[0]?.[1]?.headers).toHaveProperty([OBSERVER_INSTANCE_HEADER], fixtureInstance)
+  expect(view.getByRole('status').textContent).toContain('관전을 다시 여세요')
+  expect(putImageData).not.toHaveBeenCalled()
+  expect(fetchMock).toHaveBeenCalledTimes(1)
 })

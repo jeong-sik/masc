@@ -105,16 +105,22 @@ let serve ~sw ~clock ~state ~actor ~owner ~machine request reqd =
 
 let add_routes ~sw ~clock router =
   router |> Server_route.get (Server_route.Token_permission permission) path
-    (fun state actor request reqd ->
-      let owner = Scope.capture_stream ~state in
-      let config = Scope.stream_config owner in
-      let refuse status detail =
-        Server_auth.respond_json_value_with_cors ~status request reqd
-          (Server_refusal.json ~code:"invalid_machine_stream" detail)
-      in
-      match Live.live_workspace_precondition ~config (Live.query_fields request) with
-      | Error (status, detail) -> refuse (status :> Httpun.Status.t) detail
-      | Ok fields ->
-          match decode_machine fields with
-          | Error detail -> refuse `Bad_request detail
-          | Ok machine -> serve ~sw ~clock ~state ~actor ~owner ~machine request reqd)
+    (fun state actor (request : Httpun.Request.t) reqd ->
+      let owner =
+        match Httpun.Headers.get_multi request.headers Sse_wire.instance_header with
+        | [] -> Ok (Scope.capture_stream ~state)
+        | _ :: _ -> Scope.admit_stream ~state request in
+      match owner with
+      | Error error -> Scope.refuse_stream error reqd
+      | Ok owner ->
+          let config = Scope.stream_config owner in
+          let refuse status detail =
+            Server_auth.respond_json_value_with_cors ~status request reqd
+              (Server_refusal.json ~code:"invalid_machine_stream" detail)
+          in
+          match Live.live_workspace_precondition ~config (Live.query_fields request) with
+          | Error (status, detail) -> refuse (status :> Httpun.Status.t) detail
+          | Ok fields ->
+              match decode_machine fields with
+              | Error detail -> refuse `Bad_request detail
+              | Ok machine -> serve ~sw ~clock ~state ~actor ~owner ~machine request reqd)

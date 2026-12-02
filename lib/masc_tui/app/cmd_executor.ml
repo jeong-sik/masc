@@ -372,6 +372,11 @@ let skipped_stream_frame ~epoch detail =
         } );
   ]
 
+let machine_publication_message ~epoch subscription publication =
+  ( Hub_snapshot (Key_machine (epoch, subscription))
+  , Msg.Sse_event
+      { epoch; event = Msg.Sse_machine_publication (subscription, publication) } )
+
 let decode_hub_event_msgs ~epoch ~observed_at ev =
   match ev with
   | Sse_hub.Freshness { stream; freshness } ->
@@ -390,10 +395,7 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
           (* A refusal replaces even a frame already queued for the view. A
              separate freshness slot may be drained before that stale raster. *)
           [ receipt;
-            ( Hub_snapshot (Key_machine (epoch, subscription))
-            , Msg.Sse_event
-                { epoch; event = Msg.Sse_machine_publication
-                    (subscription, Wire_machine_stream.Unavailable) } ) ]
+            machine_publication_message ~epoch subscription Wire_machine_stream.Unavailable ]
       | Sse_hub.Stream_spec.Observer | Sse_hub.Stream_spec.Fleet
       | Sse_hub.Stream_spec.Model_metrics | Sse_hub.Stream_spec.Tool_metrics_series
       | Sse_hub.Stream_spec.Logs _ | Sse_hub.Stream_spec.Machine _ ->
@@ -478,10 +480,10 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
           (match Wire_machine_stream.decode_event ~source:subscription.source ~name ~data:frame.data with
           | Ok None -> []
           | Ok (Some publication) ->
-              [ ( Hub_snapshot (Key_machine (epoch, subscription))
-                , Msg.Sse_event
-                    { epoch; event = Msg.Sse_machine_publication (subscription, publication) } ) ]
-          | Error reason -> skipped_stream_frame ~epoch ("machine stream: " ^ reason))
+              [ machine_publication_message ~epoch subscription publication ]
+          | Error reason ->
+              machine_publication_message ~epoch subscription Wire_machine_stream.Unavailable
+              :: skipped_stream_frame ~epoch ("machine stream: " ^ reason))
       | Sse_hub.Stream_spec.Observer | Sse_hub.Stream_spec.Fleet -> [])
 
 let worker_decode_threshold_bytes = 4096

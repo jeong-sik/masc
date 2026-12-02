@@ -2711,7 +2711,9 @@ let () =
       ; "detail", detail
       ]
   in
-  let request_failure detail = `Assoc ["kind", `String "masc"; "error", internal detail] in
+  let request_failure detail =
+    `Assoc ["cause", `Assoc ["kind", `String "masc"; "error", internal detail]]
+  in
   let sibling = Evidence.observe_failure ~runtime_id:"first.runtime" ~attempt:0
       ~dispatch:Runtime_attempt_dispatch.Dispatched
       (Agent_core.Error.Api (Agent_core.Retry.RateLimited {message="quota"; retry_after=None})) in

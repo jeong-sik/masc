@@ -331,7 +331,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   }
 
   return html`
-    <div class="kp-workspace-shell" data-workspace="keepers">
+    <div class="kp-workspace-shell" data-workspace="keepers" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
       <${KeeperGroupBar}
         keepers=${rosterItems}
         groupsRevision=${groupsRevision}

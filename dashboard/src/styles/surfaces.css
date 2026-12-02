@@ -849,7 +849,7 @@ body[data-resizing="row"] {
 @media (max-width: 767px) {
   .kp-root[data-resizable="true"] {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(180px, 34dvh) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
   }
   .kp-root[data-resizable="true"] > .split-handle {
     display: none;

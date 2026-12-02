@@ -738,7 +738,20 @@ export function TopBar(): VNode {
           aria-label=${`${navDef.label} 하위 탭`}
           data-testid="mobile-subtabs"
         >
-          ${subtabs.map(renderSubtabLink)}
+          ${route.workspace === 'keepers' && route.entityId
+            ? html`
+                <a class="ap-subtab" href="#/keepers">‹ Keeper 목록</a>
+                <select
+                  class="ap-select"
+                  aria-label="Keeper 상세 탭"
+                  value=${subtabs.find(tab => tab.active)?.path ?? ''}
+                  onChange=${(event: Event) => navigate((event.currentTarget as HTMLSelectElement).value)}
+                >
+                  ${!subtabs.some(tab => tab.active) && html`<option value="" disabled>탭 선택</option>`}
+                  ${subtabs.map(tab => html`<option key=${tab.id} value=${tab.path}>${tab.label}</option>`)}
+                </select>
+              `
+            : subtabs.map(renderSubtabLink)}
         </nav>
       `}
     <//>

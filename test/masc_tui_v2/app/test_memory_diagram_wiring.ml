@@ -2581,7 +2581,7 @@ let test_dot_without_selected_event_opens_nothing () =
 let test_personal_memory_and_a_diagram_never_coexist () =
   let m =
     { (model_in_keeper_memory_dive ~keeper:"alpha") with
-      auth_session = Rbac.single_user_local_admin
+      auth_session = Rbac.admin_session
     }
   in
   let press m c = Update.step ~now:now0 m (Msg.Key_event (key_char c)) in

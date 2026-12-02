@@ -171,7 +171,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
   in
   let config =
     let preferences =
-      if Rbac.is_allowed session Rbac.Single_user_token_read then
+      if Rbac.is_allowed session Rbac.Workspace_read then
         m.config.preferences
       else Observed.unreported
     in
@@ -186,13 +186,13 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       }
   in
   let infra =
-    let allow_su_ma_admin = Rbac.is_allowed session Rbac.Su_read_ma_admin in
-    let allow_su_read = Rbac.is_allowed session Rbac.Single_user_read in
-    if (not allow_su_ma_admin) && not allow_su_read then
+    let allow_admin = Rbac.can_admin session in
+    let allow_read = Rbac.is_allowed session Rbac.Workspace_read in
+    if (not allow_admin) && not allow_read then
       { Infra_store.empty with active_tab = m.infra.active_tab }
     else
       let i0 =
-        if allow_su_ma_admin then m.infra
+        if allow_admin then m.infra
         else
           {
             m.infra with
@@ -200,40 +200,27 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
             logs = [];
             logs_loaded = false;
             last_log_seq = None;
+            repo_activity = None;
           }
       in
-      let i1 =
-        if allow_su_read then i0
-        else
-          {
-            i0 with
-            repositories = Observed.unreported;
-            repository_pulls = Observed.unreported;
-            repository_details = Infra_store.String_map.empty;
-            code = Infra_store.empty.code;
-            file_peek = None;
-            activity_events = [];
-            activity_events_loaded = false;
-          }
-      in
-      if Rbac.can_single_user_token_admin session then i1
-      else { i1 with repo_activity = None }
-  in
-  let runtime =
-    let r0 =
-      if Rbac.can_admin session then m.runtime
+      if allow_read then i0
       else
         {
-          m.runtime with
-          exact_lane_runs = Observed.unreported;
-          standalone_lanes = Observed.unreported;
-          exact_run_detail = Observed.unreported;
+          i0 with
+          repositories = Observed.unreported;
+          repository_pulls = Observed.unreported;
+          repository_details = Infra_store.String_map.empty;
+          code = Infra_store.empty.code;
+          file_peek = None;
+          activity_events = [];
+          activity_events_loaded = false;
         }
-    in
+  in
+  let runtime =
     let r1 =
-      if Rbac.can_single_user_token_admin session then
+      if Rbac.can_admin session then
         {
-          r0 with
+          m.runtime with
           async_requests_auth_denied = false;
           skill_editor_sources_auth_denied = false;
           skill_editor_tools_auth_denied = false;
@@ -242,7 +229,10 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         }
       else
         {
-          r0 with
+          m.runtime with
+          exact_lane_runs = Observed.unreported;
+          standalone_lanes = Observed.unreported;
+          exact_run_detail = Observed.unreported;
           runtime_config_raw = Observed.unreported;
           setup_inventory = Observed.unreported;
           runtime_metrics = Observed.unreported;
@@ -260,7 +250,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         }
     in
     let r2 =
-      if Rbac.is_allowed session Rbac.Single_user_read then
+      if Rbac.is_allowed session Rbac.Workspace_read then
         { r1 with presets_auth_denied = false }
       else
         {
@@ -275,7 +265,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           browser_screenshot = Observed.unreported;
         }
     in
-    if Rbac.is_allowed session Rbac.Own_provider_manage then r2
+    if Rbac.is_allowed session Rbac.Manage_own_provider then r2
     else
       {
         r2 with
@@ -287,7 +277,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       }
   in
   let keeper_context =
-    if Rbac.can_single_user_token_admin session then m.keeper_context
+    if Rbac.can_admin session then m.keeper_context
     else
       let scrub_ks (ks : Keeper_context_store.keeper_state) =
         {
@@ -325,19 +315,12 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       }
   in
   let knowledge =
-    let k0 =
+    let k1 =
       if Rbac.can_admin session then m.knowledge
       else
         {
           (Knowledge_store.clear_pending_wiki_edit m.knowledge) with
           wiki_edit_base = None;
-        }
-    in
-    let k1 =
-      if Rbac.can_single_user_token_admin session then k0
-      else
-        {
-          k0 with
           keeper_memory_facts = Knowledge_store.String_map.empty;
           keeper_memory_activity = Knowledge_store.String_map.empty;
           keeper_memory_journal = Observed.unreported;
@@ -345,35 +328,26 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         }
     in
     let k2 =
-      if Rbac.is_allowed session (Rbac.Published_artifact_read Rbac.Catalog)
-      then k1
+      if Rbac.is_allowed session Rbac.Member_read then k1
       else
         {
           (Knowledge_store.clear_artifact_doc_tabs k1) with
           artifacts = Observed.unreported;
-        }
-    in
-    let k3 =
-      if Rbac.is_allowed session (Rbac.Published_artifact_read Rbac.Detail)
-      then k2
-      else
-        {
-          (Knowledge_store.clear_artifact_doc_tabs k2) with
           active_artifact_detail = Observed.unreported;
           active_artifact_detail_target = None;
           pending_artifact_revision = None;
         }
     in
-    if Rbac.is_allowed session Rbac.Single_user_read then k3
+    if Rbac.is_allowed session Rbac.Workspace_read then k2
     else
       {
-        k3 with
+        k2 with
         workspace_memory_ledger = Observed.unreported;
         workspace_memory_context = Observed.unreported;
       }
   in
   let work =
-    if Rbac.can_single_user_token_admin session then m.work
+    if Rbac.can_admin session then m.work
     else
       {
         m.work with
@@ -389,11 +363,11 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       |> Account_store.close_token_editor
       |> Account_store.disarm_clear_token
     in
-    if Rbac.is_allowed session Rbac.Multi_account_own_provider then a0
+    if Rbac.is_allowed session Rbac.Manage_own_provider then a0
     else Account_store.purge_own_provider_data a0
   in
   let personal_keepers =
-    if Rbac.is_allowed session Rbac.Multi_account_own_keeper then
+    if Rbac.is_allowed session Rbac.Manage_own_keeper then
       m.personal_keepers
     else Personal_keepers_store.purge m.personal_keepers
   in
@@ -413,7 +387,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
       personal_keepers;
     }
   in
-  if Rbac.can_single_user_token_admin session then next
+  if Rbac.can_admin session then next
   else Model.disarm_keeper_stop next
 
 let clear_auth_gate_overlay = function
@@ -677,12 +651,8 @@ let maybe_recheck_auth ~now (m : Model.t) =
     in
     if not cooldown_ok then (m, [])
     else
-      let req =
-        if Rbac.is_multi_account m.auth_session then Cmd.Get_auth_whoami
-        else Cmd.Get_dashboard_shell
-      in
       ( { m with last_auth_recheck_mono = Some now }
-      , [ Cmd.Http_get { epoch = m.epoch; req } ] )
+      , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_whoami } ] )
 
 let record_http_incident ~now ~source ~context err (m : Model.t) =
   match err with
@@ -703,12 +673,11 @@ let record_http_incident ~now ~source ~context err (m : Model.t) =
       let m1 = { m with incidents } in
       (match err with
       | Msg.Http_error { status = 401; _ }
-        when Rbac.is_multi_account m1.auth_session
-             && Rbac.is_authenticated m1.auth_session ->
+        when Rbac.is_authenticated m1.auth_session ->
           let auth_methods = Rbac.auth_methods_of_session m1.auth_session in
           apply_auth_session_transition ~now
             ~next_session:
-              (Rbac.Multi_account_signed_out
+              (Rbac.Signed_out
                  { auth_methods; reason = Rbac.Signed_out (Some detail) })
             m1
       | Msg.Http_error { status = (401 | 403); _ } ->
@@ -1207,7 +1176,7 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_auth_whoami (Ok whoami) ->
       let auth_methods = Rbac.auth_methods_of_session m.auth_session in
       let next_session =
-        Rbac.Multi_account_signed_in
+        Rbac.Signed_in
           {
             principal = whoami.principal;
             role = whoami.role;
@@ -1228,15 +1197,14 @@ let apply_http_reply ~now (m : Model.t) reply =
       let next_session =
         match err with
         | Msg.Http_error { status = 401; _ } ->
-            Rbac.Multi_account_signed_out
+            Rbac.Signed_out
               { auth_methods; reason = Rbac.Signed_out (Some detail) }
         | Msg.Http_error { status = 403; _ } ->
-            Rbac.Multi_account_signed_out
+            Rbac.Signed_out
               { auth_methods; reason = Rbac.Forbidden_credential detail }
         | Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _
         | Msg.Workspace_mismatch _ ->
-            Rbac.Auth_unavailable
-              { mode = Some Rbac.Multi_account; reason = detail }
+            Rbac.Auth_unavailable { reason = detail }
       in
       let m1, inc_cmds =
         match err with
@@ -2182,8 +2150,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       ( next
       , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_login_status { login_id } } ] )
   | Msg.Reply_setup_login_cancel
-      { login_id; result = Error (Msg.Http_error { status = 403; _ } as err) }
-    when Rbac.is_multi_account m.auth_session ->
+      { login_id; result = Error (Msg.Http_error { status = 403; _ } as err) } ->
       let detail = Msg.http_error_detail err in
       let context =
         Say.make
@@ -2230,77 +2197,15 @@ let apply_http_reply ~now (m : Model.t) reply =
         }
         |> Model.sync_effective_scorecard ~now
       in
-      if Rbac.is_single_user m1.auth_session then
-        let auth_methods = Rbac.auth_methods_of_session m1.auth_session in
-        match shell.auth with
-        | Some a ->
-            let next_session =
-              Rbac.session_of_single_user_shell_auth ~auth_methods
-                ~enabled:a.enabled ~require_token:a.require_token
-                ~token_present:a.token_present ~token_valid:a.token_valid
-                ~effective_agent:a.effective_agent
-                ~effective_role:a.effective_role
-                ~effective_admin:a.effective_admin
-                ~can_keeper_msg:a.can_keeper_msg
-                ~auth_error_code:a.auth_error_code
-                ~auth_error_detail:a.auth_error_detail
-            in
-            apply_auth_session_transition ~now ~next_session m1
-        | None -> (
-            match m1.auth_session with
-            | Rbac.Probing_single_user _ ->
-                let next_session =
-                  Rbac.Auth_unavailable
-                    {
-                      mode = Some Rbac.Single_user;
-                      reason = "dashboard shell omitted auth summary";
-                    }
-                in
-                apply_auth_session_transition ~now ~next_session m1
-            | Rbac.Single_user_local _
-            | Rbac.Single_user_auth_required _
-            | Rbac.Auth_unavailable _
-            | Rbac.Probing_health
-            | Rbac.Probing_multi_account _
-            | Rbac.Multi_account_signed_out _
-            | Rbac.Multi_account_signed_in _ ->
-                (m1, []))
-      else (m1, [])
+      (m1, [])
   | Msg.Reply_dashboard_shell (Error err) ->
-      let m_failed, inc_cmds =
-        read_err_reply
-          ~fail:
-            (fun { settle_failed_read } ->
-              (on_fleet (fun (x : Fleet_store.t) ->
-                 { x with shell = settle_failed_read x.shell })))
-          ~source:Health.Source_client_http ~ko:"대시보드 셸 조회"
-          ~en:"Dashboard shell fetch" err
-      in
-      if Rbac.is_single_user m_failed.auth_session then
-        let auth_methods = Rbac.auth_methods_of_session m_failed.auth_session in
-        let detail = Msg.http_error_detail err in
-        match err with
-        | Msg.Http_error { status = 401; _ } ->
-            let next_session =
-              Rbac.Single_user_auth_required
-                { auth_methods; reason = Rbac.Token_invalid detail }
-            in
-            apply_auth_session_transition ~now ~next_session m_failed
-        | Msg.Http_error { status = 403; _ } ->
-            let next_session =
-              Rbac.Single_user_auth_required
-                { auth_methods; reason = Rbac.Forbidden_credential detail }
-            in
-            apply_auth_session_transition ~now ~next_session m_failed
-        | Msg.Decode_error msg ->
-            let next_session =
-              Rbac.Auth_unavailable
-                { mode = Some Rbac.Single_user; reason = msg }
-            in
-            apply_auth_session_transition ~now ~next_session m_failed
-        | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ ->
-            (m_failed, inc_cmds)
-      else (m_failed, inc_cmds)
+      read_err_reply
+        ~fail:
+          (fun { settle_failed_read } ->
+            (on_fleet (fun (x : Fleet_store.t) ->
+               { x with shell = settle_failed_read x.shell })))
+        ~source:Health.Source_client_http ~ko:"대시보드 셸 조회"
+        ~en:"Dashboard shell fetch" err
   | Msg.Reply_keepers_roster (Ok roster) ->
       let fleet = Fleet_store.apply_roster ~observed_at:now roster m.fleet in
       let runtime =
@@ -5899,17 +5804,12 @@ let apply_http_reply ~now (m : Model.t) reply =
       in
       let refresh_cmds =
         if is_done then
-          if Rbac.is_multi_account m.auth_session then
-            [
-              Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
-              Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_integrations };
-              Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-            ]
-          else
-            [
-              Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_inventory };
-              Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
-            ]
+          [
+            Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_provider_accounts };
+            Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_auth_integrations };
+            Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_setup_inventory };
+            Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_runtime_resolved };
+          ]
         else []
       in
       (next, refresh_cmds)
@@ -5932,8 +5832,7 @@ let apply_http_reply ~now (m : Model.t) reply =
         ( Model.with_toast ~now ~level:Model.Toast_error
             (Say.concat ~sep:": " [context; Msg.http_error_summary error]) next, cmds )
   | Msg.Reply_setup_login_receipt
-      (Error (Msg.Http_error { status = 403; _ } as err))
-    when Rbac.is_multi_account m.auth_session ->
+      (Error (Msg.Http_error { status = 403; _ } as err)) ->
       let detail = Msg.http_error_detail err in
       let context = Say.make ~ko:"계정 로그인" ~en:"Account login" in
       let summary = Say.concat ~sep:": " [ context; Msg.http_error_summary err ] in

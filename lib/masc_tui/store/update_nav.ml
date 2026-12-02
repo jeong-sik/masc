@@ -2685,7 +2685,7 @@ let palette_entries_with_overflow (m : Model.t) :
     shown
   in
   let keeper_lifecycle_entries =
-    if not (Rbac.can_single_user_token_admin m.auth_session) then []
+    if not (Rbac.can_admin m.auth_session) then []
     else
     match Model.target_keeper_for_lifecycle m with
     | None -> []
@@ -2831,7 +2831,7 @@ let palette_entries_with_overflow (m : Model.t) :
     |> cap_section Pal_sec_workspaces (if String.equal q "" then 6 else 12)
   in
   let keeper_entries =
-    if not (Rbac.is_allowed m.auth_session Rbac.Single_user_read) then []
+    if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
     else
     Fleet_store.filtered_keepers { m.fleet with filter_query = "" }
     |> List.filter_map (fun (k : Wire_fleet.keeper_summary) ->
@@ -2851,7 +2851,7 @@ let palette_entries_with_overflow (m : Model.t) :
     |> cap_section Pal_sec_keepers (if String.equal q "" then 3 else 6)
   in
   let company_entries =
-    if not (Rbac.is_allowed m.auth_session Rbac.Single_user_read) then []
+    if not (Rbac.is_allowed m.auth_session Rbac.Workspace_read) then []
     else
     Fleet_store.company_groups m.fleet
     |> List.filter_map (fun (g : Wire_fleet.company_group) ->
@@ -2911,7 +2911,7 @@ let palette_entries_with_overflow (m : Model.t) :
       (goal_entries @ task_entries)
   in
   let board_entries =
-    if not (Rbac.is_allowed m.auth_session Rbac.Single_user_read) then []
+    if not (Rbac.is_allowed m.auth_session Rbac.Member_read) then []
     else
     Knowledge_store.filtered_posts { m.knowledge with filter_query = "" }
     |> List.filter_map (fun (p : Wire_knowledge.board_post) ->
@@ -2955,7 +2955,7 @@ let palette_entries_with_overflow (m : Model.t) :
       (board_entries @ wiki_entries)
   in
   let sandbox_entries =
-    if not (Rbac.is_allowed m.auth_session Rbac.Su_read_ma_admin) then []
+    if not (Rbac.is_allowed m.auth_session Rbac.Admin_only) then []
     else
     let items =
       match Observed.to_option m.infra.sandboxes with
@@ -3241,7 +3241,7 @@ let active_attention_query (m : Model.t) =
 
 let submit_ask_choice ~now (ask : Wire_work.ask_row) ~choice_1based (m : Model.t)
     =
-  match Rbac.decide m.auth_session Rbac.Single_user_role_admin with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason ->
       (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
   | Rbac.Allowed ->
@@ -3446,7 +3446,7 @@ let actionable_approval_item (m : Model.t) =
   else Model.fast_approval_strip_item m
 
 let fast_approve_top ~now (m : Model.t) =
-  match Rbac.decide m.auth_session Rbac.Single_user_role_admin with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason ->
       (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
   | Rbac.Allowed ->
@@ -3476,9 +3476,7 @@ let fast_approve_top ~now (m : Model.t) =
           in
           ({ m with attention }, [ cmd ])
       | Attention.Payload_gate g -> (
-          match
-            Rbac.decide m.auth_session Rbac.Single_user_token_admin_only
-          with
+          match Rbac.decide m.auth_session Rbac.Admin_only with
           | Rbac.Denied reason ->
               ( Model.with_toast ~now ~level:Model.Toast_warning
                   (Rbac.deny_reason_say reason) m
@@ -3514,7 +3512,7 @@ let fast_approve_top ~now (m : Model.t) =
           , cmds ))
 
 let fast_deny_top ~now (m : Model.t) =
-  match Rbac.decide m.auth_session Rbac.Single_user_role_admin with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason ->
       (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
   | Rbac.Allowed ->
@@ -3639,7 +3637,7 @@ let teleport_blocked ~now (m : Model.t) =
 let toggle_voice ~now (m : Model.t) =
   match m.drafts.voice with
   | Drafts.Voice_off | Drafts.Voice_error _ -> (
-      match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+      match Rbac.decide m.auth_session Rbac.Admin_only with
       | Rbac.Denied reason ->
           (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
       | Rbac.Allowed ->
@@ -5712,7 +5710,7 @@ let check_verification_verdict_precondition (m : Model.t)
     (v : Wire_work.verification_request) : (unit, Say.t) result =
   let ( let* ) = Result.bind in
   let* () =
-    match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+    match Rbac.decide m.auth_session Rbac.Admin_only with
     | Rbac.Allowed -> Ok ()
     | Rbac.Denied reason -> Error (Rbac.deny_reason_say reason)
   in
@@ -7746,10 +7744,9 @@ let submit_inline_modal ~now (m : Model.t) =
                 if String.equal account_ref_raw "" then None
                 else Some account_ref_raw
               in
-              if Rbac.is_multi_account m.auth_session && Option.is_some account_ref
-              then
+              if Option.is_some account_ref then
                 set_modal_error
-                  "Multi-Account mode does not accept account_ref — leave it blank"
+                  "account_ref is not accepted for own-provider login — leave it blank"
               else
                 ( close_with_inflight_toast
                     ~msg:
@@ -7765,9 +7762,7 @@ let submit_inline_modal ~now (m : Model.t) =
                           Cmd.Post_setup_login_start
                             {
                               integration_id;
-                              account_ref =
-                                (if Rbac.is_multi_account m.auth_session then None
-                                 else account_ref);
+                              account_ref = None;
                               terminal_size =
                                 Wire_runtime.clamp_setup_login_terminal_size
                                   ~rows:m.viewport.rows ~columns:m.viewport.cols;
@@ -13746,7 +13741,7 @@ let open_schedule_form_populated (m : Model.t) =
 
 let approve_verification_request ~now (m : Model.t)
     (v : Wire_work.verification_request) =
-  match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
           (Rbac.deny_reason_say reason) m
@@ -13777,7 +13772,7 @@ let approve_verification_request ~now (m : Model.t)
 
 let reject_verification_request ~now (m : Model.t)
     (v : Wire_work.verification_request) =
-  match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason ->
       ( Model.with_toast ~now ~level:Model.Toast_warning
           (Rbac.deny_reason_say reason) m
@@ -13788,7 +13783,7 @@ let reject_verification_request ~now (m : Model.t)
       | Ok () -> open_inline_modal m (Nav.Verification_reject v.request_id))
 
 let request_goal_complete_guarded ~now (m : Model.t) (g : Wire_work.goal) =
-  match Rbac.decide m.auth_session Rbac.Single_user_write with
+  match Rbac.decide m.auth_session Rbac.Workspace_write with
   | Rbac.Denied reason ->
       (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
   | Rbac.Allowed ->

@@ -74,7 +74,6 @@ let sample_health ?(instance = "inst-2") () : Wire_common.server_health =
         };
     gc = None;
     active_keepers = Some 1;
-    account_mode = Rbac.Single_user;
     auth_methods = Rbac.default_auth_methods;
   }
 
@@ -341,7 +340,7 @@ let has_quit cmds =
 
 (* 1. Epoch stale-reply rejection *)
 let test_epoch_stale_reply_rejection () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let old_epoch = m0.epoch in
   let new_epoch = Epoch.next old_epoch in
   let m1 = { m0 with epoch = new_epoch } in
@@ -390,7 +389,7 @@ let test_epoch_stale_reply_rejection () =
 
 (* 2. 3-channel state separation & Attention urgency/fast-path *)
 let test_three_channel_separation () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m1, _ =
     Update.step ~now:t0 m0
       (Msg.Http_reply
@@ -682,7 +681,7 @@ let test_cancelled_run_raises_no_incident () =
     | Ok _ -> Alcotest.fail "agent_cancelled decoded to another event"
     | Error detail -> Alcotest.fail ("agent_cancelled did not decode: " ^ detail)
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m1, cmds =
     Update.step ~now:t1 m0
       (Msg.Sse_event
@@ -697,7 +696,7 @@ let test_cancelled_run_raises_no_incident () =
   Alcotest.(check int) "no request" 0 (List.length cmds)
 
 let test_exact_settlement_releases_last_attention_selection () =
-  let m = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let inbox = { m with nav = { m.nav with workspace = Nav.Work; sidebar_focused = false };
                        work = Work_store.set_tab Nav.Work_inbox m.work } in
   let reply (m : Model.t) response =
@@ -739,7 +738,7 @@ let test_exact_settlement_releases_last_attention_selection () =
 
 (* 3. Compact composer auto-fold, draft preservation & transmission lifecycle *)
 let test_compact_composer_and_drafts () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:90 ~rows:28 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:90 ~rows:28 () in
   Alcotest.(check bool) "90x28 is Compact" true
     (Model.equal_breakpoint m0.breakpoint Model.Compact);
   Alcotest.(check bool) "Compact idle+empty folds" true
@@ -787,7 +786,7 @@ let test_compact_composer_and_drafts () =
   Alcotest.(check string) "micro viewport preserves draft untouched" "keep"
     (Drafts.draft_for ~keeper:"alpha" m15.drafts).text;
   (* Typing before any keeper selected cannot POST to synthetic _default *)
-  let m_nokeep = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m_nokeep = Model.initial ~auth_session:Rbac.admin_session () in
   let m_nokeep = { m_nokeep with drafts = Drafts.insert_text "early" m_nokeep.drafts } in
   let m_nokeep2, cmds_nokeep =
     Update.execute_action ~now:t0 m_nokeep Keymap.Submit_followup
@@ -915,7 +914,7 @@ let test_compact_composer_and_drafts () =
 (* A new epoch may face another server process, whose log seqs start from
    zero again; the next log stream must open without the old cursor. *)
 let test_new_epoch_forgets_log_cursor () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m1 =
     { m0 with infra = { m0.infra with Infra_store.last_log_seq = Some 50 } }
   in
@@ -932,7 +931,7 @@ let test_new_epoch_forgets_log_cursor () =
    them. Each open request then waits for the history, the way a stream that
    closed without a terminal does, and an unanswered /btw fails. *)
 let test_new_epoch_detaches_chat_streams () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let typed =
     m0.drafts |> Drafts.set_active_keeper "alpha" |> Drafts.insert_text "hello"
   in
@@ -989,7 +988,7 @@ let test_settled_head_keeps_the_stream_open_until_the_run_end () =
   let buffer (fleet : Fleet_store.t) = Fleet_store.String_map.find "alpha" fleet.chat_streams in
   let fresh =
     Fleet_store.start_chat_stream ~keeper:"alpha" ~request_id:"req-s"
-      (Model.initial ~auth_session:Rbac.single_user_local_admin ()).fleet
+      (Model.initial ~auth_session:Rbac.admin_session ()).fleet
   in
   let after_head = apply (accepted Keeper_chat_operation.State_name.Succeeded) fresh in
   Alcotest.(check bool) "the head does not end the stream" false (buffer after_head).ended;
@@ -1023,7 +1022,7 @@ let test_settled_head_keeps_the_stream_open_until_the_run_end () =
    instance had accepted the request, so it waits for the history; a request
    refused on its first POST was never accepted and fails. *)
 let test_chat_stream_409_from_another_instance () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let mismatch =
     Msg.Workspace_mismatch
       {
@@ -1085,7 +1084,7 @@ let test_chat_stream_409_from_another_instance () =
 
 (* 4. 409 workspace_mismatch recovery without loop *)
 let test_workspace_mismatch_recovery () =
-  let initial = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
   let infra =
     Infra_store.apply_sandboxes_fallback ~observed_at:t0 ~wall_unix:0.
       ~keepers:[] ~sandbox_profiles:[ ("alpha", Wire_fleet.Profile_docker) ]
@@ -1294,7 +1293,7 @@ let test_workspace_mismatch_recovery () =
 
 (* 5. Subscriptions.plan bounded across all 6 workspaces + zero idle polling *)
 let test_subscriptions_bounded_and_zero_polling () =
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let check_plan label m ~expected_view =
     let plan = Subscriptions.plan m in
     let persistent = List.filter Subscriptions.is_persistent plan in
@@ -1446,7 +1445,7 @@ let test_subscriptions_bounded_and_zero_polling () =
 
 (* 6. Keymap actions & all 27 Slash commands *)
 let test_keymap_and_slash_commands () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   (* 1..6 switch workspaces *)
   let m_work, _ = Update.step ~now:t0 m0 (Msg.Key_event (char_key "2")) in
   Alcotest.(check bool) "'2' switches to Work" true
@@ -1581,7 +1580,7 @@ let test_theme_slash_cycles_all_presets () =
   in
   List.iter2
     (fun preset expected ->
-      let m = Model.initial ~auth_session:Rbac.single_user_local_admin ~theme_preset:preset () in
+      let m = Model.initial ~auth_session:Rbac.admin_session ~theme_preset:preset () in
       let m_after, _ = Update.execute_slash ~now:t1 m (Slash.Theme None) in
       Alcotest.(check string)
         ("/theme from " ^ Theme.preset_name preset)
@@ -1591,7 +1590,7 @@ let test_theme_slash_cycles_all_presets () =
 
 (* 7. Knowledge defaults & Config strict inline editing *)
 let test_knowledge_and_config_store () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   Alcotest.(check bool) "Board defaults to signal_only=true" true
     m0.knowledge.board_signal_only;
   let schema : Wire_config.config_schema =
@@ -1667,7 +1666,7 @@ let test_knowledge_and_config_store () =
    stream ends with no reply and no error, the history read settles the
    request, and a /btw waiting on it fails with the cancel reason. *)
 let test_cancelled_run_settles_without_an_error () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m_hist, _ =
     Update.step ~now:t0 m0
       (Msg.Http_reply
@@ -1793,7 +1792,7 @@ let test_cancelled_run_settles_without_an_error () =
 
 let test_verifier_regressions () =
   (* P1-3: Keeper_asks_changed and Agent_input_required emit single global Get_asks *)
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let _, cmds_ask1 =
     Update.step ~now:t0 m0
       (Msg.Sse_event
@@ -2464,7 +2463,7 @@ let test_verifier_regressions () =
     true (Option.is_none (Work_store.selected_open_ask w_mix1))
 
 let test_round1_settings_and_overlay_transitions () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   (* P1-5: I -> Esc -> Ctrl+K -> Esc -> ? -> Esc *)
   let m_inc, _ = Update.step ~now:t0 m0 (Msg.Key_event (char_key "I")) in
   Alcotest.(check bool) "I opens Incidents" true
@@ -2580,7 +2579,7 @@ let test_round1_settings_and_overlay_transitions () =
 
 let test_round2_store_regressions () =
   (* R2-P1-1: open_global_settings resets BOTH target AND active_tab to Settings_general_ui *)
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m_stale_tab =
     {
       m0 with
@@ -2602,12 +2601,12 @@ let test_round2_store_regressions () =
     (Option.equal Nav.equal_overlay m_set.nav.overlay
        (Some (Nav.Settings Nav.Settings_general_ui)));
 
-  (* R2-P1-2: Model.initial ~auth_session:Rbac.single_user_local_admin ?wall_unix seeds last_wall_unix immediately on frame 1 *)
-  let m_wall = Model.initial ~auth_session:Rbac.single_user_local_admin ~wall_unix:1_795_252_092.0 () in
-  Alcotest.(check (float 0.001)) "Model.initial ~auth_session:Rbac.single_user_local_admin seeds last_wall_unix"
+  (* R2-P1-2: Model.initial ~auth_session:Rbac.admin_session ?wall_unix seeds last_wall_unix immediately on frame 1 *)
+  let m_wall = Model.initial ~auth_session:Rbac.admin_session ~wall_unix:1_795_252_092.0 () in
+  Alcotest.(check (float 0.001)) "Model.initial ~auth_session:Rbac.admin_session seeds last_wall_unix"
     1_795_252_092.0 m_wall.freshness.last_wall_unix;
-  let m_bad_wall = Model.initial ~auth_session:Rbac.single_user_local_admin ~wall_unix:(-5.0) () in
-  Alcotest.(check (float 0.001)) "Model.initial ~auth_session:Rbac.single_user_local_admin clamps negative wall_unix to 0.0"
+  let m_bad_wall = Model.initial ~auth_session:Rbac.admin_session ~wall_unix:(-5.0) () in
+  Alcotest.(check (float 0.001)) "Model.initial ~auth_session:Rbac.admin_session clamps negative wall_unix to 0.0"
     0.0 m_bad_wall.freshness.last_wall_unix;
 
   (* R2-P1-5: [4] Keepers auto-fetches Get_chat_history for selected keeper + Get_sandboxes,
@@ -2930,7 +2929,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   (* 2. View_fetches on Pulse fetches telemetry + scorecard sources *)
   let wall_slot = 1_795_251_600 in
   let m0 =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~wall_unix:(Float.of_int (wall_slot + 300)) ()
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~wall_unix:(Float.of_int (wall_slot + 300)) ()
   in
   let pulse_cmds = Cmd.flatten (View_fetches.fetches_for_current_view ~force:true m0) in
   let has_path expected =
@@ -3421,7 +3420,6 @@ let test_v25_data_pipeline_and_settings_2pane () =
           cost_24h_usd = Observed.unreported;
         };
       groups = [];
-      auth = None;
     }
   in
   let kc_initial : Wire_runtime.keeper_costs_window =
@@ -3656,7 +3654,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     (Config_store.field_sub_group cfg_hashed f_cc1_bind2)
 
 let test_p0_actions_settings_safety_and_wired_cmds () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
   let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
 
@@ -5453,7 +5451,7 @@ let test_nav_fix2_pulse_company_row_stepping () =
       grouped_keeper ~group:"org-gamma" "gamma-2";
     ]
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let m1, _ =
     Update.step ~now:t0 m0
       (Msg.Http_reply
@@ -5550,7 +5548,7 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
       velocity = [];
     }
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let m1, _ =
     Update.step ~now:t0 m0
       (Msg.Http_reply
@@ -5809,7 +5807,7 @@ let test_nav_fix5_keeper_chat_scroll_direction_and_home_bound () =
           trace_tools = [];
         })
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:30 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:30 () in
   let fleet =
     m0.fleet
     |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
@@ -5880,7 +5878,7 @@ let test_nav_fix5_keeper_chat_scroll_direction_and_home_bound () =
     (bound - 1) m_home_dn.fleet.chat_scroll_offset
 
 let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   (* 1. Work_inbox with 3 Attention items moves attention.triage_index *)
   let work_inbox =
     m0.work
@@ -5985,7 +5983,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
     (Work_store.equal_task_status_filter Work_store.Status_all
        w_cycled.task_status_filter);
   let m_tasks =
-    let m = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let m = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     { m with nav = { m.nav with workspace = Nav.Work }; work = w_ts }
   in
   let m_space, _ =
@@ -6384,7 +6382,7 @@ let test_nav_fix7_symmetric_viewport_scrolling_all_stores () =
     inc_up1.scroll_offset
 
 let test_nav_left_right_subtab_cycling_and_guards () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
   (* 1. Keepers: '['/']' cycle Companies -> Attention -> Pulse_wall; Left/Right move spatially (Sidebar <-> Pane 0 <-> Pane 1) *)
   let m_k = { m0 with nav = { m0.nav with workspace = Nav.Keepers } } in
@@ -6588,7 +6586,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
           ~content:"Final persisted assistant reply." 1_700_000_099.0;
       ]
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:80 ~rows:24 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:24 () in
   let base_fleet =
     m0.fleet
     |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
@@ -6943,7 +6941,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     (g_multi.body_h < g_compact.body_h);
 
   (* (e) Display_origin_inline removes separate header rows at wide width *)
-  let m_wide = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m_wide = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let f_wide =
     m_wide.fleet
     |> Fleet_store.apply_keepers ~observed_at:t0 [ sample_keeper "alpha-1" ]
@@ -6978,7 +6976,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     true (r_inline < r_bare);
 
   (* (f) The prose column follows the card width on a wide terminal *)
-  let m_ultra0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:240 ~rows:60 () in
+  let m_ultra0 = Model.initial ~auth_session:Rbac.admin_session ~cols:240 ~rows:60 () in
   let m_ultra =
     {
       m_ultra0 with
@@ -6998,7 +6996,7 @@ let test_p1_chat_transcript_ssot_exact_bounds () =
     (g_ultra.prose_w <= card_w)
 
 let test_p1_work_inbox_ask_approval_sync () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let work_inbox =
     m0.work
     |> Work_store.set_tab Nav.Work_inbox
@@ -7135,7 +7133,7 @@ let test_p1_pulse_collapsed_company_dive_and_scroll () =
       grouped_keeper ~group:"org-zeta" "zeta-1";
     ]
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let m1, _ =
     Update.step ~now:t0 m0
       (Msg.Http_reply
@@ -7521,7 +7519,7 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
 
   (* 3. Update_nav.apply_move allows live Up/Down while filter_focused = true,
      and blocks Left/Right so cursor/tab cycling never hijacks filter typing *)
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let m_filt =
     {
       m0 with
@@ -7543,7 +7541,7 @@ let test_p2_schedules_attention_scroll_and_filter_guard () =
    tab from Knowledge (whose own fetches never ask for schedules) proves the
    request comes from the tab itself, and a schedule change refetches them. *)
 let test_keepers_views_request_active_schedules () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let is_active_schedules = function
     | Cmd.Http_get { req = Cmd.Get_schedules { cursor = None } as req; _ } ->
         String.equal (Cmd.get_request_path req)
@@ -7601,7 +7599,7 @@ let test_keepers_views_request_active_schedules () =
 
 let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
   let t0 = Clock.Mono.of_ns 10_000_000_000L in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   (* 1. Keeper_memory dive triggers Get_keeper_memory_os_internals *)
   let m_kmem =
     {
@@ -7945,7 +7943,7 @@ let test_agui_chat_stream_lifecycle_15_bugs () =
       trace_tools = [];
     }
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:36 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:36 () in
   let m0 =
     {
       m0 with
@@ -8657,7 +8655,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
     }
   in
   let m0 =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     {
       base with
       nav = { base.nav with workspace = Nav.Knowledge; pane_index = 0 };
@@ -9217,7 +9215,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
   Alcotest.(check int) "zoomed 3->기억 j advances right-pane activity cursor" 1
     m_zoomed_j.knowledge.selected_activity_index;
   let m_keepers_zoomed =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     let fleet =
       base.fleet
       |> Fleet_store.apply_keepers ~observed_at:t0
@@ -9483,7 +9481,7 @@ let test_agent_core_activity_skips_provider_lifecycle () =
            | _ -> false)
          m.infra.activity_events)
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m1 = deliver Wire_observer.Telemetry m0 in
   Alcotest.(check int) "telemetry adds no activity row" (core_rows m0)
     (core_rows m1);
@@ -9504,7 +9502,7 @@ let test_fetch_failure_lands_on_panel_slot () =
   let step_reply r (m : Model.t) =
     fst (Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply = r }))
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m1 =
     step_reply (Msg.Reply_asks (Error (Msg.Decode_error "asks[0]: drift"))) m0
   in
@@ -9545,7 +9543,7 @@ let test_failure_is_asked_again_for_a_new_question () =
   | Observed.Loading _ | Observed.Value _ | Observed.Absent
   | Observed.Unreported ->
       Alcotest.fail "a stale failure stays a failure");
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let failed, _ =
     Update.step ~now:t1 m0
       (Msg.Http_reply
@@ -9599,7 +9597,7 @@ let test_failure_is_asked_again_for_a_new_question () =
 (* Each answer lands in its own target's slot: one keeper's failure or 404
    does not touch another keeper's slot. *)
 let test_answers_land_on_their_own_target () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let reply (m : Model.t) r =
     fst (Update.step ~now:t1 m (Msg.Http_reply { epoch = m.epoch; reply = r }))
   in
@@ -9687,7 +9685,7 @@ let test_answers_land_on_their_own_target () =
          false)
 
 let test_sandbox_fleet_denial_clears_selected_rows () =
-  let m = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
   let roster_fallback =
     Infra_store.apply_sandboxes_fallback ~observed_at:t0 ~wall_unix:0.
       ~keepers:[] ~sandbox_profiles:[ ("alpha", Wire_fleet.Profile_docker) ]
@@ -9743,7 +9741,7 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
   ignore (check_fleet_denial { m with infra = roster_fallback } 403 : Model.t)
 
 let test_sandbox_probe_reopens_named_absence () =
-  let initial = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
   let m =
     { initial with
       fleet =
@@ -9826,7 +9824,7 @@ let test_sandbox_probe_reopens_named_absence () =
     [] (named_requests cmds)
 
 let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let initial =
     { base with
       nav = { base.nav with workspace = Nav.Infra };
@@ -9907,7 +9905,7 @@ let test_sandbox_infra_probe_reads_selected_detail_with_fleet () =
     (named_requests (after_403 @ denied_reads))
 
 let test_sandbox_navigation_waits_for_exact_keeper () =
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let base =
     { base with
       nav = { base.nav with workspace = Nav.Infra };
@@ -10084,7 +10082,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
       body = { sha256 = String.make 64 'd'; bytes = 512; mime = "text/html" };
     }
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let on_wiki_tab =
     {
       m0 with
@@ -10122,7 +10120,7 @@ let test_wiki_artifact_embed_reads_the_artifact_list () =
   Alcotest.(check bool) "a page that embeds an artifact asks for the artifact list"
     true (asks_for_artifacts cmds);
   let member : Rbac.auth_session =
-    Rbac.Multi_account_signed_in
+    Rbac.Signed_in
       {
         principal = { kind = Rbac.Human; id = "usr-wiki-reader" };
         role = Rbac.Worker;
@@ -10305,7 +10303,7 @@ let test_wiki_index_reply_requests_selected_page () =
          (Msg.Http_reply
             { epoch = m.epoch; reply = Msg.Reply_wiki_index (Ok index) }))
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let on_wiki_tab =
     {
       m0 with
@@ -10545,7 +10543,7 @@ let test_infra_changes_follow_the_selected_repository () =
   Alcotest.(check (list string)) "the moved-to repository's answer is listed"
     [ "README.md" ] (paths inf4);
   (* Typing into the Repos filter can move the cursor too. *)
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let on_repos =
     { m0 with nav = { m0.nav with workspace = Nav.Infra }; infra = inf1 }
   in
@@ -10643,7 +10641,7 @@ let sent_get req cmds =
 let keeper_costs_req = Cmd.Get_keeper_costs { window_minutes = 1440 }
 
 let test_roster_keeps_unreadable_keepers_apart () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let roster : Wire_fleet.keepers_roster =
     {
       keepers = [ sample_keeper "alpha" ];
@@ -10677,7 +10675,7 @@ let test_roster_keeps_unreadable_keepers_apart () =
     (List.length m2.fleet.unreadable_keepers)
 
 let test_context_tab_reads_turn_records_and_costs () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m1, _ =
     Update.step ~now:t0 m0
       (Msg.Http_reply
@@ -10800,7 +10798,7 @@ let test_context_tab_reads_turn_records_and_costs () =
         false)
 
 let test_keepers_view_reads_keeper_costs () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m_k = { m0 with nav = { m0.nav with workspace = Nav.Keepers } } in
   Alcotest.(check bool) "the Keepers table reads cost and tokens from keeper-costs"
     true
@@ -10841,7 +10839,7 @@ let test_context_display_keeps_estimates_and_reasons_apart () =
     = Fleet_store.Context_unavailable Wire_fleet.Context_cumulative_usage)
 
 let test_candle_ledger_failures_preserve_only_observed_data () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let roster_summary =
     Wire_fleet.Candle_ready
       { issued_milli = "10000"; burned_milli = "2500"; circulating_milli = "7500" }
@@ -10944,7 +10942,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
           m.fleet;
     }
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:36 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:36 () in
   let m0 =
     {
       m0 with
@@ -11079,7 +11077,7 @@ let test_busy_enter_queues_and_steer_cuts_only_own_request () =
   Alcotest.(check bool) "the late steer fallback warns" true (warned g1)
 
 let test_feature_wave1_store_and_polish_nits () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
 
   (* === Feature 1: Artifacts auto-detail fetch, stale guard, [y]/[H]/[e]/[o] === *)
@@ -11701,7 +11699,7 @@ let test_feature_wave1_store_and_polish_nits () =
   | _ -> Alcotest.fail "Item 6: expected active_artifact_detail = Observed.Failed on zoomed Artifacts")
 
 let test_pr54465_p2_fixes () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let t1 = Clock.Mono.of_ns 2_000_000_000L in
   let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
@@ -11864,7 +11862,7 @@ let test_pr54465_p2_fixes () =
     (Incidents.count m_addons_err.incidents > Incidents.count m_bl.incidents)
 
 let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
   let t1 = Clock.Mono.of_ns 2_000_000_000L in
   let has_cmd pred cmds = List.exists pred (Cmd.flatten cmds) in
@@ -12014,7 +12012,7 @@ let test_pr54538_reply_artifacts_dive_target_and_p3_guards () =
 
 let test_unified_navigation_sidebar_focus_ring_and_mouse () =
   let t0 = Clock.Mono.of_ns 1_000_000_000L in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_ko () in
   let step m msg = Update.step ~now:t0 m msg in
   let press_key m k = step m (Msg.Key_event (key k)) in
   let press_shift_tab m =
@@ -12080,7 +12078,7 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
   let m_b2, _ = press_char m_b1 "b" in
   Alcotest.(check bool) "Second 'b' collapses docked sidebar" false
     (Model.sidebar_visible m_b2);
-  let m_narrow = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:96 ~rows:28 () in
+  let m_narrow = Model.initial ~auth_session:Rbac.admin_session ~cols:96 ~rows:28 () in
   Alcotest.(check bool) "Narrow hides sidebar by default" false
     (Model.sidebar_visible m_narrow);
   let m_drawer, _ = press_char m_narrow "b" in
@@ -12190,7 +12188,7 @@ let test_unified_navigation_sidebar_focus_ring_and_mouse () =
     (Option.is_none m_wheel_settings.nav.overlay);
   (* Review regression 3: Compact Auto_folded_pill click above footer does NOT
      falsely focus composer when Model.composer_rect is None *)
-  let m_compact = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:85 ~rows:26 ~lang:Say.Lang_ko () in
+  let m_compact = Model.initial ~auth_session:Rbac.admin_session ~cols:85 ~rows:26 ~lang:Say.Lang_ko () in
   Alcotest.(check bool) "Compact Pulse idle has no composer_rect" true
     (Option.is_none (Model.composer_rect m_compact));
   let m_compact_click, _ =
@@ -12399,7 +12397,7 @@ let test_first_reads_wait_on_the_get_that_went_out () =
     | Observed.Failed _ ->
         false
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let pulse, cmds = refresh m0 in
   Alcotest.(check bool) "Pulse sends the shell and roster reads" true
     (sent pulse cmds Cmd.Get_dashboard_shell
@@ -12435,7 +12433,7 @@ let test_first_reads_wait_on_the_get_that_went_out () =
 
 (* Goals came back and the executor asks for tasks with a timeout of its own. *)
 let test_planning_tasks_wait_on_the_call_that_is_out () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let first = Cmd.read_of_get ~epoch:m0.epoch ~now:t0 Cmd.Get_planning in
   let sent =
     { m0 with work = Work_store.start_planning_tasks ~read:first m0.work }
@@ -12459,7 +12457,7 @@ let test_planning_tasks_wait_on_the_call_that_is_out () =
 
 (* A notice during the goals read stays with the tasks call that continues it. *)
 let test_planning_tasks_keep_a_notice_from_the_goals_read () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let first = Cmd.read_of_get ~epoch:m0.epoch ~now:t0 Cmd.Get_planning in
   let work = Work_store.start_planning_tasks ~read:first m0.work in
   let noticed = { m0 with work = { work with planning = Observed.invalidate work.planning } } in
@@ -12479,7 +12477,7 @@ let test_planning_tasks_keep_a_notice_from_the_goals_read () =
 (* Queue pages continue one read, so a notice during it reaches the last
    page's answer, and the stale queue is read again. *)
 let test_queue_pages_keep_a_notice_from_the_first_page () =
-  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
+  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let drafts = Drafts.set_active_keeper "alpha" model.drafts in
   let model, _ = Update.execute_action ~now:t0 { model with drafts } Keymap.Open_queue_context in
   let receive model result =
@@ -12521,7 +12519,7 @@ let test_queue_pages_keep_a_notice_from_the_first_page () =
    the failure becomes retryable and the queue is read again. Without the
    notice the same failure is final. *)
 let test_a_queue_failure_after_a_notice_is_retried () =
-  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
+  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let drafts = Drafts.set_active_keeper "alpha" model.drafts in
   let model, _ = Update.execute_action ~now:t0 { model with drafts } Keymap.Open_queue_context in
   let receive model result =
@@ -12568,7 +12566,7 @@ let test_a_queue_failure_after_a_notice_is_retried () =
    becomes retryable and the harness is read again. Without it the same
    failure is final. *)
 let test_a_harness_failure_after_a_notice_is_retried () =
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let model =
     { base with
       nav = { base.nav with workspace = Nav.Work };
@@ -12606,7 +12604,7 @@ let test_a_harness_failure_after_a_notice_is_retried () =
   Alcotest.(check bool) "the harness is read again" true (asks_again after_notice)
 
 let test_work_reads_keep_the_named_server_refusal () =
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let receive (m : Model.t) reply =
     Update.step ~now:t2 m (Msg.Http_reply { epoch = m.epoch; reply })
   in
@@ -12671,7 +12669,7 @@ let test_work_reads_keep_the_named_server_refusal () =
 (* The same for a board thread read. The comment cursor stays for the read
    that follows a retryable failure. *)
 let test_a_board_thread_failure_after_a_notice_is_retried () =
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let base =
     { base with knowledge = Knowledge_store.set_tab Nav.Knowledge_board base.knowledge }
   in
@@ -12767,7 +12765,7 @@ let test_a_first_chat_history_failure_after_a_notice_is_retried () =
       (Cmd.flatten (View_fetches.fetches_for_current_view m))
   in
   let reading =
-    refresh (in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()))
+    refresh (in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()))
   in
   Alcotest.(check bool) "the first page is out" true
     (match history reading with Some h -> Observed.is_loading h | None -> false);
@@ -12785,7 +12783,7 @@ let test_a_first_chat_history_failure_after_a_notice_is_retried () =
 
 let test_first_chat_history_keeps_server_refusal () =
   let keeper = "alpha" in
-  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
+  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let receive (m : Model.t) err =
     Update.step ~now:t2 m
       (Msg.Http_reply
@@ -12839,7 +12837,7 @@ let test_first_chat_history_keeps_server_refusal () =
    before the newer read went out. The older read's later page is dropped, and
    the newer answer lands stale, so the queue is read once more. *)
 let test_a_newer_queue_read_takes_the_queue_between_pages () =
-  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
+  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let drafts = Drafts.set_active_keeper "alpha" model.drafts in
   let model, _ = Update.execute_action ~now:t0 { model with drafts } Keymap.Open_queue_context in
   let row id : Wire_fleet.chat_operation = {
@@ -12890,7 +12888,7 @@ let test_a_newer_queue_read_takes_the_queue_between_pages () =
    answers the write changed: each Work slot the refresh re-reads turns stale
    before its GET goes out. *)
 let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let fresh x = Observed.settle (Observed.answer ~observed_at:t0 x) Observed.unreported in
   let gate : Wire_work.gate_snapshot =
     { generated_at = None; pending = []; pending_error = None; retry_meta = [];
@@ -12953,7 +12951,7 @@ let test_a_write_refresh_turns_the_slots_it_rereads_stale () =
    yet, so the test reserves it by hand: it checks the transition the reply
    branch uses, ready for stage 2's reservations. *)
 let test_a_refused_read_replaces_the_value_and_keeps_a_notice () =
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let held =
     { base with
       nav = { base.nav with workspace = Nav.Pulse };
@@ -13010,7 +13008,7 @@ let test_a_refused_read_replaces_the_value_and_keeps_a_notice () =
    so its answer does not inherit the notice on a read whose answer is
    dropped. *)
 let test_a_newer_verification_generation_takes_the_slot () =
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let m0 =
     { base with
       nav = { base.nav with workspace = Nav.Work };
@@ -13062,7 +13060,7 @@ let test_a_newer_verification_generation_takes_the_slot () =
 (* A goals failure ends the planning read: the tasks call never goes out, so
    the tasks keep their data, turn stale and keep the failure. *)
 let test_a_goals_failure_ends_the_planning_read () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let tasks =
     Observed.settle
       (Observed.answer ~observed_at:t0 ({ goals = []; tasks = [] } : Wire_work.planning_snapshot))
@@ -13095,7 +13093,7 @@ let test_a_goals_failure_ends_the_planning_read () =
    it stale while the read the notice sends is out, and a reply that never
    comes leaves it for the planner. *)
 let test_notices_turn_the_slots_they_reread_stale () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let fresh x = Observed.settle (Observed.answer ~observed_at:t0 x) Observed.unreported in
   let gate : Wire_work.gate_snapshot =
     { generated_at = None; pending = []; pending_error = None; retry_meta = [];
@@ -13156,7 +13154,7 @@ let test_notices_turn_the_slots_they_reread_stale () =
 (* The queue read after run-next overtakes a queue read already out: that
    read's answer, which may hold the old order, does not reach the queue. *)
 let test_run_next_overtakes_the_queue_read_out () =
-  let m0 = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
+  let m0 = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let out = Cmd.read_of_get ~epoch:m0.epoch ~now:t0 (Cmd.Get_chat_queue { keeper = "alpha" }) in
   let queue = Fleet_store.chat_queue_for ~keeper:"alpha" m0.fleet in
   let reading =
@@ -13199,7 +13197,7 @@ let test_run_next_overtakes_the_queue_read_out () =
     (List.length (Fleet_store.chat_queue_for ~keeper:"alpha" late.fleet).operations)
 
 let test_reopen_keeper_queue_and_reconcile () =
-  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
+  let model = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let drafts = Drafts.set_active_keeper "alpha" model.drafts in
   let model, cmds = Update.execute_action ~now:t0 { model with drafts } Keymap.Open_queue_context in
   Alcotest.(check bool) "fresh drawer asks for the selected keeper's server queue" true
@@ -13330,7 +13328,7 @@ let test_reopen_keeper_queue_and_reconcile () =
 
 let test_exact_operation_absence_recovery () =
   let keeper = "alpha" in
-  let initial = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
+  let initial = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let send (m : Model.t) now =
     let drafts = Drafts.insert_text "one original input" (Drafts.set_active_keeper keeper m.drafts) in
     let sent, cmds = Update.execute_action ~now { m with drafts } Keymap.Submit_followup in
@@ -13437,7 +13435,7 @@ let test_exact_operation_absence_recovery () =
     ((row after_terminal).state = Drafts.Delivered)
 
 let test_cut_reply_reads_the_operation_journal () =
-  let m0 = in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()) in
+  let m0 = in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()) in
   let history =
     [
       chat_row ~id:"u-cut" ~role:Wire_fleet.Role_user ?provenance:(operation_provenance "op-cut" Accepted_user)
@@ -13543,7 +13541,7 @@ let test_cut_reply_reads_the_operation_journal () =
     "a history reply under another tab reads no journal" []
     (journal_gets memory_cmds);
   (* The Keepers split shows the selected keeper's Chat pane. *)
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let with_roster, _ =
     Update.step ~now:t1 base
       (Msg.Http_reply
@@ -13572,7 +13570,7 @@ let test_cut_reply_journal_failures () =
       failure_row ~id:"f-broken" ~operation_id:"op-broken";
     ]
   in
-  let m1, _ = history_reply ~keeper:"alpha" history (in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ())) in
+  let m1, _ = history_reply ~keeper:"alpha" history (in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ())) in
   let incidents_before = Incidents.count m1.incidents in
   let gone, _ =
     journal_reply ~operation_id:"op-gone" ~from:Wire_chat_journal.From_start
@@ -13616,7 +13614,7 @@ let test_cut_reply_journal_failures () =
 let test_cut_reply_failure_after_the_first_page () =
   let history = [ failure_row ~id:"f-long" ~operation_id:"op-long" ] in
   let m0, _ =
-    history_reply ~keeper:"alpha" history (in_alpha_chat (Model.initial ~auth_session:Rbac.single_user_local_admin ()))
+    history_reply ~keeper:"alpha" history (in_alpha_chat (Model.initial ~auth_session:Rbac.admin_session ()))
   in
   let cursor : Wire_chat_journal.cursor = { last_seq = 1; next_offset = 240 } in
   let page2 = Wire_chat_journal.After cursor in
@@ -13803,7 +13801,7 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
   let drafts0, btw_id =
     Drafts.start_btw ~now:t0 ~keeper ~prompt:"status?" Drafts.empty
   in
-  let m0 = { (Model.initial ~auth_session:Rbac.single_user_local_admin ()) with drafts = drafts0 } in
+  let m0 = { (Model.initial ~auth_session:Rbac.admin_session ()) with drafts = drafts0 } in
   let feed_btw m chunk =
     fst
       (Update.step ~now:t0 m
@@ -13837,7 +13835,7 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
   let drafts1, btw_id2 =
     Drafts.start_btw ~now:t0 ~keeper ~prompt:"dup?" Drafts.empty
   in
-  let m_d0 = { (Model.initial ~auth_session:Rbac.single_user_local_admin ()) with drafts = drafts1 } in
+  let m_d0 = { (Model.initial ~auth_session:Rbac.admin_session ()) with drafts = drafts1 } in
   let feed_pos ~seq m chunk =
     let pos = { Chat_frame_position.seq; index = 0 } in
     fst
@@ -13867,7 +13865,7 @@ let test_live_chat_runtime_attempt_and_text_ownership () =
   let drafts2, btw_id3 =
     Drafts.start_btw ~now:t0 ~keeper ~prompt:"index?" Drafts.empty
   in
-  let m_i0 = { (Model.initial ~auth_session:Rbac.single_user_local_admin ()) with drafts = drafts2 } in
+  let m_i0 = { (Model.initial ~auth_session:Rbac.admin_session ()) with drafts = drafts2 } in
   let feed_at ~seq ~index m chunk =
     let pos = { Chat_frame_position.seq; index } in
     fst
@@ -13942,7 +13940,7 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
       grouped_keeper ~group:"org-b" "no-pulse-keeper";
     ]
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~wall_unix:now_unix () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~wall_unix:now_unix () in
   let shell_stub : Wire_fleet.dashboard_shell =
     {
       generated_at_unix = Some now_unix;
@@ -13975,7 +13973,6 @@ let test_24h_pulse_sparkline_and_sums_use_now_unix () =
           cost_24h_usd = Observed.unreported;
         };
       groups = [];
-      auth = None;
     }
   in
   let fleet =
@@ -14130,7 +14127,7 @@ let test_media_viewer_follows_artifact_dive_target () =
     |> Knowledge_store.select_artifact_by_id ~id_or_sha:art_dive.id
   in
   let m0 =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+    let base = Model.initial ~auth_session:Rbac.admin_session () in
     {
       base with
       knowledge;
@@ -14418,7 +14415,7 @@ let test_single_slot_dive_error_target_guards () =
     }
   in
   let m_fusion_b =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+    let base = Model.initial ~auth_session:Rbac.admin_session () in
     let rt =
       base.runtime
       |> Runtime_store.set_tab Nav.Runtime_fusion
@@ -14487,7 +14484,7 @@ let test_single_slot_dive_error_target_guards () =
      poisoning verification_evidence or verification_evidence_auth_denied,
      still routes Workspace_mismatch, and applies matching B errors. *)
   let m_verif_b =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+    let base = Model.initial ~auth_session:Rbac.admin_session () in
     {
       base with
       nav =
@@ -14584,7 +14581,7 @@ let test_single_slot_dive_error_target_guards () =
     m_v_500.work.verification_evidence_auth_denied;
   (* (c) Keepers > Trace (Trace_runtime) B ignores delayed Error for A, accepts B. *)
   let m_trace_b =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+    let base = Model.initial ~auth_session:Rbac.admin_session () in
     {
       base with
       fleet =
@@ -14642,7 +14639,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
   (* UX-01: Pulse Attention [Y]/[N]/[J] honors triage_index and clears blocking Inbox filter *)
   let a1 = mk_approval ~id:"apr-1" ~keeper:"alpha" ~tool_name:"shell_exec" in
   let a2 = mk_approval ~id:"apr-2" ~keeper:"beta" ~tool_name:"git_push" in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let attn =
     Attention.rebuild ~asks:[] ~tool_approvals:[ a1; a2 ] ~gate_pending:[]
       ~goals:[] m0.attention
@@ -14912,7 +14909,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
 
   (* UX-09: CLI --lang / --theme override survives boot Reply_tui_preferences *)
   let m_cli =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_ko ~theme_preset:Theme.Paper_light
+    Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_ko ~theme_preset:Theme.Paper_light
       ~cli_lang_override:true ~cli_theme_override:true ()
   in
   let server_prefs : Wire_config.tui_preferences =
@@ -14951,7 +14948,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
 let test_ux_batch2_modals_settings_overlays () =
   let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
   let has_cmd pred cmds = List.exists pred cmds in
-  let m_base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:34 () in
+  let m_base = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:34 () in
   let k_alpha = grouped_keeper ~group:"org-a" "alpha" in
   let k_beta = grouped_keeper ~group:"org-a" "beta" in
   let m_fleet =
@@ -15552,7 +15549,7 @@ let test_ux_batch2_modals_settings_overlays () =
     (targets moved_up second.notes_hash)
 
 let test_ux_batch3_work_keepers_chat_mouse () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
 
   (* UX-20: Keepers collapsed company header re-expands via Space and Enter *)
@@ -15824,7 +15821,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       review_observation = None;
     }
   in
-  let m_pipe_tiny_base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:24 ~lang:Say.Lang_en () in
+  let m_pipe_tiny_base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:24 ~lang:Say.Lang_en () in
   let m_pipe_tiny =
     {
       m_pipe_tiny_base with
@@ -16017,7 +16014,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
     last_idx m_clicked.nav.pane_index
 
 let test_ux_batch4_knowledge_runtime_infra () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
   let mk_key key : Keymap.Input.key_event =
     { key; mods = Keymap.Input.no_mods }
   in
@@ -16363,7 +16360,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
      | None -> false);
   let m_narrow_logs =
     {
-      (Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:96 ~rows:30 ~lang:Say.Lang_en ()) with
+      (Model.initial ~auth_session:Rbac.admin_session ~cols:96 ~rows:30 ~lang:Say.Lang_en ()) with
       nav = { m0.nav with workspace = Nav.Infra };
       infra = inf_logs;
     }
@@ -16671,7 +16668,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
     |> Knowledge_store.set_pending_artifact_revision (Some ("art-1", Some 2))
   in
   let m_locked =
-    let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:40 () in
+    let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in
     {
       m0 with
       attention = base_attention;
@@ -16786,7 +16783,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
 
   (* P1-7: Micro teleport_blocked opens visible overlay without mutating hidden workspace *)
   let m_micro_tool =
-    let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:100 ~rows:20 () in
+    let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:100 ~rows:20 () in
     let attention =
       Attention.empty
       |> Attention.rebuild ~asks:[] ~tool_approvals:[ sample_tool_approval ]
@@ -16804,7 +16801,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
   Alcotest.(check bool) "Micro J preserves hidden workspace" true
     (Nav.equal_workspace m_micro_after_j.nav.workspace Nav.Pulse);
   let m_micro_ask =
-    let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:100 ~rows:20 () in
+    let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:100 ~rows:20 () in
     let attention =
       Attention.empty
       |> Attention.rebuild ~asks:[ sample_ask ] ~tool_approvals:[]
@@ -16820,7 +16817,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
     (Nav.equal_workspace m_micro_after_j_ask.nav.workspace Nav.Pulse);
   (* P1-7: Enlarging terminal defensively clears System_gate Micro_viewport *)
   let m_gated =
-    let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:70 ~rows:20 () in
+    let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:70 ~rows:20 () in
     {
       m0 with
       nav = { m0.nav with overlay = Some (Nav.System_gate Nav.Micro_viewport) };
@@ -16834,13 +16831,13 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
 
   (* P2-9: open_overlay initializes inline_modal & orphaned overlay does not trap Esc/Ctrl+Q *)
   let m_open_inl, _ =
-    Update_nav.open_overlay (Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:40 ())
+    Update_nav.open_overlay (Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 ())
       (Nav.Inline_action (Nav.Task_cancel "t-9"))
   in
   Alcotest.(check bool) "open_overlay (Inline_action _) populates inline_modal"
     true (Option.is_some m_open_inl.inline_modal);
   let m_orphan =
-    let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:40 () in
+    let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in
     {
       m0 with
       nav =
@@ -16876,7 +16873,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
   (* P2-9 in Micro breakpoint: the first Ctrl+Q clears the orphaned
      Inline_action and arms quit, the second one quits *)
   let m_micro_orphan =
-    let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:100 ~rows:20 () in
+    let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:100 ~rows:20 () in
     {
       m0 with
       nav =
@@ -16904,7 +16901,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
 
   (* P2-10: Duplicate Enter on submitting inline modal + scoped Reply_action_ack *)
   let m_comment, _ =
-    Update_nav.open_inline_modal (Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:40 ())
+    Update_nav.open_inline_modal (Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 ())
       (Nav.Board_comment { post_id = "p-10"; parent_id = None })
   in
   let m_comment, _ = Update.step ~now:t0 m_comment (char_key "h") in
@@ -17046,7 +17043,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
   (* Reply_action_ack-backed modal (Task_cancel "t-10"): only matching for_modal
      unlocks on Error or closes on Ok! *)
   let m_tc0 =
-    let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:40 () in
+    let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in
     let m_open, _ = Update_nav.open_inline_modal m0 (Nav.Task_cancel "t-10") in
     {
       m_open with
@@ -17166,7 +17163,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
    | Error err -> Alcotest.fail (Cut_reply.page_error_to_string err));
   (* Through Update.step: repeated cursor stops emitting Get_chat_operation_events
      and marks slot as non-retryable Observed.Failed *)
-  let m_cut0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:40 () in
+  let m_cut0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in
   let m_cut1, cmds_cut1 =
     Update.step ~now:t0 m_cut0
       (Msg.Http_reply
@@ -17243,7 +17240,7 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
 let test_keeper_board_quarantine_recovery () =
   let module Q = Board_quarantine in
   let keeper = "alpha" in
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let m =
     {
       base with
@@ -17377,7 +17374,7 @@ let test_ux_sweep_12_fixes () =
     }
   in
   let base_with_ws =
-    let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:150 ~rows:42 () in
+    let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:150 ~rows:42 () in
     {
       m0 with
       server_identity =
@@ -18955,7 +18952,7 @@ let test_ux_sweep_12_fixes () =
 let test_live_chat_activity_uses_open_content_and_tool_receipts () =
   let open Chat_transcript in
   let keeper = "alpha-leader" and request_id = "activity-request" in
-  let model = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:56 ~rows:20 () in
+  let model = Model.initial ~auth_session:Rbac.admin_session ~cols:56 ~rows:20 () in
   let model =
     { model with fleet = Fleet_store.start_chat_stream ~keeper ~request_id model.fleet }
   in
@@ -19225,7 +19222,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
     }
   in
   let m0 =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:36 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:36 () in
     {
       base with
       nav =
@@ -19759,7 +19756,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
 
 let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let keeper = "alpha" in
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let base =
     { base with nav = { base.nav with workspace = Nav.Keepers };
       freshness =
@@ -20075,7 +20072,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
 let test_interrupt_reply_and_stream_completion_are_request_scoped () =
   let keeper = "alpha-leader" in
   let m_chat_run =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:36 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:36 () in
     let base =
       {
         base with
@@ -20363,7 +20360,7 @@ let test_timeout_detail_retryable_and_update_parity () =
     cases;
   (* Update.ml: Server_health_result treats Timeout_detail identically to Timeout
      (does not mark server_offline or trigger Start_local_server, records incident) *)
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let td_err =
     Msg.Transport
       (Health.Timeout_detail
@@ -20627,7 +20624,7 @@ let test_lazy_keeper_context_fetches_and_sidebar_workspace_discovery () =
     | Ok p -> p
     | Error e -> Alcotest.fail ("decode_turn_records failed: " ^ e)
   in
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let kc =
     Keeper_context_store.empty
     |> Keeper_context_store.apply_turn_records ~observed_at:t1 ~keeper tr_page
@@ -21092,7 +21089,7 @@ let test_lazy_keeper_context_fetches_and_sidebar_workspace_discovery () =
     (palette_has_target "저장소" (Nav.Menu_infra Nav.Infra_repos_changes))
 
 let test_api_concurrency_reloads_stale_revision () =
-  let m = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m = Model.initial ~auth_session:Rbac.admin_session () in
   let observe_revision (m : Model.t) source_revision =
     Update.step ~now:t0 m
       (Msg.Http_reply {
@@ -21202,7 +21199,7 @@ let test_runtime_lane_crud_requests_and_cas () =
        rev1)
     (Yojson.Safe.to_string (Cmd.post_request_body delete_req));
   (* 3. Store state setup on 5 Runtime > Failover Lanes *)
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m_lanes0 =
     {
       m0 with
@@ -21696,7 +21693,7 @@ let test_work_and_board_crud_requests_and_guards () =
       updated_at = None;
     }
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m_base =
     {
       m0 with
@@ -22194,7 +22191,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       workspace_sha256 = Some "sha-ws";
     }
   in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let k_paused = { (sample_keeper ~health:Wire_fleet.Keeper_paused "alpha") with paused = true } in
   let k_offline = { (sample_keeper ~health:Wire_fleet.Keeper_offline "beta") with paused = false } in
   let k_live = sample_keeper ~health:Wire_fleet.Keeper_healthy "gamma" in
@@ -22597,7 +22594,7 @@ let test_oauth_poll_lifecycle () =
   let now = Clock.Mono.of_ns 1_000_000_000L in
   let later = Clock.Mono.after_s now 2. in
   let keeper = "alpha" and provider = "linear" in
-  let initial = Model.initial ~auth_session:Rbac.single_user_local_admin ~wall_unix:100. () in
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~wall_unix:100. () in
   let reply ~at (m : Model.t) reply =
     Update.step ~now:at m (Msg.Http_reply { epoch = m.epoch; reply })
   in
@@ -22721,7 +22718,7 @@ let test_oauth_auto_open_input_and_tick_poll () =
     {|{"kind":"key","key":"enter"}|}
     (Yojson.Safe.to_string (Cmd.post_request_body key_req));
   (* 2. Setup_login_output auto-opens first https:// URL once & deduplicates subsequent URLs *)
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let m1, out1_cmds =
     Update.step ~now:t0 m0
       (Msg.Setup_login_output
@@ -23139,7 +23136,7 @@ let test_oauth_auto_open_input_and_tick_poll () =
 
 let test_skill_mutation_reference () =
   let now = Clock.Mono.zero in
-  let initial = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
   let reference_json name source revision =
     `Assoc [ "identity", `Assoc [ "source_id", `String source; "package_id", `String name; "name", `String name ];
              "content_revision", `String revision ]
@@ -23202,7 +23199,7 @@ let test_skill_mutation_reference () =
 
 let test_preset_denial_refresh () =
   let now = Clock.Mono.zero in
-  let initial = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
   let view, _ = Update_actions.execute_slash ~now initial (Slash.Preset Slash.Preset_list) in
   let deny (m : Model.t) = fst (Update.step ~now m
     (Msg.Http_reply {epoch = m.epoch; reply = Msg.Reply_presets
@@ -23224,7 +23221,7 @@ let test_layer1_input_esc_focus_traps () =
      while explicit Ctrl+X remains retryable on the same active operation. *)
   let keeper = "alpha" in
   let m_chat_run =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+    let base = Model.initial ~auth_session:Rbac.admin_session () in
     let base =
       {
         base with
@@ -23327,7 +23324,7 @@ let test_layer1_input_esc_focus_traps () =
 
   (* #3: Universal pane_index clamp on Update.step + Tab recovery from stale pane_index *)
   let m_tasks0 =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     {
       base with
       nav = { base.nav with workspace = Nav.Work; pane_index = 2 };
@@ -23341,7 +23338,7 @@ let test_layer1_input_esc_focus_traps () =
     "#3: Update.step clamps stale pane_index=2 down to focusable_pane_count - 1 (1)"
     1 m_tasks_clamped.nav.pane_index;
   let m_stale_1pane =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:100 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:100 ~rows:30 () in
     {
       base with
       nav =
@@ -23365,7 +23362,7 @@ let test_layer1_input_esc_focus_traps () =
 
   (* #7: Board_recovery Esc cascade & sub-tab cleanup *)
   let m_br0 =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     {
       base with
       fleet =
@@ -23407,7 +23404,7 @@ let test_layer1_input_esc_focus_traps () =
 
   (* #8: Alt+] sub-tab switch clears filter_focused *)
   let m_flt =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     {
       base with
       nav = { base.nav with workspace = Nav.Work; filter_focused = true };
@@ -23424,7 +23421,7 @@ let test_layer1_input_esc_focus_traps () =
 
   (* #10: Async Voice_transcript appends text without hijacking overlay/filter/Micro focus *)
   let m_ov_voice =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     {
       base with
       nav =
@@ -23444,7 +23441,7 @@ let test_layer1_input_esc_focus_traps () =
     false (Drafts.is_focused m_ov_after.drafts);
   Alcotest.(check bool) "#10: Settings overlay stays open" true
     (Option.is_some m_ov_after.nav.overlay);
-  let m_micro_voice = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:60 ~rows:20 () in
+  let m_micro_voice = Model.initial ~auth_session:Rbac.admin_session ~cols:60 ~rows:20 () in
   let m_micro_after, _ =
     Update.step ~now:t0 m_micro_voice
       (Msg.Voice_event (Msg.Voice_transcript "micro voice"))
@@ -23473,7 +23470,7 @@ let test_layer1_input_esc_focus_traps () =
     }
   in
   let m_art_n =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     let knowledge =
       Knowledge_store.empty
       |> Knowledge_store.set_tab Nav.Knowledge_artifacts
@@ -23576,7 +23573,7 @@ let test_layer1_input_esc_focus_traps () =
     }
   in
   let m_set_wide =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     let config =
       Config_store.empty
       |> Config_store.set_tab Nav.Settings_providers_models
@@ -23676,7 +23673,7 @@ let test_layer1_input_esc_focus_traps () =
     (Option.equal Nav.equal_overlay clean_jump.nav.overlay (Some Nav.Ask_answer));
   (* Btw_query left via Ctrl+K clears drafts.btw *)
   let m_btw =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     {
       base with
       nav = { base.nav with overlay = Some (Nav.Inline_action Nav.Btw_query) };
@@ -23700,7 +23697,7 @@ let test_layer1_input_esc_focus_traps () =
   (* #19a: Ask_answer [?] opens Help and [Esc] restores Ask_answer with ask_modal intact *)
   let ask = sample_ask ~id:"ask-help-1" ~keeper:"alpha" () in
   let m_ask =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     {
       base with
       nav = { base.nav with overlay = Some Nav.Ask_answer };
@@ -23740,7 +23737,7 @@ let test_layer1_input_esc_focus_traps () =
 
   (* #19c: Micro viewport allows [/] inside Settings while keeping bare Micro blocked *)
   let m_micro_set =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:60 ~rows:20 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:60 ~rows:20 () in
     {
       base with
       nav =
@@ -23756,7 +23753,7 @@ let test_layer1_input_esc_focus_traps () =
   Alcotest.(check bool) "#19c: [/] focuses search in Settings on Micro viewport"
     true m_micro_set_flt.nav.filter_focused;
   let m_micro_bare_flt, _ =
-    Update.step ~now:t0 (Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:60 ~rows:20 ())
+    Update.step ~now:t0 (Model.initial ~auth_session:Rbac.admin_session ~cols:60 ~rows:20 ())
       (Msg.Key_event (char_key "/"))
   in
   Alcotest.(check bool) "#19c: [/] stays blocked on bare Micro viewport" false
@@ -23768,7 +23765,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
 
   (* #4: Pulse pane_rects matches left-column [Attention; Companies; Goals] + right full World *)
   let m_pulse =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     let work =
       base.work
       |> Work_store.apply_asks ~observed_at:t0
@@ -23847,7 +23844,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     }
   in
   let m_tools_usage =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let runtime =
       base.runtime
       |> Runtime_store.set_tab Nav.Runtime_tools_usage
@@ -23866,7 +23863,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     m_tu_dn.runtime.scroll_offset m_tu_clamped.runtime.scroll_offset;
 
   let m_tool_dive =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let runtime =
       base.runtime
       |> Runtime_store.apply_tool_detail_series ~observed_at:t0 ~tool:"bash"
@@ -23931,7 +23928,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     }
   in
   let m_kp_tc_base =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let fleet =
       base.fleet
       |> Fleet_store.apply_roster ~observed_at:t0
@@ -23983,7 +23980,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
 
   (* #12: Non-destructive sidebar browsing preserves active inspector until Enter *)
   let m_in_dive =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:36 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 () in
     {
       base with
       nav =
@@ -24017,7 +24014,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     { base_g with measure = long_txt; procedure = long_txt }
   in
   let m_gd =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let m_seeded =
       {
         base with
@@ -24048,7 +24045,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
         })
   in
   let m_inb_empty =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:26 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:26 () in
     {
       base with
       nav = { base.nav with workspace = Nav.Work };
@@ -24095,7 +24092,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       ~status:Health.Resolved Incidents.empty
   in
   let m_inc =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     {
       base with
       nav = { base.nav with overlay = Some Nav.Incidents };
@@ -24115,7 +24112,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
 
   let ask = sample_ask ~id:"ask-ret-1" ~keeper:"alpha" () in
   let m_ask_ov =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     {
       base with
       nav = { base.nav with overlay = Some Nav.Ask_answer };
@@ -24132,7 +24129,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
 
   (* #15e: Infra > Code right_mode & Runtime > Addons catalog_mode exit on Esc *)
   let m_code_git =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     {
       base with
       nav = { base.nav with workspace = Nav.Infra; pane_index = 1 };
@@ -24149,7 +24146,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
        Infra_store.Code_file);
 
   let m_addon_cat =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     {
       base with
       nav = { base.nav with workspace = Nav.Runtime };
@@ -24177,7 +24174,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     }
   in
   let m_art =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     {
       base with
       nav = { base.nav with workspace = Nav.Knowledge };
@@ -24235,7 +24232,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     }
   in
   let m_mem =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     let k0 =
       Knowledge_store.empty
       |> Knowledge_store.set_tab Nav.Knowledge_memory
@@ -24260,7 +24257,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
   List.iter
     (fun kt ->
       let m_k =
-        let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+        let base = Model.initial ~auth_session:Rbac.admin_session () in
         {
           base with
           nav = { base.nav with workspace = Nav.Keepers };
@@ -24274,7 +24271,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
 
   (* Work > Pipeline cannot submit a verdict before observing the verification queue. *)
   let m_wp_empty =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:30 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:30 () in
     {
       base with
       nav = { base.nav with workspace = Nav.Work; pane_index = 1 };
@@ -24322,7 +24319,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
     }
   in
   let m_tks =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:26 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:26 () in
     let runtime =
       {
         (base.runtime
@@ -24342,7 +24339,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
 
   (* #20b & #20c: Verification_inspector tab resets on open_inspector; has_active_memory_reading is scoped *)
   let m_vtab =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+    let base = Model.initial ~auth_session:Rbac.admin_session () in
     {
       base with
       work =
@@ -24374,7 +24371,7 @@ let test_layer2_pane_scroll_nav_wayfinding () =
       }
   in
   let m_stale_mr =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+    let base = Model.initial ~auth_session:Rbac.admin_session () in
     {
       base with
       nav = { base.nav with workspace = Nav.Work };
@@ -24414,7 +24411,7 @@ let test_keeper_lifecycle_controls_and_guards () =
       ~health:Wire_fleet.Keeper_healthy
   in
   let m0 =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     let base =
       {
         base with
@@ -24666,7 +24663,7 @@ let test_keeper_lifecycle_controls_and_guards () =
     | _ -> false);
   (* 1e. Empty roster -> honest warning toast, zero POST *)
   let m_empty, _ =
-    Update.step ~now:t0 (Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ())
+    Update.step ~now:t0 (Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ())
       (Msg.Key_event (char_key "4"))
   in
   let m_empty_w, cmds_empty_w =
@@ -25241,7 +25238,7 @@ let test_keeper_lifecycle_controls_and_guards () =
   let k_ops_beta = { k_offline with company = "ops" } in
   let k_ops_gamma = { k_live with company = "ops" } in
   let m_multi =
-    let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+    let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
     let m_r, _ =
       Update.step ~now:t0 base
         (Msg.Http_reply
@@ -26068,7 +26065,7 @@ let test_music_command () =
        Slash.all);
   (* English UI: the description of /model holds the letters of "music" in
      order, and "/musi" also matches /pulse there. Enter has to pick /music. *)
-  let m = Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en () in
+  let m = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en () in
   let focused : Model.t = { m with drafts = Drafts.set_focus true m.drafts } in
   let typed text =
     String.fold_left
@@ -26140,7 +26137,7 @@ let test_music_command () =
    used to submit the bare highlighted command, so "/down alpha" with the
    cursor on "down" stopped the targeted keeper instead of alpha. *)
 let test_slash_popup_keeps_draft_arguments () =
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en () in
   let ws : Wire_common.workspace_identity =
     {
       base_path = "/tmp/popup";
@@ -26221,7 +26218,7 @@ let test_slash_popup_keeps_draft_arguments () =
 
 let test_slash_popup_navigation_stays_with_its_query () =
   let base =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en ()
+    Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en ()
   in
   let workspace : Wire_common.workspace_identity =
     { base_path = "/tmp/popup"; masc_root = "/tmp/popup/.masc";
@@ -26398,7 +26395,7 @@ let test_hidden_score_command () =
   in
   (* English UI: "score" matches six listed commands there, so only the
      Slash.filter guard keeps the popup from running one of them. *)
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en () in
+  let base = Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en () in
   let viewing : Model.t =
     {
       base with
@@ -26499,7 +26496,7 @@ let running_turn_with ?(activity = Wire_fleet.Preview_streaming) activities last
 
 let test_compact_chat_phase_preserves_wait_and_turn_freshness () =
   let keeper = "alpha" and request_id = "draining" in
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
   let snapshot state =
     let row : Wire_fleet.keeper_turn_row = { keeper_name = keeper; chat_control_token = None; state } in
     Fleet_store.apply_turns ~observed_at:t0 [row] base.fleet
@@ -26824,7 +26821,7 @@ let discord_reply_form content =
     | _ -> Alcotest.fail "Discord chat source failed decoding"
   in
   let keeper = "alpha" in
-  let start = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let start = Model.initial ~auth_session:Rbac.admin_session () in
   let start =
     { start with
       nav = { start.nav with workspace = Nav.Keepers; zoomed = true };
@@ -27477,7 +27474,7 @@ let test_uncached_knowledge_jumps () =
   in
   let listed = post "post-listed" in
   let far = post "post-far" in
-  let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
   let on_board board =
     {
       m0 with
@@ -27898,7 +27895,7 @@ let test_keeper_failing_since () =
 let test_wiki_body_link_follow_and_back () =
   let m0, _ =
     Update.step ~now:t0
-      (Model.initial ~auth_session:Rbac.single_user_local_admin ())
+      (Model.initial ~auth_session:Rbac.admin_session ())
       (Msg.Resize { cols = 140; rows = 40 })
   in
   let step m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
@@ -28217,7 +28214,7 @@ let test_keeper_runtime_account_email () =
     }
   in
   let m0 =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ()
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ()
   in
   let loaded =
     Runtime_store.apply_setup_inventory ~observed_at:t0 inventory m0.runtime
@@ -28598,7 +28595,7 @@ let () =
             `Quick
             (fun () ->
               let t0 = Clock.Mono.zero in
-              let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+              let m0 = Model.initial ~auth_session:Rbac.admin_session () in
               let ws : Wire_common.workspace_identity =
                 {
                   base_path = "/tmp/w4";
@@ -29007,55 +29004,11 @@ let () =
                   (Msg.Server_health_result
                      { epoch = initial.epoch; result = Ok (sample_health ()) })
               in
-              let admin_shell : Wire_fleet.dashboard_shell =
+              let admin_whoami : Wire_common.auth_whoami =
                 {
-                  generated_at_unix = None;
-                  project = Some "masc";
-                  version = Some "0.77.1";
-                  counts =
-                    {
-                      agents = 1;
-                      tasks = 0;
-                      tasks_done_24h = 0;
-                      keepers = 1;
-                      persisted_keepers = Observed.unreported;
-                      configured_keepers = Observed.unreported;
-                      total_runtimes = 1;
-                    };
-                  scorecard_24h =
-                    {
-                      tasks_done_24h = Observed.unreported;
-                      tasks_done_total = Observed.unreported;
-                      tasks_in_progress = Observed.unreported;
-                      tasks_claimed = Observed.unreported;
-                      tasks_awaiting_verification = Observed.unreported;
-                      tasks_todo = Observed.unreported;
-                      tasks_cancelled = Observed.unreported;
-                      goals_completed_24h = Observed.unreported;
-                      verifications_passed_24h = Observed.unreported;
-                      verifications_rejected_24h = Observed.unreported;
-                      board_posts_24h = Observed.unreported;
-                      turns_24h = Observed.unreported;
-                      cost_24h_usd = Observed.unreported;
-                    };
-                  groups = [];
-                  auth =
-                    Some
-                      {
-                        enabled = false;
-                        require_token = false;
-                        token_present = false;
-                        token_valid = false;
-                        token_agent = None;
-                        requested_agent = None;
-                        effective_agent = None;
-                        effective_role = Some Rbac.Admin;
-                        effective_admin = Some true;
-                        auth_error_code = None;
-                        auth_error_detail = None;
-                        can_keeper_msg = true;
-                        keeper_msg_error = None;
-                      };
+                  principal = { kind = Rbac.Human; id = "operator-admin" };
+                  role = Rbac.Admin;
+                  binding = { kind = Rbac.Session; id = "ses-admin" };
                 }
               in
               let loading, _ =
@@ -29063,7 +29016,7 @@ let () =
                   (Msg.Http_reply
                      {
                        epoch = probing.epoch;
-                       reply = Msg.Reply_dashboard_shell (Ok admin_shell);
+                       reply = Msg.Reply_auth_whoami (Ok admin_whoami);
                      })
               in
               Alcotest.(check bool) "Inbox reads are pending after bootstrap"
@@ -29128,7 +29081,7 @@ let () =
               in
               let a_task = task "ta" a.id Wire_work.Todo in
               let b_task = task "tb" b.id done_status in
-              let initial = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+              let initial = Model.initial ~auth_session:Rbac.admin_session () in
               let initial =
                 { initial.work with goal_sort_mode = Work_store.Goal_sort_progress }
               in
@@ -29157,7 +29110,7 @@ let () =
                 (Some b.id) (selected changed));
           Alcotest.test_case "Verification replies belong to the current filter and request"
             `Quick (fun () ->
-              let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:150 ~rows:44 () in
+              let base = Model.initial ~auth_session:Rbac.admin_session ~cols:150 ~rows:44 () in
               let initial =
                 { base with nav = { base.nav with workspace = Nav.Work };
                   work = Work_store.set_tab Nav.Work_pipeline base.work }
@@ -29233,7 +29186,7 @@ let () =
             "Wave 4 Layer 2: HITL Gate CRUD/modes/retry, Tools quality & MCP executor"
             `Quick (fun () ->
               let t0 = Clock.Mono.of_ns 1_000_000L in
-              let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:40 () in
+              let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in
               let ws : Wire_common.workspace_identity =
                 {
                   instance_id = Some "inst-1";
@@ -29680,7 +29633,7 @@ let () =
           Alcotest.test_case
             "Wave 4 Layer 3: Skills Editor/CRUD, Prompts, Presets, Runtime Params & Async Requests"
             `Quick (fun () ->
-              let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+              let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
               let ref_json =
                 `Assoc
                   [
@@ -30114,7 +30067,7 @@ let () =
           Alcotest.test_case
             "Wave 4 Layer 4: Runtime Lanes CRUD, Exact Run Dive, Add-ons & Browser Operator"
             `Quick (fun () ->
-              let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+              let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
               let revision = String.make 64 'a' in
               let m0 = { m0 with runtime = { m0.runtime with runtime_config_raw =
                   Observed.known ~observed_at:t0
@@ -30594,7 +30547,7 @@ let () =
             "Settings tui.* enum SSOT, no-teleport arrows, preserved row & unified < / > artifact revisions"
             `Quick (fun () ->
               let m0 =
-                let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+                let base = Model.initial ~auth_session:Rbac.admin_session () in
                 {
                   base with
                   viewport = { cols = 140; rows = 40 };
@@ -31211,7 +31164,7 @@ let () =
             "Epoch transition clears stuck MCP form/result, pending addon decl, and interrupting turn tokens"
             `Quick
             (fun () ->
-              let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+              let m0 = Model.initial ~auth_session:Rbac.admin_session () in
               let m1, _ =
                 Update.step ~now:t0 m0
                   (Msg.Server_health_result
@@ -31271,7 +31224,7 @@ let () =
               let step m msg = Update.step ~now:t0 m msg in
               let step_k m k = step m (Msg.Key_event k) in
               (* 1. can_zoom_current_view enabled across Work/Runtime/Infra master-detail tabs *)
-              let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:36 () in
+              let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 () in
               Alcotest.(check bool) "Pulse stays non-zoomable" false
                 (Model.can_zoom_current_view base);
               let m_work_tasks =
@@ -31333,7 +31286,7 @@ let () =
                 false (Model.can_zoom_current_view m_rt_eff);
               (* 2. Compact 80x24 Infra_sandboxes: detail_visible flips false -> true on zoom *)
               let compact_sb =
-                let c = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:80 ~rows:24 () in
+                let c = Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:24 () in
                 {
                   c with
                   nav = { c.nav with workspace = Nav.Infra };
@@ -31476,7 +31429,7 @@ let () =
             (fun () ->
               let step m msg = Update.step ~now:t0 m msg in
               let step_k m k = step m (Msg.Key_event k) in
-              let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:36 () in
+              let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 () in
               (* 1. Runtime_failover_lanes: [Space] pane 0 toggles outside probes; pane 1 / zoomed toggles raw JSON *)
               let rt_lanes =
                 base.runtime
@@ -31629,7 +31582,7 @@ let () =
             (fun () ->
               let step m msg = Update.step ~now:t0 m msg in
               let step_k m k = step m (Msg.Key_event k) in
-              let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:36 () in
+              let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 () in
               (* 1. Incidents overlay: [Space] toggles show_dismissed on list, toggles raw JSON when zoomed; Esc 3-step unwind *)
               let incs, _ =
                 Incidents.push ~occurred_at_unix:1_795_254_000.0
@@ -31793,7 +31746,7 @@ let () =
                   (Cmd.flatten cmds)
               in
               let m0 =
-                let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:36 () in
+                let base = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:36 () in
                 {
                   base with
                   fleet =
@@ -32870,7 +32823,7 @@ let () =
             (fun () ->
               let step_k m k = Update.step ~now:t0 m (Msg.Key_event k) in
               let base =
-                let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:36 () in
+                let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 () in
                 {
                   m0 with
                   fleet =
@@ -32919,7 +32872,7 @@ let () =
                    (Cmd.flatten cmds_model));
               (* 2. Narrow-screen (80x24) zoomed Keepers > Chat bare Esc unzooms instead of killing server-observed Turn_token, while Ctrl+X interrupts *)
               let narrow_chat =
-                let m_n = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:80 ~rows:24 () in
+                let m_n = Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:24 () in
                 {
                   m_n with
                   nav = { m_n.nav with workspace = Nav.Keepers; zoomed = true };
@@ -33133,7 +33086,7 @@ let () =
               Alcotest.(check int) "Keymap has zero collisions after Trace bindings" 0
                 (List.length (Keymap.collisions ()));
               let base =
-                let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:36 () in
+                let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 () in
                 {
                   m0 with
                   fleet =
@@ -33410,7 +33363,7 @@ let () =
                   sharing = Some { shared = false; version = 1 };
                 }
               in
-              let base0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
+              let base0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 ~lang:Say.Lang_en () in
               let k0 =
                 Knowledge_store.empty
                 |> Knowledge_store.set_tab Nav.Knowledge_board
@@ -33561,7 +33514,7 @@ let () =
                 }
               in
               let m0 =
-                let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:36 ~lang:Say.Lang_en () in
+                let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 ~lang:Say.Lang_en () in
                 {
                   base with
                   nav = { base.nav with workspace = Nav.Work; pane_index = 0 };
@@ -33678,7 +33631,7 @@ let () =
               (* #54821 review: one pane rect per focusable pane when the zoomed
                  goal has a single pane (narrow raw JSON). *)
               let narrow =
-                let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:80 ~rows:36 ~lang:Say.Lang_en () in
+                let base = Model.initial ~auth_session:Rbac.admin_session ~cols:80 ~rows:36 ~lang:Say.Lang_en () in
                 { m0 with breakpoint = base.breakpoint; viewport = base.viewport }
               in
               let with_json (m : Model.t) =
@@ -33710,7 +33663,7 @@ let () =
                 { key = k; mods = Keymap.Input.no_mods }
               in
               let step_k m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
-              let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:36 ~lang:Say.Lang_en () in
+              let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 ~lang:Say.Lang_en () in
               (* 1. Depth-1 replacement preserves original workspace return frame; single Esc returns cleanly *)
               let m_origin =
                 {
@@ -34044,7 +33997,7 @@ let () =
             "Infra_sandboxes [e] opens keeper Sandbox settings and [S] opens runtime SSH pools settings"
             `Quick
             (fun () ->
-              let base = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:36 ~lang:Say.Lang_en () in
+              let base = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:36 ~lang:Say.Lang_en () in
               let step_k m ev = Update.step ~now:t0 m (Msg.Key_event ev) in
               let infra_with_alpha =
                 Infra_store.apply_sandboxes_fallback ~observed_at:t0 ~wall_unix:0.
@@ -34230,7 +34183,7 @@ let () =
           Alcotest.test_case
             "Terminal_focus blur dims visual focus while preserving logical focus & restores cleanly"
             `Quick (fun () ->
-              let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+              let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
               let m0 =
                 {
                   m0 with
@@ -34337,7 +34290,7 @@ let () =
                        ~has_keeper:true ~inner_h:22))
                 Nav.all_keeper_tabs;
               (* 2. Chat_transcript.keeper_content_rect_size consumes hero SSOT *)
-              let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40 () in
+              let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
               let fleet =
                 m0.fleet
                 |> Fleet_store.apply_keepers ~observed_at:t0
@@ -34492,7 +34445,7 @@ let () =
             `Quick
             (fun () ->
               let m0 =
-                Model.initial ~auth_session:Rbac.single_user_local_admin
+                Model.initial ~auth_session:Rbac.admin_session
                   ~cols:140 ~rows:36 ()
               in
               let m_async =
@@ -34723,7 +34676,7 @@ let () =
               let keeper = "alpha" in
               let m0 =
                 let m =
-                  Model.initial ~auth_session:Rbac.single_user_local_admin
+                  Model.initial ~auth_session:Rbac.admin_session
                     ~cols:140 ~rows:40 ()
                 in
                 let fleet =
@@ -35032,7 +34985,7 @@ let () =
               let keeper = "alpha" in
               let m0 =
                 let m =
-                  Model.initial ~auth_session:Rbac.single_user_local_admin
+                  Model.initial ~auth_session:Rbac.admin_session
                     ~cols:140 ~rows:40 ()
                 in
                 let fleet =
@@ -35839,7 +35792,7 @@ let () =
               let t0 = Clock.Mono.of_ns 100_000_000_000L in
               let t1 = Clock.Mono.of_ns 101_000_000_000L in
               let m0 =
-                Model.initial ~auth_session:Rbac.single_user_local_admin
+                Model.initial ~auth_session:Rbac.admin_session
                   ~cols:120 ~rows:30 ()
               in
               (* 1. Parallel same-tool-name calls disambiguated via provider_tool_call_id *)
@@ -36128,7 +36081,7 @@ let () =
             "R6: cross-target config patch/error does not clobber active target dirty fields"
             `Quick
             (fun () ->
-              let m0 = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+              let m0 = Model.initial ~auth_session:Rbac.admin_session () in
               let cfg_alpha =
                 Config_store.empty
                 |> Config_store.set_target (Wire_config.Target_keeper "alpha")
@@ -36490,7 +36443,7 @@ let () =
                 (Some "a1") (sel_art_id k_art_pruned);
               (* 13. Auth demotion scrubs artifact_doc_tabs alongside artifacts catalog *)
               let m_authed =
-                let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+                let base = Model.initial ~auth_session:Rbac.admin_session () in
                 { base with knowledge = k_rt_a }
               in
               let m_demoted =

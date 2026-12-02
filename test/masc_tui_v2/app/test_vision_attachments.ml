@@ -839,7 +839,7 @@ let test_document_graphics_all_protocols () =
 let test_compose_paste_and_inspector_flow () =
   let png = make_test_png_2x2 () in
   let m0 =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en
+    Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en
       ~cols:120 ~rows:36 ()
   in
   let keeper = "alpha" in
@@ -1034,7 +1034,7 @@ let test_compose_paste_and_inspector_flow () =
 
 let test_ui_capability_badges_and_board_attachments () =
   let m0 =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
       ~lang:Say.Lang_en ()
   in
   let snap : Wire_runtime.runtime_resolved_snapshot =
@@ -1194,7 +1194,7 @@ let test_slash_and_mention_preserve_attachments () =
   let att_beta = make_att 'b' "beta-wip.png" in
   let m0 =
     let base =
-      Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en
+      Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en
         ~cols:120 ~rows:36 ()
     in
     {
@@ -1356,7 +1356,7 @@ let test_upload_in_flight_blocks_send_and_board_retry () =
   let png = make_test_png_2x2 () in
   let m0 =
     let base =
-      Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en
+      Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en
         ~cols:120 ~rows:36 ()
     in
     {
@@ -1575,7 +1575,7 @@ let test_inspector_cached_decode_and_halfblock_max_px () =
     }
   in
   let m0 =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en
+    Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en
       ~cols:120 ~rows:36 ()
   in
   let img = Wire_fleet.retained_image_of_attachment sample_attachment in
@@ -2002,7 +2002,7 @@ let test_rich_media_pele_alphatex_and_playback () =
     }
   in
   let m0 =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en
+    Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en
       ~cols:120 ~rows:36 ()
   in
   let m_hist, _ =
@@ -2530,7 +2530,7 @@ let test_9format_document_preview_and_slash_page () =
   check bool "Slash.parse /page abc rejected" true
     (Result.is_error (Slash.parse "/page abc"));
   check bool "RBAC allows /page for single-user local admin" true
-    (Rbac_policy.can_run_slash_command_id Rbac.single_user_local_admin
+    (Rbac_policy.can_run_slash_command_id Rbac.admin_session
        Slash.Cmd_page);
   let docx_id = "att_" ^ String.make 64 'd' in
   let hwpx_id = "att_" ^ String.make 64 'e' in
@@ -2708,7 +2708,7 @@ let test_9format_document_preview_and_slash_page () =
     { messages = [ hist_msg ]; has_more = false; next_cursor = None }
   in
   let m0 =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en
+    Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en
       ~cols:120 ~rows:36 ()
   in
   let m_hist, _ =
@@ -2850,7 +2850,7 @@ let test_html_artifact_workspace_images_and_graphics () =
     }
   in
   let m0 =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~lang:Say.Lang_en
+    Model.initial ~auth_session:Rbac.admin_session ~lang:Say.Lang_en
       ~cols:140 ~rows:40 ()
   in
   let m_html =

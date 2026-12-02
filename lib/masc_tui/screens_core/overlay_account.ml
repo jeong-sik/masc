@@ -12,18 +12,17 @@ let center_rect ~(outer : Rect.t) ~w ~h =
   Rect.make ~x ~y ~w:cw ~h:ch
 
 let mode_label ~(lang : Say.lang) (session : Rbac.auth_session) =
-  match Rbac.account_mode_of_session session with
-  | Some Rbac.Single_user ->
-      Say.resolve lang (Say.make ~ko:"호스트 로컬 (Single_user)" ~en:"Host Local (Single_user)")
-  | Some Rbac.Multi_account ->
-      Say.resolve lang (Say.make ~ko:"Multi_account (다중 계정)" ~en:"Multi_account")
-  | None -> Say.resolve lang (Say.make ~ko:"확인 중 (Probing)" ~en:"Probing")
+  match session with
+  | Rbac.Probing_health | Rbac.Probing_identity _ ->
+      Say.resolve lang (Say.make ~ko:"확인 중 (Probing)" ~en:"Probing")
+  | Rbac.Signed_in _ | Rbac.Signed_out _ | Rbac.Auth_unavailable _ ->
+      Say.resolve lang (Say.make ~ko:"계정 인증 (RBAC)" ~en:"Account RBAC")
 
 let token_source_label ~(lang : Say.lang) = function
   | Account_store.Token_startup_default ->
       Say.resolve lang
-        (Say.make ~ko:"시작 기본값 ($MASC_TOKEN / admin.token)"
-           ~en:"startup default ($MASC_TOKEN / admin.token)")
+        (Say.make ~ko:"시작 기본값 ($MASC_TOKEN / local-operator.session)"
+           ~en:"startup default ($MASC_TOKEN / local-operator.session)")
   | Account_store.Token_runtime_set ->
       Say.resolve lang
         (Say.make ~ko:"런타임 설정됨 (마스킹)" ~en:"runtime override (masked)")
@@ -372,26 +371,10 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
           ~y:!y ~theme;
         next_line ()
       end;
-      (match Rbac.decide session Rbac.Multi_account_own_provider with
+      (match Rbac.decide session Rbac.Manage_own_provider with
       | Rbac.Denied reason ->
           if line_ok () then begin
-            let msg =
-              match reason with
-              | Rbac.Multi_account_only_in_single_user ->
-                  Say.resolve lang
-                    (Say.make
-                       ~ko:"호스트 로컬 운영자 모드에서는 개인 프로바이더 관리가 비활성입니다 ([4] 런타임 화면에서 로컬 설정 사용)"
-                       ~en:"Inactive in Host Local operator mode (manage local providers in [4] Runtime)")
-              | Rbac.Probing_auth
-              | Rbac.Auth_required _
-              | Rbac.Requires_admin
-              | Rbac.Pat_cannot_admin
-              | Rbac.Token_auth_not_enabled
-              | Rbac.Human_credential_required
-              | Rbac.Requires_worker_or_admin
-              | Rbac.Single_user_only_in_multi_account ->
-                  Say.resolve lang (Rbac.deny_reason_say reason)
-            in
+            let msg = Say.resolve lang (Rbac.deny_reason_say reason) in
             ignore (put_clipped grid ~clip:body_clip ~x:content_x ~y:!y ~style:whisper_st msg);
             next_line ()
           end
@@ -601,14 +584,14 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
               (Say.make
                  ~ko:"토큰 해제 대기 중: [c] 다시 눌러 확정  ·  [Esc] 취소"
                  ~en:"Clear token armed: press [c] again to confirm  ·  [Esc] cancel")
-          else if Rbac.is_allowed session Rbac.Multi_account_own_provider then
+          else if Rbac.is_allowed session Rbac.Manage_own_provider then
             let login_extra =
               if Option.is_some (Runtime_store.active_setup_login_id model.runtime)
               then " · [e] Input · [L] Poll · [x] Cancel"
               else ""
             in
             let keeper_extra =
-              if Rbac.is_allowed session Rbac.Multi_account_own_keeper then
+              if Rbac.is_allowed session Rbac.Manage_own_keeper then
                 Say.resolve lang
                   (Say.make ~ko:" · [p] 개인 키퍼" ~en:" · [p] Keepers")
               else ""

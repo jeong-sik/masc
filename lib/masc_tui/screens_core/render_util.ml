@@ -398,18 +398,13 @@ let draw_locked_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       in
       let actor_suffix =
         match model.auth_session with
-        | Rbac.Single_user_local { effective_agent = Some agent; _ } ->
-            " (" ^ agent ^ ")"
-        | Rbac.Multi_account_signed_in { principal; _ } ->
+        | Rbac.Signed_in { principal; _ } ->
             Printf.sprintf " (%s:%s)"
               (Rbac.principal_kind_to_string principal.kind)
               principal.id
-        | Rbac.Single_user_local { effective_agent = None; _ }
         | Rbac.Probing_health
-        | Rbac.Probing_single_user _
-        | Rbac.Probing_multi_account _
-        | Rbac.Single_user_auth_required _
-        | Rbac.Multi_account_signed_out _
+        | Rbac.Probing_identity _
+        | Rbac.Signed_out _
         | Rbac.Auth_unavailable _ ->
             ""
       in
@@ -424,28 +419,22 @@ let draw_locked_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         | Rbac.Pat_cannot_admin ->
             Say.resolve lang
               (Say.make
-                 ~ko:"다중 계정 PAT는 관리자 권한을 가질 수 없습니다. 웹 콘솔 브라우저 세션에서 관리자 작업을 수행하세요."
-                 ~en:"Multi-account PATs cannot hold admin permissions. Use a browser admin session in the web console.")
-        | Rbac.Single_user_only_in_multi_account ->
+                 ~ko:"PAT 토큰은 관리자 권한을 가질 수 없습니다. 로컬 운영자 세션 또는 웹 콘솔 브라우저 세션에서 관리자 작업을 수행하세요."
+                 ~en:"PAT credentials cannot hold admin permissions. Use a local operator session or browser admin session.")
+        | Rbac.Session_credential_required ->
             Say.resolve lang
               (Say.make
-                 ~ko:"다중 계정 서버에서는 브리지된 워크스페이스 조회 경로만 제공됩니다."
-                 ~en:"Multi-account mode serves bridged workspace read routes only.")
-        | Rbac.Token_auth_not_enabled ->
-            Say.resolve lang
-              (Say.make
-                 ~ko:"서버 워크스페이스 인증(auth.enabled=true, require_token=true)과 관리자 토큰이 필요합니다."
-                 ~en:"Requires server workspace auth (auth.enabled=true, require_token=true) with an admin token.")
+                 ~ko:"실시간 옵저버 이벤트 스트림은 세션 쿠키가 필요합니다 ([f]로 로컬 세션 복원)."
+                 ~en:"Live observer SSE requires a session cookie (press [f] to reload local session).")
         | Rbac.Requires_admin ->
             Say.resolve lang
               (Say.make
-                 ~ko:"관리자 토큰으로 연결하거나 [1-5]의 허용된 워크스페이스를 사용하세요."
-                 ~en:"Connect with an admin token or switch to an allowed workspace ([1-5]).")
+                 ~ko:"관리자 세션으로 연결하거나 [1-5]의 허용된 워크스페이스를 사용하세요."
+                 ~en:"Connect with an admin session or switch to an allowed workspace ([1-5]).")
         | Rbac.Probing_auth
         | Rbac.Auth_required _
         | Rbac.Human_credential_required
-        | Rbac.Requires_worker_or_admin
-        | Rbac.Multi_account_only_in_single_user ->
+        | Rbac.Requires_worker_or_admin ->
             Say.resolve lang
               (Say.make ~ko:"[r] 세션 다시 확인 · [?] 허용된 단축키 보기"
                  ~en:"[r] Re-check session · [?] View allowed keybindings")

@@ -1,4 +1,5 @@
 import { TerminalScreen } from './terminal-screen.mjs'
+import { StatusReader } from './status-reader.mjs'
 import { emitKeypressEvents } from 'node:readline'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -34,7 +35,7 @@ export async function viewMidiClip({ loaded, initialDocument, root, embedded = f
   if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('MIDI2 Clip editor requires a terminal')
   if (signal?.aborted) return
   let editor = midiClipEditor(initialDocument ?? loaded?.project), path = loaded?.path ?? join(root, `midi2-${randomUUID()}.json`)
-  let saved = loaded?.project, revision = loaded?.revision ?? null, prompt = null, showHelp = false
+  let saved = loaded?.project, revision = loaded?.revision ?? null, prompt = null
   let status = 'Select an event; :help lists native editing commands', failed = false, accepting = true, tail = Promise.resolve()
   let outputs = null, outputCursor = 0, outputTask = null
   const player = new MidiClipPlayer({ destination: midiOutput, notify: state => {
@@ -54,10 +55,14 @@ export async function viewMidiClip({ loaded, initialDocument, root, embedded = f
     path = target; revision = next; saved = editor.project; status = `Saved ${path}`; failed = false
   }
   const screen = new TerminalScreen(process.stdout)
+  const helpReader = new StatusReader()
   function draw() {
     if (!accepting) return
+    const reading = helpReader.render(process.stdout)
+    if (reading !== null) { screen.present(reading); return }
+    const screenRows = process.stdout.rows || 24
     const rows = midiClipRows(editor), selected = rows.findIndex(row => row.id === editor.selected)
-    const height = Math.max(1, (process.stdout.rows || 24) - 7), first = Math.max(0, selected - Math.floor(height / 2))
+    const height = Math.max(1, screenRows - 7), first = Math.max(0, selected - Math.floor(height / 2))
     const lines = [
       [[`MIDI2 Clip · ${editor.project.name}${dirty() ? ' *' : ''}`, [bold, cyan]],
         [` · ${editor.performance.ppq} ticks/quarter · ${editor.performance.ticks} ticks`, [dim]]],
@@ -76,8 +81,7 @@ export async function viewMidiClip({ loaded, initialDocument, root, embedded = f
         index === outputCursor ? [bold, inverse] : output.nativeProtocol === 2 ? [green] : [dim]]])
       }
       if (!outputs.length) lines.push('No MIDI destinations reported')
-    } else if (showHelp) lines.push(...help)
-    else for (const row of rows.slice(first, first + height)) {
+    } else for (const row of rows.slice(first, first + height)) {
       const group = row.words[0] >>> 24 & 15, channel = row.words[0] >>> 16 & 15
       const tempo = clipTempo(row), meter = clipMeter(row)
       const detail = editor.view === 'notes' ? `index:${row.index} pitch:${row.pitch / 512} (${row.basis}) vel16:${row.velocity}`
@@ -88,8 +92,10 @@ export async function viewMidiClip({ loaded, initialDocument, root, embedded = f
         row.id === editor.selected ? [bold, inverse] : [dim]],
       [`g${group + 1}/ch${channel + 1} ${detail}`, [groupColors[group % groupColors.length]]]])
     }
-    lines.push([[path, [dim]]], prompt === null ? '' : `:${prompt}`)
-    screen.present(lines.map(line => fitLine(line, process.stdout.columns || 80)))
+    const frame = lines.slice(0, Math.max(0, screenRows - 2))
+    if (screenRows > 1) frame[screenRows - 2] = [[path, [dim]]]
+    if (prompt !== null) frame[screenRows - 1] = `:${prompt}`
+    screen.present(frame.map(line => fitLine(line, process.stdout.columns || 80)))
   }
   function enqueue(action) {
     tail = tail.then(action).catch(error => { status = error.message; failed = true }).finally(draw)
@@ -101,7 +107,7 @@ export async function viewMidiClip({ loaded, initialDocument, root, embedded = f
     status = result.harmony ? `${result.harmony.kind}: ${result.harmony.candidates.join(', ') || 'no 12-TET chord label'}` : 'Ready'
     failed = false
     switch (result.effect?.kind) {
-      case 'help': showHelp = !showHelp; break
+      case 'help': helpReader.open('MIDI2 Clip commands', help.join('\n')); break
       case 'save': await save(); break
       case 'save-as': await save(result.effect.path, null); break
       case 'export': await exportMidiClip(result.effect.path, editor.project, { signal: operationSignal() }); status = `Exported ${result.effect.path}`; break
@@ -127,6 +133,7 @@ export async function viewMidiClip({ loaded, initialDocument, root, embedded = f
   function keypress(text, key = {}) {
     if (!accepting) return
     if (key.ctrl && key.name === 'c') { close(true); return }
+    if (helpReader.keypress(text, key, process.stdout)) { draw(); return }
     if (outputs) {
       if (key.name === 'escape' || key.name === 'q') outputs = null
       else if (key.name === 'up' || key.name === 'down') outputCursor = Math.max(0, Math.min(outputs.length - 1, outputCursor + (key.name === 'up' ? -1 : 1)))

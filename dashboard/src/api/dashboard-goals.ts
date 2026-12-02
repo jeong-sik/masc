@@ -2,8 +2,6 @@ import { decodeGoalCriterionReview } from './goal-criterion-review'
 import { decodeGoalProof } from './goal-proof'
 import { decodeGoalResumePhase } from './goal-lifecycle'
 // MASC Dashboard — Goals projections (goal tree + detail).
-// Extracted from dashboard.ts (domain split). Public symbols re-exported
-// from dashboard.ts so existing consumers (`from './api/dashboard'`) are unchanged.
 
 import { isRecord, asBoolean, asInt, asNullableString, asNumber, asRecordArray, asString, asStringArray } from '../components/common/normalize'
 import { exactGoalIds } from '../lib/goal-identity'

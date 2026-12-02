@@ -169,6 +169,8 @@ export function HwpEditorModal({
   const hostRef = useRef<HTMLDivElement | null>(null)
   const editorRef = useRef<RhwpEditor | null>(null)
   const mountedRef = useRef(true)
+  const savingRef = useRef(false)
+  savingRef.current = saving
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
@@ -202,11 +204,12 @@ export function HwpEditorModal({
     }
   }, [])
 
-  // Close on Escape.
+  // Close on Escape (ignored while a save is in progress).
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
+        if (savingRef.current) return
         onCloseRef.current()
       }
     }
@@ -366,7 +369,8 @@ export function HwpEditorModal({
 
   const handleSave = useCallback(async () => {
     const editor = editorRef.current
-    if (!editor || loadState.kind !== 'ready' || saving) return
+    if (!editor || loadState.kind !== 'ready' || saving || savingRef.current) return
+    savingRef.current = true
     setSaving(true)
     setSaveError(null)
     setCopiedSavedId(false)
@@ -410,6 +414,7 @@ export function HwpEditorModal({
       setSaveError(`편집본 저장 실패: ${message}`)
       pushShellToast(message, 'error')
     } finally {
+      savingRef.current = false
       if (mountedRef.current) setSaving(false)
     }
   }, [attachment, editFormat, fetchImpl, loadState.kind, onSaved, originContext, publishToOrigin, saving])
@@ -453,7 +458,7 @@ export function HwpEditorModal({
       class="hem-overlay"
       data-testid="hwp-editor-overlay"
       onClick=${(event: MouseEvent) => {
-        if (event.target === event.currentTarget) onClose()
+        if (event.target === event.currentTarget && !saving && !savingRef.current) onClose()
       }}
     >
       <div
@@ -488,7 +493,11 @@ export function HwpEditorModal({
               class="hem-btn"
               aria-label="HWP 편집기 닫기"
               data-testid="hwp-editor-close-btn"
-              onClick=${onClose}
+              disabled=${saving}
+              title=${saving ? '저장 완료 후 닫을 수 있습니다' : undefined}
+              onClick=${() => {
+                if (!saving && !savingRef.current) onClose()
+              }}
             >
               닫기
             </button>
@@ -601,7 +610,17 @@ export function HwpEditorModal({
                   >
                     다시 시도
                   </button>
-                  <button type="button" class="hem-btn" onClick=${onClose}>닫기</button>
+                  <button
+                    type="button"
+                    class="hem-btn"
+                    disabled=${saving}
+                    title=${saving ? '저장 완료 후 닫을 수 있습니다' : undefined}
+                    onClick=${() => {
+                      if (!saving && !savingRef.current) onClose()
+                    }}
+                  >
+                    닫기
+                  </button>
                 </div>
               </div>
             </div>

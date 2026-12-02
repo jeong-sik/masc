@@ -380,6 +380,100 @@ describe('<HwpEditorModal>', () => {
     bumpSessionEpoch()
     expect(onClose).toHaveBeenCalledTimes(2)
   })
+
+  it('blocks Escape, backdrop click, and Close button while saving is in flight, while keeping sessionEpoch switch closing cleanly', async () => {
+    let resolveExport!: (bytes: Uint8Array) => void
+    const mockEditor = makeMockEditor({
+      exportHwpx: vi.fn(
+        () =>
+          new Promise<Uint8Array>((resolve) => {
+            resolveExport = resolve
+          }),
+      ),
+    })
+    createEditorMock.mockResolvedValue(mockEditor)
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.includes(`/api/v1/attachments/${ORIG_ID}`)) {
+        return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/attachments')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              id: NEW_ID,
+              attachment_id: NEW_ID,
+              sha256: NEW_SHA,
+              url: `/api/v1/attachments/${NEW_ID}`,
+              mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+              kind: 'document',
+              bytes: 6,
+              filename: '공문-edited.hwpx',
+              origin: 'user_upload',
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    const onClose = vi.fn()
+    const view = render(html`
+      <${HwpEditorModal}
+        attachment=${makeHwpAttachment()}
+        studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
+        onClose=${onClose}
+        fetchImpl=${fetchMock}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.getByTestId('hwp-editor-save-btn').hasAttribute('disabled')).toBe(false)
+    })
+
+    // Start save and keep exportHwpx pending
+    fireEvent.click(view.getByTestId('hwp-editor-save-btn'))
+
+    const closeBtn = view.getByTestId('hwp-editor-close-btn') as HTMLButtonElement
+    await waitFor(() => {
+      expect(closeBtn.disabled).toBe(true)
+      expect(closeBtn.getAttribute('title')).toBe('저장 완료 후 닫을 수 있습니다')
+    })
+
+    // Escape prevents default without closing while saving
+    const escEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    window.dispatchEvent(escEvent)
+    expect(escEvent.defaultPrevented).toBe(true)
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Backdrop click and close button click are ignored while saving
+    fireEvent.click(view.getByTestId('hwp-editor-overlay'))
+    fireEvent.click(closeBtn)
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Account/workspace switch via sessionEpoch still closes cleanly even mid-save
+    bumpSessionEpoch()
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    // Complete save -> close controls re-enable and work again
+    resolveExport(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02]))
+    await waitFor(() => {
+      expect(closeBtn.disabled).toBe(false)
+      expect(closeBtn.title).toBe('')
+    })
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(2)
+    fireEvent.click(view.getByTestId('hwp-editor-overlay'))
+    expect(onClose).toHaveBeenCalledTimes(3)
+  })
 })
 
 describe('Same-origin HWP Studio fail-closed privacy protection', () => {

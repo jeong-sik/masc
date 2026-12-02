@@ -1,7 +1,5 @@
 // MASC Dashboard — Fusion run registry fetcher + decoder, and the typed
 // fusion config read/write.
-// Extracted from dashboard.ts (domain split). Public symbols are re-exported
-// from dashboard.ts so existing consumers (`from './api/dashboard'`) are unchanged.
 
 import { isRecord, asInt, asString } from '../components/common/normalize'
 import { ApiRequestError, get, post, type AbortableRequestOptions } from './core'

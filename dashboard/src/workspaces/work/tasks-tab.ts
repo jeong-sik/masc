@@ -346,6 +346,14 @@ export function TasksTab(props: WorkspaceViewProps) {
   const [cancelReason, setCancelReason] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const taskDescMedia = useWorkspaceMediaComposer({
     value: newTaskDesc,
@@ -356,6 +364,8 @@ export function TasksTab(props: WorkspaceViewProps) {
 
   useEffect(() => {
     setBusyAction(null)
+    setScheduleDialog(null)
+    setScheduleActionError(null)
     setFeedback(null)
   }, [epoch])
 
@@ -789,7 +799,9 @@ export function TasksTab(props: WorkspaceViewProps) {
     const removesHistory = kind === 'delete' || kind === 'prune'
     if (removesHistory ? !canAccessTokenAdmin(cur) || isReadingSharedSource(cur) : !canWriteSchedules) return
     if (row && !instance) return
-    setBusyAction('schedule-' + kind)
+    const startEpoch = epoch
+    const action = 'schedule-' + kind
+    setBusyAction(action)
     setScheduleActionError(null)
     try {
       let message: string
@@ -815,24 +827,27 @@ export function TasksTab(props: WorkspaceViewProps) {
         if (!isRecord(result.value) || result.value.ok !== true) {
           throw new Error('원장이 반환한 저장 결과를 확인할 수 없습니다.')
         }
-        if (isEpochCurrent(epoch) && kind !== 'cancel' && isRecord(result.value.data)) {
+        if (isEpochCurrent(startEpoch) && kind !== 'cancel' && isRecord(result.value.data)) {
           const updated = asNonEmptyString(result.value.data.schedule_instance_id)
           if (updated !== null) setSelectedScheduleId(updated)
         }
         message = kind === 'create' ? '새 예약을 등록했습니다.'
           : kind === 'edit' ? '예약을 수정했습니다.' : '예약을 취소했습니다. 전체 이력에서 확인할 수 있습니다.'
       }
-      if (!isEpochCurrent(epoch)) return
+      if (!isEpochCurrent(startEpoch)) return
       setScheduleDialog(null)
       pushShellToast(message, 'success')
     } catch (err) {
-      if (!isEpochCurrent(epoch)) return
+      if (!isEpochCurrent(startEpoch)) return
       setScheduleActionError(err instanceof Error ? err.message : String(err))
     } finally {
-      if (isEpochCurrent(epoch)) {
-        setBusyAction(null)
-        resourceCache.invalidateTopic('schedules')
-        await loadSchedulesRef.current('manual')
+      try {
+        if (isEpochCurrent(startEpoch)) {
+          resourceCache.invalidateTopic('schedules')
+          await loadSchedulesRef.current('manual')
+        }
+      } finally {
+        if (mountedRef.current) setBusyAction((prev) => (prev === action ? null : prev))
       }
     }
   }

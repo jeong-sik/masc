@@ -1075,4 +1075,50 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
       expect(view.queryByTestId('hwp-editor-dialog')).toBeNull()
     })
   })
+
+  it('catches unexpected rejections in handleImportToDraft and surfaces an error notice without unhandled rejection', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    setSingleUserToken('admin-tok')
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'admin',
+      canTokenAdmin: true,
+      canTokenRead: true,
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+    }
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/rendition')) {
+        return new Response(JSON.stringify(makeRenderedPayload('docx', 1)), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } })
+    })
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, {
+        createObjectURL: vi.fn(() => 'blob:import-err-thumb'),
+        revokeObjectURL: vi.fn(),
+      }),
+    )
+
+    const draftsApi = await import('../../api/artifact-drafts')
+    const importSpy = vi
+      .spyOn(draftsApi, 'importDocumentToArtifactDraft')
+      .mockRejectedValueOnce(new Error('동적 모듈 로드 실패'))
+
+    const view = render(html`<${DocumentPreviewCard} attachment=${makeDocAttachment()} fetchImpl=${fetchMock} />`)
+    const importBtn = (await view.findByTestId('dpv-import-draft-btn')) as HTMLButtonElement
+    fireEvent.click(importBtn)
+
+    const errBanner = await view.findByTestId('dpv-import-error')
+    expect(errBanner.textContent).toContain('동적 모듈 로드 실패')
+    expect(importBtn.disabled).toBe(false)
+    expect(importSpy).toHaveBeenCalledTimes(1)
+  })
 })

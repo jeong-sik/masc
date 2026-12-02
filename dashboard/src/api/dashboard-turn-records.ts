@@ -1,6 +1,4 @@
 // MASC Dashboard — Keeper turn records / transcript.
-// Extracted from dashboard.ts (domain split). Public symbols re-exported
-// from dashboard.ts so existing consumers (`from './api/dashboard'`) are unchanged.
 
 import { decodeRequestObservations, type RequestObservation } from './request-observation'
 import { get, type AbortableRequestOptions } from './core'

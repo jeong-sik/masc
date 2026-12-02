@@ -885,6 +885,10 @@ class Journey(StepByStep):
                 os.write(fd, b'2\n')
                 until(b'Workspace directory')
                 os.write(fd, str(chosen).encode() + b'\n')
+                until(b'Set up for a single user')
+                os.write(fd, b'2\n')
+                until(b'Use ' + str(chosen).encode())
+                os.write(fd, b'1\n')
                 until(b'Connect a model')
                 os.write(fd, b'q\n')
                 # Cancelling the connection question no longer ends the

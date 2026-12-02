@@ -117,7 +117,7 @@ MASC_RELEASE_BASE_URL="file://$work/release" \
     --version "$VERSION" \
     --prefix "$prefix" \
     --base-path "$base" \
-    --no-wizard $SHIM_FLAG
+    --single-user --no-wizard $SHIM_FLAG
 
 case "$ARCH" in
   macos-*) PATH="$(dirname "$(readlink "$prefix/masc")")/python/bin:$PATH"; export PATH ;;

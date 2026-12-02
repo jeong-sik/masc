@@ -224,6 +224,16 @@ let state observations =
       Source_map.fold take_latest observations.snapshots None
       |> Source_map.fold take_latest observations.retracted_at
     in
+    (* With no visible windows, retained Codex retractions still report
+       their observation source and time. *)
+    let latest =
+      Window_map.fold
+        (fun _ (held : recorded) latest ->
+          if is_codex_source held.source
+          then take_latest held.source held.observed_at latest
+          else latest)
+        observations.windows latest
+    in
     (match latest with
      | None -> Not_reported_since_start
      | Some (source, observed_at) -> Reported_no_windows { source; observed_at })

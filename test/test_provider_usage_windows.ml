@@ -771,11 +771,28 @@ let test_codex_credit_retraction_across_sources () =
     | Usage.Reported_no_windows _ -> true
     | Usage.Reported _ | Usage.Not_reported_since_start -> false
   in
+  let check_first_retraction scope label =
+    let reported =
+      match Usage.state ~scope with
+      | Usage.Reported_no_windows { source; observed_at } ->
+        Some (Usage.source_to_string source, observed_at)
+      | Usage.Not_reported_since_start | Usage.Reported _ -> None
+    in
+    check (option (pair string (float 0.))) label
+      (Some (Usage.source_to_string Usage.Codex_account_rate_limits_updated, 99.0))
+      reported
+  in
   Usage.record ~scope ~observed_at:99.0 disabled_update;
+  check_first_retraction scope "the first retraction reports an empty observation";
   Usage.record ~scope ~observed_at:98.0 finite_read;
-  (match Usage.state ~scope with
-   | Usage.Not_reported_since_start | Usage.Reported_no_windows _ -> ()
-   | Usage.Reported _ -> fail "an older read restored credit after the first retraction");
+  check_first_retraction scope "an older read preserves the observed retraction";
+  let restored_scope =
+    Runtime_quota_window.scope_of_credential ~provider_id:"codex_credit_retraction_replay" None
+  in
+  Usage.restore ~scope:restored_scope ~now:100.0 [ (99.0, disabled_update) ];
+  check_first_retraction restored_scope "replay restores the same empty observation";
+  Usage.record ~scope:restored_scope ~observed_at:98.0 finite_read;
+  check_first_retraction restored_scope "replay also rejects an older balance";
   Usage.record ~scope ~observed_at:100.0 finite_read;
   (match Usage.state ~scope with
    | Usage.Reported _ -> ()

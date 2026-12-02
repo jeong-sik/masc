@@ -449,15 +449,9 @@ let test_a_carried_masc_boundary_error_keeps_no_json () =
            { failure_class = Tool_result.Runtime_failure
            ; effect_disposition = Tool_result.Effect_outcome_unknown
            ; detail =
-               Keeper_terminal_effect_detail.Composition_failed
-                 { composition_tool = "keeper_compose_plan"
-                 ; cause =
-                     Keeper_terminal_effect_detail.Node_failed
-                       { node_id = "press"
-                       ; model_tool_name = "masc_msx_press"
-                       ; message = "no MSX machine is loaded"
-                       }
-                 ; payload = `Assoc [ "settled", `List [ `String "press" ] ]
+               Keeper_terminal_effect_detail.Tool_failed
+                 { internal_tool_name = "masc_msx_press"
+                 ; message = "no MSX machine is loaded"
                  }
            })
     in

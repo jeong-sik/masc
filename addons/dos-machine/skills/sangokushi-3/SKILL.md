@@ -136,7 +136,15 @@ behave differently.
 start of the prompt is whose turn it is.
 
 `0`, `enter` asks 이달의 명령을 끝내겠습니까(Y/N)?; `y` ends that ruler's month.
-The `sangokushi-3-end-month` composition does the three keys in one call.
+`masc_dos_press` can send the three keys in one call. Its default batch
+advances between keys on an empty-poll/unchanged-screen observation, which can
+occur during a transition: check `keys_pressed` for the delivered prefix and
+read the PNG (`masc_dos_screen`) before sending any remaining key. Neither
+`settled` nor delivery of all three keys proves the AI rulers finished their
+turns; if a transition is still visible, run `masc_dos_step` with
+`until_ready: false` and inspect again. When the intermediate prompts need
+inspection, use the single-key explicit runs above. Press the three only when
+the prompt names your own ruler.
 Every city the ruler commands takes its own turn in the same month, so the
 prompt comes back with the next city's number.
 

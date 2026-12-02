@@ -68,8 +68,8 @@ type fixture = {
 (* The machine workers publish each export from the embedded
    tools/<name>.toml as name, description and input schema
    (msx_addon_worker / dos_addon_worker [definition]). The fixture publishes
-   the same definitions, so a Keeper's composition check sees the tools an
-   attached worker would offer. *)
+   the same definitions, so the exports it reports match what an attached
+   worker would offer. *)
 let worker_tool_definition name =
   match Embedded_config.read ("tools/" ^ name ^ ".toml") with
   | None -> failf "no embedded definition for exported tool %s" name
@@ -414,9 +414,9 @@ let test_machine_package_skills_follow_attachment () =
         let entry = skill published name in
         checked_read reader ("read-" ^ name)
           (Skill_reference.to_yojson (Snapshot.entry_reference entry)) entry.document.body) names;
-      (* A Keeper turn validates compositions against the host descriptors and
-         the tools its attached workers export (keeper_run_tools_setup); the
-         machine packages' compositions call those worker exports. *)
+      (* A Keeper turn passes the host descriptors plus the tools its attached
+         workers export (keeper_run_tools_setup). of_snapshot uses them only as
+         a preparation cache key; it does not check Skill text against them. *)
       let exports = (Keeper_lane_addon_runtime.snapshot ~config:fixture.config
         ~keeper_name:"fixture-keeper").exports in
       let descriptors = Keeper_tool_descriptor.all_descriptors ()
@@ -433,7 +433,7 @@ let test_machine_package_skills_follow_attachment () =
         (absent (snapshot fixture) name)) names;
       check bool "ordinary instructions survive machine detachment" false
         (absent (snapshot fixture) "ordinary-guide")))
-    ["msx-machine", ["msx-observe";"msx-play";"sangokushi-2";"sangokushi-2-end-command"]; "dos-machine", ["dos-play";"sangokushi-3";"sangokushi-3-end-month"]]
+    ["msx-machine", ["msx-observe";"msx-play";"sangokushi-2"]; "dos-machine", ["dos-play";"sangokushi-3"]]
 
 let () = run "Lane package Skill workflow"
   ["declaration to existing reader", [

@@ -302,6 +302,7 @@ type t = {
   quit_armed_at : Clock.Mono.t option;
   keeper_stop_armed : (string * Clock.Mono.t) option;
   unbind_armed : (unbind_target * Clock.Mono.t) option;
+  typing_guard : Typing_guard.t;
   keeper_resume_op_ids : (string * string * int) list;
   keeper_lifecycle_seq : int;
   modal_submission_seq : int;
@@ -839,6 +840,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
     quit_armed_at = None;
     keeper_stop_armed = None;
     unbind_armed = None;
+    typing_guard = Typing_guard.released;
     keeper_resume_op_ids = [];
     keeper_lifecycle_seq = 1;
     modal_submission_seq = 1;
@@ -2755,6 +2757,32 @@ let is_text_capture_active m =
     | None ->
         (is_keeper_config_active m && Config_store.is_editing_field m.config)
         || personal_memory_confirming m
+
+(* A text field takes typed keys now. A form that was submitted and waits for
+   its reply is open and takes none, and neither does an [Inline_action]
+   overlay whose modal is gone. Closing those loses no text. *)
+let is_typing_text m =
+  is_text_capture_active m
+  &&
+  match m.nav.overlay with
+  | Some (Nav.Inline_action _) -> (
+      match m.inline_modal with
+      | Some (modal : inline_modal_state) -> not modal.submitting
+      | None -> false)
+  | Some Nav.Ask_answer -> (
+      match m.ask_modal with
+      | Some (modal : ask_modal) -> not modal.submitting
+      | None -> false)
+  | Some
+      ( Nav.Palette
+      | Nav.Account
+      | Nav.Settings _
+      | Nav.Incidents
+      | Nav.Queue_context _
+      | Nav.Help
+      | Nav.System_gate _ )
+  | None ->
+      true
 
 let is_keeper_lifecycle_surface m =
   (not (Rbac.is_multi_account m.auth_session))

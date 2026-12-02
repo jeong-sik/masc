@@ -10,6 +10,11 @@ open Masc_tui_keymap
 
 val step : now:Clock.Mono.t -> Model.t -> Msg.t -> Model.t * Cmd.t list
 
+val holds_input : now:Clock.Mono.t -> Model.t -> Msg.t -> bool
+(** [true] when {!step} would drop this message because the system closed a text
+    field the operator was typing in. Callers that act on a key before {!step}
+    ask this first. *)
+
 val execute_action :
   now:Clock.Mono.t -> Model.t -> Keymap.action -> Model.t * Cmd.t list
 

@@ -1422,7 +1422,10 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
             | _ -> ()) [@warning "-4"]);
           let toggle_mouse =
             match msg with
-            | Msg.Key_event kev -> should_toggle_mouse_capture !model kev
+            | Msg.Key_event kev ->
+                (* A key the typing guard holds is not a command either. *)
+                (not (Update.holds_input ~now !model msg))
+                && should_toggle_mouse_capture !model kev
             | Msg.Boot
             | Msg.Paste_text _
             | Msg.Mouse_event _
@@ -1667,7 +1670,10 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                 Cmd_executor.run_pending_editor
                   ~can_launch:(fun () ->
                     (not !should_quit)
-                    && can_launch_pending_wiki_editor !model)
+                    && can_launch_pending_wiki_editor !model
+                    (* Letters still arriving for a closed field would reach
+                       the editor. *)
+                    && not (Typing_guard.is_holding ~now !model.typing_guard))
                   executor;
 
               (* 4. Service active timers (toast expiration / 10 Hz voice timer)

@@ -1,4 +1,5 @@
 open Masc_tui_core
+open Masc_tui_keymap
 open Masc_tui_protocol
 
 let execute_action = Update_actions.execute_action
@@ -1148,7 +1149,7 @@ let reserve_account_reads ~now (m : Model.t) flat_cmds =
       let account = List.fold_left reserve m.account flat_cmds in
       if account == m.account then m else { m with account }
 
-let step ~now m msg =
+let step_unguarded ~now m msg =
   let next0, cmds = step_raw ~now m msg in
   let unchanged = next0 == m in
   let next0 = if unchanged then next0 else leave_old_epoch ~now ~before:m next0 in
@@ -1268,3 +1269,87 @@ let step ~now m msg =
         |> (fun s -> reserve_first_reads ~now s flat_final)
   in
   (next, final_cmds)
+
+(* Which hand a message is, for [Typing_guard]. Every message is named, so a new
+   one cannot reach the guard without being placed. *)
+let arrival_of_msg : Msg.t -> Typing_guard.arrival = function
+  | Msg.Key_event ev -> Typing_guard.arrival_of_key ev
+  | Msg.Paste_text _ -> Typing_guard.Typed
+  | Msg.Mouse_event (Keymap.Input.Left_press _) -> Typing_guard.Pointer_press
+  | Msg.Mouse_event
+      ( Keymap.Input.Wheel _ | Keymap.Input.Left_drag _
+      | Keymap.Input.Left_release _ ) ->
+      Typing_guard.Pointer_move
+  | Msg.Boot
+  | Msg.Terminal_focus _
+  | Msg.Resize _
+  | Msg.Tick _
+  | Msg.Server_health_result _
+  | Msg.Server_start_result _
+  | Msg.Http_reply _
+  | Msg.Sse_event _
+  | Msg.Sse_freshness _
+  | Msg.Chat_stream_chunk _
+  | Msg.Chat_stream_decode_warning _
+  | Msg.Chat_stream_done _
+  | Msg.Memory_diagram_rendered _
+  | Msg.Voice_event _
+  | Msg.Stream_gap _
+  | Msg.Github_login_chunk _
+  | Msg.Github_login_done _
+  | Msg.Setup_login_output _
+  | Msg.Setup_login_input_ready _
+  | Msg.Attachment_uploaded _
+  | Msg.Inspector_image_fetched _ ->
+      Typing_guard.Machine
+
+let typing_guard_notice =
+  Say.make
+    ~ko:"입력하던 칸이 닫혔어요. Esc 를 누르거나 잠시 멈출 때까지 글자를 단축키로 보내지 않아요"
+    ~en:
+      "The field you were typing in closed. Typed keys are held back until you \
+       press Esc or pause"
+
+let holds_input ~now (m : Model.t) msg =
+  match
+    Typing_guard.admit ~now ~typing:(Model.is_typing_text m) m.typing_guard
+      (arrival_of_msg msg)
+  with
+  | Typing_guard.Hold, _ -> true
+  | Typing_guard.Pass, _ -> false
+
+(* The one place that sees a text field close under the operator's hands: a
+   message that was not theirs took away a state where typed keys were text.
+   The field's own code is not asked. *)
+let step ~now (m : Model.t) msg =
+  let arrival = arrival_of_msg msg in
+  let was_typing = Model.is_typing_text m in
+  match Typing_guard.admit ~now ~typing:was_typing m.typing_guard arrival with
+  | Typing_guard.Hold, guard -> ({ m with typing_guard = guard }, [])
+  | Typing_guard.Pass, guard ->
+      let m =
+        if Typing_guard.equal guard m.typing_guard then m
+        else { m with typing_guard = guard }
+      in
+      let next, cmds = step_unguarded ~now m msg in
+      if next == m then (next, cmds)
+      else
+        let settled =
+          Typing_guard.settle ~now ~was_typing
+            ~is_typing:(Model.is_typing_text next) guard arrival
+        in
+        let started =
+          (not (Typing_guard.is_holding ~now guard))
+          && Typing_guard.is_holding ~now settled
+        in
+        let next =
+          if Typing_guard.equal settled next.typing_guard then next
+          else { next with typing_guard = settled }
+        in
+        let next =
+          if started && Option.is_none next.toast then
+            Model.with_toast ~now ~level:Model.Toast_info typing_guard_notice
+              next
+          else next
+        in
+        (next, cmds)

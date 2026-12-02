@@ -14701,8 +14701,15 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
     m_micro.nav.filter_focused;
   Alcotest.(check bool) "UX-02 Micro body_has_focus is false" false
     (Model.body_has_focus m_micro);
+  (* The resize closed the fields under the typist's hands, so typed keys are
+     held until Esc. This case is about the Micro block, not that hold. *)
+  let m_micro_released, _ =
+    Update.step ~now:t0 m_micro (Msg.Key_event (key Keymap.Input.Escape))
+  in
   let m_micro_typed, cmds_micro_enter =
-    let m1, _ = Update.step ~now:t0 m_micro (Msg.Key_event (char_key "z")) in
+    let m1, _ =
+      Update.step ~now:t0 m_micro_released (Msg.Key_event (char_key "z"))
+    in
     Update.step ~now:t0 m1
       (Msg.Key_event
          {

@@ -290,7 +290,8 @@ let add_routes router =
      catalog listing above needs CanAdmin. *)
   |> Server_route.prefix_get Server_route.Public_read_open_when_strict "/api/v1/published-artifacts/" (capability_read (fun state actor request reqd ->
     let base_path = (Mcp_server.workspace_config state).base_path in
-    match read ~host_detail:Shown ~base_path ~actor ~request with
+    let host_detail = match actor with None -> Withheld | Some _ -> Shown in
+    match read ~host_detail ~base_path ~actor ~request with
     | Response response -> respond_operation request reqd response
     | Private ->
       respond_auth_error request reqd

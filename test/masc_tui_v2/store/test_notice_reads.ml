@@ -108,7 +108,7 @@ let test_start_up_reads_runtime_resolved_on_every_workspace () =
    send model_metrics, and its own model metrics stream sends a new value only
    then. telemetry goes out on every agent-core event, five times as often in
    the measured minute, and each re-read was 114.7 KB. *)
-let observe topic (m : Model.t) =
+let deliver_notice event (m : Model.t) =
   Update.step ~now:t0 m
     (Msg.Sse_event
        {
@@ -117,12 +117,12 @@ let observe topic (m : Model.t) =
            Msg.Sse_observer_delivery
              {
                cursor = Some 1;
-               decoded =
-                 Wire_observer.Event
-                   (Wire_observer.Observation_changed
-                      { topic; scope = `Workspace });
+                 decoded = Wire_observer.Event event;
              };
        })
+
+let observe topic m =
+  deliver_notice (Wire_observer.Observation_changed { topic; scope = `Workspace }) m
 
 let models_metrics_reads cmds =
   List.length
@@ -213,6 +213,48 @@ let test_telemetry_on_runtime_still_rereads_efficiency () =
   Alcotest.(check bool)
     "telemetry on Runtime re-reads efficiency" true (reads_efficiency cmds)
 
+let empty_schedule_page : Wire_work.schedule_page =
+  { rows = []; next_cursor = None; total = Some 0; active = Some 0;
+    due = Some 0; delivered = Some 0; dispatch_failed = Some 0 }
+
+let reads_schedule_page cmds =
+  List.exists
+    (function
+      | Cmd.Http_get { req = Cmd.Get_schedule_page _; _ } -> true
+      | _ -> false)
+    (Cmd.flatten cmds)
+
+let test_queue_notice_invalidates_hidden_schedule_page () =
+  let m = on_workspace Nav.Knowledge in
+  let work = Work_store.set_tab Nav.Work_schedules m.work in
+  let schedule_page = Observed.known ~observed_at:t0 empty_schedule_page in
+  let m = { m with work = { work with schedule_page } } in
+  let next, cmds = deliver_notice (Wire_observer.Keeper_event_queue_changed "old-keeper") m in
+  Alcotest.(check bool) "leaves cached schedule data stale" true
+    (Observed.is_stale next.work.schedule_page);
+  Alcotest.(check bool) "does not fetch the hidden schedule page" false
+    (reads_schedule_page cmds);
+  let visible = { next with nav = { next.nav with workspace = Nav.Work } } in
+  Alcotest.(check bool) "fetches the stale page when opened" true
+    (reads_schedule_page (View_fetches.fetches_for_current_view visible))
+
+let test_queue_notice_during_initial_schedule_read () =
+  let m = on_workspace Nav.Work in
+  let work = Work_store.set_tab Nav.Work_schedules m.work in
+  let query = work.schedule_query in
+  let req = Cmd.Get_schedule_page query in
+  let read = Cmd.read_of_get ~epoch:m.epoch ~now:t0 req in
+  let schedule_page = Observed.reserve read Observed.unreported in
+  let m = { m with work = { work with schedule_page } } in
+  let pending, _ = deliver_notice (Wire_observer.Keeper_event_queue_changed "old-keeper") m in
+  let reply = Msg.Reply_schedule_page (query, Ok empty_schedule_page) in
+  let now = Clock.Mono.of_ns 10_000_000_001L in
+  let settled, cmds = Update.step ~now pending (Msg.Http_reply { epoch = m.epoch; reply }) in
+  Alcotest.(check bool) "pre-notice answer stays stale" true
+    (Observed.is_stale settled.work.schedule_page);
+  Alcotest.(check bool) "immediately schedules another read" true
+    (reads_schedule_page cmds)
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -240,4 +282,9 @@ let () =
           Alcotest.test_case "telemetry on Runtime still re-reads efficiency"
             `Quick test_telemetry_on_runtime_still_rereads_efficiency;
         ] );
+      ( "schedule queue notices",
+        [ Alcotest.test_case "invalidate a hidden schedule page" `Quick
+            test_queue_notice_invalidates_hidden_schedule_page;
+          Alcotest.test_case "reread after an in-flight queue notice" `Quick
+            test_queue_notice_during_initial_schedule_read ] );
     ]

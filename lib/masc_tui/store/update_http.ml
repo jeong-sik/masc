@@ -3035,7 +3035,12 @@ let apply_http_reply ~now (m : Model.t) reply =
                       rows)
                 |> Option.value ~default:(min work.selected_index (max 0 (List.length rows - 1)))
               in
-              ({ m with work = { work with selected_index = index } }, [])
+              let next = { m with work = { work with selected_index = index } } in
+              let cmds =
+                if Observed.is_stale work.schedule_page then View_fetches.fetches_for_current_view next
+                else []
+              in
+              (next, cmds)
         | Error err ->
             read_err_reply
               ~fail:(fun { settle_failed_read } ->
@@ -3049,7 +3054,15 @@ let apply_http_reply ~now (m : Model.t) reply =
           (match result with
           | Ok history ->
               let view = Observed.settle (Observed.answer ~observed_at:now history) view in
-              ({ m with work = { m.work with schedule_history = Some (current, row, view) } }, [])
+              let work = { m.work with schedule_history = Some (current, row, view) } in
+              let next = { m with work } in
+              let cmds =
+                if Observed.is_stale view && Nav.equal_workspace m.nav.workspace Nav.Work
+                   && Nav.equal_work_tab work.active_tab Nav.Work_schedules
+                then View_fetches.fetches_for_current_view next
+                else []
+              in
+              (next, cmds)
           | Error err ->
               read_err_reply
                 ~fail:(fun { settle_failed_read } ->

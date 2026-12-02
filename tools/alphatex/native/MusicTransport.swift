@@ -73,14 +73,17 @@ func reportStderr(_ message: String) {
 }
 
 enum Command: Decodable {
-    case pause, resume, seek(Double), status, stop
-    enum Keys: String, CodingKey { case kind, seconds }
-    enum Kind: String, Decodable { case pause, resume, seek, status, stop }
+    case pause, resume, seek(Double), status, stop, replaceLoop(file: String, request: String)
+    enum Keys: String, CodingKey { case kind, seconds, file, request }
+    enum Kind: String, Decodable { case pause, resume, seek, status, stop, replaceLoop }
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: Keys.self)
         let kind = try values.decode(Kind.self, forKey: .kind)
         if kind != .seek && values.contains(.seconds) { throw TransportFailure("seconds is only valid for seek") }
         switch kind {
+        case .replaceLoop:
+            self = .replaceLoop(file: try values.decode(String.self, forKey: .file),
+                                request: try values.decode(String.self, forKey: .request))
         case .pause: self = .pause
         case .resume: self = .resume
         case .seek: self = .seek(try values.decode(Double.self, forKey: .seconds))
@@ -110,7 +113,7 @@ final class Transport {
     enum State { case prepared, playing, paused, stopped }
     let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
-    let buffer: AVAudioPCMBuffer
+    var buffer: AVAudioPCMBuffer
     let device: OutputDevice
     let loop: Bool
     let duration: Double
@@ -264,6 +267,24 @@ final class Transport {
                 let playing = state == .playing
                 try schedule(from: frame)
                 if playing { player.play() }
+            case .replaceLoop(let file, let request):
+                var receipt = snapshot(state == .playing ? "playing" : "paused")
+                receipt["loopRequest"] = request
+                do {
+                    guard loop, let range = frameRange, let offset = range["offsetFrames"],
+                          let count = range["frameCount"] else { throw TransportFailure("Select a PCM loop first") }
+                    let audio = try AVAudioFile(forReading: URL(fileURLWithPath: file), commonFormat: .pcmFormatFloat32, interleaved: false)
+                    let next = try readAudioWindow(audio, offsetFrames: offset, frameCount: count)
+                    guard next.format == buffer.format && next.frameLength == buffer.frameLength else {
+                        throw TransportFailure("The replacement must have the same sample format and loop length")
+                    }
+                    // Both buffers have identical frame windows. Preserve the native
+                    // loop phase and let the audio node choose the sample boundary.
+                    player.scheduleBuffer(next, at: nil, options: [.loops, .interruptsAtLoop])
+                    buffer = next
+                } catch { receipt["loopError"] = String(describing: error) }
+                try emit(receipt)
+                return
             case .status: break
             case .stop: finish(reason: "stop"); return
             }
@@ -337,8 +358,62 @@ struct Options {
     }
 }
 
+/// A warm SoundFont sampler for editor note entry. CoreAudio owns rendering;
+/// the command stream only selects presets and starts or releases notes.
+private func audition(_ args: [String]) throws {
+    guard (args.count == 2 || args.count == 4), args[0] == "--font",
+          args.count != 4 || args[2] == "--output" else {
+        throw TransportFailure("audition --font SF2 [--output UID]")
+    }
+    let font = URL(fileURLWithPath: args[1])
+    let device = try selectedOutput(args.count == 4 ? args[3] : nil)
+    let engine = AVAudioEngine(), sampler = AVAudioUnitSampler()
+    engine.attach(sampler)
+    try engine.outputNode.auAudioUnit.setDeviceID(device.object)
+    engine.connect(sampler, to: engine.mainMixerNode, format: nil)
+    try engine.start()
+    defer { engine.stop() }
+    struct Note: Decodable {
+        enum Kind: String, Decodable { case on, off }
+        let kind: Kind
+        let id: Int
+        let channel, program, pitch, velocity: UInt8?
+    }
+    var previous: (pitch: UInt8, channel: UInt8, id: Int)?
+    var lastBank: UInt8?, lastProgram: UInt8?
+    try emit(["kind": "ready", "device": device.json])
+    while let line = readLine() {
+        let note = try JSONDecoder().decode(Note.self, from: Data(line.utf8))
+        switch note.kind {
+        case .on:
+            guard let channel = note.channel, channel < 16, let pitch = note.pitch, pitch < 128,
+                  let velocity = note.velocity, velocity > 0 && velocity < 128,
+                  let program = note.program, program < 128 else { throw TransportFailure("Invalid audition note") }
+            if let prior = previous { sampler.stopNote(prior.pitch, onChannel: prior.channel) }
+            let bank = UInt8(channel == 9 ? kAUSampler_DefaultPercussionBankMSB : kAUSampler_DefaultMelodicBankMSB)
+            if bank != lastBank || program != lastProgram {
+                try sampler.loadSoundBankInstrument(at: font, program: program, bankMSB: bank,
+                                                    bankLSB: UInt8(kAUSampler_DefaultBankLSB))
+                lastBank = bank; lastProgram = program
+            }
+            sampler.startNote(pitch, withVelocity: velocity, onChannel: channel)
+            previous = (pitch, channel, note.id)
+            try emit(["kind": "on", "id": note.id])
+        case .off:
+            if let prior = previous, note.id == prior.id {
+                sampler.stopNote(prior.pitch, onChannel: prior.channel); previous = nil
+            }
+        }
+    }
+    if let prior = previous { sampler.stopNote(prior.pitch, onChannel: prior.channel) }
+}
+
 _ = signal(SIGPIPE, SIG_IGN)
 do {
+    if CommandLine.arguments.dropFirst().first == "audition" {
+        try audition(Array(CommandLine.arguments.dropFirst(2)))
+        exit(0)
+    }
     let options = try Options()
     let transport = try Transport(file: URL(fileURLWithPath: options.file!), output: options.output, loop: options.loop,
                                   offsetFrames: options.offsetFrames ?? 0, frameCount: options.frameCount)

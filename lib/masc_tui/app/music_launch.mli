@@ -9,7 +9,8 @@
 open Masc_tui_store
 
 type launch =
-  | Workbench
+  | Workbench of (int * int) option
+  | Studio_file of string * (int * int) option
   | Import_midi of string
   | Score of { bundle : string; index : int; cell_pixels : int * int }
       (** [bundle] is the path of a JSON snapshot [{"sources": [...]}] of the

@@ -4150,6 +4150,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
       let program =
         match action with
         | Slash.Music_workbench -> Cmd.Music_workbench
+        | Slash.Music_open_file path -> Cmd.Music_open_file path
         | Slash.Music_import_midi path -> Cmd.Music_import_midi path
       in
       (m, [ Cmd.Open_terminal_program program ])

@@ -183,6 +183,14 @@ export async function performanceMidi(doc, source, parts, audibleTracks) {
     }
     tracks[event.track].push(event)
   }
-  for (const part of parts) if (!audible || audible.has(part.id)) tracks.push(partEvents(part))
+  // Muting changes what sounds, not where the arrangement or its loop ends.
+  // Source tracks already carry their own EOT; retain added parts' silent tail
+  // on one track when the longest part is omitted from an audition.
+  let horizon = performance.ticks
+  for (const part of parts) {
+    for (const note of part.notes) horizon = Math.max(horizon, note.tick + note.duration)
+    if (audible.has(part.id)) tracks.push(partEvents(part))
+  }
+  if (horizon > performance.ticks) tracks[0][tracks[0].length - 1] = endTrack(horizon)
   return encodeMidiFile({ division: info.timing.ppq, tracks })
 }

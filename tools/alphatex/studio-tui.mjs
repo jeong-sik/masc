@@ -1,0 +1,433 @@
+import { emitKeypressEvents } from 'node:readline'
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import { tmpdir, homedir } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { normalizeParts } from './studio-performance.mjs'
+import { studioCommand } from './studio-command.mjs'
+import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
+import { StudioNoteAudition } from './studio-tui-audition.mjs'
+import { TerminalScreen } from './terminal-screen.mjs'
+import { fitLine, bold, cyan, dim, green } from './terminal-style.mjs'
+import { transmit, retire, place } from './terminal.mjs'
+import { barAt, barSpan, beatText, meterSegments } from './meter-bars.mjs'
+
+const noteName = n => ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][n % 12] + (Math.floor(n / 12) - 1)
+const targetPath = value => value.startsWith('~/') ? join(homedir(), value.slice(2)) : resolve(value)
+const help = [
+  'Tab/Shift-Tab  select track     v  score / tab / piano roll     n  add MIDI part',
+  '← →  grid position    ↑ ↓  pitch    Enter  insert    x  delete',
+  'Shift+arrows  move note    [ ]  shorten/lengthen note    –/+  velocity    g  grid',
+  'Loop edits join at the next available loop boundary · R forces a restart with the edited mix',
+  'Space  play/pause    .  stop    { }  loop start/end    l  enable loop    0  song start',
+  'm/o  mute/solo    u/y  undo/redo    s  save    q  save and return',
+  ':bar N  go to bar    :part NAME  melodic part    :bass NAME  fingered bass    :drums NAME  GM drums',
+  ':save-as TITLE  fork project · Enter auditions inserted/selected notes through the SoundFont',
+  ':midi PATH  export editable performance    :original PATH  export original bytes',
+  ':reload  discard local edits and reopen latest revision    ?  close help',
+]
+
+export async function viewStudio(project, options) {
+  const { projectRoot, signal, embedded = false, cellWidth, cellHeight, soundfontPath, output } = options
+  const screen = new TerminalScreen(process.stdout), tmux = Boolean(process.env.TMUX)
+  const geometry = Number(cellWidth) > 0 && Number(cellHeight) > 0
+  const run = request => studioCommand(projectRoot, request)
+  let base = project, current = project, draft = { parts: project.parts, edits: [] }, saved = draft
+  let undo = [], redo = [], trackId = project.tracks[0]?.id ?? project.parts[0]?.id
+  let tick = 0, pitch = 60, velocity = 96, grid = 4, length = Math.max(1, Math.round(project.ppq / 4))
+  let mode = project.kind === 'gp' ? 'tab' : 'piano', loopStart = 0, loopEnd = null, loop = false
+  let muted = new Set(), solo = new Set(), status = '', prompt = null, helping = false
+  let scoreOwner = null, drawnScore = null, placed = '', playing = null, alive = true, queue = Promise.resolve()
+  let pendingMix = null, mixRevision = 0, scoreScope = ''
+  const loopImages = new Map()
+  const jobs = new Set()
+  let finish
+  const done = new Promise(resolve => { finish = resolve })
+  const tracks = () => [...current.tracks, ...current.parts]
+  const track = () => tracks().find(t => t.id === trackId)
+  const note = () => track()?.notes.find(n => n.pitch === pitch && n.tick <= tick && n.tick + n.duration > tick)
+  const step = () => Math.max(1, Math.round(current.ppq / grid))
+  const cursorBar = t => current.bars.find(b => t >= b.tick && t < b.end)
+  const endTick = () => current.parts.reduce((end, part) => part.notes.reduce((e, n) => Math.max(e, n.tick + n.duration), end), current.ticks)
+  const dirty = () => draft !== saved
+  const request = () => ({ id: base.id, revision: base.revision, ...draft })
+  const trackIsPart = () => current.parts.some(p => p.id === trackId)
+  const isMuted = t => current.parts.includes(t) ? t.muted === true : muted.has(t.id)
+  const isSolo = t => current.parts.includes(t) ? t.solo === true : solo.has(t.id)
+  function audible() {
+    const all = tracks(), soloed = all.some(isSolo)
+    return all.filter(t => !isMuted(t) && (!soloed || isSolo(t))).map(t => t.id)
+  }
+  function watch(job) { jobs.add(job); job.finally(() => jobs.delete(job)).catch(() => {}) }
+  const audition = new StudioNoteAudition({ soundfontPath, output, failed(e) { status = e.message; draw() } })
+  function stop() {
+    audition.stop()
+    pendingMix?.controller.abort(); pendingMix = null
+    if (playing) { tick = playing.position; playing.controller.abort(); playing = null }
+  }
+  function cancelScore() {
+    scoreOwner?.controller.abort()
+    scoreOwner = null
+  }
+  function adopt(project, initial = false) {
+    base = current = project
+    draft = saved = { parts: project.parts, edits: [] }
+    undo = []; redo = []
+    trackId = tracks().some(t => t.id === trackId) ? trackId : tracks()[0]?.id
+    if (initial) {
+      muted = new Set(project.parts.filter(p => p.muted).map(p => p.id))
+      solo = new Set(project.parts.filter(p => p.solo).map(p => p.id))
+    }
+  }
+  async function edit(next) {
+    // Part notes are independent of the score. Editing a bass or drum part
+    // over a loop should neither reparse the backing nor reload it from disk.
+    const projection = next.edits === draft.edits
+      ? { ...current, parts: normalizeParts(next.parts) }
+      : await run({ op: 'open', ...request(), ...next })
+    mixRevision++
+    undo.push({ draft, current, trackId }); redo = []
+    draft = next; current = projection
+  }
+  function history(from, to) {
+    const next = from.pop()
+    if (!next) return
+    mixRevision++; audition.stop(); to.push({ draft, current, trackId })
+    draft = next.draft; current = next.current; trackId = next.trackId
+  }
+  async function addPart(name, kind) {
+    const used = new Set(tracks().flatMap(t => t.channels ?? [t.channel]))
+    const channel = kind === 'drums' ? 9 : Array.from({ length: 16 }, (_, i) => i).find(i => i !== 9 && !used.has(i))
+    if (channel === undefined) throw new Error('All melodic MIDI channels are in use')
+    const part = { id: randomUUID(), name, channel, ...(kind === 'bass' ? { program: 33 } : {}), notes: [] }
+    await edit({ ...draft, parts: [...draft.parts, part] })
+    trackId = part.id; mode = 'piano'
+  }
+  async function changeNote(action, fields = {}) {
+    if (!track()) { await addPart('MIDI part 1') }
+    const selected = note()
+    if (action !== 'insert' && !selected) return
+    if (!trackIsPart() && current.kind !== 'midi') throw new Error('Choose n to add an editable part alongside the Guitar Pro score')
+    const value = action === 'insert' ? { tick, pitch, duration: length, velocity } : { ...selected, ...fields }
+    if (action !== 'remove' && (value.tick < 0 || value.pitch < 0 || value.pitch > 127 || value.duration < 1 || value.velocity < 1 || value.velocity > 127)) return
+    if (trackIsPart()) {
+      const parts = draft.parts.map(part => {
+        if (part.id !== trackId) return part
+        const index = track().notes.indexOf(selected)
+        const notes = action === 'insert' ? [...part.notes, { ...value, id: randomUUID() }]
+          : action === 'remove' ? part.notes.filter((_, i) => i !== index)
+          : part.notes.map((n, i) => i === index ? { ...n, ...fields } : n)
+        return { ...part, notes }
+      })
+      await edit({ ...draft, parts })
+    } else {
+      const command = action === 'insert' ? { kind: action, track: track().index, channel: track().channel, ...value }
+        : { kind: action, id: selected.id, ...fields }
+      await edit({ ...draft, edits: [...draft.edits, command] })
+    }
+    if (action === 'change') { tick = value.tick; pitch = value.pitch }
+    if (action !== 'remove') auditionNote(value)
+  }
+  function auditionNote(n) {
+    const t = track()
+    if (!t || isMuted(t)) return
+    const clock = projectClock(current)
+    audition.note(t.channel, t.program ?? 0, n, clock.seconds(n.tick + n.duration) - clock.seconds(n.tick))
+  }
+  async function save(asTitle) {
+    if (!asTitle && !dirty()) return
+    const result = await run({ op: asTitle ? 'save-as' : 'save', ...request(), ...(asTitle ? { title: asTitle } : {}) })
+    adopt(result); status = `Saved ${result.title}`
+  }
+  function sound(refresh = false, auto = false) {
+    if (playing && !refresh) {
+      pendingMix?.controller.abort(); pendingMix = null
+      if (playing.state === 'playing') playing.handle.pause()
+      else if (playing.state === 'paused') playing.handle.resume()
+      else stop()
+      return
+    }
+    const previous = playing
+    if (!previous) audition.stop()
+    pendingMix?.controller.abort(); pendingMix = null
+    const end = endTick(), from = loop ? loopStart : previous?.position ?? tick, to = loop ? Math.min(end, loopEnd ?? end) : end
+    if (from >= to) throw new Error('Move the cursor before the end of the music')
+    const controller = new AbortController(), { signal } = controller
+    const owner = { controller, state: 'preparing', position: from, mixRevision }
+    const clock = projectClock(current)
+    if (previous) pendingMix = owner
+    else playing = owner
+    const job = (async () => {
+      const { data } = await run({ op: 'export', format: 'midi', ...request(), audibleTracks: audible() })
+      signal.throwIfAborted()
+      await playStudio(data, { from, to, loop, signal, output, soundfontPath,
+        scheduleLoop: auto && loop && previous ? (path, range) => {
+          signal.throwIfAborted()
+          if (mixRevision !== owner.mixRevision) return Promise.resolve()
+          const scheduled = previous.handle?.replaceLoop(path, range)
+          return scheduled?.then(() => {
+            previous.mixRevision = owner.mixRevision
+            if (playing === previous) status = 'Updated backing scheduled at the next loop boundary'
+          })
+        } : undefined,
+        beforeStart: async () => {
+          if (previous) {
+            if (playing && playing !== previous) throw new Error('The previous transport was replaced')
+            previous.controller.abort()
+            await previous.job
+            signal.throwIfAborted()
+            playing = owner; pendingMix = null
+          }
+        },
+        onHandle: handle => { owner.handle = handle },
+        onEvent: e => {
+          if (playing !== owner || !['playing', 'paused'].includes(e.kind)) return
+          owner.state = e.kind; owner.position = clock.tick(clock.seconds(from) + e.currentTime)
+          draw()
+        } })
+    })().catch(e => { if (!signal.aborted) status = e.message }).finally(() => {
+      if (playing === owner) playing = null
+      if (pendingMix === owner) pendingMix = null
+      draw()
+    })
+    owner.job = job; watch(job)
+  }
+  function scoreContent(track, number, width) {
+    const scope = JSON.stringify([current.id, track.index, mode, width, loop, loopStart, loopEnd])
+    if (scope !== scoreScope) { loopImages.clear(); scoreScope = scope }
+    const key = JSON.stringify([scope, number])
+    if (scoreOwner?.key === key) return scoreOwner
+    cancelScore()
+    const owner = { key, controller: new AbortController(), result: loopImages.get(number) }
+    scoreOwner = owner
+    if (owner.result) return owner
+    const job = studioWorker({ kind: 'score', source: current.source.data, track: track.index, bar: number,
+      staff: mode, width }, owner.controller.signal).then(result => {
+      owner.result = result
+      if (loop && scoreOwner === owner) loopImages.set(number, result)
+    },
+      error => { owner.error = error.message }).finally(() => { if (scoreOwner === owner && alive) draw() })
+    watch(job)
+    return owner
+  }
+  function draw() {
+    if (!alive) return
+    const columns = process.stdout.columns || 80, rows = process.stdout.rows || 24
+    const t = track(), position = playing && playing.state !== 'preparing' ? playing.position : tick
+    const measure = barAt(position, meterSegments(current.meters), current.ppq)
+    const bar = cursorBar(position)
+    const lines = [
+      [['Music › Studio', [bold, cyan]], [` · ${current.title}${dirty() ? ' *' : ''}`, [bold]]],
+      `${mode.toUpperCase()} · ${playing?.state ?? 'stopped'}${pendingMix ? ' · preparing updated backing' : playing && !loop && playing.mixRevision !== mixRevision ? ' · R apply edits to backing' : ''} · Bar ${(bar?.index + 1) || measure.bar} beat ${beatText(measure.beat)} · ${current.tempos.findLast(t => t.tick <= position)?.bpm.toFixed(1)} BPM`,
+      `${t ? `Track ${tracks().indexOf(t) + 1}/${tracks().length}  ${t.name}${isMuted(t) ? '  MUTE' : ''}${isSolo(t) ? '  SOLO' : ''}` : 'n  Add a MIDI part'} · loop ${loop ? 'on' : 'off'} [${loopStart}, ${loopEnd ?? endTick()})`,
+    ]
+    let image, slot = 5
+    if (helping) lines.push('', ...help)
+    else if (mode !== 'piano' && t && current.kind === 'gp' && !trackIsPart() && bar) {
+      const owner = scoreContent(t, bar.index, geometry ? Math.max(1, (columns - 2) * cellWidth) : null)
+      if (owner.result?.png) image = owner.result
+      else if (!owner.error && !owner.result && drawnScore) {
+        image = drawnScore
+        lines.push('Reading next measure…')
+      } else lines.push('', ...(owner.result?.lines ?? [owner.error || 'Reading score…']))
+    } else {
+      const gridWidth = Math.max(1, columns - 8), span = gridWidth * step()
+      const first = Math.floor(position / span) * span
+      const height = Math.max(1, Math.min(128, rows - 8)), top = Math.max(height - 1, Math.min(127, pitch + Math.floor(height / 2)))
+      const selected = note()
+      lines.push(`Grid 1/${grid * 4} · ${noteName(pitch)} · length ${selected?.duration ?? length} ticks · velocity ${selected?.velocity ?? velocity}`)
+      const ruler = Array.from({ length: gridWidth }, (_, col) => (first + col * step()) % current.ppq === 0 ? '┬' : '─')
+      lines.push('      ' + ruler.join(''))
+      const visible = (t?.notes ?? []).filter(n => n.tick < first + span && n.tick + n.duration > first)
+      for (let row = 0; row < height; row++) {
+        const key = top - row, cells = Array(gridWidth).fill('·')
+        for (const n of visible) if (n.pitch === key) {
+          const from = Math.max(0, Math.floor((n.tick - first) / step()))
+          const until = Math.min(gridWidth, Math.ceil((n.tick + n.duration - first) / step()))
+          for (let x = from; x < until; x++) cells[x] = x === from ? '■' : '━'
+        }
+        if (playing) cells[Math.min(gridWidth - 1, Math.floor((position - first) / step()))] = '│'
+        if (key === pitch && tick >= first && tick < first + span) cells[Math.floor((tick - first) / step())] = '◆'
+        lines.push([[noteName(key).padStart(4) + '  ', [dim]], [cells.join(''), key === pitch ? [green] : []]])
+      }
+    }
+    let graphics = ''
+    if (drawnScore !== image) {
+      if (drawnScore) graphics = retire(tmux)
+      if (image) graphics += transmit(image.png, tmux)
+      drawnScore = image; placed = ''
+    }
+    if (image) {
+      const w = Math.max(1, columns - 2), available = Math.max(1, rows - slot - 2)
+      const h = Math.max(1, Math.min(available, Math.ceil(image.height / image.width * w * cellWidth / cellHeight)))
+      const cols = Math.max(1, Math.min(w, Math.ceil(image.width / image.height * h * cellHeight / cellWidth)))
+      const placement = `\x1b[${slot};2H` + place({ top: 0, height: image.height, cols, rows: h }, tmux)
+      if (placed !== placement) { graphics += placement; placed = placement }
+    }
+    const frame = lines.slice(0, Math.max(0, rows - 2)).map(line => fitLine(line, columns))
+    frame[Math.max(0, rows - 2)] = fitLine(prompt === null ? status : ':' + prompt, columns)
+    frame[rows - 1] = fitLine('Space play/pause · Tab track · v view · arrows cursor · Enter note · s save · ? keys · q return', columns)
+    screen.present(frame, graphics)
+  }
+  async function command(line) {
+    const space = line.indexOf(' '), cmd = space < 0 ? line : line.slice(0, space)
+    const value = space < 0 ? '' : line.slice(space + 1).trim()
+    switch (cmd) {
+      case 'save-as':
+        if (!value) throw new Error('Enter a title after :save-as')
+        return save(value)
+      case 'reload':
+        if (value) throw new Error('Use :reload')
+        stop(); adopt(await run({ op: 'open', id: base.id }), true); status = 'Reopened'; return
+      case 'part': return addPart(value || `MIDI part ${current.parts.length + 1}`)
+      case 'bass': return addPart(value || 'Bass', 'bass')
+      case 'drums': return addPart(value || 'Drums', 'drums')
+      case 'bar': {
+        const number = Number(value)
+        if (!Number.isSafeInteger(number) || number < 1) throw new Error('Enter a positive bar number')
+        let at = current.bars.find(b => b.index === number - 1)?.tick
+        if (at === undefined) {
+          const meters = meterSegments(current.meters)
+          at = 0
+          for (let i = 1; i < number; i++) {
+            at = barSpan(at, meters, current.ppq).end
+            if (at > Math.max(endTick(), tick)) throw new Error('Bar is beyond this project')
+          }
+        }
+        stop(); tick = at; return
+      }
+      case 'midi': case 'original': {
+        if (!value) throw new Error(`Enter a new destination path after :${cmd}`)
+        const target = targetPath(value)
+        const exported = await run({ op: 'export', ...request(), format: cmd })
+        await writeFile(target, Buffer.from(exported.data, 'base64'), { flag: 'wx', mode: 0o600 })
+        status = `Exported ${target}`; return
+      }
+      default: throw new Error('Press ? to see available Studio commands')
+    }
+  }
+  async function key(text, key) {
+    if (key.ctrl && key.name === 'c') { await save(); finish(); return }
+    if (prompt !== null) {
+      if (key.name === 'return') { const line = prompt; prompt = null; await command(line.trim()) }
+      else if (key.name === 'escape') prompt = null
+      else if (key.name === 'backspace') prompt = [...prompt].slice(0, -1).join('')
+      else if (text && !key.ctrl && !key.meta) prompt += text
+      return
+    }
+    if (helping) { if (['q','escape','return'].includes(key.name) || text === '?') helping = false; return }
+    if (text === ':') { prompt = ''; return }
+    if (text === '?') { helping = true; return }
+    if (text === '{') { stop(); loopStart = tick; if (loopEnd !== null && loopEnd <= tick) loopEnd = null; return }
+    if (text === '}') {
+      if (tick <= loopStart) throw new Error('Place the loop end after its start')
+      stop(); loopEnd = tick; return
+    }
+    if (text === '[' || text === ']') {
+      const n = note(), duration = Math.max(1, (n?.duration ?? length) + (text === '[' ? -step() : step()))
+      if (n) await changeNote('change', { duration })
+      length = duration; return
+    }
+    if (text === '+' || text === '-') {
+      const n = note(), next = Math.min(127, Math.max(1, (n?.velocity ?? velocity) + (text === '+' ? 1 : -1)))
+      if (n) await changeNote('change', { velocity: next })
+      velocity = next; return
+    }
+    if (text === 'R') { sound(true); return }
+    const t = track()
+    switch (key.name) {
+      case 'q': case 'escape': await save(); finish(); break
+      case 's': await save(); break
+      case 'u': case 'z': if (key.name === 'u' || key.ctrl) history(undo, redo); break
+      case 'y': history(redo, undo); break
+      case 'space': sound(); break
+      case 'l': stop(); loop = !loop; break
+      case 'g': grid = [1,2,4,8,16].find(v => v > grid && current.ppq % v === 0) ?? 1; break
+      case 'n': prompt = 'part '; break
+      case 'v': mode = current.kind !== 'gp' || trackIsPart() ? 'piano' : { piano: 'tab', tab: 'score', score: 'piano' }[mode]; break
+      case 'tab': {
+        audition.stop()
+        const all = tracks()
+        if (all.length) {
+          const i = all.findIndex(t => t.id === trackId)
+          trackId = all[(i + (key.shift ? -1 : 1) + all.length) % all.length].id
+          if (trackIsPart()) mode = 'piano'
+        }
+        break
+      }
+      case 'm': case 'o': {
+        if (!t) break
+        const set = key.name === 'm' ? muted : solo, field = key.name === 'm' ? 'muted' : 'solo'
+        const enabled = !(key.name === 'm' ? isMuted(t) : isSolo(t))
+        if (trackIsPart()) await edit({ ...draft, parts: draft.parts.map(p => p.id === t.id ? { ...p, [field]: enabled } : p) })
+        else if (enabled) set.add(t.id); else set.delete(t.id)
+        if (!trackIsPart()) mixRevision++
+        break
+      }
+      case 'return':
+        if (note()) { const selected = note(); auditionNote(selected); pitch = selected.pitch; tick = selected.tick; status = 'Selected note · Shift+arrows move · [ ] length · +/– velocity · x delete' }
+        else await changeNote('insert')
+        break
+      case 'x': case 'delete': await changeNote('remove'); break
+      case 'left': case 'right': case 'up': case 'down': {
+        const dx = key.name === 'left' ? -step() : key.name === 'right' ? step() : 0
+        const dy = key.name === 'up' ? 1 : key.name === 'down' ? -1 : 0
+        const selected = note()
+        if (key.shift && selected) await changeNote('change', { tick: selected.tick + dx, pitch: selected.pitch + dy })
+        else { tick = Math.max(0, tick + dx); pitch = Math.max(0, Math.min(127, pitch + dy)) }
+        break
+      }
+      default: if (text === '.') stop(); else if (text === '0') { stop(); tick = 0 }; break
+    }
+  }
+  function keypress(text, event = {}) {
+    queue = queue.then(async () => { if (alive) await key(text, event) })
+      .catch(e => { status = e.studioCode === 'conflict' ? e.message + ' · :save-as TITLE to retain edits' : e.message }).finally(draw)
+  }
+  const onResize = () => draw(), onEnd = () => finish()
+  const wasRaw = process.stdin.isRaw
+  adopt(project, true)
+  const last = options.studioPositions?.get(project.id)
+  if (last) {
+    tick = last.tick; pitch = last.pitch; grid = last.grid; mode = last.mode
+    loopStart = last.loopStart; loopEnd = last.loopEnd; loop = last.loop
+    if (tracks().some(t => t.id === last.trackId)) trackId = last.trackId
+  }
+  emitKeypressEvents(process.stdin)
+  process.stdin.setRawMode(true); process.stdin.resume()
+  process.stdin.on('keypress', keypress); process.stdin.on('end', onEnd); process.stdout.on('resize', onResize)
+  for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(name, onEnd)
+  signal?.addEventListener('abort', onEnd, { once: true })
+  if (!embedded) process.stdout.write('\x1b[?1049h\x1b[?25l')
+  const timer = setInterval(() => { if (playing?.handle && ['playing', 'paused'].includes(playing.state)) {
+    if (loop && playing.state === 'playing' && !pendingMix && playing.attempted !== mixRevision && playing.mixRevision !== mixRevision) {
+      playing.attempted = mixRevision
+      try { sound(true, true) } catch (error) { status = error.message; draw() }
+    }
+    try { playing.handle.status() } catch (e) { stop(); status = e.message; draw() }
+  } }, 100)
+  try { draw(); if (signal?.aborted) finish(); await done }
+  finally {
+    alive = false; clearInterval(timer)
+    process.stdin.off('keypress', keypress); process.stdin.off('end', onEnd); process.stdout.off('resize', onResize)
+    for (const name of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.off(name, onEnd)
+    signal?.removeEventListener('abort', onEnd); stop(); cancelScore()
+    try {
+      await queue
+      options.studioPositions?.set(current.id, { tick, pitch, grid, mode, loopStart, loopEnd, loop, trackId })
+      audition.stop(); await audition.queue; await Promise.allSettled(jobs)
+      if (dirty()) {
+        try { await save() }
+        catch (error) {
+          const directory = await mkdtemp(join(tmpdir(), 'masc-studio-draft-'))
+          const path = join(directory, 'draft.json')
+          await writeFile(path, JSON.stringify({ projectRoot, ...request() }), { mode: 0o600 })
+          throw new Error(`${error.message}. Unsaved draft retained at ${path}`)
+        }
+      }
+    } finally {
+      if (drawnScore) process.stdout.write(retire(tmux))
+      if (!embedded) { process.stdout.write('\x1b[?25h\x1b[?1049l'); process.stdin.setRawMode(Boolean(wasRaw)); process.stdin.pause() }
+    }
+  }
+}

@@ -1,7 +1,8 @@
 open Masc_tui_store
 
 type launch =
-  | Workbench
+  | Workbench of (int * int) option
+  | Studio_file of string * (int * int) option
   | Import_midi of string
   | Score of { bundle : string; index : int; cell_pixels : int * int }
 
@@ -38,8 +39,13 @@ let args ~base_path launch =
       Filename.concat music_dir sessions_dirname;
     ]
   in
+  let dimensions = function
+    | None -> []
+    | Some (width, height) -> ["--cell-width"; string_of_int width; "--cell-height"; string_of_int height]
+  in
   match launch with
-  | Workbench -> "--music" :: roots ()
+  | Workbench cell_pixels -> "--music" :: (roots () @ dimensions cell_pixels)
+  | Studio_file (path, cell_pixels) -> "--studio-file" :: path :: (roots () @ dimensions cell_pixels)
   | Import_midi path -> "--midi-file" :: path :: roots ()
   | Score { bundle; index; cell_pixels = (width, height) } ->
       [
@@ -91,7 +97,10 @@ let with_score_bundle sources k =
 
 let with_launch ~cell_pixels program k =
   match program with
-  | Cmd.Music_workbench -> k Workbench
+  | Cmd.Music_workbench -> k (Workbench cell_pixels)
+  | Cmd.Music_open_file path ->
+      if is_regular_file path then k (Studio_file (path, cell_pixels))
+      else Error (Printf.sprintf "Music file not found: %s" path)
   | Cmd.Music_import_midi path ->
       if is_regular_file path then k (Import_midi path)
       else Error (Printf.sprintf "MIDI file not found: %s" path)

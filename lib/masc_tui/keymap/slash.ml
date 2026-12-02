@@ -179,6 +179,7 @@ type browser_action =
 
 type music_action =
   | Music_workbench
+  | Music_open_file of string
   | Music_import_midi of string
 
 type parsed =
@@ -608,8 +609,9 @@ let equal_browser_action a b =
 let equal_music_action a b =
   match (a, b) with
   | Music_workbench, Music_workbench -> true
+  | Music_open_file x, Music_open_file y
   | Music_import_midi x, Music_import_midi y -> String.equal x y
-  | (Music_workbench | Music_import_midi _), _ -> false
+  | (Music_workbench | Music_open_file _ | Music_import_midi _), _ -> false
 
 let parsed_tag = function
   | Pulse -> 0
@@ -855,9 +857,9 @@ let all : spec list =
       ~en:"Switch rendered page of a chat document preview"
       Slash_interaction;
     mk Cmd_music "/music"
-      ~arg_hint:(Say.make ~ko:"[midi <경로>]" ~en:"[midi <path>]")
-      ~ko:"음악 작업대(시퀀서·편곡기) 열기 또는 MIDI 파일 가져오기"
-      ~en:"Open the music workbench (sequencer, arranger) or import a MIDI file"
+      ~arg_hint:(Say.make ~ko:"[open|midi <경로>]" ~en:"[open|midi <path>]")
+      ~ko:"음악 작업실에서 Guitar Pro·MIDI 파일 열기"
+      ~en:"Open Music Studio, a Guitar Pro score or MIDI file"
       Slash_interaction;
     mk Cmd_discord_reply "/discord-reply"
       ~ko:"키퍼 채팅에서 Discord 원본을 골라 답장"
@@ -1069,6 +1071,7 @@ let parse_music ~cmd arg =
   | None -> Ok (Music Music_workbench)
   | Some raw_arg -> (
       match split_command_and_arg raw_arg with
+      | "open", Some path -> Ok (Music (Music_open_file path))
       | "midi", Some path -> Ok (Music (Music_import_midi path))
       | _ ->
           Error
@@ -1076,8 +1079,8 @@ let parse_music ~cmd arg =
                {
                  command = cmd;
                  expected =
-                   Say.make ~ko:"인자 없음 | midi <파일 경로>"
-                     ~en:"no argument | midi <file path>";
+                   Say.make ~ko:"인자 없음 | open <파일 경로> | midi <파일 경로>"
+                     ~en:"no argument | open <file path> | midi <file path>";
                  got = raw_arg;
                }))
 

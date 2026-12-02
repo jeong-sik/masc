@@ -251,8 +251,6 @@ function keeperLifecycleStatus(
       return 'unbooted'
     case 'Running':
       return 'running'
-    case 'Failing':
-      return 'failing'
     case 'Draining':
       return 'draining'
     case 'Paused':

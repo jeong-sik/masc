@@ -101,31 +101,17 @@ let dispatch_heartbeat_event_exact
       (Keeper_state_machine.transition_error_to_string error)
 ;;
 
-(* A heartbeat failure is current only until presence recovers. Turn failure
-   debt is independent, so recovery restores its typed count instead of
-   leaving a stale heartbeat blocker or clearing both observations. *)
-let settle_recovered_heartbeat_reason
-      ~(ctx : _ context)
+(* A heartbeat failure is current only until presence recovers. The turn
+   failure streak is a separate observation, so recovery removes only the
+   heartbeat one. *)
+let settle_recovered_heartbeat_failure
       ~(registry_entry : Keeper_registry.registry_entry)
-      ~(meta : keeper_meta)
   =
-  let base_path = ctx.config.base_path in
-  let turn_failures = Keeper_registry.get_turn_failures ~base_path meta.name in
-  let recovered =
-    if turn_failures > 0
-    then Some (Keeper_registry.Turn_consecutive_failures turn_failures)
-    else None
-  in
-  let replaced =
-    Keeper_registry.replace_heartbeat_failure_reason
-      registry_entry
-      recovered
-  in
-  if not replaced
+  if not (Keeper_registry.clear_heartbeat_failure_exact registry_entry)
   then
     Log.Keeper.debug
-      "heartbeat recovery for %s kept a newer failure reason"
-      meta.name
+      "heartbeat recovery for %s did not land on the current lane"
+      registry_entry.name
 ;;
 
 let sync_keeper_presence
@@ -141,7 +127,7 @@ let sync_keeper_presence
     dispatch_heartbeat_event_exact
       registry_entry
       Keeper_state_machine.Heartbeat_ok;
-    settle_recovered_heartbeat_reason ~ctx ~registry_entry ~meta:meta_current;
+    settle_recovered_heartbeat_failure ~registry_entry;
     Otel_metric_store.inc_counter
       Keeper_metrics.(to_string HeartbeatSuccesses)
       ~labels:[ "keeper", meta_current.name ]

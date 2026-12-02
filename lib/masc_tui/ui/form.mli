@@ -27,7 +27,7 @@ type provenance =
   | Prov_env of string
   | Prov_tui_pref
 
-type reload_scope =
+type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
   | Next_turn
   | Restart_required
@@ -112,6 +112,7 @@ val masked_display_localized : lang:Say.lang -> string -> string
 
 val provenance_label : provenance -> Say.t
 val reload_scope_label : reload_scope -> Say.t
+val reload_scope_token : reload_scope -> Theme.status_token
 
 val validate_field : field -> Say.t option
 val validate_all : state -> state * bool

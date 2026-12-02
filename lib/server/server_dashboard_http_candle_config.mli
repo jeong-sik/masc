@@ -37,7 +37,7 @@ type provenance =
 
 val provenance_to_string : provenance -> string
 
-type reload_scope =
+type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
   | Next_turn
   | Restart_required

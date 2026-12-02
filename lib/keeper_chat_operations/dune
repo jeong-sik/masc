@@ -11,6 +11,7 @@
   keeper_chat_operation_store
   keeper_native_call
   keeper_receipt_wait_state
+  keeper_receipt_wait_state_laws
   keeper_semantic_execution)
  ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
  (flags

@@ -1,0 +1,1462 @@
+(** Mechanized laws for MASC's Keeper chat-task receipt-wait state machine
+    ([Keeper_receipt_wait_state]).
+
+    Formal contract: [specs/bug-models/KeeperReceiptWait.tla] and
+    [lib/keeper_chat_operations/keeper_receipt_wait_state.mli].
+
+    Design principles:
+    - All constructors and record fields are pairwise disjoint so OCaml
+      extraction via [ExtrOcamlBasic] emits flat zero-dependency types with
+      zero [Coq__1] wrapper modules and zero [Obj.magic].
+    - All extracted functions avoid wildcards over multi-constructor inductives
+      and avoid stdlib boolean/list wrappers so the extracted module compiles
+      cleanly under MASC's [-w +4+32+69 -w +33+37 -warn-error +a] policy.
+    - Every cell of [derive_awaiting] (arbitrary obligation lists),
+      [derive_task] (15 cells), and [step] (56 cells), together with
+      store-projection commutation, action-driven TLA+ composite slot /
+      ownership safety, composite reachability guards ([WaitThenSucceed],
+      [WaitOnOrphan], [LateReceiptAfterCancel]), and 6 reachable relational
+      bug-model refutations (B1, B3, B4, B5, B6, B7), is proved constructively
+      with zero axioms.
+    - Scope boundary vs [specs/bug-models/KeeperReceiptWait.tla]: cross-task
+      [OneOwner] / B2 ([DuplicateWait], 2 tasks + 2 requests), weak-fairness
+      temporal liveness [WaiterResolves] / B8 ([SpecWakeNeverDelivered]), and
+      [Restart]'s continuation-requeue ([Resumed]) branch
+      ([RestartRequeueThenSucceedUnreachable]) remain checked by TLC and the
+      SQLite store tests in [test_keeper_receipt_wait_matrix.ml]. *)
+
+From Coq Require Import List.
+Import ListNotations.
+
+Inductive obligation_state : Type :=
+| Obs_pending
+| Obs_in_outbox
+| Obs_source_lost.
+
+Inductive awaiting : Type :=
+| Aw_no_receipts
+| Aw_receipt_pending
+| Aw_receipts_arrived.
+
+Inductive op_row_state : Type :=
+| Op_queued
+| Op_running
+| Op_succeeded
+| Op_failed
+| Op_cancelled.
+
+Inductive task_state : Type :=
+| Tk_queued
+| Tk_waiting
+| Tk_ready
+| Tk_running
+| Tk_succeeded
+| Tk_failed
+| Tk_cancelled.
+
+Inductive receipt_presence : Type :=
+| Rp_written
+| Rp_not_written.
+
+Inductive wait_event : Type :=
+| Ev_claim
+| Ev_wait (rp : receipt_presence)
+| Ev_resolve
+| Ev_complete
+| Ev_fail
+| Ev_cancel
+| Ev_restart.
+
+Inductive step_outcome : Type :=
+| Out_moves_to (next : task_state)
+| Out_stays
+| Out_rejected.
+
+(* ── Complete finite enumerations ──────────────────────────────────── *)
+
+Definition all_obligation_states : list obligation_state :=
+  [ Obs_pending; Obs_in_outbox; Obs_source_lost ].
+
+Definition all_awaitings : list awaiting :=
+  [ Aw_no_receipts; Aw_receipt_pending; Aw_receipts_arrived ].
+
+Definition all_op_row_states : list op_row_state :=
+  [ Op_queued; Op_running; Op_succeeded; Op_failed; Op_cancelled ].
+
+Definition all_tasks : list task_state :=
+  [ Tk_queued
+  ; Tk_waiting
+  ; Tk_ready
+  ; Tk_running
+  ; Tk_succeeded
+  ; Tk_failed
+  ; Tk_cancelled
+  ].
+
+Definition all_receipt_presences : list receipt_presence :=
+  [ Rp_written; Rp_not_written ].
+
+Definition all_events : list wait_event :=
+  [ Ev_claim
+  ; Ev_wait Rp_written
+  ; Ev_wait Rp_not_written
+  ; Ev_resolve
+  ; Ev_complete
+  ; Ev_fail
+  ; Ev_cancel
+  ; Ev_restart
+  ].
+
+(* ── Core extracted pure state machine ─────────────────────────────── *)
+
+Fixpoint has_pending_obligation (obs : list obligation_state) : bool :=
+  match obs with
+  | [] => false
+  | ob :: rest =>
+      match ob with
+      | Obs_pending => true
+      | Obs_in_outbox | Obs_source_lost => has_pending_obligation rest
+      end
+  end.
+
+Definition derive_awaiting (obs : list obligation_state) : awaiting :=
+  match obs with
+  | [] => Aw_no_receipts
+  | _ :: _ =>
+      if has_pending_obligation obs
+      then Aw_receipt_pending
+      else Aw_receipts_arrived
+  end.
+
+Definition derive_task (op : op_row_state) (aw : awaiting) : task_state :=
+  match op with
+  | Op_queued =>
+      match aw with
+      | Aw_no_receipts => Tk_queued
+      | Aw_receipt_pending => Tk_waiting
+      | Aw_receipts_arrived => Tk_ready
+      end
+  | Op_running =>
+      match aw with
+      | Aw_no_receipts | Aw_receipt_pending | Aw_receipts_arrived => Tk_running
+      end
+  | Op_succeeded =>
+      match aw with
+      | Aw_no_receipts | Aw_receipt_pending | Aw_receipts_arrived => Tk_succeeded
+      end
+  | Op_failed =>
+      match aw with
+      | Aw_no_receipts | Aw_receipt_pending | Aw_receipts_arrived => Tk_failed
+      end
+  | Op_cancelled =>
+      match aw with
+      | Aw_no_receipts | Aw_receipt_pending | Aw_receipts_arrived => Tk_cancelled
+      end
+  end.
+
+Definition step (t : task_state) (ev : wait_event) : step_outcome :=
+  match t with
+  | Tk_queued =>
+      match ev with
+      | Ev_claim => Out_moves_to Tk_running
+      | Ev_wait rp =>
+          match rp with
+          | Rp_written | Rp_not_written => Out_rejected
+          end
+      | Ev_resolve => Out_stays
+      | Ev_complete => Out_rejected
+      | Ev_fail => Out_rejected
+      | Ev_cancel => Out_moves_to Tk_cancelled
+      | Ev_restart => Out_stays
+      end
+  | Tk_waiting =>
+      match ev with
+      | Ev_claim => Out_rejected
+      | Ev_wait rp =>
+          match rp with
+          | Rp_written | Rp_not_written => Out_rejected
+          end
+      | Ev_resolve => Out_moves_to Tk_ready
+      | Ev_complete => Out_rejected
+      | Ev_fail => Out_rejected
+      | Ev_cancel => Out_moves_to Tk_cancelled
+      | Ev_restart => Out_stays
+      end
+  | Tk_ready =>
+      match ev with
+      | Ev_claim => Out_moves_to Tk_running
+      | Ev_wait rp =>
+          match rp with
+          | Rp_written | Rp_not_written => Out_rejected
+          end
+      | Ev_resolve => Out_stays
+      | Ev_complete => Out_rejected
+      | Ev_fail => Out_rejected
+      | Ev_cancel => Out_moves_to Tk_cancelled
+      | Ev_restart => Out_stays
+      end
+  | Tk_running =>
+      match ev with
+      | Ev_claim => Out_rejected
+      | Ev_wait rp =>
+          match rp with
+          | Rp_written => Out_moves_to Tk_ready
+          | Rp_not_written => Out_moves_to Tk_waiting
+          end
+      | Ev_resolve => Out_stays
+      | Ev_complete => Out_moves_to Tk_succeeded
+      | Ev_fail => Out_moves_to Tk_failed
+      | Ev_cancel => Out_rejected
+      | Ev_restart => Out_moves_to Tk_failed
+      end
+  | Tk_succeeded =>
+      match ev with
+      | Ev_claim => Out_rejected
+      | Ev_wait rp =>
+          match rp with
+          | Rp_written | Rp_not_written => Out_rejected
+          end
+      | Ev_resolve => Out_stays
+      | Ev_complete => Out_rejected
+      | Ev_fail => Out_rejected
+      | Ev_cancel => Out_rejected
+      | Ev_restart => Out_stays
+      end
+  | Tk_failed =>
+      match ev with
+      | Ev_claim => Out_rejected
+      | Ev_wait rp =>
+          match rp with
+          | Rp_written | Rp_not_written => Out_rejected
+          end
+      | Ev_resolve => Out_stays
+      | Ev_complete => Out_rejected
+      | Ev_fail => Out_rejected
+      | Ev_cancel => Out_rejected
+      | Ev_restart => Out_stays
+      end
+  | Tk_cancelled =>
+      match ev with
+      | Ev_claim => Out_rejected
+      | Ev_wait rp =>
+          match rp with
+          | Rp_written | Rp_not_written => Out_rejected
+          end
+      | Ev_resolve => Out_stays
+      | Ev_complete => Out_rejected
+      | Ev_fail => Out_rejected
+      | Ev_cancel => Out_rejected
+      | Ev_restart => Out_stays
+      end
+  end.
+
+(* ── Proof-only helpers & TLA+ composite model ─────────────────────── *)
+
+Definition apply_step (t : task_state) (ev : wait_event) : task_state :=
+  match step t ev with
+  | Out_moves_to t' => t'
+  | Out_stays => t
+  | Out_rejected => t
+  end.
+
+Definition arrived_equiv (a b : obligation_state) : Prop :=
+  (a = Obs_pending /\ b = Obs_pending) \/
+  ((a = Obs_in_outbox \/ a = Obs_source_lost) /\
+   (b = Obs_in_outbox \/ b = Obs_source_lost)).
+
+Definition resolve_all_pending
+    (resolution : obligation_state) (obs : list obligation_state)
+    : list obligation_state :=
+  map (fun ob => match ob with Obs_pending => resolution | _ => ob end) obs.
+
+Fixpoint valid_moves_trace
+    (curr : task_state) (evs : list wait_event) (target : task_state) : Prop :=
+  match evs with
+  | [] => curr = target
+  | ev :: rest =>
+      exists next,
+        step curr ev = Out_moves_to next /\
+        valid_moves_trace next rest target
+  end.
+
+Inductive slot_holder : Type :=
+| Sl_free
+| Sl_task
+| Sl_patrol.
+
+Inductive req_state : Type :=
+| Rq_idle
+| Rq_running
+| Rq_orphaned
+| Rq_written
+| Rq_acked
+| Rq_lost.
+
+(* Single-task + single-request + patrol projection of [KeeperReceiptWait.tla].
+   Scope boundary: [KeeperReceiptWait.tla] models two tasks (T1, T2) and two
+   requests (R1, R2) for cross-task [OneOwner] / Bug B2 ([DuplicateWait]),
+   weak-fairness temporal liveness [WaiterResolves] / Bug B8
+   ([SpecWakeNeverDelivered]), and [Restart]'s [Resumed(t)] continuation-requeue
+   branch ([RestartRequeueThenSucceedUnreachable]). Those remain checked by TLC
+   and [test_keeper_receipt_wait_matrix.ml]; this single-task + patrol
+   projection models the per-task slot/ownership/request safety invariants,
+   composite reachability guards, and bug models B1, B3, B4, B5, B6, and B7
+   directly on top of [step]. *)
+Record rw_composite : Type := mk_rw_composite {
+  rw_task : task_state;
+  rw_awaiting_any : bool;
+  rw_owns_req : bool;
+  rw_req : req_state;
+  rw_slot : slot_holder;
+  rw_loaded_req : bool;
+  rw_finished : option task_state;
+}.
+
+Definition init_rw_composite : rw_composite :=
+  mk_rw_composite Tk_queued false false Rq_idle Sl_free false None.
+
+Definition ack_if_loaded (loaded : bool) (r : req_state) : req_state :=
+  if loaded then
+    match r with
+    | Rq_written => Rq_acked
+    | Rq_idle | Rq_running | Rq_orphaned | Rq_acked | Rq_lost => r
+    end
+  else r.
+
+Definition req_after_restart (lost_state : req_state) (r : req_state) : req_state :=
+  match r with
+  | Rq_running => lost_state
+  | Rq_idle | Rq_orphaned | Rq_written | Rq_acked | Rq_lost => r
+  end.
+
+Definition inv_slot_matches_task (s : rw_composite) : Prop :=
+  rw_slot s = Sl_task <-> rw_task s = Tk_running.
+
+Definition inv_owner_is_live (s : rw_composite) : Prop :=
+  (rw_task s = Tk_succeeded \/ rw_task s = Tk_failed \/ rw_task s = Tk_cancelled) ->
+  rw_owns_req s = false.
+
+Definition inv_waiting_has_request (s : rw_composite) : Prop :=
+  ((rw_task s = Tk_waiting \/ rw_task s = Tk_ready) <-> rw_awaiting_any s = true) /\
+  (rw_awaiting_any s = true -> rw_owns_req s = true).
+
+Definition inv_waiting_has_source (s : rw_composite) : Prop :=
+  rw_task s = Tk_waiting ->
+  rw_req s = Rq_running \/ rw_req s = Rq_orphaned \/ rw_req s = Rq_written.
+
+Definition inv_ready_has_receipt (s : rw_composite) : Prop :=
+  rw_task s = Tk_ready -> rw_req s = Rq_written.
+
+Definition inv_claimed_has_receipt (s : rw_composite) : Prop :=
+  (rw_task s = Tk_running /\ rw_owns_req s = true) -> rw_req s = Rq_written.
+
+Definition inv_terminal_is_final (s : rw_composite) : Prop :=
+  (forall ft,
+     rw_finished s = Some ft ->
+     rw_task s = ft /\
+     (ft = Tk_succeeded \/ ft = Tk_failed \/ ft = Tk_cancelled)) /\
+  ((rw_task s = Tk_succeeded \/ rw_task s = Tk_failed \/ rw_task s = Tk_cancelled) ->
+   rw_finished s = Some (rw_task s)).
+
+Definition inv_patrol_loaded_unowned (s : rw_composite) : Prop :=
+  (rw_slot s = Sl_patrol /\ rw_loaded_req s = true) -> rw_owns_req s = false.
+
+Definition inv_queued_owns_none (s : rw_composite) : Prop :=
+  rw_task s = Tk_queued -> rw_owns_req s = false.
+
+Definition tla_rw_safety_inv (s : rw_composite) : Prop :=
+  inv_slot_matches_task s /\
+  inv_owner_is_live s /\
+  inv_waiting_has_request s /\
+  inv_waiting_has_source s /\
+  inv_ready_has_receipt s /\
+  inv_claimed_has_receipt s /\
+  inv_terminal_is_final s /\
+  inv_patrol_loaded_unowned s /\
+  inv_queued_owns_none s.
+
+(* Action-driven composite step relation driven by [step] for all task-level
+   events and matching [KeeperReceiptWait.tla] actions (no-continuation
+   restart row). *)
+Inductive tla_rw_step : rw_composite -> rw_composite -> Prop :=
+| Rw_claim : forall s t',
+    rw_slot s = Sl_free ->
+    step (rw_task s) Ev_claim = Out_moves_to t' ->
+    tla_rw_step s
+      (mk_rw_composite t' false (rw_owns_req s) (rw_req s) Sl_task
+         (match rw_req s with Rq_written => true | _ => false end)
+         (rw_finished s))
+| Rw_start_run : forall s,
+    rw_slot s <> Sl_free ->
+    rw_req s = Rq_idle ->
+    tla_rw_step s
+      (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
+         Rq_running (rw_slot s) (rw_loaded_req s) (rw_finished s))
+| Rw_retain : forall s,
+    rw_req s = Rq_running ->
+    tla_rw_step s
+      (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
+         Rq_written (rw_slot s) (rw_loaded_req s) (rw_finished s))
+| Rw_end_without_receipt : forall s,
+    rw_req s = Rq_running ->
+    tla_rw_step s
+      (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
+         Rq_orphaned (rw_slot s) (rw_loaded_req s) (rw_finished s))
+| Rw_recover_unfinished : forall s,
+    rw_req s = Rq_orphaned ->
+    tla_rw_step s
+      (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
+         Rq_written (rw_slot s) (rw_loaded_req s) (rw_finished s))
+| Rw_wait_written : forall s t',
+    rw_slot s = Sl_task ->
+    rw_req s = Rq_written ->
+    rw_owns_req s = false ->
+    step (rw_task s) (Ev_wait Rp_written) = Out_moves_to t' ->
+    tla_rw_step s
+      (mk_rw_composite t' true true (rw_req s) Sl_free false (rw_finished s))
+| Rw_wait_not_written : forall s t',
+    rw_slot s = Sl_task ->
+    rw_req s = Rq_running ->
+    rw_owns_req s = false ->
+    step (rw_task s) (Ev_wait Rp_not_written) = Out_moves_to t' ->
+    tla_rw_step s
+      (mk_rw_composite t' true true (rw_req s) Sl_free false (rw_finished s))
+| Rw_resolve : forall s t',
+    rw_req s = Rq_written ->
+    step (rw_task s) Ev_resolve = Out_moves_to t' ->
+    tla_rw_step s
+      (mk_rw_composite t' (rw_awaiting_any s) (rw_owns_req s) (rw_req s)
+         (rw_slot s) (rw_loaded_req s) (rw_finished s))
+| Rw_complete : forall s t',
+    rw_slot s = Sl_task ->
+    step (rw_task s) Ev_complete = Out_moves_to t' ->
+    tla_rw_step s
+      (mk_rw_composite t' (rw_awaiting_any s) false
+         (ack_if_loaded (rw_loaded_req s) (rw_req s))
+         Sl_free false (Some t'))
+| Rw_fail : forall s t',
+    rw_slot s = Sl_task ->
+    step (rw_task s) Ev_fail = Out_moves_to t' ->
+    tla_rw_step s
+      (mk_rw_composite t' (rw_awaiting_any s) false (rw_req s)
+         Sl_free false (Some t'))
+| Rw_cancel : forall s t',
+    step (rw_task s) Ev_cancel = Out_moves_to t' ->
+    tla_rw_step s
+      (mk_rw_composite t' false false (rw_req s)
+         (rw_slot s) (rw_loaded_req s) (Some t'))
+| Rw_patrol_start : forall s,
+    rw_slot s = Sl_free ->
+    tla_rw_step s
+      (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s) (rw_req s)
+         Sl_patrol
+         (if rw_owns_req s then false
+          else match rw_req s with Rq_written => true | _ => false end)
+         (rw_finished s))
+| Rw_patrol_end : forall s,
+    rw_slot s = Sl_patrol ->
+    tla_rw_step s
+      (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
+         (ack_if_loaded (rw_loaded_req s) (rw_req s))
+         Sl_free false (rw_finished s))
+| Rw_restart_running : forall s t',
+    step (rw_task s) Ev_restart = Out_moves_to t' ->
+    tla_rw_step s
+      (mk_rw_composite t' (rw_awaiting_any s) false
+         (req_after_restart Rq_orphaned (rw_req s))
+         Sl_free false (Some t'))
+| Rw_restart_nonrunning : forall s,
+    step (rw_task s) Ev_restart = Out_stays ->
+    tla_rw_step s
+      (mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s)
+         (req_after_restart Rq_orphaned (rw_req s))
+         Sl_free false (rw_finished s)).
+
+Inductive tla_rw_reachable : rw_composite -> rw_composite -> Prop :=
+| Rw_reach_refl : forall s, tla_rw_reachable s s
+| Rw_reach_step : forall s1 s2 s3,
+    tla_rw_step s1 s2 ->
+    tla_rw_reachable s2 s3 ->
+    tla_rw_reachable s1 s3.
+
+(* Relational bug-model steps from [specs/bug-models/KeeperReceiptWait.tla:411-504]. *)
+Definition bug_b1_claim_while_waiting (s s' : rw_composite) : Prop :=
+  rw_slot s = Sl_free /\
+  rw_task s = Tk_waiting /\
+  s' = mk_rw_composite Tk_running false (rw_owns_req s) (rw_req s) Sl_task
+         (match rw_req s with Rq_written => true | _ => false end)
+         (rw_finished s).
+
+Definition bug_b3_patrol_unfiltered_load (s s' : rw_composite) : Prop :=
+  rw_slot s = Sl_free /\
+  rw_req s = Rq_written /\
+  s' = mk_rw_composite (rw_task s) (rw_awaiting_any s) (rw_owns_req s) (rw_req s)
+         Sl_patrol true (rw_finished s).
+
+Definition bug_b4_revive_cancelled (s s' : rw_composite) : Prop :=
+  rw_task s = Tk_cancelled /\
+  rw_req s = Rq_written /\
+  s' = mk_rw_composite Tk_ready true true (rw_req s) (rw_slot s) (rw_loaded_req s) (rw_finished s).
+
+Definition bug_b5_cancel_keeps_owner (s s' : rw_composite) : Prop :=
+  (rw_task s = Tk_waiting \/ rw_task s = Tk_ready) /\
+  s' = mk_rw_composite Tk_cancelled false (rw_owns_req s) (rw_req s)
+         (rw_slot s) (rw_loaded_req s) (Some Tk_cancelled).
+
+Definition bug_b6_restart_loses_request (s s' : rw_composite) : Prop :=
+  rw_task s = Tk_waiting /\
+  rw_req s = Rq_running /\
+  s' = mk_rw_composite Tk_waiting true (rw_owns_req s) Rq_lost Sl_free false (rw_finished s).
+
+Definition bug_b7_duplicate_resolve_requeues (s s' : rw_composite) : Prop :=
+  rw_task s = Tk_running /\
+  rw_owns_req s = true /\
+  rw_req s = Rq_written /\
+  s' = mk_rw_composite Tk_ready true true (rw_req s) (rw_slot s) (rw_loaded_req s) (rw_finished s).
+
+(* ── Reusable finite-domain tactics ────────────────────────────────── *)
+
+Ltac destruct_ev ev :=
+  destruct ev as [ | [] | | | | | ].
+
+Ltac solve_nodup :=
+  repeat (apply NoDup_cons;
+          [ let H := fresh "Hin" in intro H; simpl in H; intuition discriminate | ]);
+  apply NoDup_nil.
+
+(* ── Theorem 1: All finite enumerations complete, NoDup, exact size ── *)
+
+Theorem all_enumerations_complete_and_nodup :
+  (forall ob, In ob all_obligation_states) /\
+  NoDup all_obligation_states /\
+  length all_obligation_states = 3 /\
+  (forall aw, In aw all_awaitings) /\
+  NoDup all_awaitings /\
+  length all_awaitings = 3 /\
+  (forall op, In op all_op_row_states) /\
+  NoDup all_op_row_states /\
+  length all_op_row_states = 5 /\
+  (forall t, In t all_tasks) /\
+  NoDup all_tasks /\
+  length all_tasks = 7 /\
+  (forall rp, In rp all_receipt_presences) /\
+  NoDup all_receipt_presences /\
+  length all_receipt_presences = 2 /\
+  (forall ev, In ev all_events) /\
+  NoDup all_events /\
+  length all_events = 8.
+Proof.
+  repeat split.
+  - intro ob; destruct ob; simpl; tauto.
+  - solve_nodup.
+  - intro aw; destruct aw; simpl; tauto.
+  - solve_nodup.
+  - intro op; destruct op; simpl; tauto.
+  - solve_nodup.
+  - intro t; destruct t; simpl; tauto.
+  - solve_nodup.
+  - intro rp; destruct rp; simpl; tauto.
+  - solve_nodup.
+  - intro ev; destruct_ev ev; simpl; tauto.
+  - solve_nodup.
+Qed.
+
+(* ── Theorem 2: Exact inductive characterization of derive_awaiting ── *)
+
+Lemma has_pending_iff_in :
+  forall obs : list obligation_state,
+    has_pending_obligation obs = true <-> In Obs_pending obs.
+Proof.
+  induction obs as [ | ob rest IH ]; simpl.
+  - split; intro H; [ discriminate | contradiction ].
+  - destruct ob; simpl.
+    + split; intro H; [ left; reflexivity | reflexivity ].
+    + rewrite IH; split; intro H; [ right; exact H | destruct H; [ discriminate | exact H ] ].
+    + rewrite IH; split; intro H; [ right; exact H | destruct H; [ discriminate | exact H ] ].
+Qed.
+
+Lemma has_pending_false_iff_not_in :
+  forall obs : list obligation_state,
+    has_pending_obligation obs = false <-> ~ In Obs_pending obs.
+Proof.
+  intro obs.
+  split; intro H.
+  - intro Hin. apply has_pending_iff_in in Hin. rewrite H in Hin. discriminate.
+  - destruct (has_pending_obligation obs) eqn:E; [ | reflexivity ].
+    exfalso. apply H. apply has_pending_iff_in. exact E.
+Qed.
+
+Lemma has_pending_arrived_equiv :
+  forall obs1 obs2,
+    Forall2 arrived_equiv obs1 obs2 ->
+    has_pending_obligation obs1 = has_pending_obligation obs2.
+Proof.
+  intros obs1 obs2 H.
+  induction H as [ | a b l1 l2 Hab Hrest IH ]; simpl.
+  - reflexivity.
+  - destruct Hab as [[Ha Hb] | [[Ha | Ha] [Hb | Hb]]]; subst; simpl;
+      try reflexivity; exact IH.
+Qed.
+
+Theorem derive_awaiting_characterization_iff :
+  (forall obs, derive_awaiting obs = Aw_no_receipts <-> obs = []) /\
+  (forall obs, derive_awaiting obs = Aw_receipt_pending <-> In Obs_pending obs) /\
+  (forall obs, derive_awaiting obs = Aw_receipts_arrived <-> obs <> [] /\ ~ In Obs_pending obs) /\
+  (forall obs1 obs2,
+     Forall2 arrived_equiv obs1 obs2 ->
+     derive_awaiting obs1 = derive_awaiting obs2).
+Proof.
+  split; [| split; [| split]].
+  - intro obs; destruct obs as [ | ob rest ]; unfold derive_awaiting.
+    + split; intro; reflexivity.
+    + destruct (has_pending_obligation (ob :: rest)); split; intro H; discriminate.
+  - intro obs; destruct obs as [ | ob rest ]; unfold derive_awaiting.
+    + split; intro H; [ discriminate | contradiction ].
+    + destruct (has_pending_obligation (ob :: rest)) eqn:E.
+      * split; intro H; [ apply has_pending_iff_in; exact E | reflexivity ].
+      * split; intro H; [ discriminate | ].
+        apply has_pending_iff_in in H. rewrite E in H. discriminate.
+  - intro obs; destruct obs as [ | ob rest ]; unfold derive_awaiting.
+    + split; intro H; [ discriminate | destruct H as [H _]; contradiction ].
+    + destruct (has_pending_obligation (ob :: rest)) eqn:E.
+      * split; intro H; [ discriminate | ].
+        destruct H as [_ Hnot]. exfalso. apply Hnot.
+        apply has_pending_iff_in. exact E.
+      * split; intro H; [ | reflexivity ].
+        split; [ discriminate | apply has_pending_false_iff_not_in; exact E ].
+  - intros obs1 obs2 H.
+    pose proof (has_pending_arrived_equiv obs1 obs2 H) as Hp.
+    destruct H as [ | a b l1 l2 Hab Hrest ]; unfold derive_awaiting.
+    + reflexivity.
+    + rewrite Hp. reflexivity.
+Qed.
+
+(* ── Theorem 3: Exact 15-cell characterization of derive_task ──────── *)
+
+Theorem derive_task_characterization_iff :
+  (forall op aw, derive_task op aw = Tk_queued <-> op = Op_queued /\ aw = Aw_no_receipts) /\
+  (forall op aw, derive_task op aw = Tk_waiting <-> op = Op_queued /\ aw = Aw_receipt_pending) /\
+  (forall op aw, derive_task op aw = Tk_ready <-> op = Op_queued /\ aw = Aw_receipts_arrived) /\
+  (forall op aw, derive_task op aw = Tk_running <-> op = Op_running) /\
+  (forall op aw, derive_task op aw = Tk_succeeded <-> op = Op_succeeded) /\
+  (forall op aw, derive_task op aw = Tk_failed <-> op = Op_failed) /\
+  (forall op aw, derive_task op aw = Tk_cancelled <-> op = Op_cancelled).
+Proof.
+  split; [| split; [| split; [| split; [| split; [| split]]]]].
+  - intros op aw; destruct op, aw; simpl;
+      (split; [ intro H; try discriminate; split; reflexivity
+              | intros [H1 H2]; try discriminate; reflexivity ]).
+  - intros op aw; destruct op, aw; simpl;
+      (split; [ intro H; try discriminate; split; reflexivity
+              | intros [H1 H2]; try discriminate; reflexivity ]).
+  - intros op aw; destruct op, aw; simpl;
+      (split; [ intro H; try discriminate; split; reflexivity
+              | intros [H1 H2]; try discriminate; reflexivity ]).
+  - intros op aw; destruct op, aw; simpl;
+      (split; intro H; try discriminate; reflexivity).
+  - intros op aw; destruct op, aw; simpl;
+      (split; intro H; try discriminate; reflexivity).
+  - intros op aw; destruct op, aw; simpl;
+      (split; intro H; try discriminate; reflexivity).
+  - intros op aw; destruct op, aw; simpl;
+      (split; intro H; try discriminate; reflexivity).
+Qed.
+
+(* ── Theorem 4: Moves_to is strictly irreflexive & apply_step sound ── *)
+
+Theorem moves_to_irreflexive_and_apply_step_sound :
+  (forall t ev t', step t ev = Out_moves_to t' -> t' <> t) /\
+  (forall t ev,
+     apply_step t ev <> t <->
+     exists t', step t ev = Out_moves_to t' /\ apply_step t ev = t').
+Proof.
+  split.
+  - intros t ev t' H.
+    destruct t; destruct_ev ev; simpl in H; try discriminate;
+      inversion H; discriminate.
+  - intros t ev; unfold apply_step.
+    destruct (step t ev) as [ next_t | | ] eqn:E.
+    + split.
+      * intros _. exists next_t; split; reflexivity.
+      * intros [t' [Ht Heq]]. inversion Ht; subst.
+        destruct t; destruct_ev ev; simpl in E; try discriminate;
+          inversion E; discriminate.
+    + split; [ intro H; contradiction | intros [t' [Ht _]]; discriminate ].
+    + split; [ intro H; contradiction | intros [t' [Ht _]]; discriminate ].
+Qed.
+
+(* ── Theorem 5: Tk_queued is strictly initial (no re-entry) ────────── *)
+
+Theorem queued_strictly_initial_no_reentry :
+  forall t ev, step t ev <> Out_moves_to Tk_queued.
+Proof.
+  intros t ev.
+  destruct t; destruct_ev ev; simpl; discriminate.
+Qed.
+
+(* ── Theorem 6: Claim iff Queued or Ready (refutes B1 at table level) *)
+
+Theorem claim_iff_claimable_queued_or_ready :
+  (forall t out,
+     step t Ev_claim = out <->
+     ((t = Tk_queued \/ t = Tk_ready) /\ out = Out_moves_to Tk_running) \/
+     ((t = Tk_waiting \/ t = Tk_running \/ t = Tk_succeeded \/
+       t = Tk_failed \/ t = Tk_cancelled) /\ out = Out_rejected)) /\
+  (forall t ev,
+     step t ev = Out_moves_to Tk_running <->
+     (t = Tk_queued \/ t = Tk_ready) /\ ev = Ev_claim).
+Proof.
+  split.
+  - intros t out; destruct t; simpl;
+      (split;
+       [ intro H; subst;
+         first
+           [ left; split; [ first [ left; reflexivity | right; reflexivity ] | reflexivity ]
+           | right; split;
+             [ first
+                 [ left; reflexivity
+                 | right; left; reflexivity
+                 | right; right; left; reflexivity
+                 | right; right; right; left; reflexivity
+                 | right; right; right; right; reflexivity ]
+             | reflexivity ] ]
+       | intros [[[H | H] Ho] | [[H | [H | [H | [H | H]]]] Ho]];
+         try discriminate; subst; reflexivity ]).
+  - intros t ev; destruct t; destruct_ev ev; simpl;
+      (split;
+       [ intro H; (discriminate || (split; [ first [ left; reflexivity | right; reflexivity ] | reflexivity ]))
+       | intros [[Ht | Ht] Hev]; try discriminate; reflexivity ]).
+Qed.
+
+(* ── Theorem 7: Wait iff Running + receipt presence dispatch ───────── *)
+
+Theorem wait_iff_running_and_presence_dispatch :
+  (forall t rp,
+     step t (Ev_wait rp) = Out_moves_to Tk_ready <->
+     t = Tk_running /\ rp = Rp_written) /\
+  (forall t rp,
+     step t (Ev_wait rp) = Out_moves_to Tk_waiting <->
+     t = Tk_running /\ rp = Rp_not_written) /\
+  (forall t rp,
+     step t (Ev_wait rp) = Out_rejected <->
+     t <> Tk_running) /\
+  (forall t ev,
+     step t ev = Out_moves_to Tk_waiting <->
+     t = Tk_running /\ ev = Ev_wait Rp_not_written).
+Proof.
+  split; [| split; [| split]].
+  - intros t rp; destruct t, rp; simpl;
+      (split; [ intro H; try discriminate; split; reflexivity
+              | intros [Ht Hrp]; try discriminate; reflexivity ]).
+  - intros t rp; destruct t, rp; simpl;
+      (split; [ intro H; try discriminate; split; reflexivity
+              | intros [Ht Hrp]; try discriminate; reflexivity ]).
+  - intros t rp; destruct t, rp; simpl;
+      (split; intro H; try discriminate; try contradiction; reflexivity).
+  - intros t ev; destruct t; destruct_ev ev; simpl;
+      (split; [ intro H; try discriminate; split; reflexivity
+              | intros [Ht Hev]; try discriminate; reflexivity ]).
+Qed.
+
+(* ── Theorem 8: Resolve iff Waiting -> Ready else Stays ────────────── *)
+
+Theorem resolve_iff_waiting_to_ready_else_stays :
+  (forall t,
+     (t = Tk_waiting -> step t Ev_resolve = Out_moves_to Tk_ready) /\
+     (t <> Tk_waiting -> step t Ev_resolve = Out_stays) /\
+     step t Ev_resolve <> Out_rejected) /\
+  (forall t ev,
+     step t ev = Out_moves_to Tk_ready <->
+     (t = Tk_waiting /\ ev = Ev_resolve) \/
+     (t = Tk_running /\ ev = Ev_wait Rp_written)).
+Proof.
+  split.
+  - intro t; destruct t; simpl;
+      repeat split; try discriminate; intro H; try discriminate; try contradiction; reflexivity.
+  - intros t ev; destruct t; destruct_ev ev; simpl;
+      (split;
+       [ intro H; try discriminate;
+         first [ left; split; reflexivity | right; split; reflexivity ]
+       | intros [[Ht Hev] | [Ht Hev]]; try discriminate; reflexivity ]).
+Qed.
+
+(* ── Theorem 9: Complete, Fail, and Restart iff Running ────────────── *)
+
+Theorem complete_fail_and_restart_iff_running :
+  (forall t,
+     (step t Ev_complete = Out_moves_to Tk_succeeded <-> t = Tk_running) /\
+     (step t Ev_complete = Out_rejected <-> t <> Tk_running)) /\
+  (forall t,
+     (step t Ev_fail = Out_moves_to Tk_failed <-> t = Tk_running) /\
+     (step t Ev_fail = Out_rejected <-> t <> Tk_running)) /\
+  (forall t,
+     (step t Ev_restart = Out_moves_to Tk_failed <-> t = Tk_running) /\
+     (step t Ev_restart = Out_stays <-> t <> Tk_running)) /\
+  (forall t ev,
+     step t ev = Out_moves_to Tk_succeeded <->
+     t = Tk_running /\ ev = Ev_complete) /\
+  (forall t ev,
+     step t ev = Out_moves_to Tk_failed <->
+     t = Tk_running /\ (ev = Ev_fail \/ ev = Ev_restart)).
+Proof.
+  split; [| split; [| split; [| split]]].
+  - intro t; destruct t; simpl;
+      split; (split; intro H; try discriminate; try contradiction; reflexivity).
+  - intro t; destruct t; simpl;
+      split; (split; intro H; try discriminate; try contradiction; reflexivity).
+  - intro t; destruct t; simpl;
+      split; (split; intro H; try discriminate; try contradiction; reflexivity).
+  - intros t ev; destruct t; destruct_ev ev; simpl;
+      (split; [ intro H; try discriminate; split; reflexivity
+              | intros [Ht Hev]; try discriminate; reflexivity ]).
+  - intros t ev; destruct t; destruct_ev ev; simpl;
+      (split;
+       [ intro H; (discriminate || (split; [ reflexivity | first [ left; reflexivity | right; reflexivity ] ]))
+       | intros [Ht [Hev | Hev]]; try discriminate; reflexivity ]).
+Qed.
+
+(* ── Theorem 10: Cancel iff queued-row state (Queued/Waiting/Ready) ── *)
+
+Theorem cancel_iff_queued_row_not_running_or_terminal :
+  (forall t,
+     step t Ev_cancel = Out_moves_to Tk_cancelled <->
+     t = Tk_queued \/ t = Tk_waiting \/ t = Tk_ready) /\
+  (forall t,
+     step t Ev_cancel = Out_rejected <->
+     t = Tk_running \/ t = Tk_succeeded \/ t = Tk_failed \/ t = Tk_cancelled) /\
+  (forall t ev,
+     step t ev = Out_moves_to Tk_cancelled <->
+     (t = Tk_queued \/ t = Tk_waiting \/ t = Tk_ready) /\ ev = Ev_cancel).
+Proof.
+  split; [| split].
+  - intro t; destruct t; simpl;
+      (split;
+       [ intro H; try discriminate;
+         first [ left; reflexivity | right; left; reflexivity | right; right; reflexivity ]
+       | intros [H | [H | H]]; try discriminate; reflexivity ]).
+  - intro t; destruct t; simpl;
+      (split;
+       [ intro H; try discriminate;
+         first
+           [ left; reflexivity
+           | right; left; reflexivity
+           | right; right; left; reflexivity
+           | right; right; right; reflexivity ]
+       | intros [H | [H | [H | H]]]; try discriminate; reflexivity ]).
+  - intros t ev; destruct t; destruct_ev ev; simpl;
+      (split;
+       [ intro H; (discriminate || (split; [ first [ left; reflexivity | right; left; reflexivity | right; right; reflexivity ] | reflexivity ]))
+       | intros [[Ht | [Ht | Ht]] Hev]; try discriminate; reflexivity ]).
+Qed.
+
+(* ── Theorem 11: Terminal states are absorbing with exact row shape ── *)
+
+Theorem terminal_states_absorbing_and_exact_row :
+  forall t ev,
+    (t = Tk_succeeded \/ t = Tk_failed \/ t = Tk_cancelled) ->
+    (~ exists t', step t ev = Out_moves_to t') /\
+    apply_step t ev = t /\
+    (step t ev = Out_stays <-> ev = Ev_resolve \/ ev = Ev_restart) /\
+    (step t ev = Out_rejected <->
+       ev = Ev_claim \/
+       ev = Ev_wait Rp_written \/
+       ev = Ev_wait Rp_not_written \/
+       ev = Ev_complete \/
+       ev = Ev_fail \/
+       ev = Ev_cancel).
+Proof.
+  intros t ev Hterm.
+  destruct Hterm as [Ht | [Ht | Ht]]; subst t; destruct_ev ev; simpl;
+    unfold apply_step; simpl.
+  all: repeat split;
+    try reflexivity;
+    try discriminate;
+    try (intros [? H]; discriminate);
+    try (intro H; try discriminate;
+         first
+           [ left; reflexivity
+           | right; reflexivity
+           | right; left; reflexivity
+           | right; right; left; reflexivity
+           | right; right; right; left; reflexivity
+           | right; right; right; right; left; reflexivity
+           | right; right; right; right; right; reflexivity ]);
+    try (intros [H | H]; discriminate);
+    try (intros [H | [H | [H | [H | [H | H]]]]]; discriminate).
+Qed.
+
+(* ── Theorem 12: Exact iff for Stays and Rejected across all 56 cells *)
+
+Theorem stays_and_rejected_complete_characterization_iff :
+  (forall t ev,
+     step t ev = Out_stays <->
+     (ev = Ev_resolve /\ t <> Tk_waiting) \/
+     (ev = Ev_restart /\ t <> Tk_running)) /\
+  (forall t ev,
+     step t ev = Out_rejected <->
+     (ev = Ev_claim /\ t <> Tk_queued /\ t <> Tk_ready) \/
+     ((ev = Ev_wait Rp_written \/ ev = Ev_wait Rp_not_written) /\ t <> Tk_running) \/
+     ((ev = Ev_complete \/ ev = Ev_fail) /\ t <> Tk_running) \/
+     (ev = Ev_cancel /\
+      (t = Tk_running \/ t = Tk_succeeded \/ t = Tk_failed \/ t = Tk_cancelled))).
+Proof.
+  split.
+  - intros t ev; destruct t; destruct_ev ev; simpl;
+      (split;
+       [ intro H; try discriminate;
+         first [ left; split; [ reflexivity | discriminate ]
+               | right; split; [ reflexivity | discriminate ] ]
+       | intros [[Hev Hnt] | [Hev Hnt]];
+         try discriminate; try contradiction; reflexivity ]).
+  - intros t ev; destruct t; destruct_ev ev; simpl;
+      (split;
+       [ intro H; try discriminate;
+         first
+           [ left; repeat split; discriminate
+           | right; left; split; [ first [ left; reflexivity | right; reflexivity ] | discriminate ]
+           | right; right; left; split; [ first [ left; reflexivity | right; reflexivity ] | discriminate ]
+           | right; right; right; split;
+             [ reflexivity
+             | first
+                 [ left; reflexivity
+                 | right; left; reflexivity
+                 | right; right; left; reflexivity
+                 | right; right; right; reflexivity ] ] ]
+       | intros [[Hev [H1 H2]]
+                | [[[Hev | Hev] Hnt]
+                  | [[[Hev | Hev] Hnt]
+                    | [Hev [Ht | [Ht | [Ht | Ht]]]]]]];
+         try discriminate; try contradiction; reflexivity ]).
+Qed.
+
+(* ── Theorem 13: Store row + obligations projection commutes w/ step ─ *)
+
+Theorem store_projection_commutes_with_step :
+  (* Submit: fresh queued row with no obligations -> Tk_queued *)
+  derive_task Op_queued (derive_awaiting []) = Tk_queued /\
+  (* Claim from Queued or Ready (any non-pending obligation list) -> Tk_running *)
+  (forall obs,
+     ~ In Obs_pending obs ->
+     step (derive_task Op_queued (derive_awaiting obs)) Ev_claim =
+       Out_moves_to (derive_task Op_running (derive_awaiting obs))) /\
+  (* Claim blocked whenever any obligation is pending *)
+  (forall obs,
+     In Obs_pending obs ->
+     step (derive_task Op_queued (derive_awaiting obs)) Ev_claim = Out_rejected) /\
+  (* Defer Running with pending obligation -> Tk_waiting *)
+  (forall obs_before obs_after,
+     In Obs_pending obs_after ->
+     step (derive_task Op_running (derive_awaiting obs_before)) (Ev_wait Rp_not_written) =
+       Out_moves_to (derive_task Op_queued (derive_awaiting obs_after))) /\
+  (* Defer Running with non-empty all-arrived obligations -> Tk_ready *)
+  (forall obs_before obs_after,
+     obs_after <> [] ->
+     ~ In Obs_pending obs_after ->
+     step (derive_task Op_running (derive_awaiting obs_before)) (Ev_wait Rp_written) =
+       Out_moves_to (derive_task Op_queued (derive_awaiting obs_after))) /\
+  (* Resolve all pending obligations with either Receipt_in_outbox or Source_lost -> Tk_ready *)
+  (forall obs res,
+     In Obs_pending obs ->
+     (res = Obs_in_outbox \/ res = Obs_source_lost) ->
+     step (derive_task Op_queued (derive_awaiting obs)) Ev_resolve =
+       Out_moves_to (derive_task Op_queued (derive_awaiting (resolve_all_pending res obs)))) /\
+  (* Cancel any queued row clears obligations and projects to Tk_cancelled *)
+  (forall obs,
+     step (derive_task Op_queued (derive_awaiting obs)) Ev_cancel =
+       Out_moves_to (derive_task Op_cancelled (derive_awaiting []))).
+Proof.
+  destruct derive_awaiting_characterization_iff as [Haw_nil [Haw_pend [Haw_arr _]]].
+  split; [| split; [| split; [| split; [| split; [| split]]]]].
+  - reflexivity.
+  - intros obs Hnp.
+    destruct obs as [ | ob rest ].
+    + reflexivity.
+    + assert (Ha : derive_awaiting (ob :: rest) = Aw_receipts_arrived).
+      { apply Haw_arr; split; [ discriminate | exact Hnp ]. }
+      rewrite Ha; reflexivity.
+  - intros obs Hp.
+    assert (Ha : derive_awaiting obs = Aw_receipt_pending) by (apply Haw_pend; exact Hp).
+    rewrite Ha; reflexivity.
+  - intros obs_before obs_after Hp.
+    assert (Ha : derive_awaiting obs_after = Aw_receipt_pending) by (apply Haw_pend; exact Hp).
+    rewrite Ha.
+    destruct (derive_awaiting obs_before); reflexivity.
+  - intros obs_before obs_after Hne Hnp.
+    assert (Ha : derive_awaiting obs_after = Aw_receipts_arrived)
+      by (apply Haw_arr; split; assumption).
+    rewrite Ha.
+    destruct (derive_awaiting obs_before); reflexivity.
+  - intros obs res Hp Hres.
+    assert (Ha1 : derive_awaiting obs = Aw_receipt_pending) by (apply Haw_pend; exact Hp).
+    rewrite Ha1.
+    assert (Hne : resolve_all_pending res obs <> []).
+    { destruct obs; [ contradiction | discriminate ]. }
+    assert (Hnp : ~ In Obs_pending (resolve_all_pending res obs)).
+    { unfold resolve_all_pending. rewrite in_map_iff.
+      intros [x [Hx _]].
+      destruct x; [ destruct Hres; subst; discriminate | discriminate | discriminate ]. }
+    assert (Ha2 : derive_awaiting (resolve_all_pending res obs) = Aw_receipts_arrived)
+      by (apply Haw_arr; split; assumption).
+    rewrite Ha2; reflexivity.
+  - intro obs.
+    destruct (derive_awaiting obs); reflexivity.
+Qed.
+
+(* ── Theorem 14: Action-driven TLA+ composite safety + 6 bug models ── *)
+
+Ltac split9 :=
+  split; [| split; [| split; [| split; [| split; [| split; [| split; [| split]]]]]]].
+
+Ltac rw_step_tac ctor :=
+  eapply Rw_reach_step;
+  [ eapply ctor; (reflexivity || (let H := fresh in intro H; discriminate))
+  | simpl ].
+
+Ltac close_rw_inv :=
+  repeat split; try reflexivity; try discriminate;
+  try (intros _; reflexivity);
+  try (let Hx := fresh in intro Hx; discriminate);
+  try (let Hx := fresh in intros [Hx | Hx]; discriminate);
+  try (let Hx := fresh in intros [Hx | [Hx | Hx]]; discriminate);
+  try (let Hx := fresh in let Hy := fresh in intros [Hx Hy]; discriminate);
+  try (match goal with
+       | Hfin : Some _ = Some ?ft |- _ =>
+           inversion Hfin; subst ft;
+           first [ reflexivity
+                 | left; reflexivity
+                 | right; left; reflexivity
+                 | right; right; reflexivity ]
+       end).
+
+Theorem tla_composite_slot_ownership_safety_and_bug_models :
+  tla_rw_safety_inv init_rw_composite /\
+  (forall s s',
+     tla_rw_safety_inv s ->
+     tla_rw_step s s' ->
+     tla_rw_safety_inv s') /\
+  (* Bug B1: ClaimWhileWaiting from a reachable pre-state violates ClaimedHasReceipt and is rejected by tla_rw_step *)
+  (let s := mk_rw_composite Tk_waiting true true Rq_running Sl_free false None in
+   let s' := mk_rw_composite Tk_running false true Rq_running Sl_task false None in
+   tla_rw_reachable init_rw_composite s /\
+   tla_rw_safety_inv s /\
+   bug_b1_claim_while_waiting s s' /\
+   ~ tla_rw_step s s' /\
+   ~ inv_claimed_has_receipt s') /\
+  (* Bug B3: PatrolStartLoadsAll from a reachable pre-state breaks patrol unowned-load
+     invariant (rejected by tla_rw_step) and subsequent PatrolEnd violates ReadyHasReceipt *)
+  (let s0 := mk_rw_composite Tk_ready true true Rq_written Sl_free false None in
+   let s1 := mk_rw_composite Tk_ready true true Rq_written Sl_patrol true None in
+   let s2 := mk_rw_composite Tk_ready true true Rq_acked Sl_free false None in
+   tla_rw_reachable init_rw_composite s0 /\
+   tla_rw_safety_inv s0 /\
+   bug_b3_patrol_unfiltered_load s0 s1 /\
+   ~ tla_rw_step s0 s1 /\
+   ~ inv_patrol_loaded_unowned s1 /\
+   tla_rw_step s1 s2 /\
+   ~ inv_ready_has_receipt s2) /\
+  (* Bug B4: ReviveFromStaleIndex from a reachable pre-state violates TerminalIsFinal and is rejected *)
+  (let s := mk_rw_composite Tk_cancelled false false Rq_written Sl_free false (Some Tk_cancelled) in
+   let s' := mk_rw_composite Tk_ready true true Rq_written Sl_free false (Some Tk_cancelled) in
+   tla_rw_reachable init_rw_composite s /\
+   tla_rw_safety_inv s /\
+   bug_b4_revive_cancelled s s' /\
+   ~ tla_rw_step s s' /\
+   ~ inv_terminal_is_final s') /\
+  (* Bug B5: CancelKeepsOwner from a reachable pre-state violates OwnerIsLive and is rejected *)
+  (let s := mk_rw_composite Tk_waiting true true Rq_running Sl_free false None in
+   let s' := mk_rw_composite Tk_cancelled false true Rq_running Sl_free false (Some Tk_cancelled) in
+   tla_rw_reachable init_rw_composite s /\
+   tla_rw_safety_inv s /\
+   bug_b5_cancel_keeps_owner s s' /\
+   ~ tla_rw_step s s' /\
+   ~ inv_owner_is_live s') /\
+  (* Bug B6: RestartLosesRequest from a reachable pre-state violates WaitingHasSource and is rejected *)
+  (let s := mk_rw_composite Tk_waiting true true Rq_running Sl_free false None in
+   let s' := mk_rw_composite Tk_waiting true true Rq_lost Sl_free false None in
+   tla_rw_reachable init_rw_composite s /\
+   tla_rw_safety_inv s /\
+   bug_b6_restart_loses_request s s' /\
+   ~ tla_rw_step s s' /\
+   ~ inv_waiting_has_source s') /\
+  (* Bug B7: DuplicateResolveRequeues from a reachable pre-state violates SlotMatchesTask and is rejected *)
+  (let s := mk_rw_composite Tk_running false true Rq_written Sl_task true None in
+   let s' := mk_rw_composite Tk_ready true true Rq_written Sl_task true None in
+   tla_rw_reachable init_rw_composite s /\
+   tla_rw_safety_inv s /\
+   bug_b7_duplicate_resolve_requeues s s' /\
+   ~ tla_rw_step s s' /\
+   ~ inv_slot_matches_task s').
+Proof.
+  split; [| split; [| split; [| split; [| split; [| split; [| split]]]]]].
+  - (* init_rw_composite satisfies tla_rw_safety_inv *)
+    unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+      inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+      inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+      inv_queued_owns_none, init_rw_composite; simpl.
+    close_rw_inv; try (intros ft Hfin; discriminate).
+  - (* Inductive step over all 15 action rules of tla_rw_step *)
+    intros s s' Hinv Hstep.
+    destruct Hinv as [Hslot [Hown [Hwait_req [Hwait_src [Hready [Hclaim [Hterm [Hpat Hqown]]]]]]]].
+    inversion Hstep; subst;
+      destruct s as [tk aw ow rq sl ld fin];
+      unfold inv_slot_matches_task, inv_owner_is_live, inv_waiting_has_request,
+        inv_waiting_has_source, inv_ready_has_receipt, inv_claimed_has_receipt,
+        inv_terminal_is_final, inv_patrol_loaded_unowned, inv_queued_owns_none in *;
+      simpl in *.
+    + (* Rw_claim *)
+      destruct Hterm as [Hterm_fin _].
+      destruct tk; simpl in H0; try discriminate; inversion H0; subst t';
+        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+          inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+          inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+          inv_queued_owns_none; simpl.
+      * (* Tk_queued -> Tk_running *)
+        close_rw_inv;
+          try (match goal with Hfin : fin = Some ?ft |- _ => destruct (Hterm_fin ft Hfin) as [Htk [Hft | [Hft | Hft]]]; subst ft; discriminate end).
+        intros [_ How].
+        specialize (Hqown eq_refl). rewrite Hqown in How. discriminate.
+      * (* Tk_ready -> Tk_running *)
+        close_rw_inv;
+          try (match goal with Hfin : fin = Some ?ft |- _ => destruct (Hterm_fin ft Hfin) as [Htk [Hft | [Hft | Hft]]]; subst ft; discriminate end).
+        intros [_ _]. apply Hready. reflexivity.
+    + (* Rw_start_run *)
+      subst rq;
+      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      split9; try assumption.
+      * intro Htk; left; reflexivity.
+      * intro Htk; specialize (Hready Htk); discriminate.
+      * intros [Htk How]; specialize (Hclaim (conj Htk How)); discriminate.
+    + (* Rw_retain *)
+      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      split9; try assumption.
+      * intro Htk; right; right; reflexivity.
+      * intros _; reflexivity.
+      * intros _; reflexivity.
+    + (* Rw_end_without_receipt *)
+      subst rq;
+      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      split9; try assumption.
+      * intro Htk; right; left; reflexivity.
+      * intro Htk; specialize (Hready Htk); discriminate.
+      * intros [Htk How]; specialize (Hclaim (conj Htk How)); discriminate.
+    + (* Rw_recover_unfinished *)
+      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      split9; try assumption.
+      * intro Htk; right; right; reflexivity.
+      * intros _; reflexivity.
+      * intros _; reflexivity.
+    + (* Rw_wait_written *)
+      destruct Hterm as [Hterm_fin _].
+      destruct tk; simpl in H2; try discriminate; inversion H2; subst t';
+        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+          inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+          inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+          inv_queued_owns_none; simpl.
+      close_rw_inv;
+        try (intros _; right; reflexivity);
+        try (intros _; exact H0);
+        try (match goal with Hfin : fin = Some ?ft |- _ => destruct (Hterm_fin ft Hfin) as [Htk [Hft | [Hft | Hft]]]; subst ft; discriminate end).
+    + (* Rw_wait_not_written *)
+      destruct Hterm as [Hterm_fin _].
+      destruct tk; simpl in H2; try discriminate; inversion H2; subst t';
+        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+          inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+          inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+          inv_queued_owns_none; simpl.
+      close_rw_inv;
+        try (intros _; left; reflexivity);
+        try (intros _; left; exact H0);
+        try (match goal with Hfin : fin = Some ?ft |- _ => destruct (Hterm_fin ft Hfin) as [Htk [Hft | [Hft | Hft]]]; subst ft; discriminate end).
+    + (* Rw_resolve *)
+      subst rq;
+      destruct Hslot as [Hslot_lr _].
+      destruct Hwait_req as [[Hwr_lr _] Hwr_own].
+      destruct Hterm as [Hterm_fin _].
+      destruct tk; simpl in H0; try discriminate; inversion H0; subst t';
+        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+          inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+          inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+          inv_queued_owns_none; simpl.
+      close_rw_inv; try assumption;
+        try (intro Hsl; apply Hslot_lr in Hsl; discriminate);
+        try (intros _; apply Hwr_lr; left; reflexivity);
+        try (intros _; right; reflexivity);
+        try (match goal with Hfin : fin = Some ?ft |- _ => destruct (Hterm_fin ft Hfin) as [Htk [Hft | [Hft | Hft]]]; subst ft; discriminate end).
+    + (* Rw_complete *)
+      destruct Hwait_req as [[_ Hwr_rl] _].
+      destruct tk; simpl in H0; try discriminate; inversion H0; subst t';
+        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+          inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+          inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+          inv_queued_owns_none; simpl.
+      close_rw_inv;
+        try (intro Haw; destruct (Hwr_rl Haw) as [Htk | Htk]; discriminate).
+    + (* Rw_fail *)
+      destruct Hwait_req as [[_ Hwr_rl] _].
+      destruct tk; simpl in H0; try discriminate; inversion H0; subst t';
+        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+          inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+          inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+          inv_queued_owns_none; simpl.
+      close_rw_inv;
+        try (intro Haw; destruct (Hwr_rl Haw) as [Htk | Htk]; discriminate).
+    + (* Rw_cancel *)
+      destruct Hslot as [Hslot_lr _].
+      destruct tk; simpl in H; try discriminate; inversion H; subst t';
+        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+          inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+          inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+          inv_queued_owns_none; simpl;
+        close_rw_inv;
+        try (intro Hsl; apply Hslot_lr in Hsl; discriminate).
+    + (* Rw_patrol_start *)
+      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      split9; try assumption.
+      * split; [ intro Hsl; discriminate | intro Htk; destruct Hslot as [_ Hslot_rl]; apply Hslot_rl in Htk; rewrite H in Htk; discriminate ].
+      * intros [_ Hld]. destruct ow; [ discriminate | reflexivity ].
+    + (* Rw_patrol_end *)
+      destruct Hslot as [_ Hslot_rl].
+      assert (Hnot_run : tk <> Tk_running).
+      { intro Htk. apply Hslot_rl in Htk. rewrite H in Htk. discriminate. }
+      unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      split9; try assumption.
+      * split; [ intro Hsl; discriminate | intro Htk; exfalso; apply Hnot_run; exact Htk ].
+      * intro Htk.
+        destruct ld.
+        -- destruct Hwait_req as [[Hwr_lr _] Hwr_own].
+           assert (How : ow = false) by (apply Hpat; split; [ exact H | reflexivity ]).
+           assert (Haw : aw = true) by (apply Hwr_lr; left; exact Htk).
+           specialize (Hwr_own Haw). rewrite How in Hwr_own. discriminate.
+        -- simpl. apply Hwait_src; exact Htk.
+      * intro Htk.
+        destruct ld.
+        -- destruct Hwait_req as [[Hwr_lr _] Hwr_own].
+           assert (How : ow = false) by (apply Hpat; split; [ exact H | reflexivity ]).
+           assert (Haw : aw = true) by (apply Hwr_lr; right; exact Htk).
+           specialize (Hwr_own Haw). rewrite How in Hwr_own. discriminate.
+        -- simpl. apply Hready; exact Htk.
+      * intros [Htk _]. exfalso. apply Hnot_run; exact Htk.
+      * intros [Hsl _]; discriminate.
+    + (* Rw_restart_running *)
+      destruct Hwait_req as [[_ Hwr_rl] _].
+      destruct tk; simpl in H; try discriminate; inversion H; subst t';
+        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+          inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+          inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+          inv_queued_owns_none; simpl.
+      close_rw_inv;
+        try (intro Haw; destruct (Hwr_rl Haw) as [Htk | Htk]; discriminate).
+    + (* Rw_restart_nonrunning *)
+      destruct tk; simpl in H; try discriminate;
+        unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+          inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+          inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+          inv_queued_owns_none; simpl;
+        split9; try assumption;
+        try (split; intro Hx; discriminate);
+        try (intro Hx; discriminate);
+        try (intros [Hx _]; discriminate).
+      * (* Tk_waiting *)
+        intros _. destruct (Hwait_src eq_refl) as [Hr | [Hr | Hr]]; subst rq; simpl;
+          first [ right; left; reflexivity | right; right; reflexivity ].
+      * (* Tk_ready *)
+        intros _. rewrite (Hready eq_refl). reflexivity.
+  - (* Bug B1 *)
+    split; [| split; [| split; [| split]]].
+    + rw_step_tac Rw_claim.
+      rw_step_tac Rw_start_run.
+      rw_step_tac Rw_wait_not_written.
+      apply Rw_reach_refl.
+    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      close_rw_inv;
+        try (intros _; left; reflexivity);
+        try (intros ft Hfin; discriminate).
+    + unfold bug_b1_claim_while_waiting; repeat split; reflexivity.
+    + intro Hstep; inversion Hstep; simpl in *; try discriminate.
+    + intro Hcl. specialize (Hcl (conj eq_refl eq_refl)). simpl in Hcl. discriminate.
+  - (* Bug B3 *)
+    split; [| split; [| split; [| split; [| split; [| split]]]]].
+    + rw_step_tac Rw_claim.
+      rw_step_tac Rw_start_run.
+      rw_step_tac Rw_retain.
+      rw_step_tac Rw_wait_written.
+      apply Rw_reach_refl.
+    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      close_rw_inv;
+        try (intros _; right; reflexivity);
+        try (intros ft Hfin; discriminate).
+    + unfold bug_b3_patrol_unfiltered_load; repeat split; reflexivity.
+    + intro Hstep; inversion Hstep; simpl in *; try discriminate.
+    + intro Hpat. specialize (Hpat (conj eq_refl eq_refl)). simpl in Hpat. discriminate.
+    + apply (Rw_patrol_end (mk_rw_composite Tk_ready true true Rq_written Sl_patrol true None) eq_refl).
+    + intro Hr. specialize (Hr eq_refl). simpl in Hr. discriminate.
+  - (* Bug B4 *)
+    split; [| split; [| split; [| split]]].
+    + rw_step_tac Rw_claim.
+      rw_step_tac Rw_start_run.
+      rw_step_tac Rw_wait_not_written.
+      rw_step_tac Rw_cancel.
+      rw_step_tac Rw_retain.
+      apply Rw_reach_refl.
+    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      close_rw_inv;
+        try (intros ft Hfin; inversion Hfin; subst; split; [ reflexivity | right; right; reflexivity ]).
+    + unfold bug_b4_revive_cancelled; repeat split; reflexivity.
+    + intro Hstep; inversion Hstep; simpl in *; try discriminate.
+    + intros [Hfin _].
+      destruct (Hfin Tk_cancelled eq_refl) as [Htk _].
+      simpl in Htk. discriminate.
+  - (* Bug B5 *)
+    split; [| split; [| split; [| split]]].
+    + rw_step_tac Rw_claim.
+      rw_step_tac Rw_start_run.
+      rw_step_tac Rw_wait_not_written.
+      apply Rw_reach_refl.
+    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      close_rw_inv;
+        try (intros _; left; reflexivity);
+        try (intros ft Hfin; discriminate).
+    + unfold bug_b5_cancel_keeps_owner; split; [ left; reflexivity | reflexivity ].
+    + intro Hstep; inversion Hstep; simpl in *; try discriminate.
+    + intro Hown.
+      assert (Hdisj : Tk_cancelled = Tk_succeeded \/ Tk_cancelled = Tk_failed \/ Tk_cancelled = Tk_cancelled)
+        by (right; right; reflexivity).
+      specialize (Hown Hdisj). simpl in Hown. discriminate.
+  - (* Bug B6 *)
+    split; [| split; [| split; [| split]]].
+    + rw_step_tac Rw_claim.
+      rw_step_tac Rw_start_run.
+      rw_step_tac Rw_wait_not_written.
+      apply Rw_reach_refl.
+    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      close_rw_inv;
+        try (intros _; left; reflexivity);
+        try (intros ft Hfin; discriminate).
+    + unfold bug_b6_restart_loses_request; repeat split; reflexivity.
+    + intro Hstep; inversion Hstep; simpl in *; try discriminate.
+    + intro Hsrc.
+      destruct (Hsrc eq_refl) as [H | [H | H]]; simpl in H; discriminate.
+  - (* Bug B7 *)
+    split; [| split; [| split; [| split]]].
+    + rw_step_tac Rw_claim.
+      rw_step_tac Rw_start_run.
+      rw_step_tac Rw_retain.
+      rw_step_tac Rw_wait_written.
+      rw_step_tac Rw_claim.
+      apply Rw_reach_refl.
+    + unfold tla_rw_safety_inv, inv_slot_matches_task, inv_owner_is_live,
+        inv_waiting_has_request, inv_waiting_has_source, inv_ready_has_receipt,
+        inv_claimed_has_receipt, inv_terminal_is_final, inv_patrol_loaded_unowned,
+        inv_queued_owns_none; simpl.
+      close_rw_inv;
+        try (intros ft Hfin; discriminate).
+    + unfold bug_b7_duplicate_resolve_requeues; repeat split; reflexivity.
+    + intro Hstep; inversion Hstep; simpl in *; try discriminate.
+    + intros [Hsl _]. specialize (Hsl eq_refl). simpl in Hsl. discriminate.
+Qed.
+
+(* ── Theorem 15: Composite TLA+ reachability guards & bounded completion ─ *)
+
+Theorem universal_bounded_completion_and_wait_resume_reachability :
+  (* Explicit 5-step task-level WaitThenSucceed trace *)
+  valid_moves_trace Tk_queued
+    [ Ev_claim; Ev_wait Rp_not_written; Ev_resolve; Ev_claim; Ev_complete ]
+    Tk_succeeded /\
+  (* Composite TLA+ reachability guard WaitThenSucceed (KeeperReceiptWait.tla:391) *)
+  tla_rw_reachable init_rw_composite
+    (mk_rw_composite Tk_succeeded false false Rq_acked Sl_free false (Some Tk_succeeded)) /\
+  (* Composite TLA+ reachability guard WaitOnOrphan (KeeperReceiptWait.tla:395) *)
+  tla_rw_reachable init_rw_composite
+    (mk_rw_composite Tk_waiting true true Rq_orphaned Sl_free false None) /\
+  (* Composite TLA+ reachability guard LateReceiptAfterCancel (KeeperReceiptWait.tla:399) *)
+  tla_rw_reachable init_rw_composite
+    (mk_rw_composite Tk_cancelled false false Rq_written Sl_free false (Some Tk_cancelled)) /\
+  (* Universal <= 3-step reachability to Tk_succeeded from every non-terminal state *)
+  (forall t,
+     (t = Tk_queued \/ t = Tk_waiting \/ t = Tk_ready \/ t = Tk_running) ->
+     exists evs,
+       length evs <= 3 /\
+       valid_moves_trace t evs Tk_succeeded) /\
+  (* Universal 1-step cancellation from every queued-row state *)
+  (forall t,
+     (t = Tk_queued \/ t = Tk_waiting \/ t = Tk_ready) ->
+     valid_moves_trace t [ Ev_cancel ] Tk_cancelled).
+Proof.
+  split; [| split; [| split; [| split; [| split]]]].
+  - simpl.
+    exists Tk_running; split; [ reflexivity | ].
+    exists Tk_waiting; split; [ reflexivity | ].
+    exists Tk_ready; split; [ reflexivity | ].
+    exists Tk_running; split; [ reflexivity | ].
+    exists Tk_succeeded; split; [ reflexivity | reflexivity ].
+  - (* Composite WaitThenSucceed *)
+    rw_step_tac Rw_claim.
+    rw_step_tac Rw_start_run.
+    rw_step_tac Rw_wait_not_written.
+    rw_step_tac Rw_retain.
+    rw_step_tac Rw_resolve.
+    rw_step_tac Rw_claim.
+    rw_step_tac Rw_complete.
+    apply Rw_reach_refl.
+  - (* Composite WaitOnOrphan *)
+    rw_step_tac Rw_claim.
+    rw_step_tac Rw_start_run.
+    rw_step_tac Rw_wait_not_written.
+    rw_step_tac Rw_end_without_receipt.
+    apply Rw_reach_refl.
+  - (* Composite LateReceiptAfterCancel *)
+    rw_step_tac Rw_claim.
+    rw_step_tac Rw_start_run.
+    rw_step_tac Rw_wait_not_written.
+    rw_step_tac Rw_cancel.
+    rw_step_tac Rw_retain.
+    apply Rw_reach_refl.
+  - intros t [Ht | [Ht | [Ht | Ht]]]; subst t.
+    + exists [ Ev_claim; Ev_complete ].
+      split; [ repeat constructor | ].
+      simpl; exists Tk_running; split; [ reflexivity | exists Tk_succeeded; split; reflexivity ].
+    + exists [ Ev_resolve; Ev_claim; Ev_complete ].
+      split; [ repeat constructor | ].
+      simpl; exists Tk_ready; split; [ reflexivity | exists Tk_running; split; [ reflexivity | exists Tk_succeeded; split; reflexivity ] ].
+    + exists [ Ev_claim; Ev_complete ].
+      split; [ repeat constructor | ].
+      simpl; exists Tk_running; split; [ reflexivity | exists Tk_succeeded; split; reflexivity ].
+    + exists [ Ev_complete ].
+      split; [ repeat constructor | ].
+      simpl; exists Tk_succeeded; split; reflexivity.
+  - intros t [Ht | [Ht | Ht]]; subst t;
+      simpl; exists Tk_cancelled; split; reflexivity.
+Qed.

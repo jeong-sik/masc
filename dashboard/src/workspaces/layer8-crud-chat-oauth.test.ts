@@ -1321,7 +1321,7 @@ candidates = ["safe.model"]
     expect(panel()).toContain('running')
   })
 
-  it('keeps the latest login receipt when older reads finish after a refresh or stream completion', async () => {
+  it.each(['complete', 'disconnect'] as const)('keeps the latest login receipt when the stream ends with %s', async (streamEnd) => {
     const encoder = new TextEncoder()
     const receipt = { login_id: 'login-ordered', integration_id: 'codex_subscription' }
     let loginStream!: ReadableStreamDefaultController<Uint8Array>
@@ -1394,13 +1394,18 @@ candidates = ["safe.model"]
 
     refresh()
     await vi.waitFor(() => expect(reads).toHaveLength(3))
-    loginStream.enqueue(encoder.encode(
-      `event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', authentication: 'verified' })}\n\n`,
-    ))
+    if (streamEnd === 'complete') {
+      loginStream.enqueue(encoder.encode(
+        `event: complete\ndata: ${JSON.stringify({ ...receipt, status: 'complete', authentication: 'verified' })}\n\n`,
+      ))
+    }
     loginStream.close()
     await vi.waitFor(() => expect(panel()?.textContent).not.toContain('(SSE 실시간)'))
-    expect(reads[2]!.signal?.aborted).toBe(true)
-    reads[2]!.respond(jsonResponse({ error: 'outdated receipt read' }, 503))
+    expect(panel()?.textContent).toContain('상태: complete')
+    expect(reads[2]!.signal?.aborted).toBe(streamEnd === 'complete')
+    reads[2]!.respond(streamEnd === 'complete'
+      ? jsonResponse({ error: 'outdated receipt read' }, 503)
+      : jsonResponse({ ...receipt, status: 'complete', authentication: 'verified' }))
     await flushUi()
     expect(panel()?.textContent).toContain('상태: complete')
     expect(container.textContent).not.toContain('outdated receipt read')

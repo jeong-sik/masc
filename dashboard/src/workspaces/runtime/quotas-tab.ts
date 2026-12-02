@@ -896,19 +896,22 @@ export function QuotasTab(props: WorkspaceViewProps) {
         },
         onError: (message, receipt) => {
           if (!isStreamActive()) return
-          cancelLoginReceiptRead()
+          if (receipt) cancelLoginReceiptRead()
           setLoginReceipt((cur) => (cur
             ? {
                 ...cur,
                 loginId: receipt?.loginId || cur.loginId,
-                status: receipt?.status || 'failed',
+                status: receipt?.status ?? (cur.loginId ? cur.status : 'failed'),
                 accountRef: receipt?.accountRef ?? cur.accountRef,
                 message,
                 inputReady: false,
                 streaming: false,
               }
             : null))
-          setActionBanner({ kind: 'err', text: `CLI OAuth 로그인 실패: ${message}` })
+          setActionBanner({
+            kind: 'err',
+            text: `${receipt ? 'CLI OAuth 로그인 실패' : 'CLI OAuth 스트림 오류'}: ${message}`,
+          })
         },
       },
     })

@@ -149,6 +149,8 @@ let error_for host_detail (error : Store.error) =
        Store.Commit_uncertain { id; revision; message = withheld_message }
      | Store.Invalid _ | Store.Missing | Store.Conflict _ -> error)
 
+let public_error_response error = error_response (error_for Withheld error)
+
 let share_error_for host_detail (error : Store.share_error) =
   match host_detail with
   | Shown -> error

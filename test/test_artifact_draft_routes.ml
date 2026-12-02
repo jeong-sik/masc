@@ -447,6 +447,22 @@ let test_export_route_lifecycle_and_errors () =
     (member "code" unavail_resp.json |> text);
   Alcotest.(check string) "setup_command returned" "masc document-renderer-setup"
     (member "setup_command" unavail_resp.json |> text);
+  let failed_export detail =
+    let runner =
+      { image_missing_runner with
+        resolve_renderer = (fun () -> Error (Document_renderer.Spawn_failed detail)) }
+    in
+    Routes.export_draft ~runner ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:(Yojson.Safe.to_string (`Assoc [ "format", `String "docx" ])) ()
+  in
+  let first = failed_export "diagnostic from host A" in
+  let second = failed_export "diagnostic from host B" in
+  Alcotest.(check bool) "renderer startup failure is retryable" true
+    (first.status = `Service_unavailable);
+  Alcotest.(check string) "same public response on different hosts"
+    (Yojson.Safe.to_string first.json) (Yojson.Safe.to_string second.json);
+  Alcotest.(check string) "retains renderer failure kind" "spawn_failed"
+    (member "unavailable" first.json |> member "kind" |> text);
   let renderer : Document_renderer.renderer =
     { runtime = Lane_addon_types.Docker
     ; image_digest = "sha256:3333333333333333333333333333333333333333333333333333333333333333"
@@ -650,6 +666,19 @@ let test_import_route_docx_pdf_and_normalization () =
      Alcotest.(check string) "original attachment untouched" minimal_docx_bytes bytes
    | Ok None | Error _ -> Alcotest.fail "original attachment must still exist");
   (* PDF import via builtin pdf_extractor *)
+  let failed_pdf detail =
+    Routes.import_draft
+      ~pdf_extractor:(fun ~base_path:_ ~bytes:_ ->
+        Error (Verification_pdf_inspection.Command_failed
+                 { program = "pdftotext"; status = Unix.WEXITED 1; detail }))
+      ~config ~actor:"operator"
+      ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String pdf_meta.id ])) ()
+  in
+  let first = failed_pdf "diagnostic from PDF tool A" in
+  let second = failed_pdf "diagnostic from PDF tool B" in
+  Alcotest.(check bool) "PDF refusal retains its status" true (first.status = `Code 422);
+  Alcotest.(check string) "same public refusal for different tool diagnostics"
+    (Yojson.Safe.to_string first.json) (Yojson.Safe.to_string second.json);
   let pdf_import =
     Routes.import_draft
       ~pdf_extractor:(fun ~base_path:_ ~bytes:_ -> Ok [ "Page one text"; "Page two text" ])
@@ -677,7 +706,51 @@ let test_import_route_docx_pdf_and_normalization () =
   in
   Alcotest.(check bool) "empty pdf returns 422" true (empty_pdf.status = `Code 422);
   Alcotest.(check string) "empty pdf code" "empty_document"
-    (member "code" empty_pdf.json |> text)
+    (member "code" empty_pdf.json |> text);
+  let check_store_failure dirname ~code ~message =
+    let directory = Filename.concat (Workspace.masc_dir config) dirname in
+    let saved = directory ^ ".saved" in
+    Unix.rename directory saved;
+    Fun.protect
+      ~finally:(fun () ->
+        if Sys.file_exists directory then Sys.remove directory;
+        Unix.rename saved directory)
+      (fun () ->
+        Out_channel.with_open_bin directory (fun _ -> ());
+        let response =
+          Routes.import_draft
+            ~pdf_extractor:(fun ~base_path:_ ~bytes:_ -> Ok [ "Imported text" ])
+            ~is_keeper ~config ~actor:"operator"
+            ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String pdf_meta.id ])) ()
+        in
+        Alcotest.(check bool) "import store failure returns 503" true
+          (response.status = `Service_unavailable);
+        Alcotest.(check string) "import store code" code
+          (member "code" response.json |> text);
+        Alcotest.(check string) "import store message" message
+          (member "error" response.json |> text))
+  in
+  check_store_failure Published_artifact_store.dirname
+    ~code:"artifact_unavailable" ~message:"artifact store unavailable";
+  check_store_failure Artifact_draft_store.dirname
+    ~code:"draft_unavailable" ~message:"Shared draft storage is unavailable.";
+  let id = "artifact-" ^ String.make 32 'a' in
+  let revision = 3 in
+  let json, status =
+    Server_routes_http_routes_published_artifacts.public_error_response
+      (Published_artifact_store.Commit_uncertain
+         { id; revision; message = "synthetic publication diagnostic" })
+  in
+  Alcotest.(check bool) "uncertain publication returns 503" true
+    (status = `Service_unavailable);
+  Alcotest.(check (pair string string)) "uncertain publication code and message"
+    ("artifact_commit_uncertain", "artifact store unavailable")
+    (member "code" json |> text, member "error" json |> text);
+  Alcotest.(check (pair string int)) "uncertain publication identity" (id, revision)
+    (member "id" json |> text, member "revision" json |> int_of);
+  Alcotest.(check (pair string string)) "uncertain publication recovery"
+    (Published_artifact.url ~revision id, "Read this artifact before retrying publication.")
+    (member "url" json |> text, member "recovery" json |> text)
 
 let test_stale_open_conflict_and_uninitialized_mention_isolation () =
   Eio_main.run @@ fun env ->

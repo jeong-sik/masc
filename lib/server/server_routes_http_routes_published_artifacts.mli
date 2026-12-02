@@ -1,5 +1,9 @@
 val error_response : Published_artifact_store.error -> Yojson.Safe.t * Httpun.Status.t
 
+val public_error_response : Published_artifact_store.error -> Yojson.Safe.t * Httpun.Status.t
+(** Preserve the publication refusal and recovery fields while withholding
+    host storage diagnostics. *)
+
 (** The [revision] query of an artifact read: absent asks for the latest.
     [Error] when it is not a positive integer. *)
 val parse_revision : string option -> (int option, Published_artifact_store.error) result

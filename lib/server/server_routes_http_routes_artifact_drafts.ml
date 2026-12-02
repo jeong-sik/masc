@@ -452,47 +452,66 @@ let publish ~config ~actor ~artifact_id ~body =
          | Store.Publish_unavailable msg ->
            json_error ~status:`Service_unavailable ~code:"draft_unavailable" msg)
 
-let renderer_refusal_message = function
-  | Document_renderer.Corrupt { evidence } ->
-    if String.trim evidence = "" then "document conversion failed"
-    else "document conversion failed: " ^ evidence
-  | Document_renderer.Empty_document -> "document produced no exportable content"
-  | Document_renderer.Output_too_large { bytes } ->
-    Printf.sprintf "document renderer output exceeded limit (%d bytes)" bytes
+let transfer_storage_unavailable =
+  json_error ~status:`Service_unavailable ~code:"draft_unavailable"
+    "Shared draft storage is unavailable."
 
-let renderer_unavailable_message = function
-  | Document_renderer.Image_missing ->
-    "document renderer image is not installed; run `masc document-renderer-setup`"
-  | Document_renderer.Engine_unreachable (Lane_addon_lifecycle.Unreachable detail) ->
-    "container engine unreachable: " ^ detail
-  | Document_renderer.Engine_unreachable (Lane_addon_lifecycle.Identity_unreadable detail) ->
-    "container engine identity unreadable: " ^ detail
-  | Document_renderer.Spawn_failed detail ->
-    "document renderer could not start: " ^ detail
-  | Document_renderer.Timed_out ->
-    "document renderer timed out while processing document"
-  | Document_renderer.Output_invalid detail ->
-    "document renderer produced invalid output: " ^ detail
-  | Document_renderer.Cancelled ->
-    "document renderer request was cancelled"
+let transfer_artifact_error_response error =
+  let json, status =
+    Server_routes_http_routes_published_artifacts.public_error_response error
+  in
+  { status; json }
+
+let transfer_open_error_response = function
+  | Store.Open_unavailable _ -> transfer_storage_unavailable
+  | Store.Open_artifact_error error -> transfer_artifact_error_response error
+  | ( Store.Open_invalid _ | Store.Html_publication | Store.Open_publication_moved _
+    | Store.Unsupported_markdown _ | Store.Open_parse_error _
+    | Store.Open_commit_uncertain ) as error -> open_error_response error
+
+let renderer_refusal_response refusal =
+  let public, message =
+    match refusal with
+    | Document_renderer.Corrupt _ ->
+      let message = "document conversion failed" in
+      Document_renderer.Corrupt { evidence = message }, message
+    | Document_renderer.Empty_document ->
+      refusal, "document produced no exportable content"
+    | Document_renderer.Output_too_large { bytes } ->
+      refusal, Printf.sprintf "document renderer output exceeded limit (%d bytes)" bytes
+  in
+  json_error ~status:(`Code 422) ~code:"document_refused"
+    ~extra:[ "refusal", Document_renderer.refusal_to_json public ] message
 
 let renderer_unavailable_response unavailable =
-  match unavailable with
-  | Document_renderer.Image_missing ->
-    json_error ~status:`Service_unavailable ~code:"image_missing"
-      ~extra:
-        [ "setup_command", `String "masc document-renderer-setup"
-        ; "unavailable", Document_renderer.unavailable_to_json unavailable
-        ]
-      (renderer_unavailable_message unavailable)
-  | Document_renderer.Engine_unreachable _
-  | Document_renderer.Spawn_failed _
-  | Document_renderer.Timed_out
-  | Document_renderer.Output_invalid _
-  | Document_renderer.Cancelled ->
-    json_error ~status:`Service_unavailable ~code:"renderer_unavailable"
-      ~extra:[ "unavailable", Document_renderer.unavailable_to_json unavailable ]
-      (renderer_unavailable_message unavailable)
+  let open Document_renderer in
+  let public, message =
+    match unavailable with
+    | Image_missing ->
+      unavailable, "document renderer image is not installed; run `masc document-renderer-setup`"
+    | Engine_unreachable (Lane_addon_lifecycle.Unreachable _) ->
+      let message = "container engine unreachable" in
+      Engine_unreachable (Lane_addon_lifecycle.Unreachable message), message
+    | Engine_unreachable (Lane_addon_lifecycle.Identity_unreadable _) ->
+      let message = "container engine identity unreadable" in
+      Engine_unreachable (Lane_addon_lifecycle.Identity_unreadable message), message
+    | Spawn_failed _ ->
+      let message = "document renderer could not start" in
+      Spawn_failed message, message
+    | Timed_out -> unavailable, "document renderer timed out while processing document"
+    | Output_invalid _ ->
+      let message = "document renderer produced invalid output" in
+      Output_invalid message, message
+    | Cancelled -> unavailable, "document renderer request was cancelled"
+  in
+  let code, recovery =
+    match public with
+    | Image_missing -> "image_missing", [ "setup_command", `String "masc document-renderer-setup" ]
+    | Engine_unreachable _ | Spawn_failed _ | Timed_out | Output_invalid _ | Cancelled ->
+      "renderer_unavailable", []
+  in
+  json_error ~status:`Service_unavailable ~code
+    ~extra:(("unavailable", unavailable_to_json public) :: recovery) message
 
 let export_draft ?runner ~config ~actor ~artifact_id ~body () =
   if not (Published_artifact.valid_id artifact_id) then
@@ -575,14 +594,10 @@ let export_draft ?runner ~config ~actor ~artifact_id ~body () =
                ; "target", Draft.target_to_json current_target
                ]
              "shared draft generation changed; reopen the document"
-         | Store.Export_refused refusal ->
-           json_error ~status:(`Code 422) ~code:"document_refused"
-             ~extra:[ "refusal", Document_renderer.refusal_to_json refusal ]
-             (renderer_refusal_message refusal)
+         | Store.Export_refused refusal -> renderer_refusal_response refusal
          | Store.Export_unavailable unavailable ->
            renderer_unavailable_response unavailable
-         | Store.Export_store_unavailable msg ->
-           json_error ~status:`Service_unavailable ~code:"draft_unavailable" msg)
+         | Store.Export_store_unavailable _ -> transfer_storage_unavailable)
 
 (* --- Document import normalization & route ------------------------------- *)
 
@@ -814,19 +829,20 @@ let link_update_fields key = function
   | Published_artifact.Set value -> [ key, `String value ]
 
 let pdf_error_response err =
-  let message = Verification_pdf_inspection.error_to_string err in
+  let refused = json_error ~status:(`Code 422) ~code:"document_refused" in
   match err with
   | Verification_pdf_inspection.Dependency_unavailable _ ->
-    json_error ~status:`Service_unavailable ~code:"renderer_unavailable" message
-  | Verification_pdf_inspection.Poppler_budget_spent _
+    json_error ~status:`Service_unavailable ~code:"renderer_unavailable"
+      "PDF tools are unavailable; run masc prerequisite-actions pdf-tools"
+  | Verification_pdf_inspection.Command_failed _ -> refused "PDF inspection failed"
+  | Verification_pdf_inspection.Invalid_output _ -> refused "PDF inspection produced invalid output"
+  | Verification_pdf_inspection.Storage_failed _ -> refused "PDF inspection storage is unavailable"
+  | Verification_pdf_inspection.Poppler_budget_spent _ -> refused "PDF inspection timed out"
   | Verification_pdf_inspection.Payload_budget_exceeded _
   | Verification_pdf_inspection.Too_many_pages _
-  | Verification_pdf_inspection.Command_failed _
-  | Verification_pdf_inspection.Invalid_output _
   | Verification_pdf_inspection.Image_policy_rejected _
-  | Verification_pdf_inspection.Rendered_bytes_exceeded _
-  | Verification_pdf_inspection.Storage_failed _ ->
-    json_error ~status:(`Code 422) ~code:"document_refused" message
+  | Verification_pdf_inspection.Rendered_bytes_exceeded _ ->
+    refused (Verification_pdf_inspection.error_to_string err)
 
 let default_pdf_extractor ~base_path ~bytes =
   Verification_pdf_inspection.extract_text ~base_path ~bytes ()
@@ -871,10 +887,7 @@ let import_draft
        let loaded =
          Eio_unix.run_in_systhread (fun () ->
            match Attachment_store.get_meta store ~id:attachment_id with
-           | Error err ->
-             Error
-               (json_error ~status:`Service_unavailable ~code:"draft_unavailable"
-                  (Attachment_store.get_error_to_string err))
+           | Error _ -> Error transfer_storage_unavailable
            | Ok None ->
              Error
                (json_error ~status:`Not_found ~code:"attachment_not_found"
@@ -887,10 +900,7 @@ let import_draft
                      "attachment not found")
               | Attachment_store.Durable ->
                 (match Attachment_store.get_bytes store ~id:attachment_id with
-                 | Error err ->
-                   Error
-                     (json_error ~status:`Service_unavailable ~code:"draft_unavailable"
-                        (Attachment_store.get_error_to_string err))
+                 | Error _ -> Error transfer_storage_unavailable
                  | Ok None ->
                    Error
                      (json_error ~status:`Not_found ~code:"attachment_not_found"
@@ -952,11 +962,7 @@ let import_draft
                          ~code:"unsupported_import_format"
                          "PDF text uses builtin reader")
                   | Error (Document_renderer.Text_refused refusal) ->
-                    Error
-                      (json_error ~status:(`Code 422) ~code:"document_refused"
-                         ~extra:
-                           [ "refusal", Document_renderer.refusal_to_json refusal ]
-                         (renderer_refusal_message refusal))
+                    Error (renderer_refusal_response refusal)
                   | Error (Document_renderer.Text_unavailable unavailable) ->
                     Error (renderer_unavailable_response unavailable))
              in
@@ -1011,13 +1017,13 @@ let import_draft
                             Published_artifact_store.publish ~base_path
                               ~author:actor pub_req
                           with
-                          | Error err -> Error (artifact_error_response err)
+                          | Error err -> Error (transfer_artifact_error_response err)
                           | Ok (art, pub_rev) ->
                             (match
                                Store.open_draft ~is_keeper ~base_path ~actor
                                  ~artifact_id:art.id ~revision:pub_rev.revision ()
                              with
-                             | Error err -> Error (open_error_response err)
+                             | Error err -> Error (transfer_open_error_response err)
                              | Ok view -> Ok (art, pub_rev, view)))
                       in
                       (match created with

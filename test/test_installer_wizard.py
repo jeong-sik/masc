@@ -327,13 +327,16 @@ print(os.environ['CURL_STATUS'], end='')
 from pathlib import Path
 base=Path(sys.argv[sys.argv.index('--base-path')+1])
 with Path(''' + repr(str(calls)) + ''').open('a') as stream:
- stream.write(json.dumps([sys.argv[1],str(base)])+'\\n')
+ stream.write(json.dumps(['mode' if '--account-mode-only' in sys.argv else sys.argv[1],str(base)])+'\\n')
 if sys.argv[1]=='setup-preflight':
  old=base/'.masc/config/keepers/imp.toml'
  print(json.dumps(dict(status='needs_attention' if old.exists() else 'ready',read_only=True,
   scope='keeper_goal_state_schema',issues=[dict(path=str(old),detail='old state')] if old.exists() else [])))
  sys.exit(1 if old.exists() else 0)
 assert sys.argv[1]=='init'
+if '--account-mode-only' in sys.argv:
+ print('account_installation')
+ sys.exit(0)
 config=base/'.masc/config';config.mkdir(parents=True,exist_ok=True)
 (config/'runtime.toml').write_text('[runtime]\\n')
 print('init complete')
@@ -355,7 +358,7 @@ print('init complete')
             import json
             observed = [json.loads(line) for line in calls.read_text().splitlines()]
             self.assertEqual(observed,[['setup-preflight',str(base.resolve())],
-                                       ['setup-preflight',str(chosen)],['init',str(chosen)]])
+                                       ['setup-preflight',str(chosen)],['mode',str(chosen)],['init',str(chosen)]])
             self.assertEqual((state.read_bytes(),state.stat().st_ino,state.stat().st_mtime_ns),before)
             self.assertFalse((base/'.masc/config/runtime.toml').exists())
             self.assertTrue((chosen/'.masc/config/runtime.toml').exists())

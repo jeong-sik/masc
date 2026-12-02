@@ -260,7 +260,8 @@ let account_installation_line ~base_path =
   Printf.sprintf
     "%s asks for Multi_account, so a boot of this workspace runs the account server or \
      stops. Configure a GitHub or Google login client and its HTTPS callback in this file. \
-     While no server runs, masc auth bootstrap --base-path %s --external-store PATH takes \
+     Set MASC_HTTP_BASE_URL to its public HTTPS origin. While no server runs, \
+     masc auth bootstrap --base-path %s --external-store PATH takes \
      a new file outside the workspace and issues the first Admin invitation. The invited \
      person signs in to claim it. masc restart starts or replaces the activated account \
      server (docs/guides/account-server-setup.md)"

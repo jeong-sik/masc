@@ -1,5 +1,40 @@
 ## [Unreleased]
 
+## [0.83.23] - 2026-12-02
+
+### Added
+
+- Parse canonical workspace `<img src>` paths (`/api/v1/attachments/att_<64hex>`, `/api/v1/media/<64hex>`, `/api/v1/media/att_<64hex>`, and relative `api/v1/...` forms) in TUI `Html_doc` using strict character validation with fail-closed rejection of external/traversal URLs, and emit `Cell_grid` inline image anchors (#56345).
+- Render HTML artifact workspace `<img src>` images inline in TUI Knowledge -> Artifacts through `Document_graphics` (Kitty `?format=png`, iTerm2 OSC 1337, and Unicode half-block fallback) with fail-closed retained-path transport validation and trailing-revision scroll occlusion (#56346).
+
+### Changed
+
+- Open Keeper runtime diagnostics from the existing Status popover in Keeper Chat instead of a full-width panel that reopened on every waiting item; the detail stays closed until the operator opens it, while health, waiting and approval warnings remain in the header (#56330).
+- Deliver the Goal list and the goals-awaiting-proof notice to Agent Core Keepers as System observations again. Since #54350 the Goal list rode an unmarked User message at the end of every request, and repeated assistant text within a turn rose from 2/14,894 to 2,479/24,644 turns (#56322). The request-part RFC now records this exception to its split by author (#56339).
+- Align TUI RBAC and Account overlay messages with host-runtime / local-operator phrasing across Korean and English (`lib/masc_tui/core/rbac.ml`, `overlay_account.ml`, `overlays.ml`) (#56355).
+- Carry Anthropic context source positions through typed message lowering (#56371).
+
+### Fixed
+
+- Discord reactions whose emoji name is blank are refused when the gateway payload is read, as a missing name already was, instead of failing later at the passive receipt write and counting as a record failure. The channel-name lookup behind a triggered Discord message now runs under the request window; without the clock it waited for Discord's answer without limit on the ordered dispatch worker (#56342).
+- TUI: when a reply, a resize or a new epoch closes a text field the operator is typing in, the letters that follow no longer reach hotkeys such as `W`, `Y`, `N`, `D`, `i` and `m`. Typed keys and pastes are held until Esc, a click, or a pause in typing (#56349).
+- Dashboard Keeper Prompt tab now renders pre-capture past turn history from `/turn-records` when `/prompt-captures` is empty or 404 on older servers, adds expandable turn windows (`60 -> 180 -> 500`), restores pre-capture block lists, complete digest diffs (`added`/`removed`/`changed`), and provider `system_prompt` parts, and sorts `KeeperDebugCompanion` turns newest-timestamp-first across trace resets (#56350).
+- Gate unbridged Wiki attachment uploads (`POST /api/v1/attachments`) in Multi-Account Admin sessions, skip `/meta` attachment probes on shared-source sessions (`readsSharedSource=true`), and guard direct `KeeperPromptTab` mounts outside host-local sessions so zero speculative 404 requests are fired (#56354).
+- Hide unserved host-only routes (`/runtime/prompts` and non-bridged Keeper tabs) from Multi-Account navigation and Command Palette while replacing `SINGLE-USER ONLY` / `싱글유저` user-facing labels with clear bilingual host-runtime and capability copy (#56354).
+- Keep the latest provider login receipt when an older Dashboard refresh finishes late. (#56363)
+- Parse the attachment size query parameter when choosing Markdown thumbnails, preserving explicit sizes and the source URL for the lightbox (#56367).
+- Dashboard Keeper Prompt tab now retains the previously loaded turn window and retryable load-more control when expanding `limit` fails, surfaces `/turn-records` fetch failures instead of rendering an empty-state banner, and defensively resets local view state when `keeperName` changes on a mounted `KeeperPromptView` (#56368).
+- Local builds and installs pair modified checkouts' server and Dashboard using the shared `lib/build_commit/probe-commit.sh` source identity, and `/health` validates the same source identity. (#56369)
+
+### Performance
+
+- The TUI re-reads `/api/v1/models/metrics` only on `model_metrics` notices, not on `telemetry`, `attribution` or `runtime_observables`. An idle Pulse view read it 250 times (28.69 MB) in one measured minute, while 76 `model_metrics` notices arrived (#56340).
+- Coalesce back-to-back Dashboard Observer SSE TCP chunks within one animation frame (`requestAnimationFrame` when visible, `queueMicrotask` when hidden) into a single batched `ResourceCache` topic invalidation and listener flush, while synchronously flushing on clean EOF and cancelling pending flushes on stream stop, abort, or session epoch change (#56343).
+
+### Internal
+
+- Add full Dashboard and TUI Wave 1–3 RBAC matrix tests verifying zero speculative 401/403/404 requests and zero legacy `SINGLE-USER ONLY` / `싱글유저` UI strings across all session modes and roles (#56355).
+
 ## [0.83.22] - 2026-12-02
 
 ### Fresh state required

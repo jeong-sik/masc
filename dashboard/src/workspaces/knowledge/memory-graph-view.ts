@@ -826,13 +826,18 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const searchMatches = useMemo(() => {
     const q = nodeQuery.trim().toLowerCase()
     if (!q) return [] as GraphNodeBox[]
-    return activeGraphLayout.nodes.filter((n) =>
-      n.fullClaim.toLowerCase().includes(q)
-      || n.category.toLowerCase().includes(q)
-      || n.tag.toLowerCase().includes(q)
-      || n.rawId.toLowerCase().includes(q),
-    )
-  }, [activeGraphLayout.nodes, nodeQuery])
+    const matches: GraphNodeBox[] = []
+    for (const { id } of activeSourceLayout.nodes) {
+      const node = nodeById.get(id)
+      if (node && (
+        node.fullClaim.toLowerCase().includes(q)
+        || node.category.toLowerCase().includes(q)
+        || node.tag.toLowerCase().includes(q)
+        || node.rawId.toLowerCase().includes(q)
+      )) matches.push(node)
+    }
+    return matches
+  }, [activeSourceLayout.nodes, nodeById, nodeQuery])
 
   const searchMatchIds = useMemo(
     () => (searchMatches.length > 0 ? new Set(searchMatches.map((n) => n.id)) : null),

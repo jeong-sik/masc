@@ -17,6 +17,13 @@ type add_task_success =
   ; goal_id : string option
   }
 
+type backlog_failure =
+  | Backlog_lock_failed of Masc_domain.masc_error
+  | Backlog_unreadable of string
+  | Workspace_not_initialized
+
+val backlog_failure_to_string : backlog_failure -> string
+
 type add_task_error =
   | Goal_source_unavailable of Goal_store_unavailable.t
       (** The goal store this build cannot read, as its own value. *)
@@ -27,7 +34,7 @@ type add_task_error =
       (** Duplicate rows or a whitespace alias prevent identifying the Goal. *)
   | Goal_closed of string
       (** A completed or dropped Goal cannot receive new work. *)
-  | Backlog_read_failed of Masc_domain.masc_error
+  | Backlog_read_failed of backlog_failure
   | Goal_link_write_failed of string
   | Backlog_write_failed of string
   | Unexpected_error of string
@@ -49,7 +56,7 @@ type batch_add_tasks_error =
   | Batch_unknown_goal of string
   | Batch_ambiguous_goal of string
   | Batch_goal_closed of string
-  | Batch_backlog_read_failed of Masc_domain.masc_error
+  | Batch_backlog_read_failed of backlog_failure
   | Batch_goal_link_write_failed of string
   | Batch_backlog_write_failed of string
   | Batch_unexpected_error of string

@@ -203,36 +203,66 @@ let test_workspace_task_create_inner_error_preservation () =
     Masc_domain.System
       (Masc_domain.System_error.LockContention { key = "backlog"; attempts = 50 })
   in
-  let storage_err =
-    Masc_domain.System
-      (Masc_domain.System_error.StorageUnavailable
-         { store = "backlog"; detail = "corrupt primary" })
+  let backlog_lock_err =
+    Workspace_task_create.Backlog_read_failed
+      (Workspace_task_create.Backlog_lock_failed lock_err)
   in
-  let backlog_err = Workspace_task_create.Backlog_read_failed storage_err in
+  let backlog_unreadable_err =
+    Workspace_task_create.Backlog_read_failed
+      (Workspace_task_create.Backlog_unreadable "corrupt json")
+  in
+  let backlog_uninit_err =
+    Workspace_task_create.Backlog_read_failed
+      Workspace_task_create.Workspace_not_initialized
+  in
   let goal_lock_err = Workspace_task_create.Goal_lock_failed lock_err in
-  let batch_backlog_err = Workspace_task_create.Batch_backlog_read_failed storage_err in
+  let batch_backlog_lock_err =
+    Workspace_task_create.Batch_backlog_read_failed
+      (Workspace_task_create.Backlog_lock_failed lock_err)
+  in
+  let batch_backlog_unreadable_err =
+    Workspace_task_create.Batch_backlog_read_failed
+      (Workspace_task_create.Backlog_unreadable "corrupt json")
+  in
+  let batch_backlog_uninit_err =
+    Workspace_task_create.Batch_backlog_read_failed
+      Workspace_task_create.Workspace_not_initialized
+  in
   let batch_goal_lock_err = Workspace_task_create.Batch_goal_lock_failed lock_err in
-  (match backlog_err with
+  (match backlog_lock_err with
    | Workspace_task_create.Backlog_read_failed
-       (Masc_domain.System
-          (Masc_domain.System_error.StorageUnavailable { store = "backlog"; detail = "corrupt primary" })) ->
+       (Workspace_task_create.Backlog_lock_failed
+          (Masc_domain.System
+             (Masc_domain.System_error.LockContention { key = "backlog"; attempts = 50 }))) ->
      ()
-   | _ -> fail "Backlog_read_failed must preserve typed inner Masc_domain.masc_error");
+   | _ -> fail "Backlog_read_failed (Backlog_lock_failed _) must preserve typed inner Masc_domain.masc_error");
   (match goal_lock_err with
    | Workspace_task_create.Goal_lock_failed
        (Masc_domain.System
           (Masc_domain.System_error.LockContention { key = "backlog"; attempts = 50 })) ->
      ()
    | _ -> fail "Goal_lock_failed must preserve typed inner Masc_domain.masc_error");
-  check string "add_task Backlog_read_failed string rendering"
-    ("Error: " ^ Masc_domain.masc_error_to_string storage_err)
-    (Workspace_task_create.add_task_error_to_string backlog_err);
+  check string "add_task Backlog_read_failed Workspace_not_initialized string rendering"
+    "Error: workspace is not initialized"
+    (Workspace_task_create.add_task_error_to_string backlog_uninit_err);
+  check string "add_task Backlog_read_failed Backlog_unreadable string rendering"
+    "Error: corrupt json"
+    (Workspace_task_create.add_task_error_to_string backlog_unreadable_err);
+  check string "add_task Backlog_read_failed Backlog_lock_failed string rendering"
+    ("Error: " ^ Masc_domain.masc_error_to_string lock_err)
+    (Workspace_task_create.add_task_error_to_string backlog_lock_err);
   check string "add_task Goal_lock_failed string rendering"
     ("Goal store lock failed: " ^ Masc_domain.masc_error_to_string lock_err)
     (Workspace_task_create.add_task_error_to_string goal_lock_err);
-  check string "batch Backlog_read_failed string rendering"
-    ("Error adding batch tasks: " ^ Masc_domain.masc_error_to_string storage_err)
-    (Workspace_task_create.batch_add_tasks_error_to_string batch_backlog_err);
+  check string "batch Backlog_read_failed Backlog_unreadable string rendering"
+    "Error adding batch tasks: corrupt json"
+    (Workspace_task_create.batch_add_tasks_error_to_string batch_backlog_unreadable_err);
+  check string "batch Backlog_read_failed Workspace_not_initialized string rendering"
+    "Error adding batch tasks: workspace is not initialized"
+    (Workspace_task_create.batch_add_tasks_error_to_string batch_backlog_uninit_err);
+  check string "batch Backlog_read_failed Backlog_lock_failed string rendering"
+    ("Error adding batch tasks: " ^ Masc_domain.masc_error_to_string lock_err)
+    (Workspace_task_create.batch_add_tasks_error_to_string batch_backlog_lock_err);
   check string "batch Goal_lock_failed string rendering"
     ("Goal store lock failed: " ^ Masc_domain.masc_error_to_string lock_err)
     (Workspace_task_create.batch_add_tasks_error_to_string batch_goal_lock_err)

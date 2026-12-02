@@ -787,7 +787,9 @@ let test_post_asks_needs_an_initialized_workspace () =
     let response = post_ask ~router ~token (ask_body ()) in
     check_status "uninitialized workspace returns 500" 500 response;
     check string "store unavailable code" "ask_store_unavailable"
-      (error_code_of_response response))
+      (error_code_of_response response);
+    check string "uninitialized workspace error" "Error: workspace is not initialized"
+      (error_message_of_response response))
 ;;
 
 let () =

@@ -1695,6 +1695,10 @@ describe('workspaces/work', () => {
               task_title: 'Standalone fix',
               submitted_by: 'sangsu',
               created_at: '2026-11-25T01:00:00Z',
+              completion_contract: ['Replay the corrected handoff'],
+              required_artifacts: ['handoff-log.txt'],
+              submitted_evidence: ['artifact:captured-handoff'],
+              evidence_projection_error: null,
               review_observation: { state: 'rejected', detail: 'Missing regression test', actor: 'code-reviewer' },
             },
           ],
@@ -1743,6 +1747,10 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('검증 이력 12건 중 1건 표시')
     expect(container.textContent).toContain('rejected')
     expect(container.textContent).toContain('Missing regression test')
+    const submission = container.querySelector('[aria-label="태스크 검증 판정"]')!
+    expect(submission.textContent).toContain('Replay the corrected handoff')
+    expect(submission.textContent).toContain('handoff-log.txt')
+    expect(submission.textContent).toContain('artifact:captured-handoff')
 
     await pickTasksFilter('schedules')
 

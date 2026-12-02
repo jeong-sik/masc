@@ -8,6 +8,7 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 - Wire `pruneSchedules` into the Work Schedules tab with Admin capability and shared-source gating, replace single-user-only phrasing with host/capability copy, and remove the unused `dashboard.ts` barrel plus 11 dead dashboard API modules tracked in #56181 (#56360).
 - Mount an on-demand Pulse Server Observability Diagnostics disclosure for the 5 bridged bootstrap/execution/telemetry surfaces, remove the remaining 6 unreached #56181 dashboard API modules together with their 6 uncalled HTTP routes, and clear all #56181 entries from `check-unreached-modules.mjs` (#56361).
 - Delegate shared pending-turn labels in `Drafts.tx_state_label` to `Masc_tui_ui.Composer.pending_tx_label` as the single source of truth (#56396).
+- Admitting one new Keeper event now retains existing queue entries and their ordering without rebuilding every selection. (#56434)
 
 ### Fixed
 
@@ -30,6 +31,8 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 - The glossary Lane entry now matches `Standalone_lane.t`: the closed type has seven constructors, not six. `Workspace_memory_curator` (added by #54088) is listed, with its `None` `lane_of_standalone` mapping and the `keeps_run_records` = false note shared with `Librarian_memory` (#56453).
 - Notify TUI observers when rows age out of the 24-hour model metrics window, even when no new metrics are written (#56446).
 - The signed-in account event stream now reports its workspace instance and replay outcome. Reconnecting dashboards resume missed events from the same workspace and refresh after a workspace replacement or a replay gap (#56429).
+- Keeper chat keeps queue actions readable beside long requests and wraps their group onto the next line in narrow panes (#56391).
+- Keeper status details on narrow and short screens keep the final diagnostic row reachable, chat composers let queued actions scroll into view, and the status control describes approval warnings (#56394).
 
 ### Added
 
@@ -40,6 +43,7 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 - Add Dashboard collaborative draft export (`DOCX`, `PPTX`, `PDF`, `XLSX`, `HWPX`) and document import UI (`artifact-drafts.ts`, `unified-doc-editor.ts`, `artifacts-tab.ts`), and gate Knowledge Artifacts check/draft/import actions on `canUseSingleUserTokenAdmin` to eliminate 404 requests on multi-account and shared-source sessions (#56364).
 - Add lazy-loaded `@rhwp/editor@0.9.1` HWP/HWPX editing modal (`0 B` initial bundle delta) and gate `DocumentPreviewCard`/`DocumentPageViewerModal` against `/rendition` 404 requests when reading shared sources (#56365).
 - Dashboard Board post detail now draws typed `attachments` entries of kind `youtube` (shared `YoutubeEmbedCard` behind the strict URL parser — nothing is requested from YouTube before play, and a URL the parser rejects stays a link card) and `video` (`<video controls playsInline>` with `preload="none"` for URL sources, stored bytes loaded on request like audio, no waveform for video), while `masc_board_post.toml`'s dashboard description names both kinds and multi-account installations keep the cannot-play note (#56380).
+- Coding evaluation reports show Keeper input and output tokens per solved episode together with coverage across successful and failed runs. (#56435)
 
 ## [0.83.23] - 2026-12-02
 

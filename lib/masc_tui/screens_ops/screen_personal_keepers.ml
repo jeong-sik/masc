@@ -629,7 +629,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   if Rect.is_empty rect then ()
   else
     let theme = Ops_common.theme_of_model model in
-    match Rbac.decide model.auth_session Rbac.Multi_account_own_keeper with
+    match Rbac.decide model.auth_session Rbac.Manage_own_keeper with
     | Rbac.Denied reason ->
         Masc_tui_screens_core.Render_util.draw_locked_panel grid ~cache ~rect
           ~theme ~model

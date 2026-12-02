@@ -2,6 +2,7 @@
 
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { html } from 'htm/preact'
+import { useState } from 'preact/hooks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOCUMENT_FORMAT_WIRE_MIME, type AttachmentRef } from '../../api/attachments'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
@@ -106,6 +107,35 @@ describe('HwpEditorModal pure helpers', () => {
 })
 
 describe('<HwpEditorModal>', () => {
+  it('does not upload an export fulfilled as the session closes the modal', async () => {
+    let finishExport!: (bytes: Uint8Array) => void
+    createEditorMock.mockResolvedValue(makeMockEditor({
+      exportHwpx: vi.fn(() => new Promise<Uint8Array>((resolve) => { finishExport = resolve })),
+    }))
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      if (init?.method === 'POST') return new Response(null, { status: 503 })
+      return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]))
+    })
+    const attachment = makeHwpAttachment()
+    function Host() {
+      const [open, setOpen] = useState(true)
+      return open ? html`
+        <${HwpEditorModal} attachment=${attachment}
+          studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
+          onClose=${() => setOpen(false)}
+          fetchImpl=${fetchMock}
+        />
+      ` : null
+    }
+    const view = render(html`<${Host} />`)
+    await waitFor(() => expect(view.getByTestId('hwp-editor-save-btn').hasAttribute('disabled')).toBe(false))
+    fireEvent.click(view.getByTestId('hwp-editor-save-btn'))
+    finishExport(new Uint8Array([0x50, 0x4b, 0x03, 0x04]))
+    bumpSessionEpoch()
+    await waitFor(() => expect(view.queryByTestId('hwp-editor-dialog')).toBeNull())
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+  })
+
   it('loads HWPX via @rhwp/editor, saves as a new attachment (original untouched), calls notifySaved, posts to board origin, and supports download & ID copy', async () => {
     const mockEditor = makeMockEditor()
     createEditorMock.mockResolvedValue(mockEditor)
@@ -381,7 +411,7 @@ describe('<HwpEditorModal>', () => {
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 
-  it('blocks Escape, backdrop click, and Close button while saving is in flight, while keeping sessionEpoch switch closing cleanly', async () => {
+  it('blocks Escape, backdrop click, and Close button while saving is in flight', async () => {
     let resolveExport!: (bytes: Uint8Array) => void
     const mockEditor = makeMockEditor({
       exportHwpx: vi.fn(
@@ -458,10 +488,6 @@ describe('<HwpEditorModal>', () => {
     fireEvent.click(closeBtn)
     expect(onClose).not.toHaveBeenCalled()
 
-    // Account/workspace switch via sessionEpoch still closes cleanly even mid-save
-    bumpSessionEpoch()
-    expect(onClose).toHaveBeenCalledTimes(1)
-
     // Complete save -> close controls re-enable and work again
     resolveExport(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02]))
     await waitFor(() => {
@@ -470,9 +496,9 @@ describe('<HwpEditorModal>', () => {
     })
 
     fireEvent.keyDown(window, { key: 'Escape' })
-    expect(onClose).toHaveBeenCalledTimes(2)
+    expect(onClose).toHaveBeenCalledTimes(1)
     fireEvent.click(view.getByTestId('hwp-editor-overlay'))
-    expect(onClose).toHaveBeenCalledTimes(3)
+    expect(onClose).toHaveBeenCalledTimes(2)
   })
 })
 

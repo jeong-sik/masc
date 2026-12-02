@@ -626,39 +626,101 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
-  it('keeps a new workspace turn away from the previous listing until its full read arrives', async () => {
+  it.each([false, true])('settles the Steer control read before submitting (workspace replaced: %s)', async replaced => {
     let workspace = 'old'
     let release!: () => void
     const full = new Promise<void>(resolve => { release = resolve })
     const requests: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const writes: Record<string, unknown>[] = []
+    const alpha = makeRosterKeeper({ name: 'alpha', chat_control_token: null })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
       if (url.pathname === '/api/v1/gate/keepers') {
         requests.push('listing')
         if (workspace === 'new') await full
-        return Response.json({ observer_instance_id: workspace, keepers: [makeRosterKeeper({ name: 'alpha' })] })
+        return Response.json({ observer_instance_id: workspace, keepers: [alpha] })
       }
-      requests.push('turns')
-      return Response.json({ observer_instance_id: workspace, keepers: [
-        { keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: workspace },
-      ] })
+      if (url.pathname === '/api/v1/keepers/turns') {
+        requests.push('turns')
+        return Response.json({ observer_instance_id: workspace, keepers: [
+          { keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: workspace === 'new' ? 'new-token' : null },
+        ] })
+      }
+      if (init?.method === 'POST') {
+        writes.push(JSON.parse(String(init.body)))
+        return new Response(`data: ${JSON.stringify(runFinished())}\n\n`, { headers: { 'Content-Type': 'text/event-stream' } })
+      }
+      if (url.pathname.endsWith('/chat/operations')) return Response.json(queuedOperations())
+      return Response.json({ messages: [], rows: [], has_more: false, next_cursor: null })
     }))
     await loadKeeperRoster('manual')
-    workspace = 'new'
-    expect(await fetchKeeperControlToken('alpha')).toBeNull()
+    const view = render(html`<${KeeperChatTab} keeper=${alpha} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
     requests.length = 0
-    const read = loadKeeperRosterSource('turns', 'manual')
+    if (replaced) workspace = 'new'
+    fireEvent.input(input, { target: { value: 'intent from old workspace' } })
+    fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
     try {
-      await waitFor(() => expect(requests).toEqual(['turns', 'listing']))
-      expect(readKeeperRosterSources().turns.kind).not.toBe('value')
-      release()
-      await read
-      const { roster, turns } = readKeeperRosterSources()
-      expect(roster.kind === 'value' && roster.data.observerInstance).toBe('new')
-      expect(turns.kind === 'value' && turns.data.get('alpha')?.chat_control_token).toBe('new')
+      if (replaced) {
+        await waitFor(() => expect(requests).toEqual(['turns', 'listing']))
+        expect(readKeeperRosterSources().turns.kind).not.toBe('value')
+        release()
+        await view.findByText('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
+        const { roster, turns } = readKeeperRosterSources()
+        expect(roster.kind === 'value' && roster.data.observerInstance).toBe('new')
+        expect(turns.kind === 'value' && turns.data.get('alpha')?.chat_control_token).toBe('new-token')
+        expect(writes).toEqual([])
+        expect(input.value).toBe('intent from old workspace')
+        expect(requests).toEqual(['turns', 'listing'])
+      } else {
+        await waitFor(() => expect(writes).toHaveLength(1))
+        expect(writes[0]!.admission_intent).toBeUndefined()
+        expect(requests).toEqual(['turns'])
+      }
     } finally {
       release()
     }
+  })
+
+  it.each([null, 'scoped'])('binds Steer to its initial listing with turns instance %s', async instance => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      ...(instance ? { observer_instance_id: instance } : {}),
+      keepers: [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: 'token' }],
+    })))
+    const token = await fetchKeeperControlToken('alpha')
+    expect(token).toEqual(instance ? { ok: false, error: 'workspace_unconfirmed' } : { ok: true, value: 'token' })
+  })
+
+  it('settles the newest workspace observed while the replacement listing is still pending', async () => {
+    let workspace = 'A'
+    let release!: () => void
+    const secondListing = new Promise<void>(resolve => { release = resolve })
+    const requests: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const listing = new URL(String(input), 'http://localhost').pathname === '/api/v1/gate/keepers'
+      const instance = workspace
+      requests.push((listing ? 'listing ' : 'turns ') + instance)
+      if (listing && instance === 'B') await secondListing
+      return Response.json({ observer_instance_id: instance, keepers: listing
+        ? [makeRosterKeeper({ name: 'alpha', runtime_id: instance })]
+        : [{ keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: instance }] })
+    }))
+    await loadKeeperRoster('manual')
+    workspace = 'B'
+    const recovering = loadKeeperRosterSource('turns', 'manual')
+    try {
+      await waitFor(() => expect(requests).toContain('listing B'))
+      workspace = 'C'
+      await loadKeeperRosterSource('turns', 'manual')
+      expect(readKeeperRosterSources().roster.kind).not.toBe('value')
+    } finally {
+      release()
+      await recovering
+    }
+    const { roster, turns } = readKeeperRosterSources()
+    expect(roster.kind === 'value' && roster.data.observerInstance).toBe('C')
+    expect(turns.kind === 'value' && turns.data.get('alpha')?.chat_control_token).toBe('C')
+    expect(requests).toEqual(['listing A', 'turns A', 'turns B', 'listing B', 'turns C', 'listing C'])
   })
 
   it('drops a previous workspace roster when a concurrent refresh fails', async () => {

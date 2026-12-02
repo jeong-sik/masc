@@ -523,8 +523,8 @@ function displacedKeeperSource(listing?: Observed<KeeperListing>, turns?: Observ
   const active = turns.data
   if (!listed.observerInstance || !active.observerInstance || listed.observerInstance === active.observerInstance) return null
   return listed.readOrder < active.readOrder
-    ? { source: 'listing' as const, expected: active.observerInstance }
-    : { source: 'turns' as const, expected: listed.observerInstance }
+    ? { source: 'listing' as const, expected: active.observerInstance, readOrder: active.readOrder }
+    : { source: 'turns' as const, expected: listed.observerInstance, readOrder: listed.readOrder }
 }
 
 function withinKeeperInstance<T extends { readonly observerInstance: string | null }>(
@@ -621,6 +621,24 @@ function fetchKeeperListing(reason: FetchReason, keeperName: string | null = nul
   }, { ttlMs: 10_000, topics: [key, 'keeper_row_changed'], reason, retainOnRetryableError: true })
 }
 
+async function settleKeeperRoster(epoch: number): Promise<KeeperRosterRead> {
+  let recoveredThrough = 0
+  while (isEpochCurrent(epoch)) {
+    const displaced = displacedKeeperSource(resourceCache.peek(keeperRosterSources.listing),
+      resourceCache.peek(keeperRosterSources.turns))
+    if (!displaced || displaced.readOrder <= recoveredThrough) break
+    recoveredThrough = displaced.readOrder
+    resourceCache.clearKey(keeperRosterSources[displaced.source])
+    const replacement = displaced.source === 'listing'
+      ? await fetchKeeperListing('sse', null, displaced.expected)
+      : await loadKeeperTurns('sse', displaced.expected)
+    // A second replacement needs new evidence from the other source while
+    // this request was in flight. A failed read leaves the old answer retired.
+    if (replacement.kind !== 'value') break
+  }
+  return recoveredThrough === 0 ? 'settled' : 'scope_changed'
+}
+
 export async function loadKeeperRosterSource(
   source: KeeperRosterSource, reason: FetchReason, keeperName: string | null = null,
 ): Promise<KeeperRosterRead> {
@@ -638,25 +656,17 @@ export async function loadKeeperRosterSource(
 
   const listing = resourceCache.peek<KeeperListing>(key)
   const turns = resourceCache.peek<KeeperTurns>(keeperRosterSources.turns)
-  const displaced = displacedKeeperSource(listing, turns)
-  if (displaced) {
-    // Discard the older answer before trying again. The replacement read must
-    // belong to the observed workspace, including when another server answers.
-    resourceCache.clearKey(keeperRosterSources[displaced.source])
-    if (displaced.source === 'listing') await fetchKeeperListing('sse', null, displaced.expected)
-    else await loadKeeperTurns('sse', displaced.expected)
-    return 'scope_changed'
-  }
   if (source === 'listing' && result === listing && previous?.kind === 'value' && listing?.kind === 'value'
-    && !sameKeeperListingScope(previous.data, listing.data)
+    && !sameKeeperListingScope(previous.data, listing.data) && !displacedKeeperSource(listing, turns)
     && (turns?.kind !== 'value' || !listing.data.observerInstance
       || previous.data.hasCandleProjection !== listing.data.hasCandleProjection
       || turns.data.observerInstance !== listing.data.observerInstance)) {
     resourceCache.clearKey(keeperRosterSources.turns)
     await loadKeeperTurns('sse', listing.data.observerInstance ?? undefined)
+    await settleKeeperRoster(epoch)
     return 'scope_changed'
   }
-  return 'settled'
+  return settleKeeperRoster(epoch)
 }
 
 export async function loadKeeperRoster(reason: FetchReason = 'mount'): Promise<void> {
@@ -667,12 +677,19 @@ export async function loadKeeperRoster(reason: FetchReason = 'mount'): Promise<v
   await Promise.all([loadKeeperRosterSource('listing', reason), loadKeeperRosterSource('turns', reason)])
 }
 
-export async function fetchKeeperControlToken(keeperName: string): Promise<string | null> {
+export async function fetchKeeperControlToken(keeperName: string): Promise<Result<string | null, 'workspace_unconfirmed'>> {
+  const epoch = currentSessionEpoch()
   const expected = listingInstance.peek()
-  const turns = await loadKeeperTurns('manual')
-  if (turns.kind !== 'value' || listingInstance.peek() !== expected
-    || (expected !== undefined && expected !== turns.data.observerInstance)) return null
-  return turns.data.rows.get(keeperName)?.chat_control_token ?? null
+  const outcome = await loadKeeperRosterSource('turns', 'manual')
+  if (outcome === 'scope_changed' || !isEpochCurrent(epoch) || listingInstance.peek() !== expected) {
+    return err('workspace_unconfirmed')
+  }
+  const turns = resourceCache.peek<KeeperTurns>(keeperRosterSources.turns)
+  if (turns?.kind !== 'value') return ok(null)
+  // A scoped token belongs to the listing the operator acted on. Older
+  // servers can supply an unscoped token before the first listing is read.
+  if (turns.data.observerInstance !== (expected ?? null)) return err('workspace_unconfirmed')
+  return ok(turns.data.rows.get(keeperName)?.chat_control_token ?? null)
 }
 
 export function decodeToolApprovalModes(raw: unknown): KeeperToolApprovalModesData {

@@ -17,8 +17,6 @@
     @since 0.138.0 — control character sanitization added
     @since 0.139.0 — UTF-8 validation delegated to the Stdlib decoder *)
 
-let replacement = "\xEF\xBF\xBD" (* U+FFFD *)
-
 (** True for ASCII control characters that break prompt formatting.
     LF (0x0A), CR (0x0D), TAB (0x09) are kept — prompts rely on them.
     All disallowed control characters are single-byte ASCII (< 0x80). *)
@@ -42,36 +40,45 @@ let rec next_replacement ~replace_controls s i =
       else i
 ;;
 
-let rewrite ~replace_controls s =
+(* Consume adjacent replacements directly. A clean scalar starts the next
+   contiguous byte span to copy. *)
+let rewrite_from ~replace_controls s first =
   let len = String.length s in
-  let first = next_replacement ~replace_controls s 0 in
-  if first = len then s
-  else
-    let buf = Buffer.create len in
-    let rec copy start stop =
-      Buffer.add_substring buf s start (stop - start);
-      if stop < len then (
-        let following =
-          if Char.code s.[stop] < 0x80 then (
-            Buffer.add_char buf ' ';
-            stop + 1)
-          else (
-            Buffer.add_string buf replacement;
-            stop + Uchar.utf_decode_length (String.get_utf_8_uchar s stop))
-        in
-        copy following (next_replacement ~replace_controls s following))
-    in
-    copy 0 first;
-    Buffer.contents buf
+  let buf = Buffer.create len in
+  if first > 0 then Buffer.add_substring buf s 0 first;
+  let rec copy i =
+    if i < len then (
+      let dec = String.get_utf_8_uchar s i in
+      let next = i + Uchar.utf_decode_length dec in
+      if not (Uchar.utf_decode_is_valid dec) then (
+        Buffer.add_utf_8_uchar buf Uchar.rep;
+        copy next)
+      else if replace_controls && is_disallowed_control (Uchar.to_int (Uchar.utf_decode_uchar dec))
+      then (
+        Buffer.add_char buf ' ';
+        copy next)
+      else (
+        let stop = next_replacement ~replace_controls s next in
+        if stop = i + 1 then Buffer.add_char buf s.[i]
+        else Buffer.add_substring buf s i (stop - i);
+        copy stop))
+  in
+  copy first;
+  Buffer.contents buf
 ;;
 
-let sanitize s = rewrite ~replace_controls:true s
+let sanitize s =
+  let first = next_replacement ~replace_controls:true s 0 in
+  if first = String.length s then s else rewrite_from ~replace_controls:true s first
+;;
 
 let repair_invalid_utf8 s =
-  if String.is_valid_utf_8 s then s else rewrite ~replace_controls:false s
+  if String.is_valid_utf_8 s then s else rewrite_from ~replace_controls:false s 0
 ;;
 
 (* === Inline tests === *)
+
+let[@warning "-32"] replacement = "\xEF\xBF\xBD" (* UTF-8 for U+FFFD *)
 
 (** Every sanitized output is, by construction, valid UTF-8. *)
 let[@warning "-32"] is_valid out = String.is_valid_utf_8 out

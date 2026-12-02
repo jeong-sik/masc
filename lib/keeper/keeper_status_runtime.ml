@@ -293,16 +293,13 @@ let keeper_health_state ~meta
 let keeper_next_action_path ~(health_state : keeper_health) ~quiet_reason =
   match health_state with
   | KH_offline -> Recover
-  (* Probe: read the latest runtime error first. The Failing phase says turns
-     are failing, not that a restart fixes them; a provider that refuses the
-     request refuses the restarted keeper too. The phase keeps probing on its
-     own: once turns and heartbeats are both healthy it returns to Running.
-     No failure count moves it anywhere else: [Turn_failed]'s [consecutive]
-     is an observation, and besides that recovery, only a stop or pause
-     request or the fiber's death leaves Failing
-     ([Keeper_state_machine.derive_phase]). A refusal that repeats every turn
-     keeps the keeper Failing. The ladder below would
-     answer Direct_message, and a message only queues one more turn behind the
+  (* Probe: read the latest runtime error first. A failure observation says
+     turns or heartbeats are failing, not that a restart fixes them; a
+     provider that refuses the request refuses the restarted keeper too. The
+     next successful turn removes the turn observation and recovered presence
+     removes the heartbeat one, so health returns on its own. A refusal that
+     repeats every turn keeps the observation. The ladder below would answer
+     Direct_message, and a message only queues one more turn behind the
      failing ones. A restart stays the operator's call: see
      [keeper_recoverable]. *)
   | KH_failing -> Probe

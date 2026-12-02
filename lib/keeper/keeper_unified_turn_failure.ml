@@ -138,3 +138,31 @@ let record_failure_observation
     count
     (Keeper_types_profile.short_preview error_text)
 ;;
+
+(* The chat lane's failed turn. Its lane names no failed candidate, so the
+   cause carries no runtime id. *)
+let record_chat_turn_failure
+      ~config
+      ~(meta : Keeper_meta_contract.keeper_meta)
+      ~deferred_runtime_lane
+      err
+  =
+  match
+    rest_of_turn_failure
+      ~now:(Time_compat.now ())
+      ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
+      ~route:(failure_route err)
+      ~err
+      deferred_runtime_lane
+  with
+  | Quota_rest _ | Seat_contention_rest _ -> ()
+  | Not_a_rest ->
+    let error_text = Agent_core.Error.to_string err in
+    record_failure_observation
+      ~config
+      ~meta
+      ~terminal_reason:(Keeper_turn_terminal.of_failure ~raw_error:error_text err)
+      ~err
+      ~error_text
+      ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate
+;;

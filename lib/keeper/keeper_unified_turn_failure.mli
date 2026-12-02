@@ -34,3 +34,14 @@ val record_failure_observation
     counts — there is no exemption and no per-class budget. This does not
     rewrite Keeper lifecycle: the phase machine derives visibility from the
     streak, and the next successful turn (or an operator clear) resets it. *)
+
+(** Record a failed chat-lane turn the way the autonomous lane records its
+    own: a provider rest leaves every observation as it was, and any other
+    failure goes through {!record_failure_observation}. The chat lane names
+    no failed candidate, so the cause carries no runtime id. *)
+val record_chat_turn_failure
+  :  config:Workspace.config
+  -> meta:Keeper_meta_contract.keeper_meta
+  -> deferred_runtime_lane:Keeper_turn_driver.deferred_runtime_lane option
+  -> Agent_core.Error.t
+  -> unit

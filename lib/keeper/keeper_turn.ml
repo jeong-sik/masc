@@ -951,26 +951,8 @@ let run_keeper_invocation_turn_admitted_inner
                    lane. Called after the turn's own commit, as the autonomous
                    lane does. *)
                 let record_turn_failure err =
-                  let e_str = Agent_core.Error.to_string err in
-                  match
-                    Keeper_unified_turn_failure.rest_of_turn_failure
-                      ~now:(Time_compat.now ())
-                      ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
-                      ~route:(Keeper_unified_turn_failure.failure_route err)
-                      ~err
-                      !deferred_lane
-                  with
-                  | Keeper_unified_turn_failure.Quota_rest _
-                  | Keeper_unified_turn_failure.Seat_contention_rest _ -> ()
-                  | Keeper_unified_turn_failure.Not_a_rest ->
-                    Keeper_unified_turn_failure.record_failure_observation
-                      ~config:ctx.config
-                      ~meta
-                      ~terminal_reason:(Keeper_turn_terminal.of_failure ~raw_error:e_str err)
-                      ~err
-                      ~error_text:e_str
-                      ~terminal_error_origin:
-                        Keeper_unified_turn_types.Terminal_error_not_from_a_candidate in
+                  Keeper_unified_turn_failure.record_chat_turn_failure
+                    ~config:ctx.config ~meta ~deferred_runtime_lane:!deferred_lane err in
                 (* A failed official-client Gate continuation cannot be
                    suspended again: its lane returns no checkpoint and its
                    session is no longer settled. The operation fails with the

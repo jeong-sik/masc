@@ -2,6 +2,8 @@
 
 ## [0.83.24] - 2026-12-02
 
+This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/masc/blob/v0.83.23/CHANGELOG.md#08323---2026-12-02). That version was tagged without a GitHub Release. Its changes include inline workspace images in the TUI and on-demand Keeper runtime diagnostics in the Dashboard. The counts below cover the additional v0.83.24 entries.
+
 ### Changed
 
 - Wire `pruneSchedules` into the Work Schedules tab with Admin capability and shared-source gating, replace single-user-only phrasing with host/capability copy, and remove the unused `dashboard.ts` barrel plus 11 dead dashboard API modules tracked in #56181 (#56360).

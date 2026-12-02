@@ -338,7 +338,7 @@ let evaluate_tier (availability : tier_availability) = function
       else Error "docker_legacy: daemon unreachable"
 
 let select_sandbox_tier ?(preferred_order = default_priority_order)
-    ?(isolation_floor = Floor_allow_legacy_container) ~availability () =
+    ?(isolation_floor = Floor_vm_or_remote) ~availability () =
   let floor_blocked = ref false in
   let rec loop acc_degraded acc_errors = function
     | [] ->

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -12,6 +12,7 @@ import {
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
 import { bumpSessionEpoch, currentSessionEpoch, resolveWorkspaceUrl, authSession, setSingleUserToken } from '../../core/auth'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
+import { shellToasts } from '../../shell/shell-state'
 import {
   DocumentPageViewerHost,
   DocumentPageViewerModal,
@@ -819,6 +820,20 @@ describe('<DocumentPageViewerModal> & <DocumentPageViewerHost>', () => {
 describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit', () => {
   const DEFAULT_AUTH_METHODS = Object.freeze({ google: false, github: false, dev_token: false })
 
+  function setLocalAdmin(token: string) {
+    setSingleUserToken(token)
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'admin',
+      canTokenAdmin: true,
+      canTokenRead: true,
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+    }
+  }
+
   it('skips /rendition (0x 404) when reading shared source and renders clean read-only card with download & copy buttons', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     authSession.value = {
@@ -1078,17 +1093,7 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
 
   it('catches unexpected rejections in handleImportToDraft and surfaces an error notice without unhandled rejection', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
-    setSingleUserToken('admin-tok')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    setLocalAdmin('admin-tok')
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = String(input)
       if (url.endsWith('/rendition')) {
@@ -1121,4 +1126,63 @@ describe('<DocumentPreviewCard> RBAC Zero-404, Import to Draft & Lazy HWP Edit',
     expect(importBtn.disabled).toBe(false)
     expect(importSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('discards a queued draft import when the admin session changes during lazy loading', async () => {
+    setLocalAdmin('first-admin-tok')
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }))
+    const draftsApi = await import('../../api/artifact-drafts')
+    const importSpy = vi
+      .spyOn(draftsApi, 'importDocumentToArtifactDraft')
+      .mockRejectedValue(new Error('queued draft import should be retired'))
+    const view = render(html`<${DocumentPreviewCard} attachment=${makeDocAttachment()} fetchImpl=${fetchMock} />`)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('dpv-import-draft-btn'))
+      setLocalAdmin('second-admin-tok')
+      await vi.dynamicImportSettled()
+    })
+
+    expect(importSpy).not.toHaveBeenCalled()
+    expect(view.queryByTestId('dpv-import-error')).toBeNull()
+    expect((view.getByTestId('dpv-import-draft-btn') as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it.each(['session', 'attachment'] as const)(
+    'keeps the successor draft import busy when its predecessor rejects after a %s change',
+    async (scope) => {
+      setLocalAdmin('first-admin-tok')
+      const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }))
+      let rejectPrevious!: (reason: Error) => void
+      let rejectCurrent!: (reason: Error) => void
+      const draftsApi = await import('../../api/artifact-drafts')
+      const importSpy = vi.spyOn(draftsApi, 'importDocumentToArtifactDraft')
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectPrevious = reject }))
+        .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectCurrent = reject }))
+      const view = render(html`<${DocumentPreviewCard} attachment=${makeDocAttachment()} fetchImpl=${fetchMock} />`)
+      const importButton = () => view.getByTestId('dpv-import-draft-btn') as HTMLButtonElement
+      fireEvent.click(importButton())
+      await waitFor(() => expect(importSpy).toHaveBeenCalledTimes(1))
+
+      if (scope === 'session') {
+        act(() => setLocalAdmin('second-admin-tok'))
+      } else {
+        const successor = makeDocAttachment({ attachment_id: 'att_successor', id: 'att_successor' })
+        view.rerender(html`<${DocumentPreviewCard} attachment=${successor} fetchImpl=${fetchMock} />`)
+      }
+      expect(importSpy.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+      expect(importButton().disabled).toBe(false)
+      fireEvent.click(importButton())
+      await waitFor(() => expect(importSpy).toHaveBeenCalledTimes(2))
+
+      const oldMessage = 'retired import rejected'
+      await act(async () => rejectPrevious(new Error(oldMessage)))
+      expect(importButton().disabled).toBe(true)
+      expect(view.queryByTestId('dpv-import-error')).toBeNull()
+      expect(shellToasts.peek().some((toast) => toast.message === oldMessage)).toBe(false)
+
+      await act(async () => rejectCurrent(new Error('current import rejected')))
+      expect(view.getByTestId('dpv-import-error').textContent).toContain('current import rejected')
+      expect(importButton().disabled).toBe(false)
+    },
+  )
 })

@@ -3213,6 +3213,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
                [
                  {
                    limit_id = None;
+                   source = None;
                    kind = Wire_runtime.Window_provider_label "credits";
                    role = Wire_runtime.Role_gates_model_calls;
                    utilization =
@@ -3227,6 +3228,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
                [
                  {
                    limit_id = None;
+                   source = None;
                    kind = Wire_runtime.Window_five_hour;
                    role = Wire_runtime.Role_gates_model_calls;
                    utilization = Wire_runtime.Util_percent 64;
@@ -28447,6 +28449,7 @@ let test_runtime_usability_partition_and_currency_summary () =
       utilization : Wire_runtime.usage_window =
     {
       limit_id = None;
+      source = None;
       kind;
       role;
       utilization;
@@ -28518,6 +28521,7 @@ let test_runtime_usability_partition_and_currency_summary () =
            [
              {
                limit_id = Some "included";
+               source = None;
                kind = Wire_runtime.Window_provider_label "included credit";
                role = Wire_runtime.Role_gates_model_calls;
                utilization =
@@ -28636,43 +28640,6 @@ let test_runtime_usability_partition_and_currency_summary () =
       media = None;
     }
   in
-  let metrics : Wire_runtime.runtime_metrics_snapshot =
-    {
-      state = Wire_runtime.Runtime_metrics_ready;
-      observed_at_unix = Some now_unix;
-      window_minutes = 1440;
-      attributed_entries = 15;
-      unattributed_entries = 0;
-      runtimes =
-        [
-          {
-            model_id = "openai.gpt5";
-            entry_count = 15;
-            success_count = 14;
-            error_count = 1;
-            avg_tok_per_sec = None;
-            p50_latency_ms = None;
-            p95_latency_ms = None;
-            total_input_tokens = None;
-            total_output_tokens = None;
-            total_cache_read_tokens = None;
-            total_cache_creation_tokens = None;
-            cached_input = None;
-            total_cost_usd = Some 1.25;
-            total_tool_calls = 0;
-            buckets = [];
-          };
-        ];
-      hourly_buckets = [];
-      fleet_cache_hit_pct = Observed.absent;
-      fleet_cost_usd = Observed.known ~observed_at:t0 1.25;
-      fleet_input_tokens = 0;
-      fleet_output_tokens = 0;
-      fleet_cache_read_tokens = 0;
-      fleet_cache_creation_tokens = 0;
-      fleet_tool_calls = 0;
-    }
-  in
   let refused_standing : Wire_runtime.runtime_standing =
     {
       quota_rest_cause = None;
@@ -28689,7 +28656,6 @@ let test_runtime_usability_partition_and_currency_summary () =
   let rt =
     Runtime_store.empty
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
-    |> Runtime_store.apply_runtime_metrics ~observed_at:t0 metrics
     |> Runtime_store.apply_runtime_standings [ ("anthropic_bad.sonnet", refused_standing) ]
   in
   let blocked = { acc_refused with scope = "account:1"; scope_id = "blocked" } in
@@ -28710,27 +28676,10 @@ let test_runtime_usability_partition_and_currency_summary () =
       { since_unix = now_unix; accounts = [ready_after_refresh; blocked_after_refresh] } in
   Alcotest.(check bool) "a sibling using the same provider stays ready" true
     (Runtime_store.account_usability ~now_unix scoped_store ready_after_refresh
-     = Runtime_store.Usable_api_unreported Runtime_store.Api_configured_no_balance_api);
+     = Runtime_store.Usable_api_unreported Runtime_store.Api_configured_unreported);
   Alcotest.(check bool) "separate usage refresh preserves the refused account by stable ID" true
     (Runtime_store.account_usability ~now_unix scoped_store blocked_after_refresh
      = Runtime_store.Unusable Runtime_store.Unusable_credential_refused);
-  let scoped_metrics =
-    { metrics with runtimes =
-        List.map (fun (row : Wire_runtime.model_metrics_row) ->
-          { row with model_id = shared.id }) metrics.runtimes
-        @ List.map (fun (row : Wire_runtime.model_metrics_row) ->
-            { row with model_id = "anthropic_bad.deleted_model"; entry_count = 9; total_cost_usd = Some 4.50 })
-          metrics.runtimes }
-  in
-  let scoped_store = scoped_store |> Runtime_store.apply_runtime_metrics ~observed_at:t0 scoped_metrics in
-  let calls account =
-    Option.map (fun (row : Runtime_store.scope_24h_metrics) -> row.calls)
-      (Runtime_store.scope_24h_metrics scoped_store account)
-  in
-  Alcotest.(check (option int)) "the blocked account owns only its mapped past calls"
-    (Some 15) (calls blocked_after_refresh);
-  Alcotest.(check (option int)) "its sibling excludes unmapped deleted runtime calls"
-    (Some 0) (calls ready_after_refresh);
   let up = Runtime_store.partition_accounts_by_usability ~now_unix rt in
   Alcotest.(check int) "3 usable credits/overage (openrouter, deepseek, claude_code)"
     3 (List.length up.usable_credits);
@@ -28740,10 +28689,10 @@ let test_runtime_usability_partition_and_currency_summary () =
     3 (List.length up.usable_api_ready);
   Alcotest.(check int) "3 unusable hidden by default (xai missing, kimi 100% + booster, anthropic_bad 401)"
     3 (List.length up.unusable);
-  Alcotest.(check bool) "openai_key is Api_configured_no_balance_api" true
+  Alcotest.(check bool) "openai_key is Api_configured_unreported" true
     (Runtime_store.account_usability ~now_unix rt acc_openai_key
      = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_configured_no_balance_api);
+         Runtime_store.Api_configured_unreported);
   Alcotest.(check bool) "local ollama with token is Api_local_runtime" true
     (Runtime_store.account_usability ~now_unix rt acc_ollama_local
      = Runtime_store.Usable_api_unreported Runtime_store.Api_local_runtime);
@@ -28766,13 +28715,6 @@ let test_runtime_usability_partition_and_currency_summary () =
   Alcotest.(check (list string)) "multi-currency credit totals (USD first, RMB->CNY; excludes kimi booster)"
     [ "$42.50"; "CNY 50.00" ]
     (Runtime_store.summarize_credit_balances_by_currency ~now_unix rt);
-  (match Runtime_store.scope_24h_metrics rt acc_openai_key with
-   | Some m ->
-       Alcotest.(check int) "openai 24h calls = 15" 15 m.calls;
-       Alcotest.(check int) "openai 24h errors = 1" 1 m.errors;
-       Alcotest.(check (option (float 0.001))) "openai 24h cost = $1.25"
-         (Some 1.25) m.cost_usd
-   | None -> Alcotest.fail "expected scope_24h_metrics for openai");
   Alcotest.(check int) "visible_credit_accounts collapsed = 8" 8
     (List.length (Runtime_store.visible_credit_accounts ~now_unix rt));
   (* selected_credit_account returns None on toggle row (idx 8) and right account on row 9 when expanded *)
@@ -28798,6 +28740,64 @@ let test_runtime_usability_partition_and_currency_summary () =
     (rt_collapsed_scroll.quota_scroll_offset
      < Runtime_store.subscription_window_count ~now_unix rt_collapsed_scroll
      || rt_collapsed_scroll.quota_scroll_offset = 0)
+
+let test_antigravity_subscription_gates () =
+  let now_unix = 1_795_250_000.0 in
+  let reset = now_unix +. 60.0 in
+  let bucket ?(source = "antigravity.usage") id fraction =
+    `Assoc
+      [
+        ("limit_id", `String id);
+        ("window", `Assoc [ ("kind", `String "seven_day") ]);
+        ("utilization", `Assoc [ ("unit", `String "fraction"); ("value", `Float fraction) ]);
+        ("resets_at", `Float reset);
+        ("observed_at", `Float now_unix);
+        ("source", `String source);
+        ("role", `String "gates_model_calls");
+      ]
+  in
+  let account windows =
+    let account_json =
+      `Assoc
+        [
+          ("scope", `String "account:1");
+          ("scope_id", `String "antigravity-scope");
+          ("credential_state", `String "configured");
+          ("providers", `List [ `Assoc [ ("id", `String "cli"); ("display_name", `String "CLI") ] ]);
+          ("state", `String "reported");
+          ("windows", `List windows);
+        ]
+    in
+    let json =
+      `Assoc
+        [
+          ("provider_usage_windows_since", `Float now_unix);
+          ("provider_usage_windows", `List [ account_json ]);
+        ]
+    in
+    match Wire_runtime.decode_provider_usage_windows json with
+    | Ok { accounts = [ account ]; _ } -> account
+    | Ok _ -> Alcotest.fail "expected one quota account"
+    | Error err -> Alcotest.fail err
+  in
+  let spent = bucket "3p-weekly" 1.0 in
+  let open_limit = bucket "gemini-weekly" 0.898768 in
+  let partial = account [ spent; open_limit ] in
+  let all_spent = account [ spent; bucket "gemini-weekly" 1.0 ] in
+  let independently_blocked =
+    account [ spent; open_limit; bucket ~source:"kimi_coding.usages" "weekly" 1.0 ]
+  in
+  let ready ~now_unix = Runtime_store.is_account_usable ~now_unix Runtime_store.empty in
+  Alcotest.(check bool) "one remaining Antigravity bucket keeps the account callable"
+    true (ready ~now_unix partial);
+  Alcotest.(check bool) "the same report keeps the Quotas badge unsaturated" false
+    (Runtime_store.subscription_gates_spent ~now_unix partial);
+  Alcotest.(check bool) "a report with every Antigravity bucket spent blocks calls"
+    false (ready ~now_unix all_spent);
+  Alcotest.(check bool) "an elapsed reset restores room"
+    true (ready ~now_unix:reset all_spent);
+  Alcotest.(check bool) "a spent shared subscription gate remains blocking"
+    false (ready ~now_unix independently_blocked)
 
 let test_runtime_quota_scope_disambiguates_shared_provider_id () =
   let t0 = Clock.Mono.of_ns 2_000_000_000L in
@@ -28893,8 +28893,6 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
             ~cost:0.80;
           mk_row ~model_id:"openai.team_b" ~entry_count:3 ~error_count:3
             ~cost:0.10;
-          (* Removed/renamed runtime absent from resolved.runtimes: must not be
-             double-counted onto either sibling openai scope. *)
           mk_row ~model_id:"openai.deleted_model" ~entry_count:9 ~error_count:0
             ~cost:4.50;
           mk_row ~model_id:"openai.unscoped" ~entry_count:5 ~error_count:1
@@ -28937,7 +28935,7 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
     "team-a stays usable despite sibling openai:team-b payment_refused" true
     (Runtime_store.account_usability ~now_unix rt acc_team_a
      = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_configured_no_balance_api);
+         Runtime_store.Api_configured_unreported);
   Alcotest.(check bool)
     "team-b is isolated as Unusable_payment_refused" true
     (Runtime_store.account_usability ~now_unix rt acc_team_b
@@ -28946,27 +28944,7 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
     "legacy runtime with quota_scope=None falls back to provider_id" true
     (Runtime_store.account_usability ~now_unix rt acc_legacy
      = Runtime_store.Usable_api_unreported
-         Runtime_store.Api_configured_no_balance_api);
-  (match Runtime_store.scope_24h_metrics rt acc_team_a with
-   | Some m ->
-       Alcotest.(check int) "team-a 24h calls = 12" 12 m.calls;
-       Alcotest.(check int) "team-a 24h errors = 0" 0 m.errors;
-       Alcotest.(check (option (float 0.001))) "team-a 24h cost = $0.80"
-         (Some 0.80) m.cost_usd
-   | None -> Alcotest.fail "expected scope_24h_metrics for team-a");
-  (match Runtime_store.scope_24h_metrics rt acc_team_b with
-   | Some m ->
-       Alcotest.(check int) "team-b 24h calls = 3" 3 m.calls;
-       Alcotest.(check int) "team-b 24h errors = 3" 3 m.errors;
-       Alcotest.(check (option (float 0.001))) "team-b 24h cost = $0.10"
-         (Some 0.10) m.cost_usd
-   | None -> Alcotest.fail "expected scope_24h_metrics for team-b");
-  (match Runtime_store.scope_24h_metrics rt acc_legacy with
-   | Some m ->
-       Alcotest.(check int) "exclusive provider includes live and retained calls" 9 m.calls;
-       Alcotest.(check (option (float 0.001))) "exclusive provider includes retained cost"
-         (Some 0.80) m.cost_usd
-   | None -> Alcotest.fail "expected scope_24h_metrics for exclusive provider");
+         Runtime_store.Api_configured_unreported);
   let observed_at = Clock.Mono.after_ms t0 1 in
   let resolved_before_sibling =
     { resolved with usage_windows = Some { usage with accounts = [ acc_team_b; acc_legacy ] } }
@@ -28981,27 +28959,33 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
     true
     (Runtime_store.account_usability ~now_unix sibling_in_usage_only acc_team_b
      = Runtime_store.Unusable Runtime_store.Unusable_payment_refused);
-  let accounts_in_usage_only =
-    rt
-    |> Runtime_store.apply_runtime_resolved ~observed_at { resolved with usage_windows = None }
-    |> Runtime_store.apply_usage_windows ~observed_at usage
+  let reconfigured =
+    {
+      resolved with
+      runtimes =
+        List.map
+          (fun (r : Wire_runtime.runtime_option) ->
+            if String.equal r.id "openai.team_a"
+            then { r with quota_scope = Some acc_team_b.scope }
+            else r)
+          resolved.runtimes;
+    }
   in
-  List.iter
-    (fun account ->
-      match Runtime_store.scope_24h_metrics accounts_in_usage_only account with
-      | Some m ->
-          Alcotest.(check int) "shared provider without a resolved scope yields no calls" 0 m.calls;
-          Alcotest.(check (option (float 0.001))) "shared provider without attribution yields no cost"
-            None m.cost_usd
-      | None -> Alcotest.fail "expected metrics snapshot for each sibling account")
-    [ acc_team_a; acc_team_b ]
+  let after_reconfigure =
+    Runtime_store.apply_runtime_resolved ~observed_at reconfigured rt
+  in
+  Alcotest.(check bool)
+    "calls and costs stay on their recorded runtime IDs after credential changes"
+    true (Observed.to_option after_reconfigure.runtime_metrics = Some metrics)
 
 let () =
   Alcotest.run "masc_tui_store"
     [
       ( "runtime_usability"
-      , [ Alcotest.test_case "usability partition, credential_state, 24h metrics & currency totals"
+      , [ Alcotest.test_case "usability partition, credential state & currency totals"
             `Quick test_runtime_usability_partition_and_currency_summary;
+          Alcotest.test_case "Antigravity gates alternatives as a group"
+            `Quick test_antigravity_subscription_gates;
           Alcotest.test_case "quota_scope separates scopes sharing provider_id"
             `Quick test_runtime_quota_scope_disambiguates_shared_provider_id ] );
       ( "keeper_failing_since"

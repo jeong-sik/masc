@@ -735,6 +735,7 @@ let make_rich_model ~lang ~cols ~rows =
           [
             {
               limit_id = Some "7d";
+              source = None;
               kind = Wire_runtime.Window_seven_day;
               role = Wire_runtime.Role_gates_model_calls;
               utilization = Wire_runtime.Util_fraction 0.82;
@@ -743,6 +744,7 @@ let make_rich_model ~lang ~cols ~rows =
             };
             {
               limit_id = Some "5h";
+              source = None;
               kind = Wire_runtime.Window_five_hour;
               role = Wire_runtime.Role_gates_model_calls;
               utilization = Wire_runtime.Util_percent 18;
@@ -764,6 +766,7 @@ let make_rich_model ~lang ~cols ~rows =
           [
             {
               limit_id = Some "5h";
+              source = None;
               kind = Wire_runtime.Window_five_hour;
               role = Wire_runtime.Role_gates_model_calls;
               utilization = Wire_runtime.Util_percent 100;
@@ -785,6 +788,7 @@ let make_rich_model ~lang ~cols ~rows =
           [
             {
               limit_id = Some "wallet";
+              source = None;
               kind = Wire_runtime.Window_provider_label "wallet";
               role = Wire_runtime.Role_gates_model_calls;
               utilization =
@@ -808,6 +812,7 @@ let make_rich_model ~lang ~cols ~rows =
           [
             {
               limit_id = Some "wallet";
+              source = None;
               kind = Wire_runtime.Window_provider_label "wallet";
               role = Wire_runtime.Role_gates_model_calls;
               utilization =
@@ -2579,6 +2584,7 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
           [
             {
               limit_id = Some "5h";
+              source = None;
               kind = Wire_runtime.Window_five_hour;
               role = Wire_runtime.Role_gates_model_calls;
               utilization = Wire_runtime.Util_percent 64;
@@ -2600,6 +2606,7 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
           [
             {
               limit_id = Some "wallet";
+              source = None;
               kind = Wire_runtime.Window_provider_label "wallet";
               role = Wire_runtime.Role_gates_model_calls;
               utilization =
@@ -2623,6 +2630,7 @@ let test_v25_runtime_quotas_aliases_and_collapsed_unreported () =
           [
             {
               limit_id = Some "wallet";
+              source = None;
               kind = Wire_runtime.Window_provider_label "wallet";
               role = Wire_runtime.Role_gates_model_calls;
               utilization =
@@ -3301,6 +3309,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
           [
             {
               limit_id = Some "5h";
+              source = None;
               kind = Wire_runtime.Window_five_hour;
               role = Wire_runtime.Role_gates_model_calls;
               utilization = Wire_runtime.Util_percent 0;
@@ -3309,6 +3318,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
             };
             {
               limit_id = Some "7d";
+              source = None;
               kind = Wire_runtime.Window_seven_day;
               role = Wire_runtime.Role_gates_model_calls;
               utilization = Wire_runtime.Util_percent 100;
@@ -3330,6 +3340,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
           [
             {
               limit_id = Some "7d";
+              source = None;
               kind = Wire_runtime.Window_seven_day;
               role = Wire_runtime.Role_gates_model_calls;
               utilization = Wire_runtime.Util_percent 100;
@@ -3359,6 +3370,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
           [
             {
               limit_id = Some "wallet";
+              source = None;
               kind = Wire_runtime.Window_provider_label "wallet";
               role = Wire_runtime.Role_gates_model_calls;
               utilization =
@@ -3385,6 +3397,7 @@ let test_p1_9_p1_10_quotas_max_window_buckets_and_human_cooldowns () =
               [
                 {
                   limit_id = Some "5h";
+                  source = None;
                   kind = Wire_runtime.Window_five_hour;
                   role = Wire_runtime.Role_gates_model_calls;
                   utilization = Wire_runtime.Util_percent (15 + (i * 3));

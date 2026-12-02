@@ -690,6 +690,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                 [
                   {
                     limit_id = Some "5h";
+                    source = None;
                     kind = Wire_runtime.Window_five_hour;
                     role = Wire_runtime.Role_gates_model_calls;
                     utilization = Wire_runtime.Util_percent 35;
@@ -698,6 +699,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                   };
                   {
                     limit_id = Some "7d";
+                    source = None;
                     kind = Wire_runtime.Window_seven_day;
                     role = Wire_runtime.Role_gates_model_calls;
                     utilization = Wire_runtime.Util_percent 55;
@@ -717,6 +719,7 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
                 [
                   {
                     limit_id = Some "credits";
+                    source = None;
                     kind = Wire_runtime.Window_provider_label "Credits";
                     role = Wire_runtime.Role_gates_model_calls;
                     utilization =
@@ -2624,6 +2627,7 @@ let test_journeys_tab_multipane_dives_safety () =
                     [
                       {
                         limit_id = Some "5h";
+                        source = None;
                         kind = Wire_runtime.Window_five_hour;
                         role = Wire_runtime.Role_gates_model_calls;
                         utilization = Wire_runtime.Util_percent (10 + (i mod 80));
@@ -5131,6 +5135,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
               [
                 {
                   limit_id = Some "5h";
+                  source = None;
                   kind = Wire_runtime.Window_five_hour;
                   role = Wire_runtime.Role_gates_model_calls;
                   utilization = Wire_runtime.Util_percent (90 - (i * 3));

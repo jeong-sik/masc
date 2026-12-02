@@ -207,6 +207,10 @@ type usage_window_role =
   | Role_counts_other_use
   | Role_unclassified_limit
 
+type usage_window_source =
+  | Antigravity_usage
+  | Other_usage of string
+
 type usage_utilization =
   | Util_fraction of float
   | Util_percent of int
@@ -224,6 +228,7 @@ type usage_window = {
   limit_id : string option;
   kind : usage_window_kind;
   role : usage_window_role;
+  source : usage_window_source option;
   utilization : usage_utilization;
   resets_at_unix : float option;
   observed_at_unix : float;
@@ -298,19 +303,36 @@ let has_active_plan_window windows =
               false))
     windows
 
+let spent_gating_windows ~is_spent windows =
+  let gating =
+    List.filter
+      (fun (w : usage_window) ->
+        match w.role with
+        | Role_gates_model_calls -> true
+        | Role_counts_other_use | Role_unclassified_limit -> false)
+      windows
+  in
+  let antigravity, other =
+    List.partition
+      (fun (w : usage_window) ->
+        match w.source with
+        | Some Antigravity_usage -> true
+        | Some (Other_usage _) | None -> false)
+      gating
+  in
+  let spent = List.filter is_spent other in
+  if List.for_all is_spent antigravity then antigravity @ spent else spent
+
 let has_spent_gating_plan_window windows =
-  List.exists
-    (fun (w : usage_window) ->
-      match w.role with
-      | Role_counts_other_use | Role_unclassified_limit -> false
-      | Role_gates_model_calls -> (
-          match w.utilization with
-          | Util_fraction f -> (not (Float.is_finite f)) || f >= 1.0
-          | Util_percent p -> p >= 100
-          | Util_credit_unlimited | Util_credit_overage _
-          | Util_credit_balance _ | Util_usd _ | Util_credit_retracted ->
-              false))
-    windows
+  let is_spent (w : usage_window) =
+    match w.utilization with
+    | Util_fraction f -> (not (Float.is_finite f)) || f >= 1.0
+    | Util_percent p -> p >= 100
+    | Util_credit_unlimited | Util_credit_overage _
+    | Util_credit_balance _ | Util_usd _ | Util_credit_retracted ->
+        false
+  in
+  spent_gating_windows ~is_spent windows <> []
 
 let classify_account_cost_state = function
   | Account_not_reported_since_start | Account_reported_no_windows _ ->
@@ -556,11 +578,17 @@ let decode_usage_window json =
   let* kind_obj = required_object_field json "window" in
   let* kind = decode_window_kind kind_obj in
   let* role = decode_window_role json in
+  let* source = optional_nonblank_string json "source" in
+  let source =
+    Option.map
+      (function "antigravity.usage" -> Antigravity_usage | other -> Other_usage other)
+      source
+  in
   let* util_obj = required_object_field json "utilization" in
   let* utilization = decode_utilization util_obj in
   let* resets_at_unix = optional_finite_float json "resets_at" in
   let* observed_at_unix = required_finite_float json "observed_at" in
-  Ok { limit_id; kind; role; utilization; resets_at_unix; observed_at_unix }
+  Ok { limit_id; kind; role; source; utilization; resets_at_unix; observed_at_unix }
 
 let decode_account_usage json =
   let* scope = required_nonblank_string json "scope" in

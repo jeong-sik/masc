@@ -40,16 +40,12 @@ let reads_runtime_resolved cmds =
       | _ -> false)
     (Cmd.flatten cmds)
 
-(* Layer 1. Pulse used runtime/resolved for one number, the fallback drawn in
-   the turns cell while turn counts are unknown. The shell's total_runtimes is
-   the fallback left, so a provider notice on Pulse no longer re-reads the
-   whole document (209 KB in the measured workspace). Keepers and Runtime
-   keep their reads. *)
-let test_a_provider_notice_on_pulse_does_not_read_runtime_resolved () =
+(* The Pulse quota strip reads the same balances and standings as Quotas. *)
+let test_provider_notices_read_runtime_resolved () =
   List.iter
     (fun dataset ->
       Alcotest.(check bool)
-        "Pulse leaves runtime/resolved unread" false
+        "Pulse reads runtime/resolved for its quota strip" true
         (reads_runtime_resolved (after_notice dataset (on_workspace Nav.Pulse)));
       Alcotest.(check bool)
         "Keepers still reads runtime/resolved" true
@@ -64,12 +60,16 @@ let test_a_provider_notice_on_pulse_does_not_read_runtime_resolved () =
       Wire_observer.Dataset_provider_usage;
     ]
 
-let test_the_pulse_plan_does_not_read_runtime_resolved () =
+let test_the_pulse_plan_reads_runtime_resolved () =
   Alcotest.(check bool)
-    "a forced Pulse plan leaves runtime/resolved unread" false
+    "a forced Pulse plan refreshes the quota strip" true
     (reads_runtime_resolved
        (View_fetches.fetches_for_current_view ~force:true
-          (on_workspace Nav.Pulse)))
+          (on_workspace Nav.Pulse)));
+  Alcotest.(check bool)
+    "a runtime config notice refreshes the Pulse quota strip" true
+    (reads_runtime_resolved
+       (after_notice Wire_observer.Dataset_runtime_config (on_workspace Nav.Pulse)))
 
 (* The TUI opens on Pulse, so the Pulse plan used to be the start-up read that
    filled runtime/resolved for other views. Keepers draws the runtime options
@@ -219,10 +219,10 @@ let () =
       ( "layer 1: Pulse and runtime/resolved",
         [
           Alcotest.test_case
-            "a provider notice on Pulse does not read runtime/resolved" `Quick
-            test_a_provider_notice_on_pulse_does_not_read_runtime_resolved;
-          Alcotest.test_case "the Pulse plan does not read runtime/resolved"
-            `Quick test_the_pulse_plan_does_not_read_runtime_resolved;
+            "provider notices refresh balances and standing" `Quick
+            test_provider_notices_read_runtime_resolved;
+          Alcotest.test_case "Pulse refreshes runtime/resolved"
+            `Quick test_the_pulse_plan_reads_runtime_resolved;
           Alcotest.test_case "Keepers reads runtime/resolved when it has none"
             `Quick test_keepers_reads_runtime_resolved_when_it_has_none;
           Alcotest.test_case

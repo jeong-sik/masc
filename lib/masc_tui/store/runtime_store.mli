@@ -38,7 +38,7 @@ type unusable_reason =
 type api_unreported_kind =
   | Api_local_runtime
   | Api_no_credential_required
-  | Api_configured_no_balance_api
+  | Api_configured_unreported
   | Api_client_managed_unreported
   | Api_person_scoped
   | Api_spend_only
@@ -49,12 +49,6 @@ type account_usability =
   | Usable_subscription
   | Usable_api_unreported of api_unreported_kind
   | Unusable of unusable_reason
-
-type scope_24h_metrics = {
-  calls : int;
-  errors : int;
-  cost_usd : float option;
-}
 
 type usability_partition = {
   usable_credits : Wire_runtime.account_usage list;
@@ -396,17 +390,15 @@ val account_usability :
 
 val is_account_usable : ?now_unix:float -> t -> Wire_runtime.account_usage -> bool
 
-val scope_24h_metrics :
-  t -> Wire_runtime.account_usage -> scope_24h_metrics option
-(** Aggregate 24h observed calls, errors, and USD cost from [runtime_metrics]
-    for all runtimes belonging to this usage scope. *)
+val subscription_gates_spent : now_unix:float -> Wire_runtime.account_usage -> bool
+(** Whether the currently reported subscription windows refuse model calls. *)
 
 val partition_accounts_by_usability : ?now_unix:float -> t -> usability_partition
 (** Usability-first partition for Quotas & Pulse:
     1. [usable_credits] (positive credit balances and active overage),
     2. [usable_subscriptions] (active plan windows sorted by headroom asc),
     3. [usable_api_ready] (configured API keys & local runtimes without a
-       provider balance API),
+       reported balance),
     4. [unusable] (missing/unconfigured credentials, refused credentials,
        payment refused, or exhausted/resting — hidden by default behind
        [show_unreported_accounts]). *)

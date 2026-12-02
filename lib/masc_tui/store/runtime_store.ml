@@ -30,7 +30,7 @@ type unusable_reason =
 type api_unreported_kind =
   | Api_local_runtime
   | Api_no_credential_required
-  | Api_configured_no_balance_api
+  | Api_configured_unreported
   | Api_client_managed_unreported
   | Api_person_scoped
   | Api_spend_only
@@ -41,12 +41,6 @@ type account_usability =
   | Usable_subscription
   | Usable_api_unreported of api_unreported_kind
   | Unusable of unusable_reason
-
-type scope_24h_metrics = {
-  calls : int;
-  errors : int;
-  cost_usd : float option;
-}
 
 type usability_partition = {
   usable_credits : Wire_runtime.account_usage list;
@@ -1491,6 +1485,26 @@ let is_window_spent_at ~now_unix (w : Wire_runtime.usage_window) =
   in
   if not raw_spent then false else not (is_window_reset_elapsed ~now_unix w)
 
+let gates_spent_at ~now_unix (acct : Wire_runtime.account_usage) =
+  match acct.state with
+  | Wire_runtime.Account_not_reported_since_start
+  | Wire_runtime.Account_reported_no_windows _ ->
+      false
+  | Wire_runtime.Account_reported windows ->
+      let is_spent (w : Wire_runtime.usage_window) =
+        match w.utilization with
+        | Wire_runtime.Util_fraction _ | Wire_runtime.Util_percent _ ->
+            is_window_spent_at ~now_unix w
+        | Wire_runtime.Util_usd _ | Wire_runtime.Util_credit_balance _
+        | Wire_runtime.Util_credit_unlimited | Wire_runtime.Util_credit_overage _
+        | Wire_runtime.Util_credit_retracted ->
+            false
+      in
+      Wire_runtime.spent_gating_windows ~is_spent windows <> []
+
+let subscription_gates_spent ~now_unix acct =
+  gates_spent_at ~now_unix:(valid_now_unix (Some now_unix)) acct
+
 let standing_block_reason ~now_unix (st : Wire_runtime.runtime_standing) =
   if Option.is_some st.credential_refused_at_unix then
     Some Unusable_credential_refused
@@ -1578,85 +1592,6 @@ let resolve_account_credential_state (acct : Wire_runtime.account_usage)
               if credential_state_rank cs < credential_state_rank b then Some cs
               else best)
         None matching_runtimes
-
-let scope_24h_metrics t (acct : Wire_runtime.account_usage) =
-  match Observed.to_option t.runtime_metrics with
-  | None -> None
-  | Some snap -> (
-      match snap.state with
-      | Wire_runtime.Runtime_metrics_unavailable _ -> None
-      | Wire_runtime.Runtime_metrics_ready ->
-          let pids =
-            List.fold_left
-              (fun acc (p : Wire_runtime.usage_provider_ref) ->
-                String_set.add p.id acc)
-              String_set.empty acct.providers
-          in
-          let resolved_opt = Observed.to_option t.runtime_resolved in
-          let known_runtime_ids =
-            match resolved_opt with
-            | None -> String_set.empty
-            | Some resolved ->
-                List.fold_left
-                  (fun ids (r : Wire_runtime.runtime_option) -> String_set.add r.id ids)
-                  String_set.empty resolved.runtimes
-          in
-          let resolved_accounts =
-            match resolved_opt with
-            | Some { usage_windows = Some uw; _ } -> uw.accounts
-            | Some { usage_windows = None; _ } | None -> []
-          in
-          let known_accounts = all_accounts t @ resolved_accounts in
-          let scope_runtime_ids =
-            List.fold_left
-              (fun ids (r : Wire_runtime.runtime_option) -> String_set.add r.id ids)
-              String_set.empty (matching_runtimes_of t acct)
-          in
-          (* Only allow provider-prefix attribution of an unmapped 24h row
-             (absent from resolved.runtimes) for legacy single-provider
-             "provider:<pid>" scopes where no sibling account or other
-             runtime shares <pid>. Multi-account "account:N" scopes never
-             claim unproven deleted/renamed rows. *)
-          let exclusive_legacy_prefix_pids =
-            String_set.filter
-              (fun pid ->
-                String.equal acct.scope ("provider:" ^ pid)
-                && not (provider_used_by_sibling known_accounts acct pid)
-                && not
-                     (match resolved_opt with
-                     | None -> false
-                     | Some resolved ->
-                         List.exists
-                           (fun (r : Wire_runtime.runtime_option) ->
-                             String.equal r.provider_id pid
-                             && not (String_set.mem r.id scope_runtime_ids))
-                           resolved.runtimes))
-              pids
-          in
-          let matches_row (row : Wire_runtime.model_metrics_row) =
-            if String_set.mem row.model_id known_runtime_ids then
-              String_set.mem row.model_id scope_runtime_ids
-            else
-              String_set.exists
-                (fun pid ->
-                  String.starts_with ~prefix:(pid ^ ".") row.model_id
-                  || String.starts_with ~prefix:(pid ^ ":") row.model_id)
-                exclusive_legacy_prefix_pids
-          in
-          let calls, errors, cost_sum, saw_cost =
-            List.fold_left
-              (fun (c, e, cs, sc) (row : Wire_runtime.model_metrics_row) ->
-                if not (matches_row row) then (c, e, cs, sc)
-                else
-                  let cs', sc' =
-                    match row.total_cost_usd with
-                    | Some v when Float.is_finite v -> (cs +. v, true)
-                    | Some _ | None -> (cs, sc)
-                  in
-                  (c + row.entry_count, e + row.error_count, cs', sc'))
-              (0, 0, 0.0, false) snap.runtimes
-          in
-          Some { calls; errors; cost_usd = (if saw_cost then Some cost_sum else None) })
 
 let account_usability ?now_unix t (acct : Wire_runtime.account_usage) =
   let now_unix = valid_now_unix now_unix in
@@ -1781,27 +1716,7 @@ let account_usability ?now_unix t (acct : Wire_runtime.account_usage) =
                             false)
                       ws
                   in
-                  let gating_spent =
-                    List.exists
-                      (fun (w : Wire_runtime.usage_window) ->
-                        match w.role, w.utilization with
-                        | ( Wire_runtime.Role_counts_other_use
-                          | Wire_runtime.Role_unclassified_limit ), _ ->
-                            false
-                        | Wire_runtime.Role_gates_model_calls,
-                          ( Wire_runtime.Util_fraction _
-                          | Wire_runtime.Util_percent _ ) ->
-                            is_window_spent_at ~now_unix w
-                        | Wire_runtime.Role_gates_model_calls,
-                          ( Wire_runtime.Util_usd _
-                          | Wire_runtime.Util_credit_balance _
-                          | Wire_runtime.Util_credit_unlimited
-                          | Wire_runtime.Util_credit_overage _
-                          | Wire_runtime.Util_credit_retracted ) ->
-                            false)
-                      ws
-                  in
-                  if gating_spent && not has_bypass then
+                  if gates_spent_at ~now_unix acct && not has_bypass then
                     Unusable Unusable_exhausted_or_resting
                   else Usable_subscription
               | Wire_runtime.Account_not_reported_since_start
@@ -1816,7 +1731,7 @@ let account_usability ?now_unix t (acct : Wire_runtime.account_usage) =
                       Usable_api_unreported Api_local_runtime
                     else Usable_api_unreported Api_no_credential_required
                 | Some Wire_runtime.Credential_configured ->
-                    Usable_api_unreported Api_configured_no_balance_api
+                    Usable_api_unreported Api_configured_unreported
                 | Some Wire_runtime.Credential_client_managed ->
                     Usable_api_unreported Api_client_managed_unreported
                 | Some Wire_runtime.Credential_person_scoped ->
@@ -1917,15 +1832,11 @@ let partition_accounts_by_usability ?now_unix t =
       (List.rev !subs)
   in
   let sort_api_ready =
+    (* Runtime metrics carry a runtime ID. A binding can change credentials
+       within the metrics window, so those counts stay in Efficiency & Spend. *)
     List.stable_sort
       (fun (a : Wire_runtime.account_usage) (b : Wire_runtime.account_usage) ->
-        let calls_of x =
-          match scope_24h_metrics t x with Some m -> m.calls | None -> 0
-        in
-        let c = Int.compare (calls_of b) (calls_of a) in
-        if c <> 0 then c
-        else
-          String.compare (account_display_name t a) (account_display_name t b))
+        String.compare (account_display_name t a) (account_display_name t b))
       (List.rev !api_ready)
   in
   let sort_unusable =

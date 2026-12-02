@@ -71,7 +71,7 @@ let is_account_cooldown_or_exhausted (acct : Wire_runtime.account_usage) =
       else
         match acct.state with
         | Wire_runtime.Account_reported ws ->
-            List.exists is_gating_window_exhausted ws
+            Wire_runtime.spent_gating_windows ~is_spent:is_window_exhausted ws <> []
         | Wire_runtime.Account_not_reported_since_start
         | Wire_runtime.Account_reported_no_windows _ ->
             false
@@ -446,7 +446,8 @@ let provider_quota_status ~now_unix ~provider
                 | Format_val.Exhausted_zero | Format_val.Unreported -> (
                     match a.state with
                     | Wire_runtime.Account_reported ws ->
-                        List.filter is_gating_window_exhausted ws
+                        Wire_runtime.spent_gating_windows
+                          ~is_spent:is_window_exhausted ws
                     | Wire_runtime.Account_not_reported_since_start
                     | Wire_runtime.Account_reported_no_windows _ ->
                         []))
@@ -1441,14 +1442,12 @@ let max_subscription_window_ratio (acct : Wire_runtime.account_usage) =
   | Wire_runtime.Account_reported_no_windows _ ->
       None
 
-let is_subscription_saturated (acct : Wire_runtime.account_usage) =
+let is_subscription_saturated ~now_unix (acct : Wire_runtime.account_usage) =
   if has_credit_unlimited acct then false
   else
     match acct.cost_state with
-    | Format_val.Subscription_zero -> (
-        match max_subscription_window_ratio acct with
-        | Some r when r >= 0.995 -> true
-        | Some _ | None -> is_account_cooldown_or_exhausted acct)
+    | Format_val.Subscription_zero ->
+        Runtime_store.subscription_gates_spent ~now_unix acct
     | Format_val.Amount _ | Format_val.Credit_amount _ | Format_val.Overage _
     | Format_val.Exhausted_zero | Format_val.Unreported ->
         false
@@ -1477,7 +1476,7 @@ let is_account_balance_only_exhausted (acct : Wire_runtime.account_usage) =
   | Wire_runtime.Account_reported_no_windows _ ->
       false
 
-let unusable_reason_label ~lang (acct : Wire_runtime.account_usage)
+let unusable_reason_label ~lang ~now_unix (acct : Wire_runtime.account_usage)
     (reason_opt : Runtime_store.unusable_reason option) =
   match reason_opt with
   | Some Runtime_store.Unusable_missing_credential ->
@@ -1496,7 +1495,7 @@ let unusable_reason_label ~lang (acct : Wire_runtime.account_usage)
       | Format_val.Subscription_zero | Format_val.Unreported ->
           if is_account_balance_only_exhausted acct then
             Format_val.format_cost Format_val.Exhausted_zero ~lang
-          else if is_subscription_saturated acct then
+          else if is_subscription_saturated ~now_unix acct then
             Say.resolve lang
               (Say.make ~ko:"한도 소진 (구독)" ~en:"Limit Exhausted (Sub)")
           else
@@ -1504,29 +1503,7 @@ let unusable_reason_label ~lang (acct : Wire_runtime.account_usage)
               (Say.make ~ko:"휴식 · 속도 제한" ~en:"Resting / rate-limited"))
   | None -> Format_val.format_cost acct.cost_state ~lang
 
-let format_24h_metrics_short ~lang (m : Runtime_store.scope_24h_metrics) =
-  let parts = ref [] in
-  if m.calls > 0 then begin
-    let calls_s =
-      Printf.sprintf "24h %s%s"
-        (Format_val.format_value Format_val.Count (float_of_int m.calls))
-        (Say.resolve lang (Say.make ~ko:"회" ~en:" calls"))
-    in
-    let with_err =
-      if m.errors > 0 then
-        Printf.sprintf "%s (%d%s)" calls_s m.errors
-          (Say.resolve lang (Say.make ~ko:"실패" ~en:" err"))
-      else calls_s
-    in
-    parts := with_err :: !parts
-  end;
-  (match m.cost_usd with
-   | Some usd when Float.is_finite usd && usd > 0.0 ->
-       parts := Format_val.format_value Format_val.Usd usd :: !parts
-   | Some _ | None -> ());
-  String.concat " · " (List.rev !parts)
-
-let api_ready_base_label ~lang ~now_unix ~(rt : Runtime_store.t)
+let api_ready_label ~lang ~now_unix ~(rt : Runtime_store.t)
     (acct : Wire_runtime.account_usage) =
   match Runtime_store.account_usability ~now_unix rt acct with
   | Runtime_store.Usable_api_unreported Runtime_store.Api_local_runtime ->
@@ -1535,8 +1512,8 @@ let api_ready_base_label ~lang ~now_unix ~(rt : Runtime_store.t)
       Runtime_store.Api_no_credential_required ->
       Say.resolve lang (Say.make ~ko:"인증 불필요" ~en:"No auth required")
   | Runtime_store.Usable_api_unreported
-      Runtime_store.Api_configured_no_balance_api ->
-      Say.resolve lang (Say.make ~ko:"잔액 API 미제공" ~en:"No balance API")
+      Runtime_store.Api_configured_unreported ->
+      Say.resolve lang (Say.make ~ko:"잔액 미보고" ~en:"Balance unreported")
   | Runtime_store.Usable_api_unreported
       Runtime_store.Api_client_managed_unreported ->
       Say.resolve lang
@@ -1552,15 +1529,6 @@ let api_ready_base_label ~lang ~now_unix ~(rt : Runtime_store.t)
   | Runtime_store.Usable_credit | Runtime_store.Usable_overage _
   | Runtime_store.Usable_subscription | Runtime_store.Unusable _ ->
       Format_val.format_cost acct.cost_state ~lang
-
-let api_ready_status_label ~lang ~now_unix ~(rt : Runtime_store.t)
-    (acct : Wire_runtime.account_usage) =
-  let base = api_ready_base_label ~lang ~now_unix ~rt acct in
-  match Runtime_store.scope_24h_metrics rt acct with
-  | Some m ->
-      let m_s = format_24h_metrics_short ~lang m in
-      if String.equal m_s "" then base else base ^ " · " ^ m_s
-  | None -> base
 
 let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
     ~lang ~now_unix ~(auth_session : Rbac.auth_session) ~(rt : Runtime_store.t)
@@ -1756,7 +1724,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                 ~focused ();
             let alias = Runtime_store.account_display_name ~lang rt acct in
             let max_sub_ratio = max_subscription_window_ratio acct in
-            let sub_saturated = is_subscription_saturated acct in
+            let sub_saturated = is_subscription_saturated ~now_unix acct in
             let acct_unlimited = has_credit_unlimited acct in
             let acct_bals =
               match tier with
@@ -1766,9 +1734,9 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             in
             let cost_str =
               match tier with
-              | `Api_ready -> api_ready_status_label ~lang ~now_unix ~rt acct
+              | `Api_ready -> api_ready_label ~lang ~now_unix ~rt acct
               | `Unusable reason_opt ->
-                  unusable_reason_label ~lang acct reason_opt
+                  unusable_reason_label ~lang ~now_unix acct reason_opt
               | `Credit -> (
                   match acct_bals with
                   | _ :: _ :: _ -> String.concat " + " acct_bals
@@ -2039,9 +2007,9 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             in
             let status_s =
               match tier with
-              | `Api_ready -> api_ready_base_label ~lang ~now_unix ~rt acct
+              | `Api_ready -> api_ready_label ~lang ~now_unix ~rt acct
               | `Unusable reason_opt ->
-                  unusable_reason_label ~lang acct reason_opt
+                  unusable_reason_label ~lang ~now_unix acct reason_opt
               | `Credit -> (
                   match
                     Runtime_store.account_credit_balances_summary ~now_unix acct
@@ -2058,7 +2026,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                         Say.resolve lang
                           (Say.make ~ko:"한도 리셋됨" ~en:"Quota reset")
                     | Format_val.Subscription_zero ->
-                        if is_subscription_saturated acct then
+                        if is_subscription_saturated ~now_unix acct then
                           Say.resolve lang
                             (Say.make ~ko:"✕ 한도 소진 (구독)"
                                ~en:"✕ Limit Exhausted (Sub)")
@@ -2073,17 +2041,6 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
               (Printf.sprintf "%s · %s (%s)" status_s acct.scope prov_names);
             incr dy
           end;
-          (match Runtime_store.scope_24h_metrics rt acct with
-           | Some m when !dy < det_bot ->
-               let m_s = format_24h_metrics_short ~lang m in
-               if not (String.equal m_s "") then begin
-                 H.put_kv ~grid ~clip:inner ~x:content_x ~y:!dy ~max_w:content_w
-                   ~theme ~key_w:10
-                   ~key:(Say.resolve lang (Say.make ~ko:"24h 관측" ~en:"24h Obs"))
-                   m_s;
-                 incr dy
-               end
-           | Some _ | None -> ());
           (match acct.state with
            | Wire_runtime.Account_reported ws ->
                List.iter
@@ -2171,15 +2128,15 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
                              (Say.make ~ko:"개인 계정별 자격 증명 사용"
                                 ~en:"Uses per-person account credentials")
                        | Runtime_store.Usable_api_unreported
-                           ( Runtime_store.Api_configured_no_balance_api
+                           ( Runtime_store.Api_configured_unreported
                            | Runtime_store.Api_spend_only )
                        | Runtime_store.Usable_credit
                        | Runtime_store.Usable_overage _
                        | Runtime_store.Usable_subscription
                        | Runtime_store.Unusable _ ->
                            Say.resolve lang
-                             (Say.make ~ko:"잔액 API 미제공 (설정된 키)"
-                                ~en:"No provider balance API (configured key)")
+                             (Say.make ~ko:"잔액 미보고"
+                                ~en:"Balance unreported")
                      in
                      H.put_kv ~grid ~clip:inner ~x:content_x ~y:!dy
                        ~max_w:content_w ~theme ~key_w:10

@@ -2898,24 +2898,9 @@ let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_store.t)
           ( Say.resolve lang (Say.make ~ko:"계정별" ~en:"per-person")
           , Theme.Status_active )
       | Runtime_store.Usable_api_unreported
-          Runtime_store.Api_configured_no_balance_api -> (
-          match Runtime_store.scope_24h_metrics rt acct with
-          | Some m when m.calls > 0 ->
-              let cost_s =
-                match m.cost_usd with
-                | Some usd when Float.is_finite usd && usd > 0.0 ->
-                    " " ^ Format_val.format_value Format_val.Usd usd
-                | Some _ | None -> ""
-              in
-              ( Printf.sprintf "24h %s%s%s"
-                  (Format_val.format_value Format_val.Count
-                     (float_of_int m.calls))
-                  (Say.resolve lang (Say.make ~ko:"회" ~en:"c"))
-                  cost_s
-              , Theme.Status_active )
-          | Some _ | None ->
-              ( Say.resolve lang (Say.make ~ko:"잔액 API 미제공" ~en:"no bal API")
-              , Theme.Status_active ))
+          Runtime_store.Api_configured_unreported ->
+          ( Say.resolve lang (Say.make ~ko:"잔액 미보고" ~en:"balance unreported")
+          , Theme.Status_active )
       | Runtime_store.Usable_api_unreported Runtime_store.Api_spend_only
       | Runtime_store.Usable_credit | Runtime_store.Usable_overage _
       | Runtime_store.Usable_subscription | Runtime_store.Unusable _ ->

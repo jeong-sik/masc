@@ -117,6 +117,10 @@ type usage_window_role =
   | Role_counts_other_use
   | Role_unclassified_limit
 
+type usage_window_source =
+  | Antigravity_usage
+  | Other_usage of string
+
 type usage_utilization =
   | Util_fraction of float
   | Util_percent of int
@@ -134,6 +138,7 @@ type usage_window = {
   limit_id : string option;
   kind : usage_window_kind;
   role : usage_window_role;
+  source : usage_window_source option;
   utilization : usage_utilization;
   resets_at_unix : float option;
   observed_at_unix : float;
@@ -175,6 +180,11 @@ val is_display_only_booster_credit : usage_window -> bool
 (** [true] for Kimi Coding's auxiliary [booster credit balance] wallet row
     ([Role_counts_other_use]), which is displayed beside gating plan limits
     and does not bypass a spent gating plan window. *)
+
+val spent_gating_windows :
+  is_spent:(usage_window -> bool) -> usage_window list -> usage_window list
+(** Windows whose depletion gates this account. An Antigravity report lists
+    alternatives, so its windows only gate the account when every one is spent. *)
 
 val classify_account_cost_state : account_usage_state -> Format_val.cost_state
 (** Classify account billing/quota state strictly into {!Format_val.cost_state}:

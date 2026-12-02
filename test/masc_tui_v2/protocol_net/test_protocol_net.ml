@@ -5055,6 +5055,7 @@ let test_account_cost_state_credit_and_quota () =
   let window utilization =
     {
       Wire_runtime.limit_id = None;
+      source = None;
       kind = Wire_runtime.Window_five_hour;
       role = Wire_runtime.Role_gates_model_calls;
       utilization;
@@ -5115,6 +5116,7 @@ let test_account_cost_state_credit_and_quota () =
   let other_use_free =
     {
       Wire_runtime.limit_id = Some "free_model_daily_requests";
+      source = None;
       kind = Wire_runtime.Window_provider_label "free_model_daily_requests";
       role = Wire_runtime.Role_counts_other_use;
       utilization = Wire_runtime.Util_fraction 0.1;
@@ -5128,6 +5130,7 @@ let test_account_cost_state_credit_and_quota () =
   let kimi_booster =
     {
       Wire_runtime.limit_id = None;
+      source = None;
       kind = Wire_runtime.Window_provider_label "booster credit balance";
       role = Wire_runtime.Role_counts_other_use;
       utilization =
@@ -5143,6 +5146,7 @@ let test_account_cost_state_credit_and_quota () =
   let win_7d_spent =
     {
       Wire_runtime.limit_id = Some "7d";
+      source = None;
       kind = Wire_runtime.Window_seven_day;
       role = Wire_runtime.Role_gates_model_calls;
       utilization = Wire_runtime.Util_percent 100;

@@ -9,7 +9,6 @@ import {
   workingTreeFact,
 } from './repos-git-model'
 import {
-  cloneInProgress,
   decodeRepoList,
   firstByName,
   formatSpan,
@@ -162,14 +161,6 @@ describe('workspaces/infra repos-model', () => {
       expect(lastSyncFact(clock({ status: { kind: 'active' }, updated_at: NOW - 180 }), NOW)).toEqual({ text: '3분 전', tone: 'neutral' })
       expect(lastSyncFact(clock({ status: { kind: 'error', message: 'x' }, updated_at: NOW - 7200 }), NOW)).toEqual({ text: '2시간 전 실패', tone: 'bad' })
       expect(lastSyncFact(clock({ updated_at: null }), NOW).text).toBe('기록 없음')
-    })
-
-    it('follows a clone only inside the repository\'s own interval', () => {
-      expect(cloneInProgress(clock({ updated_at: NOW - 120 }), NOW)).toBe(true)
-      expect(cloneInProgress(clock({ updated_at: NOW - 120, auto_sync: false }), NOW)).toBe(true)
-      expect(cloneInProgress(clock(), NOW)).toBe(false)
-      expect(cloneInProgress(clock({ updated_at: NOW - 120, sync_interval: null }), NOW)).toBe(false)
-      expect(cloneInProgress(clock({ status: { kind: 'active' }, updated_at: NOW - 120 }), NOW)).toBe(false)
     })
 
     it('formats a span as one bare unit', () => {

@@ -18,7 +18,7 @@ import { apiMutate, authSession, currentSessionEpoch, isEpochCurrent, resourceCa
 import { pushShellToast } from '../../shell/shell-state'
 import { RepoDetail, type UnfinishedSync } from './repos-detail'
 import { RepoAddForm, RepoTable } from './repos-list'
-import { cloneInProgress, firstByName, type Fact } from './repos-model'
+import { firstByName, type Fact } from './repos-model'
 import type { PullsSnapshot } from './repos-pulls-model'
 import {
   PULLS_KEY,
@@ -39,9 +39,6 @@ import './infra.css'
 import './repos-lists.css'
 
 const MS_PER_SECOND = 1000
-/** How often the list is read again while a clone is in progress. The server
- *  sends no event when one ends, and the list read runs no git subprocess. */
-const CLONING_POLL_MS = 5_000
 const NO_REPOS: readonly InfraRepository[] = []
 
 /** When the oldest reading on screen was taken. One refresh re-reads them all. */
@@ -92,25 +89,10 @@ export function ReposTab(props: WorkspaceViewProps) {
     void loadPulls('mount')
   }, [readable])
 
+  // Every status write, a clone's start and end included, announces
+  // `repositories` on the observer stream, which makes these reads stale.
   useRefetchWhenStale(reposObs, () => void loadRepos('mount'))
   useRefetchWhenStale(pullsObs, () => void loadPulls('mount'))
-
-  // Each poll re-renders the tab, so this is judged again every time.
-  const followingClone = repos.some((repo) => cloneInProgress(repo, Date.now() / MS_PER_SECOND))
-  // A tick does not start while the read of the tick before is out: a list
-  // read slower than the interval would be replaced before it could answer.
-  const pollOut = useRef(false)
-  useEffect(() => {
-    if (!followingClone) return undefined
-    const timer = setInterval(() => {
-      if (pollOut.current) return
-      pollOut.current = true
-      void loadRepos('manual').finally(() => {
-        pollOut.current = false
-      })
-    }, CLONING_POLL_MS)
-    return () => clearInterval(timer)
-  }, [followingClone])
 
   const refreshAll = async () => {
     await Promise.all([

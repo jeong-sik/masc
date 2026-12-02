@@ -88,18 +88,6 @@ export function syncStall(clock: RepoSyncClock, nowSec: number): SyncStall | nul
   return ageSec > clock.sync_interval ? { ageSec, intervalSec: clock.sync_interval } : null
 }
 
-/**
- * A clone the page keeps following: still `cloning` and younger than the
- * repository's own sync interval. Past the interval it is either reported as
- * stalled or left to a manual refresh, so the page does not poll a status that
- * no longer changes.
- */
-export function cloneInProgress(clock: RepoSyncClock, nowSec: number): boolean {
-  if (clock.status.kind !== 'cloning') return false
-  if (clock.sync_interval === null || clock.updated_at === null) return false
-  return nowSec - clock.updated_at <= clock.sync_interval
-}
-
 /** "5분", "2시간", "7일": a bare magnitude for "N째" / "N마다". */
 export function formatSpan(seconds: number): string {
   const s = Math.max(0, Math.round(seconds))

@@ -30,6 +30,7 @@ type keepers_fleet_mode =
   | Fleet_companies
   | Fleet_attention
   | Fleet_pulse_wall
+  | Fleet_personal
 
 type runtime_tab =
   | Runtime_quotas_credits

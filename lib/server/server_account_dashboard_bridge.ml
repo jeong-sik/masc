@@ -378,6 +378,11 @@ let resync_gap_frame ~last_event_id ~missed_through =
        ])
 ;;
 
+let refuse_observer_workspace request reqd error =
+  let json, status = Server_auth.read_workspace_precondition_error_response error in
+  Http.Response.json_value ~status ~request json reqd
+;;
+
 let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
   with_authorized
     ~forbid_query_token:true
@@ -387,23 +392,24 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
     reqd
     (fun gate_req (_ : authorized) ->
        with_engine_after_auth ~engine_state reqd (fun state ->
-         match Server_mcp_transport_http_headers.get_last_event_id request with
-         | Error err ->
+         let owner = Server_observer_scope.capture_stream ~state in
+         let config = Server_observer_scope.stream_config owner in
+         match
+           Server_mcp_transport_http_headers.get_last_event_id request,
+           Server_auth.validate_read_workspace_precondition ~config request
+         with
+         | Error err, _ ->
            Server_login_http.respond
              reqd
              (refused
                 Login_routes.Bad_request_400
                 (Server_mcp_transport_http_headers.last_event_id_error_to_string err))
-         | Ok last_event_id_opt ->
-           let owner = Server_observer_scope.capture_stream ~state in
+         | Ok _, Error error -> refuse_observer_workspace request reqd error
+         | Ok last_event_id, Ok admission ->
            let observer_instance_id = Server_observer_scope.stream_instance owner in
-           let is_current () = Server_observer_scope.stream_is_current owner in
-           let headers =
-             Httpun.Headers.of_list
-               (Server_sse_headers.stream Private_no_store
-                @ [ ( Server_mcp_transport_http_headers.observer_idle_timeout_header
-                 , string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms )
-               ])
+           let is_current () =
+             Option.exists (fun current -> current == state) (engine_state ())
+             && Server_observer_scope.stream_is_current owner
            in
            let active_auth () =
              if not (is_current ()) then None
@@ -421,20 +427,20 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                   | Ok auth -> Some auth
                   | Error (_ : Login_routes.answer) -> None)
            in
-           (* A quiet stream asks again whether its reader may still read: a
-              keepalive while it may, the end once it may not. *)
-           let response =
-             Server_sse_response.respond
-               ~sw
-               ~clock
-               ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
-               ~flush_headers_immediately:true
-               ~idle:(fun () ->
-                 match active_auth () with
-                 | Some (_ : authorized) -> Server_sse_response.Keepalive
-                 | None -> Server_sse_response.Finish)
-               reqd
-               (Httpun.Response.create ~headers `OK)
+           let handshake, cursor =
+             match last_event_id, Httpun.Headers.get_multi request.headers Sse_wire.instance_header with
+             | Some _, [] ->
+               (* Existing Dashboard requests supply only Last-Event-ID. *)
+               None, last_event_id
+             | (Some _ | None), _ ->
+               let handshake, cursor =
+                 Sse_wire.negotiate_observer
+                   ~instance_id:observer_instance_id
+                   ~current_event_id:(Sse.current_id ())
+                   ~headers:(Httpun.Headers.to_list request.headers)
+                   ~last_event_id
+               in
+               Some handshake, cursor
            in
            let queue = Server_sse_pump.Queue.create ~max_queued_events:Sse.stream_capacity in
            (* Subscribe BEFORE replay lookup so no event committed between replay
@@ -456,7 +462,62 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                      last_event_id
                  in
                  last_event_id, replay)
-               last_event_id_opt
+               cursor
+           in
+           let missed_through =
+             match replay_opt with
+             | Some (_, { Sse.continuity = Sse.After_gap { missed_through }; _ }) ->
+               Some missed_through
+             | Some (_, { Sse.continuity = Sse.Continuous; _ }) | None -> None
+           in
+           let headers =
+             let admission_headers =
+               match admission with
+               | Server_auth.Workspace_read_unbound -> []
+               | Server_auth.Workspace_read_matched ->
+                 Workspace.read_precondition_admission_header
+                 :: Sse_wire.observer_identity_headers
+                      { version = Build_version.current
+                      ; binary_commit = Build_identity.embedded_commit
+                      }
+             in
+             Httpun.Headers.of_list
+               (admission_headers
+                @ Option.fold ~none:[]
+                    ~some:(fun handshake ->
+                      Sse_wire.observer_response_headers
+                        (Sse_wire.observer_after_replay handshake ~missed_through))
+                    handshake
+                @ Server_sse_headers.stream Private_no_store
+                @ [ ( Server_mcp_transport_http_headers.observer_idle_timeout_header
+                    , string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms )
+                  ])
+           in
+           if not (is_current ())
+           then (
+             unsubscribe ();
+             refuse_observer_workspace request reqd Workspace.Workspace_precondition_failed)
+           else
+           (* A quiet stream asks again whether its reader may still read: a
+              keepalive while it may, the end once it may not. *)
+           let response =
+             match
+               Server_sse_response.respond
+                 ~sw
+                 ~clock
+                 ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
+                 ~flush_headers_immediately:true
+                 ~idle:(fun () ->
+                   match active_auth () with
+                   | Some (_ : authorized) -> Server_sse_response.Keepalive
+                   | None -> Server_sse_response.Finish)
+                 reqd
+                 (Httpun.Response.create ~headers `OK)
+             with
+             | response -> response
+             | exception exn ->
+               unsubscribe ();
+               raise exn
            in
            let seen_replay_ids : (int, unit) Hashtbl.t = Hashtbl.create 32 in
            Option.iter

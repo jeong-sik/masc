@@ -53,16 +53,19 @@
       [Direct] titles, 200-byte content previews, and post/comment ids without
       audience metadata) are redacted into an opaque [board_changed]
       invalidation frame, and signed-out, disabled, or deleted principals are
-      disconnected promptly. Reconnects carrying [Last-Event-ID] replay
-      projected visible deliveries and emit an explicit
-      [observer_resync_required] event on replay gaps. Because this stream is
+      disconnected promptly. Reconnects carrying [Last-Event-ID] and its
+      observer instance negotiate replay using {!Sse_wire.negotiate_observer}.
+      The response advertises the negotiated replay before sending projected
+      deliveries. Existing Dashboard requests with a bare [Last-Event-ID] keep
+      their cursor behavior. Both emit an explicit [observer_resync_required]
+      event on replay gaps. Because this stream is
       not an MCP registered client ([client_id = None]), upstream {!Sse} also
       withholds [Operator_only]/[Keeper_only] private [lane_addons] deliveries
       fail-closed; clients observe shared invalidations and refetch authorized
       HTTP projections. *)
 
 (** [/api/v1/auth/events]: cookie-authenticated observer SSE endpoint for the
-    unified web dashboard in multi-account mode. *)
+    Dashboard and TUI in multi-account mode. *)
 val observer_events_path : string
 
 type access_tier =

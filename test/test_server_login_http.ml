@@ -3182,16 +3182,24 @@ let account_observer_retires_with_workspace () =
       let admin = fresh_browser () in
       Alcotest.(check int) "Admin signs in" 200
         (sign_in ~fields:[ "invite", admin_token ] t admin ~user_id:501).status;
-      let open_observer () =
-        let headers = ("Origin", same_origin) :: cookie_headers admin in
+      let open_observer cursor =
+        let headers =
+          ("Origin", same_origin) :: cookie_headers admin
+          @ Sse_wire.observer_cursor_headers cursor
+        in
         let output, drain =
           open_exchange ~authority router ~meth:"GET" ~path:"/api/v1/auth/events"
             ~headers ~body:""
         in
         Alcotest.(check bool) "observer stays open at admission" false (drain ());
-        Alcotest.(check int) "signed-in observer is admitted" 200
-          (parse (Buffer.contents output)).status;
-        drain
+        let response = parse (Buffer.contents output) in
+        Alcotest.(check int) "signed-in observer is admitted" 200 response.status;
+        match Sse_wire.validate_observer_response ~cursor response.headers with
+        | Ok handshake -> handshake, drain
+        | Error
+            ( Sse_wire.Retry_without_cursor (_, reason)
+            | Sse_wire.Invalid_observer_response reason ) ->
+          Alcotest.fail reason
       in
       let replace_workspace () =
         match Masc.Mcp_server.set_workspace_config state (Masc.Mcp_server.workspace_config state) with
@@ -3205,11 +3213,27 @@ let account_observer_retires_with_workspace () =
           in
           wait ())
       in
-      let old = open_observer () in
+      let initial, old = open_observer None in
+      Alcotest.(check bool) "first account observer is fresh" true
+        (initial.replay = Sse_wire.Fresh);
+      let cursor =
+        Some { Sse_wire.instance_id = initial.instance_id; event_id = Masc.Sse.current_id () }
+      in
+      let resumed, same_workspace = open_observer cursor in
+      Alcotest.(check bool) "matching account observer instance can resume" true
+        (resumed.replay = Sse_wire.Resumed);
       replace_workspace ();
       await_close old;
-      let fresh = open_observer () in
-      replace_workspace ();
+      await_close same_workspace;
+      let reset, fresh = open_observer cursor in
+      Alcotest.(check bool) "same-path replacement rejects the previous replay cursor" true
+        (reset.replay = Sse_wire.Reset Sse_wire.Instance_changed);
+      let csrf = csrf_of t admin in
+      Alcotest.(check int) "Admin signs out with the active observer" 204
+        (send admin router ~meth:"POST" ~path:"/auth/logout" ~headers:(changing ~csrf ())).status;
+      Masc.Sse.broadcast_to
+        (Masc.Sse.Instance_observers reset.instance_id)
+        (`Assoc [ "type", `String "board_changed" ]);
       await_close fresh))
 ;;
 

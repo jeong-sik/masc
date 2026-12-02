@@ -818,7 +818,7 @@ describe('quota-scope-view', () => {
     expect(summarizeCreditBalancesByCurrency([byId.get('ds_rmb')!])).toEqual(['CNY 50.00'])
   })
 
-  it('joins runtimes by quota_scope label so a healthy scope never masks a blocked scope of the same provider_id', () => {
+  it('keeps a blocked scope unavailable when a healthy same-provider runtime has no quota scope', () => {
     const runtimes: RuntimeResolution[] = [
       {
         id: 'openai.gpt5_team_a',
@@ -849,6 +849,7 @@ describe('quota-scope-view', () => {
         quota_scope: 'openai:team-b',
       },
     ]
+    runtimes.push({ ...runtimes[0]!, id: 'openai.unscoped_healthy', quota_scope: undefined })
 
     const scopes: ProviderUsageScope[] = [
       makeScope({

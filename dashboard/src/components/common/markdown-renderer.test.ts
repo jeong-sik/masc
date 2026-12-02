@@ -470,6 +470,41 @@ describe('MarkdownContent workspace media & rich embeds', () => {
     }
   })
 
+  it.each([
+    ['?label=max_px=200#preview', '?label=max_px%3D200&max_px=640#preview'],
+    ['?download=inline#max_px=200', '?download=inline&max_px=640#max_px=200'],
+    ['?%6dax_px=200#preview', '?%6dax_px=200#preview'],
+    ['?max_px=200#preview', '?max_px=200#preview'],
+  ])('selects the thumbnail from query parameter names in %s', async (suffix, expectedSuffix) => {
+    const base = `/api/v1/attachments/att_${'d'.repeat(64)}`
+    vi.stubGlobal('URL', Object.assign(URL, {
+      createObjectURL: vi.fn(() => 'blob:md-att'),
+      revokeObjectURL: vi.fn(),
+    }))
+    vi.stubGlobal('IntersectionObserver', undefined)
+    setSingleUserToken('md-bearer-tok')
+    const fetchMock = vi.fn<typeof globalThis.fetch>(async () =>
+      new Response(PNG_1X1, { headers: { 'Content-Type': 'image/png' } }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const container = document.createElement('div')
+    document.body.append(container)
+    try {
+      act(() => {
+        render(h(MarkdownContent, { document: true, text: `![Screenshot](${base}${suffix})` }), container)
+      })
+      await waitFor(() => {
+        expect(container.querySelector('.masc-media-img')?.getAttribute('src')).toBe('blob:md-att')
+      })
+      expect(fetchMock.mock.calls.map(([input]) => String(input))).toEqual(
+        [`${window.location.origin}${base}${expectedSuffix}`],
+      )
+    } finally {
+      render(null, container)
+      container.remove()
+    }
+  })
+
   it('renders typed wiki, bare wiki, artifact, invalid, and unsupported Obsidian embeds while ignoring code spans', () => {
     const artId = `artifact-${'f'.repeat(32)}`
     const onNavigate = vi.fn()

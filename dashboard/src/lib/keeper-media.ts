@@ -224,6 +224,14 @@ export function appendAttachmentQuery(
   return `${pathname}?${qs}${fragment}`
 }
 
+export function withDefaultAttachmentThumbnail(path: string, maxPx: number): string {
+  if (!isWorkspaceAttachmentPath(path)) return path
+  const { query } = splitMediaUrl(path)
+  return new URLSearchParams(query).has('max_px')
+    ? path
+    : appendAttachmentQuery(path, { max_px: maxPx })
+}
+
 /**
  * Strict raster MIME parser (`strict_parse_no_default`).
  * Strips optional MIME parameters (e.g. `; charset=...`), maps `image/jpg` -> `image/jpeg`,

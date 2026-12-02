@@ -14,7 +14,6 @@ import {
 import { resourceCache } from '../../core/resource-cache'
 import { apiGet, apiGetV2, type ApiError } from '../../core/transport'
 import {
-  appendAttachmentQuery,
   classifyWorkspaceMediaMime,
   extractAttachmentIdFromPath,
   extractWorkspaceMediaSha256,
@@ -23,6 +22,7 @@ import {
   isValidYoutubeVideoId,
   isWorkspaceAttachmentPath,
   isWorkspaceMediaPath,
+  withDefaultAttachmentThumbnail,
 } from '../../lib/keeper-media'
 import { err, ok, type Result } from '../../lib/result'
 import {
@@ -35,6 +35,7 @@ import {
 
 const MEDIA_OBSERVER_ROOT_MARGIN = '200px'
 const DEFAULT_MEDIA_ALT = '워크스페이스 이미지'
+const MARKDOWN_THUMBNAIL_MAX_PX = 640
 const EMBED_INDEX_TTL_MS = 15_000
 const WIKI_EMBED_META_KEY = 'embed-meta:wiki'
 const ARTIFACT_EMBED_META_KEY = 'embed-meta:artifacts'
@@ -350,9 +351,7 @@ export function hydrateWorkspaceMediaSlots(
     const alt = rawAlt || DEFAULT_MEDIA_ALT
     const isBlockEmbed = slot.getAttribute('data-masc-embed-kind') === 'media'
     const insideLink = Boolean(slot.closest('a'))
-    const fetchPath = isWorkspaceAttachmentPath(path) && !path.includes('max_px=')
-      ? appendAttachmentQuery(path, { max_px: 640 })
-      : path
+    const fetchPath = withDefaultAttachmentThumbnail(path, MARKDOWN_THUMBNAIL_MAX_PX)
     let activeSlotLease: WorkspaceMediaObjectUrlLease | null = null
 
     const renderLoading = () => {

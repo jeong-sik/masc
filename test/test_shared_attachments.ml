@@ -364,6 +364,34 @@ let test_the_store_is_read_only_for_what_a_chosen_record_points_at base_path =
   unreadable "a chosen post points at it, so its metadata is read" chosen ~base_path meta.id
 ;;
 
+(* The decision reads the record and the digest and nothing else. A digest that
+   is not 64 lowercase hex characters is pointed at by nothing, whatever the
+   record lists. *)
+let test_a_digest_that_is_not_a_digest_is_pointed_at_by_nothing base_path =
+  let on_post = put ~base_path ~retention:Attachment_store.Durable "post" in
+  let open_post =
+    post ~hearth:"open" ~visibility:Board.Public ~attachment_ids:[ on_post.id ] "Open post"
+  in
+  match Shared_post.of_post chosen ~reactions:[] open_post with
+  | None -> fail "the post is in a chosen hearth"
+  | Some shared ->
+    let record = Shared_attachment.Post shared in
+    check
+      bool
+      "the digest of what the post lists"
+      true
+      (Shared_attachment.points_at record ~sha256:on_post.sha256);
+    List.iter
+      (fun (label, sha256) ->
+         check bool label false (Shared_attachment.points_at record ~sha256))
+      [ "another digest", String.make 64 'c'
+      ; "the id and not the digest", on_post.id
+      ; "one character short", String.sub on_post.sha256 0 63
+      ; "upper case", String.uppercase_ascii on_post.sha256
+      ; "empty", ""
+      ]
+;;
+
 let () =
   let case name f = test_case name `Quick (with_fixture f) in
   run
@@ -378,6 +406,12 @@ let () =
         ; case
             "nothing is served without a share table"
             test_nothing_is_served_without_a_share_table
+        ] )
+    ; ( "pointing"
+      , [ test_case
+            "a digest that is not a digest is pointed at by nothing"
+            `Quick
+            (with_base test_a_digest_that_is_not_a_digest_is_pointed_at_by_nothing)
         ] )
     ; ( "unreadable"
       , [ test_case

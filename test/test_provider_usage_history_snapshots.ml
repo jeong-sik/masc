@@ -81,8 +81,11 @@ let credit_balances_survive_durable_history () = fixture (fun config scope day -
   Usage.record ~scope ~observed_at:(day +. 30.)
     (decode Usage.decode_codex_rate_limits_updated
        {|{"rateLimits":{"limitId":"codex","primary":null,"credits":{"hasCredits":false,"unlimited":true,"balance":null}}}|});
+  Usage.record ~scope ~observed_at:(day +. 30.5)
+    (decode Usage.decode_claude_rate_limit_event
+       {|{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","overageStatus":"allowed","isUsingOverage":true,"overageResetsAt":1792056600}}|});
   let rows = points config (day +. 31.) in
-  check int "OpenRouter, Ollama and Codex Credit reports coexist" 4 (List.length rows);
+  check int "OpenRouter, Ollama, Codex and Claude overage reports coexist" 5 (List.length rows);
   let open Yojson.Safe.Util in
   let account = List.find (fun row -> kind row = "provider:account credit balance") rows in
   check string "OpenRouter source" "openrouter.credits" (account |> member "source" |> to_string);
@@ -99,7 +102,11 @@ let credit_balances_survive_durable_history () = fixture (fun config scope day -
   check (float 0.0001) "purchased remaining" 25.0 (purchased |> member "remaining" |> to_float);
   let unlimited = List.find (fun row -> kind row = "provider:credit balance") rows in
   check string "Codex source" "codex.account_rate_limits_updated" (unlimited |> member "source" |> to_string);
-  check string "unlimited Credit unit" "credit_unlimited" (unlimited |> member "unit" |> to_string))
+  check string "unlimited Credit unit" "credit_unlimited" (unlimited |> member "unit" |> to_string);
+  let overage = List.find (fun row -> kind row = "provider:overage credits") rows in
+  check string "Claude overage source" "claude_code.rate_limit_event" (overage |> member "source" |> to_string);
+  check string "overage Credit unit" "credit_overage" (overage |> member "unit" |> to_string);
+  check bool "overage in_use" true (overage |> member "in_use" |> to_bool))
 
 let complete_and_sparse_sources () = fixture (fun config scope day ->
   let antigravity disabled = decode Usage.decode_antigravity_usage (Printf.sprintf

@@ -202,6 +202,7 @@ export function utilizationToPct(u: ProviderUsageWindow['utilization'] | Provide
         ? Math.min(100, Math.max(0, ((u.total - u.remaining) / u.total) * 100))
         : null
     case 'credit_unlimited':
+    case 'credit_overage':
     case 'credit_retracted':
       return null
   }

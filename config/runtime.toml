@@ -199,6 +199,15 @@ path = "/models"
 type = "env"
 key = "DEEPSEEK_API_KEY"
 
+# Account balance for the operator view, read at server start with no model
+# call, then again refresh-s seconds after each read. GET /user/balance
+# (api-docs.deepseek.com/api/get-user-balance) states total, granted and
+# topped-up balances per currency.
+[providers.deepseek.usage-read]
+shape = "deepseek-balance"
+url = "https://api.deepseek.com/user/balance"
+refresh-s = 600.0
+
 [providers.glm-coding]
 display-name = "GLM Coding Plan"
 protocol = "openai-compatible-http"

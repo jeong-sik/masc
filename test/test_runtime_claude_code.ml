@@ -1338,6 +1338,7 @@ let test_usage_windows_are_reported_without_changing_the_turn () =
               ; windows =
                   [ { kind = Five_hour; utilization = Fraction five; resets_at = Some 1790187000; _ }
                   ; { kind = Seven_day; utilization = Fraction seven; resets_at = Some 1790640000; _ }
+                  ; { kind = Provider_label "overage credits"; utilization = Credit_retracted; _ }
                   ]
               }
             ] ->

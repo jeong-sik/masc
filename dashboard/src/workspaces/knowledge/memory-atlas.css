@@ -310,6 +310,10 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .mg-shell--atlas .mg-segmented--world.mg-segmented--matrix {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .mg-segmented--matrix .mg-seg-btn { white-space: normal; }
   .mg-shell--atlas .mg-zoom-bar { flex-wrap: wrap; }
   .mg-atlas-index { justify-content: flex-start; }
   .mg-atlas-index-tools { width: 100%; }

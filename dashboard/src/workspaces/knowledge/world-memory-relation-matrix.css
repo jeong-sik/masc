@@ -1,0 +1,190 @@
+.wm-matrix {
+  min-width: 0;
+  padding: clamp(1rem, 3.5cqi, 2.4rem);
+  border: 1px solid var(--atlas-rule, var(--line-1));
+  border-radius: var(--r-md, 10px);
+  background: var(--atlas-surface, var(--bg-1));
+}
+
+.wm-matrix-heading h4 {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: clamp(1.3rem, 2.7cqi, 2rem);
+  letter-spacing: -0.04em;
+}
+
+.wm-matrix-heading p,
+.wm-matrix-key,
+.wm-matrix-instruction {
+  margin: 0.45rem 0 0;
+  color: var(--fg-2);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.wm-matrix-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(13rem, 1fr);
+  gap: clamp(1rem, 2cqi, 1.85rem);
+  align-items: start;
+  margin: 1.1rem 0 0.85rem;
+}
+
+.wm-matrix-chart,
+.wm-matrix-scroll { min-width: 0; }
+.wm-matrix-scroll {
+  overflow: auto;
+  padding: 0.25rem;
+  scrollbar-gutter: stable;
+}
+
+.wm-matrix-scroll table {
+  width: 100%;
+  border-spacing: 0.28rem;
+}
+
+.wm-matrix-scroll th {
+  color: var(--fg-2);
+  text-align: center;
+  font-size: 0.76rem;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+
+.wm-matrix-scroll th:first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  min-width: 6.3rem;
+  padding-inline-end: 0.6rem;
+  text-align: start;
+  background: var(--atlas-surface, var(--bg-1));
+}
+
+.wm-matrix-axis span { display: block; }
+
+.wm-matrix-category::before {
+  display: inline-block;
+  width: 0.42rem;
+  height: 0.42rem;
+  margin-inline-end: 0.35rem;
+  border-radius: 50%;
+  background: var(--territory, var(--info-fg));
+  vertical-align: 0.07em;
+  content: '';
+}
+
+.wm-matrix-tally {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  min-width: 3.1rem;
+  min-height: clamp(3rem, 7.2cqi, 5.35rem);
+  padding: 0.38rem;
+  border: 1px solid var(--atlas-rule, var(--line-1));
+  border-radius: var(--r-sm, 5px);
+  color: var(--fg-1);
+  background: color-mix(in oklch, var(--atlas-lime, var(--ok-fg)) var(--wm-matrix-strength), var(--atlas-elevated, var(--bg-2)));
+  cursor: pointer;
+  font: 650 clamp(1rem, 2.6cqi, 1.85rem) var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.wm-matrix-tally.is-empty {
+  background: var(--atlas-elevated, var(--bg-2));
+  color: var(--fg-2);
+  cursor: default;
+}
+
+.wm-matrix-tally.contains-memory,
+.wm-matrix-tally:hover:not(.is-empty) { border-color: var(--atlas-ink, var(--fg-1)); }
+.wm-matrix-tally[aria-pressed='true'] { box-shadow: inset 0 0 0 2px var(--atlas-ink, var(--fg-1)); }
+
+.wm-matrix-pager,
+.wm-matrix-axes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 0.8rem;
+}
+
+.wm-matrix-axes:not(:empty) { margin-block-start: 0.55rem; }
+.wm-matrix-pager {
+  align-items: baseline;
+  color: var(--fg-2);
+  font-size: 0.76rem;
+}
+
+.wm-matrix-evidence {
+  min-width: 0;
+  padding: 0.85rem;
+  border: 1px solid var(--atlas-rule, var(--line-1));
+  border-radius: var(--r-sm, 5px);
+  background: var(--atlas-elevated, var(--bg-2));
+}
+
+.wm-matrix-evidence-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.55rem;
+  margin: 0;
+  color: var(--fg-1);
+  font-size: 0.83rem;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.wm-matrix-evidence-title strong { margin-inline-start: auto; }
+
+.wm-matrix-relations {
+  display: grid;
+  padding: 0;
+  margin: 0.65rem 0;
+  list-style: none;
+}
+
+.wm-matrix-relations li {
+  display: grid;
+  justify-items: start;
+  gap: 0.25rem;
+  padding-block: 0.42rem;
+  border-block-start: 1px solid var(--atlas-rule, var(--line-1));
+}
+
+.wm-matrix-claim {
+  max-width: 100%;
+  padding: 0.25rem 0.35rem;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm, 5px);
+  background: transparent;
+  color: var(--atlas-blue, var(--info-fg));
+  font-size: 0.83rem;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.wm-matrix-claim[aria-pressed='true'],
+.wm-matrix-claim:hover {
+  border-color: var(--atlas-rule, var(--line-1));
+  color: var(--fg-1);
+  background: var(--atlas-surface, var(--bg-1));
+}
+
+.wm-matrix-kind,
+.wm-matrix-reason {
+  margin: 0;
+  padding-inline: 0.4rem;
+  color: var(--fg-2);
+  line-height: 1.4;
+  font-size: 0.74rem;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 720px) {
+  .wm-matrix-body { grid-template-columns: minmax(0, 1fr); }
+}

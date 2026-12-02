@@ -2,30 +2,37 @@ import './world-memory-chronology.css'
 import { html } from 'htm/preact'
 import { useMemo, useState } from 'preact/hooks'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
-import type {
-  WorldMemoryChronicleEvent,
-  WorldMemoryChronology as WorldMemoryChronologyData,
+import {
+  WORLD_MEMORY_CHANGE_LABELS as KIND_LABELS,
+  type WorldMemoryChronicleEvent,
+  type WorldMemoryChronology as WorldMemoryChronologyData,
 } from './world-memory-chronology-model'
+import { WorldMemoryKeeperLanes, WorldMemoryTimeSlices } from './world-memory-time-views'
+import type { WorldDiffViewModel } from './types'
 
 type ChronicleKind = WorldMemoryChronicleEvent['kind']
+export type WorldMemoryChronologyView = 'list' | 'lanes' | 'slices'
 
 interface ChronologyProps {
   readonly chronology: WorldMemoryChronologyData | null
+  readonly historyCoverage?: WorldDiffViewModel['historyCoverage']
   readonly window: TimeWindow
   readonly onWindowChange: (window: TimeWindow) => void
   readonly status: 'loading' | 'failed' | 'unavailable' | 'ready'
   readonly onOpenClaim: (claimId: string) => void
+  readonly view: WorldMemoryChronologyView
+  readonly onViewChange: (view: WorldMemoryChronologyView) => void
+  readonly selectedEventKey: string | null
+  readonly selectedClaimId: string | null
+  readonly onSelectEvent: (event: WorldMemoryChronicleEvent) => void
 }
 
-const KIND_LABELS = {
-  added: '추가',
-  updated: '수정',
-  retracted: '철회',
-  edge_added: '관계 추가',
-  index_upserted: '색인 갱신',
-  digest_committed: '요약 기록',
-} satisfies Record<ChronicleKind, string>
 const KINDS = Object.keys(KIND_LABELS) as ChronicleKind[]
+const CHRONOLOGY_VIEWS = [
+  ['list', '변경 목록'],
+  ['lanes', 'Keeper 시간 레인'],
+  ['slices', '3D 시간 단면'],
+] as const
 const WINDOW_LABELS = { '24h': '24시간', '7d': '7일', '30d': '30일' } satisfies Record<TimeWindow, string>
 const NUMBER = new Intl.NumberFormat('ko-KR')
 const DATE_SHORT = new Intl.DateTimeFormat('ko-KR', { month: 'numeric', day: 'numeric' })
@@ -148,15 +155,16 @@ function ChronologyAxis({ axis }: { readonly axis: NonNullable<ReturnType<typeof
   `
 }
 
-function ChronicleEntry({ event, onOpenClaim }: {
+function ChronicleEntry({ event, onOpenClaim, selected = false }: {
   readonly event: WorldMemoryChronicleEvent
+  readonly selected?: boolean
   readonly onOpenClaim: (claimId: string) => void
 }) {
   const { kind, timestampSec, claimLabel, summary, category, authorKeeper, seq, currentClaimId, factId } = event
   const date = recordDate(timestampSec)
   const title = claimLabel ?? summary ?? KIND_LABELS[kind]
   return html`
-    <li class="wc-entry" data-kind=${kind}>
+    <li class="wc-entry" data-kind=${kind} aria-current=${selected ? 'true' : undefined}>
       ${date
         ? html`<time class="wc-entry-time" dateTime=${date.toISOString()}>${TIME.format(date)}</time>`
         : html`<span class="wc-entry-time">시각 미상</span>`}
@@ -182,8 +190,40 @@ function ChronicleEntry({ event, onOpenClaim }: {
   `
 }
 
+export function WorldMemoryPeriodPicker({ window, onWindowChange }: {
+  readonly window: TimeWindow
+  readonly onWindowChange: (window: TimeWindow) => void
+}) {
+  return html`
+    <div class="wc-period" role="group" aria-label="조회 기간">
+      ${TIME_WINDOWS.map((period) => html`
+        <button key=${period} type="button" aria-pressed=${window === period} onClick=${() => onWindowChange(period)}>
+          ${WINDOW_LABELS[period]}
+        </button>
+      `)}
+    </div>
+  `
+}
+
+export function WorldMemoryHistoryCoverage({ coverage }: {
+  readonly coverage: WorldDiffViewModel['historyCoverage']
+}) {
+  if (!coverage) return null
+  const { retainedFromSequence, missingEvidenceCount } = coverage
+  const retained = retainedFromSequence !== null && retainedFromSequence > 1
+  const missing = missingEvidenceCount !== null && missingEvidenceCount > 0
+  if (!retained && !missing) return null
+  return html`
+    <p class="wc-coverage">
+      ${retained && html`보존 로그 시작 r${NUMBER.format(retainedFromSequence)}. `}
+      ${missing && html`이 기간에 원문 근거가 없는 변경 ${NUMBER.format(missingEvidenceCount)}건.`}
+    </p>
+  `
+}
+
 export function WorldMemoryChronology({
-  chronology, window, onWindowChange, status, onOpenClaim,
+  chronology, historyCoverage, window, onWindowChange, status, onOpenClaim, view, onViewChange,
+  selectedEventKey, selectedClaimId, onSelectEvent,
 }: ChronologyProps) {
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
   const filter = draft.window === window ? draft.filter : EMPTY_FILTER
@@ -207,8 +247,15 @@ export function WorldMemoryChronology({
   const page = Math.min(filter.page, Math.max(0, totalPages - 1))
   const start = page * PAGE_SIZE
   const end = Math.min(start + PAGE_SIZE, matches.length)
-  const days = useMemo(() => groupDays(matches.slice(start, end)), [matches, start, end])
-  const axis = useMemo(() => chronology ? buildAxis(chronology, matches) : null, [chronology, matches])
+  const days = useMemo(() => view === 'list' ? groupDays(matches.slice(start, end)) : [], [matches, start, end, view])
+  const axis = useMemo(() => chronology && view === 'list' ? buildAxis(chronology, matches) : null, [chronology, matches, view])
+  const exactEvent = matches.find((event) => event.key === selectedEventKey)
+  const selectedEvent = exactEvent ?? (selectedClaimId === null ? undefined : (
+    matches.find((event) => event.currentClaimId === selectedClaimId && event.claimLabel !== null)
+      ?? matches.find((event) => event.currentClaimId === selectedClaimId)
+  ))
+  const showSelectedDetail = selectedEvent && (view !== 'list' || !days.some((day) => day.events.includes(selectedEvent)))
+  const filteredChronology = useMemo(() => chronology && { ...chronology, events: matches }, [chronology, matches])
 
   const setFilter = (next: Filter) => setDraft({ window, filter: next })
   const changeWindow = (next: TimeWindow) => {
@@ -226,24 +273,24 @@ export function WorldMemoryChronology({
             <p class="wc-header-detail">최근 ${WINDOW_LABELS[window]}의 변경 기록 <strong>${NUMBER.format(events.length)}건</strong></p>
           `}
         </div>
-        <div class="wc-period" role="group" aria-label="조회 기간">
-          ${TIME_WINDOWS.map((period) => html`
-            <button key=${period} type="button" aria-pressed=${window === period} onClick=${() => changeWindow(period)}>
-              ${WINDOW_LABELS[period]}
-            </button>
-          `)}
-        </div>
+        <${WorldMemoryPeriodPicker} window=${window} onWindowChange=${changeWindow} />
       </header>
 
+      ${status === 'ready' && html`<${WorldMemoryHistoryCoverage} coverage=${historyCoverage} />`}
       ${status === 'loading' && html`<p class="wc-empty" role="status">변경 기록을 불러오는 중입니다.</p>`}
       ${status === 'failed' && html`<p class="wc-empty" role="status">변경 기록을 불러오지 못했습니다.</p>`}
       ${status === 'unavailable' && html`<p class="wc-empty" role="status">변경 기록을 확인할 수 없습니다.</p>`}
       ${status === 'ready' && (events.length === 0
         ? html`<p class="wc-empty" role="status">이 기간에 기록된 변경이 없습니다.</p>`
         : html`
+          <div class="wc-period wc-views" role="group" aria-label="연대기 보기">
+            ${CHRONOLOGY_VIEWS.map(([value, label]) => html`
+              <button type="button" key=${value} aria-pressed=${value === view} onClick=${() => onViewChange(value)}>${label}</button>
+            `)}
+          </div>
           ${axis && html`<${ChronologyAxis} axis=${axis} />`}
           <div class="wc-controls">
-            <span class="wc-results" role="status">최신순 · ${NUMBER.format(matches.length)}건</span>
+            <span class="wc-results" role="status">${view === 'list' ? '최신순 · ' : ''}${NUMBER.format(matches.length)}건</span>
             <div class="wc-filters">
               <label class="sr-only" for="wc-chronology-kind">변경 유형</label>
               <select id="wc-chronology-kind" value=${kind} onChange=${(event: Event) => {
@@ -267,32 +314,50 @@ export function WorldMemoryChronology({
               `}
             </div>
           </div>
-          ${days.length === 0 ? html`<p class="wc-empty">선택한 범위에 해당하는 기록이 없습니다.</p>` : html`
-            <div class="wc-days">
-              ${days.map(({ key, date, events: dayEvents }) => html`
-                <section class="wc-day" key=${key}>
-                  <h5 class="wc-day-heading">
-                    ${date ? html`<time dateTime=${key}>
-                      <strong>${DATE_SHORT.format(date)}</strong><span>${DATE_CONTEXT.format(date)}</span>
-                    </time>` : html`<strong>날짜 미상</strong>`}
-                  </h5>
-                  <ol class="wc-entries" role="list">
-                    ${dayEvents.map((event) => html`<${ChronicleEntry} key=${event.key} event=${event} onOpenClaim=${onOpenClaim} />`)}
-                  </ol>
-                </section>
-              `)}
-            </div>
+          ${view !== 'list' && filteredChronology && html`
+            <${view === 'lanes' ? WorldMemoryKeeperLanes : WorldMemoryTimeSlices}
+              chronology=${filteredChronology} window=${window}
+              selectedEventKey=${selectedEvent?.key ?? selectedEventKey} selectedClaimId=${selectedClaimId} onSelectEvent=${onSelectEvent} />
           `}
-          ${totalPages > 1 && html`
-            <div class="wc-pagination" role="group" aria-label="연대기 페이지">
-              <span role="status">${NUMBER.format(start + 1)}–${NUMBER.format(end)} / ${NUMBER.format(matches.length)}</span>
-              <button type="button" aria-label="이전 기록 페이지" aria-disabled=${page === 0} onClick=${() => {
-                if (page > 0) setFilter({ kind, category, page: page - 1 })
-              }}>이전</button>
-              <button type="button" aria-label="다음 기록 페이지" aria-disabled=${page === totalPages - 1} onClick=${() => {
-                if (page < totalPages - 1) setFilter({ kind, category, page: page + 1 })
-              }}>다음</button>
-            </div>
+          ${showSelectedDetail && html`
+            <section class="wc-chosen" aria-label="선택한 변경">
+              <h5>선택한 변경</h5>
+              <ul class="wc-entries" role="list">
+                <${ChronicleEntry} event=${selectedEvent} onOpenClaim=${onOpenClaim} />
+              </ul>
+            </section>
+          `}
+          ${selectedClaimId !== null && !selectedEvent && html`
+            <p class="wc-coverage" role="status">이 조회 결과에 선택한 기억의 변경 기록이 없습니다.</p>
+          `}
+          ${view === 'list' && html`
+            ${days.length === 0 ? html`<p class="wc-empty">선택한 범위에 해당하는 기록이 없습니다.</p>` : html`
+              <div class="wc-days">
+                ${days.map(({ key, date, events: dayEvents }) => html`
+                  <section class="wc-day" key=${key}>
+                    <h5 class="wc-day-heading">
+                      ${date ? html`<time dateTime=${key}>
+                        <strong>${DATE_SHORT.format(date)}</strong><span>${DATE_CONTEXT.format(date)}</span>
+                      </time>` : html`<strong>날짜 미상</strong>`}
+                    </h5>
+                    <ol class="wc-entries" role="list">
+                      ${dayEvents.map((event) => html`<${ChronicleEntry} key=${event.key} event=${event} onOpenClaim=${onOpenClaim} selected=${event.key === selectedEvent?.key} />`)}
+                    </ol>
+                  </section>
+                `)}
+              </div>
+            `}
+            ${totalPages > 1 && html`
+              <div class="wc-pagination" role="group" aria-label="연대기 페이지">
+                <span role="status">${NUMBER.format(start + 1)}–${NUMBER.format(end)} / ${NUMBER.format(matches.length)}</span>
+                <button type="button" aria-label="이전 기록 페이지" aria-disabled=${page === 0} onClick=${() => {
+                  if (page > 0) setFilter({ kind, category, page: page - 1 })
+                }}>이전</button>
+                <button type="button" aria-label="다음 기록 페이지" aria-disabled=${page === totalPages - 1} onClick=${() => {
+                  if (page < totalPages - 1) setFilter({ kind, category, page: page + 1 })
+                }}>다음</button>
+              </div>
+            `}
           `}
         `)}
     </section>

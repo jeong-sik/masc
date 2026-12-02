@@ -92,3 +92,8 @@
     grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
   }
 }
+
+.wm-categories-records button[aria-current="true"] {
+  color: var(--info-fg);
+  font-weight: 700;
+}

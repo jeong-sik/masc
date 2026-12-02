@@ -997,11 +997,14 @@ let grouped_exception_chip ~lang ~(theme : Theme.t) ~bg
             else None)
 
 let theme_preview_for_field (field : Form.field) =
-  match (field.key, field.value) with
-  | "tui.theme", Form.Enum_val { options; selected }
-    when selected >= 0 && selected < Array.length options ->
+  match field.value with
+  | Form.Enum_val { options; selected } ->
+    if String.equal field.key "tui.theme" && selected >= 0
+       && selected < Array.length options then
       Option.map Theme.of_preset (Theme.preset_of_name (fst options.(selected)))
-  | _ -> None
+    else None
+  | Form.Text_val _ | Form.Multiline_val _ | Form.Int_val _ | Form.Float_val _
+  | Form.Bool_val _ | Form.Secret_val _ -> None
 
 let draw_theme_preview grid ~(rect : Rect.t) ~lang ~(theme : Theme.t)
     ~(preview : Theme.t) =

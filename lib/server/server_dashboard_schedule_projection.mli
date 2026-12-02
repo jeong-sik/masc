@@ -51,9 +51,10 @@ val scheduled_automation_dashboard_json :
     receipts are verified against the exact occurrence's dispatch source hash.
     Per-owner coherence does not imply a global cross-store transaction.
 
-    Keeper queue evidence uses a lock-free, non-compacting durable observer,
-    and reaction evidence is indexed once per Keeper for the bounded request
-    rows. A GET therefore never enters the queue-owner transaction boundary
+    Keeper queue evidence uses a lock-free, non-compacting durable observer.
+    Reaction evidence follows each occurrence to its resolved queue owner,
+    with one ledger read per Keeper for the bounded request rows.
+    A GET therefore never enters the queue-owner transaction boundary
     and never rescans one Keeper's complete reaction ledger per row.
 
     Each request row carries [runner_hold]: the occurrence the schedule
@@ -76,9 +77,9 @@ val scheduled_automation_exact_lookup_json :
   Workspace.config -> now:float -> schedule_id:string -> Yojson.Safe.t
 (** Renders one exact schedule through the same request-row encoder as the
     aggregate projection. The closed [status] is [found], [not_found],
-    [unavailable], or [invalid_id]. The retained [wakes] for its current
-    instance carry each wake's own dispatch receipt and Keeper reaction
-    evidence, observed in one batch per Keeper. *)
+    [unavailable], or [invalid_id]. The retained [wakes] and [prior_wakes]
+    carry each wake's own dispatch receipt and the reaction evidence for its
+    resolved queue owner, observed in one batch per Keeper. *)
 
 val runner_page_view : now:float -> Schedule_runner_status.snapshot -> Yojson.Safe.t
 (** The part of the fleet schedule list the schedule runner's record decides:

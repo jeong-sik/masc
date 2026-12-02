@@ -71,8 +71,8 @@ const OPENER_SELECTOR = '[role="listitem"], [data-opens-detail]'
 /** In the detail pane: a control that says it goes back to the list. */
 const CLOSER_SELECTOR = '[data-opens-master]'
 
-/** Whether a click passed through an element matching `selector` inside the pane that hears it. */
-function clickedIn(event: MouseEvent, selector: string): boolean {
+/** Whether an event passed through a matching element inside the pane that hears it. */
+function eventIn(event: Event, selector: string): boolean {
   for (const node of event.composedPath()) {
     if (node === event.currentTarget) return false
     if (node instanceof Element && node.matches(selector)) return true
@@ -169,7 +169,7 @@ export function MasterDetail(props: MasterDetailProps) {
   const take = (pane: Pane) => {
     setAsked(pane)
     setAwaited(null)
-    if (pane === 'master' && shownPane === 'detail') props.onReturnToList?.()
+    if (pane === 'master') props.onReturnToList?.()
   }
 
   useEffect(() => {
@@ -183,15 +183,23 @@ export function MasterDetail(props: MasterDetailProps) {
   // on the way: it is read up to the pane and no further. A click that picks
   // nothing ends the wait for a link and keeps the pane it showed: in a wide
   // container the list is used beside the detail of the linked item.
-  const onMasterClick = (event: MouseEvent) => {
-    if (!followsSelection) return
-    if (clickedIn(event, OPENER_SELECTOR)) take('detail')
-    else if (awaited !== null) take(shownPane)
+  const useMasterWhileLinked = () => {
+    if (!followsSelection || awaited === null) return
+    take(shownPane)
+    // A previous detail can still be shown while the linked row is loading.
+    if (shownPane === 'detail' && !awaitedIsThere) props.onReturnToList?.()
   }
 
-  // A key pressed in a pane is the reader using it, as a click in it is.
-  const onMasterKeyDown = () => {
-    if (followsSelection && awaited !== null) take(shownPane)
+  const onMasterClick = (event: MouseEvent) => {
+    if (!followsSelection) return
+    if (eventIn(event, OPENER_SELECTOR)) take('detail')
+    else useMasterWhileLinked()
+  }
+
+  const onMasterKeyDown = (event: KeyboardEvent) => {
+    // Let the row's native activation pick its target before releasing a link.
+    if ((event.key === 'Enter' || event.key === ' ') && eventIn(event, OPENER_SELECTOR)) return
+    useMasterWhileLinked()
   }
 
   const onDetailKeyDown = () => {
@@ -203,7 +211,7 @@ export function MasterDetail(props: MasterDetailProps) {
   // and the list is not shown for the render in between.
   const onDetailClick = (event: MouseEvent) => {
     if (!followsSelection) return
-    if (clickedIn(event, CLOSER_SELECTOR)) take('master')
+    if (eventIn(event, CLOSER_SELECTOR)) take('master')
     else if (awaited !== null) take('detail')
   }
 

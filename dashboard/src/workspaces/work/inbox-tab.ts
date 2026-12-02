@@ -12,7 +12,7 @@
 import { html } from 'htm/preact'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   activeWorkspaceId,
   authSession,
@@ -595,6 +595,39 @@ export function InboxTab(props: WorkspaceViewProps) {
     return () => { if (visibleInboxAsk.peek() === owner) visibleInboxAsk.value = null }
   }, [askOnScreen, epoch])
   const linkedAskAbsent = Boolean(linkedAskId && current.keeper_ask && !selectedEntry)
+  const askHeading = useRef<HTMLHeadingElement>(null)
+  const pendingFocus = useRef<{ askId: string; from: Element | null } | null>(null)
+
+  // Only a new address asks for focus. While its row is loading, the reader
+  // can keep using the rest of the dashboard without being pulled back.
+  useLayoutEffect(() => {
+    if (!linkedAskId) return
+    pendingFocus.current = { askId: linkedAskId, from: document.activeElement }
+    const cancel = () => { pendingFocus.current = null }
+    document.addEventListener('pointerdown', cancel, true)
+    document.addEventListener('keydown', cancel, true)
+    return () => {
+      cancel()
+      document.removeEventListener('pointerdown', cancel, true)
+      document.removeEventListener('keydown', cancel, true)
+    }
+  }, [linkedAskId, epoch])
+
+  useLayoutEffect(() => {
+    const request = pendingFocus.current
+    if (!request || request.askId !== linkedAskId) return
+    if (linkedAskAbsent) {
+      pendingFocus.current = null
+      return
+    }
+    const heading = askHeading.current
+    if (!heading || askOnScreen !== linkedAskId) return
+    pendingFocus.current = null
+    const active = document.activeElement
+    if (active === request.from || active === document.body || active === heading.closest('.md-detail')) {
+      heading.focus({ preventScroll: true })
+    }
+  }, [linkedAskId, askOnScreen, linkedAskAbsent, epoch])
   const isToolApprovalSelected = selectedEntry?.kind === 'tool_approval'
   const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now())
   useEffect(() => {
@@ -1068,7 +1101,13 @@ export function InboxTab(props: WorkspaceViewProps) {
               type="button"
               class="wk-row-btn"
               data-selected=${selectedKey === entry.key ? 'true' : 'false'}
-              onClick=${() => { leaveLinkedAsk(); setSelectedKey(entry.key) }}
+              onClick=${() => {
+                if (linkedKey && entry.kind === 'keeper_ask') {
+                  props.onNavigate(`/work/inbox/${encodeURIComponent(entry.item.askId)}`)
+                } else {
+                  setSelectedKey(entry.key)
+                }
+              }}
             >
               <div class="wk-row-top">
                 <span class="wk-row-title">${title}</span>
@@ -1140,7 +1179,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             <div class="wk-section-head">
               <div class="wk-min-w-0">
                 <span class="wk-badge wk-badge--info">Keeper Ask</span>
-                <h2 class="wk-heading">${selectedEntry.item.askId}</h2>
+                <h2 ref=${askHeading} tabIndex=${-1} class="wk-heading">${selectedEntry.item.askId}</h2>
               </div>
               <${KeeperBadge} id=${selectedEntry.item.keeper} portrait=${true} />
             </div>

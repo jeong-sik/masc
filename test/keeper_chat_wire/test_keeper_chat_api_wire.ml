@@ -30,14 +30,15 @@ let label request = member "case" request |> to_string
 
 let emit path =
   let observed =
-    Json.from_file path
-    |> requests
-    |> List.map (fun request ->
-         `Assoc
-           [ "case", `String (label request)
-           ; "body", `String (body request)
-           ; "outcome", Cases.parse_request (body request)
-           ])
+    Cases.with_request_parser (fun parse ->
+      Json.from_file path
+      |> requests
+      |> List.map (fun request ->
+           `Assoc
+             [ "case", `String (label request)
+             ; "body", `String (body request)
+             ; "outcome", parse (body request)
+             ]))
   in
   let fixture = `Assoc (Cases.responses () @ [ "chat_stream_requests", `List observed ]) in
   print_endline (Json.pretty_to_string ~std:true fixture)
@@ -82,15 +83,16 @@ let canonical_request source =
 
 let request_case request =
   Alcotest.test_case (label request) `Quick (fun () ->
-    let raw = body request in
-    let expected = member "outcome" request in
-    check_json "current parser outcome" expected (Cases.parse_request raw);
-    if member "accepted" expected <> `Null then (
-      let written =
-        Wire.keeper_chat_stream_request_of_string raw |> Wire.string_of_keeper_chat_stream_request
-      in
-      check_json "ATD request round trip" (canonical_request raw) (Json.from_string written);
-      check_json "generated request parser outcome" expected (Cases.parse_request written)))
+    Cases.with_request_parser (fun parse ->
+      let raw = body request in
+      let expected = member "outcome" request in
+      check_json "current parser outcome" expected (parse raw);
+      if member "accepted" expected <> `Null then (
+        let written =
+          Wire.keeper_chat_stream_request_of_string raw |> Wire.string_of_keeper_chat_stream_request
+        in
+        check_json "ATD request round trip" (canonical_request raw) (Json.from_string written);
+        check_json "generated request parser outcome" expected (parse written))))
 ;;
 
 let required_null case field read value =

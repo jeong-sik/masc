@@ -128,6 +128,46 @@
       ],
       "has_more": false,
       "next_cursor": null
+    },
+    "message_details": {
+      "schema": "masc.keeper_chat_history.page.v2",
+      "messages": [
+        {
+          "id": "history-tool",
+          "role": "tool",
+          "content": "{}",
+          "ts": 1795821563.25,
+          "tool_call_id": "tool-call-1",
+          "execution_id": "exec-1",
+          "tool_call_name": "Read"
+        },
+        {
+          "id": "history-voice",
+          "role": "assistant",
+          "content": "A spoken response.",
+          "ts": 1795821564.25,
+          "audio": {
+            "token": "voice-token",
+            "mime": "audio/mpeg",
+            "message_text": "A spoken response.",
+            "duration_sec": 1.25,
+            "expired": true
+          }
+        },
+        {
+          "id": "history-approval",
+          "role": "system",
+          "content": "Tool use approved.",
+          "ts": 1795821565.25,
+          "approval_lifecycle": {
+            "approval_id": "appr-fixture",
+            "phase": "resolved_approved",
+            "tool_name": "Read"
+          }
+        }
+      ],
+      "has_more": false,
+      "next_cursor": null
     }
   },
   "attachment_meta": {
@@ -489,6 +529,44 @@
       "body": "{\"request_id\":",
       "outcome": {
         "error": "invalid json: Line 1, bytes 13-14:\nUnexpected end of input"
+      }
+    },
+    {
+      "case": "hydrate a stored upload reference",
+      "body": "{\"request_id\":\"request-upload\",\"name\":\"wire-fixture\",\"user_blocks\":[{\"type\":\"attachment\",\"attachment_id\":\"att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3\"}],\"attachments\":[{\"attachment_id\":\"att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3\",\"id\":\"att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3\",\"url\":\"/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3\",\"mime_type\":\"image/png\",\"kind\":\"image\",\"bytes\":71,\"width\":2,\"height\":2,\"filename\":\"chart.png\"}]}",
+      "outcome": {
+        "accepted": {
+          "request_id": "request-upload",
+          "name": "wire-fixture",
+          "message": "[attachment attached: att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3]",
+          "admission_intent": null,
+          "since_seq": null,
+          "user_blocks": [
+            {
+              "mime_type": "",
+              "name": "",
+              "attachment_id": "att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+              "type": "attachment"
+            }
+          ],
+          "attachments": [
+            {
+              "id": "att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+              "type": "image",
+              "name": "chart.png",
+              "size": 71,
+              "mime_type": "image/png",
+              "data": "/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case": "reject an absent upload reference",
+      "body": "{\"request_id\":\"request-upload-missing\",\"name\":\"wire-fixture\",\"user_blocks\":[{\"type\":\"attachment\",\"attachment_id\":\"att_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}]}",
+      "outcome": {
+        "error": "attachment \"att_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" not found in attachment store"
       }
     }
   ]

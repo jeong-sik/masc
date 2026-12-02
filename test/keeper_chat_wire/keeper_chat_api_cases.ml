@@ -59,15 +59,18 @@ let history_pages config attachment =
         ]
     ]
   in
-  let path = Filename.concat chat_dir (keeper_name ^ ".jsonl") in
-  write path (String.concat "\n" (List.map Yojson.Safe.to_string rows) ^ "\n");
-  let page ?max_total cursor =
+  let write_rows name rows =
+    let path = Filename.concat chat_dir (name ^ ".jsonl") in
+    write path (String.concat "\n" (List.map Yojson.Safe.to_string rows) ^ "\n")
+  in
+  write_rows keeper_name rows;
+  let page ?max_total name cursor =
     Server_dashboard_http_keeper_chat_history.keeper_chat_history_page_json
-      ?max_total config keeper_name ~cursor
+      ?max_total config name ~cursor
     |> Result.map_error Keeper_chat_history_page.error_to_string
     |> or_fail
   in
-  let with_more = page ~max_total:1 None |> Yojson.Safe.Util.to_assoc in
+  let with_more = page ~max_total:1 keeper_name None |> Yojson.Safe.Util.to_assoc in
   let cursor =
     List.assoc "next_cursor" with_more
     |> Yojson.Safe.Util.to_string
@@ -75,7 +78,7 @@ let history_pages config attachment =
     |> Result.map_error Keeper_chat_history_page.error_to_string
     |> or_fail
   in
-  let terminal = page ~max_total:2 (Some cursor) in
+  let terminal = page ~max_total:2 keeper_name (Some cursor) in
   (* The cursor embeds filesystem identity. Read it back before freezing
      the rest of the page with a stable opaque value for clients. *)
   let with_more =
@@ -84,7 +87,49 @@ let history_pages config attachment =
         key, (if String.equal key "next_cursor" then `String "opaque-cursor" else value))
       with_more
   in
-  `Assoc [ "terminal", terminal; "with_more", `Assoc with_more; "complete", page None ]
+  let details_name = "wire-history-details" in
+  write_rows details_name
+    [ `Assoc
+        [ "id", `String "history-tool"
+        ; "role", `String "tool"
+        ; "content", `String "{}"
+        ; "ts", `Float timestamp
+        ; "tool_call_id", `String "tool-call-1"
+        ; "tool_call_name", `String "Read"
+        ; "execution_id", `String "exec-1"
+        ]
+    ; `Assoc
+        [ "id", `String "history-voice"
+        ; "role", `String "assistant"
+        ; "content", `String "A spoken response."
+        ; "ts", `Float (timestamp +. 1.)
+        ; "audio",
+          `Assoc
+            [ "token", `String "voice-token"
+            ; "mime", `String "audio/mpeg"
+            ; "message_text", `String "A spoken response."
+            ; "duration_sec", `Float 1.25
+            ]
+        ]
+    ; `Assoc
+        [ "id", `String "history-approval"
+        ; "role", `String "system"
+        ; "content", `String "Tool use approved."
+        ; "ts", `Float (timestamp +. 2.)
+        ; "approval_lifecycle",
+          `Assoc
+            [ "approval_id", `String "appr-fixture"
+            ; "phase", `String "resolved_approved"
+            ; "tool_name", `String "Read"
+            ]
+        ]
+    ];
+  `Assoc
+    [ "terminal", terminal
+    ; "with_more", `Assoc with_more
+    ; "complete", page keeper_name None
+    ; "message_details", page details_name None
+    ]
 ;;
 
 let attachment store ?filename ~origin bytes =
@@ -92,6 +137,17 @@ let attachment store ?filename ~origin bytes =
     ~retention:Durable store ~bytes
   |> Result.map_error Attachment_store.put_error_to_string
   |> or_fail
+;;
+
+let fixture_image store =
+  let png = Rgb_png.encode ~width:2 ~height:2 ~rgb:(String.make 12 '\x80') |> or_fail in
+  attachment store ~filename:"chart.png" ~origin:User_upload png
+;;
+
+let with_fixture_base f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Custom_name_cases.with_base_path (f env)
 ;;
 
 let custom_value ~base_path name event =
@@ -192,14 +248,11 @@ instructions = "Wire fixture"
 ;;
 
 let responses () =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  Custom_name_cases.with_base_path (fun base_path ->
+  with_fixture_base (fun env base_path ->
+    Eio.Switch.run @@ fun sw ->
     let config = Workspace.default_config base_path in
     let store = Attachment_store.create ~base_path in
-    let png = Rgb_png.encode ~width:2 ~height:2 ~rgb:(String.make 12 '\x80') |> or_fail in
-    let image = attachment store ~filename:"chart.png" ~origin:User_upload png in
+    let image = fixture_image store in
     let audio =
       attachment store ~origin:User_upload "RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00"
     in
@@ -258,9 +311,8 @@ let admission_json : Stream.admission_intent -> Yojson.Safe.t = function
       ]
 ;;
 
-let parse_request body : Yojson.Safe.t =
-  match Stream.parse_keeper_chat_stream_request
-          ~media_store:(Agent_core.History.Memory_store.create ()) body with
+let parse_request ~base_path ~media_store body : Yojson.Safe.t =
+  match Stream.parse_keeper_chat_stream_request ~base_path ~media_store body with
   | Error detail -> `Assoc [ "error", `String detail ]
   | Ok payload ->
     let since_seq =
@@ -296,4 +348,12 @@ let parse_request body : Yojson.Safe.t =
            ]
            @ optional_fields)
       ]
+;;
+
+let with_request_parser f =
+  with_fixture_base (fun _env base_path ->
+    let store = Attachment_store.create ~base_path in
+    ignore (fixture_image store : Attachment_store.meta);
+    let media_store = Tool_blob_media_store.of_base_path ~base_path in
+    f (parse_request ~base_path ~media_store))
 ;;

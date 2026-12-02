@@ -39,7 +39,7 @@ function renderThemeBlocks(): string {
     if (theme.media) {
       const mediaSel = theme.id === 'high-contrast-dark'
         ? ':root:not([data-theme="light"]):not([data-contrast="normal"])'
-        : '[data-theme="light"]:not([data-contrast="normal"])'
+        : ':root[data-theme="light"]:not([data-contrast="normal"])'
       parts.push(`@media ${theme.media} {\n  ${mediaSel} {\n    color-scheme: ${theme.mode};\n${theme.tokens.map(tok => `    --${tok.name}: ${tok.value};`).join('\n')}\n  }\n}\n`)
     }
   }

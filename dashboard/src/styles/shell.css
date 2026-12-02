@@ -7,6 +7,12 @@
   --btn-h: clamp(var(--ctrl-h-sm, 26px), calc(var(--ctrl-h-md, 32px) * var(--density-scale, 1)), var(--ctrl-h-lg, 40px));
 }
 
+@media (min-width: 1280px) {
+  :root {
+    --ws-pad: var(--sp-5);
+  }
+}
+
 @media (max-width: 767px) {
   :root {
     --ws-pad: var(--sp-2);
@@ -215,15 +221,6 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-}
-
-.ap-mobile-subtabs .ap-subtab.is-active {
-  background: transparent;
-  border-color: transparent;
-  border-bottom-color: var(--brass-1);
 }
 
 .ap-mobile-subtabs .ap-subtab:focus-visible {
@@ -237,7 +234,7 @@
   gap: var(--sp-1);
   height: 30px;
   padding: 0 var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   color: var(--fg-3);
   font-size: var(--fs-12);
@@ -257,8 +254,8 @@
 }
 
 .ap-subtab.is-active {
-  background: var(--bg-3);
-  border-color: var(--line-2);
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
   color: var(--fg-1);
   font-weight: 600;
 }
@@ -780,7 +777,7 @@
   justify-content: center;
   width: 28px;
   height: 28px;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   background: var(--brass-soft);
   border: 1px solid var(--brass-border);
   color: var(--brass-1);
@@ -838,7 +835,7 @@
   gap: var(--sp-2);
   height: 36px;
   padding: 0 var(--sp-2);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   border: 1px solid transparent;
   color: var(--fg-2);
   font-size: var(--fs-13);
@@ -861,10 +858,15 @@
 }
 
 .ap-rail-item.is-active {
-  background: var(--bg-3);
-  border-color: var(--line-2);
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
   color: var(--fg-1);
   font-weight: 600;
+}
+
+.ap-rail-item.is-active .ap-rail-icon,
+.ap-mobile-tab.is-active .ap-icon {
+  color: var(--focus);
 }
 
 .ap-rail-item.is-locked {
@@ -1008,7 +1010,7 @@
   justify-content: center;
   gap: var(--sp-1);
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   background: transparent;
   color: var(--fg-3);
   font-size: var(--fs-10);
@@ -1016,7 +1018,8 @@
 }
 
 .ap-mobile-tab.is-active {
-  background: var(--bg-3);
+  background: var(--selection-bg);
+  box-shadow: inset 0 0 0 1px var(--selection-border);
   color: var(--fg-1);
   font-weight: 600;
 }
@@ -1089,8 +1092,8 @@
 }
 
 .ap-more-item.is-active {
-  border-color: var(--line-3);
-  background: var(--bg-3);
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
 }
 
 .ap-more-item.is-locked {
@@ -1509,8 +1512,8 @@
 }
 
 .ap-acct-tab.is-active {
-  background: var(--bg-3);
-  border-color: var(--line-2);
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
   color: var(--fg-1);
   font-weight: 600;
 }
@@ -1853,8 +1856,8 @@
 /* ── Browser Window Blur State (Native-App Active/Inactive Expression) ── */
 .ap-shell[data-window-focused="false"] .ap-rail-item.is-active,
 .ap-shell[data-window-focused="false"] .ap-subtab.is-active {
-  background: var(--bg-2);
-  border-color: var(--line-1);
+  background: var(--selection-bg-inactive);
+  border-color: var(--selection-border);
   color: var(--fg-2);
 }
 

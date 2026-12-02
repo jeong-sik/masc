@@ -417,7 +417,7 @@
 
 .kn-pane-title {
   margin: 0;
-  font-size: var(--fs-13);
+  font-size: var(--fs-14);
   font-weight: 600;
   color: var(--fg-1);
 }
@@ -455,7 +455,7 @@
 }
 
 .kn-row-btn[data-selected="true"] {
-  background: var(--bg-4);
+  background: var(--selection-bg);
   box-shadow: inset var(--sp-1) 0 0 var(--focus);
 }
 
@@ -466,8 +466,7 @@
 .kn-pane-col:not(:focus-within) .kn-row-btn[data-selected="true"],
 .kn-pane:not(:focus-within) .kn-row-btn[data-selected="true"],
 .ap-shell[data-window-focused="false"] .kn-row-btn[data-selected="true"] {
-  background: color-mix(in oklch, var(--bg-3) 72%, var(--bg-1));
-  box-shadow: inset var(--sp-1) 0 0 var(--line-3);
+  background: var(--selection-bg-inactive);
 }
 
 .kn-board-row {

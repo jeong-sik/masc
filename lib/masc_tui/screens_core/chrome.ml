@@ -1972,6 +1972,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               | Rbac.Own_provider_manage
               | Rbac.Own_keeper_sandbox_read
               | Rbac.Multi_account_own_provider
+              | Rbac.Account_observer
               | Rbac.Multi_account_own_keeper
               | Rbac.Keepers_workspace_access
               | Rbac.Memory_diff_read _

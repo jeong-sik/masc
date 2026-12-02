@@ -6,9 +6,10 @@ type auth_methods = {
   google : bool;
   github : bool;
   dev_token : bool;
+  local_operator : bool;
 }
 
-let default_auth_methods = { google = false; github = false; dev_token = false }
+let default_auth_methods = { google = false; github = false; dev_token = false; local_operator = false }
 
 type role =
   | Admin
@@ -94,6 +95,7 @@ type route_access =
   | Single_user_token_admin_only
   | Own_provider_manage
   | Multi_account_own_provider
+  | Account_observer
   | Multi_account_own_keeper
   | Keepers_workspace_access
   | Own_keeper_sandbox_read
@@ -374,7 +376,7 @@ let decide_single_user ~auth_enabled ~require_token ~token_present ~token_valid
   | Always_public | Single_user_shell_probe -> Allowed
   | Multi_account_whoami_probe
   | Multi_account_own_provider
-  | Multi_account_own_keeper ->
+  | Multi_account_own_keeper | Account_observer ->
       Denied Multi_account_only_in_single_user
   | Workspace_read
   | Single_user_read
@@ -430,6 +432,12 @@ let decide_multi_account ~(principal : principal) ~role
       | Admin, Service_credential -> Denied Requires_admin
       | (Worker | Player), (Session | Pat | Service_credential) ->
           Denied Requires_admin)
+  | Account_observer -> (
+      match role, binding.kind with
+      | (Admin | Worker), Session -> Allowed
+      | (Admin | Worker), (Pat | Service_credential) ->
+          Denied (Auth_required (Forbidden_credential "Observer requires an account session"))
+      | Player, (Session | Pat | Service_credential) -> Denied Requires_worker_or_admin)
   | Own_provider_manage
   | Multi_account_own_provider
   | Multi_account_own_keeper
@@ -463,6 +471,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_token_admin_only
       | Own_provider_manage
       | Multi_account_own_provider
+      | Account_observer
       | Multi_account_own_keeper
       | Keepers_workspace_access
       | Own_keeper_sandbox_read
@@ -473,6 +482,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
   | ( Probing_single_user _
     , ( Multi_account_whoami_probe
       | Multi_account_own_provider
+      | Account_observer
       | Multi_account_own_keeper ) ) ->
       Denied Multi_account_only_in_single_user
   | ( Probing_single_user _
@@ -505,6 +515,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_token_admin_only
       | Own_provider_manage
       | Multi_account_own_provider
+      | Account_observer
       | Multi_account_own_keeper
       | Keepers_workspace_access
       | Own_keeper_sandbox_read
@@ -516,6 +527,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
   | ( Single_user_auth_required _
     , ( Multi_account_whoami_probe
       | Multi_account_own_provider
+      | Account_observer
       | Multi_account_own_keeper ) ) ->
       Denied Multi_account_only_in_single_user
   | ( Single_user_auth_required { reason; _ }
@@ -548,6 +560,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_token_admin_only
       | Own_provider_manage
       | Multi_account_own_provider
+      | Account_observer
       | Multi_account_own_keeper
       | Keepers_workspace_access
       | Own_keeper_sandbox_read
@@ -568,6 +581,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_token_admin_only
       | Own_provider_manage
       | Multi_account_own_provider
+      | Account_observer
       | Multi_account_own_keeper
       | Keepers_workspace_access
       | Own_keeper_sandbox_read
@@ -597,6 +611,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_token_admin_only
       | Own_provider_manage
       | Multi_account_own_provider
+      | Account_observer
       | Multi_account_own_keeper
       | Keepers_workspace_access
       | Own_keeper_sandbox_read
@@ -618,6 +633,7 @@ let decide (session : auth_session) (req : route_access) : access_verdict =
       | Single_user_token_admin_only
       | Own_provider_manage
       | Multi_account_own_provider
+      | Account_observer
       | Multi_account_own_keeper
       | Keepers_workspace_access
       | Own_keeper_sandbox_read
@@ -647,6 +663,7 @@ let tracked_capabilities =
     Single_user_token_admin_only;
     Own_provider_manage;
     Multi_account_own_provider;
+    Account_observer;
     Multi_account_own_keeper;
     Keepers_workspace_access;
     Own_keeper_sandbox_read;
@@ -670,6 +687,7 @@ let equal_auth_methods a b =
   Bool.equal a.google b.google
   && Bool.equal a.github b.github
   && Bool.equal a.dev_token b.dev_token
+  && Bool.equal a.local_operator b.local_operator
 
 let equal_role a b =
   match (a, b) with
@@ -834,6 +852,7 @@ let equal_route_access a b =
   | Single_user_token_admin_only, Single_user_token_admin_only
   | Own_provider_manage, Own_provider_manage
   | Multi_account_own_provider, Multi_account_own_provider
+  | Account_observer, Account_observer
   | Multi_account_own_keeper, Multi_account_own_keeper
   | Keepers_workspace_access, Keepers_workspace_access
   | Own_keeper_sandbox_read, Own_keeper_sandbox_read
@@ -859,6 +878,7 @@ let equal_route_access a b =
       | Single_user_token_admin_only
       | Own_provider_manage
       | Multi_account_own_provider
+      | Account_observer
       | Multi_account_own_keeper
       | Keepers_workspace_access
       | Own_keeper_sandbox_read
@@ -878,6 +898,7 @@ let equal_route_access a b =
       | Single_user_token_admin_only
       | Own_provider_manage
       | Multi_account_own_provider
+      | Account_observer
       | Multi_account_own_keeper
       | Keepers_workspace_access
       | Own_keeper_sandbox_read

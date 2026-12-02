@@ -93,7 +93,7 @@ let sample_health ?(mode = Rbac.Single_user) () : Wire_common.server_health =
     gc = None;
     active_keepers = Some 1;
     account_mode = mode;
-    auth_methods = { Rbac.google = true; github = false; dev_token = true };
+    auth_methods = { Rbac.google = true; github = false; dev_token = true; local_operator = false };
   }
 
 let sample_shell ?(auth : Wire_fleet.shell_auth_summary option) () :
@@ -711,6 +711,7 @@ let test_exhaustive_decision_matrix () =
 
 let stream_name = function
   | Subscriptions.Stream_observer -> "observer"
+  | Subscriptions.Stream_host_observer -> "host-observer"
   | Subscriptions.Stream_fleet -> "fleet"
   | Subscriptions.Stream_model_metrics -> "model_metrics"
   | Subscriptions.Stream_tool_metrics_series -> "tool_metrics_series"
@@ -896,7 +897,7 @@ let test_poller_loader_and_sse_suppression () =
   Alcotest.(check bool) "SU Worker plan keeps persistent Stream_observer"
     true
     (List.exists
-       (fun s -> Subscriptions.equal_stream_id s Subscriptions.Stream_observer)
+       (fun s -> Subscriptions.equal_stream_id s Subscriptions.Stream_host_observer)
        worker_plan);
   let m_ma_admin_logs =
     let m = Model.initial ~auth_session:ma_human_admin_session () in
@@ -906,8 +907,12 @@ let test_poller_loader_and_sse_suppression () =
       infra = { m.infra with active_tab = Nav.Infra_activity_logs };
     }
   in
-  Alcotest.(check int) "MA Admin Session plan has 0 SSE streams (no Stream_logs)"
-    0 (List.length (Subscriptions.plan m_ma_admin_logs));
+  Alcotest.(check bool) "account cookies use only the account Observer" true
+    (Subscriptions.equal_plan [Subscriptions.Stream_observer] (Subscriptions.plan m_ma_admin_logs));
+  List.iter (fun session ->
+      Alcotest.(check bool) "account PATs and service credentials cannot open either Observer" true
+        (Subscriptions.equal_plan [] (Subscriptions.plan {m_ma_admin_logs with auth_session = session})))
+    [ma_human_admin_pat; ma_human_worker_pat; ma_service_worker];
 
   (* Server Truth Check #4: Exact SU Worker / SU Auth-off / MA route classifications *)
   let su_auth_off_sess =

@@ -1,8 +1,9 @@
-(** Prepares visible Markdown diagrams and inline raster images across Kitty,
+(** Prepares visible Markdown diagrams, HTML artifact workspace images
+    ({!Masc_tui_ui.Html_doc}), and inline raster images across Kitty,
     iTerm2, and pure-OCaml Unicode half-block fallback terminals.
 
     - Kitty: PNG transmission ([f=100]); requests [?format=png] for non-PNG
-      [/api/v1/attachments/<id>] images.
+      [/api/v1/attachments/<id>] and [/api/v1/media/<sha|id>] images.
     - iTerm2: inline OSC 1337 placement natively supporting PNG/JPEG/WebP/GIF.
     - Standard / tmux / non-graphics terminals: requests [?format=png&max_px=240]
       and paints 24-bit truecolor Unicode half-block (['▀']) previews directly
@@ -10,6 +11,11 @@
 
 type t
 type placement
+
+val is_safe_retained_path : string -> bool
+(** Fail-closed transport guard: [true] only for canonical workspace
+    [/api/v1/attachments/...] and [/api/v1/media/...] paths containing no [..]
+    traversal segments and no ASCII control, whitespace, or backslash bytes. *)
 
 type unavailable = {
   rect : Masc_tui_core.Rect.t;

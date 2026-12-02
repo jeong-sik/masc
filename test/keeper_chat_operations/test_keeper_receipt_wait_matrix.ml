@@ -408,6 +408,218 @@ let test_last_receipt_releases_behind_waiting_input () = with_store (fun store -
   Store.succeed_running store ~now:16. ~operation_id:(operation_id "third") ~outcome_ref:"third result" |> store_ok |> ignore)
 ;;
 
+let test_exhaustive_56_step_and_15_task_projection_oracle () =
+  let expected_all_tasks =
+    [ Wait.Queued
+    ; Wait.Waiting
+    ; Wait.Ready
+    ; Wait.Running
+    ; Wait.Succeeded
+    ; Wait.Failed
+    ; Wait.Cancelled
+    ]
+  in
+  let expected_all_events =
+    [ Wait.Claim
+    ; Wait.Wait Wait.Receipt_written
+    ; Wait.Wait Wait.Receipt_not_written
+    ; Wait.Resolve
+    ; Wait.Complete
+    ; Wait.Fail
+    ; Wait.Cancel
+    ; Wait.Restart
+    ]
+  in
+  check
+    (list string)
+    "all_tasks exact elements and order"
+    (List.map Wait.task_to_string expected_all_tasks)
+    (List.map Wait.task_to_string Wait.all_tasks);
+  check bool "all_tasks structural equality" true (Wait.all_tasks = expected_all_tasks);
+  check
+    (list string)
+    "all_events exact elements and order"
+    (List.map Wait.event_to_string expected_all_events)
+    (List.map Wait.event_to_string Wait.all_events);
+  check bool "all_events structural equality" true (Wait.all_events = expected_all_events);
+  let expected_step (task : Wait.task) (event : Wait.event) : Wait.outcome =
+    match task, event with
+    | Wait.Queued, Wait.Claim -> Wait.Moves_to Wait.Running
+    | Wait.Queued, Wait.Cancel -> Wait.Moves_to Wait.Cancelled
+    | Wait.Queued, (Wait.Resolve | Wait.Restart) -> Wait.Stays
+    | Wait.Queued, (Wait.Wait _ | Wait.Complete | Wait.Fail) -> Wait.Rejected
+    | Wait.Waiting, Wait.Resolve -> Wait.Moves_to Wait.Ready
+    | Wait.Waiting, Wait.Cancel -> Wait.Moves_to Wait.Cancelled
+    | Wait.Waiting, Wait.Restart -> Wait.Stays
+    | Wait.Waiting, (Wait.Claim | Wait.Wait _ | Wait.Complete | Wait.Fail) -> Wait.Rejected
+    | Wait.Ready, Wait.Claim -> Wait.Moves_to Wait.Running
+    | Wait.Ready, Wait.Cancel -> Wait.Moves_to Wait.Cancelled
+    | Wait.Ready, (Wait.Resolve | Wait.Restart) -> Wait.Stays
+    | Wait.Ready, (Wait.Wait _ | Wait.Complete | Wait.Fail) -> Wait.Rejected
+    | Wait.Running, Wait.Wait Wait.Receipt_written -> Wait.Moves_to Wait.Ready
+    | Wait.Running, Wait.Wait Wait.Receipt_not_written -> Wait.Moves_to Wait.Waiting
+    | Wait.Running, Wait.Resolve -> Wait.Stays
+    | Wait.Running, Wait.Complete -> Wait.Moves_to Wait.Succeeded
+    | Wait.Running, Wait.Fail -> Wait.Moves_to Wait.Failed
+    | Wait.Running, Wait.Restart -> Wait.Moves_to Wait.Failed
+    | Wait.Running, (Wait.Claim | Wait.Cancel) -> Wait.Rejected
+    | (Wait.Succeeded | Wait.Failed | Wait.Cancelled), (Wait.Resolve | Wait.Restart) ->
+      Wait.Stays
+    | ( (Wait.Succeeded | Wait.Failed | Wait.Cancelled)
+      , (Wait.Claim | Wait.Wait _ | Wait.Complete | Wait.Fail | Wait.Cancel) ) ->
+      Wait.Rejected
+  in
+  let checked_cells = ref 0 in
+  List.iter
+    (fun task ->
+      List.iter
+        (fun event ->
+          incr checked_cells;
+          let label =
+            Printf.sprintf "step(%s, %s)" (Wait.task_to_string task) (Wait.event_to_string event)
+          in
+          check outcome label (expected_step task event) (Wait.step task event))
+        expected_all_events)
+    expected_all_tasks;
+  check int "all 56 step cells checked" 56 !checked_cells;
+  let sample_failure : Chat.failure =
+    { kind = Chat.Turn_exception; detail = "boom"; outcome_ref = None }
+  in
+  let op_states : (string * Chat.state * (Wait.awaiting -> Wait.task)) list =
+    [ ( "queued"
+      , Chat.Queued
+      , function
+        | Wait.No_receipts -> Wait.Queued
+        | Wait.Receipt_pending -> Wait.Waiting
+        | Wait.Receipts_arrived -> Wait.Ready )
+    ; "running", Chat.Running { started_at = 1. }, (fun _ -> Wait.Running)
+    ; ( "succeeded"
+      , Chat.Succeeded { completed_at = 2.; outcome_ref = "ok" }
+      , fun _ -> Wait.Succeeded )
+    ; "failed", Chat.Failed { completed_at = 3.; failure = sample_failure }, (fun _ -> Wait.Failed)
+    ; "cancelled", Chat.Cancelled { completed_at = 4. }, (fun _ -> Wait.Cancelled)
+    ]
+  in
+  let all_awaitings =
+    [ "no_receipts", Wait.No_receipts
+    ; "receipt_pending", Wait.Receipt_pending
+    ; "receipts_arrived", Wait.Receipts_arrived
+    ]
+  in
+  let checked_projections = ref 0 in
+  List.iter
+    (fun (name, op_state, expected_fn) ->
+      List.iter
+        (fun (aw_name, aw) ->
+          incr checked_projections;
+          check
+            string
+            (Printf.sprintf "task(%s, %s)" name aw_name)
+            (Wait.task_to_string (expected_fn aw))
+            (Wait.task_to_string (Wait.task op_state aw)))
+        all_awaitings)
+    op_states;
+  check int "all 15 task projections checked" 15 !checked_projections
+;;
+
+let test_awaiting_obligation_lists_and_source_lost_equivalence () =
+  let states =
+    [ Execution.Pending
+    ; Execution.Arrived Execution.Receipt_in_outbox
+    ; Execution.Arrived Execution.Source_lost
+    ]
+  in
+  let rec lists_of_len n =
+    if n = 0
+    then [ [] ]
+    else
+      let tails = lists_of_len (n - 1) in
+      List.concat_map (fun st -> List.map (fun tl -> st :: tl) tails) states
+  in
+  let all_lists =
+    lists_of_len 0 @ lists_of_len 1 @ lists_of_len 2 @ lists_of_len 3
+  in
+  check int "40 obligation lists of length 0..3" 40 (List.length all_lists);
+  let swap_resolution = function
+    | Execution.Pending -> Execution.Pending
+    | Execution.Arrived Execution.Receipt_in_outbox ->
+      Execution.Arrived Execution.Source_lost
+    | Execution.Arrived Execution.Source_lost ->
+      Execution.Arrived Execution.Receipt_in_outbox
+  in
+  let to_obligations sts =
+    List.mapi
+      (fun idx st -> obligation (Printf.sprintf "req-%d" idx) st)
+      sts
+  in
+  List.iter
+    (fun sts ->
+      let obs = to_obligations sts in
+      let expected =
+        match sts with
+        | [] -> Wait.No_receipts
+        | _ :: _ ->
+          if List.exists (fun st -> st = Execution.Pending) sts
+          then Wait.Receipt_pending
+          else Wait.Receipts_arrived
+      in
+      check bool "derive_awaiting matches list characterization" true (Wait.awaiting obs = expected);
+      let swapped = to_obligations (List.map swap_resolution sts) in
+      check
+        bool
+        "Receipt_in_outbox <-> Source_lost invariance"
+        true
+        (Wait.awaiting obs = Wait.awaiting swapped))
+    all_lists
+;;
+
+let test_terminal_absorption_and_moves_to_irreflexive () =
+  let is_terminal = function
+    | Wait.Succeeded | Wait.Failed | Wait.Cancelled -> true
+    | Wait.Queued | Wait.Waiting | Wait.Ready | Wait.Running -> false
+  in
+  let expected_stays (task : Wait.task) (event : Wait.event) =
+    match task, event with
+    | ( ( Wait.Queued
+        | Wait.Ready
+        | Wait.Running
+        | Wait.Succeeded
+        | Wait.Failed
+        | Wait.Cancelled )
+      , Wait.Resolve ) -> true
+    | ( ( Wait.Queued
+        | Wait.Waiting
+        | Wait.Ready
+        | Wait.Succeeded
+        | Wait.Failed
+        | Wait.Cancelled )
+      , Wait.Restart ) -> true
+    | Wait.Waiting, Wait.Resolve -> false
+    | Wait.Running, Wait.Restart -> false
+    | ( ( Wait.Queued
+        | Wait.Waiting
+        | Wait.Ready
+        | Wait.Running
+        | Wait.Succeeded
+        | Wait.Failed
+        | Wait.Cancelled )
+      , (Wait.Claim | Wait.Wait _ | Wait.Complete | Wait.Fail | Wait.Cancel) ) -> false
+  in
+  List.iter
+    (fun task ->
+      List.iter
+        (fun event ->
+          let outcome = Wait.step task event in
+          (match outcome with
+           | Wait.Moves_to next ->
+             check bool "Moves_to is irreflexive" true (next <> task);
+             check bool "terminal states never return Moves_to" false (is_terminal task)
+           | Wait.Stays | Wait.Rejected -> ());
+          check bool "Stays characterization" (expected_stays task event) (outcome = Wait.Stays))
+        Wait.all_events)
+    Wait.all_tasks
+;;
+
 let () =
   let pairs =
     List.concat_map
@@ -451,6 +663,20 @@ let () =
             "a restart queues a running task that holds a continuation"
             `Quick
             test_a_restart_queues_a_running_task_that_holds_a_continuation
+        ] )
+    ; ( "laws"
+      , [ test_case
+            "exhaustive 56-cell step and 15-cell task projection oracle"
+            `Quick
+            test_exhaustive_56_step_and_15_task_projection_oracle
+        ; test_case
+            "awaiting obligation lists (len 0..3) and Source_lost equivalence"
+            `Quick
+            test_awaiting_obligation_lists_and_source_lost_equivalence
+        ; test_case
+            "terminal absorption, Moves_to irreflexivity, and Stays iff"
+            `Quick
+            test_terminal_absorption_and_moves_to_irreflexive
         ] )
     ]
 ;;

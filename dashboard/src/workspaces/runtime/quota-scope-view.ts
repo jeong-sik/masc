@@ -760,7 +760,7 @@ export function enrichQuotaScopes(params: {
     const classification = classifyQuotaScope(scope, nowUnix)
     const isResting = scopeRuntimes.length > 0
       ? scopeRuntimes.some((rt) => runtimeBlockReason(rt, nowUnix) !== null)
-      : scope.providers.some((p) => restingProviders.has(p.id))
+      : [...exclusiveProviderIds].some((pid) => restingProviders.has(pid))
     const maxPct = maxUtilizationPct(scope, nowUnix)
     const credentialState = resolveScopeCredentialState(scope, scopeRuntimes)
     const usability = computeScopeUsability({

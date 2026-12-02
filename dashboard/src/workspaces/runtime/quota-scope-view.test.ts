@@ -868,6 +868,14 @@ describe('quota-scope-view', () => {
         state: 'not_reported_since_start',
         windows: [],
       }),
+      makeScope({
+        scope: 'openai:team-c',
+        scope_id: 'scope-team-c',
+        credential_state: 'configured',
+        providers: [{ id: 'openai', display_name: 'OpenAI' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
     ]
 
     const metrics24h = decodeRuntimeMetrics24h({
@@ -910,7 +918,7 @@ describe('quota-scope-view', () => {
 
     const enriched = enrichQuotaScopes({
       scopes,
-      restingProviders: new Set(),
+      restingProviders: new Set(['openai']),
       accountEmails: new Map(),
       runtimes,
       lanes: [],
@@ -921,6 +929,7 @@ describe('quota-scope-view', () => {
     })
     const teamA = enriched.find((s) => s.scope.scope === 'openai:team-a')!
     const teamB = enriched.find((s) => s.scope.scope === 'openai:team-b')!
+    const teamC = enriched.find((s) => s.scope.scope === 'openai:team-c')!
 
     expect(teamA.isUsable).toBe(true)
     expect(teamA.usability).toEqual({ kind: 'usable_api_unreported' })
@@ -931,6 +940,9 @@ describe('quota-scope-view', () => {
     expect(teamB.usability).toEqual({ kind: 'unusable', reason: 'payment_refused' })
     expect(teamB.impact.runtimeIds).toEqual(['openai.gpt5_team_b'])
     expect(teamB.calls24h?.calls).toBe(3)
+    expect(teamC.scopeRuntimes).toEqual([])
+    expect(teamC.isResting).toBe(false)
+    expect(teamC.usability).toEqual({ kind: 'usable_api_unreported' })
   })
 
   it('excludes unmapped 24h metric rows and rows without scope labels instead of double-counting across sibling scopes of the same provider', () => {

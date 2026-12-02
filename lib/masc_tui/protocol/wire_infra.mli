@@ -168,19 +168,26 @@ type host_storage_status =
   | Storage_error of string
   | Storage_unknown of string
 
+(** The server's [health_status] for the disk. *)
+type host_storage_health =
+  | Disk_healthy
+  | Disk_low_space
+  | Disk_critical_space
+  | Disk_exhausted_enospc
+  | Disk_probe_unavailable
+  | Disk_health_unknown of string
+
 type host_storage_summary = {
   status : host_storage_status option;
+  health : host_storage_health option;
   mounted_on : string option;
   available_bytes : int64 option;
   total_bytes : int64 option;
   used_bytes : int64 option;
   capacity_percent : float option;
   enospc_observations : int;
-  last_enospc_ts : float option;
   probe_error : string option;
 }
-
-val enospc_recent_window_sec : float
 
 val host_storage_status_of_string : string -> host_storage_status option
 (** Strict parser for host storage status strings; blank strings return [None]. *)
@@ -189,18 +196,18 @@ val parse_host_storage : Yojson.Safe.t -> host_storage_summary option
 (** Parse typed host filesystem and ENOSPC exhaustion telemetry from a
     [host_storage] JSON object, or [None] when the payload is absent/untyped. *)
 
-val host_storage_has_recent_enospc : now:float -> host_storage_summary -> bool
-(** [true] when [enospc_observations > 0] and [last_enospc_ts] falls within
-    {!enospc_recent_window_sec} of [now]. Stale cumulative counts do not
-    trigger a permanent critical alert after disk recovery. *)
+val host_storage_has_recent_enospc : host_storage_summary -> bool
+(** [true] while the server's [health_status] is [exhausted_enospc]. The
+    server ends that state when its ENOSPC window passes, so an old count
+    does not keep the alert. *)
 
-val host_storage_is_alert : ?now:float -> host_storage_summary -> bool
+val host_storage_is_alert : host_storage_summary -> bool
 (** [true] when disk status is warning/degraded/critical/error,
-    [capacity_percent >= 85.0], {!host_storage_has_recent_enospc} holds at
-    [now], or a probe error was reported. *)
+    [capacity_percent >= 85.0], {!host_storage_has_recent_enospc} holds, or a
+    probe error was reported. *)
 
-val host_storage_is_critical : ?now:float -> host_storage_summary -> bool
-(** [true] when {!host_storage_has_recent_enospc} holds at [now],
+val host_storage_is_critical : host_storage_summary -> bool
+(** [true] when {!host_storage_has_recent_enospc} holds,
     [capacity_percent >= 95.0], or status is critical/error. *)
 
 type sandboxes_snapshot = {

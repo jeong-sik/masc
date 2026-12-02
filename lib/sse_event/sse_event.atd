@@ -38,6 +38,7 @@ type dashboard_observation_topic = [
   | Gate_tool_events <json name="gate_tool_events">
   | Chat_operation <json name="chat_operation">
   | Discord_reply <json name="discord_reply">
+  | Host_disk <json name="host_disk">
 ]
 
 type dashboard_observation_operation = {

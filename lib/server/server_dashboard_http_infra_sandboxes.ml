@@ -290,7 +290,6 @@ let build_snapshot_json
       ~base_path
       ()
   =
-  let masc_root = Config_dir_resolver.masc_root ~base_path in
   let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path in
   let keeper_names = Keeper_types_profile.snapshot_configured_keeper_names snapshot in
   let shim_parity = check_shim_parity ~base_path in
@@ -539,7 +538,6 @@ let build_snapshot_json
   let microvm_list = List.rev !microvm_guests in
   let docker_list = List.rev !docker_keepers in
   let volume_gc_json = Server_sandbox_volume_gc_report.envelope_json ~base_path () in
-  let disk_json = Keeper_disk_pressure.snapshot_json ~masc_root () in
   let probe_state_json =
     let base =
       [ "kind", `String (probe_state_to_string probe_state)
@@ -573,7 +571,6 @@ let build_snapshot_json
       ; "ssh_unbound_keepers", `List ssh_unbound_list
       ; "docker_keepers", `List docker_list
       ; "volume_gc_report", volume_gc_json
-      ; "host_storage", disk_json
       ; "tool_metrics_24h", fleet_tool_metrics_json
       ; "unobserved_reasons", `List (List.rev !unobserved)
       ]
@@ -840,9 +837,28 @@ let fleet_observation ?sw ?clock ~now ~base_path () =
        | None -> Some (Ok (build_snapshot_json ~now ~probe_state:Probe_warming ~base_path ())))
 ;;
 
+(* The disk is not part of the probe. It keeps its own statvfs cache
+   (MASC_KEEPER_DISK_SNAPSHOT_TTL_SEC) and announces its changes as
+   [host_disk], and the observer announces from that same cache, so a reader
+   that follows [host_disk] gets the disk it was told about even inside this
+   inventory's 15-second cache. *)
+let with_host_storage ~base_path = function
+  | `Assoc fields ->
+    `Assoc
+      (List.map
+         (function
+           | "data", `Assoc data ->
+             let masc_root = Config_dir_resolver.masc_root ~base_path in
+             ( "data"
+             , `Assoc (data @ [ "host_storage", Keeper_disk_pressure.snapshot_json ~masc_root () ]) )
+           | field -> field)
+         fields)
+  | snapshot -> snapshot
+;;
+
 let get_fleet_json ?sw ?clock ?(now = Time_compat.now ()) ~base_path () =
   match fleet_observation ?sw ?clock ~now ~base_path () with
-  | Some (Ok snapshot) -> Ok snapshot
+  | Some (Ok snapshot) -> Ok (with_host_storage ~base_path snapshot)
   | Some (Error detail) -> Error (Env.error_status Env.Store_unavailable,
       Env.error_json ~code:Env.Store_unavailable detail)
   | None -> Ok (Env.ok ~now (`Assoc [ "observation", `String "pending" ]))

@@ -134,6 +134,70 @@ let test_snapshot_json_recovers_after_enospc_window () =
         (not (String.equal (after_window |> member "health_status" |> to_string) "exhausted_enospc")))
 ;;
 
+let gib = 1024 * 1024 * 1024
+
+let used_share used_percent =
+  make_snapshot ~available_bytes:(50 * gib) ~available_percent:(100.0 -. used_percent)
+;;
+
+let reading ?(enospc_observations = 0) snapshot =
+  Disk.reading_of_snapshot ~now:10_000.0 ~enospc_observations
+    ~last_enospc_ts:(if enospc_observations > 0 then Some 9_990.0 else None)
+    snapshot
+;;
+
+(* The top bar rounds the used share to a whole percent and compares it with
+   whole-percent thresholds. A reading must change whenever either would. *)
+let test_reading_changes_when_a_reader_would_show_it () =
+  let differ label a b = check bool label false (Disk.equal_reading a b) in
+  let same label a b = check bool label true (Disk.equal_reading a b) in
+  same "bytes moving inside a half-percent step"
+    (reading (used_share 80.1)) (reading (used_share 80.4));
+  differ "crossing the 80% threshold"
+    (reading (used_share 79.6)) (reading (used_share 80.2));
+  differ "crossing the point where 80% rounds to 81%"
+    (reading (used_share 80.4)) (reading (used_share 80.6));
+  differ "an ENOSPC failure"
+    (reading (used_share 40.0)) (reading ~enospc_observations:1 (used_share 40.0));
+  differ "a failed probe"
+    (reading (used_share 40.0)) (reading (Disk.Probe_error "statvfs: EIO"));
+  (* The server ends the ENOSPC window by its own clock and readers take its
+     word, so the end of the window must change the reading. *)
+  let at now =
+    Disk.reading_of_snapshot ~now ~enospc_observations:1 ~last_enospc_ts:(Some 1_000.0)
+      (used_share 40.0)
+  in
+  differ "the end of the ENOSPC window"
+    (at 1_100.0) (at (1_000.0 +. Disk.enospc_recent_window_sec +. 1.0))
+;;
+
+let test_observer_announces_a_changed_reading_once () =
+  Eio_mock.Backend.run
+  @@ fun () ->
+  let clock = Eio_mock.Clock.make () in
+  let current = ref (reading (used_share 40.0)) in
+  let announced = ref 0 in
+  Eio.Fiber.first
+    (fun () ->
+      Host_disk_observer.watch ~clock ~period:30.0 ~read:(fun () -> !current) ~announce:(fun () ->
+        incr announced))
+    (fun () ->
+      let next_reading () =
+        Eio_mock.Clock.advance clock;
+        Eio.Fiber.yield ()
+      in
+      (* Let the observer take its baseline whichever branch started first. *)
+      Eio.Fiber.yield ();
+      check int "the first reading is the baseline" 0 !announced;
+      next_reading ();
+      check int "an unchanged reading is not announced" 0 !announced;
+      current := reading ~enospc_observations:1 (used_share 40.0);
+      next_reading ();
+      check int "a changed reading is announced" 1 !announced;
+      next_reading ();
+      check int "it is announced once" 1 !announced)
+;;
+
 let () =
   run
     "keeper_disk_pressure_observation"
@@ -148,6 +212,12 @@ let () =
             test_classify_health_thresholds_and_enospc_recency
         ; test_case "snapshot recovers after ENOSPC recency window" `Quick
             test_snapshot_json_recovers_after_enospc_window
+        ] )
+    ; ( "change"
+      , [ test_case "a reading changes when a reader would show it" `Quick
+            test_reading_changes_when_a_reader_would_show_it
+        ; test_case "a changed reading is announced once" `Quick
+            test_observer_announces_a_changed_reading_once
         ] )
     ]
 ;;

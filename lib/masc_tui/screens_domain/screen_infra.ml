@@ -838,11 +838,11 @@ let render_disk_bar ~width pct =
     done;
     Buffer.contents buf
 
-let disk_gauge_summary ~lang ~now ~bar_w (hs : Wire_infra.host_storage_summary) =
-  let recent_enospc = Wire_infra.host_storage_has_recent_enospc ~now hs in
+let disk_gauge_summary ~lang ~bar_w (hs : Wire_infra.host_storage_summary) =
+  let recent_enospc = Wire_infra.host_storage_has_recent_enospc hs in
   let tone =
-    if Wire_infra.host_storage_is_critical ~now hs then Some Theme.Status_critical
-    else if Wire_infra.host_storage_is_alert ~now hs then Some Theme.Status_attention
+    if Wire_infra.host_storage_is_critical hs then Some Theme.Status_critical
+    else if Wire_infra.host_storage_is_alert hs then Some Theme.Status_attention
     else Some Theme.Status_ok
   in
   let text =
@@ -1194,7 +1194,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                      if i3.w >= 42 then 8 else if i3.w >= 32 then 6 else 0
                    in
                    let txt, tone_opt =
-                     disk_gauge_summary ~lang ~now:model.freshness.last_wall_unix ~bar_w hs
+                     disk_gauge_summary ~lang ~bar_w hs
                    in
                    let st =
                      match tone_opt with
@@ -1228,8 +1228,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
              let row2_s, row2_style =
                match hs_opt with
                | Some hs
-                 when Wire_infra.host_storage_has_recent_enospc
-                        ~now:model.freshness.last_wall_unix hs ->
+                 when Wire_infra.host_storage_has_recent_enospc hs ->
                    let mount_s =
                      match hs.mounted_on with
                      | Some m -> " · " ^ m
@@ -1358,7 +1357,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                  | Some hs ->
                      let bar_w = if ci.w >= 76 then 6 else 0 in
                      let txt, _ =
-                       disk_gauge_summary ~lang ~now:model.freshness.last_wall_unix ~bar_w hs
+                       disk_gauge_summary ~lang ~bar_w hs
                      in
                      " · Disk " ^ txt
              in
@@ -1373,7 +1372,7 @@ let render_sandboxes ~(model : Model.t) ~cache ~(rect : Rect.t)
                | Some hs ->
                    let bar_w = if ci.w >= 44 then 8 else 6 in
                    let txt, tone_opt =
-                     disk_gauge_summary ~lang ~now:model.freshness.last_wall_unix ~bar_w hs
+                     disk_gauge_summary ~lang ~bar_w hs
                    in
                    let style =
                      match tone_opt with

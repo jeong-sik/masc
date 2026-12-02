@@ -90,6 +90,71 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
             (Option.is_none (Dashboard_snapshot.current ()))))))
 ;;
 
+(* Free space has no writer to observe, so the disk observer commits
+   [host_disk] when a reading changes. The Shell carries that reading: the
+   commit must rebuild it and announce [runtime_resolved] only after the new
+   Shell is published, because readers read the Shell on that announcement. *)
+let test_host_disk_commit_republishes_shell_before_announcing () =
+  Eio_main.run (fun env ->
+    Masc_test_deps.ensure_rng_initialized ();
+    let previous_fs = Fs_compat.get_fs_opt () in
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let base_path = Masc_test_deps.setup_test_workspace () in
+    Fun.protect ~finally:(fun () ->
+      Dashboard_snapshot.reset_for_test ();
+      Masc_test_deps.cleanup_test_workspace base_path;
+      match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ())
+      (fun () -> Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 10.0 (fun () ->
+        let state = Mcp_server.For_testing.create_state ~base_path in
+        let config = Mcp_server.workspace_config state in
+        ignore (Workspace.init config ~agent_name:None);
+        let shell_reads = Atomic.make 0 in
+        let readers : Sources.For_testing.readers = {
+          shell = (fun ~light _ ->
+            let read = if light then Atomic.get shell_reads
+              else Atomic.fetch_and_add shell_reads 1 + 1 in
+            `Assoc ["read", `Int read]);
+          tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
+          telemetry = (fun ~now:_ _ ->
+            {Telemetry_unified.json = `Assoc []; next_change_at_unix = None; read_failed = false});
+          cost_24h = (fun ~now:_ _ -> empty_cost_obs);
+        } in
+        let published_read () = match Dashboard_snapshot.shell_for_config config with
+          | Some (shell, _) -> Yojson.Safe.Util.(shell |> member "read" |> to_int)
+          | None -> 0 in
+        let announced = Eio.Stream.create 8 in
+        Sources.For_testing.with_readers readers (fun () ->
+          Eio.Switch.run (fun sw ->
+            let id = "snapshot-sources-host-disk:" ^ Random_id.uuid_v7 () in
+            Sse.subscribe_external
+              ~id ~callback:(fun event -> match event.Sse.ext_payload with
+                | `Assoc fields -> (match Workspace_dataset_event.of_fields fields with
+                  | Ok (Dashboard_observation {topic = `Runtime_resolved; scope = `Workspace}) ->
+                    Eio.Stream.add announced (published_read ())
+                  | Ok (Repositories | Backlog | Verification_requests | Harness_verdicts | Goals
+                      | Runtime_config | Connectors | Keeper_metrics _ | Skill_activations _
+                      | Skill_catalog | Clients | Account_emails | Provider_usage | Provider_standing
+                      | Keeper_costs | Workspace_health | Runtime_probe | Runtime_metrics | Lanes
+                      | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
+                      | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats
+                      | Dashboard_observation _) | Error _ -> ())
+                | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();
+            Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id);
+            Sources.install ~state ~sw ~clock:(Eio.Stdenv.clock env)
+              ~mono_clock:(Eio.Stdenv.mono_clock env)
+              ~on_shell_published:(fun ~scope:_ ~shell:_ ~shell_light:_ -> ());
+            let first = Eio.Stream.take announced in
+            check bool "the first Shell is published before its announcement" true (first > 0);
+            let before = Atomic.get shell_reads in
+            Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Host_disk;
+            (* Nothing else rebuilds the Shell here, so the next announcement
+               is the one the commit caused. Without the Shell mapping it never
+               comes and the timeout fails the test. *)
+            let next = Eio.Stream.take announced in
+            check bool "a host_disk commit rebuilds the Shell before announcing it" true
+              (next > before))))))
+;;
+
 let test_cost_24h_warms_independently_and_signals_shell_on_change () =
   Eio_main.run (fun env ->
     Masc_test_deps.ensure_rng_initialized ();
@@ -376,6 +441,8 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
 let () = run "dashboard snapshot sources" ["production input", [
   test_case "actual writers, independent components and in-flight debt" `Quick
     test_actual_writes_keep_independent_and_trailing_read_debt;
+  test_case "host_disk commit republishes the Shell before announcing it" `Quick
+    test_host_disk_commit_republishes_shell_before_announcing;
   test_case "cost_24h warms independently and signals Shell on change" `Quick
     test_cost_24h_warms_independently_and_signals_shell_on_change;
   test_case "cost_24h retries transient failure and recovers after cache eviction" `Quick

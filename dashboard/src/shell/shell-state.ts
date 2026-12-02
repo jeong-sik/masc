@@ -34,6 +34,7 @@ import {
   subscribeObserverResync,
 } from '../core/observer'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
+import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 
 export {
@@ -253,6 +254,8 @@ export interface HostDiskObservation {
   readonly mascRoot: string | null
   readonly mode: string | null
   readonly status: string | null
+  /** The server's `health_status`; `exhausted_enospc` while an ENOSPC is recent. */
+  readonly healthStatus: string | null
   readonly statusReasons: readonly string[]
   readonly exhaustionTotal: number | null
   readonly lastExhaustionTs: number | null
@@ -293,12 +296,14 @@ export function decodeDiskObservation(raw: unknown): HostDiskObservation | null 
   const mascRoot = asNonEmptyString(raw.masc_root)
   const mode = asNonEmptyString(raw.mode)
   const status = asNonEmptyString(raw.status)
+  const healthStatus = asNonEmptyString(raw.health_status)
   const exhaustionTotal = asFiniteNumber(raw.storage_space_exhaustion_observations_total)
   const lastExhaustionTs = asFiniteNumber(raw.last_storage_space_exhaustion_ts)
   if (
     mascRoot === null
     && mode === null
     && status === null
+    && healthStatus === null
     && statusReasons.length === 0
     && exhaustionTotal === null
     && lastExhaustionTs === null
@@ -310,6 +315,7 @@ export function decodeDiskObservation(raw: unknown): HostDiskObservation | null 
     mascRoot,
     mode,
     status,
+    healthStatus,
     statusReasons,
     exhaustionTotal,
     lastExhaustionTs,
@@ -317,27 +323,26 @@ export function decodeDiskObservation(raw: unknown): HostDiskObservation | null 
   }
 }
 
-export const ENOSPC_RECENT_WINDOW_SEC = 900
-
-export function isRecentEnospcObservation(
-  obs: HostDiskObservation | null,
-  nowSec = Date.now() / 1000,
-): boolean {
-  if (!obs || obs.exhaustionTotal === null || obs.exhaustionTotal <= 0) {
-    return false
-  }
-  if (obs.lastExhaustionTs === null || obs.lastExhaustionTs <= 0) return false
-  return Math.max(0, nowSec - obs.lastExhaustionTs) <= ENOSPC_RECENT_WINDOW_SEC
+/**
+ * Whether the server judged an ENOSPC recent when it measured. The server
+ * owns the window (`Keeper_disk_pressure.classify_health`) and announces when
+ * it ends, so the browser does not time it with its own clock.
+ */
+export function isEnospcExhausted(obs: HostDiskObservation | null): boolean {
+  return obs?.healthStatus === 'exhausted_enospc'
 }
 
-export function classifyDiskPressure(
-  obs: HostDiskObservation | null,
-  nowSec = Date.now() / 1000,
-): DiskPressureSummary {
+/**
+ * The server announces a disk change only when the used capacity crosses a
+ * half percent (`Keeper_disk_pressure.reading`). That step is fine enough for
+ * the whole-percent label and the 80/90 thresholds below; a finer label or
+ * threshold needs a finer step there.
+ */
+export function classifyDiskPressure(obs: HostDiskObservation | null): DiskPressureSummary {
   if (!obs) {
     return { level: 'ok', label: '', detail: '' }
   }
-  if (isRecentEnospcObservation(obs, nowSec)) {
+  if (isEnospcExhausted(obs)) {
     return {
       level: 'exhausted',
       label: `ENOSPC ×${obs.exhaustionTotal}`,
@@ -385,43 +390,83 @@ export function classifyDiskPressure(
 }
 
 export const hostDiskObservation = signal<HostDiskObservation | null>(null)
-const diskObservationClock = signal(Date.now() / 1000)
 export const diskPressureSummary = computed<DiskPressureSummary>(() =>
-  classifyDiskPressure(hostDiskObservation.value, diskObservationClock.value),
+  classifyDiskPressure(hostDiskObservation.value),
 )
 
 export function updateHostDiskObservation(raw: unknown): HostDiskObservation | null {
   const decoded = decodeDiskObservation(raw)
-  batch(() => {
-    diskObservationClock.value = Date.now() / 1000
-    hostDiskObservation.value = decoded
-  })
+  hostDiskObservation.value = decoded
   return decoded
 }
 
-const HOST_DISK_REFRESH_MS = 60_000
-
-/** Refresh the top bar's reading while the authenticated shell is visible. */
+/**
+ * Keep the top bar's reading current while the authenticated shell is visible.
+ * The server measures the disk and rebuilds the Shell when what readers see
+ * would change, then announces `runtime_resolved`. The reading is taken from
+ * the Shell on that announcement, after a reconnect or a stream gap that may
+ * have dropped one, and when the page becomes visible again. A read that fails
+ * at the transport, or passes its deadline, is read again after the transport
+ * backoff.
+ */
 export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void {
   let inflight: AbortController | null = null
+  let readAgain = false
+  let failedReads = 0
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
+  const cancelRetry = () => {
+    if (retryTimer !== null) clearTimeout(retryTimer)
+    retryTimer = null
+  }
   const retireRead = () => {
     inflight?.abort()
     inflight = null
+    readAgain = false
+    failedReads = 0
+    cancelRetry()
   }
-  const refresh = async () => {
-    diskObservationClock.value = Date.now() / 1000
+  const refresh = async (): Promise<void> => {
     if (
-      inflight
-      || (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
       || !canAccessMemberWorkspace(authSession.peek())
     ) return
+    // A change announced during a read is read after it.
+    if (inflight) {
+      readAgain = true
+      return
+    }
+    readAgain = false
+    cancelRetry()
 
     const controller = new AbortController()
     const epoch = currentSessionEpoch()
     inflight = controller
     try {
-      const result = await apiGet<unknown>('/api/v1/dashboard/shell?light=true', { signal: controller.signal, fetchImpl })
-      if (controller.signal.aborted || !isEpochCurrent(epoch) || !result.ok || !isRecord(result.value)) return
+      // `no-cache` keeps this read out of a GET another caller started before
+      // the announcement, which could carry the Shell published before it.
+      // The deadline matters: while a read is open, announcements only wait
+      // for it, so a stalled read would hold every later one.
+      const result = await apiGet<unknown>('/api/v1/dashboard/shell?light=true', {
+        signal: controller.signal,
+        fetchImpl,
+        cache: 'no-cache',
+        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+      })
+      if (controller.signal.aborted || !isEpochCurrent(epoch)) return
+      if (!result.ok) {
+        if (result.error.retryable) {
+          failedReads += 1
+          // Tabs that failed together spread their next reads over the jitter.
+          const backoffMs = Math.min(TRANSPORT_RETRY_MAX_MS, TRANSPORT_RETRY_BASE_MS * 2 ** (failedReads - 1))
+          retryTimer = setTimeout(() => {
+            retryTimer = null
+            void refresh()
+          }, backoffMs + Math.random() * TRANSPORT_RETRY_JITTER_MS)
+        }
+        return
+      }
+      failedReads = 0
+      if (!isRecord(result.value)) return
       const shell = result.value
       const runtime = shell.runtime_resolution
       const disk = isRecord(runtime) && 'disk_observation' in runtime
@@ -429,7 +474,10 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
         : shell.disk_observation
       updateHostDiskObservation(disk)
     } finally {
-      if (inflight === controller) inflight = null
+      if (inflight === controller) {
+        inflight = null
+        if (readAgain) void refresh()
+      }
     }
   }
 
@@ -449,12 +497,18 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
     updateHostDiskObservation(null)
     void refresh()
   })
-  const interval = setInterval(onVisible, HOST_DISK_REFRESH_MS)
+  const unsubFrames = subscribeObserverFrames((frame) => {
+    if (extractObserverTopics(frame).includes('runtime_resolved')) void refresh()
+  })
+  const unsubReconnect = subscribeObserverReconnect(onVisible)
+  const unsubResync = subscribeObserverResync(onVisible)
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
   return () => {
     unsubAuth()
     unsubEpoch()
-    clearInterval(interval)
+    unsubFrames()
+    unsubReconnect()
+    unsubResync()
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
     retireRead()
   }

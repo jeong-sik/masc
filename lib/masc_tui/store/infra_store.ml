@@ -498,6 +498,9 @@ let invalidate_sandboxes ?keeper t =
   in
   { t with sandboxes = invalidate_sandbox_observation t.sandboxes; keeper_sandboxes }
 
+let invalidate_sandbox_list t =
+  { t with sandboxes = invalidate_sandbox_observation t.sandboxes }
+
 let set_keeper_sandbox ~keeper ?(retain_detail = false) observation t =
   let read = keeper_sandbox_read_for ~keeper t in
   let retained = if retain_detail then keeper_sandbox_detail read else None in

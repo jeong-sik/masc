@@ -327,7 +327,7 @@ export function SandboxesTab(props: WorkspaceViewProps) {
         signal,
         decode: decodeInfraSandboxesData,
       }),
-      { ttlMs: 15_000, topics: ['infra_sandboxes', 'sandboxes'], reason },
+      { ttlMs: 15_000, topics: ['infra_sandboxes', 'sandboxes', 'host_disk'], reason },
     )
   }
 
@@ -337,8 +337,12 @@ export function SandboxesTab(props: WorkspaceViewProps) {
 
   useEffect(() => {
     if (!canReadSandboxes) return
+    // `host_disk` says the disk changed between sandbox probes. The sandbox
+    // read adds the disk from the cache that announcement came from, not the
+    // disk at the last probe.
     const frames = subscribeObserverFrames(frame => {
-      if (extractObserverTopics(frame).includes('infra_sandboxes')) void loadSandboxes()
+      const topics = extractObserverTopics(frame)
+      if (topics.includes('infra_sandboxes') || topics.includes('host_disk')) void loadSandboxes()
     })
     const refresh = () => { void loadSandboxes('manual') }
     const reconnect = subscribeObserverReconnect(refresh)

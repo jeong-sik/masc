@@ -1,8 +1,10 @@
 import { html } from 'htm/preact'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import type { ObserverFrame } from '../../core/observer'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import {
   diskPressureSummary,
@@ -14,6 +16,44 @@ import { TopBar } from '../../shell/top-bar'
 import { HostStorageCard } from './host-storage-card'
 
 const GIB = 1024 * 1024 * 1024
+
+const frameListeners = new Set<(frame: ObserverFrame) => void>()
+const reconnectListeners = new Set<() => void>()
+
+// Failed-read retries get delays no other timer here uses, so the test can
+// tell them apart from the read's GET deadline (DEFAULT_GET_TIMEOUT_MS).
+// Hoisted with the mock: modules imported above read these constants first.
+const { RETRY_DELAY_BASE_MS, RETRY_JITTER_MS } = vi.hoisted(() => ({
+  RETRY_DELAY_BASE_MS: 3_600_000,
+  RETRY_JITTER_MS: 1_000,
+}))
+vi.mock('../../config/constants', async () => ({
+  ...await vi.importActual<typeof import('../../config/constants')>('../../config/constants'),
+  TRANSPORT_RETRY_BASE_MS: RETRY_DELAY_BASE_MS,
+  TRANSPORT_RETRY_MAX_MS: RETRY_DELAY_BASE_MS * 4,
+  TRANSPORT_RETRY_JITTER_MS: RETRY_JITTER_MS,
+}))
+
+vi.mock('../../core/observer', async () => {
+  const actual = await vi.importActual<typeof import('../../core/observer')>('../../core/observer')
+  return {
+    ...actual,
+    subscribeObserverFrames: (listener: (frame: ObserverFrame) => void) => {
+      frameListeners.add(listener)
+      return () => { frameListeners.delete(listener) }
+    },
+    subscribeObserverReconnect: (listener: () => void) => {
+      reconnectListeners.add(listener)
+      return () => { reconnectListeners.delete(listener) }
+    },
+  }
+})
+
+/** The frame the server sends when it has published a rebuilt Shell. */
+function observation(topic: string): ObserverFrame {
+  const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: ['workspace'] }
+  return { id: null, event: 'message', data, raw: JSON.stringify(data) }
+}
 
 function makeObservablesPayload(storeCount: number) {
   const stores = Array.from({ length: storeCount }, (_, i) => ({
@@ -40,6 +80,8 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     resetAuthStateForTests()
     resetShellStateForTests()
     resetRouterForTests()
+    frameListeners.clear()
+    reconnectListeners.clear()
   })
 
   afterEach(() => {
@@ -121,14 +163,15 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(view.queryByText('store-1')).toBeNull()
   })
 
-  it('renders ENOSPC alert banner when exhaustion observation is recent and collapses >5 store rows by default', async () => {
+  it('renders ENOSPC alert banner when the server judges the exhaustion recent and collapses >5 store rows by default', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeObservablesPayload(7))))
     const recentTs = Math.floor(Date.now() / 1000) - 60
 
     const view = render(html`
       <${HostStorageCard}
         hostStorage=${{
-          status: 'degraded',
+          status: 'error',
+          health_status: 'exhausted_enospc',
           status_reasons: ['enospc observed'],
           storage_space_exhaustion_observations_total: 2,
           last_storage_space_exhaustion_ts: recentTs,
@@ -165,6 +208,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     const staleTs = Math.floor(Date.now() / 1000) - 7200
     const recoveredPayload = {
       status: 'ok',
+      health_status: 'healthy',
       storage_space_exhaustion_observations_total: 3,
       last_storage_space_exhaustion_ts: staleTs,
       filesystem: {
@@ -193,6 +237,26 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
   })
 
 
+  it('follows the server on whether an ENOSPC is recent, not the browser clock', () => {
+    const lastExhaustionTs = Math.floor(Date.now() / 1000) - 885
+    const disk = (health_status: string, status: string) => ({
+      status,
+      health_status,
+      storage_space_exhaustion_observations_total: 2,
+      last_storage_space_exhaustion_ts: lastExhaustionTs,
+      filesystem: { capacity_percent: 42.0 },
+    })
+
+    // The server ended the window by its own clock; the browser's says 885 s.
+    updateHostDiskObservation(disk('healthy', 'ok'))
+    expect(diskPressureSummary.value.level).toBe('ok')
+
+    // The server still counts it as recent even if the browser's clock is ahead.
+    updateHostDiskObservation({ ...disk('exhausted_enospc', 'error'), last_storage_space_exhaustion_ts: 1 })
+    expect(diskPressureSummary.value.level).toBe('exhausted')
+    expect(diskPressureSummary.value.label).toBe('ENOSPC ×2')
+  })
+
   it('uses server critical status below 80% and refreshes recovery without mounting Pulse', async () => {
     resetRouterForTests('/infra/sandboxes')
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
@@ -217,6 +281,211 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
 
       document.dispatchEvent(new Event('visibilitychange'))
       await waitFor(() => expect(view.queryByTestId('topbar-disk-pressure-pill')).toBeNull())
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+    } finally {
+      stop()
+    }
+  })
+
+  it('reads the disk again when the server publishes a rebuilt Shell, not on a timer', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const shell = (capacity_percent: number) =>
+      Response.json({ runtime_resolution: { disk_observation: { status: 'ok', filesystem: { capacity_percent } } } })
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(shell(40))
+      .mockResolvedValueOnce(shell(86))
+      .mockResolvedValueOnce(shell(92))
+    const intervals = vi.spyOn(globalThis, 'setInterval')
+    const timeouts = vi.spyOn(globalThis, 'setTimeout')
+    const stop = installHostDiskObservation(fetchImpl)
+    expect(intervals).not.toHaveBeenCalled()
+    // The only timer is the open read's deadline, cleared when it answers.
+    expect(timeouts.mock.calls.map(([, ms]) => ms)).toEqual([DEFAULT_GET_TIMEOUT_MS])
+    intervals.mockRestore()
+    timeouts.mockRestore()
+    try {
+      await waitFor(() => expect(diskPressureSummary.value.label).toBe('디스크 40%'))
+      for (const listener of frameListeners) listener(observation('tool_metrics'))
+      await Promise.resolve()
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+
+      for (const listener of frameListeners) listener(observation('runtime_resolved'))
+      await waitFor(() => expect(diskPressureSummary.value.level).toBe('warning'))
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+
+      // A reconnect may have dropped an announcement.
+      for (const listener of reconnectListeners) listener()
+      await waitFor(() => expect(diskPressureSummary.value.level).toBe('critical'))
+      expect(fetchImpl).toHaveBeenCalledTimes(3)
+    } finally {
+      stop()
+    }
+    expect(frameListeners.size).toBe(0)
+    expect(reconnectListeners.size).toBe(0)
+  })
+
+  /**
+   * Holds failed-read retries and read deadlines instead of starting them,
+   * and notes which were cancelled.
+   */
+  function holdRetries() {
+    const realSetTimeout = globalThis.setTimeout
+    const realClearTimeout = globalThis.clearTimeout
+    type Held = { id: number, run: () => void, ms: number, cancelled: boolean }
+    const owed: Held[] = []
+    const deadlines: Held[] = []
+    let nextId = 1_000_000
+    const hold = (into: Held[], run: () => void, ms: number) => {
+      const id = nextId
+      nextId += 1
+      into.push({ id, run, ms, cancelled: false })
+      return id as unknown as ReturnType<typeof setTimeout>
+    }
+    const timeouts = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
+      if (ms !== undefined && ms >= RETRY_DELAY_BASE_MS) return hold(owed, run, ms)
+      if (ms === DEFAULT_GET_TIMEOUT_MS) return hold(deadlines, run, ms)
+      return realSetTimeout(run, ms)
+    }) as typeof setTimeout)
+    const clears = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((id?: ReturnType<typeof setTimeout>) => {
+      const entry = [...owed, ...deadlines].find(o => (o.id as unknown) === id)
+      if (entry) entry.cancelled = true
+      else realClearTimeout(id)
+    }) as typeof clearTimeout)
+    return { owed, deadlines, restore: () => { timeouts.mockRestore(); clears.mockRestore() } }
+  }
+
+  const diskShell = (capacity_percent: number) =>
+    Response.json({ runtime_resolution: { disk_observation: { status: 'ok', filesystem: { capacity_percent } } } })
+  const busy = () => new Response('busy', { status: 503 })
+  const announce = () => { for (const listener of frameListeners) listener(observation('runtime_resolved')) }
+
+  it('retries a failed disk read with the transport backoff, capped, and starts again after a success', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    vi.spyOn(Math, 'random').mockReturnValue(0.5)
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(diskShell(40))
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(busy())
+      .mockResolvedValueOnce(diskShell(95))
+      .mockResolvedValueOnce(busy())
+    const { owed, restore } = holdRetries()
+    const stop = installHostDiskObservation(fetchImpl)
+    const jitter = RETRY_JITTER_MS / 2
+    try {
+      await waitFor(() => expect(diskPressureSummary.value.label).toBe('디스크 40%'))
+      expect(owed).toHaveLength(0)
+
+      announce()
+      await waitFor(() => expect(owed).toHaveLength(1))
+      expect(diskPressureSummary.value.label).toBe('디스크 40%')
+      for (let n = 1; n < 4; n += 1) {
+        owed[n - 1]!.run()
+        await waitFor(() => expect(owed).toHaveLength(n + 1))
+      }
+      // Doubling from BASE, held at MAX (4 × BASE), each plus the jitter.
+      expect(owed.map(o => o.ms)).toEqual([1, 2, 4, 4].map(k => k * RETRY_DELAY_BASE_MS + jitter))
+
+      owed[3]!.run()
+      await waitFor(() => expect(diskPressureSummary.value.level).toBe('critical'))
+      expect(owed).toHaveLength(4)
+
+      announce()
+      await waitFor(() => expect(owed).toHaveLength(5))
+      expect(owed[4]!.ms).toBe(RETRY_DELAY_BASE_MS + jitter)
+      expect(fetchImpl).toHaveBeenCalledTimes(7)
+    } finally {
+      stop()
+      restore()
+    }
+  })
+
+  it('does not retry a read the server refuses for good', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(diskShell(40))
+      .mockResolvedValueOnce(new Response('gone', { status: 404 }))
+    const { owed, restore } = holdRetries()
+    const stop = installHostDiskObservation(fetchImpl)
+    try {
+      await waitFor(() => expect(diskPressureSummary.value.label).toBe('디스크 40%'))
+      announce()
+      await waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2))
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(owed).toHaveLength(0)
+    } finally {
+      stop()
+      restore()
+    }
+  })
+
+  it('retries a read that passes its deadline', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(diskShell(40))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}))
+      .mockResolvedValueOnce(diskShell(95))
+    const { owed, deadlines, restore } = holdRetries()
+    const stop = installHostDiskObservation(fetchImpl)
+    const open = () => deadlines.filter(d => !d.cancelled)
+    try {
+      await waitFor(() => expect(diskPressureSummary.value.label).toBe('디스크 40%'))
+      announce()
+      await waitFor(() => expect(open()).toHaveLength(1))
+      expect(owed).toHaveLength(0)
+
+      open()[0]!.run()
+      await waitFor(() => expect(owed).toHaveLength(1))
+      owed[0]!.run()
+      await waitFor(() => expect(diskPressureSummary.value.level).toBe('critical'))
+      expect(fetchImpl).toHaveBeenCalledTimes(3)
+    } finally {
+      stop()
+      restore()
+    }
+  })
+
+  it('cancels an owed retry when the observation stops', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(diskShell(40))
+      .mockResolvedValueOnce(busy())
+    const { owed, restore } = holdRetries()
+    const stop = installHostDiskObservation(fetchImpl)
+    try {
+      await waitFor(() => expect(diskPressureSummary.value.label).toBe('디스크 40%'))
+      announce()
+      await waitFor(() => expect(owed).toHaveLength(1))
+      expect(owed[0]!.cancelled).toBe(false)
+    } finally {
+      stop()
+      restore()
+    }
+    expect(owed[0]!.cancelled).toBe(true)
+  })
+
+  it('reads once more after a read that announcements arrived during', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    let answerFirst: (response: Response) => void = () => {}
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockImplementationOnce(() => new Promise<Response>(resolve => { answerFirst = resolve }))
+      .mockResolvedValueOnce(diskShell(86))
+    const stop = installHostDiskObservation(fetchImpl)
+    try {
+      await waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1))
+      announce()
+      announce()
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+      answerFirst(diskShell(40))
+      await waitFor(() => expect(diskPressureSummary.value.level).toBe('warning'))
+      await new Promise(resolve => setTimeout(resolve, 0))
       expect(fetchImpl).toHaveBeenCalledTimes(2)
     } finally {
       stop()

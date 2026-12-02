@@ -152,8 +152,9 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
   }) ?? []
   const preview = wallet?.catalog.find(item => item.id === previewItemId)
   function chatRequest() {
-    if (!preview || !wallet || equipped?.[preview.slot] === preview.id) return null
+    if (!preview || !wallet) return null
     if (wallet.owned_items.includes(preview.id)) {
+      if (equipped?.[preview.slot] === preview.id) return null
       return `${preview.id} 장신구를 ${preview.slot} 부위에 착용해 줘.`
     }
     if (preview.price_milli === null || BigInt(preview.price_milli) > BigInt(wallet.balance_milli)) return null

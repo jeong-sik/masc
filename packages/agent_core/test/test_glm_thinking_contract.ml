@@ -90,16 +90,18 @@ let test_no_toggle provider model () =
 (* No GLM catalog row declares [supports_reasoning = false] any more. The
    OpenAI-compatible path is driven by a catalog row that does (a bare
    [ollama_cloud]-based row), and the GLM kind by the GLM base profile with
-   reasoning switched off. *)
+   reasoning switched off. The GLM half pins that the clear-thinking wire adds
+   no thinking object when no control is set; [supports_reasoning] does not
+   change that path. *)
 let test_nonreasoning_default_omits_thinking () =
   with_catalog (fun () ->
-    let model_id = "devstral-2:123b" in
+    let catalog_model_id = "devstral-2:123b" in
     let catalog_row =
-      match Capabilities.for_model_id model_id with
+      match Capabilities.for_model_id catalog_model_id with
       | Some capabilities -> capabilities
-      | None -> Alcotest.failf "missing bare catalog row for %s" model_id
+      | None -> Alcotest.failf "missing bare catalog row for %s" catalog_model_id
     in
-    List.iter (fun (kind, capabilities) ->
+    List.iter (fun (kind, model_id, capabilities) ->
       let config = Provider_config.make ~kind ~model_id
           ~base_url:"https://api.z.ai/api/paas/v4" ~max_tokens:128
           ~model_capabilities_override:capabilities () in
@@ -114,8 +116,9 @@ let test_nonreasoning_default_omits_thinking () =
         | Error _ -> Alcotest.fail "non-reasoning request serialization failed" in
       Alcotest.(check bool) "absent controls do not invent a thinking object" true
         (field "thinking" wire = `Null))
-      [ Provider_config.OpenAI_compat, catalog_row
+      [ Provider_config.OpenAI_compat, catalog_model_id, catalog_row
       ; Provider_config.Glm
+      , "glm-5.4"
       , { Capabilities.glm_capabilities with supports_reasoning = false }
       ])
 ;;

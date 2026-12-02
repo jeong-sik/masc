@@ -1408,7 +1408,7 @@ thinking_control_format = "ollama_think"
          check int "sparse thinking override preserves catalog output ceiling on wire"
            32768 Yojson.Safe.Util.(body |> member "max_tokens" |> to_int))
 
-let glm_vision_binding_config ?(model_id = "glm-4.6v") ~runtime_caps () =
+let glm_vision_binding_config ?(model_id = "glm-unlisted") ~runtime_caps () =
   let provider = { runpod_provider with id = "glm-coding" } in
   let model =
     { qwen_model with id = model_id; api_name = model_id
@@ -1428,7 +1428,7 @@ let glm_vision_binding_config ?(model_id = "glm-4.6v") ~runtime_caps () =
   | Ok config -> config
   | Error detail -> failf "vision binding failed: %s" detail
 
-let check_vision_output_wire ~wire_ceiling config =
+let check_vision_output_wire ~expected_wire_max_tokens config =
   with_env "MASC_KEEPER_VISION_MAX_OUTPUT_TOKENS" "65536" (fun () ->
     let body =
       Llm_provider.Backend_openai.build_request_assoc ~config
@@ -1443,8 +1443,8 @@ let check_vision_output_wire ~wire_ceiling config =
       Llm_provider.Backend_openai.build_request_assoc ~config:vision
         ~messages:[] ()
     in
-    check int "vision request reaches wire within GLM image-model ceiling"
-      wire_ceiling Yojson.Safe.Util.(body |> member "max_tokens" |> to_int))
+    check int "vision request max_tokens on the wire"
+      expected_wire_max_tokens Yojson.Safe.Util.(body |> member "max_tokens" |> to_int))
 
 (* 2026-11-04: an uncatalogued model on a categorical reasoning-effort wire
    whose row names an effort was refused before dispatch — "no declared
@@ -1545,7 +1545,7 @@ capabilities_base = "glm"
         | Some caps ->
           check bool "max-only declaration preserves provider reasoning contract"
             baseline_caps.supports_reasoning caps.supports_reasoning);
-       check_vision_output_wire ~wire_ceiling:32768 config)
+       check_vision_output_wire ~expected_wire_max_tokens:32768 config)
 
 (* The chain no other test joins: embedded catalog row -> Runtime_adapter ->
    Keeper_vision_tool.provider_for_vision -> wire. glm-5.4 under glm-coding
@@ -1569,7 +1569,7 @@ let test_embedded_glm_vision_catalog_ceiling_reaches_wire () =
         | Some caps ->
           check (option int) "embedded row declares its own output ceiling"
             (Some 131072) caps.max_output_tokens);
-       check_vision_output_wire ~wire_ceiling:65536 config)
+       check_vision_output_wire ~expected_wire_max_tokens:65536 config)
 
 (* Audit F2: TOML keep-alive / num-ctx must reach the wire-level
    Provider_config. Before the fix the adapter dropped both binding

@@ -246,10 +246,11 @@ type capabilities =
         @since 0.184.0 *)
   ; preserve_thinking_control_format : preserve_thinking_control_format
     (** Wire-format for preserving historical reasoning between requests.
-        This is intentionally separate from [thinking_control_format]: some
-        models use [thinking.clear_thinking], the inverse of this toggle, some
-        have no request toggle but require
-        replay, and Qwen-style chat templates use a nested boolean. *)
+        This is intentionally separate from [thinking_control_format]: GLM
+        sends [thinking.clear_thinking], the inverse of
+        [Provider_config.preserve_thinking]; some models have no request field
+        but require replay; and Qwen-style chat templates use a nested
+        boolean. *)
   ; content_inline_reasoning : content_inline_reasoning
   ; reasoning_output_format : reasoning_output_format
     (** Request-side control for where provider reasoning is returned. Some

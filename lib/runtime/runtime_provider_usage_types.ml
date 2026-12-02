@@ -21,6 +21,7 @@ type utilization =
   | Usd of { used : float; limit : float option }
   | Credit_balance of { currency : string; total : float option; remaining : float }
   | Credit_unlimited
+  | Credit_overage of { in_use : bool }
   | Credit_retracted
 
 type source =
@@ -32,6 +33,7 @@ type source =
   | Zai_quota_limit_read
   | Kimi_coding_usages_read
   | Ollama_balance_read
+  | Deepseek_balance_read
   | Antigravity_usage_read
   | Muse_usage_read
 

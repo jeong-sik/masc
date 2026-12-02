@@ -113,6 +113,7 @@ export type PulseUsageUtilization =
   | { readonly unit: 'usd'; readonly value: number; readonly limit: number | null }
   | { readonly unit: 'credit_balance'; readonly remaining: number }
   | { readonly unit: 'credit_unlimited' }
+  | { readonly unit: 'credit_overage'; readonly in_use: boolean }
 
 export interface PulseProviderUsagePoint {
   readonly scope_id: string

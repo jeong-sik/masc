@@ -186,6 +186,8 @@ function decodeUsageUtilization(pt: Record<string, unknown>): PulseUsageUtilizat
     }
     case 'credit_unlimited':
       return { unit: 'credit_unlimited' }
+    case 'credit_overage':
+      return typeof pt.in_use === 'boolean' ? { unit: 'credit_overage', in_use: pt.in_use } : null
     default:
       return null
   }

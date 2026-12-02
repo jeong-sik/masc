@@ -433,6 +433,16 @@ val api_provider_account_id : api_sealed -> Authz_types.Provider_account_id.t op
     host/operator account. *)
 val is_person_api : api_sealed -> bool
 
+(** Non-secret classification of the credential attached to an [api_sealed]
+    runtime configuration. Never exposes secret values or headers. *)
+type api_credential_kind =
+  | Static_present
+  | Static_absent
+  | External_refreshable
+  | Person_scoped
+
+val api_credential_kind : api_sealed -> api_credential_kind
+
 (** The configuration without its credential: [api_key] and [headers] are
     empty. A reader takes the capabilities, the shape of a request and the
     endpoint from it. *)

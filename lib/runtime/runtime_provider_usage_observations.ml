@@ -39,6 +39,7 @@ module Source_map = Map.Make (struct
       | Ollama_balance_read -> 7
       | Antigravity_usage_read -> 8
       | Muse_usage_read -> 9
+      | Deepseek_balance_read -> 10
     let compare a b = Int.compare (source_rank a) (source_rank b)
   end)
 
@@ -56,7 +57,8 @@ let empty =
 
 let report_shape = function
   | Openrouter_key_read | Openrouter_credits_read | Zai_quota_limit_read | Kimi_coding_usages_read
-  | Ollama_balance_read | Antigravity_usage_read | Muse_usage_read -> Complete_snapshot
+  | Ollama_balance_read | Deepseek_balance_read | Antigravity_usage_read | Muse_usage_read ->
+    Complete_snapshot
   | Claude_code_rate_limit_event | Codex_account_rate_limits_updated
   | Codex_account_rate_limits_read -> Sparse_update
 ;;
@@ -66,13 +68,14 @@ let key (window : window) = window.limit_id, window.kind
 let is_retraction (window : window) =
   match window.utilization with
   | Credit_retracted -> true
-  | Fraction _ | Percent _ | Usd _ | Credit_balance _ | Credit_unlimited -> false
+  | Fraction _ | Percent _ | Usd _ | Credit_balance _ | Credit_unlimited | Credit_overage _ ->
+    false
 ;;
 
 let is_codex_source = function
   | Codex_account_rate_limits_updated | Codex_account_rate_limits_read -> true
   | Claude_code_rate_limit_event | Openrouter_key_read | Openrouter_credits_read
-  | Zai_quota_limit_read | Kimi_coding_usages_read | Ollama_balance_read
+  | Zai_quota_limit_read | Kimi_coding_usages_read | Ollama_balance_read | Deepseek_balance_read
   | Antigravity_usage_read | Muse_usage_read -> false
 ;;
 
@@ -92,19 +95,24 @@ let apply_report ~observed_at (report : report) observations =
          match shape with
          | Sparse_update ->
            let retractions = List.filter is_retraction reported_windows in
-           let windows =
-             Window_map.filter
-               (fun held_key (held : recorded) ->
-                 not
-                   (same_retraction_scope report.source held.source
-                    && held.observed_at < observed_at
-                    && List.exists
-                         (fun window -> Window_key.compare held_key (key window) = 0)
-                         retractions))
+           let windows, removed_any =
+             Window_map.fold
+               (fun held_key (held : recorded) (acc, removed) ->
+                 let retracted =
+                   same_retraction_scope report.source held.source
+                   && held.observed_at < observed_at
+                   && List.exists
+                        (fun window -> Window_key.compare held_key (key window) = 0)
+                        retractions
+                 in
+                 if retracted
+                 then acc, (removed || not (is_retraction held.window))
+                 else Window_map.add held_key held acc, removed)
                observations.windows
+               (Window_map.empty, false)
            in
            let retracted_at =
-             if retractions = []
+             if not removed_any
              then observations.retracted_at
              else (
                let next_at =

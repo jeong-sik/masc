@@ -71,6 +71,7 @@ let source_to_string = function
   | Zai_quota_limit_read -> "zai.quota_limit"
   | Kimi_coding_usages_read -> "kimi_coding.usages"
   | Ollama_balance_read -> "ollama.balance"
+  | Deepseek_balance_read -> "deepseek.balance"
   | Antigravity_usage_read -> "antigravity.usage"
   | Muse_usage_read -> "muse.usage"
 ;;
@@ -93,6 +94,7 @@ let source_of_string = function
   | "zai.quota_limit" -> Some Zai_quota_limit_read
   | "kimi_coding.usages" -> Some Kimi_coding_usages_read
   | "ollama.balance" -> Some Ollama_balance_read
+  | "deepseek.balance" -> Some Deepseek_balance_read
   | "antigravity.usage" -> Some Antigravity_usage_read
   | "muse.usage" -> Some Muse_usage_read
   | _ -> None
@@ -115,6 +117,8 @@ let utilization_fields : utilization -> (string * Yojson.Safe.t) list = function
     ; "remaining", `Float remaining
     ]
   | Credit_unlimited -> [ "unit", `String "credit_unlimited" ]
+  | Credit_overage { in_use } ->
+    [ "unit", `String "credit_overage"; "in_use", `Bool in_use ]
   | Credit_retracted -> [ "unit", `String "credit_retracted" ]
 ;;
 
@@ -187,6 +191,63 @@ let claude_window ~path (key, json) =
     }
 ;;
 
+let claude_overage_retraction =
+  { limit_id = None
+  ; kind = Provider_label "overage credits"
+  ; role = Counts_other_use
+  ; utilization = Credit_retracted
+  ; resets_at = None
+  }
+;;
+
+let claude_overage_window ~path info_fields =
+  match List.assoc_opt "overageStatus" info_fields with
+  | None | Some `Null -> Ok None
+  | Some (`String ("allowed" | "allowed_warning")) ->
+    let* in_use =
+      match List.assoc_opt "isUsingOverage" info_fields with
+      | None | Some `Null -> Ok false
+      | Some (`Bool value) -> Ok value
+      | Some _ ->
+        Error
+          (Wrong_type
+             { path = member_path path "isUsingOverage"; expected = "a boolean or null" })
+    in
+    let* resets_at = optional_int ~path "overageResetsAt" info_fields in
+    Ok
+      (Some
+         { limit_id = None
+         ; kind = Provider_label "overage credits"
+         ; role = Counts_other_use
+         ; utilization = Credit_overage { in_use }
+         ; resets_at
+         })
+  | Some (`String "rejected") -> Ok (Some claude_overage_retraction)
+  | Some (`String _) ->
+    Error
+      (Unexpected_value
+         { path = member_path path "overageStatus"
+         ; expected = "\"allowed\", \"allowed_warning\", or \"rejected\""
+         })
+  | Some _ ->
+    Error
+      (Wrong_type
+         { path = member_path path "overageStatus"; expected = "a string or null" })
+;;
+
+(* Overage status is a display/overflow row beside the plan windows of the same
+   event, so a malformed overage field must not reject [unifiedWindows]. It
+   revokes any held overage row and logs why, matching [codex_credit_row]. *)
+let claude_overage_row ~path info_fields =
+  match claude_overage_window ~path info_fields with
+  | Ok overage -> overage
+  | Error error ->
+    Log.Runtime.warn
+      "Claude Code overage status not read, held overage is revoked: %s"
+      (decode_error_to_string error);
+    Some claude_overage_retraction
+;;
+
 let decode_claude_rate_limit_event json =
   let path = "rate_limit_event" in
   let* fields = fields_at ~path json in
@@ -201,7 +262,20 @@ let decode_claude_rate_limit_event json =
       let* entries = fields_at ~path unified in
       map_result (claude_window ~path) entries
   in
-  Ok { source = Claude_code_rate_limit_event; windows }
+  (* Do not emit a lone retraction when an event carries no [unifiedWindows]
+     (for example a bare rejected-overage diagnostic frame), so scopes that
+     never reported windows remain [Not_reported_since_start] and no spurious
+     usage event is emitted. *)
+  let overage =
+    match claude_overage_row ~path info_fields with
+    | None -> None
+    | Some ({ utilization; _ } as row) ->
+      (match utilization with
+       | Credit_retracted -> if List.is_empty windows then None else Some row
+       | Fraction _ | Percent _ | Usd _ | Credit_balance _ | Credit_unlimited
+       | Credit_overage _ -> Some row)
+  in
+  Ok { source = Claude_code_rate_limit_event; windows = windows @ Option.to_list overage }
 ;;
 
 let greater_than_zero = "greater than 0"
@@ -1121,6 +1195,86 @@ let decode_ollama_balance json =
     { source = Ollama_balance_read; windows = included_windows @ [ purchased_credit ] }
 ;;
 
+let deepseek_decimal_number ~path json =
+  let* raw = string_at ~path json in
+  match codex_decimal_number raw with
+  | Some value when Float.is_finite value ->
+    Ok (if Float.equal value 0.0 then 0.0 else value)
+  | Some _ | None ->
+    Error (Wrong_type { path; expected = "a decimal number string" })
+;;
+
+let deepseek_balance_info ~is_available ~path json =
+  let* fields = fields_at ~path json in
+  let* currency = required_as string_at ~path "currency" fields in
+  let currency = String.trim currency in
+  let* () =
+    if String.length currency > 0
+    then Ok ()
+    else Error (Unexpected_value { path = member_path path "currency"; expected = "a non-empty string" })
+  in
+  let* raw_total = required_as deepseek_decimal_number ~path "total_balance" fields in
+  (* Sub-balances may be negative during in-flight settlement; validate format
+     without failing the whole balance read. *)
+  let* (_ : float option) = optional_as deepseek_decimal_number ~path "granted_balance" fields in
+  let* (_ : float option) = optional_as deepseek_decimal_number ~path "topped_up_balance" fields in
+  (* Clamp negative arrears and unavailable accounts to 0.0 so a spent or frozen
+     account never leaves an earlier positive balance stale. *)
+  let remaining =
+    if (not is_available) || Float.compare raw_total 0.0 <= 0 then 0.0 else raw_total
+  in
+  let* utilization =
+    credit_balance
+      ~path:(member_path path "total_balance")
+      ~currency
+      ~total:None
+      ~remaining
+  in
+  Ok
+    { limit_id = Some currency
+    ; kind = Provider_label "account credit balance"
+    ; role = Gates_model_calls
+    ; utilization
+    ; resets_at = None
+    }
+;;
+
+(* DeepSeek, GET https://api.deepseek.com/user/balance
+   (api-docs.deepseek.com/api/get-user-balance).
+   Returns [is_available] and [balance_infos] with per-currency
+   [total_balance], [granted_balance], and [topped_up_balance] decimal strings.
+   Each currency is keyed by [limit_id = Some currency] so USD and CNY rows
+   coexist cleanly; [gate_coverage] is [Every_window_must_be_spent] because any
+   positive currency balance keeps the account callable. When [is_available] is
+   [false], balances are clamped to 0.0 (and an empty [balance_infos] emits a
+   spent account window with no fabricated currency) so [scope_room] rests the
+   scope honestly. *)
+let decode_deepseek_balance json =
+  let root = "deepseek-balance" in
+  let* fields = fields_at ~path:root json in
+  let* is_available = required_as bool_at ~path:root "is_available" fields in
+  let* infos = required_as list_at ~path:root "balance_infos" fields in
+  let* windows =
+    map_indexed
+      ~path:(member_path root "balance_infos")
+      (deepseek_balance_info ~is_available)
+      infos
+  in
+  let windows =
+    if (not is_available) && List.is_empty windows
+    then
+      [ { limit_id = None
+        ; kind = Provider_label "account balance"
+        ; role = Gates_model_calls
+        ; utilization = Percent 100
+        ; resets_at = None
+        }
+      ]
+    else windows
+  in
+  distinct_windows ~path:root { source = Deepseek_balance_read; windows }
+;;
+
 (* Antigravity, [agy -p "/usage" --output-format json]. agy 1.1.11 answers
    the read-only slash commands in print mode "without starting an agent
    turn, spending quota, or leaving a conversation behind" (its bundled
@@ -1323,7 +1477,7 @@ let window_is_spent (window : window) =
   | Usd { used; limit = Some limit } -> used >= limit
   | Usd { limit = None; _ } -> false
   | Credit_balance { remaining; _ } -> Float.compare remaining 0.0 <= 0
-  | Credit_unlimited | Credit_retracted -> false
+  | Credit_unlimited | Credit_overage _ | Credit_retracted -> false
 ;;
 
 (* Only a window that gates model calls can explain a refused model call. *)
@@ -1349,7 +1503,7 @@ type gate_coverage =
    every model; those sources have typed refusals of their own. OpenRouter's
    auxiliary account Credit report is observation-only. *)
 let gate_coverage = function
-  | Antigravity_usage_read -> Some Every_window_must_be_spent
+  | Antigravity_usage_read | Deepseek_balance_read -> Some Every_window_must_be_spent
   | Openrouter_key_read | Zai_quota_limit_read | Kimi_coding_usages_read
   | Ollama_balance_read | Muse_usage_read -> Some One_spent_window_refuses
   | Claude_code_rate_limit_event | Codex_account_rate_limits_updated

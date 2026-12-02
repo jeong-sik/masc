@@ -152,10 +152,11 @@ type usage_read_shape =
   | Zai_quota_limit
   | Kimi_coding_usages
   | Ollama_balance
+  | Deepseek_balance
 [@@deriving show, eq]
 
 let all_usage_read_shapes =
-  [ Openrouter_key; Zai_quota_limit; Kimi_coding_usages; Ollama_balance ]
+  [ Openrouter_key; Zai_quota_limit; Kimi_coding_usages; Ollama_balance; Deepseek_balance ]
 ;;
 
 let usage_read_shape_to_string = function
@@ -163,6 +164,7 @@ let usage_read_shape_to_string = function
   | Zai_quota_limit -> "zai-quota-limit"
   | Kimi_coding_usages -> "kimi-coding-usages"
   | Ollama_balance -> "ollama-balance"
+  | Deepseek_balance -> "deepseek-balance"
 ;;
 
 type usage_read =

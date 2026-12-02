@@ -1412,3 +1412,62 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
     }
   })
 })
+
+describe('Tool card shows a file payload as code', () => {
+  beforeEach(setupAuth)
+  afterEach(() => {
+    cleanup()
+    releaseAllViewStreams()
+    vi.restoreAllMocks()
+  })
+
+  it('shows an Edit input as an edit and a Read result as numbered code, each with a toggle back to the raw text', async () => {
+    const messages = [
+      {
+        id: 'source-tool-row-1',
+        role: 'tool',
+        content: '',
+        ts: 4001,
+        tool_call_name: 'Edit',
+        tool_input: { file_path: 'lib/a.ml', old_string: 'let x = 1', new_string: 'let x = 2' },
+        tool_output: { ok: true, path: 'lib/a.ml', offset: 7, content: 'let x = 2\n' },
+      },
+    ]
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) {
+        return jsonResponse({ messages, has_more: false, next_cursor: null })
+      }
+      if (url.includes('/chat/operations')) {
+        return jsonResponse({ operations: [] })
+      }
+      return jsonResponse({})
+    }))
+
+    const { container } = render(
+      html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
+    )
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="chat-tool-card"]')).not.toBeNull()
+    })
+    const card = container.querySelector('[data-testid="chat-tool-card"]') as HTMLDetailsElement
+    card.open = true
+    fireEvent(card, new Event('toggle'))
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="source-payload"]')).toHaveLength(2)
+    })
+    const editRows = Array.from(container.querySelectorAll<HTMLElement>('[data-testid="source-edit-diff"] .udiff-row'))
+    expect(editRows.map((row) => [row.dataset['kind'], row.querySelector('.udiff-code')?.textContent]))
+      .toEqual([['del', 'let x = 1'], ['add', 'let x = 2']])
+    expect(Array.from(container.querySelectorAll('.rich-code-gutter')).map((cell) => cell.textContent)).toEqual(['7'])
+
+    const toggles = container.querySelectorAll<HTMLButtonElement>('[data-testid="tool-section-source-toggle"]')
+    expect(toggles).toHaveLength(2)
+    fireEvent.click(toggles[1]!)
+    await waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="source-payload"]')).toHaveLength(1)
+      expect(container.querySelector('.kp-block-pre')?.textContent).toContain('"content"')
+    })
+  })
+})

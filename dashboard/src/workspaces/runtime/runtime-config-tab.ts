@@ -9,6 +9,7 @@ import {
   type RuntimeConfigPreview,
   type RuntimeTomlCurrentSource,
 } from '../../api/dashboard-runtime'
+import { languageTagOfPath } from '../../components/common/source-payload'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { authSession, isEpochCurrent, sessionEpoch } from '../../core'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
@@ -187,7 +188,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
       ${base && incoming && html`
         <section aria-label="원문 변경 비교">
           <p>편집을 시작한 뒤 저장된 변경입니다. 초안에 반영한 뒤 최신 원문을 저장 기준으로 선택하세요.</p>
-          <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, incoming.source_text, incoming.source_path)} />
+          <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, incoming.source_text, incoming.source_path)} language=${languageTagOfPath(incoming.source_path) ?? undefined} />
           <button type="button" class="btn-ghost" disabled=${busy !== null || incoming.generation !== generation}
             onClick=${() => adoptSource(incoming)}>최신 원문을 저장 기준으로 사용</button>
         </section>
@@ -209,7 +210,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
           ${preview.runtime_validation && html`<p role="alert">${preview.runtime_validation}</p>`}
           ${preview.validation.issues.map(issue => html`<p><code>${issue.key}</code> ${issue.detail}</p>`)}
           ${preview.exact_output_warnings.map(warning => html`<p>${warning}</p>`)}
-          <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, draft, base.source_path)} />
+          <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, draft, base.source_path)} language=${languageTagOfPath(base.source_path) ?? undefined} />
         </section>
       `}
     </section>

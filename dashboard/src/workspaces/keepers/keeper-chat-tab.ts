@@ -15,6 +15,8 @@ import type { WorkspaceInspectPayload } from '../types'
 import { html } from 'htm/preact'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { decodeSourcePayload } from '../../components/common/source-payload'
+import { SourcePayloadView } from '../../components/common/source-payload-view'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
 import { KeeperChatQueueStrip } from './keeper-chat-queue-strip'
 import {
@@ -698,6 +700,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   const [expandedPreKeys, setExpandedPreKeys] = useState<Record<string, boolean>>({})
   const [foldedPreKeys, setFoldedPreKeys] = useState<Record<string, boolean>>({})
   const [treePreKeys, setTreePreKeys] = useState<Record<string, boolean>>({})
+  const [rawSourcePreKeys, setRawSourcePreKeys] = useState<Record<string, boolean>>({})
   const [copiedPreKey, setCopiedPreKey] = useState<string | null>(null)
   const [waitingInventory, setWaitingInventory] = useState<KeeperWaitingInventoryData | null>(null)
   const [turnPreviews, setTurnPreviews] = useState<readonly ReceivedTurnPreview[]>([])
@@ -814,6 +817,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     setExpandedPreKeys({})
     setFoldedPreKeys({})
     setTreePreKeys({})
+    setRawSourcePreKeys({})
     setCopiedPreKey(null)
     if (copyTimerRef.current) {
       clearTimeout(copyTimerRef.current)
@@ -3055,6 +3059,10 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     const markdown = opts && (cachedRes?.status !== 'loaded' || (cachedRes.eof && !cachedRes.isBinary))
       ? toolResultMarkdownPreview(text) : null
     const raw = html`<pre class=${isExpandedPre ? 'kp-block-pre kp-block-pre--expanded' : 'kp-block-pre'}>${text}</pre>`
+    // A payload carrying a file's text (a Read result, a Write or Edit input)
+    // shows that text as code in the file's language, after its other fields.
+    const sourcePayload = !isFolded && !isTreeView && markdown === null ? decodeSourcePayload(text) : null
+    const sourceView = sourcePayload !== null && rawSourcePreKeys[preKey] !== true ? sourcePayload : null
     const showPager = Boolean(
       canAdminLocalChat
       && executionId
@@ -3081,6 +3089,17 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           `}
         </div>
         <div class="kp-block-subactions">
+          ${sourcePayload !== null && html`
+            <button
+              type="button"
+              class="btn-ghost kp-toggle-btn"
+              data-testid="tool-section-source-toggle"
+              aria-pressed=${sourceView !== null ? 'true' : 'false'}
+              onClick=${() => setRawSourcePreKeys((prev) => ({ ...prev, [preKey]: sourceView !== null }))}
+            >
+              ${sourceView !== null ? '원문' : '코드'}
+            </button>
+          `}
           ${canTreeView && markdown === null && !isFolded && html`
             <button
               type="button"
@@ -3099,7 +3118,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           >
             ${copiedPreKey === preKey ? '복사됨' : '복사'}
           </button>
-          ${!isFolded && !isTreeView && isLong && html`
+          ${!isFolded && !isTreeView && sourceView === null && isLong && html`
             <button
               type="button"
               class="btn-ghost kp-toggle-btn"
@@ -3149,7 +3168,9 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
                   testId="tool-section-tree"
                 />
               `
-            : raw}
+            : sourceView !== null
+              ? html`<${SourcePayloadView} payload=${sourceView} />`
+              : raw}
       ${showPager && html`
         <div class="kp-tool-result-pager" data-testid="tool-result-pager">
           <span class="kp-pill" data-tone="warn">

@@ -1,0 +1,78 @@
+import { html } from 'htm/preact'
+import { HighlightedCodeBlock } from './rich-code-preview'
+import {
+  editBody,
+  languageTagOfPath,
+  sourceBody,
+  sourceLines,
+  type DecodedSourcePayload,
+} from './source-payload'
+import { codeLineContent, useCodeTokens, type CodeTokenRows } from './use-code-tokens'
+import './rich-code-preview.css'
+import './source-payload-view.css'
+
+type EditSide = 'del' | 'add'
+
+const EDIT_MARKER: Readonly<Record<EditSide, string>> = { del: '-', add: '+' }
+
+function fieldValue(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+function editRows(side: EditSide, body: string, tokens: CodeTokenRows | null) {
+  return sourceLines(body).map((line, index) => html`
+    <span key=${`${side}:${index}`} class="udiff-row source-edit-row" data-kind=${side}>
+      <span class="udiff-gutter" aria-hidden="true">${EDIT_MARKER[side]}</span>
+      <span class="udiff-code">${codeLineContent(tokens, index, line)}</span>
+    </span>
+  `)
+}
+
+/**
+ * An edit as removed rows, then added rows. Each side is lexed whole, so a
+ * string or comment that spans lines keeps its colour. An Edit input does
+ * not say where in the file it applies, so the rows carry no line numbers.
+ */
+function EditDiffBlock(props: {
+  readonly oldText: string
+  readonly newText: string
+  readonly rawLang: string | null
+}) {
+  const oldBody = editBody(props.oldText)
+  const newBody = editBody(props.newText)
+  const oldTokens = useCodeTokens(oldBody, props.rawLang)
+  const newTokens = useCodeTokens(newBody, props.rawLang)
+  return html`
+    <div class="udiff-shell">
+      <pre class="udiff-pre mono" data-testid="source-edit-diff">${editRows('del', oldBody, oldTokens)}${editRows('add', newBody, newTokens)}</pre>
+    </div>
+  `
+}
+
+/**
+ * A tool payload that carries a file's text: its other fields, then the
+ * text as code in the file's language. A Read result numbers its rows from
+ * the line it starts at.
+ */
+export function SourcePayloadView(props: { readonly payload: DecodedSourcePayload }) {
+  const { source, rest } = props.payload
+  const rawLang = languageTagOfPath(source.path)
+  return html`
+    <div class="source-payload" data-testid="source-payload">
+      ${rest.length > 0 && html`
+        <div class="source-payload-fields">
+          ${rest.map(([key, value]) => html`
+            <span key=${key} class="source-payload-field mono">${key}: ${fieldValue(value)}</span>
+          `)}
+        </div>
+      `}
+      ${source.kind === 'file_text'
+        ? html`<${HighlightedCodeBlock}
+            source=${sourceBody(source.text)}
+            rawLang=${rawLang ?? ''}
+            firstLine=${source.firstLine}
+          />`
+        : html`<${EditDiffBlock} oldText=${source.oldText} newText=${source.newText} rawLang=${rawLang} />`}
+    </div>
+  `
+}

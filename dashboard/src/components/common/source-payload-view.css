@@ -1,0 +1,31 @@
+.source-payload {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.source-payload-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+/* A field wraps rather than clips: a long path or error is read in full. */
+.source-payload-field {
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+  line-height: 1.35;
+}
+
+/* An edit row has one gutter, its -/+ marker: an Edit input carries no line numbers. */
+.udiff-row.source-edit-row {
+  grid-template-columns: 1.5rem minmax(0, 1fr);
+}

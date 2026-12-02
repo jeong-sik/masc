@@ -845,10 +845,11 @@ let test_stale_open_conflict_and_uninitialized_mention_isolation () =
   let deliveries = member "mention_deliveries" disc_resp.json |> list_of in
   Alcotest.(check int) "1 mention delivery outcome recorded" 1 (List.length deliveries);
   let d0 = List.hd deliveries in
+  let delivery = member "delivery" d0 in
   Alcotest.(check string) "delivery status degrades to lookup_unavailable"
-    "lookup_unavailable" (member "delivery" d0 |> member "kind" |> text;
+    "lookup_unavailable" (member "kind" delivery |> text);
   Alcotest.(check string) "mention failure has public recovery text"
-    "Mention delivery status is unavailable." (member "delivery" d0 |> member "reason" |> text))
+    "Mention delivery status is unavailable." (member "reason" delivery |> text)
 
 let test_public_storage_failure_responses () =
   let internal = "internal storage diagnostic" in

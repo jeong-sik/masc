@@ -49,7 +49,6 @@ import {
   isMobileViewport,
   openInspectDrawer,
   pauseShellToastTimer,
-  probeBuildConnectionInfo,
   pushShellToast,
   recordIncident,
   refreshPendingHitl,
@@ -551,7 +550,6 @@ export function App(): VNode {
       lastObserverEpoch = sessionEpoch.peek()
       if (canAccessMemberWorkspace(session)) {
         void startObserverStream()
-        void probeBuildConnectionInfo()
         void refreshPendingHitl()
       }
     })

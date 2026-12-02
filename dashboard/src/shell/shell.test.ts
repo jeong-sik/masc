@@ -2130,7 +2130,7 @@ describe('Proposal A+ Shell components', () => {
       }
     })
 
-    it('reads only the public version after member access is lost with a retained bearer', async () => {
+    it('keeps only the public version through repeated shell failures with a retained bearer', async () => {
       authSession.value = {
         kind: 'single_user_local',
         mode: 'single_user',
@@ -2156,15 +2156,16 @@ describe('Proposal A+ Shell components', () => {
         // A public loopback probe can still include the surface in non-strict mode.
         return healthJson(surface)
       }))
+      const readUnavailableShell = () => bootstrapAuthSession({
+        fetchImpl: async (input) => String(input) === '/health'
+          ? healthJson()
+          : hitlJson({ error: 'temporarily unavailable' }, 503),
+      })
       const stopObserving = installShellObservers()
       const oldProbe = probeBuildConnectionInfo({ force: true })
       try {
         await waitFor(() => expect(resolveOldHealth).toBeDefined())
-        const session = await bootstrapAuthSession({
-          fetchImpl: async (input) => String(input) === '/health'
-            ? healthJson()
-            : hitlJson({ error: 'temporarily unavailable' }, 503),
-        })
+        const session = await readUnavailableShell()
         expect(session.kind).toBe('unavailable')
         expect(sessionEpoch.peek()).toBe(epoch)
         expect(getSingleUserToken()).toBe('existing-bearer-token')
@@ -2184,10 +2185,66 @@ describe('Proposal A+ Shell components', () => {
         expect(popoverRow('Server Build').value).toBe('미보고')
         expect(popoverRow('Bundle Build').value).toBe('미보고')
         expect(container.querySelector('.ap-prov-mismatch')).toBeNull()
+
+        await act(async () => { await readUnavailableShell() })
+        expect(popoverRow('Server Version').value).toBe('0.83.21')
+        expect(popoverRow('Server Build').value).toBe('미보고')
+        expect(healthInits).toHaveLength(2)
       } finally {
         resolveOldHealth?.(healthJson())
         stopObserving()
       }
+    })
+
+    it('refreshes the open build popover when member access recovers in the same epoch', async () => {
+      authSession.value = {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        authMethods: AUTH_METHODS,
+        workspaceId: 'default',
+      }
+      setSingleUserToken('existing-bearer-token')
+      const epoch = sessionEpoch.peek()
+      const healthAuthorizations: (string | null)[] = []
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
+        const authorization = new Headers(init?.headers).get('authorization')
+        healthAuthorizations.push(authorization)
+        return authorization === 'Bearer existing-bearer-token'
+          ? healthJson({
+              status: 'mismatched',
+              binary_source_identity: SERVER_IDENTITY,
+              dashboard_source_identity: BUNDLE_IDENTITY,
+            })
+          : healthJson()
+      }))
+      const stopObserving = installShellObservers()
+      try {
+        await bootstrapAuthSession({
+          fetchImpl: async (input) => String(input) === '/health'
+            ? healthJson()
+            : hitlJson({ error: 'temporarily unavailable' }, 503),
+        })
+        const provBtn = await openProvenancePopover()
+        expect(popoverRow('Server Version').value).toBe('0.83.21')
+        expect(popoverRow('Server Build').value).toBe('미보고')
+
+        await act(async () => {
+          const session = await bootstrapAuthSession({
+            fetchImpl: async (input) => String(input) === '/health'
+              ? healthJson()
+              : hitlJson({ auth: { enabled: true, require_token: true, token_valid: true, effective_role: 'worker' } }),
+          })
+          expect(session.kind).toBe('single_user_local')
+        })
+        expect(sessionEpoch.peek()).toBe(epoch)
+        await waitFor(() => expect(popoverRow('Server Build').value).toBe('d5ca3fa9b3 clean'))
+        expect(popoverRow('Bundle Build').value).toBe('0123456789 modified')
+        expect(provBtn.getAttribute('aria-expanded')).toBe('true')
+        expect(container.querySelector('.ap-prov-mismatch')).not.toBeNull()
+        expect(healthAuthorizations).toEqual([null, 'Bearer existing-bearer-token'])
+      } finally { stopObserving() }
     })
 
     it('keeps identities and status null but keeps the version when the /health read is anonymous', async () => {

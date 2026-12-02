@@ -1443,13 +1443,9 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       pendingGoalConfirmations.value = []
       pendingVerifications.value = []
       hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
-      // Another session's credential read what the pair was. It says nothing
-      // about what this one may read.
-      clearBuildConnectionInfo()
     })
     if (canAccessMemberWorkspace(authSession.peek())) {
       void refreshPendingHitl(fetchImpl)
-      void probeBuildConnectionInfo()
     }
   })
 
@@ -1464,9 +1460,24 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       if (!canAccessMemberWorkspace(session)) {
         pendingGoalConfirmations.value = []
         hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
-        clearBuildConnectionInfo()
       }
     })
+  })
+
+  // Observe epoch and access together so a batched credential change starts
+  // one member probe, and repeated shell failures preserve the public reading.
+  const buildScope = computed(() => ({
+    epoch: sessionEpoch.value,
+    canRead: canAccessMemberWorkspace(authSession.value),
+  }))
+  let previousBuildScope = buildScope.peek()
+  if (!previousBuildScope.canRead) clearBuildConnectionInfo()
+  const unsubBuildScope = buildScope.subscribe((scope) => {
+    const epochChanged = scope.epoch !== previousBuildScope.epoch
+    if (!epochChanged && scope.canRead === previousBuildScope.canRead) return
+    previousBuildScope = scope
+    if (epochChanged || !scope.canRead) clearBuildConnectionInfo()
+    if (scope.canRead) void probeBuildConnectionInfo()
   })
 
   const unsubReconnect = subscribeObserverReconnect(() => {
@@ -1482,6 +1493,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
     unsubReconnect()
     unsubEpoch()
     unsubAuth()
+    unsubBuildScope()
     if (hitlDebounceTimer) {
       clearTimeout(hitlDebounceTimer)
       hitlDebounceTimer = null

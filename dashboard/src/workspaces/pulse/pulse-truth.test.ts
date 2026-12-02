@@ -140,6 +140,25 @@ describe('quota exhaustion against now', () => {
     expect(quota.exhausted).toBe(0)
   })
 
+  it('uses the latest complete DeepSeek balance report for each account', () => {
+    const positive = point({
+      scope_id: 'deepseek-one', source: 'deepseek.balance', kind: 'balance',
+      limit_id: 'USD', observed_at: NOW - DAY, resets_at: null,
+      utilization: { unit: 'credit_balance', remaining: 20 },
+    })
+    const refusal = point({
+      scope_id: positive.scope_id, source: positive.source, kind: 'balance',
+      limit_id: null, resets_at: null, utilization: { unit: 'percent', value: 100 },
+    })
+    const otherAccount = { ...positive, scope_id: 'deepseek-two' }
+    expect(summarizeQuotaWindows(usage([positive, refusal, otherAccount]), NOW).spentResetUnknown).toBe(1)
+    const currentCurrency = { ...positive, observed_at: refusal.observed_at }
+    const zeroCurrency = {
+      ...currentCurrency, limit_id: 'CNY', utilization: { unit: 'credit_balance' as const, remaining: 0 },
+    }
+    expect(summarizeQuotaWindows(usage([currentCurrency, zeroCurrency]), NOW).spentResetUnknown).toBe(0)
+  })
+
   it('classifies $0 as Exhausted only while the reset is still ahead', () => {
     const costs = observedValue([
       { keeper_name: 'k', total_cost_usd: null, cost_reported_samples: 0, cost_unreported_samples: 3, total_tokens: 1, sample_count: 3 },

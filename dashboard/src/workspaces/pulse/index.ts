@@ -41,6 +41,7 @@ import type { WorkspaceViewProps } from '../types'
 import { OperatorBroadcast } from './operator-broadcast'
 import { PulseObservabilityPanel } from './pulse-observability-panel'
 import { loadPulseBundle, PULSE_OBSERVER_TOPICS, readPulseBundle } from './pulse-data'
+import { formatUsd } from '../runtime/types'
 import { buildPulseRuntimeUsage } from './pulse-runtime-usage'
 import {
   buildAttentionQueue,
@@ -465,6 +466,12 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
                   ${entry.formatted}
                 </span>
               `)}
+              ${runtimeUsage.runtimeCalls24h !== null && html`
+                <span class="pulse-pill">
+                  런타임 호출 ${runtimeUsage.runtimeCalls24h}회 · 24시간
+                  ${runtimeUsage.runtimeCostUsd24h === null ? '' : ` · 관측 비용 ${formatUsd(runtimeUsage.runtimeCostUsd24h)}`}
+                </span>
+              `}
               ${runtimeUsage.hiddenUnusableCount > 0 && html`
                 <span class="pulse-pill" data-testid="pulse-runtime-hidden-count">
                   사용 불가 ${runtimeUsage.hiddenUnusableCount}개 숨김

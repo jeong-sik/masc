@@ -36,7 +36,7 @@ export function quotaWindowStanding(point: PulseProviderUsagePoint, nowSec: numb
 
 function quotaWindowKey(point: PulseProviderUsagePoint): string {
   const limitPart = point.limit_id === null ? 'null' : `${point.limit_id.length}:${point.limit_id}`
-  return `${point.scope_id.length}:${point.scope_id}|${point.kind.length}:${point.kind}|${limitPart}`
+  return `${point.scope_id.length}:${point.scope_id}|${point.source.length}:${point.source}|${point.kind.length}:${point.kind}|${limitPart}`
 }
 
 /**
@@ -49,10 +49,17 @@ export function latestQuotaReadings(
   snapshot: Extract<PulseProviderUsageSnapshot, { state: 'available' }>,
 ): readonly PulseProviderUsagePoint[] {
   const latest = new Map<string, PulseProviderUsagePoint>()
+  const latestDeepseekReport = new Map<string, number>()
   for (const pt of snapshot.points) {
     const key = quotaWindowKey(pt)
     const held = latest.get(key)
     if (!held || pt.observed_at > held.observed_at) latest.set(key, pt)
+    if (pt.source === 'deepseek.balance') {
+      const reported = latestDeepseekReport.get(pt.scope_id)
+      if (reported === undefined || pt.observed_at > reported) {
+        latestDeepseekReport.set(pt.scope_id, pt.observed_at)
+      }
+    }
   }
   const emptySince = new Map<string, number>()
   for (const row of snapshot.reported_no_windows) {
@@ -60,6 +67,10 @@ export function latestQuotaReadings(
     if (held === undefined || row.observed_at > held) emptySince.set(row.scope_id, row.observed_at)
   }
   return [...latest.values()].filter((pt) => {
+    // A DeepSeek report replaces the complete set of currencies at once.
+    if (pt.source === 'deepseek.balance' && pt.observed_at !== latestDeepseekReport.get(pt.scope_id)) {
+      return false
+    }
     const empty = emptySince.get(pt.scope_id)
     return empty === undefined || empty <= pt.observed_at
   })

@@ -1340,6 +1340,8 @@ let test_resolved_credential_state () =
   let present_env = "MASC_TEST_CRED_STATE_PRESENT_9F2A" in
   Masc_test_deps.with_process_env present_env (Some "test-secret-value") @@ fun () ->
   Masc_test_deps.with_process_env missing_env None @@ fun () ->
+  with_temp_file ~suffix:".json" (Masc_test_deps.antigravity_oauth_fixture "quota-fixture") @@ fun oauth_file ->
+  Unix.chmod oauth_file 0o600;
   with_temp_file ~suffix:".key" "sk-file-secret" (fun key_file ->
     Unix.chmod key_file 0o600;
     Fun.protect
@@ -1397,6 +1399,13 @@ command = "/usr/bin/true"
 is-non-interactive = true
 account-home = %S
 
+[providers.cred_oauth]
+protocol = "antigravity-cli"
+command = "/usr/bin/true"
+is-non-interactive = true
+timeout-s = 10.0
+credentials = { type = "file", path = %S }
+
 [models.m_http]
 api-name = "gpt-5"
 max-context = 128000
@@ -1409,6 +1418,10 @@ max-context = 32768
 api-name = "sonnet"
 max-context = 200000
 
+[models.m_oauth]
+api-name = "gemini-fixture"
+max-context = 128000
+
 [cred_configured.m_http]
 [cred_missing.m_http]
 [cred_file_http.m_http]
@@ -1416,6 +1429,7 @@ max-context = 200000
 [cred_cli.m_cli]
 [cred_cli_file_ok.m_cli]
 [cred_cli_only.m_cli]
+[cred_oauth.m_oauth]
 
 [runtime]
 default = "cred_configured.m_http"
@@ -1425,6 +1439,7 @@ default = "cred_configured.m_http"
              key_file
              key_file
              (key_file ^ ".claude-home")
+             oauth_file
          in
          with_temp_file ~suffix:".toml" config (fun path ->
            match Runtime.init_default ~config_path:path with
@@ -1444,10 +1459,12 @@ default = "cred_configured.m_http"
              check string "local Ollama runtime (Not_required)" "not_required" (rt_state "ollama.m_local");
              check string "CLI runtime" "client_managed" (rt_state "cred_cli.m_cli");
              check string "CLI captured file credential" "configured" (rt_state "cred_cli_file_ok.m_cli");
+             check string "OAuth JSON is client managed" "client_managed" (rt_state "cred_oauth.m_oauth");
              check string "configured HTTP scope" "configured" (sc_state "cred_configured.m_http");
              check string "missing HTTP scope" "missing" (sc_state "cred_missing.m_http");
              check string "file HTTP scope" "configured" (sc_state "cred_file_http.m_http");
              check string "local Ollama scope" "not_required" (sc_state "ollama.m_local");
+             check string "OAuth runtime scope is client managed" "client_managed" (sc_state "cred_oauth.m_oauth");
              let shared = runtime_scope_label doc "cred_cli.m_cli" in
              check string "CLI rows using the same home share a quota scope" shared
                (runtime_scope_label doc "cred_cli_file_ok.m_cli");

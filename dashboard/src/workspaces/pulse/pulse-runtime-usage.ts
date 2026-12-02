@@ -9,6 +9,7 @@ import {
   countQuotaFilters,
   enrichQuotaScopes,
   summarizeCreditBalanceEntries,
+  summarizeRuntimeCalls,
   type CurrencyBalanceTotal,
   type EnrichedQuotaScope,
   type RuntimeMetrics24hSnapshot,
@@ -16,7 +17,6 @@ import {
 import {
   formatCreditBalance,
   formatResetCountdown,
-  formatUsd,
   isWindowResetElapsed,
   restingProviderIds,
   windowKindLabel,
@@ -45,6 +45,8 @@ export interface PulseRuntimeUsageSummary {
   readonly hiddenUnusableCount: number
   readonly creditTotals: readonly string[]
   readonly creditTotalEntries: readonly CurrencyBalanceTotal[]
+  readonly runtimeCalls24h: number | null
+  readonly runtimeCostUsd24h: number | null
 }
 
 function highestActiveGatingSubWindow(
@@ -91,19 +93,12 @@ function summarizeItemDetail(item: EnrichedQuotaScope, nowSec: number): string {
     parts.push(`리셋 ${formatResetCountdown(item.soonestResetSec, nowSec)}`)
   }
 
-  if (item.calls24h !== null && item.calls24h.calls > 0) {
-    const costPart = item.calls24h.costUsd !== null && item.calls24h.costUsd > 0
-      ? ` · ${formatUsd(item.calls24h.costUsd)}`
-      : ''
-    parts.push(`24h ${item.calls24h.calls}회${costPart}`)
-  }
-
   if (parts.length > 0) return parts.join(' · ')
   switch (item.apiUnreportedKind) {
     case 'local_runtime':
       return '로컬 모델 호출 가능'
-    case 'no_balance_api':
-      return '호출 가능 · 키 설정됨'
+    case 'balance_unreported':
+      return '조회된 잔액 없음'
     case 'client_managed':
       return '클라이언트 로그인 · 첫 호출 후 표시'
     case 'person_scoped':
@@ -225,7 +220,6 @@ export function buildPulseRuntimeUsage(params: {
     runtimes: resolved.runtimes,
     lanes: resolved.lanes,
     assignments: resolved.assignments,
-    metrics24h,
     history: null,
     nowUnix: nowSec,
   })
@@ -237,6 +231,7 @@ export function buildPulseRuntimeUsage(params: {
     .sort(compareDefaultQuotaScopeOrder)
     .map((item) => toPulseItem(item, nowSec))
     .filter((item): item is PulseRuntimeUsageItem => item !== null)
+  const calls24h = summarizeRuntimeCalls(metrics24h)
 
   return {
     items,
@@ -245,5 +240,7 @@ export function buildPulseRuntimeUsage(params: {
     hiddenUnusableCount: counts.unusable,
     creditTotals,
     creditTotalEntries,
+    runtimeCalls24h: calls24h?.calls ?? null,
+    runtimeCostUsd24h: calls24h?.costUsd ?? null,
   }
 }

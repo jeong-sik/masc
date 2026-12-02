@@ -80,9 +80,13 @@ let runtime_credential_state (rt : Runtime_instance.t) : credential_state =
       | Some (Runtime_schema.Inline raw) ->
         if String.trim raw <> "" then Credential_configured else Credential_missing
       | None -> Credential_client_managed)
-  | Runtime_execution.Codex_app_server _
   | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ ->
+    if Runtime_execution.is_person_execution rt.execution
+       || Runtime_account_access.is_multi_account ()
+    then Credential_person_scoped
+    else Credential_client_managed
+  | Runtime_execution.Codex_app_server _ ->
     if Runtime_execution.is_person_execution rt.execution
        || Runtime_account_access.is_multi_account ()
     then Credential_person_scoped

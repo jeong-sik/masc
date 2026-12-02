@@ -24,7 +24,8 @@ type error =
   | Disabled of string
   | Invalid_time of string
   | Invalid_ledger of Candle_balance.error
-  | Ledger_unavailable of string
+  | Ledger_read_failed of Candle_ledger.read_error
+  | Policy_update_failed of error Candle_ledger.update_error
 val error_to_string : error -> string
 val observed_view : now:(unit -> float) -> base_path:string -> (view, error) result
 (** Read-only ledger observation. Amounts use only recorded half-life boundaries;

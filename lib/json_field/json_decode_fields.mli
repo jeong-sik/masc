@@ -55,3 +55,89 @@ val required_nonempty_string_field : Yojson.Safe.t -> string -> (string, string)
 val require_exact_object_fields :
   string -> string list -> Yojson.Safe.t -> (unit, string) result
 (** Reject missing, unknown and duplicate object fields, naming each mismatch. *)
+
+(** Structured JSON field decoding errors for typed decoders. *)
+type decode_error =
+  | Invalid_json_syntax of { detail : string }
+  | Expected_object of { context : string option; actual : string }
+  | Missing_field of { field : string }
+  | Duplicate_fields of { context : string; fields : string list }
+  | Unknown_fields of { context : string; fields : string list }
+  | Field_type_mismatch of { field : string; expected : string; actual : string }
+  | Invalid_field_value of { field : string; reason : string }
+  | Element_error of { context : string; index : int; cause : decode_error }
+
+val decode_error_to_string : decode_error -> string
+(** Render a {!decode_error} into a human-readable diagnostic string. *)
+
+(** Typed JSON field decoders returning {!decode_error} instead of erased
+    strings so callers can dispatch on the failure kind without string matching. *)
+module Typed : sig
+  val parse_json_string : string -> (Yojson.Safe.t, decode_error) result
+  (** Parse raw JSON text, surfacing {!Invalid_json_syntax} on syntax failure. *)
+
+  val exact_object_fields :
+    context:string ->
+    allowed:string list ->
+    Yojson.Safe.t ->
+    ((string * Yojson.Safe.t) list, decode_error) result
+  (** Require a JSON object with no duplicate or unknown keys. Optional keys in
+      [allowed] may be absent. *)
+
+  val require_exact_object_fields :
+    context:string ->
+    expected:string list ->
+    Yojson.Safe.t ->
+    ((string * Yojson.Safe.t) list, decode_error) result
+  (** Like {!exact_object_fields}, and additionally require every key in
+      [expected] to be present. *)
+
+  val required_member :
+    Yojson.Safe.t -> string -> (Yojson.Safe.t, decode_error) result
+  (** Require a JSON object containing the named key. A present [null] remains
+      [Ok `Null]; an absent key fails with {!Missing_field}. *)
+
+  val required_string_field :
+    Yojson.Safe.t -> string -> (string, decode_error) result
+  (** Require a present JSON string field. Absent fails with {!Missing_field};
+      present [null] or any non-string fails with {!Field_type_mismatch}. *)
+
+  val optional_string_field :
+    Yojson.Safe.t -> string -> (string option, decode_error) result
+  (** Absent or [null] returns [Ok None]; any non-string present value fails
+      with {!Field_type_mismatch}. *)
+
+  val optional_nonblank_utf8_field :
+    Yojson.Safe.t -> string -> (string option, decode_error) result
+  (** Absent or [null] returns [Ok None]; a present string must be valid UTF-8
+      and non-blank after trimming, otherwise fails with {!Invalid_field_value}. *)
+
+  val required_int_field :
+    Yojson.Safe.t -> string -> (int, decode_error) result
+  (** Require a present integer (or valid OCaml [int]-range [`Intlit]). *)
+
+  val required_int_range_field :
+    Yojson.Safe.t -> string -> min:int -> max:int -> (int, decode_error) result
+  (** Like {!required_int_field}, additionally requiring [min <= v <= max]. *)
+
+  val optional_int_range_field :
+    Yojson.Safe.t ->
+    string ->
+    min:int ->
+    max:int ->
+    (int option, decode_error) result
+  (** Absent or [null] returns [Ok None]; a present integer must satisfy
+      [min <= v <= max]. *)
+
+  val required_bool_field :
+    Yojson.Safe.t -> string -> (bool, decode_error) result
+  (** Require a present JSON boolean field. *)
+
+  val decode_list :
+    context:string ->
+    ('a -> ('b, decode_error) result) ->
+    'a list ->
+    ('b list, decode_error) result
+  (** Preserve element order; wrap the first failed element in
+      {!Element_error} with its zero-based index. *)
+end

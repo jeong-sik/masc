@@ -110,7 +110,8 @@ let status_error = function
   | Candle_status.Disabled reason -> Disabled reason
   | Candle_status.Invalid_time detail -> Invalid_time detail
   | Candle_status.Invalid_ledger error -> Account_invalid error
-  | Candle_status.Ledger_unavailable detail -> Ledger_unavailable detail
+  | (Candle_status.Ledger_read_failed _ | Candle_status.Policy_update_failed _) as error ->
+    Ledger_unavailable (Candle_status.error_to_string error)
 ;;
 
 let account ~now ~base_path ~keeper =

@@ -660,7 +660,7 @@ let add_routes router =
                  | exception Workspace.Not_initialized ->
                    Error
                      (Workspace_task.Backlog_read_failed
-                        "workspace is not initialized"))
+                        (Masc_domain.System Masc_domain.System_error.NotInitialized)))
               with
               | Ok created ->
                 Http.Response.json_value

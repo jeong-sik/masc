@@ -90,12 +90,16 @@ type error =
   | Disabled of string
   | Invalid_time of string
   | Invalid_ledger of Candle_balance.error
-  | Ledger_unavailable of string
-let error_to_string = function
+  | Ledger_read_failed of Candle_ledger.read_error
+  | Policy_update_failed of error Candle_ledger.update_error
+let rec error_to_string = function
   | Off -> "Candle is off"
   | Disabled reason -> "Candle is disabled: " ^ reason
-  | Invalid_time detail | Ledger_unavailable detail -> detail
+  | Invalid_time detail -> detail
   | Invalid_ledger error -> Candle_balance.error_to_string error
+  | Ledger_read_failed error -> Candle_ledger.read_error_to_string error
+  | Policy_update_failed error ->
+    Candle_ledger.update_error_to_string error_to_string error
 
 let enabled ~base_path = match configured ~base_path with
   | Candle_config.Off -> Error Off
@@ -105,7 +109,7 @@ let enabled ~base_path = match configured ~base_path with
 let observed_view ~now ~base_path =
   let* policy = enabled ~base_path in
   let* ledger = Candle_ledger.read ~base_path
-    |> Result.map_error (fun error -> Ledger_unavailable (Candle_ledger.read_error_to_string error)) in
+    |> Result.map_error (fun error -> Ledger_read_failed error) in
   let* at = Candle_stamp.at ~now |> Result.map_error (fun detail -> Invalid_time detail) in
   let events = Candle_ledger.events ledger in
   let* balance = Candle_balance.of_events ~at events
@@ -124,7 +128,7 @@ let current_view ~now ~base_path =
     | Candle_ledger.Refused error -> error
     | (Candle_ledger.Read_failed _ | Candle_ledger.Event_unwritable _
       | Candle_ledger.Write_failed _ | Candle_ledger.Write_locked _) as error ->
-      Ledger_unavailable (Candle_ledger.update_error_to_string error_to_string error))
+      Policy_update_failed error)
 
 let current ~base_path =
   with_recovered_ledger ~base_path (for_appraisal ~base_path)

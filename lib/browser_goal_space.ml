@@ -4,10 +4,17 @@ type t = {
   space : Browser_lane.ego_space;
   actor : string;
 }
-type error = Invalid of string | Unavailable of string | Conflict of string
+type error =
+  | Invalid of string
+  | Unavailable of string
+  | Doc_error of Workspace.json_doc_error
+  | Lock_failed of Masc_domain.masc_error
+  | Conflict of string
   | Goal_reference of Goal_store.goal_reference_error
 let error_message = function
   | Invalid detail | Unavailable detail | Conflict detail -> detail
+  | Doc_error error -> Workspace.json_doc_error_to_string error
+  | Lock_failed error -> Masc_domain.masc_error_to_string error
   | Goal_reference (Goal_store.Goal_source_unavailable error) -> Goal_store.unavailable_to_string error
   | Goal_reference (Goal_lock_failed error) -> Masc_domain.masc_error_to_string error
   | Goal_reference (Goal_missing id) -> "Goal does not exist: " ^ id
@@ -53,7 +60,7 @@ let read config =
   match Workspace.read_json_doc config (path config) with
   | Ok None -> Ok []
   | Ok (Some json) -> decode json
-  | Error error -> Error (Unavailable (Workspace.json_doc_error_to_string error))
+  | Error error -> Error (Doc_error error)
 let with_goal config ~goal_id f =
   if String.trim goal_id = "" then Error (Invalid "goalId must be nonblank text") else
   match Goal_store.with_existing_goals config ~goal_ids:[goal_id] f with
@@ -81,7 +88,7 @@ let bind config ~goal_id ~installation ~space ~actor =
             |> Result.map_error (fun error -> Unavailable error) in
           Ok {binding;created=true;mirror_error=committed.mirror_error}) with
     | Ok result -> result
-    | Error error -> Error (Unavailable (Masc_domain.masc_error_to_string error)))
+    | Error error -> Error (Lock_failed error))
 type unbinding = { removed : t option; mirror_error : string option }
 let unbind config ~goal_id =
   if String.trim goal_id = "" then Error (Invalid "goalId must be nonblank text") else
@@ -100,7 +107,7 @@ let unbind config ~goal_id =
         Ok {removed=Some existing;mirror_error=committed.mirror_error}
       | _ :: _ :: _, _ -> Error (Invalid "duplicate Goal in binding store")) with
     | Ok result -> result
-    | Error error -> Error (Unavailable (Masc_domain.masc_error_to_string error))) with
+    | Error error -> Error (Lock_failed error)) with
   | Ok result -> result
   | Error error -> Error (Goal_reference (Goal_store.Goal_lock_failed error))
 let resolve binding ~installation clients =

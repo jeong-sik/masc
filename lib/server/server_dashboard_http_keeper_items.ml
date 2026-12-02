@@ -67,7 +67,7 @@ let handle_get state request reqd name =
            "reason", `String reason;
            "account_revision", `String (Candle_observe.disabled_account_revision raw_reason) ])
        | Error ((Candle_status.Invalid_time _ | Candle_status.Invalid_ledger _
-           | Candle_status.Ledger_unavailable _) as error) ->
+           | Candle_status.Ledger_read_failed _ | Candle_status.Policy_update_failed _) as error) ->
          respond ~status:`Service_unavailable (error_json (Candle_status.error_to_string error))
        | Ok view -> respond (ready_json ~keeper:(Keeper_id.Keeper_name.to_string keeper) view))
 ;;

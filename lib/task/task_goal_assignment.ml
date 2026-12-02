@@ -104,7 +104,7 @@ let add_task_with_result ?contract ?goal_id ?created_by ?creation_request_id ?pr
   | Error (Goal_store.Assignment_source_unavailable unavailable) ->
     Error (Workspace_task.Goal_source_unavailable unavailable)
   | Error (Goal_store.Assignment_lock_failed error) ->
-    Error (Workspace_task.Goal_lock_failed (Masc_domain.masc_error_to_string error))
+    Error (Workspace_task.Goal_lock_failed error)
 ;;
 
 let batch_add_tasks_with_contracts_result ?created_by config tasks =
@@ -120,5 +120,5 @@ let batch_add_tasks_with_contracts_result ?created_by config tasks =
   | Error (Goal_store.Assignment_source_unavailable unavailable) ->
     Error (Workspace_task.Batch_goal_source_unavailable unavailable)
   | Error (Goal_store.Assignment_lock_failed error) ->
-    Error (Workspace_task.Batch_goal_lock_failed (Masc_domain.masc_error_to_string error))
+    Error (Workspace_task.Batch_goal_lock_failed error)
 ;;

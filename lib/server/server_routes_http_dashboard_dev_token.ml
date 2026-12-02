@@ -87,8 +87,11 @@ let retryable_domain_error = function
   | Masc_domain.System
       (Masc_domain.System_error.NotInitialized
        | Masc_domain.System_error.IoError _
-       | Masc_domain.System_error.LockContention _) -> true
-  | Masc_domain.System (Masc_domain.System_error.ValidationError _)
+       | Masc_domain.System_error.LockContention _
+       | Masc_domain.System_error.StorageUnavailable _) -> true
+  | Masc_domain.System
+      (Masc_domain.System_error.ValidationError _
+       | Masc_domain.System_error.StructuredValidation _)
   | Masc_domain.Task
       (Masc_domain.Task_error.NotFound _
        | Masc_domain.Task_error.AlreadyClaimed _
@@ -189,7 +192,9 @@ let classify_dashboard_dev_token_candidate ~base_path raw =
              ( Masc_domain.System_error.NotInitialized
              | Masc_domain.System_error.IoError _
              | Masc_domain.System_error.ValidationError _
-             | Masc_domain.System_error.LockContention _ ) ) as error) ->
+             | Masc_domain.System_error.StructuredValidation _
+             | Masc_domain.System_error.LockContention _
+             | Masc_domain.System_error.StorageUnavailable _ ) ) as error) ->
       Error (Credential_lookup_failed error)
 ;;
 

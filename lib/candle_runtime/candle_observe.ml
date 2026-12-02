@@ -9,7 +9,7 @@ let read ~now ~base_path =
   | Error Candle_status.Off -> Off
   | Error (Candle_status.Disabled reason) -> Disabled reason
   | Error ((Candle_status.Invalid_time _ | Candle_status.Invalid_ledger _
-      | Candle_status.Ledger_unavailable _) as error) ->
+      | Candle_status.Ledger_read_failed _ | Candle_status.Policy_update_failed _) as error) ->
       Disabled (Candle_status.error_to_string error)
 
 let summary = function

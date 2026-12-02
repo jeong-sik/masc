@@ -6,7 +6,12 @@ type t = private {
   space : Browser_lane.ego_space;
   actor : string;
 }
-type error = Invalid of string | Unavailable of string | Conflict of string
+type error =
+  | Invalid of string
+  | Unavailable of string
+  | Doc_error of Workspace.json_doc_error
+  | Lock_failed of Masc_domain.masc_error
+  | Conflict of string
   | Goal_reference of Goal_store.goal_reference_error
 val error_message : error -> string
 val to_json : t -> Yojson.Safe.t

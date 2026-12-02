@@ -18,12 +18,14 @@
 (** The [account_mode] member of [config.json], read on its own so that a file
     whose other fields are wrong still says which mode it asks for. *)
 type requested =
-  | Not_set  (** No member, no file, or a file that is not a JSON object. *)
+  | Not_set  (** A readable JSON object has no member, or the file is absent. *)
   | Requested of Masc_domain.account_mode
   | Unknown_value of string
       (** The member holds another value: [null], a number, an object, another
           case, or it appears twice. The text is the JSON of the value, for the
           message only. *)
+  | Config_unreadable of string
+      (** A present file could not be read as a JSON object. *)
 
 (** What the authorization log says about the mode. *)
 type log_mode =
@@ -105,6 +107,7 @@ type refusal =
   | Token_not_required_in_multi_account
   | Anonymous_mutations_in_multi_account
   | Auth_settings_unreadable_in_multi_account of string
+  | Account_mode_unreadable of string
 
 (** What a request asks a boot to run. No member and [Single_user] are one
     answer: the config column of the table (design 5.1). *)

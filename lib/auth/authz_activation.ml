@@ -64,8 +64,7 @@ let error_to_string = function
     "config.json does not ask for Multi_account, so a boot starts a single user and there is \
      nothing to activate"
   | Config_unreadable detail ->
-    "config.json cannot be read in full, so a boot starts a single user and there is nothing \
-     to activate: "
+    "config.json cannot be read in full, so account activation cannot proceed: "
     ^ detail
   | Already_active ->
     "the authorization log made Multi_account and the external store matches it: this \
@@ -93,6 +92,7 @@ let asked ~base_path ~config_dir ~anonymous_mutations =
      | B.Settings_read _ -> Error Not_asked
      | B.Settings_unreadable detail -> Error (Config_unreadable detail))
   | M.Boot_multi_account -> Error Already_active
+  | M.Stop (M.Refuse (B.Account_mode_unreadable detail, [])) -> Error (Config_unreadable detail)
   | M.Stop ((M.Refuse _ | M.Authorization_uncertain) as stop) ->
     let first, rest = M.messages input stop in
     Error (Boot_stops (first, rest))

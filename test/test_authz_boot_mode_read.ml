@@ -147,6 +147,7 @@ let test_config_dir () =
 
 let requested = Alcotest.testable (fun fmt r -> Format.pp_print_string fmt (match r with
   | B.Not_set -> "not set"
+  | B.Config_unreadable reason -> reason
   | B.Requested mode -> Masc_domain.account_mode_label mode
   | B.Unknown_value text -> "unknown " ^ text)) ( = )
 
@@ -165,8 +166,8 @@ let test_member_shapes () =
     "twice"
     (B.Unknown_value {|"Single_user", "Multi_account"|})
     {|{"account_mode":"Single_user","account_mode":"Multi_account"}|};
-  check "top-level array" B.Not_set {|[{"account_mode":"Multi_account"}]|};
-  check "top-level null" B.Not_set {|null|}
+  check "top-level array" (B.Config_unreadable "config.json must be a JSON object") {|[{"account_mode":"Multi_account"}]|};
+  check "top-level null" (B.Config_unreadable "config.json must be a JSON object") {|null|}
 ;;
 
 (* ---- config.json on disk ---- *)
@@ -196,9 +197,11 @@ let test_config_file () =
     write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
     check_config "Multi_account" (B.Requested Masc_domain.Multi_account, "read enabled=true require_token=true") dirs;
     write_config dirs {|{"enabled":true,"account_m|};
-    check_config "cut file" (B.Not_set, "unreadable") dirs;
+    (match Read.read_config ~base_path:dirs.base with
+     | B.Config_unreadable reason, B.Settings_unreadable detail when String.equal reason detail -> ()
+     | _ -> Alcotest.fail "cut config did not refuse the boot");
     write_config dirs {|[1]|};
-    check_config "top-level array" (B.Not_set, "unreadable") dirs;
+    check_config "top-level array" (B.Config_unreadable "config.json must be a JSON object", "unreadable") dirs;
     (* The member is read even when the decoder refuses the other fields. *)
     write_config dirs {|{"enabled":"yes","account_mode":"multi"}|};
     check_config "unknown value, wrong fields" (B.Unknown_value {|"multi"|}, "unreadable") dirs;
@@ -236,7 +239,10 @@ let test_asked_without_the_lease () =
     write_config dirs {|{"account_mode":"Single_user","account_mode":"Multi_account"}|};
     check "twice" (Error (B.Unknown_account_mode {|"Single_user", "Multi_account"|}));
     write_config dirs {|{"enabled":true,"account_m|};
-    check "cut file" (Ok B.Asks_single_user))
+    (match Read.asked ~base_path:dirs.base, Read.decide (input dirs) with
+     | Error (B.Account_mode_unreadable a), Read.Stop (Read.Refuse (B.Account_mode_unreadable b, [])) ->
+       Alcotest.(check string) "setup and boot report the same unreadable mode" a b
+     | _ -> Alcotest.fail "cut config granted an account mode"))
 ;;
 
 (* ---- the table, on real installations ---- *)
@@ -256,9 +262,11 @@ let test_bootstrapped () =
     write_config dirs {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|};
     (* Row 7: the log, the record and the store agree. *)
     check_decision "row 7" Read.Boot_multi_account dirs;
-    (* Row 3: a config cut while it was written does not lower the mode. *)
+    write_config dirs {|{"enabled":true,"require_token":true}|};
+    check_decision "row 3" (Read.Stop (Read.Refuse (B.Downgraded_from_multi_account, []))) dirs;
     write_config dirs {|{"enabled":true,"acc|};
-    check_decision "row 3" (Read.Stop (Read.Refuse (B.Downgraded_from_multi_account, []))) dirs)
+    check_refused_by "a cut config cannot lower the mode"
+      (function B.Account_mode_unreadable _ -> true | _ -> false) dirs)
 ;;
 
 let test_restored_before_bootstrap () =

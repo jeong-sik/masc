@@ -6,6 +6,7 @@ type requested =
   | Not_set
   | Requested of Masc_domain.account_mode
   | Unknown_value of string
+  | Config_unreadable of string
 
 type log_mode =
   | Log_unreadable of string
@@ -58,6 +59,7 @@ type refusal =
   | Token_not_required_in_multi_account
   | Anonymous_mutations_in_multi_account
   | Auth_settings_unreadable_in_multi_account of string
+  | Account_mode_unreadable of string
 
 (* The high-water column of the table in design 5.1. The table puts a store
    that cannot be read in one cell with a mismatch; it is kept apart here so
@@ -88,6 +90,7 @@ let asked = function
   | Not_set | Requested Masc_domain.Single_user -> Ok Asks_single_user
   | Requested Masc_domain.Multi_account -> Ok Asks_multi_account
   | Unknown_value text -> Error (Unknown_account_mode text)
+  | Config_unreadable reason -> Error (Account_mode_unreadable reason)
 ;;
 
 (* The log as the rows read it, once the cases that the log and the store decide
@@ -150,6 +153,8 @@ let judge input =
   let by_table =
     match config, readable_log input.log_mode high_water with
     | Error unknown, Ok (No_event | Made_multi _ | Off_matched _) -> Error (unknown, [])
+    | Error (Account_mode_unreadable _ as unreadable), Error by_log ->
+      Error (by_log, [ unreadable ])
     | Error unknown, Error by_log -> Error (unknown, [ by_log ])
     | Ok (Asks_single_user | Asks_multi_account), Error by_log -> Error (by_log, [])
     | Ok Asks_single_user, Ok log -> single_user_row log
@@ -170,6 +175,7 @@ let mode_to_string = function
 ;;
 
 let refusal_to_string = function
+  | Account_mode_unreadable reason -> "Cannot read the workspace account mode from config.json: " ^ reason
   | Unknown_account_mode text ->
     Printf.sprintf
       "config.json account_mode is %s; it must be the string \"Single_user\" or \"Multi_account\""

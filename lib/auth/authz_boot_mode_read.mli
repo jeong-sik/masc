@@ -32,14 +32,14 @@
     [Eio.Mutex]es. [config_dir] is {!Env_config_core.masc_config_dir_opt}. *)
 
 (** The [account_mode] member of a [config.json] that parsed as JSON. A value
-    that is not an object has no member. A member that appears twice is
+    that is not an object yields {!Authz_boot_mode.Config_unreadable}. A member that appears twice is
     {!Authz_boot_mode.Unknown_value}, whatever the two values are. *)
 val requested_of_json : Yojson.Safe.t -> Authz_boot_mode.requested
 
 (** What [config.json] under [base_path] asks for, and its other fields as the
     full decoder reads them. A missing file asks for nothing and has the
-    default settings. A file that cannot be read, or is not JSON, asks for
-    nothing and has unreadable settings; a warning goes to the log. A JSON
+    default settings. A present file that cannot be read as a JSON object
+    refuses the boot because its account mode cannot be determined. A JSON
     object gives its member even when the full decoder refuses its other
     fields. *)
 val read_config : base_path:string -> Authz_boot_mode.requested * Authz_boot_mode.settings
@@ -57,9 +57,8 @@ val read_config : base_path:string -> Authz_boot_mode.requested * Authz_boot_mod
     uncertainty or a refusal, and never a single user, so a command that
     prepares or opens the server of a single user stops on it too. [Ok] says
     nothing of activation: the log and the store are read under the lease, by
-    {!boot}. [Ok Asks_single_user] too for a file that is there and cannot be
-    read, or is no JSON object: {!read_config} takes no request from it and
-    logs a warning, and a boot judges it as a config that asks for nothing. *)
+    {!boot}. A present file that cannot be read as a JSON object also
+    refuses the command. *)
 val asked : base_path:string -> (Authz_boot_mode.asked, Authz_boot_mode.refusal) result
 
 (** The mode that the last mode event of the log made, and the external

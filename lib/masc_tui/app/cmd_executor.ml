@@ -4677,6 +4677,12 @@ let execute_runtime_editor t ~epoch ~ko =
             | Ok raw -> decode_raw_json t ~decode:(Wire_runtime.decode_runtime_edit_commit ~path:source.path) raw
             | Error failure -> Error (msg_error_of_http failure)
           in
+          (* A conflict response contains the server source. Only the recovery
+             instruction belongs in the UI incident. *)
+          let recover label =
+            notify label
+              (error (if ko then "Ctrl+E로 초안을 복구하세요." else "Press Ctrl+E to recover your draft."))
+          in
           match receipt with
           | Ok Wire_runtime.Durable ->
               Atomic.set t.runtime_editor_draft None;
@@ -4688,24 +4694,16 @@ let execute_runtime_editor t ~epoch ~ko =
           | Error (Msg.Workspace_mismatch _ as failure) ->
               notify (Say.make ~ko:"워크스페이스 재확인 후 Ctrl+E로 초안 복구" ~en:"Reconnect to the workspace, then recover with Ctrl+E")
                 (Error failure)
-          | Error failure ->
-              let message =
-                match failure with
-                | Msg.Http_error { status = 409; _ } ->
-                    Say.make ~ko:"런타임 설정이 바뀌었습니다 · Ctrl+E로 초안 비교" ~en:"Runtime configuration changed · Compare draft with Ctrl+E"
-                | Msg.Http_error { status = (401 | 403); _ } ->
-                    Say.make ~ko:"런타임 설정 저장 권한이 없습니다" ~en:"Runtime configuration write was refused"
-                | Msg.Http_error { status = 400; _ } ->
-                    let detail = Msg.http_error_summary failure in
-                    Say.make ~ko:(Say.resolve Say.Lang_ko detail ^ " · Ctrl+E로 초안 복구")
-                      ~en:(Say.resolve Say.Lang_en detail ^ " · Recover draft with Ctrl+E")
-                | Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ ->
-                    Say.make ~ko:"런타임 저장 결과 미확인 · Ctrl+E로 확인" ~en:"Runtime save unconfirmed · Check with Ctrl+E"
-              in
-              (* A conflict body carries the full current source. Keep it out
-                 of UI incidents and reopen through an authenticated GET. *)
-              notify message
-                (error (if ko then "Ctrl+E로 초안을 복구하세요." else "Press Ctrl+E to recover your draft."))
+          | Error (Msg.Http_error { status = 409; _ }) ->
+              recover (Say.make ~ko:"런타임 설정이 바뀌었습니다 · Ctrl+E로 초안 비교" ~en:"Runtime configuration changed · Compare draft with Ctrl+E")
+          | Error (Msg.Http_error { status = (401 | 403); _ }) ->
+              recover (Say.make ~ko:"런타임 설정 저장 권한이 없습니다" ~en:"Runtime configuration write was refused")
+          | Error (Msg.Http_error { status = 400; _ } as failure) ->
+              let detail = Msg.http_error_summary failure in
+              recover (Say.make ~ko:(Say.resolve Say.Lang_ko detail ^ " · Ctrl+E로 초안 복구")
+                ~en:(Say.resolve Say.Lang_en detail ^ " · Recover draft with Ctrl+E"))
+          | Error (Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _) ->
+              recover (Say.make ~ko:"런타임 저장 결과 미확인 · Ctrl+E로 확인" ~en:"Runtime save unconfirmed · Check with Ctrl+E")
         end)
     in
     let open_source (source : Wire_runtime.runtime_edit_source) allowed =

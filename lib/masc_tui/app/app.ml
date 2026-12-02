@@ -1102,7 +1102,8 @@ let can_launch_pending_runtime_editor (m : Model.t) =
        | Masc_tui_protocol.Wire_config.Target_runtime -> true
        | Masc_tui_protocol.Wire_config.Target_keeper _
        | Masc_tui_protocol.Wire_config.Target_keeper_create -> false)
-  | Some _ -> false
+  | Some (Nav.Palette | Nav.Account | Nav.Incidents | Nav.Queue_context _
+         | Nav.Inline_action _ | Nav.Ask_answer | Nav.Help | Nav.System_gate _) -> false
 
 let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
   match Cli_args.check_tty () with

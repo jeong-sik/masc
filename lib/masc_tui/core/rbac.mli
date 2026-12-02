@@ -13,6 +13,7 @@ type auth_methods = {
   google : bool;
   github : bool;
   dev_token : bool;
+  local_operator : bool;
 }
 
 val default_auth_methods : auth_methods
@@ -154,6 +155,7 @@ type route_access =
           requires [Manage_own_provider] (active Human Admin or Worker, Session
           or PAT; Service denied) in multi-account and returns 404 in
           single-user. *)
+  | Account_observer
   | Multi_account_own_keeper
       (** Multi-account-only personal keeper route ([/api/v1/auth/keepers*]):
           requires [Manage_own_keeper] (active Human Admin or Worker, Session

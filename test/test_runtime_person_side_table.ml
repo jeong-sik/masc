@@ -351,34 +351,36 @@ let test_person_side_table () =
               "keeper_dispatch_snapshot detects rebound candidate cell"
               false
               (Runtime.same_keeper_dispatch snap2 snap3);
-            (* Default-route fallback and operator lists disabled in multi-account mode. *)
-            Alcotest.(check int) "get_runtimes is empty" 0 (List.length (Runtime.get_runtimes ()));
-            Alcotest.(check int) "get_runtime_ids is empty" 0 (List.length (Runtime.get_runtime_ids ()));
+            (* #55931: host runtime table stays readable for Operator Keepers while
+               Person Keepers and unregistered keepers NEVER fall back to operator defaults. *)
             Alcotest.(check bool)
-              "get_default_runtime is None"
+              "host get_runtimes populated for Operator Keepers"
               true
-              (Option.is_none (Runtime.get_default_runtime ()));
-            let route, def_rt, rts = Runtime.get_default_route_and_runtimes () in
-            Alcotest.(check (option string)) "default_route is None" None route;
-            Alcotest.(check bool) "default_rt is None" true (Option.is_none def_rt);
-            Alcotest.(check int) "runtimes list is empty" 0 (List.length rts);
-            let raised_default_route =
-              try
-                ignore (Runtime.get_default_route ());
-                false
-              with Failure _ -> true
-            in
-            Alcotest.(check bool) "get_default_route fails in multi-account" true raised_default_route;
-            let raised_default_id =
-              try
-                ignore (Runtime.get_default_runtime_id ());
-                false
-              with Failure _ -> true
-            in
+              (List.length (Runtime.get_runtimes ()) > 0);
             Alcotest.(check bool)
-              "get_default_runtime_id fails in multi-account"
+              "host get_default_runtime populated for Operator Keepers"
               true
-              raised_default_id;
+              (Option.is_some (Runtime.get_default_runtime ()));
+            Alcotest.(check bool)
+              "person keeper resolve_assignment_for_keeper cannot resolve host default route"
+              true
+              (match Runtime.resolve_assignment_for_keeper ~keeper_name:"kp-alice" (Runtime.get_default_route ()) with
+               | `Missing -> true
+               | `Lane _ | `Unavailable _ -> false);
+            let op_name = get (Engine_name.of_string "op-side-table") in
+            (match Authz_keeper.register_operator zone ~author:Authz_records.Author.Local_operator op_name with
+             | Ok () -> ()
+             | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
+            Alcotest.(check (option string))
+              "registered Operator keeper falls back to host default route"
+              (Some (Runtime.get_default_route ()))
+              (Masc.Keeper_meta_contract.runtime_route_of_keeper_name "op-side-table");
+            Alcotest.(check bool)
+              "registered Operator keeper cannot resolve a person runtime via resolve_assignment_for_keeper"
+              true
+              (match Runtime.resolve_assignment_for_keeper ~keeper_name:"op-side-table" runtime_id_str with
+               | `Missing -> true
+               | `Lane _ | `Unavailable _ -> false);
             Alcotest.(check (option string))
               "Keeper_meta_contract.runtime_route_of_keeper_name returns None for unassigned"
               None

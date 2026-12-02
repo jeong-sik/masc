@@ -23,6 +23,19 @@
  (modules test_file_fixture))
 
 (library
+ (name masc_test_rbac_fixture)
+ (modules masc_test_rbac_fixture)
+ (libraries
+  eio
+  eio_main
+  masc.auth
+  masc.fs_compat
+  masc.runtime
+  masc_random_id
+  ptime
+  unix))
+
+(library
  (name masc_test_deps)
  (modules masc_test_deps)
  (foreign_stubs
@@ -31,6 +44,7 @@
  (libraries
   ; Linked, not re-exported: every test executable publishes the access.
   masc_test_host_access
+  (re_export masc_test_rbac_fixture)
   (re_export masc.agent_core)
   (re_export masc.agent_core.base)
   (re_export masc.agent_core.llm_provider)

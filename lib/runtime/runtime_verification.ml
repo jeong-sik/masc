@@ -647,10 +647,12 @@ let authorize ~account_request account =
   Runtime_account_access.authorize account_request account |> Result.map_error not_authorized
 ;;
 
-(* The host client starts on a credential of the host, whoever asks for the
-   check: only a single-user process shares it (plan D3b). *)
-let authorize_host client =
-  Runtime_account_access.authorize_host client |> Result.map_error not_authorized
+(* Host clients are authorized per-request: Operator_call / registered
+   Operator_keeper_turn succeed, while Person Keeper_turn / Own_account are
+   always refused with Host_account. *)
+let authorize_host ~account_request client =
+  Runtime_account_access.authorize_host_for account_request client
+  |> Result.map_error not_authorized
 ;;
 
 (* An API provider sends with the host operator's
@@ -684,7 +686,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
     | None -> (
       match runtime.execution with
       | Runtime_execution.Acp execution ->
-        (match authorize_host (Runtime_account_access.Acp_client execution.driver) with
+        (match authorize_host ~account_request (Runtime_account_access.Acp_client execution.driver) with
          | Error failure -> Error failure
          | Ok _host ->
            Eio.Switch.run (fun acp_sw ->
@@ -839,7 +841,7 @@ let verify ~secure_random ~sw ~net ~mgr ~clock ?fs ~cwd ~cwd_path ~timeout_s ~ac
                               answer to check is the last message. *)
                            Ok { model = observed_model; text = res.final_message }))))
       | Runtime_execution.Antigravity_cli execution ->
-        (match authorize_host Runtime_account_access.Antigravity with
+        (match authorize_host ~account_request Runtime_account_access.Antigravity with
          | Error failure -> Error failure
          | Ok host ->
         let config = { (Runtime_antigravity.default_config ~cwd:cwd_path ~model:execution.model) with

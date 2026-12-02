@@ -117,6 +117,8 @@ let refusal_error (refusal : Runtime_account_access.refusal) =
   | Runtime_account_access.Not_published
   | Runtime_account_access.No_operator
   | Runtime_account_access.No_operator_keeper _
+  | Runtime_account_access.Operator_cannot_use_person_home
+  | Runtime_account_access.Operator_cannot_use_person_runtime _
   | Runtime_account_access.No_membership _
   | Runtime_account_access.Not_a_declared_home
   | Runtime_account_access.Account_unavailable _

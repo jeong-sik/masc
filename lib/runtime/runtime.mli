@@ -802,8 +802,20 @@ val resolve_assignment :
     runtime, and a lane of that name is taken first; an id naming a bare runtime
     resolves to a lane holding that runtime alone. A lane walks exactly the
     candidates it declares.
-    [Unavailable] preserves the configured identity when its capability catalog
-    entry is absent. [Missing] means the id was not configured. Neither selects
+    In multi-account mode, IDs registered as person runtimes resolve ONLY via
+    the person side-table (never falling back to the host table); non-person
+    IDs resolve via host lanes/runtimes. *)
+
+val resolve_assignment_for_keeper :
+  keeper_name:string ->
+  string ->
+  [ `Lane of Runtime_lane.t | `Unavailable of missing_catalog_model | `Missing ]
+(** Owner-scoped assignment resolution: in multi-account mode, a Person Keeper
+    resolves ONLY person runtimes (never host lanes), an Operator Keeper
+    resolves ONLY host lanes/runtimes (never person runtimes), and unregistered
+    keepers or uncertain zones return [`Missing].
+    [`Unavailable] preserves the configured identity when its capability catalog
+    entry is absent. [`Missing] means the id was not configured. Neither selects
     the default in place of the requested runtime. *)
 
 val entry_runtime_id_of_route : ?keeper_name:string -> string -> string option

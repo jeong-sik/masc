@@ -179,10 +179,11 @@ let autoboot_exclusion_reason_of_reads
 let autoboot_exclusion_reason ?profile_snapshot config name =
   match Runtime_account_access.engine_keeper_admission name with
   | Runtime_account_access.Owner_disabled _
-  | Runtime_account_access.Unknown_person_keeper
+  | Runtime_account_access.Unregistered_keeper
   | Runtime_account_access.Authz_uncertain ->
     Some Autoboot_disabled
   | Runtime_account_access.Operator_mode
+  | Runtime_account_access.Registered_operator_keeper
   | Runtime_account_access.Active_person_keeper _ ->
   match
     read_meta_file_path
@@ -542,12 +543,13 @@ let ensure_keeper_meta_with_cause config name =
    it, and so does this. *)
 let multi_account_keeper_error ~keeper_name (defaults : keeper_profile_defaults) =
   match Runtime_account_access.engine_keeper_admission keeper_name with
-  | Runtime_account_access.Operator_mode -> Ok ()
+  | Runtime_account_access.Operator_mode
+  | Runtime_account_access.Registered_operator_keeper -> Ok ()
   | Runtime_account_access.Owner_disabled _ ->
     Error
       (boot_meta_error Config_invalid
          (Printf.sprintf "person keeper %s owner is disabled in authz.jsonl" keeper_name))
-  | Runtime_account_access.Unknown_person_keeper ->
+  | Runtime_account_access.Unregistered_keeper ->
     Error
       (boot_meta_error Config_invalid
          (Printf.sprintf "keeper %s is not registered in authz.jsonl" keeper_name))
@@ -830,9 +832,10 @@ let start_supervisor_sweep ctx =
             |> List.iter (fun (entry : Keeper_registry.registry_entry) ->
               match Runtime_account_access.engine_keeper_admission entry.name with
               | Runtime_account_access.Operator_mode
+              | Runtime_account_access.Registered_operator_keeper
               | Runtime_account_access.Active_person_keeper _ -> ()
               | Runtime_account_access.Owner_disabled _
-              | Runtime_account_access.Unknown_person_keeper
+              | Runtime_account_access.Unregistered_keeper
               | Runtime_account_access.Authz_uncertain ->
                 Keeper_keepalive.stop_keepalive ~base_path entry.name)
            with Eio.Cancel.Cancelled _ as e -> raise e | exn ->
@@ -858,9 +861,10 @@ let start_supervisor_sweep ctx =
               let active_admission =
                 match Runtime_account_access.engine_keeper_admission entry.name with
                 | Runtime_account_access.Operator_mode
+                | Runtime_account_access.Registered_operator_keeper
                 | Runtime_account_access.Active_person_keeper _ -> true
                 | Runtime_account_access.Owner_disabled _
-                | Runtime_account_access.Unknown_person_keeper
+                | Runtime_account_access.Unregistered_keeper
                 | Runtime_account_access.Authz_uncertain -> false
               in
               if not active_admission

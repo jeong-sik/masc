@@ -2665,7 +2665,20 @@ let resolve_native_posture ~posture_source ~base_path ~keeper_name ~client_label
   with
   | Error _ as refused -> refused
   | Ok posture ->
-    (match Runtime_account_access.authorize_native posture with
+    let native_decision =
+      match Runtime_account_access.engine_keeper_admission keeper_name with
+      | Runtime_account_access.Operator_mode
+      | Runtime_account_access.Registered_operator_keeper ->
+        Runtime_account_access.authorize_native_for
+          (Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = "" })
+          posture
+      | Runtime_account_access.Active_person_keeper _
+      | Runtime_account_access.Owner_disabled _
+      | Runtime_account_access.Unregistered_keeper
+      | Runtime_account_access.Authz_uncertain ->
+        Runtime_account_access.authorize_native posture
+    in
+    (match native_decision with
      | Ok () -> Ok posture
      | Error refusal ->
        Error

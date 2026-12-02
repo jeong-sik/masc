@@ -446,11 +446,16 @@ let read_range ~config ~keeper_name ~trace_id history =
      reads it once per turn. Its note is the turn's to log; a reader here
      only looks. *)
   let continuity, (_ : Keeper_turn_driver_try_provider.continuity_note option) =
-    if Runtime_account_access.is_multi_account ()
-    then Keeper_turn_driver_try_provider.No_read_end, None
-    else
+    match Runtime_account_access.engine_keeper_admission keeper_name with
+    | Runtime_account_access.Operator_mode
+    | Runtime_account_access.Registered_operator_keeper ->
       Keeper_turn_driver_try_provider.read_keeper_continuity
         ~config ~keeper_name ~trace_id ~messages:history
+    | Runtime_account_access.Active_person_keeper _
+    | Runtime_account_access.Owner_disabled _
+    | Runtime_account_access.Unregistered_keeper
+    | Runtime_account_access.Authz_uncertain ->
+      Keeper_turn_driver_try_provider.No_read_end, None
   in
   { messages
   ; atom_count

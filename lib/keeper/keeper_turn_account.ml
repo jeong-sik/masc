@@ -42,7 +42,10 @@ let key_unusable_reason_of_read_error = function
 
 let account_refusal_to_typed = function
   | Runtime_account_access.Not_published -> Keeper_account_refusal.Access_not_published
-  | Runtime_account_access.No_operator | Runtime_account_access.No_operator_keeper _ ->
+  | Runtime_account_access.No_operator
+  | Runtime_account_access.No_operator_keeper _
+  | Runtime_account_access.Operator_cannot_use_person_home
+  | Runtime_account_access.Operator_cannot_use_person_runtime _ ->
     Keeper_account_refusal.Operator_turn_refused
   | Runtime_account_access.Zone_uncertain _ ->
     Keeper_account_refusal.Authorization_zone_uncertain
@@ -122,8 +125,9 @@ let with_call_slot ~has_remaining_candidates ~(runtime : Runtime_instance.t) ~on
        on_busy err)
 ;;
 
-let authorize_host client =
-  Runtime_account_access.authorize_host client |> Result.map_error account_refused
+let authorize_host request client =
+  Runtime_account_access.authorize_host_for request client
+  |> Result.map_error account_refused
 ;;
 
 (* An Agent_core candidate authorizes either the host

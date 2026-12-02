@@ -716,15 +716,12 @@ let initialize_owner_state_blocking
      before a Keeper meets the refusal (issue #51414). A multi-account process
      refuses the native read and full tools whatever is under the workspace,
      so it names nothing. *)
-  (match Runtime_account_access.published_access access with
-   | Runtime_account_access.Multi_account { zone = _; base_path = _; now = _ } -> ()
-   | Runtime_account_access.Single_user (_ : Authz_boot_mode_read.single_user) ->
-     (match
-        Runtime_account_access.person_homes_notice
-          (Runtime_account_home_layout.persons_remain ~base_path)
-      with
-      | None -> ()
-      | Some notice -> Log.Server.warn "%s" notice));
+  (match
+     Runtime_account_access.person_homes_notice
+       (Runtime_account_home_layout.persons_remain ~base_path)
+   with
+   | None -> ()
+   | Some notice -> Log.Server.warn "%s" notice);
   (* DET-OK: the optional transport spelling and the required owner BasePath
      denote the same requested path when the former is absent. *)
   let requested_base_path = Option.value input_base_path ~default:base_path in
@@ -986,9 +983,7 @@ let initialize_owner_state_blocking
   in
   (match runtime_initialization with
    | Ok Runtime.Initialized ->
-     if Runtime.is_multi_account ()
-     then Log.Server.info "Runtime initialized in multi-account mode (no shared default runtime)"
-     else Log.Server.info "Runtime default initialized: %s" (Runtime.get_default_runtime_id ())
+     Log.Server.info "Runtime default initialized: %s" (Runtime.get_default_runtime_id ())
    | Ok (Runtime.Initialized_degraded degradation) ->
      Log.Server.warn "Runtime initialized in degraded catalog mode: %s"
        (Runtime.startup_degradation_to_string degradation)
@@ -1360,8 +1355,8 @@ let start_owner_lazy_tasks ~sw state =
 
 let runs_memory_lanes access =
   match Runtime_account_access.published_access access with
-  | Runtime_account_access.Single_user (_ : Authz_boot_mode_read.single_user) -> true
-  | Runtime_account_access.Multi_account _ -> false
+  | Runtime_account_access.Single_user (_ : Authz_boot_mode_read.single_user)
+  | Runtime_account_access.Multi_account _ -> true
 ;;
 
 let claim_and_start_keeper_persistence

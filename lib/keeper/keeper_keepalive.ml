@@ -881,10 +881,11 @@ let rec start_keepalive
   let account_admission =
     match Runtime_account_access.engine_keeper_admission m.name with
     | Runtime_account_access.Operator_mode
+    | Runtime_account_access.Registered_operator_keeper
     | Runtime_account_access.Active_person_keeper _ -> Ok ()
     | Runtime_account_access.Owner_disabled _ ->
       Error "keepalive refused: person keeper owner is disabled in authz.jsonl"
-    | Runtime_account_access.Unknown_person_keeper ->
+    | Runtime_account_access.Unregistered_keeper ->
       Error "keepalive refused: keeper is not registered in authz.jsonl"
     | Runtime_account_access.Authz_uncertain ->
       Error "keepalive refused: multi-account authorization zone is uncertain"

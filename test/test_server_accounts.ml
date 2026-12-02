@@ -616,9 +616,16 @@ let test_allows_authz_named_keeper_definition_and_stops_on_unnamed () =
          (Authz_types.Engine_name.to_string refused)
      | Error error -> Alcotest.fail (Server_accounts.operator_registration_error_to_string error)
      | Ok _ -> Alcotest.fail "registered an existing person Keeper as operator");
+    let op_name = ok_exn (Authz_types.Engine_name.of_string "op-fleet") in
+    write_file
+      (Filename.concat folder "op-fleet.toml")
+      "[keeper]\ninstructions = \"Run operator work.\"\n";
+    (match Authz_keeper.register_operator zone ~author:Authz_records.Author.Local_operator op_name with
+     | Ok () -> ()
+     | Error e -> Alcotest.fail (Authz_keeper.error_detail e));
     write_file (Filename.concat folder "stray.toml") "[keeper]\n";
     Alcotest.(check string)
-      "named authz keeper TOML allowed while unnamed stray.toml stops boot"
+      "named Person + Operator authz keeper TOMLs allowed while unnamed stray.toml stops boot"
       "Keeper definitions not named: stray.toml"
       (boot_outcome env ~port:(free_port ()) multi_account))
 ;;

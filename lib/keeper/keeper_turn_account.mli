@@ -9,6 +9,7 @@ val authorize :
   ('client Runtime_account_access.authorized, Agent_core.Error.t) result
 
 val authorize_host :
+  Runtime_account_access.request ->
   Runtime_account_access.host_client ->
   (Runtime_account_access.host_account, Agent_core.Error.t) result
 

@@ -346,7 +346,14 @@ let run_keeper_cycle
       let source =
         match Runtime.runtime_id_for_keeper meta.name with
         | Some id when String.trim id <> "" -> "assigned"
-        | _ -> if Runtime.is_multi_account () then "unassigned" else "default"
+        | Some _ | None ->
+          (match Runtime_account_access.engine_keeper_admission meta.name with
+           | Runtime_account_access.Operator_mode
+           | Runtime_account_access.Registered_operator_keeper -> "default"
+           | Runtime_account_access.Active_person_keeper _
+           | Runtime_account_access.Owner_disabled _
+           | Runtime_account_access.Unregistered_keeper
+           | Runtime_account_access.Authz_uncertain -> "unassigned")
       in
       Otel_metric_store.inc_counter
         Keeper_metrics.(to_string RuntimeSelected)

@@ -1075,10 +1075,10 @@ let lookup_person_runtime_in_trusted ~base_path (state : loaded_state) (trusted 
                       Some runtime)
 ;;
 
-let lookup_or_build_person_runtime ~zone ~base_path (state : loaded_state) (id : string) =
-  match Authz_zone.read zone with
-  | Error (_ : Authz_zone.uncertain) -> None
-  | Ok trusted -> lookup_person_runtime_in_trusted ~base_path state trusted id
+let is_registered_person_runtime (authz : Authz_state.t) (id : string) =
+  match Authz_types.Runtime_id.of_string id with
+  | Error (_ : Authz_id.error) -> false
+  | Ok rt_id -> Option.is_some (Authz_runtime_state.find authz.Authz_state.runtimes rt_id)
 ;;
 
 let set_loaded
@@ -1419,55 +1419,40 @@ let machine_configuration () = (runtime_state ()).machines
 let media_reader_declarations () = (runtime_state ()).media_readers
 let source_config () = (runtime_state ()).source_config
 
-let get_default_runtime () =
-  if is_multi_account () then None else (runtime_state ()).default_runtime
-;;
+let get_default_runtime () = (runtime_state ()).default_runtime
 
-let get_runtimes () =
-  if is_multi_account () then [] else (runtime_state ()).runtimes
-;;
+let get_runtimes () = (runtime_state ()).runtimes
 
 let get_default_route_and_runtimes () =
-  if is_multi_account ()
-  then None, None, []
-  else
-    let state = runtime_state () in
-    let route = match state.default_route with
-      | Some _ as route -> route
-      | None -> Option.map (fun (runtime : t) -> runtime.id) state.default_runtime in
-    route, state.default_runtime, state.runtimes
+  let state = runtime_state () in
+  let route =
+    match state.default_route with
+    | Some _ as route -> route
+    | None -> Option.map (fun (runtime : t) -> runtime.id) state.default_runtime
+  in
+  route, state.default_runtime, state.runtimes
 ;;
 
-let get_runtime_ids () =
-  if is_multi_account () then [] else runtime_ids (runtime_state ()).runtimes
-;;
+let get_runtime_ids () = runtime_ids (runtime_state ()).runtimes
 let startup_degradation () = (runtime_state ()).startup_degradation
 let startup_degraded () = Option.is_some (startup_degradation ())
 let exact_slot_degradation () = (runtime_state ()).exact_slots
 let exact_slot_body_deadline_gaps () = (exact_slot_degradation ()).gaps
 
-let default_route_disabled_in_multi_account () =
-  failwith
-    "Runtime: default route fallback is disabled in multi-account mode \
-     (RFC a-persons-keeper-runs-on-the-engine)"
-;;
-
 let default_runtime_id_or_fail () =
-  if is_multi_account ()
-  then default_route_disabled_in_multi_account ()
-  else
-    match (runtime_state ()).default_runtime with
-    | Some rt -> rt.id
-    | None when Runtime_startup_state.requires_setup () ->
-      let message = match Runtime_startup_state.get () with
-        | Setup_required reason -> Runtime_startup_state.message reason
-        | Not_initialized | Available -> "Model setup required"
-      in
-      failwith message
-    | None ->
-      failwith
-        "Runtime.get_default_runtime_id: default runtime not initialized; \
-         Runtime.init_default must run at startup (no silent fallback — RFC-0206 §2.1)"
+  match (runtime_state ()).default_runtime with
+  | Some rt -> rt.id
+  | None when Runtime_startup_state.requires_setup () ->
+    let message =
+      match Runtime_startup_state.get () with
+      | Setup_required reason -> Runtime_startup_state.message reason
+      | Not_initialized | Available -> "Model setup required"
+    in
+    failwith message
+  | None ->
+    failwith
+      "Runtime.get_default_runtime_id: default runtime not initialized; \
+       Runtime.init_default must run at startup (no silent fallback — RFC-0206 §2.1)"
 ;;
 
 (* The route [\[runtime\].default] names, as the file writes it: a declared
@@ -1478,28 +1463,21 @@ let default_runtime_id_or_fail () =
    naming a model wants. The two were one value while the default could only
    name a runtime. *)
 let get_default_route () =
-  if is_multi_account ()
-  then default_route_disabled_in_multi_account ()
-  else
-    match (runtime_state ()).default_route with
-    | Some route -> route
-    | None -> default_runtime_id_or_fail ()
+  match (runtime_state ()).default_route with
+  | Some route -> route
+  | None -> default_runtime_id_or_fail ()
 ;;
 
 let runtimes_and_media () =
   let state = runtime_state () in
-  if is_multi_account ()
-  then [], Runtime_schema.empty_media_overrides
-  else state.runtimes, state.media
+  state.runtimes, state.media
 ;;
 
-(* Keeper-to-runtime assignment is sourced from [[runtime.assignments]] in
-   runtime.toml in single-user mode, and from the authorization log in
-   multi-account mode (never falling back to operator defaults). [None] = no
-   explicit assignment; single-user callers fall back to {!get_default_route},
-   multi-account callers fail closed. The returned id is opaque (masc never
-   parses it; only the AGENT_CORE adapter resolves it to
-   provider/model/spec). *)
+(* Keeper-to-runtime assignment is sourced per-keeper in Multi_account (#55931):
+   - Person Keeper -> explicit runtime from Authz_keeper_state (never host defaults).
+   - Operator Keeper -> [[runtime.assignments]] in runtime.toml (falling back to
+     default route at the caller).
+   - Unregistered / uncertain zone -> None (fail closed). *)
 let runtime_id_for_keeper (keeper_name : string) : string option =
   match Runtime_account_access.current () with
   | Some (Runtime_account_access.Multi_account { zone; base_path = _; now = _ }) ->
@@ -1507,17 +1485,20 @@ let runtime_id_for_keeper (keeper_name : string) : string option =
      | Error (_ : Authz_zone.uncertain) -> None
      | Ok trusted ->
        let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-       (match Authz_keeper_state.find_by_engine_name authz.Authz_state.keepers keeper_name with
-        | Some (_owner, _keeper_id, keeper) ->
-          Option.map Authz_types.Runtime_id.to_string keeper.Authz_keeper_state.runtime
+       (match Authz_keeper_state.engine_owner authz.Authz_state.keepers keeper_name with
+        | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
+          (match Authz_keeper_state.find authz.Authz_state.keepers ~owner keeper_id with
+           | Some keeper ->
+             Option.map Authz_types.Runtime_id.to_string keeper.Authz_keeper_state.runtime
+           | None -> None)
+        | Some Authz_keeper_state.Operator ->
+          List.assoc_opt keeper_name (runtime_state ()).keeper_assignments
         | None -> None))
   | Some (Runtime_account_access.Single_user _) | None ->
     List.assoc_opt keeper_name (runtime_state ()).keeper_assignments
 ;;
 
-let keeper_assignments () =
-  if is_multi_account () then [] else (runtime_state ()).keeper_assignments
-;;
+let keeper_assignments () = (runtime_state ()).keeper_assignments
 
 type dashboard_runtime_defaults_snapshot =
   { default_runtime : t option
@@ -1528,19 +1509,11 @@ type dashboard_runtime_defaults_snapshot =
 
 let dashboard_runtime_defaults_snapshot () =
   let state = runtime_state () in
-  if is_multi_account ()
-  then
-    { default_runtime = None
-    ; runtimes = []
-    ; media = Runtime_schema.empty_media_overrides
-    ; config_path = state.config_path
-    }
-  else
-    { default_runtime = state.default_runtime
-    ; runtimes = state.runtimes
-    ; media = state.media
-    ; config_path = state.config_path
-    }
+  { default_runtime = state.default_runtime
+  ; runtimes = state.runtimes
+  ; media = state.media
+  ; config_path = state.config_path
+  }
 ;;
 
 (* Admitted [verifier_exact] slot ids in frozen declaration order from the
@@ -1824,7 +1797,13 @@ let get_runtime_by_id (id : string) : t option =
   let state = runtime_state () in
   match Runtime_account_access.current () with
   | Some (Runtime_account_access.Multi_account { zone; base_path; now = _ }) ->
-    lookup_or_build_person_runtime ~zone ~base_path state id
+    (match Authz_zone.read zone with
+     | Error (_ : Authz_zone.uncertain) -> None
+     | Ok trusted ->
+       let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+       if is_registered_person_runtime authz id
+       then lookup_person_runtime_in_trusted ~base_path state trusted id
+       else List.find_opt (fun (rt : t) -> String.equal rt.id id) state.runtimes)
   | Some (Runtime_account_access.Single_user _) | None ->
     List.find_opt (fun (rt : t) -> String.equal rt.id id) state.runtimes
 ;;
@@ -1838,36 +1817,72 @@ let verifier_exact_slot_admission ~candidate_kind ~runtime_id =
      | None -> Error (runtime_id ^ ": verifier requires a configured direct runtime"))
 ;;
 
-
+let resolve_host_assignment (state : loaded_state) (assigned_id : string) =
+  match find_declared_lane state.lanes assigned_id with
+  | Some lane -> `Lane lane
+  | None ->
+    (match List.find_opt (fun (runtime : t) -> String.equal runtime.id assigned_id) state.runtimes with
+     | Some runtime -> `Lane (Runtime_lane.make ~id:runtime.id [ runtime.id ])
+     | None ->
+       (match
+          Option.bind state.startup_degradation (fun degradation ->
+            List.find_opt
+              (fun (missing : missing_catalog_model) ->
+                 String.equal missing.runtime_id assigned_id)
+              degradation.report.missing_models)
+        with
+        | Some missing -> `Unavailable missing
+        | None -> `Missing))
+;;
 
 (* Resolve a keeper assignment to a lane. Declared lanes are preferred so a lane
    id can shadow a runtime id (lanes are explicit operator routing constructs).
    An assignment naming a bare runtime resolves to a lane holding that runtime
    alone.
-   [Unavailable] retains a configured ID whose capability catalog entry is
-   absent; [Missing] means no configured lane or runtime has that ID. *)
+   In multi-account mode, IDs registered in Authz_runtime_state resolve ONLY via
+   the person side-table (never falling back to host lanes); non-person IDs
+   resolve via host lanes/runtimes. *)
 let resolve_assignment_in (state : loaded_state) (assigned_id : string) =
   match Runtime_account_access.current () with
   | Some (Runtime_account_access.Multi_account { zone; base_path; now = _ }) ->
-    (match lookup_or_build_person_runtime ~zone ~base_path state assigned_id with
-     | Some runtime -> `Lane (Runtime_lane.make ~id:runtime.id [ runtime.id ])
-     | None -> `Missing)
+    (match Authz_zone.read zone with
+     | Error (_ : Authz_zone.uncertain) -> `Missing
+     | Ok trusted ->
+       let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+       if is_registered_person_runtime authz assigned_id
+       then
+         (match lookup_person_runtime_in_trusted ~base_path state trusted assigned_id with
+          | Some runtime -> `Lane (Runtime_lane.make ~id:runtime.id [ runtime.id ])
+          | None -> `Missing)
+       else resolve_host_assignment state assigned_id)
   | Some (Runtime_account_access.Single_user _) | None ->
-    (match find_declared_lane state.lanes assigned_id with
-     | Some lane -> `Lane lane
-     | None ->
-       (match List.find_opt (fun (runtime : t) -> String.equal runtime.id assigned_id) state.runtimes with
-        | Some runtime -> `Lane (Runtime_lane.make ~id:runtime.id [ runtime.id ])
-        | None ->
-          (match Option.bind state.startup_degradation (fun degradation ->
-             List.find_opt (fun (missing : missing_catalog_model) ->
-               String.equal missing.runtime_id assigned_id) degradation.report.missing_models) with
-           | Some missing -> `Unavailable missing
-           | None -> `Missing)))
+    resolve_host_assignment state assigned_id
 ;;
 
 let resolve_assignment (assigned_id : string) =
   resolve_assignment_in (runtime_state ()) assigned_id
+;;
+
+let resolve_assignment_for_keeper ~keeper_name (assigned_id : string) =
+  let state = runtime_state () in
+  match Runtime_account_access.current () with
+  | Some (Runtime_account_access.Multi_account { zone; base_path; now = _ }) ->
+    (match Authz_zone.read zone with
+     | Error (_ : Authz_zone.uncertain) -> `Missing
+     | Ok trusted ->
+       let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+       (match Authz_keeper_state.engine_owner authz.Authz_state.keepers keeper_name with
+        | Some (Authz_keeper_state.Person _) ->
+          (match lookup_person_runtime_in_trusted ~base_path state trusted assigned_id with
+           | Some runtime -> `Lane (Runtime_lane.make ~id:runtime.id [ runtime.id ])
+           | None -> `Missing)
+        | Some Authz_keeper_state.Operator ->
+          if is_registered_person_runtime authz assigned_id
+          then `Missing
+          else resolve_host_assignment state assigned_id
+        | None -> `Missing))
+  | Some (Runtime_account_access.Single_user _) | None ->
+    resolve_host_assignment state assigned_id
 ;;
 
 type dashboard_runtime_resolved_snapshot =
@@ -1884,33 +1899,41 @@ type dashboard_runtime_resolved_snapshot =
 
 let dashboard_runtime_resolved_snapshot () =
   let state = runtime_state () in
-  if is_multi_account ()
-  then
-    { rs_default_route = None
-    ; rs_default_runtime = None
-    ; rs_runtimes = []
-    ; rs_assignments = []
-    ; rs_lanes = []
-    ; rs_media = Runtime_schema.empty_media_overrides
-    ; rs_config_path = state.config_path
-    ; rs_resolve_assignment = resolve_assignment_in state
-    }
-  else
-    { rs_default_route = state.default_route
-    ; rs_default_runtime = state.default_runtime
-    ; rs_runtimes = state.runtimes
-    ; rs_assignments = state.keeper_assignments
-    ; rs_lanes = state.lanes
-    ; rs_media = state.media
-    ; rs_config_path = state.config_path
-    ; rs_resolve_assignment = resolve_assignment_in state
-    }
+  { rs_default_route = state.default_route
+  ; rs_default_runtime = state.default_runtime
+  ; rs_runtimes = state.runtimes
+  ; rs_assignments = state.keeper_assignments
+  ; rs_lanes = state.lanes
+  ; rs_media = state.media
+  ; rs_config_path = state.config_path
+  ; rs_resolve_assignment = resolve_assignment_in state
+  }
 ;;
 
 type keeper_dispatch_snapshot =
   { route : string option
   ; candidates : (string * Runtime_candidate_backpressure.candidate option) list
   }
+
+let host_keeper_dispatch_snapshot (state : loaded_state) ~keeper_name =
+  let route =
+    match List.assoc_opt keeper_name state.keeper_assignments with
+    | Some route -> Some route
+    | None -> state.default_route
+  in
+  let candidates =
+    match Option.map (resolve_host_assignment state) route with
+    | Some (`Lane lane) ->
+      Runtime_lane.ordered_candidates_for ~keeper_name lane
+      |> List.map (fun id ->
+        ( id
+        , Option.map
+            (fun (runtime : t) -> runtime.candidate_backpressure)
+            (List.find_opt (fun (runtime : t) -> String.equal runtime.id id) state.runtimes) ))
+    | Some (`Unavailable _ | `Missing) | None -> []
+  in
+  { route; candidates }
+;;
 
 let keeper_dispatch_snapshot ~keeper_name =
   let state = runtime_state () in
@@ -1920,35 +1943,24 @@ let keeper_dispatch_snapshot ~keeper_name =
      | Error (_ : Authz_zone.uncertain) -> { route = None; candidates = [] }
      | Ok trusted ->
        let authz = (trusted :> Authz_zone.snapshot).Authz_zone.state in
-       let route =
-         match Authz_keeper_state.find_by_engine_name authz.Authz_state.keepers keeper_name with
-         | Some (_owner, _keeper_id, keeper) ->
-           Option.map Authz_types.Runtime_id.to_string keeper.Authz_keeper_state.runtime
-         | None -> None
-       in
-       let candidates =
-         match Option.bind route (lookup_person_runtime_in_trusted ~base_path state trusted) with
-         | Some runtime -> [ runtime.id, Some runtime.candidate_backpressure ]
-         | None -> []
-       in
-       { route; candidates })
+       (match Authz_keeper_state.engine_owner authz.Authz_state.keepers keeper_name with
+        | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
+          let route =
+            match Authz_keeper_state.find authz.Authz_state.keepers ~owner keeper_id with
+            | Some keeper ->
+              Option.map Authz_types.Runtime_id.to_string keeper.Authz_keeper_state.runtime
+            | None -> None
+          in
+          let candidates =
+            match Option.bind route (lookup_person_runtime_in_trusted ~base_path state trusted) with
+            | Some runtime -> [ runtime.id, Some runtime.candidate_backpressure ]
+            | None -> []
+          in
+          { route; candidates }
+        | Some Authz_keeper_state.Operator -> host_keeper_dispatch_snapshot state ~keeper_name
+        | None -> { route = None; candidates = [] }))
   | Some (Runtime_account_access.Single_user _) | None ->
-    let route =
-      match List.assoc_opt keeper_name state.keeper_assignments with
-      | Some route -> Some route
-      | None -> state.default_route
-    in
-    let candidates =
-      match Option.map (resolve_assignment_in state) route with
-      | Some (`Lane lane) ->
-        Runtime_lane.ordered_candidates_for ~keeper_name lane
-        |> List.map (fun id ->
-          id,
-          Option.map (fun (runtime : t) -> runtime.candidate_backpressure)
-            (List.find_opt (fun (runtime : t) -> String.equal runtime.id id) state.runtimes))
-      | Some (`Unavailable _ | `Missing) | None -> []
-    in
-    { route; candidates }
+    host_keeper_dispatch_snapshot state ~keeper_name
 ;;
 
 let same_keeper_dispatch left right =

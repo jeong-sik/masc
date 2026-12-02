@@ -284,8 +284,8 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
    | Runtime_account_access.Single_user (_ : Read.single_user) ->
      Alcotest.fail "the engine started on the access of a single user");
   Alcotest.(check bool)
-    "the engine runs no memory lanes on its access"
-    false
+    "the engine runs memory lanes for Operator Keepers (#55931)"
+    true
     (Server_runtime_bootstrap.runs_memory_lanes access);
   (* A failure before readiness ends the process. The promise is resolved at
      readiness, before the lanes start, so a lane that failed by the time the
@@ -305,9 +305,9 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
     base
     (Mcp_server.workspace_config state).Workspace.base_path;
   Alcotest.(check bool)
-    "the ready engine holds no Memory writers for the installation"
+    "the ready engine starts Memory writers for Operator Keepers (#55931)"
     true
-    (Option.is_none (Keeper_memory_writers.find ~base_path:base));
+    (Option.is_some (Keeper_memory_writers.find ~base_path:base));
   Alcotest.(check (option (list string)))
     "the folder of Keeper definitions holds none after the engine made the config root"
     (Some [])
@@ -342,7 +342,7 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
     "Runtime_account_access.engine_keeper_admission rejects unknown keeper in multi-account"
     true
     (match Runtime_account_access.engine_keeper_admission "unknown-keeper" with
-     | Runtime_account_access.Unknown_person_keeper -> true
+     | Runtime_account_access.Unregistered_keeper -> true
      | _ -> false);
   within_the_stall_limit ~clock "the listener of the account server" listening;
   let net = Eio.Stdenv.net env in

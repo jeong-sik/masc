@@ -2112,5 +2112,3 @@ type skill_surface_kind =
   | Skill_kind_other of string
 
 val classify_skill_surface_kind : string -> skill_surface_kind
-
-val is_dos_machine_addon : addon_instance -> bool

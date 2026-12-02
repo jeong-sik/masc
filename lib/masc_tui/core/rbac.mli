@@ -172,7 +172,8 @@ type route_access =
           multi-account [world] is [Workspace_read] and [keeper] is
           human-owner-scoped. *)
   | Machine_play
-      (** [CanPlayMachine] route in single-user (Admin, Worker, or Player). *)
+      (** [CanPlayMachine] route in single-user with required bearer auth and
+          a validated Admin, Worker, or Player bearer. *)
 
 type deny_reason =
   | Probing_auth

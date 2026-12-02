@@ -617,6 +617,7 @@ val initial :
   t
 
 val active_inspector : t -> Nav.inspector option
+val active_machine_view : t -> Runtime_store.machine_view option
 
 val drawer_queue :
   keeper:string -> t -> Fleet_store.chat_queue * Drafts.pending_message list

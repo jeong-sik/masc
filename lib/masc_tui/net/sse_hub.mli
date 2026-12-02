@@ -20,6 +20,7 @@ module Stream_spec : sig
     | Model_metrics
     | Tool_metrics_series
     | Logs of { since_seq : int option }
+    | Machine of Wire_machine_stream.subscription
 
   type t = {
     kind : kind;
@@ -38,6 +39,7 @@ module Stream_spec : sig
   val model_metrics : t
   val tool_metrics_series : t
   val logs : ?since_seq:int -> unit -> t
+  val machine : Wire_machine_stream.subscription -> t
 end
 
 type sync_diff = {
@@ -89,7 +91,7 @@ type hub_event =
   | Observer_handshake of Wire_observer.handshake_result
   | Observer_delivery of Wire_observer.delivery
   | Fleet_event of Wire_fleet.fleet_stream_event
-  | Raw_frame of { stream : Stream_spec.kind; frame : Sse_wire.frame }
+  | Raw_frame of { stream : Stream_spec.kind; name : string option; frame : Sse_wire.frame }
 
 type t
 

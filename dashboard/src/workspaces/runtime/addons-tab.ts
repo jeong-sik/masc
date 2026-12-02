@@ -36,6 +36,7 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
+import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 import type {
   BrowserClientRow,
   BrowserClientsPayload,
@@ -143,6 +144,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canUseLocalAddons = isSingleUserMember(session)
+  const [spectator, setSpectator] = useState<MachineStreamSource | null>(null)
+  const spectatorPanel = useRef<HTMLElement>(null)
+  const spectatorOpener = useRef<HTMLButtonElement | null>(null)
   // POST /api/v1/lane-addons/ask-answer uses Tool_actor CanAdmin (succeeds on loopback auth_enabled=false).
   const canAnswerAddonAsk = canUseLocalAddons && canAccessAdmin(session)
 
@@ -248,6 +252,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
   useEffect(() => {
     mountedRef.current = true
     setSelectedId(null)
+    setSpectator(null)
+    spectatorOpener.current = null
     setCatalog(null)
     setPreview(null)
     setTabsByClient({})
@@ -490,6 +496,22 @@ export function AddonsTab(props: WorkspaceViewProps) {
     })
   }
 
+  const selectedSource = machineStreamSources.find((source) => source.addonId === selectedInstance?.addon_id)
+
+  const openSpectator = (source: MachineStreamSource, opener: HTMLButtonElement) => {
+    spectatorOpener.current = opener
+    setSpectator(source)
+    spectatorPanel.current?.focus()
+  }
+
+  const closeSpectator = () => {
+    setSpectator(null)
+    const opener = spectatorOpener.current
+    if (opener?.isConnected) opener.focus()
+    else spectatorPanel.current?.focus()
+    spectatorOpener.current = null
+  }
+
   const leftPane = html`
     <div style=${{ padding: 'var(--sp-3)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', minWidth: 0 }}>
       <div class="wka-h">
@@ -499,6 +521,26 @@ export function AddonsTab(props: WorkspaceViewProps) {
           <${RefreshButton} onRefresh=${() => loadAddons('manual')} />
         </div>
       </div>
+
+      <section class="wka-card" aria-label="Machine 스트림" tabIndex=${-1} ref=${spectatorPanel}>
+        <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
+          <h3>Machine 스트림</h3>
+          <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+            <div role="group" aria-label="출력 소스" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+              ${machineStreamSources.map((source) => html`
+                <button key=${source.id} type="button" class="btn-ghost" aria-pressed=${spectator === source}
+                  onClick=${(event: MouseEvent) => {
+                    if (spectator === null) spectatorOpener.current = event.currentTarget as HTMLButtonElement
+                    setSpectator(source)
+                  }}>${source.label}</button>
+              `)}
+            </div>
+            ${spectator !== null && html`<button type="button" class="btn-ghost" onClick=${closeSpectator}>관전 닫기</button>`}
+            <a class="btn-ghost" href="/play" target="_blank" rel="noopener noreferrer">게임룸</a>
+          </div>
+        </div>
+        ${spectator !== null && html`<${MachineSpectator} key=${epoch + ':' + spectator.id} source=${spectator} epoch=${epoch} />`}
+      </section>
 
       ${addonsObs.kind === 'failed'
         ? html`<div class="ap-error" role="alert">Lane-Addons 조회 실패: ${addonsObs.error.message}</div>`
@@ -548,9 +590,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
 
       ${selectedInstance && html`
         <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', background: 'var(--bg-2)' }}>
-          <div class="wka-h">
+          <div class="wka-h" style=${{ flexWrap: 'wrap' }}>
             <h3>${selectedInstance.title} 제어</h3>
-            <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+            <div style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
+              ${selectedSource && html`
+                <button type="button" class="btn-ghost" onClick=${(event: MouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
+              `}
               <button type="button" class="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>
               <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleDetach(selectedInstance.instance_id)}>Detach</button>
             </div>

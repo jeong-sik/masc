@@ -4815,25 +4815,146 @@ let test_pillar2_scroll_bounds_all_surfaces () =
              ~client_id:"ego-client-00" many_tabs;
     }
   in
-  let opens_dos_screen ~epoch cmds =
+  let requests_machine ~epoch ~source cmds =
     has_cmd
       (function
-        | Cmd.Open_dos_screen { epoch = requested } -> Epoch.equal epoch requested
+        | Cmd.Sync_streams { epoch = requested; streams } ->
+            Epoch.equal epoch requested
+            && List.exists
+                 (function
+                   | Subscriptions.Stream_machine subscription ->
+                       subscription.source = source
+                   | (Subscriptions.Stream_observer | Subscriptions.Stream_fleet
+                     | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series
+                     | Subscriptions.Stream_logs _) -> false)
+                 streams
         | _ -> false)
       cmds
   in
-  let enter_opens_dos_screen (model : Model.t) =
-    let _, cmds = step model (mk_key Keymap.Input.Enter) in
-    opens_dos_screen ~epoch:model.epoch cmds
+  let machine_for model =
+    Option.map
+      (fun (view : Runtime_store.machine_view) -> view.subscription.source)
+      (Model.active_machine_view model)
   in
-  Alcotest.(check bool) "Enter opens the selected live DOS screen" true
-    (enter_opens_dos_screen m_ab_base);
-  let _, unfocused_cmds =
+  let enter_opens_dos_screen (model : Model.t) =
+    let opened, _ = step model (mk_key Keymap.Input.Enter) in
+    machine_for opened = Some Wire_machine_stream.Dos
+  in
+  let opened, subscribe = step m_ab_base (mk_key Keymap.Input.Enter) in
+  Alcotest.(check bool) "Enter opens the selected live DOS subscription" true
+    (requests_machine ~epoch:m_ab_base.epoch ~source:Wire_machine_stream.Dos subscribe);
+  let original_view =
+    match Model.active_machine_view opened with
+    | Some view -> view
+    | None -> Alcotest.fail "the selected live DOS stream did not open"
+  in
+  let publish ~epoch ~subscription model publication =
+    Update.step ~now:t0 model
+      (Msg.Sse_event { epoch; event = Msg.Sse_machine_publication (subscription, publication) })
+    |> fst
+  in
+  let receive model publication =
+    publish ~epoch:model.Model.epoch ~subscription:original_view.subscription model publication
+  in
+  let image change_count rgba =
+    Wire_machine_stream.Frame
+      { change_count; incarnation = "worker"; pixels = { width = 1; height = 1; rgba } }
+  in
+  let latest =
+    receive opened (image 1 (Bytes.of_string "\255\000\000\255"))
+    |> fun model -> receive model (image 2 (Bytes.of_string "\000\255\000\255"))
+  in
+  Alcotest.(check (option int)) "successive publications replace the currently viewed frame" (Some 2)
+    (match Model.active_machine_view latest with
+    | Some { publication = Some (Wire_machine_stream.Frame { change_count; _ }); _ } ->
+        Some change_count
+    | Some _ | None -> None);
+  let unavailable = receive latest Wire_machine_stream.Unavailable in
+  Alcotest.(check bool) "unavailable clears the previously visible frame" true
+    (match Model.active_machine_view unavailable with
+    | Some { publication = Some Wire_machine_stream.Unavailable; _ } -> true
+    | Some _ | None -> false);
+  let refuse status model =
+    Update.step ~now:t0 model
+      (Msg.Sse_freshness
+         {
+           epoch = model.Model.epoch;
+           stream = Subscriptions.Stream_machine original_view.subscription;
+           freshness =
+             Health.Reconnecting
+               { last_live_ns = None; attempt = 1; reason = Health.Http_status status };
+         })
+  in
+  let sent_auth_probe =
+    has_cmd (function Cmd.Http_get { req = Cmd.Get_dashboard_shell; _ } -> true | _ -> false)
+  in
+  List.iter
+    (fun status ->
+      let denied, recheck = refuse status latest in
+      Alcotest.(check bool)
+        (Printf.sprintf "machine %d leaves the session to the canonical auth probe" status)
+        true
+        (Rbac.equal_auth_session latest.auth_session denied.auth_session
+         && sent_auth_probe recheck);
+      Alcotest.(check bool)
+        (Printf.sprintf "machine %d clears the visible frame" status)
+        true
+        (match Model.active_machine_view denied with
+        | Some { publication = Some Wire_machine_stream.Unavailable; _ } -> true
+        | Some _ | None -> false))
+    [ 401; 403 ];
+  let scope_refused, scope_cmds = refuse 409 latest in
+  Alcotest.(check bool) "machine instance refusal is local to the stream" true
+    (Rbac.equal_auth_session latest.auth_session scope_refused.auth_session
+     && not (sent_auth_probe scope_cmds)
+     && match Model.active_machine_view scope_refused with
+        | Some { publication = Some Wire_machine_stream.Unavailable; _ } -> true
+        | Some _ | None -> false);
+  let closed, unsubscribe = step latest (mk_key Keymap.Input.Escape) in
+  Alcotest.(check bool) "Escape unsubscribes and keeps the selected add-on" true
+    (Option.is_none (Model.active_machine_view closed)
+     && Int.equal closed.runtime.addon_selected_index m_ab_base.runtime.addon_selected_index
+     && has_cmd
+          (function
+            | Cmd.Sync_streams { streams; _ } ->
+                Subscriptions.equal_plan [Subscriptions.Stream_observer; Subscriptions.Stream_fleet] streams
+            | _ -> false)
+          unsubscribe);
+  let reopened, _ = step closed (mk_key Keymap.Input.Enter) in
+  let delayed = receive reopened (image 3 (Bytes.of_string "\255\000\000\255")) in
+  Alcotest.(check bool) "reopening a machine rejects queued frames from its closed subscription" true
+    (match Model.active_machine_view delayed with
+    | Some { publication = None; _ } -> true
+    | Some _ | None -> false);
+  let delayed_denial, stale_recheck = refuse 401 reopened in
+  Alcotest.(check bool) "a closed machine subscription cannot invalidate the reopened view"
+    true
+    (Rbac.equal_auth_session reopened.auth_session delayed_denial.auth_session
+     && not (sent_auth_probe stale_recheck)
+     && match Model.active_machine_view delayed_denial with
+        | Some { publication = None; _ } -> true
+        | Some _ | None -> false);
+  let unfocused, _ =
     Update_nav.dive_selected
       { m_ab_base with nav = { m_ab_base.nav with filter_focused = true } }
   in
-  Alcotest.(check bool) "Enter's action requires focus on the Addons pane" false
-    (opens_dos_screen ~epoch:m_ab_base.epoch unfocused_cmds);
+  Alcotest.(check bool) "Enter's action requires focus on the Addons pane" true
+    (Option.is_none (machine_for unfocused));
+  let msx_addons =
+    {
+      many_addons with
+      instances =
+        List.map
+          (fun (addon : Wire_runtime.addon_instance) ->
+            if String.equal addon.addon_id "dos-machine" then { addon with addon_id = "msx-machine" }
+            else addon)
+          many_addons.instances;
+    }
+  in
+  let msx_base = { m_ab_base with runtime = Runtime_store.apply_lane_addons ~observed_at:t0 msx_addons m_ab_base.runtime } in
+  let _, msx_subscribe = step msx_base (mk_key Keymap.Input.Enter) in
+  Alcotest.(check bool) "Enter uses the same subscription for the selected live MSX source" true
+    (requests_machine ~epoch:msx_base.epoch ~source:Wire_machine_stream.Msx msx_subscribe);
   let retained_addons =
     {
       many_addons with
@@ -6039,7 +6160,7 @@ let enter_hint_name = function
   | Update_nav.Enter_hint_memory_reading -> "memory reading"
   | Update_nav.Enter_hint_edit_field -> "edit field"
   | Update_nav.Enter_hint_confirm_field -> "confirm field"
-  | Update_nav.Enter_hint_dos_screen -> "DOS screen"
+  | Update_nav.Enter_hint_machine_stream -> "Watch stream"
 
 let test_enter_hint_follows_enter_plan () =
   let m_base = populated_model ~cols:140 ~rows:40 ~lang:Say.Lang_en () in

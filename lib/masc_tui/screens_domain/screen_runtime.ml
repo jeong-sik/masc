@@ -7673,6 +7673,42 @@ let render_addons_browser ~(model : Model.t) ~cache ~(rect : Rect.t)
   end
   end
 
+let render_machine_stream ~(model : Model.t) ~(view : Runtime_store.machine_view)
+    ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp grid =
+  let lang = model.lang in
+  let status, tone =
+    match model.freshness.view_stream, view.publication with
+    | Some (Health.Disconnected { reason; _ }), _ when reason = Health.Http_status 409 ->
+        (Say.make ~ko:"스트림을 다시 열어 주세요" ~en:"Reopen the stream", Theme.Status_attention)
+    | Some (Health.Reconnecting _ | Health.Disconnected _ | Health.Workspace_mismatch _), _ ->
+        (Say.make ~ko:"연결 끊김" ~en:"Disconnected", Theme.Status_attention)
+    | Some (Health.Stale _), _ ->
+        (Say.make ~ko:"연결 지연" ~en:"Connection stalled", Theme.Status_attention)
+    | (None | Some (Health.Connecting | Health.Live _)), Some Wire_machine_stream.Unavailable ->
+        (Say.make ~ko:"화면을 받을 수 없음" ~en:"Stream unavailable", Theme.Status_attention)
+    | (None | Some (Health.Connecting | Health.Live _)), Some Wire_machine_stream.No_machine ->
+        (Say.make ~ko:"실행 중인 머신 없음" ~en:"No machine running", Theme.Status_historical)
+    | (None | Some (Health.Connecting | Health.Live _)), Some (Wire_machine_stream.Frame _) ->
+        (Say.make ~ko:"실시간" ~en:"Live", Theme.Status_ok)
+    | (None | Some (Health.Connecting | Health.Live _)), None ->
+        (Say.make ~ko:"프레임 대기 중" ~en:"Waiting for frames", Theme.Status_historical)
+  in
+  let source = Wire_machine_stream.label view.subscription.source in
+  let card =
+    Card.draw ~cache grid ~rect ~theme
+      (H.card_spec ~focused:true
+         ~subtitle:source
+         ~hotkey:(Say.resolve lang (Say.make ~ko:"[Esc] 돌아가기" ~en:"[Esc] Back"))
+         ~badge:(H.make_badge ~tone (Say.resolve lang status))
+         (Say.resolve lang (Say.make ~ko:"머신 스트림" ~en:"Machine Stream")))
+  in
+  let content = H.pad_content ~bp card in
+  match view.publication with
+  | Some (Wire_machine_stream.Frame { pixels; _ }) ->
+      Halfblock.draw_rgba grid ~rect:content pixels
+  | Some (Wire_machine_stream.No_machine | Wire_machine_stream.Unavailable) | None ->
+      H.draw_empty_notice ~grid ~rect:content ~theme (Say.resolve lang status)
+
 (* --- 8. Top-Level Runtime Workspace Entry & Tool Detail Dive --- *)
 
 let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
@@ -7702,7 +7738,9 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         | Nav.Runtime_connectors ->
             render_connectors ~model ~cache ~rect:body ~theme ~bp grid
         | Nav.Runtime_addons_browser ->
-            render_addons_browser ~model ~cache ~rect:body ~theme ~bp grid)
+            match Model.active_machine_view model with
+            | Some view -> render_machine_stream ~model ~view ~cache ~rect:body ~theme ~bp grid
+            | None -> render_addons_browser ~model ~cache ~rect:body ~theme ~bp grid)
 
 let render_inspector
     ~(target : [ `Tool of string | `Skill of string | `Exact_run of string ])

@@ -950,6 +950,8 @@ type sse_event =
   | Sse_log_frame of Wire_infra.system_log_frame
   | Sse_models_metrics_snapshot of Wire_runtime.models_metrics_snapshot
   | Sse_tool_series of Wire_runtime.tool_series_summary
+  | Sse_machine_publication of
+      Wire_machine_stream.subscription * Wire_machine_stream.publication
 
 type voice_event =
   | Voice_started

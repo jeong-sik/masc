@@ -2617,6 +2617,18 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
     | Some act when List.exists (Keymap.equal_action act) micro_allowed ->
         Update_actions.execute_action ~now m act
     | Some _ | None -> (m, [])
+  else if Option.is_some (Model.active_machine_view m) then
+    if is_plain_escape then
+      ({ m with runtime = Runtime_store.close_machine_view ~restore_selection:true m.runtime }, [])
+    else
+      let allowed =
+        [ Keymap.Quit_app; Keymap.Sub_tab Prev; Keymap.Sub_tab Next ]
+        @ List.map (fun workspace -> Keymap.Switch_workspace workspace) Nav.all_workspaces
+      in
+      (match Keymap.dispatch ~scope_chain:[ Keymap.Unfocused_nav; Keymap.Global ] norm with
+      | Some action when List.exists (Keymap.equal_action action) allowed ->
+          Update_actions.execute_action ~now m action
+      | Some _ | None -> (m, []))
   else
     match m.nav.overlay with
     | Some (Nav.System_gate Nav.Micro_viewport) -> (
@@ -4231,6 +4243,8 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                         else dispatch_contextual_hotkey ~now m norm))
 
 let apply_paste ~now (m : Model.t) text =
+  if Option.is_some (Model.active_machine_view m) then (m, [])
+  else
   if
     String.equal text ""
     || Model.is_too_small_viewport m.viewport
@@ -4479,6 +4493,7 @@ let apply_paste ~now (m : Model.t) text =
               ({ m with drafts }, [])
 
 let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
+  let machine_view_active = Option.is_some (Model.active_machine_view m) in
   let m =
     let m =
       if m.account.clear_token_armed then
@@ -4644,6 +4659,15 @@ let apply_mouse ~now (m : Model.t) (ev : Keymap.Input.mouse_event) =
                   | Some _ | None -> (m, [])
     in
     match ev with
+    | (Keymap.Input.Left_press { col; row } | Keymap.Input.Wheel { col; row; _ })
+      when machine_view_active
+           && not
+                (Option.fold ~none:false
+                   ~some:(fun r -> Rect.contains r ~x:(col - 1) ~y:(row - 1))
+                   (Model.sidebar_rect m)) ->
+        (m, [])
+    | (Keymap.Input.Left_drag _ | Keymap.Input.Left_release _) when machine_view_active ->
+        (m, [])
     | Keymap.Input.Wheel { dir; col; row } -> (
         let m = m |> Model.disarm_keeper_stop |> Model.clear_mouse_selection in
         let gx = col - 1 in

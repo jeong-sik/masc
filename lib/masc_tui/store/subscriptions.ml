@@ -1,4 +1,5 @@
 open Masc_tui_core
+open Masc_tui_protocol
 
 type stream_id =
   | Stream_observer
@@ -6,6 +7,7 @@ type stream_id =
   | Stream_model_metrics
   | Stream_tool_metrics_series
   | Stream_logs of { since_seq : int option }
+  | Stream_machine of Wire_machine_stream.subscription
 
 let max_persistent_streams = 2
 let max_view_scoped_streams = 1
@@ -13,9 +15,11 @@ let max_streams = max_persistent_streams + max_view_scoped_streams
 
 let is_persistent = function
   | Stream_observer | Stream_fleet -> true
-  | Stream_model_metrics | Stream_tool_metrics_series | Stream_logs _ -> false
+  | Stream_model_metrics | Stream_tool_metrics_series | Stream_logs _
+  | Stream_machine _ -> false
 
 let route_access_of_stream_id = function
+  | Stream_machine _ -> Rbac.Machine_play
   | Stream_observer
   | Stream_fleet
   | Stream_model_metrics
@@ -32,55 +36,46 @@ let equal_stream_id a b =
       true
   | Stream_logs x, Stream_logs y ->
       Option.equal Int.equal x.since_seq y.since_seq
+  | Stream_machine x, Stream_machine y -> Wire_machine_stream.equal_subscription x y
   | ( Stream_observer
     , ( Stream_fleet
       | Stream_model_metrics
       | Stream_tool_metrics_series
-      | Stream_logs _ ) )
+      | Stream_logs _
+      | Stream_machine _ ) )
   | ( Stream_fleet
     , ( Stream_observer
       | Stream_model_metrics
       | Stream_tool_metrics_series
-      | Stream_logs _ ) )
+      | Stream_logs _
+      | Stream_machine _ ) )
   | ( Stream_model_metrics
-    , (Stream_observer | Stream_fleet | Stream_tool_metrics_series | Stream_logs _) )
+    , (Stream_observer | Stream_fleet | Stream_tool_metrics_series | Stream_logs _
+      | Stream_machine _) )
   | ( Stream_tool_metrics_series
-    , (Stream_observer | Stream_fleet | Stream_model_metrics | Stream_logs _) )
+    , (Stream_observer | Stream_fleet | Stream_model_metrics | Stream_logs _
+      | Stream_machine _) )
   | ( Stream_logs _
     , ( Stream_observer
       | Stream_fleet
       | Stream_model_metrics
-      | Stream_tool_metrics_series ) ) ->
+      | Stream_tool_metrics_series
+      | Stream_machine _ ) )
+  | ( Stream_machine _
+    , ( Stream_observer
+      | Stream_fleet
+      | Stream_model_metrics
+      | Stream_tool_metrics_series
+      | Stream_logs _ ) ) ->
       false
 
 let equal_stream_kind a b =
   match a, b with
-  | Stream_observer, Stream_observer
-  | Stream_fleet, Stream_fleet
-  | Stream_model_metrics, Stream_model_metrics
-  | Stream_tool_metrics_series, Stream_tool_metrics_series
   | Stream_logs _, Stream_logs _ ->
       true
-  | ( Stream_observer
-    , ( Stream_fleet
-      | Stream_model_metrics
-      | Stream_tool_metrics_series
-      | Stream_logs _ ) )
-  | ( Stream_fleet
-    , ( Stream_observer
-      | Stream_model_metrics
-      | Stream_tool_metrics_series
-      | Stream_logs _ ) )
-  | ( Stream_model_metrics
-    , (Stream_observer | Stream_fleet | Stream_tool_metrics_series | Stream_logs _) )
-  | ( Stream_tool_metrics_series
-    , (Stream_observer | Stream_fleet | Stream_model_metrics | Stream_logs _) )
-  | ( Stream_logs _
-    , ( Stream_observer
-      | Stream_fleet
-      | Stream_model_metrics
-      | Stream_tool_metrics_series ) ) ->
-      false
+  | (Stream_observer | Stream_fleet | Stream_model_metrics | Stream_tool_metrics_series
+    | Stream_logs _ | Stream_machine _), _ ->
+      equal_stream_id a b
 
 let equal_plan a b = List.equal equal_stream_kind a b
 
@@ -121,9 +116,12 @@ let view_scoped_stream (m : Model.t) : stream_id option =
           | Nav.Runtime_quotas_credits
           | Nav.Runtime_failover_lanes
           | Nav.Runtime_fusion
-          | Nav.Runtime_connectors
-          | Nav.Runtime_addons_browser ->
+          | Nav.Runtime_connectors ->
               None
+          | Nav.Runtime_addons_browser ->
+              Option.map
+                (fun (view : Runtime_store.machine_view) -> Stream_machine view.subscription)
+                (Model.active_machine_view m)
           | Nav.Runtime_efficiency_spend -> Some Stream_model_metrics
           | Nav.Runtime_tools_usage -> Some Stream_tool_metrics_series)
       | Nav.Infra -> (

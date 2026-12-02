@@ -306,14 +306,22 @@ type live_frame = {
   identity : string;
   zstd : encoded Eio.Lazy.t;
   gzip : encoded Eio.Lazy.t;
+  stream_event : string Eio.Lazy.t;
 }
 
 (* What a live read found, before any HTTP encoding: a small answer, or the
    complete frame of the current observation. *)
 type live_read =
-  | Live_answer of Yojson.Safe.t
+  | Live_no_worker
+  | Live_no_screen of Yojson.Safe.t
+  | Live_unchanged of Yojson.Safe.t
+  | Live_superseded
   | Live_full of { blob : Lane_addon_types.evidence; blob_bytes : int; screen : Yojson.Safe.t;
+                   mark : since;
                    fields : (string * Yojson.Safe.t) list; observation_seq : int; refreshing : bool }
+
+let no_worker_message = "No attached shared machine worker is available"
+let superseded_message = "machine observation changed while reading its screen"
 
 let observed_fields fields ~observation_seq ~refreshing =
   fields @ [ "observation_seq", `Int observation_seq; "refreshing", `Bool refreshing ]
@@ -348,13 +356,18 @@ let encode_lazily identity encoding =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       Http_response_payload.compress_encoded_body encoding identity))
 
+let stream_event_type = "machine_frame"
+
 let build_frame ~fields ~observation_seq ~refreshing =
   let identity, etag = Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
     let identity = Yojson.Safe.to_string (`Assoc (observed_fields fields ~observation_seq ~refreshing)) in
     identity, Http.Response.weak_etag_value identity) in
   { etag; identity
   ; zstd = encode_lazily identity Http_response_payload.Prefer_zstd
-  ; gzip = encode_lazily identity Http_response_payload.Prefer_gzip }
+  ; gzip = encode_lazily identity Http_response_payload.Prefer_gzip
+  ; stream_event = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
+      Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
+        Sse_wire.format_event ~event_type:stream_event_type identity)) }
 
 let live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing =
   let wanted = (observation_seq, refreshing) in
@@ -383,7 +396,7 @@ let live_read ~config source ~since =
     ~access:Lane_addon_sources.Unauthenticated ~name
     |> Result.map_error Lane_addon_runtime.export_refusal_message in
   match snapshot with
-  | None -> Error "No attached shared machine worker is available"
+  | None -> Ok Live_no_worker
   | Some snapshot ->
       let references = List.filter_map (fun (row : Lane_addon_types.row) ->
         Option.map (fun value -> row.evidence,value) (List.assoc_opt "machine_live" row.fields)) snapshot.output.rows in
@@ -414,17 +427,16 @@ let live_read ~config source ~since =
       let* current = Lane_addon_runtime.observation_for_export ~config
         ~access:Lane_addon_sources.Unauthenticated ~name
         |> Result.map_error Lane_addon_runtime.export_refusal_message in
-      let* refreshing = match current with
-        | Some current when current.instance_id = snapshot.instance_id
-            && current.observation_seq = snapshot.observation_seq ->
-            Ok (snapshot.refreshing || current.refreshing)
-        | _ -> Error "machine observation changed while reading its screen" in
-      let observed fields = Live_answer (`Assoc (observed_fields fields
-        ~observation_seq:snapshot.observation_seq ~refreshing)) in
+      (match current with
+       | Some current when current.instance_id = snapshot.instance_id
+                           && current.observation_seq = snapshot.observation_seq ->
+      let refreshing = snapshot.refreshing || current.refreshing in
+      let observed fields = `Assoc (observed_fields fields
+        ~observation_seq:snapshot.observation_seq ~refreshing) in
       (match screen with
        | `Assoc fields when List.assoc_opt "source_kind" fields = Some (`String (screen_source_kind source)) ->
            (match List.assoc_opt "state" fields with
-            | Some (`String "no_machine") -> Ok (observed fields)
+            | Some (`String "no_machine") -> Ok (Live_no_screen (observed fields))
             | Some (`String "changed") ->
                 (match List.assoc_opt "change_count" fields, List.assoc_opt "incarnation" fields,
                        List.assoc_opt "screen" fields with
@@ -435,21 +447,47 @@ let live_read ~config source ~since =
                        else Machine_live_publication.Stable {count;incarnation} in
                      (match answer_from_publication source ~since publication with
                       | Needs_locked_read ->
-                          Ok (Live_full { blob; blob_bytes; screen; fields;
+                          Ok (Live_full { blob; blob_bytes; screen; fields; mark = {count; incarnation};
                                           observation_seq = snapshot.observation_seq; refreshing })
                       | Answered (`Assoc unchanged) ->
-                          Ok (observed (unchanged @ (match List.assoc_opt "activity" fields with
-                            | None -> [] | Some activity -> ["activity",activity])))
-                      | Answered json -> Ok (Live_answer json))
+                          Ok (Live_unchanged (observed (unchanged @ (match List.assoc_opt "activity" fields with
+                            | None -> [] | Some activity -> ["activity",activity]))))
+                      | Answered json -> Ok (Live_unchanged json))
                  | _ -> Error "invalid worker machine screen snapshot")
             | _ -> Error "worker observation must contain a complete machine screen")
        | _ -> Error "worker observation does not provide one matching machine screen")
+       | Some _ | None -> Ok Live_superseded)
 
 let live_json ~config source ~since =
+  Result.bind
+    (live_read ~config source ~since)
+    (function
+    | Live_no_worker -> Error no_worker_message
+    | Live_superseded -> Error superseded_message
+    | Live_no_screen json | Live_unchanged json -> Ok json
+    | Live_full { fields; observation_seq; refreshing; _ } ->
+        Ok (`Assoc (observed_fields fields ~observation_seq ~refreshing)))
+
+type stream_sample =
+  | No_machine of string
+  | Unchanged
+  | Superseded
+  | Frame of { mark : since; event : string }
+
+let stream_sample ~config source ~since =
+  let event json = No_machine (Sse_wire.format_event_yojson ~event_type:stream_event_type json) in
   Result.map (function
-    | Live_answer json -> json
-    | Live_full { fields; observation_seq; refreshing; blob = _; blob_bytes = _; screen = _ } ->
-        `Assoc (observed_fields fields ~observation_seq ~refreshing))
+    | Live_no_worker -> event (no_machine_json source)
+    | Live_no_screen json -> event json
+    | Live_unchanged _ -> Unchanged
+    | Live_superseded -> Superseded
+    (* A worker that is running may still be publishing the previous completed
+       frame. Its existing mark already names the bytes seen by this viewer. *)
+    | Live_full { mark; _ } when since = Some mark -> Unchanged
+    | Live_full { blob; blob_bytes; screen; fields; mark; observation_seq; refreshing } ->
+        let key = (Workspace.masc_dir config, source) in
+        let frame = live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing in
+        Frame { mark; event = Eio.Lazy.force frame.stream_event })
     (live_read ~config source ~since)
 
 (* An invited Player holds CanPlayMachine and no CanReadState: it watches
@@ -500,12 +538,16 @@ let get_live = (fun state request reqd ->
     | Error detail -> respond request reqd (Error detail)
     | Ok (source, since) ->
         (match live_read ~config:(Mcp_server.workspace_config state) source ~since with
-         | Ok (Live_answer json) -> Http.Response.json_value_on_cpu ~compress:true ~request
+         | Ok (Live_no_screen json | Live_unchanged json) -> Http.Response.json_value_on_cpu ~compress:true ~request
              ~extra_headers:(Server_auth.admitted_cors_headers request) json reqd
-         | Ok (Live_full { blob; blob_bytes; screen; fields; observation_seq; refreshing }) ->
+         | Ok (Live_full { blob; blob_bytes; screen; fields; observation_seq; refreshing; mark = _ }) ->
              let key = (Workspace.masc_dir (Mcp_server.workspace_config state), source) in
              respond_live_frame request reqd
                (live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing)
+         | Ok Live_no_worker -> respond_json_value_with_cors ~status:`Service_unavailable request reqd
+             (Server_refusal.json ~code:"machine_observation_unavailable" no_worker_message)
+         | Ok Live_superseded -> respond_json_value_with_cors ~status:`Service_unavailable request reqd
+             (Server_refusal.json ~code:"machine_observation_unavailable" superseded_message)
          | Error detail -> respond_json_value_with_cors ~status:`Service_unavailable request reqd
              (Server_refusal.json ~code:"machine_observation_unavailable" detail)))
 

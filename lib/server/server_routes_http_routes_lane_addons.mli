@@ -74,6 +74,22 @@ val live_json : config:Workspace.config -> Machine_lane.t -> since:since option 
     No attached shared worker returns [Error]; an attached worker may publish
     a successful [no_machine] observation when no program is loaded. *)
 
+type stream_sample =
+  | No_machine of string
+  | Unchanged
+  | Superseded
+  | Frame of { mark : since; event : string }
+
+val stream_sample :
+  config:Workspace.config -> Machine_lane.t -> since:since option ->
+  (stream_sample, string) result
+(** The latest completed observation as an SSE [machine_frame] event, sharing
+    the live read's cache and authorization-independent publication boundary.
+    No attached worker or an unloaded machine yields [No_machine]. [since]
+    identifies the last frame delivered, and [None] requests the latest frame
+    even if it was seen on another connection. [Superseded] means a different
+    observation became current during the read and should be sampled again. *)
+
 val query_fields : Httpun.Request.t -> (string * string) list
 (** Preserve repeated query values so both transports reject duplicates. *)
 

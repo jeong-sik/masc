@@ -81,6 +81,12 @@ type tool_domain_group = {
   total_calls : int;
 }
 
+type machine_view = {
+  subscription : Wire_machine_stream.subscription;
+  instance_id : string;
+  publication : Wire_machine_stream.publication option;
+}
+
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_runtime.provider_usage_windows Observed.t;
@@ -182,6 +188,8 @@ type t = {
   browser_lane : Wire_runtime.browser_lane_status Observed.t;
   browser_tabs : Wire_runtime.browser_tabs_response Observed.t String_map.t;
   lane_addons : Wire_runtime.lane_addons_snapshot Observed.t;
+  machine_view : machine_view option;
+  next_machine_view_id : int;
   lane_addon_asks : Wire_runtime.lane_addon_ask_row list Observed.t;
   addon_catalog_mode : bool;
   addon_package_catalog : Wire_runtime.addon_package_catalog Observed.t;
@@ -394,6 +402,8 @@ let empty =
     browser_lane = Observed.unreported;
     browser_tabs = String_map.empty;
     lane_addons = Observed.unreported;
+    machine_view = None;
+    next_machine_view_id = 0;
     lane_addon_asks = Observed.unreported;
     addon_catalog_mode = false;
     addon_package_catalog = Observed.unreported;
@@ -2104,15 +2114,44 @@ let selected_addon_instance t =
   let items = filtered_addon_instances t in
   List.nth_opt items (clamp_index (List.length items) t.addon_selected_index)
 
-let selected_live_dos_screen t =
+let selected_live_machine t =
   match selected_addon_instance t with
-  | None -> false
-  | Some inst ->
-      Wire_runtime.is_dos_machine_addon inst
-      && (match inst.runtime_presence, inst.phase with
-          | Addon_live, (Addon_attached | Addon_observing) -> true
-          | Addon_live, (Addon_detaching | Addon_detached | Addon_failed | Addon_phase_other _)
-          | Addon_retained, _ -> false)
+  | Some inst -> (
+      match inst.runtime_presence, inst.phase with
+      | Addon_live, (Addon_attached | Addon_observing) ->
+          Option.map
+            (fun source -> (source, inst.instance_id))
+            (Wire_machine_stream.source_of_addon_id inst.addon_id)
+      | Addon_live, (Addon_detaching | Addon_detached | Addon_failed | Addon_phase_other _)
+      | Addon_retained, _ -> None)
+  | None -> None
+
+let open_machine_view ~instance_id source t =
+  let subscription = { Wire_machine_stream.source; id = t.next_machine_view_id } in
+  {
+    t with
+    machine_view = Some { subscription; instance_id; publication = None };
+    next_machine_view_id = t.next_machine_view_id + 1;
+  }
+
+let close_machine_view ?(restore_selection = false) t =
+  match t.machine_view with
+  | Some view when restore_selection ->
+      let addon_selected_index =
+        filtered_addon_instances t
+        |> List.find_index (fun (row : Wire_runtime.addon_instance) ->
+               String.equal row.instance_id view.instance_id)
+        |> Option.value ~default:t.addon_selected_index
+      in
+      { t with machine_view = None; addon_selected_index }
+  | Some _ -> { t with machine_view = None }
+  | None -> t
+
+let apply_machine_publication ~subscription publication t =
+  match t.machine_view with
+  | Some view when Wire_machine_stream.equal_subscription subscription view.subscription ->
+      { t with machine_view = Some { view with publication = Some publication } }
+  | Some _ | None -> t
 
 let filtered_browser_clients t =
   let items =

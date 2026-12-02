@@ -69,6 +69,9 @@ val build_headers :
     [X-Masc-Expected-Instance], [X-Masc-Expected-Workspace], and
     [Authorization: Bearer ...] when configured on [endpoint]. *)
 
+val single_response_token : name:string -> (string * string) list -> string option
+(** Require exactly one occurrence of the named header with an HTTP token value. *)
+
 val classify_response :
   endpoint -> status:int -> body:string -> (string, http_error) result
 (** Map HTTP status + body into [Ok body], [Error (Workspace_mismatch ...)] on

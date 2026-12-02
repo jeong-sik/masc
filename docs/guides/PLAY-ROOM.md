@@ -5,16 +5,25 @@ conversation per workspace. Each message names MSX or DOS, and both machines
 share the same history. Sending a room message never advances either machine
 and does not take the DOS controller.
 
-In the TUI, open Collab with `&` or `:go Collab`, then watch MSX (`m`) or DOS
-(`d`). The same spectator window shows game pixels, joined participants and
-public conversation. `F4` switches the viewed machine without leaving the room.
-`Tab` focuses conversation; Enter sends, Escape or Tab returns to observation.
-While conversation is focused, game keys, checkpoints and paste belong only to
-the conversation. Page Up/Down scroll the visible page; Home reads older history,
-End returns to the latest page. Closing and reopening retains an unsent draft and
-an uncertain send's receipt. A confirmed different workspace never inherits them.
-Wide terminals place conversation on the right; narrow terminals stack it under
-the picture. A viewport smaller than 20 columns or 8 rows cannot submit chat.
+In Dashboard, open **Runtime → Add-ons → Machine 스트림** and choose **DOS** or
+**MSX** as the output source. You can also select the existing DOS or
+MSX machine in the Add-ons list and choose **실시간 관전** from its controls.
+In the TUI, open **Runtime → Addons & Browser**, select the live DOS or MSX
+machine, and press Enter. Press Escape to return to the selected add-on.
+
+Both viewers use `GET /api/v1/machines/stream?machine=dos|msx` with a
+`CanPlayMachine` bearer. The stream sends the latest published frame when
+it opens and sends new frames as the worker publishes them. Opening or
+reconnecting a viewer leaves the machine clock and game controls alone.
+The viewers close their stream when you leave the screen.
+
+For the room conversation, open a Play invite issued by an operator.
+**게임룸** opens the room page.
+
+Operators with an administrator bearer can list and issue invitations at
+`/api/v1/play/invites`. Send the link returned by the issue request to the
+intended guest. The list shows issued invitations and expiry, and the issue
+response is the only response that includes the link.
 
 Play links show the same room next to the game on wide screens and below it on
 phones. The game selector switches DOS/MSX observation. DOS controls are enabled

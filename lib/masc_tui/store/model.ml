@@ -1022,9 +1022,17 @@ let fast_approval_entry_access (e : Attention.entry) =
       Rbac.Admin_only
 
 let fast_approval_strip_item m =
+  let on_work_inbox =
+    Nav.equal_workspace m.nav.workspace Nav.Work
+    && Nav.equal_work_tab m.work.active_tab Nav.Work_inbox
+  in
   if
     is_too_small_viewport m.viewport
     || equal_breakpoint m.breakpoint Micro
+    || (on_work_inbox
+        && not
+             (Work_store.equal_inbox_subview m.work.inbox_subview
+                Work_store.Inbox_queue))
   then
     None
   else
@@ -1044,11 +1052,7 @@ let fast_approval_strip_item m =
           | Nav.Ask_answer
           | Nav.Help )
       | None ->
-          if
-            Option.is_none m.nav.inspector
-            && Nav.equal_workspace m.nav.workspace Nav.Work
-            && Nav.equal_work_tab m.work.active_tab Nav.Work_inbox
-          then
+          if Option.is_none m.nav.inspector && on_work_inbox then
             match
               Attention.current_filtered_item ~query:m.work.filter_query
                 m.attention

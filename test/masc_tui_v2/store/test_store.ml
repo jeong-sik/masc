@@ -7212,7 +7212,27 @@ let test_p1_work_inbox_ask_approval_sync () =
     (Some "tool:ap-2") shown_id;
   let jumped, _ = press selected "J" in
   Alcotest.(check (option string)) "J opens the tool shown in the Inbox strip"
-    shown_id jumped.attention.selected_id
+    shown_id jumped.attention.selected_id;
+  List.iter
+    (fun subview ->
+      let off_queue =
+        { selected with work = Work_store.set_inbox_subview subview selected.work }
+      in
+      Alcotest.(check bool) "Inbox strip is hidden outside Queue" true
+        (Option.is_none (Model.fast_approval_strip_item off_queue));
+      let keepers =
+        { m_local_keepers with
+          work = Work_store.set_inbox_subview subview m_local_keepers.work }
+      in
+      let jumped, _ = press keepers "J" in
+      Alcotest.(check bool) "J reopens the Inbox Queue from Keepers" true
+        (Nav.equal_workspace jumped.nav.workspace Nav.Work
+         && Nav.equal_work_tab jumped.work.active_tab Nav.Work_inbox
+         && Work_store.equal_inbox_subview jumped.work.inbox_subview
+              Work_store.Inbox_queue);
+      Alcotest.(check (option string)) "J selects the held tool in the Queue"
+        (Some "tool:ap-1") jumped.attention.selected_id)
+    [ Work_store.Inbox_rules; Work_store.Inbox_history ]
 
 let test_p1_pulse_collapsed_company_dive_and_scroll () =
   let ks =

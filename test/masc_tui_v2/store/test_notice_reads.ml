@@ -104,6 +104,115 @@ let test_start_up_reads_runtime_resolved_on_every_workspace () =
            (View_fetches.bootstrap_fetches (on_workspace ws))))
     Nav.all_workspaces
 
+(* Layer 2. The server changes the model metrics only on the inputs that also
+   send model_metrics, and its own model metrics stream sends a new value only
+   then. telemetry goes out on every agent-core event, five times as often in
+   the measured minute, and each re-read was 114.7 KB. *)
+let observe topic (m : Model.t) =
+  Update.step ~now:t0 m
+    (Msg.Sse_event
+       {
+         epoch = m.epoch;
+         event =
+           Msg.Sse_observer_delivery
+             {
+               cursor = Some 1;
+               decoded =
+                 Wire_observer.Event
+                   (Wire_observer.Observation_changed
+                      { topic; scope = `Workspace });
+             };
+       })
+
+let models_metrics_reads cmds =
+  List.length
+    (List.filter
+       (function
+         | Cmd.Http_get { req = Cmd.Get_models_metrics _; _ } -> true
+         | _ -> false)
+       (Cmd.flatten cmds))
+
+let reads_efficiency cmds =
+  List.exists
+    (function
+      | Cmd.Http_get { req = Cmd.Get_efficiency _; _ } -> true
+      | _ -> false)
+    (Cmd.flatten cmds)
+
+let no_models_metrics : Wire_runtime.models_metrics_snapshot =
+  {
+    window_minutes = Wire_runtime.models_chart_window_minutes;
+    bucket_minutes = Wire_runtime.models_chart_bucket_minutes;
+    total_entries = 0;
+    total_error_entries = 0;
+    models = [];
+    hourly_buckets = [];
+    fleet_cache_hit_pct = Observed.unreported;
+    fleet_cost_usd = Observed.unreported;
+    fleet_input_tokens = 0;
+    fleet_output_tokens = 0;
+    fleet_cache_read_tokens = 0;
+    fleet_cache_creation_tokens = 0;
+    fleet_tool_calls = 0;
+    fleet_p95_latency_ms = None;
+  }
+
+let with_fresh_models_metrics (m : Model.t) =
+  {
+    m with
+    runtime =
+      Runtime_store.apply_models_metrics ~observed_at:t0 no_models_metrics
+        m.runtime;
+  }
+
+let model_metrics_views = [ Nav.Pulse; Nav.Runtime ]
+
+let test_other_topics_leave_the_model_metrics_alone () =
+  List.iter
+    (fun (name, topic) ->
+      List.iter
+        (fun ws ->
+          let next, cmds =
+            observe topic (with_fresh_models_metrics (on_workspace ws))
+          in
+          let on_ws = name ^ " on " ^ workspace_name ws in
+          Alcotest.(check int)
+            (on_ws ^ " reads no model metrics")
+            0 (models_metrics_reads cmds);
+          Alcotest.(check bool)
+            (on_ws ^ " keeps the model metrics fresh")
+            false
+            (Observed.is_stale next.runtime.models_metrics))
+        model_metrics_views)
+    [
+      ("telemetry", `Telemetry);
+      ("attribution", `Attribution);
+      ("runtime_observables", `Runtime_observables);
+    ]
+
+let test_model_metrics_rereads_them_once () =
+  List.iter
+    (fun ws ->
+      let next, cmds =
+        observe `Model_metrics (with_fresh_models_metrics (on_workspace ws))
+      in
+      let on_ws = "model_metrics on " ^ workspace_name ws in
+      Alcotest.(check int)
+        (on_ws ^ " reads the model metrics once")
+        1 (models_metrics_reads cmds);
+      Alcotest.(check bool)
+        (on_ws ^ " marks them stale until the read settles")
+        true
+        (Observed.is_stale next.runtime.models_metrics))
+    model_metrics_views
+
+(* The efficiency and runtime metrics rules stay as they are; this RFC did not
+   measure which notices change them. *)
+let test_telemetry_on_runtime_still_rereads_efficiency () =
+  let _, cmds = observe `Telemetry (on_workspace Nav.Runtime) in
+  Alcotest.(check bool)
+    "telemetry on Runtime re-reads efficiency" true (reads_efficiency cmds)
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -119,5 +228,16 @@ let () =
           Alcotest.test_case
             "start-up reads runtime/resolved on every workspace" `Quick
             test_start_up_reads_runtime_resolved_on_every_workspace;
+        ] );
+      ( "layer 2: model metrics and model_metrics",
+        [
+          Alcotest.test_case
+            "telemetry, attribution and runtime_observables leave the model \
+             metrics alone"
+            `Quick test_other_topics_leave_the_model_metrics_alone;
+          Alcotest.test_case "model_metrics re-reads the model metrics once"
+            `Quick test_model_metrics_rereads_them_once;
+          Alcotest.test_case "telemetry on Runtime still re-reads efficiency"
+            `Quick test_telemetry_on_runtime_still_rereads_efficiency;
         ] );
     ]

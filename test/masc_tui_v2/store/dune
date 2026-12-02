@@ -59,6 +59,7 @@
  (name test_notice_reads)
  (modules test_notice_reads)
  (libraries
+  masc.sse_event
   masc_tui_core
   masc_tui_keymap
   masc_tui_protocol

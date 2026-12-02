@@ -2115,6 +2115,11 @@ let test_schedule_page_can_be_scoped_to_one_target () =
     (fleet |> member "request_count" |> to_int);
   check bool "and does not claim a selector" true
     (fleet |> member "payload_target_selector" = `Null);
+  check (list string) "the fleet lists the selectable Keepers"
+    [ "alpha"; "beta" ]
+    (fleet |> member "keeper_targets" |> to_list |> List.map to_string);
+  check bool "the scoped page omits the fleet inventory" true
+    (scoped |> member "keeper_targets" = `Null);
   let missing =
     Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
       ~payload_target:"keeper:nobody"
@@ -2234,7 +2239,34 @@ let test_schedule_page_counts_retained_wakes () =
   check int "which leaves out the wake of the schedule that ended" 0
     (active_counts |> member "succeeded" |> to_int);
   check int "and keeps the failure of the live one" 1
-    (active_counts |> member "failed" |> to_int)
+    (active_counts |> member "failed" |> to_int);
+  let replacement =
+    match
+      Schedule_domain.create_request
+        ~schedule_id:"sched-wakes-retried"
+        ~requested_by:(actor "requester") ~scheduled_by:(actor "scheduler")
+        ~requested_at:203.0 ~due_at:300.0
+        ~payload:(`Assoc
+          [ "kind", `String "masc.keeper_wake";
+            "body", `Assoc [ "keeper_name", `String "beta"; "message", `String "moved wake" ] ])
+        ~source:Schedule_domain.Operator_request ()
+    with
+    | Ok request -> request
+    | Error msg -> fail msg
+  in
+  store_ok "retarget alpha's schedule"
+    (Schedule_store.update_request config ~authority:Schedule_store.Operator_authority
+       ~now:203.0 ~runner_tick_sec replacement);
+  let retargeted =
+    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+      ~payload_target:"keeper:beta" config
+    |> member "wake_counts"
+  in
+  check int "retargeting keeps beta's own recorded success" 1
+    (retargeted |> member "succeeded" |> to_int);
+  check int "a replaced instance's failure is not assigned to the new Keeper" 0
+    (retargeted |> member "failed" |> to_int)
+
 
 (* The window selects which rows the scan covers, so two windows must not share
    an entry. Seeding only the 24 h key and asking for 1 h has to miss. *)

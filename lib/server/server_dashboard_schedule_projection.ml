@@ -195,8 +195,8 @@ let schedule_keeper_receipt_identity (wake : Schedule_domain.wake_record option)
           Some (keeper_name, stimulus_id)))
 ;;
 
-let schedule_evidence_snapshot ~config wakes =
-  let requested_stimulus_ids =
+let schedule_evidence_snapshot ?(additional_reaction_wakes = []) ~config wakes =
+  let collect_stimulus_ids initial wakes =
     List.fold_left
       (fun acc wake ->
          match schedule_keeper_receipt_identity wake with
@@ -213,9 +213,9 @@ let schedule_evidence_snapshot ~config wakes =
              | Some stimulus_id -> String_set.add stimulus_id existing
            in
            String_map.add keeper_name requested acc)
-      String_map.empty
-      wakes
+      initial wakes
   in
+  let requested_stimulus_ids = collect_stimulus_ids String_map.empty wakes in
   let queue_by_keeper = ref String_map.empty in
   (* Resolve queue authority before ledger projection. Every callback reads
      fresh bytes, so an owner enters the resolver cache at the same instant as
@@ -267,7 +267,7 @@ let schedule_evidence_snapshot ~config wakes =
                   pairs)
          in
          String_map.add keeper_name batch acc)
-      requested_stimulus_ids
+      (collect_stimulus_ids requested_stimulus_ids additional_reaction_wakes)
       String_map.empty
   in
   { queue_by_keeper = !queue_by_keeper; disposition_by_occurrence; reaction_by_keeper }
@@ -1105,15 +1105,15 @@ let schedule_wake_counts_json
   let selected =
     List.fold_left
       (fun acc (request : Schedule_domain.schedule_request) ->
-         Schedule_store.Schedule_id_set.add request.schedule_id acc)
-      Schedule_store.Schedule_id_set.empty
+         Occurrence_map.add (request.schedule_id, request.schedule_instance_id) () acc)
+      Occurrence_map.empty
       schedules
   in
   let retained, running, succeeded, failed =
     List.fold_left
       (fun (retained, running, succeeded, failed)
         (wake : Schedule_domain.wake_record) ->
-         if Schedule_store.Schedule_id_set.mem wake.schedule_id selected
+         if Occurrence_map.mem (wake.schedule_id, wake.schedule_instance_id) selected
          then (
            match wake.status with
            | Schedule_domain.Wake_running ->
@@ -1242,11 +1242,7 @@ let schedule_page_key (request : Schedule_domain.schedule_request) =
   ; page_schedule_id = request.schedule_id
   }
 
-(* Active schedules first, then soonest due. The cursor above is cut along
-   this order, and the Dashboard calendar reads it too: when a page leaves
-   active schedules out, it tells the operator that each of them is due at or
-   after the last row of the page ([calendarCoverage] in
-   dashboard/src/components/schedule/schedule-agenda.ts). *)
+(* Active schedules first, then soonest due. All cursors use this order. *)
 let compare_schedule_order ~left_active ~left_due_at ~left_id
     ~right_active ~right_due_at ~right_id =
   match Bool.compare right_active left_active with
@@ -1416,6 +1412,7 @@ let scheduled_automation_dashboard_page_json
          ; "schedule_store_read_error", `String read_error
          ; "request_count", `Null
          ; "request_limit", `Int request_limit
+         ; "keeper_targets", `Null
          ; "truncated", `Bool false
          ; "page_cursor", (match cursor with None -> `Null | Some value -> `String value)
          ; "next_cursor", `Null
@@ -1434,6 +1431,20 @@ let scheduled_automation_dashboard_page_json
          ])
   | Ok state ->
     let schedules = List.filter selects state.schedules in
+    let keeper_targets =
+      match payload_target with
+      | Some _ -> `Null
+      | None ->
+        `List
+          (schedules
+           |> List.filter_map (fun request ->
+             let payload = Schedule_domain.payload_to_yojson request.Schedule_domain.payload in
+             match Schedule_payload_projection.creation_keeper_wake_target ~payload with
+             | Ok name -> name
+             | Error _ -> None)
+           |> List.sort_uniq String.compare
+           |> List.map (fun name -> `String name))
+    in
     let active_count =
       List.fold_left
         (fun count request ->
@@ -1478,6 +1489,7 @@ let scheduled_automation_dashboard_page_json
          ; "schedule_store_read_error", `Null
          ; "request_count", `Int (List.length schedules)
          ; "request_limit", `Int request_limit
+         ; "keeper_targets", keeper_targets
          ; "truncated", `Bool (List.length schedules > List.length request_rows)
          ; "page_cursor", (match cursor with None -> `Null | Some value -> `String value)
          ; "next_cursor", (match next_cursor with None -> `Null | Some value -> `String value)
@@ -1561,42 +1573,43 @@ let scheduled_automation_exact_lookup_json config ~now ~schedule_id:raw_schedule
        (match Schedule_store.find_schedule state ~schedule_id with
         | None -> exact_lookup_json ~now ~schedule_id Not_found []
         | Some request ->
-          let requests =
-            schedule_request_rows_dashboard_json
-              ~config
-              ~now
-              ~runner_status:(Schedule_runner_status.snapshot ())
-              state
-              [ request ]
-          in
-          (* The wake list rides the exact lookup and not the aggregate: the
-             fleet page has one row per schedule and no room for each row's
-             attempts, and until this endpoint carried them an operator could
-             read exactly one of the up-to-32 the store keeps. The ceiling
-             travels with the list so the count cannot be read as a complete
-             history. *)
           let wakes =
             Schedule_store.wakes_for_schedule_instance
               state
               ~schedule_instance_id:request.schedule_instance_id
               ~schedule_id:request.schedule_id
           in
-          (match requests with
-           | [ request_json ] ->
-             exact_lookup_json
-               ~now
-               ~schedule_id
-               Found
-               [ "request", request_json
-               ; "wakes", `List (List.map wake_record_dashboard_json wakes)
-               ; "wake_count", `Int (List.length wakes)
-               ; ( "wake_retention_per_schedule"
-                 , `Int Schedule_store.terminal_wakes_retained_per_schedule )
-               ]
-           | [] | _ :: _ :: _ ->
-             exact_lookup_json
-               ~now
-               ~schedule_id
-               Unavailable
-               [ "reason", `String "exact schedule projection cardinality mismatch" ])))
+          let last_wake = List.nth_opt wakes 0 in
+          let evidence_snapshot =
+            schedule_evidence_snapshot ~config
+              ~additional_reaction_wakes:(List.map Option.some wakes) [ last_wake ]
+          in
+          let request_json =
+            schedule_request_dashboard_json
+              ~now ~evidence_snapshot
+              ~runner_status:(Schedule_runner_status.snapshot ())
+              ?last_wake request
+          in
+          let wake_json wake =
+            match wake_record_dashboard_json wake with
+            | `Assoc fields ->
+              `Assoc
+                (fields
+                 @ [ "dispatch_receipt", schedule_dispatch_receipt_dashboard_json (Some wake)
+                   ; ( "keeper_reaction_evidence"
+                     , schedule_keeper_reaction_evidence_dashboard_json
+                         ~evidence_snapshot (Some wake) )
+                   ])
+            | other -> other
+          in
+          exact_lookup_json
+            ~now
+            ~schedule_id
+            Found
+            [ "request", request_json
+            ; "wakes", `List (List.map wake_json wakes)
+            ; "wake_count", `Int (List.length wakes)
+            ; ( "wake_retention_per_schedule"
+              , `Int Schedule_store.terminal_wakes_retained_per_schedule )
+            ]))
 ;;

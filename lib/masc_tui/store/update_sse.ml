@@ -1267,17 +1267,15 @@ let apply_observer_event (m : Model.t) = function
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)
-  | Wire_observer.Keeper_event_queue_changed keeper ->
+  | Wire_observer.Keeper_event_queue_changed _ ->
+      (* A retained run can belong to a Keeper that is no longer the
+         schedule's target. Keep the observation stale even off-screen. *)
+      let work = Work_store.invalidate_schedule_observations m.work in
+      let next = { m with work } in
       if Nav.equal_workspace m.nav.workspace Nav.Work
-         && Nav.equal_work_tab m.work.active_tab Nav.Work_schedules
-         && List.exists
-              (fun (row : Wire_work.schedule_row) ->
-                Option.equal String.equal row.payload_keeper_name (Some keeper))
-              (Work_store.schedule_rows m.work)
-      then
-        let next = { m with work = Work_store.invalidate_schedule_observations m.work } in
-        (next, View_fetches.fetches_for_current_view next)
-      else (m, [])
+         && Nav.equal_work_tab work.active_tab Nav.Work_schedules
+      then (next, View_fetches.fetches_for_current_view next)
+      else (next, [])
   | Wire_observer.Schedule_store_changed ->
       apply_dataset_invalidation m Wire_observer.Dataset_scheduled_automation
   | Wire_observer.Pending_confirms_changed

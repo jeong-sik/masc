@@ -14,7 +14,7 @@
  */
 
 import { batch, computed, signal, type ReadonlySignal } from '@preact/signals'
-import { get } from '../api/core'
+import { get, getPublic } from '../api/core'
 import {
   activeWorkspaceId,
   authSession,
@@ -496,10 +496,11 @@ const UNCHECKED_BUILD_CONNECTION_INFO: BuildConnectionInfo = {
 }
 
 export const buildConnectionInfo = signal<BuildConnectionInfo>({ ...UNCHECKED_BUILD_CONNECTION_INFO })
-let buildConnectionProbeVersion = 0
+let buildConnectionProbe: AbortController | null = null
 
 function clearBuildConnectionInfo(): void {
-  buildConnectionProbeVersion += 1
+  buildConnectionProbe?.abort()
+  buildConnectionProbe = null
   buildConnectionInfo.value = { ...UNCHECKED_BUILD_CONNECTION_INFO }
 }
 
@@ -553,9 +554,12 @@ function parseDashboardSurface(
   }
 }
 
-function parseHealthRecord(raw: unknown): ParsedHealthRecord {
+function parseHealthRecord(raw: unknown, canReadSurface: boolean): ParsedHealthRecord {
   if (!isRecord(raw)) return { version: null, serverSourceIdentity: null, bundleSourceIdentity: null, status: null }
-  return { version: asNonEmptyString(raw.version), ...parseDashboardSurface(raw.dashboard_surface) }
+  return {
+    version: asNonEmptyString(raw.version),
+    ...parseDashboardSurface(canReadSurface ? raw.dashboard_surface : null),
+  }
 }
 
 /** `<commit prefix> clean|modified` for a reported identity; null when nothing usable was reported. */
@@ -566,24 +570,30 @@ export function formatSourceIdentity(identity: string | null): string | null {
   return `${parsed.commit.slice(0, SOURCE_IDENTITY_COMMIT_PREVIEW_LENGTH)} ${parsed.state}`
 }
 
-/** The unforced probe starts from the `/health` body bootstrap already read.
- *  Bootstrap reads anonymously, so a strict server answers it with the public
- *  body that has no `dashboard_surface`; the probe then reads `/health` once
- *  more through the API client, which carries the session credential. An
- *  anonymous reader gets the public body from that read too, so identities and
- *  status stay null. When that read fails, the bootstrap body stands. */
+/** An automatic probe starts with bootstrap health. Member sessions read
+ *  with their current credential. A shell without member access reads only
+ *  the public version. The bootstrap fields remain available on fetch failure. */
 export async function probeBuildConnectionInfo(opts: { readonly force?: boolean } = {}): Promise<void> {
   const startEpoch = currentSessionEpoch()
-  const probeVersion = ++buildConnectionProbeVersion
+  const canReadSurface = canAccessMemberWorkspace(authSession.peek())
+  // Detach the older read before starting another so the API client can drop
+  // the shared request when this probe is its last subscriber.
+  buildConnectionProbe?.abort()
+  const probe = new AbortController()
+  buildConnectionProbe = probe
   const reused = opts.force ? null : consumeBootstrapHealthPayload(startEpoch)
-  let parsed = parseHealthRecord(reused)
+  let parsed = parseHealthRecord(reused, canReadSurface)
   if (reused === null || parsed.status === null) {
     try {
-      parsed = parseHealthRecord(await get<unknown>('/health'))
+      const readHealth = canReadSurface ? get : getPublic
+      const payload = await readHealth<unknown>('/health', { signal: probe.signal })
+      parsed = parseHealthRecord(payload, canReadSurface)
     } catch { /* non-fatal diagnostic probe */ }
   }
 
-  if (probeVersion !== buildConnectionProbeVersion || !isEpochCurrent(startEpoch)) return
+  if (buildConnectionProbe !== probe) return
+  buildConnectionProbe = null
+  if (!isEpochCurrent(startEpoch)) return
   buildConnectionInfo.value = {
     ...parsed,
     mismatched: parsed.status === 'mismatched',

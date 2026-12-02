@@ -8,6 +8,7 @@ import {
   authSession,
   bootstrapAuthSession,
   bumpSessionEpoch,
+  getSingleUserToken,
   registerWorkspaceTargets,
   resetAuthStateForTests,
   selectWorkspace,
@@ -2098,29 +2099,95 @@ describe('Proposal A+ Shell components', () => {
       } finally { stopObserving() }
     })
 
-    it('keeps the newer build probe when an earlier reply arrives late', async () => {
+    it('keeps the newer credentialed build probe when an earlier reply arrives late', async () => {
       authSession.value = {
         kind: 'single_user_local',
         mode: 'single_user',
-        tokenPresent: false,
+        tokenPresent: true,
         authMethods: AUTH_METHODS,
         workspaceId: 'default',
       }
+      setSingleUserToken('existing-bearer-token')
       const replies: ((response: Response) => void)[] = []
       vi.stubGlobal('fetch', vi.fn(async () =>
         new Promise<Response>((resolve) => { replies.push(resolve) })))
       const older = probeBuildConnectionInfo({ force: true })
       const newer = probeBuildConnectionInfo({ force: true })
-      await waitFor(() => expect(replies).toHaveLength(2))
-      replies[1]!(healthJson({ status: 'ok', binary_source_identity: SERVER_IDENTITY }))
-      await newer
-      replies[0]!(healthJson({
+      try {
+        expect(replies).toHaveLength(2)
+        replies[1]!(healthJson({ status: 'ok', binary_source_identity: SERVER_IDENTITY }))
+        await newer
+        replies[0]!(healthJson({
+          status: 'mismatched',
+          binary_source_identity: SERVER_IDENTITY,
+          dashboard_source_identity: BUNDLE_IDENTITY,
+        }))
+        await older
+        expect(buildConnectionInfo.value).toMatchObject({ status: 'ok', mismatched: false })
+      } finally {
+        for (const reply of replies) reply(healthJson())
+        await Promise.all([older, newer])
+      }
+    })
+
+    it('reads only the public version after member access is lost with a retained bearer', async () => {
+      authSession.value = {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        authMethods: AUTH_METHODS,
+        workspaceId: 'default',
+      }
+      setSingleUserToken('existing-bearer-token')
+      const epoch = sessionEpoch.peek()
+      const healthInits: RequestInit[] = []
+      const surface = {
         status: 'mismatched',
         binary_source_identity: SERVER_IDENTITY,
         dashboard_source_identity: BUNDLE_IDENTITY,
+      }
+      let resolveOldHealth: ((response: Response) => void) | undefined
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
+        healthInits.push(init ?? {})
+        if (new Headers(init?.headers).has('authorization')) {
+          return new Promise<Response>((resolve) => { resolveOldHealth = resolve })
+        }
+        // A public loopback probe can still include the surface in non-strict mode.
+        return healthJson(surface)
       }))
-      await older
-      expect(buildConnectionInfo.value).toMatchObject({ status: 'ok', mismatched: false })
+      const stopObserving = installShellObservers()
+      const oldProbe = probeBuildConnectionInfo({ force: true })
+      try {
+        await waitFor(() => expect(resolveOldHealth).toBeDefined())
+        const session = await bootstrapAuthSession({
+          fetchImpl: async (input) => String(input) === '/health'
+            ? healthJson()
+            : hitlJson({ error: 'temporarily unavailable' }, 503),
+        })
+        expect(session.kind).toBe('unavailable')
+        expect(sessionEpoch.peek()).toBe(epoch)
+        expect(getSingleUserToken()).toBe('existing-bearer-token')
+
+        await act(async () => { render(h(TopBar, {}), container) })
+        const provBtn = container.querySelector('[data-testid="provenance-pill"]') as HTMLButtonElement
+        await act(async () => { fireEvent.click(provBtn) })
+        await act(async () => {
+          resolveOldHealth?.(healthJson(surface))
+          await oldProbe
+        })
+        await waitFor(() => expect(popoverRow('Server Version').value).toBe('0.83.21'))
+        expect(healthInits).toHaveLength(2)
+        expect(healthInits[0]?.signal?.aborted).toBe(true)
+        expect(new Headers(healthInits[1]?.headers).has('authorization')).toBe(false)
+        expect(healthInits[1]?.credentials).toBe('omit')
+        expect(popoverRow('Server Build').value).toBe('미보고')
+        expect(popoverRow('Bundle Build').value).toBe('미보고')
+        expect(container.querySelector('.ap-prov-mismatch')).toBeNull()
+      } finally {
+        resolveOldHealth?.(healthJson())
+        stopObserving()
+      }
     })
 
     it('keeps identities and status null but keeps the version when the /health read is anonymous', async () => {

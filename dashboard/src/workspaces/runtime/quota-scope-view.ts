@@ -380,7 +380,7 @@ function sumOptionalNumbers(values: readonly (number | null)[]): number | null {
  * Match a resolved runtime to a quota scope by its server-emitted `quota_scope`
  * label when present (preventing healthy runtimes in one scope from masking a
  * blocked scope of the same `provider_id`), falling back to `provider_id` only
- * when `quota_scope` is absent on legacy payloads.
+ * when a legacy runtime has no `quota_scope` and its provider identifies the scope.
  */
 function runtimeMatchesQuotaScope(
   rt: RuntimeResolution,
@@ -394,25 +394,15 @@ function runtimeMatchesQuotaScope(
   return providerIds.has(rt.provider_id)
 }
 
-export function aggregateScopeCalls(
+function providersUniqueToScope(
   scope: ProviderUsageScope,
   resolvedRuntimes: readonly RuntimeResolution[],
-  metrics: RuntimeMetrics24hSnapshot | null,
-  allScopes?: readonly ProviderUsageScope[],
-): ScopeCallSummary | null {
-  if (!metrics || metrics.state !== 'ready') return null
-  const providerIds = new Set(scope.providers.map((p) => p.id))
-  if (providerIds.size === 0) return null
-
-  const runtimeById = new Map<string, RuntimeResolution>()
-  for (const rt of resolvedRuntimes) {
-    runtimeById.set(rt.id, rt)
-  }
-
+  allScopes: readonly ProviderUsageScope[] | undefined,
+): ReadonlySet<string> {
   // Provider IDs can identify a scope for runtimes without a label only
   // while no sibling scope or labeled runtime shares that provider.
   const exclusiveProviderIds = new Set<string>()
-  for (const pid of providerIds) {
+  for (const { id: pid } of scope.providers) {
     const sharedByOtherScope = allScopes !== undefined && allScopes.some(
       (other) =>
         other !== scope
@@ -430,14 +420,31 @@ export function aggregateScopeCalls(
     if (sharedByOtherRuntime) continue
     exclusiveProviderIds.add(pid)
   }
+  return exclusiveProviderIds
+}
+
+export function aggregateScopeCalls(
+  scope: ProviderUsageScope,
+  resolvedRuntimes: readonly RuntimeResolution[],
+  metrics: RuntimeMetrics24hSnapshot | null,
+  allScopes?: readonly ProviderUsageScope[],
+): ScopeCallSummary | null {
+  if (!metrics || metrics.state !== 'ready') return null
+  const providerIds = new Set(scope.providers.map((p) => p.id))
+  if (providerIds.size === 0) return null
+
+  const runtimeById = new Map<string, RuntimeResolution>()
+  for (const rt of resolvedRuntimes) {
+    runtimeById.set(rt.id, rt)
+  }
+
+  const exclusiveProviderIds = providersUniqueToScope(scope, resolvedRuntimes, allScopes)
 
   const matched: RuntimeCallMetricRow[] = []
   for (const row of metrics.runtimes) {
     const mappedRuntime = runtimeById.get(row.runtime_id)
     if (mappedRuntime !== undefined) {
-      const hasScopeLabel = Boolean(mappedRuntime.quota_scope?.trim())
-      if (runtimeMatchesQuotaScope(mappedRuntime, scope, providerIds)
-          && (hasScopeLabel || exclusiveProviderIds.has(mappedRuntime.provider_id))) {
+      if (runtimeMatchesQuotaScope(mappedRuntime, scope, exclusiveProviderIds)) {
         matched.push(row)
       }
       continue
@@ -748,8 +755,8 @@ export function enrichQuotaScopes(params: {
   } = params
 
   return scopes.map((scope, idx) => {
-    const providerIds = new Set(scope.providers.map((p) => p.id))
-    const scopeRuntimes = runtimes.filter((rt) => runtimeMatchesQuotaScope(rt, scope, providerIds))
+    const exclusiveProviderIds = providersUniqueToScope(scope, runtimes, scopes)
+    const scopeRuntimes = runtimes.filter((rt) => runtimeMatchesQuotaScope(rt, scope, exclusiveProviderIds))
     const classification = classifyQuotaScope(scope, nowUnix)
     const isResting = scopeRuntimes.length > 0
       ? scopeRuntimes.some((rt) => runtimeBlockReason(rt, nowUnix) !== null)
@@ -817,7 +824,7 @@ export function enrichQuotaScopes(params: {
       primaryCutoffBurn,
       history: summarizeScopeHistory(scope, history),
       scopeRuntimes,
-      impact: computeScopeImpact(scope, runtimes, lanes, assignments),
+      impact: computeScopeImpact(scope, scopeRuntimes, lanes, assignments),
     }
   })
 }

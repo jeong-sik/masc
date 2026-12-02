@@ -1000,6 +1000,97 @@ let test_public_save_domain_refusals () =
     (member "message" body |> text)
 
 
+let test_typed_decode_and_refusal_contract () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let config = Workspace.default_config base_path in
+  let artifact, _rev = publish_markdown ~base_path "Body paragraph\n" in
+  (* Malformed JSON syntax -> 400 invalid_json *)
+  let bad_json =
+    Routes.open_draft ~config ~actor:"operator" ~body:"{not-json" ()
+  in
+  Alcotest.(check bool) "bad JSON returns 400" true (bad_json.status = `Bad_request);
+  Alcotest.(check string) "bad JSON code" "invalid_json"
+    (member "code" bad_json.json |> text);
+  (* Unknown field on open -> 400 invalid_draft_open with fields diagnostics *)
+  let unknown_field =
+    Routes.open_draft ~config ~actor:"operator"
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+              [ "artifact_id", `String artifact.id
+              ; "revision", `Int 1
+              ; "extra", `Bool true
+              ]))
+      ()
+  in
+  Alcotest.(check bool) "unknown field returns 400" true
+    (unknown_field.status = `Bad_request);
+  Alcotest.(check string) "unknown field code" "invalid_draft_open"
+    (member "code" unknown_field.json |> text);
+  Alcotest.(check (list string)) "unknown field names reported"
+    [ "extra" ]
+    (member "fields" unknown_field.json |> list_of |> List.map text);
+  (* Out-of-range revision on open -> 400 invalid_draft_open with field=revision *)
+  let bad_rev =
+    Routes.open_draft ~config ~actor:"operator"
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+              [ "artifact_id", `String artifact.id
+              ; "revision", `Int 0
+              ]))
+      ()
+  in
+  Alcotest.(check bool) "revision 0 returns 400" true (bad_rev.status = `Bad_request);
+  Alcotest.(check string) "revision 0 code" "invalid_draft_open"
+    (member "code" bad_rev.json |> text);
+  Alcotest.(check string) "revision 0 names field" "revision"
+    (member "field" bad_rev.json |> text);
+  (* Blank title on publish -> 400 invalid_draft_publish with field=title *)
+  let blank_title =
+    Routes.publish ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+              [ "target",
+                `Assoc
+                  [ "artifact_id", `String artifact.id
+                  ; "generation", `String (Random_id.uuid_v7 ())
+                  ]
+              ; "draft_revision", `Int 0
+              ; "title", `String "   "
+              ]))
+  in
+  Alcotest.(check bool) "blank title returns 400" true
+    (blank_title.status = `Bad_request);
+  Alcotest.(check string) "blank title code" "invalid_draft_publish"
+    (member "code" blank_title.json |> text);
+  Alcotest.(check string) "blank title names field" "title"
+    (member "field" blank_title.json |> text);
+  (* Non-string task_id on publish -> 400 invalid_draft_publish with field=task_id *)
+  let bad_task_id =
+    Routes.publish ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+              [ "target",
+                `Assoc
+                  [ "artifact_id", `String artifact.id
+                  ; "generation", `String (Random_id.uuid_v7 ())
+                  ]
+              ; "draft_revision", `Int 0
+              ; "task_id", `Int 42
+              ]))
+  in
+  Alcotest.(check bool) "bad task_id returns 400" true
+    (bad_task_id.status = `Bad_request);
+  Alcotest.(check string) "bad task_id code" "invalid_draft_publish"
+    (member "code" bad_task_id.json |> text);
+  Alcotest.(check string) "bad task_id names field" "task_id"
+    (member "field" bad_task_id.json |> text)
+
 let () =
   Alcotest.run "artifact_draft_routes"
     [ "storage",
@@ -1023,5 +1114,9 @@ let () =
           test_export_route_lifecycle_and_errors
       ; Alcotest.test_case "import route docx/pdf extraction, normalization & immutability" `Quick
           test_import_route_docx_pdf_and_normalization
+      ]
+    ; "refusals",
+      [ Alcotest.test_case "typed decode & Server_refusal wire contract" `Quick
+          test_typed_decode_and_refusal_contract
       ]
     ]

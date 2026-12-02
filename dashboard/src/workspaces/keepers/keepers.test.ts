@@ -3894,8 +3894,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       observer.enqueue(opEvent('op-discord-tool-only', turnStarted(), 0))
       observer.enqueue(opEvent('op-discord-tool-only', {
         type: 'TOOL_CALL_START',
-        toolCallId: 'tc-surf',
+        toolCallId: 'srv-tc-surf',
         toolCallName: 'masc_surface_post',
+        metadata: { masc: { providerToolCallId: 'tc-surf' } },
       }, 1))
       observer.enqueue(opEvent('op-discord-tool-only', {
         type: 'CUSTOM',

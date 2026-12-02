@@ -1,0 +1,544 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { effect } from '@preact/signals'
+import { observerHeaders } from '../../fixtures/observer/headers'
+import { ok } from '../lib/result'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from './auth'
+import {
+  extractObserverTopics,
+  observerLastEventId,
+  resetObserverStateForTests,
+  startObserverStream,
+  stopObserverStream,
+  subscribeObserverFrames,
+  viewProvenance,
+  type ObserverFrame,
+} from './observer'
+import { resourceCache } from './resource-cache'
+
+function setSingleUserSession(): void {
+  authSession.value = {
+    kind: 'single_user_local',
+    mode: 'single_user',
+    tokenPresent: true,
+    authMethods: { google: false, github: false, dev_token: false },
+    workspaceId: 'default',
+  }
+}
+
+function setVisibility(state: DocumentVisibilityState): void {
+  Object.defineProperty(document, 'visibilityState', {
+    configurable: true,
+    value: state,
+  })
+  Object.defineProperty(document, 'hidden', {
+    configurable: true,
+    value: state === 'hidden',
+  })
+}
+
+async function flushMicrotasks(turns = 8): Promise<void> {
+  for (let i = 0; i < turns; i += 1) {
+    await Promise.resolve()
+  }
+}
+
+function installManualRaf() {
+  let nextId = 1
+  const callbacks = new Map<number, FrameRequestCallback>()
+  const cancelled: number[] = []
+  const rafSpy = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((cb: FrameRequestCallback) => {
+    const id = nextId
+    nextId += 1
+    callbacks.set(id, cb)
+    return id
+  })
+  const cafSpy = vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation((id: number) => {
+    cancelled.push(id)
+    callbacks.delete(id)
+  })
+  return {
+    rafSpy,
+    cafSpy,
+    callbacks,
+    cancelled,
+    runAllFrames(timestamp = 16): void {
+      const pending = Array.from(callbacks.entries())
+      callbacks.clear()
+      for (const [, cb] of pending) {
+        cb(timestamp)
+      }
+    },
+    restore(): void {
+      rafSpy.mockRestore()
+      cafSpy.mockRestore()
+    },
+  }
+}
+
+describe('core/observer sub-frame multi-chunk SSE coalescing', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    resetObserverStateForTests()
+    resourceCache.clearAll()
+    setVisibility('visible')
+    setSingleUserSession()
+  })
+
+  afterEach(() => {
+    resetObserverStateForTests()
+    resetAuthStateForTests()
+    resourceCache.clearAll()
+    setVisibility('visible')
+    vi.restoreAllMocks()
+  })
+
+  it('coalesces 5 back-to-back TCP SSE chunks in one frame into 1 topic invalidation and 0 HTTP aborts', async () => {
+    const raf = installManualRaf()
+    const encoder = new TextEncoder()
+    let streamCtrl!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamCtrl = controller
+      },
+    })
+
+    let fetchCount = 0
+    let abortedCount = 0
+    let resolveSseRefresh: ((value: ReturnType<typeof ok<string>>) => void) | null = null
+    const loader = (sig: AbortSignal) => {
+      fetchCount += 1
+      sig.addEventListener('abort', () => { abortedCount += 1 })
+      if (fetchCount === 1) {
+        return Promise.resolve(ok('snap-1'))
+      }
+      // Keep the SSE-triggered refresh genuinely in-flight across all 5 chunks and
+      // listeners so any redundant invalidation would abort it with superseded_by_invalidation.
+      return new Promise<ReturnType<typeof ok<string>>>((resolve) => {
+        resolveSseRefresh = resolve
+      })
+    }
+    await resourceCache.fetch('keepers:multi-chunk', loader, {
+      ttlMs: 60_000,
+      topics: ['keeper_turn'],
+    })
+    expect(fetchCount).toBe(1)
+
+    const invalidateSpy = vi.spyOn(resourceCache, 'invalidateTopics')
+    const cacheSig = resourceCache.observe<string>('keepers:multi-chunk')
+    let effectRuns = 0
+    const disposeEffect = effect(() => {
+      void observerLastEventId.value
+      void cacheSig.value
+      effectRuns += 1
+    })
+    const initialEffectRuns = effectRuns
+
+    const received: ObserverFrame[] = []
+    const unsub = subscribeObserverFrames((frame) => {
+      received.push(frame)
+      if (extractObserverTopics(frame).includes('keeper_turn')) {
+        void resourceCache.fetch('keepers:multi-chunk', loader, {
+          ttlMs: 60_000,
+          topics: ['keeper_turn'],
+          reason: 'sse',
+        })
+      }
+    })
+
+    const streamPromise = startObserverStream({
+      fetchImpl: async () => new Response(stream, { status: 200, headers: observerHeaders }),
+      autoReconnect: false,
+    })
+
+    try {
+      await flushMicrotasks()
+
+      // Feed 5 separate Uint8Array SSE chunks within the same animation frame.
+      for (let seq = 1; seq <= 5; seq += 1) {
+        streamCtrl.enqueue(
+          encoder.encode(
+            `id: ${seq}\nevent: keeper_turn_changed\ndata: {"type":"keeper_turn_changed","seq":${seq}}\n\n`,
+          ),
+        )
+        await flushMicrotasks(4)
+      }
+
+      // Nothing flushed before the frame tick; only ONE rAF was scheduled across all 5 chunks.
+      expect(raf.rafSpy).toHaveBeenCalledTimes(1)
+      expect(invalidateSpy).toHaveBeenCalledTimes(0)
+      expect(received).toHaveLength(0)
+
+      // Next animation frame flushes all 5 chunks in one coalesced burst.
+      raf.runAllFrames(16)
+      await flushMicrotasks()
+
+      expect(invalidateSpy).toHaveBeenCalledTimes(1)
+      expect(received.map((f) => f.id)).toEqual(['1', '2', '3', '4', '5'])
+      expect(observerLastEventId.value).toBe('5')
+      expect(fetchCount).toBe(2)
+      expect(abortedCount).toBe(0)
+      expect(resolveSseRefresh).not.toBeNull()
+
+      resolveSseRefresh!(ok('snap-2'))
+      await flushMicrotasks()
+      expect(cacheSig.value.kind === 'value' && cacheSig.value.data).toBe('snap-2')
+      // 1 batched flush + at most 1 async loader settlement (not 5+ separate renders).
+      expect(effectRuns - initialEffectRuns).toBeLessThanOrEqual(2)
+    } finally {
+      unsub()
+      disposeEffect()
+      stopObserverStream()
+      try { streamCtrl.close() } catch { /* already closed */ }
+      await streamPromise
+      raf.restore()
+    }
+  })
+
+  it('preserves cursor ordering across interleaved cursor-only heartbeats and cursor resets within a burst', async () => {
+    const raf = installManualRaf()
+    const encoder = new TextEncoder()
+    let streamCtrl!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamCtrl = controller
+      },
+    })
+    const invalidateSpy = vi.spyOn(resourceCache, 'invalidateTopics')
+
+    const streamPromise = startObserverStream({
+      fetchImpl: async () => new Response(stream, { status: 200, headers: observerHeaders }),
+      autoReconnect: false,
+    })
+
+    try {
+      await flushMicrotasks()
+
+      // Frame id=10 -> cursor-only id=11 -> Frame id=12 in one frame:
+      // cursor 11 must not overwrite 12 or split topic invalidation.
+      streamCtrl.enqueue(encoder.encode('id: 10\nevent: keeper_turn_changed\ndata: {"type":"keeper_turn_changed"}\n\n'))
+      await flushMicrotasks(4)
+      streamCtrl.enqueue(encoder.encode('id: 11\n\n'))
+      await flushMicrotasks(4)
+      streamCtrl.enqueue(encoder.encode('id: 12\nevent: keeper_turn_changed\ndata: {"type":"keeper_turn_changed"}\n\n'))
+      await flushMicrotasks(4)
+
+      raf.runAllFrames(16)
+      expect(invalidateSpy).toHaveBeenCalledTimes(1)
+      expect(observerLastEventId.value).toBe('12')
+
+      // Frame id=13 followed by empty cursor reset (`id:\n\n`) resets lastEventId to null.
+      streamCtrl.enqueue(encoder.encode('id: 13\nevent: board_changed\ndata: {"type":"board_changed"}\n\n'))
+      await flushMicrotasks(4)
+      streamCtrl.enqueue(encoder.encode('id:\n\n'))
+      await flushMicrotasks(4)
+
+      raf.runAllFrames(32)
+      expect(invalidateSpy).toHaveBeenCalledTimes(2)
+      expect(observerLastEventId.value).toBeNull()
+    } finally {
+      stopObserverStream()
+      try { streamCtrl.close() } catch { /* already closed */ }
+      await streamPromise
+      raf.restore()
+    }
+  })
+
+  it('synchronously flushes buffered frames and trailing cursor on clean EOF and cancels pending rAF', async () => {
+    const raf = installManualRaf()
+    const encoder = new TextEncoder()
+    let streamCtrl!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        streamCtrl = controller
+      },
+    })
+
+    const received: string[] = []
+    const unsub = subscribeObserverFrames((frame) => {
+      received.push(frame.id ?? 'none')
+    })
+    const invalidateSpy = vi.spyOn(resourceCache, 'invalidateTopics')
+
+    const streamPromise = startObserverStream({
+      fetchImpl: async () => new Response(stream, { status: 200, headers: observerHeaders }),
+      autoReconnect: false,
+    })
+
+    try {
+      await flushMicrotasks()
+
+      streamCtrl.enqueue(encoder.encode('id: 40\nevent: board_changed\ndata: {"type":"board_changed"}\n\n'))
+      await flushMicrotasks(4)
+      streamCtrl.enqueue(encoder.encode('id: 41\nevent: board_changed\ndata: {"type":"board_changed"}\n\n'))
+      await flushMicrotasks(4)
+      streamCtrl.enqueue(encoder.encode('id: 42\n\n'))
+      await flushMicrotasks(4)
+
+      // rAF has NOT fired yet, so buffered frames are still pending.
+      expect(received).toEqual([])
+      expect(raf.callbacks.size).toBe(1)
+
+      // Clean EOF must synchronously flush frames + cursor and cancel the pending rAF.
+      streamCtrl.close()
+      await streamPromise
+
+      expect(received).toEqual(['40', '41'])
+      expect(invalidateSpy).toHaveBeenCalledTimes(1)
+      expect(observerLastEventId.value).toBe('42')
+      expect(raf.cafSpy).toHaveBeenCalledTimes(1)
+      expect(raf.callbacks.size).toBe(0)
+      expect(viewProvenance.value).toBe('STREAM_GAP')
+    } finally {
+      unsub()
+      raf.restore()
+    }
+  })
+
+  it('cancels pending frame flush and discards buffered frames on stopObserverStream() and bumpSessionEpoch()', async () => {
+    const raf = installManualRaf()
+    const encoder = new TextEncoder()
+
+    // 1. Explicit stopObserverStream() before rAF fires discards buffered frames.
+    let ctrl1!: ReadableStreamDefaultController<Uint8Array>
+    const stream1 = new ReadableStream<Uint8Array>({
+      start(controller) {
+        ctrl1 = controller
+      },
+    })
+    const received1: ObserverFrame[] = []
+    const unsub1 = subscribeObserverFrames((f) => received1.push(f))
+    const invalidateSpy = vi.spyOn(resourceCache, 'invalidateTopics')
+
+    const p1 = startObserverStream({
+      fetchImpl: async () => new Response(stream1, { status: 200, headers: observerHeaders }),
+      autoReconnect: false,
+    })
+
+    try {
+      await flushMicrotasks()
+      ctrl1.enqueue(encoder.encode('id: 101\nevent: keeper_turn_changed\ndata: {"type":"keeper_turn_changed"}\n\n'))
+      await flushMicrotasks(4)
+
+      const capturedCb = Array.from(raf.callbacks.values())[0]!
+      expect(capturedCb).toBeTypeOf('function')
+
+      stopObserverStream()
+      await p1
+
+      expect(raf.cafSpy).toHaveBeenCalledTimes(1)
+      // Even if a stale rAF callback fires late, the flush token blocks it.
+      capturedCb(16)
+      expect(received1).toHaveLength(0)
+      expect(invalidateSpy).toHaveBeenCalledTimes(0)
+      expect(observerLastEventId.value).toBeNull()
+    } finally {
+      unsub1()
+      try { ctrl1.close() } catch { /* already closed */ }
+    }
+
+    // 2. Epoch advance via bumpSessionEpoch() cancels pending rAF and leaks zero stale frames.
+    let ctrl2!: ReadableStreamDefaultController<Uint8Array>
+    const stream2 = new ReadableStream<Uint8Array>({
+      start(controller) {
+        ctrl2 = controller
+      },
+    })
+    const received2: ObserverFrame[] = []
+    const unsub2 = subscribeObserverFrames((f) => received2.push(f))
+
+    const p2 = startObserverStream({
+      fetchImpl: async () => new Response(stream2, { status: 200, headers: observerHeaders }),
+      autoReconnect: false,
+    })
+
+    try {
+      await flushMicrotasks()
+      ctrl2.enqueue(encoder.encode('id: 202\nevent: board_changed\ndata: {"type":"board_changed"}\n\n'))
+      await flushMicrotasks(4)
+
+      const capturedCb2 = Array.from(raf.callbacks.values())[0]!
+      bumpSessionEpoch()
+      await p2
+
+      capturedCb2(32)
+      expect(received2).toHaveLength(0)
+      expect(invalidateSpy).toHaveBeenCalledTimes(0)
+      expect(observerLastEventId.value).toBeNull()
+      expect(viewProvenance.value).toBe('SNAPSHOT')
+    } finally {
+      unsub2()
+      try { ctrl2.close() } catch { /* already closed */ }
+      raf.restore()
+    }
+  })
+
+  it('falls back to queueMicrotask when document is hidden and cancels pending microtask on resetObserverStateForTests()', async () => {
+    setVisibility('hidden')
+    const raf = installManualRaf()
+    const encoder = new TextEncoder()
+
+    // 1. Hidden tab flushes without scheduling requestAnimationFrame.
+    let ctrl1!: ReadableStreamDefaultController<Uint8Array>
+    const stream1 = new ReadableStream<Uint8Array>({
+      start(controller) {
+        ctrl1 = controller
+      },
+    })
+    const received: string[] = []
+    const unsub = subscribeObserverFrames((f) => received.push(f.id ?? 'none'))
+
+    const p1 = startObserverStream({
+      fetchImpl: async () => new Response(stream1, { status: 200, headers: observerHeaders }),
+      autoReconnect: false,
+    })
+
+    try {
+      await flushMicrotasks()
+      ctrl1.enqueue(encoder.encode('id: 301\nevent: board_changed\ndata: {"type":"board_changed"}\n\n'))
+      await flushMicrotasks()
+
+      expect(raf.rafSpy).not.toHaveBeenCalled()
+      expect(received).toEqual(['301'])
+      expect(observerLastEventId.value).toBe('301')
+    } finally {
+      unsub()
+      stopObserverStream()
+      try { ctrl1.close() } catch { /* already closed */ }
+      await p1
+    }
+
+    // 2. resetObserverStateForTests() cancels an already-queued microtask flush before it executes.
+    resetObserverStateForTests()
+    const queuedMicrotasks: Array<() => void> = []
+
+    let ctrl2!: ReadableStreamDefaultController<Uint8Array>
+    const stream2 = new ReadableStream<Uint8Array>({
+      start(controller) {
+        ctrl2 = controller
+      },
+    })
+    const leaked: ObserverFrame[] = []
+    const unsub2 = subscribeObserverFrames((f) => leaked.push(f))
+
+    const p2 = startObserverStream({
+      fetchImpl: async () => new Response(stream2, { status: 200, headers: observerHeaders }),
+      autoReconnect: false,
+    })
+
+    let microtaskSpy: ReturnType<typeof vi.spyOn> | null = null
+    try {
+      await flushMicrotasks()
+      microtaskSpy = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation((cb: () => void) => {
+        queuedMicrotasks.push(cb)
+      })
+      ctrl2.enqueue(encoder.encode('id: 302\nevent: board_changed\ndata: {"type":"board_changed"}\n\n'))
+      await flushMicrotasks(4)
+
+      expect(queuedMicrotasks.length).toBeGreaterThanOrEqual(1)
+      resetObserverStateForTests()
+      await p2
+
+      // Execute every captured microtask callback after reset — none may emit stale state.
+      while (queuedMicrotasks.length > 0) {
+        queuedMicrotasks.shift()!()
+      }
+      expect(leaked).toHaveLength(0)
+      expect(observerLastEventId.value).toBeNull()
+    } finally {
+      unsub2()
+      microtaskSpy?.mockRestore()
+      try { ctrl2.close() } catch { /* already closed */ }
+      raf.restore()
+    }
+  })
+
+  it('cancels a pending rAF and falls back to microtask if tab hides mid-burst', async () => {
+    const raf = installManualRaf()
+    const encoder = new TextEncoder()
+    let ctrl!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        ctrl = controller
+      },
+    })
+    const received: string[] = []
+    const unsub = subscribeObserverFrames((f) => received.push(f.id ?? 'none'))
+    const invalidateSpy = vi.spyOn(resourceCache, 'invalidateTopics')
+
+    const p = startObserverStream({
+      fetchImpl: async () => new Response(stream, { status: 200, headers: observerHeaders }),
+      autoReconnect: false,
+    })
+
+    try {
+      await flushMicrotasks()
+      // Chunk 1 arrives while visible -> schedules rAF.
+      ctrl.enqueue(encoder.encode('id: 401\nevent: keeper_turn_changed\ndata: {"type":"keeper_turn_changed"}\n\n'))
+      await flushMicrotasks(4)
+      expect(raf.rafSpy).toHaveBeenCalledTimes(1)
+      expect(received).toEqual([])
+
+      // Tab transitions to hidden, then Chunk 2 arrives -> cancels paused rAF and flushes both via microtask.
+      setVisibility('hidden')
+      ctrl.enqueue(encoder.encode('id: 402\nevent: keeper_turn_changed\ndata: {"type":"keeper_turn_changed"}\n\n'))
+      await flushMicrotasks()
+
+      expect(raf.cafSpy).toHaveBeenCalledTimes(1)
+      expect(received).toEqual(['401', '402'])
+      expect(invalidateSpy).toHaveBeenCalledTimes(1)
+      expect(observerLastEventId.value).toBe('402')
+    } finally {
+      unsub()
+      stopObserverStream()
+      try { ctrl.close() } catch { /* already closed */ }
+      await p
+      raf.restore()
+    }
+  })
+
+  it('flushes a pending rAF immediately on visibilitychange to hidden even with no subsequent chunk', async () => {
+    const raf = installManualRaf()
+    const encoder = new TextEncoder()
+    let ctrl!: ReadableStreamDefaultController<Uint8Array>
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        ctrl = controller
+      },
+    })
+    const received: string[] = []
+    const unsub = subscribeObserverFrames((f) => received.push(f.id ?? 'none'))
+    const invalidateSpy = vi.spyOn(resourceCache, 'invalidateTopics')
+
+    const p = startObserverStream({
+      fetchImpl: async () => new Response(stream, { status: 200, headers: observerHeaders }),
+      autoReconnect: false,
+    })
+
+    try {
+      await flushMicrotasks()
+      // Single final chunk arrives while visible -> schedules rAF, no Chunk 2 ever arrives.
+      ctrl.enqueue(encoder.encode('id: 501\nevent: approval:pending\ndata: {"type":"approval:pending"}\n\n'))
+      await flushMicrotasks(4)
+      expect(raf.rafSpy).toHaveBeenCalledTimes(1)
+      expect(received).toEqual([])
+      expect(observerLastEventId.value).toBeNull()
+
+      // User switches tabs before rAF fires -> visibilitychange cancels paused rAF and flushes via microtask.
+      setVisibility('hidden')
+      document.dispatchEvent(new Event('visibilitychange'))
+      await flushMicrotasks()
+
+      expect(raf.cafSpy).toHaveBeenCalledTimes(1)
+      expect(raf.callbacks.size).toBe(0)
+      expect(received).toEqual(['501'])
+      expect(invalidateSpy).toHaveBeenCalledTimes(1)
+      expect(observerLastEventId.value).toBe('501')
+    } finally {
+      unsub()
+      stopObserverStream()
+      try { ctrl.close() } catch { /* already closed */ }
+      await p
+      raf.restore()
+    }
+  })
+})

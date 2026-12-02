@@ -849,6 +849,9 @@ describe('workspaces/work', () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       const notify = async () => {
         events.enqueue(new TextEncoder().encode('event: keeper_waiting_inventory_changed\ndata: {}\n\n'))
+        await Promise.resolve()
+        await Promise.resolve()
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
         await vi.advanceTimersByTimeAsync(450)
       }
       await notify()

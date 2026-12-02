@@ -61,11 +61,6 @@ let observe_turn_wake (wake : wake_reason) : Keeper_transition_audit_types.turn_
   | Chat_request -> Chat_request
 ;;
 
-type turn_measurement =
-  { tm_captured_at : float
-  ; tm_context_actions : Keeper_state_machine.context_actions
-  }
-
 type done_resolution = [ `Stopped | `Crashed of string ]
 
 type lifecycle_transaction_purpose =
@@ -121,7 +116,6 @@ type registry_entry =
           Set/cleared around the AGENT_CORE inference boundary.
           Does not affect state machine phase derivation. *)
   ; last_event_bus_correlation : string option
-  ; pending_turn_measurement : turn_measurement option
   ; current_turn_observation : turn_observation option
   ; last_completed_turn : completed_turn_observation option
   ; last_skip_observation : (float * string list) option
@@ -136,8 +130,6 @@ and turn_observation =
   ; active_tool_count : int
   ; turn_phase : packed_turn_phase
   ; decision_stage : packed_decision_stage
-  ; measurement : turn_measurement option
-  ; measurement_bind_count : int
   ; selected_runtime : selected_runtime option
   ; wake : wake_reason
   }
@@ -272,15 +264,3 @@ let completed_turn_outcome_of_observation (obs : turn_observation)
   | Packed Turn_exhausted -> Keeper_transition_audit.Turn_failed
 ;;
 
-let pending_measurement_after_event now entry event =
-  match event with
-  | Keeper_state_machine.Context_measured { context_actions; _ } ->
-    Some { tm_captured_at = now; tm_context_actions = context_actions }
-  | Keeper_state_machine.Heartbeat_ok | Keeper_state_machine.Turn_succeeded
-  | Keeper_state_machine.Operator_pause | Keeper_state_machine.Operator_resume
-  | Keeper_state_machine.Stop_requested | Keeper_state_machine.Drain_complete
-  | Keeper_state_machine.Fiber_started | Keeper_state_machine.Heartbeat_failed _
-  | Keeper_state_machine.Turn_failed _ | Keeper_state_machine.Fiber_terminated _
-  | Keeper_state_machine.Supervisor_restart_attempt _
-  | Keeper_state_machine.Operator_clear_requested _ -> entry.pending_turn_measurement
-;;

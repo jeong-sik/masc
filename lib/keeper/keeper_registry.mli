@@ -283,19 +283,14 @@ val record_turn_tool_inflight :
     This function resets the in-turn FSM fields ([turn_phase],
     [decision_stage]) on the existing observation, the
     same way [mark_turn_started] bypasses the transition check with a fresh
-    install. [turn_id], [started_at], [selected_runtime], [measurement],
-    [measurement_bind_count], and progress timestamp are preserved across
+    install. [turn_id], [started_at], [selected_runtime] and progress
+    timestamp are preserved across
     agent-core turns inside one keeper turn (they are keeper-turn-scoped, not
     agent-core-turn-scoped).
 
     No-op when [current_turn_observation = None] (defensive: should not
     happen in normal flow because [mark_turn_started] runs first). *)
 val mark_agent_core_turn_started : observation_token:Keeper_turn_observation_token.t option ->
-  base_path:string -> string -> unit
-
-(** Attach the most recent [Context_measured] snapshot to the live turn.
-    No-op if no turn is active or no pending measurement exists. *)
-val mark_turn_measurement : observation_token:Keeper_turn_observation_token.t option ->
   base_path:string -> string -> unit
 
 (** Advance the live turn's projected decision stage. No-op if idle.
@@ -536,8 +531,8 @@ type cadence_sleeper_wakeup_outcome =
 val wakeup_cadence_sleeper_exact :
   registry_entry -> cadence_sleeper_wakeup_outcome
 (** Break the inter-cycle sleep of the exact lifecycle-admitted lane after an
-    effective cadence decrease. [Running] and [Failing] lanes are signalable
-    only while their [cadence_sleeping] handshake is active. In-flight turns
+    effective cadence decrease. [Running] lanes are signalable only while
+    their [cadence_sleeping] handshake is active. In-flight turns
     and awake pre-turn/post-turn work are explicitly deferred, so a runtime
     parameter write cannot queue an extra paid turn. *)
 

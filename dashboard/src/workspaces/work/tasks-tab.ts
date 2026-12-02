@@ -104,6 +104,10 @@ const taskTopics = [
 const scheduleTopics = [
   'schedules', 'schedule_store_changed', 'scheduled_automation_changed', 'scheduled_automation',
 ]
+const keeperQueueTopic = 'keeper_event_queue_changed'
+// Retained attempts can belong to a Keeper other than the current target.
+// Invalidate the registered reads even when the schedule view is absent.
+const scheduleReadTopics = [...scheduleTopics, keeperQueueTopic]
 
 function decodeTasks(raw: unknown): TaskItem[] {
   if (!isRecord(raw) || !Array.isArray(raw.tasks)) {
@@ -371,7 +375,7 @@ export function TasksTab(props: WorkspaceViewProps) {
   const loadSchedules = useCallback((reason: FetchReason) => resourceCache.fetch(
     scheduleCacheKey,
     (signal) => apiGet(scheduleUrl, { signal, decode: decodeSchedulesResponse }),
-    { ttlMs: 10_000, topics: scheduleTopics, reason },
+    { ttlMs: 10_000, topics: scheduleReadTopics, reason },
   ), [scheduleCacheKey, scheduleUrl])
   const loadSchedulesRef = useRef(loadSchedules)
   loadSchedulesRef.current = loadSchedules
@@ -381,6 +385,9 @@ export function TasksTab(props: WorkspaceViewProps) {
   useEffect(() => {
     void loadSchedules('mount')
   }, [loadSchedules, epoch])
+  useEffect(() => {
+    if (chip === 'schedules') void loadSchedulesRef.current('route')
+  }, [chip])
   useEffect(() => {
     if (chip === 'schedules' ? schedulesCurrent : tasksCurrent) markViewSynced()
   }, [chip, planningObs, executionObs, scheduleObs, tasksCurrent, schedulesCurrent])
@@ -410,10 +417,8 @@ export function TasksTab(props: WorkspaceViewProps) {
   const scheduleDetailObs = resourceCache.observe<ScheduleDetail>(detailCacheKey).value
   const scheduleDetail = scheduleDetailObs.kind === 'value' ? scheduleDetailObs.data : null
   const scheduleDetailCurrent = scheduleDetailObs.kind === 'value' && !scheduleDetailObs.stale
-  const keeperQueueWatch = useRef<ReadonlySet<string>>(new Set())
-  keeperQueueWatch.current = chip === 'schedules' && schedules?.state === 'available'
-    ? new Set(schedules.rows.flatMap(row => row.keeperName ? [row.keeperName] : []))
-    : new Set()
+  const schedulesVisible = useRef(false)
+  schedulesVisible.current = chip === 'schedules'
   const loadScheduleDetail = useCallback((reason: FetchReason) => {
     if (detailId === null || detailInstance === null) return
     return resourceCache.fetch(
@@ -421,7 +426,7 @@ export function TasksTab(props: WorkspaceViewProps) {
       signal => apiGet(scheduleDetailPath(detailId), {
         signal, decode: raw => decodeScheduleDetail(raw, detailId, detailInstance),
       }),
-      { ttlMs: 10_000, topics: scheduleTopics, reason },
+      { ttlMs: 10_000, topics: scheduleReadTopics, reason },
     )
   }, [detailCacheKey, detailId, detailInstance])
   const scheduleDetailLoader = useRef(loadScheduleDetail)
@@ -462,11 +467,8 @@ export function TasksTab(props: WorkspaceViewProps) {
       const executionInvalidated = topics.includes('execution_snapshot') && payload?.execution_invalidated === true
       if (executionInvalidated) resourceCache.invalidateTopic('tasks')
       const taskChanged = executionInvalidated || topics.some((t) => taskTopics.includes(t))
-      const queueKeeper = asNonEmptyString(payload?.keeper)
-      const queueChanged = topics.includes('keeper_event_queue_changed')
-        && queueKeeper !== null && keeperQueueWatch.current.has(queueKeeper)
-      const scheduleChanged = queueChanged || topics.some((t) => scheduleTopics.includes(t))
-      if (queueChanged) resourceCache.invalidateTopic('schedules')
+      const scheduleChanged = topics.some((t) => scheduleTopics.includes(t))
+        || (schedulesVisible.current && topics.includes(keeperQueueTopic))
       if (!taskChanged && !scheduleChanged) return
       scheduleReload(taskChanged, scheduleChanged,
         topics.includes('verification') || topics.includes('verification_requests'))

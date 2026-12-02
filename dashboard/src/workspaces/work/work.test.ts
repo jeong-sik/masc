@@ -2264,6 +2264,104 @@ describe('workspaces/work', () => {
     await flushUi(3)
   }
 
+  it.each(['initial read', 'hidden schedule chip', 'unmounted route'] as const)(
+    'preserves the schedule refresh owed by a former Keeper queue event during %s',
+    async (phase) => {
+      let pageReads = 0
+      let historyReads = 0
+      let queued = true
+      let finishFirstRead: (() => void) | undefined
+      const scheduleId = 'schedule-queue-refresh'
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'https://example.test')
+        if (url.pathname !== '/api/v1/dashboard/scheduled-automation') {
+          return jsonResponse({ goals: [], tasks: [] })
+        }
+        const request = {
+          schedule_id: scheduleId,
+          schedule_instance_id: 'schedule-instance',
+          status: 'scheduled',
+          payload_keeper_name: 'current-keeper',
+          last_wake: { status: 'succeeded', due_at: 1 },
+          keeper_reaction_evidence: queued
+            ? { projection_status: 'matched_stimulus', keeper_name: 'former-keeper' }
+            : {
+                projection_status: 'matched_consumed_ack',
+                keeper_name: 'former-keeper',
+                turn_finished_disposition: 'completed',
+              },
+          keeper_queue_evidence: { projection_status: queued ? 'matched_pending' : 'matched_terminal_completed' },
+        }
+        if (url.searchParams.has('schedule_id')) {
+          historyReads += 1
+          return jsonResponse({ status: 'found', schedule_id: scheduleId, request, wakes: [] })
+        }
+        const page = { status: 'ok', request_count: 1, requests: [request] }
+        pageReads += 1
+        if (phase === 'initial read' && pageReads === 1) {
+          return new Promise<Response>((resolve) => { finishFirstRead = () => resolve(jsonResponse(page)) })
+        }
+        return jsonResponse(page)
+      })
+
+      let events!: ReadableStreamDefaultController<Uint8Array>
+      const stream = new ReadableStream<Uint8Array>({ start: (controller) => { events = controller } })
+      const observer = startObserverStream({
+        autoReconnect: false,
+        fetchImpl: async () => new Response(stream, { headers: observerHeaders }),
+      })
+      const renderTasks = () => render(
+        html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        container,
+      )
+      try {
+        await flushUi()
+        renderTasks()
+        await flushUi()
+        await pickTasksFilter('schedules')
+        expect(pageReads).toBe(1)
+        if (phase !== 'initial read') {
+          expect(historyReads).toBe(1)
+          expect(container.textContent).toContain('Keeper 큐 대기')
+          if (phase === 'hidden schedule chip') await pickTasksFilter('all')
+          else render(null, container)
+        }
+
+        queued = false
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+        events.enqueue(new TextEncoder().encode(
+          'event: keeper_event_queue_changed\ndata: {"keeper":"former-keeper"}\n\n',
+        ))
+        await Promise.resolve()
+        await Promise.resolve()
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+        await vi.advanceTimersByTimeAsync(450)
+        vi.useRealTimers()
+        if (phase !== 'initial read') {
+          expect(pageReads).toBe(1)
+          expect(historyReads).toBe(1)
+          if (phase === 'unmounted route') {
+            renderTasks()
+            await flushUi()
+          }
+          await pickTasksFilter('schedules')
+        }
+        await flushUi()
+        expect(pageReads).toBe(2)
+        expect(historyReads).toBe(phase === 'initial read' ? 1 : 2)
+        finishFirstRead?.()
+        await flushUi()
+        expect(container.textContent).toContain('턴 완료')
+        expect(container.textContent).not.toContain('Keeper 큐 대기')
+      } finally {
+        vi.useRealTimers()
+        finishFirstRead?.()
+        events.close()
+        await observer
+      }
+    },
+  )
+
   it('Tasks pane switch: a filter keeps the list, and a row shows the detail', async () => {
     authSession.value = {
       kind: 'single_user_local',

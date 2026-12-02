@@ -18,7 +18,7 @@ type fiber_health =
 type keeper_health =
   | KH_healthy (** Phase Running and at least one turn recorded *)
   | KH_idle (** Phase Running, no turn recorded yet *)
-  | KH_failing (** Phase Failing: the keepalive still runs turns, and they fail *)
+  | KH_failing (** Phase Running with a turn or heartbeat failure observation *)
   | KH_offline (** Keepalive not running: the phase admits no turn *)
 
 (** Per-tool usage entry for keeper tool tracking.

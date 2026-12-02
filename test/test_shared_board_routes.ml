@@ -1009,6 +1009,153 @@ let test_the_account_server_reads_this_installation () =
   refused "the token file that the revocation removed" source
 ;;
 
+(* ---- the preview of the share table (RFC 3.7) ---- *)
+
+let preview_router () = Router.create () |> Server_share_preview_http.add_routes
+
+let preview_answer ?token () =
+  dispatch ?token (preview_router ()) Server_share_preview_http.path
+;;
+
+let test_only_an_admin_reads_the_preview () =
+  with_installation ~strict:true
+  @@ fun installation ->
+  let status ?token () = (preview_answer ?token ()).status in
+  check int "no credential" 401 (status ());
+  check int "a token nobody holds" 401 (status ~token:"not-a-token" ());
+  check int "a Worker" 403 (status ~token:installation.worker ());
+  check int "a Player" 403 (status ~token:installation.player ());
+  check int "a Reader" 403 (status ~token:installation.reader ());
+  let admin = preview_answer ~token:installation.admin () in
+  check int "an Admin" 200 admin.status;
+  check
+    bool
+    "the answer is not cached"
+    true
+    (List.mem ("cache-control", "private, no-store") admin.headers);
+  check
+    bool
+    "and carries no CORS header"
+    false
+    (List.exists
+       (fun (name, _) -> String.starts_with ~prefix:"access-control-" name)
+       admin.headers)
+;;
+
+let test_the_preview_follows_the_file_and_says_when_a_restart_is_needed () =
+  with_installation ~strict:true
+  @@ fun installation ->
+  let preview () =
+    let answer = preview_answer ~token:installation.admin () in
+    check int "an Admin is answered" 200 answer.status;
+    match Share_preview.of_yojson (Yojson.Safe.from_string answer.body) with
+    | Ok preview -> answer.body, preview
+    | Error message -> failf "the answer is not a preview: %s" message
+  in
+  let hearth_counts (preview : Share_preview.t) =
+    List.map
+      (fun (row : Share_preview.hearth) ->
+         row.name, [ row.public; row.unlisted; row.internal; row.direct; row.post_attachments ])
+      preview.board_hearths
+  in
+  let body, first = preview () in
+  check bool "the table reads" true (first.table = Share_preview.Table_read);
+  check bool "no shared route has held a table yet" false first.restart_needed;
+  check
+    (list (pair string (list int)))
+    "the chosen hearth, with the post of the fixture and its attachment"
+    [ chosen_hearth, [ 1; 0; 0; 0; 1 ] ]
+    (hearth_counts first);
+  check
+    bool
+    "the wiki page is found"
+    true
+    (first.wiki_pages = [ chosen_page, Share_preview.Found ]);
+  check
+    bool
+    "the artifact is found"
+    true
+    (first.artifacts = [ installation.chosen_artifact_id, Share_preview.Found ]);
+  check bool "nothing needs attention" false (Share_preview.needs_attention first);
+  check bool "the title of a post is not in the answer" false (contains body chosen_marker);
+  check bool "nor the title of a post that was not chosen" false (contains body other_marker);
+  (* A shared route reads the table, and the server holds it from then on. *)
+  ignore
+    (dispatch ~token:installation.reader installation.router "/api/v1/shared/board/hearths"
+     : response);
+  check bool "the table that was read is the file" false (snd (preview ())).restart_needed;
+  write_runtime_toml
+    ~base_path:installation.base_path
+    (Printf.sprintf
+       "[share]\nboard_hearths = [\"%s\", \"other\", \"typo\"]\n\
+        wiki_pages = [\"%s\", \"gone-page\"]\n\
+        artifacts = [\"%s\", \"artifact-ffffffffffffffffffffffffffffffff\"]\n"
+       chosen_hearth
+       chosen_page
+       installation.chosen_artifact_id);
+  let _, edited = preview () in
+  check bool "the file now differs from the table the server holds" true edited.restart_needed;
+  check
+    (list (pair string (list int)))
+    "the hearth that was added shows its post, and a hearth with no post is there with \
+     nothing"
+    [ chosen_hearth, [ 1; 0; 0; 0; 1 ]; "other", [ 1; 0; 0; 0; 0 ]; "typo", [ 0; 0; 0; 0; 0 ] ]
+    (hearth_counts edited);
+  check
+    bool
+    "a wiki page that is not there is missing"
+    true
+    (edited.wiki_pages
+     = [ chosen_page, Share_preview.Found; "gone-page", Share_preview.Missing ]);
+  check
+    bool
+    "so is an artifact"
+    true
+    (edited.artifacts
+     = [ installation.chosen_artifact_id, Share_preview.Found
+       ; "artifact-ffffffffffffffffffffffffffffffff", Share_preview.Missing
+       ]);
+  check bool "and that needs attention" true (Share_preview.needs_attention edited);
+  check
+    (list string)
+    "the shared routes keep the table they hold, which does not name the added hearth"
+    [ chosen_hearth ]
+    (hearth_names_of
+       (dispatch ~token:installation.reader installation.router "/api/v1/shared/board/hearths")
+         .body);
+  write_runtime_toml ~base_path:installation.base_path "[share]\nboard_hearth = [\"open\"]\n";
+  let _, broken = preview () in
+  check
+    bool
+    "a table that does not read is an answer that says so"
+    true
+    (match broken.table with
+     | Share_preview.Table_unreadable _ -> true
+     | Share_preview.Table_read -> false);
+  check bool "the server still holds the table it read" true broken.restart_needed;
+  check bool "nothing is listed under it" true
+    (broken.board_hearths = [] && broken.wiki_pages = [] && broken.artifacts = []);
+  check bool "and it needs attention" true (Share_preview.needs_attention broken)
+;;
+
+let test_the_preview_reads_nothing_when_nothing_is_chosen () =
+  with_installation_sharing ~share:None ~strict:true
+  @@ fun installation ->
+  let answer = preview_answer ~token:installation.admin () in
+  check int "an Admin is answered" 200 answer.status;
+  match Share_preview.of_yojson (Yojson.Safe.from_string answer.body) with
+  | Ok preview ->
+    check
+      bool
+      "no file means an empty table, and nothing under it"
+      true
+      (preview.table = Share_preview.Table_read
+       && preview.board_hearths = []
+       && preview.wiki_pages = []
+       && preview.artifacts = [])
+  | Error message -> failf "the answer is not a preview: %s" message
+;;
+
 let () =
   run
     "shared-board-routes"
@@ -1043,6 +1190,17 @@ let () =
             "the attachment route serves the stored bytes"
             `Quick
             test_the_attachment_route_serves_the_stored_bytes
+        ] )
+    ; ( "preview"
+      , [ test_case "only an Admin reads the preview" `Quick test_only_an_admin_reads_the_preview
+        ; test_case
+            "the preview follows the file and says when a restart is needed"
+            `Quick
+            test_the_preview_follows_the_file_and_says_when_a_restart_is_needed
+        ; test_case
+            "the preview reads nothing when nothing is chosen"
+            `Quick
+            test_the_preview_reads_nothing_when_nothing_is_chosen
         ] )
     ; ( "answer"
       , [ test_case

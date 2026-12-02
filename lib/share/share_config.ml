@@ -30,6 +30,19 @@ let artifacts t = t.artifacts
    [Board_dispatch.list_posts] compares after the same normalisation. *)
 let normalize_hearth name = String.lowercase_ascii (String.trim name)
 let mem_hearth t name = List.mem (normalize_hearth name) t.board_hearths
+
+(* The lists have no duplicates, so the same names in another order are the
+   same choice. *)
+let same_names left right =
+  List.equal String.equal (List.sort String.compare left) (List.sort String.compare right)
+;;
+
+let equal left right =
+  same_names left.board_hearths right.board_hearths
+  && same_names left.wiki_pages right.wiki_pages
+  && same_names left.artifacts right.artifacts
+;;
+
 (* A slug is matched against a file name as it is: a file whose name only trims
    to a chosen slug is another file. *)
 let mem_wiki_page t slug = List.mem slug t.wiki_pages
@@ -145,4 +158,8 @@ let cached ~base_path =
       let loaded = load ~base_path in
       Hashtbl.replace cache base_path loaded;
       loaded)
+;;
+
+let active ~base_path =
+  Stdlib.Mutex.protect cache_lock (fun () -> Hashtbl.find_opt cache base_path)
 ;;

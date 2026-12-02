@@ -99,6 +99,29 @@ let chosen_pages config ~base_path =
     (chosen_files config ~base_path)
 ;;
 
+(* What the routes above find behind each chosen name, for the preview of the
+   [share] table. A name the wiki does not list has no page; a page that is
+   there and does not read, or a wiki that cannot be listed, is unreadable. *)
+let chosen_states config ~base_path =
+  let names = Share_config.wiki_pages config in
+  match chosen_files config ~base_path with
+  | Error _ -> List.map (fun slug -> slug, Share_preview.Unreadable) names
+  | Ok files ->
+    List.map
+      (fun slug ->
+         let state =
+           match List.assoc_opt slug files with
+           | None -> Share_preview.Missing
+           | Some path ->
+             (match read_chosen config (slug, path) with
+              | Page _ -> Share_preview.Found
+              | Gone -> Share_preview.Missing
+              | Broken -> Share_preview.Unreadable)
+         in
+         slug, state)
+      names
+;;
+
 let by_title left right =
   let title page = String.lowercase_ascii (Shared_page.title page) in
   match String.compare (title left) (title right) with

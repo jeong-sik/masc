@@ -49,4 +49,12 @@ val chosen_pages :
 (** The chosen pages. [Error] when the wiki cannot be listed. With no page
     chosen the wiki is not read. It reads files and blocks. *)
 
+val chosen_states :
+  Share_config.t -> base_path:string -> (string * Share_preview.state) list
+(** What the routes above find behind each chosen name, in the order of the
+    table: [Found] when the page reads, [Missing] when the wiki lists no such
+    page or the file is gone, and [Unreadable] when it is there and does not
+    read or when the wiki cannot be listed. It reads the chosen files and
+    blocks. *)
+
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

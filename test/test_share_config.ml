@@ -131,6 +131,49 @@ let test_load_reads_the_runtime_toml_of_the_base_path () =
   check bool "a mistake in the table is an error" true
     (Result.is_error (Share_config.load ~base_path))
 
+let test_two_tables_are_equal_when_they_choose_the_same_names () =
+  let table = shared in
+  let base = table "[share]\nboard_hearths = [\"ops\", \"dev\"]\nwiki_pages = [\"runbook\"]\n" in
+  check bool "the same names, another order and spelling" true
+    (Share_config.equal base
+       (table "[share]\nboard_hearths = [\"dev\", \" OPS \"]\nwiki_pages = [\"runbook\"]\n"));
+  check bool "a hearth more" false
+    (Share_config.equal base
+       (table "[share]\nboard_hearths = [\"ops\", \"dev\", \"qa\"]\nwiki_pages = [\"runbook\"]\n"));
+  check bool "a page less" false
+    (Share_config.equal base (table "[share]\nboard_hearths = [\"ops\", \"dev\"]\n"));
+  check bool "another artifact" false
+    (Share_config.equal
+       (table (Printf.sprintf "[share]\nartifacts = [\"%s\"]\n" artifact_id))
+       (table "[share]\nartifacts = [\"artifact-ffffffffffffffffffffffffffffffff\"]\n"));
+  check bool "no table is the empty table" true
+    (Share_config.equal Share_config.empty (table ""))
+
+let test_active_is_what_cached_read_and_never_reads () =
+  with_temp_dir "share-config" @@ fun base_path ->
+  check bool "nothing is held before a read" true
+    (Option.is_none (Share_config.active ~base_path));
+  write_runtime_toml ~base_path "[share]\nboard_hearths = [\"ops\"]\n";
+  check bool "a file that nobody asked for is not held" true
+    (Option.is_none (Share_config.active ~base_path));
+  ignore (Share_config.cached ~base_path : (Share_config.t, string) result);
+  let held () =
+    match Share_config.active ~base_path with
+    | Some (Ok config) -> config
+    | Some (Error message) -> failf "the held table is an error: %s" message
+    | None -> fail "cached read nothing"
+  in
+  check (list string) "the table cached read" [ "ops" ]
+    (Share_config.board_hearths (held ()));
+  write_runtime_toml ~base_path "[share]\nboard_hearths = [\"dev\"]\n";
+  check (list string) "an edit of the file does not change it" [ "ops" ]
+    (Share_config.board_hearths (held ()));
+  match Share_config.load ~base_path with
+  | Ok on_disk ->
+    check bool "and the file differs from it now" false
+      (Share_config.equal on_disk (held ()))
+  | Error message -> failf "the edited file was refused: %s" message
+
 let () =
   run "share_config"
     [ ( "share"
@@ -142,5 +185,9 @@ let () =
             test_a_mistake_is_an_error_not_a_smaller_selection
         ; test_case "load reads the runtime.toml of the base path" `Quick
             test_load_reads_the_runtime_toml_of_the_base_path
+        ; test_case "tables that choose the same names are equal" `Quick
+            test_two_tables_are_equal_when_they_choose_the_same_names
+        ; test_case "active is what cached read and never reads" `Quick
+            test_active_is_what_cached_read_and_never_reads
         ] )
     ]

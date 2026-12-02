@@ -303,6 +303,12 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
   // Connector bind form state
   const [bindTarget, setBindTarget] = useState<BindForm | null>(null)
+  const serverPickerConnectorId = section === 'connectors'
+    && canBroadcastTools
+    && bindTarget?.withTargets
+    && bindTarget.targetKind === 'server'
+    ? bindTarget.connectorId
+    : null
 
   // Keeper OAuth state (real keeper selector + auto popup/poll + GitHub device flow + client app drawer)
   const [keeperOptions, setKeeperOptions] = useState<readonly string[]>([])
@@ -382,6 +388,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   useEffect(() => {
     if (!canBroadcastTools) setBindTarget(null)
   }, [canBroadcastTools])
+
+  useEffect(() => {
+    if (serverPickerConnectorId === null || !isEpochCurrent(epoch) || !hasBroadcastToolsAccess()) return
+    void resourceCache.fetch(
+      connectorServersKey(serverPickerConnectorId),
+      fetchConnectorServers(serverPickerConnectorId),
+    )
+  }, [serverPickerConnectorId, epoch])
 
   const sinceHours = win === '24h' ? 24 : win === '7d' ? 168 : 720
   const bucket = win === '24h' ? 'hour' : 'day'
@@ -1235,16 +1249,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                           type="button"
                           class="btn-ghost"
                           style=${{ alignSelf: 'flex-start' }}
-                          onClick=${() => {
-                            setBindTarget(emptyBindForm(c))
-                            if (c.targets !== null) {
-                              void resourceCache.fetch<GateConnectorNames>(
-                                connectorServersKey(c.connector_id),
-                                fetchConnectorServers(c.connector_id),
-                                { reason: 'manual' },
-                              )
-                            }
-                          }}
+                          onClick=${() => setBindTarget(emptyBindForm(c))}
                         >
                           ${c.targets !== null ? '+ 채널·서버 바인딩' : '+ 채널 바인딩'}
                         </button>

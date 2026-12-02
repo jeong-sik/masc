@@ -276,7 +276,7 @@ let apply_server_health ~now (m : Model.t)
           ~status:Health.Resolved m.incidents
       in
       let next_session =
-        Rbac.Auth_unavailable { mode = None; reason = detail }
+        Rbac.Auth_unavailable { reason = detail }
       in
       Update_http.apply_auth_session_transition ~now ~next_session
         { m with incidents }

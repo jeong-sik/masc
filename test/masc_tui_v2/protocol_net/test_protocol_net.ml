@@ -228,13 +228,14 @@ let test_wire_common () =
       ("whoami empty principal id", {|{"principal":{"kind":"human","id":""},"role":"admin","binding":{"kind":"session","id":"s1"}}|});
       ("whoami non-object", {|["oops"]|});
     ];
-  let host_shell ~enabled ~require_token ~token_present ~token_valid ~effective_admin =
+  let host_shell ~enabled ~require_token ~token_present ~token_valid ~effective_role
+      ~effective_admin =
     `Assoc
       [ "auth",
         `Assoc
           [ "enabled", `Bool enabled; "require_token", `Bool require_token;
             "token_present", `Bool token_present; "token_valid", `Bool token_valid;
-            "effective_agent", `String "dashboard"; "effective_role", `String "admin";
+            "effective_agent", `String "dashboard"; "effective_role", `String effective_role;
             "effective_admin", `Bool effective_admin ] ]
   in
   let host_session json expected_binding =
@@ -254,7 +255,7 @@ let test_wire_common () =
   let required_admin =
     host_session
       (host_shell ~enabled:true ~require_token:true ~token_present:true ~token_valid:true
-         ~effective_admin:true)
+         ~effective_role:"admin" ~effective_admin:true)
       (Rbac.Host_required_bearer { effective_admin = true })
   in
   Alcotest.(check bool) "verified required host admin can observe and administer" true
@@ -268,39 +269,53 @@ let test_wire_common () =
   let local_admin =
     host_session
       (host_shell ~enabled:false ~require_token:false ~token_present:false ~token_valid:false
-         ~effective_admin:true)
+         ~effective_role:"admin" ~effective_admin:true)
       (Rbac.Host_local Local_admin)
   in
-  let optional_bearer =
+  let optional_admin =
     host_session
       (host_shell ~enabled:true ~require_token:false ~token_present:true ~token_valid:true
-         ~effective_admin:true)
+         ~effective_role:"admin" ~effective_admin:true)
+      (Rbac.Host_bearer Local_admin)
+  in
+  let optional_worker =
+    host_session
+      (host_shell ~enabled:true ~require_token:false ~token_present:true ~token_valid:true
+         ~effective_role:"worker" ~effective_admin:false)
       (Rbac.Host_bearer No_local_admin)
+  in
+  let optional_without_token =
+    host_session
+      (host_shell ~enabled:true ~require_token:false ~token_present:false ~token_valid:false
+         ~effective_role:"worker" ~effective_admin:false)
+      (Rbac.Host_local No_local_admin)
   in
   let local_without_proof =
     host_session
       (host_shell ~enabled:false ~require_token:false ~token_present:false ~token_valid:false
-         ~effective_admin:false)
+         ~effective_role:"admin" ~effective_admin:false)
       (Rbac.Host_local No_local_admin)
   in
   Alcotest.(check bool) "local Keeper decisions use the server's effective Admin verdict" true
     (Rbac.is_allowed local_admin Rbac.Keeper_operator_decision);
+  Alcotest.(check bool) "verified optional host Admin can make Keeper decisions" true
+    (Rbac.is_allowed optional_admin Rbac.Keeper_operator_decision);
   List.iter (fun session ->
-      Alcotest.(check bool) "a role alone cannot authorize a local Keeper decision" false
+      Alcotest.(check bool) "Keeper decisions require proven host Admin access" false
         (Rbac.is_allowed session Rbac.Keeper_operator_decision))
-    [local_without_proof; optional_bearer];
+    [local_without_proof; optional_worker; optional_without_token];
   List.iter
     (fun session ->
       Alcotest.(check bool) "host roles retain workspace and Observer access" true
         (Rbac.is_allowed session Rbac.Workspace_read
          && Rbac.is_allowed session Rbac.Observer_sse);
-      Alcotest.(check bool) "host token-only capabilities require bearer auth" false
+      Alcotest.(check bool) "optional and tokenless hosts cannot administer or operate Machine" false
         (Rbac.is_allowed session Rbac.Admin_only || Rbac.is_allowed session Rbac.Machine_play))
-    [local_admin; optional_bearer];
+    [local_admin; optional_admin; optional_worker; optional_without_token];
   let without_admin_proof =
     host_session
       (host_shell ~enabled:true ~require_token:true ~token_present:true ~token_valid:true
-         ~effective_admin:false)
+         ~effective_role:"admin" ~effective_admin:false)
       (Rbac.Host_required_bearer { effective_admin = false })
   in
   Alcotest.(check bool) "host admin role needs effective-admin proof" false
@@ -312,9 +327,9 @@ let test_wire_common () =
         (Option.is_none decoded))
     [ `Assoc [];
       host_shell ~enabled:true ~require_token:true ~token_present:false ~token_valid:false
-        ~effective_admin:true;
+        ~effective_role:"admin" ~effective_admin:true;
       host_shell ~enabled:true ~require_token:false ~token_present:true ~token_valid:false
-        ~effective_admin:true ];
+        ~effective_role:"admin" ~effective_admin:true ];
   (* The dashboard shell display has an independent decoder. *)
   let shell_json =
     parse_json

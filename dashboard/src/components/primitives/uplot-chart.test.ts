@@ -5,7 +5,13 @@ import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type uPlot from 'uplot'
 import { resetTimeWindowForTests } from '../../core/time-window'
-import { formatBrushRangeLabel, UPlotChart, type UPlotBrushRange, type UPlotSeriesSpec } from './uplot-chart'
+import {
+  computeChartWheelScale,
+  formatBrushRangeLabel,
+  UPlotChart,
+  type UPlotBrushRange,
+  type UPlotSeriesSpec,
+} from './uplot-chart'
 import { LEGEND_NO_VALUE, LEGEND_TIME_LABEL } from './uplot-legend'
 import { LEGEND_TIME_STAMP } from './uplot-time'
 
@@ -158,6 +164,26 @@ describe('components/primitives uplot chart legend', () => {
     expect(legend(0).widths[1]).toBe('8ch')
   })
 
+  it('keeps an active zoom through data refresh until the viewed time range is gone', async () => {
+    renderCharts(wholeData)
+    await vi.waitFor(() => expect(container.querySelectorAll('.u-over')).toHaveLength(2))
+    container.querySelector('.u-over')!.dispatchEvent(new WheelEvent('wheel', {
+      ctrlKey: true,
+      deltaY: -100,
+      cancelable: true,
+    }))
+    const activeZoom = () => container.querySelector('[data-testid="uplot-zoom-active"]')
+    await vi.waitFor(() => expect(activeZoom()).not.toBeNull())
+
+    renderCharts([[T0, T0 + 5 * HOUR, T0 + 10 * HOUR, T0 + 11 * HOUR], [10, 20, 30, 40]])
+    await vi.waitFor(() => expect(legend(0).values[1]).toBe('40 %'))
+    expect(activeZoom()).not.toBeNull()
+
+    renderCharts([[T0 + 20 * HOUR, T0 + 21 * HOUR], [50, 60]])
+    await vi.waitFor(() => expect(activeZoom()).toBeNull())
+    expect(legend(0).values[1]).toBe('60 %')
+  })
+
   it('hides a series on a click of its legend cell and shows it again, on that chart only', async () => {
     renderCharts(wholeData)
     await vi.waitFor(() => expect(container.querySelectorAll('.u-legend')).toHaveLength(2))
@@ -264,5 +290,101 @@ describe('components/primitives uplot chart legend', () => {
 
     container.querySelector<HTMLButtonElement>('[data-testid="uplot-brush-reset"]')!.click()
     expect(onBrushRange).toHaveBeenLastCalledWith(null)
+  })
+
+  it('supports smooth cursor-anchored pinch-zoom and horizontal trackpad swipe panning without hijacking vertical scroll', () => {
+    const dataMin = T0
+    const dataMax = T0 + 10 * HOUR
+
+    // Normal vertical page scroll passes through untouched
+    expect(computeChartWheelScale({
+      min: dataMin,
+      max: dataMax,
+      dataMin,
+      dataMax,
+      deltaX: 2,
+      deltaY: 80,
+      deltaMode: 0,
+      ctrlOrMeta: false,
+      shiftKey: false,
+      cursorRatio: 0.5,
+      plotWidth: 600,
+    }).kind).toBe('ignore')
+
+    // Pinch-in (ctrlOrMeta + negative deltaY) zooms around cursorRatio (0.25)
+    const zoomedIn = computeChartWheelScale({
+      min: dataMin,
+      max: dataMax,
+      dataMin,
+      dataMax,
+      deltaX: 0,
+      deltaY: -60,
+      deltaMode: 0,
+      ctrlOrMeta: true,
+      shiftKey: false,
+      cursorRatio: 0.25,
+      plotWidth: 600,
+    })
+    expect(zoomedIn.kind).toBe('zoom')
+    expect(zoomedIn.zoomed).toBe(true)
+    expect(zoomedIn.max - zoomedIn.min).toBeLessThan(dataMax - dataMin)
+    const anchorBefore = dataMin + (dataMax - dataMin) * 0.25
+    const anchorAfter = zoomedIn.min + (zoomedIn.max - zoomedIn.min) * 0.25
+    expect(anchorAfter).toBeCloseTo(anchorBefore, 1)
+
+    // Horizontal trackpad swipe pans smoothly within [dataMin, dataMax] while zoomed
+    const panned = computeChartWheelScale({
+      min: zoomedIn.min,
+      max: zoomedIn.max,
+      dataMin,
+      dataMax,
+      deltaX: 60,
+      deltaY: 4,
+      deltaMode: 0,
+      ctrlOrMeta: false,
+      shiftKey: false,
+      cursorRatio: 0.5,
+      plotWidth: 600,
+    })
+    expect(panned.kind).toBe('pan')
+    expect(panned.min).toBeGreaterThan(zoomedIn.min)
+    expect(panned.max).toBeLessThanOrEqual(dataMax)
+    expect(panned.max - panned.min).toBeCloseTo(zoomedIn.max - zoomedIn.min, 3)
+
+    // Clamps cleanly at right edge without shrinking span
+    const clampedRight = computeChartWheelScale({
+      min: zoomedIn.min,
+      max: zoomedIn.max,
+      dataMin,
+      dataMax,
+      deltaX: 5000,
+      deltaY: 0,
+      deltaMode: 0,
+      ctrlOrMeta: false,
+      shiftKey: false,
+      cursorRatio: 0.5,
+      plotWidth: 600,
+    })
+    expect(clampedRight.max).toBe(dataMax)
+    expect(clampedRight.max - clampedRight.min).toBeCloseTo(zoomedIn.max - zoomedIn.min, 3)
+
+    // Sub-second full spans (e.g. burst turn records) remain zoomable without clamping to 1s
+    const subSecZoom = computeChartWheelScale({
+      min: 100,
+      max: 100.5,
+      dataMin: 100,
+      dataMax: 100.5,
+      deltaX: 0,
+      deltaY: -60,
+      deltaMode: 0,
+      ctrlOrMeta: true,
+      shiftKey: false,
+      cursorRatio: 0.5,
+      plotWidth: 600,
+    })
+    expect(subSecZoom.kind).toBe('zoom')
+    expect(subSecZoom.zoomed).toBe(true)
+    expect(subSecZoom.max - subSecZoom.min).toBeLessThan(0.5)
+    expect(subSecZoom.max - subSecZoom.min).toBeGreaterThanOrEqual(0.01)
   })
 })

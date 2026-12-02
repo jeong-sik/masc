@@ -528,7 +528,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           height=${210}
           brushRange=${brushRange}
           onBrushRange=${setBrushRange}
-          brushHint="드래그하여 Diff 시간 범위 필터"
+          brushHint="드래그 범위 필터 · 핀치 확대 · 좌우 스와이프"
           emptyLabel="선택한 기간 내 메모리 변동 틱이 없습니다."
       />`}
 

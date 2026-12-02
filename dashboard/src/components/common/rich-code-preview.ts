@@ -154,11 +154,82 @@ export function resolvePeleThemeVars(host: HTMLElement | null): Record<string, s
   return vars
 }
 
-function injectPeleThemeIntoSvg(svg: string, vars: Record<string, string>): string {
-  const styleDecl = Object.entries(vars)
+const SVG_NS = 'http://www.w3.org/2000/svg'
+const XMLNS_NS = 'http://www.w3.org/2000/xmlns/'
+
+function parseSvgDocument(svg: string): Document | null {
+  if (typeof DOMParser === 'undefined') return null
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+  if (doc.getElementsByTagName('parsererror').length > 0) return null
+  const root = doc.documentElement
+  if (!root || root.localName.toLowerCase() !== 'svg') return null
+  if (root.namespaceURI !== null && root.namespaceURI !== SVG_NS) return null
+  return doc
+}
+
+/** Validate that renderer output is a well-formed XML document rooted at `<svg>`. */
+export function isValidSvgDocument(svg: string): boolean {
+  if (!svg.trim()) return false
+  if (typeof DOMParser !== 'undefined') {
+    return parseSvgDocument(svg) !== null
+  }
+  return /<svg\b/i.test(svg)
+}
+
+/**
+ * Inject theme CSS custom properties into a Pele SVG string WITHOUT duplicating
+ * an existing `style="..."` attribute on the root `<svg>` element (duplicate
+ * XML attributes cause fatal parse failures in `<img src="data:image/svg+xml,...">`).
+ * Parses the SVG as XML, validates the `<svg>` document root, normalizes a null
+ * namespace across root and unqualified descendants, updates the root DOM `style`
+ * attribute directly (immune to XML comments or attribute text containing
+ * `style=`/`xmlns=`), and re-serializes cleanly.
+ */
+export function injectPeleThemeIntoSvg(svg: string, vars: Record<string, string>): string {
+  const rawDecl = Object.entries(vars)
     .map(([k, v]) => `${k}:${v}`)
     .join(';')
-  return svg.replace('<svg', `<svg style="${styleDecl}"`)
+
+  const doc = parseSvgDocument(svg)
+  if (doc && typeof XMLSerializer !== 'undefined') {
+    const serializer = new XMLSerializer()
+    let root = doc.documentElement
+    let targetNode: Node = doc
+    if (root.namespaceURI === null) {
+      // Apply the SVG namespace to the parsed root and its unqualified descendants.
+      root.removeAttributeNS(XMLNS_NS, 'xmlns')
+      const normalized = serializer.serializeToString(root)
+        .replace(/^<svg(?=[\s/>])/i, `<svg xmlns="${SVG_NS}"`)
+      const reparsed = parseSvgDocument(normalized)
+      if (!reparsed || reparsed.documentElement.namespaceURI !== SVG_NS) return svg
+      root = reparsed.documentElement
+      targetNode = root
+    }
+    const prevStyle = (root.getAttribute('style') ?? '').trim().replace(/;+$/, '')
+    const mergedStyle = prevStyle ? (rawDecl ? `${prevStyle};${rawDecl}` : prevStyle) : rawDecl
+    if (mergedStyle) {
+      root.setAttribute('style', mergedStyle)
+    }
+    return serializer.serializeToString(targetNode)
+  }
+
+  return svg
+}
+
+function useDocumentThemeRevision(): number {
+  const [rev, setRev] = useState(0)
+  useEffect(() => {
+    if (typeof MutationObserver === 'undefined' || typeof document === 'undefined') return
+    const observer = new MutationObserver(() => {
+      setRev((v) => v + 1)
+    })
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme', 'data-contrast', 'data-theme-preset', 'data-accent'],
+    })
+    return () => observer.disconnect()
+  }, [])
+  return rev
 }
 
 function triggerSvgDownload(svgText: string, filename: string): void {
@@ -193,31 +264,31 @@ function PeleDiagramView({
   readonly showSourceToggle?: boolean
 }) {
   const hostRef = useRef<HTMLDivElement>(null)
-  const [svgMarkup, setSvgMarkup] = useState<string | null>(null)
+  const themeRevision = useDocumentThemeRevision()
+  const [rawSvg, setRawSvg] = useState<string | null>(null)
   const [diagramType, setDiagramType] = useState<string | null>(null)
   const [renderError, setRenderError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [zoomOpen, setZoomOpen] = useState(false)
+  const [copiedSource, setCopiedSource] = useState(false)
 
   useEffect(() => {
     let active = true
     setLoading(true)
     setRenderError(null)
-    setSvgMarkup(null)
+    setRawSvg(null)
 
     void import('pele/lazy')
       .then(async (pele) => {
         if (!active) return
         const res = await pele.renderAsync(source)
         if (!active) return
-        const rawSvg = res?.svg?.trim() ?? ''
-        if (!rawSvg.startsWith('<svg')) {
+        const candidate = res?.svg?.trim() ?? ''
+        if (!isValidSvgDocument(candidate)) {
           setRenderError('다이어그램 SVG를 생성하지 못했습니다.')
           return
         }
-        const themeVars = resolvePeleThemeVars(hostRef.current)
-        const styledSvg = injectPeleThemeIntoSvg(rawSvg, themeVars)
-        setSvgMarkup(styledSvg)
+        setRawSvg(candidate)
         setDiagramType(res.type ?? lang ?? 'diagram')
         setRenderError(null)
       })
@@ -236,6 +307,12 @@ function PeleDiagramView({
       active = false
     }
   }, [source, lang])
+
+  const svgMarkup = useMemo(() => {
+    if (!rawSvg) return null
+    const themeVars = resolvePeleThemeVars(hostRef.current)
+    return injectPeleThemeIntoSvg(rawSvg, themeVars)
+  }, [rawSvg, themeRevision])
 
   const dataUri = useMemo(
     () => (svgMarkup ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgMarkup)}` : null),
@@ -273,6 +350,19 @@ function PeleDiagramView({
           <span class="rich-code-badge mono">${badgeLabel}</span>
         </div>
         <div class="rich-code-toolbar-right">
+          <button
+            type="button"
+            class="rich-code-btn"
+            onClick=${async () => {
+              if (await copyToClipboard(source)) {
+                setCopiedSource(true)
+                setTimeout(() => setCopiedSource(false), 1500)
+              }
+            }}
+            aria-label="다이어그램 코드 복사"
+          >
+            ${copiedSource ? '복사됨' : '코드 복사'}
+          </button>
           <button
             type="button"
             class="rich-code-btn"

@@ -9,11 +9,15 @@ import {
   type KeeperGraphEvent,
   type KeeperGraphFact,
 } from './memory-graph-model'
-import { MemoryGraphView } from './memory-graph-view'
+import {
+  MemoryGraphView,
+  computeCursorCenteredTransform,
+  normalizeGraphWheelDelta,
+} from './memory-graph-view'
 
 vi.mock('pele/lazy', () => ({
   renderAsync: vi.fn(async (src: string) => ({
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" data-src-len="${src.length}"><text>ok</text></svg>`,
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" style="max-width:100%;height:auto" data-src-len="${src.length}"><text>ok</text></svg>`,
     type: 'flowchart',
   })),
 }))
@@ -110,9 +114,15 @@ describe('MemoryGraphView', () => {
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-merge"]')!.click()
     await vi.waitFor(() => expect(container.textContent).toContain('기억 병합 · 변천 파이프라인'))
 
-    // Switch to Pele / Mermaid tab
+    // Switch to Pele / Mermaid tab — verify merged single style attribute (valid XML SVG)
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-mermaid"]')!.click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-mermaid-pane"] img')).not.toBeNull())
+    const mermaidImg = container.querySelector<HTMLImageElement>('[data-testid="mg-mermaid-pane"] img')!
+    const decodedSvg = decodeURIComponent(mermaidImg.src.replace(/^data:image\/svg\+xml;charset=utf-8,/, ''))
+    const openTag = decodedSvg.match(/^<svg\b[^>]*>/)?.[0] ?? ''
+    expect(openTag.match(/\bstyle=/g)).toHaveLength(1)
+    expect(openTag).toContain('--pele-fg:')
+    expect(openTag).toContain('max-width:100%')
 
     // Switch to Formation Tree tab
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-tree"]')!.click()
@@ -247,5 +257,111 @@ describe('MemoryGraphView', () => {
       container,
     )
     expect(container.querySelector('[data-testid="mg-brush-banner"]')).toBeNull()
+  })
+
+  it('keeps the cursor world point pinned during continuous pinch-zoom and normalizes wheel delta modes', () => {
+    expect(normalizeGraphWheelDelta({ deltaX: 3, deltaY: -2, deltaMode: 1 })).toEqual({ dx: 48, dy: -32 })
+    expect(normalizeGraphWheelDelta({ deltaX: 1, deltaY: 0, deltaMode: 2 })).toEqual({ dx: 240, dy: 0 })
+    expect(normalizeGraphWheelDelta({ deltaX: 12.5, deltaY: -4, deltaMode: 0 })).toEqual({ dx: 12.5, dy: -4 })
+
+    const curPan = { x: 100, y: 50 }
+    const curZoom = 1.0
+    const anchorX = 320
+    const anchorY = 180
+    const worldBeforeX = (anchorX - curPan.x) / curZoom
+    const worldBeforeY = (anchorY - curPan.y) / curZoom
+
+    const next = computeCursorCenteredTransform({
+      curZoom,
+      curPan,
+      factor: 1.25,
+      anchorX,
+      anchorY,
+      minZoom: 0.45,
+      maxZoom: 2.0,
+    })
+    expect(next.zoom).toBe(1.25)
+    const worldAfterX = (anchorX - next.pan.x) / next.zoom
+    const worldAfterY = (anchorY - next.pan.y) / next.zoom
+    expect(worldAfterX).toBeCloseTo(worldBeforeX, 5)
+    expect(worldAfterY).toBeCloseTo(worldBeforeY, 5)
+  })
+
+  it('supports inline node search with match counting, first-Enter selection on match #1, and stepping across multiple matches', async () => {
+    const primaryLayout = buildKeeperCategoryGraphLayout({
+      keeper: 'atlas',
+      revision: 48,
+      facts: FACTS,
+    })
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+
+    const searchInput = container.querySelector<HTMLInputElement>('[data-testid="mg-node-search"]')!
+    expect(searchInput).not.toBeNull()
+    searchInput.value = 'stack'
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-search-count"]')?.textContent?.trim()).toBe('2건'))
+    // First Enter MUST jump to match #1 (constraint F1, not skip straight to #2)
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="mg-search-count"]')?.textContent?.trim()).toBe('1/2')
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('sha256:2222bbbb')
+    })
+
+    // Second Enter advances to match #2 (validated_approach F2)
+    searchInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="mg-search-count"]')?.textContent?.trim()).toBe('2/2')
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('sha256:1111aaaa')
+    })
+
+    // External focusRequest clears active inline search so the requested node is never dimmed
+    searchInput.value = 'git merge'
+    searchInput.dispatchEvent(new Event('input', { bubbles: true }))
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-search-count"]')?.textContent?.trim()).toBe('1건'))
+    render(
+      html`<${MemoryGraphView} primaryLayout=${primaryLayout} focusRequest=${{ rawId: 'sha256:1111aaaa', seq: 7 }} />`,
+      container,
+    )
+    await vi.waitFor(() => {
+      expect(searchInput.value).toBe('')
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('sha256:1111aaaa')
+      const focusedNode = [...container.querySelectorAll<SVGGElement>('[data-testid="mg-node"]')]
+        .find((el) => (el.getAttribute('aria-label') ?? '').includes('Use gh stack rebase'))!
+      expect(focusedNode.classList.contains('is-dimmed')).toBe(false)
+    })
+  })
+
+  it('lets normal vertical page wheel scroll pass through when graph fits vertically', () => {
+    const primaryLayout = buildKeeperCategoryGraphLayout({
+      keeper: 'atlas',
+      revision: 48,
+      facts: FACTS,
+    })
+    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+
+    const stage = container.querySelector<HTMLDivElement>('.mg-stage-wrap')!
+    expect(stage).not.toBeNull()
+    vi.spyOn(stage, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 1200,
+      bottom: 800,
+      width: 1200,
+      height: 800,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    const verticalWheel = new WheelEvent('wheel', {
+      deltaX: 0,
+      deltaY: 80,
+      deltaMode: 0,
+      bubbles: true,
+      cancelable: true,
+    })
+    stage.dispatchEvent(verticalWheel)
+    expect(verticalWheel.defaultPrevented).toBe(false)
   })
 })

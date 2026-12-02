@@ -519,46 +519,64 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
       `}
 
       <!-- Category Distribution & Merge Velocity Timeline (Chart Brushing) -->
-      ${categoryBuckets.length > 0 && html`
-        <section class="kp-card mg-cat-dist" aria-label="카테고리 분포">
-          <div class="kp-card-head">
-            <h3>Category Distribution (${categoryBuckets.length})</h3>
-            ${categoryFilter && html`
-              <button type="button" class="btn-ghost btn-compact" onClick=${() => setCategoryFilter(null)}>
-                필터 해제 (${categoryFilter})
-              </button>
-            `}
-          </div>
-          <div class="mg-cat-bar" role="img" aria-label="카테고리별 기억 비율 막대">
-            ${categoryBuckets.map((b) => {
-              const totalFacts = graphFacts.length || 1
-              const pct = Math.max(4, Math.round((b.total / totalFacts) * 100))
-              return html`
-                <div
+      ${categoryBuckets.length > 0 && (() => {
+        const totalObserved = categoryBuckets.reduce((s, b) => s + b.observed, 0)
+        const totalDerived = categoryBuckets.reduce((s, b) => s + b.derived, 0)
+        const pendingMoltCount = categoryBuckets.filter((b) => b.pendingMolt).length
+        const invalidationsCount = facts && facts.ordinary.state === 'present'
+          ? facts.ordinary.support_invalidations.length
+          : 0
+        return html`
+          <section class="kp-card mg-cat-dist" aria-label="카테고리 분포">
+            <div class="kp-card-head">
+              <h3>Category Distribution (${categoryBuckets.length})</h3>
+              <div class="kp-pill-row">
+                <span class="kp-pill" data-tone="ok">관측 ${totalObserved}</span>
+                <span class="kp-pill" data-tone="info">유도 ${totalDerived}</span>
+                ${pendingMoltCount > 0 && html`
+                  <span class="kp-pill" data-tone="warn">정리 대기 ${pendingMoltCount}개 카테고리</span>
+                `}
+                ${invalidationsCount > 0 && html`
+                  <span class="kp-pill" data-tone="bad">근거 상실 ${invalidationsCount}건</span>
+                `}
+                ${categoryFilter && html`
+                  <button type="button" class="btn-ghost btn-compact" onClick=${() => setCategoryFilter(null)}>
+                    필터 해제 (${categoryFilter})
+                  </button>
+                `}
+              </div>
+            </div>
+            <div class="mg-cat-bar" role="img" aria-label="카테고리별 기억 비율 막대">
+              ${categoryBuckets.map((b) => {
+                const totalFacts = graphFacts.length || 1
+                const pct = Math.max(4, Math.round((b.total / totalFacts) * 100))
+                return html`
+                  <div
+                    key=${b.category}
+                    class=${`mg-cat-bar-seg mg-cat-bar-seg--${b.tone}`}
+                    style=${`width:${pct}%`}
+                    title=${`${b.category}: ${b.total}건 (관측 ${b.observed} · 유도 ${b.derived})${b.pendingMolt ? ' · 정리 대기' : ''}`}
+                  />
+                `
+              })}
+            </div>
+            <div class="mg-cat-chips" role="group" aria-label="카테고리 필터 칩">
+              ${categoryBuckets.map((b) => html`
+                <button
                   key=${b.category}
-                  class=${`mg-cat-bar-seg mg-cat-bar-seg--${b.tone}`}
-                  style=${`width:${pct}%`}
-                  title=${`${b.category}: ${b.total}건 (관측 ${b.observed} · 유도 ${b.derived})${b.pendingMolt ? ' · 정리 대기' : ''}`}
-                />
-              `
-            })}
-          </div>
-          <div class="mg-cat-chips" role="group" aria-label="카테고리 필터 칩">
-            ${categoryBuckets.map((b) => html`
-              <button
-                key=${b.category}
-                type="button"
-                class=${`mg-cat-chip ${b.pendingMolt ? 'mg-cat-chip--molt' : ''}`}
-                aria-pressed=${categoryFilter === b.category}
-                onClick=${() => setCategoryFilter((cur) => cur === b.category ? null : b.category)}
-              >
-                <span>${b.category}</span>
-                <span class="mg-seg-count">${b.total} (${b.observed}/${b.derived})${b.pendingMolt ? ' ⚠' : ''}</span>
-              </button>
-            `)}
-          </div>
-        </section>
-      `}
+                  type="button"
+                  class=${`mg-cat-chip ${b.pendingMolt ? 'mg-cat-chip--molt' : ''}`}
+                  aria-pressed=${categoryFilter === b.category}
+                  onClick=${() => setCategoryFilter((cur) => cur === b.category ? null : b.category)}
+                >
+                  <span>${b.category}</span>
+                  <span class="mg-seg-count">${b.total} (${b.observed}/${b.derived})${b.pendingMolt ? ' ⚠' : ''}</span>
+                </button>
+              `)}
+            </div>
+          </section>
+        `
+      })()}
 
       ${mergeVelocityData[0].length > 0 && html`
         <${UPlotChart}
@@ -570,7 +588,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
           height=${170}
           brushRange=${brushRange}
           onBrushRange=${setBrushRange}
-          brushHint="드래그하여 병합 파이프라인 · 활동 시간 필터"
+          brushHint="드래그 범위 필터 · 핀치 확대 · 좌우 스와이프"
           emptyLabel="관측된 병합 활동 틱이 없습니다."
         />
       `}

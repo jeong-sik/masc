@@ -849,6 +849,27 @@
   color: var(--fg-3);
 }
 
+.kp-turn-cache-pill {
+  appearance: none;
+  cursor: pointer;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-turn-cache-pill:hover {
+  border-color: var(--brass-1);
+}
+
+.kp-turn-cache-pill:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.ap-shell[data-mobile="true"] .kp-turn-cache-pill {
+  min-height: 44px;
+  touch-action: manipulation;
+}
+
 .kp-msg {
   display: flex;
   flex-direction: column;

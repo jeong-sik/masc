@@ -66,8 +66,16 @@ export function DialogOverlay({
   // mounts at `open` and the consumer's transition has no `from` state.
   const [state, setState] = useState<'closed' | 'open'>('closed')
   useEffect(() => {
+    if (typeof requestAnimationFrame !== 'function') {
+      setState('open')
+      return
+    }
     const id = requestAnimationFrame(() => setState('open'))
-    return () => cancelAnimationFrame(id)
+    return () => {
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(id)
+      }
+    }
   }, [])
 
   // Focus trap + restore: delegated to headless-core via useFocusScope.

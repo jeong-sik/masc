@@ -37,6 +37,13 @@ import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboa
 import type { TurnRecordRow, TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import { computePromptCacheSegments } from './keeper-debug-companion'
 import {
+  computeTurnCacheHit,
+  formatTurnCacheHitChipLabel,
+  formatTurnCacheHitTooltip,
+  keeperTurnRecordsCacheKey,
+  turnCacheHitPromptBadgeTone,
+} from './turn-cache-hit'
+import {
   fetchKeeperPromptCaptureApi,
   fetchKeeperPromptCapturesApi,
   fetchKeeperPromptDiffApi,
@@ -142,7 +149,7 @@ const LIMIT_STEPS = [60, 180, 500] as const
 type TurnLimit = (typeof LIMIT_STEPS)[number]
 
 const indexKey = (keeper: string, limit: number) => `keeper:${keeper}:prompt-captures:${limit}`
-const turnRecordsKey = (keeper: string, limit: number) => `keeper:${keeper}:prompt-turn-records:${limit}`
+const turnRecordsKey = (keeper: string, limit: number) => keeperTurnRecordsCacheKey(keeper, limit)
 const captureKey = (keeper: string, turnRef: string) => `keeper:${keeper}:prompt-capture:${turnRef}`
 const diffKey = (keeper: string, fromRef: string, toRef: string) => `keeper:${keeper}:prompt-diff:${fromRef}->${toRef}`
 const providerKey = (keeper: string, turnRef: string) => `keeper:${keeper}:provider-input:${turnRef}`
@@ -159,7 +166,7 @@ function loadTurnRecords(keeper: string, limit: number, reason: 'mount' | 'manua
   return resourceCache.fetch<TurnRecordsResponse>(
     turnRecordsKey(keeper, limit),
     () => fetchKeeperTurnRecordsApi(keeper, limit),
-    { ttlMs: 30_000, topics: ['keeper-prompt'], reason },
+    { ttlMs: 30_000, topics: ['keeper_turn', 'keeper_turns', 'keeper-prompt'], reason },
   )
 }
 
@@ -373,6 +380,7 @@ function TurnTimeline({
           const isSelected = t.turnRef === selectedTurnRef
           const isBase = t.turnRef === compareBaseRef && !isSelected
           const fill = t.turnRow ? turnContextWindow(t.turnRow.record).percent : null
+          const cacheHit = computeTurnCacheHit(t.turnRow?.record ?? null)
           const latency = t.turnRow?.record.request_latency_ms
           const delta = t.turnDiffCounts
           const hasChanges = delta !== null && (delta.added > 0 || delta.removed > 0 || delta.changed > 0)
@@ -393,6 +401,16 @@ function TurnTimeline({
               </div>
               <div class="kpt-turn-meta">
                 ${fill !== null && html`<span class="kpt-badge" data-tone="info">Ctx ${Math.round(fill)}%</span>`}
+                ${cacheHit !== null && html`
+                  <span
+                    class="kpt-badge"
+                    data-testid="keeper-prompt-turn-cache-hit"
+                    data-tone=${turnCacheHitPromptBadgeTone(cacheHit.hitPct)}
+                    title=${formatTurnCacheHitTooltip(cacheHit)}
+                  >
+                    ${formatTurnCacheHitChipLabel(cacheHit)}
+                  </span>
+                `}
                 ${latency !== undefined && html`<span>${Math.round(latency)}ms</span>`}
                 ${t.indexEntry === null && html`<span class="kpt-badge" data-tone="unchanged">캡처 없음</span>`}
               </div>
@@ -426,6 +444,8 @@ function TurnContextStrip({
 
   const ctx = record ? turnContextWindow(record) : null
   const cacheSegs = computePromptCacheSegments(record)
+  const turnHit = computeTurnCacheHit(record)
+  const displayHitPct = cacheSegs.cacheHitPct ?? turnHit?.hitPct ?? null
   const cacheKnown = cacheSegs.total !== null
   const cacheW = cacheKnown && cacheSegs.total > 0 ? cacheSegs.total : 1
   const segReadW = cacheKnown ? (cacheSegs.cacheRead / cacheW) * 100 : 0
@@ -466,8 +486,14 @@ function TurnContextStrip({
         <div class="kpt-ctx-box">
           <div class="kpt-ctx-head">
             <span>Prompt Cache</span>
-            <span class="kpt-badge" data-tone=${cacheSegs.cacheHitPct !== null ? 'added' : 'unchanged'}>
-              Hit ${cacheSegs.cacheHitPct !== null ? `${cacheSegs.cacheHitPct}%` : '미상'}
+            <span
+              class="kpt-badge"
+              data-tone=${displayHitPct !== null ? turnCacheHitPromptBadgeTone(displayHitPct) : 'unchanged'}
+              title=${turnHit ? formatTurnCacheHitTooltip(turnHit) : undefined}
+            >
+              ${displayHitPct !== null
+                ? `Hit ${displayHitPct}%${cacheSegs.cacheHitPct === null && turnHit?.scope === 'turn_total' ? ' · 턴' : ''}`
+                : 'Hit 미상'}
             </span>
           </div>
           ${cacheKnown

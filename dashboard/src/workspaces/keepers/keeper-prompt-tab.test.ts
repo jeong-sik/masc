@@ -885,4 +885,51 @@ describe('Keeper → Prompt Time-Machine', () => {
     expect(reads.some((u) => u.includes('/keepers/sangsu/') && u.includes('limit=180'))).toBe(false)
     expect(container.querySelector('[data-view="blocks"]')?.getAttribute('aria-pressed')).toBe('true')
   })
+
+  it('displays per-turn Cache XX% badges on TurnTimeline chips for both per_request and turn_total scopes', async () => {
+    const reqRow = makeTurnRecordRow({
+      turn: 12,
+      ts: 1_788_220_100,
+      blocks: [{ block: 'keeper_instructions', bytes: 100, digest: 'a'.repeat(64) }],
+    })
+    const turnTotalRow = makeTurnRecordRow({
+      turn: 11,
+      ts: 1_788_220_050,
+      blocks: [{ block: 'keeper_instructions', bytes: 100, digest: 'a'.repeat(64) }],
+    })
+    const rows = [
+      {
+        ...reqRow,
+        record: {
+          ...reqRow.record,
+          usage_scope: 'per_request',
+          input_tokens: 100_000,
+          cache_read_input_tokens: 84_000,
+          cache_creation_input_tokens: 6_000,
+        },
+      },
+      {
+        ...turnTotalRow,
+        record: {
+          ...turnTotalRow.record,
+          usage_scope: 'turn_total',
+          input_tokens: 200_000,
+          cache_read_input_tokens: 120_000,
+        },
+      },
+    ]
+
+    serve({
+      index: () => jsonResponse({ error: 'not found' }, 404),
+      turnRecords: () => jsonResponse(canonicalTurnRecords(rows)),
+    })
+
+    render(html`<${KeeperPromptTab} keeperName="albini" />`, container)
+    await vi.waitFor(() => {
+      const badges = [...container.querySelectorAll('[data-testid="keeper-prompt-turn-cache-hit"]')]
+      expect(badges).toHaveLength(2)
+      expect(badges[0]!.textContent?.trim()).toBe('Cache 84%')
+      expect(badges[1]!.textContent?.trim()).toBe('Cache 60% · 턴')
+    })
+  })
 })

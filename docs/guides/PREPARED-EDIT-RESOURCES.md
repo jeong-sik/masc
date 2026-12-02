@@ -40,7 +40,7 @@ call context. Physical call receipts still commit through the ordinary hooks.
 The feature suite `test_keeper_prepared_edit` covers actual filesystem/SDK
 scenarios: disjoint Edit authorization boundaries overlap, conflicting patches
 consume predecessor bytes, directory aliases and ancestor directories retain order, changed input/owner
-or parent cannot write, Manual Gate retains containment and the existing internal
+or parent, or a symlink retargeted to another directory, cannot write, Manual Gate retains containment and the existing internal
 playground authorization, and caller cancellation leaves no effect and permits
 a later call. Public bundle scenarios additionally exercise actual hooks and
 physical Task/trace/execution receipts, conflicting public patches and missing

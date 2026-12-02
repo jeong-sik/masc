@@ -6690,7 +6690,7 @@ and execute_action ~now (m : Model.t) action =
         let next =
           let m0 =
             if
-              Rbac.is_multi_account m.auth_session
+              Model.is_personal_keepers_mode m
               && Nav.equal_workspace m.nav.workspace Nav.Keepers
             then
               {

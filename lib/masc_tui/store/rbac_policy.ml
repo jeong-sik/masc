@@ -319,6 +319,12 @@ let route_access_of_knowledge_tab : Nav.knowledge_tab -> Rbac.route_access =
   | Nav.Knowledge_board -> Rbac.Single_user_read
   | Nav.Knowledge_artifacts -> Rbac.Published_artifact_read Rbac.Catalog
 
+let route_access_of_keepers_fleet_mode :
+    Nav.keepers_fleet_mode -> Rbac.route_access = function
+  | Nav.Fleet_companies | Nav.Fleet_attention | Nav.Fleet_pulse_wall ->
+      Rbac.Workspace_read
+  | Nav.Fleet_personal -> Rbac.Multi_account_own_keeper
+
 let route_access_of_keeper_tab : Nav.keeper_tab -> Rbac.route_access = function
   | Nav.Keeper_chat | Nav.Keeper_trace | Nav.Keeper_memory
   | Nav.Keeper_work_sandbox | Nav.Keeper_identity ->
@@ -831,7 +837,7 @@ let create_new_access (m : Model.t) : Rbac.route_access =
                   Rbac.Single_user_token_admin_only)
           | Nav.Infra -> Rbac.Single_user_token_admin_only
           | Nav.Keepers ->
-              if Rbac.is_multi_account m.auth_session then
+              if Model.is_personal_keepers_mode m then
                 Rbac.Multi_account_own_keeper
               else Rbac.Bridged_token_admin))
 
@@ -1065,7 +1071,7 @@ let delete_selected_access (m : Model.t) : Rbac.route_access =
   else if
     Option.is_none (Model.active_inspector m)
     && Nav.equal_workspace m.nav.workspace Nav.Keepers
-    && Rbac.is_multi_account m.auth_session
+    && Model.is_personal_keepers_mode m
   then Rbac.Multi_account_own_keeper
   else if Model.is_keeper_config_active m then Rbac.Bridged_token_admin
   else Rbac.Single_user_token_admin_only
@@ -1362,6 +1368,8 @@ let decide_work_tab session tab =
   Rbac.decide session (route_access_of_work_tab tab)
 let decide_knowledge_tab session tab =
   Rbac.decide session (route_access_of_knowledge_tab tab)
+let decide_keepers_fleet_mode session mode =
+  Rbac.decide session (route_access_of_keepers_fleet_mode mode)
 let decide_keeper_tab session tab =
   Rbac.decide session (route_access_of_keeper_tab tab)
 let decide_runtime_tab session tab =
@@ -1597,8 +1605,8 @@ let active_view_verdict (m : Model.t) =
           | Nav.Work -> decide_work_tab session m.work.active_tab
           | Nav.Knowledge -> decide_knowledge_tab session m.knowledge.active_tab
           | Nav.Keepers ->
-              if Rbac.is_multi_account session then
-                Rbac.decide session Rbac.Multi_account_own_keeper
+              if Model.is_personal_keepers_mode m then
+                decide_keepers_fleet_mode session Nav.Fleet_personal
               else decide_keeper_tab session m.fleet.keeper_dive_tab
           | Nav.Runtime -> decide_runtime_tab session m.runtime.active_tab
           | Nav.Infra -> decide_infra_tab session m.infra.active_tab))

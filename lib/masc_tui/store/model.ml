@@ -1014,23 +1014,23 @@ let uses_keeper_split ~width m =
   (equal_breakpoint m.breakpoint Wide || equal_breakpoint m.breakpoint Standard)
   && width >= 104 && not (is_zoomed_active m)
 
-let fast_approval_entry_allowed (session : Rbac.auth_session)
-    (e : Attention.entry) =
+let fast_approval_entry_access (e : Attention.entry) =
   match e.payload with
-  | Attention.Payload_tool_approval _
-  | Attention.Payload_ask _
-  | Attention.Payload_gate _
-  | Attention.Payload_goal_confirmation _ ->
-      Rbac.is_allowed session Rbac.Admin_only
+  | Attention.Payload_tool_approval _ | Attention.Payload_ask _ ->
+      Rbac.Keeper_operator_decision
+  | Attention.Payload_gate _ | Attention.Payload_goal_confirmation _ ->
+      Rbac.Admin_only
 
 let fast_approval_strip_item m =
   if
     is_too_small_viewport m.viewport
     || equal_breakpoint m.breakpoint Micro
-    || not (Rbac.is_allowed m.auth_session Rbac.Admin_only)
   then
     None
   else
+    let allowed e =
+      Rbac.is_allowed m.auth_session (fast_approval_entry_access e)
+    in
     let candidate =
       match m.nav.overlay with
       | Some (Nav.System_gate _) -> None
@@ -1074,10 +1074,10 @@ let fast_approval_strip_item m =
             Option.is_some m.attention.selected_id
             && Option.is_none (Attention.current_triage_item m.attention)
           then None
-          else Attention.top_fast_path m.attention
+          else Attention.top_fast_path ~eligible:allowed m.attention
     in
     match candidate with
-    | Some e when fast_approval_entry_allowed m.auth_session e -> Some e
+    | Some e when allowed e -> Some e
     | Some _ | None -> None
 
 let composer_mode m =

@@ -7156,15 +7156,48 @@ let test_p1_work_inbox_ask_approval_sync () =
   in
   Alcotest.(check (option string)) "local Admin answers the selected Ask"
     (Some "ask-2") (has_ask_post local_answer);
-  let decision key =
-    let _, cmds = Update.step ~now:t0 (local m_inbox) (Msg.Key_event (char_key ~shift:true key)) in
-    List.filter_map (function
-      | Cmd.Http_post { req = Cmd.Post_tool_approval { approval_id; decision; _ }; _ }
-        when String.equal approval_id "ap-1" -> Some decision
-      | _ -> None) (Cmd.flatten cmds)
+  let press model key =
+    Update.step ~now:t0 model (Msg.Key_event (char_key ~shift:true key))
   in
+  let decision model key =
+    let _, cmds = press model key in
+    List.filter_map
+      (function
+        | Cmd.Http_post
+            { req = Cmd.Post_tool_approval { approval_id; decision; _ }; _ }
+          when String.equal approval_id "ap-1" ->
+            Some decision
+        | _ -> None)
+      (Cmd.flatten cmds)
+  in
+  let m_local_inbox = local m_inbox in
   Alcotest.(check bool) "local Admin can approve or deny the held tool call" true
-    (decision "Y" = [Wire_work.Tool_approve] && decision "N" = [Wire_work.Tool_deny])
+    (decision m_local_inbox "Y" = [ Wire_work.Tool_approve ]
+     && decision m_local_inbox "N" = [ Wire_work.Tool_deny ]);
+  let m_local_keepers =
+    { m_local_inbox with nav = { m_local_inbox.nav with workspace = Nav.Keepers } }
+  in
+  Alcotest.(check bool) "local Admin can act on the held tool in the approval strip"
+    true
+    (decision m_local_keepers "Y" = [ Wire_work.Tool_approve ]
+     && decision m_local_keepers "N" = [ Wire_work.Tool_deny ]);
+  let gate : Wire_work.gate_pending =
+    { id = "gate-1"; keeper = "alpha-1"; tool_name = "shell";
+      input_preview = None; waiting_s = None; phase = "pending" }
+  in
+  let attention =
+    Attention.rebuild ~asks:[ sample_ask ~id:"ask-1" ~keeper:"alpha-1" () ]
+      ~tool_approvals:[] ~gate_pending:[ gate ] ~goals:[] Attention.empty
+  in
+  let m_mixed = { m_local_keepers with attention } in
+  List.iter
+    (fun key ->
+      let m_ask, _ = press m_mixed key in
+      Alcotest.(check (option string)) ("local Admin opens the Ask with " ^ key)
+        (Some "ask-1")
+        (Option.map (fun (modal : Model.ask_modal) -> modal.ask.ask_id)
+           m_ask.ask_modal))
+    [ "Y"; "J" ]
 
 let test_p1_pulse_collapsed_company_dive_and_scroll () =
   let ks =

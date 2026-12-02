@@ -55,9 +55,9 @@ val rebuild :
 val upsert_entry : entry -> t -> t
 val remove_by_id : string -> t -> t
 
-val top_fast_path : ?query:string -> t -> entry option
+val top_fast_path : ?query:string -> ?eligible:(entry -> bool) -> t -> entry option
 (** Highest-urgency item (within [filtered_items ~query t]) not currently in
-    flight, surfaced on the persistent Approval Strip. *)
+    flight that satisfies [eligible], when supplied. *)
 
 val current_triage_item : t -> entry option
 (** Currently focused item for rapid 1-key Inbox / Ask triage. *)

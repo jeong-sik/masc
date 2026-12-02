@@ -1,0 +1,563 @@
+/* Schedule agenda and occurrence ledger. */
+.wk-schedule-split {
+  --schedule-accent: var(--info);
+  --schedule-surface: color-mix(in oklch, var(--schedule-accent) 5%, var(--bg-1));
+  --schedule-edge: color-mix(in oklch, var(--schedule-accent) 18%, var(--line-1));
+  --schedule-radius: calc(var(--radius-lg) + var(--sp-1));
+}
+
+.wk-schedule-split > .md-master,
+.wk-schedule-split > .md-detail {
+  border-radius: var(--schedule-radius);
+  background: var(--schedule-surface);
+}
+
+.wk-schedule-split > .md-master { container: schedule-master / inline-size; }
+.wk-schedule-split > .md-detail { container: schedule-detail / inline-size; }
+
+.wk-schedule-split .wk-pane-head {
+  flex-wrap: wrap;
+  padding: var(--sp-4);
+  background: transparent;
+}
+
+.wk-schedule-split .wk-pane-head > .wk-actions {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+}
+
+.wk-schedule-split .wk-pane-title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-20);
+  letter-spacing: -.035em;
+}
+
+.wk-schedule-split :is(.wk-pane-title, .wk-schedule-history h3, .wk-schedule-payload h3) .ap-icon {
+  flex: none;
+  color: var(--info-fg);
+}
+
+.wk-schedule-split .wk-filter-bar {
+  padding: var(--sp-3) var(--sp-4);
+}
+
+.wk-schedule-keeper {
+  flex: 1 1 10rem;
+  max-width: 20rem;
+  min-width: 0;
+  border-radius: var(--radius-lg);
+}
+
+.wk-schedule-switch {
+  padding: var(--sp-0);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+  background: var(--bg-0);
+}
+
+.wk-schedule-switch .wk-chip {
+  border-color: transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+
+.wk-schedule-switch .wk-chip[aria-pressed="true"] {
+  border-color: var(--schedule-edge);
+  color: var(--info-fg);
+  background: var(--info-soft);
+}
+
+.wk-schedule-summary {
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+}
+
+.wk-schedule-metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin: 0;
+}
+
+.wk-schedule-metrics > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: start;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+  background: color-mix(in oklch, var(--schedule-tone, var(--schedule-accent)) 7%, var(--bg-2));
+}
+
+.wk-schedule-split [data-tone="warn"] { --schedule-tone: var(--warn-fg); }
+.wk-schedule-split [data-tone="info"] { --schedule-tone: var(--info-fg); }
+.wk-schedule-split [data-tone="ok"] { --schedule-tone: var(--ok-fg); }
+.wk-schedule-split [data-tone="err"] { --schedule-tone: var(--err-fg); }
+
+.wk-schedule-metrics dt,
+.wk-schedule-coverage,
+.wk-schedule-summary p {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+.wk-schedule-metrics dd {
+  margin: 0;
+  color: var(--schedule-tone, var(--fg-1));
+  font-size: var(--fs-20);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.12;
+}
+
+.wk-schedule-summary p { margin: var(--sp-2) 0 0; }
+
+.wk-schedule-day {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  color: var(--fg-2);
+  font: 600 var(--fs-11)/1.4 var(--font-mono);
+}
+
+.wk-schedule-day::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line-1);
+}
+
+.wk-schedule-list-item { padding: 0 var(--sp-4) var(--sp-2); }
+
+.wk-schedule-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  align-items: start;
+  width: 100%;
+  min-height: 76px;
+  padding: var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+  background: var(--bg-2);
+  color: var(--fg-2);
+  text-align: start;
+  cursor: pointer;
+}
+
+.wk-schedule-row:hover { border-color: var(--schedule-edge); background: var(--bg-3); }
+
+.wk-schedule-row[aria-current="true"] {
+  border-color: var(--schedule-edge);
+  background: linear-gradient(115deg, var(--info-soft), transparent 85%), var(--bg-2);
+  box-shadow: inset 2px 0 0 var(--schedule-accent);
+}
+
+.wk-schedule-row-body {
+  display: grid;
+  min-width: 0;
+  gap: var(--sp-1);
+}
+
+.wk-schedule-row-title {
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.wk-schedule-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  font-size: var(--fs-11);
+  overflow-wrap: anywhere;
+}
+
+.wk-schedule-row .wk-badge { white-space: normal; }
+
+.wk-schedule-recurrence {
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@container schedule-master (max-width: 345px) {
+  .wk-schedule-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wk-schedule-row { grid-template-columns: auto minmax(0, 1fr); }
+  .wk-schedule-row > .wk-schedule-clock { grid-row: span 2; }
+  .wk-schedule-row > .wk-badge { justify-self: start; }
+}
+
+.wk-schedule-clock {
+  display: grid;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.wk-schedule-clock-value {
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  font-weight: 600;
+  letter-spacing: -.035em;
+  line-height: 1.4;
+}
+
+.wk-schedule-clock-date {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-0) var(--sp-2);
+  color: var(--fg-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+
+.wk-schedule-row .wk-schedule-clock-date { flex-direction: column; }
+
+.wk-schedule-pager,
+.wk-schedule-run summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.wk-schedule-pager {
+  padding-block: var(--sp-2);
+  border-top: 1px solid var(--line-1);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+}
+
+.wk-schedule-split .wk-schedule-detail {
+  gap: var(--sp-5);
+  padding: clamp(var(--sp-4), 3cqw, var(--sp-6));
+}
+
+.wk-schedule-detail-head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.wk-schedule-detail-head h2 {
+  margin: 0 0 var(--sp-1);
+  color: var(--fg-1);
+  font-size: clamp(var(--fs-20), 4cqw, var(--fs-28));
+  font-weight: 680;
+  line-height: 1.2;
+  letter-spacing: -.045em;
+  overflow-wrap: anywhere;
+}
+
+.wk-schedule-hero {
+  position: relative;
+  display: grid;
+  align-items: center;
+  min-height: 12rem;
+  padding: var(--sp-5);
+  overflow: hidden;
+  border: 1px solid var(--schedule-edge);
+  border-radius: var(--schedule-radius);
+  background:
+    radial-gradient(ellipse at 90% 12%, color-mix(in oklch, var(--schedule-accent) 29%, transparent), transparent 70%),
+    linear-gradient(125deg, var(--bg-2), var(--schedule-surface));
+  box-shadow: 0 var(--sp-2) var(--sp-6) color-mix(in oklch, var(--schedule-accent) 9%, transparent);
+}
+
+.wk-schedule-hero-content {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: var(--sp-2);
+  width: fit-content;
+  max-width: 68%;
+}
+
+.wk-schedule-hero-label {
+  color: var(--info-fg);
+  font-size: var(--fs-12);
+  font-weight: 650;
+}
+
+.wk-schedule-hero .wk-schedule-clock-value {
+  font-size: clamp(2rem, 7.2cqw, 4rem);
+  font-weight: 650;
+  letter-spacing: -.065em;
+  line-height: 1.05;
+}
+
+.wk-schedule-hero .wk-schedule-clock-date {
+  color: var(--fg-2);
+  font-size: var(--fs-13);
+}
+
+.wk-schedule-hero-repeat {
+  display: flex;
+  align-items: start;
+  gap: var(--sp-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.wk-schedule-hero-repeat .ap-icon {
+  flex: none;
+  margin-top: var(--sp-0);
+  color: var(--info-fg);
+}
+
+/* The three faces share a perspective transform and sit on separate Z planes. */
+.wk-schedule-calendar {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: min(50%, 22rem);
+  pointer-events: none;
+}
+
+.wk-schedule-calendar::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle, var(--schedule-edge) 1px, transparent 1.5px) 0 0 / 16px 16px;
+  mask-image: radial-gradient(ellipse at 63% 48%, var(--fg-1) 8%, transparent 72%);
+}
+
+.wk-schedule-calendar-plane {
+  position: relative;
+  width: clamp(3.75rem, 15.5cqw, 9rem);
+  aspect-ratio: 1;
+  transform: translateY(14px) perspective(34rem) rotateX(54deg) rotateZ(-28deg);
+  transform-style: preserve-3d;
+}
+
+.wk-schedule-calendar-plane::before {
+  content: '';
+  position: absolute;
+  inset: -35%;
+  border: 1px solid var(--schedule-edge);
+  border-radius: var(--radius-circle);
+  box-shadow: 0 0 0 var(--sp-4) color-mix(in oklch, var(--schedule-accent) 7%, transparent);
+}
+
+.wk-schedule-calendar-plane i {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--schedule-edge);
+  border-radius: var(--schedule-radius);
+  background: linear-gradient(145deg, var(--info-soft), transparent), var(--bg-2);
+}
+
+.wk-schedule-calendar-plane i:nth-child(2) {
+  transform: translateZ(18px);
+  background-color: var(--schedule-surface);
+}
+
+.wk-schedule-calendar-plane i:last-child {
+  transform: translateZ(38px);
+  border-color: color-mix(in oklch, var(--schedule-accent) 56%, var(--line-2));
+  background: linear-gradient(150deg, color-mix(in oklch, var(--schedule-accent) 45%, var(--bg-4)), var(--schedule-surface));
+  box-shadow: 0 var(--sp-2) var(--sp-5) var(--scroll-shadow);
+}
+
+.wk-schedule-calendar-plane i:last-child::before {
+  content: '';
+  position: absolute;
+  inset: 36% 15% 15%;
+  border: 1px solid var(--schedule-edge);
+  border-radius: var(--radius-sm);
+  background:
+    radial-gradient(circle, var(--info-fg) 1px, transparent 2px) 0 0 / 25% 50%,
+    color-mix(in oklch, var(--schedule-accent) 10%, var(--bg-1));
+}
+
+.wk-schedule-calendar-plane i:last-child::after {
+  content: '';
+  position: absolute;
+  inset: 15% 15% auto;
+  height: 8%;
+  border-radius: var(--radius-pill);
+  background: linear-gradient(to right, var(--info-fg) 17%, transparent 17% 83%, var(--info-fg) 83%);
+}
+
+.wk-schedule-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-3) var(--sp-6);
+  margin: 0;
+  padding: 0 0 var(--sp-4);
+  border-bottom: 1px solid var(--line-1);
+}
+
+.wk-schedule-meta > div { min-width: 0; }
+.wk-schedule-meta dt { color: var(--fg-3); font-size: var(--fs-12); overflow-wrap: anywhere; }
+.wk-schedule-meta dd { margin: var(--sp-1) 0 0; color: var(--fg-1); font-size: var(--fs-13); overflow-wrap: anywhere; }
+
+.wk-schedule-content,
+.wk-schedule-history-region,
+.wk-schedule-payloads {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: var(--sp-4);
+}
+
+.wk-schedule-history-region:not(:has(> *)) { display: none; }
+
+.wk-schedule-payload-jump {
+  align-self: flex-start;
+  color: var(--info-fg);
+}
+
+.wk-schedule-payloads { scroll-margin-block: var(--sp-4); }
+
+@container schedule-detail (min-width: 740px) {
+  .wk-schedule-detail .wk-schedule-payload-jump { display: none; }
+
+  .wk-schedule-content:has(> .wk-schedule-payloads):has(> .wk-schedule-history-region > *) {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  }
+}
+
+.wk-schedule-history,
+.wk-schedule-payload {
+  min-width: 0;
+  padding: var(--sp-4);
+  border: 1px solid var(--line-1);
+  border-radius: var(--schedule-radius);
+  background: var(--bg-2);
+}
+
+.wk-schedule-history h3,
+.wk-schedule-payload h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-14);
+  font-weight: 650;
+  letter-spacing: -.02em;
+}
+
+.wk-schedule-coverage { margin: var(--sp-1) 0 var(--sp-3); }
+
+.wk-schedule-prompt {
+  margin: var(--sp-3) 0 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+  background: var(--bg-0);
+  color: var(--fg-2);
+  font: inherit;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wk-schedule-run {
+  margin-block-start: var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+  background: var(--schedule-surface);
+  font-size: var(--fs-12);
+}
+
+.wk-schedule-run[open] { border-color: var(--schedule-edge); }
+
+.wk-schedule-run summary {
+  padding: var(--sp-3);
+  border-radius: var(--radius-lg);
+  color: var(--fg-1);
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+.wk-schedule-run summary::-webkit-details-marker { display: none; }
+.wk-schedule-run summary:hover { background: var(--info-soft); }
+
+.wk-schedule-run-time {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.wk-schedule-run-time .ap-icon { flex: none; color: var(--info-fg); transform: rotate(-90deg); }
+.wk-schedule-run[open] .wk-schedule-run-time .ap-icon { transform: none; }
+.wk-schedule-run > .wk-notice { margin: var(--sp-2) var(--sp-3) var(--sp-3); overflow-wrap: anywhere; }
+
+.wk-schedule-timeline {
+  display: grid;
+  gap: var(--sp-0);
+  margin: 0 var(--sp-3) var(--sp-3) var(--sp-5);
+  padding: 0 0 0 var(--sp-4);
+  list-style: none;
+  border-inline-start: 1px solid var(--schedule-edge);
+}
+
+.wk-schedule-timeline li {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  min-width: 0;
+  gap: var(--sp-0) var(--sp-2);
+  padding-block: var(--sp-1);
+}
+
+.wk-schedule-timeline li::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--sp-4) - 4px);
+  top: calc(var(--sp-1) + .43em);
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-circle);
+  background: var(--schedule-tone, var(--fg-3));
+  box-shadow: 0 0 0 3px var(--schedule-surface);
+}
+
+.wk-schedule-timeline li > span { color: var(--schedule-tone, var(--fg-2)); }
+.wk-schedule-timeline time { color: var(--fg-3); overflow-wrap: anywhere; }
+
+@container schedule-detail (max-width: 450px) {
+  .wk-schedule-timeline li { display: grid; justify-content: stretch; }
+}
+
+@container schedule-detail (max-width: 360px) {
+  .wk-schedule-hero { min-height: 9rem; padding: var(--sp-4); }
+  .wk-schedule-hero-content { max-width: 77%; }
+  .wk-schedule-calendar { width: 42%; opacity: .76; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .wk-schedule-row,
+  .wk-schedule-run summary {
+    transition: background-color var(--t-fast) var(--ease-out), border-color var(--t-fast) var(--ease-out);
+  }
+  .wk-schedule-run-time .ap-icon { transition: transform var(--t-fast) var(--ease-out); }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .wk-schedule-calendar-plane { transition: transform var(--t-slow) var(--ease-out); }
+
+  .wk-schedule-hero:hover .wk-schedule-calendar-plane {
+    transform: translateY(8px) perspective(34rem) rotateX(49deg) rotateZ(-23deg);
+  }
+}

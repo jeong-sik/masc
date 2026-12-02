@@ -16,6 +16,7 @@
 
 import { html } from 'htm/preact'
 import '../knowledge/wiki-editor.css'
+import './schedule.css'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { formatRelativeTime } from '../../lib/format-time'
 import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
@@ -48,6 +49,7 @@ import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { VirtualList } from '../../components/primitives/virtual-list'
+import { ShellIcon } from '../../shell/icons'
 import { pushShellToast } from '../../shell/shell-state'
 import { scheduleCancelFailure } from './schedule-cancel-failure'
 import {
@@ -55,7 +57,9 @@ import {
   scheduleKey, schedulePagePath, scheduleStatus,
   type ScheduleDetail, type ScheduleProjection, type ScheduleRow,
 } from './schedule-observation'
-import { ScheduleBadge, ScheduleOverview, ScheduleRunHistory, ScheduleScopeSummary, ScheduleTime } from './schedule-view'
+import {
+  ScheduleBadge, ScheduleClock, ScheduleOverview, SchedulePayload, ScheduleRunHistory, ScheduleScopeSummary,
+} from './schedule-view'
 import {
   asNonEmptyString,
   asSafeInt,
@@ -268,6 +272,7 @@ function taskStatusTone(status: TaskStatus): 'ok' | 'info' | 'warn' | 'err' | 's
 
 export function TasksTab(props: WorkspaceViewProps) {
   const epoch = sessionEpoch.value
+  const schedulePayloadRef = useRef<HTMLDivElement>(null)
   const routeViewParam = currentRoute.value.query.view
   const [chip, setChip] = useState<TaskFilterChip>(() => (routeViewParam === 'schedules' ? 'schedules' : 'all'))
   const [scheduleScope, setScheduleScope] = useState({
@@ -883,6 +888,7 @@ export function TasksTab(props: WorkspaceViewProps) {
     <div class="wk-pane-col">
       <div class="wk-pane-head">
         <h2 class="wk-pane-title">
+          ${isSchedulesView && html`<${ShellIcon} name="layers" size=${17} />`}
           ${chip === 'schedules' ? '일정' : 'Tasks'}
         </h2>
         <div class="wk-pane-status-slot" data-testid="tasks-sync-slot">
@@ -928,7 +934,7 @@ export function TasksTab(props: WorkspaceViewProps) {
           />
           ${chip === 'schedules'
             ? html`
-                <div class="wk-chips" role="group" aria-label="예약 범위 필터">
+                <div class="wk-chips wk-schedule-switch" role="group" aria-label="예약 범위 필터">
                   <button
                     type="button"
                     class="wk-chip"
@@ -1146,25 +1152,25 @@ export function TasksTab(props: WorkspaceViewProps) {
                   const previousDay = scheduleDate(previous?.nextDueAt ?? previous?.dueAt ?? null)
                   return html`
                   ${day && day !== previousDay && html`<div class="wk-schedule-day tnum">${day}</div>`}
-                  <button
-                    type="button"
-                    class="wk-row-btn wk-schedule-row"
-                    data-selected=${selectedSchedule !== null && scheduleKey(selectedSchedule) === scheduleKey(s) ? 'true' : 'false'}
-                    onClick=${() => setSelectedScheduleId(scheduleKey(s))}
-                  >
-                    <div class="wk-row-top">
-                      <span class="wk-row-title">${s.summary ?? s.scheduleId}</span>
+                  <div class="wk-schedule-list-item">
+                    <button
+                      type="button"
+                      class="wk-schedule-row"
+                      aria-current=${selectedSchedule !== null && scheduleKey(selectedSchedule) === scheduleKey(s)}
+                      onClick=${() => setSelectedScheduleId(scheduleKey(s))}
+                    >
+                      <${ScheduleClock} at=${at} />
+                      <span class="wk-schedule-row-body">
+                        <span class="wk-schedule-row-title" title=${s.summary ?? s.scheduleId}>${s.summary ?? s.scheduleId}</span>
+                        <span class="wk-schedule-row-meta">
+                          ${s.keeperName ? html`<${KeeperBadge} id=${s.keeperName} size="sm" />` : s.target}
+                          <${ScheduleBadge} label=${runStatus(s.lastWake, s.queueStatus)} />
+                        </span>
+                        ${s.recurrence && html`<span class="wk-schedule-recurrence" title=${s.recurrence}>${s.recurrence}</span>`}
+                      </span>
                       <${ScheduleBadge} label=${scheduleStatus(s.status)} />
-                    </div>
-                    <div class="wk-row-meta">
-                      <${ScheduleTime} at=${at} />
-                      ${s.keeperName ? html`<${KeeperBadge} id=${s.keeperName} size="sm" />` : s.target}
-                    </div>
-                    <div class="wk-row-meta">
-                      <${ScheduleBadge} label=${runStatus(s.lastWake, s.queueStatus)} />
-                      ${s.recurrence && html`<span class="wk-schedule-recurrence" title=${s.recurrence}>${s.recurrence}</span>`}
-                    </div>
-                  </button>
+                    </button>
+                  </div>
                 `}}
               />
             `}
@@ -1226,19 +1232,33 @@ export function TasksTab(props: WorkspaceViewProps) {
     </div>
   `
 
+  const scheduleViewRow = scheduleDetailCurrent ? scheduleDetail?.request ?? selectedSchedule : selectedSchedule
   const detailPane = chip === 'schedules'
-    ? selectedSchedule
+    ? scheduleViewRow
       ? html`
-          <div class="wk-detail-pad">
+          <div class="wk-detail-pad wk-schedule-detail">
             ${feedback && html`<div class=${`wk-notice wk-notice--${feedback.kind}`} role="alert">${feedback.message}</div>`}
-            <${ScheduleOverview} row=${scheduleDetailCurrent ? scheduleDetail?.request ?? selectedSchedule : selectedSchedule} />
-            ${sourceAlert('회차 원장', scheduleDetailObs)}
-            ${scheduleDetailObs.kind === 'value' && scheduleDetailObs.stale && html`
-              <p class="wk-notice wk-notice--info" role="status">회차 원장 · 마지막 확인 기록</p>
+            <${ScheduleOverview} row=${scheduleViewRow} />
+            ${(scheduleViewRow.message !== null || scheduleViewRow.action !== undefined) && html`
+              <button type="button" class="btn-ghost wk-schedule-payload-jump"
+                onClick=${() => {
+                  schedulePayloadRef.current?.focus({ preventScroll: true })
+                  schedulePayloadRef.current?.scrollIntoView({ block: 'start' })
+                }}>${scheduleViewRow.message !== null ? '예약 프롬프트로 이동' : '예약 Lane 작업으로 이동'}
+              </button>
             `}
-            ${detailInstance !== null && scheduleDetail === null && scheduleDetailObs.kind === 'loading'
-              && html`<${InlineSpinner} label="회차 원장을 읽는 중" />`}
-            <${ScheduleRunHistory} row=${scheduleDetailCurrent ? scheduleDetail?.request ?? selectedSchedule : selectedSchedule} detail=${scheduleDetail} />
+            <div class="wk-schedule-content">
+              <div class="wk-schedule-history-region">
+                ${sourceAlert('회차 원장', scheduleDetailObs)}
+                ${scheduleDetailObs.kind === 'value' && scheduleDetailObs.stale && html`
+                  <p class="wk-notice wk-notice--info" role="status">회차 원장 · 마지막 확인 기록</p>
+                `}
+                ${detailInstance !== null && scheduleDetail === null && scheduleDetailObs.kind === 'loading'
+                  && html`<${InlineSpinner} label="회차 원장을 읽는 중" />`}
+                <${ScheduleRunHistory} row=${scheduleViewRow} detail=${scheduleDetail} />
+              </div>
+              <${SchedulePayload} row=${scheduleViewRow} panelRef=${schedulePayloadRef} />
+            </div>
             ${isSingleUser
               ? html`
                   <div class="wk-actions">
@@ -1246,8 +1266,8 @@ export function TasksTab(props: WorkspaceViewProps) {
                       type="button"
                       class="wk-btn-danger"
                       disabled=${busyAction !== null || !schedulesCurrent
-                        || !['scheduled', 'due'].includes((scheduleDetailCurrent ? scheduleDetail?.request.status : selectedSchedule.status) ?? '')}
-                      onClick=${() => void handleCancelSchedule(selectedSchedule.scheduleId)}
+                        || !['scheduled', 'due'].includes(scheduleViewRow.status ?? '')}
+                      onClick=${() => void handleCancelSchedule(scheduleViewRow.scheduleId)}
                     >
                       예약 취소
                     </button>
@@ -1566,6 +1586,7 @@ export function TasksTab(props: WorkspaceViewProps) {
   return html`
     <${MasterDetail}
       splitId="work-tasks"
+      className=${isSchedulesView ? 'wk-schedule-split' : undefined}
       master=${masterPane}
       detail=${detailPane}
       hasSelection=${chip === 'schedules' ? selectedSchedule !== null : selectedTask !== null || linkedTaskAbsent}

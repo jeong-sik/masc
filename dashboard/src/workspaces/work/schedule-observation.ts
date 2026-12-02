@@ -35,6 +35,16 @@ export function scheduleTime(at: string): string {
   return dateTimeFormat.format(new Date(at))
 }
 
+export function scheduleTimeParts(at: string) {
+  const parts = dateTimeFormat.formatToParts(new Date(at))
+  const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(entry => entry.type === type)?.value
+  return {
+    date: [part('year'), part('month'), part('day')].join('-'),
+    clock: [part('hour'), part('minute'), part('second')].join(':'),
+    zone: part('timeZoneName'),
+  }
+}
+
 interface ScheduleReaction {
   readonly status: string | null
   readonly turnStartedAt: string | null

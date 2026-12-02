@@ -2410,7 +2410,7 @@ describe('workspaces/work', () => {
     await flushUi(4)
     const shownPane = () => container.querySelector('.md-split')!.getAttribute('data-pane')
     const paneNames = () => [...container.querySelectorAll('.md-switch-btn')].map((b) => b.textContent)
-    const firstRow = () => container.querySelector<HTMLButtonElement>('.vlist-row .wk-row-btn')!
+    const firstRow = () => container.querySelector<HTMLButtonElement>('.vlist-row button')!
 
     // The first task is selected on load, and the list is what a reader gets.
     expect(paneNames()).toEqual(['태스크 목록', '태스크 상세'])

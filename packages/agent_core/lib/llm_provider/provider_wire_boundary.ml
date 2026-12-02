@@ -253,11 +253,35 @@ let http_status_of_json (json : Yojson.Safe.t) : int option =
   http_status_of_json_depth ~depth:0 json
 ;;
 
+(* [error.details] comes in two shapes. Google sends a list of ErrorInfo
+   objects whose [reason] names the refusal. Anthropic sends one object whose
+   string [error_code] names it, e.g. [enforced_spend_limit_reached] on the 429
+   for the monthly spend cap
+   (https://platform.claude.com/docs/en/api/errors#error-codes).
+   Returns the codes and the reasons. *)
+let detail_codes_and_reasons (details : Yojson.Safe.t option) : string list * string list =
+  match details with
+  | Some (`List items) ->
+    ( []
+    , List.filter_map
+        (function
+          | `Assoc df -> Option.bind (List.assoc_opt "reason" df) json_string_opt
+          | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None)
+        items )
+  | Some (`Assoc df) ->
+    Option.to_list (Option.bind (List.assoc_opt "error_code" df) json_string_opt), []
+  | Some (`String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null) | None -> [], []
+;;
+
 let signals_of_object_fields fields : error_signals =
+  let detail_codes, detail_reasons =
+    detail_codes_and_reasons (List.assoc_opt "details" fields)
+  in
   let codes =
     List.filter_map
       (fun key -> Option.bind (List.assoc_opt key fields) json_code_string_opt)
       [ "code"; "error_code" ]
+    @ detail_codes
   in
   let top_type = Option.bind (List.assoc_opt "type" fields) json_string_opt in
   let err_type = Option.bind (List.assoc_opt "error_type" fields) json_string_opt in
@@ -280,17 +304,6 @@ let signals_of_object_fields fields : error_signals =
   let statuses =
     match Option.bind (List.assoc_opt "status" fields) json_string_opt with
     | Some s -> [ s ]
-    | None -> []
-  in
-  let detail_reasons =
-    match List.assoc_opt "details" fields with
-    | Some (`List items) ->
-      List.filter_map
-        (function
-          | `Assoc df -> Option.bind (List.assoc_opt "reason" df) json_string_opt
-          | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None)
-        items
-    | Some (`Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
     | None -> []
   in
   let direct_message = Option.bind (List.assoc_opt "message" fields) json_string_opt in
@@ -343,10 +356,11 @@ let signals_of_json (json : Yojson.Safe.t) : error_signals =
   extract_signals_from_json ~depth:0 json
 ;;
 
-(* Preserve the exact pre-stack [main] HTTP JSON signal extractor exclusively
-   for {!Retry.classify_structured_refusal} / {!Retry.classify_error} so
-   existing HTTP backend behavior stays 100% invariant while non-HTTP / ACP
-   structured signal helpers use {!signals_of_json}. *)
+(* The HTTP JSON signal extractor for {!Retry.classify_structured_refusal} /
+   {!Retry.classify_error}. It reads one object -- [error], or the top level
+   when there is none -- and its [metadata.raw]. The non-HTTP / ACP helpers use
+   the wider {!signals_of_json}, which also merges the outer object and reads
+   [error_code], [error_type] and [kind]. *)
 let rec extract_http_signals_from_json ~depth (json : Yojson.Safe.t) : error_signals =
   if depth > 2
   then empty_signals
@@ -359,10 +373,12 @@ let rec extract_http_signals_from_json ~depth (json : Yojson.Safe.t) : error_sig
         | Some (`List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
         | None -> fields
       in
+      let detail_codes, detail_reasons =
+        detail_codes_and_reasons (List.assoc_opt "details" err_obj)
+      in
       let codes =
-        match Option.bind (List.assoc_opt "code" err_obj) json_code_string_opt with
-        | Some c -> [ c ]
-        | None -> []
+        Option.to_list (Option.bind (List.assoc_opt "code" err_obj) json_code_string_opt)
+        @ detail_codes
       in
       let top_type = Option.bind (List.assoc_opt "type" err_obj) json_string_opt in
       let metadata_fields =
@@ -379,18 +395,6 @@ let rec extract_http_signals_from_json ~depth (json : Yojson.Safe.t) : error_sig
       let statuses =
         match Option.bind (List.assoc_opt "status" err_obj) json_string_opt with
         | Some s -> [ s ]
-        | None -> []
-      in
-      let detail_reasons =
-        match List.assoc_opt "details" err_obj with
-        | Some (`List items) ->
-          List.filter_map
-            (function
-              | `Assoc df -> Option.bind (List.assoc_opt "reason" df) json_string_opt
-              | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null ->
-                None)
-            items
-        | Some (`Assoc _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null)
         | None -> []
       in
       let messages =

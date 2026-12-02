@@ -287,8 +287,8 @@ let test_vendor_tokens_classify_identically () =
   (* Anthropic *)
   check bool "Anthropic http request_too_large" true
     (Catalog.is_http_context_overflow_type "request_too_large");
-  check bool "Anthropic http credit_balance_too_low" true
-    (Catalog.is_http_quota_code "credit_balance_too_low");
+  check bool "Anthropic http enforced_spend_limit_reached" true
+    (Catalog.is_http_quota_code "enforced_spend_limit_reached");
   check bool "Anthropic overloaded_error unavailable" true
     (Catalog.is_structured_unavailable_token "overloaded_error");
   (match

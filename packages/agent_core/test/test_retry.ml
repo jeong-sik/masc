@@ -482,6 +482,37 @@ let test_structured_refusal_classification () =
    with
    | Some (Retry.Structured_account_quota { retry_after = Some 1092006.0; _ }) -> ()
    | _ -> fail "expected Structured_account_quota with retry_after for GoUsageLimitError");
+  (* Anthropic spend caps: a 429 [rate_limit_error] whose
+     [error.details.error_code] tells it apart from a rate limit
+     (https://platform.claude.com/docs/en/api/messages/create). The third
+     documented 429 code, [ramp_limit_exceeded], is a rate limit. *)
+  let anthropic_429 code =
+    Printf.sprintf
+      {|{"type":"error","error":{"type":"rate_limit_error","message":"refused","details":{"error_code":%S}},"request_id":"req_1"}|}
+      code
+  in
+  List.iter
+    (fun code ->
+       (match
+          Retry.classify_structured_refusal
+            ~retry_after_header:None
+            ~status:429
+            ~body:(anthropic_429 code)
+        with
+        | Some (Retry.Structured_account_quota { retry_after = None; _ }) -> ()
+        | _ -> failf "Anthropic %s 429 must be Structured_account_quota" code);
+       match Retry.classify_structured_json (Yojson.Safe.from_string (anthropic_429 code)) with
+       | Some (Retry.Signal_hard_quota _) -> ()
+       | _ -> failf "structured Anthropic %s must be Signal_hard_quota" code)
+    [ "enforced_spend_limit_reached"; "contract_spend_limit_reached" ];
+  (match
+     Retry.classify_structured_refusal
+       ~retry_after_header:(Some 30.0)
+       ~status:429
+       ~body:(anthropic_429 "ramp_limit_exceeded")
+   with
+   | None -> ()
+   | Some _ -> fail "Anthropic ramp_limit_exceeded 429 must stay a rate limit");
   (match
      Retry.classify_error
        ~retry_after_header:None
@@ -617,7 +648,7 @@ let test_http_400_requires_structured_quota_evidence () =
     Retry.classify_error
       ~retry_after_header:None
       ~status:400
-      ~body:{|{"error":{"code":"credit_balance_too_low","message":"billing refused"}}|}
+      ~body:{|{"error":{"code":"insufficient_quota","message":"billing refused"}}|}
   with
   | Retry.PaymentRequired _ -> ()
   | other -> failf "expected PaymentRequired, got %s" (Retry.error_message other)

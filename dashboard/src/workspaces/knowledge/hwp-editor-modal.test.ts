@@ -2,6 +2,7 @@
 
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { html } from 'htm/preact'
+import { useState } from 'preact/hooks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOCUMENT_FORMAT_WIRE_MIME, type AttachmentRef } from '../../api/attachments'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
@@ -106,6 +107,35 @@ describe('HwpEditorModal pure helpers', () => {
 })
 
 describe('<HwpEditorModal>', () => {
+  it('does not upload an export fulfilled as the session closes the modal', async () => {
+    let finishExport!: (bytes: Uint8Array) => void
+    createEditorMock.mockResolvedValue(makeMockEditor({
+      exportHwpx: vi.fn(() => new Promise<Uint8Array>((resolve) => { finishExport = resolve })),
+    }))
+    const fetchMock = vi.fn<typeof fetch>(async (_input, init) => {
+      if (init?.method === 'POST') return new Response(null, { status: 503 })
+      return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]))
+    })
+    const attachment = makeHwpAttachment()
+    function Host() {
+      const [open, setOpen] = useState(true)
+      return open ? html`
+        <${HwpEditorModal} attachment=${attachment}
+          studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
+          onClose=${() => setOpen(false)}
+          fetchImpl=${fetchMock}
+        />
+      ` : null
+    }
+    const view = render(html`<${Host} />`)
+    await waitFor(() => expect(view.getByTestId('hwp-editor-save-btn').hasAttribute('disabled')).toBe(false))
+    fireEvent.click(view.getByTestId('hwp-editor-save-btn'))
+    finishExport(new Uint8Array([0x50, 0x4b, 0x03, 0x04]))
+    bumpSessionEpoch()
+    await waitFor(() => expect(view.queryByTestId('hwp-editor-dialog')).toBeNull())
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+  })
+
   it('loads HWPX via @rhwp/editor, saves as a new attachment (original untouched), calls notifySaved, posts to board origin, and supports download & ID copy', async () => {
     const mockEditor = makeMockEditor()
     createEditorMock.mockResolvedValue(mockEditor)
@@ -378,6 +408,96 @@ describe('<HwpEditorModal>', () => {
 
     // Session epoch bump also triggers close
     bumpSessionEpoch()
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+
+  it('blocks Escape, backdrop click, and Close button while saving is in flight', async () => {
+    let resolveExport!: (bytes: Uint8Array) => void
+    const mockEditor = makeMockEditor({
+      exportHwpx: vi.fn(
+        () =>
+          new Promise<Uint8Array>((resolve) => {
+            resolveExport = resolve
+          }),
+      ),
+    })
+    createEditorMock.mockResolvedValue(mockEditor)
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.includes(`/api/v1/attachments/${ORIG_ID}`)) {
+        return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/attachments')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              id: NEW_ID,
+              attachment_id: NEW_ID,
+              sha256: NEW_SHA,
+              url: `/api/v1/attachments/${NEW_ID}`,
+              mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+              kind: 'document',
+              bytes: 6,
+              filename: '공문-edited.hwpx',
+              origin: 'user_upload',
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    const onClose = vi.fn()
+    const view = render(html`
+      <${HwpEditorModal}
+        attachment=${makeHwpAttachment()}
+        studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
+        onClose=${onClose}
+        fetchImpl=${fetchMock}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.getByTestId('hwp-editor-save-btn').hasAttribute('disabled')).toBe(false)
+    })
+
+    // Start save and keep exportHwpx pending
+    fireEvent.click(view.getByTestId('hwp-editor-save-btn'))
+
+    const closeBtn = view.getByTestId('hwp-editor-close-btn') as HTMLButtonElement
+    await waitFor(() => {
+      expect(closeBtn.disabled).toBe(true)
+      expect(closeBtn.getAttribute('title')).toBe('저장 완료 후 닫을 수 있습니다')
+    })
+
+    // Escape prevents default without closing while saving
+    const escEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    window.dispatchEvent(escEvent)
+    expect(escEvent.defaultPrevented).toBe(true)
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Backdrop click and close button click are ignored while saving
+    fireEvent.click(view.getByTestId('hwp-editor-overlay'))
+    fireEvent.click(closeBtn)
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Complete save -> close controls re-enable and work again
+    resolveExport(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02]))
+    await waitFor(() => {
+      expect(closeBtn.disabled).toBe(false)
+      expect(closeBtn.title).toBe('')
+    })
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    fireEvent.click(view.getByTestId('hwp-editor-overlay'))
     expect(onClose).toHaveBeenCalledTimes(2)
   })
 })

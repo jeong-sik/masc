@@ -1,5 +1,4 @@
 // MASC Dashboard — Gate / HITL transport and normalization boundary.
-// Public symbols are re-exported from dashboard.ts.
 
 import { ApiRequestError, get, post, runRequest } from './core'
 import { isRecord, asBoolean, asInt, asNullableString, asString } from '../components/common/normalize'

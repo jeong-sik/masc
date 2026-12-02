@@ -35,7 +35,7 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
 import { computeMarkdownLineDiff } from './wiki-diff'
 import { formatRelativeTime } from '../../lib/format-time'
-import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
+import { dataTransferHasFiles, WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import {
   describeWireType,
   expectOptionalArrayField,
@@ -390,6 +390,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   const [slashActiveIdx, setSlashActiveIdx] = useState(0)
   const [saving, setSaving] = useState(false)
   const [saveFeedback, setSaveFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
+  const [blockedDropNotice, setBlockedDropNotice] = useState<string | null>(null)
   const [editorViewMode, setEditorViewMode] = useState<WikiEditorViewMode>('split')
   const [previewBody, setPreviewBody] = useState('')
   const submitSaveRef = useRef<() => Promise<void>>(async () => {})
@@ -455,6 +456,25 @@ export function WikiTab(props: WorkspaceViewProps) {
     disabled: editLocked || saving || !canUploadAttachments,
   })
   const resetUploadUi = mediaComposer.reset
+
+  const handleBlockedDragOver = useCallback((e: DragEvent) => {
+    if (!dataTransferHasFiles(e.dataTransfer)) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+  }, [])
+
+  const handleBlockedDrop = useCallback((e: DragEvent) => {
+    if (!dataTransferHasFiles(e.dataTransfer)) return
+    e.preventDefault()
+    e.stopPropagation()
+    const msg = '첨부 업로드는 호스트 운영자 멤버 세션에서만 사용할 수 있습니다.'
+    setBlockedDropNotice(msg)
+    pushShellToast(msg, 'info')
+  }, [])
+
+  useEffect(() => {
+    setBlockedDropNotice(null)
+  }, [canUploadAttachments, editorDraftKey])
 
   useEffect(() => {
     mountedRef.current = true
@@ -1506,10 +1526,18 @@ export function WikiTab(props: WorkspaceViewProps) {
             </div>
           `}
 
+          ${!canUploadAttachments && blockedDropNotice && html`
+            <div class="kn-notice kn-notice--info" role="status" aria-live="polite" data-testid="wiki-editor-upload-blocked-notice">
+              ${blockedDropNotice}
+            </div>
+          `}
+
           <div
             class=${editorViewMode === 'split' ? 'kn-editor-workspace kn-editor-workspace--split' : 'kn-editor-workspace'}
             data-testid="wiki-editor-workspace"
             data-view-mode=${editorViewMode}
+            ondragover=${!canUploadAttachments ? handleBlockedDragOver : undefined}
+            ondrop=${!canUploadAttachments ? handleBlockedDrop : undefined}
           >
             ${editorViewMode !== 'preview' && html`
               <div

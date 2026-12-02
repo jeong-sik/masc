@@ -3188,4 +3188,87 @@ describe('workspaces/work', () => {
       await flushUi(1)
     }
   })
+
+  it('keeps the current prune busy when an old epoch settles and until the current reload finishes', async () => {
+    resourceCache.clearAll()
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'admin',
+      canTokenAdmin: true,
+      canTokenRead: true,
+      authMethods: { google: false, github: false, dev_token: true },
+      workspaceId: 'default',
+    }
+    const resolvePrunes: Array<(res: Response) => void> = []
+    let deferReload = false
+    let resolveReload!: () => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [], tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
+        if (deferReload) await new Promise<void>((resolve) => { resolveReload = resolve })
+        return jsonResponse({
+          status: 'ok',
+          schedule_store_known: true,
+          schedule_store_read_error: null,
+          request_count: 1,
+          truncated: false,
+          requests: [{ schedule_id: 'sched-done-1', status: 'completed', payload_keeper_name: 'sangsu', payload_summary: 'Done run' }],
+        })
+      }
+      if (url.includes('/api/v1/dashboard/schedule/prune') && init?.method === 'POST') {
+        return await new Promise<Response>((resolve) => {
+          resolvePrunes.push(resolve)
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(3)
+
+    await pickTasksFilter('schedules')
+
+    const confirmPrune = async (button: HTMLButtonElement) => {
+      expect(button.disabled).toBe(false)
+      button.click()
+      await flushUi(1)
+      const submit = container.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!
+      submit.click()
+      await flushUi(2)
+      expect(submit.disabled).toBe(true)
+    }
+
+    const pruneBtn = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')!
+    await confirmPrune(pruneBtn)
+    expect(resolvePrunes).toHaveLength(1)
+
+    bumpSessionEpoch()
+    await flushUi(4)
+    const pruneBtnAfter = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')!
+    await confirmPrune(pruneBtnAfter)
+    expect(resolvePrunes).toHaveLength(2)
+    expect(pruneBtnAfter.disabled).toBe(true)
+
+    resolvePrunes[0]!(jsonResponse({ ok: true, pruned_count: 2 }))
+    await flushUi(4)
+    expect(pruneBtnAfter.disabled).toBe(true)
+    expect(container.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(shellToasts.value.some((t) => t.message.includes('완료된 일정 2건을 정리했습니다.'))).toBe(false)
+
+    deferReload = true
+    resolvePrunes[1]!(jsonResponse({ ok: true, pruned_count: 3 }))
+    await flushUi(4)
+    expect(pruneBtnAfter.disabled).toBe(true)
+    resolveReload()
+    await flushUi(4)
+    expect(pruneBtnAfter.disabled).toBe(false)
+    expect(shellToasts.value.some((t) => t.message.includes('완료된 일정 3건을 정리했습니다.'))).toBe(true)
+  })
 })

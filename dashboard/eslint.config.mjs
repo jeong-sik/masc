@@ -110,7 +110,6 @@ const DEFAULT_PROJECT_FILES = [
 // forbidden from importing Valibot; remove a path in the same PR that moves
 // that boundary to Effect Schema.
 const LEGACY_VALIBOT_FILES = [
-  'src/api/schemas/agent-timeline.ts',
   'src/api/schemas/drift-error.test.ts',
   'src/api/schemas/drift-error.ts',
   'src/api/schemas/gate-connectors.ts',

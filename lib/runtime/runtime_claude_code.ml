@@ -2935,23 +2935,33 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
        tool calls). Once the frame is known to be this session's turn, the
        spend is reported, before the frame decides whether the turn
        succeeded, so a failed turn still reports it. The model is the one the
-       turn's responses were measured on; a frame with usage and no measured
-       model response has no model to attribute it to and is logged. *)
+       turn's responses were measured on; a frame with non-zero usage and no
+       measured model response has no model to attribute it to and is logged,
+       whereas a pre-model refusal carrying all-zero usage spent nothing. *)
     let* turn_id = result_turn_id ~expected_session_id fields in
     on_terminal_received ();
     let usage = turn_usage_of_fields fields in
+    let has_nonzero_usage (u : turn_usage) =
+      u.input_tokens > 0
+      || u.output_tokens > 0
+      || u.cache_creation_input_tokens > 0
+      || u.cache_read_input_tokens > 0
+    in
     (match assistant_model, usage with
      | Some model, Some usage ->
        emit_stream_event
          on_stream_event
          (Usage_reported { session_id = expected_session_id; turn_id; model; usage })
-     | None, Some usage ->
+     | None, Some usage when has_nonzero_usage usage ->
        Log.Runtime_agent.warn
-         "Claude Code result %s reported usage (input=%d output=%d) with no measured \
-          model response; it is not attributed to a model"
+         "Claude Code result %s reported usage (input=%d output=%d cache_creation=%d \
+          cache_read=%d) with no measured model response; it is not attributed to a model"
          turn_id
          usage.input_tokens
          usage.output_tokens
+         usage.cache_creation_input_tokens
+         usage.cache_read_input_tokens
+     | None, Some _ -> ()
      | (Some _ | None), None -> ());
     let parsed_result =
       let* header = parse_result_header fields in

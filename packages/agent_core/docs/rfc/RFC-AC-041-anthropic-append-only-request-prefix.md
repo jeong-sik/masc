@@ -13,7 +13,7 @@
 
 ## 0. 요약
 
-- 2026-10-12 06:36Z~15:38Z 에 `claude_vincent.*` 런타임의 Keeper 4개가 같은 400 으로 61번 실패했다. 문구는 ``Invalid `signature` in `thinking` block. The block is bound to a different conversation.`` 이다.
+- 2026-10-12 06:36Z~15:38Z 에 `claude_b.*` 런타임의 Keeper 4개가 같은 400 으로 61번 실패했다. 문구는 ``Invalid `signature` in `thinking` block. The block is bound to a different conversation.`` 이다.
 - Anthropic 은 서명이 붙은 thinking 블록을 다시 보낼 때, 그 블록을 만든 요청과 system, tools, 앞선 messages 가 같아야 받는다. masc 는 요청을 만들 때마다 이 앞부분을 바꾼다.
 - 바꾸는 곳은 코드로 확인한 것이 넷이다. (1) 턴별 문맥을 요청 끝에 붙였다가 다음 라운드에서 뺀다. (2) 보내는 이력 창의 시작점이 움직인다. (3) 오래된 도구 결과를 마커로 줄이는 경계(강등)가 턴마다 움직인다. (4) 다시 보내는 서명 블록에 앞부분 비교가 없다. 현 main 은 #42677 때문에 최신 턴의 도구 루프 thinking 만 다시 보내지만, 그 블록이 만들어진 때와 앞부분이 같은지는 보지 않는다(§1.3-4). system·tools 가 라운드 사이에 바뀌는 경로도 코드에서 둘 찾았다(§1.3).
 - 같은 400 이 `Unknown_invalid_request` 로 읽히고 `boundary_resend_on` 이 이 값에 true 를 돌려준다. 크기와 상관없는 400 에도 짧은 창으로 한 번 더 보낸다.
@@ -104,7 +104,7 @@
 **(4) 다시 보내는 서명 블록에 앞부분 비교가 없다.**
 
 - Anthropic wire 의 재생 규칙은 모델 행이 정한다. 행이 `reasoning_replay` 를 적지 않았으면(`Default_reasoning_replay`) 런타임이 `Force_latest_user_turn_tool_calls` 를 강제한다. #42677(병합 `c72b91bc99`, 2026-10-13T03:07:10Z)이 넣은 규칙이다(`lib/runtime/runtime_adapter.ml:608` `with_client_history_replay`, 강제는 `:635`). 찾은 행이 없어 능력 값이 `None` 이면 강제하지 않는다(`:637`). Anthropic 갈래는 행의 선언을 따른다(`reasoning_dialect.ml:523` `apply_replay_override`). 선언이 없을 때의 라이브러리 기본값은 `All_assistant_messages` 다(`:527`).
-- `claude-*` 행(`packages/agent_core/models.toml` 52~303줄)에는 `reasoning_replay` 선언이 없다. 이 파일의 첫 선언은 588줄이다. 그래서 Sonnet 5.5 같은 `claude-*` 모델은 강제 경로를 탄다. `claude_vincent` 런타임의 설정은 이 저장소 밖이라 읽지 못했다. #42677 본문이 이 런타임을 대상으로 적는다. 행이 스스로 규칙을 적으면 그 규칙이 이긴다(`deepseek-v4-pro` 행 802줄 `latest_user_turn_tool_calls`, `kimi-k2.7-code` 행 929줄 `preserve_always`).
+- `claude-*` 행(`packages/agent_core/models.toml` 52~303줄)에는 `reasoning_replay` 선언이 없다. 이 파일의 첫 선언은 588줄이다. 그래서 Sonnet 5.5 같은 `claude-*` 모델은 강제 경로를 탄다. `claude_b` 런타임의 설정은 이 저장소 밖이라 읽지 못했다. #42677 본문이 이 런타임을 대상으로 적는다. 행이 스스로 규칙을 적으면 그 규칙이 이긴다(`deepseek-v4-pro` 행 802줄 `latest_user_turn_tool_calls`, `kimi-k2.7-code` 행 929줄 `preserve_always`).
 - 강제가 하는 일: 가장 새 user 메시지 뒤의 도구 루프에서 나온 thinking 만 다시 보내고(`reasoning_history_projection.ml:204-220` `replay_selected`), 이전 턴 assistant 메시지에서는 thinking 블록을 뗀다(같은 파일 303줄 `without_reasoning`). 턴별 문맥 메시지(`message.origin = System_context | Historical_system_context`)는 user 턴으로 세지 않는다(같은 파일 176-202줄). 서명 블록은 글자 그대로 직렬화한다(`api_common.ml:364-379`).
 - #42677 본문은 입력 토큰이 줄고 모델이 이전 턴의 추론을 못 보게 된다고 적고, 품질과 비용이 얼마나 달라지는지는 재 보지 않았다고 적는다. 실제 Anthropic API 로 400 이 사라지는지도 확인하지 못했다고 적는다.
 - 남은 결함: 강제가 정하는 것은 어느 블록이 후보인지다. 후보 블록이 만들어질 때와 앞부분이 같은지는 비교하지 않는다. 같은 턴의 도구 라운드 사이에도 앞부분이 바뀌는 경로가 있다. 첫 라운드에만 붙는 턴별 문맥(§1.3-1)이 그렇다. 첫 라운드에서 만든 서명 블록은 문맥 메시지 뒤에 묶이는데, 둘째 라운드 요청에서는 그 블록 앞에 문맥 메시지가 없다. 이것은 코드를 읽고 낸 추론이고 요청 본문으로 확인하지 않았다(Q14).
@@ -124,7 +124,7 @@
 **출처와 계정.**
 
 - 저장된 블록의 출처 검사는 `Reasoning_source` 가 한다(`types.ml:341-420`). 비교하는 값은 provider 종류, 엔드포인트(`base_url` + `request_path` 해시), 모델 id, 재생 규칙이다. Anthropic 은 `Require_identical_source` 다(`reasoning_dialect.ml:641-658` `rotation_policy`, 649줄). 앞 내용이 같은지는 보지 않는다. 판정 코드는 `reasoning_history_projection.ml:204-220`(`replay_selected`)과 258줄(`rotation_admits`)이다.
-- 같은 엔드포인트에 키만 다른 런타임(`claude`, `claude_vincent`)은 같은 `Reasoning_source` 로 보인다. 계정이 다른 블록을 걸러 낼 수 없다.
+- 같은 엔드포인트에 키만 다른 런타임(`claude`, `claude_b`)은 같은 `Reasoning_source` 로 보인다. 계정이 다른 블록을 걸러 낼 수 없다.
 
 **(5) system 과 tools.**
 
@@ -259,7 +259,7 @@ type context_placement =
 **저장: Anthropic 전용 별도 키.**
 
 - `Reasoning_source` 는 그대로 둔다. 지문과 계정 라벨은 새 메타데이터 키 `agent_core.prefix_binding.v1` 에 둔다. 값은 `{ prefix_fingerprint; credential_scope; thinking_predecessor }` 다.
-- `credential_scope` 는 계정을 가르는 라벨이다. `claude` 와 `claude_vincent` 는 같은 `Reasoning_source` 이므로 이 값으로만 구별된다(§1.3-4). 값은 키가 아니고 설정이 정한 런타임 프로필의 안정된 이름이다. 어떤 이름을 쓸지는 `Provider_config` 를 더 읽어야 정해지고 이 RFC 는 거기까지 읽지 못했다. 같은 계정에 라벨이 둘이면 보수적으로 블록을 뺀다. 키를 바꿔도 라벨이 같으면 계속 쓴다. 키 교체가 계정 교체와 같은지는 라벨로 알 수 없다(§6 Q5).
+- `credential_scope` 는 계정을 가르는 라벨이다. `claude` 와 `claude_b` 는 같은 `Reasoning_source` 이므로 이 값으로만 구별된다(§1.3-4). 값은 키가 아니고 설정이 정한 런타임 프로필의 안정된 이름이다. 어떤 이름을 쓸지는 `Provider_config` 를 더 읽어야 정해지고 이 RFC 는 거기까지 읽지 못했다. 같은 계정에 라벨이 둘이면 보수적으로 블록을 뺀다. 키를 바꿔도 라벨이 같으면 계속 쓴다. 키 교체가 계정 교체와 같은지는 라벨로 알 수 없다(§6 Q5).
 - `thinking_predecessor` 는 이 서명 블록이 만들어진 요청이 실제로 보낸 열에서 바로 앞에 있던 thinking·redacted_thinking 블록의 서명 해시다. 없으면 `none` 이다. 응답 시점에 지문과 같이 붙는 덧붙임 사실이고, 정책이 제외했는지와 무관하게 그 요청이 보낸 열을 기록한다. 문서가 "each thinking block records which thinking block came before it, across turns" 라고 적은 규칙을 우리 쪽 값으로 옮긴 것이다(§1.2-5). 재생 판정의 사슬 확인이 이 값을 읽는다.
 - 재생하려면 `Reasoning_source` 가 맞고(`rotation_admits`, 지금 그대로) 이 키가 있고 지문과 라벨이 맞아야 하며, 모은 열의 사슬 확인(아래)을 통과해야 한다. 하나라도 빠지면 뺀다.
 
@@ -352,7 +352,7 @@ type signed_thinking_disposition =
 | 1 | 같은 턴 안의 도구 라운드 둘, 첫 라운드에만 문맥 | `Append_only`, 서명 블록 전부 재생 |
 | 2 | 도구 라운드 사이에 도구 결과가 두 번 쌓임 | `Append_only`, 전부 재생 |
 | 3 | 창 시작점이 한 칸 움직임 | 서명 블록 없음, 이유 `History_front_moved` |
-| 4 | 폴백으로 다른 런타임(`claude` → `claude_vincent`) | 서명 블록 없음, `Omit_account_changed` |
+| 4 | 폴백으로 다른 런타임(`claude` → `claude_b`) | 서명 블록 없음, `Omit_account_changed` |
 | 5 | 저장된 이력을 읽어 재시작 후 이어서 보냄 | `Append_only`, 전부 재생 |
 | 6 | 이 RFC 이전에 저장된 이력(지문 키 없음) | 서명 블록 없음, `Omit_binding_absent` |
 | 7 | 새 턴에서 지난 턴의 도구 결과가 마커로 바뀜 | 마커 뒤 서명 블록 없음, `Tool_result_demoted` |

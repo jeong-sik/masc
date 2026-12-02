@@ -537,22 +537,23 @@ let test_sandbox_disk_is_read_at_answer () =
       Sandbox_api.get_fleet_json ~sw ~clock ~base_path ()
       |> ok_or_fail "fleet"
       |> json_member_exn "data"
-      |> fun data -> Yojson.Safe.Util.(member "host_storage" data |> member "health_status")
+      |> Yojson.Safe.Util.path [ "host_storage"; "health_status" ]
     in
     ignore (Sandbox_api.get_fleet_json ~sw ~clock ~base_path () : _ result);
     let rec measured attempts =
       if attempts = 0 then Alcotest.fail "the first sandbox probe did not finish"
       else
         match health_status () with
-        | `String _ as status -> status
-        | _ -> Eio.Time.sleep clock 0.05; measured (attempts - 1)
+        | Some (`String _ as status) -> status
+        (* [None] while the first probe is pending: its answer has no disk. *)
+        | Some _ | None -> Eio.Time.sleep clock 0.05; measured (attempts - 1)
     in
     let before = measured 200 in
-    Alcotest.(check bool) "the probe saw no ENOSPC" true (before <> `String "exhausted_enospc");
+    Alcotest.(check bool) "no ENOSPC before the write fails" true (before <> `String "exhausted_enospc");
     Keeper_disk_pressure.note_exception ~site:"test"
       (Unix.Unix_error (Unix.ENOSPC, "write", "fixture"));
     Alcotest.(check bool) "the next answer shows it inside the inventory cache" true
-      (health_status () = `String "exhausted_enospc"))
+      (health_status () = Some (`String "exhausted_enospc")))
 ;;
 
 let test_infra_sandboxes_api () =

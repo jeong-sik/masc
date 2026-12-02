@@ -338,7 +338,8 @@ export function SandboxesTab(props: WorkspaceViewProps) {
   useEffect(() => {
     if (!canReadSandboxes) return
     // `host_disk` says the disk changed between sandbox probes. The sandbox
-    // read carries the disk as it is at the read, not at the last probe.
+    // read adds the disk from the cache that announcement came from, not the
+    // disk at the last probe.
     const frames = subscribeObserverFrames(frame => {
       const topics = extractObserverTopics(frame)
       if (topics.includes('infra_sandboxes') || topics.includes('host_disk')) void loadSandboxes()

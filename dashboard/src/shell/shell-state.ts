@@ -34,7 +34,7 @@ import {
   subscribeObserverResync,
 } from '../core/observer'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
-import { TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
+import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 
 export {
@@ -405,8 +405,9 @@ export function updateHostDiskObservation(raw: unknown): HostDiskObservation | n
  * The server measures the disk and rebuilds the Shell when what readers see
  * would change, then announces `runtime_resolved`. The reading is taken from
  * the Shell on that announcement, after a reconnect or a stream gap that may
- * have dropped one, and when the page becomes visible again. A failed read is
- * owed and retried on the shared failed-read schedule.
+ * have dropped one, and when the page becomes visible again. A read that fails
+ * at the transport, or passes its deadline, is read again after the transport
+ * backoff.
  */
 export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void {
   let inflight: AbortController | null = null
@@ -443,10 +444,13 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
     try {
       // `no-cache` keeps this read out of a GET another caller started before
       // the announcement, which could carry the Shell published before it.
+      // The deadline matters: while a read is open, announcements only wait
+      // for it, so a stalled read would hold every later one.
       const result = await apiGet<unknown>('/api/v1/dashboard/shell?light=true', {
         signal: controller.signal,
         fetchImpl,
         cache: 'no-cache',
+        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
       })
       if (controller.signal.aborted || !isEpochCurrent(epoch)) return
       if (!result.ok) {

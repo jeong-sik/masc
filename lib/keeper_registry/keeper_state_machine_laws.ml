@@ -2,7 +2,6 @@
 type phase =
 | Offline
 | Running
-| Failing
 | Draining
 | Paused
 | Stopped
@@ -12,7 +11,7 @@ type phase =
 (** val all_phases : phase list **)
 
 let all_phases =
-  Offline :: (Running :: (Failing :: (Draining :: (Paused :: (Stopped :: (Crashed :: (Restarting :: [])))))))
+  Offline :: (Running :: (Draining :: (Paused :: (Stopped :: (Crashed :: (Restarting :: []))))))
 
 (** val phase_eqb : phase -> phase -> bool **)
 
@@ -22,7 +21,6 @@ let phase_eqb a b =
     (match b with
      | Offline -> true
      | Running -> false
-     | Failing -> false
      | Draining -> false
      | Paused -> false
      | Stopped -> false
@@ -32,17 +30,6 @@ let phase_eqb a b =
     (match b with
      | Offline -> false
      | Running -> true
-     | Failing -> false
-     | Draining -> false
-     | Paused -> false
-     | Stopped -> false
-     | Crashed -> false
-     | Restarting -> false)
-  | Failing ->
-    (match b with
-     | Offline -> false
-     | Running -> false
-     | Failing -> true
      | Draining -> false
      | Paused -> false
      | Stopped -> false
@@ -52,7 +39,6 @@ let phase_eqb a b =
     (match b with
      | Offline -> false
      | Running -> false
-     | Failing -> false
      | Draining -> true
      | Paused -> false
      | Stopped -> false
@@ -62,7 +48,6 @@ let phase_eqb a b =
     (match b with
      | Offline -> false
      | Running -> false
-     | Failing -> false
      | Draining -> false
      | Paused -> true
      | Stopped -> false
@@ -72,7 +57,6 @@ let phase_eqb a b =
     (match b with
      | Offline -> false
      | Running -> false
-     | Failing -> false
      | Draining -> false
      | Paused -> false
      | Stopped -> true
@@ -82,7 +66,6 @@ let phase_eqb a b =
     (match b with
      | Offline -> false
      | Running -> false
-     | Failing -> false
      | Draining -> false
      | Paused -> false
      | Stopped -> false
@@ -92,7 +75,6 @@ let phase_eqb a b =
     (match b with
      | Offline -> false
      | Running -> false
-     | Failing -> false
      | Draining -> false
      | Paused -> false
      | Stopped -> false
@@ -104,7 +86,6 @@ let phase_eqb a b =
 let is_terminal = function
 | Offline -> false
 | Running -> false
-| Failing -> false
 | Draining -> false
 | Paused -> false
 | Stopped -> true
@@ -116,7 +97,6 @@ let is_terminal = function
 let can_execute_turn = function
 | Offline -> false
 | Running -> true
-| Failing -> true
 | Draining -> false
 | Paused -> false
 | Stopped -> false
@@ -131,7 +111,6 @@ let can_transition from_phase to_phase =
     (match to_phase with
      | Offline -> false
      | Running -> true
-     | Failing -> false
      | Draining -> true
      | Paused -> false
      | Stopped -> true
@@ -141,27 +120,15 @@ let can_transition from_phase to_phase =
     (match to_phase with
      | Offline -> false
      | Running -> false
-     | Failing -> true
      | Draining -> true
      | Paused -> true
      | Stopped -> true
-     | Crashed -> true
-     | Restarting -> false)
-  | Failing ->
-    (match to_phase with
-     | Offline -> false
-     | Running -> true
-     | Failing -> false
-     | Draining -> true
-     | Paused -> true
-     | Stopped -> false
      | Crashed -> true
      | Restarting -> false)
   | Draining ->
     (match to_phase with
      | Offline -> false
      | Running -> false
-     | Failing -> false
      | Draining -> false
      | Paused -> false
      | Stopped -> true
@@ -171,7 +138,6 @@ let can_transition from_phase to_phase =
     (match to_phase with
      | Offline -> true
      | Running -> true
-     | Failing -> true
      | Draining -> true
      | Paused -> false
      | Stopped -> true
@@ -182,7 +148,6 @@ let can_transition from_phase to_phase =
     (match to_phase with
      | Offline -> false
      | Running -> false
-     | Failing -> false
      | Draining -> false
      | Paused -> false
      | Stopped -> false
@@ -192,7 +157,6 @@ let can_transition from_phase to_phase =
     (match to_phase with
      | Offline -> false
      | Running -> true
-     | Failing -> false
      | Draining -> true
      | Paused -> true
      | Stopped -> false
@@ -200,18 +164,15 @@ let can_transition from_phase to_phase =
      | Restarting -> false)
 
 type conditions = { launch_pending : bool; fiber_alive : bool;
-                    heartbeat_healthy : bool; turn_healthy : bool;
-                    context_handoff_needed : bool; operator_paused : 
-                    bool; stop_requested : bool; restart_requested : 
-                    bool; drain_complete : bool }
+                    operator_paused : bool; stop_requested : bool;
+                    restart_requested : bool; drain_complete : bool }
 
 (** val default_conditions : conditions **)
 
 let default_conditions =
-  { launch_pending = false; fiber_alive = false; heartbeat_healthy = true;
-    turn_healthy = true; context_handoff_needed = false; operator_paused =
-    false; stop_requested = false; restart_requested = false;
-    drain_complete = false }
+  { launch_pending = false; fiber_alive = false; operator_paused = false;
+    stop_requested = false; restart_requested = false; drain_complete =
+    false }
 
 (** val derive_phase : conditions -> phase **)
 
@@ -228,20 +189,9 @@ let derive_phase c =
                  then Crashed
                  else if c.stop_requested
                       then Draining
-                      else if c.operator_paused
-                           then Paused
-                           else if if c.heartbeat_healthy
-                                   then if c.turn_healthy then false else true
-                                   else true
-                                then Failing
-                                else Running
+                      else if c.operator_paused then Paused else Running
 
 type event =
-| Heartbeat_ok
-| Heartbeat_failed
-| Turn_succeeded
-| Turn_failed
-| Context_measured of bool
 | Operator_pause
 | Operator_resume
 | Stop_requested
@@ -254,87 +204,45 @@ type event =
 (** val update_conditions : conditions -> event -> conditions **)
 
 let update_conditions c = function
-| Heartbeat_ok ->
-  { launch_pending = c.launch_pending; fiber_alive = c.fiber_alive;
-    heartbeat_healthy = true; turn_healthy = c.turn_healthy;
-    context_handoff_needed = c.context_handoff_needed; operator_paused =
-    c.operator_paused; stop_requested = c.stop_requested; restart_requested =
-    c.restart_requested; drain_complete = c.drain_complete }
-| Heartbeat_failed ->
-  { launch_pending = c.launch_pending; fiber_alive = c.fiber_alive;
-    heartbeat_healthy = false; turn_healthy = c.turn_healthy;
-    context_handoff_needed = c.context_handoff_needed; operator_paused =
-    c.operator_paused; stop_requested = c.stop_requested; restart_requested =
-    c.restart_requested; drain_complete = c.drain_complete }
-| Turn_succeeded ->
-  { launch_pending = c.launch_pending; fiber_alive = c.fiber_alive;
-    heartbeat_healthy = c.heartbeat_healthy; turn_healthy = true;
-    context_handoff_needed = c.context_handoff_needed; operator_paused =
-    c.operator_paused; stop_requested = c.stop_requested; restart_requested =
-    c.restart_requested; drain_complete = c.drain_complete }
-| Turn_failed ->
-  { launch_pending = c.launch_pending; fiber_alive = c.fiber_alive;
-    heartbeat_healthy = c.heartbeat_healthy; turn_healthy = false;
-    context_handoff_needed = c.context_handoff_needed; operator_paused =
-    c.operator_paused; stop_requested = c.stop_requested; restart_requested =
-    c.restart_requested; drain_complete = c.drain_complete }
-| Context_measured handoff ->
-  { launch_pending = c.launch_pending; fiber_alive = c.fiber_alive;
-    heartbeat_healthy = c.heartbeat_healthy; turn_healthy = c.turn_healthy;
-    context_handoff_needed = handoff; operator_paused = c.operator_paused;
-    stop_requested = c.stop_requested; restart_requested =
-    c.restart_requested; drain_complete = c.drain_complete }
 | Operator_pause ->
   { launch_pending = c.launch_pending; fiber_alive = c.fiber_alive;
-    heartbeat_healthy = c.heartbeat_healthy; turn_healthy = c.turn_healthy;
-    context_handoff_needed = c.context_handoff_needed; operator_paused =
-    true; stop_requested = c.stop_requested; restart_requested =
-    c.restart_requested; drain_complete = c.drain_complete }
+    operator_paused = true; stop_requested = c.stop_requested;
+    restart_requested = c.restart_requested; drain_complete =
+    c.drain_complete }
 | Operator_resume ->
   { launch_pending = c.launch_pending; fiber_alive = c.fiber_alive;
-    heartbeat_healthy = c.heartbeat_healthy; turn_healthy = c.turn_healthy;
-    context_handoff_needed = c.context_handoff_needed; operator_paused =
-    false; stop_requested = c.stop_requested; restart_requested =
-    c.restart_requested; drain_complete = c.drain_complete }
+    operator_paused = false; stop_requested = c.stop_requested;
+    restart_requested = c.restart_requested; drain_complete =
+    c.drain_complete }
 | Stop_requested ->
   { launch_pending = c.launch_pending; fiber_alive = c.fiber_alive;
-    heartbeat_healthy = c.heartbeat_healthy; turn_healthy = c.turn_healthy;
-    context_handoff_needed = c.context_handoff_needed; operator_paused =
-    c.operator_paused; stop_requested = true; restart_requested =
-    c.restart_requested; drain_complete = c.drain_complete }
+    operator_paused = c.operator_paused; stop_requested = true;
+    restart_requested = c.restart_requested; drain_complete =
+    c.drain_complete }
 | Drain_complete ->
   { launch_pending = c.launch_pending; fiber_alive = c.fiber_alive;
-    heartbeat_healthy = c.heartbeat_healthy; turn_healthy = c.turn_healthy;
-    context_handoff_needed = c.context_handoff_needed; operator_paused =
-    c.operator_paused; stop_requested = c.stop_requested; restart_requested =
-    c.restart_requested; drain_complete = true }
+    operator_paused = c.operator_paused; stop_requested = c.stop_requested;
+    restart_requested = c.restart_requested; drain_complete = true }
 | Fiber_started ->
-  { launch_pending = false; fiber_alive = true; heartbeat_healthy = true;
-    turn_healthy = true; context_handoff_needed = c.context_handoff_needed;
-    operator_paused = c.operator_paused; stop_requested = false;
-    restart_requested = false; drain_complete = false }
+  { launch_pending = false; fiber_alive = true; operator_paused =
+    c.operator_paused; stop_requested = false; restart_requested = false;
+    drain_complete = false }
 | Fiber_terminated ->
-  { launch_pending = c.launch_pending; fiber_alive = false;
-    heartbeat_healthy = c.heartbeat_healthy; turn_healthy = c.turn_healthy;
-    context_handoff_needed = c.context_handoff_needed; operator_paused =
+  { launch_pending = c.launch_pending; fiber_alive = false; operator_paused =
     c.operator_paused; stop_requested = c.stop_requested; restart_requested =
     c.restart_requested; drain_complete = c.drain_complete }
 | Supervisor_restart_attempt ->
   { launch_pending = c.launch_pending; fiber_alive = c.fiber_alive;
-    heartbeat_healthy = c.heartbeat_healthy; turn_healthy = c.turn_healthy;
-    context_handoff_needed = c.context_handoff_needed; operator_paused =
-    c.operator_paused; stop_requested = c.stop_requested; restart_requested =
-    true; drain_complete = c.drain_complete }
+    operator_paused = c.operator_paused; stop_requested = c.stop_requested;
+    restart_requested = true; drain_complete = c.drain_complete }
 | Operator_clear_requested -> c
 
 type entry_event_kind =
 | Lifecycle_draining
 | Lifecycle_stopped
-| Lifecycle_failing
 | Lifecycle_paused
 | Lifecycle_restarting
 | Lifecycle_restarted
-| Lifecycle_recovered
 | Lifecycle_resumed
 
 type entry_detail_kind =
@@ -343,7 +251,6 @@ type entry_detail_kind =
 | Detail_operator_request
 | Detail_supervisor_restart_requested
 | Detail_fiber_launched
-| Detail_failure_counters_reset
 | Detail_fiber_recovered
 | Detail_event_name
 
@@ -357,16 +264,10 @@ let entry_actions_for prev_p new_p ev =
     (match prev_p with
      | Offline -> []
      | Running -> []
-     | Failing -> (Lifecycle_recovered, Detail_failure_counters_reset) :: []
      | Draining -> []
      | Paused ->
        let detail =
          match ev with
-         | Heartbeat_ok -> Detail_event_name
-         | Heartbeat_failed -> Detail_event_name
-         | Turn_succeeded -> Detail_event_name
-         | Turn_failed -> Detail_event_name
-         | Context_measured _ -> Detail_event_name
          | Operator_pause -> Detail_event_name
          | Operator_resume -> Detail_operator_request
          | Stop_requested -> Detail_event_name
@@ -380,16 +281,10 @@ let entry_actions_for prev_p new_p ev =
      | Stopped -> []
      | Crashed -> []
      | Restarting -> (Lifecycle_restarted, Detail_fiber_launched) :: [])
-  | Failing -> (Lifecycle_failing, Detail_event_name) :: []
   | Draining -> (Lifecycle_draining, Detail_empty) :: []
   | Paused ->
     let detail =
       match ev with
-      | Heartbeat_ok -> Detail_event_name
-      | Heartbeat_failed -> Detail_event_name
-      | Turn_succeeded -> Detail_event_name
-      | Turn_failed -> Detail_event_name
-      | Context_measured _ -> Detail_event_name
       | Operator_pause -> Detail_operator_request
       | Operator_resume -> Detail_event_name
       | Stop_requested -> Detail_event_name
@@ -403,11 +298,6 @@ let entry_actions_for prev_p new_p ev =
   | Stopped ->
     let detail =
       match ev with
-      | Heartbeat_ok -> Detail_event_name
-      | Heartbeat_failed -> Detail_event_name
-      | Turn_succeeded -> Detail_event_name
-      | Turn_failed -> Detail_event_name
-      | Context_measured _ -> Detail_event_name
       | Operator_pause -> Detail_event_name
       | Operator_resume -> Detail_event_name
       | Stop_requested -> Detail_event_name
@@ -423,7 +313,6 @@ let entry_actions_for prev_p new_p ev =
     (match prev_p with
      | Offline -> []
      | Running -> []
-     | Failing -> []
      | Draining -> []
      | Paused -> []
      | Stopped -> []
@@ -470,17 +359,6 @@ let apply_event current_p c ev =
                 updated_conditions = c'; entry_actions =
                 (entry_actions_for Running new_p ev) }
          else Err_tr (Invalid_transition_err (Running, new_p))
-  | Failing ->
-    let c' = update_conditions c ev in
-    let new_p = derive_phase c' in
-    if phase_eqb new_p Failing
-    then Ok_tr { prev_phase = Failing; new_phase = new_p;
-           updated_conditions = c'; entry_actions = [] }
-    else if can_transition Failing new_p
-         then Ok_tr { prev_phase = Failing; new_phase = new_p;
-                updated_conditions = c'; entry_actions =
-                (entry_actions_for Failing new_p ev) }
-         else Err_tr (Invalid_transition_err (Failing, new_p))
   | Draining ->
     let c' = update_conditions c ev in
     let new_p = derive_phase c' in

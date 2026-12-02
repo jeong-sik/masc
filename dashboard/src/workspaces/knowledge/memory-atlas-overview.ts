@@ -26,6 +26,10 @@ export function atlasOverviewPaths(layout: MemoryGraphLayout, matched?: Readonly
   }
 }
 
+export function atlasTerritoryLabelFits(cluster: GraphClusterBox, zoom: number): boolean {
+  return cluster.w * zoom >= 105 && cluster.h * zoom >= 40
+}
+
 export function AtlasTerritory({ cluster, overview, zoom, onEnter }: {
   readonly cluster: GraphClusterBox
   readonly overview: boolean
@@ -33,9 +37,8 @@ export function AtlasTerritory({ cluster, overview, zoom, onEnter }: {
   readonly onEnter: (cluster: GraphClusterBox) => void
 }) {
   const { x, y, w, h, label, subtitle, tone } = cluster
-  // The atlas directory remains at screen size when a label cannot fit in its territory.
   const labelUnits = Math.min(60, Math.max(19, 12 / zoom))
-  const canShowTitle = !overview || (w * zoom >= 105 && h * zoom >= 40)
+  const canShowTitle = !overview || atlasTerritoryLabelFits(cluster, zoom)
   const labelY = Math.max(34, labelUnits * 0.84 + 8)
   const maxLength = Math.max(3, Math.floor((w - Math.max(70, labelUnits * 3.5)) / (labelUnits * 0.8)))
   const title = label.length > maxLength ? `${label.slice(0, maxLength - 1)}…` : label

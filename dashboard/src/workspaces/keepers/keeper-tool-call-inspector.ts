@@ -11,7 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { StructuredPayloadView } from '../../components/primitives/structured-payload'
 import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { isAdminLockedForSession } from '../../routes/router'
+import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import { prettyFormatPayload, toolResultMarkdownPreview } from './chat-blocks'
 import { fetchKeeperToolResultApi, recordedToolOutcomeTone } from './keepers-api'
 import {
@@ -25,10 +25,11 @@ import {
   formatToolResultProgress,
   type ToolResultState,
 } from './tool-result-state'
-import type { KeeperToolCallEntry } from './types'
+import type { KeeperOwnership, KeeperToolCallEntry } from './types'
 
 export interface KeeperToolCallInspectorProps {
   readonly keeperName: string
+  readonly ownership?: KeeperOwnership
   readonly entry: KeeperToolCallEntry
 }
 
@@ -49,9 +50,10 @@ function isPreviewTruncated(entry: KeeperToolCallEntry): boolean {
 }
 
 export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
-  const { keeperName, entry } = props
+  const { keeperName, ownership, entry } = props
+  const ownershipKey = keeperOwnershipKey(ownership)
   const session = authSession.value
-  const canInspectResult = session.kind === 'single_user_local' && !isAdminLockedForSession('admin', session)
+  const canInspectResult = canAccessKeeperPrivateContent(ownership, session)
   const executionId = entry.execution_id?.trim() || ''
 
   const [resultState, setResultState] = useState<ToolResultState | null>(() =>
@@ -87,7 +89,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
 
   const loadInitialPage = useCallback(async (force = false) => {
     const cur = authSession.peek()
-    if (!executionId || cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) {
+    if (!executionId || !canAccessKeeperPrivateContent(ownership, cur)) {
       setResultState(null)
       return
     }
@@ -127,11 +129,11 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         activeControllerRef.current = null
       }
     }
-  }, [abortActive, executionId, keeperName])
+  }, [abortActive, executionId, keeperName, ownershipKey])
 
   const loadMorePages = useCallback(async (maxPages: number) => {
     const curSession = authSession.peek()
-    if (curSession.kind !== 'single_user_local' || isAdminLockedForSession('admin', curSession)) return
+    if (!canAccessKeeperPrivateContent(ownership, curSession)) return
     const cur = resultStateRef.current
     if (!executionId || !cur || cur.status !== 'loaded' || cur.eof || cur.isBinary) return
     if (activeControllerRef.current) return
@@ -164,7 +166,7 @@ export function KeeperToolCallInspector(props: KeeperToolCallInspectorProps) {
         activeControllerRef.current = null
       }
     }
-  }, [executionId, keeperName])
+  }, [executionId, keeperName, ownershipKey])
 
   useEffect(() => {
     mountedRef.current = true

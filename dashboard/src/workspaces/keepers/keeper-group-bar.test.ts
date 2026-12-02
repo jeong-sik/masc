@@ -2,6 +2,7 @@ import { html } from 'htm/preact'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   KeeperGroupBar,
   assignKeeperGroupApi,
@@ -14,6 +15,7 @@ import type { KeeperRosterItem } from './types'
 function makeKeeper(overrides: Partial<KeeperRosterItem>): KeeperRosterItem {
   return {
     name: 'keeper-a',
+    ownership: { kind: 'operator' },
     status: 'running',
     phase: 'idle',
     health: 'healthy',
@@ -52,13 +54,7 @@ describe('KeeperGroupBar', () => {
     resetAuthStateForTests()
     groupBarCollapsed.value = false
     collapsedGroupNames.value = []
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
   })
 
   afterEach(() => {
@@ -275,5 +271,25 @@ describe('KeeperGroupBar', () => {
       expect(view.getByTestId('kgb-assign-status').textContent).toContain('설정 스키마 조회 실패')
     })
     expect(patchCalls).not.toHaveBeenCalled()
+  })
+
+  it('hides group assignment for Admin when activeKeeper is a Person Keeper (D4)', () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ groups: [] })))
+    const personKeeper = makeKeeper({
+      name: 'alice-personal',
+      group: null,
+      ownership: { kind: 'person', ownerAccountId: 'acct-alice' },
+    })
+    const view = render(
+      html`
+        <${KeeperGroupBar}
+          keepers=${[personKeeper]}
+          selectedGroup=${null}
+          onSelectGroup=${vi.fn()}
+          activeKeeper=${personKeeper}
+        />
+      `,
+    )
+    expect(view.queryByTestId('kgb-assign-toggle')).toBeNull()
   })
 })

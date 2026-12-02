@@ -3,6 +3,7 @@ import { runFinished } from '../../test-support/keeper-run-frames'
 import { html } from 'htm/preact'
 import { render, fireEvent, waitFor, cleanup } from '@testing-library/preact'
 import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { releaseAllViewStreams } from '../../core/view-stream-slot'
@@ -24,6 +25,7 @@ import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 function makeRosterKeeper(overrides: Partial<KeeperRosterItem> = {}): KeeperRosterItem {
   return {
     name: 'code-reviewer-sister',
+    ownership: { kind: 'operator' },
     status: 'running',
     phase: 'idle',
     health: 'healthy',
@@ -61,13 +63,7 @@ function setupAuth() {
   resetAuthStateForTests()
   resetObserverStateForTests()
   resourceCache.clearAll()
-  authSession.value = {
-    kind: 'single_user_local',
-    mode: 'single_user',
-    tokenPresent: true,
-    authMethods: { google: false, github: false, dev_token: false },
-    workspaceId: 'default',
-  }
+  authSession.value = makeSignedInSession({ role: 'admin' })
 }
 
 describe('Multi-Page /tool-result Continuation, Pretty-Printing & 409 Recovery', () => {
@@ -883,7 +879,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
     // 1. Verify Work & Sandbox wires render() -> KeeperToolCallInspector
     const workInspected: WorkspaceInspectPayload[] = []
     const ws = render(
-      html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" onNavigate=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => workInspected.push(p)} />`,
+      html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => workInspected.push(p)} />`,
     )
     await waitFor(() => {
       expect(ws.container.textContent).toContain('Read')
@@ -898,7 +894,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
     // 2. Verify Debug Companion Trace tab ALSO wires render() -> KeeperToolCallInspector
     const dbgInspected: WorkspaceInspectPayload[] = []
     const dbg = render(
-      html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" onClose=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => dbgInspected.push(p)} />`,
+      html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${(p: WorkspaceInspectPayload) => dbgInspected.push(p)} />`,
     )
     await waitFor(() => {
       expect(dbg.container.textContent).toContain('Recent Tool Calls (1)')
@@ -1033,7 +1029,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       output: 'preview',
     }
 
-    const view = render(html`<${KeeperToolCallInspector} keeperName="code-reviewer-sister" entry=${entry} />`)
+    const view = render(html`<${KeeperToolCallInspector} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} entry=${entry} />`)
     await waitFor(() => {
       expect(view.container.textContent).toContain('initial-chunk-before-409')
     })
@@ -1064,7 +1060,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       capturedSignal = init?.signal ?? undefined
       return new Promise<Response>(() => {})
     }))
-    const view2 = render(html`<${KeeperToolCallInspector} keeperName="code-reviewer-sister" entry=${{ ...entry, execution_id: 'exec-abort-test' }} />`)
+    const view2 = render(html`<${KeeperToolCallInspector} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} entry=${{ ...entry, execution_id: 'exec-abort-test' }} />`)
     await waitFor(() => {
       expect(capturedSignal).toBeDefined()
     })
@@ -1191,7 +1187,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       }))
     }))
 
-    const view = render(html`<${KeeperToolCallInspector} keeperName="code-reviewer-sister" entry=${entryA} />`)
+    const view = render(html`<${KeeperToolCallInspector} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} entry=${entryA} />`)
     await waitFor(() => {
       expect(signalsByExec.has('exec-switch-a')).toBe(true)
     })
@@ -1199,7 +1195,7 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
     expect(view.container.querySelector('[data-testid="tool-call-inspector-meta"]')?.textContent).not.toContain('잘림')
 
     // Rerender in-place with entryB while drawer stays mounted
-    view.rerender(html`<${KeeperToolCallInspector} keeperName="code-reviewer-sister" entry=${entryB} />`)
+    view.rerender(html`<${KeeperToolCallInspector} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} entry=${entryB} />`)
 
     await waitFor(() => {
       expect(signalsByExec.get('exec-switch-a')?.aborted).toBe(true)

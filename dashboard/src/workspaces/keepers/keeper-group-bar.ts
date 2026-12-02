@@ -1,12 +1,12 @@
 import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { fetchConfigSchemaApi, patchOpForField, postConfigPatchApi } from '../../api/config-schema'
-import { authSession, isSingleUserMember, sessionEpoch } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, sessionEpoch } from '../../core/auth'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { compareKeeperGroupNames, keeperGroupLabel, keeperGroupName, type KeeperGroupObservation } from '../../lib/keeper-group'
 import { persistentSignal } from '../../lib/persisted-ui-signal'
-import { isAdminLockedForSession } from '../../routes/router'
 import type { DashboardShellGroup } from '../../types/dashboard-execution'
+import { canAdminOperatorKeeper } from './keeper-access'
 import type { KeeperRosterItem } from './types'
 
 export type KeeperGroupFilter = { readonly group: KeeperGroupObservation } | null
@@ -141,8 +141,8 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
     keepers, groupsRevision, selectedGroup, onSelectGroup, activeKeeper, onSelectKeeper, onGroupAssigned,
   } = props
   const session = authSession.value
-  const isSingleUser = isSingleUserMember(session)
-  const adminLocked = isAdminLockedForSession('admin', session)
+  const isMember = canAccessMemberWorkspace(session)
+  const canAssignActiveGroup = activeKeeper !== null && canAdminOperatorKeeper(activeKeeper.ownership, session)
   const epoch = sessionEpoch.value
 
   const [configuredGroups, setConfiguredGroups] = useState<readonly DashboardShellGroup[]>([])
@@ -163,7 +163,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
   useEffect(() => {
     setConfiguredGroups([])
     setGroupsLoadError(null)
-    if (!isSingleUser) return
+    if (!isMember) return
     const ctrl = new AbortController()
     void fetchConfiguredKeeperGroups(ctrl.signal).then((res) => {
       if (!mountedRef.current || ctrl.signal.aborted) return
@@ -175,7 +175,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
       }
     })
     return () => ctrl.abort()
-  }, [isSingleUser, epoch, groupsRevision])
+  }, [isMember, epoch, groupsRevision])
 
   useEffect(() => {
     setAssignDraft(activeKeeper?.group ?? '')
@@ -205,7 +205,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
   const handleAssignSubmit = useCallback(
     async (ev: Event) => {
       ev.preventDefault()
-      if (!activeKeeper || assignBusy || adminLocked) return
+      if (!activeKeeper || assignBusy || !canAdminOperatorKeeper(activeKeeper.ownership, authSession.peek())) return
       setAssignBusy(true)
       setAssignStatus(null)
       const res = await assignKeeperGroupApi(activeKeeper.name, assignDraft)
@@ -222,7 +222,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
       setAssignOpen(false)
       onGroupAssigned?.()
     },
-    [activeKeeper, assignBusy, adminLocked, assignDraft, onGroupAssigned],
+    [activeKeeper, assignBusy, assignDraft, onGroupAssigned],
   )
 
   if (keepers.length === 0 && summaries.length === 0) return null
@@ -280,7 +280,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
               ${assignStatus.text}
             </span>
           `}
-          ${!adminLocked && activeKeeper && html`
+          ${canAssignActiveGroup && html`
             <button
               type="button"
               class="btn-ghost btn-compact"
@@ -294,7 +294,7 @@ export function KeeperGroupBar(props: KeeperGroupBarProps) {
         </div>
       </div>
 
-      ${assignOpen && activeKeeper && !adminLocked && html`
+      ${assignOpen && canAssignActiveGroup && html`
         <form class="kgb-assign-form" data-testid="kgb-assign-form" onSubmit=${handleAssignSubmit}>
           <label class="kgb-assign-label" for="kgb-group-input">
             <span class="mono">${activeKeeper.name}</span> 그룹:

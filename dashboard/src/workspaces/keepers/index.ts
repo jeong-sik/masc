@@ -14,14 +14,21 @@ import { html } from 'htm/preact'
 import { Suspense } from 'preact/compat'
 import { computed, useSignal, type ReadonlySignal } from '@preact/signals'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { authSession, currentSessionEpoch, isSingleUserMember, sessionEpoch } from '../../core/auth'
+import {
+  authSession,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
+  currentSessionEpoch,
+  sessionEpoch,
+} from '../../core/auth'
 import { extractObserverTopics, keeperRosterSources, markViewSynced, observerConnected, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { createPreloadableLazy } from '../../lib/lazy-component'
-import { parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
+import { currentRoute, parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
 import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
+import { isSignedInAccountMember } from './keeper-access'
 import {
   keeperRowName,
   loadKeeperRosterSource,
@@ -45,10 +52,20 @@ import { KeeperGroupBar, type KeeperGroupFilter } from './keeper-group-bar'
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
 import { SplitHandle, useSplitSize } from '../../components/primitives/split-handle'
 import { loadSetupInventory } from '../runtime/setup-inventory-read'
-import type { KeeperRosterItem } from './types'
+import type { KeeperOwnership, KeeperRosterItem } from './types'
 import './keepers.css'
 
-const keeperMemoryTab = createPreloadableLazy<{ readonly keeperName: string }>(
+export type KeepersScope = 'operator' | 'personal'
+
+function parseKeepersScope(raw: string | undefined): KeepersScope | null {
+  if (raw === 'operator' || raw === 'personal') return raw
+  return null
+}
+
+const keeperMemoryTab = createPreloadableLazy<{
+  readonly keeperName: string
+  readonly ownership?: KeeperOwnership
+}>(
   async () => (await import('./keeper-memory-tab')).KeeperMemoryTab,
 )
 const keeperPortraitCandleTab = createPreloadableLazy<{
@@ -57,15 +74,18 @@ const keeperPortraitCandleTab = createPreloadableLazy<{
 }>(async () => (await import('./keeper-portrait-candle-tab')).KeeperPortraitCandleTab)
 const keeperWorkSandboxTab = createPreloadableLazy<{
   readonly keeperName: string
+  readonly ownership?: KeeperOwnership
   readonly onNavigate: WorkspaceViewProps['onNavigate']
   readonly onInspect: WorkspaceViewProps['onInspect']
 }>(async () => (await import('./keeper-work-sandbox-tab')).KeeperWorkSandboxTab)
 const keeperConfigTab = createPreloadableLazy<{
   readonly keeperName: string
+  readonly ownership?: KeeperOwnership
   readonly onMutated: () => void
 }>(async () => (await import('./keeper-config-tab')).KeeperConfigTab)
 const keeperPromptTab = createPreloadableLazy<{
   readonly keeperName: string
+  readonly ownership?: KeeperOwnership
 }>(async () => (await import('./keeper-prompt-tab')).KeeperPromptTab)
 
 export function preloadKeeperEntityTab(tab: KeeperEntityTab | string): Promise<void> {
@@ -110,7 +130,22 @@ function ObservedKeeperHeader({ turnPreviews, keeper, ...rest }: KeeperHeaderPro
 }
 export function KeepersWorkspace(props: WorkspaceViewProps) {
   const session = authSession.value
-  const isSingleUser = isSingleUserMember(session)
+  const isMember = canAccessMemberWorkspace(session)
+  const signedInAccount = isSignedInAccountMember(session) ? session : null
+  const route = currentRoute.value
+  const routeScope = parseKeepersScope(route.query.scope)
+  const [selectedScope, setSelectedScope] = useState<KeepersScope>(() => routeScope ?? 'operator')
+  const prevRouteRef = useRef(route)
+  useEffect(() => {
+    if (prevRouteRef.current !== route) {
+      prevRouteRef.current = route
+      setSelectedScope(routeScope ?? 'operator')
+    }
+  }, [route, routeScope])
+  const scope: KeepersScope = selectedScope === 'personal' && signedInAccount !== null
+    ? 'personal'
+    : 'operator'
+  const isOperatorScope = isMember && scope === 'operator'
   const epoch = sessionEpoch.value
   const mobile = isMobileViewport.value
   const workspaceRef = useRef<HTMLDivElement>(null)
@@ -198,7 +233,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const refreshSource = useCallback(async (
     source: KeeperRosterSource, reason: 'mount' | 'manual' | 'sse', name: string | null = null,
   ) => {
-    if (!isSingleUserMember(authSession.peek())) return 'settled' as const
+    if (!canAccessMemberWorkspace(authSession.peek())) return 'settled' as const
     const startEpoch = currentSessionEpoch()
     const read = loadKeeperRosterSource(source, reason, name)
     reads.current[source] = read
@@ -212,13 +247,16 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     Promise.all([refreshSource('listing', reason), refreshSource('turns', reason)]), [refreshSource])
 
   useEffect(() => {
-    if (!isSingleUser) return
+    if (!isOperatorScope) return
     void refreshRoster('mount')
-    void loadSetupInventory('mount')
-  }, [epoch, isSingleUser, refreshRoster])
+    // The roster and header name each runtime's account from this read (Admin-only).
+    if (canAccessAdmin(authSession.peek())) {
+      void loadSetupInventory('mount')
+    }
+  }, [epoch, isOperatorScope, refreshRoster])
 
   useEffect(() => {
-    if (!isSingleUser) return
+    if (!isOperatorScope) return
     let disposed = false
     const current = () => !disposed && currentSessionEpoch() === epoch
     // Each source waits only for its own outstanding request. Frames delivered
@@ -305,7 +343,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       unsubReconnect()
       unsubConnection()
     }
-  }, [epoch, isSingleUser, refreshSource])
+  }, [epoch, isOperatorScope, refreshSource])
 
   // The turns snapshot is read again only when a turn begins or ends. What a
   // turn does in between arrives here. A preview is kept across a gap in the
@@ -400,22 +438,17 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     props.onNavigate('/keepers')
   }, [props, refreshGroupMembership])
 
-  if (session.kind === 'multi_account_signed_in') {
-    return html`
-      <${PersonalKeepersWorkspace}
-        key=${`ma:${epoch}:${session.accountId}`}
-        workspaceRef=${workspaceRef}
-        session=${session}
-        subroute=${props.subroute}
-        entityId=${props.entityId}
-        entityTab=${props.entityTab}
-        onNavigate=${props.onNavigate}
-        onInspect=${props.onInspect}
-      />
-    `
-  }
+  const handleSelectScope = useCallback((nextScope: KeepersScope) => {
+    setSelectedScope(nextScope)
+    setLocalSelectedName(null)
+    if (nextScope === 'personal') {
+      props.onNavigate('/keepers?scope=personal')
+    } else {
+      props.onNavigate('/keepers')
+    }
+  }, [props])
 
-  if (!isSingleUser) {
+  if (!isMember) {
     return html`
       <div class="kp-root" data-workspace="keepers">
         <section class="kp-stage" aria-label="Keeper 워크스페이스">
@@ -423,7 +456,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
             <div class="kp-card" data-testid="keepers-mode-notice" role="status">
               <h3>Keepers Workspace</h3>
               <p class="kp-roster-sub">
-                현재 세션 상태에서는 Keeper 목록을 조회할 수 없습니다. 호스트 운영자 세션 또는 계정 로그인 후 이용하세요.
+                현재 세션 상태에서는 Keeper 목록을 조회할 수 없습니다. 워크스페이스 멤버 계정으로 로그인 후 이용하세요.
               </p>
             </div>
           </div>
@@ -432,8 +465,64 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     `
   }
 
+  const scopeSwitcher = signedInAccount !== null
+    ? html`
+        <div class="kp-scope-bar" data-testid="keepers-scope-switcher">
+          <div class="kp-modes" role="tablist" aria-label="Keeper 소유 범위">
+            <button
+              type="button"
+              role="tab"
+              class="kp-mode-btn"
+              data-testid="keepers-scope-operator"
+              aria-selected=${scope === 'operator' ? 'true' : 'false'}
+              aria-pressed=${scope === 'operator' ? 'true' : 'false'}
+              onClick=${() => handleSelectScope('operator')}
+            >
+              Operator Fleet
+            </button>
+            <button
+              type="button"
+              role="tab"
+              class="kp-mode-btn"
+              data-testid="keepers-scope-personal"
+              aria-selected=${scope === 'personal' ? 'true' : 'false'}
+              aria-pressed=${scope === 'personal' ? 'true' : 'false'}
+              onClick=${() => handleSelectScope('personal')}
+            >
+              My Personal Keepers
+            </button>
+          </div>
+          <span class="kp-roster-sub">
+            ${scope === 'personal'
+              ? '내 계정이 소유한 개인 Keeper (/api/v1/auth/keepers)'
+              : '워크스페이스 공용 Operator Fleet'}
+          </span>
+        </div>
+      `
+    : null
+
+  if (scope === 'personal' && signedInAccount !== null) {
+    return html`
+      <div class="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="personal">
+        ${scopeSwitcher}
+        <${PersonalKeepersWorkspace}
+          key=${`ma:${epoch}:${signedInAccount.accountId}`}
+          workspaceRef=${workspaceRef}
+          session=${signedInAccount}
+          subroute=${props.subroute}
+          entityId=${props.entityId}
+          entityTab=${props.entityTab}
+          onNavigate=${props.onNavigate}
+          onInspect=${props.onInspect}
+          onSwitchToOperatorFleet=${() => handleSelectScope('operator')}
+        />
+      </div>
+    `
+  }
+
   return html`
-    <div ref=${workspaceRef} class="kp-workspace-shell" data-workspace="keepers" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
+    <div ref=${workspaceRef} class="kp-workspace-shell" data-workspace="keepers" data-keepers-scope="operator" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
+      ${scopeSwitcher}
       <${KeeperGroupBar}
         keepers=${rosterItems}
         groupsRevision=${groupsRevision}
@@ -523,6 +612,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                       <${keeperMemoryTab.Component}
                         key=${`mem:${epoch}:${activeKeeper.name}`}
                         keeperName=${activeKeeper.name}
+                        ownership=${activeKeeper.ownership}
                       />
                     `}
                     ${activeTab === 'portrait-candle' && html`
@@ -536,6 +626,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                       <${keeperWorkSandboxTab.Component}
                         key=${`ws:${epoch}:${activeKeeper.name}`}
                         keeperName=${activeKeeper.name}
+                        ownership=${activeKeeper.ownership}
                         onNavigate=${props.onNavigate}
                         onInspect=${props.onInspect}
                       />
@@ -544,6 +635,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                       <${keeperConfigTab.Component}
                         key=${`cfg:${epoch}:${activeKeeper.name}`}
                         keeperName=${activeKeeper.name}
+                        ownership=${activeKeeper.ownership}
                         onMutated=${() => void refreshRoster('manual')}
                       />
                     `}
@@ -551,6 +643,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                       <${keeperPromptTab.Component}
                         key=${`prompt:${epoch}:${activeKeeper.name}`}
                         keeperName=${activeKeeper.name}
+                        ownership=${activeKeeper.ownership}
                       />
                     `}
                   <//>

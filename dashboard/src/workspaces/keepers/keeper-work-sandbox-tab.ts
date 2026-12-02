@@ -14,9 +14,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
-import { authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { isAdminLockedForSession } from '../../routes/router'
+import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
+import {
+  canAccessKeeperChat,
+  canAccessKeeperPrivateContent,
+  canAccessKeeperSandbox,
+  canAdminOperatorKeeper,
+  isOperatorKeeper,
+  isPersonKeeper,
+} from './keeper-access'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { KeeperSandboxTerminal } from './keeper-sandbox-terminal'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
@@ -29,10 +36,11 @@ import {
   recordedToolOutcomeTone,
   saveKeeperOperatorNoteApi,
 } from './keepers-api'
-import type { KeeperRetainedProjection, KeeperToolCallEntry, KeeperToolSource } from './types'
+import type { KeeperOwnership, KeeperRetainedProjection, KeeperToolCallEntry, KeeperToolSource } from './types'
 
 export interface KeeperWorkSandboxTabProps {
   readonly keeperName: string
+  readonly ownership?: KeeperOwnership
   readonly onNavigate: (path: string) => void
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
 }
@@ -65,16 +73,28 @@ function toolSourceWarning(source: KeeperToolSource | null): string | null {
 }
 
 function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
-  const { keeperName } = props
-  const tasksRead = useKeeperRead(useCallback(
-    (signal: AbortSignal) => fetchKeeperLinkedTasksApi(keeperName, signal), [keeperName],
-  ))
-  const sandboxRead = useKeeperRead(useCallback(
-    (signal: AbortSignal) => fetchKeeperSandboxApi(keeperName, signal), [keeperName],
-  ))
+  const { keeperName, ownership } = props
+  const session = authSession.value
+  const personOwned = isPersonKeeper(ownership)
+  const operatorOwned = isOperatorKeeper(ownership)
+  const canReadMember = canAccessMemberWorkspace(session)
+  const canSandbox = canAccessKeeperSandbox(ownership, session)
+  const canOperatorAdmin = canAdminOperatorKeeper(ownership, session)
+  const canReadWork = canAccessKeeperChat(ownership, session)
+  const tasksRead = useKeeperRead(
+    useCallback((signal: AbortSignal) => fetchKeeperLinkedTasksApi(keeperName, signal), [keeperName]),
+    false,
+    canReadMember,
+  )
+  const sandboxRead = useKeeperRead(
+    useCallback((signal: AbortSignal) => fetchKeeperSandboxApi(keeperName, signal), [keeperName]),
+    false,
+    canSandbox,
+  )
   const { data: tasks } = tasksRead
   const { data: sandbox, refresh: refreshSandbox } = sandboxRead
   useEffect(() => {
+    if (!canSandbox) return undefined
     const refresh = () => { void refreshSandbox() }
     const frames = subscribeObserverFrames(frame => {
       if (extractObserverTopics(frame).includes('infra_sandboxes')) refresh()
@@ -82,11 +102,11 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
     const reconnect = subscribeObserverReconnect(refresh)
     const resync = subscribeObserverResync(refresh)
     return () => { frames(); reconnect(); resync() }
-  }, [refreshSandbox])
+  }, [canSandbox, refreshSandbox])
   const scope = tasks?.workspaceScope
   const sampled = scope != null && scope.shown < scope.total
   const limited = sampled || tasks?.retained != null
-  const adminLocked = isAdminLockedForSession('admin', authSession.value)
+  const adminLocked = !canOperatorAdmin
 
   return html`
     <div class="kp-scroll-pane" data-keeper-tab="work-sandbox">
@@ -95,27 +115,37 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
         <section class="kp-card" aria-label="연결된 작업">
           <div class="kp-card-head">
             <h3>Linked Tasks (${observedCount(tasksRead.received, tasks?.tasks.length, limited)})</h3>
-            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/work/tasks')}>
-              Tasks →
-            </button>
+            ${canReadMember && html`
+              <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/work/tasks')}>
+                Tasks →
+              </button>
+            `}
           </div>
-          <${KeeperReadNotice} label="연결 작업" read=${tasksRead} />
-          <${RetainedNotice} observation=${tasks?.retained} />
-          ${sampled && html`<p class="kp-roster-sub">작업공간 전체 ${scope.total}건 중 ${scope.shown}건 조회</p>`}
-          ${tasksRead.received && tasks?.tasks.length === 0 && html`<div class="kp-empty">
-            ${limited ? '이 조회 결과에서 담당 작업을 찾지 못했습니다.' : '조회된 담당 작업 없음'}
-          </div>`}
-          ${tasks?.tasks.map((t) => html`
-                <div key=${t.id} class="kp-kv-box">
-                  <div class="kp-card-head">
-                    <span class="kp-roster-name">${t.title}</span>
-                    <span class="kp-pill" data-tone=${t.status === 'Done' ? 'ok' : t.status === 'AwaitingVerification' ? 'warn' : 'info'}>
-                      ${t.status}
-                    </span>
-                  </div>
-                  <span class="kp-roster-sub">${t.id}${t.goal_id ? ` · goal ${t.goal_id}` : ''}</span>
+          ${!canReadMember
+            ? html`
+                <div class="kp-empty" data-testid="keeper-tasks-access-denied" role="status">
+                  워크스페이스 구성원(Admin/Worker)만 연결 작업을 조회할 수 있습니다.
                 </div>
-              `)}
+              `
+            : html`
+                <${KeeperReadNotice} label="연결 작업" read=${tasksRead} />
+                <${RetainedNotice} observation=${tasks?.retained} />
+                ${sampled && html`<p class="kp-roster-sub">작업공간 전체 ${scope.total}건 중 ${scope.shown}건 조회</p>`}
+                ${tasksRead.received && tasks?.tasks.length === 0 && html`<div class="kp-empty">
+                  ${limited ? '이 조회 결과에서 담당 작업을 찾지 못했습니다.' : '조회된 담당 작업 없음'}
+                </div>`}
+                ${tasks?.tasks.map((t) => html`
+                      <div key=${t.id} class="kp-kv-box">
+                        <div class="kp-card-head">
+                          <span class="kp-roster-name">${t.title}</span>
+                          <span class="kp-pill" data-tone=${t.status === 'Done' ? 'ok' : t.status === 'AwaitingVerification' ? 'warn' : 'info'}>
+                            ${t.status}
+                          </span>
+                        </div>
+                        <span class="kp-roster-sub">${t.id}${t.goal_id ? ` · goal ${t.goal_id}` : ''}</span>
+                      </div>
+                    `)}
+              `}
         </section>
 
         <!-- Keeper Sandbox Status -->
@@ -143,64 +173,91 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
               </div>
             `}
           </div>
-          <${KeeperReadNotice} label="샌드박스" read=${sandboxRead} />
-          ${sandbox === 'pending'
-            ? html`<p role="status">샌드박스 관측 대기 중</p>`
-            : sandbox ? html`
-                <div class="kp-grid-2">
-                  <div class="kp-kv-box">
-                    <span class="kp-kv-k">Backend</span>
-                    <span class="kp-kv-v">${sandbox.backend}</span>
-                  </div>
-                  <div class="kp-kv-box">
-                    <span class="kp-kv-k">Probe State</span>
-                    <span class="kp-kv-v">${sandbox.probe_kind}</span>
-                  </div>
+          ${!canSandbox
+            ? html`
+                <div class="kp-empty" data-testid="keeper-sandbox-access-denied" role="status">
+                  ${personOwned
+                    ? '개인 Keeper의 샌드박스 텔레메트리는 소유자 또는 관리자만 조회할 수 있습니다.'
+                    : !operatorOwned
+                      ? 'Keeper 소유권을 확인할 수 없어 샌드박스 상태 조회가 차단되었습니다.'
+                      : '워크스페이스 구성원(Admin/Worker)만 샌드박스 상태를 조회할 수 있습니다.'}
                 </div>
-                <details class="ap-disclosure kst-sandbox-details" data-testid="keeper-sandbox-details-disclosure">
-                  <summary class="ap-disclosure-trigger">
-                    <span>샌드박스 세부 동작</span>
-                    <span class="mono kst-host-logs-hint">${sandbox.backend} · ${sandbox.probe_kind}</span>
-                  </summary>
-                  <div class="ap-disclosure-body">
-                    <div class="kp-pill-row">
-                      <button
-                        type="button"
-                        class="btn-ghost"
-                        onClick=${() => props.onInspect({
-                          title: `Sandbox · ${keeperName}`,
-                          subtitle: sandbox.backend,
-                          kind: 'sandbox',
-                          data: sandbox.summary,
-                        })}
-                      >
-                        샌드박스 원시 상태 보기
-                      </button>
-                      ${sandboxRead.received && html`<button
-                        type="button" class="btn-ghost"
-                        onClick=${() => void sandboxRead.refresh()}
-                      >샌드박스 다시 읽기</button>`}
-                    </div>
-                  </div>
-                </details>
               `
-            : sandboxRead.received && html`<div class="kp-lifecycle-bar">
-                <span>현재 조회에서 샌드박스 텔레메트리 행을 찾지 못했습니다.</span>
-                <button type="button" class="btn-ghost" onClick=${() => void sandboxRead.refresh()}>샌드박스 다시 읽기</button>
-              </div>`}
+            : html`
+                <${KeeperReadNotice} label="샌드박스" read=${sandboxRead} />
+                ${sandbox === 'pending'
+                  ? html`<p role="status">샌드박스 관측 대기 중</p>`
+                  : sandbox ? html`
+                      <div class="kp-grid-2">
+                        <div class="kp-kv-box">
+                          <span class="kp-kv-k">Backend</span>
+                          <span class="kp-kv-v">${sandbox.backend}</span>
+                        </div>
+                        <div class="kp-kv-box">
+                          <span class="kp-kv-k">Probe State</span>
+                          <span class="kp-kv-v">${sandbox.probe_kind}</span>
+                        </div>
+                      </div>
+                      <details class="ap-disclosure kst-sandbox-details" data-testid="keeper-sandbox-details-disclosure">
+                        <summary class="ap-disclosure-trigger">
+                          <span>샌드박스 세부 동작</span>
+                          <span class="mono kst-host-logs-hint">${sandbox.backend} · ${sandbox.probe_kind}</span>
+                        </summary>
+                        <div class="ap-disclosure-body">
+                          <div class="kp-pill-row">
+                            <button
+                              type="button"
+                              class="btn-ghost"
+                              onClick=${() => props.onInspect({
+                                title: `Sandbox · ${keeperName}`,
+                                subtitle: sandbox.backend,
+                                kind: 'sandbox',
+                                data: sandbox.summary,
+                              })}
+                            >
+                              샌드박스 원시 상태 보기
+                            </button>
+                            ${sandboxRead.received && html`<button
+                              type="button" class="btn-ghost"
+                              onClick=${() => void sandboxRead.refresh()}
+                            >샌드박스 다시 읽기</button>`}
+                          </div>
+                        </div>
+                      </details>
+                    `
+                  : sandboxRead.received && html`<div class="kp-lifecycle-bar">
+                      <span>현재 조회에서 샌드박스 텔레메트리 행을 찾지 못했습니다.</span>
+                      <button type="button" class="btn-ghost" onClick=${() => void sandboxRead.refresh()}>샌드박스 다시 읽기</button>
+                    </div>`}
+              `}
         </section>
       </div>
 
-      ${authSession.value.kind === 'single_user_local'
-        ? html`<${KeeperLocalWork} keeperName=${keeperName} sandboxBackend=${sandbox && sandbox !== 'pending' ? sandbox.backend : null} onInspect=${props.onInspect} />`
-        : html`<p class="kp-card">운영자 노트와 도구 호출 통계·내역은 호스트 운영자 세션에서 사용할 수 있습니다.</p>`}
+      ${canSandbox && html`
+        <${KeeperSandboxTerminal}
+          keeperName=${keeperName}
+          ownership=${ownership}
+          sandboxBackend=${sandbox && sandbox !== 'pending' ? sandbox.backend : null}
+        />
+      `}
+
+      ${canReadWork
+        ? html`<${KeeperLocalWork} keeperName=${keeperName} ownership=${ownership} onInspect=${props.onInspect} />`
+        : personOwned
+          ? html`<p class="kp-card" data-testid="keeper-work-owner-only" role="status">개인 Keeper의 운영자 노트·도구 호출 통계·상세 내역은 소유자 전용입니다. (샌드박스 텔레메트리는 소유자 및 관리자 접근 가능)</p>`
+          : !operatorOwned
+            ? html`<p class="kp-card" data-testid="keeper-work-ownership-unknown" role="status">Keeper 소유권을 확인할 수 없어 운영자 노트와 도구 호출 통계·내역이 차단되었습니다.</p>`
+            : html`<p class="kp-card">운영자 노트와 도구 호출 통계·내역은 워크스페이스 멤버 로그인 후 사용할 수 있습니다.</p>`}
     </div>
   `
 }
 
-function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | 'onInspect'> & { readonly sandboxBackend: string | null }) {
-  const { keeperName, sandboxBackend } = props
-  const adminLocked = isAdminLockedForSession('admin', authSession.value)
+function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | 'ownership' | 'onInspect'>) {
+  const { keeperName, ownership } = props
+  const session = authSession.value
+  const canEditNote = canAdminOperatorKeeper(ownership, session)
+  const canReadToolCalls = canAccessKeeperPrivateContent(ownership, session)
+  const adminLocked = !canEditNote
   const noteRead = useKeeperRead(useCallback(
     (signal: AbortSignal) => fetchKeeperOperatorNoteApi(keeperName, signal), [keeperName],
   ), true)
@@ -218,7 +275,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
 
   const handleSaveNote = async () => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur) || saving.current || noteDraft.trim() === '') return
+    if (!canAdminOperatorKeeper(ownership, cur) || saving.current || noteDraft.trim() === '') return
     const epoch = currentSessionEpoch()
     const controller = new AbortController()
     saving.current = controller
@@ -245,9 +302,6 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
 
   return html`
     <${Fragment}>
-      <!-- Live Sandbox Terminal Output Viewer -->
-      <${KeeperSandboxTerminal} keeperName=${keeperName} sandboxBackend=${sandboxBackend} />
-
       <!-- Operator-Note Editor -->
       <section class="kp-card" aria-label="운영자 노트 편집기">
         <div class="kp-card-head">
@@ -320,7 +374,7 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
             `}
       </section>
 
-      ${adminLocked
+      ${!canReadToolCalls
         ? html`
             <section class="kp-card" aria-label="도구 호출 내역">
               <div class="kp-card-head">
@@ -331,13 +385,13 @@ function KeeperLocalWork(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | '
               </div>
             </section>
           `
-        : html`<${KeeperLocalToolCalls} keeperName=${keeperName} onInspect=${props.onInspect} />`}
+        : html`<${KeeperLocalToolCalls} keeperName=${keeperName} ownership=${ownership} onInspect=${props.onInspect} />`}
     <//>
   `
 }
 
-function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | 'onInspect'>) {
-  const { keeperName } = props
+function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName' | 'ownership' | 'onInspect'>) {
+  const { keeperName, ownership } = props
   const [toolLimit, setToolLimit] = useState(50)
   const callsRead = useKeeperRead(useCallback(
     (signal: AbortSignal) => fetchKeeperToolCallsApi(keeperName, toolLimit, signal), [keeperName, toolLimit],
@@ -404,6 +458,7 @@ function KeeperLocalToolCalls(props: Pick<KeeperWorkSandboxTabProps, 'keeperName
             <${KeeperToolCallInspector}
               key=${`${keeperName}:${row.execution_id ?? `${row.ts}-${row.tool}`}`}
               keeperName=${keeperName}
+              ownership=${ownership}
               entry=${row}
             />
           `,

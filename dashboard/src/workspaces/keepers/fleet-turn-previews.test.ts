@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from 'htm/preact'
 import { cleanup, render, waitFor } from '@testing-library/preact'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { observerConnected, resetObserverStateForTests, startObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { releaseAllViewStreams } from '../../core/view-stream-slot'
@@ -23,7 +24,7 @@ const received = (ownerKey: string, revision: number | null): ReceivedTurnPrevie
   ownerKey, preview: preview(revision), receivedAt: 0, live: true,
 })
 const keeperNamed = (name: string, activeTurn: KeeperActiveTurn | null): KeeperRosterItem => ({
-  name, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
+  name, ownership: { kind: 'operator' }, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
   activation_mode: 'autonomous', runtime_id: 'rt-1', sandbox_profile: null, group: 'co',
   context_ratio: null, context_tokens: null, context_max: null, context_unavailable_reason: null,
   runtime_blocker_summary: null, last_failure: null, directory_issue: null, turns_24h: null,
@@ -147,10 +148,7 @@ describe('the Keepers workspace between two reads of the turns', () => {
     resetObserverStateForTests()
     resetPortraitCacheForTests()
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local', mode: 'single_user', tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false }, workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     // jsdom lays nothing out: the roster's virtual list needs a height to keep its rows.
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(480)
     vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(480)
@@ -175,14 +173,14 @@ describe('the Keepers workspace between two reads of the turns', () => {
       preview: { status_text: statusText, activity: 'tool', updated_at_unix: now, revision: 3, open_activities: open },
     })
     const row = (name: string) => ({
-      name, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
+      name, ownership: { kind: 'operator' }, status: 'running', phase: 'running', health: 'healthy', paused: false, keepalive_running: true,
       runtime_id: 'rt-1', context_ratio: 0.4,
     })
     let turnsRead = 0
     let observer!: ReadableStreamDefaultController<Uint8Array>
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') {
+      if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
           { headers: observerHeaders })
       }

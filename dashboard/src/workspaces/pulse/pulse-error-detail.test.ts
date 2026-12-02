@@ -3,6 +3,7 @@ import { html } from 'htm/preact'
 import { render, cleanup, fireEvent, waitFor } from '@testing-library/preact'
 import { resourceCache } from '../../core/resource-cache'
 import { resetAuthStateForTests, authSession } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetTimeWindowForTests } from '../../core/time-window'
 import { decodePulseKeepers } from './pulse-data'
@@ -18,13 +19,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
     resetTimeWindowForTests('24h')
     resetObserverStateForTests()
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
   })
 
   afterEach(() => {
@@ -162,6 +157,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
       keepers: [
         {
           name: 'pr-updater',
+          ownership: { kind: 'operator' },
           status: 'running',
           phase: 'failing',
           health: 'failing',

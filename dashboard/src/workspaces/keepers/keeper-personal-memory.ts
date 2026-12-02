@@ -18,8 +18,9 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
-import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
+import { canAccessKeeperPrivateContent } from './keeper-access'
+import type { KeeperOwnership } from './types'
 import { FactDigest, FactSeen } from './keeper-memory-fact-cells'
 import { fetchKeeperPersonalMemoryApi, type PersonalMemoryFact } from './keeper-personal-memory-api'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
@@ -75,8 +76,9 @@ function isPreWriteRefusal(error: ApiError): boolean {
   }
 }
 
-export function KeeperPersonalMemory({ keeperName, onRetracted }: {
+export function KeeperPersonalMemory({ keeperName, ownership, onRetracted }: {
   readonly keeperName: string
+  readonly ownership?: KeeperOwnership
   readonly onRetracted: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -92,7 +94,7 @@ export function KeeperPersonalMemory({ keeperName, onRetracted }: {
 
   const retract = async (id: string, reason: string) => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessKeeperPrivateContent(ownership, cur)) return
     if (retractions.peek().has(keeperName)) return
 
     const identity = { id, keeperName, epoch: currentSessionEpoch() }

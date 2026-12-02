@@ -12,6 +12,7 @@ import {
 import { resetTimeWindowForTests } from '../../core/time-window'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetAuthStateForTests, authSession } from '../../core/auth'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import {
   buildAttentionQueue,
   buildCompanyFleetGroups,
@@ -625,13 +626,7 @@ describe('PulseWorkspace DOM Integration', () => {
     resetTimeWindowForTests('24h')
     resetObserverStateForTests()
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
   })
 
   afterEach(() => {
@@ -920,21 +915,9 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls).toContain('/api/v1/dashboard/provider-usage-history?days=14')
   })
 
-  it('surfaces unbridged approvals/asks honestly in multi_account_signed_in instead of green 0건 empty state', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acc-1',
-      email: 'operator@example.com',
-      displayName: 'Operator',
-      role: 'admin',
-      csrfToken: 'csrf-tok-1',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+  it('loads all unified Pulse feeds for signed-in members, blocks player sessions, and surfaces partial missing sources honestly', async () => {
     const requestedUrls: string[] = []
-    let keeperHealth: 'healthy' | 'failing' = 'healthy'
+    let keeperHealth: 'healthy' | 'failing' = 'failing'
     const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       requestedUrls.push(url)
@@ -959,86 +942,44 @@ describe('PulseWorkspace DOM Integration', () => {
           ],
         })
       }
+      if (url.includes('/api/v1/keepers/tool-approvals') || url.includes('/api/v1/keepers/asks')) {
+        return new Response(JSON.stringify({ error: 'not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
+      }
       return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
     })
     vi.stubGlobal('fetch', mockFetch)
 
-    // 1. Multi-account session skips all unbridged single-user routes (0x 404)
-    //    and MUST NOT claim green 0건 or empty queue
-    const first = render(
-      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
-    )
-    await waitFor(() => {
-      const attn = first.container.querySelector('section[aria-label="주의 필요 대기열"]')
-      expect(attn?.textContent).toContain('일부 미확인')
-      expect(attn?.textContent).toContain('도구 승인 (멀티 계정 미지원)')
-      expect(attn?.textContent).toContain('Keeper 질문 (멀티 계정 미지원)')
-      expect(attn?.textContent).toContain('Keeper 상태 (멀티 계정 미지원)')
-      expect(attn?.textContent).toContain('도구 승인·Keeper 질문·Keeper 오류에서 확인된 대기 항목은 없습니다')
-      expect(attn?.textContent).toContain('Goal 완료 확인과 채널 Gate는 포함하지 않습니다')
-    })
-    const attn1 = first.container.querySelector('section[aria-label="주의 필요 대기열"]')!
-    const pill1 = attn1.querySelector('.pulse-header-meta .pulse-pill')!
-    expect(pill1.getAttribute('data-tone')).toBe('warn')
-    expect(pill1.textContent?.trim()).toBe('일부 미확인')
-    expect(attn1.textContent).not.toContain('도구 승인·Keeper 질문·Keeper 오류 없음.')
-    expect(attn1.textContent).toContain('확인된 대기 항목은 없습니다')
-    expect(attn1.textContent).toContain('이 범위의 대기열이 비었는지는 확인할 수 없습니다')
-    expect(attn1.textContent).toContain('Goal 완료 확인과 채널 Gate는 포함하지 않습니다')
-    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/tool-approvals'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/keeper-costs'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(false)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
-    first.unmount()
+    // 1. Player session makes zero workspace fetches (D2 fail-closed)
+    authSession.value = makePlayerSession()
+    await loadPulseBundle('24h', 'manual')
+    expect(requestedUrls).toEqual([])
 
-    // 2. In single-user mode, one failing keeper while approvals/asks are absent renders "1건 · 일부 미확인"
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    // 2. Signed-in worker loads unified member routes (skips admin-only /api/v1/runtime/metrics);
+    //    404 approvals/asks render "1건 · 일부 미확인"
+    authSession.value = makeSignedInSession({ accountId: 'acc-1', role: 'worker' })
     resourceCache.clearAll()
-    keeperHealth = 'failing'
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.includes('/api/v1/keepers/tool-approvals') || url.includes('/api/v1/keepers/asks')) {
-        return new Response(JSON.stringify({ error: 'not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
-      }
-      return mockFetch(input)
-    }))
-    const second = render(
+    const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => {
-      const attn = second.container.querySelector('section[aria-label="주의 필요 대기열"]')
+      const attn = view.container.querySelector('section[aria-label="주의 필요 대기열"]')
       expect(attn?.textContent).toContain('1건 · 일부 미확인')
       expect(attn?.textContent).toContain('provider 429')
       expect(attn?.querySelector('[data-attention-unchecked="true"]')).not.toBeNull()
     })
+    expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/keeper-costs'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/tool-approvals'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
   })
 
-  it('distinguishes multi_account_unbridged fleet from empty keepers and surfaces World Memory / Candle errors with alert role', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acc-pulse-err',
-      email: 'ops@example.com',
-      displayName: 'Ops',
-      role: 'admin',
-      csrfToken: 'csrf-pulse',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+  it('surfaces World Memory / Candle errors with alert role without claiming empty keepers on fleet failure', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'acc-pulse-err', role: 'admin' })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/api/v1/memory/summary') || url.includes('/api/v1/candle/ledger')) {
+      if (url.includes('/api/v1/memory/world') || url.includes('/api/v1/candle/ledger') || url.includes('/api/v1/gate/keepers')) {
         return new Response(JSON.stringify({ error: 'backend timeout' }), {
           status: 503,
           headers: { 'Content-Type': 'application/json' },
@@ -1049,8 +990,8 @@ describe('PulseWorkspace DOM Integration', () => {
 
     const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => {
-      expect(view.queryByTestId('pulse-fleet-multi-account-unbridged')).not.toBeNull()
       const alerts = [...view.container.querySelectorAll('[role="alert"]')].map((el) => el.textContent ?? '')
+      expect(alerts.some((t) => t.includes('플릿 조회 실패'))).toBe(true)
       expect(alerts.some((t) => t.includes('World Memory 조회 실패'))).toBe(true)
       expect(alerts.some((t) => t.includes('Candle 조회 실패'))).toBe(true)
     })

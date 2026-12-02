@@ -10,7 +10,7 @@
  *   system prompt, partition receipt, and assembled extra context.
  * - `GET /prompt-diff?from=&to=` computes structural + Hirschberg line-level
  *   hunks between any two captured turns without opening unchanged blobs.
- * - `GET /turn-records?limit=60` (when `canUseSingleUserTokenRead`) enriches
+ * - `GET /turn-records?limit=60` enriches
  *   each turn with context-window occupancy, 4-segment prompt cache metrics,
  *   latency, and digest fallback for turns predating prompt capture.
  * - `GET /provider-input?turn_ref=` + `/provider-input/part` inspect the
@@ -22,7 +22,6 @@ import { html } from 'htm/preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   authSession,
-  canUseSingleUserTokenRead,
   currentSessionEpoch,
   isEpochCurrent,
   resourceCache,
@@ -32,7 +31,8 @@ import {
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { USAGE_SCOPE_LABELS } from '../../components/common/turn-usage-scope'
 import { turnContextWindow } from '../../lib/turn-context-window'
-import { isAdminLockedForSession } from '../../routes/router'
+import { canAccessKeeperChat, canAccessKeeperPrivateContent, isOperatorKeeper, isPersonKeeper } from './keeper-access'
+import type { KeeperOwnership } from './types'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import type { TurnRecordRow, TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import { computePromptCacheSegments } from './keeper-debug-companion'
@@ -1229,9 +1229,15 @@ function ProviderSystemPromptFallback({
   }
 }
 
-export function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
+export function KeeperPromptView({
+  keeperName,
+  ownership,
+}: {
+  readonly keeperName: string
+  readonly ownership?: KeeperOwnership
+}) {
   const epoch = sessionEpoch.value
-  const allowTokenRead = canUseSingleUserTokenRead(authSession.value)
+  const allowTokenRead = canAccessKeeperChat(ownership, authSession.value)
 
   const [trackedKeeper, setTrackedKeeper] = useState(keeperName)
   const [limit, setLimit] = useState<TurnLimit>(LIMIT_STEPS[0])
@@ -1602,31 +1608,53 @@ export function KeeperPromptView({ keeperName }: { readonly keeperName: string }
   `
 }
 
-export function KeeperPromptTab({ keeperName }: { readonly keeperName: string }) {
+export function KeeperPromptTab({
+  keeperName,
+  ownership,
+}: {
+  readonly keeperName: string
+  readonly ownership?: KeeperOwnership
+}) {
   const session = authSession.value
-  if (session.kind === 'probing') return html`
-    <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
-      <div class="kp-card" data-testid="keeper-prompt-session-probing" role="status">
-        <h3>Prompt · ${keeperName}</h3>
-        <p>세션 권한을 확인하는 중입니다…</p>
-      </div>
-    </section>
-  `
-  if (session.kind !== 'single_user_local') return html`
-    <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
-      <div class="kp-card" data-testid="keeper-prompt-mode-notice" role="status">
-        <h3>Prompt · ${keeperName}</h3>
-        <p>Keeper 프롬프트 히스토리와 Provider 요청은 호스트 운영자 세션에서 볼 수 있습니다.</p>
-      </div>
-    </section>
-  `
-  if (isAdminLockedForSession('admin', session)) return html`
-    <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
-      <div class="kp-card" data-testid="keeper-prompt-admin-locked" role="status">
-        <h3>Prompt · ${keeperName}</h3>
-        <p>Keeper 가 받은 프롬프트와 Provider 요청은 관리자 세션에서 볼 수 있어요.</p>
-      </div>
-    </section>
-  `
-  return html`<${KeeperPromptView} key=${`${sessionEpoch.value}:${keeperName}`} keeperName=${keeperName} />`
+  if (session.kind === 'probing') {
+    return html`
+      <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
+        <div class="kp-card" data-testid="keeper-prompt-session-probing" role="status">
+          <h3>Prompt · ${keeperName}</h3>
+          <p>세션 권한을 확인하는 중입니다…</p>
+        </div>
+      </section>
+    `
+  }
+  if (!canAccessKeeperPrivateContent(ownership, session)) {
+    if (isPersonKeeper(ownership)) {
+      return html`
+        <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
+          <div class="kp-card" data-testid="keeper-prompt-owner-only" role="status">
+            <h3>Prompt · ${keeperName}</h3>
+            <p>개인 Keeper 가 받은 프롬프트와 Provider 요청은 소유자 전용입니다.</p>
+          </div>
+        </section>
+      `
+    }
+    if (!isOperatorKeeper(ownership)) {
+      return html`
+        <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
+          <div class="kp-card" data-testid="keeper-prompt-ownership-unknown" role="status">
+            <h3>Prompt · ${keeperName}</h3>
+            <p>Keeper 소유권을 확인할 수 없어 프롬프트와 Provider 요청 조회가 차단되었습니다.</p>
+          </div>
+        </section>
+      `
+    }
+    return html`
+      <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
+        <div class="kp-card" data-testid="keeper-prompt-admin-locked" role="status">
+          <h3>Prompt · ${keeperName}</h3>
+          <p>Keeper 가 받은 프롬프트와 Provider 요청은 관리자 세션에서 볼 수 있어요.</p>
+        </div>
+      </section>
+    `
+  }
+  return html`<${KeeperPromptView} key=${`${sessionEpoch.value}:${keeperName}`} keeperName=${keeperName} ownership=${ownership} />`
 }

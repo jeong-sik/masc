@@ -16,6 +16,7 @@ import { authSession } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
 import { err, type Result } from '../../lib/result'
+import { isSignedInAccountMember } from './keeper-access'
 import {
   describeWireType,
   expectRecordElements,
@@ -741,15 +742,15 @@ export function decodePersonalKeeperObserverFrame(
   }
 }
 
-// ── Multi-Account Guard & API Clients ─────────────────────────────────────
+// ── Personal Keeper Session Guard & API Clients ───────────────────────────
 
-function requireMultiAccountSession(): Result<true, ApiError> {
-  if (authSession.peek().kind !== 'multi_account_signed_in') {
+function requireSignedInMemberSession(): Result<true, ApiError> {
+  if (!isSignedInAccountMember(authSession.peek())) {
     return err({
       kind: 'forbidden',
       status: null,
-      code: 'multi_account_required',
-      message: '개인 Keeper API(/api/v1/auth/keepers)는 멀티 계정 로그인 세션 전용입니다.',
+      code: 'member_session_required',
+      message: '개인 Keeper API(/api/v1/auth/keepers)는 로그인된 멤버 세션 전용입니다.',
       retryable: false,
     })
   }
@@ -759,7 +760,7 @@ function requireMultiAccountSession(): Result<true, ApiError> {
 export function fetchPersonalKeepersApi(
   signal?: AbortSignal,
 ): Promise<Result<readonly PersonalKeeper[], ApiError>> {
-  const guard = requireMultiAccountSession()
+  const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
   return apiGet<readonly PersonalKeeper[]>(PERSONAL_KEEPERS_PATH, {
     signal,
@@ -770,7 +771,7 @@ export function fetchPersonalKeepersApi(
 export function fetchPersonalProviderAccountsApi(
   signal?: AbortSignal,
 ): Promise<Result<PersonalProviderAccountsData, ApiError>> {
-  const guard = requireMultiAccountSession()
+  const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
   return apiGet<PersonalProviderAccountsData>(PERSONAL_PROVIDER_ACCOUNTS_PATH, {
     signal,
@@ -782,7 +783,7 @@ export function createPersonalKeeperApi(
   keeperId: string,
   signal?: AbortSignal,
 ): Promise<Result<MadePersonalKeeper, ApiError>> {
-  const guard = requireMultiAccountSession()
+  const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
   // Exact 1-key wire contract (`auth_preview_keeper.ml:125`).
   return apiMutate<MadePersonalKeeper>(
@@ -798,7 +799,7 @@ export function assignPersonalKeeperRuntimeApi(
   runtimeId: string,
   signal?: AbortSignal,
 ): Promise<Result<AssignedPersonalKeeper, ApiError>> {
-  const guard = requireMultiAccountSession()
+  const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
   // Strict key order required by `auth_preview_keeper.ml:167`: keeper_id first, runtime_id second.
   return apiMutate<AssignedPersonalKeeper>(
@@ -814,7 +815,7 @@ export function fetchPersonalConversationApi(
   conversationId?: string | null,
   signal?: AbortSignal,
 ): Promise<Result<PersonalConversationData, ApiError>> {
-  const guard = requireMultiAccountSession()
+  const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
   // Strict query params (`server_preview_keeper_conversation.ml:56-65`): no extra or duplicate params.
   const params = new URLSearchParams()
@@ -832,7 +833,7 @@ export function startPersonalConversationApi(
   keeperId: string,
   signal?: AbortSignal,
 ): Promise<Result<StartedPersonalConversation, ApiError>> {
-  const guard = requireMultiAccountSession()
+  const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
   // Exact 1-key wire contract (`server_preview_keeper_conversation.ml:21`).
   return apiMutate<StartedPersonalConversation>(
@@ -848,7 +849,7 @@ export function sendPersonalKeeperTurnApi(
   message: string,
   options: { readonly expectedConversationId?: string | null; readonly signal?: AbortSignal } = {},
 ): Promise<Result<PersonalTurnAnswer, ApiError>> {
-  const guard = requireMultiAccountSession()
+  const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
   const { expectedConversationId, signal } = options
   return apiMutate<PersonalTurnAnswer>(
@@ -865,7 +866,7 @@ export function deletePersonalConversationApi(
   conversationId: string,
   signal?: AbortSignal,
 ): Promise<Result<DeletedPersonalConversation, ApiError>> {
-  const guard = requireMultiAccountSession()
+  const guard = requireSignedInMemberSession()
   if (!guard.ok) return Promise.resolve(guard)
   return apiMutate<DeletedPersonalConversation>(
     'DELETE',

@@ -205,8 +205,14 @@ export interface KeeperWaitingUnavailable {
   readonly unavailable: true
   readonly reason: string | null
 }
+export type KeeperOwnership =
+  | { readonly kind: 'operator' }
+  | { readonly kind: 'person'; readonly ownerAccountId: string }
+  | { readonly kind: 'unknown' }
+
 export interface KeeperRosterItem {
   readonly name: string
+  readonly ownership?: KeeperOwnership
   readonly status: string
   readonly phase: string
   readonly health: string

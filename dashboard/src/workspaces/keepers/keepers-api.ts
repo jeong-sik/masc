@@ -2,11 +2,11 @@ import { computed } from '@preact/signals'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 /**
- * Keepers Workspace — Epoch-fenced, mode-aware API & AG-UI SSE transport layer.
+ * Keepers Workspace — Epoch-fenced RBAC API & AG-UI SSE transport layer.
  *
  * Uses ONLY Layer 3 `src/core/*` primitives (`apiGet`, `apiGetV2`, `apiMutate`,
  * `apiMutateV2`, `resourceCache`, `authSession`, `sessionEpoch`, `currentSessionEpoch`,
- * `isEpochCurrent`, `getSingleUserToken`, `getActiveCsrfToken`).
+ * `isEpochCurrent`, `getActiveCsrfToken`).
  *
  * Wire Envelopes strictly matched to #36:
  * - V2Envelope (`apiGetV2` / `apiMutateV2`): `/candle/ledger`, `/config/schema`, `/config/patch`, `/infra/sandboxes/:k`
@@ -15,6 +15,7 @@ import { isSseResponse, readSse } from '../../lib/sse-reader'
 
 import { type ChatFramePosition, observerFramePosition } from '../../lib/keeper-chat-frame-position'
 import { decodeDiscordReplyOrigin } from './discord-reply'
+import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-access'
 import {
   decodeProviderInputPart,
   decodeProviderInputSnapshot,
@@ -32,10 +33,10 @@ import { err, ok, type Result } from '../../lib/result'
 import { decodeTurnRecordLookup, decodeTurnRecordsResponse, type TurnRecordEntry, type TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import {
   authSession,
-  canUseSingleUserTokenAdmin,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
   getActiveCsrfToken,
-  getSingleUserToken,
   isEpochCurrent,
   resolveWorkspaceUrl,
   sessionEpoch,
@@ -48,7 +49,6 @@ import {
 } from '../../core/transport'
 import { keeperRosterSources } from '../../core/observer'
 import { acquireViewStream } from '../../core/view-stream-slot'
-import { isAdminLockedForSession } from '../../routes/router'
 import {
   observedAbsent,
   observedLoading,
@@ -147,6 +147,7 @@ import type {
   KeeperMemoryJournalEntry,
   KeeperMemoryOsInternalsData,
   KeeperOperatorNoteData,
+  KeeperOwnership,
   KeeperPathRest,
   KeeperRetainedProjection,
   KeeperRosterItem,
@@ -364,6 +365,43 @@ function decodeTurnsList(raw: unknown): Map<string, TurnListItem> {
   return map
 }
 
+const OPERATOR_OWNERSHIP: KeeperOwnership = Object.freeze({ kind: 'operator' })
+const UNKNOWN_OWNERSHIP: KeeperOwnership = Object.freeze({ kind: 'unknown' })
+
+export function decodeKeeperOwnership(raw: Record<string, unknown>): KeeperOwnership {
+  const ownership = raw.ownership
+  if (ownership !== undefined) {
+    if (isRecord(ownership)) {
+      const kind = asStr(ownership.kind)
+      if (kind === 'operator') return OPERATOR_OWNERSHIP
+      if (kind === 'person') {
+        const ownerAccountId =
+          asStr(ownership.owner_account_id)
+          ?? asStr(ownership.owner_id)
+          ?? (ownership.owner_account_id === undefined && ownership.owner_id === undefined
+            ? asStr(raw.owner_account_id) ?? asStr(raw.owner_id)
+            : null)
+        return ownerAccountId ? { kind: 'person', ownerAccountId } : UNKNOWN_OWNERSHIP
+      }
+      return UNKNOWN_OWNERSHIP
+    }
+    const kind = asStr(ownership)
+    if (kind === 'operator') return OPERATOR_OWNERSHIP
+    if (kind === 'person') {
+      const ownerAccountId = asStr(raw.owner_account_id) ?? asStr(raw.owner_id)
+      return ownerAccountId ? { kind: 'person', ownerAccountId } : UNKNOWN_OWNERSHIP
+    }
+    return UNKNOWN_OWNERSHIP
+  }
+  const kind = asStr(raw.owner_kind)
+  if (kind === 'operator') return OPERATOR_OWNERSHIP
+  if (kind === 'person') {
+    const ownerAccountId = asStr(raw.owner_account_id) ?? asStr(raw.owner_id)
+    return ownerAccountId ? { kind: 'person', ownerAccountId } : UNKNOWN_OWNERSHIP
+  }
+  return UNKNOWN_OWNERSHIP
+}
+
 export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
   const list = isRecord(gateRaw) && Array.isArray(gateRaw.keepers) ? gateRaw.keepers : []
   const items: KeeperRosterItem[] = []
@@ -396,9 +434,11 @@ export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
       : null
     const pathRest = decodePathRest(raw.runtime_path_rest)
     const laneFailures = decodeLaneFailures(raw.runtime_lane_observation)
+    const ownership = decodeKeeperOwnership(raw)
 
     items.push({
       name,
+      ownership,
       status: asStr(raw.status) ?? 'unknown',
       phase: asStr(raw.phase) ?? (issue ? 'error' : 'idle'),
       health: asStr(raw.health) ?? (issue ? 'failing' : 'unknown'),
@@ -586,6 +626,20 @@ const listingScopeChanged: ApiError = {
   message: 'Keeper 목록 조회 범위가 변경되었습니다.', retryable: false,
 }
 
+function preserveRowOwnership(
+  prevRow: KeeperRosterItem | undefined,
+  nextRow: KeeperRosterItem,
+): KeeperRosterItem {
+  if (
+    prevRow !== undefined
+    && prevRow.ownership !== nextRow.ownership
+    && keeperOwnershipKey(prevRow.ownership) === keeperOwnershipKey(nextRow.ownership)
+  ) {
+    return { ...nextRow, ownership: prevRow.ownership }
+  }
+  return nextRow
+}
+
 function fetchKeeperListing(
   reason: FetchReason, keeperName: string | null = null, recovery?: { expected: string; previous: string },
 ) {
@@ -610,7 +664,7 @@ function fetchKeeperListing(
           }
           if (next.rows.length === 1 && next.rows[0]?.name === keeperName) {
             const rows = [...previous.data.rows]
-            rows[index] = next.rows[0]
+            rows[index] = preserveRowOwnership(rows[index], next.rows[0])
             return ok({ ...next, rows })
           }
         }
@@ -619,7 +673,19 @@ function fetchKeeperListing(
     // The complete endpoint owns membership, order and truncation. A
     // disappeared or previously unlisted name must reconcile there.
     const path = reason === 'sse' || reason === 'manual' ? rosterPath + '&fresh=true' : rosterPath
-    const full = await readListing(path)
+    const rawFull = await readListing(path)
+    const full = rawFull.ok && previous?.kind === 'value'
+      ? (() => {
+          const prevByName = new Map(previous.data.rows.map((row) => [row.name, row]))
+          let changed = false
+          const rows = rawFull.value.rows.map((row) => {
+            const nextRow = preserveRowOwnership(prevByName.get(row.name), row)
+            if (nextRow !== row) changed = true
+            return nextRow
+          })
+          return changed ? ok({ ...rawFull.value, rows }) : rawFull
+        })()
+      : rawFull
     // Server capture order may differ from client launch order. An independent
     // full read can confirm the first listing's owner and retire the old turns.
     if (recovery && full.ok && full.value.observerInstance === recovery.previous) return full
@@ -720,8 +786,8 @@ export function decodeToolApprovalModes(raw: unknown): KeeperToolApprovalModesDa
 export async function loadKeeperToolApprovalModes(
   reason: FetchReason = 'mount',
 ): Promise<Observed<KeeperToolApprovalModesData>> {
-  if (authSession.peek().kind !== 'single_user_local') {
-    return observedAbsent('multi_account_unsupported')
+  if (!canAccessMemberWorkspace(authSession.peek())) {
+    return observedAbsent('signed_out')
   }
   return resourceCache.fetch<KeeperToolApprovalModesData>(
     'keepers:tool-approval-modes',
@@ -742,6 +808,10 @@ export async function loadKeeperToolApprovalModes(
 
 export function bootKeeperAction(name: string) {
   return apiMutate<Record<string, unknown>>('POST', `/api/v1/keepers/${encodeURIComponent(name)}/boot`, {})
+}
+
+export function shutdownKeeperAction(name: string) {
+  return apiMutate<Record<string, unknown>>('POST', `/api/v1/keepers/${encodeURIComponent(name)}/shutdown`, {})
 }
 
 export function pauseKeeperAction(name: string) {
@@ -1522,7 +1592,7 @@ export function runQueuedChatOperationNext(
   interruptToken?: string | null,
 ): Promise<Result<unknown, ApiError>> {
   const curSession = authSession.peek()
-  if (curSession.kind !== 'single_user_local' || isAdminLockedForSession('admin', curSession)) {
+  if (!canAccessAdmin(curSession)) {
     return Promise.resolve(err({
       kind: 'forbidden',
       status: null,
@@ -1752,17 +1822,21 @@ function decodeRecoveredChatOperation(raw: unknown, operationId: string): Recove
 export async function recoverCutReplyFromJournal(
   keeper: string,
   operationId: string,
-  options?: { readonly signal: AbortSignal; readonly statusFirst: boolean },
+  options?: { readonly signal?: AbortSignal; readonly statusFirst?: boolean; readonly ownership?: KeeperOwnership },
 ): Promise<Result<ReturnType<typeof reconstructJournalReply> & RecoveredChatOperation, ApiError>> {
   const curSession = authSession.peek()
-  if (!canUseSingleUserTokenAdmin(curSession)) {
+  if (!canAccessKeeperPrivateContent(options?.ownership, curSession)) {
+    const person = options?.ownership?.kind === 'person'
+    const unknownOwnership = !options?.ownership || options.ownership.kind === 'unknown'
     return err({
       kind: 'forbidden',
       status: null,
-      code: curSession.kind !== 'single_user_local' ? 'single_user_only' : 'admin_only',
-      message: curSession.kind !== 'single_user_local'
-        ? '대화 저널 복구는 호스트 운영자 세션에서만 제공됩니다.'
-        : '대화 저널 복구(/chat/events)는 토큰 인증 관리자 전용입니다.',
+      code: unknownOwnership ? 'ownership_unknown' : person ? 'owner_only' : 'admin_only',
+      message: unknownOwnership
+        ? 'Keeper 소유권을 확인할 수 없어 대화 저널 복구(/chat/events)가 차단되었습니다.'
+        : person
+          ? '개인 Keeper의 대화 저널 복구(/chat/events)는 소유자 전용입니다.'
+          : '대화 저널 복구(/chat/events)는 관리자 전용입니다.',
       retryable: false,
     })
   }
@@ -2091,14 +2165,8 @@ function buildChatStreamHeaders(): Record<string, string> {
     Accept: 'text/event-stream',
     'Content-Type': 'application/json',
   }
-  const session = authSession.peek()
-  if (session.kind === 'multi_account_signed_in') {
-    const csrf = getActiveCsrfToken()
-    if (csrf) headers['x-masc-csrf-token'] = csrf
-  } else {
-    const token = getSingleUserToken()
-    if (token) headers.Authorization = `Bearer ${token}`
-  }
+  const csrf = getActiveCsrfToken()
+  if (csrf) headers['x-masc-csrf-token'] = csrf
   return headers
 }
 
@@ -2618,14 +2686,12 @@ export async function transcribeVoiceAudio(
   opts: { readonly signal?: AbortSignal; readonly fetchImpl?: typeof fetch } = {},
 ): Promise<Result<string, ApiError>> {
   const curSession = authSession.peek()
-  if (curSession.kind !== 'single_user_local' || isAdminLockedForSession('admin', curSession)) {
+  if (!canAccessAdmin(curSession)) {
     return err({
       kind: 'forbidden',
       status: null,
-      code: curSession.kind !== 'single_user_local' ? 'single_user_only' : 'admin_only',
-      message: curSession.kind !== 'single_user_local'
-        ? '음성 전사(/api/v1/voice/transcribe)는 호스트 운영자 세션에서만 제공됩니다.'
-        : '음성 전사(/api/v1/voice/transcribe)는 관리자 전용입니다.',
+      code: 'admin_only',
+      message: '음성 전사(/api/v1/voice/transcribe)는 관리자 전용입니다.',
       retryable: false,
     })
   }
@@ -2647,14 +2713,8 @@ export async function transcribeVoiceAudio(
     Accept: 'application/json',
     'Content-Type': mimeType && mimeType.trim() ? mimeType.trim() : 'audio/webm',
   }
-  const session = authSession.peek()
-  if (session.kind === 'multi_account_signed_in') {
-    const csrf = getActiveCsrfToken()
-    if (csrf) headers['x-masc-csrf-token'] = csrf
-  } else {
-    const token = getSingleUserToken()
-    if (token) headers.Authorization = `Bearer ${token}`
-  }
+  const csrf = getActiveCsrfToken()
+  if (csrf) headers['x-masc-csrf-token'] = csrf
 
   try {
     const bodyInit: BodyInit = audioBytes instanceof Uint8Array

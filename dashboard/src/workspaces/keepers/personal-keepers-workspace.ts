@@ -1,7 +1,7 @@
 /**
- * Multi-Account Personal Keepers Workspace (`Manage_own_keeper`, Admin & Worker).
+ * Personal Keepers Workspace (`Manage_own_keeper`, Admin & Worker).
  *
- * Connects strictly to the live Multi-Account routes:
+ * Connects strictly to the owner-scoped Personal Keeper routes:
  * - `GET /api/v1/auth/keepers`
  * - `POST /api/v1/auth/keepers`
  * - `POST /api/v1/auth/keepers/assign`
@@ -9,10 +9,6 @@
  * - `GET/POST/DELETE /api/v1/auth/keepers/conversation*`
  * - `POST /api/v1/auth/keepers/turn`
  * - Shared Observer SSE (`GET /api/v1/auth/events`) via `core/observer`
- *
- * Fires zero single-user `/api/v1/keepers/*` or `/api/v1/gate/keepers` 404 requests
- * and keeps single-user-only tabs (Memory OS, Portrait/Candle shop, Operator Notes,
- * Raw Traces, TOML Secrets/OAuth) honestly marked as single-user local only.
  */
 
 import { html } from 'htm/preact'
@@ -25,7 +21,6 @@ import {
   authSession,
   currentSessionEpoch,
   isEpochCurrent,
-  type AuthSession,
 } from '../../core/auth'
 import {
   markViewSynced,
@@ -35,14 +30,16 @@ import {
 } from '../../core/observer'
 import {
   KEEPER_ENTITY_TAB_LABELS,
-  MULTI_ACCOUNT_KEEPER_ENTITY_TABS,
-  isPathHiddenForSession,
+  KEEPER_ENTITY_TABS,
   parseKeeperEntityTab,
   type KeeperEntityTab,
 } from '../../routes/router'
-import { tCommon } from '../../lib/copy'
 import { pushShellToast } from '../../shell/shell-state'
 import type { WorkspaceViewProps } from '../types'
+import {
+  isSignedInAccountMember,
+  type SignedInAccountSession,
+} from './keeper-access'
 import { PersonalKeeperChatPanel } from './personal-keeper-chat'
 import {
   assignPersonalKeeperRuntimeApi,
@@ -58,11 +55,10 @@ import {
   type PersonalRuntimeOption,
 } from './personal-keepers-wire'
 
-type MultiAccountSignedInSession = Extract<AuthSession, { readonly kind: 'multi_account_signed_in' }>
-
 export interface PersonalKeepersWorkspaceProps extends WorkspaceViewProps {
-  readonly session: MultiAccountSignedInSession
+  readonly session: SignedInAccountSession
   readonly workspaceRef?: RefObject<HTMLDivElement>
+  readonly onSwitchToOperatorFleet?: () => void
 }
 
 function runtimeOptionLabel(rt: PersonalRuntimeOption): string {
@@ -121,7 +117,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   }, [props.entityId])
 
   const loadKeepers = useCallback(async () => {
-    if (authSession.peek().kind !== 'multi_account_signed_in') return
+    if (!isSignedInAccountMember(authSession.peek())) return
     listAbortRef.current?.abort('superseded')
     const ctrl = new AbortController()
     listAbortRef.current = ctrl
@@ -132,7 +128,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       !mountedRef.current
       || !isEpochCurrent(startEpoch)
       || ctrl.signal.aborted
-      || authSession.peek().kind !== 'multi_account_signed_in'
+      || !isSignedInAccountMember(authSession.peek())
     ) {
       return
     }
@@ -149,7 +145,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   }, [])
 
   const loadProviderAccounts = useCallback(async () => {
-    if (authSession.peek().kind !== 'multi_account_signed_in') return
+    if (!isSignedInAccountMember(authSession.peek())) return
     providerAbortRef.current?.abort('superseded')
     const ctrl = new AbortController()
     providerAbortRef.current = ctrl
@@ -159,7 +155,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       !mountedRef.current
       || !isEpochCurrent(startEpoch)
       || ctrl.signal.aborted
-      || authSession.peek().kind !== 'multi_account_signed_in'
+      || !isSignedInAccountMember(authSession.peek())
     ) {
       return
     }
@@ -190,7 +186,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
 
     const flush = () => {
       timer = null
-      if (disposed || authSession.peek().kind !== 'multi_account_signed_in') return
+      if (disposed || !isSignedInAccountMember(authSession.peek())) return
       const doKeepers = pendingKeepers
       const doConversation = pendingConversation
       pendingKeepers = false
@@ -208,7 +204,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
     }
 
     const unsubFrames = subscribeObserverFrames((frame) => {
-      if (disposed || authSession.peek().kind !== 'multi_account_signed_in') return
+      if (disposed || !isSignedInAccountMember(authSession.peek())) return
       const decoded = decodePersonalKeeperObserverFrame(frame)
       if (!decoded) return
       setObserverSignal(decoded)
@@ -269,7 +265,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const handleSelectKeeper = useCallback(
     (keeperId: string) => {
       setLocalSelectedId(keeperId)
-      props.onNavigate(`/keepers/${encodeURIComponent(keeperId)}/${activeTab}`)
+      props.onNavigate(`/keepers/${encodeURIComponent(keeperId)}/${activeTab}?scope=personal`)
     },
     [props, activeTab],
   )
@@ -277,7 +273,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   const handleSelectTab = useCallback(
     (tab: KeeperEntityTab) => {
       if (!activeKeeper) return
-      props.onNavigate(`/keepers/${encodeURIComponent(activeKeeper.keeper_id)}/${tab}`)
+      props.onNavigate(`/keepers/${encodeURIComponent(activeKeeper.keeper_id)}/${tab}?scope=personal`)
     },
     [props, activeKeeper],
   )
@@ -287,13 +283,13 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       setCreateOpen(false)
       setLocalSelectedId(keeperId)
       void loadKeepers()
-      props.onNavigate(`/keepers/${encodeURIComponent(keeperId)}/chat`)
+      props.onNavigate(`/keepers/${encodeURIComponent(keeperId)}/chat?scope=personal`)
     },
     [props, loadKeepers],
   )
 
   const handleAssignRuntime = async (keeperId: string, runtimeId: string) => {
-    if (assignBusy || !runtimeId || authSession.peek().kind !== 'multi_account_signed_in') return
+    if (assignBusy || !runtimeId || !isSignedInAccountMember(authSession.peek())) return
     assignAbortRef.current?.abort('superseded')
     const ctrl = new AbortController()
     assignAbortRef.current = ctrl
@@ -305,7 +301,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       !mountedRef.current
       || !isEpochCurrent(startEpoch)
       || ctrl.signal.aborted
-      || authSession.peek().kind !== 'multi_account_signed_in'
+      || !isSignedInAccountMember(authSession.peek())
     ) {
       return
     }
@@ -361,7 +357,16 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       <div class="ap-error" role="alert" data-testid="ma-keepers-list-error">${keepersError}</div>
       <div class="kp-lifecycle-bar">
         <button type="button" class="btn-ghost" onClick=${retryRoster}>목록 다시 불러오기</button>
-        ${props.entityId && html`<a class="btn-ghost" href="#/keepers">목록으로 돌아가기</a>`}
+        ${props.entityId && html`
+          <a
+            class="btn-ghost"
+            href="#/keepers?scope=personal"
+            onClick=${(ev: MouseEvent) => {
+              ev.preventDefault()
+              props.onNavigate('/keepers?scope=personal')
+            }}
+          >목록으로 돌아가기</a>
+        `}
       </div>
     </div>
   `
@@ -378,7 +383,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
             현재 계정(<code class="mono">${session.accountId}</code>)이 소유한 <code>/api/v1/auth/keepers</code> 목록에 해당 Keeper가 없습니다.
           </p>
           <div class="kp-lifecycle-bar">
-            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/keepers')}>
+            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/keepers?scope=personal')}>
               목록으로 돌아가기
             </button>
             <button type="button" class="btn-primary" onClick=${() => setCreateOpen(true)}>
@@ -441,7 +446,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       class="kp-root"
       data-workspace="keepers"
       data-keeper-pane=${props.entityId ? 'detail' : 'list'}
-      data-keepers-mode="multi_account"
+      data-keepers-scope="personal"
       data-testid="ma-personal-keepers-workspace"
     >
       <!-- Left 260px Personal Keeper Roster -->
@@ -599,7 +604,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                 `}
 
                 <nav class="kp-tabs" role="tablist" aria-label="Keeper 상세 탭">
-                  ${MULTI_ACCOUNT_KEEPER_ENTITY_TABS.map((tab) => html`
+                  ${KEEPER_ENTITY_TABS.map((tab) => html`
                     <button
                       key=${tab}
                       type="button"
@@ -647,17 +652,17 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
 
                     <section
                       class="kp-card"
-                      data-testid="ma-keeper-su-only-tab"
+                      data-testid="ma-keeper-operator-only-tab"
                       data-tab="config"
                       role="status"
                     >
                       <div class="kp-card-head">
-                        <h3>TOML Config, Secrets & OAuth Tools (${tCommon('hostRuntimeOnlyTitle')})</h3>
+                        <h3>TOML Config, Secrets & OAuth Tools (Operator Fleet 전용)</h3>
                       </div>
                       <p class="kp-roster-sub kp-wrap-text">
                         Keeper TOML 설정 스키마 CAS, 쓰기 전용 시크릿 환경변수(<code>/api/v1/keepers/:k/secrets</code>),
-                        OAuth 연결 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 호스트 운영자 세션에서만 제공되며
-                        계정 서버에는 마운트되어 있지 않습니다. 개인 모델 자격 증명은 <strong>Runtime → Quotas</strong>에서 관리하세요.
+                        OAuth 연결 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 Operator Fleet Keeper에서 관리합니다.
+                        개인 모델 자격 증명은 <strong>Runtime → Quotas</strong>에서 관리하세요.
                       </p>
                       <div class="kp-lifecycle-bar">
                         <button
@@ -667,17 +672,27 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                         >
                           Chat으로 돌아가기
                         </button>
+                        ${props.onSwitchToOperatorFleet && html`
+                          <button
+                            type="button"
+                            class="btn-ghost"
+                            onClick=${props.onSwitchToOperatorFleet}
+                          >
+                            Operator Fleet 보기 →
+                          </button>
+                        `}
                       </div>
                     </section>
                   </div>
                 `}
 
                 ${(activeTab === 'memory' || activeTab === 'portrait-candle' || activeTab === 'work-sandbox' || activeTab === 'prompt') && html`
-                  <${SingleUserOnlyTabNotice}
+                  <${OperatorFleetTabNotice}
                     keeperId=${activeKeeper.keeper_id}
                     tab=${activeTab}
                     onBackToChat=${() => handleSelectTab('chat')}
                     onNavigate=${props.onNavigate}
+                    onSwitchToOperatorFleet=${props.onSwitchToOperatorFleet}
                   />
                 `}
               </div>
@@ -698,75 +713,78 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
   `
 }
 
-interface SingleUserOnlyTabDetails {
+interface OperatorFleetTabDetails {
   readonly title: string
   readonly description: string
   /** A screen this session can open for the nearest workspace-wide view, when one exists. */
   readonly secondary: { readonly label: string; readonly path: string } | null
 }
 
-function singleUserOnlyTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandbox' | 'prompt', keeperId: string): SingleUserOnlyTabDetails {
+function operatorFleetTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sandbox' | 'prompt', keeperId: string): OperatorFleetTabDetails {
   switch (tab) {
     case 'memory':
       return {
         title: `Memory OS · ${keeperId}`,
         description:
-          'Keeper Memory OS Facts·Journal·Internals 조회 및 복구/철회(/api/v1/keepers/:k/memory-*)는 호스트 런타임 서버에 직접 연결된 운영자 세션에서만 제공됩니다. 계정 서버에서는 미지원 요청을 전송하지 않습니다.',
+          '개인 Keeper의 Memory OS는 소유자 전용 개인 컨텍스트로 관리되며, Operator Fleet 메모리 관리(/api/v1/keepers/:k/memory-*)는 Operator Fleet에서 확인할 수 있습니다.',
         secondary: { label: 'World Memory →', path: '/knowledge/memory' },
       }
     case 'portrait-candle':
       return {
         title: `Portrait & Candle · ${keeperId}`,
         description:
-          'Keeper 초상화 렌더링(/api/v1/keepers/:k/portrait.png)과 장신구 상점(/api/v1/keepers/:k/items)은 호스트 운영자 세션에서만 제공됩니다. 워크스페이스 전체 Candle 원장은 Work → Candle에서 볼 수 있습니다.',
+          '초상화 장신구 상점(/api/v1/keepers/:k/items)은 Operator Fleet Keeper 대상입니다. 워크스페이스 전체 Candle 원장은 Work → Candle에서 볼 수 있습니다.',
         secondary: { label: 'Work → Candle →', path: '/work/candle' },
       }
     case 'work-sandbox':
       return {
         title: `Work & Sandbox · ${keeperId}`,
         description:
-          'Keeper 운영자 노트(/operator-note), 도구 호출 통계/상세(/tool-stats, /tool-calls), 원시 트레이스, 개별 샌드박스 텔레메트리는 호스트 운영자 세션에서만 제공됩니다. 워크스페이스 작업은 Work → Tasks에서 확인할 수 있습니다.',
+          'Operator Fleet 운영자 노트·도구 통계·샌드박스 세부 제어는 Operator Fleet에서 제공합니다. 워크스페이스 작업은 Work → Tasks에서 확인할 수 있습니다.',
         secondary: { label: 'Work → Tasks →', path: '/work/tasks' },
       }
     case 'prompt':
       return {
         title: `Prompt · ${keeperId}`,
         description:
-          'Keeper 의 턴별 프롬프트 히스토리(/prompt-captures, /prompt-capture, /prompt-diff)와 Provider 요청(/provider-input)은 호스트 운영자 세션에서만 제공됩니다.',
+          'Operator Fleet 턴별 프롬프트 캡처(/prompt-captures, /prompt-capture, /prompt-diff)와 Provider 요청(/provider-input)은 Operator Fleet에서 조회할 수 있습니다.',
         secondary: null,
       }
   }
 }
 
-function SingleUserOnlyTabNotice(props: {
+function OperatorFleetTabNotice(props: {
   readonly keeperId: string
   readonly tab: 'memory' | 'portrait-candle' | 'work-sandbox' | 'prompt'
   readonly onBackToChat: () => void
   readonly onNavigate: (path: string) => void
+  readonly onSwitchToOperatorFleet?: () => void
 }) {
-  const details = singleUserOnlyTabDetails(props.tab, props.keeperId)
-  // A button to a page this session hides is not drawn.
-  const secondary = details.secondary !== null && !isPathHiddenForSession(details.secondary.path, authSession.value)
-    ? details.secondary
-    : null
+  const details = operatorFleetTabDetails(props.tab, props.keeperId)
+  const secondary = details.secondary
 
   return html`
     <div class="kp-scroll-pane" data-keeper-tab=${props.tab}>
       <section
         class="kp-card"
-        data-testid="ma-keeper-su-only-tab"
+        data-testid="ma-keeper-operator-only-tab"
         data-tab=${props.tab}
         role="status"
       >
         <div class="kp-card-head">
           <h3>${details.title}</h3>
-          <span class="kp-pill" data-tone="info">${tCommon('hostRuntimeOnlyTitle')}</span>
+          <span class="kp-pill" data-tone="info">Operator Fleet</span>
         </div>
         <p class="kp-roster-sub kp-wrap-text">${details.description}</p>
         <div class="kp-lifecycle-bar">
           <button type="button" class="btn-primary" onClick=${props.onBackToChat}>
             Chat으로 돌아가기
           </button>
+          ${props.onSwitchToOperatorFleet && html`
+            <button type="button" class="btn-ghost" onClick=${props.onSwitchToOperatorFleet}>
+              Operator Fleet 보기 →
+            </button>
+          `}
           ${secondary !== null && html`
             <button
               type="button"
@@ -830,7 +848,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
 
   const handleSubmit = async (event: Event) => {
     event.preventDefault()
-    if (busy || authSession.peek().kind !== 'multi_account_signed_in') return
+    if (busy || !isSignedInAccountMember(authSession.peek())) return
     const check = validatePersonalKeeperName(keeperName)
     if (!check.ok) {
       setError(check.error)
@@ -852,7 +870,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
       !mountedRef.current
       || !isEpochCurrent(startEpoch)
       || ctrl.signal.aborted
-      || authSession.peek().kind !== 'multi_account_signed_in'
+      || !isSignedInAccountMember(authSession.peek())
     ) {
       return
     }
@@ -879,7 +897,7 @@ function CreatePersonalKeeperModal(props: CreatePersonalKeeperModalProps) {
         !mountedRef.current
         || !isEpochCurrent(startEpoch)
         || ctrl.signal.aborted
-        || authSession.peek().kind !== 'multi_account_signed_in'
+        || !isSignedInAccountMember(authSession.peek())
       ) {
         return
       }

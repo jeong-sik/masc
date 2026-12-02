@@ -11,8 +11,8 @@ import { act, render, fireEvent, waitFor, cleanup, within } from '@testing-libra
 import { formatObserved, observedFailed, observedValue, resourceCache } from '../../core/resource-cache'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { keeperRosterSources, observerConnected, resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
-import { setStoredToken } from '../../lib/dashboard-bearer'
 import { canFetchPortraitForSession, resetPortraitCacheForTests } from '../../lib/portrait-cache'
+import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { fetchKeeperPromptCaptureApi } from './keeper-prompt-api'
@@ -67,6 +67,7 @@ import { KeeperRoster } from './keeper-roster'
 import { REFRESH_BUSY_LABEL } from '../../components/primitives/refresh-button'
 import { KeeperWorkSandboxTab } from './keeper-work-sandbox-tab'
 import { KeeperConfigTab } from './keeper-config-tab'
+import { KeeperPromptTab } from './keeper-prompt-tab'
 import { KeepersWorkspace } from './index'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
@@ -109,6 +110,7 @@ const queuedOperations = (
 function makeRosterKeeper(overrides: Partial<KeeperRosterItem> = {}): KeeperRosterItem {
   return {
     name: 'code-reviewer-sister',
+    ownership: { kind: 'operator' },
     status: 'running',
     phase: 'idle',
     health: 'healthy',
@@ -473,13 +475,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     resetPortraitCacheForTests()
     resetShellStateForTests()
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-keeper-admin' })
   })
 
   afterEach(() => {
@@ -501,7 +497,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const requests: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/mcp') {
+      if (url.pathname === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: controller => { observer = controller } }), { headers: observerHeaders })
       }
       if (url.pathname === '/api/v1/gate/keepers') {
@@ -568,7 +564,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const requests: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/mcp') {
+      if (url.pathname === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: controller => { observer = controller } }), { headers: observerHeaders })
       }
       if (url.pathname === '/api/v1/gate/keepers') {
@@ -923,7 +919,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let running = true
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') {
+      if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: controller => { observer = controller } }),
           { headers: observerHeaders })
       }
@@ -985,7 +981,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') {
+      if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: controller => { observer = controller } }),
           { headers: observerHeaders })
       }
@@ -1147,12 +1143,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       input: null,
       output: source,
     }
-    const view = render(html`<${KeeperToolCallInspector} keeperName=${entry.keeper} entry=${entry} />`)
+    const view = render(html`<${KeeperToolCallInspector} keeperName=${entry.keeper} ownership=${{ kind: 'operator' }} entry=${entry} />`)
     expect(view.container.querySelector('.markdown-content strong')?.textContent).toBe('Report')
     expect(view.getByTestId('tool-call-inspector-output').textContent).toBe(source)
 
     const log = '[WARN]: phase\n  * worker[2]\n'
-    view.rerender(html`<${KeeperToolCallInspector} keeperName=${entry.keeper} entry=${{ ...entry, output: log }} />`)
+    view.rerender(html`<${KeeperToolCallInspector} keeperName=${entry.keeper} ownership=${{ kind: 'operator' }} entry=${{ ...entry, output: log }} />`)
     expect(view.container.querySelector('.markdown-content')).toBeNull()
     expect(view.getByTestId('tool-call-inspector-output').textContent).toBe(log)
   })
@@ -1168,7 +1164,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       input: { operation_id: 'delegated-request' },
       output: { state: 'queued' },
     }
-    const view = render(html`<${KeeperToolCallInspector} keeperName=${entry.keeper} entry=${entry} />`)
+    const view = render(html`<${KeeperToolCallInspector} keeperName=${entry.keeper} ownership=${{ kind: 'operator' }} entry=${entry} />`)
     const labels = [...view.getByTestId('tool-call-inspector-meta').querySelectorAll('.kp-pill')]
       .map((label) => label.textContent?.trim())
     expect(labels).toEqual(['masc_keeper_delegate_status', 'ok', '12ms'])
@@ -1447,8 +1443,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
   })
 
-  it('authorizes native Discord reply in the active Keeper chat from the authenticated shell', async () => {
-    setStoredToken('fixture-admin', { source: 'dev', actor: 'dashboard', role: 'admin' })
+  it('authorizes native Discord reply in the active Keeper chat from Admin session and shell paths', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'acct-admin-1', role: 'admin', csrfToken: 'csrf-discord-admin' })
     const keeper = makeRosterKeeper()
     const history = [
       {
@@ -1464,10 +1460,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.pathname === '/api/v1/dashboard/shell') {
         return Response.json({
           paths: { effective_base_path: '/work', effective_masc_root: '/work/.masc' },
-          auth: {
-            enabled: true, require_token: true, token_present: true, token_valid: true,
-            token_agent: 'local-admin', effective_role: 'admin', can_keeper_msg: true,
-          },
         })
       }
       if (url.pathname === '/api/v1/keepers/discord/reply') {
@@ -1492,7 +1484,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       .toBe('https://discord.com/channels/100/200/302')
     expect(mockFetch.mock.calls.filter(([input]) => String(input).startsWith('/api/v1/dashboard/shell'))).toHaveLength(1)
     const request = mockFetch.mock.calls.find(([input]) => String(input) === '/api/v1/keepers/discord/reply')?.[1]
-    expect(new Headers(request?.headers).get('authorization')).toBe('Bearer fixture-admin')
+    expect(new Headers(request?.headers).get('x-masc-csrf-token')).toBe('csrf-discord-admin')
+    expect(new Headers(request?.headers).get('authorization')).toBeNull()
     expect(mockFetch.mock.calls.some(([input]) => String(input).includes('/health?full=1'))).toBe(false)
     expect(JSON.parse(request?.body as string)).toMatchObject({
       chat_id: 'discord-row', keeper_name: keeper.name, content: '답장',
@@ -1660,7 +1653,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let resolveSecondQueue!: (r: Response) => void
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') {
+      if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start(c) { observerCtrl = c } }), {
           headers: observerHeaders,
         })
@@ -1720,7 +1713,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let queueReads = 0
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') return stream((c) => { observer = c }, observerHeaders)
+      if (url === '/api/v1/auth/events') return stream((c) => { observer = c }, observerHeaders)
       if (url.includes('/chat/history/page')) {
         const response = json({ messages })
         if (holdHistory) return new Promise<Response>((resolve) => {
@@ -1839,7 +1832,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let observer!: ReadableStreamDefaultController<Uint8Array>
     let rows: readonly object[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/mcp?sse_kind=observer') {
+      if (String(input) === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
           { headers: observerHeaders })
       }
@@ -1902,7 +1895,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const keeper = makeRosterKeeper()
     let observer!: ReadableStreamDefaultController<Uint8Array>
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/mcp?sse_kind=observer') {
+      if (String(input) === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
           { headers: observerHeaders })
       }
@@ -1963,7 +1956,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const keeper = makeRosterKeeper()
     let observer!: ReadableStreamDefaultController<Uint8Array>
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/mcp?sse_kind=observer') {
+      if (String(input) === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
           { headers: observerHeaders })
       }
@@ -2012,7 +2005,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const keeper = makeRosterKeeper()
     let observer!: ReadableStreamDefaultController<Uint8Array>
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/mcp?sse_kind=observer') {
+      if (String(input) === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
           { headers: observerHeaders })
       }
@@ -2084,7 +2077,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const keeper = makeRosterKeeper()
     let observer!: ReadableStreamDefaultController<Uint8Array>
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === '/mcp?sse_kind=observer') {
+      if (String(input) === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: (controller) => { observer = controller } }),
           { headers: observerHeaders })
       }
@@ -2145,7 +2138,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') return stream((c) => { observer = c }, observerHeaders)
+      if (url === '/api/v1/auth/events') return stream((c) => { observer = c }, observerHeaders)
       if (url.includes('/chat/history/page')) {
         if (url.includes('cursor=cur-1')) {
           return json({
@@ -2570,7 +2563,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     vi.stubGlobal('fetch', mockFetch)
 
-    const mem = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" />`)
+    const mem = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
     await waitFor(() => {
       expect(mem.container.querySelector('[data-branch="read_error"]')?.textContent).toContain('corrupted ordinary snapshot')
       expect(mem.container.querySelector('[data-branch="absent"]')?.textContent).toContain('present: false')
@@ -2578,7 +2571,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     mem.unmount()
 
-    const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" onMutated=${vi.fn()} />`)
+    const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(cfg.getByLabelText('keeper.activation_mode')).toBeTruthy())
 
     const select = cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement
@@ -2638,7 +2631,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/api/v1/gate/keepers')) {
         return json({
           keepers: [
-            { name: 'code-reviewer-sister', status: 'running', phase: 'idle', health: 'healthy', paused: false, keepalive_running: true, runtime_id: 'claude-code', context_ratio: 0.4 },
+            { name: 'code-reviewer-sister', ownership: { kind: 'operator' }, status: 'running', phase: 'idle', health: 'healthy', paused: false, keepalive_running: true, runtime_id: 'claude-code', context_ratio: 0.4 },
           ],
         })
       }
@@ -2860,7 +2853,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(voiceBodyWasBinary).toBe(true)
 
     // P2-2: Clear/Reset require confirmation inside TargetLockedAction
-    const cmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    const cmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(cmp.getByRole('tab', { name: 'Context' }))
     await waitFor(() => expect(cmp.getByRole('button', { name: 'Clear Context…' })).toBeTruthy())
     fireEvent.click(cmp.getByRole('button', { name: 'Clear Context…' }))
@@ -2871,7 +2864,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     cmp.unmount()
 
     // P2-4: OAuth switch preserves unsaved TOML drafts & authorize_url renders clickable https link
-    const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" onMutated=${vi.fn()} />`)
+    const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(cfg.getByLabelText('keeper.activation_mode')).toBeTruthy())
     const select = cfg.getByLabelText('keeper.activation_mode') as HTMLSelectElement
     select.value = 'autonomous'
@@ -2963,7 +2956,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     chat.unmount()
 
-    const ws = render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const ws = render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await waitFor(() => {
       expect(ws.container.textContent).toContain('Audit sandbox')
       expect(ws.container.textContent).toContain('microvm')
@@ -3012,7 +3005,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return json({ entries: [], tools: [] })
     })
     vi.stubGlobal('fetch', mockFetch)
-    const view = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await view.findByText('Inspect local cache')
     expect(view.getByRole('region', { name: 'Keeper 샌드박스 상태' }).textContent).toContain('샌드박스 불러오는 중')
     expect(view.queryByText('현재 조회에서 샌드박스 텔레메트리 행을 찾지 못했습니다.')).toBeNull()
@@ -3069,7 +3062,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
       return Response.json({}, { status: 404 })
     })
-    const view = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${KeeperWorkSandboxTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const region = view.getByRole('region', { name: '연결된 작업' })
     await waitFor(() => expect(region.textContent).toContain(stale ? 'refresh unavailable' : '작업공간 전체 25건 중 1건 조회'))
     expect(region.textContent?.includes('2026-11-25T03:00:00Z')).toBe(stale)
@@ -3082,31 +3075,115 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
-  it('reads only workspace tasks and sandbox in multi-account mode and offers no local note or Memory actions', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in', mode: 'multi_account', accountId: 'acct-1', displayName: 'Operator',
-      email: null, role: 'admin', csrfToken: 'csrf-test', workspaceId: 'default', readsSharedSource: false,
-      authMethods: { google: true, github: false, dev_token: false },
-    }
-    const paths: string[] = []
-    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-      const url = new URL(String(input), 'http://localhost')
-      paths.push(url.pathname + url.search)
-      if (url.pathname.endsWith('/execution')) return Response.json({ tasks: [], task_counts: { total: 0, shown: 0 } })
-      if (url.pathname === '/api/v1/infra/sandboxes/hermes') return Response.json(
-        { error: { code: 'sandbox_telemetry_missing', message: 'No sandbox telemetry' } }, { status: 404 },
-      )
-      return Response.json({}, { status: 404 })
+  it('enforces D4 Person Keeper Owner-only privacy for Memory, Chat, Prompt, Debug, and Work while allowing Admin sandbox telemetry and emergency shutdown', async () => {
+    const otherPersonOwnership = { kind: 'person' as const, ownerAccountId: 'acct-alice' }
+    const otherPersonKeeper = makeRosterKeeper({
+      name: 'alice-personal',
+      ownership: otherPersonOwnership,
     })
-    const work = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    const memory = render(html`<${KeeperMemoryTab} keeperName="hermes" />`)
-    await work.findByText('조회된 담당 작업 없음')
-    await work.findByText('현재 조회에서 샌드박스 텔레메트리 행을 찾지 못했습니다.')
-    expect(work.container.textContent).toContain('호스트 운영자 세션')
+    // Non-owner Admin: DENIED private reads/writes (memory, chat, prompt, debug, operator-note/tool-calls)
+    // ALLOWED sandbox telemetry + emergency shutdown (D4)
+    authSession.value = makeSignedInSession({ accountId: 'acct-admin', role: 'admin', csrfToken: 'csrf-admin' })
+    const paths: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      paths.push(url.pathname)
+      if (url.pathname.endsWith('/execution')) return Response.json({ tasks: [], task_counts: { total: 0, shown: 0 } })
+      if (url.pathname === '/api/v1/infra/sandboxes/alice-personal') {
+        return Response.json({
+          schema_version: 1,
+          instance_id: 'i1',
+          generated_at_unix: 1,
+          data: { keeper: 'alice-personal', probe_state: { kind: 'fresh' }, sandbox: { backend: 'docker' } },
+        })
+      }
+      if (url.pathname === '/api/v1/keepers/alice-personal/shutdown') {
+        return Response.json({ ok: true, action: 'shutdown', name: 'alice-personal' })
+      }
+      return Response.json({ ok: true })
+    }))
+
+    // 1. Memory tab -> Owner-only notice, 0 memory fetches
+    const mem = render(html`<${KeeperMemoryTab} keeperName="alice-personal" ownership=${otherPersonOwnership} />`)
+    expect(mem.getByTestId('keeper-memory-owner-only')).toBeTruthy()
+    mem.unmount()
+
+    // 2. Chat tab -> Owner-only notice, 0 chat fetches
+    const chat = render(html`<${KeeperChatTab} keeper=${otherPersonKeeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    expect(chat.getByTestId('keeper-chat-owner-only')).toBeTruthy()
+    chat.unmount()
+
+    // 3. Prompt tab -> Owner-only notice, 0 prompt fetches
+    const prompt = render(html`<${KeeperPromptTab} keeperName="alice-personal" ownership=${otherPersonOwnership} />`)
+    expect(prompt.getByTestId('keeper-prompt-owner-only')).toBeTruthy()
+    prompt.unmount()
+
+    // 4. Debug companion -> Owner-only notice, 0 trace/memory/prompt fetches
+    const dbg = render(html`<${KeeperDebugCompanion} keeperName="alice-personal" ownership=${otherPersonOwnership} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    expect(dbg.getByTestId('keeper-debug-owner-only')).toBeTruthy()
+    dbg.unmount()
+
+    // 5. Work & Sandbox -> Admin sees Sandbox Status + Terminal, NOT Operator Note or Tool Calls
+    const work = render(html`<${KeeperWorkSandboxTab} keeperName="alice-personal" ownership=${otherPersonOwnership} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    expect(work.getByTestId('keeper-work-owner-only')).toBeTruthy()
     expect(work.queryByRole('textbox', { name: '운영자 노트 입력' })).toBeNull()
-    expect(work.queryByRole('button', { name: '운영자 노트 저장' })).toBeNull()
-    expect(memory.container.textContent).toContain('호스트 운영자 세션')
-    expect(paths.sort()).toEqual(['/api/v1/dashboard/execution?light=true', '/api/v1/infra/sandboxes/hermes'])
+    await waitFor(() => {
+      expect(paths).toContain('/api/v1/infra/sandboxes/alice-personal')
+    })
+    expect(paths.some((p) => p.includes('/memory-') || p.includes('/chat/') || p.includes('/prompt-') || p.includes('/tool-calls') || p.includes('/operator-note'))).toBe(false)
+    work.unmount()
+
+    // 6. Header -> Admin CAN trigger Emergency Shutdown on Person Keeper, CANNOT Boot/Pause/Delete
+    const hdr = render(html`<${KeeperHeader} keeper=${otherPersonKeeper} activeTab="work-sandbox" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`)
+    expect(hdr.getByTestId('keeper-ownership-badge').textContent).toContain('Person Keeper')
+    expect(hdr.queryByRole('button', { name: 'Pause' })).toBeNull()
+    expect(hdr.queryByRole('button', { name: 'Delete' })).toBeNull()
+    fireEvent.click(hdr.getByTestId('keeper-emergency-shutdown-btn'))
+    await waitFor(() => {
+      expect(paths).toContain('/api/v1/keepers/alice-personal/shutdown')
+    })
+    hdr.unmount()
+
+    // 7. Non-owner Worker: CANNOT trigger Emergency Shutdown or read Sandbox telemetry on another user's Person Keeper
+    authSession.value = makeSignedInSession({ accountId: 'acct-bob', role: 'worker' })
+    const bobHdr = render(html`<${KeeperHeader} keeper=${otherPersonKeeper} activeTab="work-sandbox" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`)
+    expect(bobHdr.queryByTestId('keeper-emergency-shutdown-btn')).toBeNull()
+    bobHdr.unmount()
+
+    paths.length = 0
+    const bobWork = render(html`<${KeeperWorkSandboxTab} keeperName="alice-personal" ownership=${otherPersonOwnership} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    expect(bobWork.getByTestId('keeper-sandbox-access-denied')).toBeTruthy()
+    expect(bobWork.queryByTestId('keeper-sandbox-terminal')).toBeNull()
+    expect(paths.some((p) => p.includes('/infra/sandboxes'))).toBe(false)
+    bobWork.unmount()
+
+    // 8. Owner (Alice, Worker): CAN trigger Emergency Shutdown & recover cut journal on her own Person Keeper;
+    //    non-owner Admin is denied journal recovery on Alice's Person Keeper; Voice STT stays Admin-only.
+    authSession.value = makeSignedInSession({ accountId: 'acct-alice', role: 'worker' })
+    const aliceHdr = render(html`<${KeeperHeader} keeper=${otherPersonKeeper} activeTab="work-sandbox" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`)
+    expect(aliceHdr.getByTestId('keeper-emergency-shutdown-btn')).toBeTruthy()
+    aliceHdr.unmount()
+
+    const aliceChat = render(html`<${KeeperChatTab} keeper=${otherPersonKeeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    expect(aliceChat.queryByRole('button', { name: '음성 STT' })).toBeNull()
+    aliceChat.unmount()
+
+    authSession.value = makeSignedInSession({ accountId: 'acct-admin', role: 'admin' })
+    const adminRecover = await recoverCutReplyFromJournal('alice-personal', 'op-1', { ownership: otherPersonOwnership })
+    expect(adminRecover.ok).toBe(false)
+    if (!adminRecover.ok) expect(adminRecover.error.code).toBe('owner_only')
+
+    // 9. #55931 scope sync: external route navigation without ?scope=personal resets back to operator scope
+    navigate('/keepers?scope=personal')
+    const scopedView = render(html`<${KeepersWorkspace} subroute="" onNavigate=${navigate} onInspect=${vi.fn()} />`)
+    await waitFor(() => {
+      expect(scopedView.getByTestId('keepers-scope-personal').getAttribute('aria-pressed')).toBe('true')
+    })
+    act(() => { navigate('/keepers/code-reviewer-sister/chat') })
+    await waitFor(() => {
+      expect(scopedView.getByTestId('keepers-scope-operator').getAttribute('aria-pressed')).toBe('true')
+    })
+    scopedView.unmount()
   })
 
   it.each([true, false])('shows tool coverage gaps with only observed rows (rows=%s)', async withRows => {
@@ -3124,7 +3201,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
       return Response.json({}, { status: 404 })
     })
-    const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     const stats = view.getByRole('region', { name: '도구 호출 통계' })
     const calls = view.getByRole('region', { name: '도구 호출 내역' })
     await waitFor(() => expect(stats.textContent).toContain(gap.stale_reason))
@@ -3151,7 +3228,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/tool-calls')) return Response.json({ ...empty, count: 0, entries: [] })
       return Response.json({}, { status: 404 })
     })
-    const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await view.findByText('도구 호출 기록 없음')
     const stats = view.getByRole('region', { name: '도구 호출 통계' })
     expect(stats.textContent).toContain('refresh interrupted')
@@ -3167,7 +3244,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/tool-calls')) return Response.json({ ...history, count: 1, entries: [{ ts: 1, tool: 'rg' }] })
       return Response.json({}, { status: 404 })
     })
-    const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${KeeperWorkSandboxTab} keeperName="hermes" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await view.findByRole('heading', { name: 'Tool Calls (1)' })
     expect(view.getByRole('heading', { name: 'Tool Stats (24h · 1 calls)' })).toBeTruthy()
     expect(view.container.textContent).not.toContain('recovered append error')
@@ -3205,7 +3282,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return json({ keeper, compaction: absentCompaction, canonical_turns: { present: false },
         memory_digest: { present: false }, librarian_molt: {} })
     }))
-    const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} />`)
+    const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
     const facts = within(await view.findByRole('region', { name: 'Ordinary Memory Facts' }))
     await facts.findByText('Keeper fact body')
     expect(view.getByRole('heading', { name: 'Memory Journal (—)' })).toBeTruthy()
@@ -3492,6 +3569,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         keepers: [
           {
             name: 'e-masc-the-leader',
+            ownership: { kind: 'operator' },
             status: 'active',
             phase: 'failing',
             health: 'failing',
@@ -3684,7 +3762,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     chat.unmount()
 
-    const mem = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" />`)
+    const mem = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
     await waitFor(() => {
       expect(mem.container.textContent).toContain('permission denied on events.jsonl')
       expect(mem.container.textContent).toContain('compaction crc mismatch')
@@ -3908,7 +3986,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
 
     try {
-      const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" onMutated=${vi.fn()} />`)
+      const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
       // Initial mount with ?section=sandbox selects sandbox_infra
       await waitFor(() => {
         expect(cfg.getByRole('tab', { name: /Sandbox, microVM & SSH/ }).getAttribute('aria-selected')).toBe('true')
@@ -3959,33 +4037,16 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }))
 
     const navCalls: string[] = []
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
-    const adminView = render(html`<${KeeperWorkSandboxTab} keeperName="wkbl/front" onNavigate=${(p: string) => navCalls.push(p)} onInspect=${vi.fn()} />`)
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const adminView = render(html`<${KeeperWorkSandboxTab} keeperName="wkbl/front" ownership=${{ kind: 'operator' }} onNavigate=${(p: string) => navCalls.push(p)} onInspect=${vi.fn()} />`)
     const cfgBtn = adminView.getByTestId('keeper-sandbox-config-btn') as HTMLButtonElement
     fireEvent.click(cfgBtn)
     expect(navCalls).toEqual(['/keepers/wkbl%2Ffront/config?section=sandbox'])
     adminView.unmount()
 
-    // Non-admin worker in multi_account mode MUST NOT see admin-only sandbox config / Infra buttons
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'u-w',
-      email: 'worker@example.com',
-      displayName: 'Worker',
-      role: 'worker',
-      csrfToken: 'csrf-w',
-      workspaceId: 'default',
-      readsSharedSource: false,
-      authMethods: { google: true, github: true, dev_token: false },
-    }
-    const workerView = render(html`<${KeeperWorkSandboxTab} keeperName="wkbl/front" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    // Non-admin worker MUST NOT see admin-only sandbox config / Infra buttons
+    authSession.value = makeSignedInSession({ accountId: 'u-w', role: 'worker' })
+    const workerView = render(html`<${KeeperWorkSandboxTab} keeperName="wkbl/front" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     expect(workerView.queryByTestId('keeper-sandbox-config-btn')).toBeNull()
     expect(workerView.queryByTestId('keeper-sandbox-infra-btn')).toBeNull()
     resetAuthStateForTests()
@@ -4034,7 +4095,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         librarian_molt: {},
       }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     ))
-    const memView = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" />`)
+    const memView = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
     const memDisclosure = memView.container.querySelector('[data-testid="memory-tools-disclosure"]') as HTMLDetailsElement | null
     expect(memDisclosure).not.toBeNull()
     expect(memDisclosure?.open).toBe(false)
@@ -4074,7 +4135,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') {
+      if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: (c) => { observer = c } }), {
           headers: observerHeaders,
         })
@@ -4278,7 +4339,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') {
+      if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: (c) => { observer = c } }), {
           headers: observerHeaders,
         })
@@ -4344,7 +4405,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     let historyMessages: Record<string, unknown>[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') {
+      if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: (c) => { observer = c } }), {
           headers: observerHeaders,
         })
@@ -4861,7 +4922,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/mcp?sse_kind=observer') {
+      if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start(c) { observerCtrl = c } }), {
           headers: observerHeaders,
         })
@@ -5101,18 +5162,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   })
 
   it('gates Keeper config schema, roster create, and companion config-diff for non-admin workers and renders compact retained refresh pill', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'u-worker',
-      email: 'worker@example.com',
-      displayName: 'Worker',
-      role: 'worker',
-      csrfToken: 'csrf-worker',
-      workspaceId: 'default',
-      readsSharedSource: false,
-      authMethods: { google: true, github: false, dev_token: false },
-    }
+    authSession.value = makeSignedInSession({ accountId: 'u-worker', role: 'worker', csrfToken: 'csrf-worker' })
     const seenUrls: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -5123,8 +5173,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return new Response(JSON.stringify({ entries: [], turns: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     }))
 
-    // 1. KeeperConfigTab skips /api/v1/config/schema and /oauth/attached-tools and renders admin-locked state for all 3 cards
-    const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" onMutated=${vi.fn()} />`)
+    // 1. KeeperConfigTab skips /api/v1/config/schema and renders admin-locked state for config & secrets, while reading attached-tools read-only
+    const cfg = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     expect(cfg.getByTestId('keeper-config-admin-locked')).toBeTruthy()
     expect(cfg.getByTestId('keeper-secrets-admin-locked')).toBeTruthy()
     expect(cfg.getByTestId('keeper-oauth-admin-locked')).toBeTruthy()
@@ -5132,7 +5182,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(cfg.queryByRole('button', { name: '시크릿 삭제' })).toBeNull()
     expect(cfg.queryByRole('button', { name: '연결' })).toBeNull()
     expect(seenUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(false)
+    await waitFor(() => {
+      expect(seenUrls.some((u) => u.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(true)
+    })
     cfg.unmount()
 
     // 2. KeeperRoster hides + Create Keeper button for non-admin worker
@@ -5143,7 +5195,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     rosterView.unmount()
 
     // 3. KeeperDebugCompanion skips /api/v1/config/schema on Config Diff tab and renders admin-locked state
-    const cmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    const cmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(cmp.getByRole('tab', { name: 'Config Diff' }))
     expect(cmp.getByTestId('companion-config-diff-admin-locked')).toBeTruthy()
     expect(seenUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
@@ -5164,44 +5216,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     coldView.unmount()
   })
 
-  it('enforces multi-account zero-404 mode gate, portrait gating, sandbox 403 ownership UX, and single-user worker RBAC', async () => {
+  it('provides #55931 Operator Fleet vs My Personal Keepers scope switcher, portrait gating, sandbox 403 ownership UX, and unified RBAC', async () => {
     const seenUrls: string[] = []
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      seenUrls.push(url)
-      if (url.includes('/api/v1/infra/sandboxes/other-keeper')) {
-        return new Response(JSON.stringify({ error: { code: 'forbidden', message: 'not owner' } }), {
-          status: 403,
-          headers: { 'Content-Type': 'application/json' },
-        })
-      }
-      if (url.includes('/api/v1/keepers/oauth/attached-tools')) {
-        return new Response(JSON.stringify({
-          keeper: 'code-reviewer-sister',
-          providers: [{ provider: 'github', provider_label: 'GitHub', attached: true, enabled: true, tools: ['gh_pr'] }],
-        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      }
-      return new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      })
-    }))
-
-    // 1. Multi-account Admin: KeepersWorkspace mounts Personal Keepers UI using /api/v1/auth/keepers* with 0x /gate/keepers or /keepers/* 404s
-    const maAdmin = {
-      kind: 'multi_account_signed_in' as const,
-      mode: 'multi_account' as const,
-      accountId: 'acc-admin',
-      email: 'admin@example.com',
-      displayName: 'Admin',
-      role: 'admin' as const,
-      csrfToken: 'csrf-ma',
-      workspaceId: 'default',
-      readsSharedSource: false,
-      authMethods: { google: true, github: false, dev_token: false },
-    }
-    authSession.value = maAdmin
-    expect(canFetchPortraitForSession(maAdmin)).toBe(false)
+    const adminSession = makeSignedInSession({ accountId: 'acc-admin', role: 'admin', csrfToken: 'csrf-admin' })
+    authSession.value = adminSession
+    expect(canFetchPortraitForSession(adminSession)).toBe(true)
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -5212,6 +5231,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url === '/api/v1/auth/provider-accounts') {
         return new Response(JSON.stringify({ provider_accounts: [], runtimes: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       }
+      if (url.includes('/api/v1/gate/keepers')) {
+        return new Response(JSON.stringify({ keepers: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
+      if (url.includes('/api/v1/keepers/turns')) {
+        return new Response(JSON.stringify({ keepers: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      }
       if (url.includes('/api/v1/infra/sandboxes/other-keeper')) {
         return new Response(JSON.stringify({ error: { code: 'forbidden', message: 'not owner' } }), {
           status: 403,
@@ -5230,50 +5255,47 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       })
     }))
 
-    const wsView = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    expect(wsView.getByTestId('ma-personal-keepers-workspace')).toBeTruthy()
+    // 1. #55931 Scope Switcher: starts on Operator Fleet and switches cleanly to My Personal Keepers
+    const navCalls: string[] = []
+    const wsView = render(html`<${KeepersWorkspace} subroute="" onNavigate=${(p: string) => navCalls.push(p)} onInspect=${vi.fn()} />`)
+    expect(wsView.getByTestId('keepers-scope-switcher')).toBeTruthy()
     await waitFor(() => {
+      expect(seenUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(true)
+    })
+    fireEvent.click(wsView.getByTestId('keepers-scope-personal'))
+    expect(navCalls).toContain('/keepers?scope=personal')
+    await waitFor(() => {
+      expect(wsView.getByTestId('ma-personal-keepers-workspace')).toBeTruthy()
       expect(seenUrls).toContain('/api/v1/auth/keepers')
       expect(seenUrls).toContain('/api/v1/auth/provider-accounts')
     })
-    expect(seenUrls.some((u) => u.includes('/api/v1/gate/keepers') || u.includes('/api/v1/keepers/'))).toBe(false)
     wsView.unmount()
 
-    // Signed-out multi-account session renders mode notice with 0x fetches
-    seenUrls.length = 0
-    authSession.value = {
-      kind: 'multi_account_signed_out',
-      mode: 'multi_account',
-      authMethods: { google: true, github: false, dev_token: false },
+    // Signed-out and Player sessions render mode notice with 0x fetches
+    for (const denied of [makeSignedOutSession(), makePlayerSession()]) {
+      seenUrls.length = 0
+      authSession.value = denied
+      const deniedView = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+      expect(deniedView.getByTestId('keepers-mode-notice')).toBeTruthy()
+      await new Promise((r) => setTimeout(r, 20))
+      expect(seenUrls).toEqual([])
+      deniedView.unmount()
     }
-    const signedOutView = render(html`<${KeepersWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    expect(signedOutView.getByTestId('keepers-mode-notice')).toBeTruthy()
-    await new Promise((r) => setTimeout(r, 20))
-    expect(seenUrls).toEqual([])
-    signedOutView.unmount()
-    authSession.value = maAdmin
+    authSession.value = adminSession
 
-    // Sandbox 403 surfaces clear ownership message in multi_account
+    // Sandbox 403 surfaces clear ownership message
     const sandboxRes = await fetchKeeperSandboxApi('other-keeper')
     expect(sandboxRes.ok).toBe(false)
     if (!sandboxRes.ok) {
       expect(sandboxRes.error.message).toContain('소유')
     }
 
-    // 2. Single-user Worker: GET /keepers/oauth/attached-tools (Public_read) stays readable while mutations/CanAdmin fail closed
+    // 2. Worker: GET /keepers/oauth/attached-tools stays readable while mutations/CanAdmin fail closed
     seenUrls.length = 0
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'worker',
-      canTokenAdmin: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ accountId: 'acc-worker', role: 'worker' })
     expect(canFetchPortraitForSession(authSession.value)).toBe(true)
 
-    const cfgView = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" onMutated=${vi.fn()} />`)
+    const cfgView = render(html`<${KeeperConfigTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`)
     await waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(true)
     })
@@ -5283,26 +5305,26 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(seenUrls.some((u) => u.includes('/api/v1/config/schema'))).toBe(false)
     cfgView.unmount()
 
-    // KeeperMemoryTab & KeeperHeader & KeeperWorkSandboxTab enforce CanAdmin for SU Worker
+    // KeeperMemoryTab & KeeperHeader & KeeperWorkSandboxTab enforce CanAdmin for Worker
     seenUrls.length = 0
-    const memView = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" />`)
+    const memView = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
     expect(memView.getByTestId('keeper-memory-admin-locked')).toBeTruthy()
     expect(seenUrls).toEqual([])
     memView.unmount()
 
     const hdrView = render(
-      html`<${KeeperHeader} keeper=${makeRosterKeeper()} activeTab="chat" onSelectTab=${vi.fn()} onMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
+      html`<${KeeperHeader} keeper=${makeRosterKeeper()} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
     expect(hdrView.queryByRole('button', { name: 'Pause' })).toBeNull()
     expect(hdrView.queryByRole('button', { name: 'Delete' })).toBeNull()
     hdrView.unmount()
 
-    const workView = render(html`<${KeeperWorkSandboxTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} />`)
+    const workView = render(html`<${KeeperWorkSandboxTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
     await new Promise((r) => setTimeout(r, 20))
     expect(seenUrls.some((u) => u.includes('/tool-calls'))).toBe(false)
     workView.unmount()
 
-    // CanAdmin chat helpers reject before fetch() for SU Worker
+    // CanAdmin chat helpers reject before fetch() for Worker
     seenUrls.length = 0
     const sttRes = await transcribeVoiceAudio(new Uint8Array([1, 2, 3]), 'audio/webm')
     expect(sttRes.ok).toBe(false)
@@ -5310,19 +5332,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(runNextRes.ok).toBe(false)
     expect(seenUrls).toEqual([])
 
-    // 3. KeeperDebugCompanion Context tab under SU Worker: skips CanAdmin /prompt-captures, /prompt-capture, /checkpoints, /provider-input
+    // 3. KeeperDebugCompanion Context tab under Worker: skips CanAdmin /prompt-captures, /prompt-capture, /checkpoints, /provider-input
     seenUrls.length = 0
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'worker',
-      canTokenAdmin: false,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
-    const workerCmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    const workerCmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(workerCmp.getByRole('tab', { name: 'Context' }))
     await waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/turn-records'))).toBe(true)
@@ -5335,49 +5347,28 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(seenUrls.some((u) => u.includes('/provider-input'))).toBe(false)
     workerCmp.unmount()
 
-    // 4. SU auth_enabled=false (canTokenRead=false, canTokenAdmin=false): 0x Token_permission 401s across Debug Companion & Portrait/Items
+    // 4. Player session: 0x workspace reads across Debug Companion, Portrait/Items, and Portrait cache (D2)
     seenUrls.length = 0
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      role: 'admin',
-      canTokenAdmin: false,
-      canTokenRead: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
-    const noTokCmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" onClose=${vi.fn()} onInspect=${vi.fn()} />`)
-    expect(noTokCmp.getByTestId('companion-turn-records-token-locked')).toBeTruthy()
-    fireEvent.click(noTokCmp.getByRole('tab', { name: 'Context' }))
-    expect(noTokCmp.getByTestId('companion-last-prompt-admin-locked')).toBeTruthy()
+    authSession.value = makePlayerSession()
+    expect(canFetchPortraitForSession(authSession.value)).toBe(false)
+    const playerCmp = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    expect(playerCmp.getByTestId('companion-turn-records-locked')).toBeTruthy()
+    fireEvent.click(playerCmp.getByRole('tab', { name: 'Context' }))
+    expect(playerCmp.getByTestId('companion-context-locked')).toBeTruthy()
+    expect(playerCmp.getByTestId('companion-last-prompt-admin-locked')).toBeTruthy()
     await new Promise((r) => setTimeout(r, 20))
     expect(seenUrls).toEqual([])
-    noTokCmp.unmount()
+    playerCmp.unmount()
 
     const portraitTab = render(
       html`<${KeeperPortraitCandleTab} keeper=${makeRosterKeeper()} onMutated=${vi.fn()} />`,
     )
-    await waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/candle/ledger'))).toBe(true)
-    })
-    expect(seenUrls.some((u) => u.includes('/items'))).toBe(false)
+    await waitFor(() => expect(portraitTab.queryByTestId('candle-catalog-member-locked')).not.toBeNull())
+    expect(seenUrls).toEqual([])
     portraitTab.unmount()
-
-    // 5. SU Player denied portrait fetches
-    expect(canFetchPortraitForSession({
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'player',
-      canTokenAdmin: false,
-      canTokenRead: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    })).toBe(false)
   })
 
-  it('gates chat /tool-result, /chat/events recovery, and voice transcribe on token-admin while allowing Interrupt Turn for SU Worker & loopback auth_enabled=false', async () => {
+  it('gates chat /tool-result, /chat/events recovery, and voice transcribe on Admin while allowing Interrupt Turn for Worker and denying Player', async () => {
     const seenUrls: string[] = []
     const json = (data: unknown) =>
       new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -5401,7 +5392,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       if (url.includes('/chat/operations')) return json(queuedOperations())
       if (url.includes('/api/v1/keepers/chat/stream')) {
-        // Cut stream without RUN_FINISHED -> must NOT hit /chat/events for SU Worker
+        // Cut stream without RUN_FINISHED -> must NOT hit /chat/events for Worker
         const sse = `data: ${JSON.stringify({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Partial before cut' })}\n\n`
         return new Response(sse, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
@@ -5414,47 +5405,17 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       return json({ ok: true })
     }))
 
-    // 1. Direct recoverCutReplyFromJournal fails closed for SU Worker and SU auth_enabled=false
-    for (const nonTokenAdmin of [
-      {
-        kind: 'single_user_local' as const,
-        mode: 'single_user' as const,
-        tokenPresent: true,
-        role: 'worker' as const,
-        canTokenAdmin: false,
-        canTokenRead: true,
-        authMethods: { google: false, github: false, dev_token: false },
-        workspaceId: 'default',
-      },
-      {
-        kind: 'single_user_local' as const,
-        mode: 'single_user' as const,
-        tokenPresent: false,
-        role: 'admin' as const,
-        canTokenAdmin: false,
-        canTokenRead: false,
-        authMethods: { google: false, github: false, dev_token: false },
-        workspaceId: 'default',
-      },
-    ]) {
-      authSession.value = nonTokenAdmin
-      const rec = await recoverCutReplyFromJournal('code-reviewer-sister', 'op-cut-1')
+    // 1. Direct recoverCutReplyFromJournal fails closed for Worker and Player
+    for (const nonAdmin of [makeSignedInSession({ role: 'worker' }), makePlayerSession()]) {
+      authSession.value = nonAdmin
+      const rec = await recoverCutReplyFromJournal('code-reviewer-sister', 'op-cut-1', { ownership: { kind: 'operator' } })
       expect(rec.ok).toBe(false)
     }
     expect(seenUrls.some((u) => u.includes('/chat/events'))).toBe(false)
 
-    // 2. KeeperChatTab under SU Worker: expanding tool card & cut stream fire 0x /tool-result or /chat/events
+    // 2. KeeperChatTab under Worker: expanding tool card & cut stream fire 0x /tool-result or /chat/events
     seenUrls.length = 0
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'worker',
-      canTokenAdmin: false,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'worker' })
     const chat = render(
       html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`,
     )
@@ -5463,7 +5424,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     expect(chat.queryByRole('button', { name: '실행 결과 불러오기' })).toBeNull()
 
-    // Trigger cut stream under SU Worker -> 0x /chat/events & no 저널 복구 button
+    // Trigger cut stream under Worker -> 0x /chat/events & no 저널 복구 button
     const composer = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
     fireEvent.input(composer, { target: { value: 'Trigger cut stream' } })
     fireEvent.keyDown(composer, { key: 'Enter' })
@@ -5474,7 +5435,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(chat.queryByRole('button', { name: '저널 복구' })).toBeNull()
     chat.unmount()
 
-    // 3. KeeperHeader: Interrupt Turn (CanBroadcast) IS available for SU Worker & SU auth_enabled=false while Pause/Delete stay locked
+    // 3. KeeperHeader: Interrupt Turn IS available for Worker on Operator Keeper while Pause/Delete stay locked
     seenUrls.length = 0
     const activeTurnKeeper = makeRosterKeeper({
       keepalive_running: true,
@@ -5495,7 +5456,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     workerHdr.unmount()
 
-    // Idle booted keeper under SU Worker exposes Interrupt Turn in overflow menu without Delete
+    // Idle booted keeper under Worker exposes Interrupt Turn in overflow menu without Delete
     const idleHdr = render(
       html`<${KeeperHeader} keeper=${makeRosterKeeper()} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
@@ -5504,64 +5465,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(idleHdr.getByTestId('keeper-actions-popover').textContent).not.toContain('Delete')
     idleHdr.unmount()
 
-    // SU Player cannot see Interrupt Turn
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'player',
-      canTokenAdmin: false,
-      canTokenRead: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    // Player cannot see Interrupt Turn
+    authSession.value = makePlayerSession()
     const playerHdr = render(
       html`<${KeeperHeader} keeper=${activeTurnKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
     )
     expect(playerHdr.queryByRole('button', { name: 'Interrupt Turn' })).toBeNull()
     playerHdr.unmount()
-
-    // 4. Candle Portrait tab & Debug Companion Context tab show token-locked state (never fake "꺼져 있습니다" or all-zero cache) when canTokenRead=false
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      role: 'admin',
-      canTokenAdmin: false,
-      canTokenRead: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
-    const lockedFetch = vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.includes('/api/v1/candle/ledger')) {
-        return new Response(JSON.stringify({
-          schema_version: 1,
-          instance_id: 'i1',
-          generated_at_unix: 1,
-          data: {
-            ledger_state: 'present',
-            total_events: 0,
-            policy: { configuration: 'enabled', disabled_reason: null, pricing_mode: 'fixed', half_life: { mode: 'none', half_life_hours: null } },
-            supply: { issued_milli: '0', burned_milli: '0', circulating_milli: '0' },
-            balances: [],
-            recent_events: [],
-          },
-        }), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      }
-      return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } })
-    })
-    vi.stubGlobal('fetch', lockedFetch)
-    const candleLocked = render(html`<${KeeperPortraitCandleTab} keeper=${makeRosterKeeper()} onMutated=${vi.fn()} />`)
-    await waitFor(() => expect(candleLocked.queryByTestId('candle-catalog-token-locked')).not.toBeNull())
-    expect(candleLocked.container.textContent).not.toContain('Candle 상점이 꺼져 있습니다')
-    candleLocked.unmount()
-
-    const debugLocked = render(html`<${KeeperDebugCompanion} keeperName="code-reviewer-sister" onClose=${vi.fn()} onInspect=${vi.fn()} />`)
-    fireEvent.click(debugLocked.getByRole('tab', { name: 'Context' }))
-    await waitFor(() => expect(debugLocked.queryByTestId('companion-context-token-locked')).not.toBeNull())
-    expect(debugLocked.container.textContent).not.toContain('Cache Read')
-    debugLocked.unmount()
   })
 
   it('cancels pending delta rAF before cut-stream recovery so late frames cannot clobber Cut_recovered', async () => {
@@ -5802,17 +5712,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(traceTab.getAttribute('aria-selected')).toBe('true'))
     chat.unmount()
 
-    // Token-read-only worker session preserves selected non-latest turn #1 on deep-link (not wiped by !canAdminDebug)
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      role: 'worker',
-      tokenPresent: true,
-      canTokenAdmin: false,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    // Worker session preserves selected non-latest turn #1 on deep-link (not wiped by !canAdminDebug)
+    authSession.value = makeSignedInSession({ role: 'worker' })
     oldestOutsideWindow = false
     const workerChat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     await waitFor(() => expect(workerChat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')).toHaveLength(2))

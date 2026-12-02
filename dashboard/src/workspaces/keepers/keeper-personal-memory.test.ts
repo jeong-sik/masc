@@ -2,6 +2,7 @@ import { html } from 'htm/preact'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { resourceCache } from '../../core/resource-cache'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { KeeperPersonalMemory } from './keeper-personal-memory'
@@ -52,13 +53,7 @@ describe('personal memory section', () => {
     bumpSessionEpoch()
     resetShellStateForTests()
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
   })
 
   afterEach(() => {
@@ -92,7 +87,7 @@ describe('personal memory section', () => {
       throw new Error(`unexpected request: ${url}`)
     }))
     const onRetracted = vi.fn()
-    const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} onRetracted=${onRetracted} />`)
+    const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} onRetracted=${onRetracted} />`)
     expect(reads).toBe(0)
 
     const disclosure = view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement
@@ -134,7 +129,7 @@ describe('personal memory section', () => {
       return Promise.reject(new Error(`unexpected request: ${url}`))
     }))
     const onRetracted = vi.fn()
-    const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} onRetracted=${onRetracted} />`)
+    const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} onRetracted=${onRetracted} />`)
     const disclosure = view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement
     disclosure.open = true
     fireEvent(disclosure, new Event('toggle'))
@@ -184,7 +179,7 @@ describe('personal memory section', () => {
         throw new Error(`unexpected request: ${url}`)
       }))
 
-      const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} onRetracted=${onRetracted} />`)
+      const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} onRetracted=${onRetracted} />`)
       const disclosure = view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement
       disclosure.open = true
       fireEvent(disclosure, new Event('toggle'))
@@ -234,7 +229,7 @@ describe('personal memory section', () => {
       return Promise.reject(new Error(`unexpected request: ${url}`))
     }))
 
-    const component = html`<${KeeperPersonalMemory} keeperName=${KEEPER} onRetracted=${onRetracted} />`
+    const component = html`<${KeeperPersonalMemory} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} onRetracted=${onRetracted} />`
     let view = render(component)
     const toggle = (open: boolean) => {
       const disclosure = view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement
@@ -283,7 +278,7 @@ describe('personal memory section', () => {
       }
       throw new Error(`unexpected request: ${url}`)
     }))
-    const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} onRetracted=${onRetracted} />`)
+    const view = render(html`<${KeeperPersonalMemory} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} onRetracted=${onRetracted} />`)
     const disclosure = view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement
     disclosure.open = true
     fireEvent(disclosure, new Event('toggle'))

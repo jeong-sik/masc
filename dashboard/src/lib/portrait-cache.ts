@@ -1,25 +1,19 @@
 /**
  * Authenticated Keeper Portrait Cache (`URL.createObjectURL` + `sessionEpoch` fence).
  *
- * Browser `<img src="/api/v1/keepers/:k/portrait.png">` omits `Authorization: Bearer` in
- * `single_user` mode, causing HTTP 401 console errors on every keeper badge/card.
- * This cache loads portraits via mode-aware `fetch`:
- * - `single_user_local`: sends `Authorization: Bearer <token>` (when set) + `credentials: 'same-origin'`
- * - `multi_account_signed_in`: returns `null` immediately (0× HTTP); the portrait route is single-user
- *   `CanReadState` and answers 404 in multi_account, so no request is made
- * - single-user `player` role: returns `null` immediately (server answers 403)
- * - unauthenticated/probing/other sessions: returns `null` immediately (0× HTTP 401)
- * - caches `401`/`404`/non-image misses per `(sessionEpoch, sessionKey, url)` to prevent retry storms
+ * Loads portraits via session-cookie `fetch` (`credentials: 'same-origin'`):
+ * - authenticated member (`canAccessMemberWorkspace(session)`): fetches with `same-origin` cookies
+ * - guest `player` / unauthenticated / probing / unavailable sessions: returns `null` immediately (0× HTTP)
+ * - caches `401`/`403`/`404`/`410`/non-image misses per `(sessionEpoch, sessionKey, url)` to prevent retry storms
  * - revokes all cached `blob:` URLs via `URL.revokeObjectURL` whenever `sessionEpoch` advances.
  */
 
 import { useEffect, useState } from 'preact/hooks'
 import {
   authSession,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
-  getSingleUserToken,
   isEpochCurrent,
-  isSingleUserMember,
   resolveWorkspaceUrl,
   sessionEpoch,
   type AuthSession,
@@ -33,13 +27,11 @@ const portraitEntries = new Map<string, PortraitCacheEntry>()
 const inFlightPortraits = new Map<string, Promise<string | null>>()
 
 export function canFetchPortraitForSession(session: AuthSession): boolean {
-  // `/api/v1/keepers/:k/portrait.png` is single-user `CanReadState` (404 in multi_account, 403 for Player).
-  return isSingleUserMember(session)
+  return canAccessMemberWorkspace(session)
 }
 
 function sessionCacheTag(session: AuthSession): string {
-  if (session.kind === 'multi_account_signed_in') return `ma:${session.accountId}`
-  if (session.kind === 'single_user_local') return `su:${session.tokenPresent ? 'tok' : 'notok'}`
+  if ('accountId' in session) return `acct:${session.accountId}`
   return session.kind
 }
 
@@ -122,10 +114,6 @@ export async function loadAuthenticatedPortrait(
   if (inflight) return inflight
 
   const headers: Record<string, string> = { Accept: 'image/png,image/*;q=0.9,*/*;q=0.1' }
-  if (session.kind === 'single_user_local') {
-    const token = getSingleUserToken()
-    if (token) headers.Authorization = `Bearer ${token}`
-  }
 
   const pending = (async (): Promise<string | null> => {
     try {

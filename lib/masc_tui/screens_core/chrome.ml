@@ -1796,6 +1796,13 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               | Some _ -> false
               | None -> not (Nav.equal_workspace model.nav.workspace Nav.Pulse))
         in
+        let compact_personal_keepers =
+          Option.is_none model.nav.overlay
+          && Option.is_none (Model.active_inspector model)
+          && Nav.equal_workspace model.nav.workspace Nav.Keepers
+          && Model.is_personal_keepers_mode model
+          && body_focus_panes = 1
+        in
         let show_esc_hint =
           Option.is_some model.nav.overlay
           || Option.is_some (Model.active_inspector model)
@@ -1913,6 +1920,10 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               slash_routes_to_cmd
               && Keymap.equal_action h.action Keymap.Focus_filter
             then Some (relabel h ~ko:"명령" ~en:"Cmd")
+            else if is_sub_tab && compact_personal_keepers then
+              if Keymap.equal_action h.action (Keymap.Sub_tab Keymap.Next) then
+                Some (relabel { h with key_display = "F" } ~ko:"Fleet" ~en:"Fleet")
+              else None
             else if is_pane_cycle then
               match tab_relabel_opt with
               | Some (ko, en) -> Some (relabel h ~ko ~en)

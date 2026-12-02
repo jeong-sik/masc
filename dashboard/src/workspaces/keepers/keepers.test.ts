@@ -1051,10 +1051,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', mockFetch)
     const chat = render(html`<${KeeperChatTab} keeper=${makeRosterKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
 
-    await chat.findByText('Pending request 101')
+    // 101 queued operations start collapsed to a 1-line summary bar; expand to inspect all pages
+    await chat.findByText('채팅 큐 101건')
     expect(mockFetch.mock.calls.map(([input]) => String(input))).toContain(
       '/api/v1/keepers/code-reviewer-sister/chat/operations?state=queued&after_sequence=100',
     )
+    fireEvent.click(chat.getByTestId('chat-queue-toggle'))
+    await chat.findByText('Pending request 101')
 
     queueUnavailable = true
     fireEvent.click(chat.getByRole('button', { name: '대기열 새로고침' }))

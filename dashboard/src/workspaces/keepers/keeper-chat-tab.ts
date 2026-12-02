@@ -15,6 +15,7 @@ import { html } from 'htm/preact'
 import { ErrorBoundary } from '../../components/common/error-boundary'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { KeeperWaitingStrip } from './keeper-waiting-strip'
+import { KeeperChatQueueStrip } from './keeper-chat-queue-strip'
 import {
   AttachmentComposer,
   AttachmentGallery,
@@ -495,6 +496,10 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     ? queueRead
     : null
   const queuedOps = queue?.operations ?? []
+  const [queueMutating, setQueueMutating] = useState(false)
+  const [queueMutationError, setQueueMutationError] = useState<string | null>(null)
+  const queueMutSeqRef = useRef(0)
+  const queueMutatingRef = useRef(false)
   const [draft, setDraftState] = useState('')
   const draftRef = useRef('')
   const setDraft = useCallback((next: string | ((cur: string) => string)) => {
@@ -508,6 +513,12 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   const discordReplyTrigger = useRef<HTMLButtonElement | null>(null)
   const discordSession = authSession.value
   const discordEpoch = sessionEpoch.value
+  useEffect(() => {
+    queueMutSeqRef.current += 1
+    queueMutatingRef.current = false
+    setQueueMutating(false)
+    setQueueMutationError(null)
+  }, [keeper.name, discordEpoch])
   const canAdminLocalChat = canUseSingleUserTokenAdmin(discordSession)
   const [discordAuthority, setDiscordAuthority] = useState<(DiscordReplyAuthority & { epoch: number }) | null>(null)
   const hasDiscordReplySource = scopedMessages.some(msg => msg.discordReplyOrigin)
@@ -2130,16 +2141,33 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     operationId: string,
     action: typeof moveQueuedChatOperationToEndApi,
   ) => {
-    if (queue?.kind !== 'ready' || queue.refreshing === true || !isEpochCurrent(queue.epoch) || activeKeeperRef.current !== keeper.name) return
+    if (
+      queueMutatingRef.current
+      || queue?.kind !== 'ready'
+      || queue.refreshing === true
+      || !isEpochCurrent(queue.epoch)
+      || activeKeeperRef.current !== keeper.name
+    ) return
     const targetKeeper = keeper.name
     const startEpoch = queue.epoch
-    const res = await action(targetKeeper, operationId)
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setHistoryError(`대기열 작업 실패: ${res.error.message}`)
-      return
+    const mutSeq = ++queueMutSeqRef.current
+    queueMutatingRef.current = true
+    setQueueMutating(true)
+    setQueueMutationError(null)
+    try {
+      const res = await action(targetKeeper, operationId)
+      if (!mountedRef.current || queueMutSeqRef.current !== mutSeq || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
+      if (!res.ok) {
+        setQueueMutationError(`대기열 작업 실패: ${res.error.message}`)
+        return
+      }
+      refreshChatRef.current('queue', 'waiting')
+    } finally {
+      if (queueMutSeqRef.current === mutSeq) {
+        queueMutatingRef.current = false
+        if (mountedRef.current) setQueueMutating(false)
+      }
     }
-    refreshChatRef.current('queue', 'waiting')
   }
 
   // Global shortcuts: ⌘. / Ctrl+. (Debug Companion) and Alt+T (Thinking block visibility)
@@ -3828,48 +3856,24 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         `}
 
         ${(queuedOps.length > 0 || !queue || queue.kind !== 'ready') && html`
-          <div class="kp-queue-strip" aria-label="대기 중인 큐 작업">
-            <div class="kp-queue-row">
-              <span class="kp-kv-k">
-                ${queuedOps.length ? `대기열 (${queuedOps.length})` : '대기열'}${queue?.kind === 'ready' && queue.refreshing ? ' · 갱신 중…' : ''}
-              </span>
-              <button type="button" class="btn-ghost" aria-label="대기열 새로고침"
-                onClick=${() => retryQueueRef.current()}>새로고침</button>
-            </div>
-            ${(!queue || queue.kind === 'loading') && html`<div role="status">대기열 조회 중…</div>`}
-            ${queue?.kind === 'error' && html`
-              <div role="status" title=${queue.message}>
-                ${queuedOps.length > 0 ? '이전에 조회한 대기열입니다.' : '대기열을 불러오지 못했습니다.'}
-              </div>
-            `}
-            <div class="kp-queue-rows">
-              ${queuedOps.map((op) => {
-                const queueBusy = queue?.kind !== 'ready' || queue.refreshing === true
-                const label = op.message || op.operationId
-                return html`
-                  <div key=${op.operationId} class="kp-queue-row">
-                    <span class="kp-queue-message" title=${label}>${label}</span>
-                    <div class="kp-queue-actions">
-                      ${canAdminLocalChat && html`
-                        <button type="button" class="btn-ghost" disabled=${queueBusy}
-                          onClick=${() => void updateQueueOperation(op.operationId, runQueuedChatOperationNext)}>
-                          지금 실행
-                        </button>
-                      `}
-                      <button type="button" class="btn-ghost" disabled=${queueBusy}
-                        onClick=${() => void updateQueueOperation(op.operationId, moveQueuedChatOperationToEndApi)}>
-                        뒤로
-                      </button>
-                      <button type="button" class="kp-btn-danger" disabled=${queueBusy}
-                        onClick=${() => void updateQueueOperation(op.operationId, cancelQueuedChatOperation)}>
-                        취소
-                      </button>
-                    </div>
-                  </div>
-                `
-              })}
-            </div>
-          </div>
+          <${KeeperChatQueueStrip}
+            key=${`${discordEpoch}:${keeper.name}`}
+            keeperName=${keeper.name}
+            queuedOps=${queuedOps}
+            queueState=${!queue ? 'loading' : queue.kind}
+            refreshing=${queue?.kind === 'ready' && queue.refreshing === true}
+            mutating=${queueMutating}
+            errorMessage=${queue?.kind === 'error' ? queue.message : undefined}
+            mutationError=${queueMutationError}
+            canAdminLocalChat=${canAdminLocalChat}
+            onRefresh=${() => {
+              setQueueMutationError(null)
+              retryQueueRef.current()
+            }}
+            onRunNext=${(id: string) => void updateQueueOperation(id, runQueuedChatOperationNext)}
+            onMoveToEnd=${(id: string) => void updateQueueOperation(id, moveQueuedChatOperationToEndApi)}
+            onCancel=${(id: string) => void updateQueueOperation(id, cancelQueuedChatOperation)}
+          />
         `}
 
         ${btwOpen && html`

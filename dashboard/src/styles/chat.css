@@ -42,7 +42,10 @@
 .kp-open-work-row > .kp-open-work-reach,
 .kp-open-work-row > .kp-open-work-elapsed,
 .kp-open-work-row > time,
-.kp-queue-row > button,
-.kp-queue-row > .kp-pill {
+.kp-queue-row > button:not(.kp-queue-msg-btn),
+.kp-queue-row > .kp-pill,
+.kp-queue-row > .kp-pill-row,
+.kp-queue-row > .kp-queue-actions,
+.kp-queue-row > .kp-queue-rank {
   flex-shrink: 0;
 }

@@ -654,6 +654,77 @@ with Path('opam-calls.jsonl').open('a') as handle:
             ),
         )
 
+    def _run_needs_sandbox(self, repo_root: Path, suites: str) -> str:
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS / "ci/targeted_suites.py"),
+                "needs-sandbox",
+                "--repo-root",
+                str(repo_root),
+                "--suites",
+                suites,
+            ],
+            cwd=repo_root,
+            text=True,
+            capture_output=True,
+            timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_needs_sandbox_fixture_detects_sandbox_markers_and_skips_plain_or_helper_suites(self):
+        (self.root / "test/dune").write_text(
+            "(tests (names test_plain test_sandbox_tag test_sandbox_env))\n"
+        )
+        (self.root / "test/test_plain.ml").write_text("let () = print_endline \"plain\"\n")
+        (self.root / "test/test_sandbox_tag.ml").write_text(
+            "let tag = Masc_test_deps.live_sandbox_image_tag ()\n"
+        )
+        (self.root / "test/test_sandbox_env.ml").write_text(
+            "let allow = Sys.getenv_opt \"MASC_TEST_ALLOW_REAL_DOCKER\"\n"
+        )
+        (self.root / "test/sandbox_helper.ml").write_text(
+            "let tag = Masc_test_deps.live_sandbox_image_tag ()\n"
+        )
+        self.assertEqual(self._run_needs_sandbox(self.root, "test_plain"), "false")
+        self.assertEqual(self._run_needs_sandbox(self.root, "test_sandbox_tag"), "true")
+        self.assertEqual(self._run_needs_sandbox(self.root, "test/test_sandbox_tag"), "true")
+        self.assertEqual(self._run_needs_sandbox(self.root, "test_sandbox_env"), "true")
+        self.assertEqual(
+            self._run_needs_sandbox(self.root, " test_plain , , test_sandbox_tag "),
+            "true",
+        )
+        # Undeclared helper module, empty/unresolved inputs, and traversal stay false.
+        self.assertEqual(self._run_needs_sandbox(self.root, "sandbox_helper"), "false")
+        self.assertEqual(self._run_needs_sandbox(self.root, ""), "false")
+        self.assertEqual(self._run_needs_sandbox(self.root, "../outside"), "false")
+
+    def test_needs_sandbox_against_real_repo_suites(self):
+        repo_root = SCRIPTS.parent
+        self.assertEqual(
+            self._run_needs_sandbox(repo_root, "test_keeper_tool_read_window"),
+            "true",
+        )
+        self.assertEqual(
+            self._run_needs_sandbox(repo_root, "test/test_keeper_tool_read_window"),
+            "true",
+        )
+        self.assertEqual(
+            self._run_needs_sandbox(
+                repo_root,
+                "packages/agent_core/test/test_provider_agnostic_reasoning_replay",
+            ),
+            "false",
+        )
+        self.assertEqual(
+            self._run_needs_sandbox(
+                repo_root,
+                "packages/agent_core/test/test_provider_agnostic_reasoning_replay,test_keeper_tool_read_window",
+            ),
+            "true",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

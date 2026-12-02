@@ -48,6 +48,7 @@ _SKIP_DIR_NAMES = frozenset(
     }
 )
 _VAR_RE = re.compile(r"%\{")
+_SANDBOX_SOURCE_MARKERS = ("live_sandbox_image_tag", "MASC_TEST_ALLOW_REAL_DOCKER")
 
 
 class StanzaError(Exception):
@@ -380,6 +381,71 @@ def verify_ocaml_suites(repo_root: pathlib.Path, suite_paths: list[str]) -> list
     return results
 
 
+def _path_within_root(repo_root: pathlib.Path, candidate: pathlib.Path) -> pathlib.Path | None:
+    try:
+        resolved = candidate.resolve()
+    except OSError:
+        return None
+    if not resolved.is_relative_to(repo_root):
+        return None
+    return resolved
+
+
+def suites_need_sandbox(repo_root: pathlib.Path, suites_csv: str) -> bool:
+    """Return True if any requested targeted suite source requires the Keeper sandbox image.
+
+    Resolves each comma-separated suite name the same way `scripts/ci-run-targeted-tests.sh`
+    does (`test/<suite>.py`, `<suite>.py`, fileless `runtest-<suite>` aliases, then declared
+    OCaml `test/<suite>.ml` / `<suite>.ml` suites) and checks whether any resolved source
+    references `live_sandbox_image_tag` or `MASC_TEST_ALLOW_REAL_DOCKER`.
+    """
+    runtest_aliases = set(declared_runtest_aliases(repo_root))
+    ocaml_candidates: list[tuple[str, pathlib.Path]] = []
+    source_files: list[pathlib.Path] = []
+
+    for raw in suites_csv.split(","):
+        suite = raw.replace(" ", "").strip()
+        if not suite:
+            continue
+
+        py_under_test = _path_within_root(repo_root, repo_root / "test" / f"{suite}.py")
+        py_from_root = _path_within_root(repo_root, repo_root / f"{suite}.py")
+        if py_under_test is not None and py_under_test.is_file():
+            source_files.append(py_under_test)
+            continue
+        if py_from_root is not None and py_from_root.is_file():
+            source_files.append(py_from_root)
+            continue
+
+        if "/" not in suite and suite in runtest_aliases:
+            continue
+
+        ml_under_test = _path_within_root(repo_root, repo_root / "test" / f"{suite}.ml")
+        ml_from_root = _path_within_root(repo_root, repo_root / f"{suite}.ml")
+        if ml_under_test is not None and ml_under_test.is_file():
+            ocaml_candidates.append((f"test/{suite}", ml_under_test))
+        elif ml_from_root is not None and ml_from_root.is_file():
+            ocaml_candidates.append((suite, ml_from_root))
+
+    if ocaml_candidates:
+        verified = verify_ocaml_suites(
+            repo_root, [suite_path for suite_path, _ in ocaml_candidates]
+        )
+        for (_, source_path), (_, declared) in zip(ocaml_candidates, verified):
+            if declared:
+                source_files.append(source_path)
+
+    for source_path in source_files:
+        try:
+            text = source_path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if any(marker in text for marker in _SANDBOX_SOURCE_MARKERS):
+            return True
+
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -396,6 +462,17 @@ def main(argv: list[str] | None = None) -> int:
         help="read dir/name lines from stdin and report OK or UNDECLARED",
     )
     p_verify.add_argument("--repo-root", default=".", help="repository checkout root")
+
+    p_sandbox = sub.add_parser(
+        "needs-sandbox",
+        help="print true if any requested targeted suite requires the Keeper sandbox image",
+    )
+    p_sandbox.add_argument("--repo-root", default=".", help="repository checkout root")
+    p_sandbox.add_argument(
+        "--suites",
+        required=True,
+        help="comma-separated targeted suite names (same syntax as TARGET_SUITES)",
+    )
 
     args = parser.parse_args(argv)
     repo_root = pathlib.Path(args.repo_root).resolve()
@@ -417,6 +494,10 @@ def main(argv: list[str] | None = None) -> int:
             for suite_path, declared in verify_ocaml_suites(repo_root, paths):
                 status = "OK" if declared else "UNDECLARED"
                 print(f"{suite_path}\t{status}")
+            return 0
+
+        if args.cmd == "needs-sandbox":
+            print("true" if suites_need_sandbox(repo_root, args.suites) else "false")
             return 0
     except StanzaError as exc:
         print(f"targeted_suites: {exc}", file=sys.stderr)

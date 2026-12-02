@@ -96,6 +96,23 @@ jobs:
         with:
           ref: ${{ inputs.candidate_sha || github.sha }}
 
+      - name: Detect sandbox requirement for minimal suites
+        id: minimal_sandbox
+        if: inputs.minimal
+        env:
+          TARGET_SUITES: ${{ inputs.suite }}
+        run: |
+          set -euo pipefail
+          # Leader CI can test a candidate older than this workflow. Run the
+          # workflow's detector against the candidate's suite declarations.
+          if ! git cat-file -e "${GITHUB_WORKFLOW_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "${GITHUB_WORKFLOW_SHA}"
+          fi
+          needs_sandbox="$(git show "${GITHUB_WORKFLOW_SHA}:scripts/ci/targeted_suites.py" \
+            | python3 - needs-sandbox --repo-root . --suites="${TARGET_SUITES}")"
+          echo "needs_sandbox=${needs_sandbox}" >> "${GITHUB_OUTPUT}"
+          echo "[minimal] needs_sandbox=${needs_sandbox}"
+
       # The targeted runner and its prebuild reader decide which suites the Test
       # step below builds and what a failed preparation means. Their boundary
       # suite stubs opam and timeout, builds nothing and takes a few seconds,
@@ -199,16 +216,17 @@ jobs:
           arch: amd64
 
       # Full suites already selected a Buildx builder while preparing the shim.
-      # Targeted non-minimal suites also need one for the sandbox image cache.
+      # Targeted non-minimal suites and minimal suites that require the Keeper
+      # sandbox image also need one for the sandbox image cache.
       - name: Set up image cache for targeted suites
-        if: inputs.minimal == false && inputs.suite != ''
+        if: (inputs.minimal == false && inputs.suite != '') || (inputs.minimal && steps.minimal_sandbox.outputs.needs_sandbox == 'true')
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       # The release lane exercises the embedded recipe through the shipped CLI.
       # Behavior only needs the same checked-in image; preparing it must not
       # force a separate server build before Dune schedules the full suite.
       - name: Prepare Keeper sandbox image
-        if: inputs.minimal == false
+        if: inputs.minimal == false || steps.minimal_sandbox.outputs.needs_sandbox == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
           DOCKER_BUILD_SUMMARY: 'false'
@@ -227,7 +245,7 @@ jobs:
       # have filled the runner root (#45218), so drop the builder cache and
       # record the disk before the suite starts.
       - name: Drop the image build cache the suite never reads
-        if: inputs.minimal == false
+        if: inputs.minimal == false || steps.minimal_sandbox.outputs.needs_sandbox == 'true'
         run: |
           docker builder prune --all --force
           df -h /
@@ -269,6 +287,7 @@ jobs:
           # The targeted path, from the dispatch inputs; both are empty on
           # a dispatch that names no suite.
           MINIMAL_CHECK: ${{ inputs.minimal }}
+          MINIMAL_NEEDS_SANDBOX: ${{ steps.minimal_sandbox.outputs.needs_sandbox }}
           TARGET_SUITES: ${{ inputs.suite }}
           TARGET_EIO_BACKEND: ${{ inputs.eio_backend }}
           # One suite's budget on the targeted path, where none of the
@@ -292,7 +311,7 @@ jobs:
         # is what masc_test_deps reads to find config/ and prompts/ inside _build.
         run: |
           set -euo pipefail
-          if [ "${MINIMAL_CHECK}" != true ]; then
+          if [ "${MINIMAL_CHECK}" != true ] || [ "${MINIMAL_NEEDS_SANDBOX:-false}" = true ]; then
             # Building the image is half of what a sandboxed suite needs. A
             # fixture whose keeper runs a command starts a persistent
             # container through the turn sandbox factory, and

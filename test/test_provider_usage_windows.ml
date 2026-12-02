@@ -771,7 +771,16 @@ let test_codex_credit_retraction_across_sources () =
     | Usage.Reported_no_windows _ -> true
     | Usage.Reported _ | Usage.Not_reported_since_start -> false
   in
+  Usage.record ~scope ~observed_at:99.0 disabled_update;
+  Usage.record ~scope ~observed_at:98.0 finite_read;
+  (match Usage.state ~scope with
+   | Usage.Not_reported_since_start | Usage.Reported_no_windows _ -> ()
+   | Usage.Reported _ -> fail "an older read restored credit after the first retraction");
   Usage.record ~scope ~observed_at:100.0 finite_read;
+  (match Usage.state ~scope with
+   | Usage.Reported _ -> ()
+   | Usage.Not_reported_since_start | Usage.Reported_no_windows _ ->
+     fail "a newer read did not restore credit");
   Usage.record ~scope ~observed_at:101.0 disabled_update;
   check bool "a read balance retracts on a disabled update" true (no_credit ());
   Usage.record ~scope ~observed_at:102.0 finite_update;

@@ -111,10 +111,12 @@ let apply_report ~observed_at (report : report) observations =
                observations.windows
                (Window_map.empty, false)
            in
-           (* A sparse update that carries only retractions and matches no held
-              live window is a no-op, so untouched scopes stay
-              [Not_reported_since_start] and emit no spurious usage event. *)
-           if (not removed_any) && List.for_all is_retraction reported_windows
+           (* A standalone Claude overage retraction has no effect without a
+              live overage window. Codex persists the retraction even on an empty
+              scope so a delayed balance cannot restore older credit. *)
+           if report.source = Claude_code_rate_limit_event
+              && not removed_any
+              && List.for_all is_retraction reported_windows
            then true, observations
            else (
              let retracted_at =

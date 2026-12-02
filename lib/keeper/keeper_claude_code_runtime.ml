@@ -200,10 +200,10 @@ let model_input_projection_for_capacity ~input_source
             let target_capacity_bytes =
               if capacity_bytes = unbounded_model_input_capacity_bytes
               then
-                Keeper_turn_driver_try_provider.default_context_overflow_shrink_capacity
+                Keeper_context_overflow.default_shrink_capacity
                   ~capacity:(Runtime_model_input_tail_window.measured_bytes measured)
               else
-                Keeper_turn_driver_try_provider.default_context_overflow_shrink_capacity
+                Keeper_context_overflow.default_shrink_capacity
                   ~capacity:capacity_bytes
             in
             observed_next_shrink_capacity_bytes :=
@@ -222,7 +222,7 @@ let model_input_projection_for_capacity ~input_source
            into [Restart_fresh] instead of aborting. *)
         observed_next_shrink_capacity_bytes :=
           Some
-            (Keeper_turn_driver_try_provider.default_context_overflow_shrink_capacity
+            (Keeper_context_overflow.default_shrink_capacity
                ~capacity:capacity_bytes);
         observed_floor_capacity_bytes := None
     in
@@ -2180,7 +2180,7 @@ let run ?(on_guidance_prepared = fun () -> Ok ()) ~input_source ~media_store ?ar
     (fun ~result_scope
          { Keeper_official_client_attempt.on_session_settled; on_results_ready;
            on_failed_execution; effect_cell } ->
-      Keeper_turn_driver_try_provider.context_overflow_shrink_sequence
+      Keeper_context_overflow.retry
         ~on_memory_capacity_refusal
         ~on_memory_retry:(fun () ->
           resolve_input_rejected_for_shrink_retry ~base_path ~keeper_name ~runtime_id ())

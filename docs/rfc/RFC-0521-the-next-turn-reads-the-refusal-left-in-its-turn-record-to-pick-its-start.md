@@ -127,7 +127,7 @@ masc 는 이 400 을 `Unknown_invalid_request` 로 읽는다. 문장을 읽어 �
 ### 1.6 거절이 남기는 것
 
 - 거절된 범위를 typed 로 적는 칸은 있다(`Turn_record.refused_model_input`). 거절 사유의 생성자는 `Model_error_not_retryable` 하나다. 칸은 턴 기록마다 하나다.
-- `refused_model_input` 은 공식 클라이언트 갈래 넷이 채운다. 갈래마다 `Keeper_turn_driver_try_provider.is_size_refusal` 인 거절에서 `record_refused_model_input` 을 부른다(`keeper_turn_driver.ml`). 이 기록은 그 시도가 클라이언트에 씨앗을 넘겼을 때만 남는다. 이어 간 세션은 씨앗을 넘기지 않아서 범위를 남기지 않는다. Agent Core 갈래는 부르지 않는다. 턴 기록은 마지막에 남은 거절 하나를 담는다(`keeper_agent_run.ml` 의 `refused_model_input_ref`).
+- `refused_model_input` 은 공식 클라이언트 갈래 넷이 채운다. 갈래마다 `Keeper_context_overflow.is_size_refusal` 인 거절에서 `record_refused_model_input` 을 부른다(`keeper_turn_driver.ml`). 이 기록은 그 시도가 클라이언트에 씨앗을 넘겼을 때만 남는다. 이어 간 세션은 씨앗을 넘기지 않아서 범위를 남기지 않는다. Agent Core 갈래는 부르지 않는다. 턴 기록은 마지막에 남은 거절 하나를 담는다(`keeper_agent_run.ml` 의 `refused_model_input_ref`).
 - 읽는 쪽도 공식 클라이언트 host 하나다(`Keeper_official_client_host` 의 `carried_start_range_on_source`). Agent Core 조립은 씨앗 읽기 결과에서 `seed` 만 읽는다.
 - 읽는 쪽의 scan(`Keeper_carried_front.scan_refusal`)은 그 런타임의 기록만 새것부터 읽는다. 다른 런타임의 응답은 이 런타임의 거절에 답하지 않는다(#54733). 그 런타임의 응답이 있는 기록을 만나면 그 기록의 거절도 답한 것으로 본다. 공식 클라이언트 갈래는 새 세션 씨앗의 거절만 적는다. 그래서 그 기록에서는 같은 기록의 응답이 늘 거절 뒤다. Agent Core 는 응답마다 응답 칸을 덮어쓴다(`keeper_agent_run.ml` 의 `response_observed_model_input_ref`).
 - 실패한 턴의 `model_input_window` 는 시도한 마지막 범위다(`Turn_record.model_input_window`). 응답 관측이 없으면 끊긴 연결과 모양이 같다. Agent Core 턴에는 거절이라는 표시가 없다.
@@ -282,7 +282,7 @@ C 의 걸음 가운데 같은 시작점에서 바꿔 보내는 것은 후보 0 �
   - HTTP 레인은 401·402·403·404·429 와 한도 신호가 있는 400·422 를 다른 생성자로 나눈다(`Retry.classify_error`). 남은 `Unknown_invalid_request` 의 원인을 사용 창으로 가를 typed 근거가 없다.
   - 거절 뒤에 읽은 사용 창은 그 거절의 원인을 말하지 않는다.
   - 읽는 시각에 `~now` 로 묻는 값을 쓰면 같은 기록이 시각에 따라 다른 시작점을 낸다. 규칙 2 가 기대는 「턴 기록은 파일이므로 다시 띄워도 같은 값을 읽는다」(RFC-librarian-lifecycle §4.10 규칙 2)가 깨진다.
-  - 공식 클라이언트 레인도 사용 창 조건을 두지 않는다. 그 레인은 `ContextOverflow` 와 `Request_body_refused_by_provider` 거절만 적는다(`keeper_turn_driver.ml` 의 `record_refused_model_input`, `Keeper_turn_driver_try_provider.is_size_refusal`). ACP 레인은 한도 거절을 RPC 경계에서 `HardQuota`·`RateLimit` 으로 받는다(`keeper_acp_runtime.ml` 의 `acp_error_to_core_error`). 그래서 한도 거절은 기록에 남지 않는다. 이 RFC 는 그 규칙을 바꾸지 않는다.
+  - 공식 클라이언트 레인도 사용 창 조건을 두지 않는다. 그 레인은 `ContextOverflow` 와 `Request_body_refused_by_provider` 거절만 적는다(`keeper_turn_driver.ml` 의 `record_refused_model_input`, `Keeper_context_overflow.is_size_refusal`). ACP 레인은 한도 거절을 RPC 경계에서 `HardQuota`·`RateLimit` 으로 받는다(`keeper_acp_runtime.ml` 의 `acp_error_to_core_error`). 그래서 한도 거절은 기록에 남지 않는다. 이 RFC 는 그 규칙을 바꾸지 않는다.
 - 모듈: `lib/types/turn_record.ml(i)`, `keeper_turn_driver_try_provider.ml(i)`, `keeper_turn_driver.ml`.
 
 #### D3. 다음 조립은 기록된 거절을 읽고 시작점을 고른다

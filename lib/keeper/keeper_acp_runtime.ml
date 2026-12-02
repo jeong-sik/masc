@@ -4241,12 +4241,12 @@ let run
          Keeper_official_client_attempt.Effect_cell.read effect_cell
          = Keeper_provider_attempt_effect.Effect_attempted
        in
-       Keeper_turn_driver_try_provider.context_overflow_shrink_sequence
+       Keeper_context_overflow.retry
          ~starting_capacity:unbounded_start_capacity_bytes
          ~shrink_capacity:(fun ~capacity ~default_capacity ->
            match !sent_start_bytes with
            | Some sent when sent < capacity ->
-             Keeper_turn_driver_try_provider.default_context_overflow_shrink_capacity
+             Keeper_context_overflow.default_shrink_capacity
                ~capacity:sent
            | Some _ | None -> default_capacity)
          ~same_run_retry_authorized:(fun () ->

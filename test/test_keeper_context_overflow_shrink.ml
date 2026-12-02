@@ -1,8 +1,8 @@
 (** Tests for #27320 — context-overflow feedback shrink on the
     official-client lanes.
 
-    {!Keeper_turn_driver_try_provider.context_overflow_shrink_sequence} is
-    the pure same-runtime retry policy. The suite injects a fake [attempt]
+    {!Keeper_context_overflow.retry} implements
+    the same-runtime retry policy. The suite injects a fake [attempt]
     callback so the halving sequence, the walk to the floor, the
     same-run-retry-authority gate, and the "only a typed overflow retries"
     rule are verified without an Eio-backed provider.
@@ -15,7 +15,7 @@
     covered in [test_keeper_carried_range_eviction.ml]. Current-turn tool-result
     demotion is covered in [test_keeper_model_input_demotion.ml]. *)
 
-module Try_provider = Masc.Keeper_turn_driver_try_provider
+module Overflow = Masc.Keeper_context_overflow
 
 open Alcotest
 
@@ -49,7 +49,7 @@ let test_halves_capacity_on_repeated_overflow_until_success () =
   in
   let shrink_events = ref [] in
   let result =
-    Try_provider.context_overflow_shrink_sequence
+    Overflow.retry
       ~starting_capacity:1024
       ~same_run_retry_authorized:always_authorized
       ~shrink_admits_history:always_admits_history
@@ -81,7 +81,7 @@ let test_walks_until_no_smaller_view_is_named () =
   let smallest_view = 16 in
   let shrink_count = ref 0 in
   let result =
-    Try_provider.context_overflow_shrink_sequence
+    Overflow.retry
       ~starting_capacity:1024
       ~same_run_retry_authorized:always_authorized
       ~shrink_capacity:(fun ~capacity ~default_capacity ->
@@ -111,7 +111,7 @@ let test_non_overflow_error_never_shrinks () =
     Error (network_error ())
   in
   let result =
-    Try_provider.context_overflow_shrink_sequence
+    Overflow.retry
       ~on_memory_capacity_refusal:(fun ~refusal:_ -> fail "unauthorized memory reprojection")
       ~starting_capacity:1024
       ~same_run_retry_authorized:always_authorized
@@ -140,7 +140,7 @@ let test_checkpoint_boundary_blocks_shrink_even_on_overflow () =
     Error (context_overflow ())
   in
   let result =
-    Try_provider.context_overflow_shrink_sequence
+    Overflow.retry
       ~on_memory_capacity_refusal:(fun ~refusal:_ -> fail "unauthorized memory reprojection")
       ~starting_capacity:1024
       ~same_run_retry_authorized:(fun () -> false)
@@ -165,7 +165,7 @@ let test_custom_shrink_replaces_only_the_exceptional_start () =
   in
   let sentinel = max_int in
   let result =
-    Try_provider.context_overflow_shrink_sequence
+    Overflow.retry
       ~starting_capacity:sentinel
       ~same_run_retry_authorized:always_authorized
       ~shrink_capacity:(fun ~capacity ~default_capacity ->
@@ -188,7 +188,7 @@ let test_non_decreasing_custom_shrink_does_not_repeat_provider_attempt () =
   let attempted_capacities = ref [] in
   let shrink_events = ref 0 in
   let result =
-    Try_provider.context_overflow_shrink_sequence
+    Overflow.retry
       ~starting_capacity:400
       ~same_run_retry_authorized:always_authorized
       ~shrink_capacity:(fun ~capacity ~default_capacity:_ ->
@@ -217,7 +217,7 @@ let test_non_decreasing_custom_shrink_does_not_repeat_provider_attempt () =
 let test_the_floor_is_the_last_view () =
   let attempted_capacities = ref [] in
   let result =
-    Try_provider.context_overflow_shrink_sequence
+    Overflow.retry
       ~starting_capacity:1024
       ~same_run_retry_authorized:always_authorized
       ~final_shrink_capacity:(fun ~capacity:_ -> Some 17)
@@ -252,7 +252,7 @@ let test_a_reserve_larger_than_the_next_capacity_stops_the_shrink () =
   let attempted_capacities = ref [] in
   let shrink_count = ref 0 in
   let result =
-    Try_provider.context_overflow_shrink_sequence
+    Overflow.retry
       ~starting_capacity:524_288
       ~same_run_retry_authorized:always_authorized
       ~shrink_admits_history:(fun ~capacity -> reserve_bytes < capacity)
@@ -278,7 +278,7 @@ let test_a_reserve_larger_than_the_next_capacity_stops_the_shrink () =
 let test_the_shrink_stops_at_the_first_inadmissible_step () =
   let attempted_capacities = ref [] in
   let result =
-    Try_provider.context_overflow_shrink_sequence
+    Overflow.retry
       ~starting_capacity:1024
       ~same_run_retry_authorized:always_authorized
       ~shrink_admits_history:(fun ~capacity -> capacity >= 512)
@@ -314,7 +314,7 @@ let test_body_refusal_shrinks_until_success () =
     if capacity <= 256 then Ok "done" else Error (request_body_refused ())
   in
   let result =
-    Try_provider.context_overflow_shrink_sequence
+    Overflow.retry
       ~starting_capacity:1024
       ~same_run_retry_authorized:always_authorized
       ~shrink_admits_history:always_admits_history
@@ -336,7 +336,7 @@ let test_body_refusal_after_effect_never_shrinks () =
     Error (request_body_refused ())
   in
   let result =
-    Try_provider.context_overflow_shrink_sequence
+    Overflow.retry
       ~starting_capacity:1024
       ~same_run_retry_authorized:(fun () -> false)
       ~shrink_admits_history:always_admits_history
@@ -360,7 +360,7 @@ let test_memory_reprojection_retries_without_shrinking_history () =
   let capacities = ref [] in
   let reset = ref false in
   let refusal = context_overflow () in
-  let result = Try_provider.context_overflow_shrink_sequence
+  let result = Overflow.retry
       ~starting_capacity:1024 ~same_run_retry_authorized:always_authorized
       ~on_memory_capacity_refusal:(fun ~refusal:observed ->
         check bool "reprojection receives the exact typed refusal" true (observed = refusal);
@@ -383,7 +383,7 @@ let test_unchanged_memory_needs_a_real_history_target () =
     let capacities = ref [] in
     let callbacks = ref 0 in
     let refusal = context_overflow () in
-    let result = Try_provider.context_overflow_shrink_sequence
+    let result = Overflow.retry
         ~starting_capacity:1024 ~same_run_retry_authorized:always_authorized
         ~on_memory_capacity_refusal:(fun ~refusal:_ ->
           incr callbacks;
@@ -410,7 +410,7 @@ let test_unchanged_memory_needs_a_real_history_target () =
 let test_memory_receipt_failure_stops_retry_with_original_refusal () =
   let attempts = ref 0 in
   let refusal = context_overflow () in
-  let result = Try_provider.context_overflow_shrink_sequence
+  let result = Overflow.retry
       ~starting_capacity:1024 ~same_run_retry_authorized:always_authorized
       ~on_memory_capacity_refusal:(fun ~refusal:_ -> Error "receipt persistence failed")
       ~on_memory_retry:(fun () -> fail "unpersisted selection cannot reset recovery")

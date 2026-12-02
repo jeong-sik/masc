@@ -64,7 +64,7 @@ host 의 모듈 주석은 어댑터가 도구 기록을 wire 로 옮기기만 �
 - MASC 도구에 들어가는 길은 넷 다 `Keeper_official_client_attempt.fence_effect_capable_call` 을 지난다.
 - 시도마다 switch 와 lifecycle event 는 `Keeper_official_client_attempt.run` 이 연다.
 - Codex 만 `outcome` 에 `successful_tool_completion` 을 붙인 `attempt_outcome` 을 돌려준다.
-- 크기 거절 뒤 씨앗을 줄이는 규칙은 넷이 같이 쓴다(`Keeper_turn_driver_try_provider.context_overflow_shrink_sequence`). 줄이는 폭과 재시도 허락은 어댑터가 준다.
+- 크기 거절 뒤 씨앗을 줄이는 규칙은 넷이 같이 쓴다(`Keeper_context_overflow.retry`). 줄이는 폭과 재시도 허락은 어댑터가 준다.
 - 크기: 어댑터 Codex 2517줄, Claude Code 2179줄, Antigravity 2073줄, ACP 3949줄이다. host 는 2624줄(`.mli` 1015줄)이다.
 
 ### 1.3 turn driver 갈래 넷

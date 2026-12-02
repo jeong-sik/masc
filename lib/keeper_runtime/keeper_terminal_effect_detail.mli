@@ -1,6 +1,6 @@
 (** What failed when a terminal tool effect failed.
 
-    Each constructor names one producer's failure. Leaf strings are messages
+    The active cases name their producer's failure. Leaf strings are messages
     for people (a tool's own message, agent-core's detail); no code reads them
     to decide anything.
 
@@ -19,7 +19,12 @@ type recovery_rejection =
   | Recovery_submission_invalid
   | Recovery_projection_rejected
 
+(** A composition failure previously recorded in a receipt or deferred lane.
+    Only the wire decoder can construct its contents. *)
+type recorded_composition
+
 type t =
+  | Recorded_composition of recorded_composition
   | Tool_failed of
       { internal_tool_name : string
       ; message : string

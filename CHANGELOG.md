@@ -34,6 +34,7 @@
 - Run the Claude Code and Codex tool-response fixtures once per full test suite while keeping the focused response delivery aliases. (#56550)
 - Run each Keeper cadence, sandbox ownership and agent lifecycle round-trip case once in its test executable. (#56552)
 - Keep the next retry capacity and its floor together for every Claude Code and Antigravity Keeper attempt, using the same transmitted history measurement. (#56553)
+- **Keeper**: Told Keepers in the prompts that they end the turn when only a wait remains and that the completion notice arrives as a new turn. One sentence was added to two lines of `keeper.md` and to the autonomous wake text, which grows from 398 B to 561 B (limit 2048 B). An operator-set `autonomous.wake_prompt` keeps its own text (#56569).
 
 ### Removed
 
@@ -66,6 +67,8 @@
 - A `runtime.toml` with a table or a key written twice, an integer out of range, or a table nested under a name that is also an array of tables reads as an unreadable `[share]` table. The shared routes answer 503 `share_config_invalid` and `GET /api/v1/share/preview` answers `table: unreadable`, where both answered 500. (#56558)
 - **Skills**: `browser-lanes` no longer tells a Keeper to call `keeper_compose_<name>` tools, to load them with `keeper_tool_search`, or to declare a `toml composition` Skill block. The binary has none of these. Following a same-tab link is described as `BrowserInteract action=follow_link` followed by `BrowserRead`, and the first read passes the receipt's `navigationSource` together with `expectedUrl`. The reference file `references/composition.md` is renamed to `references/observed-regions-link-follow-and-tab-activation.md` (#56564).
 - `/health` no longer reports an installed Dashboard as `ok` after its files break: the reading follows the release receipt and executable, and a cached response is not reused once the reading changes (#56565).
+- `scripts/remote-ssh/build-shim.sh` no longer prepares a new 3 GB exec shim builder image for every release version bump. The image installs dune, yojson, base64 and uuidm at the versions `masc.opam.locked` pins and is keyed on those versions, the compiler and the recipe instead of the whole `dune-project` (#56574).
+- `scripts/install-local-build.sh` refuses a checkout that moved since `main_eio.exe` was built before it runs Docker for the guest exec shim, instead of refusing the built shim after the image and shim builds. The refusal gives the `--from origin/main` command with the operator's other options (#56575).
 
 ### Performance
 
@@ -82,6 +85,9 @@
 - Add the first MASC core Rocq proof suite (`proofs/goal_phase/GoalPhaseLaws.v`, 12 axiom-free theorems) with `proofs/verify.sh`, exclude `proofs/` from Dune discovery, and commit the verified OCaml extraction at `lib/goal/goal_phase_laws.{ml,mli}` (#56555).
 - Delegate `Goal_phase` pure lifecycle enumerations, projections, and transition decisions in `lib/goal/goal_phase.ml` to the Rocq-extracted `Goal_phase_laws` module and expand `test/test_goal_phase_all.ml` to cover the full 11x10 transition matrix, `offers_public_action`, and `criterion_changed` (#56556).
 - Add a path-filtered Rocq proof and OCaml extraction parity workflow (`.github/workflows/rocq-proofs.yml`) that verifies `proofs/verify.sh` in CI and fails closed if `proofs/verify.sh` is missing while proof or extracted `*_laws.{ml,mli}` files exist (#56560).
+- Add the second MASC core Rocq proof suite (`proofs/task_lifecycle/TaskLifecycleLaws.v`, 12 axiom-free theorems) to `proofs/verify.sh`, register `workspace_task_lifecycle_laws` in `lib/workspace/dune`, and commit the verified OCaml extraction at `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` (#56570).
+- Delegate `Workspace_task_lifecycle` claim resolution, agent transitions, operator cancel, verdict validation, and rejection focus in `lib/workspace/workspace_task_lifecycle.ml` to the Rocq-extracted `Workspace_task_lifecycle_laws` module and add an exhaustive 72-case (6x6x2) transition and `valid_next_actions` matrix test in `test/test_workspace_task_lifecycle.ml` (#56571).
+- Exclude `proofs/` from `NOT_BUILD_INPUTS` in `scripts/ci/pr_source_changes.py` now that root `dune` ignores `proofs/` on `main`, so proof-only PRs run `.github/workflows/rocq-proofs.yml` without triggering unrelated OCaml `type-check`, while extracted `lib/**/*_laws.{ml,mli}` edits still trigger `type-check` (#56573).
 
 ## [0.83.25] - 2026-12-02
 

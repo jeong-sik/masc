@@ -33,11 +33,21 @@ let hides argv =
 
 let test_recognises_the_costume () =
   shows [ "sh"; "-c"; "echo hi" ] "echo hi";
-  (* the path is stripped: /bin/bash and bash are the same shell *)
-  shows [ "/bin/bash"; "-c"; "echo hi" ] "echo hi";
   (* bundled flags reach for the same thing *)
   shows [ "bash"; "-ec"; "echo hi" ] "echo hi";
-  shows [ "zsh"; "-lc"; "echo hi" ] "echo hi"
+  shows [ "zsh"; "-lc"; "echo hi" ] "echo hi";
+  (* the shell keeps reading options after [-c]: the script is the first
+     operand, not the word that follows the flag *)
+  shows [ "sh"; "-c"; "-x"; "echo hi" ] "echo hi";
+  shows [ "sh"; "-c"; "--"; "echo hi" ] "echo hi";
+  (* [-o] takes the next word as an option name *)
+  shows [ "bash"; "-o"; "pipefail"; "-c"; "echo hi" ] "echo hi";
+  shows [ "bash"; "-euo"; "pipefail"; "-c"; "echo hi" ] "echo hi";
+  shows [ "bash"; "-co"; "errexit"; "echo hi" ] "echo hi";
+  shows [ "bash"; "--login"; "-c"; "echo hi" ] "echo hi";
+  (* what follows the script is its $0 and its arguments *)
+  shows [ "sh"; "-c"; "echo hi"; "-x" ] "echo hi";
+  shows [ "ksh"; "-c"; "echo hi" ] "echo hi"
 ;;
 
 let test_leaves_everything_else_alone () =
@@ -49,8 +59,199 @@ let test_leaves_everything_else_alone () =
   hides [ "sh"; "script.sh" ];
   (* not a shell, even though it took a -c flag *)
   hides [ "gcc"; "-c"; "main.c" ];
+  (* a shell name behind a directory is whatever file sits at that path *)
+  hides [ "/bin/bash"; "-c"; "echo hi" ];
+  hides [ "./bash"; "-c"; "echo hi" ];
   (* -- ends option parsing, so this -c is an argument *)
-  hides [ "sh"; "--"; "-c"; "echo hi" ]
+  hides [ "sh"; "--"; "-c"; "echo hi" ];
+  (* an option outside the table that takes a value: the word after it is
+     that value, and the shell runs the script behind the [-c]. Reading past
+     such an option would have to know every option of every shell. *)
+  hides [ "bash"; "--rcfile"; "ls"; "-c"; "echo hi" ];
+  hides [ "bash"; "--init-file"; "ls"; "-c"; "echo hi" ];
+  hides [ "bash"; "-O"; "extglob"; "-c"; "echo hi" ];
+  hides [ "zsh"; "--emulate"; "sh"; "-c"; "echo hi" ];
+  (* given [-oc A B], ksh runs A, bash and dash run B *)
+  hides [ "ksh"; "-oc"; "echo hi"; "echo there" ];
+  (* an option outside the table may change how the script's words are read *)
+  hides [ "bash"; "-o"; "keyword"; "-c"; "echo hi" ];
+  hides [ "bash"; "-k"; "-c"; "echo hi" ];
+  hides [ "ksh"; "-k"; "-c"; "echo hi" ];
+  (* under -s dash runs the script and then standard input *)
+  hides [ "dash"; "-s"; "-c"; "echo hi" ];
+  (* -n checks the script and runs nothing *)
+  hides [ "sh"; "-n"; "-c"; "echo hi" ]
+;;
+
+module Invocation = Masc_exec.Shell_invocation
+
+let reading_name = function
+  | Invocation.Not_a_shell -> "not a shell"
+  | Invocation.Script { script; shell } -> Printf.sprintf "%s runs %S" shell script
+  | Invocation.Shell (Invocation.Command_string script) ->
+    Printf.sprintf "a shell, command string %S" script
+  | Invocation.Shell (Invocation.Command_line { operand; behind }) ->
+    Printf.sprintf "a shell, command line %S with %d behind" operand (List.length (Invocation.arguments behind))
+  | Invocation.Shell (Invocation.Command_string_among args) ->
+    Printf.sprintf "a shell, command string among %d" (List.length (Invocation.arguments args))
+  | Invocation.Shell (Invocation.Command_string_among_or_line { shell; args; operand; behind }) ->
+    Printf.sprintf
+      "a shell called %s, command string among %d, or command line %S with %d behind"
+      (match shell with
+       | Invocation.Sh -> "sh"
+       | Invocation.Bash -> "bash"
+       | Invocation.Zsh -> "zsh"
+       | Invocation.Dash -> "dash"
+       | Invocation.Ksh -> "ksh")
+      (List.length (Invocation.arguments args))
+      operand
+      (List.length (Invocation.arguments behind))
+  | Invocation.Shell Invocation.No_text -> "a shell, no text"
+;;
+
+let reads label expected reading = Alcotest.(check string) label expected (reading_name reading)
+
+let test_reading_of_a_shell_that_is_no_script () =
+  reads "a program" "not a shell" (Invocation.of_argv [ "gcc"; "-c"; "main.c" ]);
+  reads
+    "a shell running a file: the line ksh would run"
+    {|a shell, command line "build.sh" with 0 behind|}
+    (Invocation.of_argv [ "bash"; "build.sh" ]);
+  reads
+    "an argument whose text is not known, in front of the script"
+    "a shell, command string among 3"
+    (Invocation.read ~program:"sh" ~text:Fun.id ~handed:Invocation.no_words [ None; Some "-c"; Some "echo hi" ]);
+  reads
+    "an argument behind -c whose text is not known: an option or the script"
+    "a shell, command string among 2"
+    (Invocation.read ~program:"sh" ~text:Fun.id ~handed:Invocation.no_words [ Some "-c"; None ]);
+  reads
+    "an option name outside the table in front of the command string"
+    "a shell, command string among 4"
+    (Invocation.of_argv [ "bash"; "-o"; "posix"; "-c"; "echo hi" ]);
+  reads
+    "an option outside the table and no -c: the line ksh would run"
+    {|a shell, command line "build.sh" with 1 behind|}
+    (Invocation.of_argv [ "bash"; "-n"; "build.sh"; "cd /etc" ]);
+  reads
+    "+c is a command string to sh"
+    "a shell, command string among 2"
+    (Invocation.of_argv [ "sh"; "+c"; "echo hi" ]);
+  reads
+    "+c and two arguments: a command string to sh, a line to ksh"
+    {|a shell called sh, command string among 3, or command line "rm -rf" with 1 behind|}
+    (Invocation.of_argv [ "sh"; "+c"; "rm -rf"; "/etc/x" ]);
+  reads
+    "the same behind a directory"
+    {|a shell called sh, command string among 3, or command line "rm -rf" with 1 behind|}
+    (Invocation.of_argv [ "/bin/sh"; "+c"; "rm -rf"; "/etc/x" ]);
+  reads
+    "the candidate may stand behind the operand"
+    {|a shell called bash, command string among 4, or command line "rm -rf" with 2 behind|}
+    (Invocation.of_argv [ "./bash"; "-k"; "rm -rf"; "/etc/x"; "-cx" ]);
+  reads
+    "an option of one shell that takes a value: ksh takes the value as the operand"
+    {|a shell called bash, command string among 4, or command line "extglob" with 2 behind|}
+    (Invocation.of_argv [ "bash"; "-O"; "extglob"; "-c"; "echo hi" ]);
+  reads
+    "no argument that may be -c: the line alone"
+    {|a shell, command line "rm -rf" with 1 behind|}
+    (Invocation.of_argv [ "bash"; "-k"; "rm -rf"; "/etc/x" ]);
+  reads
+    "a shell name behind a directory"
+    {|a shell, command string "echo hi"|}
+    (Invocation.of_argv [ "/bin/sh"; "-c"; "echo hi" ]);
+  Alcotest.(check bool) "a bare name" true (Invocation.is_shell_name "zsh");
+  Alcotest.(check bool) "a name behind a directory" false (Invocation.is_shell_name "/bin/zsh");
+  reads
+    "arguments behind the script may be anything"
+    {|sh runs "echo hi"|}
+    (Invocation.read ~program:"sh" ~text:Fun.id ~handed:Invocation.no_words [ Some "-c"; Some "echo hi"; None ])
+;;
+
+(* ksh 93u+ on its own option letters. *)
+let test_reading_of_ksh () =
+  let ksh label expected args = reads label expected (Invocation.of_argv ("ksh" :: args)) in
+  let line = {|a shell, command line "rm -rf" with 1 behind|} in
+  ksh "an operand" line [ "rm -rf"; "/etc/x" ];
+  ksh "behind a plain letter" line [ "-x"; "rm -rf"; "/etc/x" ];
+  ksh "behind a letter outside the table" line [ "-k"; "rm -rf"; "/etc/x" ];
+  ksh "-o takes the next argument" line [ "-o"; "markdirs"; "rm -rf"; "/etc/x" ];
+  (* An option outside the table and an argument that may be -c: the file
+     may be one of the other four, which run one argument as a command
+     string. *)
+  let line_or_among = {|a shell called ksh, command string among 3, or command line "rm -rf" with 1 behind|} in
+  ksh "-o takes the rest of its cluster" line_or_among [ "-oxtrace"; "rm -rf"; "/etc/x" ];
+  ksh "o in the middle takes the rest of the cluster" line_or_among [ "-oc"; "rm -rf"; "/etc/x" ];
+  ksh "-T takes the next argument" line [ "-T"; "0"; "rm -rf"; "/etc/x" ];
+  ksh "-R takes the next argument" line [ "-R"; "names"; "rm -rf"; "/etc/x" ];
+  ksh "+c is no command string to ksh" line_or_among [ "+c"; "rm -rf"; "/etc/x" ];
+  ksh "a long option takes no argument" line [ "--errexit"; "rm -rf"; "/etc/x" ];
+  ksh "behind --" line [ "--"; "rm -rf"; "/etc/x" ];
+  ksh
+    "a lone + ends the options"
+    {|a shell called ksh, command string among 3, or command line "-c" with 1 behind|}
+    [ "+"; "-c"; "echo hi" ];
+  (* Where ksh itself runs a command string, it is one of the arguments. *)
+  ksh "-c behind a letter outside the table" "a shell, command string among 4" [ "-k"; "-c"; "echo hi"; "x" ];
+  ksh "-c in one cluster with it" "a shell, command string among 3" [ "-kc"; "echo hi"; "x" ];
+  ksh "-s reads standard input" "a shell, no text" [ "-s"; "rm -rf"; "/etc/x" ];
+  ksh "-s gives way to -c" "a shell, command string among 3" [ "-s"; "-c"; "echo hi" ];
+  ksh "no operand" "a shell, no text" [ "-x" ];
+  reads
+    "a word whose text is not known, where ksh reads options"
+    "a shell, command string among 3"
+    (Invocation.read ~program:"ksh" ~text:Fun.id ~handed:Invocation.no_words [ None; Some "rm -rf"; Some "/etc/x" ]);
+  reads
+    "an operand whose text is not known"
+    "a shell, command string among 3"
+    (Invocation.read ~program:"ksh" ~text:Fun.id ~handed:Invocation.no_words [ Some "-x"; None; Some "rm -rf /etc/x" ]);
+  reads
+    "the value of -o need not be known, and may be -c to another shell"
+    {|a shell called ksh, command string among 4, or command line "rm -rf" with 1 behind|}
+    (Invocation.read ~program:"ksh" ~text:Fun.id ~handed:Invocation.no_words [ Some "-o"; None; Some "rm -rf"; Some "/etc/x" ]);
+  reads
+    "ksh behind a directory is read the same way"
+    line
+    (Invocation.of_argv [ "/bin/ksh"; "rm -rf"; "/etc/x" ])
+;;
+
+(* The words behind an operand know, at every place, whether a word there or
+   behind it may be [-c]. A shell they are handed to reads that off the first
+   of them. *)
+let test_reading_of_handed_arguments () =
+  let handed words =
+    match Invocation.of_argv ("ksh" :: "true" :: words) with
+    | Invocation.Shell (Invocation.Command_line { behind; operand = _ }) -> behind
+    | reading -> Alcotest.failf "expected a command line, got %s" (reading_name reading)
+  in
+  let sh_z handed = Invocation.read ~program:"sh" ~text:Option.some ~handed [ "-Z" ] in
+  reads
+    "a handed argument that may be -c, behind a written option outside the table"
+    {|a shell called sh, command string among 4, or command line "a" with 2 behind|}
+    (sh_z (handed [ "a"; "mkdir x"; "-cx" ]));
+  reads
+    "no handed argument may be -c"
+    {|a shell, command line "a" with 1 behind|}
+    (sh_z (handed [ "a"; "mkdir x" ]));
+  reads
+    "the candidate is the handed operand's neighbour in front"
+    {|a shell called sh, command string among 4, or command line "a" with 1 behind|}
+    (sh_z (handed [ "+c"; "a"; "b" ]));
+  let texts_asked words =
+    let handed = handed words in
+    let asked = ref 0 in
+    let text arg =
+      incr asked;
+      Some arg
+    in
+    ignore (Invocation.read ~program:"sh" ~text ~handed [ "-Z" ]);
+    !asked
+  in
+  Alcotest.(check int)
+    "a longer tail of handed arguments asks for no more texts"
+    (texts_asked [ "a"; "b" ])
+    (texts_asked ("a" :: List.init 500 (fun _ -> "b")))
 ;;
 
 let tag_of script =
@@ -158,10 +359,10 @@ let simple bin =
 ;;
 
 let test_a_shell_by_path_is_still_a_shell () =
-  Alcotest.(check bool) "zsh" true (Costume.names_a_shell "zsh");
-  Alcotest.(check bool) "/bin/zsh" true (Costume.names_a_shell "/bin/zsh");
-  Alcotest.(check bool) "/usr/local/bin/bash" true (Costume.names_a_shell "/usr/local/bin/bash");
-  Alcotest.(check bool) "/usr/bin/git" false (Costume.names_a_shell "/usr/bin/git")
+  Alcotest.(check bool) "zsh" true (Invocation.names_a_shell "zsh");
+  Alcotest.(check bool) "/bin/zsh" true (Invocation.names_a_shell "/bin/zsh");
+  Alcotest.(check bool) "/usr/local/bin/bash" true (Invocation.names_a_shell "/usr/local/bin/bash");
+  Alcotest.(check bool) "/usr/bin/git" false (Invocation.names_a_shell "/usr/bin/git")
 ;;
 
 let test_one_lowered_stage_does_not_lower_its_sibling () =
@@ -197,6 +398,12 @@ let () =
             "leaves everything else alone"
             `Quick
             test_leaves_everything_else_alone
+        ; Alcotest.test_case
+            "reading of a shell that is no script"
+            `Quick
+            test_reading_of_a_shell_that_is_no_script
+        ; Alcotest.test_case "reading of ksh" `Quick test_reading_of_ksh
+        ; Alcotest.test_case "reading of handed arguments" `Quick test_reading_of_handed_arguments
         ] )
     ; ( "tags name the refused lexeme"
       , [ Alcotest.test_case

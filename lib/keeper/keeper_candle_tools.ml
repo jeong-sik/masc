@@ -99,18 +99,8 @@ let account_json (account : Candle_shop.account) =
 let shop result = Result.map_error (fun error -> Shop_failed error) result
 let input result = Result.map_error (fun error -> Bad_arguments error) result
 
-let optional_field ~context key decode fields =
-  match List.partition (fun (name, _) -> String.equal name key) fields with
-  | [], _ -> Ok (None, fields)
-  | [ (_, value) ], rest ->
-    (match decode value with
-     | Ok parsed -> Ok (Some parsed, rest)
-     | Error detail -> Error (context ^ ": " ^ detail))
-  | _ :: _ :: _, _ -> Error (Printf.sprintf "%s: duplicate %s" context key)
-;;
-
 let optional_string ~context key fields =
-  optional_field ~context key Candle_json.as_string fields
+  Candle_json.optional_field ~context key Candle_json.as_string fields
 ;;
 
 let as_non_negative_int = function
@@ -122,7 +112,7 @@ let as_non_negative_int = function
 ;;
 
 let optional_int ~context key fields =
-  optional_field ~context key as_non_negative_int fields
+  Candle_json.optional_field ~context key as_non_negative_int fields
 ;;
 
 let run ~operation ~base_path ~keeper_name ~keeper_names ~args =
@@ -163,6 +153,7 @@ let run ~operation ~base_path ~keeper_name ~keeper_names ~args =
     let* expected_price_milli, fields =
       input (optional_int ~context "expected_price_milli" fields)
     in
+    let* equip, fields = input (Candle_json.optional_field ~context "equip" Candle_json.as_bool fields) in
     let* () = input (Candle_json.finish ~context fields) in
     let* item =
       match Item.of_id id with
@@ -171,7 +162,8 @@ let run ~operation ~base_path ~keeper_name ~keeper_names ~args =
     in
     let* receipt =
       shop
-        (Candle_shop.purchase_with_expected_price
+        (Candle_shop.checkout
+           ~equip:(Option.value equip ~default:false)
            ~expected_price_milli
            ~now:Time_compat.now
            ~base_path
@@ -184,6 +176,7 @@ let run ~operation ~base_path ~keeper_name ~keeper_names ~args =
           ; "item", `String (Item.id receipt.item)
           ; "amount_milli", `String (string_of_int receipt.amount_milli)
           ; "purchased_at", Candle_time.to_yojson receipt.purchased_at
+          ; "equipped", `Bool receipt.equipped
           ])
   | Gift ->
     let* to_name, fields =

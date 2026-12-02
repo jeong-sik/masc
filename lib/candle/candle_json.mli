@@ -19,6 +19,16 @@ val field :
     its value. [Error] when [key] is absent, appears twice, or [decode] refuses
     the value. *)
 
+val optional_field :
+  context:string
+  -> string
+  -> (Yojson.Safe.t -> ('a, string) result)
+  -> fields
+  -> ('a option * fields, string) result
+(** Absence is [None]. Duplicate fields and invalid values are errors. *)
+
+val as_bool : Yojson.Safe.t -> (bool, string) result
+
 val finish : context:string -> fields -> (unit, string) result
 (** [Error] naming the first field nobody took. *)
 

@@ -226,25 +226,33 @@ let pricing_of_toml pricing_table =
     in
     Ok (Supply_scaled { target_per_keeper_milli; min_permille; max_permille; rounding })
 
-let shop_of_toml shop =
-  let* shop = exact_table "shop" ["prices_milli"; "pricing"] shop in
-  let* fields = match List.assoc_opt "prices_milli" shop with
-    | None -> Ok []
-    | Some prices -> exact_table "shop.prices_milli"
-        (List.map Keeper_portrait_item.id Keeper_portrait_item.all) prices in
-  let* prices =
-    let rec loop acc = function
-      | [] -> Ok (List.rev acc)
-      | item :: rest ->
-        let key = Keeper_portrait_item.id item in
-        match List.assoc_opt key fields with
-        | None -> loop acc rest
-        | Some _ ->
-          let* amount = integer "shop.prices_milli" fields key 0 max_int in
-          loop ((item, amount) :: acc) rest
+let price_table shop key catalog id =
+  let context = "shop." ^ key in
+  match List.assoc_opt key shop with
+  | None -> Ok []
+  | Some table ->
+    let* fields = exact_table context (List.map id catalog) table in
+    let rec read acc = function
+      | [] -> Ok acc
+      | entry :: rest ->
+        let key = id entry in
+        if List.mem_assoc key fields then
+          let* amount = integer context fields key 0 max_int in
+          read ((entry, amount) :: acc) rest
+        else read acc rest
     in
-    loop [] Keeper_portrait_item.all
-  in
+    read [] catalog
+
+let shop_of_toml shop =
+  let module Item = Keeper_portrait_item in
+  let* shop = exact_table "shop" ["prices_milli"; "slot_prices_milli"; "pricing"] shop in
+  let* item_prices = price_table shop "prices_milli" Item.all Item.id in
+  let* slot_prices = price_table shop "slot_prices_milli" Item.slots Item.slot_id in
+  let prices = List.filter_map (fun item ->
+    let amount = match List.assoc_opt item item_prices with
+      | Some _ as explicit -> explicit
+      | None -> List.assoc_opt (Item.slot item) slot_prices in
+    Option.map (fun price -> item, price) amount) Item.all in
   let* pricing = match List.assoc_opt "pricing" shop with
     | None -> Ok Fixed
     | Some pricing_table -> pricing_of_toml pricing_table

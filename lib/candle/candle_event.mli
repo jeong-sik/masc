@@ -3,7 +3,8 @@
     A row is a flat JSON object: ["kind"], ["at"], then the fields of that kind.
     Reading is closed: an unknown kind, an unknown or missing or repeated field,
     a field of the wrong JSON kind and a value outside its type are all errors.
-    A field with nothing to say is written as [null]; none is left out.
+    A purchase without [equipped] records ownership only. A purchase with
+    [equipped = true] also selects that item in its slot.
 
     The ledger records what happened. It does not compute. A kind is added by
     the change that first writes it, together with the readers that need it. *)
@@ -143,6 +144,7 @@ type body =
       { keeper : string
       ; item : Keeper_portrait_item.t
       ; amount_milli : int
+      ; equipped : bool
       }
   | Granted of { keeper : string; amount_milli : int; reason : string }
       (** An operator gift outside any Goal: the reason names the occasion and

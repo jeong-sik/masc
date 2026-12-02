@@ -100,7 +100,7 @@ Dashboard 의 이 조회가 받은 401 은 공통 토큰 자동 복구에 전달
 - **[사실]** Goal 에는 `owner` 하나뿐이고 기여자 기록이 없다(`goal_store.mli:33-38`, 레코드는 `:43-66`). 새 Goal 은 만든 에이전트가 owner 로 기록되고(`lib/workspace_goals.ml:324`), owner 는 만들 때만 정해진다(`goal_store.ml:796`, 갱신 경로에는 owner 를 바꾸는 줄이 없다). 지금 있는 Goal 18개는 전부 `Unknown_owner` 다.
 - **[사실]** Goal 스키마는 닫혀 있다. 모르는 필드가 있는 행은 읽히지 않는다(`goal_store.mli` 머리 주석). Goal 레코드에 Candle 필드를 넣지 않는다.
 - **[사실]** `due_date` 는 문자열이다. 기한이 있는 Goal 11개가 모두 `2026-09-23` 처럼 날짜만 적혀 있다. 기존 overdue 판정은 운영자의 로컬 날짜와 비교하고, 날짜 형식이 아니면 늦지 않은 것으로 본다(`lib/workspace_goals.ml:657-672`). TUI 에도 같은 형식의 파서와 로컬 날짜 비교가 따로 있다(`bin/masc_tui_overview_goals.ml:13-18, 96-100`). 두 파서는 `Scanf` 의 `%4d-%2d-%2d` 로 읽어서 `2026-9-3` 도 날짜로 읽는다(OCaml 5.5.1 에서 확인). overdue 알림은 owner 를 모르는 Goal 을 건너뛴다(`lib/workspace_goals.ml:694`). 그래서 지금 알림이 나간 Goal 이 0개다.
-- **[사실]** 초상화 슬롯은 `face`, `neck`, `head`, `hand`, `base` 다섯이고 각각 닫힌 variant 다(`lib/keeper_portrait/keeper_portrait_look.mli:57-70`). 아이템 생성자 23개에서 빈 값 5개를 빼면 살 수 있는 아이템은 18개다.
+- **[사실]** 초상화 슬롯은 `face`, `neck`, `head`, `hand`, `base`, `back`이다. 카탈로그는 각 슬롯 타입에서 빈 값을 제외해 구성한다(`Keeper_portrait_item.all`).
   - `Draw.render` 는 장신구를 인자로 받는다. 이름에서 장신구를 정하는 호출부는 두 곳이다(`bin/masc_tui_keeper_portrait.ml:57`, `lib/server/server_dashboard_http_keeper_portrait.ml:116`).
   - 서버의 응답 ETag 와 그림 캐시는 binary·이름·크기만으로 만든다(`lib/server/server_dashboard_http_keeper_portrait.mli:13-19`). TUI 의 그림 캐시 키도 이름과 크기다(`bin/masc_tui_keeper_portrait.ml:40-58`).
   - TUI 가 로컬 파일을 읽는 것은 로컬 base path 가 서버와 같을 때뿐이다(`bin/masc_tui.ml:10922-10925`).
@@ -285,7 +285,7 @@ Task 제목은 keeper 가 쓴 글이다. 등급 요청은 Task 를 보지 못해
 
 ### 3.5 가격표와 물가
 
-**[제안]** 아이템 가격은 `candle.toml` 의 표에 둔다. 카탈로그에 있는 아이템에 가격이 없으면 그 아이템만 `Unpriced` 가 되어 살 수 없다. Candle 은 켜진 채다. 새 아이템을 코드에 더해도 Candle 이 멈추지 않는다. 표에 카탈로그에 없는 아이템이 있으면 설정 오류라서 Candle 이 `Disabled` 상태가 된다(3.9). 살 수 있는 아이템은 지금 18개다(2장).
+**[제안]** 아이템 가격은 `candle.toml` 의 표에 둔다. 카탈로그에 있는 아이템에 가격이 없으면 그 아이템만 `Unpriced` 가 되어 살 수 없다. Candle 은 켜진 채다. 새 아이템을 코드에 더해도 Candle 이 멈추지 않는다. 표에 카탈로그에 없는 아이템이 있으면 설정 오류라서 Candle 이 `Disabled` 상태가 된다(3.9).
 
 가격은 함수 하나로 모은다.
 

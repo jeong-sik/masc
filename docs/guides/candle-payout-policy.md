@@ -25,19 +25,35 @@ Candle은 설정 폴더의 `candle.toml`을 매번 읽는다. 파일이 없으�
 
 ## 장신구 가격과 구매
 
-가격은 같은 파일의 선택 표 `[shop.prices_milli]`에 적는다. 키는
-`keeper_candle_catalog`가 반환하는 Item id이며, 값은 0 이상의 정수
-milli-Candle이다. 표나 특정 아이템의 값이 없으면 그 아이템은 `Unpriced`다.
-카탈로그에 없는 키, 음수, 실수나 문자열 가격은 Candle을 `Disabled`로 만든다.
-0을 명시한 아이템은 무료이며 한 번만 살 수 있다.
+같은 `candle.toml`의 `[shop.slot_prices_milli]`에 부위 가격을 적으면 그 부위의 새 장신구에도 적용된다.
+`[shop.prices_milli]`의 개별 아이템 가격이 부위 가격보다 우선한다. 둘 다 생략한 아이템은 살 수 없다.
+가격 단위는 milli-Candle이며 1000이 1 Candle이다. 0은 무료다. 알 수 없는 부위나 아이템, 음수, 실수, 문자열 가격이 있으면 설정 오류를 반환한다.
 
-Keeper 도구는 기본 도구 목록에 항상 포함된다.
+다음 두 표를 지급 설정에 추가하면 모든 부위에 가격이 생긴다. 예시에서 안경은 무료이고 같은 얼굴 부위의 모노클은 300 milli-Candle이다.
 
-- `keeper_candle_balance`: 필요한 반감기 정책 사실을 기록한 뒤 본인의 잔액과 구매한 Item 목록을 반환한다. 쓰기 권한과 직렬 실행을 사용한다.
-- `keeper_candle_catalog`: 동일한 Portrait Item 카탈로그의 현재 가격을 읽는다.
-- `keeper_candle_purchase`: `item` 하나를 받아 본인의 Candle로 산다.
-- `keeper_candle_equip`: `slot`과 `item`을 받아 구매한 장신구를 착용한다.
-  `item: "default"`는 해당 슬롯만 이름에서 정해진 시작 모습으로 되돌린다.
+```toml
+[shop.slot_prices_milli]
+face = 300
+neck = 400
+head = 600
+hand = 500
+base = 700
+back = 800
+
+[shop.prices_milli]
+glasses = 0
+```
+
+Keeper는 `keeper_candle_catalog`로 현재 실효 가격을 확인하고 `keeper_candle_balance`로 잔액과 보유 아이템을 읽는다.
+예를 들어 아래 인자로 `keeper_candle_purchase`를 호출하면 Keeper는 모노클을 최대 300 milli-Candle에 사서 얼굴에 착용한다.
+
+```json
+{"item":"monocle","expected_price_milli":300,"equip":true}
+```
+
+구매와 착용은 원장 한 행에 기록된다. 상한 초과, 잔액 부족, 중복 소유로 거절되면 외형과 지갑을 그대로 보존한다.
+`equip`을 생략하거나 `false`로 보내면 보관함에만 추가한다. 이미 보유한 장신구는 `keeper_candle_equip`에 `slot`과 `item`을 보내 착용한다.
+`item`에 `"default"`를 주면 해당 부위의 시작 모습을 복원한다.
 
 Keeper 턴에서는 턴의 Keeper 이름, 인증된 MCP 호출에서는 bearer credential의
 Keeper가 본인이다. 요청 인자로 구매자나 다른 지갑을 지정하지 않는다.
@@ -45,7 +61,7 @@ Keeper가 본인이다. 요청 인자로 구매자나 다른 지갑을 지정하
 
 잔액과 소유권은 원장의 명시적 `HalfLifeSet`, `Paid`, `Purchased`를 파일 순서대로 재생해 계산한다. 금전 기록 전에 최초 정책 사실이 있어야 한다. 과거 구간은 당시 반감기, 구매는 기록 당시 금액을 사용하며 현재 설정을 소급 적용하지 않는다. 현재까지의 감쇠는 계산된 소각량이며 원장에 감쇠 행을 추가하지 않는다.
 
-조회와 금전 변경은 기존 원장 CAS 안에서 설정과 시각을 다시 읽는다. 반감기가 바뀌면 정책 사실을 내구적으로 기록한 뒤 잔액을 반환하며, 구매·지급과 함께 바뀌면 같은 append로 기록한다. 정책 기록에 실패하면 잔액은 제공하지 않는다. 반복 조회·장착·다른 Keeper의 금전 이벤트는 해당 지갑의 감쇠 내림 구간을 나누지 않는다. 금전·정책 시각이나 관찰 시각이 이전 금전·정책 시각보다 이르면 거절한다.
+잔액 조회는 원장에 기록된 반감기만 적용한다. 구매 시점에 설정의 반감기가 바뀌었으면 원장 CAS 안에서 반감기 정책과 구매를 함께 기록한다. 반복 조회·장착·다른 Keeper의 금전 이벤트는 해당 지갑의 감쇠 내림 구간을 나누지 않는다. 금전·정책 시각이나 관찰 시각이 이전 금전·정책 시각보다 이르면 거절한다.
 구매는 원장 cursor가 그대로일 때만 기록하며, 다른 기록이 먼저 생기면 새
 잔액과 소유권으로 다시 판단한다. 잔액 부족이나 중복 구매는 차감 없이 거절한다.
 가격이 바뀌어도 이전 구매는 기록 당시 낸 금액으로 복원한다.
@@ -90,8 +106,7 @@ Paid 영수증에는 선택한 배분 정책과 `unallocated_milli`가 함께 �
 미발행 잔여액의 합은 설정 총액과 같다. 기록을 읽을 때는 당시 금액을 재생하며,
 현재 등급 목록이나 반올림 정책으로 과거 영수증을 다시 계산하지 않는다.
 
-아래는 형식을 보여 주는 완전한 예시다. 금액 0을 포함해 각 값은 예시 입력이며
-운영 권고나 자동 기본값이 아니다. 실제 활성화 전 운영 정책과 appraiser lane을
+아래 예시는 완료 등급에 1 Candle(1000 milli-Candle)의 보상을 설정한다. 위의 상점 가격표와 같은 파일에 둘 수 있다. 실제 활성화 전 운영 정책과 appraiser lane을
 설정하고 검증 통과·사람 확정·지급·구매 경로를 별도 실행으로 확인한다.
 
 ```toml
@@ -104,7 +119,7 @@ share_rounding = "largest_remainder"
 remainder_tie_break = "name_ascending"
 deduction_rounding = "down"
 [payout.grades_milli]
-outcome = 0
+outcome = 1000
 [payout.grade_criteria]
 outcome = "Goal의 명시된 성공 조건을 충족하는 완료 결과"
 ```

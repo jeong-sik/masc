@@ -46,12 +46,12 @@ let of_json = function
                   `Assoc (without [ "old_string"; "new_string" ] fields) )
           | (Some _ | None), (Some _ | None) -> (
               match string_field fields "content" with
+              | Some "" | None -> None
               | Some text ->
                   Some
                     ( File_text
                         { path; first_line = line_field fields "offset"; text },
-                      `Assoc (without [ "content" ] fields) )
-              | None -> None)))
+                      `Assoc (without [ "content" ] fields) ))))
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
       None
 
@@ -59,16 +59,26 @@ let of_json = function
    sit next to its rows, so they draw it the same way. *)
 let tab_as_spaces = "    "
 
-let rows ~language text =
-  let text = String.concat tab_as_spaces (String.split_on_char '\t' text) in
-  (* A file's final newline ends its last line; it does not open another. *)
-  let text =
-    if String.ends_with ~suffix:"\n" text then
-      String.sub text 0 (String.length text - 1)
-    else text
-  in
+let expand_tabs text = String.concat tab_as_spaces (String.split_on_char '\t' text)
+
+(* A file's final newline, LF or CRLF, ends its last line; it does not open
+   another. [Code_lexer.rows_of_source] reads the CRLFs before it as LF. *)
+let without_final_newline text =
+  let drop count = String.sub text 0 (String.length text - count) in
+  if String.ends_with ~suffix:"\r\n" text then drop 2
+  else if String.ends_with ~suffix:"\n" text then drop 1
+  else text
+
+let file_rows ~language text =
+  let text = without_final_newline (expand_tabs text) in
   if String.equal text "" then []
   else Code_lexer.rows_of_source ~language text
+
+(* An edit's text is a piece of a file: a newline at its end is part of the
+   change, so it shows as an empty row. *)
+let edit_rows ~language text =
+  if String.equal text "" then []
+  else Code_lexer.rows_of_source ~language (expand_tabs text)
 
 let span style text : Markdown.styled_span = { text; style; hyperlink = None }
 
@@ -88,7 +98,7 @@ let display_lines ~(theme : Theme.t) ~width ~bg source =
   in
   match source with
   | File_text { path; first_line; text } -> (
-      let lexed = rows ~language:(Code_lexer.language_of_path path) text in
+      let lexed = file_rows ~language:(Code_lexer.language_of_path path) text in
       match first_line with
       | None -> List.concat_map (wrap ~gutter:"" ~continuation:"") lexed
       | Some first ->
@@ -109,7 +119,7 @@ let display_lines ~(theme : Theme.t) ~width ~bg source =
           (fun row ->
             wrap ~gutter:marker ~continuation:"  "
               (List.map (Diff.tint kind) row))
-          (rows ~language text)
+          (edit_rows ~language text)
       in
       side "- " Code_lexer.Diff_removed old_text
       @ side "+ " Code_lexer.Diff_added new_text

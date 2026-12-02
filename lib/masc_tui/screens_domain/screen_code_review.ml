@@ -66,27 +66,41 @@ let style_of ~theme = function
   | Some tone -> H.status_style ~theme tone
   | None -> H.text_style ~theme ()
 
+(* Code keeps its spacing: indentation and runs of spaces are part of it. *)
+let code_text (l : Wire_infra.git_diff_line) =
+  Grapheme.sanitize_controls (Text_util.sanitize_literal_line l.text)
+
 let diff_row (l : Wire_infra.git_diff_line) =
-  let text = H.sanitize_single_line l.text in
+  let text = code_text l in
   match l.kind with
   | `Add -> Diff.Added text
   | `Delete -> Diff.Removed text
   | `Context -> Diff.Context text
 
+(* Text drawn as given, cut to [max_w]. [H.put_clipped] would merge its
+   spaces and trim its ends. *)
+let put_as_given ~grid ~(clip : Rect.t) ~x ~y ~max_w ~style text =
+  if max_w <= 0 || Rect.is_empty clip then 0
+  else
+    Cell_grid.put_text ~clip grid ~x ~y ~style
+      (Grapheme.truncate_to_width ~max_width:max_w text)
+
 (* A line drawn after its gutter: lexed alone in the file's language when one
-   owns the path's extension, in the line's tone when none does. *)
+   owns the path's extension, in the line's tone when none does. The gutter is
+   built here from numbers, spaces and a marker, so it is drawn as given: its
+   trailing space keeps the line number off the code. *)
 let draw_gutter_and_text ~grid ~theme ~language ~(clip : Rect.t) ~x ~y ~w
     ~gutter (l : Wire_infra.git_diff_line) =
   let tone, _ = line_tone l in
   let style = style_of ~theme tone in
-  let adv = H.put_clipped ~grid ~clip ~x ~y ~max_w:w ~style gutter in
+  let adv = put_as_given ~grid ~clip ~x ~y ~max_w:w ~style gutter in
   let x = x + adv and max_w = w - adv in
   match language with
   | Some language ->
       ignore
         (Code_lexer.draw_row ~clip grid ~x ~y ~max_w ~theme ~bg:style.Style.bg
            (Diff.line_segments language (diff_row l)))
-  | None -> ignore (H.put_clipped ~grid ~clip ~x ~y ~max_w ~style l.text)
+  | None -> ignore (put_as_given ~grid ~clip ~x ~y ~max_w ~style (code_text l))
 
 (* One side of a side-by-side row: "<line> <marker> <text>". *)
 let draw_half ~grid ~theme ~language ~(clip : Rect.t) ~x ~y ~w = function

@@ -49,10 +49,10 @@ let test_a_write_input_has_no_line_numbers () =
 
 let test_file_path_names_the_file_before_path () =
   check "file_path first"
-    ~expected:{|text a.ml from - "" | {"file_path":"a.ml","path":"b.ts"}|}
+    ~expected:{|text a.ml from - "x" | {"file_path":"a.ml","path":"b.ts"}|}
     (`Assoc
        [
-         ("file_path", `String "a.ml"); ("path", `String "b.ts"); ("content", `String "");
+         ("file_path", `String "a.ml"); ("path", `String "b.ts"); ("content", `String "x");
        ])
 
 let test_half_an_edit_falls_back_to_content () =
@@ -82,6 +82,7 @@ let test_other_payloads_are_refused () =
       ("no path", `Assoc [ ("content", `String "x") ]);
       ("a non-string path", `Assoc [ ("path", `Int 3); ("content", `String "x") ]);
       ("no text", `Assoc [ ("path", `String "a.ml"); ("bytes", `Int 3) ]);
+      ("empty content", `Assoc [ ("path", `String "a.ml"); ("content", `String "") ]);
       ( "non-string content",
         `Assoc [ ("path", `String "a.ml"); ("content", `Assoc [ ("lines", `List []) ]) ] );
       ("an array", `List [ `Assoc [ ("path", `String "a.ml"); ("content", `String "x") ] ]);

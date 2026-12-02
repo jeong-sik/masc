@@ -31,7 +31,9 @@ val dispatch :
 (** Read the Keeper list for an HTTP observer's captured workspace. Its
     projection cache belongs to that instance, including after a replacement
     at the same filesystem path. *)
-val observer_list : instance:string -> config:Workspace.config -> Yojson.Safe.t -> tool_result
+val observer_list :
+  ?candle:Candle_observe.t Lazy.t ->
+  instance:string -> config:Workspace.config -> Yojson.Safe.t -> tool_result
 
 (** Internal async-message entry point for adapters whose authenticated
     submission principal differs from the target turn's [ctx.agent_name].

@@ -324,8 +324,10 @@ let with_current_keeper_observations ~(config : Workspace_utils.config) snapshot
     ~read:(fun () -> Candle_observe.read ~now:Time_compat.now ~base_path:config.base_path)
     ~config snapshot
 
-let with_current_gate_keeper_observations ~(config : Workspace_utils.config) snapshot =
-  let candle = Candle_observe.read ~now:Time_compat.now ~base_path:config.base_path in
+let with_current_gate_keeper_observations ?candle ~(config : Workspace_utils.config) snapshot =
+  let candle = match candle with
+    | Some observed -> observed
+    | None -> Candle_observe.read ~now:Time_compat.now ~base_path:config.base_path in
   let project = project_keeper_observations ~request_sequence:None ~candle ~config in
   (* The roster answer carries the fold's basis beside [candle], from the same
      ledger view, so a reader computes the balances and the supply at a later

@@ -314,7 +314,8 @@ let rec remove_tree path =
   | _ -> Unix.unlink path
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
 
-let with_router ?(install_owners = false) f =
+let with_router ?(install_owners = false)
+    ?(add_gate_routes = Server_routes_http_routes_channel_gate.add_routes) f =
   let base_path = Filename.temp_dir "keeper-portrait-http" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect
@@ -342,7 +343,7 @@ let with_router ?(install_owners = false) f =
       end;
       let router = Server_routes_http_routes_dashboard.add_routes ~sw
         ~clock:(Eio.Stdenv.clock env) (Http.Router.create ())
-        |> Server_routes_http_routes_channel_gate.add_routes ~sw
+        |> add_gate_routes ~sw
           ~clock:(Eio.Stdenv.clock env) in
       f ~config router)
 
@@ -493,6 +494,62 @@ let token_for config ~agent_name role =
   match Auth.create_token config.Workspace.base_path ~agent_name ~role with
   | Ok (token, _) -> token
   | Error error -> fail (Masc_domain.masc_error_to_string error)
+
+let test_gate_uses_one_candle_observation_per_admin_response () =
+  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
+  let reads = Atomic.make 0 in
+  let read_candle ~base_path =
+    let observed = Candle_observe.read ~now:Time_compat.now ~base_path in
+    if Atomic.fetch_and_add reads 1 = 0 then (
+      let path = Config_dir_resolver.candle_toml_path_for_base_path ~base_path in
+      Fs_compat.mkdir_p (Filename.dirname path);
+      Out_channel.with_open_bin path (fun oc -> output_string oc "[broken\n"));
+    observed
+  in
+  let add_gate_routes =
+    Server_routes_http_routes_channel_gate.Gate_roster_for_testing.add_route ~read_candle
+  in
+  with_router ~add_gate_routes (fun ~config router ->
+    Auth.save_auth_config config.Workspace.base_path
+      { Masc_domain.default_auth_config with enabled = true; require_token = true };
+    let operator = token_for config ~agent_name:"gate-operator" Masc_domain.Admin in
+    let worker = token_for config ~agent_name:"gate-worker" Masc_domain.Worker in
+    let url = "/api/v1/gate/keepers?detailed=true&fresh=true" in
+    let check_observation response ~status ~portrait =
+      check int "discovery returned the roster" 200 response.status;
+      let open Yojson.Safe.Util in
+      let json = Yojson.Safe.from_string response.body in
+      check string "Candle status" status (json |> member "candle" |> member "status" |> to_string);
+      let row = List.hd (json |> member "keepers" |> to_list) in
+      check string "portrait uses the same observation" portrait
+        (row |> member "portrait" |> member "state" |> to_string)
+    in
+    let first = get ~router ~token:operator url in
+    check_observation first ~status:"off" ~portrait:"ready";
+    check int "one capture despite the policy edit" 1 (Atomic.get reads);
+    let second = get ~router ~token:operator ~if_none_match:(header first "etag") url in
+    check_observation second ~status:"disabled" ~portrait:"unavailable";
+    check int "next request reads the changed policy once" 2 (Atomic.get reads);
+    let unchanged = get ~router ~token:operator ~if_none_match:(header second "etag") url in
+    check int "same fresh observation keeps its ETag" 304 unchanged.status;
+    let read_metadata_cache () =
+      let candle = lazy (Candle_observe.read ~now:Time_compat.now ~base_path:config.base_path) in
+      (match Keeper_tool_surface.observer_list ~candle ~instance:"candle-test"
+               ~config (`Assoc ["detailed", `Bool true]) with
+       | Tool_result.Completed _ -> ()
+       | (Tool_result.Failed _ | Tool_result.Deferred _) as error -> fail (Tool_result.message error));
+      check bool "the row forces this request's observation" true (Lazy.is_val candle)
+    in
+    read_metadata_cache ();
+    read_metadata_cache ();
+    let shared = get ~router ~token:worker url in
+    check int "worker can read the shared roster" 200 shared.status;
+    check bool "worker does not receive account data" true
+      (Json_util.assoc_member_opt "candle" (Yojson.Safe.from_string shared.body) = None);
+    check int "worker never opens an admin observation" 3 (Atomic.get reads);
+    let rejected = get ~router ~token:operator "/api/v1/gate/keepers?fresh=invalid" in
+    check int "invalid request is rejected" 400 rejected.status;
+    check int "refusal never opens an observation" 3 (Atomic.get reads))
 
 let test_gate_fresh_roster_bypasses_cache_with_auth_and_workspace () =
   Masc_test_deps.with_process_env "MASC_KEEPER_LIST_CACHE_TTL_S" (Some "3600") @@ fun () ->
@@ -1195,6 +1252,8 @@ let () =
       ; test_case "PNG with a strong tag and 304" `Quick test_router_serves_png_with_a_strong_tag
       ; test_case "400 and 404" `Quick test_router_refusals
       ; test_case "Gate operator revisions bypass shared metadata cache" `Quick test_gate_account_revision_uses_current_candle_reading
+      ; test_case "Gate uses one Candle observation per admin response" `Quick
+          test_gate_uses_one_candle_observation_per_admin_response
       ; test_case "a named Gate roster read keeps auth and Candle projection" `Quick
           test_gate_named_roster_reads_one_keeper_with_auth
       ; test_case "fresh Gate roster keeps cache, auth and workspace boundaries" `Quick

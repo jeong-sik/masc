@@ -43,8 +43,11 @@ import {
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
 import { WorldMemoryCategoryExplorer } from './world-memory-category-explorer'
-import { WorldMemoryChronology } from './world-memory-chronology'
-import { buildWorldMemoryChronology } from './world-memory-chronology-model'
+import {
+  WorldMemoryChronology, WorldMemoryHistoryCoverage, WorldMemoryPeriodPicker, type WorldMemoryChronologyView,
+} from './world-memory-chronology'
+import { buildWorldMemoryChronology, type WorldMemoryChronicleEvent } from './world-memory-chronology-model'
+import { WorldMemoryRelationMatrix } from './world-memory-relation-matrix'
 import { WorldMemoryKeeperComparison } from './world-memory-keeper-comparison'
 import { indexWorldMemoryParticipation } from './world-memory-participation'
 import {
@@ -160,6 +163,11 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
   const [graphScope, setGraphScope] = useState(emptyWorldMemoryScope)
   const [focusClaimReq, setFocusClaimReq] = useState<MemoryGraphFocusRequest | null>(null)
+  const [chronologyView, setChronologyView] = useState<WorldMemoryChronologyView>('list')
+  const [memorySelection, setMemorySelection] = useState<{
+    readonly claimId: string | null
+    readonly dated: { readonly key: string; readonly window: TimeWindow | null } | null
+  }>({ claimId: null, dated: null })
 
   // Librarian Recovery Act panel state
   const [actKeeper, setActKeeper] = useState<string | null>(null)
@@ -180,6 +188,8 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     setActKeeper(null)
     setGraphScope(emptyWorldMemoryScope)
     setFocusClaimReq(null)
+    setMemorySelection({ claimId: null, dated: null })
+    setChronologyView('list')
   }, [epoch])
   useEffect(() => {
     setBrushRange(null)
@@ -273,6 +283,12 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     if (!worldBundles || !worldParticipation) return
     setGraphScope((scope) => reconcileWorldMemoryScope(scope, worldCategories, worldBundles, worldParticipation))
   }, [worldCategories, worldBundles, worldParticipation])
+  useEffect(() => {
+    if (!world) return
+    setMemorySelection((selection) => selection.claimId === null || world.claims.some((claim) => claim.claimId === selection.claimId)
+      ? selection
+      : { ...selection, claimId: null })
+  }, [world])
 
   const graphProjection = useMemo(
     () => fullWorldGraph && worldBundles && worldParticipation
@@ -289,26 +305,55 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       claimIds: graphProjection.visible,
     })
   }, [world, worldEdges, fullWorldGraph, graphProjection])
+  const selectWorldClaim = useCallback((claimId: string | null) => {
+    setMemorySelection((selection) => selection.claimId === claimId ? selection : { claimId, dated: null })
+  }, [])
+  const selectWorldEvent = (event: WorldMemoryChronicleEvent) => {
+    setMemorySelection({
+      claimId: event.currentClaimId,
+      dated: { key: event.key, window: event.seq === null ? activeWin : null },
+    })
+  }
   const openGraphClaim = useCallback((claimId: string) => {
+    selectWorldClaim(claimId)
     if (graphProjection && !graphProjection.visible.has(claimId)) {
       setGraphScope((current) => ({ ...emptyWorldMemoryScope, pinned: current.pinned }))
     }
     setFocusClaimReq((current) => ({ rawId: claimId, seq: (current?.seq ?? 0) + 1 }))
-  }, [graphProjection])
+  }, [graphProjection, selectWorldClaim])
   const chronology = useMemo(
     () => diffData ? buildWorldMemoryChronology(diffData, world?.claims ?? []) : null,
     [diffData, world?.claims],
   )
+  const changedClaimIds = useMemo(() => {
+    if (!chronology) return null
+    const ids = new Set<string>()
+    for (const event of chronology.events) {
+      if (event.currentClaimId !== null) ids.add(event.currentClaimId)
+    }
+    return ids
+  }, [chronology])
+  const selectedClaimId = memorySelection.claimId
+  const datedSelection = memorySelection.dated
+  const selectedEventKey = datedSelection && (datedSelection.window === null || datedSelection.window === activeWin)
+    ? datedSelection.key
+    : null
   const chronologyStatus = diffObs.kind === 'value' ? 'ready'
     : diffObs.kind === 'failed' ? 'failed'
       : diffObs.kind === 'absent' || diffObs.kind === 'unreported' ? 'unavailable' : 'loading'
   const chronologyPane = html`
     <${WorldMemoryChronology}
       chronology=${chronology}
+      historyCoverage=${diffData?.historyCoverage}
       window=${activeWin}
       onWindowChange=${setTimeWindow}
       status=${chronologyStatus}
       onOpenClaim=${openGraphClaim}
+      view=${chronologyView}
+      onViewChange=${setChronologyView}
+      selectedEventKey=${selectedEventKey}
+      selectedClaimId=${selectedClaimId}
+      onSelectEvent=${selectWorldEvent}
     />
   `
 
@@ -536,8 +581,21 @@ export function MemoryTab(_props: WorkspaceViewProps) {
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
           chronologyPane=${chronologyPane}
+          worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim }}
+          matrixPane=${fullWorldGraph && html`
+            <div class="wc-matrix-period">
+              <${WorldMemoryHistoryCoverage} coverage=${diffData?.historyCoverage} />
+              <${WorldMemoryPeriodPicker} window=${activeWin} onWindowChange=${setTimeWindow} />
+            </div>
+            ${changedClaimIds !== null ? html`
+              <${WorldMemoryRelationMatrix} layout=${fullWorldGraph} changedClaimIds=${changedClaimIds}
+                selectedClaimId=${selectedClaimId} onSelectClaim=${selectWorldClaim} />
+            ` : html`<p class="wc-empty" role="status">${chronologyStatus === 'loading'
+              ? '이 기간의 변경 기록을 불러오는 중입니다.' : '이 기간의 변경 기록을 확인할 수 없습니다.'}</p>`}
+          `}
           categoryPane=${world && html`
-            <${WorldMemoryCategoryExplorer} claims=${world.claims} categories=${worldCategories} onOpenClaim=${openGraphClaim} />
+            <${WorldMemoryCategoryExplorer} claims=${world.claims} categories=${worldCategories}
+              selectedClaimId=${selectedClaimId} onOpenClaim=${openGraphClaim} />
           `}
           scopeControls=${html`
             <${WorldMemoryScopePanel}

@@ -937,6 +937,10 @@ export interface WorldDiffViewModel {
   readonly window: string | null
   readonly rangeStartSec?: number | null
   readonly rangeEndSec?: number | null
+  readonly historyCoverage?: {
+    readonly retainedFromSequence: number | null
+    readonly missingEvidenceCount: number | null
+  }
   readonly counts: {
     readonly totalClaimsNow: number
     readonly added: number
@@ -977,6 +981,7 @@ export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string
   const range = isRecord(raw.range) ? raw.range : {}
   const counts = isRecord(raw.counts) ? raw.counts : {}
   const heat = decodeWorldRetrievalHeat(raw.retrieval_heat)
+  const history = isRecord(raw.history) ? raw.history : null
   const revisionsRaw = Array.isArray(raw.revisions) ? raw.revisions : []
   const revisions: WorldDiffViewModel['revisions'][number][] = []
   for (const r of revisionsRaw) {
@@ -993,6 +998,12 @@ export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string
     window: asNonEmptyString(range.window),
     rangeStartSec: asFiniteNumber(range.from_unix),
     rangeEndSec: asFiniteNumber(range.to_unix),
+    ...(history && {
+      historyCoverage: {
+        retainedFromSequence: asSafeInt(history.retained_from_seq),
+        missingEvidenceCount: asSafeInt(history.missing_evidence),
+      },
+    }),
     counts: {
       totalClaimsNow: asSafeInt(counts.total_claims_now) ?? 0,
       added: asSafeInt(counts.added) ?? 0,

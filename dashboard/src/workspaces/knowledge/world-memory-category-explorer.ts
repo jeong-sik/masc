@@ -7,21 +7,25 @@ import type { WorldClaimRow } from './types'
 interface CategoryExplorerProps {
   readonly claims: readonly WorldClaimRow[]
   readonly categories: readonly { category: string; count: number }[]
+  readonly selectedClaimId?: string | null
   readonly onOpenClaim: (claimId: string) => void
 }
 
 const PAGE_SIZE = 8
 
-export function WorldMemoryCategoryExplorer({ claims, categories, onOpenClaim }: CategoryExplorerProps) {
+export function WorldMemoryCategoryExplorer({ claims, categories, selectedClaimId, onOpenClaim }: CategoryExplorerProps) {
   const [chosen, setChosen] = useState<string | null>(null)
-  const [page, setPage] = useState(0)
-  const selected = categories.find(({ category }) => category === chosen) ?? categories[0]
+  const [page, setPage] = useState<number | null>(null)
+  const focusedClaim = selectedClaimId ? claims.find((claim) => claim.claimId === selectedClaimId) : undefined
+  const focusedCategory = focusedClaim && normalizeCategory(focusedClaim.category ?? 'fact')
+  const selected = categories.find(({ category }) => category === (chosen ?? focusedCategory)) ?? categories[0]
   const records = useMemo(
     () => selected ? claims.filter((claim) => normalizeCategory(claim.category ?? 'fact') === selected.category) : [],
     [claims, selected],
   )
   const largest = categories[0]?.count ?? 1
-  const activePage = Math.min(page, Math.max(0, Math.ceil(records.length / PAGE_SIZE) - 1))
+  const focusedIndex = focusedClaim && chosen === null ? records.indexOf(focusedClaim) : -1
+  const activePage = Math.min(page ?? Math.max(0, Math.floor(focusedIndex / PAGE_SIZE)), Math.max(0, Math.ceil(records.length / PAGE_SIZE) - 1))
   const start = activePage * PAGE_SIZE
   const stop = Math.min(start + PAGE_SIZE, records.length)
 
@@ -49,6 +53,7 @@ export function WorldMemoryCategoryExplorer({ claims, categories, onOpenClaim }:
             ${records.slice(start, stop).map((claim) => html`
               <li key=${claim.claimId}>
                 <button type="button" aria-label=${`${claim.claim} · 관계도에서 보기`}
+                  aria-current=${claim.claimId === selectedClaimId ? 'true' : undefined}
                   onClick=${() => onOpenClaim(claim.claimId)}>
                   <span>${claim.claim}</span>
                   <span aria-hidden="true">↗</span>

@@ -138,10 +138,14 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
           data: {
             scope: { kind: 'world' },
             range: { window: '24h', from_rev: 1, to_rev: 8, from_unix: null, to_unix: null },
-            counts: { total_claims_now: 2, added: 0, updated: 1, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
+            counts: { total_claims_now: 2, added: 1, updated: 1, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
             retrieval_heat: { status: 'complete', hot: 1, warm: 1, cold: 0, never_retrieved: 0, total_events: 2, unreadable_event_lines: 0 },
             revisions: [],
-            added: [],
+            added: [{
+              seq: 16, fact_id: 'wf-2', author_keeper: 'ocaml-dev',
+              recorded_at: '2026-12-01T07:00:00Z',
+              claim_text: 'Synthesized multi-node memory visualization contract',
+            }],
             updated: [
               {
                 seq: 17,
@@ -181,6 +185,24 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('wf-1')
     })
 
+    // Switching views keeps the selected claim, while selecting the end of a relation changes it.
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-matrix"]')!.click()
+    const matrix = () => container.querySelector('[data-testid="world-memory-relation-matrix"]')
+    await vi.waitFor(() => expect(matrix()?.querySelector('.wm-matrix-tally:not(.is-empty)')).not.toBeNull())
+    matrix()?.querySelector<HTMLButtonElement>('.wm-matrix-tally:not(.is-empty)')?.click()
+    await vi.waitFor(() => {
+      expect(matrix()?.querySelector('[aria-label^="출처 기억"]')?.getAttribute('aria-pressed')).toBe('true')
+    })
+    matrix()?.querySelector<HTMLButtonElement>('[aria-label^="결과 기억"]')?.click()
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('wf-2')
+    })
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('.wc-entry[aria-current="true"]')?.textContent).toContain('Synthesized multi-node')
+    })
+
     // Switch to Temporal Diff -> Updated and verify structured Before/After card
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
       .find((b) => b.textContent?.includes('Temporal Diff'))!
@@ -198,6 +220,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(entry.textContent).toContain('Before')
     expect(entry.textContent).toContain('After')
 
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('wf-2')
+    })
     const openComparison = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === '두 Keeper 비교')!
     openComparison.click()

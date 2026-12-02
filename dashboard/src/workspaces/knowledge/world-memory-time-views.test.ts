@@ -1,0 +1,97 @@
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact'
+import { html } from 'htm/preact'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { WorldMemoryChronicleEvent, WorldMemoryChronology } from './world-memory-chronology-model'
+import { WorldMemoryKeeperLanes, WorldMemoryTimeSlices } from './world-memory-time-views'
+
+const from = Date.parse('2026-11-25T00:00:00Z') / 1000
+const hour = 3600
+const end = from + 24 * hour
+
+function change(
+  key: string,
+  title: string,
+  timestampSec: number | null,
+  authorKeeper: string | null,
+  currentClaimId: string | null,
+): WorldMemoryChronicleEvent {
+  return {
+    key, kind: 'updated', timestampSec, authorKeeper, currentClaimId,
+    claimLabel: title, summary: null, seq: null, factId: null, category: null,
+  }
+}
+
+const changes = {
+  morning: change('morning', '검증 근거', from + 5 * hour, 'record-keeper', 'evidence'),
+  near: change('near', '검증 절차', from + 5 * hour + 4, 'record-keeper', 'procedure'),
+  latest: change('latest', '배포 보고서', end, 'record-keeper', 'deploy'),
+  unknownKeeper: change('unknown-keeper', '작성자 미상 기록', from + hour, null, null),
+  unknownTime: change('unknown-time', '과거 기록', null, 'record-keeper', null),
+}
+const chronology: WorldMemoryChronology = {
+  rangeStartSec: from,
+  rangeEndSec: end,
+  events: [changes.latest, changes.near, changes.morning, changes.unknownKeeper, changes.unknownTime],
+}
+
+afterEach(cleanup)
+
+describe('World Memory time views', () => {
+  it('opens the actual changes behind a crowded dot and exposes actor and time unknown independently', () => {
+    const select = vi.fn()
+    render(html`<${WorldMemoryKeeperLanes} chronology=${chronology} window="24h"
+      selectedEventKey=${null} selectedClaimId=${null} onSelectEvent=${select} />`)
+
+    const lanes = screen.getByRole('region', { name: 'Keeper와 변경 시각' })
+    expect(within(lanes).getByText('Keeper 미상')).toBeTruthy()
+    const group = within(lanes).getByRole('button', { name: 'record-keeper, 인접 변경 2건' })
+    fireEvent.click(group)
+    expect(group.getAttribute('aria-pressed')).toBe('true')
+    const evidence = screen.getByRole('region', { name: 'record-keeper 변경 기록' })
+    expect(within(evidence).queryByText('배포 보고서')).toBeNull()
+    fireEvent.click(within(evidence).getByRole('button', { name: /검증 근거/ }))
+    expect(select).toHaveBeenCalledWith(changes.morning)
+
+    const undated = screen.getByRole('region', { name: '시각 미상' })
+    fireEvent.click(within(undated).getByRole('button', { name: /과거 기록/ }))
+    expect(select).toHaveBeenLastCalledWith(changes.unknownTime)
+    expect(undated.querySelector('time')).toBeNull()
+  })
+
+  it('reveals a selected Keeper from a later lane page when opening the view', () => {
+    const events = Array.from({ length: 13 }, (_, index) => {
+      const keeper = `keeper-${String(index).padStart(2, '0')}`
+      return change(keeper, `변경 ${index}`, from, keeper, keeper)
+    })
+    render(html`<${WorldMemoryKeeperLanes} chronology=${{ ...chronology, events }} window="24h"
+      selectedEventKey=${null} selectedClaimId="keeper-12" onSelectEvent=${vi.fn()} />`)
+
+    const lanes = screen.getByRole('region', { name: 'Keeper와 변경 시각' })
+    expect(within(lanes).getByText('keeper-12')).toBeTruthy()
+    expect(within(lanes).queryByText('keeper-00')).toBeNull()
+    const evidence = screen.getByRole('region', { name: 'keeper-12 변경 기록' })
+    expect(within(evidence).getByRole('button', { name: /변경 12/ }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('opens the slice containing the selected claim and includes the exact end of the requested range', () => {
+    const select = vi.fn()
+    render(html`<${WorldMemoryTimeSlices} chronology=${chronology} window="24h"
+      selectedEventKey=${null} selectedClaimId="evidence" onSelectEvent=${select} />`)
+
+    const section = screen.getByRole('region', { name: '선택한 단면의 변경' })
+    expect(within(section).getByRole('button', { name: /검증 근거/ }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(section).queryByText('배포 보고서')).toBeNull()
+    const buckets = screen.getByRole('group', { name: '단면 시간 구간' })
+    const options = within(buckets).getAllByRole('button')
+    const last = options.at(-1)
+    if (!last) throw new Error('Expected a final time slice')
+    fireEvent.click(last)
+    expect(last.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(within(screen.getByRole('region', { name: '선택한 단면의 변경' }))
+      .getByRole('button', { name: /배포 보고서/ }))
+    expect(select).toHaveBeenLastCalledWith(changes.latest)
+
+    const undated = screen.getByRole('region', { name: '시각 미상' })
+    expect(within(undated).getByRole('button', { name: /과거 기록/ })).toBeTruthy()
+  })
+})

@@ -1507,7 +1507,8 @@ let standing_block_reason ~now_unix (st : Wire_runtime.runtime_standing) =
     then Some Unusable_exhausted_or_resting
     else None
 
-let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
+let matching_runtimes_of ?(require_legacy_scope = false) t
+    (acct : Wire_runtime.account_usage) =
   let has_provider provider_id (account : Wire_runtime.account_usage) =
     List.exists
       (fun (p : Wire_runtime.usage_provider_ref) -> String.equal p.id provider_id)
@@ -1535,6 +1536,8 @@ let matching_runtimes_of t (acct : Wire_runtime.account_usage) =
                 snapshot_account
           | None ->
               has_provider r.provider_id acct
+              && (not require_legacy_scope
+                  || Option.exists (has_provider r.provider_id) snapshot_account)
               && not (List.exists
                         (fun (a : Wire_runtime.account_usage) ->
                           not (String.equal a.scope_id acct.scope_id)
@@ -1572,39 +1575,17 @@ let scope_24h_metrics t (acct : Wire_runtime.account_usage) =
       match snap.state with
       | Wire_runtime.Runtime_metrics_unavailable _ -> None
       | Wire_runtime.Runtime_metrics_ready ->
-          let pids =
-            List.fold_left
-              (fun acc (p : Wire_runtime.usage_provider_ref) ->
-                String_set.add p.id acc)
-              String_set.empty acct.providers
-          in
-          let known_runtime_ids =
-            match Observed.to_option t.runtime_resolved with
-            | None -> String_set.empty
-            | Some resolved ->
-                List.fold_left
-                  (fun ids (r : Wire_runtime.runtime_option) -> String_set.add r.id ids)
-                  String_set.empty resolved.runtimes
-          in
+          (* A metrics row may outlive its runtime. Attribute only IDs with a
+             scope in the resolved snapshot. *)
           let scope_runtime_ids =
             List.fold_left
               (fun ids (r : Wire_runtime.runtime_option) -> String_set.add r.id ids)
-              String_set.empty (matching_runtimes_of t acct)
-          in
-          let matches_row (row : Wire_runtime.model_metrics_row) =
-            if String_set.mem row.model_id known_runtime_ids then
-              String_set.mem row.model_id scope_runtime_ids
-            else
-              String_set.exists
-                (fun pid ->
-                  String.starts_with ~prefix:(pid ^ ".") row.model_id
-                  || String.starts_with ~prefix:(pid ^ ":") row.model_id)
-                pids
+              String_set.empty (matching_runtimes_of ~require_legacy_scope:true t acct)
           in
           let calls, errors, cost_sum, saw_cost =
             List.fold_left
               (fun (c, e, cs, sc) (row : Wire_runtime.model_metrics_row) ->
-                if not (matches_row row) then (c, e, cs, sc)
+                if not (String_set.mem row.model_id scope_runtime_ids) then (c, e, cs, sc)
                 else
                   let cs', sc' =
                     match row.total_cost_usd with

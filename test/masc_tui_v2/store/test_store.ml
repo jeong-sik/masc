@@ -28848,6 +28848,7 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
             ~quota_scope:(Some "openai:team-a");
           mk_rt ~id:"openai.team_b" ~provider_id:"openai"
             ~quota_scope:(Some "openai:team-b");
+          mk_rt ~id:"openai.unscoped" ~provider_id:"openai" ~quota_scope:None;
           mk_rt ~id:"legacy.m1" ~provider_id:"legacy" ~quota_scope:None;
         ];
       provider_admission = [];
@@ -28885,7 +28886,7 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
       state = Wire_runtime.Runtime_metrics_ready;
       observed_at_unix = Some now_unix;
       window_minutes = 1440;
-      attributed_entries = 15;
+      attributed_entries = 31;
       unattributed_entries = 0;
       runtimes =
         [
@@ -28893,10 +28894,15 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
             ~cost:0.80;
           mk_row ~model_id:"openai.team_b" ~entry_count:3 ~error_count:3
             ~cost:0.10;
+          mk_row ~model_id:"openai.retired" ~entry_count:7 ~error_count:2
+            ~cost:0.40;
+          mk_row ~model_id:"openai.unscoped" ~entry_count:5 ~error_count:1
+            ~cost:0.20;
+          mk_row ~model_id:"legacy.m1" ~entry_count:4 ~error_count:1 ~cost:0.30;
         ];
       hourly_buckets = [];
       fleet_cache_hit_pct = Observed.absent;
-      fleet_cost_usd = Observed.known ~observed_at:t0 0.90;
+      fleet_cost_usd = Observed.known ~observed_at:t0 1.80;
       fleet_input_tokens = 0;
       fleet_output_tokens = 0;
       fleet_cache_read_tokens = 0;
@@ -28951,7 +28957,24 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
        Alcotest.(check int) "team-b 24h errors = 3" 3 m.errors;
        Alcotest.(check (option (float 0.001))) "team-b 24h cost = $0.10"
          (Some 0.10) m.cost_usd
-   | None -> Alcotest.fail "expected scope_24h_metrics for team-b")
+   | None -> Alcotest.fail "expected scope_24h_metrics for team-b");
+  (match Runtime_store.scope_24h_metrics rt acc_legacy with
+   | Some m ->
+       Alcotest.(check int) "unique mapped legacy scope calls" 4 m.calls;
+       Alcotest.(check int) "unique mapped legacy scope errors" 1 m.errors;
+       Alcotest.(check (option (float 0.001))) "unique mapped legacy scope cost"
+         (Some 0.30) m.cost_usd
+   | None -> Alcotest.fail "expected scope_24h_metrics for legacy");
+  let unresolved =
+    rt |> Runtime_store.apply_runtime_resolved ~observed_at:(Clock.Mono.after_ms t0 1)
+         { resolved with usage_windows = None }
+  in
+  (match Runtime_store.scope_24h_metrics unresolved acc_legacy with
+   | Some m ->
+       Alcotest.(check int) "legacy calls without a resolved account" 0 m.calls;
+       Alcotest.(check (option (float 0.001))) "legacy cost without a resolved account"
+         None m.cost_usd
+   | None -> Alcotest.fail "expected metrics to remain available")
 
 let () =
   Alcotest.run "masc_tui_store"

@@ -391,7 +391,8 @@ val is_account_usable : ?now_unix:float -> t -> Wire_runtime.account_usage -> bo
 val scope_24h_metrics :
   t -> Wire_runtime.account_usage -> scope_24h_metrics option
 (** Aggregate 24h observed calls, errors, and USD cost from [runtime_metrics]
-    for all runtimes belonging to this usage scope. *)
+    for current runtime IDs attributed to this usage scope. Rows without a
+    proven scope are omitted from account totals. *)
 
 val partition_accounts_by_usability : ?now_unix:float -> t -> usability_partition
 (** Usability-first partition for Quotas & Pulse:

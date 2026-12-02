@@ -227,11 +227,14 @@ val clear_error : base_path:string -> string -> unit
 (** Set the structured failure reason for cohort detection. *)
 val set_failure_reason : base_path:string -> string -> failure_reason option -> unit
 
-(** Atomically replace a heartbeat failure observation. Returns [false] and
-    leaves the entry untouched if a newer cause or same-name lane has already
-    replaced it. *)
-val replace_heartbeat_failure_reason :
-  registry_entry -> failure_reason option -> bool
+(** Record [consecutive] failed workspace heartbeats on this exact lane,
+    keeping the time the run of failures started. Turn observations are left
+    alone. [false] when the exact update did not land. *)
+val record_heartbeat_failure_exact : registry_entry -> consecutive:int -> bool
+
+(** Remove this exact lane's heartbeat failure once presence recovers. Turn
+    observations are left alone. [false] when the exact update did not land. *)
+val clear_heartbeat_failure_exact : registry_entry -> bool
 
 
 (** Store the AGENT_CORE Event_bus [correlation_id] from the most recent turn. *)
@@ -388,11 +391,12 @@ val record_skip_reasons :
     No-op if no entry is registered for [name]. *)
 val touch_last_turn_ts : base_path:string -> string -> unit
 
-(** Increment turn consecutive failure counter. *)
+(** Advance the turn failure streak, starting it now when there is none. *)
 val increment_turn_failures : base_path:string -> string -> unit
 val increment_turn_failures_for_base_path : base_path:Registry_base_path.t -> string -> unit
 
-(** Reset turn consecutive failure counter (on success). *)
+(** Remove the turn failure streak (on success or operator clear). The
+    heartbeat failure observation is left alone. *)
 val reset_turn_failures : base_path:string -> string -> unit
 
 (** Get current turn consecutive failure count. *)

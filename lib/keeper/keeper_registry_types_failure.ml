@@ -26,8 +26,11 @@ type fiber_drop_cause =
             missed-resolution bug. Emitted at ERROR severity. Drives the
             existing [cohort=fiber_unresolved] supervisor pause path. *)
 
+(* Why the latest turn failed, or why the fiber ended. A workspace heartbeat
+   failure is not one of these: it is the separate [heartbeat_failure]
+   observation, so a turn outcome never clears or overwrites it and a
+   heartbeat never overwrites a typed turn cause. *)
 type failure_reason =
-  | Heartbeat_consecutive_failures of int
   | Turn_consecutive_failures of int
   | Provider_runtime_error of
       { code : string
@@ -78,11 +81,26 @@ type failure_reason =
   | Exception of string
   | Operator_interrupt
 
+(* Consecutive failed turns, counted across every lane. [count] is at least
+   one: no failure is [None] on the entry. [since] is when this streak
+   started; [None] when the count was restored from the durable streak at
+   boot, whose store keeps only the count. *)
+type turn_failure_streak =
+  { count : int
+  ; since : float option
+  }
+
+(* Consecutive failed workspace heartbeats. It is written only by the
+   heartbeat chores and cleared only when presence recovers. *)
+type heartbeat_failure =
+  { consecutive : int
+  ; first_failed_at : float
+  ; last_failed_at : float
+  }
+
 let failure_reason_to_string = function
   | Official_client_recovery_required recovery ->
     Keeper_internal_error.official_client_recovery_summary recovery
-  | Heartbeat_consecutive_failures n ->
-    Printf.sprintf "heartbeat_consecutive_failures(%d)" n
   | Turn_consecutive_failures n -> Printf.sprintf "turn_consecutive_failures(%d)" n
   | Provider_runtime_error { code; detail; runtime_id = _ } ->
     Printf.sprintf "provider_runtime_error(%s:%s)" code detail

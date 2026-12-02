@@ -107,8 +107,8 @@ type registry_entry =
   ; last_error : string option
   ; last_failure_reason : failure_reason option
   ; last_failure_at : float option
-  ; failing_since : float option
-  ; turn_consecutive_failures : int
+  ; turn_failure_streak : turn_failure_streak option
+  ; heartbeat_failure : heartbeat_failure option
   ; turn_attempt_state : turn_attempt_state option Atomic.t
   ; current_turn_switch : Eio.Switch.t option Atomic.t
   ; message_sizes : Keeper_message_measurement_memo.owner
@@ -191,6 +191,32 @@ let resolve_done entry ~source (value : done_resolution) =
 ;;
 
 let lane_has_exited entry = Option.is_some (Keeper_lane.peek_exit entry.lane)
+
+type failure_observation =
+  | No_failure_observed
+  | Failure_observed of { since : float option }
+
+let failure_observation (entry : registry_entry) =
+  match entry.turn_failure_streak, entry.heartbeat_failure with
+  | None, None -> No_failure_observed
+  | Some { since; count = _ }, None -> Failure_observed { since }
+  | None, Some { first_failed_at; _ } -> Failure_observed { since = Some first_failed_at }
+  | Some { since = Some turn_since; count = _ }, Some { first_failed_at; _ } ->
+    Failure_observed { since = Some (Float.min turn_since first_failed_at) }
+  | Some { since = None; count = _ }, Some { first_failed_at; _ } ->
+    Failure_observed { since = Some first_failed_at }
+;;
+
+module Lifecycle_reading = struct
+  type t =
+    { phase : Keeper_state_machine.phase
+    ; failure : failure_observation
+    }
+
+  let of_entry (entry : registry_entry) =
+    { phase = entry.phase; failure = failure_observation entry }
+  ;;
+end
 
 let canonical_base_path_exn raw =
   match Config_dir_resolver.canonical_base_path raw with

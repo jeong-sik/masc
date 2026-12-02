@@ -3588,15 +3588,9 @@ let teleport_blocked ~now (m : Model.t) =
            Model.Pulse_attention
     then Attention.current_filtered_item ~query:"" m.attention
     else
-      match Attention.top_fast_path m.attention with
-      | Some entry as top
-        when not
-               (Rbac.is_allowed m.auth_session
-                  (Model.fast_approval_entry_access entry)) ->
-          (match Model.fast_approval_strip_item m with
-          | Some _ as strip_item -> strip_item
-          | None -> top)
-      | top -> top
+      match Model.fast_approval_strip_item m with
+      | Some _ as shown -> shown
+      | None -> Attention.top_fast_path m.attention
   in
   match target_opt with
   | None ->

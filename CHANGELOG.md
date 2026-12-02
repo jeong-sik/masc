@@ -1,5 +1,88 @@
 ## [Unreleased]
 
+## [0.83.26] - 2026-12-02
+
+### Upgrade notes
+
+- The installed copies of `work-intake`, `prior-art` and `browser-live-follow-read` under `<base>/.masc/skills` stay until `masc init --skills-only` moves each one to `.masc/skill-packages/previous/<name>`. Until then the server logs one warning per package at start and Keepers still see the three names in their Skill list. A copy edited by hand is kept and is never moved; delete it yourself. An older binary started on the same base path installs the three packages again (#56547).
+- The `msx-machine` and `dos-machine` lane add-on packages no longer carry the skills `sangokushi-2-end-command` and `sangokushi-3-end-month`. The server reads an add-on's skill folder from the folder that the lane declaration's `manifest_path` names and scans it again on every lane configuration pulse (60 seconds by default), so the two skills leave the Keeper skill list without a restart once that folder no longer has them. A declaration that points at a copy of the packages keeps the two skills until that copy is updated (#56563).
+- A Keeper whose `instructions` text names `sangokushi-3-end-month` gets a "no instruction Skill is named" error from `keeper_skill` and the turn goes on. Edit that text to name `sangokushi-3` instead (#56563).
+- The installed copy of the built-in skill `browser-lanes` under `<base>/.masc/skills` keeps its old text, including the old `references/composition.md`, until `masc init --skills-only` replaces the tree. The old tree moves to `.masc/skill-packages/previous/browser-lanes`. A copy edited by hand is kept as it is (#56564).
+
+### Added
+
+- Expose non-secret `credential_state` on resolved runtimes and provider usage windows, add DeepSeek multi-currency balance reads (`deepseek-balance`), and surface Claude Code `credit_overage` observations (#56386).
+- Expose Keeper filters and retained dispatch and turn observations for each Keeper schedule occurrence (#56450).
+- Show Keeper filters, absolute schedule times, original prompts, and retained run timelines in Dashboard and TUI (#56451).
+- Show schedule creation and edit times, latest runs and failures, and add exact create, edit, cancel, and single-record deletion controls in Dashboard (#56466).
+- `masc share show` prints what the `[share]` table of `runtime.toml` would show, before the server restarts to use it. For each chosen Board hearth it counts the public, unlisted and internal posts that the shared routes show, their comments and attachments, and the Direct posts that stay unshown, and it says whether a sub-board has the slug. Each chosen wiki page and artifact is reported as found, missing or unreadable. The command exits with 1 when a hearth shows nothing, a page or an artifact is missing, or the table does not read. It asks the running server, which reads the table from the file as it is now and says when it still holds another one (`GET /api/v1/share/preview`, `CanAdmin`) (#56511).
+- Navigate Dashboard workspaces and lists with arrow keys, open items with Enter, and return from details with Escape (#56533).
+
+### Changed
+
+- Surface usable runtimes, currency-aware credit balances, and 24h observed spend above the fold on Dashboard Runtime Quotas and Fleet Pulse while collapsing unusable scopes by default (#56387).
+- Surface usable runtimes, currency-aware credit balances, and 24h observed spend on TUI Runtime Quotas and Pulse while collapsing unusable scopes behind `[u]`/Enter by default (#56388).
+- Give Dashboard schedules a clearer agenda, layered next-due card, and color-coded run timelines with direct prompt access on narrow screens (#56456).
+- Refresh the Dashboard with clearer dark and light surfaces, consistent selection styling, and Pulse cards that adapt to narrow screens and larger text (#56470).
+- Refresh the TUI's Midnight and Paper Light palettes and preview text, selection, and status colors in Settings (#56479).
+- Write smaller Task backlog snapshots and recovery copies while retaining unreadable handoff data from older workspaces (#56495).
+- Reuse a validated Task backlog after a filesystem commit when the reader can open the same file, reducing the work needed to look up the new Task state (#56496).
+- Keeper no longer exposes constructors for the retired composition tools. Existing execution receipts and deferred lanes retain their typed failure details and recovery state (#56532).
+- Declare direct runtime and test libraries in the MASC opam package and drop the unused QR encoder dependency. (#56542)
+- Cover absent Agent Core hooks and callbacks returning `Continue` once each in the public hook suite. (#56544)
+- Route Keeper's official-client history retries and provider-size refusal checks through the shared `Keeper_context_overflow` policy. (#56548)
+- Run the Claude Code and Codex tool-response fixtures once per full test suite while keeping the focused response delivery aliases. (#56550)
+- Run each Keeper cadence, sandbox ownership and agent lifecycle round-trip case once in its test executable. (#56552)
+- Keep the next retry capacity and its floor together for every Claude Code and Antigravity Keeper attempt, using the same transmitted history measurement. (#56553)
+
+### Removed
+
+- **Skills**: the built-in `work-intake`, `prior-art` and `browser-live-follow-read` packages. Each one declared a `keeper_compose_<name>` tool that the binary no longer has, and each one still put a description line in every Keeper's Skill list (#56547).
+- **Lane add-on skills**: `sangokushi-2-end-command` (MSX) and `sangokushi-3-end-month` (DOS). Each one declared a `keeper_compose_<name>` tool that the binary no longer has. The key sequences and the checks they described are now in the parent skills `sangokushi-2` and `sangokushi-3` (#56563).
+- **Keeper**: Removed the `Recovery_proposal_rejected` terminal effect detail and its four rejection kinds. Nothing produced it. A stored detail of kind `recovery_proposal_rejected` is now refused as an unknown kind: an execution receipt then reports its runtime lane evidence as unreadable, and a deferred lane file is not restored (#56568).
+
+### Fixed
+
+- Memory diagrams show the confirmed Pele render stage and elapsed time, and run until cancelled unless a deadline is configured (#56404).
+- Settings schema, patch receipts and TUI groups share the same reload timing. The TUI rejects an unrecognized timing instead of displaying immediate application (#56406).
+- Shared draft and publication failures return public status messages while preserving revision recovery information (#56425).
+- Refresh the TUI's 24-hour model metrics when a delayed response arrives after its rows have expired (#56455).
+- Guard HWP editor close controls while saving is in flight, catch unexpected errors in document draft import, prevent file-drop navigation in the Wiki editor when attachment upload is unavailable, render a neutral probing state in Keeper Prompt tab, clear schedule-prune busy state on session switch, and remove stale deleted-module references from Dashboard API comments and ESLint config (#56462).
+- Return a distinct unrenderable-markdown 422 error instead of invalid UTF-8 during document draft import, enrich draft-open failures after artifact publication with `artifact_id`, `revision`, and `artifact` summary metadata, and clean stale purged HTTP route references from OCaml comments and surface labels (#56463).
+- Honor the terminal's `Tc` flag for 24-bit color when `COLORTERM` is absent (#56479).
+- The coding-eval Docker integration fixture now declares its required time limit so the grader runs its isolation checks (#56480).
+- Coding evaluations use private copies of the selected server and report executables and keep independent grades when their Keeper registers the requested runtime (#56481).
+- Keep a focused Board reply and its recorded ancestors visible across comment pages. (#56503)
+- Shared document attachments download with their stored filename or a file extension matching the media type. MIDI captions stay visible on the player card. (#56522)
+- Keeper Read reports missing files and directories using paths that its sandbox commands can open. (#56534)
+- Docker Keepers can pass the paths returned by Read, Write, and Edit directly to their commands. (#56535)
+- Keeper file tools and coding-eval instructions describe the working directory of each call, including how to address a file from the Keeper root (#56537).
+- Coding evaluations import valid Keeper memory before the first turn, verify which prior facts the model saw, and record the prompt and tool assets actually installed by their server (#56538).
+- Board replies and votes can use posts and comments published by another process in the same workspace. A rejected reply with an invalid or unrelated parent keeps its attachment's original retention (#56539).
+- Preserve signed zero in Keeper tool arguments and request sizes when reusing a previously converted provider message. (#56540)
+- Reject a restored Keeper checkpoint if its projected history or current input changes the sign of a JSON zero. (#56541)
+- Restore keyboard pan and zoom for Mermaid previews, open exact Keeper turns from cache badges, and keep Keeper creation available when the Dashboard is resized. (#56545)
+- **Keeper prompt**: the Skill catalog sentences in `config/prompts/keeper.md` (current task and held task) no longer tell the Keeper to call a `composition` row's `tool_name`. The catalog has no `composition` row, only `instruction` and `unavailable` (#56551).
+- A `runtime.toml` with a table or a key written twice, an integer out of range, or a table nested under a name that is also an array of tables reads as an unreadable `[share]` table. The shared routes answer 503 `share_config_invalid` and `GET /api/v1/share/preview` answers `table: unreadable`, where both answered 500. (#56558)
+- **Skills**: `browser-lanes` no longer tells a Keeper to call `keeper_compose_<name>` tools, to load them with `keeper_tool_search`, or to declare a `toml composition` Skill block. The binary has none of these. Following a same-tab link is described as `BrowserInteract action=follow_link` followed by `BrowserRead`, and the first read passes the receipt's `navigationSource` together with `expectedUrl`. The reference file `references/composition.md` is renamed to `references/observed-regions-link-follow-and-tab-activation.md` (#56564).
+- `/health` no longer reports an installed Dashboard as `ok` after its files break: the reading follows the release receipt and executable, and a cached response is not reused once the reading changes (#56565).
+
+### Performance
+
+- The shared Board post and hearth routes read only the posts the operator chose. A Hot, Recent or Updated list without `signal_only` stops at the first chosen post after the requested page, or at the end of the Board when fewer posts match. Trending and Discussed lists and `signal_only` lists read every chosen post. Hearth counts count only chosen posts, and the Board pass runs on a worker instead of the request domain. The two sub-board routes still count the readable posts of the whole Board on the request domain. Before, each request listed every post the anonymous reader may read and cut the chosen ones afterwards (#56478).
+
+### Documentation
+
+- **Skills**: the install guides (`docs/INSTALL.md`, `docs/INSTALL.ko.md`) and `docs/SKILLS.md` no longer list the built-in skills `work-intake`, `prior-art` and `browser-live-follow-read`, and the example query in the `keeper_capability_search` description names an existing skill, `verify-before-claiming-done` (#56562).
+
+### Internal
+
+- Move the Work dive card JSON and row-count functions out of the TUI store's `update_nav.ml` into a new `Work_dive_content` module. Function bodies are unchanged (#56476).
+- Keep draining Dune alias diagnostics after selecting the first match to avoid an early pipe close under `pipefail` (#56521).
+- Add the first MASC core Rocq proof suite (`proofs/goal_phase/GoalPhaseLaws.v`, 12 axiom-free theorems) with `proofs/verify.sh`, exclude `proofs/` from Dune discovery, and commit the verified OCaml extraction at `lib/goal/goal_phase_laws.{ml,mli}` (#56555).
+- Delegate `Goal_phase` pure lifecycle enumerations, projections, and transition decisions in `lib/goal/goal_phase.ml` to the Rocq-extracted `Goal_phase_laws` module and expand `test/test_goal_phase_all.ml` to cover the full 11x10 transition matrix, `offers_public_action`, and `criterion_changed` (#56556).
+- Add a path-filtered Rocq proof and OCaml extraction parity workflow (`.github/workflows/rocq-proofs.yml`) that verifies `proofs/verify.sh` in CI and fails closed if `proofs/verify.sh` is missing while proof or extracted `*_laws.{ml,mli}` files exist (#56560).
+
 ## [0.83.25] - 2026-12-02
 
 ### Added

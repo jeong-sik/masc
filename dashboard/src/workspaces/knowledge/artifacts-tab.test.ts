@@ -780,6 +780,48 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
     expect(importRequests).toEqual([{ attachment_id: srcAttId, title: '가져온 설계서' }])
   })
 
+  it('retries draft opening by published identity without another import request', async () => {
+    resetRouterForTests('/knowledge/artifacts')
+    const attachmentId = `att_${'5'.repeat(64)}`
+    const artifactId = `artifact-${'5'.repeat(32)}`
+    const artifact = makeArtifactSummary(artifactId, '이미 발행된 설계서', 'markdown')
+    const imports = vi.fn(() => jsonResponse({
+      error: 'Shared draft storage is unavailable.',
+      code: 'draft_unavailable',
+      artifact_id: artifactId,
+      revision: artifact.revision,
+      artifact,
+    }, 503))
+    const openDraft = vi.fn((_payload: unknown) => jsonResponse({ error: 'Draft still unavailable.' }, 503))
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/artifact-drafts/imports') && init?.method === 'POST') return imports()
+      if (url.endsWith('/api/v1/artifact-drafts') && init?.method === 'POST') {
+        return openDraft(JSON.parse(String(init.body)))
+      }
+      if (url.endsWith('/api/v1/published-artifacts')) {
+        return jsonResponse({ artifacts: imports.mock.calls.length > 0 ? [artifact] : [], diagnostics: [] })
+      }
+      if (url.endsWith('/api/v1/published-artifact-checks')) return jsonResponse({ checks: [], diagnostics: [] })
+      if (url.endsWith(`/api/v1/published-artifacts/${artifactId}`)) {
+        return jsonResponse({ artifact, content: '설계서 본문', revisions: [] })
+      }
+      return new Response(null, { status: 404 })
+    }))
+
+    const view = render(html`<${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    fireEvent.click(await view.findByTestId('artifacts-import-btn'))
+    fireEvent.input(await view.findByTestId('artifacts-import-attachment-input'), { target: { value: attachmentId } })
+    fireEvent.click(view.getByTestId('artifacts-import-submit-btn'))
+
+    await waitFor(() => expect(openDraft).toHaveBeenCalledWith(expect.objectContaining({
+      artifact_id: artifactId,
+      revision: artifact.revision,
+    })))
+    expect(view.queryByTestId('artifacts-import-panel')).toBeNull()
+    expect(imports).toHaveBeenCalledTimes(1)
+  })
+
   it('clears importedDraft seed on mount so switching tabs and returning reloads live server rev=1 instead of stale rev=0', async () => {
     resetRouterForTests('/knowledge/artifacts')
     const srcAttId = `att_${'c'.repeat(64)}`

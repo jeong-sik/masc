@@ -1276,7 +1276,7 @@ let audit_event_json_uncached (entry : audit_entry) =
 
 (* Fixed-size lock-free physical-equality cache for immutable [audit_entry]
    records served from the day-file cache: avoids repeating SHA-256 + gmtime +
-   JSON allocation on every [/api/v1/audit] poll. *)
+   JSON allocation on repeated audit event serializations. *)
 let event_json_cache_mask = 2047
 let event_json_cache : (audit_entry * Yojson.Safe.t) option Atomic.t array =
   Array.init (event_json_cache_mask + 1) (fun _ -> Atomic.make None)

@@ -14,7 +14,7 @@ import { html } from 'htm/preact'
 import type { ComponentType, RefObject } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import './document-page-viewer.css'
-import type { DraftImportResult } from '../../api/artifact-drafts'
+import type { DraftImportResult, PublishedArtifactSummary } from '../../api/artifact-drafts'
 import {
   DOCUMENT_RENDERER_MISSING_MESSAGE,
   DOCUMENT_RENDERER_SETUP_COMMAND,
@@ -345,6 +345,7 @@ type CardRenditionState =
 
 type CardImportNotice =
   | null
+  | { readonly kind: 'draft_open_failed'; readonly artifact: PublishedArtifactSummary; readonly message: string }
   | { readonly kind: 'image_missing'; readonly message: string; readonly setupCommand: string }
   | { readonly kind: 'error'; readonly message: string }
 
@@ -533,6 +534,9 @@ export function DocumentPreviewCard({
             navigate(`/knowledge/artifacts/${encodeURIComponent(outcome.artifact.id)}?open_draft=1`)
           }
           break
+        case 'draft_open_failed':
+          setImportNotice({ kind: 'draft_open_failed', artifact: outcome.artifact, message: outcome.message })
+          break
         case 'image_missing':
           setImportNotice({
             kind: 'image_missing',
@@ -649,7 +653,7 @@ export function DocumentPreviewCard({
                 페이지 보기
               </button>
             `}
-            ${canImportToDraft && html`
+            ${canImportToDraft && importNotice?.kind !== 'draft_open_failed' && html`
               <button
                 type="button"
                 class="dpv-btn"
@@ -719,6 +723,18 @@ export function DocumentPreviewCard({
         <div class="dpv-banner dpv-banner--err" role="alert">
           <div class="dpv-banner-title">문서 변환 상태를 불러오지 못했습니다</div>
           <div class="dpv-banner-detail">${state.message}</div>
+        </div>
+      `}
+
+      ${canImportToDraft && importNotice?.kind === 'draft_open_failed' && html`
+        <div class="dpv-banner dpv-banner--warn" role="status">
+          <div class="dpv-banner-title">문서는 발행됐지만 초안을 열지 못했습니다</div>
+          <div class="dpv-banner-detail">${importNotice.message}</div>
+          <button
+            type="button"
+            class="dpv-btn"
+            onClick=${() => navigate(`/knowledge/artifacts/${encodeURIComponent(importNotice.artifact.id)}?open_draft=1`)}
+          >발행된 문서에서 초안 열기</button>
         </div>
       `}
 

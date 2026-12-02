@@ -29,7 +29,7 @@
       rollups.
     - {!Model_inference_metrics_json} — JSON serialization, keeper
       prompt feedback rendering, and the composed cost-latency
-      endpoint payload. *)
+      metrics payload. *)
 
 include Model_inference_metrics_entry
 include Model_inference_metrics_parser

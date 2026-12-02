@@ -616,6 +616,25 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
+  it('recovers a named Keeper directly from a failed roster read', async () => {
+    const keeper = makeRosterKeeper()
+    let unavailable = true
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/v1/gate/keepers')) {
+        return unavailable ? Response.json({ error: { message: 'Roster is offline' } }, { status: 503 })
+          : Response.json({ keepers: [keeper] })
+      }
+      return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
+    }))
+    const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const stage = view.container.querySelector<HTMLElement>('.kp-stage')!
+    await waitFor(() => expect(stage.querySelector('[role="alert"]')?.textContent).toContain('Roster is offline'))
+
+    unavailable = false
+    fireEvent.click(stage.querySelector<HTMLButtonElement>('button')!)
+    await waitFor(() => expect(stage.querySelector('.kp-textarea')).not.toBeNull())
+  })
+
   it('retains the mounted Keeper chat and draft on a retryable roster refresh failure', async () => {
     const keeper = makeRosterKeeper()
     let status = 200

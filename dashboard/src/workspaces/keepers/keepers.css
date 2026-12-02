@@ -272,12 +272,21 @@
 
 /* Two lines, each cut where it runs out: the name beside the context pill,
    and what the Keeper is doing beside the small label of the chosen mode. */
-.kp-roster-text {
+.kp-roster-text,
+.kp-roster-info {
   display: flex;
   flex-direction: column;
   gap: var(--sp-0);
   min-width: 0;
   flex: 1 1 auto;
+}
+
+.kp-roster-right {
+  flex: none;
+}
+
+[data-keepers-mode="multi_account"] .kp-roster-list {
+  overflow-y: auto;
 }
 
 .kp-roster-line {
@@ -315,7 +324,7 @@
 }
 
 @container keeper-roster (max-width: 260px) {
-  .kp-roster-row:has(.kp-roster-text) {
+  .kp-roster-row {
     height: auto;
     min-height: 60px;
   }

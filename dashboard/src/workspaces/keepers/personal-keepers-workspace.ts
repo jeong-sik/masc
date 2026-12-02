@@ -348,6 +348,40 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       ? assignErrorState.message
       : null
 
+  const listFailure = keepersError && html`
+    <div class="kp-scroll-pane">
+      <div class="ap-error" role="alert" data-testid="ma-keepers-list-error">${keepersError}</div>
+      <div class="kp-lifecycle-bar">
+        <button type="button" class="btn-ghost" onClick=${() => void refreshAll()}>목록 다시 불러오기</button>
+        ${props.entityId && html`<a class="btn-ghost" href="#/keepers">목록으로 돌아가기</a>`}
+      </div>
+    </div>
+  `
+
+  function renderEmptyDetail() {
+    if (keepersLoading) return html`<div class="kp-empty" role="status">개인 Keeper 목록 불러오는 중…</div>`
+    if (keepersError) return props.entityId ? listFailure : null
+    if (!props.entityId) return html`<div class="kp-empty">표시할 개인 Keeper를 선택하거나 "+ Create Keeper"로 새로 만드세요.</div>`
+    return html`
+      <div class="kp-scroll-pane">
+        <div class="kp-card" data-testid="ma-keeper-not-found" role="status">
+          <h3>개인 Keeper를 찾을 수 없습니다: ${props.entityId}</h3>
+          <p class="kp-roster-sub kp-wrap-text">
+            현재 계정(<code class="mono">${session.accountId}</code>)이 소유한 <code>/api/v1/auth/keepers</code> 목록에 해당 Keeper가 없습니다.
+          </p>
+          <div class="kp-lifecycle-bar">
+            <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/keepers')}>
+              목록으로 돌아가기
+            </button>
+            <button type="button" class="btn-primary" onClick=${() => setCreateOpen(true)}>
+              + Create Keeper
+            </button>
+          </div>
+        </div>
+      </div>
+    `
+  }
+
   const renderRuntimeAssignmentSection = (keeper: PersonalKeeper, testIdPrefix: string) => html`
     <div class="kp-ma-runtime-bar" data-testid=${`${testIdPrefix}-runtime-bar`}>
       <select
@@ -438,16 +472,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
         ${keepersLoading && keepers.length === 0
           ? html`<div class="kp-empty" role="status">개인 Keeper 목록 불러오는 중…</div>`
           : keepersError
-            ? html`
-                <div class="kp-scroll-pane">
-                  <div class="ap-error" role="alert" data-testid="ma-keepers-list-error">
-                    ${keepersError}
-                  </div>
-                  <button type="button" class="btn-ghost" onClick=${() => void refreshAll()}>
-                    목록 다시 불러오기
-                  </button>
-                </div>
-              `
+            ? !props.entityId && listFailure
             : filteredKeepers.length === 0
               ? html`
                   <div class="kp-empty" data-testid="ma-keepers-empty">
@@ -497,7 +522,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                             />
                           </span>
                           <span class="kp-roster-info">
-                            <span class="kp-roster-name">${k.keeper_id}</span>
+                            <span class="kp-roster-name" title=${k.keeper_id}>${k.keeper_id}</span>
                             <span class="kp-roster-sub" title=${subLine}>${subLine}</span>
                           </span>
                           <span class="kp-roster-right">
@@ -510,50 +535,12 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                     })}
                   </div>
                 `}
-
-        ${createOpen && html`
-          <${CreatePersonalKeeperModal}
-            existingIds=${keepers.map((k) => k.keeper_id)}
-            runtimes=${runtimes}
-            onClose=${() => setCreateOpen(false)}
-            onCreated=${handleCreatedKeeper}
-            onUncertainCreate=${() => void loadKeepers()}
-            onNavigate=${props.onNavigate}
-          />
-        `}
       </aside>
 
       <!-- Right Stage -->
       <section class="kp-stage" aria-label="개인 Keeper 워크스페이스" tabIndex="-1">
         ${!activeKeeper
-          ? html`
-              <div class="kp-scroll-pane">
-                ${props.entityId && !keepersLoading && !keepersError
-                  ? html`
-                      <div class="kp-card" data-testid="ma-keeper-not-found" role="status">
-                        <h3>개인 Keeper를 찾을 수 없습니다: ${props.entityId}</h3>
-                        <p class="kp-roster-sub kp-wrap-text">
-                          현재 계정(<code class="mono">${session.accountId}</code>)이 소유한 <code>/api/v1/auth/keepers</code> 목록에 해당 Keeper가 없습니다.
-                        </p>
-                        <div class="kp-lifecycle-bar">
-                          <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/keepers')}>
-                            목록으로 돌아가기
-                          </button>
-                          <button type="button" class="btn-primary" onClick=${() => setCreateOpen(true)}>
-                            + Create Keeper
-                          </button>
-                        </div>
-                      </div>
-                    `
-                  : html`
-                      <div class="kp-empty">
-                        ${keepersLoading
-                          ? '개인 Keeper 목록 불러오는 중…'
-                          : '표시할 개인 Keeper를 선택하거나 "+ Create Keeper"로 새로 만드세요.'}
-                      </div>
-                    `}
-              </div>
-            `
+          ? renderEmptyDetail()
           : html`
               <header class="kp-hero" data-testid="ma-keeper-header">
                 <div class="kp-hero-top">
@@ -688,6 +675,17 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
               </div>
             `}
       </section>
+
+      ${createOpen && html`
+        <${CreatePersonalKeeperModal}
+          existingIds=${keepers.map((k) => k.keeper_id)}
+          runtimes=${runtimes}
+          onClose=${() => setCreateOpen(false)}
+          onCreated=${handleCreatedKeeper}
+          onUncertainCreate=${() => void loadKeepers()}
+          onNavigate=${props.onNavigate}
+        />
+      `}
     </div>
   `
 }

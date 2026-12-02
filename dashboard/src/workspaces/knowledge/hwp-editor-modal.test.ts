@@ -1,0 +1,559 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { html } from 'htm/preact'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { DOCUMENT_FORMAT_WIRE_MIME, type AttachmentRef } from '../../api/attachments'
+import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
+import { authSession, bumpSessionEpoch, setSingleUserToken } from '../../core/auth'
+import {
+  HwpEditorModal,
+  buildEditedHwpCaption,
+  buildEditedHwpFilename,
+  resolveHwpEditFormat,
+} from './hwp-editor-modal'
+import {
+  MASC_HWP_STUDIO_ASSET_PATH,
+  MASC_HWP_STUDIO_META_NAME,
+  resolveSameOriginHwpStudioUrl,
+} from './hwp-studio-config'
+
+interface MockRhwpEditor {
+  loadFile: ReturnType<typeof vi.fn>
+  exportHwpx: ReturnType<typeof vi.fn>
+  exportHwp: ReturnType<typeof vi.fn>
+  notifySaved: ReturnType<typeof vi.fn>
+  destroy: ReturnType<typeof vi.fn>
+}
+
+const createEditorMock = vi.fn()
+
+vi.mock('@rhwp/editor', () => ({
+  createEditor: (...args: unknown[]) => createEditorMock(...args),
+}))
+
+const DEFAULT_AUTH_METHODS = Object.freeze({ google: false, github: false, dev_token: false })
+const ORIG_SHA = '1'.repeat(64)
+const ORIG_ID = `att_${ORIG_SHA}`
+const NEW_SHA = '2'.repeat(64)
+const NEW_ID = `att_${NEW_SHA}`
+
+function makeHwpAttachment(overrides: Partial<AttachmentRef> = {}): AttachmentRef {
+  return {
+    id: ORIG_ID,
+    attachment_id: ORIG_ID,
+    sha256: ORIG_SHA,
+    url: `/api/v1/attachments/${ORIG_ID}`,
+    mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+    kind: 'document',
+    bytes: 4096,
+    filename: '공문.hwpx',
+    origin: 'user_upload',
+    ...overrides,
+  }
+}
+
+function makeMockEditor(overrides: Partial<MockRhwpEditor> = {}): MockRhwpEditor {
+  return {
+    loadFile: vi.fn(async () => ({ pageCount: 3 })),
+    exportHwpx: vi.fn(async () => new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02])),
+    exportHwp: vi.fn(async () => new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0x03, 0x04])),
+    notifySaved: vi.fn(async () => ({ ok: true as const, wasDirty: true })),
+    destroy: vi.fn(),
+    ...overrides,
+  }
+}
+
+beforeEach(() => {
+  createEditorMock.mockReset()
+  setSingleUserToken('hwp-editor-token')
+  authSession.value = {
+    kind: 'single_user_local',
+    mode: 'single_user',
+    tokenPresent: true,
+    role: 'admin',
+    canTokenAdmin: true,
+    canTokenRead: true,
+    authMethods: DEFAULT_AUTH_METHODS,
+    workspaceId: 'default',
+  }
+})
+
+afterEach(() => {
+  cleanup()
+  for (const el of document.head.querySelectorAll(`meta[name="${MASC_HWP_STUDIO_META_NAME}"]`)) {
+    el.remove()
+  }
+  setSingleUserToken(null)
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
+
+describe('HwpEditorModal pure helpers', () => {
+  it('resolves hwp/hwpx format and builds edited filename & caption cleanly', () => {
+    const hwpx = makeHwpAttachment({ filename: '공문.hwpx', mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx })
+    const hwp = makeHwpAttachment({ filename: '기안서.hwp', mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwp })
+    const pdf = makeHwpAttachment({ filename: 'spec.pdf', mime_type: DOCUMENT_FORMAT_WIRE_MIME.pdf })
+
+    expect(resolveHwpEditFormat(hwpx)).toBe('hwpx')
+    expect(resolveHwpEditFormat(hwp)).toBe('hwp')
+    expect(resolveHwpEditFormat(pdf)).toBeNull()
+
+    expect(buildEditedHwpFilename(hwpx, 'hwpx')).toBe('공문-edited.hwpx')
+    expect(buildEditedHwpFilename(hwp, 'hwp')).toBe('기안서-edited.hwp')
+    expect(buildEditedHwpCaption(hwpx)).toBe('공문.hwpx 편집본')
+  })
+})
+
+describe('<HwpEditorModal>', () => {
+  it('loads HWPX via @rhwp/editor, saves as a new attachment (original untouched), calls notifySaved, posts to board origin, and supports download & ID copy', async () => {
+    const mockEditor = makeMockEditor()
+    createEditorMock.mockResolvedValue(mockEditor)
+
+    const uploadedRequests: Array<{ url: string; contentType: string | null; xFilename: string | null }> = []
+    const boardComments: Array<Record<string, unknown>> = []
+    let downloadFetchCount = 0
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.includes(`/api/v1/attachments/${ORIG_ID}`)) {
+        return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/attachments')) {
+        const headers = new Headers(init?.headers)
+        uploadedRequests.push({
+          url,
+          contentType: headers.get('Content-Type'),
+          xFilename: headers.get('X-Filename'),
+        })
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              id: NEW_ID,
+              attachment_id: NEW_ID,
+              sha256: NEW_SHA,
+              url: `/api/v1/attachments/${NEW_ID}`,
+              mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwpx,
+              kind: 'document',
+              bytes: 6,
+              filename: '공문-edited.hwpx',
+              origin: 'user_upload',
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/tools/masc_board_comment')) {
+        boardComments.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+        return new Response(JSON.stringify({ ok: true, id: 'cmt-1' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (method === 'GET' && url.includes(`/api/v1/attachments/${NEW_ID}`)) {
+        downloadFetchCount += 1
+        return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x01, 0x02]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/hwp+zip' },
+        })
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    const writeText = vi.fn(async () => undefined)
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, {
+        createObjectURL: vi.fn(() => 'blob:saved-hwpx'),
+        revokeObjectURL: vi.fn(),
+      }),
+    )
+
+    const onClose = vi.fn()
+    const onSaved = vi.fn()
+    const onPosted = vi.fn()
+    const att = makeHwpAttachment()
+
+    const view = render(html`
+      <${HwpEditorModal}
+        attachment=${att}
+        originContext=${{ kind: 'board', postId: 'post-42', onPosted }}
+        onSaved=${onSaved}
+        onClose=${onClose}
+        studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
+        handshakeTimeoutMs=${1500}
+        requestTimeoutMs=${8000}
+        fetchImpl=${fetchMock}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.getByTestId('hwp-editor-page-count').textContent).toContain('3쪽')
+    })
+
+    expect(createEditorMock).toHaveBeenCalledTimes(1)
+    expect(createEditorMock.mock.calls[0]![0]).toBe(view.getByTestId('hwp-editor-canvas-host'))
+    expect(createEditorMock.mock.calls[0]![1]).toEqual({
+      studioUrl: `${window.location.origin}${MASC_HWP_STUDIO_ASSET_PATH}`,
+      handshakeTimeoutMs: 1500,
+      requestTimeoutMs: 8000,
+    })
+    expect(mockEditor.loadFile).toHaveBeenCalledWith(
+      expect.any(Uint8Array),
+      '공문.hwpx',
+      { suppressDialogs: true },
+    )
+
+    fireEvent.click(view.getByTestId('hwp-editor-save-btn'))
+
+    const receipt = await view.findByTestId('hwp-editor-saved-receipt')
+    expect(receipt.textContent).toContain(NEW_ID)
+    expect(mockEditor.exportHwpx).toHaveBeenCalledTimes(1)
+    expect(mockEditor.exportHwp).not.toHaveBeenCalled()
+    expect(mockEditor.notifySaved).toHaveBeenCalledWith('공문-edited.hwpx')
+
+    // Original attachment was never overwritten; new attachment uploaded as octet-stream
+    expect(uploadedRequests).toHaveLength(1)
+    expect(uploadedRequests[0]!.contentType).toBe('application/octet-stream')
+    expect(uploadedRequests[0]!.xFilename).toBe(encodeURIComponent('공문-edited.hwpx'))
+    expect(onSaved).toHaveBeenCalledWith(
+      expect.objectContaining({ attachment_id: NEW_ID }),
+      '공문.hwpx 편집본',
+    )
+
+    await waitFor(() => {
+      expect(view.getByTestId('hwp-editor-origin-posted').textContent).toContain('공문.hwpx 편집본')
+    })
+    expect(boardComments).toEqual([
+      {
+        post_id: 'post-42',
+        author: 'operator',
+        content: '공문.hwpx 편집본',
+        attachment_ids: [NEW_ID],
+      },
+    ])
+    expect(onPosted).toHaveBeenCalledTimes(1)
+
+    // Copy saved attachment ID & download edited file
+    fireEvent.click(view.getByTestId('hwp-editor-copy-saved-id-btn'))
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledWith(NEW_ID)
+    })
+
+    fireEvent.click(view.getByTestId('hwp-editor-download-saved-btn'))
+    await waitFor(() => {
+      expect(downloadFetchCount).toBe(1)
+    })
+
+    // Unmount destroys rhwp editor instance cleanly
+    view.unmount()
+    expect(mockEditor.destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses exportHwp() for .hwp files and posts through chat originContext callback (tolerating notifySaved failure)', async () => {
+    const mockEditor = makeMockEditor({
+      notifySaved: vi.fn(async () => {
+        throw new Error('notify-saved-v1 unsupported')
+      }),
+    })
+    createEditorMock.mockResolvedValue(mockEditor)
+
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const url = String(input)
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.includes(`/api/v1/attachments/${ORIG_ID}`)) {
+        return new Response(new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/attachments')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: {
+              id: NEW_ID,
+              attachment_id: NEW_ID,
+              sha256: NEW_SHA,
+              url: `/api/v1/attachments/${NEW_ID}`,
+              mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwp,
+              kind: 'document',
+              bytes: 6,
+              filename: '기안서-edited.hwp',
+            },
+          }),
+          { status: 201, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    const onPostEdited = vi.fn(async () => undefined)
+    const hwpAtt = makeHwpAttachment({
+      filename: '기안서.hwp',
+      mime_type: DOCUMENT_FORMAT_WIRE_MIME.hwp,
+    })
+
+    const view = render(html`
+      <${HwpEditorModal}
+        attachment=${hwpAtt}
+        originContext=${{ kind: 'chat', keeperName: 'sangsu', onPostEdited }}
+        studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
+        onClose=${vi.fn()}
+        fetchImpl=${fetchMock}
+      />
+    `)
+
+    await waitFor(() => {
+      expect(view.getByTestId('hwp-editor-save-btn').hasAttribute('disabled')).toBe(false)
+    })
+
+    fireEvent.click(view.getByTestId('hwp-editor-save-btn'))
+
+    await waitFor(() => {
+      expect(onPostEdited).toHaveBeenCalledWith(
+        expect.objectContaining({ attachment_id: NEW_ID }),
+        '기안서.hwp 편집본',
+      )
+    })
+    expect(mockEditor.exportHwp).toHaveBeenCalledTimes(1)
+    expect(mockEditor.exportHwpx).not.toHaveBeenCalled()
+    expect(mockEditor.notifySaved).toHaveBeenCalledWith('기안서-edited.hwp')
+    expect(view.queryByTestId('hwp-editor-save-error')).toBeNull()
+  })
+
+  it('handles unreachable studioUrl / handshake timeout with retry recovery and does not call notifySaved on export/upload error', async () => {
+    const mockEditor = makeMockEditor({
+      exportHwpx: vi.fn().mockRejectedValueOnce(new Error('WASM export failure')),
+    })
+    createEditorMock
+      .mockRejectedValueOnce(new Error('Handshake timeout after 1000ms'))
+      .mockResolvedValueOnce(mockEditor)
+
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.includes(`/api/v1/attachments/${ORIG_ID}`)) {
+        return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/octet-stream' },
+        })
+      }
+      return new Response(null, { status: 404 })
+    })
+
+    const onClose = vi.fn()
+    const view = render(html`
+      <${HwpEditorModal}
+        attachment=${makeHwpAttachment()}
+        studioUrl=${MASC_HWP_STUDIO_ASSET_PATH}
+        onClose=${onClose}
+        fetchImpl=${fetchMock}
+      />
+    `)
+
+    const errBox = await view.findByTestId('hwp-editor-error')
+    expect(errBox.textContent).toContain('연결 시간이 초과되었습니다')
+
+    // Click Retry -> recovers and loads document
+    fireEvent.click(view.getByTestId('hwp-editor-retry-btn'))
+    await waitFor(() => {
+      expect(view.getByTestId('hwp-editor-page-count').textContent).toContain('3쪽')
+    })
+
+    // Trigger export error -> shows save error and never invokes notifySaved
+    fireEvent.click(view.getByTestId('hwp-editor-save-btn'))
+    const saveErr = await view.findByTestId('hwp-editor-save-error')
+    expect(saveErr.textContent).toContain('WASM export failure')
+    expect(mockEditor.notifySaved).not.toHaveBeenCalled()
+
+    // Escape closes modal
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    // Session epoch bump also triggers close
+    bumpSessionEpoch()
+    expect(onClose).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('Same-origin HWP Studio fail-closed privacy protection', () => {
+  it('resolves same-origin URLs and rejects unconfigured, cross-origin, and non-http(s) Studio URLs', () => {
+    const origin = 'https://masc.local:8935'
+    expect(resolveSameOriginHwpStudioUrl(undefined, document, origin)).toEqual({
+      kind: 'unconfigured',
+      expectedAssetPath: MASC_HWP_STUDIO_ASSET_PATH,
+      metaName: MASC_HWP_STUDIO_META_NAME,
+    })
+    expect(resolveSameOriginHwpStudioUrl(MASC_HWP_STUDIO_ASSET_PATH, document, origin)).toEqual({
+      kind: 'same_origin',
+      studioUrl: `${origin}${MASC_HWP_STUDIO_ASSET_PATH}`,
+    })
+    expect(resolveSameOriginHwpStudioUrl('https://edwardkim.github.io/rhwp/', document, origin)).toEqual({
+      kind: 'cross_origin_rejected',
+      candidate: 'https://edwardkim.github.io/rhwp/',
+      candidateOrigin: 'https://edwardkim.github.io',
+      currentOrigin: origin,
+    })
+    expect(resolveSameOriginHwpStudioUrl('//evil.example/rhwp/', document, origin)).toEqual({
+      kind: 'cross_origin_rejected',
+      candidate: '//evil.example/rhwp/',
+      candidateOrigin: 'https://evil.example',
+      currentOrigin: origin,
+    })
+    expect(resolveSameOriginHwpStudioUrl('javascript:alert(1)', document, origin)).toEqual({
+      kind: 'invalid_url',
+      candidate: 'javascript:alert(1)',
+    })
+  })
+
+  it('blocks default <AttachmentGallery> HWP edit before fetching attachment bytes or opening an external frame', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const rawBlobFetches: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) => {
+        const url = String(input)
+        if (url.endsWith('/rendition')) {
+          return new Response(JSON.stringify({ status: 'unavailable', unavailable: { kind: 'image_missing' } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (url.includes(`/api/v1/attachments/${ORIG_ID}`)) {
+          rawBlobFetches.push(url)
+        }
+        return new Response(null, { status: 404 })
+      }),
+    )
+
+    const view = render(html`
+      <${AttachmentGallery} attachments=${[makeHwpAttachment()]} />
+    `)
+
+    fireEvent.click(await view.findByTestId('dpv-edit-hwp-btn'))
+
+    const notice = await view.findByTestId('hwp-studio-unconfigured-notice')
+    expect(notice.textContent).toContain(MASC_HWP_STUDIO_ASSET_PATH)
+    expect(notice.textContent).toContain(MASC_HWP_STUDIO_META_NAME)
+    expect(view.queryByTestId('hwp-editor-dialog')).toBeNull()
+    expect(rawBlobFetches).toEqual([])
+    expect(createEditorMock).not.toHaveBeenCalled()
+    expect(document.querySelectorAll('iframe')).toHaveLength(0)
+  })
+
+  it('rejects cross-origin Studio URLs via <AttachmentGallery> prop, <meta>, and direct <HwpEditorModal> with zero fetches or iframes', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const rawBlobFetches: string[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const url = String(input)
+      if (url.endsWith('/rendition')) {
+        return new Response(JSON.stringify({ status: 'unavailable', unavailable: { kind: 'image_missing' } }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      if (url.includes(`/api/v1/attachments/${ORIG_ID}`)) {
+        rawBlobFetches.push(url)
+      }
+      return new Response(null, { status: 404 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    // 1. Cross-origin prop on real <AttachmentGallery>
+    const galleryPropView = render(html`
+      <${AttachmentGallery}
+        attachments=${[makeHwpAttachment()]}
+        hwpStudioUrl="https://edwardkim.github.io/rhwp/"
+      />
+    `)
+    fireEvent.click(await galleryPropView.findByTestId('dpv-edit-hwp-btn'))
+    const propNotice = await galleryPropView.findByTestId('hwp-studio-unconfigured-notice')
+    expect(propNotice.textContent).toContain('edwardkim.github.io')
+    expect(galleryPropView.queryByTestId('hwp-editor-dialog')).toBeNull()
+    galleryPropView.unmount()
+
+    // 2. Cross-origin <meta name="masc-rhwp-studio-url"> with <AttachmentGallery>
+    const badMeta = document.createElement('meta')
+    badMeta.name = MASC_HWP_STUDIO_META_NAME
+    badMeta.content = 'https://edwardkim.github.io/rhwp/'
+    document.head.appendChild(badMeta)
+
+    const galleryMetaView = render(html`
+      <${AttachmentGallery} attachments=${[makeHwpAttachment()]} />
+    `)
+    fireEvent.click(await galleryMetaView.findByTestId('dpv-edit-hwp-btn'))
+    const metaNotice = await galleryMetaView.findByTestId('hwp-studio-unconfigured-notice')
+    expect(metaNotice.textContent).toContain('edwardkim.github.io')
+    expect(galleryMetaView.queryByTestId('hwp-editor-dialog')).toBeNull()
+    galleryMetaView.unmount()
+
+    // 3. Direct <HwpEditorModal> defense-in-depth with cross-origin studioUrl
+    const modalView = render(html`
+      <${HwpEditorModal}
+        attachment=${makeHwpAttachment()}
+        studioUrl="https://edwardkim.github.io/rhwp/"
+        onClose=${vi.fn()}
+        fetchImpl=${fetchMock}
+      />
+    `)
+    const errBox = await modalView.findByTestId('hwp-editor-error')
+    expect(errBox.textContent).toContain('edwardkim.github.io')
+    modalView.unmount()
+
+    expect(rawBlobFetches).toEqual([])
+    expect(createEditorMock).not.toHaveBeenCalled()
+    expect(document.querySelectorAll('iframe')).toHaveLength(0)
+  })
+
+  it('opens HWP editor from real <AttachmentGallery> when same-origin <meta name="masc-rhwp-studio-url"> is configured', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const mockEditor = makeMockEditor()
+    createEditorMock.mockResolvedValue(mockEditor)
+
+    const okMeta = document.createElement('meta')
+    okMeta.name = MASC_HWP_STUDIO_META_NAME
+    okMeta.content = MASC_HWP_STUDIO_ASSET_PATH
+    document.head.appendChild(okMeta)
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>(async (input) => {
+        const url = String(input)
+        if (url.endsWith('/rendition')) {
+          return new Response(JSON.stringify({ status: 'unavailable', unavailable: { kind: 'image_missing' } }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        if (url.includes(`/api/v1/attachments/${ORIG_ID}`)) {
+          return new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), {
+            status: 200,
+            headers: { 'Content-Type': 'application/octet-stream' },
+          })
+        }
+        return new Response(null, { status: 404 })
+      }),
+    )
+
+    const view = render(html`
+      <${AttachmentGallery} attachments=${[makeHwpAttachment()]} />
+    `)
+
+    fireEvent.click(await view.findByTestId('dpv-edit-hwp-btn'))
+
+    await waitFor(() => {
+      expect(view.getByTestId('hwp-editor-page-count').textContent).toContain('3쪽')
+    })
+    expect(view.queryByTestId('hwp-studio-unconfigured-notice')).toBeNull()
+    expect(createEditorMock).toHaveBeenCalledTimes(1)
+    expect(createEditorMock.mock.calls[0]![1]).toEqual({
+      studioUrl: `${window.location.origin}${MASC_HWP_STUDIO_ASSET_PATH}`,
+    })
+  })
+})

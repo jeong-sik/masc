@@ -21,6 +21,9 @@ importers:
       '@preact/signals':
         specifier: ^2.9.0
         version: 2.9.0(preact@10.29.1)
+      '@rhwp/editor':
+        specifier: 0.9.1
+        version: 0.9.1
       '@tanstack/preact-table':
         specifier: ^9.3.1
         version: 9.3.1(preact@10.29.1)
@@ -638,6 +641,10 @@ packages:
     peerDependencies:
       preact: ^10.4.0 || ^11.0.0-0
       vite: '>=2.0.0'
+
+  '@rhwp/editor@0.9.1':
+    resolution: {integrity: sha512-uw6KuUjmglmtNvBljpmewkX4plnXl1n9ahIkzh6KseMwLSAejvZYHIb7kYA7DnvGmB8kMTzR+kWLIE8o4O+vrw==}
+    engines: {node: '>=18.0.0'}
 
   '@rollup/pluginutils@4.2.1':
     resolution: {integrity: sha512-iKnFXr7NkdZAIHiIWE+BX5ULi/ucVFYWD6TbAV+rZctiRTY2PL6tsIKhoIOaoskiWAkgu+VsbXgUVDNLHf+InQ==}
@@ -2913,6 +2920,8 @@ snapshots:
       vite: 7.3.7(@types/node@22.19.17)(jiti@2.6.1)(lightningcss@1.32.0)(tsx@4.23.12)
     transitivePeerDependencies:
       - supports-color
+
+  '@rhwp/editor@0.9.1': {}
 
   '@rollup/pluginutils@4.2.1':
     dependencies:

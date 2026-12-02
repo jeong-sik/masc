@@ -23,6 +23,9 @@ val initialize : executable_path:string -> binary_commit:string option -> unit
 (** Call once, before starting the server's fibers. *)
 val current : unit -> selection
 val assets_root : binding -> string
+val identity_paths : binding -> string list
+(** The receipt and the executable. Every [load] revalidates both, so a cached
+    reading of this release is only current while neither has changed. *)
 val build_stamp_mtime : binding -> float option
 val asset_path : binding -> string -> string option
 type loaded = { body : string; body_sha256 : string }

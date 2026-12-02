@@ -210,6 +210,7 @@ type cached_dashboard_surface_status = {
   ds_stamp_stat : health_file_stat option;
   ds_manifest_path : string option;
   ds_manifest_stat : health_file_stat option;
+  ds_identity_stats : (string * health_file_stat option) list;
   ds_json : Yojson.Safe.t;
 }
 
@@ -230,6 +231,14 @@ let cached_dashboard_surface_status_json () =
     , manifest_path )
   in
   let now = Time_compat.now () in
+  let identity_paths =
+    match Installed_dashboard.current () with
+    | Installed_dashboard.Bound binding -> Installed_dashboard.identity_paths binding
+    | Installed_dashboard.Not_installed | Installed_dashboard.Unavailable _ -> []
+  in
+  let identity_stats () =
+    List.map (fun path -> path, health_stat_regular_opt path) identity_paths
+  in
   let stat_opt_of_path = function
     | Some p -> health_stat_regular_opt p
     | None -> None
@@ -254,7 +263,12 @@ let cached_dashboard_surface_status_json () =
               && equal_opt_health_stat stamp_st cached.ds_stamp_stat
               && opt_stat_settled ~now stamp_st
               && equal_opt_health_stat manifest_st cached.ds_manifest_stat
-              && opt_stat_settled ~now manifest_st ->
+              && opt_stat_settled ~now manifest_st
+              && List.equal
+                   (fun (path_a, a) (path_b, b) ->
+                      String.equal path_a path_b && equal_opt_health_stat a b)
+                   (identity_stats ())
+                   cached.ds_identity_stats ->
          Some cached.ds_json
        | Some _ | None -> None)
     | Some _ | None -> None
@@ -276,6 +290,7 @@ let cached_dashboard_surface_status_json () =
     let idx_st = stat_opt_of_path index_path in
     let stamp_st = stat_opt_of_path stamp_path in
     let manifest_st = stat_opt_of_path manifest_path in
+    let identity_st = identity_stats () in
     let now_after = Time_compat.now () in
     let opt_present_and_settled path st =
       match path, st with
@@ -288,7 +303,10 @@ let cached_dashboard_surface_status_json () =
        when status_is_ok
             && health_stat_is_settled ~now:now_after idx_stat
             && opt_present_and_settled stamp_path stamp_st
-            && opt_present_and_settled manifest_path manifest_st ->
+            && opt_present_and_settled manifest_path manifest_st
+            && List.for_all
+                 (fun (path, st) -> opt_present_and_settled (Some path) st)
+                 identity_st ->
        Stdlib.Mutex.protect dashboard_surface_status_cache_mu (fun () ->
          dashboard_surface_status_cache :=
            Some
@@ -299,6 +317,7 @@ let cached_dashboard_surface_status_json () =
              ; ds_stamp_stat = stamp_st
              ; ds_manifest_path = manifest_path
              ; ds_manifest_stat = manifest_st
+             ; ds_identity_stats = identity_st
              ; ds_json = json
              })
      | Some _, Some _ | Some _, None | None, Some _ | None, None ->
@@ -1776,6 +1795,7 @@ module Health_reads_key = struct
     hr_phase : Server_startup_state.phase;
     hr_log_total : int;
     hr_uptime_sec : int;
+    hr_dashboard_surface : string;
   }
 
   let equal a b =
@@ -1793,6 +1813,7 @@ module Health_reads_key = struct
     && a.hr_phase = b.hr_phase
     && Int.equal a.hr_log_total b.hr_log_total
     && Int.equal a.hr_uptime_sec b.hr_uptime_sec
+    && String.equal a.hr_dashboard_surface b.hr_dashboard_surface
 
   let hash (k : t) =
     Hashtbl.hash
@@ -1805,7 +1826,8 @@ module Health_reads_key = struct
       , k.hr_sse_clients
       , k.hr_ready
       , k.hr_log_total
-      , k.hr_uptime_sec )
+      , k.hr_uptime_sec
+      , k.hr_dashboard_surface )
 end
 
 module Health_reads_tbl = Hashtbl.Make (Health_reads_key)
@@ -2248,6 +2270,10 @@ let reads_health_cache_key ~full ~listener ~request_authority =
       ; hr_phase = phase
       ; hr_log_total = log_bounds.total
       ; hr_uptime_sec = health_uptime_secs ()
+        (* A cached body must not outlive the dashboard reading it carries:
+           the route stops serving a broken bundle at once. *)
+      ; hr_dashboard_surface =
+          Yojson.Safe.to_string (cached_dashboard_surface_status_json ())
       }
 ;;
 

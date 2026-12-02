@@ -277,6 +277,9 @@ let test_read_missing_file_preflight_errors () =
            else loop (i + 1)
          in
          loop 0);
+      let visible = Filename.concat (Keeper_sandbox.container_root meta.name) "scratch/x" in
+      Alcotest.(check bool) "missing file is named in the Keeper workspace" true
+        (String_util.contains_substring msg visible);
       (* The preflight never ran a backend, so its tag names the sandbox
          profile the keeper actually has, not a docker program. *)
       Alcotest.(check bool) "preflight tag names the sandbox profile" true
@@ -306,10 +309,9 @@ let test_read_directory_names_a_real_listing_tool () =
   | Error (Keeper_sandbox_read_backend.Not_a_file msg) ->
       Alcotest.(check bool) "error reports path_is_directory" true
         (String_util.contains_substring msg "path_is_directory");
-      Alcotest.(check bool)
-        "error names a real listing command"
-        true
-        (String_util.contains_substring msg "argv=['ls'")
+      let visible = Filename.concat (Keeper_sandbox.container_root meta.name) "scratch/somedir" in
+      Alcotest.(check bool) "listing command names the directory inside the container" true
+        (String_util.contains_substring msg (Printf.sprintf "argv=['ls','-la','%s']" visible))
   | Error error ->
       Alcotest.fail (Keeper_sandbox_read_backend.read_error_to_string error)
 

@@ -15,9 +15,10 @@
     wiki pages, and the attachment's metadata is read only for a record that
     points at it. So an id that nothing chosen points at answers the same and
     costs the same whether or not the store holds it: the store cannot be used
-    to learn which files exist. Any id starts a walk over every post and
-    comment, so the Board search runs on a worker, off the domain that serves
-    requests. When nothing that read points at the attachment but something
+    to learn which files exist. Any id starts a Board search that looks at every
+    post and at the comments of the chosen ones, so it runs on a worker, off
+    the domain that serves requests. When nothing that read points at the
+    attachment but something
     that did not read could (a Board source that is not complete, a chosen page
     or the wiki's page list), the answer is 503 and not 404. *)
 

@@ -568,9 +568,11 @@ let break_comments_source () =
 
 (* The post and its comments come from one observation, and an observation
    whose comments did not load whole is still the post and the rows that
-   loaded. A post the caller does not choose is not found, and its comments
-   are not collected, so a comments source that did not load whole does not
-   show in the answer for it. *)
+   loaded. A post the caller does not choose is not found, whether or not its
+   comments source loaded whole. That the observation asks [visible] before it
+   collects the comments, and takes the post and the comments under one pair of
+   locks, is the order of [Board.observe_post_and_comments]. The answers here
+   are the same in any other order, so this test does not fix that order. *)
 let test_a_thread_is_observed_in_one_read () =
   let fixture = make_fixture () in
   let reader = Masc_board_handlers.Board_access.Anonymous in
@@ -662,16 +664,18 @@ let break_posts_source () =
 ;;
 
 (* With a posts source that did not load whole the Board cannot say that a post
-   is absent, and the route does not serve a post it did load: every well-formed
-   id answers 503, the same for a chosen post, a post that was not chosen and an
-   id nobody wrote. A malformed id is refused before the source is asked. *)
+   is absent, and the route does not serve a post that was loaded before the
+   file broke (a partial load adds the rows that decoded and removes nothing):
+   every well-formed id answers 503, the same for a chosen post, a post that was
+   not chosen and an id nobody wrote. A malformed id is refused before the
+   source is asked. The test does not check that the post stayed in memory. *)
 let test_a_posts_source_that_did_not_read_whole_answers_503_for_every_id () =
   let fixture = make_fixture () in
   let post_id = id_of fixture.public_open in
   break_posts_source ();
   List.iter
     (fun (label, id) -> check int label 503 (status_of (post_answer chosen ~post_id:id)))
-    [ "a chosen post that is in memory", post_id
+    [ "a chosen post", post_id
     ; "a post that was not chosen", id_of fixture.public_closed
     ; "a Direct post in a chosen hearth", id_of fixture.direct_open
     ; "an id nobody wrote", "p-nobody"

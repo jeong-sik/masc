@@ -59,9 +59,10 @@ type absence =
   | Not_all_read (* Something that did not read could point at it. *)
 
 (* The chosen post or comment that lists the attachment [id]. With no hearth
-   chosen no post is, so the Board is not searched. The search walks every post
-   and then every comment, and any id starts it, so it runs on a worker, off the
-   domain that serves requests, as the hearth counts do. *)
+   chosen no post is, so the Board is not searched. The search looks at every
+   post and, for each chosen one, at its comments, and any id starts it, so it
+   runs on a worker, off the domain that serves requests, as the hearth counts
+   do. *)
 let board_record config ~id =
   match Share_config.board_hearths config with
   | [] -> Error Not_listed

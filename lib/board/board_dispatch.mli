@@ -499,9 +499,11 @@ val find_attachment_listing :
   (attachment_listing option, Board.board_read_error) Result.t
 (** The first post that [reader] can read, that [choose] accepts and that lists
     [attachment_id] in its [attachment_ids], or comment on such a post that
-    lists it. Only such posts are searched: the attachment ids of a post that
-    is not shown, and of the comments on it, are not looked at. A listing that
-    is found is returned, also from a source that did not load whole. [Ok None]
+    lists it. Only the posts that [reader] can read and [choose] accepts are
+    searched, each by its own attachment ids and those of its comments: the
+    attachment ids of any other post, and of the comments on it, are not looked
+    at. A listing that is found is returned, also from a source that did not
+    load whole. [Ok None]
     only when the posts and comments sources are both complete: with nothing
     found and one of them incomplete the answer is
     [Error (Read_source_unavailable _)], since a row that did not load could

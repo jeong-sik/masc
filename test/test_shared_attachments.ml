@@ -364,9 +364,12 @@ let test_the_store_is_read_only_for_what_a_chosen_record_points_at base_path =
   unreadable "a chosen post points at it, so its metadata is read" chosen ~base_path meta.id
 ;;
 
-(* The decision reads the record and the digest and nothing else. A digest that
-   is not 64 lowercase hex characters is pointed at by nothing, whatever the
-   record lists. *)
+(* The decision reads the record and the digest and nothing else. The digest of
+   what the record lists is pointed at. Five values that are not that digest
+   are not: another digest, an id in place of a digest, a digest one character
+   short, the same digest in upper case, and an empty one. No record that lists
+   a malformed id is built here, so what [points_at] does with such a record is
+   not tested. *)
 let test_a_digest_that_is_not_a_digest_is_pointed_at_by_nothing base_path =
   let on_post = put ~base_path ~retention:Attachment_store.Durable "post" in
   let open_post =

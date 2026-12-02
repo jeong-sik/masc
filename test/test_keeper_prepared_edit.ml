@@ -203,10 +203,6 @@ let test_prepared_write_retains_owner_and_creation_conflicts () =
   check bool "append hard links retain backend object ordering" true (conflicts append alias_append);
   consume meta append (input first "!" "append") |> completed;
   check string "append uses the original pinned file semantics" "first bytes!" (read alias);
-  FS.release_prepared_write alias_append;
-  FS.release_prepared_write alias_append;
-  consume meta alias_append (input alias "?" "append") |> failed;
-  check string "released authority performs no later effect" "first bytes!" (read first);
   let parent = Filename.concat root "pinned-parent" in
   let target = Filename.concat parent "result" in
   write target "original parent";
@@ -264,12 +260,7 @@ let test_prepared_missing_parent_writes_recompute_after_predecessor () =
       consume meta first first_input |> completed;
       consume meta append append_input |> completed);
   check int "each original operation reaches its own authorization" 2 !authorized;
-  check string "preprepared Append consumes the predecessor's actual file" "  first\n두 번째\n" (read target);
-  FS.release_prepared_write independent;
-  consume meta independent (input (Filename.concat right "new/result") "other" "overwrite") |> failed;
-  check bool "released missing-parent authority creates no directory" false
-    (Sys.file_exists (Filename.concat right "new"));
-  List.iter FS.release_prepared_write [first; append; sibling; aliased]
+  check string "preprepared Append consumes the predecessor's actual file" "  first\n두 번째\n" (read target)
 ;;
 
 let test_prepared_missing_parent_write_retains_physical_ancestor () =
@@ -310,8 +301,7 @@ let test_prepared_missing_parent_write_retains_physical_ancestor () =
   Unix.symlink materialized (Filename.concat owned "later");
   consume internal_prepared internal_input |> completed;
   check string "resolution inside the original claimed ancestor remains usable" "original bytes"
-    (read (Filename.concat materialized "deep/result"));
-  List.iter FS.release_prepared_write [prepared; redirect_prepared; internal_prepared]
+    (read (Filename.concat materialized "deep/result"))
 ;;
 
 
@@ -620,41 +610,31 @@ let test_cancelled_prepared_edit_releases_for_a_later_call () =
   check string "later original call is not held by cancelled resources" "after" (read path)
 ;;
 
-let test_untransferred_preparation_releases_without_effect () =
-  fixture @@ fun _env sw config meta recovery root ->
-  let path = Filename.concat root "untransferred/file" in
-  write path "before";
-  let input = args path "before" "after" in
-  let prepared = prepare sw config meta input in
-  FS.release_prepared_edit prepared;
-  FS.release_prepared_edit prepared;
-  consume config meta recovery (Some prepared) input |> failed;
-  check string "released preparation cannot spend the old capability" "before" (read path);
-  consume config meta recovery None input |> completed;
-  check string "ordinary later Edit remains usable" "after" (read path)
-;;
-
 (* Open descriptors of this process, listed from /dev/fd. The listing holds one
    descriptor for the directory it reads, in every count alike. The counts only
    compare when nothing else in the process opens or closes a descriptor
    between them, so the test runs alone in a serial suite. *)
 let open_descriptor_count () = Array.length (Sys.readdir "/dev/fd")
 
-let test_release_closes_the_pinned_directories () =
+let test_unprepared_edit_holds_no_directory () =
   fixture @@ fun _env sw config meta _recovery root ->
   let path = Filename.concat root "pinned/file" in
   write path "before";
-  let input = args path "before" "after" in
-  (* The first preparation settles anything created lazily, so the counts
-     below compare like with like. *)
-  FS.release_prepared_edit (prepare sw config meta input);
+  let absent = args (Filename.concat root "pinned/missing") "before" "after" in
+  let unprepared () = match FS.prepare_edit ~sw ~config ~meta ~args:absent with
+    | Ok None -> ()
+    | Ok (Some _) -> fail "a missing source was prepared"
+    | Error error -> fail (FS.edit_preparation_error_to_execution error).raw_output in
+  (* The first call settles anything created lazily, so the counts below
+     compare like with like. *)
+  unprepared ();
   let before = open_descriptor_count () in
-  let prepared = prepare sw config meta input in
-  let pinned = open_descriptor_count () in
-  FS.release_prepared_edit prepared;
+  unprepared ();
   let after = open_descriptor_count () in
-  check bool "a preparation pins directory descriptors" true (pinned > before);
-  check int "release closes every pinned descriptor" before after
+  check int "a preparation that answers None gives every directory back" before after;
+  let _prepared = prepare sw config meta (args path "before" "after") in
+  check bool "a prepared Edit holds directory descriptors" true
+    (open_descriptor_count () > after)
 ;;
 
 let () = run "prepared actual file resources"
@@ -663,7 +643,7 @@ let () = run "prepared actual file resources"
       test_prepared_missing_parent_writes_recompute_after_predecessor;
     test_case "missing parent writes retain their claimed physical ancestor" `Quick
       test_prepared_missing_parent_write_retains_physical_ancestor;
-    test_case "Write ownership creation claims hard links and release remain original" `Quick
+    test_case "Write ownership and creation claims hard links remain original" `Quick
       test_prepared_write_retains_owner_and_creation_conflicts
 ];
     "actual filesystem and SDK", [
@@ -675,8 +655,7 @@ let () = run "prepared actual file resources"
     test_case "symlink retargeted to another directory cannot write" `Quick test_symlink_retarget_to_another_directory_cannot_write;
     test_case "Manual Gate retains the same containment and playground authority" `Quick test_preparation_preserves_containment_under_manual_gate;
     test_case "caller cancellation releases prepared Edit" `Quick test_cancelled_prepared_edit_releases_for_a_later_call;
-    test_case "untransferred preparation releases without an effect" `Quick test_untransferred_preparation_releases_without_effect;
-    test_case "release closes the pinned directories" `Quick test_release_closes_the_pinned_directories];
+    test_case "an unprepared Edit holds no directory" `Quick test_unprepared_edit_holds_no_directory];
     "actual public bundle and SDK", [
       test_case "hard-link entries retain backend mutation order" `Quick
         (test_object_aliases_retain_backend_mutation_order ~spelling_alias:false);

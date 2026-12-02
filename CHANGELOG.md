@@ -37,12 +37,21 @@
 - Keep the next retry capacity and its floor together for every Claude Code and Antigravity Keeper attempt, using the same transmitted history measurement. (#56553)
 - **Keeper**: Told Keepers in the prompts that they end the turn when only a wait remains and that the completion notice arrives as a new turn. One sentence was added to two lines of `keeper.md` and to the autonomous wake text, which grows from 398 B to 561 B (limit 2048 B). An operator-set `autonomous.wake_prompt` keeps its own text (#56569).
 - Wrap inner typed store and parse errors inside `Artifact_draft_store` (`store_unavailable`, `mention_delivery_unavailable`, `Draft_block_markdown.parse_error`) and migrate `server_routes_http_routes_artifact_drafts` onto `Server_refusal.Code.Draft` and `Json_decode_fields.Typed` (#56410).
+- Connecting an integration that does not use the kind of account asked for
+  answers 400 with "This integration does not use this kind of account."
+  (#56577).
 
 ### Removed
 
 - **Skills**: the built-in `work-intake`, `prior-art` and `browser-live-follow-read` packages. Each one declared a `keeper_compose_<name>` tool that the binary no longer has, and each one still put a description line in every Keeper's Skill list (#56547).
 - **Lane add-on skills**: `sangokushi-2-end-command` (MSX) and `sangokushi-3-end-month` (DOS). Each one declared a `keeper_compose_<name>` tool that the binary no longer has. The key sequences and the checks they described are now in the parent skills `sangokushi-2` and `sangokushi-3` (#56563).
 - **Keeper**: Removed the `Recovery_proposal_rejected` terminal effect detail and its four rejection kinds. Nothing produced it. A stored detail of kind `recovery_proposal_rejected` is now refused as an unknown kind: an execution receipt then reports its runtime lane evidence as unreadable, and a deferred lane file is not restored (#56568).
+- The server no longer registers the six `/api/v1/setup` routes of the old
+  Runtime Setup wizard, which nothing in the repository calls:
+  `POST /api/v1/setup/models`, `POST /api/v1/setup/accounts/antigravity`,
+  `POST /api/v1/setup/accounts/select`, `POST /api/v1/setup/context`,
+  `POST /api/v1/setup/connections` and `GET /api/v1/setup/status`. The ACP
+  model lists written into model discovery go with them (#56577).
 
 ### Fixed
 
@@ -75,6 +84,12 @@
 - Resetting the configuration directories now discards a concurrent cold lookup that read the old Keeper and prompt paths. (#56431)
 - Keeper usage, provider admission and Setup group Claude Code host quotas by the configured key file when one is selected. (#56432)
 - Reuse a verified SSH host pin during repeated Keeper endpoint bootstrap (#56472).
+- An Anthropic 429 whose `error.details.error_code` is
+  `enforced_spend_limit_reached` or `contract_spend_limit_reached` stops the
+  turn as an account quota instead of being retried as a rate limit; the wire
+  boundary reads Anthropic's single-object `details` beside Google's
+  ErrorInfo list. The undocumented `credit_balance_too_low` code is dropped
+  (#56581).
 
 ### Performance
 
@@ -94,6 +109,15 @@
 - Add the second MASC core Rocq proof suite (`proofs/task_lifecycle/TaskLifecycleLaws.v`, 12 axiom-free theorems) to `proofs/verify.sh`, register `workspace_task_lifecycle_laws` in `lib/workspace/dune`, and commit the verified OCaml extraction at `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` (#56570).
 - Delegate `Workspace_task_lifecycle` claim resolution, agent transitions, operator cancel, verdict validation, and rejection focus in `lib/workspace/workspace_task_lifecycle.ml` to the Rocq-extracted `Workspace_task_lifecycle_laws` module and add an exhaustive 72-case (6x6x2) transition and `valid_next_actions` matrix test in `test/test_workspace_task_lifecycle.ml` (#56571).
 - Exclude `proofs/` from `NOT_BUILD_INPUTS` in `scripts/ci/pr_source_changes.py` now that root `dune` ignores `proofs/` on `main`, so proof-only PRs run `.github/workflows/rocq-proofs.yml` without triggering unrelated OCaml `type-check`, while extracted `lib/**/*_laws.{ml,mli}` edits still trigger `type-check` (#56573).
+- Remove what only the removed setup routes used in the runtime library:
+  the `Model_list` host client request, the `Runtime_model_context_metadata`
+  module, and `Runtime_setup_spec.for_existing_inline_provider` with the
+  inline-selection field it alone filled (#56578).
+- Remove the options only the removed setup routes passed:
+  `Runtime_setup_batch` takes no pending credentials or default lane,
+  `Onboarding_status.inspect` takes its sandbox runner directly, and an
+  imported account no longer carries a model catalog. Three documents stop
+  naming the removed routes and functions (#56579).
 
 ## [0.83.25] - 2026-12-02
 

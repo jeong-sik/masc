@@ -348,11 +348,19 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       ? assignErrorState.message
       : null
 
+  const retryRoster = (event: MouseEvent) => {
+    const button = event.currentTarget
+    if (button instanceof HTMLElement && document.activeElement === button) {
+      button.closest<HTMLElement>('.kp-stage')?.focus({ preventScroll: true })
+    }
+    void refreshAll()
+  }
+
   const listFailure = keepersError && html`
     <div class="kp-scroll-pane">
       <div class="ap-error" role="alert" data-testid="ma-keepers-list-error">${keepersError}</div>
       <div class="kp-lifecycle-bar">
-        <button type="button" class="btn-ghost" onClick=${() => void refreshAll()}>목록 다시 불러오기</button>
+        <button type="button" class="btn-ghost" onClick=${retryRoster}>목록 다시 불러오기</button>
         ${props.entityId && html`<a class="btn-ghost" href="#/keepers">목록으로 돌아가기</a>`}
       </div>
     </div>

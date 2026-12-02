@@ -315,6 +315,14 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
       ? roster.reason ?? 'Keeper 목록을 조회할 수 없습니다.'
       : roster.kind === 'value' ? roster.refreshError?.message : undefined
 
+  const retryDetailRoster = (event: MouseEvent) => {
+    const button = event.currentTarget
+    if (button instanceof HTMLElement && document.activeElement === button) {
+      button.closest<HTMLElement>('.kp-stage')?.focus({ preventScroll: true })
+    }
+    void refreshRoster('manual')
+  }
+
   const handleSelectKeeper = useCallback(
     (name: string) => {
       setLocalSelectedName(name)
@@ -431,7 +439,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
                       <div class="ap-error" role="alert">
                         ${rosterReadError}
                       </div>
-                      <button type="button" class="btn-ghost" onClick=${() => void refreshRoster('manual')}>목록 다시 불러오기</button>
+                      <button type="button" class="btn-ghost" onClick=${retryDetailRoster}>목록 다시 불러오기</button>
                     `
                   : html`
                       <div class="kp-empty" role="status">

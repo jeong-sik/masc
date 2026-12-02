@@ -594,8 +594,11 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     expect(view.queryByTestId('ma-keeper-not-found')).toBeNull()
 
     unavailable = false
-    fireEvent.click(view.getByRole('button', { name: '목록 다시 불러오기' }))
+    const retry = view.getByRole('button', { name: '목록 다시 불러오기' })
+    retry.focus()
+    fireEvent.click(retry)
     const missing = await view.findByTestId('ma-keeper-not-found')
+    expect(document.activeElement).toBe(stage)
     fireEvent.click(missing.querySelector<HTMLButtonElement>('.btn-primary')!)
     const dialog = view.getByRole('dialog', { name: '새 개인 Keeper 생성' })
     expect(dialog.closest('.kp-roster')).toBeNull()

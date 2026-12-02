@@ -631,8 +631,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await waitFor(() => expect(stage.querySelector('[role="alert"]')?.textContent).toContain('Roster is offline'))
 
     unavailable = false
-    fireEvent.click(stage.querySelector<HTMLButtonElement>('button')!)
+    const retry = stage.querySelector<HTMLButtonElement>('button')!
+    retry.focus()
+    fireEvent.click(retry)
     await waitFor(() => expect(stage.querySelector('.kp-textarea')).not.toBeNull())
+    expect(document.activeElement).toBe(stage)
   })
 
   it('retains the mounted Keeper chat and draft on a retryable roster refresh failure', async () => {

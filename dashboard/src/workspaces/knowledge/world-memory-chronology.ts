@@ -1,0 +1,300 @@
+import './world-memory-chronology.css'
+import { html } from 'htm/preact'
+import { useMemo, useState } from 'preact/hooks'
+import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
+import type {
+  WorldMemoryChronicleEvent,
+  WorldMemoryChronology as WorldMemoryChronologyData,
+} from './world-memory-chronology-model'
+
+type ChronicleKind = WorldMemoryChronicleEvent['kind']
+
+interface ChronologyProps {
+  readonly chronology: WorldMemoryChronologyData | null
+  readonly window: TimeWindow
+  readonly onWindowChange: (window: TimeWindow) => void
+  readonly status: 'loading' | 'failed' | 'unavailable' | 'ready'
+  readonly onOpenClaim: (claimId: string) => void
+}
+
+const KIND_LABELS = {
+  added: '추가',
+  updated: '수정',
+  retracted: '철회',
+  edge_added: '관계 추가',
+  index_upserted: '색인 갱신',
+  digest_committed: '요약 기록',
+} satisfies Record<ChronicleKind, string>
+const KINDS = Object.keys(KIND_LABELS) as ChronicleKind[]
+const WINDOW_LABELS = { '24h': '24시간', '7d': '7일', '30d': '30일' } satisfies Record<TimeWindow, string>
+const NUMBER = new Intl.NumberFormat('ko-KR')
+const DATE_SHORT = new Intl.DateTimeFormat('ko-KR', { month: 'numeric', day: 'numeric' })
+const DATE_CONTEXT = new Intl.DateTimeFormat('ko-KR', { year: 'numeric', weekday: 'long' })
+const TIME = new Intl.DateTimeFormat('ko-KR', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const AXIS_TIME = new Intl.DateTimeFormat('ko-KR', {
+  month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+})
+const AXIS_WIDTH = 1000
+const AXIS_HEIGHT = 16
+const AXIS_PADDING = 3
+const PAGE_SIZE = 12
+const EMPTY_EVENTS: readonly WorldMemoryChronicleEvent[] = []
+
+interface Filter {
+  readonly kind: ChronicleKind | ''
+  readonly category: string
+  readonly page: number
+}
+const EMPTY_FILTER: Filter = { kind: '', category: '', page: 0 }
+
+function dayKey(date: Date): string {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function categoryLabel(category: string): string {
+  return category.replaceAll('_', ' ')
+}
+
+function recordDate(timestampSec: number | null): Date | null {
+  if (timestampSec === null) return null
+  const date = new Date(timestampSec * 1000)
+  return Number.isFinite(date.getTime()) ? date : null
+}
+
+interface ChronicleDay {
+  readonly key: string
+  readonly date: Date | null
+  readonly events: WorldMemoryChronicleEvent[]
+}
+
+function groupDays(events: readonly WorldMemoryChronicleEvent[]): readonly ChronicleDay[] {
+  const days = new Map<string, ChronicleDay>()
+  for (const event of events) {
+    const date = recordDate(event.timestampSec)
+    const key = date ? dayKey(date) : 'undated'
+    const day = days.get(key)
+    if (day) day.events.push(event)
+    else days.set(key, { key, date, events: [event] })
+  }
+  return [...days.values()]
+}
+
+function buildAxis(chronology: WorldMemoryChronologyData, events: readonly WorldMemoryChronicleEvent[]) {
+  const byKind = new Map<ChronicleKind, Set<number>>()
+  let first = Infinity
+  let last = -Infinity
+  for (const { kind, timestampSec } of events) {
+    if (timestampSec === null || !Number.isFinite(timestampSec)) continue
+    first = Math.min(first, timestampSec)
+    last = Math.max(last, timestampSec)
+    let timestamps = byKind.get(kind)
+    if (!timestamps) {
+      timestamps = new Set()
+      byKind.set(kind, timestamps)
+    }
+    timestamps.add(timestampSec)
+  }
+  if (byKind.size === 0) return null
+
+  const start = chronology.rangeStartSec ?? first
+  const end = chronology.rangeEndSec ?? last
+  const domainStart = Math.min(start, first)
+  const domainEnd = Math.max(end, last)
+  const startDate = recordDate(domainStart)
+  const endDate = recordDate(domainEnd)
+  if (!startDate || !endDate) return null
+
+  const span = domainEnd - domainStart
+  const lanes = KINDS.flatMap((kind) => {
+    const timestamps = byKind.get(kind)
+    if (!timestamps) return []
+    const positions = new Set<number>()
+    for (const timestamp of timestamps) {
+      const relative = span === 0 ? 0.5 : (timestamp - domainStart) / span
+      const x = AXIS_PADDING + relative * (AXIS_WIDTH - AXIS_PADDING * 2)
+      positions.add(Math.round(x * 10) / 10)
+    }
+    return [{
+      kind,
+      path: [...positions].map((x) => `M${x} 3v10`).join(''),
+    }]
+  })
+  return { start: startDate, end: endDate, lanes }
+}
+
+function ChronologyAxis({ axis }: { readonly axis: NonNullable<ReturnType<typeof buildAxis>> }) {
+  const { start, end, lanes } = axis
+  const sameInstant = start.getTime() === end.getTime()
+  return html`
+    <figure class="wc-axis" aria-label="기록 시각 분포">
+      <figcaption class="wc-axis-title">기록 시각 <span>현지 시각</span></figcaption>
+      ${lanes.map(({ kind, path }) => html`
+        <div class="wc-axis-lane" key=${kind} data-kind=${kind}>
+          <span>${KIND_LABELS[kind]}</span>
+          <svg aria-hidden="true" viewBox=${`0 0 ${AXIS_WIDTH} ${AXIS_HEIGHT}`} preserveAspectRatio="none">
+            <path class="wc-axis-baseline" d=${`M0 8H${AXIS_WIDTH}`} vector-effect="non-scaling-stroke" />
+            <path class="wc-axis-marks" d=${path} vector-effect="non-scaling-stroke" />
+          </svg>
+        </div>
+      `)}
+      <div class="wc-axis-labels" data-single=${sameInstant}>
+        <time dateTime=${start.toISOString()}>${AXIS_TIME.format(start)}</time>
+        ${!sameInstant && html`<time dateTime=${end.toISOString()}>${AXIS_TIME.format(end)}</time>`}
+      </div>
+    </figure>
+  `
+}
+
+function ChronicleEntry({ event, onOpenClaim }: {
+  readonly event: WorldMemoryChronicleEvent
+  readonly onOpenClaim: (claimId: string) => void
+}) {
+  const { kind, timestampSec, claimLabel, summary, category, authorKeeper, seq, currentClaimId, factId } = event
+  const date = recordDate(timestampSec)
+  const title = claimLabel ?? summary ?? KIND_LABELS[kind]
+  return html`
+    <li class="wc-entry" data-kind=${kind}>
+      ${date
+        ? html`<time class="wc-entry-time" dateTime=${date.toISOString()}>${TIME.format(date)}</time>`
+        : html`<span class="wc-entry-time">시각 미상</span>`}
+      <div class="wc-entry-body">
+        <div class="wc-entry-meta">
+          <span class="wc-entry-kind">${KIND_LABELS[kind]}</span>
+          ${category && html`<span title="현재 기억의 카테고리">${categoryLabel(category)}</span>`}
+          ${authorKeeper && html`<span>${authorKeeper}</span>`}
+        </div>
+        <h6 class="wc-entry-title">${title}</h6>
+        ${summary && summary !== title && html`<p>${summary}</p>`}
+        ${!claimLabel && !summary && factId && html`<p class="wc-entry-id">${factId}</p>`}
+      </div>
+      <div class="wc-entry-actions">
+        ${seq !== null && html`<span class="wc-revision" aria-label=${`리비전 ${NUMBER.format(seq)}`}>r${NUMBER.format(seq)}</span>`}
+        ${currentClaimId && html`
+          <button type="button" class="wc-link" onClick=${() => onOpenClaim(currentClaimId)}>
+            지도에서 보기 <span aria-hidden="true">↗</span>
+          </button>
+        `}
+      </div>
+    </li>
+  `
+}
+
+export function WorldMemoryChronology({
+  chronology, window, onWindowChange, status, onOpenClaim,
+}: ChronologyProps) {
+  const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
+  const filter = draft.window === window ? draft.filter : EMPTY_FILTER
+  const events = chronology?.events ?? EMPTY_EVENTS
+  const choices = useMemo(() => {
+    const categories = new Set<string>()
+    const kinds = new Set<ChronicleKind>()
+    for (const { kind, category } of events) {
+      kinds.add(kind)
+      if (category !== null) categories.add(category)
+    }
+    return { kinds, categories: [...categories].sort((a, b) => categoryLabel(a).localeCompare(categoryLabel(b), 'ko-KR')) }
+  }, [events])
+  const kind = filter.kind && choices.kinds.has(filter.kind) ? filter.kind : ''
+  const category = choices.categories.includes(filter.category) ? filter.category : ''
+  const matches = useMemo(
+    () => !kind && !category ? events : events.filter((event) => (!kind || event.kind === kind) && (!category || event.category === category)),
+    [events, kind, category],
+  )
+  const totalPages = Math.ceil(matches.length / PAGE_SIZE)
+  const page = Math.min(filter.page, Math.max(0, totalPages - 1))
+  const start = page * PAGE_SIZE
+  const end = Math.min(start + PAGE_SIZE, matches.length)
+  const days = useMemo(() => groupDays(matches.slice(start, end)), [matches, start, end])
+  const axis = useMemo(() => chronology ? buildAxis(chronology, matches) : null, [chronology, matches])
+
+  const setFilter = (next: Filter) => setDraft({ window, filter: next })
+  const changeWindow = (next: TimeWindow) => {
+    if (next === window) return
+    setDraft({ window: next, filter: EMPTY_FILTER })
+    onWindowChange(next)
+  }
+
+  return html`
+    <section class="wc-chronology" aria-label="월드 메모리 연대기" data-testid="world-memory-chronology">
+      <header class="wc-header">
+        <div>
+          <h4 class="wc-title">기억의 연대기</h4>
+          ${status === 'ready' && events.length > 0 && html`
+            <p class="wc-header-detail">최근 ${WINDOW_LABELS[window]}의 변경 기록 <strong>${NUMBER.format(events.length)}건</strong></p>
+          `}
+        </div>
+        <div class="wc-period" role="group" aria-label="조회 기간">
+          ${TIME_WINDOWS.map((period) => html`
+            <button key=${period} type="button" aria-pressed=${window === period} onClick=${() => changeWindow(period)}>
+              ${WINDOW_LABELS[period]}
+            </button>
+          `)}
+        </div>
+      </header>
+
+      ${status === 'loading' && html`<p class="wc-empty" role="status">변경 기록을 불러오는 중입니다.</p>`}
+      ${status === 'failed' && html`<p class="wc-empty" role="status">변경 기록을 불러오지 못했습니다.</p>`}
+      ${status === 'unavailable' && html`<p class="wc-empty" role="status">변경 기록을 확인할 수 없습니다.</p>`}
+      ${status === 'ready' && (events.length === 0
+        ? html`<p class="wc-empty" role="status">이 기간에 기록된 변경이 없습니다.</p>`
+        : html`
+          ${axis && html`<${ChronologyAxis} axis=${axis} />`}
+          <div class="wc-controls">
+            <span class="wc-results" role="status">최신순 · ${NUMBER.format(matches.length)}건</span>
+            <div class="wc-filters">
+              <label class="sr-only" for="wc-chronology-kind">변경 유형</label>
+              <select id="wc-chronology-kind" value=${kind} onChange=${(event: Event) => {
+                const selected = (event.currentTarget as HTMLSelectElement).value
+                const next = KINDS.find((option) => option === selected) ?? ''
+                setFilter({ kind: next, category, page: 0 })
+              }}>
+                <option value="">모든 변경</option>
+                ${KINDS.filter((option) => choices.kinds.has(option)).map((option) => html`
+                  <option key=${option} value=${option}>${KIND_LABELS[option]}</option>
+                `)}
+              </select>
+              ${choices.categories.length > 0 && html`
+                <label class="sr-only" for="wc-chronology-category">현재 기억의 카테고리</label>
+                <select id="wc-chronology-category" value=${category} onChange=${(event: Event) => {
+                  setFilter({ category: (event.currentTarget as HTMLSelectElement).value, kind, page: 0 })
+                }}>
+                  <option value="">모든 카테고리</option>
+                  ${choices.categories.map((option) => html`<option key=${option} value=${option}>${categoryLabel(option)}</option>`)}
+                </select>
+              `}
+            </div>
+          </div>
+          ${days.length === 0 ? html`<p class="wc-empty">선택한 범위에 해당하는 기록이 없습니다.</p>` : html`
+            <div class="wc-days">
+              ${days.map(({ key, date, events: dayEvents }) => html`
+                <section class="wc-day" key=${key}>
+                  <h5 class="wc-day-heading">
+                    ${date ? html`<time dateTime=${key}>
+                      <strong>${DATE_SHORT.format(date)}</strong><span>${DATE_CONTEXT.format(date)}</span>
+                    </time>` : html`<strong>날짜 미상</strong>`}
+                  </h5>
+                  <ol class="wc-entries" role="list">
+                    ${dayEvents.map((event) => html`<${ChronicleEntry} key=${event.key} event=${event} onOpenClaim=${onOpenClaim} />`)}
+                  </ol>
+                </section>
+              `)}
+            </div>
+          `}
+          ${totalPages > 1 && html`
+            <div class="wc-pagination" role="group" aria-label="연대기 페이지">
+              <span role="status">${NUMBER.format(start + 1)}–${NUMBER.format(end)} / ${NUMBER.format(matches.length)}</span>
+              <button type="button" aria-label="이전 기록 페이지" aria-disabled=${page === 0} onClick=${() => {
+                if (page > 0) setFilter({ kind, category, page: page - 1 })
+              }}>이전</button>
+              <button type="button" aria-label="다음 기록 페이지" aria-disabled=${page === totalPages - 1} onClick=${() => {
+                if (page < totalPages - 1) setFilter({ kind, category, page: page + 1 })
+              }}>다음</button>
+            </div>
+          `}
+        `)}
+    </section>
+  `
+}

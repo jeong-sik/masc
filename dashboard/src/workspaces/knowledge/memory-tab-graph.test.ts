@@ -51,6 +51,31 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     vi.unstubAllGlobals()
   })
 
+  it('keeps the chronology period controls available when the current map and a history window fail', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
+      const win = url.searchParams.get('window')
+      if (url.pathname !== '/api/v1/memory/diff' || win === '7d') {
+        return jsonResponse({ error: 'store unavailable' }, 503)
+      }
+      return jsonResponse({
+        schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_794_700_000,
+        data: { range: { window: win }, added: [], updated: [], retracted: [] },
+      })
+    }) as typeof fetch
+
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const chronology = () => container.querySelector('[data-testid="world-memory-chronology"]')
+    const period = (label: string) => [...(chronology()?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .find((button) => button.textContent?.trim() === label)
+
+    await vi.waitFor(() => expect(chronology()?.textContent).toContain('이 기간에 기록된 변경이 없습니다'))
+    period('7일')!.click()
+    await vi.waitFor(() => expect(chronology()?.textContent).toContain('변경 기록을 불러오지 못했습니다'))
+    period('24시간')!.click()
+    await vi.waitFor(() => expect(chronology()?.textContent).toContain('이 기간에 기록된 변경이 없습니다'))
+  })
+
   it('renders World synthesis/conflict graph from additive edges and structured Before/After diff cards', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString()
@@ -138,9 +163,23 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
 
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="world-mg-shell"]')).not.toBeNull())
-    expect(container.querySelectorAll('[data-testid="mg-node"]').length).toBe(2)
-    expect(container.querySelectorAll('[data-testid="mg-edge"]').length).toBe(1)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="mg-tab-chronology"]')?.getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('[data-testid="world-memory-chronology"]')?.textContent).toContain('Use strict OKLCH tokens')
+    })
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-browse"]')!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="world-memory-categories"]')?.textContent).toContain('Use strict OKLCH tokens')
+    })
+    const openConstraint = container.querySelector<HTMLButtonElement>(
+      '[data-testid="world-memory-categories"] button[aria-label*="Use strict OKLCH tokens"]',
+    )!
+    openConstraint.click()
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="mg-node"]')).toHaveLength(2)
+      expect(container.querySelectorAll('[data-testid="mg-edge"]')).toHaveLength(1)
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('wf-1')
+    })
 
     // Switch to Temporal Diff -> Updated and verify structured Before/After card
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
@@ -264,6 +303,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
 
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-tab-categories"]')).not.toBeNull())
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
     await vi.waitFor(() => expect(scopeControl('keepers')).not.toBeNull())
     scopeControl('keepers')!.click()
     await selectScope('keepers', 'atlas')
@@ -407,6 +448,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
 
     await vi.waitFor(() => expect(container.querySelector('[data-testid="world-mg-shell"]')).not.toBeNull())
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
     await vi.waitFor(() => expect(container.querySelector('.u-over')).not.toBeNull())
 
     // Open Temporal Diff tab (Added subtab active by default)

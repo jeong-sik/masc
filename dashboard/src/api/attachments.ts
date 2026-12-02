@@ -17,7 +17,7 @@ import {
   currentSessionEpoch,
   getActiveCsrfToken,
   isEpochCurrent,
-  refreshMultiAccountCsrf,
+  refreshSessionCsrf,
   resolveWorkspaceUrl,
   sessionEpoch,
 } from '../core/auth'
@@ -506,7 +506,7 @@ export async function uploadAttachment(
       && 'accountId' in authSession.peek()
       && isEpochCurrent(startEpoch)
     ) {
-      const refreshed = await refreshMultiAccountCsrf(fetchImpl)
+      const refreshed = await refreshSessionCsrf(fetchImpl)
       if (refreshed && refreshed !== prevCsrf && isEpochCurrent(startEpoch)) {
         return await executeOnce()
       }

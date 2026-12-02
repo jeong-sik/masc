@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { useState } from 'preact/hooks'
-import { authSession, setSingleUserToken, wipeTransientSecrets } from '../core/auth'
+import { authSession, resetAuthStateForTests, wipeTransientSecrets } from '../core/auth'
+import { makeSignedInSession } from '../test-support/auth-session'
 import { resourceCache } from '../core/resource-cache'
 import { TasksTab } from '../workspaces/work/tasks-tab'
 import { useWorkspaceMediaComposer } from './use-workspace-media-composer'
@@ -80,18 +81,8 @@ describe('useWorkspaceMediaComposer', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     resourceCache.clearAll()
-    wipeTransientSecrets()
-    setSingleUserToken('composer-admin-token')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-composer-1' })
   })
 
   afterEach(() => {

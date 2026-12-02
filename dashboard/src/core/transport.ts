@@ -1,9 +1,8 @@
 /**
- * Mode-aware, epoch-fenced HTTP transport client.
+ * Epoch-fenced HTTP transport client for cookie-authenticated MASC sessions.
  *
- * - `multi_account`: `credentials: 'same-origin'`, zero Bearer header, auto `x-masc-csrf-token`
+ * - Always uses `credentials: 'same-origin'`, zero Bearer headers, auto `x-masc-csrf-token`
  *   on unsafe methods (POST/PUT/PATCH/DELETE), single automatic CSRF refresh & retry on 403.
- * - `single_user`: `Authorization: Bearer <token>` when present + `credentials: 'same-origin'`.
  * - Epoch fence: captures `sessionEpoch` before dispatch; aborts automatically and drops
  *   stale responses (`kind: 'epoch_stale'`) if the Account or Workspace changed mid-flight.
  * - Typed wire envelope unwrappers matching live OCaml serializers (`V2Envelope`, `OkData`, Flat).
@@ -11,15 +10,11 @@
 
 import { ok, err, type Result } from '../lib/result'
 import {
-  activeWorkspaceId,
   authSession,
-  clearBootstrapShellHandoff,
-  consumeBootstrapShellPayload,
   currentSessionEpoch,
   getActiveCsrfToken,
-  getSingleUserToken,
   isEpochCurrent,
-  refreshMultiAccountCsrf,
+  refreshSessionCsrf,
   resolveWorkspaceUrl,
   scheduleForbiddenRoleRecheck,
   sessionEpoch,
@@ -112,9 +107,6 @@ function bumpMutationGenFor(fetchImpl: typeof fetch): void {
   mutationGenByFetch.set(fetchImpl, currentMutationGen(fetchImpl) + 1)
   inflightGetsByFetch.get(fetchImpl)?.clear()
   etagCacheByFetch.get(fetchImpl)?.clear()
-  if (fetchImpl === globalThis.fetch) {
-    clearBootstrapShellHandoff()
-  }
 }
 
 function inflightMapFor(fetchImpl: typeof fetch): Map<string, SharedGetFlight> {
@@ -257,16 +249,9 @@ function buildHeaders(
     headers['Content-Type'] = 'application/json'
   }
   const session = authSession.peek()
-  if (session.kind === 'multi_account_signed_in') {
-    if (UNSAFE_METHODS.has(method)) {
-      const csrf = getActiveCsrfToken()
-      if (csrf) headers['x-masc-csrf-token'] = csrf
-    }
-  } else {
-    const token = getSingleUserToken()
-    if (token && !('Authorization' in headers)) {
-      headers.Authorization = `Bearer ${token}`
-    }
+  if (session.kind === 'signed_in' && UNSAFE_METHODS.has(method)) {
+    const csrf = getActiveCsrfToken()
+    if (csrf) headers['x-masc-csrf-token'] = csrf
   }
   return headers
 }
@@ -346,33 +331,6 @@ async function executeRequest<T>(
     const hdrSig = getBodyFormat + '\0' + headerSignature(baseHeaders)
     const etagEligible = opts.cache !== 'no-store' && !hasHeaderCI(opts.headers, 'if-none-match')
     const etagKey = `${resolvedUrl}\0${hdrSig}`
-
-    // One-shot handoff of the /api/v1/dashboard/shell response already fetched by bootstrapAuthSession.
-    if (
-      getBodyFormat === 'auto'
-      && fetchImpl === globalThis.fetch
-      && !opts.headers
-      && opts.cache !== 'no-store'
-      && opts.path === '/api/v1/dashboard/shell'
-      && resolvedUrl === '/api/v1/dashboard/shell'
-    ) {
-      const handoff = consumeBootstrapShellPayload(
-        startEpoch,
-        getSingleUserToken(),
-        activeWorkspaceId.peek(),
-      )
-      if (handoff !== null) {
-        if (handoff.etag && etagEligible) {
-          putEtagEntry(fetchImpl, etagKey, {
-            epoch: startEpoch,
-            etag: handoff.etag,
-            parsedBody: handoff.payload,
-            status: 200,
-          })
-        }
-        return decodeWirePayload(200, handoff.payload, opts)
-      }
-    }
 
     const flightGen = currentMutationGen(fetchImpl)
     const flightKey = `${startEpoch}\0${flightGen}\0${resolvedUrl}\0${opts.cache ?? ''}\0${hdrSig}`
@@ -712,10 +670,10 @@ async function executeRequest<T>(
       !first.ok
       && first.error.kind === 'csrf_rejected'
       && UNSAFE_METHODS.has(method)
-      && authSession.peek().kind === 'multi_account_signed_in'
+      && authSession.peek().kind === 'signed_in'
       && isEpochCurrent(startEpoch)
     ) {
-      const refreshed = await refreshMultiAccountCsrf(fetchImpl)
+      const refreshed = await refreshSessionCsrf(fetchImpl)
       if (refreshed && refreshed !== prevCsrf && isEpochCurrent(startEpoch)) {
         return await executeOnce()
       }
@@ -723,7 +681,7 @@ async function executeRequest<T>(
     if (
       !first.ok
       && first.error.kind === 'forbidden'
-      && authSession.peek().kind === 'multi_account_signed_in'
+      && authSession.peek().kind === 'signed_in'
       && isEpochCurrent(startEpoch)
       && opts.path !== '/auth/session'
       && opts.path !== '/api/v1/auth/whoami'

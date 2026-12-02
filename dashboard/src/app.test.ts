@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { observerHeaders } from '../fixtures/observer/headers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h, render } from 'preact'
 import { act, fireEvent, waitFor, within } from '@testing-library/preact'
+import { observerHeaders } from '../fixtures/observer/headers'
 import { App, RECONNECT_EVERY_MS, shouldBootstrapCommandPaletteShortcut } from './app'
 import { authSession, resetAuthStateForTests } from './core/auth'
 import { resetObserverStateForTests } from './core/observer'
@@ -43,7 +43,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     vi.restoreAllMocks()
   })
 
-  it('capability-gates boot: never probes /dev-token or protected routes when multi_account is signed out', async () => {
+  it('capability-gates boot: never probes /dev-token or protected routes when signed out', async () => {
     const requestedUrls: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -51,7 +51,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       if (url === '/health') {
         return jsonResponse({
           account_mode: 'Multi_account',
-          auth_methods: { google: true, github: true, dev_token: false },
+          auth_methods: { google: true, github: true, local_operator: false },
         })
       }
       if (url === '/api/v1/auth/session' || url === '/auth/session') {
@@ -76,24 +76,19 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     expect(container.querySelector('.copilot-dock')).toBeNull()
   })
 
-  it('blocks non-Admin Workers on Admin-only routes (/infra/*, /settings) without speculative 403 fetches', async () => {
+  it('blocks non-Admin Workers on Admin-only routes (/infra/sandboxes, /settings) without speculative 403 fetches', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       if (url === '/health') {
         return jsonResponse({
           account_mode: 'Multi_account',
-          auth_methods: { google: true, github: true, dev_token: false },
+          auth_methods: { google: true, github: true, local_operator: false },
         })
       }
-      if (url === '/api/v1/auth/session' || url === '/auth/session') {
+      if (url === '/auth/session') {
         return jsonResponse({
-          authenticated: true,
-          account_id: 'u-worker',
           user_id: 'u-worker',
-          display_name: 'worker',
-          role: 'worker',
           csrf_token: 'csrf-1',
-          reads_shared_source: false,
           expires_at_ms: Date.now() + 3_600_000,
         })
       }
@@ -105,11 +100,15 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       }
       if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream<Uint8Array>(), {
+          status: 200,
           headers: observerHeaders,
         })
       }
       if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
       if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
+      if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
+      if (url === '/api/v1/dashboard/planning') return jsonResponse({ goals: [] })
+      if (url === '/api/v1/verification/requests') return jsonResponse({ requests: [] })
       return jsonResponse({ ok: true })
     })
 
@@ -121,34 +120,31 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     })
 
     await waitFor(() => {
-      expect(authSession.value.kind).toBe('multi_account_signed_in')
+      expect(authSession.value.kind).toBe('signed_in')
       expect(container.querySelector('[data-testid="route-gate-admin-only"]')).not.toBeNull()
     })
     const calledUrls = fetchSpy.mock.calls.map(([u]) => String(u))
     expect(calledUrls.some((u) => u.includes('/api/v1/infra/'))).toBe(false)
-    // Zero 404 probes in multi_account mode (no single-user HITL endpoints, no .build-identity.json SPA fallback)
-    expect(calledUrls).not.toContain('/api/v1/keepers/tool-approvals')
-    expect(calledUrls).not.toContain('/api/v1/keepers/asks')
+    expect(calledUrls).not.toContain('/api/v1/dashboard/dev-token')
     expect(calledUrls).not.toContain('/dashboard/.build-identity.json')
     expect(historicalIncidents.value).toHaveLength(0)
   })
 
   it.each(['admin', 'worker'] as const)(
-    'gates single-user-only #/runtime/prompts in multi_account mode (%s) with zero 404 fetches',
+    'unlocks #/runtime/prompts and #/infra/repos for signed-in %s under unified RBAC without legacy single-user gate',
     async (role) => {
-      const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
         if (url === '/health') {
           return jsonResponse({
             account_mode: 'Multi_account',
-            auth_methods: { google: true, github: true, dev_token: false },
+            auth_methods: { google: true, github: true, local_operator: false },
           })
         }
         if (url === '/auth/session') {
           return jsonResponse({
             user_id: `u-${role}`,
             csrf_token: 'csrf-ma',
-            reads_shared_source: false,
             expires_at_ms: Date.now() + 3_600_000,
           })
         }
@@ -158,7 +154,18 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
             role,
           })
         }
-        return jsonResponse({ error: 'not found' }, 404)
+        if (url === '/api/v1/auth/events') {
+          return new Response(new ReadableStream<Uint8Array>(), {
+            status: 200,
+            headers: observerHeaders,
+          })
+        }
+        if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
+        if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
+        if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
+        if (url === '/api/v1/dashboard/planning') return jsonResponse({ goals: [] })
+        if (url === '/api/v1/verification/requests') return jsonResponse({ requests: [] })
+        return jsonResponse({ ok: true })
       })
 
       window.location.hash = '#/runtime/prompts'
@@ -169,34 +176,41 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       })
 
       await waitFor(() => {
-        expect(authSession.value.kind).toBe('multi_account_signed_in')
-        expect(container.querySelector('[data-testid="route-gate-single-user-only"]')).not.toBeNull()
+        expect(authSession.value).toMatchObject({ kind: 'signed_in', role })
       })
-      const calledUrls = fetchSpy.mock.calls.map(([u]) => String(u))
-      expect(calledUrls.some((u) => u.includes('/api/v1/prompts') || u.includes('/api/v1/presets'))).toBe(false)
+      expect(container.querySelector('[data-testid="route-gate-admin-only"]')).toBeNull()
+      expect(container.querySelector('[data-testid="route-gate-role-restricted"]')).toBeNull()
+
+      await act(async () => {
+        navigate('/infra/repos')
+      })
+      expect(container.querySelector('[data-testid="route-gate-admin-only"]')).toBeNull()
+      expect(container.querySelector('[data-testid="route-gate-role-restricted"]')).toBeNull()
     },
   )
 
-  it('blocks single-user Player role on member routes without observer SSE or HITL fetches', async () => {
+  it('blocks Player role on member routes without observer SSE or HITL fetches', async () => {
     const requestedUrls: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
       requestedUrls.push(url)
       if (url === '/health') {
         return jsonResponse({
-          account_mode: 'Single_user',
-          auth_methods: { google: false, github: false, dev_token: false },
+          account_mode: 'Multi_account',
+          auth_methods: { google: true, github: true, local_operator: false },
         })
       }
-      if (url === '/api/v1/dashboard/shell') {
+      if (url === '/auth/session') {
         return jsonResponse({
-          auth: {
-            enabled: true,
-            require_token: true,
-            token_valid: true,
-            effective_role: 'player',
-            effective_admin: false,
-          },
+          user_id: 'u-player',
+          csrf_token: 'csrf-player',
+          expires_at_ms: Date.now() + 3_600_000,
+        })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({
+          principal: { kind: 'human', id: 'u-player' },
+          role: 'player',
         })
       }
       return jsonResponse({ error: 'forbidden' }, 403)
@@ -210,10 +224,10 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
     })
 
     await waitFor(() => {
-      expect(authSession.value).toMatchObject({ kind: 'single_user_local', role: 'player' })
+      expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'player' })
       expect(container.querySelector('[data-testid="route-gate-role-restricted"]')).not.toBeNull()
     })
-    expect(requestedUrls.some((u) => u.includes('/mcp?sse_kind=observer'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/auth/events'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/tool-approvals'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/goals'))).toBe(false)
@@ -223,21 +237,37 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
   it('wires global shortcuts: [b] rail toggle, [1]-[6] trunks, [,] settings, [i] incidents, [⌘T] queue, and [⌘K] palette', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/health') return jsonResponse({ version: '0.81.0', auth_methods: { dev_token: false } })
-      if (url === '/api/v1/dashboard/shell') {
+      if (url === '/health') {
         return jsonResponse({
-          counts: { keepers: 3, tasks: 5 },
-          auth: {
-            enabled: true,
-            require_token: true,
-            token_valid: true,
-            effective_role: 'admin',
-            effective_admin: true,
-          },
+          version: '0.81.0',
+          account_mode: 'Multi_account',
+          auth_methods: { google: true, github: true, local_operator: true },
+        })
+      }
+      if (url === '/auth/session') {
+        return jsonResponse({
+          user_id: 'u-admin',
+          csrf_token: 'csrf-admin',
+          expires_at_ms: Date.now() + 3_600_000,
+        })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({
+          principal: { kind: 'human', id: 'u-admin' },
+          role: 'admin',
+        })
+      }
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream<Uint8Array>(), {
+          status: 200,
+          headers: observerHeaders,
         })
       }
       if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
       if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
+      if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
+      if (url === '/api/v1/dashboard/planning') return jsonResponse({ goals: [] })
+      if (url === '/api/v1/verification/requests') return jsonResponse({ requests: [] })
       return jsonResponse({}, 404)
     })
     window.innerWidth = 1440
@@ -246,7 +276,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       render(h(App, {}), container)
     })
     await waitFor(() => {
-      expect(authSession.value.kind).toBe('single_user_local')
+      expect(authSession.value.kind).toBe('signed_in')
     })
 
     expect(railExpanded.value).toBe(true)
@@ -305,10 +335,21 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
   it('opens QuickPeekDrawer when a workspace invokes onInspect and navigates via onNavigate', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (url === '/health') return jsonResponse({ version: '0.81.0' })
-      if (url === '/api/v1/dashboard/shell') return jsonResponse({ counts: { keepers: 1 } })
+      if (url === '/health') return jsonResponse({ version: '0.81.0', account_mode: 'Multi_account' })
+      if (url === '/auth/session') {
+        return jsonResponse({ user_id: 'u-admin', csrf_token: 'csrf-1', expires_at_ms: Date.now() + 3_600_000 })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: 'u-admin' }, role: 'admin' })
+      }
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
       if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })
       if (url === '/api/v1/keepers/asks') return jsonResponse({ asks: [] })
+      if (url === '/api/v1/dashboard/gate') return jsonResponse({ approval_queue: [] })
+      if (url === '/api/v1/dashboard/planning') return jsonResponse({ goals: [] })
+      if (url === '/api/v1/verification/requests') return jsonResponse({ requests: [] })
       return jsonResponse({})
     })
 
@@ -427,7 +468,7 @@ describe('the gate while the server cannot be reached', () => {
   const down = async (): Promise<Response> => jsonResponse({ status: 'initializing' }, 503)
   const signedOut = async (): Promise<Response> => jsonResponse({
     account_mode: 'Multi_account',
-    auth_methods: { google: true, github: true, dev_token: false },
+    auth_methods: { google: true, github: true, local_operator: false },
   })
   const gate = (name: string): Element | null => container.querySelector(`[data-testid="route-gate-${name}"]`)
   const passTime = (ms: number): Promise<void> => act(async () => { await vi.advanceTimersByTimeAsync(ms) })

@@ -15,10 +15,6 @@ import {
   fetchJsonWithTimeout,
   DEFAULT_GET_TIMEOUT_MS,
 } from './core'
-import {
-  ensureDevToken,
-  refreshDevTokenAfterAuthError,
-} from './dev-token'
 import type { KeeperChatStreamEvent } from '../lib/keeper-chat-stream-contract'
 import { decodeToolApprovalsStrict } from './hitl-decoders'
 import { decodeQueuedChatOperationPage, queuedChatOperationsPath, readQueuedChatOperations } from '../lib/keeper-chat-queue'
@@ -489,14 +485,6 @@ export async function streamKeeperMessage(
     surfaceContext,
   }: StreamKeeperMessageOptions,
 ): Promise<KeeperStreamOutcome> {
-  // Direct keeper chat is a mutation path just like MCP tools.  Bootstrap the
-  // loopback dashboard credential before constructing the request so a freshly
-  // loaded dashboard never emits a misleading 401 "Token required" toast.
-  // Existing credentials are left to the typed 401 recovery below; only a
-  // missing credential needs the preflight bootstrap. This avoids an extra
-  // network round-trip for every message while still preventing the common
-  // freshly-loaded-dashboard failure.
-  if (!jsonHeaders().Authorization) await ensureDevToken()
   const exactOperationId = operationId.trim()
   if (!exactOperationId) throw new Error('Keeper chat operation id is required')
   const body: Record<string, unknown> = {
@@ -547,19 +535,7 @@ export async function streamKeeperMessage(
   let res = await postStream()
 
   if (!res.ok) {
-    let requestError = await apiRequestErrorFromResponse('POST', streamPath, res)
-    if (
-      res.status === 401
-      && await refreshDevTokenAfterAuthError(requestError.authErrorCode)
-    ) {
-      res = await postStream()
-      if (!res.ok) {
-        requestError = await apiRequestErrorFromResponse('POST', streamPath, res)
-      }
-    }
-    if (!res.ok) {
-      throw requestError
-    }
+    throw await apiRequestErrorFromResponse('POST', streamPath, res)
   }
 
   if (!isSseResponse(res)) {

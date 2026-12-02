@@ -23,13 +23,12 @@ import {
 import { startObserverStream, stopObserverStream } from './core/observer'
 import { releaseAllViewStreams } from './core/view-stream-slot'
 import { isEditableTarget, isImeComposing } from './lib/keyboard'
-import { tCommon } from './lib/copy'
 import {
   TRUNK_NAV,
   currentRoute,
   evaluateRouteAccess,
   initAPlusRouter,
-  isAdminLockedForSession,
+  isRouteLockedForSession,
   navigate,
 } from './routes/router'
 import { getWorkspaceComponent, preloadWorkspace, WorkspaceLoadError } from './workspaces/registry'
@@ -327,27 +326,6 @@ function WorkspaceHost(): VNode {
         </section>
       `
     }
-    if (decision.reason === 'single_user_only') {
-      return html`
-        <section class="ap-gate" role="status" data-testid="route-gate-single-user-only">
-          <div class="ap-card">
-            <span class="ap-eyebrow">HOST RUNTIME</span>
-            <h1 class="ap-card-title">${tCommon('hostRuntimeOnlyTitle')}</h1>
-            <p class="ap-muted">
-              <code class="mono">${route.path}</code> · ${tCommon('hostRuntimeOnlyDetail')}
-            </p>
-            <div class="ap-placeholder-actions">
-              <button type="button" class="btn-primary" onClick=${() => navigate('/runtime/quotas')}>
-                Runtime → Quotas로 이동
-              </button>
-              <button type="button" class="btn-ghost" onClick=${() => navigate('/pulse')}>
-                1 Pulse로 이동
-              </button>
-            </div>
-          </div>
-        </section>
-      `
-    }
     if (decision.reason === 'admin_only') {
       return html`
         <section class="ap-gate" role="status" data-testid="route-gate-admin-only">
@@ -398,7 +376,7 @@ function WorkspaceHost(): VNode {
           <span class="ap-eyebrow">AUTHENTICATION REQUIRED</span>
           <h1 class="ap-card-title">로그인이 필요합니다</h1>
           <p class="ap-muted">
-            인증되지 않은 상태에서는 보호된 데이터를 요청하지 않습니다. Account 화면에서 로그인하거나 토큰을 설정하세요.
+            인증되지 않은 상태에서는 보호된 데이터를 요청하지 않습니다. Account 화면에서 로그인하세요.
           </p>
           <div class="ap-placeholder-actions">
             <button type="button" class="btn-primary" onClick=${() => navigate('/account')}>
@@ -605,7 +583,7 @@ export function App(): VNode {
       }
       if (event.key === ',') {
         event.preventDefault()
-        if (isAdminLockedForSession('admin', authSession.peek())) {
+        if (isRouteLockedForSession('admin', authSession.peek())) {
           pushShellToast('설정은 관리자 전용입니다.', 'info')
           return
         }
@@ -616,7 +594,7 @@ export function App(): VNode {
         const trunk = TRUNK_NAV[Number(event.key) - 1]
         if (trunk) {
           event.preventDefault()
-          if (isAdminLockedForSession(trunk.access, authSession.peek())) {
+          if (isRouteLockedForSession(trunk.access, authSession.peek())) {
             pushShellToast(
               trunk.access === 'member'
                 ? `${trunk.label} 워크스페이스에 접근할 권한이 없습니다.`

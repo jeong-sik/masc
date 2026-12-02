@@ -1,19 +1,21 @@
 /**
- * Mode-Aware Shared Observer SSE Client & Honest View Provenance Signal.
+ * Shared Observer SSE Client & Honest View Provenance Signal.
  *
- * - `multi_account`: connects to `GET /api/v1/auth/events` with `credentials: 'same-origin'`
- *   (zero query-string token, zero Bearer header).
- * - `single_user`: connects to `GET /mcp?sse_kind=observer` with Bearer header (when set).
- * - Handles `Last-Event-ID` tracking and explicit `observer_resync_required` (`STREAM_GAP`)
- *   frames by marking `viewProvenance` honestly and notifying resync subscribers.
+ * - Connects to `GET /api/v1/auth/events` with `credentials: 'same-origin'`
+ *   (zero query-string token, zero Bearer header) for signed-in workspace members
+ *   (`admin` | `worker`; `player` is denied).
+ * - Enforces observer handshake (`x-masc-sse-instance-id`, `X-Masc-Observer-Replay`,
+ *   `X-Masc-Observer-Idle-Timeout-Ms`) and `Last-Event-ID` cursor resumption.
+ * - Handles explicit `observer_resync_required` (`STREAM_GAP`) frames by marking
+ *   `viewProvenance` honestly and notifying resync subscribers.
  * - Exposes honest provenance state: `'LIVE SSE' | 'SYNCED' | 'SNAPSHOT' | 'STREAM_GAP'`.
  */
 
 import { batch, signal, type ReadonlySignal } from '@preact/signals'
 import {
   authSession,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
-  getSingleUserToken,
   isEpochCurrent,
   resolveWorkspaceUrl,
   sessionEpoch,
@@ -180,20 +182,10 @@ export function resolveObserverEndpoint(session: AuthSession): {
   readonly url: string
   readonly headers: Record<string, string>
 } | null {
-  if (session.kind === 'multi_account_signed_in') {
+  if (canAccessMemberWorkspace(session)) {
     return {
       url: resolveWorkspaceUrl('/api/v1/auth/events'),
       headers: { Accept: 'text/event-stream' },
-    }
-  }
-  if (session.kind === 'single_user_local') {
-    if (session.role === 'player') return null
-    const headers: Record<string, string> = { Accept: 'text/event-stream' }
-    const token = getSingleUserToken()
-    if (token) headers.Authorization = `Bearer ${token}`
-    return {
-      url: resolveWorkspaceUrl('/mcp?sse_kind=observer'),
-      headers,
     }
   }
   return null

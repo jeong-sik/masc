@@ -5,9 +5,9 @@
  * - Auto-collapses at `<=1440px` whenever Quick-Peek Drawer / Overlay opens.
  * - 6 L0 Trunks (`1 Pulse`, `2 Work`, `3 Knowledge`, `4 Keepers`, `5 Runtime`, `6 Infra`)
  *   + ONLY 2 Rail Footer anchors (`Settings [,]`, `Account`).
- * - Declarative RBAC gating: for `multi_account` non-Admin (`worker`/`viewer`), displays
- *   explicit lock signifiers (`data-rbac-locked="true"`) on Admin-only routes (`/infra/*`,
- *   `/settings`) without firing speculative 403 fetches.
+ * - Declarative RBAC gating: displays explicit lock signifiers (`data-rbac-locked="true"`)
+ *   distinguishing Admin-only routes (`/infra/*`, `/settings`) from member routes
+ *   (locked for `player`) without firing speculative 403 fetches.
  */
 
 import { html } from 'htm/preact'
@@ -18,7 +18,7 @@ import {
   FOOTER_NAV,
   TRUNK_NAV,
   currentRoute,
-  isAdminLockedForSession,
+  isRouteLockedForSession,
   navigate,
   type WorkspaceNavDef,
 } from '../routes/router'
@@ -47,8 +47,9 @@ function renderNavItem(
 ): VNode {
   const isActive = activeWorkspace === item.id
   const badge = item.id === 'work' ? badgeText : null
+  const lockReason = item.access === 'admin' ? '관리자 전용' : '멤버 전용'
   const baseTooltip = locked
-    ? `${item.label} (관리자 전용)`
+    ? `${item.label} (${lockReason})`
     : item.shortcut
       ? `${item.label} [${item.shortcut}]`
       : item.label
@@ -85,7 +86,7 @@ function renderNavItem(
         <span class="ap-rail-label">${item.label}</span>
       `}
       ${locked && html`
-        <span class="ap-rail-lock" aria-label="관리자 전용" title="관리자 전용">
+        <span class="ap-rail-lock" aria-label=${lockReason} title=${lockReason}>
           <${ShellIcon} name="lock" size=${12} />
         </span>
       `}
@@ -160,7 +161,7 @@ export function NavRail(): VNode {
             expanded,
             workBadge,
             workBadgeLabel,
-            isAdminLockedForSession(item.access, session),
+            isRouteLockedForSession(item.access, session),
           ),
         )}
       </div>
@@ -173,7 +174,7 @@ export function NavRail(): VNode {
             expanded,
             null,
             null,
-            isAdminLockedForSession(item.access, session),
+            isRouteLockedForSession(item.access, session),
           ),
         )}
       </div>

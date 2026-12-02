@@ -3,7 +3,6 @@
 
 import { isRecord, asInt, asString } from '../components/common/normalize'
 import { ApiRequestError, get, post, type AbortableRequestOptions } from './core'
-import { ensureDevToken } from './dev-token'
 import { receiveRuntimeTomlCommit, type CommittedRuntimeTomlConfig } from './dashboard-runtime'
 
 /** Status of a tracked fusion deliberation, mirroring the backend
@@ -500,7 +499,6 @@ export async function applyFusionConfigEdit(
   expectedRevision: string,
   operation: FusionConfigEditOperation,
 ): Promise<CommittedRuntimeTomlConfig> {
-  await ensureDevToken()
   try {
     const raw = await post<unknown>('/api/v1/runtime/config/fusion', {
       expected_revision: expectedRevision,

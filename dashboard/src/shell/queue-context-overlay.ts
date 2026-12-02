@@ -309,7 +309,7 @@ export function QueueContextOverlayBody(): VNode {
       </div>
 
       ${!canAccess
-        ? html`<p class="ap-muted">${session.kind === 'single_user_local' && session.role === 'player'
+        ? html`<p class="ap-muted">${session.kind === 'signed_in' && session.role === 'player'
             ? '플레이어 세션에서는 작업 공간 큐와 컨텍스트 요약을 조회할 수 없습니다.'
             : '인증 후 활성 큐와 컨텍스트 요약을 표시합니다.'}</p>`
         : html`
@@ -358,31 +358,29 @@ export function QueueContextOverlayBody(): VNode {
               ${sourceStatus.approvals.kind === 'failed' && html`
                 <p class="ap-error" role="alert">도구 승인 조회 실패: ${sourceStatus.approvals.message}</p>
               `}
-              ${sourceStatus.approvals.kind === 'unbridged'
-                ? html`<p class="ap-muted" role="note">멀티 계정 세션에서는 도구 승인 대기열을 조회할 수 없어 미확인 상태입니다.</p>`
-                : approvals.length === 0
-                  ? (sourceStatus.approvals.kind === 'ok'
-                      ? html`<p class="ap-muted">대기 중인 도구 승인 요청이 없습니다.</p>`
-                      : null)
-                  : html`
-                      <ul class="ap-qpeek-list">
-                        ${approvals.slice(0, MAX_QPEEK_PREVIEW).map((item) => html`
-                          <li key=${item.approvalId} class="ap-qpeek-card">
-                            <div class="ap-qpeek-card-top">
-                              <strong>${item.keeper}</strong>
-                              <code class="mono">${item.tool || item.toolCallId}</code>
-                            </div>
-                            ${item.question && html`<${MarkdownContent} class="ap-qpeek-card-text" text=${item.question} />`}
-                            <div class="ap-qpeek-card-meta mono">
-                              req=${item.approvalId} · rev=${item.revision}
-                            </div>
-                          </li>
-                        `)}
-                      </ul>
-                      ${approvals.length > MAX_QPEEK_PREVIEW && html`
-                        <p class="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${approvals.length}건)</p>
-                      `}
+              ${approvals.length === 0
+                ? (sourceStatus.approvals.kind === 'ok'
+                    ? html`<p class="ap-muted">대기 중인 도구 승인 요청이 없습니다.</p>`
+                    : null)
+                : html`
+                    <ul class="ap-qpeek-list">
+                      ${approvals.slice(0, MAX_QPEEK_PREVIEW).map((item) => html`
+                        <li key=${item.approvalId} class="ap-qpeek-card">
+                          <div class="ap-qpeek-card-top">
+                            <strong>${item.keeper}</strong>
+                            <code class="mono">${item.tool || item.toolCallId}</code>
+                          </div>
+                          ${item.question && html`<${MarkdownContent} class="ap-qpeek-card-text" text=${item.question} />`}
+                          <div class="ap-qpeek-card-meta mono">
+                            req=${item.approvalId} · rev=${item.revision}
+                          </div>
+                        </li>
+                      `)}
+                    </ul>
+                    ${approvals.length > MAX_QPEEK_PREVIEW && html`
+                      <p class="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${approvals.length}건)</p>
                     `}
+                  `}
             </section>
 
             <section class="ap-qpeek-section">
@@ -399,28 +397,26 @@ export function QueueContextOverlayBody(): VNode {
               ${sourceStatus.asks.kind === 'failed' && html`
                 <p class="ap-error" role="alert">Keeper 질문 조회 실패: ${sourceStatus.asks.message}</p>
               `}
-              ${sourceStatus.asks.kind === 'unbridged'
-                ? html`<p class="ap-muted" role="note">멀티 계정 세션에서는 Keeper 질문 대기열을 조회할 수 없어 미확인 상태입니다.</p>`
-                : asks.length === 0
-                  ? (sourceStatus.asks.kind === 'ok'
-                      ? html`<p class="ap-muted">대기 중인 Keeper 질문이 없습니다.</p>`
-                      : null)
-                  : html`
-                      <ul class="ap-qpeek-list">
-                        ${asks.slice(0, MAX_QPEEK_PREVIEW).map((ask) => html`
-                          <li key=${ask.askId} class="ap-qpeek-card">
-                            <div class="ap-qpeek-card-top">
-                              <strong>${ask.keeper}</strong>
-                              <span class="mono ap-muted">${ask.askId}</span>
-                            </div>
-                            <${MarkdownContent} class="ap-qpeek-card-text" text=${ask.prompt} />
-                          </li>
-                        `)}
-                      </ul>
-                      ${asks.length > MAX_QPEEK_PREVIEW && html`
-                        <p class="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${asks.length}건)</p>
-                      `}
+              ${asks.length === 0
+                ? (sourceStatus.asks.kind === 'ok'
+                    ? html`<p class="ap-muted">대기 중인 Keeper 질문이 없습니다.</p>`
+                    : null)
+                : html`
+                    <ul class="ap-qpeek-list">
+                      ${asks.slice(0, MAX_QPEEK_PREVIEW).map((ask) => html`
+                        <li key=${ask.askId} class="ap-qpeek-card">
+                          <div class="ap-qpeek-card-top">
+                            <strong>${ask.keeper}</strong>
+                            <span class="mono ap-muted">${ask.askId}</span>
+                          </div>
+                          <${MarkdownContent} class="ap-qpeek-card-text" text=${ask.prompt} />
+                        </li>
+                      `)}
+                    </ul>
+                    ${asks.length > MAX_QPEEK_PREVIEW && html`
+                      <p class="ap-muted">상위 ${MAX_QPEEK_PREVIEW}건 표시 (전체 ${asks.length}건)</p>
                     `}
+                  `}
             </section>
 
             ${(gates.length > 0 || sourceStatus.gate.kind !== 'ok') && html`
@@ -437,9 +433,6 @@ export function QueueContextOverlayBody(): VNode {
                 </header>
                 ${sourceStatus.gate.kind === 'failed' && html`
                   <p class="ap-error" role="alert">Channel Gate 조회 실패: ${sourceStatus.gate.message}</p>
-                `}
-                ${sourceStatus.gate.kind === 'unbridged' && html`
-                  <p class="ap-muted" role="note">멀티 계정 세션에서는 Channel Gate 대기열을 조회할 수 없어 미확인 상태입니다.</p>
                 `}
                 ${gates.length > 0 && html`
                   <ul class="ap-qpeek-list">
@@ -513,9 +506,6 @@ export function QueueContextOverlayBody(): VNode {
                 `}
                 ${(sourceStatus.verification.kind === 'partial' || sourceStatus.verification.kind === 'recovered') && html`
                   <p class="ap-muted" role="status">${sourceStatus.verification.message}</p>
-                `}
-                ${sourceStatus.verification.kind === 'unbridged' && html`
-                  <p class="ap-muted" role="note">멀티 계정 세션에서는 검증 대기열을 조회할 수 없어 미확인 상태입니다.</p>
                 `}
                 ${verifications.length > 0 && html`
                   <ul class="ap-qpeek-list">

@@ -1,6 +1,6 @@
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { getSingleUserToken, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { getObserverSseInstanceId, observerSseInstanceId } from '../../core/observer'
 import { isObserverInstance, OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
@@ -56,9 +56,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const [hasFrame, setHasFrame] = useState(false)
 
   useEffect(() => {
-    const token = getSingleUserToken()
-    if (!token) {
-      setStatus('실시간 화면을 보려면 운영자 토큰으로 로그인하세요.')
+    if (!canAccessMemberWorkspace(authSession.peek())) {
+      setStatus('실시간 화면을 보려면 워크스페이스 멤버로 로그인하세요.')
       return
     }
     const controller = new AbortController()
@@ -93,7 +92,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     const connect = async (attempt: number) => {
       if (!current()) return
       let retryAttempt = attempt + 1
-      const headers: Record<string, string> = { Accept: 'text/event-stream', Authorization: 'Bearer ' + token }
+      const headers: Record<string, string> = { Accept: 'text/event-stream' }
       if (instance !== null) headers[OBSERVER_INSTANCE_HEADER] = instance
       try {
         const response = await fetch(resolveWorkspaceUrl('/api/v1/machines/stream?machine=' + source.id), {

@@ -1461,6 +1461,8 @@ describe('workspaces/runtime', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     resourceCache.clearAll()
     const singleUserPosts: string[] = []
+    let hostInventoryRead = false
+    let hostRawConfigRead = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (init?.method === 'POST') {
@@ -1468,9 +1470,11 @@ describe('workspaces/runtime', () => {
         return jsonResponse({ ok: true })
       }
       if (url.startsWith('/api/v1/runtime/config/raw')) {
+        hostRawConfigRead = true
         return jsonResponse({})
       }
       if (url.startsWith('/api/v1/setup/inventory')) {
+        hostInventoryRead = true
         return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', setup_support: 'full' }] })
       }
       if (url.startsWith('/api/v1/runtime/resolved')) {
@@ -1487,24 +1491,34 @@ describe('workspaces/runtime', () => {
       html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       container,
     )
-    await flushUi(40)
-
-    const openBtn2 = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('+ API 키 등록'),
-    ) as HTMLButtonElement
+    await vi.waitFor(() => {
+      expect(hostInventoryRead).toBe(true)
+      expect(hostRawConfigRead).toBe(true)
+    })
+    const openBtn2 = await vi.waitFor(() => {
+      const btn = Array.from(container.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('+ API 키 등록'),
+      ) as HTMLButtonElement | undefined
+      expect(btn).toBeDefined()
+      return btn!
+    })
     openBtn2.click()
-    await flushUi(15)
 
-    const form2 = container.querySelector('form') as HTMLFormElement
+    const form2 = await vi.waitFor(() => {
+      const f = container.querySelector('form') as HTMLFormElement | null
+      expect(f).not.toBeNull()
+      return f!
+    })
     const pw2 = form2.querySelector('input[type="password"]') as HTMLInputElement
     pw2.value = 'sk-single-user'
     pw2.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi(10)
     form2.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
-    await flushUi(30)
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('source_revision')
+    })
 
     expect(singleUserPosts).toEqual([])
-    expect(container.textContent).toContain('source_revision')
   })
 
   it('submits Lane-Addon asks to POST /api/v1/lane-addons/ask-answer with exact {declaration_id,ask_id,answers} and enforces resolveWorkspaceUrl + sessionEpoch on openViewSseStream', async () => {
@@ -2764,11 +2778,16 @@ describe('workspaces/runtime', () => {
       csrfToken: 'csrf-rt',
     })
     render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(25)
+    await vi.waitFor(() => {
+      expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/runtime-probe'))).toBe(true)
+      expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(true)
+    })
     const fusionTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
       .find((b) => b.textContent?.trim() === 'Fusion')!
     fusionTab.click()
-    await flushUi(20)
+    await vi.waitFor(() => {
+      expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/fusion-runs'))).toBe(true)
+    })
     expect(container.querySelector('[data-testid="fusion-mode-notice"]')).toBeNull()
 
     render(null, container)
@@ -2785,10 +2804,11 @@ describe('workspaces/runtime', () => {
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/fusion-runs'))).toBe(true)
 
     container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')!.click()
-    await flushUi(15)
-    expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).not.toBeNull()
+      expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull()
+    })
 
     // 2. Worker: Quotas skips CanAdmin setup/inventory & raw config; Tools locks Skills editor, Gate Connector bind/unbind (D4), & OAuth mutations; Addons locks Attach/Detach & Ask-Answer (D4); Efficiency skips exact-lane-runs
     seenUrls.length = 0
@@ -2803,6 +2823,7 @@ describe('workspaces/runtime', () => {
     })
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await vi.waitFor(() => {
+      expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(true)
       expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).not.toBeNull()
     })
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
@@ -2818,17 +2839,24 @@ describe('workspaces/runtime', () => {
     render(null, container)
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(20)
-    const skillsTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
-      .find((b) => b.textContent?.includes('Skills'))!
+    const skillsTab = await vi.waitFor(() => {
+      const btn = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
+        .find((b) => b.textContent?.includes('Skills'))
+      expect(btn).toBeDefined()
+      return btn!
+    })
     skillsTab.click()
-    await flushUi(20)
-    expect(container.querySelector('[data-testid="tools-skills-admin-locked"]')).not.toBeNull()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="tools-skills-admin-locked"]')).not.toBeNull()
+    })
 
     const connectorsTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
       .find((b) => b.textContent?.includes('Gate 커넥터'))!
     connectorsTab.click()
-    await flushUi(20)
+    await vi.waitFor(() => {
+      expect(seenUrls.some((u) => u.includes('/api/v1/gate/connectors'))).toBe(true)
+      expect(connectorsTab.getAttribute('aria-selected')).toBe('true')
+    })
     const connBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
     expect(connBtns.some((t) => t.includes('바인딩') || t.includes('해제'))).toBe(false)
 
@@ -2837,8 +2865,8 @@ describe('workspaces/runtime', () => {
     oauthTab.click()
     await vi.waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/keepers/oauth/attached-tools'))).toBe(true)
+      expect(container.querySelector('[data-testid="tools-oauth-admin-locked"]')).not.toBeNull()
     })
-    expect(container.querySelector('[data-testid="tools-oauth-admin-locked"]')).not.toBeNull()
     expect(container.textContent).not.toContain('연결 해제')
 
     render(null, container)
@@ -2854,9 +2882,10 @@ describe('workspaces/runtime', () => {
     render(null, container)
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(25)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/cache-stats'))).toBe(true)
-    expect(seenUrls.some((u) => u.includes('/api/v1/keeper-efficiency'))).toBe(true)
+    await vi.waitFor(() => {
+      expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/cache-stats'))).toBe(true)
+      expect(seenUrls.some((u) => u.includes('/api/v1/keeper-efficiency'))).toBe(true)
+    })
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs'))).toBe(false)
 
     // 3. Admin on Addons can submit Ask-Answer
@@ -2864,17 +2893,19 @@ describe('workspaces/runtime', () => {
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({ role: 'admin' })
     render(html`<${RuntimeWorkspace} subroute="addons" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(25)
-    expect(container.querySelector('[data-testid="addon-ask-admin-locked"]')).toBeNull()
-    const adminSubmitBtns = [...container.querySelectorAll('button')].filter((b) =>
-      b.textContent?.includes('질문 응답 제출'),
-    )
-    expect(adminSubmitBtns.length).toBeGreaterThan(0)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="addon-ask-admin-locked"]')).toBeNull()
+      const adminSubmitBtns = [...container.querySelectorAll('button')].filter((b) =>
+        b.textContent?.includes('질문 응답 제출'),
+      )
+      expect(adminSubmitBtns.length).toBeGreaterThan(0)
+    })
   })
 
   it('routes Admin Host CLI OAuth to /api/v1/setup/host-accounts/login while Personal OAuth stays on /api/v1/setup/accounts/login', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-host-oauth' })
     const loginUrls: string[] = []
+    let inventoryLoaded = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (url.startsWith('/api/v1/setup/host-accounts/login') && init?.method === 'POST') {
@@ -2890,6 +2921,7 @@ describe('workspaces/runtime', () => {
         return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
       if (url.startsWith('/api/v1/setup/inventory')) {
+        inventoryLoaded = true
         return jsonResponse({
           integrations: [{ id: 'openai', display_name: 'OpenAI', setup_support: 'full', enabled: true }],
           account_emails: [],
@@ -2906,11 +2938,16 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(30)
+    await vi.waitFor(() => {
+      expect(inventoryLoaded).toBe(true)
+      expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).not.toBeNull()
+    })
     container.querySelector<HTMLButtonElement>('[data-testid="provider-inventory-toggle"]')!.click()
-    await flushUi(15)
-    const hostOAuthBtn = container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-openai"]')!
-    expect(hostOAuthBtn).not.toBeNull()
+    const hostOAuthBtn = await vi.waitFor(() => {
+      const btn = container.querySelector<HTMLButtonElement>('[data-testid="host-cli-oauth-openai"]')
+      expect(btn).not.toBeNull()
+      return btn!
+    })
     hostOAuthBtn.click()
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="setup-login-panel"]')?.textContent).toContain('host-login-1')

@@ -8,14 +8,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runtimeReservedProviderIdsFixture } from '../lib/runtime-config-receipt.test-fixture'
 
-const devTokenMock = vi.hoisted(() => ({
-  ensureDevToken: vi.fn(() => Promise.resolve()),
-}))
-
-vi.mock('./dev-token', () => ({
-  ensureDevToken: devTokenMock.ensureDevToken,
-}))
-
 import {
   applyFusionConfigEdit,
   FusionConfigEditError,
@@ -140,7 +132,6 @@ function committedBody(): Record<string, unknown> {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  devTokenMock.ensureDevToken.mockClear()
 })
 
 describe('presetToWire', () => {
@@ -273,7 +264,6 @@ describe('applyFusionConfigEdit', () => {
 
     const receipt = await applyFusionConfigEdit('rev-1', { kind: 'upsert_preset', preset: PRESET })
 
-    expect(devTokenMock.ensureDevToken).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/v1/runtime/config/fusion')

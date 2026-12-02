@@ -16,7 +16,6 @@ import {
   authSession,
   currentSessionEpoch,
   getActiveCsrfToken,
-  getSingleUserToken,
   isEpochCurrent,
   resolveWorkspaceUrl,
   sessionEpoch,
@@ -392,13 +391,9 @@ export function startKeeperGithubDeviceFlow(params: {
 
   void (async () => {
     const headers: Record<string, string> = { Accept: 'text/event-stream' }
-    const session = authSession.peek()
-    if (session.kind === 'multi_account_signed_in') {
+    if (authSession.peek().kind === 'signed_in') {
       const csrf = getActiveCsrfToken()
       if (csrf) headers['x-masc-csrf-token'] = csrf
-    } else {
-      const token = getSingleUserToken()
-      if (token) headers.Authorization = `Bearer ${token}`
     }
 
     let streamError: string | null = null

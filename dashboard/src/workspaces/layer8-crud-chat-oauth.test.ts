@@ -26,9 +26,8 @@ import {
 } from './runtime/lane-toml-editor'
 import { RuntimeWorkspace } from './runtime/index'
 import { patchRuntimeRouting, saveRuntimeSetupCredential } from '../api/dashboard-runtime'
-import * as devToken from '../api/dev-token'
 import { shellToasts } from '../shell/shell-state'
-import { makeSignedInSession } from '../test-support/auth-session'
+import { makeSignedInSession, makeSignedOutSession } from '../test-support/auth-session'
 import { committedRuntimeTomlConfigFixture } from '../lib/runtime-config-receipt.test-fixture'
 import { runtimeTomlSourceGeneration } from '../lib/runtime-toml-source-generation'
 import {
@@ -160,15 +159,10 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
+    authSession.value = makeSignedInSession({
       role: 'admin',
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+      authMethods: { google: false, github: false, local_operator: true },
+    })
     resetObserverStateForTests()
     releaseAllViewStreams()
     resourceCache.clearAll()
@@ -684,11 +678,10 @@ candidates = ["safe.model"]
         return button!
       })
       preview.click()
-      const oldApply = await vi.waitFor(() => {
+      await vi.waitFor(() => {
         const button = [...container.querySelectorAll<HTMLButtonElement>('[data-testid="lane-diff-preview"] button')]
           .find(item => item.textContent?.includes('변경 적용'))
         expect(button?.disabled).toBe(false)
-        return button!
       })
 
       const openCredentials = await vi.waitFor(() => {
@@ -705,15 +698,8 @@ candidates = ["safe.model"]
       secret.value = 'fixture-secret'
       secret.dispatchEvent(new Event('input', { bubbles: true }))
 
-      let releaseToken!: () => void
-      const token = vi.spyOn(devToken, 'ensureDevToken').mockImplementationOnce(
-        () => new Promise<void>((resolve) => { releaseToken = resolve }),
-      )
-      oldApply.click()
-      await vi.waitFor(() => expect(token).toHaveBeenCalledTimes(1))
       expect(saves).toEqual([])
       await patchRuntimeRouting('default', 'coding')
-      releaseToken()
       await vi.waitFor(() => {
         expect(reads).toContain(newRevision)
         expect(container.textContent).toContain(newRevision.slice(0, 12))
@@ -1555,18 +1541,14 @@ candidates = ["safe.model"]
     )
 
     // Flow 3: AccountWorkspace sign-in link preserves ?return_to=%2Fdashboard%23account
-    authSession.value = {
-      kind: 'multi_account_signed_out',
-      mode: 'multi_account',
-      authMethods: { google: true, github: true, dev_token: false },
-    }
+    authSession.value = makeSignedOutSession({ google: true, github: true, local_operator: false })
     render(null, container)
     render(
       html`<${AccountWorkspace} subroute="profile" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       container,
     )
     await flushUi(20)
-    const signInLink = container.querySelector('[data-testid="multi-account-signin-link"]') as HTMLAnchorElement
+    const signInLink = container.querySelector('[data-testid="account-oauth-signin-link"]') as HTMLAnchorElement
     expect(signInLink.getAttribute('href')).toBe('/?return_to=%2Fdashboard%23account')
   })
 

@@ -1,6 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clearStoredToken, get, getWithResponse, setStoredToken } from './core'
-import { ensureDevToken } from './dev-token'
 import { credentiallessRequest, noteRefusal, replayedRefusal } from './credentialless-refusal'
 
 const missingToken = () => new Response(
@@ -158,31 +157,17 @@ describe('a request without a credential that the server refused', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
-  it('is sent with the dev token that a retried bootstrap stored', async () => {
-    const devTokenAnswers = [
-      new Response('{"status":"initializing"}', { status: 503, headers: { 'Content-Type': 'application/json' } }),
-      new Response('{"token":"dev-token-1","actor":"dashboard","role":"admin"}', {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    ]
-    const fetchMock = vi.fn().mockImplementation(async (path: string, init: RequestInit) => {
-      if (path !== '/api/v1/dashboard/dev-token') {
-        return new Headers(init.headers).has('Authorization') ? ok() : missingToken()
-      }
-      const answer = devTokenAnswers.shift()
-      if (answer === undefined) throw new Error('dev-token asked more than twice')
-      return answer
-    })
+  it('resumes once a bearer token is stored after a missing_token refusal', async () => {
+    const fetchMock = vi.fn().mockImplementation(async (_path: string, init: RequestInit) =>
+      new Headers(init.headers).has('Authorization') ? ok() : missingToken(),
+    )
     vi.stubGlobal('fetch', fetchMock)
 
-    await ensureDevToken()
     await expect(get('/api/v1/dashboard/keepers')).rejects.toMatchObject({ status: 401, authErrorCode: 'missing_token' })
-    await ensureDevToken()
+    setStoredToken('fresh-token-1', { source: 'manual' })
     await expect(get('/api/v1/dashboard/keepers')).resolves.toEqual({ status: 'ok' })
 
-    const keeperCalls = fetchMock.mock.calls.flatMap((call, index) => call[0] === '/api/v1/dashboard/keepers' ? [index] : [])
-    expect(keeperCalls).toHaveLength(2)
-    expect(sentAuthorization(fetchMock, keeperCalls[1] ?? -1)).toBe('Bearer dev-token-1')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(sentAuthorization(fetchMock, 1)).toBe('Bearer fresh-token-1')
   })
 })

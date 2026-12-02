@@ -247,6 +247,8 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
         return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
       }
       if (url.endsWith('/api/v1/published-artifact-checks') && init?.method === 'POST') {
+        expect(init.credentials).toBe('same-origin')
+        expect((init.headers as Record<string, string>)['x-masc-csrf-token']).toBe('csrf-test-token')
         checked = true
         return Promise.resolve(jsonResponse({
           check: {

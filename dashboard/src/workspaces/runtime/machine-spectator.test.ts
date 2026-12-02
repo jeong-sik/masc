@@ -8,7 +8,8 @@ import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../li
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 
 vi.mock('../../core/auth', () => ({
-  getSingleUserToken: () => 'fixture-token',
+  authSession: { peek: () => ({ kind: 'signed_in', role: 'admin' }) },
+  canAccessMemberWorkspace: () => true,
   isEpochCurrent: () => true,
   resolveWorkspaceUrl: (url: string) => url,
 }))
@@ -84,8 +85,8 @@ it.each(machineStreamSources)('draws successive $id frames from one request and 
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
     '/api/v1/machines/stream?machine=' + machine.id,
     expect.objectContaining({
-      signal: expect.any(AbortSignal), headers: {
-        Accept: 'text/event-stream', Authorization: 'Bearer fixture-token', [OBSERVER_INSTANCE_HEADER]: fixtureInstance,
+      signal: expect.any(AbortSignal), credentials: 'same-origin', headers: {
+        Accept: 'text/event-stream', [OBSERVER_INSTANCE_HEADER]: fixtureInstance,
       },
     }),
   ))

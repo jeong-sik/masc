@@ -1,28 +1,24 @@
-import type { AuthSession } from '../core/auth'
+import type { AuthSession, UserRole } from '../core/auth'
 
-/**
- * Narrowed authenticated account session type that resolves cleanly both before
- * and after the core `AuthSession` purge (`multi_account_signed_in` -> `signed_in`).
- */
-export type SignedInSession = Extract<AuthSession, { readonly accountId: string }>
+export type SignedInSession = Extract<AuthSession, { readonly kind: 'signed_in' }>
 
 export interface SignedInSessionOverrides {
   readonly accountId?: string
   readonly email?: string | null
   readonly displayName?: string
-  readonly role?: 'admin' | 'worker'
+  readonly role?: UserRole
   readonly csrfToken?: string
   readonly workspaceId?: string
   readonly authMethods?: {
     readonly google?: boolean
     readonly github?: boolean
+    readonly local_operator?: boolean
   }
 }
 
 export function makeSignedInSession(overrides: SignedInSessionOverrides = {}): SignedInSession {
   return {
-    kind: 'multi_account_signed_in',
-    mode: 'multi_account',
+    kind: 'signed_in',
     accountId: overrides.accountId ?? 'acct-admin-1',
     email: overrides.email === undefined ? 'operator@example.com' : overrides.email,
     displayName: overrides.displayName ?? 'Operator',
@@ -31,38 +27,34 @@ export function makeSignedInSession(overrides: SignedInSessionOverrides = {}): S
     authMethods: {
       google: overrides.authMethods?.google ?? true,
       github: overrides.authMethods?.github ?? false,
-      dev_token: false,
+      local_operator: overrides.authMethods?.local_operator ?? false,
     },
     workspaceId: overrides.workspaceId ?? 'default',
-    readsSharedSource: false,
   }
 }
 
 export function makeSignedOutSession(authMethods?: {
   readonly google?: boolean
   readonly github?: boolean
+  readonly local_operator?: boolean
 }): AuthSession {
   return {
-    kind: 'multi_account_signed_out',
-    mode: 'multi_account',
+    kind: 'signed_out',
     authMethods: {
       google: authMethods?.google ?? true,
       github: authMethods?.github ?? false,
-      dev_token: false,
+      local_operator: authMethods?.local_operator ?? false,
     },
   }
 }
 
 /** Guest `player` session (`CanPlayMachine` only; denied workspace & admin). */
-export function makePlayerSession(): AuthSession {
-  return {
-    kind: 'single_user_local',
-    mode: 'single_user',
-    tokenPresent: true,
+export function makePlayerSession(): SignedInSession {
+  return makeSignedInSession({
+    accountId: 'acct-player-1',
+    email: null,
+    displayName: 'Player',
     role: 'player',
-    canTokenAdmin: false,
-    canTokenRead: false,
-    authMethods: { google: false, github: false, dev_token: false },
-    workspaceId: 'default',
-  }
+    authMethods: { google: false, github: false, local_operator: false },
+  })
 }

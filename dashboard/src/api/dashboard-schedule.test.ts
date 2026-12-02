@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { authSession, registerWorkspaceTargets, resetAuthStateForTests } from '../core/auth'
+import { makeSignedInSession } from '../test-support/auth-session'
 import { pruneSchedules } from './dashboard-schedule'
 
 afterEach(() => {
@@ -8,19 +9,14 @@ afterEach(() => {
 })
 
 describe('pruneSchedules', () => {
-  it('prunes on the selected workspace through the active multi-account admin session', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+  it('prunes on the selected workspace through the active admin session with CSRF', async () => {
+    authSession.value = makeSignedInSession({
       accountId: 'fixture-account',
       email: null,
       displayName: 'Fixture',
       role: 'admin',
       csrfToken: 'fixture-csrf',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
     registerWorkspaceTargets([{ id: 'selected', label: 'Selected', baseUrl: '/ws/selected' }])
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
       JSON.stringify({ ok: true, pruned_count: 2 }),
@@ -36,17 +32,12 @@ describe('pruneSchedules', () => {
     expect(new Headers(init?.headers).get('x-masc-csrf-token')).toBe('fixture-csrf')
   })
 
-  it('prunes through the single-user endpoint', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
+  it('prunes through the default workspace endpoint', async () => {
+    authSession.value = makeSignedInSession({
+      accountId: 'local-admin',
       role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+      csrfToken: 'csrf-default',
+    })
     const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
       JSON.stringify({ ok: true, pruned_count: 1 }),
       { status: 200, headers: { 'content-type': 'application/json' } },
@@ -58,5 +49,6 @@ describe('pruneSchedules', () => {
     const [url, init] = fetchMock.mock.calls[0]!
     expect(url).toBe('/api/v1/dashboard/schedule/prune')
     expect(init?.method).toBe('POST')
+    expect(new Headers(init?.headers).get('x-masc-csrf-token')).toBe('csrf-default')
   })
 })

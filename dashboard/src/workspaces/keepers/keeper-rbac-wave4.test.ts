@@ -39,7 +39,6 @@ import {
 import { PersonalKeepersWorkspace } from './personal-keepers-workspace'
 import type { KeeperOwnership, KeeperRosterItem } from './types'
 
-const AUTH_METHODS = { google: true, github: true, dev_token: false } as const
 const JARGON_RE = /SINGLE-USER ONLY|싱글유저|단일 사용자/i
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -68,8 +67,8 @@ const MATRIX_SESSIONS: readonly {
     expectDebugAdminFetches: false,
   },
   {
-    label: 'multi_account_signed_out',
-    session: { kind: 'multi_account_signed_out', mode: 'multi_account', authMethods: AUTH_METHODS },
+    label: 'signed_out',
+    session: makeSignedOutSession(),
     expectPromptFetches: false,
     expectMemoryFetches: false,
     expectDebugFetches: false,
@@ -77,8 +76,8 @@ const MATRIX_SESSIONS: readonly {
     expectDebugAdminFetches: false,
   },
   {
-    label: 'single_user_auth_required',
-    session: { kind: 'single_user_auth_required', mode: 'single_user', authMethods: AUTH_METHODS, reason: 'Token required' },
+    label: 'signed_in player',
+    session: makePlayerSession(),
     expectPromptFetches: false,
     expectMemoryFetches: false,
     expectDebugFetches: false,
@@ -86,17 +85,8 @@ const MATRIX_SESSIONS: readonly {
     expectDebugAdminFetches: false,
   },
   {
-    label: 'single_user_local admin (token)',
-    session: {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenRead: true,
-      canTokenAdmin: true,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    },
+    label: 'signed_in admin',
+    session: makeSignedInSession({ accountId: 'acc-admin', email: 'admin@example.com', displayName: 'Admin', role: 'admin', csrfToken: 'csrf-a' }),
     expectPromptFetches: true,
     expectMemoryFetches: true,
     expectDebugFetches: true,
@@ -104,118 +94,13 @@ const MATRIX_SESSIONS: readonly {
     expectDebugAdminFetches: true,
   },
   {
-    label: 'single_user_local admin (loopback auth_enabled=false)',
-    session: {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      role: 'admin',
-      canTokenRead: false,
-      canTokenAdmin: false,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    },
-    expectPromptFetches: true,
-    expectMemoryFetches: true,
-    expectDebugFetches: true,
-    expectDebugTokenFetches: true,
-    expectDebugAdminFetches: true,
-  },
-  {
-    label: 'single_user_local worker',
-    session: {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'worker',
-      canTokenRead: true,
-      canTokenAdmin: false,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    },
+    label: 'signed_in worker',
+    session: makeSignedInSession({ accountId: 'acc-worker', email: 'worker@example.com', displayName: 'Worker', role: 'worker', csrfToken: 'csrf-w' }),
     expectPromptFetches: false,
     expectMemoryFetches: false,
     expectDebugFetches: true,
     expectDebugTokenFetches: true,
     expectDebugAdminFetches: false,
-  },
-  {
-    label: 'single_user_local player',
-    session: {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'player',
-      canTokenRead: false,
-      canTokenAdmin: false,
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-    },
-    expectPromptFetches: false,
-    expectMemoryFetches: false,
-    expectDebugFetches: false,
-    expectDebugTokenFetches: false,
-    expectDebugAdminFetches: false,
-  },
-  {
-    label: 'multi_account_signed_in admin',
-    session: {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acc-admin',
-      email: 'admin@example.com',
-      displayName: 'Admin',
-      role: 'admin',
-      csrfToken: 'csrf-a',
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    },
-    expectPromptFetches: true,
-    expectMemoryFetches: true,
-    expectDebugFetches: true,
-    expectDebugTokenFetches: true,
-    expectDebugAdminFetches: true,
-  },
-  {
-    label: 'multi_account_signed_in worker',
-    session: {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acc-worker',
-      email: 'worker@example.com',
-      displayName: 'Worker',
-      role: 'worker',
-      csrfToken: 'csrf-w',
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    },
-    expectPromptFetches: false,
-    expectMemoryFetches: false,
-    expectDebugFetches: true,
-    expectDebugTokenFetches: true,
-    expectDebugAdminFetches: false,
-  },
-  {
-    label: 'multi_account_signed_in admin (readsSharedSource=true)',
-    session: {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acc-shared',
-      email: 'shared@example.com',
-      displayName: 'Shared',
-      role: 'admin',
-      csrfToken: 'csrf-s',
-      authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: true,
-    },
-    expectPromptFetches: true,
-    expectMemoryFetches: true,
-    expectDebugFetches: true,
-    expectDebugTokenFetches: true,
-    expectDebugAdminFetches: true,
   },
 ]
 
@@ -354,24 +239,18 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
   )
 
   it.each([
-    { role: 'admin' as const, readsSharedSource: false },
-    { role: 'worker' as const, readsSharedSource: false },
-    { role: 'admin' as const, readsSharedSource: true },
+    { role: 'admin' as const },
+    { role: 'worker' as const },
   ])(
-    'PersonalKeepersWorkspace ($role, shared=$readsSharedSource) emits 0x /api/v1/keepers/* 404s, hides dead-end tabs, and renders 0 jargon',
-    async ({ role, readsSharedSource }) => {
-      const maSession: Extract<AuthSession, { readonly kind: 'multi_account_signed_in' }> = {
-        kind: 'multi_account_signed_in',
-        mode: 'multi_account',
+    'PersonalKeepersWorkspace ($role) emits 0x /api/v1/keepers/* 404s, shows unified entity tabs, and renders 0 jargon',
+    async ({ role }) => {
+      const maSession = makeSignedInSession({
         accountId: `acc-${role}`,
         email: `${role}@example.com`,
         displayName: role,
         role,
         csrfToken: 'csrf-ma',
-        authMethods: AUTH_METHODS,
-        workspaceId: 'default',
-        readsSharedSource,
-      }
+      })
       authSession.value = maSession
       bumpSessionEpoch()
 
@@ -385,7 +264,7 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
         if (url === '/api/v1/auth/provider-accounts') {
           return jsonResponse({ provider_accounts: [], runtimes: [] })
         }
-        return jsonResponse({ error: 'unexpected single-user route' }, 404)
+        return jsonResponse({ error: 'unexpected route' }, 404)
       }) as typeof fetch
 
       for (const entityTab of ['memory', 'portrait-candle', 'work-sandbox', 'config', 'prompt'] as const) {
@@ -406,29 +285,28 @@ describe('Wave 4 Keepers RBAC matrix & zero single-user jargon', () => {
         await vi.waitFor(() => {
           expect(container.querySelector('[data-testid="ma-keeper-operator-only-tab"]')).not.toBeNull()
         })
-        // Unified Keepers entity tab strip renders all tabs without single-user jargon
         const mobileTabs = [...container.querySelectorAll('.kp-tabs [role="tab"]')].map((el) => el.textContent?.trim())
         expect(mobileTabs).toEqual(['Chat', 'Memory', 'Portrait & Candle', 'Work & Sandbox', 'Config', 'Prompt'])
         expect(container.textContent ?? '').not.toMatch(JARGON_RE)
         expect(calledUrls.some((u) => u.startsWith('/api/v1/keepers/'))).toBe(false)
       }
 
-      // TopBar on /keepers/k-alpha/chat shows ONLY Chat & Config in Multi-Account mode
+      // TopBar on /keepers/k-alpha/chat shows all unified entity tabs
       resetRouterForTests('/keepers/k-alpha/chat')
       await act(async () => {
         render(html`<${TopBar} />`, container)
       })
       const keeperSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))
-      expect(keeperSubtabs).toEqual(['chat', 'config'])
+      expect(keeperSubtabs).toEqual(['chat', 'memory', 'portrait-candle', 'work-sandbox', 'config', 'prompt'])
 
-      // TopBar on /runtime/tools and CommandPalette omit host-only /runtime/prompts in Multi-Account mode
+      // TopBar on /runtime/tools and CommandPalette expose unified /runtime/prompts route
       resetRouterForTests('/runtime/tools')
       await act(async () => {
         render(html`<${TopBar} />`, container)
       })
       const runtimeSubtabs = [...container.querySelectorAll('.ap-subtab')].map((el) => el.getAttribute('data-subtab'))
-      expect(runtimeSubtabs).not.toContain('prompts')
-      expect(buildPaletteCommands(maSession).some((c) => c.id === 'route:runtime-prompts')).toBe(false)
+      expect(runtimeSubtabs).toContain('prompts')
+      expect(buildPaletteCommands(maSession).some((c) => c.id === 'route:runtime-prompts')).toBe(true)
     },
   )
 })

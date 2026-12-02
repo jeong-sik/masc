@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h, render } from 'preact'
 import { act, fireEvent, waitFor } from '@testing-library/preact'
+import { observerHeaders } from '../../../fixtures/observer/headers'
 import {
   activeWorkspaceId,
   authSession,
@@ -9,18 +10,27 @@ import {
   sessionEpoch,
   workspaceTargets,
 } from '../../core/auth'
+import { resetObserverStateForTests } from '../../core/observer'
 import { resetShellStateForTests, viewportWidth } from '../../shell/shell-state'
+import {
+  makePlayerSession,
+  makeSignedInSession,
+  makeSignedOutSession,
+} from '../../test-support/auth-session'
 import { AccountWorkspace } from './index'
 import {
   decodeAllowlist,
   decodeInvitesList,
   decodeMembersList,
   decodePatsList,
+  decodeWhoami,
+  formatIdentity,
   grantAdminMember,
+  registerAllowlist,
   revokeAdminMember,
 } from './wire'
 
-const AUTH_METHODS = { google: true, github: true, dev_token: false } as const
+const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
 
 function jsonResp(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -36,6 +46,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     container = document.createElement('div')
     document.body.appendChild(container)
     resetAuthStateForTests()
+    resetObserverStateForTests()
     resetShellStateForTests()
     viewportWidth.value = 1280
   })
@@ -46,7 +57,7 @@ describe('Unified /account wire parsers & workspace surface', () => {
     vi.restoreAllMocks()
   })
 
-  it('decodes PATs, Members, Invites, Allowlist and enforces strict closed-sum revoke-admin cause', async () => {
+  it('decodes PATs, Members (including local_operator), Invites, Allowlist (OAuth-only) and enforces strict closed-sum revoke-admin cause', async () => {
     const pats = decodePatsList({
       pats: [{
         pat_id: 'pat-1',
@@ -60,15 +71,31 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(pats[0]?.id).toBe('pat-1')
 
     const members = decodeMembersList({
-      members: [{
-        user_id: 'u-1',
-        identity: { provider: 'github', user_id: 42 },
-        role: 'admin',
-        status: 'active',
-        held: [],
-      }],
+      members: [
+        {
+          user_id: 'u-1',
+          identity: { provider: 'github', user_id: 42 },
+          role: 'admin',
+          status: 'active',
+          held: [],
+        },
+        {
+          user_id: 'local-operator',
+          identity: { provider: 'local_operator' },
+          role: 'admin',
+          status: 'active',
+          held: [],
+        },
+      ],
     })
     expect(members[0]?.identity).toEqual({ provider: 'github', userId: 42 })
+    expect(members[1]?.identity).toEqual({ provider: 'local_operator' })
+    expect(formatIdentity({ provider: 'local_operator' })).toBe('Local Operator')
+
+    expect(decodeWhoami({ principal: { kind: 'human', id: 'u-player' }, role: 'player' })).toMatchObject({
+      id: 'u-player',
+      role: 'player',
+    })
 
     const invites = decodeInvitesList({
       invites: [{
@@ -82,30 +109,29 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(invites[0]?.status).toEqual({ kind: 'open' })
 
     const allowlist = decodeAllowlist({
-      registrations: [{
-        registration_id: 'reg-1',
-        identity: { provider: 'google', sub: '10987654321' },
-        registrar: 'u-1',
-        status: 'open',
-      }],
+      registrations: [
+        {
+          registration_id: 'reg-1',
+          identity: { provider: 'google', sub: '10987654321' },
+          registrar: 'u-1',
+          status: 'open',
+        },
+      ],
     })
+    expect(allowlist).toHaveLength(1)
     expect(allowlist[0]?.identity).toEqual({ provider: 'google', sub: '10987654321' })
+    expect(() => registerAllowlist({ provider: 'local_operator' } as never)).toThrow(/Unsupported allowlist provider/)
 
     // Strict closed-sum cause validation on revokeAdminMember
     expect(() => revokeAdminMember('u-1', 'arbitrary' as never)).toThrow(/Invalid revoke-admin cause/)
 
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'u-admin',
-      email: null,
       displayName: 'Admin',
       role: 'admin',
       csrfToken: 'csrf-xyz',
       authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
     const fetchMock = vi.fn<typeof fetch>(async () =>
       jsonResp({ user_id: 'u-2', role: 'member', cause: 'security_incident' }),
     )
@@ -126,12 +152,8 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect((grantInit?.headers as Record<string, string>)['x-masc-csrf-token']).toBe('csrf-xyz')
   })
 
-  it('renders CSP-safe top-level sign-in navigation link in multi_account_signed_out mode (zero form POSTs)', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_out',
-      mode: 'multi_account',
-      authMethods: AUTH_METHODS,
-    }
+  it('renders CSP-safe top-level OAuth sign-in link in signed_out mode when local_operator is false (zero form POSTs)', async () => {
+    authSession.value = makeSignedOutSession(AUTH_METHODS)
 
     await act(async () => {
       render(h(AccountWorkspace, {
@@ -141,10 +163,10 @@ describe('Unified /account wire parsers & workspace surface', () => {
       }), container)
     })
 
-    const gate = container.querySelector('[data-testid="multi-account-signin-gate"]')
+    const gate = container.querySelector('[data-testid="account-signin-gate"]')
     expect(gate).not.toBeNull()
     expect(gate?.querySelector('form')).toBeNull()
-    const link = gate?.querySelector('[data-testid="multi-account-signin-link"]') as HTMLAnchorElement | null
+    const link = gate?.querySelector('[data-testid="account-oauth-signin-link"]') as HTMLAnchorElement | null
     expect(link).not.toBeNull()
     expect(link?.getAttribute('href')).toBe('/?return_to=%2Fdashboard%23account')
     expect(link?.getAttribute('data-oauth-providers')).toBe('google,github')
@@ -152,20 +174,106 @@ describe('Unified /account wire parsers & workspace surface', () => {
       .toContain('Runtime → Quotas')
   })
 
-  it('blocks non-Admin Workers from Admin tabs with zero speculative 403 fetches', async () => {
+  it('wires loopback Local Operator sign-in form when authMethods.local_operator is true and transitions to signed_in Admin', async () => {
+    authSession.value = makeSignedOutSession({ google: false, github: false, local_operator: true })
+
+    const calls: Array<{ url: string; method: string; body?: string; credentials?: RequestCredentials }> = []
+    let attempt = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      const method = init?.method ?? 'GET'
+      calls.push({
+        url,
+        method,
+        body: typeof init?.body === 'string' ? init.body : undefined,
+        credentials: init?.credentials,
+      })
+      if (url === '/api/v1/auth/local-login' && method === 'POST') {
+        attempt += 1
+        if (attempt === 1) return jsonResp({ error: 'invalid_local_operator_key' }, 401)
+        return jsonResp({ ok: true })
+      }
+      if (url === '/health') {
+        return jsonResp({
+          account_mode: 'Multi_account',
+          auth_methods: { google: false, github: false, local_operator: true },
+        })
+      }
+      if (url === '/auth/session') {
+        return jsonResp({
+          user_id: 'local-operator',
+          csrf_token: 'csrf-local-1',
+          expires_at_ms: Date.now() + 3_600_000,
+        })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResp({
+          principal: { kind: 'human', id: 'local-operator' },
+          role: 'admin',
+        })
+      }
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      return jsonResp({}, 404)
+    })
+
+    await act(async () => {
+      render(h(AccountWorkspace, {
+        subroute: 'profile',
+        onNavigate: vi.fn(),
+        onInspect: vi.fn(),
+      }), container)
+    })
+
+    const form = container.querySelector('[data-testid="local-operator-login-form"]') as HTMLFormElement | null
+    expect(form).not.toBeNull()
+    const input = form?.querySelector('input[type="password"]') as HTMLInputElement
+
+    // 1. Failed key surfaces inline error
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'wrong-local-val' } })
+    })
+    await act(async () => {
+      fireEvent.submit(form!)
+    })
+    await waitFor(() => {
+      expect(container.querySelector('[data-testid="local-operator-login-error"]')?.textContent)
+        .toContain('invalid_local_operator_key')
+    })
+    expect(calls[0]).toEqual({
+      url: '/api/v1/auth/local-login',
+      method: 'POST',
+      body: JSON.stringify({ key: 'wrong-local-val' }),
+      credentials: 'same-origin',
+    })
+
+    // 2. Valid key sets HttpOnly cookie and bootstraps signed_in Admin
+    await act(async () => {
+      fireEvent.input(input, { target: { value: 'loopback-valid-val' } })
+    })
+    await act(async () => {
+      fireEvent.submit(form!)
+    })
+    await waitFor(() => {
+      expect(authSession.value).toMatchObject({
+        kind: 'signed_in',
+        accountId: 'local-operator',
+        role: 'admin',
+      })
+    })
+    expect(container.querySelector('[data-testid="account-profile-tab"]')).not.toBeNull()
+  })
+
+  it('blocks non-Admin Workers from Admin tabs and Players from PATs with zero speculative 403 fetches', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'u-worker',
-      email: null,
       displayName: 'Worker',
       role: 'worker',
       csrfToken: 'csrf-w',
       authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
 
     await act(async () => {
       render(h(AccountWorkspace, {
@@ -190,6 +298,18 @@ describe('Unified /account wire parsers & workspace surface', () => {
       viewportWidth.value = 390
     })
     expect(container.querySelector('.ap-acct-tabs')).not.toBeNull()
+
+    // Player is denied Personal Access Tokens tab with zero fetches
+    authSession.value = makePlayerSession()
+    await act(async () => {
+      render(h(AccountWorkspace, {
+        subroute: 'pats',
+        onNavigate: vi.fn(),
+        onInspect: vi.fn(),
+      }), container)
+    })
+    expect(container.querySelector('[data-testid="account-role-restricted"]')).not.toBeNull()
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 
   it('allows Admins to inspect members and send disable / revoke-admin / delete mutations', async () => {
@@ -237,18 +357,13 @@ describe('Unified /account wire parsers & workspace surface', () => {
       return jsonResp({}, 404)
     })
 
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'u-admin-1',
-      email: null,
       displayName: 'Admin One',
       role: 'admin',
       csrfToken: 'csrf-admin',
       authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
 
     await act(async () => {
       render(h(AccountWorkspace, {
@@ -323,18 +438,13 @@ describe('Unified /account wire parsers & workspace surface', () => {
       return jsonResp({}, 404)
     })
 
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'u-admin-1',
-      email: null,
       displayName: 'Admin One',
       role: 'admin',
       csrfToken: 'csrf-admin',
       authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
 
     await act(async () => {
       render(h(AccountWorkspace, {
@@ -385,18 +495,13 @@ describe('Unified /account wire parsers & workspace surface', () => {
       }],
     }))
 
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'u-admin-1',
-      email: null,
       displayName: 'Admin One',
       role: 'admin',
       csrfToken: 'csrf-admin',
       authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
 
     await act(async () => {
       render(h(AccountWorkspace, {
@@ -416,7 +521,6 @@ describe('Unified /account wire parsers & workspace surface', () => {
   it('renders cross-tab account_changed banner cleanly', async () => {
     authSession.value = {
       kind: 'account_changed',
-      mode: 'multi_account',
       previousAccountId: 'u-old',
       nextAccountId: 'u-new',
       authMethods: AUTH_METHODS,
@@ -436,15 +540,24 @@ describe('Unified /account wire parsers & workspace surface', () => {
     expect(banner?.textContent).toContain('u-new')
   })
 
-  it('renders Local Operator & Multi-Workspace Target manager in single_user mode without probing /dev-token', async () => {
-    const fetchSpy = vi.spyOn(globalThis, 'fetch')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+  it('manages Multi-Workspace Targets in ProfileSessionsTab (rejects cross-origin, adds/switches same-origin)', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+      if (url === '/api/v1/auth/whoami' || url.endsWith('/api/v1/auth/whoami')) {
+        return jsonResp({ principal: { kind: 'human', id: 'u-admin-1' }, role: 'admin' })
+      }
+      if (url.endsWith('/api/v1/auth/events')) {
+        return new Response(new ReadableStream<Uint8Array>(), { status: 200, headers: observerHeaders })
+      }
+      return jsonResp({})
+    })
+    authSession.value = makeSignedInSession({
+      accountId: 'u-admin-1',
+      displayName: 'Admin One',
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: AUTH_METHODS,
+    })
 
     await act(async () => {
       render(h(AccountWorkspace, {
@@ -454,10 +567,9 @@ describe('Unified /account wire parsers & workspace surface', () => {
       }), container)
     })
 
-    expect(container.querySelector('[data-testid="account-local-operator"]')).not.toBeNull()
-    expect(fetchSpy).not.toHaveBeenCalled()
+    expect(container.querySelector('[data-testid="account-profile-tab"]')).not.toBeNull()
 
-    // Reject cross-origin URLs fail-closed (matching L3 resolveWorkspaceUrl)
+    // Reject cross-origin URLs fail-closed (matching resolveWorkspaceUrl)
     const labelInput = container.querySelector('input[placeholder="e.g. Staging MASC"]') as HTMLInputElement
     const urlInput = container.querySelector('input[placeholder="/workspace-b"]') as HTMLInputElement
     await act(async () => {
@@ -490,18 +602,14 @@ describe('Unified /account wire parsers & workspace surface', () => {
   })
 
   it('suppresses false empty copy on PAT read failure and aborts in-flight PAT reads on unmount', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'acc-pat-err',
       email: 'admin@example.com',
       displayName: 'Admin',
       role: 'admin',
       csrfToken: 'csrf-pat',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+      authMethods: { google: true, github: false, local_operator: false },
+    })
     vi.stubGlobal('fetch', vi.fn(async () =>
       new Response(JSON.stringify({ error: 'pat store offline' }), {
         status: 500,
@@ -530,18 +638,13 @@ describe('Unified /account wire parsers & workspace surface', () => {
   })
 
   it('transitions to account_changed banner instead of rendering mixed identity when whoami returns another account', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'admin-alice-0001',
-      email: null,
       displayName: 'admin-alice-0001',
       role: 'admin',
       csrfToken: 'csrf-alice',
       authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
     const beforeEpoch = sessionEpoch.value
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -575,18 +678,13 @@ describe('Unified /account wire parsers & workspace surface', () => {
   })
 
   it('transitions to account_changed on 401 whoami and reconciles same-account admin demotion', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'admin-alice-0001',
-      email: null,
       displayName: 'admin-alice-0001',
       role: 'admin',
       csrfToken: 'csrf-alice',
       authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(jsonResp({ error: 'unauthorized' }, 401))
 
     await act(async () => {
@@ -604,18 +702,13 @@ describe('Unified /account wire parsers & workspace surface', () => {
 
     // Same-account demotion: updates role and bumps epoch without looping
     await act(async () => { render(null, container) })
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'admin-alice-0001',
-      email: null,
       displayName: 'admin-alice-0001',
       role: 'admin',
       csrfToken: 'csrf-alice',
       authMethods: AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
     const demotionEpoch = sessionEpoch.value
     let whoamiCalls = 0
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -636,12 +729,15 @@ describe('Unified /account wire parsers & workspace surface', () => {
 
     await waitFor(() => {
       expect(authSession.value).toMatchObject({
-        kind: 'multi_account_signed_in',
+        kind: 'signed_in',
         accountId: 'admin-alice-0001',
         role: 'worker',
       })
     })
     expect(sessionEpoch.value).toBe(demotionEpoch + 1)
+    await waitFor(() => {
+      expect(whoamiCalls).toBe(2)
+    })
     // Wait briefly to ensure no spurious re-fetch loop occurs after role settles
     await new Promise((resolve) => setTimeout(resolve, 40))
     expect(whoamiCalls).toBe(2)

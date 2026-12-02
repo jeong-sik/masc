@@ -7,13 +7,13 @@ import {
   resetAuthStateForTests,
 } from '../../core/auth'
 import { clearWorkspaceMediaCache } from '../../lib/workspace-media-cache'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { hydrateWorkspaceMediaSlots } from './markdown-embed-runtime'
 
-const DEFAULT_AUTH_METHODS = { google: true, github: true, dev_token: false } as const
 const SHA = 'a'.repeat(64)
 const ATT_PATH = `/api/v1/attachments/att_${SHA}`
 
-describe('markdown-embed-runtime shared-source RBAC zero-404', () => {
+describe('markdown-embed-runtime typed attachment hydration', () => {
   let container: HTMLDivElement
 
   beforeAll(async () => {
@@ -41,19 +41,8 @@ describe('markdown-embed-runtime shared-source RBAC zero-404', () => {
     resetAuthStateForTests()
   })
 
-  it('skips GET /api/v1/attachments/<id>/meta (0x 404) on readsSharedSource=true and synthesizes typed attachment cards directly', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acc-shared',
-      email: 'shared@example.com',
-      displayName: 'Shared Reader',
-      role: 'worker',
-      csrfToken: 'csrf-shared',
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-      readsSharedSource: true,
-    }
+  it('falls back to synthesized typed attachment card when /meta returns 404', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'acc-worker', role: 'worker' })
     const epoch = bumpSessionEpoch()
 
     const calledUrls: string[] = []
@@ -61,7 +50,7 @@ describe('markdown-embed-runtime shared-source RBAC zero-404', () => {
       const url = String(input)
       calledUrls.push(url)
       if (url.endsWith('/meta')) {
-        return new Response(JSON.stringify({ error: 'not_shared' }), {
+        return new Response(JSON.stringify({ error: 'not_found' }), {
           status: 404,
           headers: { 'Content-Type': 'application/json' },
         })
@@ -87,7 +76,7 @@ describe('markdown-embed-runtime shared-source RBAC zero-404', () => {
         expect(slot.getAttribute('data-masc-media-state')).toBe('ready')
         expect(slot.getAttribute('data-masc-media-kind')).toBe('document')
       })
-      expect(calledUrls.some((u) => u.endsWith('/meta'))).toBe(false)
+      expect(calledUrls.some((u) => u.endsWith('/meta'))).toBe(true)
       expect(slot.textContent).toContain('quarterly-report.pdf')
     } finally {
       dispose()
@@ -99,13 +88,8 @@ describe('markdown-embed-runtime shared-source RBAC zero-404', () => {
     ["attachment; filename=\"score.mid\"; filename*=UTF-8''%EC%95%85%EA%B5%AC.mid", '악구.mid'],
     ["attachment; filename=\"score.mid\"; filename*=UTF-8''%Q2", 'score.mid'],
     [null, `att_${SHA.slice(0, 12)}.mid`],
-  ])('downloads shared MIDI with its filename or MIDI suffix (%s)', async (disposition, expectedName) => {
-    authSession.value = {
-      kind: 'multi_account_signed_in', mode: 'multi_account',
-      accountId: 'shared-reader', email: 'reader@example.com', displayName: 'Reader',
-      role: 'worker', csrfToken: 'csrf', authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default', readsSharedSource: true,
-    }
+  ])('downloads MIDI with its Content-Disposition filename or MIDI suffix when /meta is absent (%s)', async (disposition, expectedName) => {
+    authSession.value = makeSignedInSession({ accountId: 'acc-worker', role: 'worker' })
     const epoch = bumpSessionEpoch()
     const requests: string[] = []
     const midi = new Uint8Array([
@@ -113,7 +97,14 @@ describe('markdown-embed-runtime shared-source RBAC zero-404', () => {
       0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 12, 0, 0x90, 60, 96, 96, 0x80, 60, 0, 0, 0xff, 0x2f, 0,
     ])
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      requests.push(String(input))
+      const url = String(input)
+      requests.push(url)
+      if (url.endsWith('/meta')) {
+        return new Response(JSON.stringify({ error: 'not_found' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
       const headers = new Headers({ 'Content-Type': 'audio/midi' })
       if (disposition) headers.set('Content-Disposition', disposition)
       return new Response(midi, { headers })
@@ -136,23 +127,13 @@ describe('markdown-embed-runtime shared-source RBAC zero-404', () => {
       download!.click()
       await vi.waitFor(() => expect(names).toEqual([expectedName]))
       expect(requests.some(url => url.includes('download=1'))).toBe(true)
-      expect(requests.some(url => url.endsWith('/meta'))).toBe(false)
     } finally {
       dispose()
     }
   })
 
-  it('still fetches /meta when readsSharedSource is false to enrich typed attachment metadata', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenRead: true,
-      canTokenAdmin: true,
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-    }
+  it('fetches /meta to enrich typed attachment metadata', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const epoch = currentSessionEpoch()
 
     const calledUrls: string[] = []

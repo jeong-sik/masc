@@ -27,7 +27,7 @@ function safeTimestampMs(v: unknown): number | null {
 
 // ── Whoami & Logout ─────────────────────────────────────────────────────
 
-export type AccountWhoRole = 'admin' | 'worker' | 'viewer' | 'unrecognised'
+export type AccountWhoRole = 'admin' | 'worker' | 'player' | 'unrecognised'
 
 export interface WhoamiInfo {
   readonly id: string
@@ -48,8 +48,8 @@ export function decodeWhoami(raw: unknown): WhoamiInfo {
     ? 'admin'
     : normalized === 'worker'
       ? 'worker'
-      : normalized === 'viewer' || normalized === 'member'
-        ? 'viewer'
+      : normalized === 'player'
+        ? 'player'
         : 'unrecognised'
   return { id, role }
 }
@@ -191,9 +191,13 @@ export function revokePat(id: string, fetchImpl?: typeof fetch): Promise<Result<
 export type ExternalIdentity =
   | { readonly provider: 'github'; readonly userId: number }
   | { readonly provider: 'google'; readonly sub: string }
+  | { readonly provider: 'local_operator' }
   | { readonly provider: 'unrecognised' }
 
-export type RegistrableIdentity = Exclude<ExternalIdentity, { readonly provider: 'unrecognised' }>
+export type RegistrableIdentity = Exclude<
+  ExternalIdentity,
+  { readonly provider: 'unrecognised' | 'local_operator' }
+>
 
 export const GOOGLE_SUB_RE = /^[!-~]{1,255}$/
 
@@ -212,6 +216,10 @@ export function decodeExternalIdentity(raw: unknown): ExternalIdentity {
     if (!sub || !GOOGLE_SUB_RE.test(sub)) throw new Error('Invalid Google sub')
     return { provider: 'google', sub }
   }
+  if (provider === 'local_operator') {
+    if (Object.keys(raw).length !== 1) throw new Error('Invalid local_operator identity')
+    return { provider: 'local_operator' }
+  }
   return { provider: 'unrecognised' }
 }
 
@@ -219,6 +227,7 @@ export function formatIdentity(identity: ExternalIdentity): string {
   switch (identity.provider) {
     case 'github': return `GitHub #${identity.userId}`
     case 'google': return `Google (${identity.sub})`
+    case 'local_operator': return 'Local Operator'
     case 'unrecognised': return 'Unknown provider'
   }
 }
@@ -503,9 +512,14 @@ export function registerAllowlist(
   identity: RegistrableIdentity,
   fetchImpl?: typeof fetch,
 ): Promise<Result<RegisteredAllowlist, ApiError>> {
-  const body = identity.provider === 'github'
-    ? { provider: 'github', user_id: identity.userId }
-    : { provider: 'google', sub: identity.sub }
+  let body: { provider: 'github'; user_id: number } | { provider: 'google'; sub: string }
+  if (identity.provider === 'github') {
+    body = { provider: 'github', user_id: identity.userId }
+  } else if (identity.provider === 'google') {
+    body = { provider: 'google', sub: identity.sub }
+  } else {
+    throw new Error(`Unsupported allowlist provider: ${String((identity as { provider?: unknown }).provider)}`)
+  }
   return apiMutate<RegisteredAllowlist>('POST', '/api/v1/auth/allowlist', body, {
     fetchImpl,
     decode: decodeRegisteredAllowlist,

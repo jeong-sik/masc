@@ -14,7 +14,6 @@ import {
   authSession,
   currentSessionEpoch,
   getActiveCsrfToken,
-  getSingleUserToken,
   isEpochCurrent,
   resolveWorkspaceUrl,
   sessionEpoch,
@@ -122,13 +121,9 @@ function buildSsePostHeaders(): Record<string, string> {
     Accept: 'text/event-stream',
     'Content-Type': 'application/json',
   }
-  const session = authSession.peek()
-  if (session.kind === 'multi_account_signed_in') {
+  if (authSession.peek().kind === 'signed_in') {
     const csrf = getActiveCsrfToken()
     if (csrf) headers['x-masc-csrf-token'] = csrf
-  } else {
-    const token = getSingleUserToken()
-    if (token) headers.Authorization = `Bearer ${token}`
   }
   return headers
 }

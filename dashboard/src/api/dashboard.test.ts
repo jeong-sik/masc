@@ -1,14 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runtimeReservedProviderIdsFixture } from '../lib/runtime-config-receipt.test-fixture'
 
-const devTokenMock = vi.hoisted(() => ({
-  ensureDevToken: vi.fn(() => Promise.resolve()),
-}))
-
-vi.mock('./dev-token', () => ({
-  ensureDevToken: devTokenMock.ensureDevToken,
-}))
-
 import { fetchDashboardExecutionTrust } from './dashboard-execution'
 import {
   deleteGateApprovalRule,
@@ -44,8 +36,6 @@ import {
 
 afterEach(() => {
   vi.unstubAllGlobals()
-  devTokenMock.ensureDevToken.mockClear()
-  devTokenMock.ensureDevToken.mockResolvedValue(undefined)
 })
 
 function makeRawGoalNode(overrides: Record<string, unknown> = {}) {
@@ -2066,10 +2056,6 @@ describe('runtime.toml raw config API', () => {
 
     const result = await fetchRuntimeTomlConfig()
 
-    expect(devTokenMock.ensureDevToken).toHaveBeenCalledTimes(1)
-    expect(devTokenMock.ensureDevToken.mock.invocationCallOrder[0]).toBeLessThan(
-      fetchMock.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
-    )
     expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/runtime/config/raw')
     expect(result.path).toBe('/tmp/.masc/config/runtime.toml')
     expect(result.file_name).toBe('runtime.toml')
@@ -2171,10 +2157,6 @@ describe('runtime.toml raw config API', () => {
 
     const result = await saveRuntimeTomlConfig(sourceText, 'a'.repeat(64), { expectedSourcePath: '/synthetic/runtime.toml' })
 
-    expect(devTokenMock.ensureDevToken).toHaveBeenCalledTimes(1)
-    expect(devTokenMock.ensureDevToken.mock.invocationCallOrder[0]).toBeLessThan(
-      fetchMock.mock.invocationCallOrder[0] ?? Number.POSITIVE_INFINITY,
-    )
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/v1/runtime/config/raw')
@@ -2340,16 +2322,11 @@ describe('runtime.toml raw config API', () => {
     await expect(saveRuntimeTomlConfig('[runtime]\n', 'a'.repeat(64), { expectedSourcePath: '/synthetic/runtime.toml' })).rejects.toThrow(/적용 영수증/)
   })
 
-  it('rechecks workspace admission after token setup before sending a preview', async () => {
-    let release!: () => void
-    devTokenMock.ensureDevToken.mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve }))
+  it('rechecks workspace admission before sending a preview', async () => {
     const fetchMock = vi.fn(); vi.stubGlobal('fetch', fetchMock)
-    let admitted = true
-    const pending = previewRuntimeTomlConfig('[runtime]\n', { beforeDispatch: () => {
-      if (!admitted) throw new Error('workspace changed')
-    } })
-    const refused = expect(pending).rejects.toThrow('workspace changed')
-    admitted = false; release(); await refused
+    await expect(previewRuntimeTomlConfig('[runtime]\n', {
+      beforeDispatch: () => { throw new Error('workspace changed') },
+    })).rejects.toThrow('workspace changed')
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
@@ -2406,7 +2383,6 @@ describe('runtime.toml raw config API', () => {
 
     const result = await patchRuntimeRouting('default', 'deepseek-first')
 
-    expect(devTokenMock.ensureDevToken).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/v1/runtime/config/routing')
     expect(init.method).toBe('POST')
@@ -2440,7 +2416,6 @@ describe('runtime.toml raw config API', () => {
     await patchRuntimeLane('coding', { action: 'rename', to: 'builder' })
     await patchRuntimeLane('builder', { action: 'remove' })
 
-    expect(devTokenMock.ensureDevToken).toHaveBeenCalledTimes(4)
     const calls = fetchMock.mock.calls as Array<[string, RequestInit]>
     expect(calls.map(([url]) => url)).toEqual(Array(4).fill('/api/v1/runtime/config/routing'))
     expect(calls.every(([, init]) => init.method === 'POST')).toBe(true)
@@ -2509,7 +2484,6 @@ describe('runtime.toml raw config API', () => {
       expectedAssignmentRevision,
     )
 
-    expect(devTokenMock.ensureDevToken).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
     expect(url).toBe('/api/v1/runtime/config/assignment')
     expect(init.method).toBe('POST')

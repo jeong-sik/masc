@@ -103,15 +103,17 @@ describe('workspaces/infra', () => {
         : { observation: 'pending' },
     })) as typeof fetch
     render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(40)
     try {
-      if (initial === 'failed') expect(container.querySelector('[role="alert"]')).not.toBeNull()
-      else expect(container.textContent).toContain('샌드박스 관측 대기 중')
+      await vi.waitFor(() => {
+        if (initial === 'failed') expect(container.querySelector('[role="alert"]')).not.toBeNull()
+        else expect(container.textContent).toContain('샌드박스 관측 대기 중')
+      })
       expect(container.querySelector('.ov-kpis')).toBeNull()
       inventoryReady = true
       controller.enqueue(new TextEncoder().encode('data: {"type":"tui_v2_dataset_changed","dataset":"infra_sandboxes"}\n\n'))
-      await flushUi(40)
-      expect(container.querySelector('[data-testid="sandbox-probe-state"]')?.textContent).toContain('fresh')
+      await vi.waitFor(() => {
+        expect(container.querySelector('[data-testid="sandbox-probe-state"]')?.textContent).toContain('fresh')
+      })
     } finally {
       controller.close()
       await stream
@@ -307,7 +309,7 @@ describe('workspaces/infra', () => {
       container,
     )
     await vi.waitFor(() => {
-      expect(container.querySelector('[data-testid="sandbox-probe-state"]')).not.toBeNull()
+      expect(container.textContent ?? '').toContain('e-masc-the-leader')
     })
 
     const text = container.textContent ?? ''
@@ -885,8 +887,9 @@ describe('workspaces/infra', () => {
     render(null, container)
     resourceCache.clearAll()
     render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(40)
-    expect(container.textContent).toContain('Keeper가 이 저장소에 쓴 파일이 없습니다')
+    await vi.waitFor(() => {
+      expect(container.textContent).toContain('Keeper가 이 저장소에 쓴 파일이 없습니다')
+    })
   })
 
   it('surfaces explicit decode errors for malformed non-array Repos activity and Sandboxes payloads', async () => {
@@ -1097,13 +1100,15 @@ describe('workspaces/infra', () => {
     render(null, container)
     resourceCache.clearAll()
     render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await flushUi(25)
-    expect(logFetchCount).toBe(1)
+    await vi.waitFor(() => {
+      expect(logFetchCount).toBe(1)
+    })
     const refreshBtn = container.querySelector<HTMLButtonElement>('[data-testid="logs-refresh-btn"]')
     expect(refreshBtn).not.toBeNull()
     expect(refreshBtn!.disabled).toBe(false)
     refreshBtn!.click()
-    await flushUi(25)
-    expect(logFetchCount).toBe(2)
+    await vi.waitFor(() => {
+      expect(logFetchCount).toBe(2)
+    })
   })
 })

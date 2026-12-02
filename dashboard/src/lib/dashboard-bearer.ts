@@ -102,30 +102,6 @@ function storedTokenMetaEquals(
   return left.actor === right.actor && left.role === right.role
 }
 
-/**
- * Extracts `?token=<bearer>` emitted by `masc login` (`MASC_DASHBOARD_URL`),
- * strips `token` from the URL bar/history via `history.replaceState`, and
- * returns the trimmed token (or null if absent/empty).
- */
-export function consumeUrlBearerToken(): string | null {
-  try {
-    if (typeof window === 'undefined' || !window.location) return null
-    const params = new URLSearchParams(window.location.search)
-    if (!params.has('token')) return null
-    const raw = params.get('token')
-    const parsed = normalizeBearerToken(raw)
-    params.delete('token')
-    const cleaned = params.toString()
-    const nextUrl = window.location.pathname + (cleaned ? `?${cleaned}` : '') + window.location.hash
-    if (typeof window.history?.replaceState === 'function') {
-      window.history.replaceState(null, '', nextUrl)
-    }
-    return parsed.ok ? parsed.token : null
-  } catch {
-    return null
-  }
-}
-
 function normalizeStoredBearerValue(raw: string | null | undefined): BearerTokenValidation {
   if (raw === null || raw === undefined) return { ok: true, token: null }
   const trimmed = raw.trim()

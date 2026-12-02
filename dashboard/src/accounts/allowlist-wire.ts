@@ -13,7 +13,7 @@ export const allowlistPath = '/api/v1/auth/allowlist'
 
 /** An account an Admin can register: the two the server reads
     (lib/auth/authz_external_identity.mli). */
-export type Registrable = Exclude<Identity, { readonly provider: 'unrecognised' }>
+export type Registrable = Exclude<Identity, { readonly provider: 'unrecognised' | 'local_operator' }>
 
 /** What the server says of an entry now. `removal_pending` is a removal the
     log did not record: no one joins through the entry, and removing it again

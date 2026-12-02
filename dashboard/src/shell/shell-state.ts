@@ -14,7 +14,7 @@
  */
 
 import { batch, computed, signal, type ReadonlySignal } from '@preact/signals'
-import { get, getPublic } from '../api/core'
+import { getPublic } from '../api/core'
 import {
   activeWorkspaceId,
   authSession,
@@ -23,7 +23,6 @@ import {
   consumeBootstrapHealthPayload,
   currentSessionEpoch,
   isEpochCurrent,
-  isSingleUserMember,
   sessionEpoch,
 } from '../core/auth'
 import { apiGet, apiMutate } from '../core/transport'
@@ -585,9 +584,13 @@ export async function probeBuildConnectionInfo(opts: { readonly force?: boolean 
   let parsed = parseHealthRecord(reused, canReadSurface)
   if (reused === null || parsed.status === null) {
     try {
-      const readHealth = canReadSurface ? get : getPublic
-      const payload = await readHealth<unknown>('/health', { signal: probe.signal })
-      parsed = parseHealthRecord(payload, canReadSurface)
+      if (canReadSurface) {
+        const res = await apiGet<unknown>('/health', { signal: probe.signal })
+        if (res.ok) parsed = parseHealthRecord(res.value, canReadSurface)
+      } else {
+        const payload = await getPublic<unknown>('/health', { signal: probe.signal })
+        parsed = parseHealthRecord(payload, canReadSurface)
+      }
     } catch { /* non-fatal diagnostic probe */ }
   }
 
@@ -663,7 +666,6 @@ export type HitlSourceKey = 'approvals' | 'asks' | 'gate' | 'planning' | 'verifi
 export type HitlSourceState =
   | { readonly kind: 'unread' }
   | { readonly kind: 'ok' }
-  | { readonly kind: 'unbridged'; readonly reason: 'multi_account_unbridged' }
   | { readonly kind: 'failed'; readonly message: string }
   | { readonly kind: 'partial' | 'recovered'; readonly message: string }
 
@@ -679,19 +681,7 @@ const DEFAULT_HITL_SOURCE_STATUS: HitlSourceStatusMap = {
 
 export const hitlSourceStatus = signal<HitlSourceStatusMap>(DEFAULT_HITL_SOURCE_STATUS)
 
-export const effectiveHitlSourceStatus = computed<HitlSourceStatusMap>(() => {
-  const raw = hitlSourceStatus.value
-  if (authSession.value.kind === 'multi_account_signed_in') {
-    return {
-      approvals: { kind: 'unbridged', reason: 'multi_account_unbridged' },
-      asks: { kind: 'unbridged', reason: 'multi_account_unbridged' },
-      gate: { kind: 'unbridged', reason: 'multi_account_unbridged' },
-      planning: raw.planning,
-      verification: { kind: 'unbridged', reason: 'multi_account_unbridged' },
-    }
-  }
-  return raw
-})
+export const effectiveHitlSourceStatus = computed<HitlSourceStatusMap>(() => hitlSourceStatus.value)
 
 export interface HitlUncheckedSource {
   readonly key: HitlSourceKey
@@ -726,7 +716,6 @@ export const inboxUncheckedSources = computed(
 export function uncheckedHitlStatusLabel(state: HitlUncheckedSource['state']): string {
   switch (state.kind) {
     case 'unread': return '조회 대기'
-    case 'unbridged': return '멀티 계정 미지원'
     case 'failed': return '조회 실패'
     case 'partial': return '일부만 확인'
     case 'recovered': return '복구본 · 읽기 전용'
@@ -804,10 +793,7 @@ export async function refreshPendingHitl(
   const startEpoch = currentSessionEpoch()
   const session = authSession.peek()
   const scoped = opts?.sources?.length ? opts.sources : undefined
-  // Multi-account refreshes use planning as their only bridged source.
-  const effectiveScope = scoped && session.kind === 'multi_account_signed_in'
-    ? (['planning'] as const) : scoped
-  const admitted = effectiveScope?.filter(key => rejectedHitlSources.get(key) !== startEpoch)
+  const admitted = scoped?.filter(key => rejectedHitlSources.get(key) !== startEpoch)
   if (admitted?.length === 0 && canAccessMemberWorkspace(session)) return
   const carriedSources =
     hitlAbortCtrl !== null && inflightHitlEpoch === startEpoch
@@ -830,17 +816,12 @@ export async function refreshPendingHitl(
     })
     return
   }
-  const sessionKind = session.kind
   const requestedSources =
     admitted
       ? new Set<HitlSourceKey>([...carriedSources, ...admitted])
       : new Set<HitlSourceKey>(ALL_HITL_SOURCES)
   inflightHitlSources.clear()
-  if (sessionKind === 'multi_account_signed_in') {
-    inflightHitlSources.add('planning')
-  } else {
-    for (const key of requestedSources) inflightHitlSources.add(key)
-  }
+  for (const key of requestedSources) inflightHitlSources.add(key)
   inflightHitlEpoch = startEpoch
   const wantsSource = (key: HitlSourceKey): boolean => requestedSources.has(key)
   const ctrl = new AbortController()
@@ -870,71 +851,6 @@ export async function refreshPendingHitl(
   try {
     // Load HITL decoders concurrently with network reads so they stay out of the boot chunk.
     const parsersJob = loadHitlParsersSafe()
-    if (sessionKind === 'multi_account_signed_in') {
-      batch(() => {
-        pendingApprovals.value = []
-        pendingAsks.value = []
-        pendingGateApprovals.value = []
-        pendingVerifications.value = []
-        hitlSourceStatus.value = {
-          approvals: { kind: 'unbridged', reason: 'multi_account_unbridged' },
-          asks: { kind: 'unbridged', reason: 'multi_account_unbridged' },
-          gate: { kind: 'unbridged', reason: 'multi_account_unbridged' },
-          planning: hitlSourceStatus.peek().planning.kind === 'unbridged' ? { kind: 'unread' } : hitlSourceStatus.peek().planning,
-          verification: { kind: 'unbridged', reason: 'multi_account_unbridged' },
-        }
-      })
-      const [planRes, parsersRes] = await Promise.all([
-        apiGet<unknown>('/api/v1/dashboard/planning', reqOpts),
-        parsersJob,
-      ])
-      if (!isCurrent()) return
-      batch(() => {
-        if (planRes.ok) {
-          rejectedHitlSources.delete('planning')
-          if (!parsersRes.ok) {
-            setHitlSourceState('planning', { kind: 'failed', message: parsersRes.message })
-            recordHitlIncidentOnce('planning', 'Goal confirmation decoder unavailable', parsersRes.message)
-            return
-          }
-          if (!isRecord(planRes.value) || planRes.value.ok === false || !Array.isArray(planRes.value.goals)) {
-            const message =
-              isRecord(planRes.value) && typeof planRes.value.error === 'string' && planRes.value.error.trim()
-                ? planRes.value.error.trim()
-                : '목표 확인 큐 응답 형식이 올바르지 않습니다'
-            setHitlSourceState('planning', { kind: 'failed', message })
-            recordHitlIncidentOnce('planning', 'Goal confirmation queue response invalid', message)
-            return
-          }
-          clearHitlIncident('planning')
-          pendingGoalConfirmations.value = parsersRes.parsers.parseAwaitingGoalsPayload(planRes.value, workspaceId)
-          setHitlSourceState('planning', { kind: 'ok' })
-        } else if (
-          planRes.error.kind !== 'epoch_stale'
-          && planRes.error.kind !== 'aborted'
-        ) {
-          if (planRes.error.kind === 'unauthorized') rejectedHitlSources.set('planning', startEpoch)
-          setHitlSourceState('planning', { kind: 'failed', message: planRes.error.message })
-          recordHitlIncidentOnce(
-            'planning',
-            `Goal confirmation queue unavailable (${planRes.error.status ?? planRes.error.kind})`,
-            planRes.error.message,
-          )
-        }
-      })
-      return
-    }
-
-    // Clear stale multi-account unbridged markers when entering single-user mode.
-    const prevStatus = hitlSourceStatus.peek()
-    if (
-      prevStatus.approvals.kind === 'unbridged'
-      || prevStatus.asks.kind === 'unbridged'
-      || prevStatus.gate.kind === 'unbridged'
-      || prevStatus.verification.kind === 'unbridged'
-    ) {
-      hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
-    }
 
     // Apply each HITL source independently as soon as it settles so one slow
     // or hung endpoint never blocks the other 4 sources from updating.
@@ -1210,8 +1126,8 @@ export async function submitFastToolApproval(
   fetchImpl?: typeof fetch,
 ): Promise<{ readonly ok: boolean; readonly message: string }> {
   const cur = authSession.peek()
-  if (cur.kind !== 'single_user_local' || !canAccessAdmin(cur)) {
-    return { ok: false, message: '도구 승인 결정은 호스트 운영자 관리자 세션에서만 실행할 수 있습니다.' }
+  if (!canAccessAdmin(cur)) {
+    return { ok: false, message: '도구 승인 결정은 관리자 세션에서만 실행할 수 있습니다.' }
   }
   const startEpoch = currentSessionEpoch()
   const res = await apiMutate<Record<string, unknown>>(
@@ -1452,18 +1368,16 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
   })
 
   const unsubAuth = authSession.subscribe((session) => {
-    batch(() => {
-      if (!isSingleUserMember(session)) {
+    if (!canAccessMemberWorkspace(session)) {
+      batch(() => {
         pendingApprovals.value = []
         pendingAsks.value = []
         pendingGateApprovals.value = []
-        pendingVerifications.value = []
-      }
-      if (!canAccessMemberWorkspace(session)) {
         pendingGoalConfirmations.value = []
+        pendingVerifications.value = []
         hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
-      }
-    })
+      })
+    }
   })
 
   // Observe epoch and access together so a batched credential change starts

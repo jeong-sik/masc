@@ -1,5 +1,4 @@
 import { get, type AbortableRequestOptions } from './core'
-import { ensureDevToken } from './dev-token'
 import { isRecord } from '../components/common/normalize'
 
 export type ProviderInputWire = {
@@ -230,7 +229,6 @@ export async function fetchKeeperProviderInput(
   turnRef: string,
   opts?: AbortableRequestOptions,
 ): Promise<ProviderInputSnapshot> {
-  await ensureDevToken()
   return get<Record<string, unknown>>(
     `/api/v1/keepers/${encodeURIComponent(name)}/provider-input?turn_ref=${encodeURIComponent(turnRef)}`,
     { signal: opts?.signal },
@@ -247,7 +245,6 @@ export async function fetchKeeperProviderInputPart(
   part: ProviderInputPart,
   opts?: AbortableRequestOptions,
 ): Promise<string> {
-  await ensureDevToken()
   return get<Record<string, unknown>>(
     `/api/v1/keepers/${encodeURIComponent(name)}/provider-input/part?turn_ref=${encodeURIComponent(turnRef)}&index=${part.index}`,
     { signal: opts?.signal },

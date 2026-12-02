@@ -1,5 +1,7 @@
 import { Schema } from '../lib/wire-schema'
-import { get, post } from './core'
+import type { Result } from '../lib/result'
+import { apiGet, apiMutate, type ApiError } from '../core/transport'
+import { ApiRequestError } from './core'
 import type { PublishedArtifact } from './published-artifacts'
 
 const CheckSchema = Schema.Struct({
@@ -35,8 +37,25 @@ export function resolveArtifactCheck(artifact: PublishedArtifact, listing: Artif
   return { kind: 'known', check: check ?? null }
 }
 
+function unwrapTransport<T>(method: 'GET' | 'POST', path: string, res: Result<T, ApiError>): T {
+  if (res.ok) return res.value
+  if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') {
+    throw new DOMException(res.error.message, 'AbortError')
+  }
+  throw new ApiRequestError({
+    method,
+    path,
+    status: res.error.status ?? undefined,
+    errorCode: res.error.code ?? undefined,
+    detail: res.error.message,
+    timeout: res.error.kind === 'timeout',
+  })
+}
+
 export async function fetchArtifactChecks(signal?: AbortSignal): Promise<ArtifactCheckList> {
-  const listing = Schema.decodeUnknownSync(ListSchema)(await get<unknown>('/api/v1/published-artifact-checks', { signal }))
+  const path = '/api/v1/published-artifact-checks'
+  const raw = unwrapTransport('GET', path, await apiGet<unknown>(path, { signal }))
+  const listing = Schema.decodeUnknownSync(ListSchema)(raw)
   const keys = new Set<string>()
   for (const check of listing.checks) {
     validateCheck(check)
@@ -48,10 +67,12 @@ export async function fetchArtifactChecks(signal?: AbortSignal): Promise<Artifac
 }
 
 export async function setArtifactCheck(artifact: PublishedArtifact, previous: ArtifactCheck | null, checked: boolean): Promise<ArtifactCheck> {
-  const response = Schema.decodeUnknownSync(ChangeSchema)(await post<unknown>('/api/v1/published-artifact-checks', {
+  const path = '/api/v1/published-artifact-checks'
+  const raw = unwrapTransport('POST', path, await apiMutate<unknown>('POST', path, {
     id: artifact.id, revision: artifact.revision, body_sha256: artifact.body._blob.sha256,
     expected_change_id: previous?.change_id ?? null, checked,
   }))
+  const response = Schema.decodeUnknownSync(ChangeSchema)(raw)
   const check = response.check
   validateCheck(check)
   if (check.id !== artifact.id || check.revision !== artifact.revision || check.body_sha256 !== artifact.body._blob.sha256

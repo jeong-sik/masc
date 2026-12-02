@@ -28,7 +28,7 @@ import {
   formatObserved,
   isEpochCurrent,
   markViewSynced,
-  refreshMultiAccountCsrf,
+  refreshSessionCsrf,
   resourceCache,
   sendSetupLoginInput,
   sessionEpoch,
@@ -753,7 +753,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           setCredForm(null)
           setActionBanner({ kind: 'err', text: '세션이 만료됐어요. 다시 로그인한 뒤 키를 등록하세요.' })
         }
-        void refreshMultiAccountCsrf()
+        void refreshSessionCsrf()
         return
       }
       const uncertain = sent.kind === 'unreachable' || sent.kind === 'unreadable' || sent.kind === 'server_failed'

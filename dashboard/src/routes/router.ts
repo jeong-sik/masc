@@ -190,6 +190,7 @@ export const WORKSPACE_NAV: readonly WorkspaceNavDef[] = Object.freeze([
       { id: 'quotas', label: 'Quotas', path: '/runtime/quotas', access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
       { id: 'efficiency', label: 'Efficiency', path: '/runtime/efficiency', access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
       { id: 'lanes', label: 'Lanes', path: '/runtime/lanes', access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+      { id: 'config', label: 'Config', path: '/runtime/config', access: 'single_user_only', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
       { id: 'tools', label: 'Tools', path: '/runtime/tools', access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
       { id: 'prompts', label: 'Prompts', path: '/runtime/prompts', access: 'single_user_only', defaultProvenance: 'SYNCED' },
       { id: 'addons', label: 'Add-ons', path: '/runtime/addons', access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
@@ -269,6 +270,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'runtime-quotas', workspace: 'runtime', subroute: 'quotas', path: '/runtime/quotas', label: '5 Runtime → Provider Quotas & Rate Limits', keywords: ['provider', 'quota', 'rate limit', '429', 'api key', '프로바이더', '할당량'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
   { id: 'runtime-efficiency', workspace: 'runtime', subroute: 'efficiency', path: '/runtime/efficiency', label: '5 Runtime → Efficiency & Prompt Cache', keywords: ['cache', 'cost', 'spend', 'velocity', '캐시', '효율'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'runtime-lanes', workspace: 'runtime', subroute: 'lanes', path: '/runtime/lanes', label: '5 Runtime → Lanes, Exact Output & Fusion', keywords: ['lane', 'failover', 'exact', 'fusion', 'model', '레인'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
+  { id: 'runtime-config', workspace: 'runtime', subroute: 'config', path: '/runtime/config', label: '5 Runtime → Add or Edit Runtimes', keywords: ['provider', 'model', 'config', 'toml', '런타임', '설정'], access: 'single_user_only', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'runtime-tools', workspace: 'runtime', subroute: 'tools', path: '/runtime/tools', label: '5 Runtime → Tools, Skills & Connectors', keywords: ['tool', 'skill', 'connector', 'discord', 'slack', '도구'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'LIVE SSE' },
   { id: 'runtime-prompts', workspace: 'runtime', subroute: 'prompts', path: '/runtime/prompts', label: '5 Runtime → Prompts, World & Presets', keywords: ['prompt', 'world', 'worldview', 'preset', 'override', '프롬프트', '세계관', '프리셋'], access: 'single_user_only', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'runtime-addons', workspace: 'runtime', subroute: 'addons', path: '/runtime/addons', label: '5 Runtime → Lane Add-ons & Browser Lane', keywords: ['addon', 'browser', 'plugin', '애드온'], access: 'member', supportsTimeWindow: true, defaultProvenance: 'SYNCED' },
@@ -442,7 +444,7 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
       subroute: tab.id,
       query,
       access: tab.access,
-      supportsTimeWindow: true,
+      supportsTimeWindow: tab.supportsTimeWindow ?? false,
       defaultProvenance: tab.defaultProvenance ?? 'SYNCED',
     }
   }

@@ -1959,6 +1959,15 @@ describe('runtime.toml raw config API', () => {
       provider_fields: [],
       required_provider_fields: [],
     },
+    {
+      protocol: 'acp',
+      transport: 'command',
+      semantics: 'official_client',
+      credential_policy: 'optional',
+      requires_non_interactive: true,
+      provider_fields: ['driver'],
+      required_provider_fields: ['driver'],
+    },
   ]
 
   function isUnknownRecord(value: unknown): value is Record<string, unknown> {

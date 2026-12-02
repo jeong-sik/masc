@@ -1052,7 +1052,7 @@ let bindings : binding list =
       bind ~scope:Screen_context ~tier:Universal_ctrl ~category:Cat_actions
         ~action:Open_external_editor ~key_display:"Ctrl+E"
         ~hint_label:(Say.make ~ko:"외부 편집기" ~en:"$EDITOR")
-        ~help_desc:(Say.make ~ko:"[위키/설정] 외부 $EDITOR 열기 · [컴포저] 줄 끝 이동" ~en:"[Wiki/Settings] Open $EDITOR · [Composer] End of line")
+        ~help_desc:(Say.make ~ko:"[런타임] runtime.toml 추가·편집 · [위키/설정] 외부 $EDITOR · [컴포저] 줄 끝 이동" ~en:"[Runtime] Add or edit runtimes in runtime.toml · [Wiki/Settings] Open $EDITOR · [Composer] End of line")
         ~footer_priority:0 (ctrl_char 'e');
       bind ~scope:Screen_context ~tier:Universal_ctrl ~category:Cat_actions
         ~action:Interrupt_turn ~key_display:"Ctrl+X"

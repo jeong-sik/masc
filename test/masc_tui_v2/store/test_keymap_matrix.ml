@@ -9621,6 +9621,13 @@ let test_p1_shortcut_and_classifier_regressions () =
          | _ -> false)
        (Cmd.flatten wiki_cmds));
 
+  let runtime = { m0 with nav = { m0.nav with workspace = Nav.Runtime } } in
+  let _, editor_cmds = step runtime (char_key ~ctrl:true "e") in
+  Alcotest.(check bool) "Ctrl+E from Runtime opens the server config editor" true
+    (List.exists (function
+       | Cmd.Open_editor_escape_hatch Cmd.Edit_runtime_toml -> true
+       | _ -> false) (Cmd.flatten editor_cmds));
+
   let cases =
     Infra_store.
       [ "keeper.tool_exec", Activity_tool_call

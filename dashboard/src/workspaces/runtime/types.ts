@@ -62,11 +62,11 @@ export interface WorkspaceViewProps {
   onInspect: (payload: WorkspaceInspectPayload) => void
 }
 
-export type RuntimeSubroute = 'quotas' | 'efficiency' | 'lanes' | 'tools' | 'prompts' | 'addons'
+export type RuntimeSubroute = 'quotas' | 'efficiency' | 'lanes' | 'config' | 'tools' | 'prompts' | 'addons'
 
 export function normalizeRuntimeSubroute(raw: string): RuntimeSubroute {
   const cleaned = raw.trim().toLowerCase()
-  if (cleaned === 'efficiency' || cleaned === 'lanes' || cleaned === 'tools' || cleaned === 'prompts' || cleaned === 'addons') {
+  if (cleaned === 'efficiency' || cleaned === 'lanes' || cleaned === 'config' || cleaned === 'tools' || cleaned === 'prompts' || cleaned === 'addons') {
     return cleaned
   }
   return 'quotas'

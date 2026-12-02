@@ -19,8 +19,8 @@
 (test
  (name test_artifact_drafts)
  (modules test_artifact_drafts)
- (libraries masc masc.draft_block masc.attachment_store masc.keeper_registry masc.masc_core masc.masc_random_id masc.fs_compat
-  alcotest eio eio_main unix yojson))
+ (libraries masc masc.draft_block masc.attachment_store masc.media_format masc.keeper_registry masc.masc_core masc.masc_random_id masc.fs_compat
+  alcotest eio eio_main unix yojson zipc))
 
 (test
  (name test_artifact_discussion)

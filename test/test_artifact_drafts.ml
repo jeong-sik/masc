@@ -688,6 +688,235 @@ let test_publish_preserves_untouched_bare_urls () =
     expected_content
     published_content
 
+let minimal_gif_bytes =
+  "GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+
+let minimal_pdf_bytes = "%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
+
+let minimal_docx_bytes =
+  let add archive (path, data) =
+    let file = Zipc.File.stored_of_binary_string data |> require in
+    let member = Zipc.Member.make ~path (Zipc.Member.File file) |> require in
+    Zipc.add member archive
+  in
+  let rels =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Relationships \
+     xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship \
+     Id=\"rId1\" \
+     Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" \
+     Target=\"word/document.xml\"/></Relationships>"
+  in
+  let types =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Types \
+     xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Override \
+     PartName=\"/word/document.xml\" \
+     ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>"
+  in
+  List.fold_left add Zipc.empty
+    [ "_rels/.rels", rels
+    ; "[Content_Types].xml", types
+    ; "word/document.xml", "<w:document/>"
+    ]
+  |> Zipc.to_binary_string
+  |> require
+
+let contains_substr ~sub s =
+  let n = String.length sub in
+  let m = String.length s in
+  if n = 0 then true
+  else
+    let rec loop i =
+      if i + n > m then false
+      else if String.sub s i n = sub then true
+      else loop (i + 1)
+    in
+    loop 0
+
+let test_export_prechecks_media_and_ledger () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let att_store = Attachment_store.create ~base_path in
+  let put_durable ~declared_mime ~filename ~bytes =
+    match
+      Attachment_store.put att_store
+        ~declared_mime ~filename
+        ~origin:Attachment_store.User_upload
+        ~created_by:"alice"
+        ~retention:Attachment_store.Durable
+        ~bytes
+    with
+    | Ok meta -> meta
+    | Error err -> Alcotest.fail (Attachment_store.put_error_to_string err)
+  in
+  let png_meta =
+    put_durable ~declared_mime:"image/png" ~filename:"chart.png" ~bytes:minimal_png_bytes
+  in
+  let gif_meta =
+    put_durable ~declared_mime:"image/gif" ~filename:"anim.gif" ~bytes:minimal_gif_bytes
+  in
+  let pdf_meta =
+    put_durable ~declared_mime:"application/pdf" ~filename:"spec.pdf" ~bytes:minimal_pdf_bytes
+  in
+  let md =
+    Printf.sprintf
+      "# Quarterly Report\n\n\
+       Summary paragraph.\n\n\
+       ![Revenue chart](/api/v1/attachments/%s)\n\n\
+       ![Source PDF](/api/v1/attachments/%s)\n\n\
+       ![youtube](https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42)\n"
+      png_meta.id pdf_meta.id
+  in
+  let art, rev = publish_doc ~base_path ~format:"markdown" ~content:md in
+  let view =
+    match Store.open_draft ~base_path ~actor:"alice" ~artifact_id:art.id ~revision:rev.revision () with
+    | Ok v -> v
+    | Error err -> Alcotest.fail (Store.open_error_message err)
+  in
+  let runner_calls = ref 0 in
+  let captured_stdin = ref "" in
+  let renderer : Masc.Document_renderer.renderer =
+    { runtime = Masc.Lane_addon_types.Docker
+    ; image_digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+    ; revision = "1"
+    }
+  in
+  let runner : Masc.Document_renderer.runner =
+    { resolve_renderer = (fun () -> Ok renderer)
+    ; run =
+        (fun ~renderer:_ ~base_path:_ ~op ~stdin ->
+          incr runner_calls;
+          captured_stdin := stdin;
+          match op with
+          | Masc.Document_renderer.Export Export_format.Docx ->
+            let manifest =
+              Printf.sprintf
+                {|{"format":"docx","filename":"export.docx","bytes":%d}|}
+                (String.length minimal_docx_bytes)
+            in
+            let tar =
+              Masc.Document_renderer_tar.create_tar
+                [ "manifest.json", manifest; "export.docx", minimal_docx_bytes ]
+              |> require
+            in
+            Masc.Document_renderer.Reply_tar { stdout = tar; stderr = "" }
+          | Masc.Document_renderer.Render _
+          | Masc.Document_renderer.Page _
+          | Masc.Document_renderer.Pdf _
+          | Masc.Document_renderer.Export
+              ( Export_format.Pptx
+              | Export_format.Pdf
+              | Export_format.Xlsx
+              | Export_format.Hwpx ) ->
+            Masc.Document_renderer.Reply_unavailable
+              (Masc.Document_renderer.Output_invalid "unexpected op"))
+    ; sweep_orphans = (fun ~base_path:_ -> Ok 0)
+    }
+  in
+  (* 1. Xlsx with zero Table blocks fails BEFORE invoking container. *)
+  (match
+     Store.export_draft ~runner ~base_path ~actor:"alice"
+       ~artifact_id:art.id ~format:Export_format.Xlsx ()
+   with
+   | Store.No_table ->
+     Alcotest.(check int) "xlsx pre-check did not call runner" 0 !runner_calls
+   | Store.Exported _
+   | Store.Unsupported_hwpx_export _
+   | Store.Export_invalid _
+   | Store.Export_missing
+   | Store.Export_generation_changed _
+   | Store.Export_refused _
+   | Store.Export_unavailable _
+   | Store.Export_store_unavailable _ ->
+     Alcotest.fail "expected No_table for table-free draft");
+  (* 2. Docx export packs relative media/ PNG, non-image caption+filename, YouTube URL,
+     persists a Durable attachment, and appends an Exported journal record. *)
+  let exported_att_id =
+    match
+      Store.export_draft ~runner ~base_path ~actor:"alice"
+        ~expected_generation:view.draft.target.generation
+        ~artifact_id:art.id ~format:Export_format.Docx ()
+    with
+    | Store.Exported { format; draft_revision; attachment; record; exports } ->
+      Alcotest.(check bool) "format docx" true (Export_format.equal format Export_format.Docx);
+      Alcotest.(check int) "draft revision 0" 0 draft_revision;
+      Alcotest.(check string) "durable retention" "durable"
+        (Attachment_store.retention_to_wire_string attachment.retention);
+      Alcotest.(check string) "record attachment matches meta"
+        attachment.id (Draft_block.Attachment_id.to_string record.attachment);
+      Alcotest.(check int) "exports list length 1" 1 (List.length exports);
+      Alcotest.(check int) "runner invoked once" 1 !runner_calls;
+      Alcotest.(check bool) "stdin tar contains relative image path" true
+        (contains_substr ~sub:("media/" ^ png_meta.id ^ ".png") !captured_stdin);
+      Alcotest.(check bool) "stdin tar renders non-image caption + filename" true
+        (contains_substr ~sub:"Source PDF (spec.pdf)" !captured_stdin);
+      Alcotest.(check bool) "stdin tar renders YouTube URL" true
+        (contains_substr ~sub:"https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s" !captured_stdin);
+      attachment.id
+    | Store.No_table
+    | Store.Unsupported_hwpx_export _
+    | Store.Export_invalid _
+    | Store.Export_missing
+    | Store.Export_generation_changed _
+    | Store.Export_refused _
+    | Store.Export_unavailable _
+    | Store.Export_store_unavailable _ ->
+      Alcotest.fail "expected Docx export to succeed"
+  in
+  (* 3. Full and Delta reads expose the persisted export ledger record. *)
+  (match Store.read ~base_path ~artifact_id:art.id () with
+   | Ok (Store.Full fv) ->
+     Alcotest.(check int) "full read has 1 export" 1 (List.length fv.draft.exports);
+     let first = List.hd fv.draft.exports in
+     Alcotest.(check string) "persisted export attachment"
+       exported_att_id (Draft_block.Attachment_id.to_string first.attachment)
+   | Ok (Store.Delta _) | Error _ -> Alcotest.fail "expected Full read");
+  (match Store.read ~base_path ~artifact_id:art.id ~since:0 () with
+   | Ok (Store.Delta dv) ->
+     Alcotest.(check int) "delta read has 1 export" 1 (List.length dv.exports)
+   | Ok (Store.Full _) | Error _ -> Alcotest.fail "expected Delta read");
+  (* 4. HWPX export refuses GIF image cleanly BEFORE invoking container. *)
+  let gif_att_id = Draft_block.Attachment_id.of_string gif_meta.id |> require in
+  let gif_block =
+    Draft_block.media ~attachment:gif_att_id ~caption:[ Draft_block.Text "Animated" ]
+    |> Result.map_error Draft_block.body_error_to_string
+    |> require
+  in
+  (match
+     Store.save ~base_path ~actor:"alice"
+       { Draft.target = view.draft.target
+       ; expected = 0
+       ; request = Draft_block.Draft_request_id.fresh ()
+       ; ops =
+           [ Draft.Insert
+               { id = Draft_block.Block_id.fresh ()
+               ; at = { parent = None; after = None }
+               ; body = gif_block
+               }
+           ]
+       ; answering = None
+       }
+   with
+   | Draft.Saved { rev = 1; _ } -> ()
+   | _ -> Alcotest.fail "expected GIF media insert at rev 1");
+  (match
+     Store.export_draft ~runner ~base_path ~actor:"alice"
+       ~artifact_id:art.id ~format:Export_format.Hwpx ()
+   with
+   | Store.Unsupported_hwpx_export { reason } ->
+     Alcotest.(check bool) "reason mentions PNG and JPEG" true
+       (contains_substr ~sub:"PNG and JPEG" reason);
+     Alcotest.(check int) "hwpx pre-check did not call runner" 1 !runner_calls
+   | Store.Exported _
+   | Store.No_table
+   | Store.Export_invalid _
+   | Store.Export_missing
+   | Store.Export_generation_changed _
+   | Store.Export_refused _
+   | Store.Export_unavailable _
+   | Store.Export_store_unavailable _ ->
+     Alcotest.fail "expected Unsupported_hwpx_export for GIF image")
+
 let () =
   Alcotest.run "artifact_drafts"
     [ "open", [ Alcotest.test_case "html, unsupported markdown & stale revision rejected" `Quick test_open_restrictions ]
@@ -701,4 +930,6 @@ let () =
       [ Alcotest.test_case "publish, base_uncertain recovery & preflight v2 refusal" `Quick test_publish_base_uncertain_recovery_and_preflight
       ; Alcotest.test_case "publish preserves untouched bare URLs verbatim" `Quick test_publish_preserves_untouched_bare_urls
       ]
+    ; "export",
+      [ Alcotest.test_case "export pre-checks, media packaging & JSONL ledger" `Quick test_export_prechecks_media_and_ledger ]
     ]

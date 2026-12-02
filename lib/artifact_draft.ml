@@ -37,6 +37,21 @@ type block =
   ; edited_at : string
   }
 
+type export_record =
+  { format : Export_format.t
+  ; attachment : Draft_block.Attachment_id.t
+  ; draft_revision : int
+  ; actor : string
+  ; at : string
+  }
+
+let equal_export_record a b =
+  Export_format.equal a.format b.format
+  && Draft_block.Attachment_id.equal a.attachment b.attachment
+  && a.draft_revision = b.draft_revision
+  && String.equal a.actor b.actor
+  && String.equal a.at b.at
+
 type t =
   { target : target
   ; base_publication : int
@@ -44,6 +59,7 @@ type t =
   ; rev : int
   ; blocks : block list
   ; discussion : Artifact_discussion.event list
+  ; exports : export_record list
   }
 
 type position =
@@ -160,7 +176,8 @@ type journal_entry =
       ; at : string
       }
   | Exported of
-      { format : string
+      { format : Export_format.t
+      ; attachment : Draft_block.Attachment_id.t
       ; draft_revision : int
       ; actor : string
       ; at : string
@@ -799,6 +816,38 @@ let delta_to_json (d : delta) =
            d.block_order)
     ]
 
+let export_record_to_json (r : export_record) =
+  `Assoc
+    [ "format", `String (Export_format.to_string r.format)
+    ; "attachment", `String (Draft_block.Attachment_id.to_string r.attachment)
+    ; "draft_revision", `Int r.draft_revision
+    ; "actor", `String r.actor
+    ; "at", `String r.at
+    ]
+
+let export_record_of_json json =
+  let* fields =
+    exact_object [ "format"; "attachment"; "draft_revision"; "actor"; "at" ] json
+  in
+  let* format_raw = req_string "format" fields in
+  let* format =
+    match Export_format.of_string format_raw with
+    | Some f -> Ok f
+    | None -> Error ("unsupported export format: " ^ format_raw)
+  in
+  let* attachment_raw = req_string "attachment" fields in
+  let* attachment = Draft_block.Attachment_id.of_string attachment_raw in
+  let* draft_revision = req_int "draft_revision" fields in
+  let* () =
+    if draft_revision >= 0 then Ok ()
+    else Error "export draft_revision must be non-negative"
+  in
+  let* actor = req_string "actor" fields in
+  let* at = req_string "at" fields in
+  let* () = valid_nonblank "actor" actor in
+  let* () = valid_nonblank "at" at in
+  Ok { format; attachment; draft_revision; actor; at }
+
 let draft_to_json (d : t) =
   `Assoc
     [ "schema", `String schema
@@ -807,6 +856,7 @@ let draft_to_json (d : t) =
     ; "base_sha256", `String d.base_sha256
     ; "rev", `Int d.rev
     ; "blocks", `List (List.map block_to_json d.blocks)
+    ; "exports", `List (List.map export_record_to_json d.exports)
     ]
 
 (* Journal entry JSON codec and replay *)
@@ -882,11 +932,12 @@ let entry_to_json = function
       ; "actor", `String actor
       ; "at", `String at
       ]
-  | Exported { format; draft_revision; actor; at } ->
+  | Exported { format; attachment; draft_revision; actor; at } ->
     `Assoc
       [ "schema", `String schema
       ; "kind", `String "exported"
-      ; "format", `String format
+      ; "format", `String (Export_format.to_string format)
+      ; "attachment", `String (Draft_block.Attachment_id.to_string attachment)
       ; "draft_revision", `Int draft_revision
       ; "actor", `String actor
       ; "at", `String at
@@ -1052,17 +1103,30 @@ let entry_of_json json =
        | "exported" ->
          let* fields =
            exact_object
-             [ "schema"; "kind"; "format"; "draft_revision"; "actor"; "at" ]
+             [ "schema"
+             ; "kind"
+             ; "format"
+             ; "attachment"
+             ; "draft_revision"
+             ; "actor"
+             ; "at"
+             ]
              json
          in
-         let* format = req_string "format" fields in
+         let* format_raw = req_string "format" fields in
+         let* format =
+           match Export_format.of_string format_raw with
+           | Some f -> Ok f
+           | None -> Error ("unsupported export format: " ^ format_raw)
+         in
+         let* attachment_raw = req_string "attachment" fields in
+         let* attachment = Draft_block.Attachment_id.of_string attachment_raw in
          let* draft_revision = req_int "draft_revision" fields in
          let* actor = req_string "actor" fields in
          let* at = req_string "at" fields in
-         let* () = valid_nonblank "format" format in
          let* () = valid_nonblank "actor" actor in
          let* () = valid_nonblank "at" at in
-         Ok (Exported { format; draft_revision; actor; at })
+         Ok (Exported { format; attachment; draft_revision; actor; at })
        | _ -> Error ("unknown draft journal entry kind: " ^ kind))
   | _ -> Error "draft journal entry must be a JSON object"
 
@@ -1094,6 +1158,7 @@ let history_of_opened ~target ~base_publication ~base_sha256 ~blocks ~actor ~at 
     ; rev = 0
     ; blocks
     ; discussion = []
+    ; exports = []
     }
   in
   Ok
@@ -1229,11 +1294,16 @@ let replay_entry history = function
           current =
             { cur with base_publication = publication; base_sha256 }
         }
-  | Exported { format = _; draft_revision; actor = _; at = _ } ->
+  | Exported { format; attachment; draft_revision; actor; at } ->
     let cur = history.current in
     if draft_revision < 0 || draft_revision > cur.rev then
       Error "exported entry draft_revision out of range"
-    else Ok history
+    else
+      let record = { format; attachment; draft_revision; actor; at } in
+      Ok
+        { history with
+          current = { cur with exports = cur.exports @ [ record ] }
+        }
 
 let fold_jsonl bytes =
   if not (String.is_valid_utf_8 bytes) then Error "draft journal is not UTF-8"
@@ -1624,5 +1694,12 @@ let apply_published history ~publication ~base_sha256 ~draft_revision ~actor ~at
   let entry =
     Published { publication; base_sha256; draft_revision; actor; at }
   in
+  let* next_history = replay_entry history entry in
+  Ok (entry, next_history)
+
+let apply_exported history ~format ~attachment ~draft_revision ~actor ~at =
+  let* () = valid_nonblank "actor" actor in
+  let* () = valid_nonblank "at" at in
+  let entry = Exported { format; attachment; draft_revision; actor; at } in
   let* next_history = replay_entry history entry in
   Ok (entry, next_history)

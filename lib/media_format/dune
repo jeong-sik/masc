@@ -12,6 +12,7 @@
  (wrapped false)
  (modules
   document_format
+  export_format
   package_xml
   zip_package_identity
   compound_file

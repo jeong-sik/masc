@@ -124,6 +124,7 @@ type operation =
   | Render of Document_format.t
   | Page of int
   | Pdf of Document_format.t
+  | Export of Export_format.t
 
 val worker_command : operation -> string list
 
@@ -167,6 +168,13 @@ val validate_page_tar :
 val validate_pdf_tar : string -> (string * string, unavailable) result
 (** Strictly validate a worker [pdf] tar archive containing only
     [document.pdf], returning [(pdf_bytes, pdf_sha256)]. *)
+
+val validate_export_tar :
+  format:Export_format.t -> string -> (string * string, unavailable) result
+(** Strictly validate a worker [export <fmt>] tar archive containing only
+    [manifest.json] and [Export_format.output_filename format]. Verifies the
+    exported bytes via {!Media_format.detect} against
+    {!Export_format.to_document_format} before returning [(bytes, sha256)]. *)
 
 val parse_structured_refusal : string -> refusal option
 (** Parse a worker stderr [MASC_DOC_REFUSAL:<kind>:<detail>] line into a closed
@@ -283,3 +291,18 @@ val get_extracted_text :
   (string * string * renderer, text_error) result
 (** Return [(text_md, text_sha256, renderer)] for non-PDF document formats.
     Returns [Error Pdf_uses_builtin_reader] for [Pdf]. *)
+
+type export_error =
+  | Export_refused of refusal
+  | Export_unavailable of unavailable
+
+val export_document :
+  ?runner:runner ->
+  base_path:string ->
+  format:Export_format.t ->
+  input_tar:string ->
+  unit ->
+  (string * string * renderer, export_error) result
+(** Run an isolated container [export <format>] conversion under the FIFO serial
+    queue, verifying the output tar and {!Media_format.detect} identity before
+    returning [(exported_bytes, exported_sha256, renderer)]. *)

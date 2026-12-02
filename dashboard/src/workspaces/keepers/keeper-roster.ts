@@ -118,7 +118,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
     : null
 
   return html`
-    <aside class="kp-roster" aria-label="Keeper 로스터">
+    <aside class="kp-roster" aria-label="Keeper 로스터" tabIndex="-1">
       <div class="kp-roster-head">
         <div class="kp-roster-top">
           <h2 class="kp-roster-title">

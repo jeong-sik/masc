@@ -2922,8 +2922,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     view.rerender(header(activeTurn, { runtime_blocker_summary: 'Provider configuration is missing' }))
     expect(view.getByText('⚠ 점검 필요', { exact: true })).toBeTruthy()
-    expect(view.getByRole('status', { name: 'Keeper 런타임 진단' }).textContent)
+    fireEvent.click(view.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
+    expect(view.getByRole('region', { name: 'Keeper 런타임 진단' }).textContent)
       .toContain('Provider configuration is missing')
+    fireEvent.click(view.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
 
     view.rerender(header(null))
     expect(view.getByText('idle', { exact: true })).toBeTruthy()
@@ -3106,6 +3108,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         onDeleted=${vi.fn()}
       />`,
     )
+    fireEvent.click(hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
     expect(hdr.container.textContent).toContain('Connection reset on glm-5.3-flash')
     expect(hdr.container.textContent).toContain('ollama_cloud.deepseek')
     expect(hdr.container.textContent).toContain('connection reset by peer')
@@ -3190,6 +3193,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         onDeleted=${vi.fn()}
       />`,
     )
+    fireEvent.click(hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
     await waitFor(() => {
       expect(hdr.container.textContent).toContain('⚠ YOLO')
       expect(hdr.container.textContent).toContain('corrupt tool-approval-modes.json line 2')
@@ -3221,7 +3225,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     })
     mem.unmount()
 
-    // Healthy keeper with operator_disposition: "pass" must NOT render .kp-diag-banner
+    // A healthy pass disposition has no diagnostic detail.
     const healthyKeeper = {
       ...makeRosterKeeper(),
       name: 'healthy-keeper',
@@ -3245,7 +3249,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         onDeleted=${vi.fn()}
       />`,
     )
-    expect(cleanHdr.container.querySelector('.kp-diag-banner')).toBeNull()
+    fireEvent.click(cleanHdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
+    expect(cleanHdr.queryByRole('region', { name: 'Keeper 런타임 진단' })).toBeNull()
     cleanHdr.unmount()
   })
 
@@ -3514,48 +3519,33 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     resetAuthStateForTests()
   })
 
-  it('auto-opens diagnostics banner for blocking faults, collapses historical-only diagnostics by default, and collapses Memory recovery tools until opened', () => {
-    const blockingKeeper = makeRosterKeeper({
-      health: 'failing',
-      phase: 'failing',
-      runtime_blocker_summary: 'provider 429',
-    })
-    const blockingView = render(
-      html`<${KeeperHeader} keeper=${blockingKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
-    )
-    const blockingBanner = blockingView.container.querySelector('details.kp-diag-banner') as HTMLDetailsElement | null
-    expect(blockingBanner).not.toBeNull()
-    expect(blockingBanner?.open).toBe(true)
-    blockingView.unmount()
+  it('keeps runtime diagnostics in the status popover until opened and closes them when switching Keepers', () => {
+    const header = (keeper: KeeperRosterItem) => html`
+      <${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />
+    `
+    const blocked = makeRosterKeeper({ health: 'failing', phase: 'failing', runtime_blocker_summary: 'provider 429' })
+    const view = render(header(blocked))
+    const trigger = () => view.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' })
+    expect(trigger().getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByText('provider 429', { exact: false })).toBeNull()
+    fireEvent.click(trigger())
+    const diagnostics = () => within(view.getByRole('dialog')).getByRole('region', { name: 'Keeper 런타임 진단' })
+    expect(diagnostics().textContent).toContain('provider 429')
+    fireEvent.keyDown(trigger(), { key: 'Escape' })
 
-    // Failing keeper with ZERO rendered diagnostic rows must NOT show an empty "런타임 진단 상세" banner
-    const bareFailingKeeper = makeRosterKeeper({
-      health: 'failing',
-      phase: 'failing',
-      runtime_blocker_summary: null,
-      directory_issue: null,
-      last_failure: null,
-    })
-    const bareFailingView = render(
-      html`<${KeeperHeader} keeper=${bareFailingKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
-    )
-    expect(bareFailingView.container.querySelector('details.kp-diag-banner')).toBeNull()
-    bareFailingView.unmount()
-
-    const historicalKeeper = makeRosterKeeper({
-      health: 'healthy',
-      phase: 'running',
+    const history = makeRosterKeeper({
       turns_24h_breakdown: { ok: 10, rested: 1, failed: 2, causes: { scheduled: 1, reacted: 0, chat: 1, own: 0, unknown: 0 } },
     })
-    const histView = render(
-      html`<${KeeperHeader} keeper=${historicalKeeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />`,
-    )
-    const histBanner = histView.container.querySelector('details.kp-diag-banner') as HTMLDetailsElement | null
-    expect(histBanner).not.toBeNull()
-    expect(histBanner?.open).toBe(false)
-    expect(histBanner?.querySelector('summary')?.textContent).toContain('24h 실패 2')
-    histView.unmount()
+    view.rerender(header(history))
+    expect(view.queryByRole('dialog')).toBeNull()
+    fireEvent.click(trigger())
+    expect(diagnostics().textContent).toContain('성공 10 · 휴식 1 · 실패 2')
+    view.rerender(header({ ...blocked, name: 'another-keeper' }))
+    expect(trigger().getAttribute('aria-expanded')).toBe('false')
+    expect(view.queryByRole('dialog')).toBeNull()
+  })
 
+  it('keeps Memory recovery tools collapsed and Chat display actions accessible', () => {
     // Memory recovery & retraction tools default collapsed
     vi.stubGlobal('fetch', vi.fn(async () =>
       new Response(JSON.stringify({

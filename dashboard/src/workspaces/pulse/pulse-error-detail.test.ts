@@ -204,11 +204,15 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
         onDeleted=${vi.fn()}
       />`,
     )
+    // Header keeps failing health pill visible while detailed typed diagnostics live in the Status popover
+    expect(hdr.container.textContent).toContain('⚠ failing')
+    fireEvent.click(hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
+    const diagnostics = hdr.getByRole('region', { name: 'Keeper 런타임 진단' }).textContent
     // byte-verified: summary, class, provider, attempt/dispatch must be visible (typed fields, not TUI chrome)
-    expect(hdr.container.textContent).toContain('Provider runtime error from gemini.gemini-api (auth): invalid key')
-    expect(hdr.container.textContent).toContain('provider_runtime_error')
-    expect(hdr.container.textContent).toContain('gemini.gemini-api')
-    expect(hdr.container.textContent).toContain('attempt 0')
+    expect(diagnostics).toContain('Provider runtime error from gemini.gemini-api (auth): invalid key')
+    expect(diagnostics).toContain('provider_runtime_error')
+    expect(diagnostics).toContain('gemini.gemini-api')
+    expect(diagnostics).toContain('attempt 0')
     hdr.unmount()
   })
 

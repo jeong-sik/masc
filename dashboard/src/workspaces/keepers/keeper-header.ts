@@ -199,37 +199,18 @@ export function KeeperHeader(props: KeeperHeaderProps) {
     keeper.operator_disposition && keeper.operator_disposition !== 'pass'
       ? keeper.operator_disposition
       : null
-  const hasBlockingFault = Boolean(
+  const hasDiagnostics = Boolean(
     resting
     || keeper.directory_issue
     || keeper.runtime_blocker_summary
     || approvalModeRestoreError
     || waitingUnavailable
     || (waitingSummary && waitingSummary.count > 0)
-    || actionableDisposition,
-  )
-  const hasDiagnostics = Boolean(
-    hasBlockingFault
+    || actionableDisposition
     || keeper.last_failure
     || laneFailures.length > 0
     || (turnBreakdown && (turnBreakdown.failed > 0 || turnBreakdown.rested > 0)),
   )
-  const diagSummaryParts: string[] = []
-  if (keeper.directory_issue) diagSummaryParts.push(`설정 오류: ${keeper.directory_issue}`)
-  if (keeper.runtime_blocker_summary) diagSummaryParts.push(`차단: ${keeper.runtime_blocker_summary}`)
-  if (resting) diagSummaryParts.push(`경로 휴식 (${keeper.runtime_path_rest?.runtime_id ?? keeper.runtime_id})`)
-  if (approvalModeRestoreError) diagSummaryParts.push('승인 모드 복구 오류')
-  if (waitingUnavailable) diagSummaryParts.push('대기 목록 읽기 실패')
-  else if (waitingSummary && waitingSummary.count > 0) diagSummaryParts.push(`대기 ${waitingSummary.count}건`)
-  if (actionableDisposition) diagSummaryParts.push(`조치: ${actionableDisposition}`)
-  if (laneFailures.length > 0) diagSummaryParts.push(`폴백 시도 ${laneFailures.length}건`)
-  if (turnBreakdown && (turnBreakdown.failed > 0 || turnBreakdown.rested > 0)) {
-    diagSummaryParts.push(`24h 실패 ${turnBreakdown.failed} · 휴식 ${turnBreakdown.rested}`)
-  }
-  if (diagSummaryParts.length === 0 && keeper.last_failure) {
-    diagSummaryParts.push(`최근 실패: ${keeper.last_failure.cause}`)
-  }
-  const diagSummaryText = diagSummaryParts.slice(0, 2).join(' · ') || '런타임 진단 상세'
   const turnStatusLabel = props.turnStatus === 'loading'
     ? '조회 중…'
     : props.turnStatus === 'failed'
@@ -237,14 +218,15 @@ export function KeeperHeader(props: KeeperHeaderProps) {
       : keeper.active_turn
         ? `실행 중 (${keeper.active_turn.lane})`
         : '유휴'
+  const statusWarning = props.turnStatus === 'failed' || Boolean(approvalModeRestoreError || actionableDisposition)
   const metaTriggerClass = approvalMode === 'yolo'
     ? 'kp-meta-trigger kp-meta-trigger--bad'
-    : props.turnStatus === 'failed'
+    : statusWarning
       ? 'kp-meta-trigger kp-meta-trigger--warn'
       : 'kp-meta-trigger'
   const metaTriggerLabel = approvalMode === 'yolo'
     ? '상태 · ⚠ YOLO ▾'
-    : props.turnStatus === 'failed'
+    : statusWarning
       ? '상태 · ⚠ ▾'
       : '상태 ▾'
   const overflowActionItems: PopoverMenuItem[] = [
@@ -381,6 +363,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 </span>
               `}
               <${PopoverMenu}
+                key=${keeper.name}
                 triggerLabel=${metaTriggerLabel}
                 triggerClassName=${metaTriggerClass}
                 triggerTestId="keeper-meta-menu"
@@ -409,6 +392,82 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                       ${approvalMode === 'yolo' ? '⚠ YOLO (자동 통과)' : approvalMode}
                     </span>
                   </div>
+                `}
+                ${hasDiagnostics && html`
+                  <section class="kp-diag-body" aria-label="Keeper 런타임 진단" tabindex="0">
+                    <strong>런타임 진단</strong>
+                    ${keeper.directory_issue && html`
+                      <div class="kp-diag-row"><strong>설정 오류</strong>: ${keeper.directory_issue}</div>
+                    `}
+                    ${keeper.runtime_blocker_summary && html`
+                      <div class="kp-diag-row">
+                        <strong>차단 사유</strong>: ${keeper.runtime_blocker_summary}
+                        ${keeper.runtime_blocker_signature && html` <span class="kp-roster-sub">(${keeper.runtime_blocker_signature})</span>`}
+                        ${keeper.runtime_blocker_class && html` <span class="kp-roster-sub">[${keeper.runtime_blocker_class}]</span>`}
+                      </div>
+                    `}
+                    ${resting && keeper.runtime_path_rest && html`
+                      <div class="kp-diag-row">
+                        <strong>경로 휴식</strong>: ${keeper.runtime_path_rest.runtime_id ?? keeper.runtime_id}
+                        ${keeper.runtime_path_rest.release_at ? ` · 해제 ${keeper.runtime_path_rest.release_at}` : ''}
+                        ${keeper.runtime_path_rest.release_basis ? ` (${keeper.runtime_path_rest.release_basis})` : ''}
+                      </div>
+                    `}
+                    ${(keeper.last_failure || actionableDisposition || (keeper.next_action && (failing || resting || keeper.next_action !== 'direct_message'))) && html`
+                      <div class="kp-diag-row">
+                        ${keeper.last_failure ? `최근 실패: ${keeper.last_failure.cause}` : ''}
+                        ${actionableDisposition ? `${keeper.last_failure ? ' · ' : ''}조치: ${actionableDisposition}${keeper.operator_disposition_reason ? ` (${keeper.operator_disposition_reason})` : ''}` : ''}
+                        ${keeper.next_action && (failing || resting || keeper.next_action !== 'direct_message') ? `${keeper.last_failure || actionableDisposition ? ' · ' : ''}다음 단계: ${keeper.next_action}` : ''}
+                      </div>
+                    `}
+                    ${waitingSummary && waitingSummary.count > 0 && html`
+                      <div class="kp-diag-row">
+                        <strong>대기 항목</strong>: ${waitingSummary.count}건
+                        ${waitingSummary.due_at ? ` (가장 이른 예정 ${formatDueAt(waitingSummary.due_at)})` : ''}
+                        ${waitingSummary.heads.map((head, place) => html`
+                          <div
+                            class="kp-diag-lane-meta"
+                            key=${place}
+                            title=${head.next_action ? `서버 다음 단계: ${head.next_action}` : undefined}
+                          >
+                            <span>${head.what}</span>
+                            ${head.due_at ? html`<span>예정 ${formatDueAt(head.due_at)}</span>` : null}
+                          </div>
+                        `)}
+                      </div>
+                    `}
+                    ${waitingUnavailable && html`
+                      <div class="kp-diag-row">
+                        <strong>대기 항목</strong>: 대기 목록을 읽지 못했어요. 대기가 없다는 뜻이 아니에요.
+                        ${waitingUnavailable.reason ? ` · ${waitingUnavailable.reason}` : ''}
+                      </div>
+                    `}
+                    ${laneFailures.length > 0 && html`
+                      <div class="kp-diag-row">
+                        <strong>폴백 시도</strong>: ${laneFailures.map((f) => `${f.runtime_id ?? 'lane'}${f.fault_kind ? `[${f.fault_kind}]` : ''}: ${f.summary}`).join(' → ')}
+                        <div class="kp-diag-lane-detail">
+                          ${laneFailures.map((f, idx) => html`
+                            <div class="kp-diag-lane" key=${`${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
+                              <span>${f.runtime_id ?? 'lane'}${f.dispatch ? ` · ${f.dispatch}` : ''}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}${f.fault_kind ? ` · ${f.fault_kind}` : ''}</span>
+                              ${f.summary ? html`<div>${f.summary}</div>` : null}
+                              ${(f.failure_kind || f.failure_detail || f.provider || f.network_kind)
+                                ? html`<div class="kp-diag-lane-meta">${f.failure_kind ? html`<span>kind:${f.failure_kind}</span>` : null}${f.provider ? html`<span>provider:${f.provider}</span>` : null}${f.network_kind ? html`<span>network:${f.network_kind}</span>` : null}${f.failure_detail ? html`<span>${f.failure_detail}</span>` : null}</div>`
+                                : null}
+                            </div>
+                          `)}
+                        </div>
+                      </div>
+                    `}
+                    ${approvalModeRestoreError && html`
+                      <div class="kp-diag-row"><strong>승인 모드 복구 오류</strong>: ${approvalModeRestoreError}</div>
+                    `}
+                    ${turnBreakdown && (turnBreakdown.failed > 0 || turnBreakdown.rested > 0) && html`
+                      <div class="kp-diag-row">
+                        <strong>24h 턴 내역</strong>: 성공 ${turnBreakdown.ok} · 휴식 ${turnBreakdown.rested} · 실패 ${turnBreakdown.failed}
+                        <div class="kp-diag-lane-meta">시작 계기: 예약 ${turnBreakdown.causes.scheduled} · 반응 ${turnBreakdown.causes.reacted} · 채팅 ${turnBreakdown.causes.chat} · 스스로 ${turnBreakdown.causes.own} · 모름 ${turnBreakdown.causes.unknown}</div>
+                      </div>
+                    `}
+                  </section>
                 `}
               <//>
             </div>
@@ -497,97 +556,6 @@ export function KeeperHeader(props: KeeperHeaderProps) {
               </div>
             `}
       </div>
-
-      ${hasDiagnostics && html`
-        <details
-          class="kp-diag-banner"
-          open=${hasBlockingFault || undefined}
-          data-tone=${failing ? 'bad' : resting || Boolean(approvalModeRestoreError) ? 'warn' : 'info'}
-          data-blocking=${hasBlockingFault ? 'true' : 'false'}
-          role="status"
-          aria-label="Keeper 런타임 진단"
-        >
-          <summary class="kp-diag-summary">
-            <span class="kp-diag-summary-text">
-              ${hasBlockingFault ? '런타임 진단' : '진단 이력'} · ${diagSummaryText}
-            </span>
-            <span class="kp-diag-chevron" aria-hidden="true">▸</span>
-          </summary>
-          <div class="kp-diag-body">
-            ${keeper.directory_issue && html`
-              <div class="kp-diag-row"><strong>설정 오류</strong>: ${keeper.directory_issue}</div>
-            `}
-            ${keeper.runtime_blocker_summary && html`
-              <div class="kp-diag-row">
-                <strong>차단 사유</strong>: ${keeper.runtime_blocker_summary}
-                ${keeper.runtime_blocker_signature && html` <span class="kp-roster-sub">(${keeper.runtime_blocker_signature})</span>`}
-                ${keeper.runtime_blocker_class && html` <span class="kp-roster-sub">[${keeper.runtime_blocker_class}]</span>`}
-              </div>
-            `}
-            ${resting && keeper.runtime_path_rest && html`
-              <div class="kp-diag-row">
-                <strong>경로 휴식</strong>: ${keeper.runtime_path_rest.runtime_id ?? keeper.runtime_id}
-                ${keeper.runtime_path_rest.release_at ? ` · 해제 ${keeper.runtime_path_rest.release_at}` : ''}
-                ${keeper.runtime_path_rest.release_basis ? ` (${keeper.runtime_path_rest.release_basis})` : ''}
-              </div>
-            `}
-            ${(keeper.last_failure || actionableDisposition || (keeper.next_action && (failing || resting || keeper.next_action !== 'direct_message'))) && html`
-              <div class="kp-diag-row">
-                ${keeper.last_failure ? `최근 실패: ${keeper.last_failure.cause}` : ''}
-                ${actionableDisposition ? `${keeper.last_failure ? ' · ' : ''}조치: ${actionableDisposition}${keeper.operator_disposition_reason ? ` (${keeper.operator_disposition_reason})` : ''}` : ''}
-                ${keeper.next_action && (failing || resting || keeper.next_action !== 'direct_message') ? `${keeper.last_failure || actionableDisposition ? ' · ' : ''}다음 단계: ${keeper.next_action}` : ''}
-              </div>
-            `}
-            ${waitingSummary && waitingSummary.count > 0 && html`
-              <div class="kp-diag-row">
-                <strong>대기 항목</strong>: ${waitingSummary.count}건
-                ${waitingSummary.due_at ? ` (가장 이른 예정 ${formatDueAt(waitingSummary.due_at)})` : ''}
-                ${waitingSummary.heads.map((head, place) => html`
-                  <div
-                    class="kp-diag-lane-meta"
-                    key=${place}
-                    title=${head.next_action ? `서버 다음 단계: ${head.next_action}` : undefined}
-                  >
-                    <span>${head.what}</span>
-                    ${head.due_at ? html`<span>예정 ${formatDueAt(head.due_at)}</span>` : null}
-                  </div>
-                `)}
-              </div>
-            `}
-            ${waitingUnavailable && html`
-              <div class="kp-diag-row">
-                <strong>대기 항목</strong>: 대기 목록을 읽지 못했어요. 대기가 없다는 뜻이 아니에요.
-                ${waitingUnavailable.reason ? ` · ${waitingUnavailable.reason}` : ''}
-              </div>
-            `}
-            ${laneFailures.length > 0 && html`
-              <div class="kp-diag-row">
-                <strong>폴백 시도</strong>: ${laneFailures.map((f) => `${f.runtime_id ?? 'lane'}${f.fault_kind ? `[${f.fault_kind}]` : ''}: ${f.summary}`).join(' → ')}
-                <div class="kp-diag-lane-detail">
-                  ${laneFailures.map((f, idx) => html`
-                    <div class="kp-diag-lane" key=${`${f.runtime_id ?? 'lane'}:${f.attempt ?? idx}:${f.summary}`}>
-                      <span>${f.runtime_id ?? 'lane'}${f.dispatch ? ` · ${f.dispatch}` : ''}${f.attempt != null ? ` · attempt ${f.attempt}` : ''}${f.fault_kind ? ` · ${f.fault_kind}` : ''}</span>
-                      ${f.summary ? html`<div>${f.summary}</div>` : null}
-                      ${(f.failure_kind || f.failure_detail || f.provider || f.network_kind)
-                        ? html`<div class="kp-diag-lane-meta">${f.failure_kind ? html`<span>kind:${f.failure_kind}</span>` : null}${f.provider ? html`<span>provider:${f.provider}</span>` : null}${f.network_kind ? html`<span>network:${f.network_kind}</span>` : null}${f.failure_detail ? html`<span>${f.failure_detail}</span>` : null}</div>`
-                        : null}
-                    </div>
-                  `)}
-                </div>
-              </div>
-            `}
-            ${approvalModeRestoreError && html`
-              <div class="kp-diag-row"><strong>승인 모드 복구 오류</strong>: ${approvalModeRestoreError}</div>
-            `}
-            ${turnBreakdown && (turnBreakdown.failed > 0 || turnBreakdown.rested > 0) && html`
-              <div class="kp-diag-row">
-                <strong>24h 턴 내역</strong>: 성공 ${turnBreakdown.ok} · 휴식 ${turnBreakdown.rested} · 실패 ${turnBreakdown.failed}
-                <div class="kp-diag-lane-meta">시작 계기: 예약 ${turnBreakdown.causes.scheduled} · 반응 ${turnBreakdown.causes.reacted} · 채팅 ${turnBreakdown.causes.chat} · 스스로 ${turnBreakdown.causes.own} · 모름 ${turnBreakdown.causes.unknown}</div>
-              </div>
-            `}
-          </div>
-        </details>
-      `}
 
       ${statusMessage && html`
         <div

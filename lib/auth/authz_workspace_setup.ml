@@ -56,12 +56,11 @@ let initialize ~base_path ~config_dir ~single_user =
       Error (Printf.sprintf "%s was initialized concurrently; retry with its recorded choice" root))
 ;;
 
-let prepare ~base_path ~config_dir ~single_user =
+let inspect_workspace ~base_path ~config_dir ~single_user ~on_absent =
   try
-    Fs_compat.mkdir_p base_path;
     let root = Common.masc_dir_from_base_path ~base_path in
     match Authz_presence.of_path root with
-    | Not_there -> initialize ~base_path ~config_dir ~single_user
+    | Not_there -> on_absent ()
     | Cannot_check detail -> Error detail
     | There ->
       if (Unix.lstat root).st_kind = Unix.S_DIR then existing ~base_path ~config_dir ~single_user
@@ -72,6 +71,33 @@ let prepare ~base_path ~config_dir ~single_user =
   | Sys_error detail -> Error detail
 ;;
 
+let prepare ~base_path ~config_dir ~single_user =
+  inspect_workspace ~base_path ~config_dir ~single_user ~on_absent:(fun () ->
+    Fs_compat.mkdir_p base_path;
+    initialize ~base_path ~config_dir ~single_user)
+;;
+
+let require_single_user_initialization ~command ~base_path ~config_dir =
+  let* _ = check_never_set_up ~base_path ~config_dir in
+  Error
+    (Printf.sprintf
+       "%s requires a single-user workspace. To initialize this workspace, run masc init --single-user --base-path %s"
+       command
+       (Filename.quote base_path))
+;;
+
+let for_single_user_setup ~base_path ~config_dir =
+  let* mode =
+    inspect_workspace ~base_path ~config_dir ~single_user:false ~on_absent:(fun () ->
+      require_single_user_initialization ~command:"masc setup" ~base_path ~config_dir)
+  in
+  match mode with
+  | Single_user -> Ok ()
+  | Account_installation -> Error (Authz_boot_mode_read.account_installation_line ~base_path)
+  | Existing_authorization ->
+    Error "Existing authorization state requires the workspace boot judgment. Setup preserved its Keepers."
+;;
+
 let before_server_start ~transport ~base_path ~config_dir =
   match Authz_presence.of_path (Common.masc_dir_from_base_path ~base_path) with
   | There -> Ok ()
@@ -80,9 +106,5 @@ let before_server_start ~transport ~base_path ~config_dir =
     (match transport with
      | Http -> Result.map (fun _ -> ()) (prepare ~base_path ~config_dir ~single_user:false)
      | Stdio ->
-       let* _ = check_never_set_up ~base_path ~config_dir in
-       Error
-         (Printf.sprintf
-            "stdio requires a single-user workspace. To initialize this workspace, run masc init --single-user --base-path %s"
-            (Filename.quote base_path)))
+       require_single_user_initialization ~command:"stdio" ~base_path ~config_dir)
 ;;

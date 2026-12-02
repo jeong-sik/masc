@@ -153,7 +153,7 @@ let require_compatible_workspace base_path =
     prerr_endline (Yojson.Safe.to_string (workspace_preflight_json ~base_path preflight));
     let paths = String.concat ", " (List.map (fun issue -> issue.path) issues) in
     fail (Printf.sprintf
-      "Workspace state needs attention: %s. No workspace files were changed and no server was started. Choose an unused directory with masc setup --base-path NEW_WORKSPACE, or return without changes and review these files before retrying. Existing logs: %s"
+      "Workspace state needs attention: %s. No workspace files were changed and no server was started. Choose an unused directory and run masc init --single-user --base-path NEW_WORKSPACE before setup, or review these files before retrying. Existing logs: %s"
       paths (Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.logs_dirname))
 
 (* Setup prepares imp for the server of a single user: it initializes the
@@ -396,13 +396,6 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
           fail "Interactive setup needs a terminal. Use --no-tui to prepare imp without opening the terminal UI.";
         require_single_user_workspace base_path;
         require_compatible_workspace base_path;
-        (match Authz_workspace_setup.prepare ~base_path
-                 ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~single_user:false with
-         | Error reason -> fail reason
-         | Ok Account_installation -> fail (Authz_boot_mode_read.account_installation_line ~base_path)
-         | Ok Existing_authorization ->
-           fail "Existing authorization state requires the workspace boot judgment. Setup preserved its Keepers."
-         | Ok Single_user -> ());
         require_ok "Workspace initialization" initialize;
         let base_path = Unix.realpath base_path in
         print_endline (start_line (Printf.sprintf "Preparing imp in %s" base_path));

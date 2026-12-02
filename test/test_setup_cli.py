@@ -686,6 +686,24 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertFalse((base/'.masc/auth').exists())
                 self.assertFalse((base/'.masc/config/runtime.toml').exists())
 
+    def test_fresh_headless_setup_preserves_explicit_single_user_choice(self):
+        with tempfile.TemporaryDirectory(prefix='masc-setup-account-mode-') as tmp:
+            base = Path(tmp) / 'fresh workspace'
+            base.mkdir()
+            env = {'PATH': '/usr/bin:/bin', 'HOME': tmp}
+            result = subprocess.run(
+                [BINARY, 'setup', '--base-path', str(base), '--no-tui'],
+                env=env, capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse((base / '.masc').exists(), result.stderr)
+            self.assertIn('masc init --single-user --base-path', result.stderr)
+            initialized = subprocess.run(
+                [BINARY, 'init', '--base-path', str(base), '--single-user',
+                 '--account-mode-only'],
+                env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(initialized.returncode, 0, initialized.stderr)
+            self.assertEqual(initialized.stdout.strip(), 'single_user')
+
     def test_sandbox_selection_is_refused_before_any_work(self):
         """--sandbox-profile / --microvm-backend pairing, checked as usage.
 

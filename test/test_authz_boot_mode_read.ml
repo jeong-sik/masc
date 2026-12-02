@@ -880,6 +880,39 @@ let test_first_server_start () =
       (Read.Stop Read.Activation_requested) dirs)
 ;;
 
+let test_host_setup_requires_existing_workspace () =
+  let open Authz_workspace_setup in
+  let admit dirs =
+    for_single_user_setup ~base_path:dirs.base ~config_dir:(Some dirs.config)
+  in
+  with_dirs (fun dirs ->
+    let root = Common.masc_dir_from_base_path ~base_path:dirs.base in
+    let expected =
+      Printf.sprintf
+        "masc setup requires a single-user workspace. To initialize this workspace, run masc init --single-user --base-path %s"
+        (Filename.quote dirs.base)
+    in
+    let result = admit dirs in
+    Alcotest.(check bool) "setup did not create or choose the mode of the workspace" false
+      (Sys.file_exists root);
+    Alcotest.(check (result unit string)) "fresh setup requires explicit initialization"
+      (Error expected) result;
+    Alcotest.(check bool) "explicit single-user init is still available" true
+      (setup dirs ~single_user:true = Ok Single_user);
+    Alcotest.(check (result unit string)) "setup admits explicit single-user workspaces"
+      (Ok ()) (admit dirs));
+  with_dirs (fun dirs ->
+    Fs_compat.mkdir_p (Common.masc_dir_from_base_path ~base_path:dirs.base);
+    Alcotest.(check (result unit string)) "legacy implicit single-user workspace remains usable"
+      (Ok ()) (admit dirs));
+  with_dirs (fun dirs ->
+    Alcotest.(check bool) "ordinary init is still account-first" true
+      (setup dirs ~single_user:false = Ok Account_installation);
+    Alcotest.(check (result unit string)) "setup refuses the recorded account workspace"
+      (Error (Authz_boot_mode_read.account_installation_line ~base_path:dirs.base)) (admit dirs);
+    check_decision "setup did not change the account request" (Read.Stop Read.Activation_requested) dirs)
+;;
+
 let test_setup_preserves_history () =
   let open Authz_workspace_setup in
   with_dirs (fun dirs ->
@@ -889,6 +922,8 @@ let test_setup_preserves_history () =
     let path = L.path_of_base_path ~base_path:dirs.base in
     let before = In_channel.with_open_bin path In_channel.input_all in
     Alcotest.(check bool) "Off protects the roster" true (setup dirs ~single_user:false = Ok Existing_authorization);
+    Alcotest.(check bool) "host setup refuses to seed an Off workspace" true
+      (Result.is_error (for_single_user_setup ~base_path:dirs.base ~config_dir:(Some dirs.config)));
     Alcotest.(check string) "Off log unchanged" before (In_channel.with_open_bin path In_channel.input_all);
     remove_tree (Common.masc_dir_from_base_path ~base_path:dirs.base);
     Alcotest.(check bool) "external install record stops reinitialization" true
@@ -896,6 +931,8 @@ let test_setup_preserves_history () =
     Alcotest.(check bool) "external install record stops fresh stdio setup" true
       (Result.is_error
          (before_server_start ~transport:Stdio ~base_path:dirs.base ~config_dir:(Some dirs.config)));
+    Alcotest.(check bool) "external install record stops fresh host setup" true
+      (Result.is_error (for_single_user_setup ~base_path:dirs.base ~config_dir:(Some dirs.config)));
     Alcotest.(check bool) "no fresh config created over a rollback" false
       (Sys.file_exists (Auth.auth_config_file dirs.base)))
 ;;
@@ -912,6 +949,8 @@ let () =
         ] )
     ; "workspace setup", [ Alcotest.test_case "first use and upgrade" `Quick test_first_install_choices
                          ; Alcotest.test_case "first server start" `Quick test_first_server_start
+                         ; Alcotest.test_case "headless setup needs existing single-user workspace"
+                             `Quick test_host_setup_requires_existing_workspace
                          ; Alcotest.test_case "Off and restore" `Quick test_setup_preserves_history ]
     ; ( "installations"
       , [ Alcotest.test_case "nothing set up" `Quick test_nothing_set_up

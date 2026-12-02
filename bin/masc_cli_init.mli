@@ -3,10 +3,10 @@
     packages with the ones it ships. *)
 
 val init_for_setup : base_path:string -> record_default:bool -> int
-(** What [masc setup] runs as its initialize step: [masc init] over the whole
-    config root, without [--force], and returns its exit code. It leaves the
-    routine per-file and per-Skill lines out and still prints the closing
-    count line, failures and the Skills kept for operator review.
+(** What [masc setup] runs as its initialize step: seed the whole config root
+    of an existing single-user workspace without overwriting files, and
+    return its exit code. It omits routine per-file and per-Skill lines and
+    prints the closing count line, failures and Skills kept for operator review.
     [record_default] also records [base_path] as the default workspace for
     later commands when nothing failed. *)
 

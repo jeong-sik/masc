@@ -202,7 +202,11 @@ let init_cmd_exit_with ~report base_path force scope record_default single_user 
 let init_cmd_exit = init_cmd_exit_with ~report:Every_line
 
 let init_for_setup ~base_path ~record_default =
-  init_cmd_exit_with ~report:Summary base_path false All record_default false
+  let base_path = Env_config.normalize_masc_base_path_input base_path in
+  match Authz_workspace_setup.for_single_user_setup ~base_path
+          ~config_dir:(Env_config_core.masc_config_dir_opt ()) with
+  | Error reason -> prerr_endline reason; 1
+  | Ok () -> seed ~report:Summary ~host_roster:true base_path false All record_default
 
 let init_cmd ~base_path =
   (* Made here, after the caller's [base_path] term exists: Cmdliner lists

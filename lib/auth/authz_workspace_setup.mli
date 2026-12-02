@@ -23,6 +23,11 @@ val prepare
   -> single_user:bool
   -> (workspace, string) result
 
+(** Check that [masc setup] can seed the host roster in an existing
+    single-user workspace. This check never creates a workspace or writes its
+    account mode. *)
+val for_single_user_setup : base_path:string -> config_dir:string option -> (unit, string) result
+
 (** Before the lease that establishes [.masc], HTTP creates the default mode
     for a new root. On a new root, stdio requires explicit single-user
     initialization and leaves workspace files untouched. Existing paths keep

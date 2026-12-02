@@ -4,7 +4,7 @@ import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
-import { KeeperPromptTab } from './keeper-prompt-tab'
+import { KeeperPromptTab, KeeperPromptView } from './keeper-prompt-tab'
 import { PROMPT_CAPTURE_INDEX_SCHEMA, PROMPT_CAPTURE_SCHEMA, PROMPT_DIFF_SCHEMA } from './prompt-capture-wire'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -310,8 +310,8 @@ function canonicalTurnRecords(entries: readonly ReturnType<typeof makeTurnRecord
     latest_ts_unix: latestTs,
     latest_ts_iso: latestTs !== null ? new Date(Math.floor(latestTs) * 1000).toISOString().replace('.000Z', 'Z') : null,
     latest_age_s: latestTs !== null ? 10 : null,
-    health: 'ok',
-    stale_reason: null,
+    health: entries.length === 0 ? 'empty' : 'ok',
+    stale_reason: entries.length === 0 ? 'no_entries' : null,
     memory_os: {
       keeper: 'albini',
       snapshot_store: '.masc/keepers/albini.memory-current.json',
@@ -758,5 +758,131 @@ describe('Keeper → Prompt Time-Machine', () => {
     const text = textOf('keeper-prompt-not-captured').trim()
     expect(text).toBe('아직 조립한 턴이 없거나 실행 중인 서버 빌드가 /prompt-captures 경로를 지원하지 않아요.')
     expect(text).not.toContain(': not found')
+  })
+
+  it('retains loaded 60-turn captured timeline and nextLimit when expanding to 180 fails with 503, then recovers on retry', async () => {
+    const makeCapturedIndex = (count: number) => ({
+      schema: PROMPT_CAPTURE_INDEX_SCHEMA,
+      keeper: 'albini',
+      count,
+      skipped_rows: 0,
+      entries: Array.from({ length: count }, (_, idx) => {
+        const turn = 200 - idx
+        return {
+          turn_ref: `trace-one#${turn}`,
+          trace_id: 'trace-one',
+          absolute_turn: turn,
+          captured_at: 1_788_220_000 - idx * 10,
+          block_count: 1,
+          total_block_bytes: 12,
+          assembled_bytes: 0,
+          has_assembled: false,
+          system_prompt_bytes: 12,
+          has_system_prompt: true,
+          blocks: [{ id: 'keeper_instructions', bytes: 12, sha256: 'a'.repeat(64), destination: 'system_prompt' }],
+        }
+      }),
+    })
+
+    let fail180 = true
+    const server = serve({
+      index: (url) => {
+        const match = url.match(/limit=(\d+)/)
+        const lim = match ? Number(match[1]) : 60
+        if (lim === 180 && fail180) return jsonResponse({ error: 'capture store overloaded' }, 503)
+        return jsonResponse(makeCapturedIndex(lim))
+      },
+      turnRecords: () => jsonResponse(canonicalTurnRecords([])),
+      providerInput: () => jsonResponse({ error: 'not found' }, 404),
+    })
+
+    mount()
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(60))
+    expect(textOf('keeper-prompt-load-more')).toContain('180턴')
+
+    // Expanding 60 -> 180 fails with 503: must keep 60 turns, keep nextLimit (180), and show expand error
+    click('[data-testid="keeper-prompt-load-more"]')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-expand-error"]')).not.toBeNull())
+    expect(textOf('keeper-prompt-expand-error')).toContain('180턴')
+    expect(textOf('keeper-prompt-expand-error')).toContain('capture store overloaded')
+    expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(60)
+    expect(textOf('keeper-prompt-load-more')).toContain('180턴')
+
+    // Retrying via Load More after 503 clears expands to 180 and clears expand error
+    fail180 = false
+    click('[data-testid="keeper-prompt-load-more"]')
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(180))
+    expect(container.querySelector('[data-testid="keeper-prompt-expand-error"]')).toBeNull()
+    expect(textOf('keeper-prompt-load-more')).toContain('500턴')
+    expect(server.count('/api/v1/keepers/albini/prompt-captures?limit=180')).toBe(2)
+  })
+
+  it('surfaces /turn-records 500 error instead of rendering false not-captured banner when /prompt-captures returns 404', async () => {
+    serve({
+      index: () => jsonResponse({ error: 'not found' }, 404),
+      turnRecords: () => jsonResponse({ error: 'turn store crashed' }, 500),
+    })
+
+    mount()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-turns-error"]')).not.toBeNull())
+    expect(textOf('keeper-prompt-turns-error')).toContain('턴 기록(/turn-records)을 읽지 못했어요')
+    expect(textOf('keeper-prompt-turns-error')).toContain('turn store crashed')
+    expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).toBeNull()
+  })
+
+  it('resets expanded limit and view back to 60 and blocks when keeperName changes on a mounted KeeperPromptView', async () => {
+    const makeRows = (keeper: string, count: number) =>
+      Array.from({ length: count }, (_, idx) => {
+        const row = makeTurnRecordRow({
+          turn: 200 - idx,
+          ts: 1_788_220_000 - idx * 10,
+          blocks: [{ block: 'keeper_instructions', bytes: 100, digest: 'a'.repeat(64) }],
+        })
+        return { ...row, record: { ...row.record, keeper, agent_name: `keeper-${keeper}-agent` } }
+      })
+
+    const reads: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      reads.push(url)
+      const keeperMatch = url.match(/\/api\/v1\/keepers\/([^/]+)\//)
+      const keeper = keeperMatch ? keeperMatch[1]! : 'albini'
+      if (url.includes('/prompt-captures?')) return jsonResponse({ error: 'not found' }, 404)
+      if (url.includes('/turn-records')) {
+        const limMatch = url.match(/limit=(\d+)/)
+        const lim = limMatch ? Number(limMatch[1]) : 60
+        const rows = makeRows(keeper, keeper === 'albini' ? lim : 2)
+        return jsonResponse({
+          ...canonicalTurnRecords(rows),
+          keeper,
+          durable_store: `.masc/keepers/${keeper}/turn-records`,
+          memory_os: {
+            ...canonicalTurnRecords(rows).memory_os,
+            keeper,
+            snapshot_store: `.masc/keepers/${keeper}.memory-current.json`,
+          },
+        })
+      }
+      return jsonResponse({ error: 'not found' }, 404)
+    }) as typeof fetch
+
+    // Mount KeeperPromptView directly without changing key to verify internal defensive reset
+    render(html`<${KeeperPromptView} keeperName="albini" />`, container)
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(60))
+
+    click('[data-view="diff"]')
+    click('[data-testid="keeper-prompt-load-more"]')
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(180))
+    expect(reads).toContain('/api/v1/keepers/albini/turn-records?limit=180')
+
+    // Switch keeperName on the same mounted KeeperPromptView instance
+    render(html`<${KeeperPromptView} keeperName="sangsu" />`, container)
+    await vi.waitFor(() => expect(reads).toContain('/api/v1/keepers/sangsu/prompt-captures?limit=60'))
+    await vi.waitFor(() => expect(reads).toContain('/api/v1/keepers/sangsu/turn-records?limit=60'))
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(2))
+
+    // Must never fire stray ?limit=180 queries for sangsu, and view resets to blocks
+    expect(reads.some((u) => u.includes('/keepers/sangsu/') && u.includes('limit=180'))).toBe(false)
+    expect(container.querySelector('[data-view="blocks"]')?.getAttribute('aria-pressed')).toBe('true')
   })
 })

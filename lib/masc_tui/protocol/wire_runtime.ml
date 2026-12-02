@@ -234,6 +234,14 @@ type account_usage_state =
   | Account_reported_no_windows of { observed_at_unix : float; source : string }
   | Account_reported of usage_window list
 
+type credential_state =
+  | Credential_configured
+  | Credential_not_required
+  | Credential_client_managed
+  | Credential_person_scoped
+  | Credential_missing
+  | Credential_unconfigured
+
 type usage_provider_ref = {
   id : string;
   display_name : string;
@@ -242,6 +250,7 @@ type usage_provider_ref = {
 type account_usage = {
   scope : string;
   scope_id : string;
+  credential_state : credential_state option;
   providers : usage_provider_ref list;
   state : account_usage_state;
   cost_state : Format_val.cost_state;
@@ -252,26 +261,55 @@ type provider_usage_windows = {
   accounts : account_usage list;
 }
 
-let classify_utilization = function
-  | Util_credit_balance { remaining; _ } ->
-      if remaining <= 0.0 then Format_val.Exhausted_zero
-      else Format_val.Amount remaining
-  | Util_usd { used; limit } -> (
-      match limit with
-      | Some lim when used >= lim -> Format_val.Exhausted_zero
-      | Some _ | None -> Format_val.Amount used)
-  | Util_fraction _ | Util_percent _ | Util_credit_unlimited | Util_credit_overage _ ->
-      Format_val.Subscription_zero
-  | Util_credit_retracted -> Format_val.Unreported
+let decode_credential_state_opt json =
+  let* raw = optional_nonblank_string json "credential_state" in
+  match raw with
+  | None -> Ok None
+  | Some "configured" -> Ok (Some Credential_configured)
+  | Some "not_required" -> Ok (Some Credential_not_required)
+  | Some "client_managed" -> Ok (Some Credential_client_managed)
+  | Some "person_scoped" -> Ok (Some Credential_person_scoped)
+  | Some "missing" -> Ok (Some Credential_missing)
+  | Some "unconfigured" -> Ok (Some Credential_unconfigured)
+  | Some other -> Error (Printf.sprintf "unknown credential_state %S" other)
 
-let has_active_subscription_window windows =
+let is_display_only_booster_credit (w : usage_window) =
+  match w.role with
+  | Role_counts_other_use -> (
+      match w.kind with
+      | Window_provider_label s ->
+          String.equal
+            (String.lowercase_ascii (String.trim s))
+            "booster credit balance"
+      | Window_five_hour | Window_seven_day | Window_duration_minutes _ -> false)
+  | Role_gates_model_calls | Role_unclassified_limit -> false
+
+let has_active_plan_window windows =
   List.exists
     (fun (w : usage_window) ->
-      match w.utilization with
-      | Util_credit_unlimited | Util_credit_overage _ -> true
-      | Util_fraction f -> f < 1.0
-      | Util_percent p -> p < 100
-      | Util_credit_balance _ | Util_usd _ | Util_credit_retracted -> false)
+      match w.role with
+      | Role_counts_other_use | Role_unclassified_limit -> false
+      | Role_gates_model_calls -> (
+          match w.utilization with
+          | Util_fraction f -> Float.is_finite f && f < 1.0
+          | Util_percent p -> p < 100
+          | Util_credit_unlimited | Util_credit_overage _
+          | Util_credit_balance _ | Util_usd _ | Util_credit_retracted ->
+              false))
+    windows
+
+let has_spent_gating_plan_window windows =
+  List.exists
+    (fun (w : usage_window) ->
+      match w.role with
+      | Role_counts_other_use | Role_unclassified_limit -> false
+      | Role_gates_model_calls -> (
+          match w.utilization with
+          | Util_fraction f -> (not (Float.is_finite f)) || f >= 1.0
+          | Util_percent p -> p >= 100
+          | Util_credit_unlimited | Util_credit_overage _
+          | Util_credit_balance _ | Util_usd _ | Util_credit_retracted ->
+              false))
     windows
 
 let classify_account_cost_state = function
@@ -279,70 +317,180 @@ let classify_account_cost_state = function
       Format_val.Unreported
   | Account_reported [] -> Format_val.Unreported
   | Account_reported windows -> (
-      let has_spent_usd_cap =
+      let has_spent_gating_usd_cap =
         List.exists
           (fun (w : usage_window) ->
-            match w.utilization with
-            | Util_usd { used; limit = Some lim } -> used >= lim
-            | Util_usd { limit = None; _ }
-            | Util_credit_balance _ | Util_fraction _ | Util_percent _
-            | Util_credit_unlimited | Util_credit_overage _
-            | Util_credit_retracted ->
+            match w.role, w.utilization with
+            | (Role_counts_other_use | Role_unclassified_limit), _ -> false
+            | Role_gates_model_calls, Util_usd { used; limit = Some lim } ->
+                used >= lim
+            | Role_gates_model_calls,
+              ( Util_usd { limit = None; _ }
+              | Util_credit_balance _ | Util_fraction _ | Util_percent _
+              | Util_credit_unlimited | Util_credit_overage _
+              | Util_credit_retracted ) ->
                 false)
           windows
       in
-      let positive_credit =
-        List.find_map
+      let plan_spent = has_spent_gating_plan_window windows in
+      let positive_credits =
+        List.filter_map
           (fun (w : usage_window) ->
             match w.utilization with
-            | Util_credit_balance { remaining; _ } when remaining > 0.0 ->
-                Some (Format_val.Amount remaining)
+            | Util_credit_balance { currency; total; remaining }
+              when Float.is_finite remaining && remaining > 0.0 ->
+                if plan_spent && is_display_only_booster_credit w then None
+                else
+                  Some
+                    ( Format_val.canonicalize_currency currency
+                    , total
+                    , remaining )
             | Util_credit_balance _ | Util_usd _ | Util_fraction _
             | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
             | Util_credit_retracted ->
                 None)
           windows
       in
-      let credit_opt =
-        if has_spent_usd_cap then Some Format_val.Exhausted_zero
-        else
-          match positive_credit with
-          | Some _ as pos -> pos
-          | None ->
-              List.find_map
-                (fun (w : usage_window) ->
-                  match w.utilization with
-                  | Util_credit_balance _ | Util_usd _ ->
-                      Some (classify_utilization w.utilization)
-                  | Util_fraction _ | Util_percent _ | Util_credit_unlimited
-                  | Util_credit_overage _ | Util_credit_retracted ->
-                      None)
-                windows
+      let has_credit_unlimited =
+        List.exists
+          (fun (w : usage_window) ->
+            match w.utilization with
+            | Util_credit_unlimited -> true
+            | Util_fraction _ | Util_percent _ | Util_usd _
+            | Util_credit_balance _ | Util_credit_overage _
+            | Util_credit_retracted ->
+                false)
+          windows
       in
-      match credit_opt with
-      | Some Format_val.Exhausted_zero ->
-          if has_active_subscription_window windows then
-            (* A subscription account with an active quota window (e.g. Ollama
-               Cloud weekly 7% used) plus $0 extra purchased credit is still a
-               live subscription, NOT exhausted. *)
-            Format_val.Subscription_zero
-          else Format_val.Exhausted_zero
-      | Some ((Format_val.Amount _ | Format_val.Subscription_zero | Format_val.Unreported) as c) ->
-          c
-      | None -> (
-          let has_sub =
-            List.exists
-              (fun (w : usage_window) ->
-                match w.utilization with
-                | Util_fraction _ | Util_percent _ | Util_credit_unlimited
-                | Util_credit_overage _ ->
-                    true
-                | Util_credit_balance _ | Util_usd _ | Util_credit_retracted ->
-                    false)
-              windows
-          in
-          if has_sub then Format_val.Subscription_zero
-          else Format_val.Unreported))
+      let overage_opt =
+        List.fold_left
+          (fun acc (w : usage_window) ->
+            match w.utilization with
+            | Util_credit_overage { in_use } -> (
+                match acc with
+                | Some prev -> Some (prev || in_use)
+                | None -> Some in_use)
+            | Util_fraction _ | Util_percent _ | Util_usd _
+            | Util_credit_balance _ | Util_credit_unlimited
+            | Util_credit_retracted ->
+                acc)
+          None windows
+      in
+      let has_zero_credit_balance =
+        List.exists
+          (fun (w : usage_window) ->
+            match w.utilization with
+            | Util_credit_balance { remaining; _ } -> remaining <= 0.0
+            | Util_usd _ | Util_fraction _ | Util_percent _
+            | Util_credit_unlimited | Util_credit_overage _
+            | Util_credit_retracted ->
+                false)
+          windows
+      in
+      let best_usd_cap_opt =
+        List.fold_left
+          (fun acc (w : usage_window) ->
+            match w.utilization with
+            | Util_usd { used; limit = Some lim }
+              when Float.is_finite lim && lim > 0.0 && used < lim -> (
+                let rem = Float.max 0.0 (lim -. used) in
+                match acc with
+                | Some (prev_rem, _) when Float.compare prev_rem rem <= 0 -> acc
+                | Some _ | None -> Some (rem, lim))
+            | Util_usd _ | Util_credit_balance _ | Util_fraction _
+            | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
+            | Util_credit_retracted ->
+                acc)
+          None windows
+      in
+      let unbounded_usd_opt =
+        List.find_map
+          (fun (w : usage_window) ->
+            match w.utilization with
+            | Util_usd { used; limit = None } -> Some (Format_val.Amount used)
+            | Util_usd { limit = Some _; _ }
+            | Util_credit_balance _ | Util_fraction _
+            | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
+            | Util_credit_retracted ->
+                None)
+          windows
+      in
+      let has_sub =
+        List.exists
+          (fun (w : usage_window) ->
+            match w.role, w.utilization with
+            | (Role_counts_other_use | Role_unclassified_limit), _ -> false
+            | Role_gates_model_calls, (Util_fraction _ | Util_percent _) -> true
+            | Role_gates_model_calls,
+              ( Util_credit_unlimited | Util_credit_overage _
+              | Util_credit_balance _ | Util_usd _ | Util_credit_retracted ) ->
+                false)
+          windows
+      in
+      if has_spent_gating_usd_cap then Format_val.Exhausted_zero
+      else
+        match positive_credits with
+        | (first_cur, _, _) :: _ ->
+            let preferred_cur =
+              if
+                List.exists
+                  (fun (c, _, _) -> String.equal c "USD")
+                  positive_credits
+              then "USD"
+              else first_cur
+            in
+            let rem_sum, tot_opt =
+              List.fold_left
+                (fun (r_acc, t_acc) (c, tot, rem) ->
+                  if not (String.equal c preferred_cur) then (r_acc, t_acc)
+                  else
+                    let t_next =
+                      match (t_acc, tot) with
+                      | `Init, Some t -> `Sum t
+                      | `Init, None -> `Unbounded
+                      | `Sum prev, Some t -> `Sum (prev +. t)
+                      | `Sum _, None | `Unbounded, _ -> `Unbounded
+                    in
+                    (r_acc +. rem, t_next))
+                (0.0, `Init) positive_credits
+            in
+            let total =
+              match tot_opt with `Sum t -> Some t | `Init | `Unbounded -> None
+            in
+            (match best_usd_cap_opt with
+             | Some (key_rem, key_lim)
+               when String.equal preferred_cur "USD"
+                    && Float.compare key_rem rem_sum < 0 ->
+                 Format_val.Credit_amount
+                   { remaining = key_rem; total = Some key_lim; currency = "USD" }
+             | Some _ | None ->
+                 Format_val.Credit_amount
+                   { remaining = rem_sum; total; currency = preferred_cur })
+        | [] ->
+            if has_credit_unlimited then Format_val.Subscription_zero
+            else
+              match overage_opt with
+              | Some in_use
+                when in_use || plan_spent || not (has_active_plan_window windows)
+                ->
+                  Format_val.Overage { in_use }
+              | Some _ -> Format_val.Subscription_zero
+              | None ->
+                  if has_zero_credit_balance then
+                    if has_active_plan_window windows then
+                      Format_val.Subscription_zero
+                    else Format_val.Exhausted_zero
+                  else
+                    match best_usd_cap_opt with
+                    | Some (rem, lim) ->
+                        Format_val.Credit_amount
+                          { remaining = rem; total = Some lim; currency = "USD" }
+                    | None -> (
+                        match unbounded_usd_opt with
+                        | Some usd -> usd
+                        | None ->
+                            if has_sub then Format_val.Subscription_zero
+                            else Format_val.Unreported))
 
 let decode_window_kind json =
   let* kind = required_nonblank_string json "kind" in
@@ -417,6 +565,7 @@ let decode_usage_window json =
 let decode_account_usage json =
   let* scope = required_nonblank_string json "scope" in
   let* scope_id = required_nonblank_string json "scope_id" in
+  let* credential_state = decode_credential_state_opt json in
   let* provider_items = required_list_field json "providers" in
   let* providers =
     decode_list "providers"
@@ -449,7 +598,7 @@ let decode_account_usage json =
     | other, _ -> Error (Printf.sprintf "unknown usage state %S" other)
   in
   let cost_state = classify_account_cost_state state in
-  Ok { scope; scope_id; providers; state; cost_state }
+  Ok { scope; scope_id; credential_state; providers; state; cost_state }
 
 let decode_provider_usage_windows json =
   let* _, body = unwrap_v2_or_raw json in
@@ -1298,10 +1447,13 @@ type runtime_option = {
   id : string;
   provider_id : string;
   provider : string;
+  quota_scope : string option;
   model : string option;
   declared_reasoning_effort : string option;
   transport : string option;
+  is_local : bool;
   is_default : bool;
+  credential_state : credential_state option;
   supports_image_input : bool option;
   supports_image_output : bool option;
 }
@@ -1402,14 +1554,18 @@ let decode_runtime_option ~default_route json =
   let* provider = required_nonblank_string json "provider" in
   let* provider_id_opt = optional_nonblank_string json "provider_id" in
   let provider_id = Option.value provider_id_opt ~default:provider in
+  let* quota_scope = optional_nonblank_string json "quota_scope" in
   let* model = optional_nonblank_string json "model" in
   let* declared_reasoning_effort =
     optional_nonblank_string json "declared_reasoning_effort"
   in
   let* transport = optional_nonblank_string json "transport" in
+  let* is_local_opt = optional_bool_field json "is_local" in
+  let is_local = Option.value is_local_opt ~default:false in
   let is_default =
     match default_route with Some d -> String.equal d id | None -> false
   in
+  let* credential_state = decode_credential_state_opt json in
   let supports_image_input, supports_image_output =
     decode_media_capabilities json
   in
@@ -1418,10 +1574,13 @@ let decode_runtime_option ~default_route json =
       id;
       provider_id;
       provider;
+      quota_scope;
       model;
       declared_reasoning_effort;
       transport;
+      is_local;
       is_default;
+      credential_state;
       supports_image_input;
       supports_image_output;
     }

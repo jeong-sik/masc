@@ -869,40 +869,49 @@ let test_search_caps_the_answer_and_says_so () =
     check int "answer is capped" 200 (List.length found.search_matches);
     check bool "the cap is reported" true found.search_truncated)
 
+let localhost_authority () =
+  match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
+  | Ok authority -> authority
+  | Error `Malformed -> fail "invalid localhost test authority"
+
 (* Use the production router and file reader: a surviving project file must
    never stand in for the selected scope after its catalog was accepted. *)
-let workspace_http_response ?(meth = "GET") ?(body = "") ?token ~router target =
-  let output = Buffer.create 1024 in
-  let connection = Httpun.Server_connection.create (fun reqd ->
-    Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd)) in
-  let authorization = match token with None -> "" | Some token -> "Authorization: Bearer " ^ token ^ "\r\n" in
-  let raw = Printf.sprintf "%s %s HTTP/1.0\r\nHost: localhost\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
-      meth target authorization (String.length body) body in
-  let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
-  ignore (Httpun.Server_connection.read_eof connection input ~off:0
-            ~len:(Bigstringaf.length input));
-  let rec drain () =
-    match Httpun.Server_connection.next_write_operation connection with
-    | `Write iovecs ->
-        let written = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
-          Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-          total + iov.len) 0 iovecs in
-        Httpun.Server_connection.report_write_result connection (`Ok written);
-        drain ()
-    | `Yield when Buffer.length output = 0 ->
-        let ready, resolve = Eio.Promise.create () in
-        Httpun.Server_connection.yield_writer connection
-          (fun () -> Eio.Promise.resolve resolve ());
-        Eio.Promise.await ready;
-        drain ()
-    | `Yield | `Close _ -> ()
-  in
-  drain ();
-  let raw = Buffer.contents output in
-  let boundary = Str.search_forward (Str.regexp_string "\r\n\r\n") raw 0 in
-  let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
-  status, Yojson.Safe.from_string
-    (String.sub raw (boundary + 4) (String.length raw - boundary - 4))
+let workspace_http_response ?(meth = "GET") ?(body = "") ?(headers = []) ~router target =
+  Server_request_authority.with_current (localhost_authority ()) (fun () ->
+    let output = Buffer.create 1024 in
+    let connection = Httpun.Server_connection.create (fun reqd ->
+      Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd)) in
+    let extra_headers =
+      List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
+      |> String.concat ""
+    in
+    let raw = Printf.sprintf "%s %s HTTP/1.0\r\nHost: localhost:8935\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+        meth target extra_headers (String.length body) body in
+    let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
+    ignore (Httpun.Server_connection.read_eof connection input ~off:0
+              ~len:(Bigstringaf.length input));
+    let rec drain () =
+      match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+          let written = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+            Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+            total + iov.len) 0 iovecs in
+          Httpun.Server_connection.report_write_result connection (`Ok written);
+          drain ()
+      | `Yield when Buffer.length output = 0 ->
+          let ready, resolve = Eio.Promise.create () in
+          Httpun.Server_connection.yield_writer connection
+            (fun () -> Eio.Promise.resolve resolve ());
+          Eio.Promise.await ready;
+          drain ()
+      | `Yield | `Close _ -> ()
+    in
+    drain ();
+    let raw = Buffer.contents output in
+    let boundary = Str.search_forward (Str.regexp_string "\r\n\r\n") raw 0 in
+    let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
+    status, Yojson.Safe.from_string
+      (String.sub raw (boundary + 4) (String.length raw - boundary - 4)))
 
 type lost_file_scope =
   | Repository_scope of [ `Registration | `Directory ]
@@ -925,13 +934,13 @@ let test_file_read_rejects_lost_scope lost () =
       | Some fs -> Fs_compat.set_fs fs
       | None -> Fs_compat.clear_fs ())
     (fun () ->
-      Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" (Some "0") (fun () ->
-        Eio_main.run @@ fun env ->
-        Eio.Switch.run @@ fun sw ->
-        Fs_compat.set_fs (Eio.Stdenv.fs env);
-        Eio_context.with_test_env ~net:(Eio.Stdenv.net env)
-          ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
-          (fun () -> with_temp_dir (fun base_path ->
+      Eio_main.run @@ fun env ->
+      Eio.Switch.run @@ fun sw ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Eio_context.with_test_env ~net:(Eio.Stdenv.net env)
+        ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
+        (fun () -> with_temp_dir (fun base_path ->
+          Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
             let valid = function Ok value -> value | Error detail -> fail detail in
             Masc.Board.reset_global_for_test ();
             Masc.Board_dispatch.reset_for_test ();
@@ -941,14 +950,10 @@ let test_file_read_rejects_lost_scope lost () =
               ~net:(Eio.Stdenv.net env) ~base_path in
             let config = Masc.Mcp_server.workspace_config state in
             ignore (Masc.Workspace.init config ~agent_name:None);
-          Masc.Mcp_server.For_testing.await_publication_recovery_initialization state;
-            Auth.save_auth_config base_path
-              { Masc_domain.default_auth_config with enabled = true; require_token = true };
-            let token =
-              match Auth.create_token base_path ~agent_name:"selected-file-editor"
-                      ~role:Masc_domain.Admin with
-              | Ok (raw, _) -> raw
-              | Error _ -> fail "could not create selected scope fixture token"
+            Masc.Mcp_server.For_testing.await_publication_recovery_initialization state;
+            let admin_get = Masc_test_rbac_fixture.admin_headers fx in
+            let admin_post =
+              Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost:8935" ~unsafe:true fx
             in
             Server_auth.For_testing.restore_server_state (Some state);
             (match Masc.Server_startup_state.mark_state_ready () with
@@ -999,7 +1004,7 @@ let test_file_read_rejects_lost_scope lost () =
             let binding = "expected_base_path=" ^ encode (Unix.realpath base_path)
               ^ "&expected_masc_root=" ^ encode (Unix.realpath (Masc.Workspace.masc_dir config)) in
             let router = W.add_routes (Masc.Http_server_eio.Router.create ()) in
-            let request route path = workspace_http_response ~token ~router
+            let request route path = workspace_http_response ~headers:admin_get ~router
                 (route ^ "?path=" ^ encode path ^ "&" ^ scope ^ "&" ^ binding) in
             let status, catalog = request "/api/v1/workspace/files" "" in
             check_workspace_http_status "selected scope catalog succeeds" 200 status catalog;
@@ -1015,7 +1020,7 @@ let test_file_read_rejects_lost_scope lost () =
                 "expected_revision", `String expected_revision; "content", `String content;
                 "expected_workspace", `Assoc ["base_path", `String (Unix.realpath base_path);
                   "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))]]) in
-              workspace_http_response ~meth:"POST" ~body ~token ~router ("/api/v1/workspace/file?" ^ scope) in
+              workspace_http_response ~meth:"POST" ~body ~headers:admin_post ~router ("/api/v1/workspace/file?" ^ scope) in
             let edited_content = "let selected_scope = \"edited\"\n" in
             let status, saved = save edited_content expected_revision in
             check_workspace_http_status "selected scope save succeeds" 200 status saved;
@@ -1044,15 +1049,15 @@ let test_file_read_rejects_lost_scope lost () =
               ; "/api/v1/git/log"
               ; "/api/v1/git/diff"
               ];
-            let status, body = workspace_http_response ~token ~router
+            let status, body = workspace_http_response ~headers:admin_get ~router
                 ("/api/v1/workspace/file?path=" ^ encode path ^ "&" ^ binding) in
             check_workspace_http_status "explicit project reading remains available" 200 status body;
             check string "the same-named project file really exists" project_content
               Yojson.Safe.Util.(body |> member "content" |> to_string)))))
 
-(* The production router over a fresh project workspace, read without a
-   credential the way a Public_read route is reached. [get route params] sends a
-   GET with the workspace precondition bound. *)
+(* The production router over a fresh project workspace, read as a Worker
+   holding [CanReadState]. [get route params] sends a GET with the workspace
+   precondition bound. *)
 let with_workspace_read_routes f =
   let old_state = Server_auth.For_testing.snapshot_server_state () in
   let old_startup = Masc.Server_startup_state.snapshot () in
@@ -1065,13 +1070,13 @@ let with_workspace_read_routes f =
       | Some fs -> Fs_compat.set_fs fs
       | None -> Fs_compat.clear_fs ())
     (fun () ->
-      Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" (Some "0") (fun () ->
-        Eio_main.run @@ fun env ->
-        Eio.Switch.run @@ fun sw ->
-        Fs_compat.set_fs (Eio.Stdenv.fs env);
-        Eio_context.with_test_env ~net:(Eio.Stdenv.net env)
-          ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
-          (fun () -> with_temp_dir (fun base_path ->
+      Eio_main.run @@ fun env ->
+      Eio.Switch.run @@ fun sw ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Eio_context.with_test_env ~net:(Eio.Stdenv.net env)
+        ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
+        (fun () -> with_temp_dir (fun base_path ->
+          Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
             Masc.Board.reset_global_for_test ();
             Masc.Board_dispatch.reset_for_test ();
             let state = Masc.Mcp_server.create_state_eio ~sw
@@ -1085,12 +1090,13 @@ let with_workspace_read_routes f =
             (match Masc.Server_startup_state.mark_state_ready () with
              | Ok () -> ()
              | Error error -> fail (Masc.Server_startup_state.state_ready_error_to_string error));
+            let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
             let encode = Uri.pct_encode ~component:`Query_value in
             let binding = "expected_base_path=" ^ encode (Unix.realpath base_path)
               ^ "&expected_masc_root=" ^ encode (Unix.realpath (Masc.Workspace.masc_dir config)) in
             let router = W.add_routes (Masc.Http_server_eio.Router.create ()) in
             let get route params =
-              workspace_http_response ~router
+              workspace_http_response ~headers:reader ~router
                 (route ^ "?" ^ binding
                  ^ String.concat "" (List.map (fun (key, value) -> "&" ^ key ^ "=" ^ encode value) params))
             in
@@ -1352,61 +1358,75 @@ let test_file_save_http_authority () =
     Server_auth.For_testing.restore_server_state old_state;
     Masc.Server_startup_state.For_testing.restore old_startup;
     match old_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ())
-    (fun () -> Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" (Some "0") (fun () ->
+    (fun () ->
       Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Eio_context.with_test_env ~net:(Eio.Stdenv.net env)
         ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
         (fun () -> with_temp_dir (fun base_path ->
-          Masc.Board.reset_global_for_test ();
-          Masc.Board_dispatch.reset_for_test ();
-          let state = Masc.Mcp_server.create_state_eio ~sw
-              ~proc_mgr:(Eio.Stdenv.process_mgr env) ~fs:(Eio.Stdenv.fs env)
-              ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env)
-              ~net:(Eio.Stdenv.net env) ~base_path in
-          let config = Masc.Mcp_server.workspace_config state in
-          ignore (Masc.Workspace.init config ~agent_name:None);
-          Masc.Mcp_server.For_testing.await_publication_recovery_initialization state;
-          Auth.save_auth_config base_path
-            { Masc_domain.default_auth_config with enabled = true; require_token = true };
-          let token agent_name role = match Auth.create_token base_path ~agent_name ~role with
-            | Ok (raw, _) -> raw | Error _ -> fail "could not create fixture token" in
-          let admin = token "file-editor" Masc_domain.Admin in
-          let worker = token "file-worker" Masc_domain.Worker in
-          Server_auth.publish_server_state state;
-          (match Masc.Server_startup_state.mark_state_ready () with
-           | Ok () -> () | Error _ -> fail "fixture server not ready");
-          let path = "program.ml" in
-          write_file (Filename.concat base_path path) "initial";
-          let router = W.add_routes (Masc.Http_server_eio.Router.create ()) in
-          let status, document = workspace_http_response ~token:admin ~router
-              ("/api/v1/workspace/file?path=" ^ path) in
-          check_workspace_http_status "Admin reads revision" 200 status document;
-          let revision = Yojson.Safe.Util.(document |> member "revision" |> to_string) in
-          let expected_workspace = `Assoc ["base_path", `String (Unix.realpath base_path);
-            "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))] in
-          let fields = ["path", `String path; "content", `String "edited";
-            "expected_revision", `String revision; "expected_workspace", expected_workspace] in
-          let send ?token fields = workspace_http_response ?token ~router ~meth:"POST"
-              ~body:(Yojson.Safe.to_string (`Assoc fields)) "/api/v1/workspace/file" in
-          List.iter (fun (token, expected) ->
-            let status, body = send ?token fields in
-            check_workspace_http_status "unauthorized save is refused" expected status body;
-            check string "denied writes preserve original" "initial" (fst (observed_file ~base:base_path path)))
-            [None, 401; Some worker, 403];
-          let status, body = send ~token:admin (List.remove_assoc "expected_workspace" fields) in
-          check_workspace_http_status "save requires confirmed workspace" 400 status body;
-          let wrong = `Assoc ["base_path", `String (Filename.concat (Unix.realpath base_path) "other");
-            "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))] in
-          let status, body = send ~token:admin (("expected_workspace", wrong) :: List.remove_assoc "expected_workspace" fields) in
-          check_workspace_http_status "another workspace cannot write" 409 status body;
-          let status, body = send ~token:admin fields in
-          check_workspace_http_status "Admin saves observed revision" 200 status body;
-          check string "routed write publishes candidate" "edited" (fst (observed_file ~base:base_path path));
-          let status, body = send ~token:admin fields in
-          check_workspace_http_status "old revision is not silently retried" 409 status body;
-          check string "file conflict has typed wire code" "workspace_file_changed"
-            Yojson.Safe.Util.(body |> member "code" |> to_string)))))
+          Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+            Masc.Board.reset_global_for_test ();
+            Masc.Board_dispatch.reset_for_test ();
+            let state = Masc.Mcp_server.create_state_eio ~sw
+                ~proc_mgr:(Eio.Stdenv.process_mgr env) ~fs:(Eio.Stdenv.fs env)
+                ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env)
+                ~net:(Eio.Stdenv.net env) ~base_path in
+            let config = Masc.Mcp_server.workspace_config state in
+            ignore (Masc.Workspace.init config ~agent_name:None);
+            Masc.Mcp_server.For_testing.await_publication_recovery_initialization state;
+            let admin_get = Masc_test_rbac_fixture.admin_headers fx in
+            let admin_post =
+              Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost:8935" ~unsafe:true fx
+            in
+            let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+            let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+            let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+            Server_auth.publish_server_state state;
+            (match Masc.Server_startup_state.mark_state_ready () with
+             | Ok () -> () | Error _ -> fail "fixture server not ready");
+            let path = "program.ml" in
+            write_file (Filename.concat base_path path) "initial";
+            let router = W.add_routes (Masc.Http_server_eio.Router.create ()) in
+            let file_target = "/api/v1/workspace/file?path=" ^ path in
+            let anon_status, anon_body = workspace_http_response ~router file_target in
+            check_workspace_http_status "anonymous read refused" 401 anon_status anon_body;
+            let player_status, player_body =
+              workspace_http_response ~headers:player ~router file_target
+            in
+            check_workspace_http_status "player read refused" 403 player_status player_body;
+            let worker_status, worker_doc =
+              workspace_http_response ~headers:worker ~router file_target
+            in
+            check_workspace_http_status "Worker reads workspace file" 200 worker_status worker_doc;
+            let status, document =
+              workspace_http_response ~headers:admin_get ~router file_target
+            in
+            check_workspace_http_status "Admin reads revision" 200 status document;
+            let revision = Yojson.Safe.Util.(document |> member "revision" |> to_string) in
+            let expected_workspace = `Assoc ["base_path", `String (Unix.realpath base_path);
+              "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))] in
+            let fields = ["path", `String path; "content", `String "edited";
+              "expected_revision", `String revision; "expected_workspace", expected_workspace] in
+            let send ?headers fields = workspace_http_response ?headers ~router ~meth:"POST"
+                ~body:(Yojson.Safe.to_string (`Assoc fields)) "/api/v1/workspace/file" in
+            List.iter (fun (headers, expected) ->
+              let status, body = send ~headers fields in
+              check_workspace_http_status "unauthorized save is refused" expected status body;
+              check string "denied writes preserve original" "initial" (fst (observed_file ~base:base_path path)))
+              [[], 401; worker, 403; admin_pat, 403];
+            let status, body = send ~headers:admin_post (List.remove_assoc "expected_workspace" fields) in
+            check_workspace_http_status "save requires confirmed workspace" 400 status body;
+            let wrong = `Assoc ["base_path", `String (Filename.concat (Unix.realpath base_path) "other");
+              "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))] in
+            let status, body = send ~headers:admin_post (("expected_workspace", wrong) :: List.remove_assoc "expected_workspace" fields) in
+            check_workspace_http_status "another workspace cannot write" 409 status body;
+            let status, body = send ~headers:admin_post fields in
+            check_workspace_http_status "Admin saves observed revision" 200 status body;
+            check string "routed write publishes candidate" "edited" (fst (observed_file ~base:base_path path));
+            let status, body = send ~headers:admin_post fields in
+            check_workspace_http_status "old revision is not silently retried" 409 status body;
+            check string "file conflict has typed wire code" "workspace_file_changed"
+              Yojson.Safe.Util.(body |> member "code" |> to_string)))))
 
 let test_server_startup_refuses_retained_board_workspace () =
   let original_base = Sys.getenv_opt "MASC_BASE_PATH" in

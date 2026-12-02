@@ -217,7 +217,8 @@ let frames wire =
 
 type server =
   { router : Http.Router.t
-  ; token : string
+  ; fx : Masc_test_rbac_fixture.t
+  ; headers : (string * string) list
   ; base_path : string
   ; sw : Eio.Switch.t
   ; real_clock : float Eio.Time.clock_ty Eio.Resource.t
@@ -246,6 +247,8 @@ let with_server ?execute f =
       Eio_main.run
       @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper_name ]
+      @@ fun fx ->
       Eio.Switch.run
       @@ fun sw ->
       let state = Mcp_server.For_testing.create_state ~base_path in
@@ -269,12 +272,8 @@ let with_server ?execute f =
            (Keeper_owner_registry.install_from_store ~sw ~operation_runner:(Some operation_runner)
               config));
       Server_auth.For_testing.restore_server_state (Some state);
-      Auth.save_auth_config base_path
-        { Masc_domain.default_auth_config with enabled = true; require_token = true };
-      let token =
-        fst
-          (require_ok Masc_domain.masc_error_to_string
-             (Auth.create_token base_path ~agent_name:"agui-operator" ~role:Masc_domain.Admin))
+      let headers =
+        Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
       in
       let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock (Http.Router.create ()) in
       let connections = ref [] in
@@ -283,7 +282,8 @@ let with_server ?execute f =
         (fun () ->
           f
             { router
-            ; token
+            ; fx
+            ; headers
             ; base_path
             ; sw
             ; real_clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t)
@@ -303,7 +303,8 @@ let await server wire what ready =
   | Error `Timeout -> failf "%s did not happen" what
 ;;
 
-let post ?(path = Route.path_prefix ^ keeper_name) server body =
+let post ?headers ?(path = Route.path_prefix ^ keeper_name) server body =
+  let headers = Option.value headers ~default:server.headers in
   let wire = { bytes = Buffer.create 1024; ended = false; changed = Eio.Condition.create () } in
   let connection =
     Httpun.Server_connection.create (fun reqd ->
@@ -311,10 +312,13 @@ let post ?(path = Route.path_prefix ^ keeper_name) server body =
   in
   server.connections := connection :: !(server.connections);
   Eio.Fiber.fork ~sw:server.sw (fun () -> read_writes connection wire);
+  let extra_headers =
+    String.concat "" (List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers)
+  in
   let raw =
     Printf.sprintf
-      "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nAuthorization: Bearer %s\r\nAccept: text/event-stream\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
-      path server.token (String.length body) body
+      "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sAccept: text/event-stream\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+      path extra_headers (String.length body) body
   in
   let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
@@ -825,6 +829,23 @@ let test_no_turn_closes_with_the_conversation () =
     check_run "image only" (frames image_only))
 ;;
 
+let test_rbac_enforces_keeper_private_mutate () =
+  with_server (fun server ->
+    let body = run_input ~run_id:"run-auth" [ user ~id:"u1" (`String "hello") ] in
+    let worker_pat = Masc_test_rbac_fixture.pat_headers server.fx.worker_pat in
+    let admin_pat = Masc_test_rbac_fixture.pat_headers server.fx.admin_pat in
+    List.iter
+      (fun (label, expected, wire) ->
+        await server wire (label ^ ": response body") (fun () -> Option.is_some (json_body wire));
+        check string label expected (status wire);
+        check bool (label ^ ": not an event stream") false
+          (contains ~sub:"text/event-stream" (fst (head_and_body wire))))
+      [ "anonymous", "HTTP/1.1 401 Unauthorized", post ~headers:[] server body
+      ; "worker PAT on operator keeper", "HTTP/1.1 403 Forbidden", post ~headers:worker_pat server body
+      ; "admin PAT on operator keeper", "HTTP/1.1 403 Forbidden", post ~headers:admin_pat server body
+      ])
+;;
+
 let () =
   run "agui_run"
     [ ( "step"
@@ -840,6 +861,8 @@ let () =
         ] )
     ; ( "route"
       , [ test_case "a refused body gets 400 and no stream" `Quick test_a_refused_body_gets_400_and_no_stream
+        ; test_case "RBAC enforces Private_mutate on operator keeper" `Quick
+            test_rbac_enforces_keeper_private_mutate
         ; test_case "a new operation runs from the snapshot to its end" `Quick
             test_a_new_operation_runs_from_snapshot_to_its_end
         ; test_case "the same message attaches; an edit conflicts" `Quick

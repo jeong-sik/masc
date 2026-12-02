@@ -50,80 +50,69 @@ let make_png ~width ~height ~seed =
   | Error msg -> Alcotest.fail ("Rgb_png.encode failed: " ^ msg)
 ;;
 
-let create_token_exn base_path ~agent_name ~role =
-  match Auth.create_token base_path ~agent_name ~role with
-  | Ok (raw_token, _) -> raw_token
-  | Error error ->
-    Alcotest.fail
-      ("create_token failed: " ^ Masc_domain.masc_error_to_string error)
-;;
-
 let valid_1x1_gif =
   "GIF89a\x01\x00\x01\x00\x80\x00\x00\xff\xff\xff\x00\x00\x00\x21\xf9\x04\x01\x00\x00\x00\x00\x2c\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02\x44\x01\x00\x3b"
 ;;
 
-let dispatch_in_eio ~router ~meth ~path ?token ?(headers = []) ?content_length ~body () =
-  let output = Buffer.create 1024 in
-  let connection =
-    Httpun.Server_connection.create (fun reqd ->
-      Http.Router.dispatch
-        router
-        (Httpun.Reqd.request reqd)
-        (Masc.Http_reqd.of_httpun reqd))
-  in
-  let auth_hdr =
-    match token with
-    | None -> []
-    | Some value -> [ "Authorization", "Bearer " ^ value ]
-  in
-  let cl_hdr =
-    match meth with
-    | "POST" ->
-      [ "Content-Length", string_of_int (Option.value content_length ~default:(String.length body)) ]
-    | _ -> []
-  in
-  let all_headers = ("Host", "localhost") :: (auth_hdr @ headers @ cl_hdr) in
-  let header_block =
-    String.concat
-      "\r\n"
-      (List.map (fun (k, v) -> Printf.sprintf "%s: %s" k v) all_headers)
-  in
-  let raw_request =
-    Printf.sprintf "%s %s HTTP/1.1\r\n%s\r\n\r\n%s" meth path header_block body
-  in
-  let input =
-    Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
-  in
-  ignore
-    (Httpun.Server_connection.read_eof
-       connection
-       input
-       ~off:0
-       ~len:(Bigstringaf.length input));
-  let rec drain () =
-    match Httpun.Server_connection.next_write_operation connection with
-    | `Write iovecs ->
-      let written =
-        List.fold_left
-          (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
-             Buffer.add_string
-               output
-               (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-             total + iov.len)
-          0
-          iovecs
-      in
-      Httpun.Server_connection.report_write_result connection (`Ok written);
-      drain ()
-    | `Yield | `Close _ -> ()
-  in
-  drain ();
-  Buffer.contents output
+let localhost_authority () =
+  match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
+  | Ok authority -> authority
+  | Error `Malformed -> Alcotest.fail "invalid localhost test authority"
 ;;
 
-let dispatch_raw ~router ~meth ~path ?token ?headers ?content_length ~body () =
-  Eio_main.run (fun _env ->
-    dispatch_in_eio ~router ~meth ~path ?token ?headers ?content_length ~body ())
+let dispatch_in_eio ~router ~meth ~path ?(auth_headers = []) ?(headers = []) ?content_length ~body () =
+  Server_request_authority.with_current (localhost_authority ()) (fun () ->
+    let output = Buffer.create 1024 in
+    let connection =
+      Httpun.Server_connection.create (fun reqd ->
+        Http.Router.dispatch
+          router
+          (Httpun.Reqd.request reqd)
+          (Masc.Http_reqd.of_httpun reqd))
+    in
+    let cl_hdr =
+      match meth with
+      | "POST" ->
+        [ "Content-Length", string_of_int (Option.value content_length ~default:(String.length body)) ]
+      | _ -> []
+    in
+    let all_headers = ("Host", "localhost:8935") :: (auth_headers @ headers @ cl_hdr) in
+    let header_block =
+      String.concat
+        "\r\n"
+        (List.map (fun (k, v) -> Printf.sprintf "%s: %s" k v) all_headers)
+    in
+    let raw_request =
+      Printf.sprintf "%s %s HTTP/1.1\r\n%s\r\n\r\n%s" meth path header_block body
+    in
+    let input =
+      Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
+    in
+    ignore
+      (Httpun.Server_connection.read_eof
+         connection
+         input
+         ~off:0
+         ~len:(Bigstringaf.length input));
+    let rec drain () =
+      match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+        let written =
+          List.fold_left
+            (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+               Buffer.add_string
+                 output
+                 (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+               total + iov.len)
+            0
+            iovecs
+        in
+        Httpun.Server_connection.report_write_result connection (`Ok written);
+        drain ()
+      | `Yield | `Close _ -> ()
+    in
+    drain ();
+    Buffer.contents output)
 ;;
 
 let split_response response =
@@ -166,37 +155,34 @@ let split_response response =
   status, hdrs, body
 ;;
 
-let with_router f =
+let with_router ?operator_keepers f =
   with_temp_base_path (fun base_path ->
-    Auth.save_auth_config
-      base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let worker =
-      create_token_exn base_path ~agent_name:"chat-worker" ~role:Masc_domain.Worker
-    in
-    let player =
-      create_token_exn base_path ~agent_name:"guest-player" ~role:Masc_domain.Player
-    in
-    let saved_state = Server_auth.For_testing.snapshot_server_state () in
-    Fun.protect
-      ~finally:(fun () -> Server_auth.For_testing.restore_server_state saved_state)
-      (fun () ->
-         let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-         Server_auth.For_testing.restore_server_state (Some state);
-         let router =
-           Http.Router.create ()
-           |> Routes.add_routes
-           |> Voice_routes.add_routes
-         in
-         f ~base_path ~state ~router ~worker ~player))
+    Eio_main.run (fun env ->
+      Masc_test_rbac_fixture.with_fixture ~base_path ?operator_keepers (fun fx ->
+        let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+        let player =
+          Masc_test_rbac_fixture.player_credential_headers fx.player_credential
+        in
+        let saved_state = Server_auth.For_testing.snapshot_server_state () in
+        Fun.protect
+          ~finally:(fun () -> Server_auth.For_testing.restore_server_state saved_state)
+          (fun () ->
+             let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+             Server_auth.For_testing.restore_server_state (Some state);
+             let router =
+               Http.Router.create ()
+               |> Routes.add_routes
+               |> Voice_routes.add_routes
+             in
+             f ~env ~fx ~base_path ~state ~router ~worker ~player))))
 ;;
 
 let test_http_auth_and_upload_variants () =
-  with_router (fun ~base_path:_ ~state:_ ~router ~worker ~player ->
+  with_router (fun ~env:_ ~fx:_ ~base_path:_ ~state:_ ~router ~worker ~player ->
     let png = make_png ~width:64 ~height:48 ~seed:5 in
     (* Anonymous -> 401; Player -> 403 *)
     let st_anon, _, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
@@ -207,11 +193,11 @@ let test_http_auth_and_upload_variants () =
     in
     Alcotest.(check int) "anonymous upload 401" 401 st_anon;
     let st_player, _, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
-        ~token:player
+        ~auth_headers:player
         ~headers:[ "Content-Type", "image/png" ]
         ~body:png
         ()
@@ -220,11 +206,11 @@ let test_http_auth_and_upload_variants () =
     Alcotest.(check int) "player upload 403" 403 st_player;
     (* Worker (CanBroadcast, NOT CanAdmin) raw binary upload -> 201 *)
     let st_raw, _, body_raw =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Content-Type", "image/png"; "X-Filename", "hero.png" ]
         ~body:png
         ()
@@ -252,11 +238,11 @@ let test_http_auth_and_upload_variants () =
         boundary
     in
     let st_mp, _, body_mp =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Content-Type", "multipart/form-data; boundary=" ^ boundary ]
         ~body:mp_body
         ()
@@ -269,11 +255,11 @@ let test_http_auth_and_upload_variants () =
     Alcotest.(check string) "multipart dedups to same id" id id_mp;
     (* SVG upload rejected with 415 *)
     let st_svg, _, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Content-Type", "image/svg+xml" ]
         ~body:"<svg></svg>"
         ()
@@ -282,11 +268,11 @@ let test_http_auth_and_upload_variants () =
     Alcotest.(check int) "svg rejected 415" 415 st_svg;
     (* GET content + headers *)
     let st_get, hdrs_get, body_get =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ id)
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -301,11 +287,11 @@ let test_http_auth_and_upload_variants () =
     Alcotest.(check (option string)) "inline disposition" (Some "inline; filename=\"hero.png\"") (List.assoc_opt "content-disposition" hdrs_get);
     (* Conditional GET -> 304 Not Modified *)
     let st_304, _, body_304 =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ id)
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "If-None-Match", "\"" ^ sha256 ^ "\"" ]
         ~body:""
         ()
@@ -315,11 +301,11 @@ let test_http_auth_and_upload_variants () =
     Alcotest.(check string) "304 empty body" "" body_304;
     (* HEAD -> 200 with empty body *)
     let st_head, hdrs_head, body_head =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"HEAD"
         ~path:("/api/v1/attachments/" ^ id)
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -329,11 +315,11 @@ let test_http_auth_and_upload_variants () =
     Alcotest.(check (option string)) "HEAD content-type" (Some "image/png") (List.assoc_opt "content-type" hdrs_head);
     (* ?download=1 *)
     let st_dl, hdrs_dl, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ id ^ "?download=1")
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -346,11 +332,11 @@ let test_http_auth_and_upload_variants () =
     (* ?max_px=32 and ?max_px=100 on 240x180 PNG quantize to 160px bucket *)
     let png240 = make_png ~width:240 ~height:180 ~seed:6 in
     let st_240, _, body_240 =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
-        ~token:worker
+        ~auth_headers:worker
         ~headers:
           [ "Content-Type", "image/png"
           ; "X-Origin", "model_generated"
@@ -369,11 +355,11 @@ let test_http_auth_and_upload_variants () =
     Alcotest.(check string) "public upload forces user_upload origin" "user_upload" (data_240 |> member "origin" |> to_string);
     Alcotest.(check string) "public upload forces durable retention" "durable" (data_240 |> member "retention" |> to_string);
     let st_thumb, hdrs_thumb, body_thumb =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ id_240 ^ "?max_px=32")
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -388,11 +374,11 @@ let test_http_auth_and_upload_variants () =
      | Some (w, h) -> Alcotest.(check bool) "thumb <= 160px" true (max w h <= 160 && min w h > 0)
      | None -> Alcotest.fail "thumb PNG unreadable");
     let st_thumb2, hdrs_thumb2, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ id_240 ^ "?max_px=100")
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -404,11 +390,11 @@ let test_http_auth_and_upload_variants () =
       (List.assoc_opt "etag" hdrs_thumb2);
     (* /meta *)
     let st_meta, _, body_meta =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ id ^ "/meta")
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -420,16 +406,16 @@ let test_http_auth_and_upload_variants () =
       (Yojson.Safe.from_string body_meta |> member "data" |> member "id" |> to_string);
     (* Invalid ID -> 400; absent valid ID -> 404 *)
     let st_bad, _, _ =
-      dispatch_raw ~router ~meth:"GET" ~path:"/api/v1/attachments/bad-id" ~token:worker ~body:"" ()
+      dispatch_in_eio ~router ~meth:"GET" ~path:"/api/v1/attachments/bad-id" ~auth_headers:worker ~body:"" ()
       |> split_response
     in
     Alcotest.(check int) "invalid id 400" 400 st_bad;
     let st_404, _, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/att_" ^ String.make 64 '0')
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -438,11 +424,11 @@ let test_http_auth_and_upload_variants () =
     (* Non-image ?format=png -> 422 *)
     let pdf = "%PDF-1.7\n%%EOF\n" in
     let st_pdf_up, _, body_pdf =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Content-Type", "application/pdf" ]
         ~body:pdf
         ()
@@ -453,11 +439,11 @@ let test_http_auth_and_upload_variants () =
       Yojson.Safe.from_string body_pdf |> member "data" |> member "id" |> to_string
     in
     let st_422, _, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ pdf_id ^ "?format=png")
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -465,13 +451,13 @@ let test_http_auth_and_upload_variants () =
     Alcotest.(check int) "pdf ?format=png 422" 422 st_422;
     (* /api/v1/media/<id> and /api/v1/media/<sha256> delegate to Attachment_store *)
     let st_media_id, _, body_media_id =
-      dispatch_raw ~router ~meth:"GET" ~path:("/api/v1/media/" ^ id) ~token:worker ~body:"" ()
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ id) ~auth_headers:worker ~body:"" ()
       |> split_response
     in
     Alcotest.(check int) "/api/v1/media/<att_id> 200" 200 st_media_id;
     Alcotest.(check string) "media att_id bytes" png body_media_id;
     let st_media_sha, _, body_media_sha =
-      dispatch_raw ~router ~meth:"GET" ~path:("/api/v1/media/" ^ sha256) ~token:worker ~body:"" ()
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ sha256) ~auth_headers:worker ~body:"" ()
       |> split_response
     in
     Alcotest.(check int) "/api/v1/media/<sha256> 200" 200 st_media_sha;
@@ -479,11 +465,11 @@ let test_http_auth_and_upload_variants () =
     (* Header X-Filename is percent-decoded, while multipart filename is preserved verbatim *)
     let png_hdr = make_png ~width:12 ~height:12 ~seed:101 in
     let st_hdr_fn, _, body_hdr_fn =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Content-Type", "image/png"; "X-Filename", "my%20shot.png" ]
         ~body:png_hdr
         ()
@@ -503,11 +489,11 @@ let test_http_auth_and_upload_variants () =
         boundary
     in
     let st_mp_fn, _, body_mp_fn =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Content-Type", "multipart/form-data; boundary=" ^ boundary ]
         ~body:mp_pct_body
         ()
@@ -531,11 +517,11 @@ let test_http_auth_and_upload_variants () =
         boundary
     in
     let st_kr_up, _, body_kr_up =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Content-Type", "multipart/form-data; boundary=" ^ boundary ]
         ~body:mp_kr_body
         ()
@@ -546,11 +532,11 @@ let test_http_auth_and_upload_variants () =
     let kr_id = kr_data |> member "id" |> to_string in
     Alcotest.(check string) "korean meta filename preserved" korean_name (kr_data |> member "filename" |> to_string);
     let st_kr_dl, hdrs_kr_dl, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ kr_id ^ "?download=1")
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -572,11 +558,11 @@ let test_http_auth_and_upload_variants () =
       korean_name
       (Uri.pct_decode korean_pct);
     let st_kr_inline, hdrs_kr_inline, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ kr_id)
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -598,11 +584,11 @@ let test_http_auth_and_upload_variants () =
         boundary
     in
     let st_mixed_up, _, body_mixed_up =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Content-Type", "multipart/form-data; boundary=" ^ boundary ]
         ~body:mp_mixed_body
         ()
@@ -613,11 +599,11 @@ let test_http_auth_and_upload_variants () =
       Yojson.Safe.from_string body_mixed_up |> member "data" |> member "id" |> to_string
     in
     let st_mixed_dl, hdrs_mixed_dl, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ mixed_id ^ "?download=1")
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -634,111 +620,115 @@ let test_http_auth_and_upload_variants () =
    Process_eio.run_argv_with_status_split_or_refusal can enter Eio.Switch.run
    without raising Effect.Unhandled. *)
 let test_derivatives_with_process_eio_init () =
-  with_router (fun ~base_path:_ ~state:_ ~router ~worker ~player:_ ->
-    Eio_main.run (fun env ->
-      Process_eio.init
-        ~cwd_default:(Eio.Stdenv.cwd env)
-        ~proc_mgr:(Eio.Stdenv.process_mgr env)
-        ~clock:(Eio.Stdenv.clock env);
-      Fun.protect
-        ~finally:Process_eio.reset_for_testing
-        (fun () ->
-           Alcotest.(check bool)
-             "Process_eio initialized"
-             true
-             (Process_eio.is_initialized ());
-           let open Yojson.Safe.Util in
-           let png240 = make_png ~width:240 ~height:180 ~seed:77 in
-           let st_up, _, body_up =
-             dispatch_in_eio
-               ~router
-               ~meth:"POST"
-               ~path:"/api/v1/attachments"
-               ~token:worker
-               ~headers:[ "Content-Type", "image/png" ]
-               ~body:png240
-               ()
-             |> split_response
-           in
-           Alcotest.(check int) "png upload 201" 201 st_up;
-           let png_id =
-             Yojson.Safe.from_string body_up |> member "data" |> member "id" |> to_string
-           in
-           let st_thumb, hdrs_thumb, body_thumb =
-             dispatch_in_eio
-               ~router
-               ~meth:"GET"
-               ~path:("/api/v1/attachments/" ^ png_id ^ "?max_px=32")
-               ~token:worker
-               ~body:""
-               ()
-             |> split_response
-           in
-           Alcotest.(check int) "Process_eio active ?max_px=32 returns 200" 200 st_thumb;
-           Alcotest.(check (option string))
-             "thumb content-type"
-             (Some "image/png")
-             (List.assoc_opt "content-type" hdrs_thumb);
-           (match Att.detect_image_dimensions body_thumb with
-            | Some (w, h) ->
-              Alcotest.(check bool) "thumb <= 160px" true (max w h <= 160 && min w h > 0)
-            | None -> Alcotest.fail "thumb PNG unreadable under Process_eio");
-           let st_gif_up, _, body_gif_up =
-             dispatch_in_eio
-               ~router
-               ~meth:"POST"
-               ~path:"/api/v1/attachments"
-               ~token:worker
-               ~headers:[ "Content-Type", "image/gif" ]
-               ~body:valid_1x1_gif
-               ()
-             |> split_response
-           in
-           Alcotest.(check int) "gif upload 201" 201 st_gif_up;
-           let gif_id =
-             Yojson.Safe.from_string body_gif_up |> member "data" |> member "id" |> to_string
-           in
-           let st_png, hdrs_png, body_png =
-             dispatch_in_eio
-               ~router
-               ~meth:"GET"
-               ~path:("/api/v1/attachments/" ^ gif_id ^ "?format=png")
-               ~token:worker
-               ~body:""
-               ()
-             |> split_response
-           in
-           Alcotest.(check int) "Process_eio active ?format=png returns 200" 200 st_png;
-           Alcotest.(check (option string))
-             "transcoded content-type"
-             (Some "image/png")
-             (List.assoc_opt "content-type" hdrs_png);
-           Alcotest.(check bool)
-             "transcoded bytes sniff as PNG"
-             true
-             (Att.sniff_mime body_png = Some Att.Image_png);
-           let st_media_png, _, body_media_png =
-             dispatch_in_eio
-               ~router
-               ~meth:"GET"
-               ~path:("/api/v1/media/" ^ gif_id ^ "?format=png")
-               ~token:worker
-               ~body:""
-               ()
-             |> split_response
-           in
-           Alcotest.(check int) "/api/v1/media/<id>?format=png 200" 200 st_media_png;
-           Alcotest.(check bool)
-             "media delegation ?format=png sniffs as PNG"
-             true
-             (Att.sniff_mime body_media_png = Some Att.Image_png))))
+  with_router (fun ~env ~fx:_ ~base_path:_ ~state:_ ~router ~worker ~player:_ ->
+    Process_eio.init
+      ~cwd_default:(Eio.Stdenv.cwd env)
+      ~proc_mgr:(Eio.Stdenv.process_mgr env)
+      ~clock:(Eio.Stdenv.clock env);
+    Fun.protect
+      ~finally:Process_eio.reset_for_testing
+      (fun () ->
+         Alcotest.(check bool)
+           "Process_eio initialized"
+           true
+           (Process_eio.is_initialized ());
+         let open Yojson.Safe.Util in
+         let png240 = make_png ~width:240 ~height:180 ~seed:77 in
+         let st_up, _, body_up =
+           dispatch_in_eio
+             ~router
+             ~meth:"POST"
+             ~path:"/api/v1/attachments"
+             ~auth_headers:worker
+             ~headers:[ "Content-Type", "image/png" ]
+             ~body:png240
+             ()
+           |> split_response
+         in
+         Alcotest.(check int) "png upload 201" 201 st_up;
+         let png_id =
+           Yojson.Safe.from_string body_up |> member "data" |> member "id" |> to_string
+         in
+         let st_thumb, hdrs_thumb, body_thumb =
+           dispatch_in_eio
+             ~router
+             ~meth:"GET"
+             ~path:("/api/v1/attachments/" ^ png_id ^ "?max_px=32")
+             ~auth_headers:worker
+             ~body:""
+             ()
+           |> split_response
+         in
+         Alcotest.(check int) "Process_eio active ?max_px=32 returns 200" 200 st_thumb;
+         Alcotest.(check (option string))
+           "thumb content-type"
+           (Some "image/png")
+           (List.assoc_opt "content-type" hdrs_thumb);
+         (match Att.detect_image_dimensions body_thumb with
+          | Some (w, h) ->
+            Alcotest.(check bool) "thumb <= 160px" true (max w h <= 160 && min w h > 0)
+          | None -> Alcotest.fail "thumb PNG unreadable under Process_eio");
+         let st_gif_up, _, body_gif_up =
+           dispatch_in_eio
+             ~router
+             ~meth:"POST"
+             ~path:"/api/v1/attachments"
+             ~auth_headers:worker
+             ~headers:[ "Content-Type", "image/gif" ]
+             ~body:valid_1x1_gif
+             ()
+           |> split_response
+         in
+         Alcotest.(check int) "gif upload 201" 201 st_gif_up;
+         let gif_id =
+           Yojson.Safe.from_string body_gif_up |> member "data" |> member "id" |> to_string
+         in
+         let st_png, hdrs_png, body_png =
+           dispatch_in_eio
+             ~router
+             ~meth:"GET"
+             ~path:("/api/v1/attachments/" ^ gif_id ^ "?format=png")
+             ~auth_headers:worker
+             ~body:""
+             ()
+           |> split_response
+         in
+         Alcotest.(check int) "Process_eio active ?format=png returns 200" 200 st_png;
+         Alcotest.(check (option string))
+           "transcoded content-type"
+           (Some "image/png")
+           (List.assoc_opt "content-type" hdrs_png);
+         Alcotest.(check bool)
+           "transcoded bytes sniff as PNG"
+           true
+           (Att.sniff_mime body_png = Some Att.Image_png);
+         let st_media_png, _, body_media_png =
+           dispatch_in_eio
+             ~router
+             ~meth:"GET"
+             ~path:("/api/v1/media/" ^ gif_id ^ "?format=png")
+             ~auth_headers:worker
+             ~body:""
+             ()
+           |> split_response
+         in
+         Alcotest.(check int) "/api/v1/media/<id>?format=png 200" 200 st_media_png;
+         Alcotest.(check bool)
+           "media delegation ?format=png sniffs as PNG"
+           true
+           (Att.sniff_mime body_media_png = Some Att.Image_png)))
 ;;
 
 let test_opaque_serve_and_ephemeral_scope () =
-  with_router (fun ~base_path ~state:_ ~router ~worker ~player:_ ->
+  with_router ~operator_keepers:[ "op-keeper" ] (fun ~env:_ ~fx ~base_path ~state:_ ~router ~worker ~player:_ ->
+    Masc_test_rbac_fixture.create_person_keeper
+      fx
+      ~owner:fx.worker_user_id
+      ~keeper_id:"keeper-worker-1"
+      ~engine_name:"worker-keeper";
     let store = Att.create ~base_path in
-    let admin = create_token_exn base_path ~agent_name:"ops-admin" ~role:Masc_domain.Admin in
-    let keeper_b = create_token_exn base_path ~agent_name:"keeper-b" ~role:Masc_domain.Worker in
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
+    let service = Masc_test_rbac_fixture.service_headers fx.service_credential in
     (* 1. Opaque generated binary (FLAC) MUST always serve as octet-stream attachment, never inline *)
     let flac = "fLaC\x00\x00\x00\x22opaque-http-payload" in
     let opaque_meta =
@@ -753,11 +743,11 @@ let test_opaque_serve_and_ephemeral_scope () =
       |> Result.get_ok
     in
     let st_op, hdrs_op, body_op =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ opaque_meta.id)
-        ~token:worker
+        ~auth_headers:worker
         ~body:""
         ()
       |> split_response
@@ -774,51 +764,93 @@ let test_opaque_serve_and_ephemeral_scope () =
       (List.assoc_opt "content-disposition" hdrs_op);
     Alcotest.(check (option string)) "opaque nosniff" (Some "nosniff") (List.assoc_opt "x-content-type-options" hdrs_op);
     Alcotest.(check (option string)) "opaque sandbox csp" (Some "default-src 'none'; sandbox") (List.assoc_opt "content-security-policy" hdrs_op);
-    (* 2. Ephemeral attachment scope: owning keeper & admin allowed; sibling non-admin 403 *)
+    let st_service, _, _ =
+      dispatch_in_eio
+        ~router
+        ~meth:"GET"
+        ~path:("/api/v1/attachments/" ^ opaque_meta.id)
+        ~auth_headers:service
+        ~body:""
+        ()
+      |> split_response
+    in
+    Alcotest.(check int) "service principal denied member attachment 403" 403 st_service;
+    (* 2. Ephemeral attachment scope: visible-keeper owners allowed; other members 403 *)
     let frame = make_png ~width:16 ~height:16 ~seed:205 in
     let eph_meta =
       Att.put
         ~origin:Att.Tool_capture
-        ~created_by:"keeper:chat-worker"
-        ~retention:(Att.Ephemeral { keeper = "chat-worker" })
+        ~created_by:"keeper:op-keeper"
+        ~retention:(Att.Ephemeral { keeper = "op-keeper" })
         store
         ~bytes:frame
       |> Result.get_ok
     in
-    let st_owner, _, _ =
-      dispatch_raw ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ eph_meta.id) ~token:worker ~body:"" ()
-      |> split_response
-    in
-    Alcotest.(check int) "owning keeper reads own ephemeral 200" 200 st_owner;
-    let st_other, _, _ =
-      dispatch_raw ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ eph_meta.id) ~token:keeper_b ~body:"" ()
-      |> split_response
-    in
-    Alcotest.(check int) "sibling keeper refused ephemeral 403" 403 st_other;
-    let st_other_meta, _, _ =
-      dispatch_raw ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ eph_meta.id ^ "/meta") ~token:keeper_b ~body:"" ()
-      |> split_response
-    in
-    Alcotest.(check int) "sibling keeper refused ephemeral /meta 403" 403 st_other_meta;
     let st_admin, _, _ =
-      dispatch_raw ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ eph_meta.id) ~token:admin ~body:"" ()
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ eph_meta.id) ~auth_headers:admin ~body:"" ()
       |> split_response
     in
-    Alcotest.(check int) "admin reads ephemeral 200" 200 st_admin;
-    (* Once keeper-b also pins identical frame, keeper-b is permitted *)
+    Alcotest.(check int) "admin reads operator-keeper ephemeral 200" 200 st_admin;
+    let st_other, _, _ =
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ eph_meta.id) ~auth_headers:worker ~body:"" ()
+      |> split_response
+    in
+    Alcotest.(check int) "worker refused operator-keeper ephemeral 403" 403 st_other;
+    let st_other_meta, _, _ =
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ eph_meta.id ^ "/meta") ~auth_headers:worker ~body:"" ()
+      |> split_response
+    in
+    Alcotest.(check int) "worker refused operator-keeper ephemeral /meta 403" 403 st_other_meta;
+    (* Once worker's Person Keeper also pins identical frame, worker is permitted *)
     ignore
       (Att.put
          ~origin:Att.Tool_capture
-         ~created_by:"keeper:keeper-b"
-         ~retention:(Att.Ephemeral { keeper = "keeper-b" })
+         ~created_by:"keeper:worker-keeper"
+         ~retention:(Att.Ephemeral { keeper = "worker-keeper" })
          store
          ~bytes:frame
        |> Result.get_ok);
     let st_other_after, _, _ =
-      dispatch_raw ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ eph_meta.id) ~token:keeper_b ~body:"" ()
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ eph_meta.id) ~auth_headers:worker ~body:"" ()
       |> split_response
     in
-    Alcotest.(check int) "keeper-b permitted after pinning identical bytes 200" 200 st_other_after)
+    Alcotest.(check int) "worker permitted after own keeper pins identical bytes 200" 200 st_other_after;
+    (* Private Person Keeper ephemeral is readable by owner, refused to admin *)
+    let worker_frame = make_png ~width:16 ~height:16 ~seed:206 in
+    let worker_eph =
+      Att.put
+        ~origin:Att.Tool_capture
+        ~created_by:"keeper:worker-keeper"
+        ~retention:(Att.Ephemeral { keeper = "worker-keeper" })
+        store
+        ~bytes:worker_frame
+      |> Result.get_ok
+    in
+    let st_worker_own, _, _ =
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ worker_eph.id) ~auth_headers:worker ~body:"" ()
+      |> split_response
+    in
+    Alcotest.(check int) "worker reads own person-keeper ephemeral 200" 200 st_worker_own;
+    let st_admin_private, _, _ =
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ worker_eph.id) ~auth_headers:admin ~body:"" ()
+      |> split_response
+    in
+    Alcotest.(check int) "admin refused worker person-keeper ephemeral 403" 403 st_admin_private;
+    let st_media_worker_own, _, _ =
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ worker_eph.id) ~auth_headers:worker ~body:"" ()
+      |> split_response
+    in
+    Alcotest.(check int) "worker reads own person-keeper ephemeral via /api/v1/media/ 200" 200 st_media_worker_own;
+    let st_media_admin_private, _, _ =
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ worker_eph.id) ~auth_headers:admin ~body:"" ()
+      |> split_response
+    in
+    Alcotest.(check int) "admin refused worker person-keeper ephemeral via /api/v1/media/ 403" 403 st_media_admin_private;
+    let st_media_sha_admin_private, _, _ =
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/media/" ^ worker_eph.sha256) ~auth_headers:admin ~body:"" ()
+      |> split_response
+    in
+    Alcotest.(check int) "admin refused worker person-keeper ephemeral via /api/v1/media/<sha256> 403" 403 st_media_sha_admin_private)
 ;;
 
 let test_gc_scope_non_halt_and_reachability () =
@@ -1023,7 +1055,7 @@ let test_gc_scope_non_halt_and_reachability () =
 ;;
 
 let test_mcp_attachment_resource () =
-  with_router (fun ~base_path ~state ~router:_ ~worker:_ ~player:_ ->
+  with_router (fun ~env:_ ~fx:_ ~base_path ~state ~router:_ ~worker:_ ~player:_ ->
     (* Template discovery: masc://attachments/{id} advertised in resource_templates *)
     Alcotest.(check bool)
       "masc://attachments/{id} registered in Mcp_server.resource_templates"
@@ -1040,11 +1072,10 @@ let test_mcp_attachment_resource () =
     in
     let uri = "masc://attachments/" ^ meta.id in
     let resp =
-      Eio_main.run (fun _env ->
-        Masc.Mcp_server_eio_resource.handle_read_resource_eio
-          state
-          (`Int 7)
-          (Some (`Assoc [ "uri", `String uri ])))
+      Masc.Mcp_server_eio_resource.handle_read_resource_eio
+        state
+        (`Int 7)
+        (Some (`Assoc [ "uri", `String uri ]))
     in
     let open Yojson.Safe.Util in
     let contents = resp |> member "result" |> member "contents" |> to_list in
@@ -1068,50 +1099,46 @@ let test_mcp_attachment_resource () =
     let eph_uri = "masc://attachments/" ^ eph_meta.id in
     let dummy_reader = Masc_board_handlers.Board_access.named "alpha" in
     let eph_admin =
-      Eio_main.run (fun _env ->
-        Masc.Mcp_server_eio_resource.handle_read_resource_eio
-          ~caller:Masc.Mcp_server_eio_resource.Operator_admin
-          state
-          (`Int 10)
-          (Some (`Assoc [ "uri", `String eph_uri ])))
+      Masc.Mcp_server_eio_resource.handle_read_resource_eio
+        ~caller:Masc.Mcp_server_eio_resource.Operator_admin
+        state
+        (`Int 10)
+        (Some (`Assoc [ "uri", `String eph_uri ]))
     in
     Alcotest.(check int)
       "MCP Operator_admin reads ephemeral"
       1
       (eph_admin |> member "result" |> member "contents" |> to_list |> List.length);
     let eph_owner =
-      Eio_main.run (fun _env ->
-        Masc.Mcp_server_eio_resource.handle_read_resource_eio
-          ~caller:(Masc.Mcp_server_eio_resource.Authenticated_reader
-                     { agent_name = "alpha"; board_reader = dummy_reader })
-          state
-          (`Int 11)
-          (Some (`Assoc [ "uri", `String eph_uri ])))
+      Masc.Mcp_server_eio_resource.handle_read_resource_eio
+        ~caller:(Masc.Mcp_server_eio_resource.Authenticated_reader
+                   { agent_name = "alpha"; board_reader = dummy_reader })
+        state
+        (`Int 11)
+        (Some (`Assoc [ "uri", `String eph_uri ]))
     in
     Alcotest.(check int)
       "MCP owning keeper reads ephemeral"
       1
       (eph_owner |> member "result" |> member "contents" |> to_list |> List.length);
     let eph_other =
-      Eio_main.run (fun _env ->
-        Masc.Mcp_server_eio_resource.handle_read_resource_eio
-          ~caller:(Masc.Mcp_server_eio_resource.Authenticated_reader
-                     { agent_name = "beta"; board_reader = Masc_board_handlers.Board_access.named "beta" })
-          state
-          (`Int 12)
-          (Some (`Assoc [ "uri", `String eph_uri ])))
+      Masc.Mcp_server_eio_resource.handle_read_resource_eio
+        ~caller:(Masc.Mcp_server_eio_resource.Authenticated_reader
+                   { agent_name = "beta"; board_reader = Masc_board_handlers.Board_access.named "beta" })
+        state
+        (`Int 12)
+        (Some (`Assoc [ "uri", `String eph_uri ]))
     in
     Alcotest.(check int)
       "MCP sibling keeper denied ephemeral (-32007 Insufficient_scope)"
       (-32007)
       (eph_other |> member "error" |> member "code" |> to_int);
     let eph_anon =
-      Eio_main.run (fun _env ->
-        Masc.Mcp_server_eio_resource.handle_read_resource_eio
-          ~caller:Masc.Mcp_server_eio_resource.Anonymous_reader
-          state
-          (`Int 13)
-          (Some (`Assoc [ "uri", `String eph_uri ])))
+      Masc.Mcp_server_eio_resource.handle_read_resource_eio
+        ~caller:Masc.Mcp_server_eio_resource.Anonymous_reader
+        state
+        (`Int 13)
+        (Some (`Assoc [ "uri", `String eph_uri ]))
     in
     Alcotest.(check bool)
       "MCP anonymous denied ephemeral"
@@ -1119,11 +1146,10 @@ let test_mcp_attachment_resource () =
       (eph_anon |> member "error" <> `Null);
     (* Invalid attachment id -> JSON-RPC Invalid_params (-32602) *)
     let bad_resp =
-      Eio_main.run (fun _env ->
-        Masc.Mcp_server_eio_resource.handle_read_resource_eio
-          state
-          (`Int 8)
-          (Some (`Assoc [ "uri", `String "masc://attachments/not-valid" ])))
+      Masc.Mcp_server_eio_resource.handle_read_resource_eio
+        state
+        (`Int 8)
+        (Some (`Assoc [ "uri", `String "masc://attachments/not-valid" ]))
     in
     Alcotest.(check int)
       "invalid id jsonrpc code"
@@ -1131,11 +1157,10 @@ let test_mcp_attachment_resource () =
       (bad_resp |> member "error" |> member "code" |> to_int);
     (* Absent valid id -> JSON-RPC -32602 Resource not found *)
     let missing_resp =
-      Eio_main.run (fun _env ->
-        Masc.Mcp_server_eio_resource.handle_read_resource_eio
-          state
-          (`Int 9)
-          (Some (`Assoc [ "uri", `String ("masc://attachments/att_" ^ String.make 64 'f') ])))
+      Masc.Mcp_server_eio_resource.handle_read_resource_eio
+        state
+        (`Int 9)
+        (Some (`Assoc [ "uri", `String ("masc://attachments/att_" ^ String.make 64 'f') ]))
     in
     Alcotest.(check int)
       "missing id jsonrpc code"
@@ -1180,15 +1205,15 @@ let generate_tiny_mp4_in_eio () =
 ;;
 
 let test_http_range_and_video_poster () =
-  with_router (fun ~base_path:_ ~state:_ ~router ~worker ~player:_ ->
+  with_router (fun ~env ~fx:_ ~base_path:_ ~state:_ ~router ~worker ~player:_ ->
     let png = make_png ~width:16 ~height:16 ~seed:88 in
     let total = String.length png in
     let st_up, _, body_up =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"POST"
         ~path:"/api/v1/attachments"
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Content-Type", "image/png" ]
         ~body:png
         ()
@@ -1199,18 +1224,18 @@ let test_http_range_and_video_poster () =
     let id = Yojson.Safe.from_string body_up |> member "data" |> member "id" |> to_string in
     (* Full GET advertises Accept-Ranges: bytes *)
     let st_200, hdrs_200, _ =
-      dispatch_raw ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ id) ~token:worker ~body:"" ()
+      dispatch_in_eio ~router ~meth:"GET" ~path:("/api/v1/attachments/" ^ id) ~auth_headers:worker ~body:"" ()
       |> split_response
     in
     Alcotest.(check int) "full GET 200" 200 st_200;
     Alcotest.(check (option string)) "Accept-Ranges bytes" (Some "bytes") (List.assoc_opt "accept-ranges" hdrs_200);
     (* Bounded Range: bytes=0-9 -> 206 *)
     let st_r1, hdrs_r1, body_r1 =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ id)
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Range", "bytes=0-9" ]
         ~body:""
         ()
@@ -1225,11 +1250,11 @@ let test_http_range_and_video_poster () =
     Alcotest.(check (option string)) "206 Accept-Ranges" (Some "bytes") (List.assoc_opt "accept-ranges" hdrs_r1);
     (* Open-ended Range: bytes=10- -> 206 *)
     let st_r2, hdrs_r2, body_r2 =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ id)
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Range", "bytes=10-" ]
         ~body:""
         ()
@@ -1243,11 +1268,11 @@ let test_http_range_and_video_poster () =
       (List.assoc_opt "content-range" hdrs_r2);
     (* Suffix Range: bytes=-8 -> 206 *)
     let st_r3, hdrs_r3, body_r3 =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ id)
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Range", "bytes=-8" ]
         ~body:""
         ()
@@ -1261,11 +1286,11 @@ let test_http_range_and_video_poster () =
       (List.assoc_opt "content-range" hdrs_r3);
     (* Out-of-bounds and malformed ranges -> 416 with Content-Range: bytes */<total> *)
     let st_416a, hdrs_416a, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ id)
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Range", "bytes=999999-" ]
         ~body:""
         ()
@@ -1277,11 +1302,11 @@ let test_http_range_and_video_poster () =
       (Some (Printf.sprintf "bytes */%d" total))
       (List.assoc_opt "content-range" hdrs_416a);
     let st_416b, _, _ =
-      dispatch_raw
+      dispatch_in_eio
         ~router
         ~meth:"GET"
         ~path:("/api/v1/attachments/" ^ id)
-        ~token:worker
+        ~auth_headers:worker
         ~headers:[ "Range", "bytes=20-10" ]
         ~body:""
         ()
@@ -1291,11 +1316,11 @@ let test_http_range_and_video_poster () =
     List.iter
       (fun bad_range ->
          let st_bad, _, _ =
-           dispatch_raw
+           dispatch_in_eio
              ~router
              ~meth:"GET"
              ~path:("/api/v1/attachments/" ^ id)
-             ~token:worker
+             ~auth_headers:worker
              ~headers:[ "Range", bad_range ]
              ~body:""
              ()
@@ -1304,68 +1329,67 @@ let test_http_range_and_video_poster () =
          Alcotest.(check int) ("non-ASCII-digit range 416: " ^ bad_range) 416 st_bad)
       [ "bytes=0x10-0x20"; "bytes=1_0-2_0"; "bytes=+0-5"; "bytes=-+5" ];
     (* Video upload + ?poster=1 + ?format=png&max_px=160 with Process_eio.init active *)
-    Eio_main.run (fun env ->
-      Process_eio.init
-        ~cwd_default:(Eio.Stdenv.cwd env)
-        ~proc_mgr:(Eio.Stdenv.process_mgr env)
-        ~clock:(Eio.Stdenv.clock env);
-      Fun.protect
-        ~finally:Process_eio.reset_for_testing
-        (fun () ->
-           match generate_tiny_mp4_in_eio () with
-           | None -> ()
-           | Some mp4_bytes ->
-             let st_vid, _, body_vid =
-               dispatch_in_eio
-                 ~router
-                 ~meth:"POST"
-                 ~path:"/api/v1/attachments"
-                 ~token:worker
-                 ~headers:[ "Content-Type", "video/mp4"; "X-Filename", "demo.mp4" ]
-                 ~body:mp4_bytes
-                 ()
-               |> split_response
-             in
-             Alcotest.(check int) "video upload 201" 201 st_vid;
-             let vdata = Yojson.Safe.from_string body_vid |> member "data" in
-             let vid = vdata |> member "id" |> to_string in
-             Alcotest.(check string) "video kind" "video" (vdata |> member "kind" |> to_string);
-             Alcotest.(check string) "video mime" "video/mp4" (vdata |> member "mime_type" |> to_string);
-             let st_p1, hdrs_p1, body_p1 =
-               dispatch_in_eio
-                 ~router
-                 ~meth:"GET"
-                 ~path:("/api/v1/attachments/" ^ vid ^ "?poster=1&max_px=160")
-                 ~token:worker
-                 ~body:""
-                 ()
-               |> split_response
-             in
-             Alcotest.(check int) "video ?poster=1&max_px=160 returns 200" 200 st_p1;
-             Alcotest.(check (option string))
-               "poster content-type"
-               (Some "image/png")
-               (List.assoc_opt "content-type" hdrs_p1);
-             Alcotest.(check bool)
-               "poster sniffs PNG"
-               true
-               (Att.sniff_mime body_p1 = Some Att.Image_png);
-             let st_p2, hdrs_p2, body_p2 =
-               dispatch_in_eio
-                 ~router
-                 ~meth:"GET"
-                 ~path:("/api/v1/attachments/" ^ vid ^ "?format=png&max_px=160")
-                 ~token:worker
-                 ~body:""
-                 ()
-               |> split_response
-             in
-             Alcotest.(check int) "video ?format=png&max_px=160 returns 200" 200 st_p2;
-             Alcotest.(check (option string))
-               "video format=png content-type"
-               (Some "image/png")
-               (List.assoc_opt "content-type" hdrs_p2);
-             Alcotest.(check string) "poster and format=png return identical cached PNG" body_p1 body_p2)))
+    Process_eio.init
+      ~cwd_default:(Eio.Stdenv.cwd env)
+      ~proc_mgr:(Eio.Stdenv.process_mgr env)
+      ~clock:(Eio.Stdenv.clock env);
+    Fun.protect
+      ~finally:Process_eio.reset_for_testing
+      (fun () ->
+         match generate_tiny_mp4_in_eio () with
+         | None -> ()
+         | Some mp4_bytes ->
+           let st_vid, _, body_vid =
+             dispatch_in_eio
+               ~router
+               ~meth:"POST"
+               ~path:"/api/v1/attachments"
+               ~auth_headers:worker
+               ~headers:[ "Content-Type", "video/mp4"; "X-Filename", "demo.mp4" ]
+               ~body:mp4_bytes
+               ()
+             |> split_response
+           in
+           Alcotest.(check int) "video upload 201" 201 st_vid;
+           let vdata = Yojson.Safe.from_string body_vid |> member "data" in
+           let vid = vdata |> member "id" |> to_string in
+           Alcotest.(check string) "video kind" "video" (vdata |> member "kind" |> to_string);
+           Alcotest.(check string) "video mime" "video/mp4" (vdata |> member "mime_type" |> to_string);
+           let st_p1, hdrs_p1, body_p1 =
+             dispatch_in_eio
+               ~router
+               ~meth:"GET"
+               ~path:("/api/v1/attachments/" ^ vid ^ "?poster=1&max_px=160")
+               ~auth_headers:worker
+               ~body:""
+               ()
+             |> split_response
+           in
+           Alcotest.(check int) "video ?poster=1&max_px=160 returns 200" 200 st_p1;
+           Alcotest.(check (option string))
+             "poster content-type"
+             (Some "image/png")
+             (List.assoc_opt "content-type" hdrs_p1);
+           Alcotest.(check bool)
+             "poster sniffs PNG"
+             true
+             (Att.sniff_mime body_p1 = Some Att.Image_png);
+           let st_p2, hdrs_p2, body_p2 =
+             dispatch_in_eio
+               ~router
+               ~meth:"GET"
+               ~path:("/api/v1/attachments/" ^ vid ^ "?format=png&max_px=160")
+               ~auth_headers:worker
+               ~body:""
+               ()
+             |> split_response
+           in
+           Alcotest.(check int) "video ?format=png&max_px=160 returns 200" 200 st_p2;
+           Alcotest.(check (option string))
+             "video format=png content-type"
+             (Some "image/png")
+             (List.assoc_opt "content-type" hdrs_p2);
+           Alcotest.(check string) "poster and format=png return identical cached PNG" body_p1 body_p2))
 ;;
 
 let test_gc_protects_wiki_tasks_goals_and_published_artifact_bodies () =

@@ -391,47 +391,49 @@ let loopback_request_authority () =
   | Error `Malformed -> fail "failed to construct loopback request authority"
 
 let dispatch_get ?(headers = []) ?(add_routes = fun ~sw ~clock router -> Routes.add_routes ~sw ~clock router)
-    ~sw ~clock ~state ~authorization target =
+    ~sw ~clock ~state ?(auth_headers = []) target =
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
     let router = add_routes ~sw ~clock (Masc.Http_server_eio.Router.create ()) in
     Server_auth.publish_server_state state;
-    let response_buf = Buffer.create 4096 in
-    let conn =
-      Httpun.Server_connection.create (fun reqd ->
-        Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
-    in
-    let request_str =
-      Printf.sprintf
-        "GET %s HTTP/1.1\r\n\
-         Host: 127.0.0.1:8935\r\n\
-         Origin: http://127.0.0.1:8935\r\n\
-         %s%s\r\n"
-        target
-        (match authorization with
-         | Some token -> Printf.sprintf "Authorization: Bearer %s\r\n" token
-         | None -> "")
-        (String.concat "" (List.map (fun (name, value) -> name ^ ": " ^ value ^ "\r\n") headers))
-    in
-    let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str in
-    ignore (Httpun.Server_connection.read_eof conn bytes ~off:0 ~len:(Bigstringaf.length bytes));
-    let rec flush () =
-      match Httpun.Server_connection.next_write_operation conn with
-      | `Write iovecs ->
-          let written =
-            List.fold_left
-              (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
-                Buffer.add_string response_buf
-                  (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-                total + iov.len)
-              0 iovecs
-          in
-          Httpun.Server_connection.report_write_result conn (`Ok written);
-          flush ()
-      | `Yield | `Close _ -> ()
-    in
-    flush ();
-    Server_auth.clear_server_state ();
-    Buffer.contents response_buf)
+    Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
+      let response_buf = Buffer.create 4096 in
+      let conn =
+        Httpun.Server_connection.create (fun reqd ->
+          Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
+      in
+      let all_headers = auth_headers @ headers in
+      let has_origin =
+        List.exists (fun (name, _) -> String.equal (String.lowercase_ascii name) "origin") all_headers
+      in
+      let origin_header = if has_origin then "" else "Origin: http://127.0.0.1:8935\r\n" in
+      let request_str =
+        Printf.sprintf
+          "GET %s HTTP/1.1\r\n\
+           Host: 127.0.0.1:8935\r\n\
+           %s%s\r\n"
+          target
+          origin_header
+          (String.concat "" (List.map (fun (name, value) -> name ^ ": " ^ value ^ "\r\n") all_headers))
+      in
+      let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str in
+      ignore (Httpun.Server_connection.read_eof conn bytes ~off:0 ~len:(Bigstringaf.length bytes));
+      let rec flush () =
+        match Httpun.Server_connection.next_write_operation conn with
+        | `Write iovecs ->
+            let written =
+              List.fold_left
+                (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+                  Buffer.add_string response_buf
+                    (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+                  total + iov.len)
+                0 iovecs
+            in
+            Httpun.Server_connection.report_write_result conn (`Ok written);
+            flush ()
+        | `Yield | `Close _ -> ()
+      in
+      flush ();
+      Buffer.contents response_buf))
 
 let status_of_response response =
   match String.split_on_char ' ' response with
@@ -516,15 +518,10 @@ let tree root =
 
 let test_live_route () =
   with_dir "lane-live-route-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let token =
-      match Auth.create_token base_path ~agent_name:"tui-watcher" ~role:Masc_domain.Admin with
-      | Ok (token, _) -> token
-      | Error err -> failf "create_token failed: %s" (Masc_domain.masc_error_to_string err)
-    in
-    let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     Eio_main.run (fun env ->
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+      let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+      let admin = Masc_test_rbac_fixture.admin_headers fx in
       Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
       Eio.Switch.run (fun sw ->
       Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
@@ -532,8 +529,8 @@ let test_live_route () =
         Masc.Lane_addon_runtime.For_testing.reset ();
         let config = Masc.Workspace.default_config base_path in
         let clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t) in
-        let get ?(authorization = Some token) ?headers target =
-          dispatch_get ?headers ~sw ~clock ~state ~authorization target
+        let get ?(auth_headers = admin) ?headers target =
+          dispatch_get ?headers ~sw ~clock ~state ~auth_headers target
         in
         let with_attached machine f =
           let run ~detach =
@@ -560,7 +557,7 @@ let test_live_route () =
         in
         let live = "/api/v1/lane-addons/live?source_kind=msx_capture" in
         eject_if_loaded ();
-        let refused = get ~authorization:None live in
+        let refused = get ~auth_headers:[] live in
         check int "no credential is refused" 401 (status_of_response refused);
         with_attached Masc.Machine_lane.Msx (fun ~refresh ->
         let nothing = get live in
@@ -718,7 +715,7 @@ let test_live_route () =
              | Routes.Answered _ -> false);
           refresh ();
           check string "a press makes the old DOS since stale" "changed"
-            (string_member "state" (body_json (get (dos_live ^ since)))))))))))
+            (string_member "state" (body_json (get (dos_live ^ since))))))))))))
 
 (* Live asks for CanPlayMachine,
    so an invited Player watches the machine through it while every
@@ -726,60 +723,57 @@ let test_live_route () =
    both and keeps watching. *)
 let test_player_watches_live_and_reads_nothing_else () =
   with_dir "lane-live-player-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let token_for ~agent_name ~role =
-      match Auth.create_token base_path ~agent_name ~role with
-      | Ok (token, _) -> token
-      | Error err -> failf "create_token failed: %s" (Masc_domain.masc_error_to_string err)
-    in
-    let player = token_for ~agent_name:"invited-guest" ~role:Masc_domain.Player in
-    let worker = token_for ~agent_name:"hotseat-keeper" ~role:Masc_domain.Worker in
-    let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Fun.protect ~finally:(fun () -> Fs_compat.clear_fs (); Server_auth.clear_server_state ()) (fun () ->
-        let clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t) in
-        Eio.Time.with_timeout_exn clock 30. (fun () ->
-          Eio.Switch.run (fun sw ->
-            Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
-              ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-              Masc.Lane_addon_runtime.For_testing.reset ();
-              let config = Masc.Workspace.default_config base_path in
-              let get token target = dispatch_get ~sw ~clock ~state ~authorization:(Some token) target in
-              let status token target = status_of_response (get token target) in
-              let exercise machine ~detach =
-                let source_kind, tool_name = match machine with
-                  | Masc.Machine_lane.Msx -> "msx_capture", "masc_msx_screen"
-                  | Dos -> "dos_capture", "masc_dos_screen" in
-                let live = "/api/v1/lane-addons/live?source_kind=" ^ source_kind in
-                let rec await_observation () =
-                  match Masc.Lane_addon_runtime.observation_for_export ~config
-                    ~access:Sources.Unauthenticated ~name:tool_name with
-                  | Ok (Some observation) when not observation.refreshing -> ()
-                  | _ -> Eio.Time.sleep clock 0.001; await_observation () in
-                await_observation ();
-                let answer = get player live in
-                check int ("a player watches attached " ^ source_kind) 200 (status_of_response answer);
-                check string "attached empty worker reports no_machine" "no_machine"
-                  (string_member "state" (body_json answer));
-                check_live_activity machine (body_json answer);
-                check int ("a worker still watches " ^ source_kind) 200 (status worker live);
-                detach ();
-                check int "detached machine is unavailable to a permitted reader" 503 (status player live)
-              in
-              eject_if_loaded ();
-              dos_eject_if_loaded ();
-              List.iter (fun source_kind ->
-                check int "missing worker is unavailable, not an empty machine" 503
-                  (status player ("/api/v1/lane-addons/live?source_kind=" ^ source_kind)))
-                ["msx_capture"; "dos_capture"];
-              Machine_worker_fixture.with_msx ~clock ~sw ~base_path
-                (fun ~invoke:_ ~detach -> exercise Masc.Machine_lane.Msx ~detach);
-              Machine_worker_fixture.with_dos ~clock ~sw ~base_path
-                (fun ~invoke:_ ~detach -> exercise Masc.Machine_lane.Dos ~detach);
-              List.iter (fun target -> check int ("a player is refused " ^ target) 403 (status player target))
-                ["/api/v1/lane-addons"; "/api/v1/lane-addons/slice"; "/api/v1/lane-addons/actions"]))))))
+        Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+          let player =
+            Masc_test_rbac_fixture.player_credential_headers
+              (Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"invited-guest")
+          in
+          let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+          let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+          let clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t) in
+          Eio.Time.with_timeout_exn clock 30. (fun () ->
+            Eio.Switch.run (fun sw ->
+              Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+                ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+                Masc.Lane_addon_runtime.For_testing.reset ();
+                let config = Masc.Workspace.default_config base_path in
+                let get auth_headers target = dispatch_get ~sw ~clock ~state ~auth_headers target in
+                let status auth_headers target = status_of_response (get auth_headers target) in
+                let exercise machine ~detach =
+                  let source_kind, tool_name = match machine with
+                    | Masc.Machine_lane.Msx -> "msx_capture", "masc_msx_screen"
+                    | Dos -> "dos_capture", "masc_dos_screen" in
+                  let live = "/api/v1/lane-addons/live?source_kind=" ^ source_kind in
+                  let rec await_observation () =
+                    match Masc.Lane_addon_runtime.observation_for_export ~config
+                      ~access:Sources.Unauthenticated ~name:tool_name with
+                    | Ok (Some observation) when not observation.refreshing -> ()
+                    | _ -> Eio.Time.sleep clock 0.001; await_observation () in
+                  await_observation ();
+                  let answer = get player live in
+                  check int ("a player watches attached " ^ source_kind) 200 (status_of_response answer);
+                  check string "attached empty worker reports no_machine" "no_machine"
+                    (string_member "state" (body_json answer));
+                  check_live_activity machine (body_json answer);
+                  check int ("a worker still watches " ^ source_kind) 200 (status worker live);
+                  detach ();
+                  check int "detached machine is unavailable to a permitted reader" 503 (status player live)
+                in
+                eject_if_loaded ();
+                dos_eject_if_loaded ();
+                List.iter (fun source_kind ->
+                  check int "missing worker is unavailable, not an empty machine" 503
+                    (status player ("/api/v1/lane-addons/live?source_kind=" ^ source_kind)))
+                  ["msx_capture"; "dos_capture"];
+                Machine_worker_fixture.with_msx ~clock ~sw ~base_path
+                  (fun ~invoke:_ ~detach -> exercise Masc.Machine_lane.Msx ~detach);
+                Machine_worker_fixture.with_dos ~clock ~sw ~base_path
+                  (fun ~invoke:_ ~detach -> exercise Masc.Machine_lane.Dos ~detach);
+                List.iter (fun target -> check int ("a player is refused " ^ target) 403 (status player target))
+                  ["/api/v1/lane-addons"; "/api/v1/lane-addons/slice"; "/api/v1/lane-addons/actions"])))))))
 
 (* The play seat answers from the DOS worker's last observation, not from a
    worker RPC (#46416): an empty worker is no machine, a loaded program names
@@ -787,61 +781,61 @@ let test_player_watches_live_and_reads_nothing_else () =
    observes again. *)
 let test_seat_reads_the_last_dos_observation () =
   with_dir "play-seat-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let player = match Auth.create_token base_path ~agent_name:"invited-guest" ~role:Masc_domain.Player with
-      | Ok (token, _) -> token
-      | Error err -> failf "create_token failed: %s" (Masc_domain.masc_error_to_string err) in
-    let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     Eio_main.run (fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
       Fun.protect ~finally:(fun () -> Fs_compat.clear_fs (); Server_auth.clear_server_state ()) (fun () ->
-        let clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t) in
-        Eio.Time.with_timeout_exn clock 30. (fun () ->
-          Eio.Switch.run (fun sw ->
-            Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
-              ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-              Masc.Lane_addon_runtime.For_testing.reset ();
-              let config = Masc.Workspace.default_config base_path in
-              let seat () = dispatch_get ~sw ~clock ~state ~authorization:(Some player)
-                ~add_routes:(fun ~sw:_ ~clock:_ router -> Server_routes_http_routes_play_page.add_routes router)
-                "/api/v1/play/seat" in
-              let snapshot () = Masc.Lane_addon_runtime.observation_for_export ~config
-                ~access:Sources.Unauthenticated ~name:"masc_dos_screen" in
-              let rec await_observed previous = match snapshot () with
-                | Ok (Some observation) when observation.observation_seq > previous && not observation.refreshing -> ()
-                | _ -> Eio.Time.sleep clock 0.001; await_observed previous in
-              let refresh () =
-                let previous = match snapshot () with Ok (Some observation) -> observation.observation_seq | _ -> 0 in
-                let exports = (Masc.Lane_addon_runtime.tool_export_snapshot ~config
-                    ~access:Sources.Unauthenticated ~reserved:[]).exports in
-                let export = List.find (fun (export : Masc.Lane_addon_tool_export.t) ->
-                  export.tool.name = "masc_dos_screen") exports in
-                (match Masc.Lane_addon_runtime.dispatch ~config ~access:Sources.Operator_configuration
-                  ~operation:Masc.Lane_addon_runtime.Observe (`Assoc ["instance_id", `String export.instance_id]) with
-                 | Ok _ -> () | Error error -> fail (Masc.Lane_addon_runtime.error_to_string error));
-                await_observed previous in
-              dos_eject_if_loaded ();
-              check int "a missing DOS worker is unavailable" 503 (status_of_response (seat ()));
-              Machine_worker_fixture.with_dos ~clock ~sw ~base_path (fun ~invoke:_ ~detach ->
-                await_observed 0;
-                let empty = body_json (seat ()) in
-                check bool "an empty worker is no machine" true (member "machine" empty = Some (`Bool false));
-                with_dos (fun ~dir ->
-                  dos_ok "load" (dos_load ~dir hello_com);
-                  refresh ();
-                  let loaded = body_json (seat ()) in
-                  check bool "a loaded program is a machine" true (member "machine" loaded = Some (`Bool true));
-                  check bool "a loaded program names its saves" true
-                    (match member "saves_name" loaded with Some (`String _) -> true | _ -> false);
-                  check bool "the loader holds the controller" true (member "controller" loaded = Some (`String who));
-                  dos_ok "pass" (Dos_lane.pass ~who ~to_:None ~announce:ignore);
-                  check bool "the seat answers the last observation until the worker observes again" true
-                    (member "controller" (body_json (seat ())) = Some (`String who));
-                  refresh ();
-                  check bool "a released controller shows once observed" true
-                    (member "controller" (body_json (seat ())) = Some `Null));
-                detach ())))))))
+        Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+          let player =
+            Masc_test_rbac_fixture.player_credential_headers
+              (Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"invited-guest")
+          in
+          let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+          let clock = (Eio.Stdenv.clock env :> float Eio.Time.clock_ty Eio.Resource.t) in
+          Eio.Time.with_timeout_exn clock 30. (fun () ->
+            Eio.Switch.run (fun sw ->
+              Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
+                ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
+                Masc.Lane_addon_runtime.For_testing.reset ();
+                let config = Masc.Workspace.default_config base_path in
+                let seat () = dispatch_get ~sw ~clock ~state ~auth_headers:player
+                  ~add_routes:(fun ~sw:_ ~clock:_ router -> Server_routes_http_routes_play_page.add_routes router)
+                  "/api/v1/play/seat" in
+                let snapshot () = Masc.Lane_addon_runtime.observation_for_export ~config
+                  ~access:Sources.Unauthenticated ~name:"masc_dos_screen" in
+                let rec await_observed previous = match snapshot () with
+                  | Ok (Some observation) when observation.observation_seq > previous && not observation.refreshing -> ()
+                  | _ -> Eio.Time.sleep clock 0.001; await_observed previous in
+                let refresh () =
+                  let previous = match snapshot () with Ok (Some observation) -> observation.observation_seq | _ -> 0 in
+                  let exports = (Masc.Lane_addon_runtime.tool_export_snapshot ~config
+                      ~access:Sources.Unauthenticated ~reserved:[]).exports in
+                  let export = List.find (fun (export : Masc.Lane_addon_tool_export.t) ->
+                    export.tool.name = "masc_dos_screen") exports in
+                  (match Masc.Lane_addon_runtime.dispatch ~config ~access:Sources.Operator_configuration
+                    ~operation:Masc.Lane_addon_runtime.Observe (`Assoc ["instance_id", `String export.instance_id]) with
+                   | Ok _ -> () | Error error -> fail (Masc.Lane_addon_runtime.error_to_string error));
+                  await_observed previous in
+                dos_eject_if_loaded ();
+                check int "a missing DOS worker is unavailable" 503 (status_of_response (seat ()));
+                Machine_worker_fixture.with_dos ~clock ~sw ~base_path (fun ~invoke:_ ~detach ->
+                  await_observed 0;
+                  let empty = body_json (seat ()) in
+                  check bool "an empty worker is no machine" true (member "machine" empty = Some (`Bool false));
+                  with_dos (fun ~dir ->
+                    dos_ok "load" (dos_load ~dir hello_com);
+                    refresh ();
+                    let loaded = body_json (seat ()) in
+                    check bool "a loaded program is a machine" true (member "machine" loaded = Some (`Bool true));
+                    check bool "a loaded program names its saves" true
+                      (match member "saves_name" loaded with Some (`String _) -> true | _ -> false);
+                    check bool "the loader holds the controller" true (member "controller" loaded = Some (`String who));
+                    dos_ok "pass" (Dos_lane.pass ~who ~to_:None ~announce:ignore);
+                    check bool "the seat answers the last observation until the worker observes again" true
+                      (member "controller" (body_json (seat ())) = Some (`String who));
+                    refresh ();
+                    check bool "a released controller shows once observed" true
+                      (member "controller" (body_json (seat ())) = Some `Null));
+                  detach ()))))))))
 
 let test_the_machine_stream_is_passive () =
   with_dir "machine-stream-" (fun base_path ->
@@ -849,18 +843,35 @@ let test_the_machine_stream_is_passive () =
     Fun.protect ~finally:(fun () ->
       Runtime.For_testing.restore previous_runtime;
       Fs_compat.clear_fs ()) @@ fun () ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let token name role =
-      match Auth.create_token base_path ~agent_name:name ~role with
-      | Ok (bearer, _) -> bearer
-      | Error err -> fail (Masc_domain.masc_error_to_string err) in
-    let player = token "viewer" Masc_domain.Player
-    and operator = token "operator" Masc_domain.Admin
-    and reader = token "reader" Masc_domain.Reader in
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
     let config = Masc.Workspace.default_config base_path in
     Eio_main.run (fun env ->
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+      let player_cred = Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"viewer" in
+      let player = Masc_test_rbac_fixture.player_credential_headers player_cred
+      and operator = Masc_test_rbac_fixture.admin_headers fx
+      and read_only_pat =
+        let scope =
+          { Authz_types.Authorization_scope.runtimes = Authz_types.Runtime_scope.all
+          ; channels =
+              Authz_types.Channel_scope.only
+                (Authz_types.Channel.Set.singleton Authz_types.Channel.Direct)
+          ; allowed_effects =
+              Authz_types.Effect_scope.only
+                (Authz_types.Effect.Set.singleton Authz_types.Effect.Read_state)
+          }
+        in
+        match
+          Authz_pat.issue
+            fx.zone
+            ~user_id:fx.worker_user_id
+            ~draw:(fun () -> "pat-machine-stream-readonly")
+            ~scope
+            ~expires_at_ms:(Some (fx.now_ms () + (60 * 60 * 1000)))
+        with
+        | Ok pat -> Masc_test_rbac_fixture.pat_headers pat
+        | Error err -> fail (Authz_pat.error_to_string err)
+      in
       let clock = Eio.Stdenv.clock env in
       Masc_test_deps.init_eio_clock env;
       Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -887,21 +898,22 @@ enabled = true
               Masc.Lane_addon_runtime.For_testing.reset ();
               let add_routes = Server_routes_http_routes_machine_stream.add_routes in
               let target = "/api/v1/machines/stream?machine=msx" in
-              let get ?headers authorization path =
-                dispatch_get ?headers ~add_routes ~sw ~clock ~state ~authorization path
+              let get ?headers auth_headers path =
+                dispatch_get ?headers ~add_routes ~sw ~clock ~state ~auth_headers path
                 |> status_of_response in
-              check int "a bearer is required" 401 (get None target);
-              check int "an unrelated Reader role is refused" 403 (get (Some reader) target);
+              check int "a credential is required" 401 (get [] target);
+              check int "a read-only PAT lacking play permission is refused" 403
+                (get read_only_pat target);
               check int "the source cannot be ambiguous" 400
-                (get (Some operator) (target ^ "&machine=dos"));
+                (get operator (target ^ "&machine=dos"));
               check int "presence parameters are refused" 400
-                (get (Some operator) (target ^ "&client_id=observer"));
+                (get operator (target ^ "&client_id=observer"));
               let owner_header = Sse_wire.instance_header in
               check int "a retired observer instance is refused" 409
-                (get ~headers:[owner_header, "other-workspace"] (Some operator) target);
+                (get ~headers:[owner_header, "other-workspace"] operator target);
               check int "an ambiguous observer instance is refused" 400
                 (get ~headers:[owner_header, "first"; owner_header, "second"]
-                   (Some operator) target);
+                   operator target);
               let router = add_routes ~sw ~clock (Masc.Http_server_eio.Router.create ()) in
               let authority = loopback_request_authority () in
               let socket = Eio.Net.listen ~sw ~backlog:8 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
@@ -915,14 +927,14 @@ enabled = true
                       Masc.Http_server_eio.Router.dispatch router request
                         (Masc.Http_reqd.of_gluten wrapped)));
                 `Stop_daemon);
-              let subscribe ?expected_instance ~client_sw bearer =
+              let subscribe ?expected_instance ~client_sw auth_headers =
                 let events = Eio.Stream.create max_int in
                 let head, respond = Eio.Promise.create () in
                 let decoder = Sse_wire.create_decoder () in
                 let url = Printf.sprintf "http://127.0.0.1:%d%s" port target in
                 let result = Eio.Fiber.fork_promise ~sw:client_sw (fun () ->
                   Masc_http_client.get_stream ~clock ~idle_timeout_sec:5. ~url
-                    ~headers:(["Authorization", "Bearer " ^ bearer; "Accept", "text/event-stream"]
+                    ~headers:(auth_headers @ ["Accept", "text/event-stream"]
                       @ Option.to_list (Option.map (fun instance -> owner_header, instance) expected_instance))
                     ~on_response:(fun ~status ~headers -> Eio.Promise.resolve respond (status, headers))
                     ~on_chunk:(fun chunk ->
@@ -1001,7 +1013,14 @@ enabled = true
                               (int_member "change_count" moved > before);
                             check bool "the other viewer receives the same update" true
                               (frame_identity (await_frame player_next) = frame_identity moved);
-                            Auth.delete_credential base_path "viewer";
+                            (match
+                               Authz_player_credential.revoke
+                                 fx.zone
+                                 ~author:Authz_records.Author.Local_operator
+                                 (Authz_credential_token.Player_credential.id player_cred)
+                             with
+                             | Ok () -> ()
+                             | Error err -> fail (Authz_player_credential.error_to_string err));
                             Masc.Workspace_dataset_event.announce Masc.Workspace_dataset_event.Play_seats;
                             ignore (expect_event player_next "unavailable" : Yojson.Safe.t);
                             expect_eof player_finished;
@@ -1016,7 +1035,7 @@ enabled = true
                             ignore (expect_event operator_next "unavailable" : Yojson.Safe.t);
                             expect_eof operator_finished;
                             check int "the retired stream cannot resume in the replacement workspace" 409
-                              (get ~headers:[owner_header, operator_instance] (Some operator) target))))))))))))
+                              (get ~headers:[owner_header, operator_instance] operator target)))))))))))))
 
 let () =
   run "lane addon live route"

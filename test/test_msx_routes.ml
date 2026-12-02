@@ -810,64 +810,69 @@ let loopback_request_authority () =
   | Error `Malformed -> fail "failed to construct loopback request authority"
 ;;
 
-let dispatch_request ~method_ ~path ~state ~authorization ~body =
+let dispatch_request ~method_ ~path ~state ?(headers = []) ~body () =
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
     let router = Route.add_routes (Masc.Http_server_eio.Router.create ()) in
     Server_auth.publish_server_state state;
-    let response_buf = Buffer.create 1024 in
-    let conn =
-      Httpun.Server_connection.create (fun reqd ->
-        Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
-    in
-    let request_str =
-      Printf.sprintf
-        "%s %s HTTP/1.1\r\n\
-         Host: 127.0.0.1:8935\r\n\
-         Origin: http://127.0.0.1:8935\r\n\
-         %sContent-Type: application/json\r\n\
-         Content-Length: %d\r\n\
-         \r\n\
-         %s"
-        method_ path
-        (match authorization with
-         | Some token -> Printf.sprintf "Authorization: Bearer %s\r\n" token
-         | None -> "")
-        (String.length body)
-        body
-    in
-    let bytes =
-      Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str
-    in
-    ignore
-      (Httpun.Server_connection.read_eof
-         conn
-         bytes
-         ~off:0
-         ~len:(Bigstringaf.length bytes));
-    let rec flush () =
-      match Httpun.Server_connection.next_write_operation conn with
-      | `Write iovecs ->
-        let written =
-          List.fold_left
-            (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
-               Buffer.add_string
-                 response_buf
-                 (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-               total + iov.len)
-            0
-            iovecs
-        in
-        Httpun.Server_connection.report_write_result conn (`Ok written);
-        flush ()
-      | `Yield | `Close _ -> ()
-    in
-    flush ();
-    Server_auth.clear_server_state ();
-    Buffer.contents response_buf)
+    Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
+      let response_buf = Buffer.create 1024 in
+      let conn =
+        Httpun.Server_connection.create (fun reqd ->
+          Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
+      in
+      let has_origin =
+        List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) "origin") headers
+      in
+      let origin_header = if has_origin then "" else "Origin: http://127.0.0.1:8935\r\n" in
+      let extra_headers =
+        String.concat "" (List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers)
+      in
+      let request_str =
+        Printf.sprintf
+          "%s %s HTTP/1.1\r\n\
+           Host: 127.0.0.1:8935\r\n\
+           %s%sContent-Type: application/json\r\n\
+           Content-Length: %d\r\n\
+           \r\n\
+           %s"
+          method_ path
+          origin_header
+          extra_headers
+          (String.length body)
+          body
+      in
+      let bytes =
+        Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str
+      in
+      ignore
+        (Httpun.Server_connection.read_eof
+           conn
+           bytes
+           ~off:0
+           ~len:(Bigstringaf.length bytes));
+      let rec flush () =
+        match Httpun.Server_connection.next_write_operation conn with
+        | `Write iovecs ->
+          let written =
+            List.fold_left
+              (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+                 Buffer.add_string
+                   response_buf
+                   (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+                 total + iov.len)
+              0
+              iovecs
+          in
+          Httpun.Server_connection.report_write_result conn (`Ok written);
+          flush ()
+        | `Yield | `Close _ -> ()
+      in
+      flush ();
+      Buffer.contents response_buf))
 ;;
 
-let dispatch_press ~state ~authorization ~body =
-  dispatch_request ~method_:"POST" ~path:"/api/v1/msx/press" ~state ~authorization ~body
+let dispatch_press ~state ?(headers = []) ~body () =
+  dispatch_request ~method_:"POST" ~path:"/api/v1/msx/press" ~state ~headers ~body ()
 
 let status_of_response response =
   match String.split_on_char ' ' response with
@@ -913,13 +918,9 @@ let test_activity_read_and_route_refusals () =
 
 let test_activity_route_read_authority () =
   with_tick_machine (fun () ->
-    let previous = Sys.getenv_opt "MASC_HTTP_AUTH_STRICT" in
     Fun.protect ~finally:(fun () ->
       Masc.Server_startup_state.reset ();
-      Server_auth.clear_server_state ();
-      match previous with Some value -> Unix.putenv "MASC_HTTP_AUTH_STRICT" value
-        | None -> Unix.unsetenv "MASC_HTTP_AUTH_STRICT") (fun () ->
-      Unix.putenv "MASC_HTTP_AUTH_STRICT" "true";
+      Server_auth.clear_server_state ()) (fun () ->
       with_attached_worker (fun ~config ~env:_ ~sw:_ ->
         let base_path = config.Masc.Workspace.base_path in
         let runtime_path = Filename.concat base_path "runtime.toml" in
@@ -928,79 +929,74 @@ let test_activity_route_read_authority () =
           output_string channel (original ^ "\n[machines.msx]\nenabled = false\n"));
         (match Runtime.init_default ~config_path:runtime_path with
          | Ok () -> () | Error detail -> fail detail);
-        Auth.save_auth_config base_path {Masc_domain.default_auth_config with enabled=true;require_token=true};
-        let token = match Auth.create_token base_path ~agent_name:"machine-reader" ~role:Masc_domain.Worker with
-          | Ok (token,_) -> token | Error error -> fail (Masc_domain.masc_error_to_string error) in
-        let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-        Masc.Server_startup_state.mark_state_ready () |> Result.get_ok;
-        let before = current_frame_number () in
-        let get authorization = dispatch_request ~method_:"GET" ~path:"/api/v1/msx/activity" ~state ~authorization ~body:"" in
-        check int "strict read requires credentials" 401 (status_of_response (get None));
-        let response = get (Some token) in
-        check int "reader can observe off activity" 200 (status_of_response response);
-        let body = match Astring.String.cut ~sep:"\r\n\r\n" response with
-          | Some (_, body) -> Yojson.Safe.from_string body
-          | None -> fail "HTTP response omitted body" in
-        check bool "authorized read returns host Off configuration" true
-          (member "activity" body = Some (`String "off"));
-        check int "activity GET does not advance machine" before (current_frame_number ());
-        check int "activity endpoint has no write handler" 405
-          (status_of_response (dispatch_request ~method_:"POST" ~path:"/api/v1/msx/activity" ~state ~authorization:(Some token) ~body:"{}")))))
+        Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+          let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+          let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+          let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+          Masc.Server_startup_state.mark_state_ready () |> Result.get_ok;
+          let before = current_frame_number () in
+          let get headers =
+            dispatch_request ~method_:"GET" ~path:"/api/v1/msx/activity" ~state ~headers ~body:"" ()
+          in
+          check int "multi-account read requires credentials" 401 (status_of_response (get []));
+          check int "player cannot read workspace activity" 403 (status_of_response (get player));
+          let response = get worker in
+          check int "reader can observe off activity" 200 (status_of_response response);
+          let body = match Astring.String.cut ~sep:"\r\n\r\n" response with
+            | Some (_, body) -> Yojson.Safe.from_string body
+            | None -> fail "HTTP response omitted body" in
+          check bool "authorized read returns host Off configuration" true
+            (member "activity" body = Some (`String "off"));
+          check int "activity GET does not advance machine" before (current_frame_number ());
+          check int "activity endpoint has no write handler" 405
+            (status_of_response
+               (dispatch_request ~method_:"POST" ~path:"/api/v1/msx/activity" ~state ~headers:worker ~body:"{}" ()))))))
 
 let test_press_route_names_the_resolved_actor () =
   with_tick_machine (fun () ->
     with_attached_worker (fun ~config ~env:_ ~sw:_ ->
       let base_path = config.Masc.Workspace.base_path in
-        Auth.save_auth_config
-          base_path
-          { Masc_domain.default_auth_config with enabled = true; require_token = true };
-        let token =
-          match
-            Auth.create_token
-              base_path
-              ~agent_name:"tui-presser"
-              ~role:Masc_domain.Admin
-          with
-          | Ok (token, _) -> token
-          | Error err ->
-            failf "create_token failed: %s" (Masc_domain.masc_error_to_string err)
-        in
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+        let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+        let worker_actor = Masc_test_rbac_fixture.worker_actor fx in
         let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-          let before = current_frame_number () in
-          let refused =
-            dispatch_press
-              ~state
-              ~authorization:None
-              ~body:{|{"keys":["space"]}|}
-          in
-          check int "no credential is refused" 401 (status_of_response refused);
-          check bool "a refused press reaches no ledger" true (ledger_whos () = []);
-          check
-            int
-            "a refused press advances nothing"
-            before
-            (current_frame_number ());
-          let accepted =
-            dispatch_press
-              ~state
-              ~authorization:(Some token)
-              ~body:{|{"keys":["space"]}|}
-          in
-          check
-            int
-            "a bearer press without x-masc-agent succeeds"
-            200
-            (status_of_response accepted);
-          check
-            bool
-            "the ledger names the token's agent, not a literal"
-            true
-            (List.mem "tui-presser" (ledger_whos ()));
-          check
-            bool
-            "no edge is attributed to \"operator\""
-            false
-            (List.mem "operator" (ledger_whos ()))))
+        let before = current_frame_number () in
+        let refused =
+          dispatch_press
+            ~state
+            ~headers:[]
+            ~body:{|{"keys":["space"]}|}
+            ()
+        in
+        check int "no credential is refused" 401 (status_of_response refused);
+        check bool "a refused press reaches no ledger" true (ledger_whos () = []);
+        check
+          int
+          "a refused press advances nothing"
+          before
+          (current_frame_number ());
+        let accepted =
+          dispatch_press
+            ~state
+            ~headers:worker
+            ~body:{|{"keys":["space"]}|}
+            ()
+        in
+        check
+          int
+          "a bearer press without x-masc-agent succeeds"
+          200
+          (status_of_response accepted);
+        check
+          bool
+          "the ledger names the resolved principal, not a literal"
+          true
+          (List.mem worker_actor (ledger_whos ()));
+        check
+          bool
+          "no edge is attributed to \"operator\""
+          false
+          (List.mem "operator" (ledger_whos ())))))
 ;;
 
 let test_msx_routes_bind_workspace_before_effects () =
@@ -1011,80 +1007,101 @@ let test_msx_routes_bind_workspace_before_effects () =
       Fun.protect ~finally:(fun () -> remove_tree base_a) (fun () ->
         let config_a = Masc.Workspace.default_config base_a in
         Fs_compat.mkdir_p (Masc.Workspace.masc_dir config_a);
-        Auth.save_auth_config base_b
-          { Masc_domain.default_auth_config with enabled = true; require_token = true };
-        let token = match Auth.create_token base_b ~agent_name:"bound-tui" ~role:Masc_domain.Admin with
-          | Ok (token, _) -> token
-          | Error error -> fail (Masc_domain.masc_error_to_string error) in
-        let state = Masc.Mcp_server.For_testing.create_state ~base_path:base_b in
-        let config_b = Masc.Mcp_server.workspace_config state in
-        let expected config = `Assoc
-          ["base_path", `String (Unix.realpath config.Masc.Workspace.base_path);
-           "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))] in
-        let mutations =
-          ["press", ["keys", `List [`String "space"]];
-           "load", ["cart", `String "game.rom"];
-           "save", ["slot", `String "quick"];
-           "restore", ["slot", `String "quick"];
-           "disk", ["disk", `String "game.dsk"];
-           "tick", ["frames", `Int 1; "pixel_response", `String "retained"]] in
-        let pool = Eio.Executor_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
-        Executor_pool_ref.For_testing.with_pool pool (fun () ->
-          let before_frame = current_frame_number () in
-          let before_ledger = Lane.ledger () in
-          let before_publication = Lane.current_publication () in
-          let assert_no_effect () =
-            check int "refusal never advances B machine" before_frame (current_frame_number ());
-            check bool "refusal never writes key ledger" true (Lane.ledger () = before_ledger);
-            check bool "refusal preserves machine publication" true (Lane.current_publication () = before_publication);
-            check bool "refusal creates no B MSX storage" false
-              (Sys.file_exists (Filename.concat (Masc.Workspace.masc_dir config_b) "msx")) in
-          List.iter (fun (route, fields) ->
-            let post bindings = dispatch_request ~method_:"POST" ~path:("/api/v1/msx/" ^ route)
-              ~state ~authorization:(Some token)
-              ~body:(Yojson.Safe.to_string (`Assoc (bindings @ fields))) in
-            (* The client observed A, but the request is handled by B. *)
-            check int (route ^ " rejects captured A workspace") 409
-              (status_of_response (post ["expected_workspace", expected config_a]));
+        Masc_test_rbac_fixture.with_fixture ~base_path:base_b (fun fx ->
+          let admin_post =
+            Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+          in
+          let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+          let worker_pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+          let admin_actor = Masc_test_rbac_fixture.admin_actor fx in
+          let state = Masc.Mcp_server.For_testing.create_state ~base_path:base_b in
+          let config_b = Masc.Mcp_server.workspace_config state in
+          let expected config = `Assoc
+            ["base_path", `String (Unix.realpath config.Masc.Workspace.base_path);
+             "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config))] in
+          let mutations =
+            ["press", ["keys", `List [`String "space"]];
+             "load", ["cart", `String "game.rom"];
+             "save", ["slot", `String "quick"];
+             "restore", ["slot", `String "quick"];
+             "disk", ["disk", `String "game.dsk"];
+             "tick", ["frames", `Int 1; "pixel_response", `String "retained"]] in
+          let admin_only_routes =
+            [ "load", ["cart", `String "game.rom"]
+            ; "save", ["slot", `String "quick"]
+            ; "restore", ["slot", `String "quick"]
+            ; "disk", ["disk", `String "game.dsk"]
+            ]
+          in
+          let pool = Eio.Executor_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+          Executor_pool_ref.For_testing.with_pool pool (fun () ->
+            let before_frame = current_frame_number () in
+            let before_ledger = Lane.ledger () in
+            let before_publication = Lane.current_publication () in
+            let assert_no_effect () =
+              check int "refusal never advances B machine" before_frame (current_frame_number ());
+              check bool "refusal never writes key ledger" true (Lane.ledger () = before_ledger);
+              check bool "refusal preserves machine publication" true (Lane.current_publication () = before_publication);
+              check bool "refusal creates no B MSX storage" false
+                (Sys.file_exists (Filename.concat (Masc.Workspace.masc_dir config_b) "msx")) in
+            List.iter (fun (route, fields) ->
+              let body = Yojson.Safe.to_string (`Assoc (("expected_workspace", expected config_b) :: fields)) in
+              check int (route ^ " rejects anonymous caller") 401
+                (status_of_response (dispatch_request ~method_:"POST" ~path:("/api/v1/msx/" ^ route)
+                  ~state ~headers:[] ~body ()));
+              check int (route ^ " rejects worker PAT") 403
+                (status_of_response (dispatch_request ~method_:"POST" ~path:("/api/v1/msx/" ^ route)
+                  ~state ~headers:worker_pat ~body ()));
+              check int (route ^ " rejects admin PAT") 403
+                (status_of_response (dispatch_request ~method_:"POST" ~path:("/api/v1/msx/" ^ route)
+                  ~state ~headers:admin_pat ~body ()));
+              assert_no_effect ()) admin_only_routes;
+            List.iter (fun (route, fields) ->
+              let post bindings = dispatch_request ~method_:"POST" ~path:("/api/v1/msx/" ^ route)
+                ~state ~headers:admin_post
+                ~body:(Yojson.Safe.to_string (`Assoc (bindings @ fields))) () in
+              (* The client observed A, but the request is handled by B. *)
+              check int (route ^ " rejects captured A workspace") 409
+                (status_of_response (post ["expected_workspace", expected config_a]));
+              assert_no_effect ();
+              let wrong_root = `Assoc ["base_path", `String (Unix.realpath base_b);
+                "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config_a))] in
+              check int (route ^ " binds both workspace coordinates") 409
+                (status_of_response (post ["expected_workspace", wrong_root]));
+              assert_no_effect ();
+              check int (route ^ " rejects malformed binding") 400
+                (status_of_response (post ["expected_workspace", `Null]));
+              check int (route ^ " rejects duplicate binding") 400
+                (status_of_response (post ["expected_workspace", expected config_b;
+                  "expected_workspace", expected config_b]));
+              assert_no_effect ()) mutations;
+            (* The terminal tells a changed workspace from an activity refusal by
+               this body; a malformed binding is a 400 that names no code. *)
+            let bound_tick expected_workspace = Route.tick_response ~config:config_b
+              ~body:(Yojson.Safe.to_string (`Assoc ["expected_workspace", expected_workspace])) in
+            let refusal_of (status, body) =
+              status, Result.get_ok (Msx_wire.decode body) in
+            check bool "a failed precondition names its code beside the message" true
+              (refusal_of (bound_tick (expected config_a))
+               = (`Conflict, {Msx_wire.code = Some Msx_wire.Workspace_precondition_failed;
+                    message = Some "workspace precondition failed"}));
+            check bool "a malformed binding names no code" true
+              (refusal_of (bound_tick `Null)
+               = (`Bad_request, {Msx_wire.code = None;
+                    message = Some "invalid expected_workspace precondition"}));
             assert_no_effect ();
-            let wrong_root = `Assoc ["base_path", `String (Unix.realpath base_b);
-              "masc_root", `String (Unix.realpath (Masc.Workspace.masc_dir config_a))] in
-            check int (route ^ " binds both workspace coordinates") 409
-              (status_of_response (post ["expected_workspace", wrong_root]));
-            assert_no_effect ();
-            check int (route ^ " rejects malformed binding") 400
-              (status_of_response (post ["expected_workspace", `Null]));
-            check int (route ^ " rejects duplicate binding") 400
-              (status_of_response (post ["expected_workspace", expected config_b;
-                "expected_workspace", expected config_b]));
-            assert_no_effect ()) mutations;
-          (* The terminal tells a changed workspace from an activity refusal by
-             this body; a malformed binding is a 400 that names no code. *)
-          let bound_tick expected_workspace = Route.tick_response ~config:config_b
-            ~body:(Yojson.Safe.to_string (`Assoc ["expected_workspace", expected_workspace])) in
-          let refusal_of (status, body) =
-            status, Result.get_ok (Msx_wire.decode body) in
-          check bool "a failed precondition names its code beside the message" true
-            (refusal_of (bound_tick (expected config_a))
-             = (`Conflict, {Msx_wire.code = Some Msx_wire.Workspace_precondition_failed;
-                  message = Some "workspace precondition failed"}));
-          check bool "a malformed binding names no code" true
-            (refusal_of (bound_tick `Null)
-             = (`Bad_request, {Msx_wire.code = None;
-                  message = Some "invalid expected_workspace precondition"}));
-          assert_no_effect ();
-          let accepted = dispatch_press ~state ~authorization:(Some token)
-            ~body:(Yojson.Safe.to_string (`Assoc
-              ["expected_workspace", expected config_b; "keys", `List [`String "space"]])) in
-          check int "matching binding admits actor press" 200 (status_of_response accepted);
-          check bool "matching write names admitted actor" true (List.mem "bound-tui" (ledger_whos ()));
-          let before_tick = current_frame_number () in
-          let status, response = Route.tick_response ~config:config_b
-            ~body:(Yojson.Safe.to_string (`Assoc
-              ["expected_workspace", expected config_b; "frames", `Int 1;
-               "pixel_response", `String "retained"])) in
-          check bool "validated envelope is removed before strict tick decoder" true (status = `OK);
-          check int "matching bound tick advances once" (before_tick + 1) (frame_number response)))))
+            let accepted = dispatch_press ~state ~headers:admin_post
+              ~body:(Yojson.Safe.to_string (`Assoc
+                ["expected_workspace", expected config_b; "keys", `List [`String "space"]])) () in
+            check int "matching binding admits actor press" 200 (status_of_response accepted);
+            check bool "matching write names admitted actor" true (List.mem admin_actor (ledger_whos ()));
+            let before_tick = current_frame_number () in
+            let status, response = Route.tick_response ~config:config_b
+              ~body:(Yojson.Safe.to_string (`Assoc
+                ["expected_workspace", expected config_b; "frames", `Int 1;
+                 "pixel_response", `String "retained"])) in
+            check bool "validated envelope is removed before strict tick decoder" true (status = `OK);
+            check int "matching bound tick advances once" (before_tick + 1) (frame_number response))))))
 ;;
 let test_encoded_pixel_snapshot () =
   let base_path = Filename.temp_dir "msx-encoded-frame-" "" in

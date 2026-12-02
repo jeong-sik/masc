@@ -310,70 +310,72 @@ let loopback_request_authority () =
   | Ok authority -> authority
   | Error `Malformed -> Alcotest.fail "failed to construct loopback request authority"
 
-let create_token_exn base_path ~agent_name ~role =
-  match Auth.create_token base_path ~agent_name ~role with
-  | Ok token_info -> token_info
-  | Error msg -> Alcotest.failf "create_token failed: %s" (Masc_domain.masc_error_to_string msg)
-
 let with_temp_base_path f =
   with_temp_dir (fun dir ->
-    let auth_config =
-      { Masc_domain.default_auth_config with enabled = true; require_token = true }
-    in
-    Auth.save_auth_config dir auth_config;
-    let token, _cred =
-      create_token_exn dir ~agent_name:"gate-admin" ~role:Masc_domain.Admin
-    in
-    let state = Mcp_server.For_testing.create_state ~base_path:dir in
-    f dir state token)
+    Eio_main.run (fun env ->
+      Masc_test_rbac_fixture.with_fixture ~base_path:dir (fun fx ->
+        let state = Mcp_server.For_testing.create_state ~base_path:dir in
+        f env dir state fx)))
 
-let dispatch_gate_route ~sw ~clock state token target_path =
+let dispatch_gate_route ?(meth = "GET") ?(body = "") ~sw ~clock state ~headers target_path =
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
     let router = Routes.add_routes ~sw ~clock (Http_server_eio.Router.create ()) in
     Server_auth.publish_server_state state;
-    let response_buf = Buffer.create 1024 in
-    let conn =
-      Httpun.Server_connection.create (fun reqd ->
-        Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
-    in
-    let request_str =
-      Printf.sprintf
-        "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: http://127.0.0.1:8935\r\nAuthorization: Bearer %s\r\n\r\n"
-        target_path token
-    in
-    let bytes =
-      Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str
-    in
-    let rec feed off =
-      let remaining = Bigstringaf.length bytes - off in
-      if remaining > 0 then (
-        let consumed =
-          Httpun.Server_connection.read conn bytes ~off ~len:remaining
-        in
-        if consumed <= 0 then Alcotest.fail "httpun test feed made no progress";
-        feed (off + consumed))
-    in
-    feed 0;
-    let rec flush () =
-      match Httpun.Server_connection.next_write_operation conn with
-      | `Write iovecs ->
-          List.iter
-            (fun (iov : Bigstringaf.t Httpun.IOVec.t) ->
-               Buffer.add_string response_buf
-                 (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len))
-            iovecs;
-          let written =
-            List.fold_left
-              (fun total (iov : Bigstringaf.t Httpun.IOVec.t) -> total + iov.len)
-              0 iovecs
+    Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
+      let response_buf = Buffer.create 1024 in
+      let conn =
+        Httpun.Server_connection.create (fun reqd ->
+          Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
+      in
+      let has_origin =
+        List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) "origin") headers
+      in
+      let origin_header = if has_origin then "" else "Origin: http://127.0.0.1:8935\r\n" in
+      let content_headers =
+        if meth <> "GET" || String.length body > 0
+        then Printf.sprintf "Content-Type: application/json\r\nContent-Length: %d\r\n" (String.length body)
+        else ""
+      in
+      let extra_headers =
+        String.concat "" (List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers)
+      in
+      let request_str =
+        Printf.sprintf
+          "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%s%s%s\r\n%s"
+          meth target_path origin_header extra_headers content_headers body
+      in
+      let bytes =
+        Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str
+      in
+      let rec feed off =
+        let remaining = Bigstringaf.length bytes - off in
+        if remaining > 0 then (
+          let consumed =
+            Httpun.Server_connection.read conn bytes ~off ~len:remaining
           in
-          Httpun.Server_connection.report_write_result conn (`Ok written);
-          flush ()
-      | `Yield | `Close _ -> ()
-    in
-    flush ();
-    Server_auth.clear_server_state ();
-    Buffer.contents response_buf)
+          if consumed <= 0 then Alcotest.fail "httpun test feed made no progress";
+          feed (off + consumed))
+      in
+      feed 0;
+      let rec flush () =
+        match Httpun.Server_connection.next_write_operation conn with
+        | `Write iovecs ->
+            List.iter
+              (fun (iov : Bigstringaf.t Httpun.IOVec.t) ->
+                 Buffer.add_string response_buf
+                   (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len))
+              iovecs;
+            let written =
+              List.fold_left
+                (fun total (iov : Bigstringaf.t Httpun.IOVec.t) -> total + iov.len)
+                0 iovecs
+            in
+            Httpun.Server_connection.report_write_result conn (`Ok written);
+            flush ()
+        | `Yield | `Close _ -> ()
+      in
+      flush ();
+      Buffer.contents response_buf))
 
 let parse_http_response response_str =
   let lines = String.split_on_char '\n' response_str in
@@ -396,43 +398,43 @@ let parse_http_response response_str =
   (status_code, json)
 
 let test_keeper_status_http_400_missing_name () =
-  with_temp_base_path (fun dir state token ->
+  with_temp_base_path (fun env dir state fx ->
     Printf.printf "TEST DIR: %s, CONFIG BASE PATH: %s\n%!" dir (Mcp_server.workspace_config state).Workspace.base_path;
-    Eio_main.run (fun env ->
-      let clock = Eio.Stdenv.clock env in
-      Eio.Switch.run (fun sw ->
-        let response = dispatch_gate_route ~sw ~clock state token "/api/v1/gate/keeper-status" in
-                let status, json = parse_http_response response in
-        check int "http status 400" 400 status;
-        check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
-        check string "error message" "name is required" (json |> U.member "error" |> U.to_string))))
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+      let response = dispatch_gate_route ~sw ~clock state ~headers "/api/v1/gate/keeper-status" in
+      let status, json = parse_http_response response in
+      check int "http status 400" 400 status;
+      check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
+      check string "error message" "name is required" (json |> U.member "error" |> U.to_string)))
 
 let test_keeper_status_http_400_blank_name () =
-  with_temp_base_path (fun dir state token ->
+  with_temp_base_path (fun env dir state fx ->
     Printf.printf "TEST DIR: %s, CONFIG BASE PATH: %s\n%!" dir (Mcp_server.workspace_config state).Workspace.base_path;
-    Eio_main.run (fun env ->
-      let clock = Eio.Stdenv.clock env in
-      Eio.Switch.run (fun sw ->
-        let response = dispatch_gate_route ~sw ~clock state token "/api/v1/gate/keeper-status?name=%20%20" in
-                let status, json = parse_http_response response in
-        check int "http status 400" 400 status;
-        check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
-        check string "error message" "name is required" (json |> U.member "error" |> U.to_string))))
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+      let response = dispatch_gate_route ~sw ~clock state ~headers "/api/v1/gate/keeper-status?name=%20%20" in
+      let status, json = parse_http_response response in
+      check int "http status 400" 400 status;
+      check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
+      check string "error message" "name is required" (json |> U.member "error" |> U.to_string)))
 
 let test_keeper_status_http_404_unknown_keeper () =
-  with_temp_base_path (fun dir state token ->
+  with_temp_base_path (fun env dir state fx ->
     Printf.printf "TEST DIR: %s, CONFIG BASE PATH: %s\n%!" dir (Mcp_server.workspace_config state).Workspace.base_path;
-    Eio_main.run (fun env ->
-      let clock = Eio.Stdenv.clock env in
-      Eio.Switch.run (fun sw ->
-        let response = dispatch_gate_route ~sw ~clock state token "/api/v1/gate/keeper-status?name=nonexistent_keeper" in
-                let status, json = parse_http_response response in
-        check int "http status 404" 404 status;
-        check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
-        check string "error message" "unknown keeper: nonexistent_keeper" (json |> U.member "error" |> U.to_string))))
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+      let response = dispatch_gate_route ~sw ~clock state ~headers "/api/v1/gate/keeper-status?name=nonexistent_keeper" in
+      let status, json = parse_http_response response in
+      check int "http status 404" 404 status;
+      check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
+      check string "error message" "unknown keeper: nonexistent_keeper" (json |> U.member "error" |> U.to_string)))
 
 let test_keeper_status_http_503_meta_read_error () =
-  with_temp_base_path (fun dir state token ->
+  with_temp_base_path (fun env dir state fx ->
     Printf.printf "TEST DIR: %s, CONFIG BASE PATH: %s\n%!" dir (Mcp_server.workspace_config state).Workspace.base_path;
     let config = Mcp_server.workspace_config state in
     let corrupt_path = Keeper_types_profile.keeper_meta_path config "corrupt_keeper" in
@@ -440,14 +442,45 @@ let test_keeper_status_http_503_meta_read_error () =
     let oc = open_out corrupt_path in
     output_string oc "{ invalid json syntax }";
     close_out oc;
-    Eio_main.run (fun env ->
-      let clock = Eio.Stdenv.clock env in
-      Eio.Switch.run (fun sw ->
-        let response = dispatch_gate_route ~sw ~clock state token "/api/v1/gate/keeper-status?name=corrupt_keeper" in
-                let status, json = parse_http_response response in
-        check int "http status 503" 503 status;
-        check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
-        check bool "error non-empty" true (String.length (json |> U.member "error" |> U.to_string) > 0))))
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+      let response = dispatch_gate_route ~sw ~clock state ~headers "/api/v1/gate/keeper-status?name=corrupt_keeper" in
+      let status, json = parse_http_response response in
+      check int "http status 503" 503 status;
+      check bool "ok is false" false (json |> U.member "ok" |> U.to_bool);
+      check bool "error non-empty" true (String.length (json |> U.member "error" |> U.to_string) > 0)))
+
+let test_connector_bind_unbind_requires_admin_session () =
+  with_temp_base_path (fun env _dir state fx ->
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      let admin_post =
+        Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+      in
+      let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+      let worker_pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+      List.iter
+        (fun path ->
+           let anon_status, _ =
+             parse_http_response (dispatch_gate_route ~meth:"POST" ~sw ~clock state ~headers:[] path)
+           in
+           check int (path ^ " anonymous 401") 401 anon_status;
+           let worker_status, _ =
+             parse_http_response (dispatch_gate_route ~meth:"POST" ~sw ~clock state ~headers:worker_pat path)
+           in
+           check int (path ^ " worker PAT 403") 403 worker_status;
+           let admin_pat_status, _ =
+             parse_http_response (dispatch_gate_route ~meth:"POST" ~sw ~clock state ~headers:admin_pat path)
+           in
+           check int (path ^ " admin PAT 403") 403 admin_pat_status;
+           let admin_status, admin_json =
+             parse_http_response (dispatch_gate_route ~meth:"POST" ~sw ~clock state ~headers:admin_post path)
+           in
+           check int (path ^ " admin session reaches handler 400") 400 admin_status;
+           check string (path ^ " missing name error") "name is required"
+             (admin_json |> U.member "error" |> U.to_string))
+        [ "/api/v1/gate/connector/bind"; "/api/v1/gate/connector/unbind" ]))
 
 let runtime_toml = {|
 [runtime]
@@ -480,7 +513,7 @@ let init_runtime_default_for_tests () =
 
 let test_keeper_status_http_200_valid_keeper () =
   init_runtime_default_for_tests ();
-  with_temp_base_path (fun _dir state token ->
+  with_temp_base_path (fun env _dir state fx ->
     let config = Mcp_server.workspace_config state in
     let json =
       `Assoc
@@ -512,122 +545,128 @@ let test_keeper_status_http_200_valid_keeper () =
         output_string
           oc
           "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\ninstructions = \"gate route fixture\"\n");
-    Eio_main.run (fun env ->
-      let clock = Eio.Stdenv.clock env in
-      Eio.Switch.run (fun sw ->
-        let pool =
-          Eio.Executor_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env)
+    let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let pat_token = Authz_credential_token.Pat.to_string fx.worker_pat in
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      let pool =
+        Eio.Executor_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env)
+      in
+      Executor_pool_ref.For_testing.with_pool pool (fun () ->
+        let base = Unix.realpath config.Workspace.base_path in
+        let root = Unix.realpath (Workspace.masc_dir config) in
+        let encode = Uri.pct_encode ~component:`Query_value in
+        let binding = "expected_base_path=" ^ encode base ^ "&expected_masc_root=" ^ encode root in
+        let capture_request = Httpun.Request.create `GET
+            ("/api/v1/gate/keeper-kata-name?name=valid_keeper&" ^ binding) in
+        let captured = match Routes.Sandbox_read_for_testing.capture_workspace state capture_request with
+          | Ok config -> config | Error _ -> fail "matching workspace was refused" in
+        let replacement = {config with Workspace.workspace_path = config.workspace_path ^ "-replacement"} in
+        (match Mcp_server.set_workspace_config state replacement with
+         | Ok () -> () | Error _ -> fail "same-root config replacement failed");
+        check string "admitted request retains captured workspace config"
+          config.workspace_path captured.workspace_path;
+        check string "replacement is current for future requests"
+          replacement.workspace_path (Mcp_server.workspace_config state).workspace_path;
+        (match Mcp_server.set_workspace_config state config with
+         | Ok () -> () | Error _ -> fail "could not restore fixture config");
+        let response = dispatch_gate_route ~sw ~clock state ~headers "/api/v1/gate/keeper-status?name=valid_keeper" in
+        let status, json = parse_http_response response in
+        check int "http status 200" 200 status;
+        check string "keeper name in response" "valid_keeper" (json |> U.member "name" |> U.to_string);
+        check bool "ordinary status retains its checkout projection" true
+          (json |> U.member "execution_context" |> U.member "repository_checkouts" <> `Null);
+        check bool "ordinary status does not request Kata name observation" true
+          (json |> U.member "sandbox_live" |> U.member "kata_name_observation" = `Null);
+        let router = Routes.add_routes ~sw ~clock (Http_server_eio.Router.create ()) in
+        List.iter (fun path ->
+          match Http_server_eio.Router.routes router
+                |> List.find_opt (fun route -> String.equal route.Http_server_eio.Router.path path) with
+          | Some route -> check bool "sandbox read registers the channel_gate observation boundary" true
+              (route.access = Masc.Route_access.Tool_observation {tool_name = "channel_gate"})
+          | None -> fail "sandbox read route is missing")
+          ["/api/v1/gate/keeper-sandbox-status"; "/api/v1/gate/keeper-kata-name"];
+        let quota_key = match Masc.Rate_limit.agent_key_of_token_or_name ~token:pat_token () with
+          | Some key -> key | None -> fail "route bearer has no agent quota key" in
+        let quota_before = Masc.Rate_limit.remaining_agent_global ~key:quota_key in
+        let response = dispatch_gate_route ~sw ~clock state ~headers
+            ("/api/v1/gate/keeper-sandbox-status?name=valid_keeper&" ^ binding) in
+        let status, sandbox = parse_http_response response in
+        check int "sandbox status 200" 200 status;
+        check bool "status response attests admission" true
+          (String.split_on_char '\n' response |> List.exists (fun line ->
+            String.equal (String.lowercase_ascii (String.trim line)) "x-masc-workspace-read: matched-v1"));
+        check bool "sandbox request uses the fast status projection" true
+          (sandbox |> U.member "status_options" |> U.member "fast" |> U.to_bool);
+        check bool "sandbox request disables checkout inspection" false
+          (sandbox |> U.member "status_options" |> U.member "include_repository_checkouts" |> U.to_bool);
+        check string "checkout not inspected" "not_inspected"
+          (sandbox |> U.member "execution_context" |> U.member "repository_checkouts" |> U.member "state" |> U.to_string);
+        check bool "inventory does not wait for name observation" false
+          (sandbox |> U.member "status_options" |> U.member "include_kata_name_observation" |> U.to_bool);
+        let response = dispatch_gate_route ~sw ~clock state ~headers
+            ("/api/v1/gate/keeper-kata-name?name=valid_keeper&" ^ binding) in
+        let status, name = parse_http_response response in
+        check int "independent name status 200" 200 status;
+        check bool "name response attests admission" true
+          (String.split_on_char '\n' response |> List.exists (fun line ->
+            String.equal (String.lowercase_ascii (String.trim line)) "x-masc-workspace-read: matched-v1"));
+        check string "name response retains keeper" "valid_keeper" (name |> U.member "keeper" |> U.to_string);
+        check bool "name response retains its observed network mode" true
+          (match name |> U.member "network_mode" with `String value -> value <> "" | _ -> false);
+        check string "non-Kata name observation" "not_applicable" (name |> U.member "state" |> U.to_string);
+        check bool "non-Kata observation has no Kata selector verdict" true
+          (name |> U.member "host_environment_alignment" = `Null);
+        check int "both independent routes preserve the operation bucket" quota_before
+          (Masc.Rate_limit.remaining_agent_global ~key:quota_key);
+        let status_unknown_name, unknown_name_json =
+          parse_http_response
+            (dispatch_gate_route ~sw ~clock state ~headers
+               ("/api/v1/gate/keeper-kata-name?name=unregistered&" ^ binding))
         in
-        Executor_pool_ref.For_testing.with_pool pool (fun () ->
-          let base = Unix.realpath config.Workspace.base_path in
-          let root = Unix.realpath (Workspace.masc_dir config) in
-          let encode = Uri.pct_encode ~component:`Query_value in
-          let binding = "expected_base_path=" ^ encode base ^ "&expected_masc_root=" ^ encode root in
-          let capture_request = Httpun.Request.create `GET
-              ("/api/v1/gate/keeper-kata-name?name=valid_keeper&" ^ binding) in
-          let captured = match Routes.Sandbox_read_for_testing.capture_workspace state capture_request with
-            | Ok config -> config | Error _ -> fail "matching workspace was refused" in
-          let replacement = {config with Workspace.workspace_path = config.workspace_path ^ "-replacement"} in
-          (match Mcp_server.set_workspace_config state replacement with
-           | Ok () -> () | Error _ -> fail "same-root config replacement failed");
-          check string "admitted request retains captured workspace config"
-            config.workspace_path captured.workspace_path;
-          check string "replacement is current for future requests"
-            replacement.workspace_path (Mcp_server.workspace_config state).workspace_path;
-          (match Mcp_server.set_workspace_config state config with
-           | Ok () -> () | Error _ -> fail "could not restore fixture config");
-          let response = dispatch_gate_route ~sw ~clock state token "/api/v1/gate/keeper-status?name=valid_keeper" in
-          let status, json = parse_http_response response in
-          check int "http status 200" 200 status;
-          check string "keeper name in response" "valid_keeper" (json |> U.member "name" |> U.to_string);
-          check bool "ordinary status retains its checkout projection" true
-            (json |> U.member "execution_context" |> U.member "repository_checkouts" <> `Null);
-          check bool "ordinary status does not request Kata name observation" true
-            (json |> U.member "sandbox_live" |> U.member "kata_name_observation" = `Null);
-          let router = Routes.add_routes ~sw ~clock (Http_server_eio.Router.create ()) in
-          List.iter (fun path ->
-            match Http_server_eio.Router.routes router
-                  |> List.find_opt (fun route -> String.equal route.Http_server_eio.Router.path path) with
-            | Some route -> check bool "sandbox read registers the channel_gate observation boundary" true
-                (route.access = Masc.Route_access.Tool_observation {tool_name = "channel_gate"})
-            | None -> fail "sandbox read route is missing")
-            ["/api/v1/gate/keeper-sandbox-status"; "/api/v1/gate/keeper-kata-name"];
-          let quota_key = match Masc.Rate_limit.agent_key_of_token_or_name ~token () with
-            | Some key -> key | None -> fail "route bearer has no agent quota key" in
-          let quota_before = Masc.Rate_limit.remaining_agent_global ~key:quota_key in
-          let response = dispatch_gate_route ~sw ~clock state token
-              ("/api/v1/gate/keeper-sandbox-status?name=valid_keeper&" ^ binding) in
-          let status, sandbox = parse_http_response response in
-          check int "sandbox status 200" 200 status;
-          check bool "status response attests admission" true
-            (String.split_on_char '\n' response |> List.exists (fun line ->
-              String.equal (String.lowercase_ascii (String.trim line)) "x-masc-workspace-read: matched-v1"));
-          check bool "sandbox request uses the fast status projection" true
-            (sandbox |> U.member "status_options" |> U.member "fast" |> U.to_bool);
-          check bool "sandbox request disables checkout inspection" false
-            (sandbox |> U.member "status_options" |> U.member "include_repository_checkouts" |> U.to_bool);
-          check string "checkout not inspected" "not_inspected"
-            (sandbox |> U.member "execution_context" |> U.member "repository_checkouts" |> U.member "state" |> U.to_string);
-          check bool "inventory does not wait for name observation" false
-            (sandbox |> U.member "status_options" |> U.member "include_kata_name_observation" |> U.to_bool);
-          let response = dispatch_gate_route ~sw ~clock state token
-              ("/api/v1/gate/keeper-kata-name?name=valid_keeper&" ^ binding) in
-          let status, name = parse_http_response response in
-          check int "independent name status 200" 200 status;
-          check bool "name response attests admission" true
-            (String.split_on_char '\n' response |> List.exists (fun line ->
-              String.equal (String.lowercase_ascii (String.trim line)) "x-masc-workspace-read: matched-v1"));
-          check string "name response retains keeper" "valid_keeper" (name |> U.member "keeper" |> U.to_string);
-          check bool "name response retains its observed network mode" true
-            (match name |> U.member "network_mode" with `String value -> value <> "" | _ -> false);
-          check string "non-Kata name observation" "not_applicable" (name |> U.member "state" |> U.to_string);
-          check bool "non-Kata observation has no Kata selector verdict" true
-            (name |> U.member "host_environment_alignment" = `Null);
-          check int "both independent routes preserve the operation bucket" quota_before
-            (Masc.Rate_limit.remaining_agent_global ~key:quota_key);
-          let status_unknown_name, unknown_name_json =
-            parse_http_response
-              (dispatch_gate_route ~sw ~clock state token
-                 ("/api/v1/gate/keeper-kata-name?name=unregistered&" ^ binding))
-          in
-          check int "unknown keeper on kata-name returns 404" 404 status_unknown_name;
-          check string "unknown keeper error matches status route"
-            "unknown keeper: unregistered"
-            (unknown_name_json |> U.member "error" |> U.to_string);
-          List.iter (fun route ->
-            let status, _ = parse_http_response (dispatch_gate_route ~sw ~clock state token
-                (route ^ "?name=unregistered")) in
-            check int "unbound new route is refused" 400 status;
-            let bad = "expected_base_path=" ^ encode (base ^ "-other") ^ "&expected_masc_root=" ^ encode root in
-            let status, _ = parse_http_response (dispatch_gate_route ~sw ~clock state token
-                (route ^ "?name=unregistered&" ^ bad)) in
-            check int "foreign workspace rejected before Keeper lookup" 409 status;
-            let status, _ = parse_http_response (dispatch_gate_route ~sw ~clock state token
-                (route ^ "?name=valid_keeper&" ^ binding ^ "&expected_base_path=" ^ encode base)) in
-            check int "duplicate workspace path rejected" 400 status)
-            ["/api/v1/gate/keeper-sandbox-status"; "/api/v1/gate/keeper-kata-name"]))))
+        check int "unknown keeper on kata-name returns 404" 404 status_unknown_name;
+        check string "unknown keeper error matches status route"
+          "unknown keeper: unregistered"
+          (unknown_name_json |> U.member "error" |> U.to_string);
+        List.iter (fun route ->
+          let status, _ = parse_http_response (dispatch_gate_route ~sw ~clock state ~headers
+              (route ^ "?name=unregistered")) in
+          check int "unbound new route is refused" 400 status;
+          let bad = "expected_base_path=" ^ encode (base ^ "-other") ^ "&expected_masc_root=" ^ encode root in
+          let status, _ = parse_http_response (dispatch_gate_route ~sw ~clock state ~headers
+              (route ^ "?name=unregistered&" ^ bad)) in
+          check int "foreign workspace rejected before Keeper lookup" 409 status;
+          let status, _ = parse_http_response (dispatch_gate_route ~sw ~clock state ~headers
+              (route ^ "?name=valid_keeper&" ^ binding ^ "&expected_base_path=" ^ encode base)) in
+          check int "duplicate workspace path rejected" 400 status)
+          ["/api/v1/gate/keeper-sandbox-status"; "/api/v1/gate/keeper-kata-name"])))
 
 let test_keeper_status_http_502_dispatch_failure () =
-  with_temp_base_path (fun dir state token ->
+  with_temp_base_path (fun env _dir state fx ->
     let agents_dir = Workspace.agents_dir (Mcp_server.workspace_config state) in
     Fs_compat.mkdir_p agents_dir;
     let valid_path = Filename.concat agents_dir "valid_keeper.json" in
     let oc = open_out valid_path in
     output_string oc {|{"name":"analyst"}|};
     close_out oc;
-    Eio_main.run (fun env ->
-      let clock = Eio.Stdenv.clock env in
-      Eio.Switch.run (fun sw ->
-        let req = Httpun.Request.create `GET "/api/v1/gate/keeper-status?name=valid_keeper" in
-        let response_buf = Buffer.create 1024 in
-        Server_auth.publish_server_state state;
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      let req = Httpun.Request.create `GET "/api/v1/gate/keeper-status?name=valid_keeper" in
+      let response_buf = Buffer.create 1024 in
+      Server_auth.publish_server_state state;
+      Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
         let conn =
           Httpun.Server_connection.create (fun reqd ->
             Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
               let args = `Assoc [ ("name", `String "analyst"); ("tail_order", `String "invalid_order_value") ] in
               Routes.respond_keeper_tool_json ~sw ~clock state req (Masc.Http_reqd.of_httpun reqd) ~tool_name:"masc_keeper_status" ~args))
         in
-        let request_str = Printf.sprintf "GET /api/v1/gate/keeper-status?name=valid_keeper HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: http://127.0.0.1:8935\r\nAuthorization: Bearer %s\r\n\r\n" token in
+        let auth_headers =
+          Masc_test_rbac_fixture.pat_headers fx.worker_pat
+          |> List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v)
+          |> String.concat ""
+        in
+        let request_str = Printf.sprintf "GET /api/v1/gate/keeper-status?name=valid_keeper HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: http://127.0.0.1:8935\r\n%s\r\n" auth_headers in
         let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str in
         let rec feed off =
           let remaining = Bigstringaf.length bytes - off in
@@ -661,34 +700,33 @@ let test_keeper_status_http_502_dispatch_failure () =
         check bool "error contains message" true (String.length (json |> U.member "error" |> U.to_string) > 0))))
 
 let test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other () =
-  with_temp_base_path (fun _dir state _token ->
-    Eio_main.run (fun env ->
-      let clock = Eio.Stdenv.clock env in
-      Eio.Switch.run (fun sw ->
-        let pool = Eio.Executor_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
-        Executor_pool_ref.For_testing.with_pool pool (fun () ->
-          let config = Mcp_server.workspace_config state in
-          let entered, enter = Eio.Promise.create () in
-          let release, release_slow = Eio.Promise.create () in
-          let fast, complete_fast = Eio.Promise.create () in
-          let slow, complete_slow = Eio.Promise.create () in
-          let run name fn = Server_dashboard_http_runtime_support.run_dashboard_compute
-              ~sw ~clock ~config ~kind:Routes.Sandbox_read_for_testing.work_kind
-              ~name (fun ~config:_ ~sw:_ -> fn ()) in
-          Eio.Fiber.fork ~sw (fun () ->
-            let result = run "sandbox-slow-fixture" (fun () ->
-              Eio.Promise.resolve enter ();
-              Eio.Promise.await release;
-              "slow") in
-            Eio.Promise.resolve complete_slow result);
-          Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await entered);
-          Eio.Fiber.fork ~sw (fun () ->
-            Eio.Promise.resolve complete_fast (run "sandbox-fast-fixture" (fun () -> "fast")));
-          let result = Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await fast) in
-          check string "other sandbox read completes before slow read" "fast" result;
-          Eio.Promise.resolve release_slow ();
-          check string "slow read still settles" "slow"
-            (Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await slow))))))
+  with_temp_base_path (fun env _dir state _fx ->
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run (fun sw ->
+      let pool = Eio.Executor_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
+      Executor_pool_ref.For_testing.with_pool pool (fun () ->
+        let config = Mcp_server.workspace_config state in
+        let entered, enter = Eio.Promise.create () in
+        let release, release_slow = Eio.Promise.create () in
+        let fast, complete_fast = Eio.Promise.create () in
+        let slow, complete_slow = Eio.Promise.create () in
+        let run name fn = Server_dashboard_http_runtime_support.run_dashboard_compute
+            ~sw ~clock ~config ~kind:Routes.Sandbox_read_for_testing.work_kind
+            ~name (fun ~config:_ ~sw:_ -> fn ()) in
+        Eio.Fiber.fork ~sw (fun () ->
+          let result = run "sandbox-slow-fixture" (fun () ->
+            Eio.Promise.resolve enter ();
+            Eio.Promise.await release;
+            "slow") in
+          Eio.Promise.resolve complete_slow result);
+        Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await entered);
+        Eio.Fiber.fork ~sw (fun () ->
+          Eio.Promise.resolve complete_fast (run "sandbox-fast-fixture" (fun () -> "fast")));
+        let result = Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await fast) in
+        check string "other sandbox read completes before slow read" "fast" result;
+        Eio.Promise.resolve release_slow ();
+        check string "slow read still settles" "slow"
+          (Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await slow)))))
 
 let test_gate_message_http_status_codes () =
   let make_outbound status_opt : Channel_gate.outbound_message =
@@ -763,6 +801,8 @@ let () =
             test_keeper_status_http_200_valid_keeper;
           test_case "HTTP 502 Bad Gateway on post-precheck dispatch failure" `Quick
             test_keeper_status_http_502_dispatch_failure;
+          test_case "POST /api/v1/gate/connector/bind and unbind require admin session" `Quick
+            test_connector_bind_unbind_requires_admin_session;
           test_case "sandbox reads do not monopolize one worker" `Quick
             test_sandbox_reads_share_a_single_worker_without_waiting_for_each_other;
         ] );

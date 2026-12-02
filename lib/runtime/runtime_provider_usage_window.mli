@@ -219,8 +219,10 @@ val decode_kimi_coding_usages : Yojson.Safe.t -> (report, decode_error) result
     "usage (provider resetTime)": it states no length, only its
     [resetTime].  [usages.*.used_ratio] is not read.
     A [booster_wallet] whose balance has [type = "BOOSTER"] also yields a
-    Credit row. [amount] and optional [amountLeft] are fixed-point values in
-    units of 10^-6 cents; absent [amountLeft] means zero. The currency comes
+    Credit row. Optional [amount] and [amountLeft] are fixed-point values in
+    units of 10^-6 cents; Kimi's proto3 JSON omits zero values, so absent
+    [amount] with absent or zero [amountLeft] adds no row without warning, and
+    absent [amountLeft] means zero. The currency comes
     from [monthlyChargeLimit], then [monthlyUsed], then the official client's
     USD fallback. Empty and other balance types add no row. A wallet that is
     out of shape adds no row and is logged; the limits and the [usage] window

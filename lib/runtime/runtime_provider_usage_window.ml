@@ -909,18 +909,33 @@ let kimi_booster_window ~path fields =
     if not (String.equal balance_type "BOOSTER")
     then Ok None
     else (
-      let* amount = required_as decimal_string_at ~path:balance_path "amount" balance_fields in
-      if amount <= 0
-      then Ok None
-      else
+      (* Kimi's proto3 JSON omits zero-valued integer fields: [amountLeft] is
+         absent when exhausted, and [amount] is absent when the wallet holds no
+         booster credit. Reject an absent [amount] only when [amountLeft] is
+         non-zero. *)
+      let* amount_opt = optional_as decimal_string_at ~path:balance_path "amount" balance_fields in
+      let* amount_left_opt =
+        optional_as decimal_string_at ~path:balance_path "amountLeft" balance_fields
+      in
+      let amount_left = Option.value ~default:0 amount_left_opt in
+      match amount_opt with
+      | None ->
+        if amount_left = 0
+        then Ok None
+        else Error (Missing_field { path = member_path balance_path "amount" })
+      | Some amount when amount <= 0 ->
+        let* (_ : int) =
+          count_within_limit
+            ~path:(member_path balance_path "amountLeft")
+            ~limit:amount
+            amount_left
+        in
+        Ok None
+      | Some amount ->
         let* unit = required_as string_at ~path:balance_path "unit" balance_fields in
         if not (String.equal unit "UNIT_CURRENCY")
         then Error (Unexpected_value { path = member_path balance_path "unit"; expected = "UNIT_CURRENCY" })
         else
-          let* amount_left =
-            optional_as decimal_string_at ~path:balance_path "amountLeft" balance_fields
-          in
-          let amount_left = Option.value ~default:0 amount_left in
           let* amount_left =
             count_within_limit ~path:(member_path balance_path "amountLeft") ~limit:amount amount_left
           in

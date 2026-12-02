@@ -3,6 +3,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import shlex
 import tempfile
@@ -18,7 +19,11 @@ def guest(sandbox, script, *args):
 
 
 def prove(template):
-    from e2b import Sandbox
+    from e2b import Sandbox, SandboxState
+
+    if not os.environ.get('E2B_API_URL') or not os.environ.get('E2B_API_KEY'):
+        raise RuntimeError('set E2B_API_URL and E2B_API_KEY for the CubeSandbox deployment')
+    api = {'api_url': os.environ['E2B_API_URL'], 'api_key': os.environ['E2B_API_KEY']}
 
     sandboxes = {}
     measurements = {}
@@ -31,7 +36,7 @@ def prove(template):
         return result
 
     def create(phase):
-        sandbox = timed(phase, lambda: Sandbox.create(template=template, timeout=300))
+        sandbox = timed(phase, lambda: Sandbox.create(template=template, timeout=300, **api))
         sandboxes[sandbox.sandbox_id] = sandbox
         return sandbox
 
@@ -56,15 +61,17 @@ def prove(template):
         if not first_boot or not second_boot or first_boot == second_boot:
             raise RuntimeError('the two guests must have distinct boot IDs')
         paused = timed('pause_ms', first.pause)
-        if paused is False:
-            raise RuntimeError('CubeSandbox refused to pause the first guest')
+        if paused is False or first.get_info().state != SandboxState.PAUSED:
+            raise RuntimeError('CubeSandbox did not report the first guest as paused')
         handle = paused if isinstance(paused, str) and paused else first.sandbox_id
         if guest(second, seed, 'worker-advanced') != second_boot:
             raise RuntimeError('the parallel guest rebooted while the first was paused')
-        resumed = timed('resume_ms', lambda: Sandbox.connect(sandbox_id=handle))
+        resumed = timed('resume_ms', lambda: Sandbox.connect(sandbox_id=handle, **api))
         if resumed.sandbox_id != first.sandbox_id:
             raise RuntimeError('resume connected to a different sandbox')
         sandboxes[resumed.sandbox_id] = resumed
+        if resumed.get_info().state != SandboxState.RUNNING:
+            raise RuntimeError('CubeSandbox did not report the resumed guest as running')
         if guest(resumed, inspect, 'first-turn') != first_boot:
             raise RuntimeError('the original guest boot state did not survive')
         if guest(second, inspect, 'worker-advanced') != second_boot:

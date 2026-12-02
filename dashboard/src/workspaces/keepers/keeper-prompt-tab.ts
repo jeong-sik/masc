@@ -1578,6 +1578,14 @@ export function KeeperPromptView({ keeperName }: { readonly keeperName: string }
 
 export function KeeperPromptTab({ keeperName }: { readonly keeperName: string }) {
   const session = authSession.value
+  if (session.kind === 'probing') return html`
+    <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
+      <div class="kp-card" data-testid="keeper-prompt-session-probing" role="status">
+        <h3>Prompt · ${keeperName}</h3>
+        <p>세션 권한을 확인하는 중입니다…</p>
+      </div>
+    </section>
+  `
   if (session.kind !== 'single_user_local') return html`
     <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
       <div class="kp-card" data-testid="keeper-prompt-mode-notice" role="status">

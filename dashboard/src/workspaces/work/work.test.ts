@@ -3063,4 +3063,65 @@ describe('workspaces/work', () => {
       await flushUi(1)
     }
   })
+
+  it('clears busy state when session epoch changes while handlePruneSchedules is in flight', async () => {
+    resourceCache.clearAll()
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'admin',
+      canTokenAdmin: true,
+      canTokenRead: true,
+      authMethods: { google: false, github: false, dev_token: true },
+      workspaceId: 'default',
+    }
+    let resolvePrune!: (res: Response) => void
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [], tasks: [] })
+      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
+        return jsonResponse({
+          status: 'ok',
+          schedule_store_known: true,
+          schedule_store_read_error: null,
+          request_count: 1,
+          truncated: false,
+          requests: [{ schedule_id: 'sched-done-1', status: 'completed', payload_keeper_name: 'sangsu', payload_summary: 'Done run' }],
+        })
+      }
+      if (url.includes('/api/v1/dashboard/schedule/prune') && init?.method === 'POST') {
+        return await new Promise<Response>((resolve) => {
+          resolvePrune = resolve
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi(3)
+
+    container.querySelector<HTMLButtonElement>('[data-testid="tasks-status-filter"]')!.click()
+    await flushUi(1)
+    container.querySelector<HTMLButtonElement>('[data-testid="tasks-filter-schedules"]')!.click()
+    await flushUi(3)
+
+    const pruneBtn = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')!
+    expect(pruneBtn).not.toBeNull()
+    pruneBtn.click()
+    await flushUi(2)
+    expect(pruneBtn.disabled).toBe(true)
+
+    bumpSessionEpoch()
+    resolvePrune(jsonResponse({ ok: true, pruned_count: 2 }))
+    await flushUi(4)
+
+    const pruneBtnAfter = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')!
+    expect(pruneBtnAfter.disabled).toBe(false)
+    expect(shellToasts.value.some((t) => t.message.includes('완료된 일정 2건을 정리했습니다.'))).toBe(false)
+  })
 })

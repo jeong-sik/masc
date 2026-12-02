@@ -391,6 +391,7 @@ export function WikiTab(props: WorkspaceViewProps) {
   const [slashActiveIdx, setSlashActiveIdx] = useState(0)
   const [saving, setSaving] = useState(false)
   const [saveFeedback, setSaveFeedback] = useState<{ kind: 'err'; message: string } | null>(null)
+  const [blockedDropNotice, setBlockedDropNotice] = useState<string | null>(null)
   const [editorViewMode, setEditorViewMode] = useState<WikiEditorViewMode>('split')
   const [previewBody, setPreviewBody] = useState('')
   const submitSaveRef = useRef<() => Promise<void>>(async () => {})
@@ -456,6 +457,25 @@ export function WikiTab(props: WorkspaceViewProps) {
     disabled: editLocked || saving || !canUploadAttachments,
   })
   const resetUploadUi = mediaComposer.reset
+
+  const handleBlockedDragOver = useCallback((e: DragEvent) => {
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+  }, [])
+
+  const handleBlockedDrop = useCallback((e: DragEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const msg = '첨부 업로드는 호스트 운영자 멤버 세션에서만 사용할 수 있습니다.'
+    setBlockedDropNotice(msg)
+    pushShellToast(msg, 'info')
+  }, [])
+
+  useEffect(() => {
+    if (canUploadAttachments || !editing) {
+      setBlockedDropNotice(null)
+    }
+  }, [canUploadAttachments, editing, selectedSlug, creatingNew])
 
   useEffect(() => {
     mountedRef.current = true
@@ -1522,6 +1542,12 @@ export function WikiTab(props: WorkspaceViewProps) {
             </div>
           `}
 
+          ${!canUploadAttachments && blockedDropNotice && html`
+            <div class="kn-notice kn-notice--info" role="status" aria-live="polite" data-testid="wiki-editor-upload-blocked-notice">
+              ${blockedDropNotice}
+            </div>
+          `}
+
           <div
             class=${editorViewMode === 'split' ? 'kn-editor-workspace kn-editor-workspace--split' : 'kn-editor-workspace'}
             data-testid="wiki-editor-workspace"
@@ -1533,9 +1559,9 @@ export function WikiTab(props: WorkspaceViewProps) {
                 data-testid="wiki-editor-dropzone"
                 data-drag-active=${canUploadAttachments && mediaComposer.dragActive ? 'true' : 'false'}
                 ondragenter=${canUploadAttachments ? mediaComposer.handleDragEnter : undefined}
-                ondragover=${canUploadAttachments ? mediaComposer.handleDragOver : undefined}
+                ondragover=${canUploadAttachments ? mediaComposer.handleDragOver : handleBlockedDragOver}
                 ondragleave=${canUploadAttachments ? mediaComposer.handleDragLeave : undefined}
-                ondrop=${canUploadAttachments ? mediaComposer.handleDrop : undefined}
+                ondrop=${canUploadAttachments ? mediaComposer.handleDrop : handleBlockedDrop}
               >
                 <textarea
                   ref=${mediaComposer.textareaRef}

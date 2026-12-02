@@ -1,6 +1,5 @@
-// MASC Dashboard — shared feed/telemetry types + decoders.
-// Extracted from dashboard.ts. Consumed across logs/cost/execution/tool-stats/telemetry
-// domains. Public symbols are re-exported from dashboard.ts so consumers are unchanged.
+// MASC Dashboard — shared feed/telemetry types and decoders.
+// Consumed across logs, execution, tool-stats, and telemetry domains.
 
 import { isRecord, asBoolean, asNumber, asNullableString, asRecordArray, asString } from '../components/common/normalize'
 

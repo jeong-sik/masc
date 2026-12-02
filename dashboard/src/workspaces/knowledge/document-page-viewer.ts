@@ -522,6 +522,11 @@ export function DocumentPreviewCard({
           pushShellToast(outcome.message, 'error')
           break
       }
+    } catch (err) {
+      if (!mountedRef.current) return
+      const message = err instanceof Error && err.message ? err.message : '초안 가져오기에 실패했습니다.'
+      setImportNotice({ kind: 'error', message })
+      pushShellToast(message, 'error')
     } finally {
       if (mountedRef.current) setImportingDraft(false)
     }

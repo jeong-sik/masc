@@ -4,7 +4,7 @@
 // Route:   GET /api/v1/dashboard/verification-runs
 //
 // Sibling of dashboard-fusion.ts and deliberately shaped the same way. Distinct
-// from the verification *requests* surface (dashboard-misc.ts): a request is
+// from the verification *requests* surface: a request is
 // what a Keeper submitted, a run is what the completion authority did with it.
 // Only the registry shows a review that produced no verdict at all.
 

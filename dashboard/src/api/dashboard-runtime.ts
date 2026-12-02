@@ -1,6 +1,4 @@
 // MASC Dashboard — Runtime providers / model metrics / runtime.toml config.
-// Extracted from dashboard.ts (domain split). Public symbols re-exported
-// from dashboard.ts so existing consumers (`from './api/dashboard'`) are unchanged.
 
 import { batch } from '@preact/signals'
 import { ApiRequestError, get, post, type AbortableRequestOptions } from './core'

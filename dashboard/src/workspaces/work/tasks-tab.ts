@@ -374,6 +374,14 @@ export function TasksTab(props: WorkspaceViewProps) {
   const [cancelReason, setCancelReason] = useState('')
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
+  const mountedRef = useRef(true)
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
 
   const taskDescMedia = useWorkspaceMediaComposer({
     value: newTaskDesc,
@@ -831,12 +839,16 @@ export function TasksTab(props: WorkspaceViewProps) {
   const handlePruneSchedules = async () => {
     const cur = authSession.peek()
     if (!canAccessTokenAdmin(cur) || isReadingSharedSource(cur)) return
+    const startEpoch = epoch
     setBusyAction('prune-schedules')
     setFeedback(null)
     try {
       const res = await pruneSchedules()
-      if (!isEpochCurrent(epoch)) return
-      setBusyAction(null)
+      if (!isEpochCurrent(startEpoch)) {
+        if (mountedRef.current) setBusyAction((prev) => (prev === 'prune-schedules' ? null : prev))
+        return
+      }
+      if (mountedRef.current) setBusyAction((prev) => (prev === 'prune-schedules' ? null : prev))
       const count = typeof res.pruned_count === 'number' && Number.isFinite(res.pruned_count)
         ? Math.max(0, Math.trunc(res.pruned_count))
         : 0
@@ -847,11 +859,16 @@ export function TasksTab(props: WorkspaceViewProps) {
       resourceCache.invalidateTopic('schedules')
       await loadSchedulesRef.current('manual')
     } catch (err) {
-      if (!isEpochCurrent(epoch)) return
-      setBusyAction(null)
+      if (!isEpochCurrent(startEpoch)) {
+        if (mountedRef.current) setBusyAction((prev) => (prev === 'prune-schedules' ? null : prev))
+        return
+      }
+      if (mountedRef.current) setBusyAction((prev) => (prev === 'prune-schedules' ? null : prev))
       const msg = `완료된 일정 정리 실패: ${err instanceof Error ? err.message : String(err)}`
       setFeedback({ kind: 'err', message: msg })
       pushShellToast(msg, 'error')
+    } finally {
+      if (mountedRef.current) setBusyAction((prev) => (prev === 'prune-schedules' ? null : prev))
     }
   }
 

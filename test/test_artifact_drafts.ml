@@ -917,6 +917,78 @@ let test_export_prechecks_media_and_ledger () =
    | Store.Export_store_unavailable _ ->
      Alcotest.fail "expected Unsupported_hwpx_export for GIF image")
 
+let test_typed_store_unavailable_causes () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let art, rev =
+    publish_doc ~base_path ~format:"markdown" ~content:"# Cause check\n"
+  in
+  let drafts_path =
+    Filename.concat (Common.masc_dir_from_base_path ~base_path) Store.dirname
+  in
+  Fs_compat.save_file drafts_path "not-a-directory";
+  (match Store.read ~base_path ~artifact_id:art.id () with
+   | Error (Store.Read_unavailable cause as err) ->
+     (match cause with
+      | Store.Fs_read fs_err ->
+        let expected = Fs_compat.owned_regular_file_read_error_to_string fs_err in
+        Alcotest.(check string) "store_unavailable_to_string matches inner Fs_read"
+          expected (Store.store_unavailable_to_string cause);
+        Alcotest.(check string) "read_error_message matches inner Fs_read"
+          expected (Store.read_error_message err)
+      | Store.Journal_admission _ | Store.Journal_tx _ | Store.Attachment_read _
+      | Store.Store_io _ ->
+        Alcotest.fail
+          ("expected Fs_read inner cause, got: " ^ Store.read_error_message err))
+   | Ok _ -> Alcotest.fail "expected Read_unavailable (Fs_read _), got Ok"
+   | Error (Store.Read_invalid _ | Store.Read_missing | Store.Read_generation_changed _ as err) ->
+     Alcotest.fail
+       ("expected Read_unavailable (Fs_read _), got: "
+        ^ Store.read_error_message err));
+  (match
+     Store.open_draft ~base_path ~actor:"op" ~artifact_id:art.id
+       ~revision:rev.revision ()
+   with
+   | Error (Store.Open_unavailable cause) ->
+     (match cause with
+      | Store.Fs_read _ -> ()
+      | Store.Journal_admission _ | Store.Journal_tx _ | Store.Attachment_read _
+      | Store.Store_io _ ->
+        Alcotest.fail
+          ("expected Fs_read inner cause, got: "
+           ^ Store.store_unavailable_to_string cause))
+   | Ok _ -> Alcotest.fail "expected Open_unavailable (Fs_read _), got Ok"
+   | Error
+       ((Store.Open_invalid _
+        | Store.Html_publication
+        | Store.Open_publication_moved _
+        | Store.Unsupported_markdown _
+        | Store.Open_parse_error _
+        | Store.Open_artifact_error _
+        | Store.Open_commit_uncertain) as err) ->
+     Alcotest.fail
+       ("expected Open_unavailable (Fs_read _), got: "
+        ^ Store.open_error_message err));
+  let target = { Draft.artifact_id = art.id; generation = Random_id.uuid_v7 () } in
+  match Store.publish ~base_path ~actor:"op" ~target ~draft_revision:0 () with
+  | Store.Publish_unavailable cause ->
+    (match cause with
+     | Store.Fs_read _ -> ()
+     | Store.Journal_admission _ | Store.Journal_tx _ | Store.Attachment_read _
+     | Store.Store_io _ ->
+       Alcotest.fail
+         ("expected Fs_read inner cause, got: "
+          ^ Store.store_unavailable_to_string cause))
+  | Store.Published _
+  | Store.Publication_moved _
+  | Store.Base_uncertain _
+  | Store.Publish_invalid _
+  | Store.Publish_missing
+  | Store.Publish_generation_changed _
+  | Store.Publish_artifact_error _ ->
+    Alcotest.fail "expected Publish_unavailable (Fs_read _)"
+
 let () =
   Alcotest.run "artifact_drafts"
     [ "open", [ Alcotest.test_case "html, unsupported markdown & stale revision rejected" `Quick test_open_restrictions ]
@@ -932,4 +1004,8 @@ let () =
       ]
     ; "export",
       [ Alcotest.test_case "export pre-checks, media packaging & JSONL ledger" `Quick test_export_prechecks_media_and_ledger ]
+    ; "typed_errors",
+      [ Alcotest.test_case "store_unavailable preserves inner Fs_read cause" `Quick
+          test_typed_store_unavailable_causes
+      ]
     ]

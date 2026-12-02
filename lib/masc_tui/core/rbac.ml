@@ -266,11 +266,9 @@ let decide_signed_in ~(principal : principal) ~role
   in
   match req with
   | Always_public | Identity_probe -> Allowed
-  | Workspace_read | Workspace_write | Own_keeper_sandbox_read -> workspace_access
-  | Host_workspace_read | Host_workspace_write ->
-      by_router ~host:workspace_access ~account:(Denied Requires_host_runtime)
-  | Host_admin ->
-      by_router ~host:admin_access ~account:(Denied Requires_host_runtime)
+  | Workspace_read | Workspace_write | Host_workspace_read | Host_workspace_write
+  | Own_keeper_sandbox_read -> workspace_access
+  | Host_admin -> admin_access
   | Infra_operator_read -> by_router ~host:workspace_access ~account:admin_access
   | Artifact_catalog_read | Provider_login ->
       by_router ~host:admin_access ~account:account_member_access
@@ -295,9 +293,8 @@ let decide_signed_in ~(principal : principal) ~role
       | Player, (Session | Pat | Service_credential | Host _) -> Denied Requires_worker_or_admin)
   | Machine_play -> (
       match binding.kind with
-      | Host (Host_required_bearer _) -> Allowed
-      | Host (Host_local _ | Host_bearer _) -> Denied (Auth_required Token_required)
-      | Session | Pat | Service_credential -> Denied Requires_host_runtime)
+      | Host (Host_required_bearer _) | Session | Pat | Service_credential -> Allowed
+      | Host (Host_local _ | Host_bearer _) -> Denied (Auth_required Token_required))
 
 let decide (session : auth_session) (req : route_access) : access_verdict =
   match req with

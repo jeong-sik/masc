@@ -1120,21 +1120,7 @@ let decide_delete session req =
 let decide_stream_post session req =
   Rbac.decide session (route_access_of_stream_post_request req)
 let decide_editor_target session = function
-  | Cmd.Edit_runtime_toml -> (
-      (* The runtime TOML editor uses the host configuration routes. *)
-      match session with
-      | Rbac.Signed_in
-          {
-            binding =
-              { kind = (Rbac.Session | Rbac.Pat | Rbac.Service_credential); _ };
-            _;
-          } ->
-          Rbac.Denied Rbac.Requires_host_runtime
-      | Rbac.Signed_in { binding = { kind = Rbac.Host _; _ }; _ }
-      | Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_out _
-      | Rbac.Auth_unavailable _ ->
-          Rbac.decide session Rbac.Admin_only)
-  | Cmd.Edit_keeper_toml _ | Cmd.Edit_wiki_page _ ->
+  | Cmd.Edit_runtime_toml | Cmd.Edit_keeper_toml _ | Cmd.Edit_wiki_page _ ->
       Rbac.decide session Rbac.Admin_only
 
 let decide_keymap_action_in_model (m : Model.t) act =

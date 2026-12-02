@@ -22,7 +22,8 @@ let is_persistent = function
 let route_access_of_stream_id = function
   | Stream_machine _ -> Rbac.Machine_play
   | Stream_observer | Stream_host_observer -> Rbac.Observer_sse
-  | Stream_fleet | Stream_model_metrics | Stream_tool_metrics_series | Stream_logs _ ->
+  | Stream_logs _ -> Rbac.Infra_operator_read
+  | Stream_fleet | Stream_model_metrics | Stream_tool_metrics_series ->
       Rbac.Host_workspace_read
 
 let equal_stream_id a b =

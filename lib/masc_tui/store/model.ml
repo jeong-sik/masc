@@ -5215,14 +5215,15 @@ let active_view_ssot_mode m =
     | None ->
         false
   in
-  let has_view_stream =
+  let view_stream_allowed =
     match active_inspector m with
     | Some _ -> false
     | None -> (
         match m.nav.workspace with
         | Nav.Runtime -> (
             match m.runtime.active_tab with
-            | Nav.Runtime_efficiency_spend | Nav.Runtime_tools_usage -> true
+            | Nav.Runtime_efficiency_spend | Nav.Runtime_tools_usage ->
+                fleet_allowed
             | Nav.Runtime_quotas_credits
             | Nav.Runtime_failover_lanes
             | Nav.Runtime_fusion
@@ -5231,12 +5232,12 @@ let active_view_ssot_mode m =
                 false)
         | Nav.Infra -> (
             match m.infra.active_tab with
-            | Nav.Infra_activity_logs -> true
+            | Nav.Infra_activity_logs ->
+                Rbac.is_allowed m.auth_session Rbac.Infra_operator_read
             | Nav.Infra_sandboxes | Nav.Infra_repos_changes | Nav.Infra_code ->
                 false)
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers -> false)
   in
-  let view_stream_allowed = fleet_allowed && has_view_stream in
   let planned_count =
     if blocked then 0
     else

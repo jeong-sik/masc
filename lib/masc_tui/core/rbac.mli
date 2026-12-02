@@ -91,11 +91,15 @@ type route_access =
       (** [CanAddTask] / [CanClaimTask] / [CanCompleteTask] / [CanBroadcast] /
           [CanVote]: Admin or Worker (any binding). *)
   | Host_workspace_read
-      (** Host-only workspace reads, including Fleet and view streams. *)
+      (** Workspace read streams ([/api/v1/stream/fleet],
+          [/api/v1/models/metrics/stream], [/api/v1/tool-metrics/series/stream]):
+          Admin, Worker, or Service on both unified account and legacy host servers. *)
   | Host_workspace_write
-      (** Host-only workspace mutations, including Schedule creation. *)
+      (** Workspace tool mutations ([POST /api/v1/tools/masc_schedule_create]):
+          Admin, Worker, or Service on both unified account and legacy host servers. *)
   | Host_admin
-      (** Host-only administration, requiring a verified mandatory Admin bearer. *)
+      (** Setup inventory ([GET /api/v1/setup/inventory]): Account Admin with
+          {!Session} or legacy Host Admin with a required verified bearer. *)
   | Member_read
       (** Human Admin or Worker (Session or PAT); Service credentials denied
           with {!Human_credential_required}. Covers Board, Fusion runs,
@@ -129,8 +133,9 @@ type route_access =
           {!Session_credential_required}. The host Observer uses the host
           workspace-read authorization. *)
   | Machine_play
-      (** Host [GET /api/v1/machines/stream] requires a verified mandatory
-          bearer from an Admin, Worker, or Player. *)
+      (** [GET /api/v1/machines/stream] ([CanPlayMachine]): Account Admin,
+          Worker, or Player ({!Session}, {!Pat}, or {!Service_credential}), or
+          legacy Host verified mandatory bearer. *)
 
 type deny_reason =
   | Probing_auth

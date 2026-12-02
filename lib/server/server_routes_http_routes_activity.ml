@@ -82,75 +82,6 @@ let prompt_catalog_json () =
   | json -> json
 ;;
 
-let audit_http_cache_mu = Stdlib.Mutex.create ()
-
-type cached_audit_http = {
-  au_stamp : string option;
-  au_entries : Audit_log.audit_entry list;
-  au_prepared : Server_cached_read_http.prepared_http;
-}
-
-let audit_http_cache : (string * int, cached_audit_http) Hashtbl.t = Hashtbl.create 8
-let audit_http_cache_max = 16
-
-let rec audit_entries_phys_equal a b =
-  match a, b with
-  | [], [] -> true
-  | x :: xs, y :: ys -> x == y && audit_entries_phys_equal xs ys
-  | _ :: _, [] | [], _ :: _ -> false
-
-let store_audit_http_cache ~key entry =
-  Stdlib.Mutex.protect audit_http_cache_mu (fun () ->
-    if Hashtbl.length audit_http_cache >= audit_http_cache_max
-       && not (Hashtbl.mem audit_http_cache key)
-    then Hashtbl.clear audit_http_cache;
-    Hashtbl.replace audit_http_cache key entry)
-
-let unfiltered_audit_http_prepared ~config ~limit =
-  let key = config.Workspace.base_path, limit in
-  let stamp_before = Audit_log.settled_tail_stamp ~n:limit config in
-  let stamp_hit =
-    match stamp_before with
-    | Some s ->
-      Stdlib.Mutex.protect audit_http_cache_mu (fun () ->
-        match Hashtbl.find_opt audit_http_cache key with
-        | Some { au_stamp = Some cached_stamp; au_prepared; _ }
-          when String.equal cached_stamp s -> Some au_prepared
-        | Some _ | None -> None)
-    | None -> None
-  in
-  match stamp_hit with
-  | Some prepared -> prepared
-  | None ->
-    let entries =
-      Audit_log.read_entries_matching
-        ~n:limit
-        ~keep:(fun _ -> true)
-        config
-    in
-    let verified_stamp =
-      match stamp_before, Audit_log.settled_tail_stamp ~n:limit config with
-      | Some s1, Some s2 when String.equal s1 s2 -> Some s2
-      | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
-    in
-    let reused =
-      Stdlib.Mutex.protect audit_http_cache_mu (fun () ->
-        match Hashtbl.find_opt audit_http_cache key with
-        | Some cached when audit_entries_phys_equal cached.au_entries entries ->
-          if not (Option.equal String.equal cached.au_stamp verified_stamp) then
-            Hashtbl.replace audit_http_cache key { cached with au_stamp = verified_stamp };
-          Some cached.au_prepared
-        | Some _ | None -> None)
-    in
-    match reused with
-    | Some prepared -> prepared
-    | None ->
-      let json = Audit_log.audit_events_response_json ~limit entries in
-      let prepared = Server_cached_read_http.prepare_json json in
-      store_audit_http_cache ~key
-        { au_stamp = verified_stamp; au_entries = entries; au_prepared = prepared };
-      prepared
-
 let activity_result_json ~ok ~message =
   `Assoc [ ("ok", `Bool ok); ("message", `String message) ]
 ;;
@@ -1077,55 +1008,6 @@ let add_routes ~sw ~clock router =
              ]
          in
          Http.Response.json_value json reqd
-       )
-
-  |> Server_route.get Server_route.Public_read "/api/v1/audit" (fun state req reqd ->
-         let config = (Mcp_server.workspace_config state) in
-         let limit  = int_query_param req "limit"  ~default:100 |> clamp ~min_v:1 ~max_v:500 in
-         let actor_filter    = query_param req "actor" in
-         let kind_filter     = query_param req "kind" in
-         let severity_filter = query_param req "severity" in
-         let since_filter =
-           query_param req "since"
-           |> Fun.flip Option.bind (fun s -> float_of_string_opt (String.trim s))
-         in
-         let until_filter =
-           query_param req "until"
-           |> Fun.flip Option.bind (fun s -> float_of_string_opt (String.trim s))
-         in
-         let unfiltered =
-           Option.is_none actor_filter
-           && Option.is_none kind_filter
-           && Option.is_none severity_filter
-           && Option.is_none since_filter
-           && Option.is_none until_filter
-         in
-         if unfiltered then begin
-           let prepared = unfiltered_audit_http_prepared ~config ~limit in
-           Server_cached_read_http.respond_prepared ~request:req reqd prepared
-         end else begin
-           (* The filters decide the read, so [limit] counts entries the
-              caller asked for. Reading a multiple and filtering afterwards
-              only moved the write rate at which the answer came back short:
-              the store holds every agent's actions. *)
-           let matches =
-             Audit_log.audit_entry_matches ?actor:actor_filter ?kind:kind_filter
-               ?severity:severity_filter ?since:since_filter ?until:until_filter
-           in
-           let all_entries =
-             Audit_log.read_entries_matching
-               ~n:limit
-               ?since:since_filter
-               ?until:until_filter
-               ~keep:matches
-               config
-           in
-           let json =
-             Audit_log.audit_events_response_json ~limit all_entries
-           in
-           Http.Response.json_value_on_cpu ~compress:true ~request:req
-             json reqd
-         end
        )
 
   |> Server_route.get Server_route.Public_read "/api/v1/board" (fun state req reqd ->

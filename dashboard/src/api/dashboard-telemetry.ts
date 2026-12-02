@@ -1,7 +1,7 @@
-// MASC Dashboard — Unified telemetry / dashboard cache stats fetchers.
-// Extracted from dashboard.ts (domain split). Public symbols re-exported
-// from dashboard.ts so existing consumers (`from './api/dashboard'`) are unchanged.
+// MASC Dashboard — Unified telemetry & telemetry summary fetchers.
 
+import { authSession, resolveWorkspaceUrl } from '../core/auth'
+import { apiGet } from '../core/transport'
 import { get, type AbortableRequestOptions } from './core'
 import { isRecord, asBoolean, asNumber, asRecordArray, asString } from '../components/common/normalize'
 import { decodeTelemetryFreshnessMetadata, type TelemetryFreshnessMetadata } from './dashboard-shared'
@@ -38,33 +38,6 @@ export type TelemetryResponse = {
   has_more?: boolean
   truncated?: boolean
   entries: TelemetryEntry[]
-}
-
-export type DashboardCacheEntryDetail = {
-  key: string
-  kind: string
-  ttl_remaining_ms?: number
-  stale_remaining_ms?: number
-  computing_for_ms?: number
-  has_stale_fallback?: boolean
-}
-
-export type DashboardCacheStatsResponse = {
-  entries: number
-  fresh: number
-  stale: number
-  expired: number
-  ready_fresh: number
-  ready_stale: number
-  computing: number
-  max_entries: number
-  hits_total: number
-  misses_total: number
-  hit_ratio: number
-  timeout_circuit_open: number
-  timeout_circuit_tracked: number
-  entries_truncated_to: number
-  entry_details: DashboardCacheEntryDetail[]
 }
 
 export type TelemetrySourceSummary = TelemetryFreshnessMetadata & {
@@ -135,44 +108,6 @@ function decodeTelemetryResponse(raw: unknown): TelemetryResponse | null {
   }
 }
 
-function decodeDashboardCacheEntryDetail(raw: unknown): DashboardCacheEntryDetail | null {
-  if (!isRecord(raw)) return null
-  const key = asString(raw.key)
-  const kind = asString(raw.kind)
-  if (!key || !kind) return null
-  return {
-    key,
-    kind,
-    ttl_remaining_ms: asNumber(raw.ttl_remaining_ms),
-    stale_remaining_ms: asNumber(raw.stale_remaining_ms),
-    computing_for_ms: asNumber(raw.computing_for_ms),
-    has_stale_fallback: asBoolean(raw.has_stale_fallback),
-  }
-}
-
-function decodeDashboardCacheStatsResponse(raw: unknown): DashboardCacheStatsResponse | null {
-  if (!isRecord(raw)) return null
-  return {
-    entries: asNumber(raw.entries, 0),
-    fresh: asNumber(raw.fresh, 0),
-    stale: asNumber(raw.stale, 0),
-    expired: asNumber(raw.expired, 0),
-    ready_fresh: asNumber(raw.ready_fresh, 0),
-    ready_stale: asNumber(raw.ready_stale, 0),
-    computing: asNumber(raw.computing, 0),
-    max_entries: asNumber(raw.max_entries, 0),
-    hits_total: asNumber(raw.hits_total, 0),
-    misses_total: asNumber(raw.misses_total, 0),
-    hit_ratio: asNumber(raw.hit_ratio, 0),
-    timeout_circuit_open: asNumber(raw.timeout_circuit_open, 0),
-    timeout_circuit_tracked: asNumber(raw.timeout_circuit_tracked, 0),
-    entries_truncated_to: asNumber(raw.entries_truncated_to, 0),
-    entry_details: asRecordArray(raw.entry_details)
-      .map(decodeDashboardCacheEntryDetail)
-      .filter((entry): entry is DashboardCacheEntryDetail => entry !== null),
-  }
-}
-
 function decodeTelemetrySourceSummary(raw: unknown): TelemetrySourceSummary | null {
   if (!isRecord(raw)) return null
   const source = asString(raw.source)
@@ -207,6 +142,18 @@ function decodeTelemetrySummaryResponse(raw: unknown): TelemetrySummaryResponse 
   }
 }
 
+async function readTelemetryJson(
+  path: string,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  if (authSession.peek().kind !== 'multi_account_signed_in') {
+    return get<Record<string, unknown>>(resolveWorkspaceUrl(path), { signal })
+  }
+  const result = await apiGet<Record<string, unknown>>(path, { signal })
+  if (!result.ok) throw new Error(result.error.message)
+  return result.value
+}
+
 export function fetchTelemetry(opts?: {
   source?: TelemetrySource
   keeper?: string
@@ -230,7 +177,7 @@ export function fetchTelemetry(opts?: {
   if (typeof opts?.n === 'number') params.set('n', String(opts.n))
   if (typeof opts?.offset === 'number') params.set('offset', String(opts.offset))
   const qs = params.toString()
-  return get<Record<string, unknown>>(`/api/v1/dashboard/telemetry${qs ? '?' + qs : ''}`, { signal: opts?.signal })
+  return readTelemetryJson(`/api/v1/dashboard/telemetry${qs ? '?' + qs : ''}`, opts?.signal)
     .then((raw) => {
       const decoded = decodeTelemetryResponse(raw)
       if (!decoded) throw new Error('유효하지 않은 telemetry payload')
@@ -238,20 +185,13 @@ export function fetchTelemetry(opts?: {
     })
 }
 
-export function fetchTelemetrySummary(opts?: AbortableRequestOptions): Promise<TelemetrySummaryResponse> {
-  return get<Record<string, unknown>>('/api/v1/dashboard/telemetry/summary', { signal: opts?.signal })
+export function fetchTelemetrySummary(
+  opts?: AbortableRequestOptions,
+): Promise<TelemetrySummaryResponse> {
+  return readTelemetryJson('/api/v1/dashboard/telemetry/summary', opts?.signal)
     .then((raw) => {
       const decoded = decodeTelemetrySummaryResponse(raw)
       if (!decoded) throw new Error('유효하지 않은 telemetry summary payload')
-      return decoded
-    })
-}
-
-export function fetchDashboardCacheStats(opts?: AbortableRequestOptions): Promise<DashboardCacheStatsResponse> {
-  return get<Record<string, unknown>>('/api/v1/dashboard/cache-stats', { signal: opts?.signal })
-    .then((raw) => {
-      const decoded = decodeDashboardCacheStatsResponse(raw)
-      if (!decoded) throw new Error('유효하지 않은 dashboard cache stats payload')
       return decoded
     })
 }

@@ -1,8 +1,8 @@
-(** Agent API HTTP handlers — activity, tool-metrics, timeline.
+(** Agent API HTTP handlers — activity and tool-metrics.
 
     Extracted from server_routes_http_routes_dashboard.ml.
     Contains GET handler logic for /api/v1/agent-activity,
-    /api/v1/tool-metrics, /api/v1/agent-timeline. *)
+    /api/v1/tool-metrics, /api/v1/tool-metrics/series. *)
 
 module Http = Http_server_eio
 
@@ -340,59 +340,4 @@ let add_agent_api_routes router =
                 ~status:`Internal_server_error
                 (`Assoc [ "error", `String detail ])
                 reqd)
-       )
-
-  (* Agent timeline -- per-agent activity timeline for Observatory detail *)
-  |> Server_route.get Server_route.Public_read "/api/v1/agent-timeline" (fun state req reqd ->
-         let agent_name =
-           match Server_utils.query_param req "agent_name" with
-           | Some n ->
-               let trimmed = String.trim n in
-               if trimmed <> "" then trimmed else ""
-           | None -> ""
-         in
-         if agent_name = "" then
-           Http.Response.json_value ~status:`Bad_request
-             (`Assoc
-                [
-                  ( "error",
-                    `String "agent_name query parameter is required" );
-                ])
-             reqd
-         else
-           let params =
-             let open Result.Syntax in
-             let* since_hours =
-               positive_float_param
-                 ~name:"since_hours"
-                 ~default:4.0
-                 (Server_utils.query_param req "since_hours")
-             in
-             let* limit =
-               positive_int_param
-                 ~name:"limit"
-                 ~default:20
-                 (Server_utils.query_param req "limit")
-             in
-             Ok (since_hours, limit)
-           in
-           match params with
-           | Error detail ->
-             Http.Response.json_value
-               ~status:`Bad_request
-               (`Assoc [ "error", `String detail ])
-               reqd
-           | Ok (since_hours, limit) ->
-           let json =
-             let config = Mcp_server.workspace_config state in
-             Tool_agent_timeline.build_timeline
-               ~load_chat:(fun ~agent_name ->
-                 Keeper_chat_timeline_source.lines_for
-                   ~base_dir:config.base_path ~keeper_name:agent_name)
-               config
-               ~agent_name ~since_hours ~limit
-               ~include_tasks:true ~include_board:false
-               ~include_tool_calls:true
-           in
-          Http.Response.json_value ~compress:true ~request:req json reqd
        )

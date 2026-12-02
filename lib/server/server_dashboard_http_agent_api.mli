@@ -6,7 +6,6 @@
     - [GET /api/v1/agent-activity] — per-agent tool call stats from telemetry
     - [GET /api/v1/tool-metrics] — aggregate tool metrics
     - [GET /api/v1/tool-metrics/series] — hourly or daily totals of tool calls
-    - [GET /api/v1/agent-timeline] — per-agent timeline view
 
     Internal request/response helpers are intentionally hidden — only
     the route registration entry point is exposed. *)

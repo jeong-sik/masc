@@ -1,6 +1,4 @@
-(** HTTP routes exposing provider-run and dashboard observations.
-    Cached projections use {!Server_dashboard_json_cache}. Decisions reads
-    are Current through {!Server_dashboard_keeper_decisions_http}. *)
+(** HTTP routes exposing provider-run and dashboard observations. *)
 
 val add_routes :
   sw:Eio.Switch.t ->

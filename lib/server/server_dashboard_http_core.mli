@@ -130,13 +130,6 @@ val dashboard_health_line_for_request :
   sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t ->
   mission_http_request -> Yojson.Safe.t
 
-val dashboard_briefing_sections_http_json :
-  state:Mcp_server.server_state ->
-  sw:Eio.Switch.t ->
-  clock:float Eio.Time.clock_ty Eio.Resource.t ->
-  Httpun.Request.t ->
-  Yojson.Safe.t
-
 (** {1 Shell and Data Helpers} *)
 
 val dashboard_shell_status_json : Workspace.config -> Yojson.Safe.t

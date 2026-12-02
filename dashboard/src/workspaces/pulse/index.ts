@@ -39,6 +39,7 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import type { WorkspaceViewProps } from '../types'
 import { OperatorBroadcast } from './operator-broadcast'
+import { PulseObservabilityPanel } from './pulse-observability-panel'
 import { loadPulseBundle, PULSE_OBSERVER_TOPICS, readPulseBundle } from './pulse-data'
 import {
   buildAttentionQueue,
@@ -916,6 +917,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               </details>
             `
           })()}
+          <${PulseObservabilityPanel} onInspect=${props.onInspect} />
         </div>
       </div>
     </div>

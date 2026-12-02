@@ -39,7 +39,6 @@ module Tool_operator = Tool_operator
 module Operator_control = Operator_control
 module Dashboard_execution = Dashboard_execution
 module Dashboard_briefing = Dashboard_briefing
-module Dashboard_briefing_sections = Dashboard_briefing_sections
 module Build_identity = Build_identity
 module Graphql_api = Graphql_api
 module Tempo = Tempo

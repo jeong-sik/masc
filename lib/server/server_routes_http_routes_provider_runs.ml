@@ -3,12 +3,6 @@ open Server_utils
 
 module Http = Http_server_eio
 
-module Cache = Server_dashboard_json_cache
-
-let dashboard_cost_latency_cache = Cache.create ()
-
-let cache_key parts = String.concat "\x1f" parts
-
 (* Declarations remain separate from the catalog limit and effective context.
    Official clients do not expose an original capability catalog here. *)
 let runtime_specification_json (runtime : Runtime_instance.t) =
@@ -26,20 +20,6 @@ let runtime_specification_json (runtime : Runtime_instance.t) =
     "model_context", Json_util.int_opt_to_json runtime.model.max_context;
     "provider_context", Json_util.int_opt_to_json runtime.provider.max_context;
     "binding_context", Json_util.int_opt_to_json runtime.binding.max_context ]
-
-let empty_cost_latency_json ~window =
-  `Assoc
-    [ "perAgent", `List []
-    ; ( "matrix"
-      , `Assoc [ "providers", `List []; "models", `List []; "grid", `List [] ] )
-    ; "latencyBuckets", `List []
-    ; "p50", `Null
-    ; "p95", `Null
-    ; "total_cost_usd", `Float 0.0
-    ; "window_minutes", `Int window
-    ; "cost_ledger_read", `Assoc [ "state", `String "pending" ]
-    ; "generated_at", `Float (Unix.gettimeofday ())
-    ]
 
 exception Provider_usage_history_unavailable of string
 
@@ -74,10 +54,7 @@ let compute_keeper_costs_json ~config ~window =
   Dashboard_http_keeper.keeper_cost_aggregates_json ~config
     ~keepers ~window_minutes:window ~now_ts:(Unix.gettimeofday ())
 
-let dashboard_feed_limit req =
-  int_query_param req "limit" ~default:200 |> clamp ~min_v:1 ~max_v:200
-
-let add_routes ~sw router =
+let add_routes ~sw:_ router =
   router
   |> Server_route.get Server_route.Public_read "/api/v1/providers" (fun _state req reqd ->
          let json = Server_dashboard_http_runtime_info.runtime_inventory_json () in
@@ -210,34 +187,4 @@ let add_routes ~sw router =
                          ; "reason", `String "provider usage history store unavailable"
                          ])
                       reqd)
-       )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/cost-latency" (fun state req reqd ->
-         let window = int_query_param req "window" ~default:1440 in
-         let base_path = (Mcp_server.workspace_config state).base_path in
-         let prepared =
-           Cache.read_prepared ~now:Unix.gettimeofday ~sw ~sync_first:false
-             ~cache:dashboard_cost_latency_cache
-             ~key:(cache_key [ base_path; string_of_int window ])
-             ~placeholder:(empty_cost_latency_json ~window)
-             ~compute:(fun () ->
-               Model_inference_metrics.compute_cost_latency_json
-                 ~base_path ~window_minutes:window
-               |> Result.map_error Model_inference_metrics.read_error_to_string)
-         in
-         Server_cached_read_http.respond_prepared ~request:req reqd prepared
-       )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/keeper-decisions" (fun state req reqd ->
-         let limit = dashboard_feed_limit req in
-         let config = Mcp_server.workspace_config state in
-         match Server_dashboard_keeper_decisions_http.read_current ~config ~limit with
-         | Ok json -> Http.Response.json_value ~compress:true ~request:req json reqd
-         | Error error ->
-             Log.Server.warn "%s" (Server_dashboard_keeper_decisions_http.read_error_to_string error);
-             Http.Response.json_value ~status:`Service_unavailable ~request:req
-               (Server_dashboard_keeper_decisions_http.read_error_to_json error) reqd
-         | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-         | exception exn ->
-             Log.Server.warn "Keeper Decisions read failed: %s" (Printexc.to_string exn);
-             Http.Response.json_value ~status:`Service_unavailable ~request:req
-               (`Assoc ["error", `String "keeper_decisions_unavailable"]) reqd
        )

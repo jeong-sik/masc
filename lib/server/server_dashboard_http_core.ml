@@ -1,11 +1,9 @@
 open Masc_domain
-open Server_utils
 open Server_auth
 
 (* Re-export cache types and helpers from sub-module *)
 include Server_dashboard_http_cache
 
-let deep_surface_cache_ttl_s = Server_dashboard_http_core_cache.deep_surface_cache_ttl_s
 let shell_surface_cache_ttl_s = Server_dashboard_http_core_cache.shell_surface_cache_ttl_s
 
 type dashboard_compute_mode =
@@ -30,7 +28,6 @@ let last_good_shell = Server_dashboard_http_core_cache.last_good_shell
 let last_good_shell_light = Server_dashboard_http_core_cache.last_good_shell_light
 let with_dashboard_timeout = Server_dashboard_http_core_cache.with_dashboard_timeout
 let dashboard_cache_key = Server_dashboard_http_core_cache.dashboard_cache_key
-let dashboard_briefing_timeout_s = Server_dashboard_http_core_cache.dashboard_briefing_timeout_s
 
 
 let json_assoc_int_opt = Server_dashboard_http_core_json.json_assoc_int_opt
@@ -59,38 +56,6 @@ let mission_http_request = Server_dashboard_http_core_mission.request
 let dashboard_briefing_for_request = Server_dashboard_http_core_mission.json
 let dashboard_briefing_http_prepared = Server_dashboard_http_core_mission.prepared
 let dashboard_health_line_for_request = Server_dashboard_http_core_mission.health_line
-
-let dashboard_briefing_sections_http_json ~state ~sw ~clock request =
-  let actor =
-    dashboard_actor_for_request ~base_path:(Mcp_server.workspace_config state).base_path request
-  in
-  let force = bool_query_param request "force" ~default:false in
-  let compute () =
-    Dashboard_briefing_sections.json
-      ?actor
-      ~force
-      ~config:(Mcp_server.workspace_config state)
-      ~sw
-      ~clock
-      ~proc_mgr:state.Mcp_server.proc_mgr
-      ()
-  in
-  if force
-  then with_dashboard_timeout ~clock compute
-  else (
-    let cache_key =
-      dashboard_cache_key
-        (Mcp_server.workspace_config state)
-        "mission_briefing"
-        (Option.value ~default:"" actor)
-    in
-    Dashboard_cache.get_or_compute_with_timeout
-      cache_key
-      ~ttl:deep_surface_cache_ttl_s
-      ~clock
-      ~timeout_sec:dashboard_briefing_timeout_s
-      (Pool_work.cpu ~name:__FUNCTION__ compute))
-;;
 
 let dashboard_shell_status_json =
   Server_dashboard_http_core_entities.dashboard_shell_status_json

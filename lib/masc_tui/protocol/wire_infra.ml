@@ -154,19 +154,33 @@ type host_storage_status =
   | Storage_error of string
   | Storage_unknown of string
 
+type host_storage_health =
+  | Disk_healthy
+  | Disk_low_space
+  | Disk_critical_space
+  | Disk_exhausted_enospc
+  | Disk_probe_unavailable
+  | Disk_health_unknown of string
+
 type host_storage_summary = {
   status : host_storage_status option;
+  health : host_storage_health option;
   mounted_on : string option;
   available_bytes : int64 option;
   total_bytes : int64 option;
   used_bytes : int64 option;
   capacity_percent : float option;
   enospc_observations : int;
-  last_enospc_ts : float option;
   probe_error : string option;
 }
 
-let enospc_recent_window_sec = 900.0
+let host_storage_health_of_string = function
+  | "healthy" -> Disk_healthy
+  | "low_space" -> Disk_low_space
+  | "critical_space" -> Disk_critical_space
+  | "exhausted_enospc" -> Disk_exhausted_enospc
+  | "probe_unavailable" -> Disk_probe_unavailable
+  | other -> Disk_health_unknown other
 
 let host_storage_status_of_string raw =
   let s = String.lowercase_ascii (String.trim raw) in
@@ -234,6 +248,10 @@ let parse_host_storage json =
         Option.bind (json_nonblank_string_opt "status" json)
           host_storage_status_of_string
       in
+      let health =
+        Option.map host_storage_health_of_string
+          (json_nonblank_string_opt "health_status" json)
+      in
       let enospc_opt =
         json_nonneg_int_opt "storage_space_exhaustion_observations_total" json
       in
@@ -244,7 +262,9 @@ let parse_host_storage json =
         | None ->
             None
       in
-      if Option.is_none status && Option.is_none enospc_opt && Option.is_none fs_opt
+      if
+        Option.is_none status && Option.is_none health && Option.is_none enospc_opt
+        && Option.is_none fs_opt
       then None
       else
         let mounted_on, available_bytes, total_bytes, used_bytes, cap_opt, probe_error =
@@ -279,38 +299,33 @@ let parse_host_storage json =
         let enospc_observations =
           match enospc_opt with Some n -> n | None -> 0
         in
-        let last_enospc_ts =
-          match json_finite_float_opt "last_storage_space_exhaustion_ts" json with
-          | Some ts when ts > 0.0 -> Some ts
-          | Some _ | None -> None
-        in
         Some
           {
             status;
+            health;
             mounted_on;
             available_bytes;
             total_bytes;
             used_bytes;
             capacity_percent;
             enospc_observations;
-            last_enospc_ts;
             probe_error;
           }
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None
 
-let host_storage_has_recent_enospc ~now (hs : host_storage_summary) =
-  if hs.enospc_observations <= 0 || not (Float.is_finite now) || now <= 0.0 then
-    false
-  else
-    match hs.last_enospc_ts with
-    | Some ts when Float.is_finite ts && ts > 0.0 ->
-        Float.max 0.0 (now -. ts) <= enospc_recent_window_sec
-    | Some _ | None -> false
+(* The server decides whether an ENOSPC is recent, by its own clock; this
+   client does not time the window again. *)
+let host_storage_has_recent_enospc (hs : host_storage_summary) =
+  match hs.health with
+  | Some Disk_exhausted_enospc -> true
+  | Some
+      ( Disk_healthy | Disk_low_space | Disk_critical_space | Disk_probe_unavailable
+      | Disk_health_unknown _ )
+  | None ->
+      false
 
-let host_storage_is_critical ?now (hs : host_storage_summary) =
-  (match now with
-  | Some now_ts -> host_storage_has_recent_enospc ~now:now_ts hs
-  | None -> false)
+let host_storage_is_critical (hs : host_storage_summary) =
+  host_storage_has_recent_enospc hs
   || (match hs.capacity_percent with
      | Some pct -> Float.is_finite pct && pct >= 95.0
      | None -> false)
@@ -321,8 +336,8 @@ let host_storage_is_critical ?now (hs : host_storage_summary) =
   | None ->
       false
 
-let host_storage_is_alert ?now (hs : host_storage_summary) =
-  host_storage_is_critical ?now hs
+let host_storage_is_alert (hs : host_storage_summary) =
+  host_storage_is_critical hs
   || Option.is_some hs.probe_error
   || (match hs.capacity_percent with
      | Some pct -> Float.is_finite pct && pct >= 85.0

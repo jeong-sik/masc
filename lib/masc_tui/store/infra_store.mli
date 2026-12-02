@@ -206,6 +206,10 @@ val invalidate_sandboxes : ?keeper:string -> t -> t
 (** A new sandbox dataset can replace a confirmed absence or a last value.
     A keeper scope limits named invalidation to that Keeper. A permanent read
     failure keeps its explicit retry requirement. *)
+
+val invalidate_sandbox_list : t -> t
+(** Like {!invalidate_sandboxes} for the sandbox list only, which carries the
+    host disk; each Keeper's sandbox detail is kept. *)
 val apply_repositories :
   observed_at:Clock.Mono.t -> Wire_infra.repository list -> t -> t
 val apply_repository_pulls :

@@ -19977,28 +19977,93 @@ let test_active_turn_preview_visibility_and_queued_followup () =
 (* The TUI shows host storage from the Infra sandbox read: a host disk change
    reads it again on Infra and only marks it stale elsewhere. *)
 let test_host_disk_rereads_infra_sandboxes () =
-  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let initial = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let base, _ =
+    Update.step ~now:t0 initial
+      (Msg.Http_reply
+         { epoch = initial.epoch;
+           reply = roster_reply (Ok (roster_of [ sample_keeper "alpha" ])) })
+  in
+  let alpha_sandbox : Wire_infra.keeper_sandbox_response =
+    {
+      keeper = "alpha";
+      probe_state = None;
+      sandbox =
+        Wire_infra.Sandbox_docker
+          {
+            keeper = "alpha";
+            backend = "docker";
+            network_mode = Wire_infra.Net_none;
+            metrics_24h =
+              {
+                calls = 0;
+                failures = 0;
+                failure_unclassified = 0;
+                p50_ms = Observed.unreported;
+                p95_ms = Observed.unreported;
+                max_ms = Observed.unreported;
+                failure_classes =
+                  {
+                    dependency_unavailable = 0;
+                    runtime_failure = 0;
+                    policy_rejection = 0;
+                    workflow_rejection = 0;
+                    operator_cancelled = 0;
+                  };
+              };
+          };
+    }
+  in
   let on workspace = { base with nav = { base.nav with workspace } } in
-  let host_disk_changed (model : Model.t) =
+  let announce fields (model : Model.t) =
     let delivery =
       Wire_observer.decode_frame
-        { id = None;
-          data = Yojson.Safe.to_string
-              (`Assoc [ "type", `String "dashboard_observation_changed";
-                        "topic", `String "host_disk"; "scope", `String "workspace" ]) }
+        { id = None; data = Yojson.Safe.to_string (`Assoc fields) }
     in
     Update.step ~now:t1 model
       (Msg.Sse_event { epoch = model.epoch; event = Msg.Sse_observer_delivery delivery })
+  in
+  let host_disk_changed =
+    announce
+      [ "type", `String "dashboard_observation_changed";
+        "topic", `String "host_disk"; "scope", `String "workspace" ]
+  in
+  let sandboxes_changed =
+    announce
+      [ "type", `String "workspace_dataset_changed"; "dataset", `String "infra_sandboxes" ]
   in
   let reads_sandboxes cmds =
     List.exists
       (function Cmd.Http_get { req = Cmd.Get_sandboxes; _ } -> true | _ -> false)
       (Cmd.flatten cmds)
   in
-  Alcotest.(check bool) "on Infra, a host disk change reads the sandboxes" true
+  let reads_alpha_sandbox cmds =
+    List.exists
+      (function
+        | Cmd.Http_get { req = Cmd.Get_keeper_sandbox { keeper }; _ } ->
+            String.equal keeper "alpha"
+        | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  Alcotest.(check bool) "on Infra, a host disk change reads the sandbox list" true
     (reads_sandboxes (snd (host_disk_changed (on Nav.Infra))));
-  Alcotest.(check bool) "elsewhere it reads nothing" false
-    (reads_sandboxes (snd (host_disk_changed (on Nav.Keepers))))
+  Alcotest.(check bool) "elsewhere it does not read the list" false
+    (reads_sandboxes (snd (host_disk_changed (on Nav.Keepers))));
+  let on_alpha_sandbox =
+    let m = on Nav.Keepers in
+    { m with
+      fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_work_sandbox m.fleet;
+      infra =
+        Infra_store.set_keeper_sandbox ~keeper:"alpha"
+          (Observed.known ~observed_at:t0 alpha_sandbox) m.infra }
+  in
+  Alcotest.(check bool) "a sandbox change reads alpha's sandbox again" true
+    (reads_alpha_sandbox (snd (sandboxes_changed on_alpha_sandbox)));
+  let after_disk, disk_cmds = host_disk_changed on_alpha_sandbox in
+  Alcotest.(check bool) "a host disk change does not: the Keeper detail has no disk" false
+    (reads_alpha_sandbox disk_cmds);
+  Alcotest.(check bool) "and alpha's sandbox stays fresh" false
+    (Observed.is_stale (Infra_store.keeper_sandbox_for ~keeper:"alpha" after_disk.infra))
 
 let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let keeper = "alpha" in

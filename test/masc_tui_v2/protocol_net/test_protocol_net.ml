@@ -9791,14 +9791,15 @@ let test_tools_dashboard_access_fields () =
     ((row "hidden").visibility
     = Wire_runtime.Field_reported Wire_runtime.Visibility_hidden)
 
+(* Whether an ENOSPC is recent is the server's call ([health_status]); the
+   TUI does not time the window by its own clock. *)
 let test_host_storage_enospc_recency_and_voice_rms () =
-  let now = 20_000.0 in
   let recent_json =
     `Assoc
       [
         ("status", `String "ok");
+        ("health_status", `String "exhausted_enospc");
         ("storage_space_exhaustion_observations_total", `Int 2);
-        ("last_storage_space_exhaustion_ts", `Float (now -. 60.0));
         ( "filesystem",
           `Assoc
             [
@@ -9813,9 +9814,8 @@ let test_host_storage_enospc_recency_and_voice_rms () =
     `Assoc
       [
         ("status", `String "ok");
+        ("health_status", `String "healthy");
         ("storage_space_exhaustion_observations_total", `Int 3);
-        ( "last_storage_space_exhaustion_ts",
-          `Float (now -. Wire_infra.enospc_recent_window_sec -. 120.0) );
         ( "filesystem",
           `Assoc
             [
@@ -9842,26 +9842,26 @@ let test_host_storage_enospc_recency_and_voice_rms () =
   | None -> Alcotest.fail "expected recent host storage"
   | Some hs ->
       Alcotest.(check bool) "recent ENOSPC triggers critical" true
-        (Wire_infra.host_storage_is_critical ~now hs);
+        (Wire_infra.host_storage_is_critical hs);
       Alcotest.(check bool) "recent ENOSPC triggers alert" true
-        (Wire_infra.host_storage_is_alert ~now hs));
+        (Wire_infra.host_storage_is_alert hs));
   (match Wire_infra.parse_host_storage stale_json with
   | None -> Alcotest.fail "expected stale host storage"
   | Some hs ->
       Alcotest.(check int) "stale count preserved" 3 hs.enospc_observations;
-      Alcotest.(check bool) "stale ENOSPC is not recent" false
-        (Wire_infra.host_storage_has_recent_enospc ~now hs);
+      Alcotest.(check bool) "a count the server calls healthy is not recent" false
+        (Wire_infra.host_storage_has_recent_enospc hs);
       Alcotest.(check bool) "stale ENOSPC on healthy disk is not critical" false
-        (Wire_infra.host_storage_is_critical ~now hs);
+        (Wire_infra.host_storage_is_critical hs);
       Alcotest.(check bool) "stale ENOSPC on healthy disk is not alert" false
-        (Wire_infra.host_storage_is_alert ~now hs));
+        (Wire_infra.host_storage_is_alert hs));
   (match Wire_infra.parse_host_storage high_cap_json with
   | None -> Alcotest.fail "expected high capacity host storage"
   | Some hs ->
       Alcotest.(check bool) "88% is alert" true
-        (Wire_infra.host_storage_is_alert ~now hs);
+        (Wire_infra.host_storage_is_alert hs);
       Alcotest.(check bool) "88% is not critical" false
-        (Wire_infra.host_storage_is_critical ~now hs));
+        (Wire_infra.host_storage_is_critical hs));
   (* Voice PCM16 RMS level & platform argv *)
   let silence = Bytes.make 64 '\000' in
   Alcotest.(check (float 1e-6)) "silence RMS is 0.0" 0.0

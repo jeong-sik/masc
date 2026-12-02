@@ -110,21 +110,29 @@ let reads_schedules (m : Model.t) =
       | Nav.Pulse | Nav.Work | Nav.Keepers -> true
       | Nav.Knowledge | Nav.Runtime | Nav.Infra -> false)
 
+(* The sandbox list is read again on Infra, unless its last read failed for
+   good; elsewhere it stays stale until Infra is shown. *)
+let sandbox_list_read (m : Model.t) (infra : Infra_store.t) =
+  if Nav.equal_workspace m.nav.workspace Nav.Infra then
+    match infra.sandboxes with
+    | Observed.Failed { retryable = false; _ } -> []
+    | Observed.Failed { retryable = true; _ } | Observed.Value _
+    | Observed.Absent | Observed.Unreported | Observed.Loading _ ->
+        [ get_cmd m.epoch Cmd.Get_sandboxes ]
+  else []
+
 let apply_sandbox_invalidation ?keeper (m : Model.t) =
   let infra = Infra_store.invalidate_sandboxes ?keeper m.infra in
   let next = { m with infra } in
-  let in_infra = Nav.equal_workspace m.nav.workspace Nav.Infra in
-  let fleet_cmds =
-    if in_infra then
-      match infra.sandboxes with
-      | Observed.Failed { retryable = false; _ } -> []
-      | Observed.Failed { retryable = true; _ } | Observed.Value _
-      | Observed.Absent | Observed.Unreported | Observed.Loading _ ->
-          [ get_cmd m.epoch Cmd.Get_sandboxes ]
-    else []
-  in
   let detail_cmds = View_fetches.sandbox_detail_fetch ?keeper next in
-  (next, fleet_cmds @ detail_cmds)
+  (next, sandbox_list_read m infra @ detail_cmds)
+
+(* The TUI shows host storage from the sandbox list, which the server answers
+   with the disk the [host_disk] announcement was made from. Keeper sandbox
+   details carry no disk, so they are not read again. *)
+let apply_host_disk_invalidation (m : Model.t) =
+  let infra = Infra_store.invalidate_sandbox_list m.infra in
+  ({ m with infra }, sandbox_list_read m infra)
 
 (* A read of each pending login an announcement or a reconnect may have
    changed; the reply settles it or sets when to read next. *)
@@ -608,10 +616,7 @@ let apply_observation_changed ~now (m : Model.t)
           apply_sandbox_invalidation ~keeper m
       | `Workspace -> apply_sandbox_invalidation m
       | `Artifact _ -> (m, []))
-  (* The TUI shows host storage from the Infra sandbox read, which carries the
-     disk as it is at the read. A disk change between sandbox probes reads it
-     again, as [infra_sandboxes] does. *)
-  | `Host_disk -> apply_sandbox_invalidation m
+  | `Host_disk -> apply_host_disk_invalidation m
   | `Keeper_memory_health ->
       apply_dataset_invalidation m (Wire_observer.Dataset_memory_health None)
   | `Scheduled_automation ->

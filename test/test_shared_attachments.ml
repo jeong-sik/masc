@@ -392,6 +392,38 @@ let test_a_digest_that_is_not_a_digest_is_pointed_at_by_nothing base_path =
       ]
 ;;
 
+(* One attachment is listed by records that were not chosen and by a comment on
+   a chosen post. A record that was not chosen is skipped; it does not end the
+   search and it does not answer. The Board is walked in the order of its
+   table, so a dozen records of each kind put some of them ahead of the chosen
+   comment in most walks, and the answer is the same in every order. *)
+let test_a_record_that_was_not_chosen_does_not_hide_one_that_was base_path =
+  let shared = put ~base_path ~retention:Attachment_store.Durable "listed everywhere" in
+  for index = 1 to 12 do
+    let closed =
+      post
+        ~hearth:"closed"
+        ~visibility:Board.Public
+        ~attachment_ids:[ shared.id ]
+        (Printf.sprintf "Closed post %d" index)
+    in
+    comment ~on:closed ~attachment_ids:[ shared.id ] "a reply";
+    ignore
+      (post
+         ~hearth:"open"
+         ~visibility:Board.Direct
+         ~attachment_ids:[ shared.id ]
+         (Printf.sprintf "Direct post %d" index)
+       : Board.post)
+  done;
+  refused "only records that were not chosen list it" chosen ~base_path shared.id;
+  let open_post =
+    post ~hearth:"open" ~visibility:Board.Public ~attachment_ids:[] "Open post"
+  in
+  comment ~on:open_post ~attachment_ids:[ shared.id ] "a reply";
+  found "a comment on a chosen post lists it as well" chosen ~base_path shared
+;;
+
 let () =
   let case name f = test_case name `Quick (with_fixture f) in
   run
@@ -400,6 +432,10 @@ let () =
       , [ case
             "what a chosen record points at is served"
             test_what_a_chosen_record_points_at_is_served
+        ; test_case
+            "a record that was not chosen does not hide one that was"
+            `Quick
+            (with_base test_a_record_that_was_not_chosen_does_not_hide_one_that_was)
         ] )
     ; ( "refused"
       , [ case "everything else is not found" test_everything_else_is_not_found

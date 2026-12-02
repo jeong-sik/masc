@@ -27,6 +27,7 @@ import {
   isAuthenticated,
   isEpochCurrent,
   isSingleUserMember,
+  localTokenVerificationPending,
   normalizeBearerToken,
   refreshMultiAccountCsrf,
   registerWorkspaceTargets,
@@ -601,6 +602,23 @@ describe('core/auth', () => {
     expect(timedOut.ok).toBe(false)
     if (!timedOut.ok) expect(timedOut.error).toContain('시간 초과')
     expect(authSession.value.kind).toBe('single_user_auth_required')
+    expect(getSingleUserToken()).toBeNull()
+  })
+
+  it.each(['/health', '/api/v1/dashboard/shell'])('releases token verification when %s stalls after headers', async (stalledPath) => {
+    const fetchImpl: typeof fetch = async (input, init) => {
+      if (String(input) !== stalledPath) return jsonResponse({ account_mode: 'single_user' })
+      const body = new ReadableStream({
+        start(controller) {
+          init?.signal?.addEventListener('abort', () => controller.error(init.signal?.reason), { once: true })
+        },
+      })
+      return new Response(body, { status: 200 })
+    }
+    const verification = verifyAndApplySingleUserToken('candidate-token', { fetchImpl, timeoutMs: 25 })
+    expect(localTokenVerificationPending.peek()).toBe(true)
+    expect(await verification).toMatchObject({ ok: false, error: expect.stringContaining('시간 초과') })
+    expect(localTokenVerificationPending.peek()).toBe(false)
     expect(getSingleUserToken()).toBeNull()
   })
 

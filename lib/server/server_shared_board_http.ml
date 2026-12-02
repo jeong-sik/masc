@@ -74,10 +74,18 @@ let trimmed_param request name =
      | value -> Some value)
 ;;
 
-(* Every post the anonymous reader may read. What the operator chose is cut
-   from it by {!Shared_post}, so counts and lists share one decision. *)
-let all_posts () =
-  Board_dispatch.list_posts ~reader ~sort_by:Board_dispatch.Recent ~limit:max_int ()
+(* How many chosen posts each chosen hearth holds, most posts first and then
+   by name. The Board asks {!Shared_post.selected} for every post it counts, so
+   lists and counts share one decision and only chosen posts are read out. The
+   count runs on a worker, off the domain that serves requests. *)
+let hearth_counts config =
+  Pool_work.submit
+    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+       Board_dispatch.list_hearths ~reader ~choose:(Shared_post.selected config) ()))
+;;
+
+(* [offset] has no upper bound, so a sum with it can pass [max_int]. *)
+let saturating_add a b = if a > max_int - b then max_int else a + b
 ;;
 
 (* The emoji and count of each reaction on [posts]. *)
@@ -132,24 +140,33 @@ let posts config ~base_path request : response =
     |> clamp ~min_v:1 ~max_v:max_limit
   in
   (* No upper bound: a smaller offset than the one asked would answer an
-     earlier page again, and the chosen list is already read whole. *)
+     earlier page again. *)
   let offset = max 0 (int_query_param request "offset" ~default:0) in
   let exclude_system = bool_query_param request "exclude_system" ~default:false in
   let exclude_automation =
     bool_query_param request "exclude_automation" ~default:false
   in
   let signal_only = bool_query_param request "signal_only" ~default:false in
+  (* [signal_only] reports how many chosen posts it hides, so it reads every
+     chosen post. Any other read stops one post past the page, which is the
+     post [has_more] asks about. The Board skips a post that was not chosen
+     before it matches the text or counts it against the limit. *)
+  let read_limit =
+    if signal_only then max_int else saturating_add (saturating_add offset limit) 1
+  in
   let chosen =
-    Board_dispatch.list_posts
-      ~reader
-      ?hearth
-      ?text_query
-      ~sort_by
-      ~exclude_system:(exclude_system && not signal_only)
-      ~exclude_automation:(exclude_automation && not signal_only)
-      ~limit:max_int
-      ()
-    |> List.filter (Shared_post.selected config)
+    Pool_work.submit
+      (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+         Board_dispatch.list_posts
+           ~reader
+           ?hearth
+           ?text_query
+           ~choose:(Shared_post.selected config)
+           ~sort_by
+           ~exclude_system:(exclude_system && not signal_only)
+           ~exclude_automation:(exclude_automation && not signal_only)
+           ~limit:read_limit
+           ()))
   in
   let filtered, filtered_out_count =
     if signal_only
@@ -262,7 +279,7 @@ let post config ~base_path request ~post_id : response =
 ;;
 
 let hearths config : response =
-  let counts = Shared_post.hearth_counts config (all_posts ()) in
+  let counts = hearth_counts config in
   ( `OK
   , `Assoc
       [ ( "hearths"
@@ -281,7 +298,7 @@ let post_count_of counts slug =
 
 let sub_boards config : response =
   let* boards = Result.map_error of_board_error (Board_dispatch.list_sub_boards ~reader ()) in
-  let counts = Shared_post.hearth_counts config (all_posts ()) in
+  let counts = hearth_counts config in
   let shown =
     List.filter_map
       (fun (board : Board.sub_board) ->
@@ -298,7 +315,7 @@ let sub_board config ~sub_board_id : response =
   let* board =
     Result.map_error of_board_error (Board_dispatch.get_sub_board ~reader ~sub_board_id)
   in
-  let counts = Shared_post.hearth_counts config (all_posts ()) in
+  let counts = hearth_counts config in
   let* shared =
     Option.to_result
       ~none:not_found

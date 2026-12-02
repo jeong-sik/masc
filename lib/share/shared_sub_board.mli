@@ -7,7 +7,8 @@ type t
 
 val of_sub_board : Share_config.t -> post_count:int -> Board.sub_board -> t option
 (** [Some] when the slug is a chosen hearth. [post_count] is the number of
-    chosen posts in that hearth, from {!Shared_post.hearth_counts}: the count
-    the Board keeps includes posts that were not chosen. *)
+    chosen posts in that hearth, counted by [Board_dispatch.list_hearths] with
+    {!Shared_post.selected}: the count the Board keeps includes posts that were
+    not chosen. *)
 
 val to_yojson : t -> Yojson.Safe.t

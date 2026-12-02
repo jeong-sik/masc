@@ -20,7 +20,12 @@ val posts : Share_config.t -> base_path:string -> Httpun.Request.t -> response
     (default 0, with no upper bound, so a reader that follows [has_more]
     reaches every chosen post). The two exclusions are applied before the
     page is cut. A [hearth] that was not chosen gives an empty list.
-    [base_path] is where the attachments of the shown posts are read. *)
+    [base_path] is where the attachments of the shown posts are read.
+
+    The Board reads only chosen posts, on a worker. Without [signal_only] the
+    read stops at the first post after the page, so a request costs what the
+    page costs. [signal_only] reads every chosen post, because
+    [filtered_out_count] counts the ones it hides. *)
 
 val post :
   Share_config.t -> base_path:string -> Httpun.Request.t -> post_id:string -> response

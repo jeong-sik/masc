@@ -1012,16 +1012,20 @@ let draw_theme_preview grid ~(rect : Rect.t) ~lang ~(theme : Theme.t)
     Style.make ~bg:(Color.of_rgb preview.selection_bg)
       ~fg:(Color.of_rgb preview.selection_fg) ~attrs:Attr.bold ()
   in
+  let status label glyph token =
+    ( label,
+      Typography.primary ~bg:card preview,
+      Some (glyph, Typography.status ~bg:card preview token) )
+  in
   let samples =
     [
-      (Say.make ~ko:"본문" ~en:"Text", Typography.primary ~bg:canvas preview);
-      (Say.make ~ko:"선택" ~en:"Selected", selected);
-      ( Say.make ~ko:"정상" ~en:"OK",
-        Typography.status ~bg:card preview Theme.Status_ok );
-      ( Say.make ~ko:"주의" ~en:"Warn",
-        Typography.status ~bg:card preview Theme.Status_attention );
-      ( Say.make ~ko:"실패" ~en:"Failed",
-        Typography.status ~bg:card preview Theme.Status_critical );
+      (Say.make ~ko:"본문" ~en:"Text", Typography.primary ~bg:canvas preview, None);
+      (Say.make ~ko:"선택" ~en:"Selected", selected, None);
+      status (Say.make ~ko:"정상" ~en:"OK") Glyph.Live_healthy Theme.Status_ok;
+      status (Say.make ~ko:"주의" ~en:"Warn") Glyph.Warning_triangle
+        Theme.Status_attention;
+      status (Say.make ~ko:"실패" ~en:"Failed") Glyph.Live_failing
+        Theme.Status_critical;
     ]
   in
   let caption = Say.resolve lang (Say.make ~ko:"미리보기" ~en:"Preview") ^ "  " in
@@ -1030,11 +1034,19 @@ let draw_theme_preview grid ~(rect : Rect.t) ~lang ~(theme : Theme.t)
     + Cell_grid.put_text ~clip:rect grid ~x:rect.x ~y:rect.y
         ~style:(Typography.structure ~bg theme) caption
   in
-  let draw_sample x (label, style) =
-    let text = " " ^ Say.resolve lang label ^ " " in
-    let width = Grapheme.display_width text in
+  let draw_sample x (label, style, swatch) =
+    let label = Say.resolve lang label in
+    let text, prefix_width =
+      match swatch with None -> (" " ^ label ^ " ", 0) | Some _ -> (" " ^ label, 1)
+    in
+    let width = prefix_width + Grapheme.display_width text in
     if x + width > Rect.right rect then x
-    else x + Cell_grid.put_text ~clip:rect grid ~x ~y:rect.y ~style text + 1
+    else (
+      Option.iter
+        (fun (glyph, style) -> Cell_grid.put_glyph ~clip:rect grid ~x ~y:rect.y ~style glyph)
+        swatch;
+      let text_x = x + prefix_width in
+      text_x + Cell_grid.put_text ~clip:rect grid ~x:text_x ~y:rect.y ~style text + 1)
   in
   ignore (List.fold_left draw_sample x samples)
 

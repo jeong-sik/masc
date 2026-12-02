@@ -1,33 +1,17 @@
 (** test_keeper_state_machine_pbt — Property-based tests for keeper state machine.
 
     Two modes:
-    - Chaos: random events from all 23 variants. Tests rejection correctness.
+    - Chaos: random events from every event variant. Tests rejection correctness.
     - Guided: phase-aware events only. Tests state transition coverage. *)
 
 module SM = Keeper_state_machine
 module IC = Masc.Keeper_invariant_check
 
-(* ── Chaos Generator: all 23 event variants ────────────── *)
-
-let gen_context_actions : SM.context_actions QCheck.Gen.t =
-  let open QCheck.Gen in
-  let* handoff = bool in
-  return SM.{ handoff }
+(* ── Chaos Generator: lifecycle event variants ─────────── *)
 
 let gen_event_chaos : SM.event QCheck.Gen.t =
   let open QCheck.Gen in
   oneof [
-    return SM.Heartbeat_ok;
-    (let* consecutive = int_range 1 10 in
-    return (SM.Heartbeat_failed { consecutive }));
-    return SM.Turn_succeeded;
-    (let* consecutive = int_range 1 5 in
-    return (SM.Turn_failed { consecutive }));
-    (let* ratio = float_range 0.0 1.0 in
-     let* context_actions = gen_context_actions in
-     return (SM.Context_measured {
-       context_ratio = ratio; message_count = 50;
-       token_count = 5000; context_actions }));
     return SM.Operator_pause;
     return SM.Operator_resume;
     return SM.Stop_requested;
@@ -43,21 +27,9 @@ let gen_event_chaos : SM.event QCheck.Gen.t =
 let valid_events_for_phase (phase : SM.phase) (c : SM.conditions) : SM.event list =
   let base = match phase with
     | SM.Running ->
-      [ SM.Heartbeat_ok;
-        SM.Heartbeat_failed { consecutive = 1 };
-        SM.Turn_succeeded;
-        SM.Turn_failed { consecutive = 1 };
-        SM.Context_measured {
-          context_ratio = 0.5; message_count = 50; token_count = 5000;
-          context_actions = { handoff = false }};
-        SM.Operator_pause;
+      [ SM.Operator_pause;
         SM.Stop_requested;
         SM.Fiber_terminated { outcome = "crash" };
-      ]
-    | SM.Failing ->
-      [ SM.Heartbeat_ok; SM.Turn_succeeded;
-        SM.Fiber_terminated { outcome = "crash" };
-        SM.Stop_requested; SM.Operator_pause;
       ]
     | SM.Draining ->
       [ SM.Drain_complete;

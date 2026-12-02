@@ -46,11 +46,6 @@ let apply_err ~current_phase ~conditions ~event =
    constructor break this file too, so [all_events] below cannot quietly
    fall behind the type it is supposed to cover. *)
 let event_tag : SM.event -> string = function
-  | SM.Heartbeat_ok -> "heartbeat_ok"
-  | SM.Heartbeat_failed _ -> "heartbeat_failed"
-  | SM.Turn_succeeded -> "turn_succeeded"
-  | SM.Turn_failed _ -> "turn_failed"
-  | SM.Context_measured _ -> "context_measured"
   | SM.Operator_pause -> "operator_pause"
   | SM.Operator_resume -> "operator_resume"
   | SM.Stop_requested -> "stop_requested"
@@ -62,17 +57,7 @@ let event_tag : SM.event -> string = function
 ;;
 
 let all_events : SM.event list =
-  [ SM.Heartbeat_ok
-  ; SM.Heartbeat_failed { consecutive = 1 }
-  ; SM.Turn_succeeded
-  ; SM.Turn_failed { consecutive = 1 }
-  ; SM.Context_measured
-      { context_ratio = 0.1
-      ; message_count = 1
-      ; token_count = 1
-      ; context_actions = { SM.handoff = false }
-      }
-  ; SM.Operator_pause
+  [ SM.Operator_pause
   ; SM.Operator_resume
   ; SM.Stop_requested
   ; SM.Drain_complete
@@ -86,8 +71,8 @@ let all_events : SM.event list =
 
 (* A coverage list shorter than the variant would silently test less. *)
 let test_event_witnesses_cover_the_variant () =
-  check int "one witness per event constructor" 13 (List.length all_events);
-  check int "witness tags are distinct" 13
+  check int "one witness per event constructor" 8 (List.length all_events);
+  check int "witness tags are distinct" 8
     (List.length (List.sort_uniq String.compare (List.map event_tag all_events)))
 ;;
 
@@ -122,9 +107,9 @@ let test_attribution_ok_passed () =
     apply_ok
       ~current_phase:SM.Running
       ~conditions:running_conditions
-      ~event:SM.Turn_succeeded
+      ~event:SM.Operator_pause
   in
-  let attr = SM.attribution_of_transition ~event:SM.Turn_succeeded (Ok tr) in
+  let attr = SM.attribution_of_transition ~event:SM.Operator_pause (Ok tr) in
   check string "gate" "keeper_fsm" attr.gate;
   check bool "origin=Det" true (attr.origin = A.Det);
   check string "outcome kind" "passed" (outcome_kind_of attr.outcome);
@@ -169,10 +154,10 @@ let test_attribution_terminal_policy_failed () =
     SM.apply_event
       ~current_phase:SM.Stopped
       ~conditions:terminal_cond
-      ~event:SM.Heartbeat_ok
+      ~event:SM.Operator_resume
       ~now:0.0
   in
-  let attr = SM.attribution_of_transition ~event:SM.Heartbeat_ok result in
+  let attr = SM.attribution_of_transition ~event:SM.Operator_resume result in
   (match result with
    | Error (SM.Terminal_state _) -> ()
    | _ -> Alcotest.fail "expected Terminal_state for event on Stopped phase");
@@ -195,12 +180,12 @@ let test_attribution_gate_and_origin_invariant () =
   (* Every attribution produced by this gate must carry gate="keeper_fsm"
      and origin=Det, regardless of the outcome branch. *)
   let cases : (SM.event * (SM.transition_result, SM.transition_error) result) list =
-    [ ( SM.Turn_succeeded
+    [ ( SM.Operator_pause
       , Ok
           (apply_ok
              ~current_phase:SM.Running
              ~conditions:running_conditions
-             ~event:SM.Turn_succeeded) )
+             ~event:SM.Operator_pause) )
     ; ( SM.Stop_requested
       , Error
           (SM.Invalid_transition

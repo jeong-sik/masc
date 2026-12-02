@@ -5,7 +5,7 @@
    cannot silently break KSM.phase_to_string / KSM.phase_of_string round-trip.
    If this test fails after adding a variant, update both functions.
 
-   Reference: specs/keeper-state-machine/KeeperStateMachine.tla
+   Reference: proofs/keeper_state_machine/KeeperStateMachineLaws.v
 *)
 
 module KSM = Keeper_state_machine
@@ -23,7 +23,6 @@ module KSM = Keeper_state_machine
 let every_phase : KSM.phase list =
   [ Offline
   ; Running
-  ; Failing
   ; Draining
   ; Paused
   ; Stopped
@@ -37,7 +36,6 @@ let every_phase : KSM.phase list =
 let _phase_is_named : KSM.phase -> unit = function
   | Offline
   | Running
-  | Failing
   | Draining
   | Paused
   | Stopped

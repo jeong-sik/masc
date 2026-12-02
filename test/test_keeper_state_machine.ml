@@ -101,46 +101,6 @@ let test_derive_paused () =
   check phase_t "paused" SM.Paused (SM.derive_phase c)
 ;;
 
-let test_derive_failing_heartbeat () =
-  let c = { running_conditions with heartbeat_healthy = false } in
-  check phase_t "hb unhealthy = Failing" SM.Failing (SM.derive_phase c)
-;;
-
-let test_derive_failing_turn () =
-  let c = { running_conditions with turn_healthy = false } in
-  check phase_t "turn unhealthy = Failing" SM.Failing (SM.derive_phase c)
-;;
-
-let test_apply_heartbeat_ok_stays_running () =
-  let tr =
-    apply_ok
-      ~current_phase:SM.Running
-      ~conditions:running_conditions
-      ~event:SM.Heartbeat_ok
-  in
-  check phase_t "stays Running" SM.Running tr.new_phase
-;;
-
-let test_apply_heartbeat_fail_to_failing () =
-  let tr =
-    apply_ok
-      ~current_phase:SM.Running
-      ~conditions:running_conditions
-      ~event:(SM.Heartbeat_failed { consecutive = 5 })
-  in
-  check phase_t "Running -> Failing" SM.Failing tr.new_phase;
-  check bool "hb unhealthy" false tr.updated_conditions.heartbeat_healthy
-;;
-
-let test_apply_heartbeat_recover () =
-  let failing_conds = { running_conditions with heartbeat_healthy = false } in
-  let tr =
-    apply_ok ~current_phase:SM.Failing ~conditions:failing_conds ~event:SM.Heartbeat_ok
-  in
-  check phase_t "Failing -> Running" SM.Running tr.new_phase;
-  check bool "hb healthy" true tr.updated_conditions.heartbeat_healthy
-;;
-
 let test_apply_operator_pause_resume () =
   let tr1 =
     apply_ok
@@ -160,10 +120,7 @@ let test_apply_operator_pause_resume () =
 
 let test_operator_resume_from_paused_commits_latent_blockers () =
   let cases =
-    [ ( "unhealthy turn"
-      , { running_conditions with operator_paused = true; turn_healthy = false }
-      , SM.Failing )
-    ; ( "restart backoff elapsed"
+    [ ( "restart backoff elapsed"
       , { SM.default_conditions with
           operator_paused = true
         ; restart_requested = true
@@ -230,30 +187,6 @@ let test_apply_drain_complete_then_fiber_exit () =
   check phase_t "drain complete + fiber exit -> Stopped" SM.Stopped tr.new_phase
 ;;
 
-let test_apply_failing_to_crashed () =
-  (* Failing keeper receives fatal failure -> Crashed *)
-  let failing_conds = { running_conditions with heartbeat_healthy = false } in
-  let tr =
-    apply_ok
-      ~current_phase:SM.Failing
-      ~conditions:failing_conds
-      ~event:(SM.Fiber_terminated { outcome = "fatal" })
-  in
-  check phase_t "Failing + fiber death -> Crashed" SM.Crashed tr.new_phase
-;;
-
-let test_apply_partial_heartbeat_failure () =
-  (* Partial failure (1/5) should still mark unhealthy and go to Failing *)
-  let tr =
-    apply_ok
-      ~current_phase:SM.Running
-      ~conditions:running_conditions
-      ~event:(SM.Heartbeat_failed { consecutive = 1 })
-  in
-  check phase_t "partial failure -> Failing" SM.Failing tr.new_phase;
-  check bool "hb unhealthy on partial" false tr.updated_conditions.heartbeat_healthy
-;;
-
 let test_apply_fiber_terminated_crash () =
   let tr =
     apply_ok
@@ -291,15 +224,6 @@ let test_apply_crash_restart_lifecycle () =
 ;;
 
 (* ── Transition coverage tests (#5273) ────────────────── *)
-
-let test_apply_failing_to_draining () =
-  (* Failing keeper receives stop request -> Draining *)
-  let failing_conds = { running_conditions with heartbeat_healthy = false } in
-  let tr =
-    apply_ok ~current_phase:SM.Failing ~conditions:failing_conds ~event:SM.Stop_requested
-  in
-  check phase_t "Failing + stop -> Draining" SM.Draining tr.new_phase
-;;
 
 let test_apply_restarting_to_crashed () =
   (* Restart attempt: fiber launched then crashes again -> Crashed *)
@@ -356,17 +280,12 @@ let test_stopped_rejects_all_events () =
        match err with
        | SM.Terminal_state { current; _ } -> check phase_t "Stopped" SM.Stopped current
        | _ -> fail "expected Terminal_state error")
-    [ SM.Heartbeat_ok; SM.Fiber_started; SM.Operator_resume ]
+    [ SM.Operator_pause; SM.Fiber_started; SM.Operator_resume ]
 ;;
 
 (* ── can_transition matrix tests ───────────────────────── *)
 
 let test_can_transition_running_to_buffer_states () =
-  check
-    bool
-    "-> Failing"
-    true
-    (SM.can_transition ~from_phase:SM.Running ~to_phase:SM.Failing);
   check
     bool
     "-> Draining"
@@ -431,14 +350,6 @@ let test_can_transition_crashed_only_restart () =
     (SM.can_transition ~from_phase:SM.Crashed ~to_phase:SM.Paused)
 ;;
 
-let test_can_transition_failing_to_draining () =
-  check
-    bool
-    "-> Draining"
-    true
-    (SM.can_transition ~from_phase:SM.Failing ~to_phase:SM.Draining)
-;;
-
 let test_can_transition_restarting_to_crashed () =
   check
     bool
@@ -464,7 +375,7 @@ let test_can_transition_paused_to_latent_buffer_states () =
          ("Paused -> " ^ SM.phase_to_string to_phase)
          true
          (SM.can_transition ~from_phase:SM.Paused ~to_phase))
-    [ SM.Failing; SM.Restarting; SM.Offline ]
+    [ SM.Restarting; SM.Offline ]
 ;;
 
 let test_can_transition_paused_to_stopped () =
@@ -483,7 +394,7 @@ let test_can_execute_turn_work_capable_phases () =
          ("work-capable phase " ^ SM.phase_to_string phase)
          true
          (SM.can_execute_turn phase))
-    [ SM.Running; SM.Failing ]
+    [ SM.Running ]
 ;;
 
 let test_can_execute_turn_blocks_other_phases () =
@@ -550,7 +461,7 @@ let chain_apply ~init_phase ~init_conditions steps =
   go init_phase init_conditions 1000.0 steps
 ;;
 
-(** 1. Happy path: boot -> heartbeats -> graceful stop.
+(** 1. Happy path: boot -> graceful stop.
     The most common keeper lifecycle in production. *)
 let test_chain_happy_path () =
   let init_conds = SM.default_conditions in
@@ -559,8 +470,6 @@ let test_chain_happy_path () =
       ~init_phase:SM.Offline
       ~init_conditions:init_conds
       [ SM.Fiber_started, SM.Running
-      ; SM.Heartbeat_ok, SM.Running
-      ; SM.Heartbeat_ok, SM.Running
       ; SM.Stop_requested, SM.Draining
       ; SM.Drain_complete, SM.Stopped
       ]
@@ -568,20 +477,16 @@ let test_chain_happy_path () =
   check phase_t "ends Stopped" SM.Stopped final_phase
 ;;
 
-(** 2. Crash recovery: failing heartbeats -> crash -> supervisor restart -> resume.
+(** 2. Crash recovery: crash -> supervisor restart -> resume.
     Verifies the supervisor restart loop works end-to-end. *)
 let test_chain_crash_recovery () =
   let final_phase, _ =
     chain_apply
       ~init_phase:SM.Running
       ~init_conditions:running_conditions
-      [ SM.Heartbeat_failed { consecutive = 3 }, SM.Failing
-      ; SM.Heartbeat_failed { consecutive = 5 }, SM.Failing
-      ; SM.Fiber_terminated { outcome = "hb threshold exceeded" }, SM.Crashed
+      [ SM.Fiber_terminated { outcome = "fiber raised" }, SM.Crashed
       ; SM.Supervisor_restart_attempt { attempt = 1 }, SM.Restarting
       ; SM.Fiber_started, SM.Running
-      ; SM.Heartbeat_ok, SM.Running
-      ; SM.Heartbeat_ok, SM.Running
       ]
   in
   check phase_t "recovered to Running" SM.Running final_phase
@@ -594,73 +499,13 @@ let test_chain_operator_intervention () =
     chain_apply
       ~init_phase:SM.Running
       ~init_conditions:running_conditions
-      [ SM.Heartbeat_ok, SM.Running
-      ; SM.Operator_pause, SM.Paused
+      [ SM.Operator_pause, SM.Paused
       ; SM.Operator_resume, SM.Running
-      ; SM.Heartbeat_ok, SM.Running
       ; SM.Stop_requested, SM.Draining
       ; SM.Drain_complete, SM.Stopped
       ]
   in
   check phase_t "ends Stopped" SM.Stopped final_phase
-;;
-
-(** 5. Long-running keeper survives many health cycles and stops cleanly. *)
-let test_chain_long_running_multi_cycle () =
-  let final_phase, _ =
-    chain_apply
-      ~init_phase:SM.Running
-      ~init_conditions:running_conditions
-      [ (* Cycle 1: health dips and recovers *)
-        SM.Heartbeat_failed { consecutive = 1 }, SM.Failing
-      ; SM.Heartbeat_ok, SM.Running
-      ; (* Cycle 2: same again *)
-        SM.Heartbeat_failed { consecutive = 2 }, SM.Failing
-      ; SM.Heartbeat_ok, SM.Running
-      ; (* Cycle 3: a turn fails and recovers *)
-        SM.Turn_failed { consecutive = 1 }, SM.Failing
-      ; SM.Turn_succeeded, SM.Running
-      ; (* Clean shutdown *)
-        SM.Stop_requested, SM.Draining
-      ; SM.Drain_complete, SM.Stopped
-      ]
-  in
-  check phase_t "clean stop after multi-cycle" SM.Stopped final_phase
-;;
-
-(** 8. Failing keeper stops gracefully. *)
-let test_chain_failing_graceful_stop () =
-  let final_phase, _ =
-    chain_apply
-      ~init_phase:SM.Running
-      ~init_conditions:running_conditions
-      [ SM.Heartbeat_failed { consecutive = 3 }, SM.Failing
-      ; SM.Stop_requested, SM.Draining
-      ; SM.Drain_complete, SM.Stopped
-      ]
-  in
-  check phase_t "failing keeper stopped gracefully" SM.Stopped final_phase
-;;
-
-(** 10. Rapid event storm: heartbeat flapping.
-    Heartbeat alternates ok/fail rapidly. The keeper should oscillate
-    between Running and Failing but never crash (fiber stays alive). *)
-let test_chain_heartbeat_flapping () =
-  let final_phase, _ =
-    chain_apply
-      ~init_phase:SM.Running
-      ~init_conditions:running_conditions
-      [ SM.Heartbeat_failed { consecutive = 1 }, SM.Failing
-      ; SM.Heartbeat_ok, SM.Running
-      ; SM.Heartbeat_failed { consecutive = 1 }, SM.Failing
-      ; SM.Heartbeat_ok, SM.Running
-      ; SM.Heartbeat_failed { consecutive = 1 }, SM.Failing
-      ; SM.Heartbeat_ok, SM.Running
-      ; SM.Heartbeat_failed { consecutive = 1 }, SM.Failing
-      ; SM.Heartbeat_ok, SM.Running
-      ]
-  in
-  check phase_t "stabilized after flapping" SM.Running final_phase
 ;;
 
 (** 11. Terminal permanence: after Stopped, every event type is rejected.
@@ -674,7 +519,7 @@ let test_chain_terminal_permanence () =
   in
   check phase_t "reached Stopped" SM.Stopped final_phase;
   let events =
-    [ SM.Heartbeat_ok
+    [ SM.Operator_pause
     ; SM.Fiber_started
     ; SM.Operator_resume
     ; SM.Supervisor_restart_attempt { attempt = 1 }
@@ -731,7 +576,7 @@ let test_chain_restart_inherits_paused () =
 (** 13. Restart inherits stop_requested: operator requested stop before crash.
     New fiber should go directly to Draining, not Running. *)
 let test_chain_restart_clears_stop () =
-  (* TLA+ liveness fix: FiberStarted resets stop_requested.
+  (* Liveness: Fiber_started resets stop_requested.
      Restart = "bring back" contradicts "stop". New fiber starts clean. *)
   let final_phase, final_conds =
     chain_apply
@@ -746,25 +591,6 @@ let test_chain_restart_clears_stop () =
   in
   check phase_t "restart clears stop → Running" SM.Running final_phase;
   check bool "stop_requested cleared" false final_conds.SM.stop_requested
-;;
-
-(** 16. Turn failures accumulate alongside heartbeat failures.
-    Both turn_healthy=false AND heartbeat_healthy=false. Recovery requires
-    both Turn_succeeded AND Heartbeat_ok. *)
-let test_chain_double_failure_recovery () =
-  let final_phase, _ =
-    chain_apply
-      ~init_phase:SM.Running
-      ~init_conditions:running_conditions
-      [ SM.Heartbeat_failed { consecutive = 2 }, SM.Failing
-      ; SM.Turn_failed { consecutive = 3 }, SM.Failing
-      ; (* Heartbeat recovers but turn still unhealthy -> still Failing *)
-        SM.Heartbeat_ok, SM.Failing
-      ; (* Turn recovers -> both healthy -> Running *)
-        SM.Turn_succeeded, SM.Running
-      ]
-  in
-  check phase_t "both failures must clear" SM.Running final_phase
 ;;
 
 (** 18. Repeated crashes remain recoverable; Stopped alone is terminal. *)
@@ -785,44 +611,19 @@ let test_chain_triple_restart_survives () =
         SM.Fiber_terminated { outcome = "crash 3" }, SM.Crashed
       ; SM.Supervisor_restart_attempt { attempt = 3 }, SM.Restarting
       ; SM.Fiber_started, SM.Running
-      ; (* Finally stabilizes *)
-        SM.Heartbeat_ok, SM.Running
-      ; SM.Heartbeat_ok, SM.Running
       ]
   in
   check phase_t "survived 3 crashes and stabilized" SM.Running final_phase
 ;;
 
-(** 20. Operator pause during Failing, then stop while paused.
-    The keeper is unhealthy AND paused. Operator pause precedes heartbeat
-    health in phase derivation, so Paused wins.
-    Then stop while paused -> Draining. *)
-let test_chain_pause_while_failing_then_stop () =
-  let failing_conds = { running_conditions with heartbeat_healthy = false } in
-  let final_phase, _ =
-    chain_apply
-      ~init_phase:SM.Failing
-      ~init_conditions:failing_conds
-      [ SM.Operator_pause, SM.Paused
-      ; (* Paused beats heartbeat-Failing in priority *)
-        SM.Stop_requested, SM.Draining
-      ; SM.Drain_complete, SM.Stopped
-      ]
-  in
-  check phase_t "failing+paused -> stop -> stopped" SM.Stopped final_phase
-;;
-
 (** 21. Maximum turbulence: every buffer state visited in one lifecycle.
-    Running -> Failing -> Running -> Paused -> Running -> Draining -> Stopped. *)
+    Running -> Paused -> Running -> Draining -> Stopped. *)
 let test_chain_maximum_turbulence () =
   let final_phase, _ =
     chain_apply
       ~init_phase:SM.Running
       ~init_conditions:running_conditions
-      [ (* Failure cycle *)
-        SM.Heartbeat_failed { consecutive = 2 }, SM.Failing
-      ; SM.Heartbeat_ok, SM.Running
-      ; (* Pause cycle *)
+      [ (* Pause cycle *)
         SM.Operator_pause, SM.Paused
       ; SM.Operator_resume, SM.Running
       ; (* Graceful exit *)
@@ -844,8 +645,6 @@ let test_chain_condition_snapshot_audit () =
   in
   check phase_t "step 1" SM.Running tr1.new_phase;
   check bool "fiber alive" true tr1.updated_conditions.fiber_alive;
-  check bool "hb healthy" true tr1.updated_conditions.heartbeat_healthy;
-  check bool "turn healthy" true tr1.updated_conditions.turn_healthy;
   check bool "restart request reset" false tr1.updated_conditions.restart_requested;
   (* Step 2: crash *)
   let tr2 =
@@ -874,8 +673,6 @@ let test_chain_condition_snapshot_audit () =
   in
   check phase_t "step 4" SM.Running tr4.new_phase;
   check bool "fiber alive (reset)" true tr4.updated_conditions.fiber_alive;
-  check bool "hb healthy (reset)" true tr4.updated_conditions.heartbeat_healthy;
-  check bool "turn healthy (reset)" true tr4.updated_conditions.turn_healthy;
   check bool "restart request reset" false tr4.updated_conditions.restart_requested;
   check bool "drain (reset)" false tr4.updated_conditions.drain_complete
 ;;
@@ -891,9 +688,7 @@ let test_invariant_derive_phase_idempotent () =
   let scenarios =
     [ "healthy", running_conditions
     ; "default", SM.default_conditions
-    ; "hb_fail", { running_conditions with heartbeat_healthy = false }
-    ; ( "paused+failing"
-      , { running_conditions with operator_paused = true; heartbeat_healthy = false } )
+    ; "paused", { running_conditions with operator_paused = true }
     ; ( "draining"
       , { running_conditions with stop_requested = true; drain_complete = false } )
     ; "stopped", { running_conditions with stop_requested = true; drain_complete = true }
@@ -921,12 +716,12 @@ let test_invariant_terminal_absorbing () =
   let toggle c field =
     match field with
     | `Fiber -> { c with SM.fiber_alive = not c.SM.fiber_alive }
-    | `Hb -> { c with heartbeat_healthy = not c.heartbeat_healthy }
-    | `Turn -> { c with turn_healthy = not c.turn_healthy }
-    | `Hand_need -> { c with context_handoff_needed = not c.context_handoff_needed }
+    | `Launch -> { c with launch_pending = not c.launch_pending }
+    | `Paused -> { c with operator_paused = not c.operator_paused }
+    | `Restart -> { c with restart_requested = not c.restart_requested }
   in
   (* Stopped: toggling non-critical fields should keep Stopped. *)
-  let stopped_non_critical = [ `Hb; `Turn; `Hand_need ] in
+  let stopped_non_critical = [ `Fiber; `Launch; `Paused; `Restart ] in
   List.iter
     (fun field ->
        let mutated = toggle stopped_conds field in
@@ -942,11 +737,8 @@ let test_invariant_terminal_absorbing () =
 let test_invariant_fiber_started_reset_exhaustive () =
   (* Maximally dirty: every per-fiber condition set to "bad" state *)
   let dirty_conds =
-    { SM.launch_pending = false
+    { SM.launch_pending = true
     ; SM.fiber_alive = false
-    ; heartbeat_healthy = false
-    ; turn_healthy = false
-    ; context_handoff_needed = true
     ; operator_paused = true
     ; stop_requested = true
     ; restart_requested = true
@@ -966,68 +758,14 @@ let test_invariant_fiber_started_reset_exhaustive () =
   in
   (* Per-fiber conditions MUST be reset *)
   check bool "fiber_alive reset" true updated.fiber_alive;
-  check bool "hb_healthy reset" true updated.heartbeat_healthy;
-  check bool "turn_healthy reset" true updated.turn_healthy;
+  check bool "launch_pending reset" false updated.launch_pending;
   check bool "restart_requested reset" false updated.restart_requested;
   check bool "drain_complete reset" false updated.drain_complete;
-  (* TLA+ liveness fix: stop_requested is now RESET on Fiber_started.
+  (* Liveness: stop_requested is RESET on Fiber_started.
      Restart contradicts stop. operator_paused is still preserved. *)
   check bool "stop_requested reset" false updated.stop_requested;
   (* Operator-intent conditions that ARE preserved *)
-  check bool "operator_paused preserved" true updated.operator_paused;
-  (* Untouched conditions stay as-is *)
-  check bool "context_handoff_needed unchanged" true updated.context_handoff_needed
-;;
-
-(** INV-4: No cross-life heartbeat leakage.
-    Heartbeat failures in life N must not affect phase in life N+1.
-    The most dangerous leakage pattern found by the original chain tests. *)
-let test_invariant_no_cross_life_hb_leakage () =
-  (* Life 1: accumulate heartbeat failures *)
-  let _, life1_conds =
-    chain_apply
-      ~init_phase:SM.Running
-      ~init_conditions:running_conditions
-      [ SM.Heartbeat_failed { consecutive = 1 }, SM.Failing
-      ; SM.Heartbeat_failed { consecutive = 2 }, SM.Failing
-      ; SM.Heartbeat_failed { consecutive = 3 }, SM.Failing
-      ; SM.Heartbeat_failed { consecutive = 4 }, SM.Failing
-      ]
-  in
-  check bool "life1: hb unhealthy" false life1_conds.heartbeat_healthy;
-  (* Life 1 dies *)
-  let tr_death =
-    apply_ok
-      ~current_phase:SM.Failing
-      ~conditions:life1_conds
-      ~event:(SM.Fiber_terminated { outcome = "too many hb failures" })
-  in
-  check
-    bool
-    "life1: hb still false after death"
-    false
-    tr_death.updated_conditions.heartbeat_healthy;
-  (* Supervisor restart *)
-  let tr_restart =
-    apply_ok
-      ~current_phase:SM.Crashed
-      ~conditions:tr_death.updated_conditions
-      ~event:(SM.Supervisor_restart_attempt { attempt = 1 })
-  in
-  (* Life 2 begins *)
-  let tr_life2 =
-    apply_ok
-      ~current_phase:SM.Restarting
-      ~conditions:tr_restart.updated_conditions
-      ~event:SM.Fiber_started
-  in
-  (* CRITICAL: heartbeat_healthy MUST be true in new life *)
-  check
-    bool
-    "life2: hb healthy (no leakage)"
-    true
-    tr_life2.updated_conditions.heartbeat_healthy;
-  check phase_t "life2: Running (not Failing)" SM.Running tr_life2.new_phase
+  check bool "operator_paused preserved" true updated.operator_paused
 ;;
 
 (** INV-5: No cross-life backoff leakage.
@@ -1058,25 +796,16 @@ let test_invariant_no_cross_life_backoff_leakage () =
 
 (** INV-6: stop_requested is monotonic within a fiber life. *)
 let test_invariant_stop_requested_monotonic () =
-  (* TLA+ liveness fix: Fiber_started now resets stop_requested.
+  (* Liveness: Fiber_started resets stop_requested.
      All OTHER events must preserve it (monotonic within a fiber life). *)
   let events_that_should_not_clear_stop =
-    [ SM.Heartbeat_ok
-    ; SM.Heartbeat_failed { consecutive = 1 }
-    ; SM.Turn_succeeded
-    ; SM.Turn_failed { consecutive = 1 }
-    ; SM.Operator_pause
+    [ SM.Operator_pause
     ; SM.Operator_resume
     ; (* Fiber_started intentionally OMITTED — it resets stop *)
       SM.Fiber_terminated { outcome = "test" }
     ; SM.Supervisor_restart_attempt { attempt = 1 }
     ; SM.Drain_complete
-    ; SM.Context_measured
-        { context_ratio = 0.5
-        ; message_count = 10
-        ; token_count = 5000
-        ; context_actions = { handoff = false }
-        }
+    ; SM.Operator_clear_requested { preserve_system = true; reason = "test" }
     ]
   in
   let conds_with_stop = { running_conditions with stop_requested = true } in
@@ -1127,11 +856,7 @@ let test_invariant_stop_requested_monotonic () =
     This is a structural invariant that catches matrix/derive_phase drift. *)
 let test_invariant_derive_matches_matrix () =
   let representative_events =
-    [ SM.Heartbeat_ok
-    ; SM.Heartbeat_failed { consecutive = 5 }
-    ; SM.Turn_succeeded
-    ; SM.Turn_failed { consecutive = 3 }
-    ; SM.Operator_pause
+    [ SM.Operator_pause
     ; SM.Operator_resume
     ; SM.Stop_requested
     ; SM.Drain_complete
@@ -1152,7 +877,6 @@ let test_invariant_derive_matches_matrix () =
               match phase with
               | SM.Offline -> SM.default_conditions
               | SM.Running -> running_conditions
-              | SM.Failing -> { running_conditions with heartbeat_healthy = false }
               | SM.Draining ->
                 { running_conditions with stop_requested = true; drain_complete = false }
               | SM.Paused -> { running_conditions with operator_paused = true }
@@ -1198,9 +922,6 @@ let test_invariant_priority_chain () =
   let all_true =
     { SM.launch_pending = false
     ; SM.fiber_alive = true
-    ; heartbeat_healthy = true
-    ; turn_healthy = true
-    ; context_handoff_needed = true
     ; operator_paused = true
     ; stop_requested = true
     ; restart_requested = true
@@ -1223,7 +944,7 @@ let test_invariant_priority_chain () =
 
 (* ── Property: derive_phase x apply_event consistency ──── *)
 
-let test_all_phases_covered () = check int "8 phases" 8 (List.length SM.all_phases)
+let test_all_phases_covered () = check int "7 phases" 7 (List.length SM.all_phases)
 
 (* ── Set/Clear Coverage ────────────────────────────────── *)
 
@@ -1241,9 +962,6 @@ let test_setclear_coverage () =
   let fields : (string * (SM.conditions -> bool)) list =
     [ ("launch_pending", fun c -> c.launch_pending)
     ; ("fiber_alive", fun c -> c.fiber_alive)
-    ; ("heartbeat_healthy", fun c -> c.heartbeat_healthy)
-    ; ("turn_healthy", fun c -> c.turn_healthy)
-    ; ("context_handoff_needed", fun c -> c.context_handoff_needed)
     ; ("operator_paused", fun c -> c.operator_paused)
     ; ("stop_requested", fun c -> c.stop_requested)
     ; ("restart_requested", fun c -> c.restart_requested)
@@ -1254,9 +972,6 @@ let test_setclear_coverage () =
   let all_false : SM.conditions =
     { launch_pending = false
     ; fiber_alive = false
-    ; heartbeat_healthy = false
-    ; turn_healthy = false
-    ; context_handoff_needed = false
     ; operator_paused = false
     ; stop_requested = false
     ; restart_requested = false
@@ -1267,41 +982,15 @@ let test_setclear_coverage () =
   let all_true : SM.conditions =
     { launch_pending = true
     ; fiber_alive = true
-    ; heartbeat_healthy = true
-    ; turn_healthy = true
-    ; context_handoff_needed = true
     ; operator_paused = true
     ; stop_requested = true
     ; restart_requested = true
     ; drain_complete = true
     }
   in
-  let context_actions_clean : SM.context_actions =
-    { handoff = false }
-  in
-  (* Every event variant with representative payloads.
-     Context_measured needs two variants to cover both true/false
-     for the handoff action. *)
+  (* Every event variant with representative payloads. *)
   let all_events : (string * SM.event) list =
-    [ "Heartbeat_ok", SM.Heartbeat_ok
-    ; "Heartbeat_failed", SM.Heartbeat_failed { consecutive = 3 }
-    ; "Turn_succeeded", SM.Turn_succeeded
-    ; "Turn_failed", SM.Turn_failed { consecutive = 3 }
-    ; ( "Context_measured(handoff)"
-      , SM.Context_measured
-          { context_ratio = 0.95
-          ; message_count = 100
-          ; token_count = 50000
-          ; context_actions = { SM.handoff = true }
-          } )
-    ; ( "Context_measured(clean)"
-      , SM.Context_measured
-          { context_ratio = 0.2
-          ; message_count = 5
-          ; token_count = 1000
-          ; context_actions = context_actions_clean
-          } )
-    ; "Operator_pause", SM.Operator_pause
+    [ "Operator_pause", SM.Operator_pause
     ; "Operator_resume", SM.Operator_resume
     ; "Stop_requested", SM.Stop_requested
     ; "Drain_complete", SM.Drain_complete
@@ -1421,7 +1110,6 @@ let conditions_for_phase (phase : SM.phase) : SM.conditions =
   match phase with
   | SM.Offline -> { SM.default_conditions with launch_pending = true }
   | SM.Running -> running_conditions
-  | SM.Failing -> { running_conditions with heartbeat_healthy = false }
   | SM.Draining ->
     { running_conditions with stop_requested = true; drain_complete = false }
   | SM.Paused -> { running_conditions with operator_paused = true }
@@ -1440,11 +1128,7 @@ let conditions_for_phase (phase : SM.phase) : SM.conditions =
     separate so this invariant stays true even if those test-local
     lists are trimmed. *)
 let all_representative_events : SM.event list =
-  [ SM.Heartbeat_ok
-  ; SM.Heartbeat_failed { consecutive = 5 }
-  ; SM.Turn_succeeded
-  ; SM.Turn_failed { consecutive = 3 }
-  ; SM.Operator_pause
+  [ SM.Operator_pause
   ; SM.Operator_resume
   ; SM.Stop_requested
   ; SM.Drain_complete
@@ -1542,43 +1226,24 @@ let test_invariant_recovery_closed_set () =
   Printf.printf "%s" report
 ;;
 
-(** Exhaustive check over all 2^9 = 512 boolean condition combinations, all 8x8
-    matrix cells, and all 14 representative events (7,168 coherent transitions),
+(** Exhaustive check over all 2^6 = 64 boolean condition combinations, all 7x7
+    matrix cells, and all 8 event constructors (512 coherent transitions),
     mirroring the universal theorems proved in
     [proofs/keeper_state_machine/KeeperStateMachineLaws.v]. *)
-let test_exhaustive_512_conditions_and_matrix_laws () =
+let test_exhaustive_conditions_and_matrix_laws () =
   let all_conditions =
-    List.init 512 (fun mask ->
+    List.init 64 (fun mask ->
       let bit n = mask land (1 lsl n) <> 0 in
       { SM.launch_pending = bit 0
       ; fiber_alive = bit 1
-      ; heartbeat_healthy = bit 2
-      ; turn_healthy = bit 3
-      ; context_handoff_needed = bit 4
-      ; operator_paused = bit 5
-      ; stop_requested = bit 6
-      ; restart_requested = bit 7
-      ; drain_complete = bit 8
+      ; operator_paused = bit 2
+      ; stop_requested = bit 3
+      ; restart_requested = bit 4
+      ; drain_complete = bit 5
       })
   in
-  let events_14 =
-    [ SM.Heartbeat_ok
-    ; SM.Heartbeat_failed { consecutive = 3 }
-    ; SM.Turn_succeeded
-    ; SM.Turn_failed { consecutive = 2 }
-    ; SM.Context_measured
-        { context_ratio = 0.9
-        ; message_count = 10
-        ; token_count = 1000
-        ; context_actions = { SM.handoff = true }
-        }
-    ; SM.Context_measured
-        { context_ratio = 0.2
-        ; message_count = 2
-        ; token_count = 200
-        ; context_actions = { SM.handoff = false }
-        }
-    ; SM.Operator_pause
+  let events_8 =
+    [ SM.Operator_pause
     ; SM.Operator_resume
     ; SM.Stop_requested
     ; SM.Drain_complete
@@ -1588,14 +1253,13 @@ let test_exhaustive_512_conditions_and_matrix_laws () =
     ; SM.Operator_clear_requested { preserve_system = true; reason = "matrix" }
     ]
   in
-  (* 1. All 8x8 = 64 matrix cells checked against an independent expected oracle,
+  (* 1. All 7x7 = 49 matrix cells checked against an independent expected oracle,
      plus explicit no-self-edge, terminal, and work-capable predicates. *)
   let expected_can_transition from_phase to_phase =
     match from_phase, to_phase with
     | SM.Stopped, _ -> false
     | SM.Offline, (SM.Running | SM.Stopped | SM.Draining) -> true
-    | SM.Running, (SM.Failing | SM.Draining | SM.Paused | SM.Stopped | SM.Crashed) -> true
-    | SM.Failing, (SM.Running | SM.Crashed | SM.Draining | SM.Paused) -> true
+    | SM.Running, (SM.Draining | SM.Paused | SM.Stopped | SM.Crashed) -> true
     | SM.Draining, (SM.Stopped | SM.Crashed) -> true
     | SM.Paused, SM.Paused -> false
     | SM.Paused, _ -> true
@@ -1611,8 +1275,8 @@ let test_exhaustive_512_conditions_and_matrix_laws () =
          (SM.can_transition ~from_phase:SM.Stopped ~to_phase:from_phase);
        check bool "is_terminal iff Stopped" (from_phase = SM.Stopped)
          (SM.is_terminal from_phase);
-       check bool "can_execute_turn iff Running|Failing"
-         (from_phase = SM.Running || from_phase = SM.Failing)
+       check bool "can_execute_turn iff Running"
+         (from_phase = SM.Running)
          (SM.can_execute_turn from_phase);
        List.iter
          (fun to_phase ->
@@ -1624,18 +1288,17 @@ let test_exhaustive_512_conditions_and_matrix_laws () =
               (SM.can_transition ~from_phase ~to_phase))
          SM.all_phases)
     SM.all_phases;
-  check int "checked all 8x8 = 64 matrix cells" 64 !checked_cells;
-  (* 2. All 512 condition states. *)
+  check int "checked all 7x7 = 49 matrix cells" 49 !checked_cells;
+  (* 2. All 64 condition states. *)
   let checked_steps = ref 0 in
   List.iter
     (fun c ->
        let p = SM.derive_phase c in
-       (* Exact authority & priority invariants across all 8 phases *)
+       (* Exact authority & priority invariants across all 7 phases *)
        check bool "Stopped iff stop && drain"
          (c.stop_requested && c.drain_complete) (p = SM.Stopped);
-       check bool "Running iff alive && !stop && !paused && hb && turn"
-         (c.fiber_alive && (not c.stop_requested) && (not c.operator_paused)
-          && c.heartbeat_healthy && c.turn_healthy)
+       check bool "Running iff alive && !stop && !paused"
+         (c.fiber_alive && (not c.stop_requested) && not c.operator_paused)
          (p = SM.Running);
        check bool "Paused iff paused && alive && !stop"
          (c.operator_paused && c.fiber_alive && not c.stop_requested)
@@ -1643,10 +1306,6 @@ let test_exhaustive_512_conditions_and_matrix_laws () =
        check bool "Draining iff stop && !drain && alive"
          (c.stop_requested && (not c.drain_complete) && c.fiber_alive)
          (p = SM.Draining);
-       check bool "Failing iff alive && !stop && !paused && (!hb || !turn)"
-         (c.fiber_alive && (not c.stop_requested) && (not c.operator_paused)
-          && ((not c.heartbeat_healthy) || not c.turn_healthy))
-         (p = SM.Failing);
        check bool "Restarting iff !alive && restart && !launch && !(stop && drain)"
          ((not c.fiber_alive) && c.restart_requested && (not c.launch_pending)
           && not (c.stop_requested && c.drain_complete))
@@ -1659,7 +1318,7 @@ let test_exhaustive_512_conditions_and_matrix_laws () =
          ((not c.fiber_alive) && (not c.restart_requested) && (not c.launch_pending)
           && not (c.stop_requested && c.drain_complete))
          (p = SM.Crashed);
-       (* Operator_resume from Paused universally succeeds across all 512 states *)
+       (* Operator_resume from Paused universally succeeds across all 64 states *)
        (match
           SM.apply_event ~current_phase:SM.Paused ~conditions:c ~event:SM.Operator_resume
             ~now:1000.0
@@ -1672,7 +1331,7 @@ let test_exhaustive_512_conditions_and_matrix_laws () =
             (SM.derive_phase tr.updated_conditions) tr.new_phase
         | Error err ->
           fail ("Paused resume failed: " ^ SM.transition_error_to_string err));
-       (* All 14 events from coherent state (p, c) *)
+       (* All 8 events from coherent state (p, c) *)
        List.iter
          (fun ev ->
             incr checked_steps;
@@ -1703,14 +1362,13 @@ let test_exhaustive_512_conditions_and_matrix_laws () =
                  || SM.can_transition ~from_phase ~to_phase)
             | Error (SM.Precondition_violation { event; reason }) ->
               failf "Unexpected Precondition_violation (%s: %s)" event reason)
-         events_14;
+         events_8;
        (* Universal <= 3 step reachability to Running or Stopped (direct fold) *)
        let trace =
          match p with
          | SM.Stopped | SM.Running -> []
-         | SM.Failing -> [ SM.Heartbeat_ok; SM.Turn_succeeded ]
          | SM.Draining -> [ SM.Drain_complete ]
-         | SM.Paused -> [ SM.Operator_resume; SM.Heartbeat_ok; SM.Turn_succeeded ]
+         | SM.Paused -> [ SM.Operator_resume ]
          | SM.Offline -> [ SM.Operator_resume; SM.Fiber_started ]
          | SM.Crashed ->
            [ SM.Supervisor_restart_attempt { attempt = 1 }
@@ -1731,7 +1389,7 @@ let test_exhaustive_512_conditions_and_matrix_laws () =
        check bool "reaches Running or Stopped" true
          (final_p = SM.Running || final_p = SM.Stopped))
     all_conditions;
-  check int "checked 512 x 14 coherent transitions" (512 * 14) !checked_steps
+  check int "checked 64 x 8 coherent transitions" (64 * 8) !checked_steps
 ;;
 
 (** Verifies the unverified OCaml string-rendering boundary ([entry_action_of_laws])
@@ -1764,11 +1422,6 @@ let test_entry_action_string_rendering_boundary () =
     ~conditions:{ running_conditions with drain_complete = true }
     ~event:SM.Stop_requested ~expected_phase:SM.Stopped
     ~expected:[ ("stopped", "stop_requested") ];
-  (* 3. Failing -> ("failing", event_to_string event) *)
-  check_entry ~label:"Running->Failing"
-    ~current_phase:SM.Running ~conditions:running_conditions
-    ~event:(SM.Heartbeat_failed { consecutive = 3 }) ~expected_phase:SM.Failing
-    ~expected:[ ("failing", "heartbeat_failed(3)") ];
   (* 4a. Paused via Operator_pause -> ("paused", "operator request") *)
   check_entry ~label:"Running->Paused(Operator_pause)"
     ~current_phase:SM.Running ~conditions:running_conditions
@@ -1797,12 +1450,6 @@ let test_entry_action_string_rendering_boundary () =
     ~conditions:{ SM.default_conditions with restart_requested = true }
     ~event:SM.Fiber_started ~expected_phase:SM.Running
     ~expected:[ ("restarted", "fiber launched") ];
-  (* 6b. Running from Failing -> ("recovered", "failure counters reset") *)
-  check_entry ~label:"Failing->Running"
-    ~current_phase:SM.Failing
-    ~conditions:{ running_conditions with heartbeat_healthy = false }
-    ~event:SM.Heartbeat_ok ~expected_phase:SM.Running
-    ~expected:[ ("recovered", "failure counters reset") ];
   (* 6c. Running from Paused via Operator_resume -> ("resumed", "operator request") *)
   check_entry ~label:"Paused->Running(Operator_resume)"
     ~current_phase:SM.Paused
@@ -1811,12 +1458,13 @@ let test_entry_action_string_rendering_boundary () =
     ~expected:[ ("resumed", "operator request") ];
   (* 6d. Running from Paused via Fiber_terminated (inconsistent conditions) -> ("resumed", "fiber recovered") *)
   (* Note: Fiber_terminated sets fiber_alive=false so derive_phase cannot be Running;
-     exercise fallback Detail_event_name via Heartbeat_ok on a Paused phase whose
-     conditions already have operator_paused=false. *)
+     exercise fallback Detail_event_name via Supervisor_restart_attempt on a Paused
+     phase whose conditions already have operator_paused=false. A live fiber keeps
+     the requested restart from deriving Restarting. *)
   check_entry ~label:"Paused->Running(fallback event_to_string)"
     ~current_phase:SM.Paused ~conditions:running_conditions
-    ~event:SM.Heartbeat_ok ~expected_phase:SM.Running
-    ~expected:[ ("resumed", "heartbeat_ok") ];
+    ~event:(SM.Supervisor_restart_attempt { attempt = 1 }) ~expected_phase:SM.Running
+    ~expected:[ ("resumed", "supervisor_restart_attempt(1)") ];
   (* 6e. Running from Offline -> [] *)
   check_entry ~label:"Offline->Running(no-op)"
     ~current_phase:SM.Offline
@@ -1850,17 +1498,9 @@ let () =
         ; test_case "Stopped" `Quick test_derive_stopped
         ; test_case "Draining" `Quick test_derive_draining
         ; test_case "Paused" `Quick test_derive_paused
-        ; test_case "Failing (heartbeat)" `Quick test_derive_failing_heartbeat
-        ; test_case "Failing (turn)" `Quick test_derive_failing_turn
         ] )
     ; ( "apply_event"
-      , [ test_case "heartbeat ok stays" `Quick test_apply_heartbeat_ok_stays_running
-        ; test_case
-            "heartbeat fail -> Failing"
-            `Quick
-            test_apply_heartbeat_fail_to_failing
-        ; test_case "heartbeat recover" `Quick test_apply_heartbeat_recover
-        ; test_case "pause/resume" `Quick test_apply_operator_pause_resume
+      , [ test_case "pause/resume" `Quick test_apply_operator_pause_resume
         ; test_case
             "paused resume commits latent blockers"
             `Quick
@@ -1871,20 +1511,11 @@ let () =
             "drain complete + fiber exit -> Stopped"
             `Quick
             test_apply_drain_complete_then_fiber_exit
-        ; test_case
-            "Failing + fiber death -> Crashed"
-            `Quick
-            test_apply_failing_to_crashed
-        ; test_case
-            "partial heartbeat -> Failing"
-            `Quick
-            test_apply_partial_heartbeat_failure
         ; test_case "fiber terminated -> Crashed" `Quick test_apply_fiber_terminated_crash
         ; test_case
             "crash -> restart -> Running"
             `Quick
             test_apply_crash_restart_lifecycle
-        ; test_case "Failing + stop -> Draining" `Quick test_apply_failing_to_draining
         ; test_case
             "Restarting + fiber death -> Crashed"
             `Quick
@@ -1909,7 +1540,6 @@ let () =
             "Crashed -> Restarting only"
             `Quick
             test_can_transition_crashed_only_restart
-        ; test_case "Failing -> Draining" `Quick test_can_transition_failing_to_draining
         ; test_case
             "Restarting -> Crashed"
             `Quick
@@ -1931,7 +1561,7 @@ let () =
         ] )
     ; ( "roundtrip"
       , [ test_case "phase string roundtrip" `Quick test_phase_string_roundtrip
-        ; test_case "9 phases" `Quick test_all_phases_covered
+        ; test_case "7 phases" `Quick test_all_phases_covered
         ] )
     ; ( "lifecycle_chain"
       , [ test_case
@@ -1939,7 +1569,7 @@ let () =
             `Quick
             test_chain_happy_path
         ; test_case
-            "crash recovery (fail->crash->restart->run)"
+            "crash recovery (crash->restart->run)"
             `Quick
             test_chain_crash_recovery
         ; test_case
@@ -1947,16 +1577,7 @@ let () =
             `Quick
             test_chain_operator_intervention
         ; test_case
-            "long-running multi-cycle (5 cycles)"
-            `Quick
-            test_chain_long_running_multi_cycle
-        ; test_case "failing -> graceful stop" `Quick test_chain_failing_graceful_stop
-        ; test_case
-            "heartbeat flapping (8 oscillations)"
-            `Quick
-            test_chain_heartbeat_flapping
-        ; test_case
-            "terminal permanence (8 rejected events)"
+            "terminal permanence (6 rejected events)"
             `Quick
             test_chain_terminal_permanence
         ] )
@@ -1966,16 +1587,8 @@ let () =
             `Quick
             test_chain_restart_inherits_paused
         ; test_case "restart clears stop_requested" `Quick test_chain_restart_clears_stop
-        ; test_case
-            "double failure (hb+turn) recovery"
-            `Quick
-            test_chain_double_failure_recovery
         ; test_case "triple restart survives" `Quick test_chain_triple_restart_survives
-        ; test_case
-            "pause while failing then stop"
-            `Quick
-            test_chain_pause_while_failing_then_stop
-        ; test_case "maximum turbulence (7 phases)" `Quick test_chain_maximum_turbulence
+        ; test_case "maximum turbulence (5 phases)" `Quick test_chain_maximum_turbulence
         ; test_case "condition snapshot audit" `Quick test_chain_condition_snapshot_audit
         ] )
     ; ( "invariants"
@@ -1991,10 +1604,6 @@ let () =
             "INV-3: Fiber_started reset exhaustive"
             `Quick
             test_invariant_fiber_started_reset_exhaustive
-        ; test_case
-            "INV-4: no cross-life hb leakage"
-            `Quick
-            test_invariant_no_cross_life_hb_leakage
         ; test_case
             "INV-5: no cross-life backoff leakage"
             `Quick
@@ -2013,9 +1622,9 @@ let () =
             `Quick
             test_invariant_recovery_closed_set
         ; test_case
-            "INV-12: exhaustive 512 conditions x 14 events & universal reachability"
+            "INV-12: exhaustive 64 conditions x 8 events & universal reachability"
             `Quick
-            test_exhaustive_512_conditions_and_matrix_laws
+            test_exhaustive_conditions_and_matrix_laws
         ; test_case
             "entry_action string rendering boundary"
             `Quick

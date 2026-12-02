@@ -3,7 +3,7 @@ open Wire_common
 
 let ( let* ) = Result.bind
 
-let observer_stream_path = "/mcp?sse_kind=observer"
+let observer_stream_path = "/api/v1/auth/events"
 
 type handshake_result = {
   handshake : Sse_wire.observer_handshake;
@@ -516,6 +516,9 @@ let decode_typed_event type_name json =
         Ok Pending_confirms_changed
     | "goal_projection_changed" -> Ok Goal_projection_changed
     | "runtime_config_changed" -> Ok Runtime_config_changed
+    | "board_changed" ->
+        let* post_id = optional_nonblank_string json "post_id" in
+        Ok (Board_changed { post_id })
     | "transport_health_snapshot" -> Ok Transport_health_snapshot
     | other -> Ok (Other other)
 

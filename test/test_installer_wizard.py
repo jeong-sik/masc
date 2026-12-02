@@ -116,6 +116,30 @@ def run_shell(body, terminal_input=None, timeout=DEFAULT_SHELL_TIMEOUT):
 
 
 class Wizard(unittest.TestCase):
+    def test_selected_old_release_runs_its_verified_installer_with_original_arguments(self):
+        with tempfile.TemporaryDirectory() as fixture:
+            root = Path(fixture)
+            old_binary = root / 'old masc'
+            old_binary.write_text('#!/bin/sh\n[ "$1" = init ] && [ "$2" = --config-only ] || exit 124\n')
+            old_binary.chmod(0o755)
+            old_script = root / 'old installer'
+            old_script.write_text('set -eu\n"$OLD_BINARY" init --config-only\nprintf "%s\\n" "$@" > "$RECEIPT"\n')
+            receipt = root / 'receipt'
+            body = (
+                '\nDRY_RUN=0\nSEED_CONFIG=1\nVERSION_PINNED=1\nVERSION=v0.1\n'
+                'CHECKSUMS_AVAILABLE=1\nfetch_release_checksums() { :; }\n'
+                'expected_hash() { echo declared-digest; }\n'
+                'sha256_file() { echo different-installer; }\n'
+                'fetch_bundle_asset() { [ "$1" = install.sh ] && cp "$OLD_SCRIPT" "$2"; }\n'
+                'ORIGINAL_INSTALL_ARGS=(--version v0.1 --base-path "old workspace")\n'
+                + 'export OLD_BINARY=' + shlex.quote(str(old_binary)) + '\n'
+                + 'export OLD_SCRIPT=' + shlex.quote(str(old_script)) + '\n'
+                + 'export RECEIPT=' + shlex.quote(str(receipt)) + '\n'
+                + 'delegate_pinned_installer\nexit 78\n')
+            result, _ = run_shell(body)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(receipt.read_text().splitlines(), ['--version', 'v0.1', '--base-path', 'old workspace'])
+
     def test_installer_uses_native_mode_before_host_setup(self):
         with tempfile.TemporaryDirectory() as fixture:
             for mode in ('account_installation', 'single_user', 'existing_authorization'):

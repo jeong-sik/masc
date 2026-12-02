@@ -1959,6 +1959,8 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
             in
             Some (next, cmds)
       in
+      let single_pane = Model.focusable_pane_count m = 1 in
+      let conversation_keys_active = m.nav.pane_index >= 1 || single_pane in
       match norm.key with
       | Keymap.Input.Char "j" when is_printable_key norm -> move_or_scroll 1
       | Keymap.Input.Char "k" when is_printable_key norm -> move_or_scroll (-1)
@@ -2181,12 +2183,14 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                            ~en:"No conversation to delete")
                         m
                     , [] )))
-      | Keymap.Input.Char "[" when is_printable_key norm && m.nav.pane_index >= 1
+      | Keymap.Input.Char "[" when is_printable_key norm && conversation_keys_active
         ->
           cycle_conv (-1)
-      | Keymap.Input.Char "]" when is_printable_key norm && m.nav.pane_index >= 1
+      | Keymap.Input.Char "]" when is_printable_key norm && conversation_keys_active
         ->
           cycle_conv 1
+      | Keymap.Input.Char "F" when is_printable_key norm && single_pane ->
+          Some (Update_nav.cycle_sub_tab m Keymap.Next)
       | Keymap.Input.Char "r" when is_printable_key norm ->
           let next =
             {

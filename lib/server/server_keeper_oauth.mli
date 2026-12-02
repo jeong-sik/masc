@@ -84,8 +84,11 @@ val start :
     for this login's callback, and returns the URL to open along with a
     non-secret [attempt_id] for authenticated completion observation. Callback
     state is kept inside the browser URL only. The consent window is given as
-    [expires_at] on this server's clock and as [expires_in], the seconds left,
-    which a reader on another clock waits out instead.
+    [expires_at] on this server's clock and as [expires_in], its length in
+    seconds, which a reader on another clock waits out instead. The window
+    starts before the provider discovery and registration this answer waits
+    for, so the time actually left is shorter by that wait: a reader that
+    waits out [expires_in] reads at or after the expiry, never before.
 
     Nothing is written here yet -- an operator who closes the browser leaves no
     trace on this side. A client registered for that login stays registered at

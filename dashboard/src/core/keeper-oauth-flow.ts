@@ -223,6 +223,24 @@ export function startKeeperOAuthPopupFlow(params: {
 
   emit({})
 
+  // Subscribe before the login starts: another tab can take over this
+  // Keeper's login between the start and its answer, and that change is read
+  // once the attempt is known.
+  let changedBeforeAttempt = false
+  const onAttemptsChanged = () => {
+    if (readAttemptStatus) void readAttemptStatus()
+    else changedBeforeAttempt = true
+  }
+  const stopFrames = subscribeObserverFrames(frame => {
+    if (isKeeperOAuthAttemptsChange(frame, params.keeper)) onAttemptsChanged()
+  })
+  // A reconnect may have dropped an announcement.
+  const stopReconnect = subscribeObserverReconnect(onAttemptsChanged)
+  stopObserving = () => {
+    stopFrames()
+    stopReconnect()
+  }
+
   void (async () => {
     const res = await apiMutate<Record<string, unknown>>(
       'POST',
@@ -294,10 +312,12 @@ export function startKeeperOAuthPopupFlow(params: {
 
     // The server does not announce an expiry, so the attempt is read once
     // the seconds it gave have passed. They count from the answer, which
-    // keeps this clock and the server's clock out of the comparison.
+    // keeps this clock and the server's clock out of the comparison. An
+    // answer without them keeps the deadline already set.
     const armDeadline = (seconds: number | null) => {
+      if (seconds === null) return
       if (deadlineTimer !== null) clearTimeout(deadlineTimer)
-      deadlineTimer = seconds === null ? null : setTimeout(() => {
+      deadlineTimer = setTimeout(() => {
         deadlineTimer = null
         void readStatus()
       }, seconds * 1000)
@@ -389,16 +409,8 @@ export function startKeeperOAuthPopupFlow(params: {
     }
 
     readAttemptStatus = readStatus
-    const stopFrames = subscribeObserverFrames(frame => {
-      if (isKeeperOAuthAttemptsChange(frame, params.keeper)) void readStatus()
-    })
-    // A reconnect may have dropped an announcement.
-    const stopReconnect = subscribeObserverReconnect(() => { void readStatus() })
-    stopObserving = () => {
-      stopFrames()
-      stopReconnect()
-    }
     armDeadline(expiresIn)
+    if (changedBeforeAttempt) void readStatus()
   })()
 
   return { cancel: cleanup }

@@ -31,13 +31,18 @@ const transport = vi.hoisted(() => ({
   start: { authorize_url: 'https://auth.example.com/authorize?state=s', attempt_id: 'att-1', expires_in: 600 } as Record<string, unknown>,
   status: [] as Array<() => Promise<Answer>>,
   statusReads: 0,
+  // When set, the start answers only once it resolves.
+  startHeld: null as Promise<void> | null,
 }))
 
 vi.mock('./transport', async () => {
   const actual = await vi.importActual<typeof import('./transport')>('./transport')
   return {
     ...actual,
-    apiMutate: async () => ({ ok: true, value: transport.start }),
+    apiMutate: async () => {
+      if (transport.startHeld) await transport.startHeld
+      return { ok: true, value: transport.start }
+    },
     apiGet: async (path: string) => {
       if (!path.startsWith('/api/v1/keepers/oauth/attempt-status?')) throw new Error(`unexpected read ${path}`)
       transport.statusReads++
@@ -62,7 +67,7 @@ let states: ActiveKeeperOAuthFlow[]
 let settled: boolean | null
 let handle: KeeperOAuthFlowHandle | null
 
-async function start() {
+function begin() {
   handle = startKeeperOAuthPopupFlow({
     keeper: 'sangsu',
     provider: 'slack',
@@ -70,6 +75,10 @@ async function start() {
     onUpdate: state => { states.push(state) },
     onSettled: ok => { settled = ok },
   })
+}
+
+async function start() {
+  begin()
   await vi.advanceTimersByTimeAsync(0)
   expect(states.at(-1)).toMatchObject({ phase: 'awaiting_user', attemptId: 'att-1' })
 }
@@ -81,6 +90,7 @@ beforeEach(() => {
   transport.start = { authorize_url: 'https://auth.example.com/authorize?state=s', attempt_id: 'att-1', expires_in: 600 }
   transport.status = []
   transport.statusReads = 0
+  transport.startHeld = null
   states = []
   settled = null
   handle = null
@@ -142,6 +152,38 @@ describe('Keeper OAuth popup flow', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(transport.statusReads).toBe(2)
     expect(settled).toBe(false)
+  })
+
+  it('keeps the deadline when an awaiting answer gives no seconds', async () => {
+    transport.start = { ...transport.start, expires_in: 90 }
+    await start()
+    transport.status.push(answer({ kind: 'awaiting_consent' }))
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.statusReads).toBe(1)
+
+    transport.status.push(answer({ kind: 'expired' }))
+    await vi.advanceTimersByTimeAsync(90_000)
+    expect(transport.statusReads).toBe(2)
+    expect(settled).toBe(false)
+  })
+
+  it('reads a change announced before the start answered once the attempt is known', async () => {
+    let answerStart: (() => void) | null = null
+    transport.startHeld = new Promise<void>(resolve => { answerStart = resolve })
+    begin()
+    await vi.advanceTimersByTimeAsync(0)
+    // Another tab takes over this Keeper's login before this start answers.
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.statusReads).toBe(0)
+
+    transport.status.push(answer({ kind: 'superseded' }))
+    answerStart!()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.statusReads).toBe(1)
+    expect(settled).toBe(false)
+    expect(states.at(-1)?.message).toBe('Slack OAuth 실패 (superseded).')
   })
 
   it('reads the attempt after the observer reconnects', async () => {

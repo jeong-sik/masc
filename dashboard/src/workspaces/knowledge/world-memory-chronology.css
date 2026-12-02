@@ -347,3 +347,12 @@
   .wc-controls { align-items: center; }
   .wc-period button, .wc-filters select, .wc-pagination button { min-height: 2.3rem; padding-inline: 0.55rem; }
 }
+
+.wc-views { margin-top: 1rem; justify-content: start; }
+.wc-matrix-period { display: flex; justify-content: end; padding: .7rem 1rem 0; }
+.wc-chosen { margin-top: 1rem; }
+.wc-chosen h5 { margin: 0 0 .5rem; color: var(--fg-2); font-size: .85rem; }
+.wc-entry[aria-current="true"] { background: color-mix(in srgb, var(--info-fg) 9%, transparent); }
+.wc-coverage { margin: .5rem 0; color: var(--fg-2); font-size: .8rem; }
+.wc-matrix-period { align-items: center; flex-wrap: wrap; gap: .5rem; }
+.wc-matrix-period .wc-coverage { margin-inline-end: auto; }

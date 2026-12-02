@@ -24,6 +24,15 @@ export interface WorldMemoryChronicleEvent {
   readonly currentClaimId: string | null
 }
 
+export const WORLD_MEMORY_CHANGE_LABELS = {
+  added: '추가',
+  updated: '수정',
+  retracted: '철회',
+  edge_added: '관계 추가',
+  index_upserted: '색인 갱신',
+  digest_committed: '요약 기록',
+} satisfies Record<WorldMemoryChronicleEvent['kind'], string>
+
 export interface WorldMemoryChronology {
   readonly events: readonly WorldMemoryChronicleEvent[]
   readonly rangeStartSec: number | null

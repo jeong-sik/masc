@@ -31,7 +31,7 @@ import {
   type MemoryGraphLayout,
 } from './memory-graph-model'
 
-export type MemoryGraphTab = 'chronology' | 'browse' | 'categories' | 'merge' | 'mermaid' | 'tree'
+export type MemoryGraphTab = 'chronology' | 'browse' | 'matrix' | 'categories' | 'merge' | 'mermaid' | 'tree'
 
 export interface MemoryGraphFocusRequest {
   readonly rawId: string
@@ -53,6 +53,12 @@ export interface MemoryGraphViewProps {
   readonly scopeControls?: ComponentChildren
   readonly chronologyPane?: ComponentChildren
   readonly categoryPane?: ComponentChildren
+  readonly matrixPane?: ComponentChildren
+  readonly worldSelection?: {
+    readonly claimId: string | null
+    readonly onChange: (claimId: string | null) => void
+    readonly onReveal: (claimId: string) => void
+  }
   readonly pinnedClaimIds?: ReadonlySet<string>
   readonly onTogglePinnedClaim?: (id: string) => void
   readonly onSelectForRetract?: (memoryId: string) => void
@@ -613,7 +619,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const [graphSource, setGraphSource] = useState<'categories' | 'merge'>(
     props.defaultTab === 'merge' && hasMergeTab ? 'merge' : 'categories',
   )
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const [localSelectedNodeId, setLocalSelectedNodeId] = useState<string | null>(null)
   const [nodeQuery, setNodeQuery] = useState('')
   const [matchCursor, setMatchCursor] = useState<number | null>(null)
   const [zoom, setZoom] = useState(1)
@@ -657,7 +663,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const inspectorRef = useRef<HTMLElement>(null)
   const claimRef = useRef<HTMLParagraphElement>(null)
   const focusInspectorRef = useRef<'follow' | 'reveal' | null>(null)
-  const overviewTab = tab === 'chronology' || tab === 'browse'
+  const overviewTab = tab === 'chronology' || tab === 'browse' || tab === 'matrix'
   const primaryGraph = useMemo(
     () => overviewTab ? props.primaryLayout : layoutMemoryDependencies(props.primaryLayout, compactAtlas),
     [props.primaryLayout, compactAtlas, overviewTab],
@@ -702,6 +708,19 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     : props.primaryLayout
   const activeGraphLayout = isDependencyMap ? primaryGraph : activeSourceLayout
   const isAtlas = activeGraphLayout.mode === 'world'
+  const sharedClaimId = props.worldSelection?.claimId ?? null
+  const hasWorldSelection = props.worldSelection !== undefined
+  const claimsByRawId = useMemo(() => hasWorldSelection && !overviewTab
+    ? new Map(activeGraphLayout.nodes.map((node) => [node.rawId, node.id]))
+    : null, [activeGraphLayout.nodes, overviewTab, hasWorldSelection])
+  const selectedNodeId = props.worldSelection
+    ? (sharedClaimId === null ? null : claimsByRawId?.get(sharedClaimId) ?? null)
+    : localSelectedNodeId
+  const selectNode = (node: GraphNodeBox | null) => {
+    if (props.worldSelection) props.worldSelection.onChange(node?.rawId ?? null)
+    else setLocalSelectedNodeId(node?.id ?? null)
+  }
+
   const fitScale = Math.min(1,
     Math.max(1, viewport.w - 24) / Math.max(1, activeGraphLayout.width),
     Math.max(1, viewport.h - 24) / Math.max(1, activeGraphLayout.height),
@@ -828,7 +847,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
   const resetCamera = () => {
     territoryFocus.current = null
-    if (isAtlas) setSelectedNodeId(null)
+    if (isAtlas && !props.worldSelection) selectNode(null)
     fitToView(false)
   }
 
@@ -854,7 +873,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }
 
   const enterTerritory = (cluster: GraphClusterBox) => {
-    if (selectedNodeId && !cluster.nodeIds.includes(selectedNodeId)) setSelectedNodeId(null)
+    if (!props.worldSelection && selectedNodeId && !cluster.nodeIds.includes(selectedNodeId)) selectNode(null)
     territoryFocus.current = cluster.id
     positionTerritory(cluster)
     setAtlasSurface('map')
@@ -873,7 +892,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
   const toggleNode = (node: GraphNodeBox) => {
     rememberTerritory(node)
-    setSelectedNodeId((current) => current === node.id ? null : node.id)
+    selectNode(selectedNodeId === node.id ? null : node)
   }
 
   const nodeById = useMemo(
@@ -929,7 +948,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         if (!showAtlasIndex && selectedNodeId === match.id) revealInspector()
         else focusInspectorRef.current = 'reveal'
       }
-      setSelectedNodeId(match.id)
+      selectNode(match)
       centerNode(match, scale)
     }
   }, [focusSeq, focusRawId, tab, primaryGraph])
@@ -954,7 +973,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const followNode = (node: GraphNodeBox) => {
     if (selectedNodeId !== node.id) focusInspectorRef.current = 'follow'
     rememberTerritory(node)
-    setSelectedNodeId(node.id)
+    selectNode(node)
     const scale = Math.max(zoom, READABLE_ZOOM)
     setZoom(scale)
     centerNode(node, scale)
@@ -996,7 +1015,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
   const centerOnNode = (node: GraphNodeBox) => {
     cancelMotionRafs()
-    setSelectedNodeId(node.id)
+    rememberTerritory(node)
+    selectNode(node)
     const curZoom = zoomRef.current
     const cx = node.x + node.w / 2
     const cy = node.y + node.h / 2
@@ -1314,7 +1334,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       applyPanImmediate(clampPanToLayout({ x: panRef.current.x, y: panRef.current.y - viewport.h / 3 }, zoomRef.current, activeGraphLayout))
     } else if (e.key === 'Escape' && selectedNodeId !== null) {
       e.preventDefault()
-      setSelectedNodeId(null)
+      selectNode(null)
     }
   }
 
@@ -1373,7 +1393,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
           <span class="mg-subtitle mono">${activeGraphLayout.subtitle}</span>
         </div>
 
-        <div class=${`mg-segmented${props.chronologyPane ? ' mg-segmented--world' : ''}`} role="tablist" aria-label="메모리 시각화 모드">
+        <div class=${`mg-segmented${props.chronologyPane ? ' mg-segmented--world' : ''}${props.matrixPane ? ' mg-segmented--matrix' : ''}`} role="tablist" aria-label="메모리 시각화 모드">
           ${props.chronologyPane && html`
             <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-chronology"
               aria-selected=${tab === 'chronology'} onClick=${() => selectTab('chronology')}>연대기</button>
@@ -1392,6 +1412,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
           >
             ${isAtlas ? '관계도' : html`의존 관계 지도 <span class="mg-seg-count">${props.primaryLayout.stats.nodes}</span>`}
           </button>
+          ${props.matrixPane && html`
+            <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-matrix"
+              aria-selected=${tab === 'matrix'} onClick=${() => selectTab('matrix')}>관계 행렬</button>
+          `}
           ${hasMergeTab && html`
             <button
               type="button"
@@ -1413,6 +1437,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
       ${tab === 'chronology' && props.chronologyPane}
       ${tab === 'browse' && props.categoryPane}
+      ${tab === 'matrix' && props.matrixPane}
+      ${graphVisible && sharedClaimId !== null && selectedNodeId === null && html`
+        <div class="mg-brush-banner" role="status">
+          <span>선택한 기억이 현재 지도 범위 밖에 있습니다.</span>
+          <button type="button" class="mg-zoom-btn" onClick=${() => props.worldSelection?.onReveal(sharedClaimId)}>지도에 펼치기</button>
+        </div>
+      `}
       ${props.chronologyPane && !overviewTab && html`
         <div class="mg-segmented mg-world-renderers" role="tablist" aria-label="관계도 렌더링">
           <button type="button" role="tab" class="mg-seg-btn" aria-selected=${tab === 'categories'}
@@ -1787,7 +1818,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   철회 대상 선택
                 </button>
               `}
-              <button type="button" class="mg-zoom-btn" onClick=${() => setSelectedNodeId(null)}>닫기</button>
+              <button type="button" class="mg-zoom-btn" onClick=${() => selectNode(null)}>닫기</button>
             </div>
           </div>
 

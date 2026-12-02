@@ -374,11 +374,25 @@ On the source:
 - Whoever can post or comment in a chosen hearth, or edit a chosen wiki page,
   can show the members any durable attachment whose digest they know: the
   server does not check where an attached digest came from.
-- The server reads the table once, so restart it after an edit. An unknown
-  key, a value that is not a list of strings, an empty entry, a wiki slug no
-  page can have (`search` is one) or an id that is not an artifact id makes
-  every shared route answer 503 `share_config_invalid`, and the log of the
-  source names the cause.
+- The server reads the table at the first shared request and keeps it, so
+  restart it after an edit. An unknown key, a value that is not a list of
+  strings, an empty entry, a wiki slug no page can have (`search` is one) or
+  an id that is not an artifact id makes every shared route answer 503
+  `share_config_invalid`, and the log of the source names the cause.
+- Before the restart, see what the table would show:
+
+  ```sh
+  masc share show --base-path <source base>
+  ```
+
+  The running source reads `runtime.toml` as it is now and prints, for each
+  hearth, the posts it would show (public, unlisted and internal), their
+  comments and attachments, and how many `Direct` posts stay unshown. A wiki
+  page or an artifact that is not there, or does not read, is named. The
+  output says when the running server still holds another table. The command
+  exits with 1 when a hearth shows nothing (a misspelled name does), a page or
+  an artifact is missing, the table does not read, or no server holds the
+  workspace. It needs the sign-in that `masc login` keeps.
 - Issue the credential the account server reads with:
 
   ```sh

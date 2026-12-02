@@ -2805,11 +2805,15 @@ let render_tasks ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                   ());
               let matching_v = Work_store.verification_for_task ~task:tk model.work in
               let missing_notice =
-                match verification_notice model, matching_v, tk.status with
-                | None, None, Wire_work.AwaitingVerification { verification_id; _ } ->
-                    Some (Say.make ~ko:("검증 요청 미보고 · " ^ verification_id)
-                            ~en:("Verification request not reported · " ^ verification_id))
-                | notice, _, _ -> notice
+                match verification_notice model, matching_v with
+                | None, None ->
+                    (match tk.status with
+                    | Wire_work.AwaitingVerification { verification_id; _ } ->
+                        Some (Say.make ~ko:("검증 요청 미보고 · " ^ verification_id)
+                                ~en:("Verification request not reported · " ^ verification_id))
+                    | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
+                    | Wire_work.Done _ | Wire_work.Cancelled _ -> None)
+                | notice, _ -> notice
               in
               (match (matching_v, missing_notice) with
               | Some v, notice_opt when !y < bot ->

@@ -1216,7 +1216,8 @@ let other_evidence_error request =
   match request.submitted_evidence, request.evidence_projection_error with
   | Submission_gap (Submission_unavailable reason), Some aggregate
     when String.equal reason aggregate -> None
-  | _, aggregate -> aggregate
+  | (Submitted _ | Submission_gap (Submission_unreported | Submission_unavailable _)),
+    aggregate -> aggregate
 
 let decode_submitted_evidence json aggregate_error =
   let key = "submitted_evidence" in

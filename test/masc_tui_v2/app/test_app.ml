@@ -2844,6 +2844,69 @@ let test_roster_replies_survive_an_older_epoch_finishing_last () =
   Alcotest.(check (list int)) "terminal replies keep their epoch"
     [ Epoch.to_int older; Epoch.to_int current ] (List.sort Int.compare terminal)
 
+let test_observer_reconnect_after_session_change () =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn env#clock 10. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let listener = Eio.Net.listen ~sw ~backlog:2 env#net
+      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  let port = match Eio.Net.listening_addr listener with
+    | `Tcp (_, p) -> p | `Unix _ -> Alcotest.fail "expected TCP" in
+  let endpoint label =
+    let raw_value = label ^ "." ^ String.make 64 'a' in
+    let credential = Http_client.Session_cookie { raw_value; csrf_token = "fixture" } in
+    Http_client.make_endpoint ~host:"127.0.0.1" ~port ~credential ()
+  in
+  let first = endpoint "first" and second = endpoint "second" in
+  let io = Io_domain.start ~sw ~env in
+  let hub = Sse_hub.create ~io ~clock:env#clock ~endpoint:first in
+  let cold, on_cold = Eio.Promise.create () in
+  let delivered = function
+    | Sse_hub.Observer_handshake { needs_cold_resync = true; _ } ->
+        if not (Eio.Promise.is_resolved cold) then Eio.Promise.resolve on_cold ()
+    | Sse_hub.Observer_handshake _ | Sse_hub.Observer_delivery _ | Sse_hub.Freshness _
+    | Sse_hub.Fleet_event _ | Sse_hub.Raw_frame _ -> ()
+  in
+  Fun.protect ~finally:(fun () -> Sse_hub.shutdown hub) (fun () ->
+    (match Sse_hub.sync_streams hub ~on_event:delivered [ Sse_hub.Stream_spec.default_observer ] with
+    | Ok _ -> () | Error reason -> Alcotest.fail reason);
+    let serve ~cookie ~cursor ~event_id ~rotate =
+      let flow, _ = Eio.Net.accept ~sw listener in
+      Fun.protect ~finally:(fun () -> Eio.Flow.close flow) (fun () ->
+        let reader = Eio.Buf_read.of_flow flow ~max_size:8192 in
+        let request = Eio.Buf_read.line reader in
+        Alcotest.(check bool) "account Observer route" true
+          (String.starts_with ~prefix:"GET /api/v1/auth/events " request);
+        let headers = Eio.Buf_read.lines reader |> Seq.take_while (fun s -> s <> "")
+          |> Seq.filter_map (fun line ->
+            Option.map (fun i ->
+              String.lowercase_ascii (String.sub line 0 i),
+              String.trim (String.sub line (i + 1) (String.length line - i - 1)))
+              (String.index_opt line ':'))
+          |> List.of_seq in
+        Alcotest.(check (option string)) "effective session" (Some cookie)
+          (List.assoc_opt "cookie" headers);
+        Alcotest.(check (option string)) "event ID belongs to the session"
+          (Option.map string_of_int cursor) (List.assoc_opt "last-event-id" headers);
+        Alcotest.(check (option string)) "instance always travels with its cursor"
+          (Option.map (fun _ -> "workspace") cursor)
+          (List.assoc_opt "x-masc-sse-instance-id" headers);
+        if rotate then Sse_hub.update_endpoint hub second;
+        let handshake, _ = Sse_wire.negotiate_observer ~instance_id:"workspace"
+            ~current_event_id:event_id ~headers ~last_event_id:cursor in
+        let response_headers = Sse_wire.observer_response_headers handshake
+          |> List.map (fun (k,v) -> k ^ ": " ^ v ^ "\r\n") |> String.concat "" in
+        let frame = Sse_wire.format_event ~id:event_id {|{"type":"board_changed"}|} in
+        Eio.Flow.copy_string
+          ("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+           ^ response_headers ^ "Connection: close\r\n\r\n" ^ frame) flow)
+    in
+    let cookie label = Http_client.session_cookie_name ^ "=" ^ label ^ "." ^ String.make 64 'a' in
+    serve ~cookie:(cookie "first") ~cursor:None ~event_id:7 ~rotate:false;
+    serve ~cookie:(cookie "first") ~cursor:(Some 7) ~event_id:8 ~rotate:true;
+    serve ~cookie:(cookie "second") ~cursor:None ~event_id:9 ~rotate:false;
+    Eio.Promise.await cold)
+
 let test_sse_disconnect_uses_the_subscription_owner () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -5287,6 +5350,8 @@ let () =
             `Quick test_queue_drawer_walks_all_http_pages;
           Alcotest.test_case "roster replies survive an older generation finishing last"
             `Quick test_roster_replies_survive_an_older_epoch_finishing_last;
+          Alcotest.test_case "Observer resumes only within the same session"
+            `Quick test_observer_reconnect_after_session_change;
           Alcotest.test_case "SSE subscriptions disconnect through their own callbacks"
             `Quick test_sse_disconnect_uses_the_subscription_owner;
           Alcotest.test_case "machine streams pin the view scope through reconnect"

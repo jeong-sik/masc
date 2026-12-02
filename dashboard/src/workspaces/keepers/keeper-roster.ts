@@ -193,6 +193,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                 estimateSize=${60}
                 height="100%"
                 ariaLabel="Keeper 목록"
+                keyboardNavigation=${true}
                 getItemKey=${getRosterKey}
                 empty=${html`<div class="kp-empty">일치하는 Keeper 없음</div>`}
                 renderItem=${(listed: KeeperRosterItem) => {

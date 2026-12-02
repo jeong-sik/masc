@@ -1311,6 +1311,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               estimateSize=${84}
               height="100%"
               ariaLabel="게시판 목록"
+              keyboardNavigation=${true}
               getItemKey=${getBoardRowKey}
               empty=${html`<div class="kn-detail-pad"><span class="dtable-absent">표시할 게시글이 없습니다.</span></div>`}
               renderItem=${renderBoardRow}

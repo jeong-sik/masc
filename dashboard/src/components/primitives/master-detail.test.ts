@@ -515,6 +515,24 @@ describe('MasterDetail pane switch', () => {
     expect(document.activeElement).toBe(row)
   })
 
+  it('returns focus from the detail to its opener on Escape after composition ends', async () => {
+    await mount()
+    const row = button('row-b')
+    row.focus()
+    await click('row-b')
+    const control = button('related')
+    control.focus()
+    const escape = (isComposing: boolean) => act(() => {
+      control.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', isComposing, bubbles: true, cancelable: true }))
+    })
+
+    await escape(true)
+    expect(document.activeElement).toBe(control)
+    await escape(false)
+    expect(document.activeElement).toBe(row)
+    expect(container.querySelector('[data-test="detail"]')!.textContent).toBe('Detail of b')
+  })
+
   it('keeps the focus in the detail when the control that had it went away with its item', async () => {
     await mount({ initial: 'a' })
     const link = button('link')

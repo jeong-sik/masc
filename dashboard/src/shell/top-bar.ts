@@ -37,6 +37,7 @@ import {
 import { TIME_WINDOWS, setTimeWindow, timeWindow } from '../core/time-window'
 import { apiMutate } from '../core/transport'
 import { tCommon } from '../lib/copy'
+import { focusNavigationControl } from '../lib/keyboard'
 import {
   KEEPER_ENTITY_TAB_LABELS,
   KEEPER_ENTITY_TABS,
@@ -613,6 +614,7 @@ export function TopBar(): VNode {
       </a>
     `
   }
+  const onSubtabKeyDown = (event: KeyboardEvent) => focusNavigationControl(event, 'a[data-subtab]', 'horizontal')
 
   return html`
     <${Fragment}>
@@ -623,6 +625,8 @@ export function TopBar(): VNode {
 
       ${!mobile && subtabs.length > 0 && html`
         <nav class="ap-subtabs" aria-label=${`${navDef.label} 하위 탭`}
+          aria-keyshortcuts="ArrowLeft ArrowRight Home End"
+          onKeyDown=${onSubtabKeyDown}
           data-keeper-detail-nav=${route.workspace === 'keepers' && route.entityId ? '' : undefined}>
           ${subtabs.map(renderSubtabLink)}
         </nav>
@@ -740,6 +744,8 @@ export function TopBar(): VNode {
         <nav
           class="ap-mobile-subtabs"
           aria-label=${`${navDef.label} 하위 탭`}
+          aria-keyshortcuts=${route.workspace === 'keepers' && route.entityId ? undefined : 'ArrowLeft ArrowRight Home End'}
+          onKeyDown=${onSubtabKeyDown}
           data-testid="mobile-subtabs"
           data-keeper-detail-nav=${route.workspace === 'keepers' && route.entityId ? '' : undefined}
         >

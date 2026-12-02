@@ -1,5 +1,6 @@
 import { html } from 'htm/preact'
 import { render } from 'preact'
+import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   bumpSessionEpoch,
@@ -310,6 +311,41 @@ describe('components/primitives', () => {
     const renderedRows = container.querySelectorAll('.vlist-row')
     expect(renderedRows.length).toBeGreaterThan(0)
     expect(renderedRows.length).toBeLessThan(60)
+  })
+
+  it('VirtualList moves focus to an unmounted row without activating it', async () => {
+    const items = Array.from({ length: 500 }, (_, i) => `Row #${i}`)
+    const onPick = vi.fn()
+    const draw = (rows: readonly string[]) => act(() => render(html`
+      <${VirtualList}
+        items=${rows}
+        estimateSize=${32}
+        height=${320}
+        getItemKey=${(item: string) => item}
+        keyboardNavigation=${true}
+        renderItem=${(item: string) => html`<button type="button" onClick=${onPick}>${item}</button>`}
+      />
+    `, container))
+    await draw(items)
+
+    const row = (index: number) => container.querySelector<HTMLButtonElement>(`[data-index="${index}"] > button`)
+    expect(row(499)).toBeNull()
+    await act(() => row(0)!.focus())
+    const press = (key: string) => act(() => {
+      document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    })
+    await press('End')
+    expect(document.activeElement?.textContent).toBe('Row #499')
+    expect(container.querySelectorAll('.vlist-row').length).toBeLessThan(60)
+    await press('Home')
+    expect(document.activeElement).toBe(row(0))
+    expect(onPick).not.toHaveBeenCalled()
+
+    const originalButton = row(3)!
+    await act(() => originalButton.focus())
+    await draw([items[3]!, ...items.slice(0, 3), ...items.slice(4)])
+    expect(row(0)).toBe(originalButton)
+    expect(document.activeElement).toBe(originalButton)
   })
 
   // happy-dom does no layout: every box is 0 px tall unless a test says otherwise.

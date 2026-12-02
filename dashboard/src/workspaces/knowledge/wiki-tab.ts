@@ -1088,6 +1088,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                   estimateSize=${76}
                   height="100%"
                   ariaLabel="Wiki 페이지 목록"
+                  keyboardNavigation=${true}
                   getItemKey=${(p: WikiPageSummary) => p.slug}
                   empty=${html`<div class="kn-detail-pad"><span class="dtable-absent">등록된 Wiki 페이지가 없습니다.</span></div>`}
                   renderItem=${(p: WikiPageSummary) => html`

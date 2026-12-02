@@ -37,3 +37,36 @@ export function isEditableTarget(target: EventTarget | null): boolean {
   const tag = target.tagName
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable
 }
+
+export function isUnmodifiedKeyDown(event: KeyboardEvent): boolean {
+  return !event.defaultPrevented && !isImeComposing(event)
+    && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey
+}
+
+type NavigationAxis = 'vertical' | 'horizontal'
+
+export function keyboardNavigationIndex(
+  event: KeyboardEvent,
+  axis: NavigationAxis,
+  index: number,
+  count: number,
+): number | null {
+  if (index < 0 || index >= count || !isUnmodifiedKeyDown(event)) return null
+  if (event.key === 'Home') return 0
+  if (event.key === 'End') return count - 1
+  if (event.key === (axis === 'vertical' ? 'ArrowUp' : 'ArrowLeft')) return Math.max(0, index - 1)
+  if (event.key === (axis === 'vertical' ? 'ArrowDown' : 'ArrowRight')) return Math.min(count - 1, index + 1)
+  return null
+}
+
+/** Move focus among a navigation group's native controls without activating them. */
+export function focusNavigationControl(event: KeyboardEvent, selector: string, axis: NavigationAxis): void {
+  if (!(event.currentTarget instanceof HTMLElement) || !(event.target instanceof HTMLElement)) return
+  if (!event.target.matches(selector)) return
+  const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(selector))
+  const index = controls.indexOf(event.target)
+  const next = keyboardNavigationIndex(event, axis, index, controls.length)
+  if (next === null) return
+  event.preventDefault()
+  if (next !== index) controls[next]?.focus()
+}

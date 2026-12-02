@@ -3037,6 +3037,9 @@ describe('workspaces/work', () => {
 
       const beforeScheduleFetches = scheduleFetches
       pruneBtn!.click()
+      await flushUi(1)
+      expect(pruneCalls).toBe(0)
+      container.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!.click()
       await flushUi(4)
 
       expect(pruneCalls).toBe(1)

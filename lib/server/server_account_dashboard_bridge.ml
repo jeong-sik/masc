@@ -1425,7 +1425,8 @@ let handle_schedule_prune ~login ~engine_state req reqd =
     Server_login_http.with_body reqd (fun (_ : string) ->
       let config = Mcp_server.workspace_config state in
       let operator_name = actor_of_principal auth.caller.Auth_gate.principal in
-      match Server_dashboard_http.dashboard_schedule_prune_http_json ~config ~operator_name with
+      match Server_dashboard_http_schedule_actions.prune_request_http_json
+              ~config ~operator_name ~target:req.Httpun.Request.target with
       | Ok json -> Http.Response.json_value ~request:req json reqd
       | Error message ->
         Http.Response.json_value

@@ -84,6 +84,13 @@ type schedule_request =
   ; requested_by : actor
   ; scheduled_by : actor
   ; requested_at : float
+  ; created_at : float option
+      (** The ledger's first insertion time. A row written before it was
+          recorded has no creation observation. *)
+  ; edited_at : float option
+      (** The ledger's latest definition replacement, independent of dispatch. *)
+  ; prior_instance_ids : string list
+      (** Instances replaced by a committed edit with retained wake evidence. *)
   ; due_at : float
   ; expires_at : float option
   ; payload : payload

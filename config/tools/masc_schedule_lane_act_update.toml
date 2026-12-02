@@ -20,6 +20,11 @@ required = true
 description = "Stable id of the scheduled or due request to replace."
 
 [[params]]
+name = "expected_schedule_instance_id"
+type = "string"
+description = "Optional schedule instance read by the caller. Refuses the update if it no longer matches."
+
+[[params]]
 name = "due_in_sec"
 type = "integer"
 minimum = 1

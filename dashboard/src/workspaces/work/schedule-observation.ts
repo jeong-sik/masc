@@ -58,6 +58,7 @@ interface ScheduleReaction {
 export interface ScheduleRun {
   readonly attemptId: string | null
   readonly status: string | null
+  readonly settlement: string | null
   readonly dueAt: string | null
   readonly dispatchStartedAt: string | null
   readonly dispatchFinishedAt: string | null
@@ -66,15 +67,35 @@ export interface ScheduleRun {
   readonly error: string | null
 }
 
+export type ScheduleRepeat =
+  | { readonly kind: 'one_shot' }
+  | { readonly kind: 'interval'; readonly seconds: number }
+  | { readonly kind: 'daily'; readonly hour: number; readonly minute: number; readonly second: number; readonly zone: string }
+  | { readonly kind: 'cron'; readonly expression: string; readonly zone: string }
+
+export type ScheduleDefinition =
+  | { readonly kind: 'keeper'; readonly keeper: string; readonly message: string; readonly title: string | null
+      readonly urgency: string | null; readonly delivery: string | null
+      readonly watch: { readonly field: 'until_github_run' | 'until_github_checks'; readonly url: string } | null }
+  | { readonly kind: 'lane'; readonly installation: string; readonly action: Record<string, unknown> }
+
 export interface ScheduleRow {
   readonly scheduleId: string
   readonly scheduleInstanceId: string | null
   readonly status: string | null
   readonly dueAt: string | null
   readonly nextDueAt: string | null
+  readonly nextDueUnix: number | null
   readonly requestedAt: string | null
   readonly requestedBy: string | null
+  readonly createdAt: string | null
+  readonly editedAt: string | null
+  readonly expiresAt: string | null
+  readonly expiresAtUnix: number | null
+  readonly cancellation: { readonly at: string | null; readonly by: string | null; readonly reason: string | null } | null
   readonly recurrence: string | null
+  readonly repeat: ScheduleRepeat | null
+  readonly definition: ScheduleDefinition | null
   readonly keeperName: string | null
   readonly target: string | null
   readonly summary: string | null
@@ -87,6 +108,10 @@ export interface ScheduleRow {
 
 export function scheduleKey(row: ScheduleRow): string {
   return row.scheduleInstanceId ?? row.scheduleId
+}
+
+function unixInstant(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
 }
 
 interface ScheduleCounts {
@@ -105,7 +130,68 @@ export type ScheduleProjection =
 export interface ScheduleDetail {
   readonly request: ScheduleRow
   readonly wakes: readonly ScheduleRun[]
+  readonly priorWakes: readonly ScheduleRun[]
   readonly retention: number | null
+}
+
+function readRepeat(raw: unknown): ScheduleRepeat | null {
+  if (!isRecord(raw)) return null
+  const zone = asNonEmptyString(raw.timezone)
+  switch (raw.kind) {
+    case 'one_shot': return { kind: 'one_shot' }
+    case 'interval': {
+      const seconds = asSafeInt(raw.interval_sec)
+      return seconds !== null ? { kind: 'interval', seconds } : null
+    }
+    case 'daily': {
+      const hour = asSafeInt(raw.hour)
+      const minute = asSafeInt(raw.minute)
+      const second = asSafeInt(raw.second)
+      return hour !== null && minute !== null && second !== null && zone
+        ? { kind: 'daily', hour, minute, second, zone } : null
+    }
+    case 'cron': {
+      const expression = asNonEmptyString(raw.expression)
+      return expression && zone ? { kind: 'cron', expression, zone } : null
+    }
+    default: return null
+  }
+}
+
+function readWatch(body: Record<string, unknown>): Extract<ScheduleDefinition, { kind: 'keeper' }>['watch'] | undefined {
+  const run = body.until_github_run
+  const checks = body.until_github_checks
+  if (run == null && checks == null) return null
+  if (isRecord(run) && checks == null) {
+    const repo = asNonEmptyString(run.repo)
+    const id = asSafeInt(run.run_id)
+    const attempt = asSafeInt(run.run_attempt)
+    if (!repo || id === null || (run.run_attempt != null && attempt === null)) return undefined
+    return { field: 'until_github_run', url: `https://github.com/${repo}/actions/runs/${id}${attempt === null ? '' : '/attempts/' + attempt}` }
+  }
+  if (isRecord(checks) && run == null) {
+    const repo = asNonEmptyString(checks.repo)
+    const sha = asNonEmptyString(checks.sha)
+    return repo && sha ? { field: 'until_github_checks', url: `https://github.com/${repo}/commit/${sha}` } : undefined
+  }
+  return undefined
+}
+
+function readDefinition(kind: unknown, body: Record<string, unknown> | null): ScheduleDefinition | null {
+  if (body === null) return null
+  if (kind === 'masc.lane_act') {
+    const installation = asNonEmptyString(body.installation_id)
+    return installation && isRecord(body.action) ? { kind: 'lane', installation, action: body.action } : null
+  }
+  if (kind !== 'masc.keeper_wake') return null
+  const keeper = asNonEmptyString(body.keeper_name)
+  const watch = readWatch(body)
+  const delivery = asNonEmptyString(body.delivery)
+  const urgency = asNonEmptyString(body.urgency)
+  if (!keeper || typeof body.message !== 'string' || watch === undefined
+      || (delivery !== null && delivery !== 'queue' && delivery !== 'receipt')
+      || (urgency !== null && !['low', 'normal', 'immediate'].includes(urgency))) return null
+  return { kind: 'keeper', keeper, message: body.message, title: asNonEmptyString(body.title), watch, delivery, urgency }
 }
 
 function readReaction(raw: unknown): ScheduleReaction | null {
@@ -125,6 +211,7 @@ function readRun(raw: Record<string, unknown>, reaction: unknown, receipt: unkno
   return {
     attemptId: asNonEmptyString(raw.attempt_id),
     status: asNonEmptyString(raw.status),
+    settlement: asNonEmptyString(raw.settlement_kind),
     dueAt: timestamp(raw.due_at_iso, raw.due_at),
     dispatchStartedAt: timestamp(raw.started_at_iso, raw.started_at),
     dispatchFinishedAt: timestamp(raw.finished_at_iso, raw.finished_at),
@@ -140,7 +227,9 @@ function readSchedule(r: unknown): ScheduleRow | null {
   if (!scheduleId) return null
   const payload = isRecord(r.payload) ? r.payload : null
   const body = isRecord(payload?.body) ? payload.body : null
-  const actor = isRecord(r.scheduled_by) ? r.scheduled_by : null
+  const actor = isRecord(r.requested_by) ? r.requested_by : null
+  const cancellation = isRecord(r.cancellation) ? r.cancellation : null
+  const canceller = isRecord(cancellation?.cancelled_by) ? cancellation.cancelled_by : null
   const hold = isRecord(r.runner_hold) ? r.runner_hold : null
   const holdKind = isRecord(hold?.reason) ? asNonEmptyString(hold.reason.kind) : null
   return {
@@ -149,9 +238,20 @@ function readSchedule(r: unknown): ScheduleRow | null {
     status: asNonEmptyString(r.status),
     dueAt: timestamp(r.due_at_iso, r.due_at),
     nextDueAt: timestamp(r.next_due_at_iso, r.next_due_at),
+    nextDueUnix: unixInstant(r.next_due_at),
     requestedAt: timestamp(r.requested_at_iso, r.requested_at),
     requestedBy: asNonEmptyString(actor?.id),
+    createdAt: timestamp(r.created_at_iso, r.created_at),
+    editedAt: timestamp(r.edited_at_iso, r.edited_at),
+    expiresAt: timestamp(r.expires_at_iso, r.expires_at),
+    expiresAtUnix: unixInstant(r.expires_at),
+    cancellation: r.status === 'cancelled' ? {
+      at: timestamp(r.cancelled_at_iso, r.cancelled_at), by: asNonEmptyString(canceller?.id),
+      reason: asNonEmptyString(cancellation?.reason),
+    } : null,
     recurrence: asNonEmptyString(r.recurrence_summary) ?? asNonEmptyString(r.recurrence_kind),
+    repeat: readRepeat(r.recurrence),
+    definition: readDefinition(payload?.kind, body),
     keeperName: asNonEmptyString(r.payload_keeper_name),
     target: asNonEmptyString(r.payload_target),
     summary: asNonEmptyString(r.payload_summary),
@@ -207,11 +307,51 @@ export function decodeScheduleDetail(raw: unknown, scheduleId: string, instanceI
       ? { ...run, reaction: request.lastWake.reaction, receipt: request.lastWake.receipt }
       : run
   })
-  return { request, wakes, retention: asSafeInt(raw.wake_retention_per_schedule) }
+  const priorWakes = Array.isArray(raw.prior_wakes) ? raw.prior_wakes.map(wake => {
+    if (!isRecord(wake) || wake.schedule_id !== scheduleId || !asNonEmptyString(wake.schedule_instance_id)
+        || wake.schedule_instance_id === instanceId) throw new Error('이전 회차의 예약 식별자가 일치하지 않습니다.')
+    return readRun(wake, wake.keeper_reaction_evidence, wake.dispatch_receipt)
+  }) : []
+  return { request, wakes, priorWakes, retention: asSafeInt(raw.wake_retention_per_schedule) }
 }
 
 type Tone = 'idle' | 'info' | 'ok' | 'warn' | 'err'
 export type ScheduleLabel = readonly [text: string, tone: Tone]
+
+export function isTerminalSchedule(status: string | null): boolean {
+  return status === 'succeeded' || status === 'failed' || status === 'cancelled' || status === 'expired'
+}
+
+export function observedKeeperReaction(run: ScheduleRun): ScheduleReaction | null {
+  const reaction = run.reaction
+  switch (reaction?.status) {
+    case 'matched_consumed_ack':
+    case 'matched_turn_started':
+    case 'matched_turn_finished':
+    case 'matched_terminal_cancelled': return reaction
+    default: return null
+  }
+}
+
+export function scheduleRunFailure(run: ScheduleRun) {
+  const reaction = observedKeeperReaction(run)
+  if (reaction?.outcome === 'failed'
+      && (reaction.status === 'matched_turn_finished' || reaction.status === 'matched_consumed_ack')) {
+    return { label: 'Keeper 턴 실패', at: reaction.turnFinishedAt, reason: reaction.reason }
+  }
+  const [label, tone] = dispatchOutcome(run)
+  if (tone === 'err') {
+    return { label, at: run.dispatchFinishedAt, reason: run.error }
+  }
+  return null
+}
+
+export function latestScheduleObservation(run: ScheduleRun): string | null {
+  const reaction = observedKeeperReaction(run)
+  return [run.dispatchStartedAt, run.dispatchFinishedAt, reaction?.turnStartedAt,
+    reaction?.turnFinishedAt, reaction?.ackAt, reaction?.cancelledAt]
+    .reduce<string | null>((latest, at) => at && (latest === null || at > latest) ? at : latest, null)
+}
 
 export function scheduleStatus(status: string | null): ScheduleLabel {
   switch (status) {
@@ -223,6 +363,15 @@ export function scheduleStatus(status: string | null): ScheduleLabel {
     case 'cancelled': return ['취소', 'idle']
     case 'expired': return ['만료', 'idle']
     default: return ['상태 미확인', 'idle']
+  }
+}
+
+export function dispatchOutcome(run: ScheduleRun): ScheduleLabel {
+  switch (run.settlement) {
+    case 'cancelled_schedule': return ['회차 취소', 'idle']
+    case 'orphaned_attempt': return ['회차 정리', 'idle']
+    case 'process_interrupted': return ['전달 중단', 'err']
+    default: return scheduleStatus(run.status)
   }
 }
 
@@ -241,7 +390,7 @@ export function turnOutcome(outcome: string | null): string {
 
 export function runStatus(run: ScheduleRun | null, queueStatus?: string | null): ScheduleLabel {
   if (run === null) return ['회차 기록 없음', 'idle']
-  if (run.status === 'failed' || run.status === 'running') return scheduleStatus(run.status)
+  if (run.status === 'failed' || run.status === 'running') return dispatchOutcome(run)
   switch (run.reaction?.status) {
     case 'matched_consumed_ack': {
       const outcome = run.reaction.outcome

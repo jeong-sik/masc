@@ -1223,16 +1223,27 @@ acknowledges the requests admitted to that turn. An arrival preview alone
 does not acknowledge a request.
 
 Open **Work → Tasks → Schedules** in Dashboard. Select a Keeper, then choose
-the upcoming list or the retained ledger. Selecting a schedule opens its
-recorded request time, prompt and run timeline. Dispatch counts cover the
+the upcoming list or the retained ledger. The detail shows the saved prompt,
+next due time, last observation and most recent retained failure. Creation
+and edit times come from the schedule ledger. Older rows can have a recorded
+request time without a creation observation. Filter the run ledger to failures
+to inspect their reasons and timestamps, including runs linked to earlier
+definitions. Dispatch counts cover the
 selected schedule instances. The current page also shows how many of its
 latest runs have a recorded Keeper turn outcome.
+
+Use **New schedule** from the Dashboard list to choose a Keeper, prompt,
+local due time, and recurrence. Open an active schedule and select **Edit**
+to change its content or timing. **Cancel schedule** stops future runs and
+records why. To remove retained observations for one terminal schedule, open
+it in the ledger and choose **Delete run history**. Administrators can clear
+terminal schedules for the workspace from the list header.
 
 In TUI, open **Work → Schedules**. Press **w** to scope the list to the
 selected row's Keeper or clear that scope. **v** switches between upcoming
 schedules and the retained ledger. **PgUp** and **PgDn** move to another
-page at the list boundary. **Enter** opens the selected schedule's run
-ledger. The times shown in both clients include the date and UTC offset.
+page at the list boundary. **n** creates a schedule. **Enter** opens the
+selected schedule's run ledger. Times in both clients include the date and UTC offset.
 
 To investigate a delayed Job, inspect the exact schedule lookup at
 `/api/v1/dashboard/scheduled-automation?schedule_id=<id>`:

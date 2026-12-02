@@ -52,8 +52,9 @@ import { VirtualList } from '../../components/primitives/virtual-list'
 import { ShellIcon } from '../../shell/icons'
 import { pushShellToast } from '../../shell/shell-state'
 import { scheduleCancelFailure } from './schedule-cancel-failure'
+import { ScheduleActionDialog, type ScheduleDialog } from './schedule-editor'
 import {
-  decodeScheduleDetail, decodeSchedulesResponse, runStatus, scheduleDate, scheduleDetailPath,
+  decodeScheduleDetail, decodeSchedulesResponse, isTerminalSchedule, runStatus, scheduleDate, scheduleDetailPath,
   scheduleKey, schedulePagePath, scheduleStatus,
   type ScheduleDetail, type ScheduleProjection, type ScheduleRow,
 } from './schedule-observation'
@@ -338,13 +339,8 @@ export function TasksTab(props: WorkspaceViewProps) {
   const [newTaskPriority, setNewTaskPriority] = useState(2)
   const [newTaskGoalId, setNewTaskGoalId] = useState('')
 
-  // Schedule Create form
-  const [showCreateSchedule, setShowCreateSchedule] = useState(false)
-  const [schedKeeper, setSchedKeeper] = useState('')
-  const [schedMessage, setSchedMessage] = useState('')
-  const [schedDueInSec, setSchedDueInSec] = useState(300)
-  const [schedRepeat, setSchedRepeat] = useState<'one_shot' | 'interval'>('one_shot')
-  const [schedIntervalSec, setSchedIntervalSec] = useState(3600)
+  const [scheduleDialog, setScheduleDialog] = useState<ScheduleDialog | null>(null)
+  const [scheduleActionError, setScheduleActionError] = useState<string | null>(null)
 
   // Mutations & Detail controls
   const [linkGoalId, setLinkGoalId] = useState('')
@@ -570,8 +566,10 @@ export function TasksTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const isSingleUser = session.kind === 'single_user_local'
   const canPruneSchedules = canAccessTokenAdmin(session) && !isReadingSharedSource(session)
+  const canWriteSchedules = session.kind === 'single_user_local' && session.tokenPresent && !isReadingSharedSource(session)
   const canAdminTask = isSingleUser && !isAdminLockedForSession('admin', session)
   const isSchedulesView = chip === 'schedules'
+  useEffect(() => { setScheduleDialog(null); setScheduleActionError(null) }, [epoch, isSchedulesView])
   const selectedTaskKey = selectedTask?.id ?? null
   const historyCurrent = historyOwner?.epoch === epoch && historyOwner.taskId === selectedTaskKey
   const visibleVerificationRead = taskVerificationRead?.taskId === selectedTaskKey
@@ -778,83 +776,65 @@ export function TasksTab(props: WorkspaceViewProps) {
     await loadTaskSources('manual')
   }
 
-  const handleCreateSchedule = async (e: Event) => {
-    e.preventDefault()
-    if (authSession.peek().kind !== 'single_user_local') return
-    if (!schedKeeper.trim() || !schedMessage.trim()) {
-      setFeedback({ kind: 'err', message: '대상 Keeper와 예약 메시지를 입력하세요.' })
-      return
-    }
-    setBusyAction('create-schedule')
-    setFeedback(null)
-    const body: Record<string, unknown> = {
-      keeper_name: schedKeeper.trim(),
-      message: schedMessage.trim(),
-      due_in_sec: Math.max(10, Math.trunc(schedDueInSec)),
-      recurrence_kind: schedRepeat,
-    }
-    if (schedRepeat === 'interval') {
-      body.recurrence_interval_sec = Math.max(60, Math.trunc(schedIntervalSec))
-    }
-    const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_schedule_create', body)
-    if (!isEpochCurrent(epoch)) return
-    setBusyAction(null)
-    if (!res.ok) {
-      setFeedback({ kind: 'err', message: `예약 생성 실패: ${res.error.message}` })
-      return
-    }
-    setSchedMessage('')
-    setShowCreateSchedule(false)
-    setFeedback(null)
-    pushShellToast(`${schedKeeper.trim()} 예약 자동화 등록 완료`, 'success')
-    resourceCache.invalidateTopic('schedules')
-    await loadSchedulesRef.current('manual')
+  const openScheduleDialog = (dialog: ScheduleDialog) => {
+    setScheduleActionError(null)
+    setScheduleDialog(dialog)
   }
 
-  const handleCancelSchedule = async (scheduleId: string) => {
-    if (authSession.peek().kind !== 'single_user_local') return
-    setBusyAction(`cancel-sched:${scheduleId}`)
-    setFeedback(null)
-    const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_schedule_cancel', {
-      schedule_id: scheduleId,
-      reason: 'operator cancelled from dashboard',
-    })
-    if (!isEpochCurrent(epoch)) return
-    setBusyAction(null)
-    if (!res.ok) {
-      setFeedback({ kind: 'err', message: `예약 취소 실패: ${scheduleCancelFailure(res.error, scheduleId)}` })
-      return
-    }
-    setFeedback(null)
-    pushShellToast(`예약 ${scheduleId} 취소됨`, 'success')
-    resourceCache.invalidateTopic('schedules')
-    await loadSchedulesRef.current('manual')
-  }
-
-  const handlePruneSchedules = async () => {
+  const handleScheduleAction = async (args: Record<string, unknown>) => {
+    if (scheduleDialog === null || busyAction !== null || !isEpochCurrent(epoch)) return
     const cur = authSession.peek()
-    if (!canAccessTokenAdmin(cur) || isReadingSharedSource(cur)) return
-    setBusyAction('prune-schedules')
-    setFeedback(null)
+    const { kind } = scheduleDialog
+    const row = 'row' in scheduleDialog ? scheduleDialog.row : null
+    const instance = row?.scheduleInstanceId
+    const removesHistory = kind === 'delete' || kind === 'prune'
+    if (removesHistory ? !canAccessTokenAdmin(cur) || isReadingSharedSource(cur) : !canWriteSchedules) return
+    if (row && !instance) return
+    setBusyAction('schedule-' + kind)
+    setScheduleActionError(null)
     try {
-      const res = await pruneSchedules()
+      let message: string
+      if (removesHistory) {
+        const { pruned_count: count } = await pruneSchedules(row && instance
+          ? { scheduleId: row.scheduleId, instanceId: instance } : undefined)
+        if (kind === 'delete' && count !== 1) throw new Error('삭제된 예약이 없습니다. 현재 이력을 다시 확인하세요.')
+        message = count > 0 ? `완료된 일정 ${count}건을 정리했습니다.` : '정리할 완료된 일정이 없습니다.'
+      } else {
+        const tool = kind === 'create' ? 'masc_schedule_create'
+          : kind === 'cancel' ? 'masc_schedule_cancel'
+          : row?.definition?.kind === 'lane' ? 'masc_schedule_lane_act_update' : 'masc_schedule_update'
+        const body = row ? {
+          ...args, schedule_id: row.scheduleId, expected_schedule_instance_id: instance,
+        } : args
+        const result = await apiMutate<unknown>('POST', '/api/v1/tools/' + tool, body)
+        if (!result.ok) {
+          const message = kind === 'cancel' && row
+            ? scheduleCancelFailure(result.error, row.scheduleId)
+            : result.error.message
+          throw new Error(message)
+        }
+        if (!isRecord(result.value) || result.value.ok !== true) {
+          throw new Error('원장이 반환한 저장 결과를 확인할 수 없습니다.')
+        }
+        if (isEpochCurrent(epoch) && kind !== 'cancel' && isRecord(result.value.data)) {
+          const updated = asNonEmptyString(result.value.data.schedule_instance_id)
+          if (updated !== null) setSelectedScheduleId(updated)
+        }
+        message = kind === 'create' ? '새 예약을 등록했습니다.'
+          : kind === 'edit' ? '예약을 수정했습니다.' : '예약을 취소했습니다. 전체 이력에서 확인할 수 있습니다.'
+      }
       if (!isEpochCurrent(epoch)) return
-      setBusyAction(null)
-      const count = typeof res.pruned_count === 'number' && Number.isFinite(res.pruned_count)
-        ? Math.max(0, Math.trunc(res.pruned_count))
-        : 0
-      pushShellToast(
-        count > 0 ? `완료된 일정 ${count}건을 정리했습니다.` : '정리할 완료된 일정이 없습니다.',
-        'success',
-      )
-      resourceCache.invalidateTopic('schedules')
-      await loadSchedulesRef.current('manual')
+      setScheduleDialog(null)
+      pushShellToast(message, 'success')
     } catch (err) {
       if (!isEpochCurrent(epoch)) return
-      setBusyAction(null)
-      const msg = `완료된 일정 정리 실패: ${err instanceof Error ? err.message : String(err)}`
-      setFeedback({ kind: 'err', message: msg })
-      pushShellToast(msg, 'error')
+      setScheduleActionError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (isEpochCurrent(epoch)) {
+        setBusyAction(null)
+        resourceCache.invalidateTopic('schedules')
+        await loadSchedulesRef.current('manual')
+      }
     }
   }
 
@@ -901,14 +881,14 @@ export function TasksTab(props: WorkspaceViewProps) {
               class="btn-ghost"
               data-testid="prune-schedules-btn"
               disabled=${busyAction !== null}
-              onClick=${() => void handlePruneSchedules()}
+              onClick=${() => openScheduleDialog({ kind: 'prune' })}
             >
               완료된 일정 정리
             </button>
           `}
-          ${isSingleUser && (chip === 'schedules'
-            ? html`<button type="button" class="btn-primary" onClick=${() => setShowCreateSchedule((v) => !v)}>${showCreateSchedule ? '닫기' : '+ 새 예약'}</button>`
-            : html`<button type="button" class="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 태스크'}</button>`)}
+          ${isSchedulesView
+            ? canWriteSchedules && html`<button type="button" class="btn-primary" disabled=${busyAction !== null} onClick=${() => openScheduleDialog({ kind: 'create' })}>+ 새 예약</button>`
+            : isSingleUser && html`<button type="button" class="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 태스크'}</button>`}
           <${RefreshButton} onRefresh=${() => isSchedulesView
             ? Promise.all([loadSchedules('manual'), loadScheduleDetail('manual')])
             : loadTaskSources('manual')} />
@@ -1069,58 +1049,6 @@ export function TasksTab(props: WorkspaceViewProps) {
         </form>
       `}
 
-      ${isSingleUser && showCreateSchedule && chip === 'schedules' && html`
-        <form class="wk-form wk-inset" onSubmit=${handleCreateSchedule}>
-          <div class="wk-section-title">예약 자동화 생성 (POST /api/v1/tools/masc_schedule_create)</div>
-          <div class="wk-form-grid">
-            <div class="wk-field">
-              <label for="sched-keeper">대상 Keeper</label>
-              <input id="sched-keeper" class="wk-input" required value=${schedKeeper} onInput=${(e: Event) => setSchedKeeper((e.target as HTMLInputElement).value)} placeholder="예: e-masc-the-leader" />
-            </div>
-            <div class="wk-field">
-              <label for="sched-due">최초 실행 지연 (초)</label>
-              <input id="sched-due" type="number" min="10" class="wk-input tnum" value=${schedDueInSec} onInput=${(e: Event) => setSchedDueInSec(Number((e.target as HTMLInputElement).value))} />
-            </div>
-          </div>
-          <div class="wk-form-grid">
-            <div class="wk-field">
-              <label for="sched-repeat">반복 방식</label>
-              <select id="sched-repeat" class="wk-select" value=${schedRepeat} onChange=${(e: Event) => setSchedRepeat((e.target as HTMLSelectElement).value as 'one_shot' | 'interval')}>
-                <option value="one_shot">1회 실행 (one_shot)</option>
-                <option value="interval">주기 반복 (interval)</option>
-              </select>
-            </div>
-            ${schedRepeat === 'interval' && html`
-              <div class="wk-field">
-                <label for="sched-interval">반복 간격 (초)</label>
-                <input id="sched-interval" type="number" min="60" class="wk-input tnum" value=${schedIntervalSec} onInput=${(e: Event) => setSchedIntervalSec(Number((e.target as HTMLInputElement).value))} />
-              </div>
-            `}
-          </div>
-          <div class="wk-field">
-            <label for="sched-msg">메시지</label>
-            <textarea
-              id="sched-msg"
-              class="wk-textarea"
-              required
-              value=${schedMessage}
-              onInput=${(e: Event) => setSchedMessage((e.target as HTMLTextAreaElement).value)}
-              onKeyDown=${(e: KeyboardEvent) => {
-                if (e.isComposing || e.keyCode === 229) return
-                if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && busyAction === null) {
-                  e.preventDefault()
-                  void handleCreateSchedule(e)
-                }
-              }}
-            />
-          </div>
-          <div class="wk-actions">
-            <button type="submit" class="btn-primary" disabled=${busyAction !== null}>예약 등록</button>
-            <button type="button" class="btn-ghost" onClick=${() => setShowCreateSchedule(false)}>취소</button>
-          </div>
-        </form>
-      `}
-
       ${isSchedulesView
         ? html`
             ${feedback && !selectedSchedule && html`<div class=${`wk-notice wk-notice--${feedback.kind} wk-inset`} role="alert">${feedback.message}</div>`}
@@ -1233,12 +1161,31 @@ export function TasksTab(props: WorkspaceViewProps) {
   `
 
   const scheduleViewRow = scheduleDetailCurrent ? scheduleDetail?.request ?? selectedSchedule : selectedSchedule
+  const scheduleActions = scheduleViewRow && (canWriteSchedules || canPruneSchedules) && html`
+    <div class="wk-actions wk-schedule-actions">
+      ${canWriteSchedules && (scheduleViewRow.status === 'scheduled' || scheduleViewRow.status === 'due') && html`
+        ${scheduleViewRow.definition !== null && html`
+          <button type="button" class="btn-ghost"
+            disabled=${busyAction !== null || !schedulesCurrent || scheduleViewRow.scheduleInstanceId === null}
+            onClick=${() => openScheduleDialog({ kind: 'edit', row: scheduleViewRow })}>수정</button>
+        `}
+        <button type="button" class="btn-ghost wk-schedule-destructive"
+          disabled=${busyAction !== null || !schedulesCurrent || scheduleViewRow.scheduleInstanceId === null}
+          onClick=${() => openScheduleDialog({ kind: 'cancel', row: scheduleViewRow })}>예약 취소</button>
+      `}
+      ${canPruneSchedules && isTerminalSchedule(scheduleViewRow.status) && html`
+        <button type="button" class="btn-ghost wk-schedule-destructive"
+          disabled=${busyAction !== null || !schedulesCurrent || scheduleViewRow.scheduleInstanceId === null}
+          onClick=${() => openScheduleDialog({ kind: 'delete', row: scheduleViewRow })}>실행 기록 삭제</button>
+      `}
+    </div>
+  `
   const detailPane = chip === 'schedules'
     ? scheduleViewRow
       ? html`
           <div class="wk-detail-pad wk-schedule-detail">
             ${feedback && html`<div class=${`wk-notice wk-notice--${feedback.kind}`} role="alert">${feedback.message}</div>`}
-            <${ScheduleOverview} row=${scheduleViewRow} />
+            <${ScheduleOverview} row=${scheduleViewRow} detail=${scheduleDetailCurrent ? scheduleDetail : null} actions=${scheduleActions} />
             ${(scheduleViewRow.message !== null || scheduleViewRow.action !== undefined) && html`
               <button type="button" class="btn-ghost wk-schedule-payload-jump"
                 onClick=${() => {
@@ -1255,25 +1202,11 @@ export function TasksTab(props: WorkspaceViewProps) {
                 `}
                 ${detailInstance !== null && scheduleDetail === null && scheduleDetailObs.kind === 'loading'
                   && html`<${InlineSpinner} label="회차 원장을 읽는 중" />`}
-                <${ScheduleRunHistory} row=${scheduleViewRow} detail=${scheduleDetail} />
+                <${ScheduleRunHistory} key=${scheduleKey(scheduleViewRow)} row=${scheduleViewRow} detail=${scheduleDetail} />
               </div>
               <${SchedulePayload} row=${scheduleViewRow} panelRef=${schedulePayloadRef} />
             </div>
-            ${isSingleUser
-              ? html`
-                  <div class="wk-actions">
-                    <button
-                      type="button"
-                      class="wk-btn-danger"
-                      disabled=${busyAction !== null || !schedulesCurrent
-                        || !['scheduled', 'due'].includes(scheduleViewRow.status ?? '')}
-                      onClick=${() => void handleCancelSchedule(scheduleViewRow.scheduleId)}
-                    >
-                      예약 취소
-                    </button>
-                  </div>
-                `
-              : html`<div class="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">예약 자동화 생성·취소는 호스트 운영자 세션에서 변경할 수 있습니다.</div>`}
+            ${!canWriteSchedules && html`<div class="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">예약 추가·수정·취소에는 인증된 호스트 운영자 세션이 필요합니다.</div>`}
           </div>
         `
       : null
@@ -1584,6 +1517,11 @@ export function TasksTab(props: WorkspaceViewProps) {
         : null
 
   return html`
+    ${isSchedulesView && scheduleDialog && html`
+      <${ScheduleActionDialog} dialog=${scheduleDialog} keepers=${[...keeperTargets].sort()}
+        defaultKeeper=${scheduleKeeper} busy=${busyAction !== null} error=${scheduleActionError}
+        onSubmit=${handleScheduleAction} onClose=${() => setScheduleDialog(null)} />
+    `}
     <${MasterDetail}
       splitId="work-tasks"
       className=${isSchedulesView ? 'wk-schedule-split' : undefined}

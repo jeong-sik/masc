@@ -1356,6 +1356,8 @@ type schedule_run = {
 
 type schedule_observation = {
   requested_at : float option;
+  created_at : float option;
+  edited_at : float option;
   scheduled_by : string option;
   payload_text : schedule_payload_text option;
   last_run : schedule_run option;
@@ -1408,6 +1410,7 @@ type schedule_page = {
 type schedule_history = {
   request : schedule_row;
   runs : schedule_run list;
+  prior_runs : schedule_run list;
   retention : int option;
 }
 
@@ -1487,6 +1490,8 @@ let decode_schedule_run ~reaction wake =
 
 let decode_schedule_observation ~payload_kind json =
   let* requested_at = decode_optional_timestamp_unix json "requested_at" in
+  let* created_at = decode_optional_timestamp_unix json "created_at" in
+  let* edited_at = decode_optional_timestamp_unix json "edited_at" in
   let* actor = optional_object_field json "scheduled_by" in
   let* scheduled_by =
     match actor with None -> Ok None | Some actor -> optional_nonblank_string actor "id"
@@ -1528,7 +1533,7 @@ let decode_schedule_observation ~payload_kind json =
          | _ -> None)
     | _ -> None
   in
-  Ok { requested_at; scheduled_by; payload_text; last_run; pending_in_queue; hold_reason }
+  Ok { requested_at; created_at; edited_at; scheduled_by; payload_text; last_run; pending_in_queue; hold_reason }
 
 let decode_schedule_row json =
   let* schedule_instance_id =
@@ -1628,24 +1633,27 @@ let decode_schedule_history (query : schedule_history_query) json =
       then Error "schedule changed; refresh the schedule list"
       else
         let* raw_runs = required_list_field body "wakes" in
+        let* raw_prior = optional_list_field body "prior_wakes" in
         let* retention = optional_int_field body "wake_retention_per_schedule" in
-        let decode_run raw =
+        let decode_run ~prior raw =
           let* schedule_id = required_nonblank_string raw "schedule_id" in
           let* instance_id = required_nonblank_string raw "schedule_instance_id" in
-          if not (String.equal schedule_id query.schedule_id && String.equal instance_id query.instance_id)
+          let is_current = String.equal instance_id query.instance_id in
+          if not (String.equal schedule_id query.schedule_id) || Bool.equal is_current prior
           then Error "schedule run belongs to a different schedule instance"
           else
             let* reaction = decode_schedule_reaction raw in
             decode_schedule_run ~reaction raw
         in
-        let* runs = decode_list "wakes" decode_run raw_runs in
+        let* runs = decode_list "wakes" (decode_run ~prior:false) raw_runs in
+        let* prior_runs = decode_list "prior_wakes" (decode_run ~prior:true) raw_prior in
         let runs =
           match runs, Option.bind request.observation (fun o -> o.last_run) with
           | ({ reaction = None; _ } as first) :: rest, Some latest ->
               { first with reaction = latest.reaction } :: rest
           | _ -> runs
         in
-        Ok { request; runs; retention }
+        Ok { request; runs; prior_runs; retention }
   | other -> Error (Printf.sprintf "unknown exact schedule status %S" other)
 
 type schedule_repeat =

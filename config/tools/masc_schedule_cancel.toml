@@ -21,6 +21,11 @@ required = true
 description = "Schedule id to cancel."
 
 [[params]]
+name = "expected_schedule_instance_id"
+type = "string"
+description = "Optional schedule instance read by the caller. Refuses cancellation if it no longer matches."
+
+[[params]]
 name = "reason"
 type = "string"
 required = true

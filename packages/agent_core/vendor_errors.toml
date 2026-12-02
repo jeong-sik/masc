@@ -122,7 +122,11 @@ machine_wire_tokens = [
 # HTTP 400/403/422/429 explicit account quota / billing exhaustion tables
 # (exact case-sensitive wire match).
 # - OpenAI: "insufficient_quota", "billing_hard_limit_reached"
-# - Anthropic: "credit_balance_too_low", "billing_error"
+# - Anthropic: "billing_error" (error.type); "enforced_spend_limit_reached"
+#   (monthly spend cap of the API tier) and "contract_spend_limit_reached"
+#   (spend limit of the contract), each the error.details.error_code of an
+#   HTTP 429 (https://platform.claude.com/docs/en/api/messages/create). The
+#   third documented 429 code, "ramp_limit_exceeded", is a rate limit.
 # - OpenRouter: "key_limit_exceeded"
 # - Mistral API: "2303" (billing_api_budget_exhausted)
 # - OpenCode Go: "GoUsageLimitError"
@@ -130,7 +134,8 @@ machine_wire_tokens = [
 http_codes = [
   "insufficient_quota",
   "billing_hard_limit_reached",
-  "credit_balance_too_low",
+  "contract_spend_limit_reached",
+  "enforced_spend_limit_reached",
   "key_limit_exceeded",
   "quota_exceeded",
   "usage_limit_exceeded",
@@ -159,7 +164,8 @@ structured_codes = [
   "billing_hard_limit_reached",
   "billing_api_budget_exhausted",
   "billing_disabled",
-  "credit_balance_too_low",
+  "contract_spend_limit_reached",
+  "enforced_spend_limit_reached",
   "insufficient_balance",
   "payment_required",
   "key_limit_exceeded",
@@ -200,7 +206,8 @@ machine_wire_tokens = [
   "billing_api_budget_exhausted",
   "billing_disabled",
   "BILLING_DISABLED",
-  "credit_balance_too_low",
+  "contract_spend_limit_reached",
+  "enforced_spend_limit_reached",
   "insufficient_balance",
   "insufficient_balance_error",
   "payment_required",

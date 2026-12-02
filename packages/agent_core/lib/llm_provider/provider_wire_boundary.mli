@@ -8,8 +8,9 @@
 (** Structured machine-readable classification extracted strictly from provider
     JSON error fields ([error.code], [error.error_code], [error.type],
     [error.error_type], [error.status], [error.metadata.error_type],
-    [error.details[].reason], and nested JSON [error.metadata.raw]), never from
-    free-form prose messages. *)
+    [error.details[].reason], [error.details.error_code], and nested JSON
+    [error.metadata.raw]), never from free-form prose messages. [codes] holds
+    [error.details.error_code] when [error.details] is one object. *)
 type error_signals =
   { codes : string list
   ; types : string list
@@ -62,9 +63,12 @@ val http_status_of_json : Yojson.Safe.t -> int option
     to depth 2). *)
 val signals_of_json : Yojson.Safe.t -> error_signals
 
-(** Extract HTTP-scoped {!error_signals} from a raw HTTP response body using
-    the strict pre-stack HTTP envelope fields (recursing into
-    [error.metadata.raw] up to depth 2). *)
+(** Extract HTTP-scoped {!error_signals} from a raw HTTP response body. Reads
+    the [error] object, or the top-level object when there is none: its [code],
+    [details], [type], [metadata.error_type], [status], [message] and [n_ctx],
+    recursing into [metadata.raw] up to depth 2. It does not read
+    [error_code], [error_type] or [kind] and does not merge the outer object,
+    unlike {!signals_of_json}. *)
 val http_signals_of_body : string -> error_signals
 
 (** Tokenize up to 16 KiB of ASCII identifier runs ([a-zA-Z0-9_]) returning

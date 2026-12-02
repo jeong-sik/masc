@@ -147,11 +147,12 @@ let test_host_disk_commit_republishes_shell_before_announcing () =
             check bool "the first Shell is published before its announcement" true (first > 0);
             let before = Atomic.get shell_reads in
             Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Host_disk;
-            let rec after_commit () =
-              let read = Eio.Stream.take announced in
-              if read > before then read else after_commit () in
+            (* Nothing else rebuilds the Shell here, so the next announcement
+               is the one the commit caused. Without the Shell mapping it never
+               comes and the timeout fails the test. *)
+            let next = Eio.Stream.take announced in
             check bool "a host_disk commit rebuilds the Shell before announcing it" true
-              (after_commit () > before))))))
+              (next > before))))))
 ;;
 
 let test_cost_24h_warms_independently_and_signals_shell_on_change () =

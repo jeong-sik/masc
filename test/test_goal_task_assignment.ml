@@ -614,6 +614,35 @@ let test_creation_checks_goal_phase_at_link_write () =
     Goal_phase.all
 ;;
 
+let test_creation_tools_store_the_requested_priority () =
+  with_test_env (fun config ->
+    let ctx = { Task.Tool.config; agent_name = "claude"; sw = None } in
+    let single item =
+      Task.Tool.handle_add_task ~tool_name:"masc_add_task"
+        ~start_time:(Tool_timing.start ()) ctx item
+    in
+    let batch items =
+      Task.Tool.handle_batch_add_tasks ~tool_name:"masc_batch_add_tasks"
+        ~start_time:(Tool_timing.start ()) ctx (`Assoc ["tasks", `List items])
+    in
+    let item title priority = `Assoc ["title", `String title; "priority", priority] in
+    check bool "single accepted" true
+      (Tool_result.is_success (single (item "one" (`Float 2.0))));
+    check bool "batch accepted" true
+      (Tool_result.is_success (batch [item "many" (`Float 2.0); `Assoc ["title", `String "default"]]));
+    let priorities () =
+      let backlog = Workspace_backlog.read_backlog_r config |> Result.get_ok in
+      List.map (fun (t : task) -> t.title, t.priority) backlog.tasks
+      |> List.sort Stdlib.compare
+    in
+    let expected = ["default", 3; "many", 2; "one", 2] in
+    check (list (pair string int)) "single and batch store the same integer" expected (priorities ());
+    let refused = batch [item "valid first" (`Int 1); item "fractional" (`Float 2.5)] in
+    check bool "batch rejects invalid input" true
+      (Tool_result.failure_class refused = Some Tool_result.Workflow_rejection);
+    check (list (pair string int)) "no partial batch write" expected (priorities ()))
+;;
+
 let test_creation_tools_reject_closed_goal_without_writes () =
   with_test_env (fun config ->
     make_goal config ~id:"goal-a";
@@ -740,6 +769,7 @@ let () =
         ; test_case "batch unknown Goal has no partial write" `Quick test_unknown_goal_batch_has_no_partial_write
         ; test_case "ambiguous Goal prevents single and batch creation" `Quick test_creation_rejects_ambiguous_goal_rows
         ; test_case "current Goal phase gates single and batch creation" `Quick test_creation_checks_goal_phase_at_link_write
+        ; test_case "Task creation tools store integer priority consistently" `Quick test_creation_tools_store_the_requested_priority
         ; test_case "Task creation tools reject closed Goals" `Quick test_creation_tools_reject_closed_goal_without_writes
         ; test_case "delete and binding share membership lock" `Quick test_delete_and_binding_share_membership_lock
         ; test_case "unknown task is rejected" `Quick test_unknown_task

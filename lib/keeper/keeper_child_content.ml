@@ -29,7 +29,7 @@ let error_to_string = function
 let identity label value =
   if String.length value > 0 then Ok () else Error (Invalid_view label)
 let nonnegative label value =
-  match Runtime_json_integer.of_json (`Int value) with
+  match Shared_types.Json_safe_integer.of_json (`Int value) with
   | Ok n when n >= 0 -> Ok ()
   | Ok _ | Error _ -> Error (Invalid_view label)
 let validate (value : view) =
@@ -138,7 +138,7 @@ let string label = function `String value -> Ok value | _ -> Error (Malformed_js
 let string_member label key fields = let* json=member label key fields in string (label ^ "." ^ key) json
 let int_member label key fields =
   let* json=member label key fields in
-  match Runtime_json_integer.of_json json with
+  match Shared_types.Json_safe_integer.of_json json with
   | Ok value -> Ok value | Error _ -> Error (Malformed_json (label ^ "." ^ key ^ ": invalid integer"))
 let optional_member label key decode fields = match List.assoc_opt key fields with
   | None -> Ok None

@@ -93,7 +93,7 @@ type progress =
   | Retry_observed of retry_observation
 
 val progress_to_json : progress -> Yojson.Safe.t
-(** Numeric progress fields use {!Runtime_json_integer.of_json}: byte counts
+(** Numeric progress fields use {!Shared_types.Json_safe_integer.of_json}: byte counts
     are positive and heartbeat seconds are nonnegative JSON safe integers.
     Retry integers retain signed safe integer provider values; no range is
     inferred from an attempt, delay or status field name. *)
@@ -112,7 +112,7 @@ val completion_to_json : completion -> Yojson.Safe.t
 val completion_of_json : Yojson.Safe.t -> (completion, string) result
 (** Strict closed-object decoder: duplicate fields and fields outside the
     selected outcome variant are errors, including contradictory reports.
-    A non-null exit code uses {!Runtime_json_integer.of_json}; negative safe
+    A non-null exit code uses {!Shared_types.Json_safe_integer.of_json}; negative safe
     integers remain valid provider facts. *)
 val redact_completion : (string -> string) -> completion -> completion
 val observe_exact_action :

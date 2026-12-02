@@ -1598,7 +1598,7 @@ let parse_native_heartbeat ~expected_session_id fields =
     let* parent_id = string "parent_tool_use_id" in
     let* tool_name = string "tool_name" in
     let* elapsed = unique "elapsed_time_seconds" in
-    let* elapsed_seconds = match Runtime_json_integer.of_json elapsed with
+    let* elapsed_seconds = match Shared_types.Json_safe_integer.of_json elapsed with
       | Ok seconds when seconds >= 0 -> Ok seconds | Ok _ | Error _ -> malformed in
     Ok {uuid; progress_id; parent_id; tool_name; elapsed_seconds}
 ;;
@@ -1652,7 +1652,7 @@ let parse_agent_retry ~expected_session_id fields =
      || not (List.for_all (fun (key,_) -> List.mem key agent_retry_fields) fields) then None
   else
     let* elapsed = unique "elapsed_time_seconds" in
-    let* () = match Runtime_json_integer.of_json elapsed with Ok 0 -> Some () | Ok _ | Error _ -> None in
+    let* () = match Shared_types.Json_safe_integer.of_json elapsed with Ok 0 -> Some () | Ok _ | Error _ -> None in
     let* retry_uuid = string "uuid" in
     let* progress_id = string "tool_use_id" in
     let* parent_id = string "parent_tool_use_id" in
@@ -1729,7 +1729,7 @@ let parse_task_frame ~expected_session_id fields =
     | `String value when String.trim value <> "" -> Some value
     | _ -> None in
   let bool = function `Bool value -> Some value | _ -> None in
-  let int value = Result.to_option (Runtime_json_integer.of_json value) in
+  let int value = Result.to_option (Shared_types.Json_safe_integer.of_json value) in
   let nonnegative_int value =
     Option.bind (int value) (fun value -> if value >= 0 then Some value else None) in
   let required parse key fields = Option.bind (List.assoc_opt key fields) parse in

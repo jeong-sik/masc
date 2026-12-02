@@ -28,6 +28,8 @@ description = "Task title"
 [[params.items.params]]
 name = "priority"
 type = "integer"
+minimum = 1
+maximum = 5
 description = "Priority 1-5 (1=highest)"
 default = 3
 

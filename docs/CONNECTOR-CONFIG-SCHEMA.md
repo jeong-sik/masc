@@ -110,6 +110,21 @@ channel row answers it.
   `mention_only` or `mention_or_thread`. A message that starts no turn follows
   the row's `unmentioned` value, so on a `passive` row it does not wake the
   Keeper.
+- A server row covers the channels of its guild. Discord names a channel's
+  guild only on the messages and channel lists it sends, so the gateway writes
+  each channel → guild relation it learns to `channel_guilds.jsonl` beside
+  `bindings.json`: one `{"channel_id", "guild_id"}` line per new or changed
+  relation, one append per guild's channel list. The file is a cache of what
+  Discord said, not a setting. Without it, a restart forgets which channels a
+  bound server covers until the directory refresh has listed every guild
+  again. The server caches the first successful read. If the read fails or a
+  row is invalid, connector status reports the error. The next registry access
+  retries the read, and lookups can still use relations learned from Discord
+  in the meantime. Repair or remove the failed cache and appends can resume
+  after a successful load. Relations learned during the failure take
+  precedence over older rows. A message or refresh that names a relation
+  missing from the file retries the write. Connector status also reports
+  append errors.
 
 HTTP. Every connector takes `{"channel_id", "keeper_name"}`. Discord also takes
 `target_kind` (`channel` or `server`) with `target_id` in place of

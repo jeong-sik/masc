@@ -64,7 +64,7 @@ let received_of_json = function
 (* [number] is read strictly: a value that is present but not a whole number
    is an error, not an absent argument. A whole number is a JSON integer or a
    float with no fractional part ([107.0], [1e2]), in the safe-integer range
-   [Runtime_json_integer.of_json] reads; a string or a bool is not one. A whole
+   [Shared_types.Json_safe_integer.of_json] reads; a string or a bool is not one. A whole
    number below [min_number] is [Min_int]; every other value is [Type_int].
    A float is never cut by [int_of_float]: the helper reads it only inside
    that range. *)
@@ -72,7 +72,7 @@ let number_of_args args : (int option, Tool_args.field_error) result =
   match Json_util.assoc_member_opt number_field args with
   | None | Some `Null -> Ok None
   | Some json ->
-    (match Runtime_json_integer.of_json json with
+    (match Shared_types.Json_safe_integer.of_json json with
      | Ok number when number >= min_number -> Ok (Some number)
      | Ok _ ->
        Error

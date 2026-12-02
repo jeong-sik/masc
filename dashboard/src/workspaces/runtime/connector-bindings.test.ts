@@ -1,8 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import {
+  observedAbsent,
+  observedFailed,
+  observedLoading,
+  observedValue,
+} from '../../core/resource-cache'
+import {
   bindRequestBody,
   canSubmitBind,
+  connectorServersPath,
   emptyBindForm,
+  serverChoicesOf,
   stanceLabel,
   targetLabel,
   unbindRequestBody,
@@ -33,11 +41,64 @@ describe('bindRequestBody', () => {
   })
 })
 
+describe('user_only', () => {
+  const userOnly = { ...discordForm, targetId: '1001', trigger: 'user_only' as const }
+
+  it('sends the user id in the trigger, as the server reads user_only:<id>', () => {
+    expect(bindRequestBody({ ...userOnly, triggerUserId: ' 3003 ' })).toEqual({
+      target_kind: 'channel',
+      target_id: '1001',
+      keeper_name: 'luna',
+      trigger: 'user_only:3003',
+      unmentioned: 'passive',
+    })
+  })
+
+  it('leaves a user id typed under another choice out of the trigger', () => {
+    expect(bindRequestBody({ ...userOnly, trigger: 'all', triggerUserId: '3003' }).trigger).toBe('all')
+    expect(bindRequestBody({ ...userOnly, trigger: '', triggerUserId: '3003' })).not.toHaveProperty('trigger')
+  })
+
+  it('does not submit without a user id', () => {
+    expect(canSubmitBind(userOnly)).toBe(false)
+    expect(canSubmitBind({ ...userOnly, triggerUserId: '   ' })).toBe(false)
+    expect(canSubmitBind({ ...userOnly, triggerUserId: '3003' })).toBe(true)
+    expect(canSubmitBind({ ...userOnly, trigger: 'all' })).toBe(true)
+  })
+})
+
 describe('canSubmitBind', () => {
   it('needs a target id and a keeper', () => {
     expect(canSubmitBind(discordForm)).toBe(false)
     expect(canSubmitBind({ ...discordForm, targetId: '1001' })).toBe(true)
     expect(canSubmitBind({ ...discordForm, targetId: '  ', keeperName: 'luna' })).toBe(false)
+  })
+})
+
+describe('the server list', () => {
+  const names = (has_more: boolean) => ({
+    connector_id: 'discord',
+    kind: 'server' as const,
+    has_more,
+    mappings: [{ id: '2002', name: 'luna server' }],
+  })
+
+  it('asks for the servers of the connector the form binds', () => {
+    expect(connectorServersPath('discord')).toBe('/api/v1/gate/connector/names?name=discord&scope=server&limit=500')
+    expect(connectorServersPath('a b')).toBe('/api/v1/gate/connector/names?name=a%20b&scope=server&limit=500')
+  })
+
+  it('offers what the server sent and says when the page did not end the list', () => {
+    expect(serverChoicesOf(observedValue(names(false)))).toEqual({ kind: 'read', servers: names(false).mappings, truncated: false })
+    expect(serverChoicesOf(observedValue(names(true)))).toEqual({ kind: 'read', servers: names(true).mappings, truncated: true })
+  })
+
+  it('keeps a list that could not be read apart from one that is still coming and from an empty one', () => {
+    const failure = { kind: 'server' as const, status: 500, code: null, message: 'boom', retryable: false }
+    expect(serverChoicesOf(observedLoading())).toEqual({ kind: 'loading' })
+    expect(serverChoicesOf(observedFailed(failure))).toEqual({ kind: 'unreadable', error: 'boom' })
+    expect(serverChoicesOf(observedAbsent('no names yet'))).toEqual({ kind: 'unreadable', error: 'no names yet' })
+    expect(serverChoicesOf(observedValue({ ...names(false), mappings: [] }))).toEqual({ kind: 'read', servers: [], truncated: false })
   })
 })
 

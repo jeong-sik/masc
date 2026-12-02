@@ -77,7 +77,7 @@ let occurrence_of_fields ~scope ~index ~provider json =
     match List.assoc_opt name fields with
     | None -> Error (label ^ ": missing " ^ name)
     | Some json ->
-        let* value = Runtime_json_integer.of_json json in
+        let* value = Shared_types.Json_safe_integer.of_json json in
         if value >= 0 then Ok value else Error (label ^ ": negative " ^ name)
   in
   let* stream_scope = nonnegative scope in
@@ -492,7 +492,7 @@ let keeper_chat_event_of_json json =
           (json |> to_assoc) with
         | [] -> Ok None
         | [_, value] ->
-            let* generation = Runtime_json_integer.of_json value in
+            let* generation = Shared_types.Json_safe_integer.of_json value in
             if generation < 0 then Error "content generation must be nonnegative"
             else Ok (Some generation)
         | _ -> Error "duplicate content generation" in
@@ -510,13 +510,13 @@ let keeper_chat_event_of_json json =
           (json |> to_assoc) with
         | [] -> Ok None
         | [_, value] ->
-            let* generation = Runtime_json_integer.of_json value in
+            let* generation = Shared_types.Json_safe_integer.of_json value in
             if generation < 0 then Error "content generation must be nonnegative"
             else Ok (Some generation)
         | _ -> Error "duplicate content generation" in
       let* stream_scope = match List.filter (fun (key,_) -> key="stream_scope") (json |> to_assoc) with
         | [(_, value)] ->
-          let* scope = Runtime_json_integer.of_json value in
+          let* scope = Shared_types.Json_safe_integer.of_json value in
           if scope >= 0 then Ok scope else Error "stream scope must be nonnegative"
         | _ -> Error "message delta requires one stream scope" in
       let stop_reason_raw = json |> member "stop_reason" |> to_string_option in
@@ -817,7 +817,7 @@ let journaled_event_payload_of_json json =
   let open Result.Syntax in
   try
     let* _ = object_fields ~label:"journaled_event" ~allowed:["v"; "seq"; "ts"; "event"; "operation_settlement"] json in
-    let* seq = Runtime_json_integer.of_json (json |> member "seq") in
+    let* seq = Shared_types.Json_safe_integer.of_json (json |> member "seq") in
     let* () = if seq >= 0 then Ok () else Error "journaled_event: negative seq" in
     let ts = json |> member "ts" |> to_float in
     let* () = if Float.is_finite ts then Ok () else Error "journaled_event: non-finite ts" in

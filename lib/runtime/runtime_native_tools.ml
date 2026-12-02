@@ -83,7 +83,7 @@ let progress_of_json = function
           | Some (`String value) when String.trim value <> "" -> Ok value
           | Some _ | None -> Error ("native retry " ^ key ^ " must be a nonblank string") in
         let integer key = match List.assoc_opt key fields with
-          | Some json -> Runtime_json_integer.of_json json
+          | Some json -> Shared_types.Json_safe_integer.of_json json
           | None -> Error ("native retry " ^ key ^ " is required") in
         let agent () = let* agent_id = string "agent_id" in
           let* subagent_type = string "subagent_type" in Ok {agent_id;subagent_type} in
@@ -105,14 +105,14 @@ let progress_of_json = function
         | Some (`String "output_observed") when sorted = ["byte_count"; "kind"] ->
             (match List.assoc_opt "byte_count" fields with
              | Some json ->
-                 (match Runtime_json_integer.of_json json with
+                 (match Shared_types.Json_safe_integer.of_json json with
                   | Ok byte_count when byte_count > 0 -> Ok (Output_observed {byte_count})
                   | Ok _ | Error _ -> Error "native output byte_count must be a positive safe integer")
              | None -> Error "native output byte_count must be a positive safe integer")
         | Some (`String "heartbeat_reported") when sorted = ["elapsed_seconds"; "kind"] ->
             (match List.assoc_opt "elapsed_seconds" fields with
              | Some json ->
-                 (match Runtime_json_integer.of_json json with
+                 (match Shared_types.Json_safe_integer.of_json json with
                   | Ok elapsed_seconds when elapsed_seconds >= 0 -> Ok (Heartbeat_reported {elapsed_seconds})
                   | Ok _ | Error _ -> Error "native heartbeat elapsed_seconds must be a nonnegative safe integer")
              | None -> Error "native heartbeat elapsed_seconds must be a nonnegative safe integer")
@@ -191,7 +191,7 @@ let completion_of_json = function
        | Completion_unrecorded, Some _ -> Error "an unrecorded native completion has no exit_code"
        | ( End_observed | Completion_reported | Error_reported | Decline_reported
          | Result_received _ | Unrecognized_status _ ), Some json ->
-           (match Runtime_json_integer.of_json json with
+           (match Shared_types.Json_safe_integer.of_json json with
             | Ok value -> Ok {outcome; exit_code=Some value}
             | Error _ -> Error "native exit_code must be a safe integer or null")
        | _, None -> Error "native exit_code must be a safe integer or null")

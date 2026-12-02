@@ -328,6 +328,15 @@ let resolve_task_skills ~base_path requests =
           resolve [] requests))
 ;;
 
+let creation_priority args =
+  match Json_util.assoc_member_opt "priority" args with
+  | None -> Ok 3
+  | Some json ->
+    (match Shared_types.Json_safe_integer.of_json json with
+     | Ok priority when priority >= 1 && priority <= 5 -> Ok priority
+     | Ok _ | Error _ -> Error "Priority must be an integer between 1 and 5")
+;;
+
 let handle_add_task ?created_by ~tool_name ~start_time ctx args =
   match Workspace.validate_expected_workspace ~config:ctx.config args with
   | Error error ->
@@ -358,7 +367,6 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
         (String.concat ", " valid_keys))
   else
   let title = get_string args "title" "" in
-  let priority = get_int args "priority" 3 in
   let description = get_string args "description" "" in
   let goal_id =
     match Safe_ops.json_string_opt "goal_id" args with
@@ -376,7 +384,6 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
   let skills_result = parse_task_skills args in
   let contract_result = parse_task_contract args in
   let creation_result = Tool_task_args.parse_task_creation_request_id args in
-  (* BUG-009/010: Validate title and priority *)
   let trimmed_title = String.trim title in
   (* title/priority/goal_id/contract validation — all
      caller-input violations. [Workflow_rejection]. *)
@@ -385,21 +392,16 @@ let handle_add_task ?created_by ~tool_name ~start_time ctx args =
       ~failure_class:Tool_result.Workflow_rejection
       ~tool_name ~start_time
       "Task title cannot be empty or whitespace-only"
-  else if priority < 1 || priority > 5 then
-    Tool_result.error
-      ~failure_class:Tool_result.Workflow_rejection
-      ~tool_name ~start_time
-      (Printf.sprintf "Priority must be between 1 and 5, got %d" priority)
   else
-    match contract_result, skills_result, creation_result with
-    | Error error, _, _ ->
+    match creation_priority args, contract_result, skills_result, creation_result with
+    | Error error, _, _, _ | _, Error error, _, _ ->
         Tool_result.error
           ~failure_class:Tool_result.Workflow_rejection
           ~tool_name ~start_time error
-    | _, Error error, _ -> task_skill_rejection ~tool_name ~start_time error
-    | _, _, Error error ->
-      Tool_result.error ~failure_class:Tool_result.Workflow_rejection ~tool_name ~start_time error
-    | Ok contract, Ok parsed_skills, Ok creation_request_id ->
+    | _, _, Error error, _ -> task_skill_rejection ~tool_name ~start_time error
+    | _, _, _, Error error ->
+        Tool_result.error ~failure_class:Tool_result.Workflow_rejection ~tool_name ~start_time error
+    | Ok priority, Ok contract, Ok parsed_skills, Ok creation_request_id ->
       (match resolve_task_skills ~base_path:ctx.config.base_path parsed_skills with
        | Error error -> task_skill_rejection ~tool_name ~start_time error
        | Ok skills ->
@@ -548,7 +550,6 @@ let handle_batch_add_tasks ?created_by ~tool_name ~start_time ctx args =
   else
   let validated = List.mapi (fun idx t ->
     let title = String.trim (Json_util.get_string t "title" |> Option.value ~default:"") in
-    let priority = Json_util.get_int t "priority" |> Option.value ~default:3 in
     let description = Json_util.get_string t "description" |> Option.value ~default:"" in
     let goal_id =
       match Json_util.get_string t "goal_id" with
@@ -566,11 +567,10 @@ let handle_batch_add_tasks ?created_by ~tool_name ~start_time ctx args =
     in
     if String.equal title "" then
       Error (Printf.sprintf "item[%d]: title cannot be empty" idx)
-    else if priority < 1 || priority > 5 then
-      Error (Printf.sprintf "item[%d]: priority must be 1-5, got %d" idx priority)
     else
-      match contract with
-      | Ok contract ->
+      match creation_priority t, contract with
+      | Error error, _ -> Error (Printf.sprintf "item[%d]: %s" idx error)
+      | Ok priority, Ok contract ->
           let has_removed_field name =
             match Json_util.assoc_member_opt name t with
             | None | Some `Null -> false
@@ -589,7 +589,7 @@ let handle_batch_add_tasks ?created_by ~tool_name ~start_time ctx args =
                  (String.concat ", " valid_item_keys))
           else
             Ok (title, priority, description, contract, goal_id)
-      | Error error -> Error error
+      | Ok _, Error error -> Error error
   ) tasks_json in
   let errors = List.filter_map (function Error e -> Some e | Ok _ -> None) validated in
   if Stdlib.List.length errors > 0 then

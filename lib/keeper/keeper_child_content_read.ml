@@ -128,7 +128,7 @@ let string = function `String value -> Ok value | _ -> Error (Invalid_shape "exp
 let nonempty value = if value="" then Error (Invalid_shape "empty identity") else Ok value
 let text_member name values = let* value=member name values in string value
 let identity name values = let* value=text_member name values in nonempty value
-let integer json = Runtime_json_integer.of_json json |> Result.map_error (fun detail -> Invalid_number detail)
+let integer json = Shared_types.Json_safe_integer.of_json json |> Result.map_error (fun detail -> Invalid_number detail)
 let nonnegative json = let* value=integer json in
   if value<0 then Error (Invalid_number "negative sequence or ordinal") else Ok value
 let int_member name values = let* value=member name values in nonnegative value

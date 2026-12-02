@@ -43,11 +43,15 @@ import {
 import { DataTable, RefreshButton, SplitHandle, UPlotChart, useSplitSize, type DataTableColumn, type UPlotSeriesSpec } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
 import {
+  parseGateConnectorNamesResponse,
+  type GateConnectorNames,
+} from '../../api/schemas/gate-connector-names'
+import {
   parseGateConnectorsResponse,
   type GateConnectorsResponse,
 } from '../../api/schemas/gate-connectors'
 import { GateConnectorStatus } from './gate-connector-status'
-import { ConnectorBindForm, ConnectorBindingRows, bindRequestBody, canSubmitBind, emptyBindForm, type BindForm } from './connector-bindings'
+import { ConnectorBindForm, ConnectorBindingRows, bindRequestBody, canSubmitBind, connectorServersPath, emptyBindForm, serverChoicesOf, type BindForm } from './connector-bindings'
 import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -70,6 +74,12 @@ type ToolsSubSection = 'catalog' | 'skills' | 'connectors' | 'oauth' | 'clients'
 
 const fetchGateConnectors = (signal: AbortSignal) =>
   apiGet<GateConnectorsResponse>('/api/v1/gate/connectors', { signal, decode: parseGateConnectorsResponse })
+
+// The servers a connector has named, for the bind form's server picker. The
+// route needs read auth, so a connector's status never carries them.
+const connectorServersKey = (connectorId: string) => `runtime:gate-connector-servers:${connectorId}`
+const fetchConnectorServers = (connectorId: string) => (signal: AbortSignal) =>
+  apiGet<GateConnectorNames>(connectorServersPath(connectorId), { signal, decode: parseGateConnectorNamesResponse })
 
 type OAuthTarget = { readonly keeper: string; readonly epoch: number }
 
@@ -1190,6 +1200,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
           ${canBroadcastTools && bindTarget && html`
             <${ConnectorBindForm}
               form=${bindTarget}
+              servers=${serverChoicesOf(resourceCache.observe<GateConnectorNames>(connectorServersKey(bindTarget.connectorId)).value)}
               onChange=${setBindTarget}
               onSubmit=${handleConnectorBind}
               onCancel=${() => setBindTarget(null)}
@@ -1224,7 +1235,16 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                           type="button"
                           class="btn-ghost"
                           style=${{ alignSelf: 'flex-start' }}
-                          onClick=${() => setBindTarget(emptyBindForm(c))}
+                          onClick=${() => {
+                            setBindTarget(emptyBindForm(c))
+                            if (c.targets !== null) {
+                              void resourceCache.fetch<GateConnectorNames>(
+                                connectorServersKey(c.connector_id),
+                                fetchConnectorServers(c.connector_id),
+                                { reason: 'manual' },
+                              )
+                            }
+                          }}
                         >
                           ${c.targets !== null ? '+ 채널·서버 바인딩' : '+ 채널 바인딩'}
                         </button>

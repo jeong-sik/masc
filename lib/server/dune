@@ -19,6 +19,7 @@
  ; Sqlite3 here has no READONLY open (Masc_sqlite3, #36195).
  (flags :standard -open Masc -open Masc_sqlite3 -w +33)
  (libraries
+  masc.shared_types
   masc.lockfree_atomic
   masc.draft_block
   mcp_protocol

@@ -547,9 +547,13 @@ let get_live = (fun state request reqd ->
              respond_live_frame request reqd
                (live_frame key ~blob ~blob_bytes ~screen ~fields ~observation_seq ~refreshing)
          | Ok Live_no_worker -> respond_json_value_with_cors ~status:`Service_unavailable request reqd
-             (Server_refusal.json ~code:"machine_observation_unavailable" no_worker_message)
+             (Server_refusal.json
+                ~code:Server_refusal.Code.(Lane_addon Machine_observation_unavailable)
+                no_worker_message)
          | Ok Live_superseded -> respond_json_value_with_cors ~status:`Service_unavailable request reqd
-             (Server_refusal.json ~code:"machine_observation_unavailable" superseded_message)
+             (Server_refusal.json
+                ~code:Server_refusal.Code.(Lane_addon Machine_observation_unavailable)
+                superseded_message)
          | Error detail -> respond_json_value_with_cors ~status:`Service_unavailable request reqd
              (Server_refusal.json ~code:Server_refusal.Code.(Lane_addon Machine_observation_unavailable) detail)))
 

@@ -116,7 +116,9 @@ let add_routes ~sw ~clock router =
           let config = Scope.stream_config owner in
           let refuse status detail =
             Server_auth.respond_json_value_with_cors ~status request reqd
-              (Server_refusal.json ~code:"invalid_machine_stream" detail)
+              (Server_refusal.json
+                 ~code:Server_refusal.Code.(Lane_addon Invalid_machine_stream)
+                 detail)
           in
           match Live.live_workspace_precondition ~config (Live.query_fields request) with
           | Error (status, detail) -> refuse (status :> Httpun.Status.t) detail

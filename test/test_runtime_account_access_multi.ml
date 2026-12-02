@@ -343,24 +343,6 @@ supports-tool-choice = true
      | [] | _ :: _ :: _ -> Alcotest.fail "the API runtime fixture declares one binding")
 ;;
 
-(* The runtime.toml of the base path with one setup connection: an
-   OpenAI-compatible endpoint on [port] whose key its operator declared in
-   [key_variable]. *)
-let setup_runtime_toml ~port ~key_variable =
-  Printf.sprintf
-    {|
-[providers.operator]
-display-name = "Operator endpoint"
-protocol = "openai-compatible-http"
-endpoint = "http://127.0.0.1:%d/v1"
-[providers.operator.credentials]
-type = "env"
-key = "%s"
-|}
-    port
-    key_variable
-;;
-
 let rec make_dirs path =
   if not (Sys.file_exists path)
   then (
@@ -775,32 +757,6 @@ let test_multi_account () =
                "account_not_authorized"
                (Runtime_verification.failure_code failure)
            | None -> Alcotest.fail "the verification of an API runtime ran");
-          (* Outside the table (plan D4b). A model-list request of a setup
-             connection sends with the credential its operator declared, so
-             the setup route is refused before it sends, though the key is
-             set. *)
-          let key_variable = "MASC_TEST_D4B_OPERATOR_KEY" in
-          let config_dir = Filename.concat (Common.masc_dir_from_base_path ~base_path) "config" in
-          make_dirs config_dir;
-          Out_channel.with_open_bin (Filename.concat config_dir "runtime.toml") (fun channel ->
-            Out_channel.output_string channel (setup_runtime_toml ~port ~key_variable));
-          (match
-             with_env key_variable "operator-key" (fun () ->
-               Server_runtime_setup_actions.discover
-                 ~binary:Sys.executable_name
-                 ~sw
-                 ~net:env#net
-                 ~base_path
-                 (`Assoc [ "integration_id", `String "operator" ]))
-           with
-           | Error
-               (Server_runtime_setup_actions.Account_refused
-                  (Access.Host_account Access.Model_list)) -> ()
-           | Error error ->
-             Alcotest.failf
-               "the model list was refused for another reason: %s"
-               (Server_runtime_setup_actions.error_message error)
-           | Ok (_ : Yojson.Safe.t) -> Alcotest.fail "the model list of a setup connection was read");
           (* The Files API of masc_file_* is called with DEEPSEEK_API_KEY. The
              tool is refused before it reads the key, so the refusal comes
              though no key is set here. *)

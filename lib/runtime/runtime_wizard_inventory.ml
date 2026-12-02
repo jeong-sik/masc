@@ -77,10 +77,9 @@ let integrations_json ~include_credential_references (config : Runtime_schema.co
   let catalog = Catalog_binding.all () in
   let configured =
     List.map (fun (provider : Runtime_schema.provider) ->
-      (* Single source of truth: a configured provider is advertised as
-         setup-supported if and only if [Runtime_setup_spec.choice_of_provider]
-         admits it (so inventory never advertises [supported=true] for a
-         provider that setup actions would refuse with [Unsupported_connection]). *)
+      (* [supported]: [Runtime_setup_spec.choice_of_provider] names a setup
+         choice for the provider. A login is narrower: only a choice with an
+         official client logs in. *)
       let supported = Option.is_some (Runtime_setup_spec.choice_of_provider provider) in
       let fields =
         match provider.transport with

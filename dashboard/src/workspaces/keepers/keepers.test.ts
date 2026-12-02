@@ -10,7 +10,7 @@ import { effect } from '@preact/signals'
 import { act, render, fireEvent, waitFor, cleanup, within } from '@testing-library/preact'
 import { formatObserved, observedFailed, observedValue, resourceCache } from '../../core/resource-cache'
 import { authSession, bumpSessionEpoch, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
-import { observerConnected, resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
+import { keeperRosterSources, observerConnected, resetObserverStateForTests, startObserverStream, subscribeObserverFrames } from '../../core/observer'
 import { setStoredToken } from '../../lib/dashboard-bearer'
 import { canFetchPortraitForSession, resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { navigate, resetRouterForTests } from '../../routes/router'
@@ -626,8 +626,11 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
-  it.each([false, true])('settles the Steer control read before submitting (workspace replaced: %s)', async replaced => {
+  it.each([
+    'same', 'replaced', 'failed', 'row unavailable', 'row absent',
+  ] as const)('settles the Steer control read before submitting (%s)', async scenario => {
     let workspace = 'old'
+    let submitting = false
     let release!: () => void
     const full = new Promise<void>(resolve => { release = resolve })
     const requests: string[] = []
@@ -642,9 +645,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       if (url.pathname === '/api/v1/keepers/turns') {
         requests.push('turns')
-        return Response.json({ observer_instance_id: workspace, keepers: [
-          { keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: workspace === 'new' ? 'new-token' : null },
-        ] })
+        if (submitting && scenario === 'failed') return Response.json({}, { status: 503 })
+        const status = submitting && scenario === 'row unavailable' ? 'unavailable' : 'ok'
+        const rows = submitting && scenario === 'row absent' ? [] : [
+          { keeper_name: 'alpha', status, turn: null, chat_control_token: workspace === 'new' ? 'new-token' : null },
+        ]
+        return Response.json({ observer_instance_id: workspace, keepers: rows })
       }
       if (init?.method === 'POST') {
         writes.push(JSON.parse(String(init.body)))
@@ -657,11 +663,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const view = render(html`<${KeeperChatTab} keeper=${alpha} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
     const input = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
     requests.length = 0
-    if (replaced) workspace = 'new'
+    submitting = true
+    if (scenario === 'replaced' || scenario === 'failed') workspace = 'new'
     fireEvent.input(input, { target: { value: 'intent from old workspace' } })
     fireEvent.keyDown(input, { key: 'Enter', metaKey: true })
     try {
-      if (replaced) {
+      if (scenario === 'replaced') {
         await waitFor(() => expect(requests).toEqual(['turns', 'listing']))
         expect(readKeeperRosterSources().turns.kind).not.toBe('value')
         release()
@@ -672,9 +679,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         expect(writes).toEqual([])
         expect(input.value).toBe('intent from old workspace')
         expect(requests).toEqual(['turns', 'listing'])
-      } else {
+      } else if (scenario === 'same') {
         await waitFor(() => expect(writes).toHaveLength(1))
         expect(writes[0]!.admission_intent).toBeUndefined()
+        expect(requests).toEqual(['turns'])
+      } else {
+        await view.findByText('Keeper 워크스페이스를 확인하지 못했습니다. 대상을 확인한 뒤 다시 보내세요.')
+        expect(writes).toEqual([])
+        expect(input.value).toBe('intent from old workspace')
         expect(requests).toEqual(['turns'])
       }
     } finally {
@@ -828,6 +840,71 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(turns.kind === 'value' && turns.data.get('alpha')?.chat_control_token).toBe('new')
     }
     expect(requests).toEqual({ [older]: 2, [other]: 1 })
+  })
+
+  it.each([
+    { delayed: 'listing', previousOwner: 'listing', wantedTurnReads: 1 },
+    { delayed: 'listing', previousOwner: 'turns', wantedTurnReads: 2 },
+    { delayed: 'turns', previousOwner: 'turns', wantedTurnReads: 2 },
+  ])('reconciles first roster reads with delayed $delayed and old $previousOwner', async ({
+    delayed, previousOwner, wantedTurnReads,
+  }) => {
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    let listingReads = 0
+    let turnReads = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/api/v1/gate/keepers') {
+        const initial = ++listingReads === 1
+        const scope = initial && previousOwner === 'listing' ? 'old' : 'new'
+        if (initial && delayed === 'listing') await held
+        return Response.json({ observer_instance_id: scope, keepers: [makeRosterKeeper({ name: 'alpha', runtime_id: scope })] })
+      }
+      const initial = ++turnReads === 1
+      const scope = initial && previousOwner === 'turns' ? 'old' : 'new'
+      if (initial && delayed === 'turns') await held
+      return Response.json({ observer_instance_id: scope, keepers: [
+        { keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: scope },
+      ] })
+    }))
+    const read = loadKeeperRoster('manual')
+    try {
+      const settled = delayed === 'listing' ? keeperRosterSources.turns : keeperRosterSources.listing
+      await waitFor(() => expect(resourceCache.peek(settled)?.kind).toBe('value'))
+      expect(readKeeperRosterSources().turns.kind).not.toBe('value')
+      release()
+      await read
+      const { roster, turns } = readKeeperRosterSources()
+      expect(roster.kind === 'value' && roster.data.rows[0]?.runtime_id).toBe('new')
+      expect(turns.kind === 'value' && turns.data.get('alpha')?.chat_control_token).toBe('new')
+      expect(listingReads).toBe(2)
+      expect(turnReads).toBe(wantedTurnReads)
+    } finally {
+      release()
+    }
+  })
+
+  it.each(['listing', 'third'])('stops when recovery reports %s and the turns owner disagrees', async confirmed => {
+    let listingReads = 0
+    let turnReads = 0
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const listing = new URL(String(input), 'http://localhost').pathname === '/api/v1/gate/keepers'
+      if (listing) {
+        const scope = ++listingReads === 1 ? 'listing' : confirmed
+        return Response.json({ observer_instance_id: scope, keepers: [makeRosterKeeper({ name: 'alpha' })] })
+      }
+      turnReads += 1
+      return Response.json({ observer_instance_id: 'turns', keepers: [
+        { keeper_name: 'alpha', status: 'ok', turn: null, chat_control_token: 'foreign' },
+      ] })
+    }))
+    await loadKeeperRoster('manual')
+    const { roster, turns } = readKeeperRosterSources()
+    expect(roster.kind).toBe(confirmed === 'listing' ? 'value' : 'failed')
+    expect(turns.kind).not.toBe('value')
+    expect(listingReads).toBe(2)
+    expect(turnReads).toBe(confirmed === 'listing' ? 2 : 1)
   })
 
   it('keeps the same observed turn working during a background reread', async () => {

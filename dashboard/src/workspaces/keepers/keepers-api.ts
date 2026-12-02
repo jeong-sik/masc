@@ -523,7 +523,7 @@ function displacedKeeperSource(listing?: Observed<KeeperListing>, turns?: Observ
   const active = turns.data
   if (!listed.observerInstance || !active.observerInstance || listed.observerInstance === active.observerInstance) return null
   return listed.readOrder < active.readOrder
-    ? { source: 'listing' as const, expected: active.observerInstance, readOrder: active.readOrder }
+    ? { source: 'listing' as const, expected: active.observerInstance, previous: listed.observerInstance, readOrder: active.readOrder }
     : { source: 'turns' as const, expected: listed.observerInstance, readOrder: listed.readOrder }
 }
 
@@ -586,7 +586,9 @@ const listingScopeChanged: ApiError = {
   message: 'Keeper 목록 조회 범위가 변경되었습니다.', retryable: false,
 }
 
-function fetchKeeperListing(reason: FetchReason, keeperName: string | null = null, expected?: string) {
+function fetchKeeperListing(
+  reason: FetchReason, keeperName: string | null = null, recovery?: { expected: string; previous: string },
+) {
   const key = keeperRosterSources.listing
   const previous = resourceCache.peek<KeeperListing>(key)
   return resourceCache.fetch<KeeperListing>(key, async (signal) => {
@@ -617,7 +619,11 @@ function fetchKeeperListing(reason: FetchReason, keeperName: string | null = nul
     // The complete endpoint owns membership, order and truncation. A
     // disappeared or previously unlisted name must reconcile there.
     const path = reason === 'sse' || reason === 'manual' ? rosterPath + '&fresh=true' : rosterPath
-    return withinKeeperInstance(await readListing(path), expected)
+    const full = await readListing(path)
+    // Server capture order may differ from client launch order. An independent
+    // full read can confirm the first listing's owner and retire the old turns.
+    if (recovery && full.ok && full.value.observerInstance === recovery.previous) return full
+    return withinKeeperInstance(full, recovery?.expected)
   }, { ttlMs: 10_000, topics: [key, 'keeper_row_changed'], reason, retainOnRetryableError: true })
 }
 
@@ -630,10 +636,10 @@ async function settleKeeperRoster(epoch: number): Promise<KeeperRosterRead> {
     recoveredThrough = displaced.readOrder
     resourceCache.clearKey(keeperRosterSources[displaced.source])
     const replacement = displaced.source === 'listing'
-      ? await fetchKeeperListing('sse', null, displaced.expected)
+      ? await fetchKeeperListing('sse', null, displaced)
       : await loadKeeperTurns('sse', displaced.expected)
-    // A second replacement needs new evidence from the other source while
-    // this request was in flight. A failed read leaves the old answer retired.
+    // The full read can confirm its original owner, or a newer observation
+    // can arrive while it runs. A failed read leaves the old answer retired.
     if (replacement.kind !== 'value') break
   }
   return recoveredThrough === 0 ? 'settled' : 'scope_changed'
@@ -685,11 +691,13 @@ export async function fetchKeeperControlToken(keeperName: string): Promise<Resul
     return err('workspace_unconfirmed')
   }
   const turns = resourceCache.peek<KeeperTurns>(keeperRosterSources.turns)
-  if (turns?.kind !== 'value') return ok(null)
+  if (turns?.kind !== 'value' || turns.stale) return err('workspace_unconfirmed')
   // A scoped token belongs to the listing the operator acted on. Older
   // servers can supply an unscoped token before the first listing is read.
   if (turns.data.observerInstance !== (expected ?? null)) return err('workspace_unconfirmed')
-  return ok(turns.data.rows.get(keeperName)?.chat_control_token ?? null)
+  const row = turns.data.rows.get(keeperName)
+  if (turns.data.observerInstance !== null && row?.status !== 'ok') return err('workspace_unconfirmed')
+  return ok(row?.chat_control_token ?? null)
 }
 
 export function decodeToolApprovalModes(raw: unknown): KeeperToolApprovalModesData {

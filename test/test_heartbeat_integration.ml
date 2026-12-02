@@ -464,7 +464,6 @@ let test_reconcile_predicate_stopped_resolved () =
      (* dominated_by_sweep logic: Stopped with resolved → NOT dominated *)
      let dominated = match e.phase with
        | KSM.Running | KSM.Paused | KSM.Crashed -> true
-       | KSM.Failing
        | KSM.Draining | KSM.Restarting -> true
        | KSM.Offline -> false
        | KSM.Stopped -> not (R.lane_has_exited e)
@@ -485,7 +484,6 @@ let test_reconcile_predicate_stopped_unresolved () =
        (Option.is_none (Eio.Promise.peek e.done_p));
      let dominated = match e.phase with
        | KSM.Running | KSM.Paused | KSM.Crashed -> true
-       | KSM.Failing
        | KSM.Draining | KSM.Restarting -> true
        | KSM.Offline -> false
        | KSM.Stopped -> not (R.lane_has_exited e)
@@ -553,9 +551,9 @@ let test_crash_turn_failures () =
     check bool "crash log" true (List.length e.crash_log > 0)
 
 (** A healthy heartbeat must not erase provider/tool turn failures.
-    Regression for live 2026-05-16 evidence where a runtime_exhausted turn
-    moved Failing -> Running via a keepalive heartbeat before the next real
-    successful turn. *)
+    Regression for live 2026-05-16 evidence where a keepalive heartbeat
+    cleared a runtime_exhausted turn failure before the next real successful
+    turn. *)
 let test_fresh_presence_preserves_turn_failures () =
   Eio_main.run @@ fun env ->
   install_test_env env;
@@ -585,14 +583,15 @@ let test_fresh_presence_preserves_turn_failures () =
         R.For_testing.register ~base_path:config.base_path meta.name meta
       in
       R.increment_turn_failures ~base_path:config.base_path meta.name;
-      ignore
-        (R.dispatch_event
-           ~base_path:config.base_path
-           meta.name
-           (KSM.Turn_failed { consecutive = 1 }));
-      (match R.get_phase ~base_path:config.base_path meta.name with
-       | Some phase -> check string "phase after turn failure" "failing" (KSM.phase_to_string phase)
-       | None -> fail "expected registered keeper phase");
+      let observed () =
+        match R.get ~base_path:config.base_path meta.name with
+        | Some entry ->
+          (match R.failure_observation entry with
+           | R.Failure_observed _ -> true
+           | R.No_failure_observed -> false)
+        | None -> fail "expected registered keeper"
+      in
+      check bool "turn failure is observed" true (observed ());
       ignore
         (Masc.Keeper_heartbeat_loop.sync_keeper_presence
            ~ctx
@@ -603,9 +602,7 @@ let test_fresh_presence_preserves_turn_failures () =
         "turn failures preserved"
         1
         (R.get_turn_failures ~base_path:config.base_path meta.name);
-      match R.get_phase ~base_path:config.base_path meta.name with
-      | Some phase -> check string "heartbeat alone stays failing" "failing" (KSM.phase_to_string phase)
-      | None -> fail "expected registered keeper phase")
+      check bool "heartbeat alone keeps the turn failure observed" true (observed ()))
 
 let test_fresh_presence_clears_only_the_heartbeat_failure_reason () =
   Eio_main.run @@ fun env ->
@@ -633,11 +630,6 @@ let test_fresh_presence_clears_only_the_heartbeat_failure_reason () =
       let recover registry_entry meta failures =
         check bool "heartbeat failure recorded" true
           (R.record_heartbeat_failure_exact registry_entry ~consecutive:failures);
-        ignore
-          (R.dispatch_event
-             ~base_path
-             meta.Keeper_meta_contract.name
-             (KSM.Heartbeat_failed { consecutive = failures }));
         ignore
           (Masc.Keeper_heartbeat_loop.sync_keeper_presence
              ~ctx
@@ -803,8 +795,8 @@ let test_turn_failure_streak_unknown_schema_fails_closed () =
     [run_keepalive_unified_turn] catch-all) increments the same
     registry counter the unified-turn failure path uses, and the
     crashed cycle's own status ([Turn_cycle_crashed]) makes the caller
-    dispatch [Turn_failed] carrying that count, moving the state machine to
-    failing. *)
+    record a failed turn. Health reads that count as a failure observation;
+    the phase stays Running. *)
 let test_crashed_cycle_records_turn_failure () =
   Eio_main.run @@ fun env ->
   install_test_env env;
@@ -828,32 +820,25 @@ let test_crashed_cycle_records_turn_failure () =
         (Failure "boom");
       let count = R.get_turn_failures ~base_path:config.base_path meta.name in
       check int "crash recorded as turn failure" 1 count;
-      (* Same decision, registry read and event mapping the caller loop
-         performs after [run_keepalive_unified_turn] returns. *)
-      let event =
-        match KHL.decide_keepalive_cycle_action KHL.Turn_cycle_crashed with
-        | KHL.Record_turn_status (turn_result, KHL.Preserve_work_heartbeat) ->
-          KHL.turn_status_event ~turn_fail_count:count turn_result
-        | KHL.Record_turn_status (_, KHL.Refresh_work_heartbeat)
-        | KHL.Defer_autonomous_work _ | KHL.Skip_interrupted_turn
-        | KHL.Skip_unadmitted_cycle | KHL.Refresh_without_turn_status ->
-          fail "a crashed cycle must record a turn status and keep the lease"
-      in
-      (match event with
-       | KSM.Turn_failed { consecutive } ->
-         check int "consecutive" 1 consecutive
-       | _ -> fail "expected Turn_failed for crashed cycle");
-      ignore (R.dispatch_event ~base_path:config.base_path meta.name event);
-      (match R.get_phase ~base_path:config.base_path meta.name with
-      | Some phase ->
-         check string "crashed cycle moves state machine to failing" "failing"
-           (KSM.phase_to_string phase)
-       | None -> fail "expected registered keeper phase");
-      (* The turn's own result chooses the event: a succeeded turn maps to
-         Turn_succeeded whatever the stored streak says. *)
-      (match KHL.turn_status_event ~turn_fail_count:count KHL.Cycle_turn_succeeded with
-      | KSM.Turn_succeeded -> ()
-      | _ -> fail "expected Turn_succeeded for a turn that succeeded");
+      (* Same decision the caller loop performs after
+         [run_keepalive_unified_turn] returns. *)
+      (match KHL.decide_keepalive_cycle_action KHL.Turn_cycle_crashed with
+       | KHL.Record_turn_status (KHL.Cycle_turn_failed, KHL.Preserve_work_heartbeat) -> ()
+       | KHL.Record_turn_status
+           (KHL.Cycle_turn_succeeded, (KHL.Preserve_work_heartbeat | KHL.Refresh_work_heartbeat))
+       | KHL.Record_turn_status (KHL.Cycle_turn_failed, KHL.Refresh_work_heartbeat)
+       | KHL.Defer_autonomous_work _ | KHL.Skip_interrupted_turn
+       | KHL.Skip_unadmitted_cycle | KHL.Refresh_without_turn_status ->
+         fail "a crashed cycle must record a failed turn and keep the lease");
+      (match R.get ~base_path:config.base_path meta.name with
+       | Some entry ->
+         check string "crashed cycle leaves the phase running" "running"
+           (KSM.phase_to_string entry.phase);
+         check bool "crashed cycle is a failure observation" true
+           (match R.failure_observation entry with
+            | R.Failure_observed _ -> true
+            | R.No_failure_observed -> false)
+       | None -> fail "expected registered keeper");
       let stale_meta = make_meta "stale-crashed-cycle" in
       let stale_entry =
         R.For_testing.register ~base_path:config.base_path stale_meta.name stale_meta
@@ -1519,14 +1504,14 @@ let test_fresh_lane_serves_queued_schedule_wake_after_warmup () =
    streak store still holds the count, the registration restores it, and
    [Fiber_started] starts the lane as running. The first keepalive cycle runs
    inside the warmup and runs no turn. Before the fix that cycle read the
-   restored count and dispatched [Turn_failed], so the Keeper went to failing
-   within a second of launch and the roster showed it offline while it worked.
+   restored count and reported a failed turn within a second of launch, and
+   the roster showed the Keeper offline while it worked.
 
    Property: when the lane has finished its first cycle and entered the
    cadence sleep ([cadence_sleeping], true only inside that sleep), and the
-   warmup has not elapsed, the Keeper is still running with a healthy turn
-   condition and the restored streak is unchanged. The warmup is far longer
-   than the wait, so no turn can have run. *)
+   warmup has not elapsed, the Keeper is still running and the restored
+   streak is unchanged. The warmup is far longer than the wait, so no turn
+   can have run. *)
 let inherited_streak_warmup_sec = 120
 let inherited_streak = 8
 
@@ -1615,8 +1600,6 @@ let test_inherited_failure_streak_does_not_fail_the_first_cycle () =
         (observed_at -. launched_at < Float.of_int inherited_streak_warmup_sec);
       check string "a cycle that ran no turn leaves the Keeper running" "running"
         (KSM.phase_to_string observed.R.phase);
-      check bool "no turn failed in this fiber's life" true
-        observed.R.conditions.KSM.turn_healthy;
       check int "the streak is still the inherited observation" inherited_streak
         (R.get_turn_failures ~base_path:config.base_path keeper_name);
       match
@@ -5613,11 +5596,7 @@ let test_start_keepalive_preserves_unresolved_failing_entry () =
       ignore (Masc.Workspace.init config ~agent_name:(Some "tester"));
       let meta = make_meta keeper_name in
       let original = R.For_testing.register ~base_path:config.base_path keeper_name meta in
-      ignore
-        (R.dispatch_event
-           ~base_path:config.base_path
-           keeper_name
-           (KSM.Turn_failed { consecutive = 1 }));
+      R.increment_turn_failures ~base_path:config.base_path keeper_name;
       Eio.Switch.run @@ fun sw ->
       let ctx : _ Keeper_types_profile.context =
         {
@@ -5639,7 +5618,11 @@ let test_start_keepalive_preserves_unresolved_failing_entry () =
       match R.get ~base_path:config.base_path keeper_name with
       | None -> fail "expected live-failing-entry registry entry"
       | Some entry ->
-        check string "phase remains failing" "failing" (KSM.phase_to_string entry.phase);
+        check string "phase remains running" "running" (KSM.phase_to_string entry.phase);
+        check bool "the turn failure is still observed" true
+          (match R.failure_observation entry with
+           | R.Failure_observed _ -> true
+           | R.No_failure_observed -> false);
         check bool "unresolved failing entry is preserved" true
           (entry.done_p == original.done_p);
         check bool "done promise remains unresolved" true
@@ -5661,11 +5644,7 @@ let test_start_keepalive_reclaims_finished_failing_entry () =
       ignore (Masc.Workspace.init config ~agent_name:(Some "tester"));
       let meta = make_meta keeper_name in
       let original = R.For_testing.register ~base_path:config.base_path keeper_name meta in
-      ignore
-        (R.dispatch_event
-           ~base_path:config.base_path
-           keeper_name
-           (KSM.Turn_failed { consecutive = 1 }));
+      R.increment_turn_failures ~base_path:config.base_path keeper_name;
       resolve_done_for_test original (`Crashed "provider runtime error");
       Eio.Switch.run @@ fun sw ->
       Masc_test_deps.with_server_root_switch ~sw @@ fun () ->
@@ -5771,7 +5750,6 @@ let test_pipeline_stage_of_phase_exhaustive () =
   let cases = [
     (KSM.Offline, "offline");
     (KSM.Running, "idle");
-    (KSM.Failing, "failing");
     (KSM.Draining, "draining");
     (KSM.Paused, "paused");
     (KSM.Stopped, "offline");
@@ -5841,10 +5819,10 @@ let test_pipeline_stage_unregistered_is_offline () =
 
 (** Sensitivity: pipeline_stage_of_phase DIFFERS from "offline" for
     most active phases. Proves the mapping has teeth — it actually
-    distinguishes running/failing/etc. *)
+    distinguishes running/paused/etc. *)
 let test_pipeline_stage_sensitivity () =
   let non_offline_phases = [
-    KSM.Running; KSM.Failing;
+    KSM.Running;
     KSM.Draining; KSM.Paused; KSM.Crashed; KSM.Restarting;
   ] in
   List.iter (fun phase ->

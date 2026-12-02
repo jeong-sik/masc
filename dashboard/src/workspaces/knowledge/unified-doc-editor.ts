@@ -22,8 +22,10 @@
 import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
+  DRAFT_EXPORT_FORMATS,
   applyDraftDelta,
   blockKindLabel,
+  exportArtifactDraft,
   fetchArtifactDraft,
   generateUuidV7,
   isArtifactDraftInvalidation,
@@ -38,16 +40,29 @@ import {
   type DraftBlock,
   type DraftBlockBody,
   type DraftBlockConflict,
+  type DraftExportFormat,
+  type DraftExportReceipt,
   type DraftFullView,
   type DraftMentionReceipt,
   type DraftThread,
   type MentionDeliveryStatus,
 } from '../../api/artifact-drafts'
+import {
+  DOCUMENT_FORMAT_EXTENSIONS,
+  DOCUMENT_FORMAT_LABELS,
+  DOCUMENT_FORMAT_WIRE_MIME,
+  DOCUMENT_RENDERER_MISSING_MESSAGE,
+  DOCUMENT_RENDERER_SETUP_COMMAND,
+  downloadAttachment,
+  type AttachmentRef,
+} from '../../api/attachments'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { PopoverMenu } from '../../components/primitives/popover-menu'
 import { subscribeObserverFrames } from '../../core/observer'
 import { formatRelativeTime } from '../../lib/format-time'
+import { attachmentUrlForId } from '../../lib/keeper-media'
 import {
   WORKSPACE_DOCUMENT_MEDIA_ACCEPT,
   useWorkspaceMediaComposer,
@@ -383,12 +398,37 @@ export interface ArtifactDraftEditorProps {
   readonly artifactId: string
   readonly artifactTitle: string
   readonly artifactRevision: number
+  readonly initialDraft?: DraftFullView
+  readonly onInitialDraftConsumed?: (artifactId: string) => void
   readonly initialDirtyBlocks?: DraftDirtyBlockMap
   readonly onDirtyBlocksChange?: (dirtyBlocks: DraftDirtyBlockMap, artifactId: string) => void
   readonly onDirtyChange?: (dirty: boolean) => void
   readonly onPublished?: (newRevision: number) => void
   readonly onClose: () => void
   readonly onNavigate: (path: string) => void
+}
+
+const DRAFT_EXPORT_MENU_META: Readonly<Record<DraftExportFormat, { readonly label: string; readonly description: string }>> = {
+  docx: { label: 'DOCX', description: 'Word 문서 (pandoc)' },
+  pptx: { label: 'PPTX', description: 'H1 기준 슬라이드' },
+  pdf: { label: 'PDF', description: 'DOCX → PDF 변환' },
+  xlsx: { label: 'XLSX', description: '표 블록 → 시트' },
+  hwpx: { label: 'HWPX', description: '한글 문서 (rhwp)' },
+}
+
+type ExportNoticeState =
+  | null
+  | { readonly kind: 'no_table'; readonly message: string }
+  | { readonly kind: 'unsupported_hwpx_export'; readonly message: string }
+  | { readonly kind: 'image_missing'; readonly message: string; readonly setupCommand: string }
+  | { readonly kind: 'error'; readonly message: string }
+
+function sanitizeExportBaseName(title: string, fallbackId: string): string {
+  const cleaned = title
+    .replace(/[\r\n/\\:*?"<>|]+/g, ' ')
+    .trim()
+    .slice(0, 80)
+  return cleaned || fallbackId
 }
 
 interface PendingConflictState {
@@ -405,6 +445,8 @@ export function ArtifactDraftEditor({
   artifactId,
   artifactTitle,
   artifactRevision,
+  initialDraft,
+  onInitialDraftConsumed,
   initialDirtyBlocks,
   onDirtyBlocksChange,
   onDirtyChange,
@@ -412,8 +454,16 @@ export function ArtifactDraftEditor({
   onClose,
   onNavigate,
 }: ArtifactDraftEditorProps) {
-  const [draft, setDraft] = useState<DraftFullView | null>(null)
-  const [loading, setLoading] = useState(true)
+  // Capture one-shot initial seed at mount so later prop updates (e.g.
+  // artifactRevision advancing after Publish) never revert live state back to rev=0.
+  const initialSeedRef = useRef<DraftFullView | null>(
+    initialDraft && initialDraft.target.artifact_id === artifactId ? initialDraft : null,
+  )
+  const consumedSeedRef = useRef(false)
+  const onInitialDraftConsumedRef = useRef(onInitialDraftConsumed)
+  onInitialDraftConsumedRef.current = onInitialDraftConsumed
+  const [draft, setDraft] = useState<DraftFullView | null>(() => initialSeedRef.current)
+  const [loading, setLoading] = useState(() => initialSeedRef.current === null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<'write' | 'split' | 'preview'>('split')
 
@@ -451,11 +501,20 @@ export function ArtifactDraftEditor({
     | { readonly kind: 'error'; readonly message: string }
   >(null)
 
+  // Export state (DOCX / PPTX / PDF / XLSX / HWPX)
+  const [exportingFormat, setExportingFormat] = useState<DraftExportFormat | null>(null)
+  const [exportNotice, setExportNotice] = useState<ExportNoticeState>(null)
+  const [downloadingExportId, setDownloadingExportId] = useState<string | null>(null)
+  const [copiedSetupCmd, setCopiedSetupCmd] = useState(false)
+  const exportedAttachmentsRef = useRef<Map<string, AttachmentRef>>(new Map())
+
   const mountedRef = useRef(true)
   const draftRef = useRef<DraftFullView | null>(null)
   draftRef.current = draft
   const dirtyRef = useRef<DraftDirtyBlockMap>(dirtyTextByBlock)
   dirtyRef.current = dirtyTextByBlock
+  const savingRef = useRef(saving)
+  savingRef.current = saving
   const onDirtyChangeRef = useRef(onDirtyChange)
   onDirtyChangeRef.current = onDirtyChange
   const onDirtyBlocksChangeRef = useRef(onDirtyBlocksChange)
@@ -511,10 +570,24 @@ export function ArtifactDraftEditor({
   }, [artifactId, artifactRevision, applyDraftView])
 
   useEffect(() => {
+    if (!consumedSeedRef.current && initialSeedRef.current && initialSeedRef.current.target.artifact_id === artifactId) {
+      const seed = initialSeedRef.current
+      consumedSeedRef.current = true
+      initialSeedRef.current = null
+      applyDraftView(seed)
+      setLoading(false)
+      setLoadError(null)
+      onInitialDraftConsumedRef.current?.(artifactId)
+      return undefined
+    }
+    const cur = draftRef.current
+    if (cur && cur.target.artifact_id === artifactId && cur.base_publication >= artifactRevision) {
+      return undefined
+    }
     const ctrl = new AbortController()
     void loadOrOpen(ctrl.signal)
     return () => ctrl.abort()
-  }, [loadOrOpen])
+  }, [artifactId, artifactRevision, loadOrOpen, applyDraftView])
 
   // Delta sync helper triggered by SSE `Artifact_draft` invalidation
   const syncFromServer = useCallback(async () => {
@@ -1123,6 +1196,14 @@ export function ArtifactDraftEditor({
       const outcome = res.value
       switch (outcome.status) {
         case 'published':
+          applyDraftView({
+            ...cur,
+            target: outcome.target,
+            base_publication: outcome.base_publication,
+            base_sha256: outcome.base_sha256,
+            rev: outcome.rev,
+            next_request_id: outcome.next_request_id,
+          })
           pushShellToast(
             outcome.already_current
               ? `이미 최신 리비전(r${outcome.base_publication})과 동일합니다.`
@@ -1149,7 +1230,113 @@ export function ArtifactDraftEditor({
     } finally {
       if (mountedRef.current) setPublishing(false)
     }
-  }, [artifactId, loadOrOpen, onPublished, syncFromServer])
+  }, [artifactId, applyDraftView, loadOrOpen, onPublished, syncFromServer])
+
+  const handleExport = useCallback(async (format: DraftExportFormat) => {
+    const cur = draftRef.current
+    if (!cur || savingRef.current || Object.keys(dirtyRef.current).length > 0) return
+    setExportingFormat(format)
+    setExportNotice(null)
+    setCopiedSetupCmd(false)
+    try {
+      const res = await exportArtifactDraft(artifactId, {
+        target: cur.target,
+        format,
+        draft_revision: cur.rev,
+      })
+      if (!mountedRef.current) return
+      if (!res.ok) {
+        setExportNotice({ kind: 'error', message: res.error.message })
+        pushShellToast(res.error.message, 'error')
+        return
+      }
+      const outcome = res.value
+      switch (outcome.status) {
+        case 'exported': {
+          exportedAttachmentsRef.current.set(outcome.export.attachment, outcome.attachment)
+          const latestCur = draftRef.current
+          if (latestCur && latestCur.target.generation === cur.target.generation) {
+            applyDraftView({ ...latestCur, exports: outcome.exports })
+          }
+          pushShellToast(
+            `${DOCUMENT_FORMAT_LABELS[outcome.format]} 내보내기 완료 (draft r${outcome.draft_revision})`,
+            'success',
+          )
+          break
+        }
+        case 'no_table':
+          setExportNotice({ kind: 'no_table', message: outcome.message })
+          pushShellToast(outcome.message, 'warning')
+          break
+        case 'unsupported_hwpx_export':
+          setExportNotice({ kind: 'unsupported_hwpx_export', message: outcome.message })
+          pushShellToast(outcome.message, 'warning')
+          break
+        case 'image_missing':
+          setExportNotice({
+            kind: 'image_missing',
+            message: outcome.message || DOCUMENT_RENDERER_MISSING_MESSAGE,
+            setupCommand: outcome.setup_command || DOCUMENT_RENDERER_SETUP_COMMAND,
+          })
+          pushShellToast(`${DOCUMENT_RENDERER_MISSING_MESSAGE} (${outcome.setup_command || DOCUMENT_RENDERER_SETUP_COMMAND})`, 'warning')
+          break
+        case 'document_refused':
+        case 'renderer_unavailable':
+          setExportNotice({ kind: 'error', message: outcome.message })
+          pushShellToast(outcome.message, 'error')
+          break
+        case 'draft_generation_changed':
+          setExportNotice({ kind: 'error', message: outcome.message })
+          pushShellToast(outcome.message, 'warning')
+          await loadOrOpen()
+          break
+      }
+    } finally {
+      if (mountedRef.current) setExportingFormat(null)
+    }
+  }, [artifactId, applyDraftView, loadOrOpen])
+
+  const handleDownloadExportReceipt = useCallback(async (receipt: DraftExportReceipt) => {
+    const cached = exportedAttachmentsRef.current.get(receipt.attachment)
+    const targetRef = cached ?? {
+      id: receipt.attachment,
+      url: attachmentUrlForId(receipt.attachment),
+      mime_type: DOCUMENT_FORMAT_WIRE_MIME[receipt.format],
+      filename: `${sanitizeExportBaseName(artifactTitle, artifactId)}-r${receipt.draft_revision}${DOCUMENT_FORMAT_EXTENSIONS[receipt.format]}`,
+    }
+    setDownloadingExportId(receipt.attachment)
+    try {
+      const res = await downloadAttachment(targetRef)
+      if (!mountedRef.current) return
+      if (!res.ok) {
+        pushShellToast(res.error.message, 'error')
+      }
+    } finally {
+      if (mountedRef.current) setDownloadingExportId(null)
+    }
+  }, [artifactId, artifactTitle])
+
+  const exportSaveGateActive = hasDirty || saving
+  const exportTriggerTitle = saving
+    ? '변경 사항을 저장하는 중입니다'
+    : hasDirty
+      ? '먼저 미저장 블록을 저장하세요'
+      : '현재 저장된 초안 리비전을 문서 형식으로 내보내기'
+
+  const exportMenuItems = useMemo(
+    () =>
+      DRAFT_EXPORT_FORMATS.map((format) => ({
+        id: `export-${format}`,
+        testId: `draft-export-${format}`,
+        label: DRAFT_EXPORT_MENU_META[format].label,
+        description: DRAFT_EXPORT_MENU_META[format].description,
+        disabled: exportingFormat !== null || exportSaveGateActive,
+        onSelect: () => void handleExport(format),
+      })),
+    [exportingFormat, exportSaveGateActive, handleExport],
+  )
+
+  const draftExports = draft?.exports ?? []
 
   const renderedPreviewMarkdown = useMemo(() => {
     if (!draft) return ''
@@ -1247,6 +1434,31 @@ export function ArtifactDraftEditor({
           >
             ${saving ? '저장 중…' : '변경 저장'}
           </button>
+          ${exportSaveGateActive
+            ? html`
+                <button
+                  type="button"
+                  class="btn-ghost kn-btn-compact"
+                  disabled
+                  title=${exportTriggerTitle}
+                  aria-label="문서 형식으로 내보내기"
+                  data-testid="artifact-draft-export-trigger"
+                >
+                  ${exportingFormat ? `${DOCUMENT_FORMAT_LABELS[exportingFormat]} 내보내는 중…` : '내보내기'}
+                </button>
+              `
+            : html`
+                <${PopoverMenu}
+                  align="right"
+                  triggerLabel=${exportingFormat ? `${DOCUMENT_FORMAT_LABELS[exportingFormat]} 내보내는 중…` : '내보내기'}
+                  triggerClassName="btn-ghost kn-btn-compact"
+                  triggerTestId="artifact-draft-export-trigger"
+                  triggerTitle=${exportTriggerTitle}
+                  popoverTestId="artifact-draft-export-menu"
+                  ariaLabel="문서 형식으로 내보내기"
+                  items=${exportMenuItems}
+                />
+              `}
           <button
             type="button"
             class="btn-primary kn-btn-compact"
@@ -1262,6 +1474,84 @@ export function ArtifactDraftEditor({
       </div>
 
       ${saveError && html`<div class="kn-notice kn-notice--err" role="alert" data-testid="artifact-draft-save-error">${saveError}</div>`}
+
+      ${exportNotice && html`
+        <div
+          class=${`kn-notice ${exportNotice.kind === 'error' ? 'kn-notice--err' : 'kn-notice--warn'} kn-draft-export-notice`}
+          role=${exportNotice.kind === 'error' ? 'alert' : 'status'}
+          data-testid="artifact-draft-export-notice"
+          data-export-error-kind=${exportNotice.kind}
+        >
+          <div class="kn-draft-export-notice-body">
+            <span>${exportNotice.message}</span>
+            ${exportNotice.kind === 'image_missing' && html`
+              <div class="kn-draft-export-cmd-row">
+                <code class="kn-draft-export-cmd" data-testid="draft-export-setup-command">${exportNotice.setupCommand}</code>
+                <button
+                  type="button"
+                  class="btn-ghost kn-btn-compact"
+                  data-testid="draft-export-copy-setup-cmd"
+                  onClick=${() => {
+                    void copyToClipboard(exportNotice.setupCommand).then((copied) => {
+                      if (!mountedRef.current) return
+                      if (copied) {
+                        setCopiedSetupCmd(true)
+                        pushShellToast('설치 명령을 복사했습니다.', 'success')
+                      } else {
+                        pushShellToast('클립보드 복사를 지원하지 않는 환경입니다.', 'warning')
+                      }
+                    })
+                  }}
+                >
+                  ${copiedSetupCmd ? '복사됨' : '명령 복사'}
+                </button>
+              </div>
+            `}
+          </div>
+          <button
+            type="button"
+            class="btn-ghost kn-btn-compact"
+            aria-label="내보내기 안내 닫기"
+            onClick=${() => setExportNotice(null)}
+          >
+            닫기
+          </button>
+        </div>
+      `}
+
+      ${draftExports.length > 0 && html`
+        <section
+          class="kn-draft-exports-bar"
+          role="region"
+          aria-label="내보낸 파일 기록"
+          data-testid="draft-exports-bar"
+        >
+          <span class="kn-field-label">내보낸 파일 (${draftExports.length})</span>
+          <div class="kn-draft-exports-list" role="list">
+            ${draftExports.map((receipt, idx) => html`
+              <div
+                key=${`${receipt.attachment}-${receipt.format}-${receipt.draft_revision}-${idx}`}
+                class="kn-draft-export-chip"
+                role="listitem"
+                data-testid=${`draft-export-receipt-${receipt.format}-${idx}`}
+              >
+                <span class="kn-badge kn-badge--ok">${DOCUMENT_FORMAT_LABELS[receipt.format]}</span>
+                <span class="mono tnum">r${receipt.draft_revision}</span>
+                <span class="kn-draft-export-meta">${receipt.actor} · ${formatRelativeTime(receipt.at)}</span>
+                <button
+                  type="button"
+                  class="btn-ghost kn-btn-compact"
+                  disabled=${downloadingExportId === receipt.attachment}
+                  data-testid=${`draft-export-download-${receipt.format}-${idx}`}
+                  onClick=${() => void handleDownloadExportReceipt(receipt)}
+                >
+                  ${downloadingExportId === receipt.attachment ? '받는 중…' : '다운로드'}
+                </button>
+              </div>
+            `)}
+          </div>
+        </section>
+      `}
 
       ${publishNotice && html`
         <div

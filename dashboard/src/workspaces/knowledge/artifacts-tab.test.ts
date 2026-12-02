@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
 import { html } from 'htm/preact'
-import { cleanup, render, waitFor } from '@testing-library/preact'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, setSingleUserToken } from '../../core/auth'
+import { authSession, bumpSessionEpoch, setSingleUserToken, type AuthSession } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { clearWorkspaceMediaCache } from '../../lib/workspace-media-cache'
+import { resetRouterForTests } from '../../routes/router'
 import { ArtifactsTab } from './artifacts-tab'
 
 const PNG_1X1 = Uint8Array.from(atob(
@@ -458,5 +459,469 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
       'unsaved edit in A',
     )
     expect(view.queryByTestId(`doc-tab-dirty-${artA}`)).not.toBeNull()
+  })
+})
+
+describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
+  it('fires zero /published-artifact-checks requests and hides checks, Draft edit, and Import across multi_account admin/worker/shared-source', async () => {
+    const mdId = `artifact-${'5'.repeat(32)}`
+    const sessions: readonly { readonly label: string; readonly session: AuthSession }[] = [
+      {
+        label: 'multi_account admin (own)',
+        session: {
+          kind: 'multi_account_signed_in',
+          mode: 'multi_account',
+          accountId: 'acct-admin',
+          email: null,
+          displayName: 'admin',
+          role: 'admin',
+          csrfToken: 'csrf-a',
+          authMethods: DEFAULT_AUTH_METHODS,
+          workspaceId: 'default',
+          readsSharedSource: false,
+        },
+      },
+      {
+        label: 'multi_account worker (own)',
+        session: {
+          kind: 'multi_account_signed_in',
+          mode: 'multi_account',
+          accountId: 'acct-worker',
+          email: null,
+          displayName: 'worker',
+          role: 'worker',
+          csrfToken: 'csrf-w',
+          authMethods: DEFAULT_AUTH_METHODS,
+          workspaceId: 'default',
+          readsSharedSource: false,
+        },
+      },
+      {
+        label: 'multi_account worker (shared source)',
+        session: {
+          kind: 'multi_account_signed_in',
+          mode: 'multi_account',
+          accountId: 'acct-shared',
+          email: null,
+          displayName: 'shared',
+          role: 'worker',
+          csrfToken: 'csrf-s',
+          authMethods: DEFAULT_AUTH_METHODS,
+          workspaceId: 'default',
+          readsSharedSource: true,
+        },
+      },
+    ]
+
+    for (const entry of sessions) {
+      resourceCache.clearAll()
+      authSession.value = entry.session
+      const requestedUrls: string[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn<typeof globalThis.fetch>((input) => {
+          const url = String(input)
+          requestedUrls.push(url)
+          if (url.endsWith('/api/v1/published-artifacts')) {
+            return Promise.resolve(jsonResponse({
+              artifacts: [makeArtifactSummary(mdId, 'Multi-Account Spec', 'markdown')],
+              diagnostics: [],
+            }))
+          }
+          if (url.endsWith(`/api/v1/published-artifacts/${mdId}`)) {
+            return Promise.resolve(jsonResponse({
+              artifact: makeArtifactSummary(mdId, 'Multi-Account Spec', 'markdown'),
+              content: '# Multi-Account Spec\n\nRead-only view',
+              revisions: [],
+            }))
+          }
+          return Promise.resolve(new Response(null, { status: 404 }))
+        }),
+      )
+
+      const view = render(html`
+        <${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      `)
+
+      await waitFor(() => {
+        expect(view.container.textContent).toContain('Read-only view')
+      })
+
+      expect(requestedUrls.some((u) => u.includes('/published-artifact-checks')), entry.label).toBe(false)
+      expect(requestedUrls.some((u) => u.includes('/artifact-drafts')), entry.label).toBe(false)
+      expect(view.queryByTestId('artifact-check-toggle'), entry.label).toBeNull()
+      expect(view.queryByTestId('artifact-open-draft-btn'), entry.label).toBeNull()
+      expect(view.queryByTestId('artifacts-import-btn'), entry.label).toBeNull()
+      view.unmount()
+    }
+  })
+
+  it('fires zero artifact/check/draft fetches for single_user_local worker, player, and canTokenAdmin=false', async () => {
+    const mdId = `artifact-${'6'.repeat(32)}`
+    const restrictedSessions: readonly AuthSession[] = [
+      {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        role: 'worker',
+        canTokenAdmin: false,
+        canTokenRead: true,
+        authMethods: DEFAULT_AUTH_METHODS,
+        workspaceId: 'default',
+      },
+      {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        role: 'player',
+        canTokenAdmin: false,
+        canTokenRead: false,
+        authMethods: DEFAULT_AUTH_METHODS,
+        workspaceId: 'default',
+      },
+      {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: false,
+        role: 'admin',
+        canTokenAdmin: false,
+        canTokenRead: false,
+        authMethods: DEFAULT_AUTH_METHODS,
+        workspaceId: 'default',
+      },
+    ]
+
+    for (const s of restrictedSessions) {
+      resourceCache.clearAll()
+      authSession.value = s
+      const fetchMock = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(new Response(null, { status: 404 })))
+      vi.stubGlobal('fetch', fetchMock)
+
+      const view = render(html`
+        <${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+      `)
+
+      await waitFor(() => {
+        expect(view.queryByTestId('artifacts-admin-locked')).not.toBeNull()
+      })
+      expect(fetchMock).not.toHaveBeenCalled()
+      expect(view.queryByTestId('artifact-open-draft-btn')).toBeNull()
+      expect(view.queryByTestId('artifacts-import-btn')).toBeNull()
+      view.unmount()
+    }
+  })
+
+  it('clears editingDraftIds immediately when canUseSingleUserTokenAdmin becomes false', async () => {
+    const mdId = `artifact-${'7'.repeat(32)}`
+    const blockId = '01950000-0000-7000-8000-000000000077'
+    const genId = '01950000-0000-7000-8000-000000000078'
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof globalThis.fetch>((input, init) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (url.endsWith('/api/v1/published-artifacts')) {
+          return Promise.resolve(jsonResponse({
+            artifacts: [makeArtifactSummary(mdId, 'Editable Spec', 'markdown')],
+            diagnostics: [],
+          }))
+        }
+        if (url.endsWith(`/api/v1/published-artifacts/${mdId}`)) {
+          return Promise.resolve(jsonResponse({
+            artifact: makeArtifactSummary(mdId, 'Editable Spec', 'markdown'),
+            content: 'Draft body',
+            revisions: [],
+          }))
+        }
+        if (url.endsWith('/api/v1/published-artifact-checks')) {
+          return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
+        }
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          return Promise.resolve(jsonResponse({
+            mode: 'full',
+            target: { artifact_id: mdId, generation: genId },
+            base_publication: 1,
+            base_sha256: 'a'.repeat(64),
+            rev: 0,
+            blocks: [
+              {
+                id: blockId,
+                parent: null,
+                body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Draft body' }] },
+                rev: 0,
+                edited_by: 'operator',
+                edited_at: '2026-12-02T00:00:00Z',
+              },
+            ],
+            content: 'Draft body',
+            threads: [],
+            exports: [],
+            next_request_id: '01950000-0000-7000-8000-000000000079',
+          }))
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactsTab} subroute="artifacts" entityId=${mdId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+
+    await waitFor(() => {
+      expect(view.queryByTestId('artifact-open-draft-btn')).not.toBeNull()
+    })
+    fireEvent.click(view.getByTestId('artifact-open-draft-btn'))
+    await waitFor(() => {
+      expect(view.queryByTestId('artifact-draft-editor')).not.toBeNull()
+    })
+
+    // Downgrade session -> editingDraftIds cleared & ArtifactDraftEditor unmounted immediately
+    authSession.value = {
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'acct-admin',
+      email: null,
+      displayName: 'admin',
+      role: 'admin',
+      csrfToken: 'csrf',
+      authMethods: DEFAULT_AUTH_METHODS,
+      workspaceId: 'default',
+      readsSharedSource: false,
+    }
+    await waitFor(() => {
+      expect(view.queryByTestId('artifact-draft-editor')).toBeNull()
+      expect(view.queryByTestId('artifact-open-draft-btn')).toBeNull()
+    })
+  })
+
+  it('imports a document attachment into a new artifact and opens it directly in ArtifactDraftEditor', async () => {
+    resetRouterForTests('/knowledge/artifacts')
+    const srcAttId = `att_${'9'.repeat(64)}`
+    const importedId = `artifact-${'8'.repeat(32)}`
+    const blockId = '01950000-0000-7000-8000-000000000088'
+    const genId = '01950000-0000-7000-8000-000000000089'
+    const importRequests: Array<Record<string, unknown>> = []
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof globalThis.fetch>((input, init) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (url.endsWith('/api/v1/published-artifacts')) {
+          return Promise.resolve(jsonResponse({ artifacts: [], diagnostics: [] }))
+        }
+        if (url.endsWith('/api/v1/published-artifact-checks')) {
+          return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
+        }
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts/imports')) {
+          importRequests.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>)
+          return Promise.resolve(
+            jsonResponse(
+              {
+                status: 'imported',
+                source_attachment_id: srcAttId,
+                source_format: 'docx',
+                artifact: makeArtifactSummary(importedId, '가져온 설계서', 'markdown'),
+                draft: {
+                  mode: 'full',
+                  target: { artifact_id: importedId, generation: genId },
+                  base_publication: 1,
+                  base_sha256: 'a'.repeat(64),
+                  rev: 0,
+                  blocks: [
+                    {
+                      id: blockId,
+                      parent: null,
+                      body: { kind: 'paragraph', text: [{ kind: 'text', text: 'Imported paragraph' }] },
+                      rev: 0,
+                      edited_by: 'operator',
+                      edited_at: '2026-12-02T01:00:00Z',
+                    },
+                  ],
+                  content: 'Imported paragraph',
+                  threads: [],
+                  exports: [],
+                  next_request_id: '01950000-0000-7000-8000-00000000008a',
+                },
+              },
+              201,
+            ),
+          )
+        }
+        if (url.endsWith(`/api/v1/published-artifacts/${importedId}`)) {
+          return Promise.resolve(jsonResponse({
+            artifact: makeArtifactSummary(importedId, '가져온 설계서', 'markdown'),
+            content: 'Imported paragraph',
+            revisions: [],
+          }))
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactsTab} subroute="artifacts" onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+
+    const importBtn = await view.findByTestId('artifacts-import-btn')
+    fireEvent.click(importBtn)
+
+    const titleInput = await view.findByTestId('artifacts-import-title-input')
+    const attInput = view.getByTestId('artifacts-import-attachment-input')
+    fireEvent.input(titleInput, { target: { value: '가져온 설계서' } })
+    fireEvent.input(attInput, { target: { value: srcAttId } })
+    fireEvent.click(view.getByTestId('artifacts-import-submit-btn'))
+
+    await waitFor(() => {
+      expect(view.queryByTestId('artifact-draft-editor')).not.toBeNull()
+      expect((view.getByTestId(`draft-block-input-${blockId}`) as HTMLTextAreaElement).value).toBe('Imported paragraph')
+    })
+    expect(importRequests).toEqual([{ attachment_id: srcAttId, title: '가져온 설계서' }])
+  })
+
+  it('clears importedDraft seed on mount so switching tabs and returning reloads live server rev=1 instead of stale rev=0', async () => {
+    resetRouterForTests('/knowledge/artifacts')
+    const srcAttId = `att_${'c'.repeat(64)}`
+    const importedId = `artifact-${'9'.repeat(32)}`
+    const otherId = `artifact-${'1'.repeat(32)}`
+    const blockId = '01950000-0000-7000-8000-000000000091'
+    const genId = '01950000-0000-7000-8000-000000000092'
+    let serverRev = 0
+    let serverText = 'Imported initial rev0'
+    let openDraftCalls = 0
+    const artifactsList = [makeArtifactSummary(otherId, 'Other Spec', 'markdown')]
+
+    const makeServerDraft = () => ({
+      mode: 'full',
+      target: { artifact_id: importedId, generation: genId },
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: serverRev,
+      blocks: [
+        {
+          id: blockId,
+          parent: null,
+          body: { kind: 'paragraph', text: [{ kind: 'text', text: serverText }] },
+          rev: serverRev,
+          edited_by: 'operator',
+          edited_at: '2026-12-02T01:10:00Z',
+        },
+      ],
+      content: serverText,
+      threads: [],
+      exports: [],
+      next_request_id: '01950000-0000-7000-8000-000000000093',
+    })
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof globalThis.fetch>((input, init) => {
+        const url = String(input)
+        const method = (init?.method ?? 'GET').toUpperCase()
+        if (url.endsWith('/api/v1/published-artifacts')) {
+          return Promise.resolve(jsonResponse({ artifacts: artifactsList, diagnostics: [] }))
+        }
+        if (url.endsWith('/api/v1/published-artifact-checks')) {
+          return Promise.resolve(jsonResponse({ checks: [], diagnostics: [] }))
+        }
+        if (url.endsWith(`/api/v1/published-artifacts/${otherId}`)) {
+          return Promise.resolve(jsonResponse({
+            artifact: makeArtifactSummary(otherId, 'Other Spec', 'markdown'),
+            content: 'Other doc body',
+            revisions: [],
+          }))
+        }
+        if (url.endsWith(`/api/v1/published-artifacts/${importedId}`)) {
+          return Promise.resolve(jsonResponse({
+            artifact: makeArtifactSummary(importedId, 'Imported Tab Doc', 'markdown'),
+            content: serverText,
+            revisions: [],
+          }))
+        }
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts/imports')) {
+          const summary = makeArtifactSummary(importedId, 'Imported Tab Doc', 'markdown')
+          if (!artifactsList.some((a) => a.id === importedId)) {
+            artifactsList.unshift(summary)
+          }
+          return Promise.resolve(
+            jsonResponse(
+              {
+                status: 'imported',
+                source_attachment_id: srcAttId,
+                source_format: 'docx',
+                artifact: summary,
+                draft: makeServerDraft(),
+              },
+              201,
+            ),
+          )
+        }
+        if (method === 'POST' && url.includes(`/api/v1/artifact-drafts/${importedId}/saves`)) {
+          serverRev = 1
+          serverText = 'Saved live rev1'
+          return Promise.resolve(
+            jsonResponse({
+              status: 'saved',
+              rev: 1,
+              blocks: makeServerDraft().blocks,
+              merged: [],
+              next_request_id: '01950000-0000-7000-8000-000000000094',
+            }),
+          )
+        }
+        if (method === 'GET' && url.includes(`/api/v1/artifact-drafts/${importedId}`)) {
+          return Promise.resolve(jsonResponse(makeServerDraft()))
+        }
+        if (method === 'POST' && url.endsWith('/api/v1/artifact-drafts')) {
+          openDraftCalls += 1
+          return Promise.resolve(jsonResponse(makeServerDraft()))
+        }
+        return Promise.resolve(new Response(null, { status: 404 }))
+      }),
+    )
+
+    const view = render(html`
+      <${ArtifactsTab} subroute="artifacts" entityId=${otherId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />
+    `)
+
+    await waitFor(() => {
+      expect(view.container.textContent).toContain('Other doc body')
+    })
+
+    // 1. Import doc A inline -> opens immediately from one-shot seed
+    fireEvent.click(view.getByTestId('artifacts-import-btn'))
+    fireEvent.input(await view.findByTestId('artifacts-import-attachment-input'), {
+      target: { value: srcAttId },
+    })
+    fireEvent.click(view.getByTestId('artifacts-import-submit-btn'))
+
+    await waitFor(() => {
+      expect((view.getByTestId(`draft-block-input-${blockId}`) as HTMLTextAreaElement).value).toBe('Imported initial rev0')
+    })
+    expect(openDraftCalls).toBe(0)
+
+    // 2. Edit & save -> rev=1 on server
+    fireEvent.input(view.getByTestId(`draft-block-input-${blockId}`), {
+      target: { value: 'Saved live rev1' },
+    })
+    fireEvent.click(view.getByTestId('artifact-draft-save-btn'))
+    await waitFor(() => {
+      expect(serverRev).toBe(1)
+      expect(view.getByTestId('artifact-draft-rev').textContent).toBe('draft rev 1')
+    })
+
+    // 3. Switch tab to Other Spec (unmounting doc A's editor), then switch back to doc A
+    fireEvent.click(view.getByTestId(`doc-tab-${otherId}`))
+    await waitFor(() => {
+      expect(view.queryByTestId('artifact-draft-editor')).toBeNull()
+    })
+    fireEvent.click(view.getByTestId(`doc-tab-${importedId}`))
+
+    // 4. Remounted editor MUST fetch live rev=1 from server, never stale rev=0 seed!
+    await waitFor(() => {
+      expect(openDraftCalls).toBe(1)
+      expect((view.getByTestId(`draft-block-input-${blockId}`) as HTMLTextAreaElement).value).toBe('Saved live rev1')
+    })
   })
 })

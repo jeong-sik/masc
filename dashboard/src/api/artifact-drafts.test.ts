@@ -1,13 +1,17 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   applyDraftDelta,
   buildAuthorBodyPayload,
   decodeDraftBlock,
   decodeDraftBlockBody,
+  decodeDraftExportReceipt,
   decodeDraftReadView,
   decodeDraftSaveResult,
+  exportArtifactDraft,
   generateUuidV7,
+  importDocumentToArtifactDraft,
   isArtifactDraftInvalidation,
+  parseDraftExportFormat,
   renderDraftBlockAnchorSource,
   renderDraftBlockToMarkdown,
   validateAndBuildAuthorBodyPayload,
@@ -293,5 +297,212 @@ describe('artifact-drafts API helpers & decoders', () => {
       '| expr | note |\n| --- | --- |\n| only-one |',
     )
     expect(missingCol.ok).toBe(false)
+  })
+
+  it('strictly decodes DraftExportReceipt and exports arrays on full and delta views', () => {
+    expect(parseDraftExportFormat('docx')).toBe('docx')
+    expect(parseDraftExportFormat('hwpx')).toBe('hwpx')
+    expect(parseDraftExportFormat('rtf')).toBeNull()
+
+    const attId = `att_${'c'.repeat(64)}`
+    const receipt = {
+      format: 'pdf',
+      attachment: attId,
+      draft_revision: 3,
+      actor: 'operator',
+      at: '2026-12-02T01:00:00Z',
+    }
+    expect(decodeDraftExportReceipt(receipt)).toEqual(receipt)
+    expect(decodeDraftExportReceipt({ ...receipt, format: 'odt' })).toBeNull()
+    expect(decodeDraftExportReceipt({ ...receipt, draft_revision: -1 })).toBeNull()
+
+    const baseFull = {
+      mode: 'full',
+      target: { artifact_id: ART_ID, generation: generateUuidV7() },
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      rev: 3,
+      blocks: [],
+      content: '',
+      threads: [],
+      next_request_id: generateUuidV7(),
+    }
+    // Omitted exports defaults to [] for backwards compat with older mocks
+    const decodedOmitted = decodeDraftReadView(baseFull)
+    expect(decodedOmitted?.exports).toEqual([])
+    // Present valid exports decoded strictly
+    const decodedWithExports = decodeDraftReadView({ ...baseFull, exports: [receipt] })
+    expect(decodedWithExports?.exports).toEqual([receipt])
+    // Present malformed exports fails closed
+    expect(decodeDraftReadView({ ...baseFull, exports: [{ format: 'invalid' }] })).toBeNull()
+    expect(decodeDraftReadView({ ...baseFull, exports: 'not-array' })).toBeNull()
+
+    // Delta preserves exports strictly as well
+    const decodedDelta = decodeDraftReadView({
+      mode: 'delta',
+      target: baseFull.target,
+      base_publication: 1,
+      base_sha256: 'a'.repeat(64),
+      from_rev: 2,
+      rev: 3,
+      changed_blocks: [],
+      deleted_blocks: [],
+      block_order: [],
+      threads: [],
+      exports: [receipt],
+      next_request_id: generateUuidV7(),
+    })
+    expect(decodedDelta?.mode).toBe('delta')
+    expect(decodedDelta?.exports).toEqual([receipt])
+  })
+
+  it('handles exportArtifactDraft success and all structured error codes', async () => {
+    const gen = generateUuidV7()
+    const target = { artifact_id: ART_ID, generation: gen }
+    const attId = `att_${'f'.repeat(64)}`
+    const receipt = {
+      format: 'docx' as const,
+      attachment: attId,
+      draft_revision: 2,
+      actor: 'operator',
+      at: '2026-12-02T01:10:00Z',
+    }
+    const okFetch = vi.fn<typeof fetch>(async () =>
+      new Response(
+        JSON.stringify({
+          status: 'exported',
+          format: 'docx',
+          draft_revision: 2,
+          attachment: {
+            id: attId,
+            attachment_id: attId,
+            sha256: 'f'.repeat(64),
+            url: `/api/v1/attachments/${attId}`,
+            mime_type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            kind: 'document',
+            bytes: 12345,
+            filename: 'spec-r2.docx',
+          },
+          export: receipt,
+          exports: [receipt],
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    const exported = await exportArtifactDraft(
+      ART_ID,
+      { target, format: 'docx', draft_revision: 2 },
+      { fetchImpl: okFetch },
+    )
+    expect(exported.ok).toBe(true)
+    if (exported.ok) {
+      expect(exported.value.status).toBe('exported')
+      if (exported.value.status === 'exported') {
+        expect(exported.value.attachment.attachment_id).toBe(attId)
+        expect(exported.value.exports).toEqual([receipt])
+      }
+    }
+
+    const cases: Array<[number, Record<string, unknown>, string]> = [
+      [422, { code: 'no_table', error: '표 블록이 없습니다' }, 'no_table'],
+      [422, { code: 'unsupported_hwpx_export', error: 'HWPX 내보내기 미지원' }, 'unsupported_hwpx_export'],
+      [422, { code: 'document_refused', error: '변환 거부됨' }, 'document_refused'],
+      [503, { code: 'image_missing', error: '이미지 없음', setup_command: 'masc document-renderer-setup' }, 'image_missing'],
+      [503, { code: 'renderer_unavailable', error: '렌더러 불가' }, 'renderer_unavailable'],
+      [409, { code: 'draft_generation_changed', error: '세대 변경됨', target }, 'draft_generation_changed'],
+    ]
+    for (const [status, body, expectedStatus] of cases) {
+      const errFetch = vi.fn<typeof fetch>(async () =>
+        new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }),
+      )
+      const res = await exportArtifactDraft(
+        ART_ID,
+        { target, format: 'xlsx', draft_revision: 2 },
+        { fetchImpl: errFetch },
+      )
+      expect(res.ok).toBe(true)
+      if (res.ok) {
+        expect(res.value.status).toBe(expectedStatus)
+        if (res.value.status === 'image_missing') {
+          expect(res.value.setup_command).toBe('masc document-renderer-setup')
+        }
+      }
+    }
+  })
+
+  it('handles importDocumentToArtifactDraft success and all structured error codes', async () => {
+    const srcId = `att_${'e'.repeat(64)}`
+    const newArtId = `artifact-${'7'.repeat(32)}`
+    const gen = generateUuidV7()
+    const b1 = generateUuidV7()
+
+    const okFetch = vi.fn<typeof fetch>(async () =>
+      new Response(
+        JSON.stringify({
+          status: 'imported',
+          source_attachment_id: srcId,
+          source_format: 'hwpx',
+          artifact: {
+            id: newArtId,
+            revision: 1,
+            title: '가져온 기안서',
+            summary: 'HWPX에서 가져옴',
+            format: 'markdown',
+            author: 'operator',
+            created_at: '2026-12-02T01:20:00Z',
+            body: { _blob: { sha256: '7'.repeat(64), bytes: 256 } },
+            task_id: null,
+            goal_id: null,
+          },
+          draft: {
+            mode: 'full',
+            target: { artifact_id: newArtId, generation: gen },
+            base_publication: 1,
+            base_sha256: '7'.repeat(64),
+            rev: 0,
+            blocks: [makeBlock(b1, '본문 내용')],
+            content: '본문 내용',
+            threads: [],
+            exports: [],
+            next_request_id: generateUuidV7(),
+          },
+        }),
+        { status: 201, headers: { 'Content-Type': 'application/json' } },
+      ),
+    )
+
+    const imported = await importDocumentToArtifactDraft(
+      { attachment_id: srcId, title: '가져온 기안서' },
+      { fetchImpl: okFetch },
+    )
+    expect(imported.ok).toBe(true)
+    if (imported.ok) {
+      expect(imported.value.status).toBe('imported')
+      if (imported.value.status === 'imported') {
+        expect(imported.value.source_format).toBe('hwpx')
+        expect(imported.value.artifact.id).toBe(newArtId)
+        expect(imported.value.draft.blocks).toHaveLength(1)
+      }
+    }
+
+    const errCases: Array<[number, Record<string, unknown>, string]> = [
+      [404, { code: 'attachment_not_found', error: '첨부 없음' }, 'attachment_not_found'],
+      [422, { code: 'unsupported_import_format', error: '미지원 형식' }, 'unsupported_import_format'],
+      [422, { code: 'empty_document', error: '빈 문서' }, 'empty_document'],
+      [422, { code: 'document_refused', error: '손상된 문서' }, 'document_refused'],
+      [503, { code: 'image_missing', error: '변환기 없음', setup_command: 'masc document-renderer-setup' }, 'image_missing'],
+      [503, { code: 'renderer_unavailable', error: '렌더러 불가' }, 'renderer_unavailable'],
+    ]
+    for (const [status, body, expectedStatus] of errCases) {
+      const errFetch = vi.fn<typeof fetch>(async () =>
+        new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }),
+      )
+      const res = await importDocumentToArtifactDraft({ attachment_id: srcId }, { fetchImpl: errFetch })
+      expect(res.ok).toBe(true)
+      if (res.ok) {
+        expect(res.value.status).toBe(expectedStatus)
+      }
+    }
   })
 })

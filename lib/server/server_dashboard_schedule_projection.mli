@@ -27,10 +27,10 @@ val scheduled_automation_dashboard_json :
     scoped page cannot be read as the fleet's. [active_only] (default [false])
     narrows the same parts to the schedules that are not terminal, and the
     response echoes it in [active_only_selector]; the two selectors combine.
-    The Dashboard calendar reads the active-only page: the fleet page holds the
-    20 soonest schedules, and polling schedules alone can take all of them. The
-    fleet page caps at 20 rows with active ones first; narrowed pages use their
-    own limit.
+    The fleet page caps at 20 rows with active ones first; narrowed pages use
+    their own limit. An unscoped page also lists the distinct [keeper_targets]
+    in its selection, including targets beyond the current page. A page
+    already narrowed to a target returns [null] for this inventory.
     [next_cursor], when present, continues the same selection's ordering. A
     cursor from another selection or a malformed cursor yields
     [status=invalid_cursor] rather than an empty page. Pages are independent
@@ -75,7 +75,9 @@ val scheduled_automation_exact_lookup_json :
   Workspace.config -> now:float -> schedule_id:string -> Yojson.Safe.t
 (** Renders one exact schedule through the same request-row encoder as the
     aggregate projection. The closed [status] is [found], [not_found],
-    [unavailable], or [invalid_id]. *)
+    [unavailable], or [invalid_id]. The retained [wakes] for its current
+    instance carry each wake's own dispatch receipt and Keeper reaction
+    evidence, observed in one batch per Keeper. *)
 
 val runner_page_view : now:float -> Schedule_runner_status.snapshot -> Yojson.Safe.t
 (** The part of the fleet schedule list the schedule runner's record decides:

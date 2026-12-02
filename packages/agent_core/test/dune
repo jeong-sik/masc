@@ -794,3 +794,9 @@
  (modules test_bidirectional_multimodal)
  (libraries agent_core_test_deps agent_core llm_provider alcotest yojson base64 eio_main)
  (deps ../models.toml))
+
+(test
+ (name test_vendor_error_catalog)
+ (modules test_vendor_error_catalog)
+ (libraries llm_provider alcotest yojson)
+ (deps ../vendor_errors.toml))

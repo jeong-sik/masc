@@ -39,63 +39,17 @@ type glm_error =
   }
 
 (** Classify Glm errors only by the provider's documented code field.
-    Code mapping from docs.z.ai/api-reference/api-code:
-    - 1000-1004,1100-1120: auth/account
-    - 1200-1231: parameter/request
-    - 1261: prompt exceeds max length (context overflow, agent-core boundary)
-    - 1113: account arrears (quota)
-    - 1300: policy block (terminal)
-    - 1301: unsafe content (terminal)
-    - 1302,1303,1305,1312: rate/load limit
-    - 1308,1310: a spent usage window (docs.z.ai and docs.bigmodel.cn,
-      checked 2026-11-06)
-    - 1316-1321: a spent 5-hour or 7-day usage window that extra usage
-      cannot cover (docs.z.ai, checked 2026-11-06)
-    - 1309,1311,1313,1314: subscription/plan (quota). 1314 is an expired
-      enterprise package (docs.z.ai, checked 2026-11-06)
-    - 1230,1234,500: server error *)
+    Code tables are declared in [packages/agent_core/vendor_errors.toml] under
+    the [glm] section and loaded via {!Vendor_error_catalog.classify_glm_code}. *)
 let classify_glm_error ~code : glm_error_class option =
-  match code with
-  | "1000"
-  | "1001"
-  | "1002"
-  | "1003"
-  | "1004"
-  | "1100"
-  | "1110"
-  | "1111"
-  | "1112"
-  | "1120"
-  | "1220" -> Some Glm_auth_error
-  | "1302" | "1303" | "1305" | "1312" -> Some Glm_rate_limited
-  | "1113"
-  | "1308"
-  | "1309"
-  | "1310"
-  | "1311"
-  | "1313"
-  | "1314"
-  | "1316"
-  | "1317"
-  | "1318"
-  | "1319"
-  | "1320"
-  | "1321" -> Some Glm_quota_exceeded
-  | "1230" | "1234" | "500" -> Some Glm_server_error
-  | "1300"
-  | "1301"
-  | "1200"
-  | "1210"
-  | "1211"
-  | "1212"
-  | "1213"
-  | "1214"
-  | "1215"
-  | "1231" -> Some Glm_invalid_request
-  (* agent-core boundary: 1261 is "Prompt exceeds max length" — a context-window
-     overflow, not a malformed request. Typed so consumers can shrink. *)
-  | "1261" -> Some Glm_context_overflow
-  | _unknown_code -> None
+  match Vendor_error_catalog.classify_glm_code code with
+  | Some Vendor_error_catalog.Glm_auth_error -> Some Glm_auth_error
+  | Some Vendor_error_catalog.Glm_rate_limited -> Some Glm_rate_limited
+  | Some Vendor_error_catalog.Glm_quota_exceeded -> Some Glm_quota_exceeded
+  | Some Vendor_error_catalog.Glm_server_error -> Some Glm_server_error
+  | Some Vendor_error_catalog.Glm_invalid_request -> Some Glm_invalid_request
+  | Some Vendor_error_catalog.Glm_context_overflow -> Some Glm_context_overflow
+  | None -> None
 ;;
 
 let is_quota_code code =

@@ -45,20 +45,6 @@ let file_object_of_yojson (json : Yojson.Safe.t) : (file_object, string) result 
   | _ -> Error "file object is not a JSON object"
 ;;
 
-let string_contains ~haystack ~needle =
-  let hlen = String.length haystack in
-  let nlen = String.length needle in
-  if nlen = 0 then true
-  else if nlen > hlen then false
-  else
-    let rec loop i =
-      if i + nlen > hlen then false
-      else if String.sub haystack i nlen = needle then true
-      else loop (i + 1)
-    in
-    loop 0
-;;
-
 let is_ascii_ctl c =
   let code = Char.code c in
   code < 0x20 || code = 0x7f
@@ -77,8 +63,8 @@ let validate_multipart_inputs ~boundary ~filename ~purpose ~content =
   then Error "files upload: invalid multipart boundary"
   else if String.exists bad_filename_char filename
   then Error "files upload: invalid filename for multipart header"
-  else if string_contains ~haystack:content ~needle:delimiter
-          || string_contains ~haystack:purpose ~needle:delimiter
+  else if Agent_core_strings.contains_substring ~haystack:content ~needle:delimiter
+          || Agent_core_strings.contains_substring ~haystack:purpose ~needle:delimiter
   then Error "files upload: payload collides with multipart boundary"
   else Ok ()
 ;;

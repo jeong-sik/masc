@@ -420,9 +420,22 @@ let keeper_config_json_once ~config_revision (config : Workspace.config) (name :
             ~latency_ms:m.runtime.usage.last_latency_ms
         | None -> `Null
       in
+      let usage = m.runtime.usage in
+      let token_totals cost_usd =
+        `Assoc [ "input_tokens", `Int usage.total_input_tokens
+               ; "output_tokens", `Int usage.total_output_tokens
+               ; "cost_usd", cost_usd ]
+      in
+      let accounted_usage =
+        match Keeper_cost_coverage.knowledge usage.total_cost_usd with
+        | Fully_priced -> token_totals (`Float usage.total_cost_usd.known_cost_usd)
+        | No_reported_prices | Partly_priced -> token_totals `Null
+        | No_observations | Unresolved -> `Null
+      in
       let metrics =
         `Assoc [
           ("total_turns", `Int m.runtime.usage.total_turns);
+          ("accounted_usage", accounted_usage);
           ("total_input_tokens", `Int m.runtime.usage.total_input_tokens);
           ("total_output_tokens", `Int m.runtime.usage.total_output_tokens);
           ("total_tokens", `Int m.runtime.usage.total_tokens);

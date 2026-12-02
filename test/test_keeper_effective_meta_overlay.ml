@@ -1615,6 +1615,37 @@ let test_config_snapshot_exposes_sandbox_image () =
   | `OK, json -> Alcotest.(check (option string)) "effective config image"
       (Some "documents") (json_string_field "sandbox_image" json)
 
+let test_config_snapshot_accounts_only_resolved_usage () =
+  with_config_dir @@ fun ~base ~config_dir:_ ~keepers_dir ->
+  within_eio @@ fun () ->
+  let name = "accounted-usage" in
+  write_keeper_agent ~keepers_dir ~name "Record usage";
+  let config = Workspace.default_config base in
+  let meta = seed_runtime_meta config name in
+  let module Cost = Keeper_cost_coverage in
+  let observed readings =
+    List.fold_left (fun acc reading -> Result.get_ok (Cost.observe acc reading)) Cost.empty readings
+  in
+  let check readings expected =
+    let meta = Masc.Keeper_meta_contract.map_usage (fun usage ->
+      {usage with total_input_tokens = 24; total_output_tokens = 6; total_tokens = 30;
+                  total_cost_usd = observed readings; last_usage_reported_at = None}) meta in
+    Result.iter_error Alcotest.fail (Store.replace_snapshot config meta);
+    match Dashboard_http_keeper_snapshot.keeper_config_json config name with
+    | `Not_found, _ -> Alcotest.fail "missing config snapshot"
+    | `OK, json ->
+      let metrics = json_assoc_field "metrics" json in
+      Alcotest.(check bool) "accounted usage retains its reading coverage"
+        true (json_field "accounted_usage" metrics = Some expected)
+  in
+  let tokens cost = `Assoc ["input_tokens", `Int 24; "output_tokens", `Int 6; "cost_usd", cost] in
+  check [Cost.Priced 0.] (tokens (`Float 0.));
+  check [Cost.Price_not_reported] (tokens `Null);
+  check [Cost.Priced 0.1; Cost.Price_not_reported] (tokens `Null);
+  check [Cost.Priced 0.1; Cost.Attempt_unobserved] `Null;
+  check [Cost.Usage_unresolved] `Null;
+  check [] `Null
+
 (* #38866: an assignment may name a declared lane, but the snapshot
    carried runtime ids only, and a keeper already on a lane had that lane's id
    mixed into [runtime_options]. The lanes travel as their own list. *)
@@ -2349,6 +2380,8 @@ let () =
             "config snapshot never falls back to raw effective fields"
             `Quick test_config_snapshot_does_not_fallback_to_raw_meta;
         Alcotest.test_case "config snapshot exposes sandbox image" `Quick test_config_snapshot_exposes_sandbox_image;
+          Alcotest.test_case "config snapshot accounts only resolved usage" `Quick
+            test_config_snapshot_accounts_only_resolved_usage;
           Alcotest.test_case "config snapshot offers declared lanes apart from runtimes" `Quick
             test_config_snapshot_offers_declared_lanes_apart_from_runtimes;
           Alcotest.test_case "status resolves declared lane context_budget" `Quick

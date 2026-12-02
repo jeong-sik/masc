@@ -86,6 +86,15 @@ through `Eval_harness.summarize_runs` (pass@k without replacement,
 `min_runs_met` n>=5) into `REPORT.md` and `report.json`. Missing cost remains
 unknown for both total cost and cost per solved task; known partial cost and
 coverage are reported separately, and failed-run spending remains included.
+Each cohort reports measured Keeper input and output tokens per solved episode.
+The denominator counts successful coding episodes under the case oracle,
+including the regression check when the case declares one. The numerator
+includes failed episodes. A missing
+measurement or zero solves leaves the ratio unknown. The run's dedicated
+manual Keeper must have settled its admitted operation and committed a single
+turn with accounted usage. Its tokens can be known even if the provider
+omits the price. Earlier receipts without a usage scope contribute to the
+unreported count. External system calls are outside the Keeper measurement.
 Quality, cost and confidence intervals are calculated per cohort. Provider/model
 labels identify the configured request; they do not attest which provider a
 failover actually selected.

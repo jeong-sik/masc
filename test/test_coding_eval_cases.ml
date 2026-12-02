@@ -277,7 +277,7 @@ let test_report_decodes_real_harness_rows () =
   List.iter
     (fun (row : Coding_eval_report.row) ->
        check string "model stays model identity" "model" row.model;
-       check (option int) "unreported tokens remain unknown" None row.input_tokens;
+       check bool "unreported tokens remain unknown" true (Option.is_none row.settled_tokens);
        check (option (float 0.0001)) "unreported cost remains unknown" None row.cost_usd)
     rows;
   match Coding_eval_report.build_suite ~cases:(loaded_cases ()) ~rows ~k:1 with
@@ -508,6 +508,52 @@ let test_report_cost_counts_failed_episodes_and_keeps_unknown () =
   let report = report_of_rows [ failed ] |> single_cohort in
   let costs = Coding_eval_report.summarize_costs (Coding_eval_report.runs_of_cohort report) in
   check (option (float 0.0001)) "no solved acceptance has no finite price" None costs.cost_per_solved_task_usd
+;;
+
+let test_tokens_per_solved_episode () =
+  let row index status input output scope =
+    let passed = status = "ok" in
+    let base = row_json ~run_index:index ~status ~verify_exit:(Some 0) ~passed () in
+    match base with
+    | `Assoc fields ->
+      let fields = List.remove_assoc "input_tokens" (List.remove_assoc "output_tokens" fields) in
+      `Assoc (scope @ ["operation_id", `String "kmsg-observed";
+                       "input_tokens", `Int input; "output_tokens", `Int output] @ fields)
+    | _ -> Alcotest.fail "expected a row object"
+  in
+  let scoped = ["usage_scope", `String "settled_keeper_turn"] in
+  let success = row 1 "ok" 30 6 scoped |> decode_report_row in
+  let failed = row 2 "provider_error" 20 4 scoped |> decode_report_row in
+  let tokens rows =
+    let open Yojson.Safe.Util in
+    report_of_rows rows |> Coding_eval_report.report_json |> member "cohorts"
+    |> index 0 |> member "keeper_tokens"
+  in
+  let field key = Yojson.Safe.Util.member key in
+  let full = tokens [success; failed] in
+  check bool "failed episode tokens are included" true
+    (field "input_tokens_per_solved_episode" full = `Float 50.
+     && field "output_tokens_per_solved_episode" full = `Float 10.);
+  let unknown = row 3 "ok" 100 20 [] |> decode_report_row in
+  let partial = tokens [success; failed; unknown] in
+  check bool "older unscoped counts do not supply a complete numerator" true
+    (field "input_tokens_per_solved_episode" partial = `Null
+     && field "output_tokens_per_solved_episode" partial = `Null
+     && field "known_input_tokens" partial = `Int 50
+     && field "observed_episodes" partial = `Int 2
+     && field "unreported_episodes" partial = `Int 1
+     && field "solved_episodes" partial = `Int 2);
+  check bool "no solves have no token ratio" true
+    (field "input_tokens_per_solved_episode" (tokens [failed]) = `Null);
+  let zero = row 1 "ok" 0 0 scoped |> decode_report_row in
+  check bool "measured zero is a valid ratio" true
+    (field "input_tokens_per_solved_episode" (tokens [zero]) = `Float 0.);
+  check bool "an unsettled row cannot assert scoped tokens" true
+    (Result.is_error (Coding_eval_report.row_of_json (row 1 "timeout" 1 1 scoped)));
+  let case = List.find (fun (c : Coding_eval_case.t) -> c.id = success.case_id) (loaded_cases ()) in
+  check bool "a missing required regression cannot supply the solve denominator" true
+    (Result.is_error (Coding_eval_report.build_suite
+       ~cases:[{case with regression = Some "regression.sh"}] ~rows:[success] ~k:1))
 ;;
 
 let test_report_refuses_duplicate_samples () =
@@ -810,6 +856,8 @@ let () =
             test_report_separates_model_memory_and_experiment
         ; test_case "solved-task cost includes failures and unknown coverage" `Quick
             test_report_cost_counts_failed_episodes_and_keeps_unknown
+        ; test_case "settled tokens per solved coding episode" `Quick
+            test_tokens_per_solved_episode
         ; test_case "duplicate samples are refused" `Quick test_report_refuses_duplicate_samples
         ; test_case "experiment identity is required" `Quick test_report_requires_experiment_identity
         ; test_case "real harness rows decode" `Quick test_report_decodes_real_harness_rows

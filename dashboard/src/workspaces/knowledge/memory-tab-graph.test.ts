@@ -85,6 +85,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       seq: 32, fact_id: 'wf-1', author_keeper: 'beta', recorded_at: '2026-12-02T07:00:00Z',
       claim_text: 'Use the current runtime policy',
     }
+    let unsequenced = {
+      fact_id: 'wf-1', recorded_at: '2026-11-26T07:00:00Z',
+      claim_text: 'Imported runtime note',
+    }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
       const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
@@ -104,7 +108,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
         const window = url.searchParams.get('window')
         return jsonResponse({ ...envelope, data: {
           scope: { kind: 'world' }, range: { window },
-          added: [], updated: window === '7d' ? [older, newer] : [newer], retracted: [],
+          added: [], updated: window === '7d' ? [older, newer, unsequenced] : [newer], retracted: [],
         } })
       }
       return jsonResponse({ error: 'unexpected memory request' }, 404)
@@ -137,6 +141,19 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(selected()).toBeNull()
     button('7일')!.click()
     await vi.waitFor(() => expect(selected()?.textContent).toContain('r22'))
+
+    entry(unsequenced.claim_text)!.querySelector<HTMLButtonElement>('button')!.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-inspector"]')).not.toBeNull())
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!.click()
+    await vi.waitFor(() => expect(selected()?.textContent).toContain(unsequenced.claim_text))
+
+    unsequenced = { ...unsequenced, claim_text: 'Different note from a fresh response' }
+    container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
+    await vi.waitFor(() => {
+      expect(entry(unsequenced.claim_text)).toBeDefined()
+      expect(chronology()?.textContent).toContain('선택한 변경이 현재 조회 결과에 없습니다.')
+    })
+    expect(selected()).toBeNull()
   })
 
   it('renders World synthesis/conflict graph from additive edges and structured Before/After diff cards', async () => {

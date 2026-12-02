@@ -312,7 +312,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const selectWorldEvent = (event: WorldMemoryChronicleEvent) => {
     setMemorySelection({
       claimId: event.currentClaimId,
-      dated: { key: event.key, sequence: event.seq, window: event.seq === null ? activeWin : null },
+      dated: { event, snapshot: event.seq === null ? diffData : null },
     })
   }
   const focusGraphClaim = useCallback((claimId: string) => {
@@ -349,7 +349,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const chronologyPane = html`
     <${WorldMemoryChronology}
       chronology=${chronology}
-      historyCoverage=${diffData?.historyCoverage}
+      diff=${diffData}
       window=${activeWin}
       onWindowChange=${setTimeWindow}
       status=${chronologyStatus}

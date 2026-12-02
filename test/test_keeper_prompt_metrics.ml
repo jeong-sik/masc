@@ -887,8 +887,8 @@ let test_provider_content_of_transmitted_handles_outside_context_carriers () =
 (* End-to-end projection attribution through [Keeper_run_prompt.assemble_request_context]
    -> [Keeper_context_assembly.split_outside_context] -> [Agent_core.Agent_turn.prepare_messages]
    -> [Keeper_context_assembly.split_request_context_presence] -> [provider_content_of_transmitted]
-   -> [build_ctx_segments]: verifies the exact live post-tool Outside_context-only
-   round, pre-tool dual-carrier round, and empty/whitespace-only round. *)
+   -> [build_ctx_segments]: verifies a post-tool Outside_context-only round, a
+   pre-tool dual-carrier round, and an empty/whitespace-only round. *)
 let test_split_outside_context_end_to_end_attribution () =
   let system =
     Masc.Keeper_turn_system.resend

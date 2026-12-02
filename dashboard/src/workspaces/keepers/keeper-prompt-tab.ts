@@ -1203,38 +1203,82 @@ function ProviderSystemPromptFallback({
   }
 }
 
-function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
+export function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
   const epoch = sessionEpoch.value
   const allowTokenRead = canUseSingleUserTokenRead(authSession.value)
 
+  const [trackedKeeper, setTrackedKeeper] = useState(keeperName)
   const [limit, setLimit] = useState<TurnLimit>(LIMIT_STEPS[0])
   const [prevLimit, setPrevLimit] = useState<TurnLimit | null>(null)
-
-  const indexObs = resourceCache.observe<PromptCaptureIndexPage>(indexKey(keeperName, limit)).value
-  const turnsObs = resourceCache.observe<TurnRecordsResponse>(turnRecordsKey(keeperName, limit)).value
-  const prevIndexObs =
-    prevLimit !== null
-      ? resourceCache.observe<PromptCaptureIndexPage>(indexKey(keeperName, prevLimit)).value
-      : null
-  const prevTurnsObs =
-    prevLimit !== null
-      ? resourceCache.observe<TurnRecordsResponse>(turnRecordsKey(keeperName, prevLimit)).value
-      : null
-
-  const effectiveIndexObs =
-    indexObs.kind === 'loading' && prevIndexObs !== null ? prevIndexObs : indexObs
-  const effectiveTurnsObs =
-    turnsObs.kind === 'loading' && prevTurnsObs !== null ? prevTurnsObs : turnsObs
-
   const [selectedTurnRef, setSelectedTurnRef] = useState<string | null>(null)
   const [compareBaseMode, setCompareBaseMode] = useState<'auto' | string>('auto')
   const [view, setView] = useState<View>('blocks')
   const [blockFilter, setBlockFilter] = useState<BlockFilter>('all')
 
+  const keeperMismatch = trackedKeeper !== keeperName
+  const activeLimit: TurnLimit = keeperMismatch ? LIMIT_STEPS[0] : limit
+  const activePrevLimit: TurnLimit | null = keeperMismatch ? null : prevLimit
+
   useEffect(() => {
+    if (trackedKeeper === keeperName) return
+    setTrackedKeeper(keeperName)
+    setLimit(LIMIT_STEPS[0])
+    setPrevLimit(null)
+    setSelectedTurnRef(null)
+    setCompareBaseMode('auto')
+    setView('blocks')
+    setBlockFilter('all')
+  }, [keeperName, trackedKeeper])
+
+  const rawIndexObs = resourceCache.observe<PromptCaptureIndexPage>(indexKey(keeperName, activeLimit)).value
+  const rawTurnsObs = resourceCache.observe<TurnRecordsResponse>(turnRecordsKey(keeperName, activeLimit)).value
+  const prevIndexObs =
+    activePrevLimit !== null
+      ? resourceCache.observe<PromptCaptureIndexPage>(indexKey(keeperName, activePrevLimit)).value
+      : null
+  const prevTurnsObs =
+    activePrevLimit !== null
+      ? resourceCache.observe<TurnRecordsResponse>(turnRecordsKey(keeperName, activePrevLimit)).value
+      : null
+
+  const indexExpandFailed =
+    activePrevLimit !== null && rawIndexObs.kind === 'failed' && prevIndexObs?.kind === 'value'
+  const turnsExpandFailed =
+    allowTokenRead && activePrevLimit !== null && rawTurnsObs.kind === 'failed' && prevTurnsObs?.kind === 'value'
+  const expandFailed = indexExpandFailed || turnsExpandFailed
+
+  const effectiveIndexObs =
+    activePrevLimit !== null
+    && prevIndexObs !== null
+    && (rawIndexObs.kind === 'loading' || (rawIndexObs.kind === 'failed' && prevIndexObs.kind === 'value'))
+      ? prevIndexObs
+      : rawIndexObs
+  const effectiveTurnsObs =
+    activePrevLimit !== null
+    && prevTurnsObs !== null
+    && (rawTurnsObs.kind === 'loading' || (rawTurnsObs.kind === 'failed' && prevTurnsObs.kind === 'value'))
+      ? prevTurnsObs
+      : rawTurnsObs
+
+  const indexSettled =
+    rawIndexObs.kind === 'value' || rawIndexObs.kind === 'absent' || rawIndexObs.kind === 'unreported'
+  const turnsSettled =
+    !allowTokenRead
+    || rawTurnsObs.kind === 'value'
+    || rawTurnsObs.kind === 'absent'
+    || rawTurnsObs.kind === 'unreported'
+
+  useEffect(() => {
+    if (prevLimit !== null && !keeperMismatch && indexSettled && turnsSettled) {
+      setPrevLimit(null)
+    }
+  }, [prevLimit, keeperMismatch, indexSettled, turnsSettled])
+
+  useEffect(() => {
+    if (keeperMismatch) return
     void loadIndex(keeperName, limit, 'mount')
     if (allowTokenRead) void loadTurnRecords(keeperName, limit, 'mount')
-  }, [keeperName, epoch, allowTokenRead, limit])
+  }, [keeperName, epoch, allowTokenRead, limit, keeperMismatch])
 
   const indexEntries = effectiveIndexObs.kind === 'value' ? effectiveIndexObs.data.entries : []
   const turnRows = allowTokenRead && effectiveTurnsObs.kind === 'value' ? effectiveTurnsObs.data.entries : []
@@ -1242,41 +1286,48 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
   const timeline = useMemo(() => buildTimeline(indexEntries, turnRows), [indexEntries, turnRows])
   const capturedTurns = useMemo(() => timeline.filter((t) => t.indexEntry !== null), [timeline])
 
-  const limitIdx = LIMIT_STEPS.indexOf(limit)
+  const limitIdx = LIMIT_STEPS.indexOf(activeLimit)
   const candidateNextLimit: TurnLimit | null =
     limitIdx >= 0 && limitIdx + 1 < LIMIT_STEPS.length ? LIMIT_STEPS[limitIdx + 1]! : null
   const isLoadingMore =
-    prevLimit !== null && (indexObs.kind === 'loading' || (allowTokenRead && turnsObs.kind === 'loading'))
-  const nextLimit: TurnLimit | null =
-    candidateNextLimit !== null && (indexEntries.length >= limit || turnRows.length >= limit)
+    activePrevLimit !== null && (rawIndexObs.kind === 'loading' || (allowTokenRead && rawTurnsObs.kind === 'loading'))
+  const nextLimit: TurnLimit | null = expandFailed
+    ? activeLimit
+    : candidateNextLimit !== null && (indexEntries.length >= activeLimit || turnRows.length >= activeLimit)
       ? candidateNextLimit
       : null
 
   const handleLoadMore = () => {
-    if (nextLimit === null || isLoadingMore) return
-    setPrevLimit(limit)
+    if (isLoadingMore || keeperMismatch) return
+    if (expandFailed) {
+      if (rawIndexObs.kind === 'failed') void loadIndex(keeperName, activeLimit, 'manual')
+      if (allowTokenRead && rawTurnsObs.kind === 'failed') void loadTurnRecords(keeperName, activeLimit, 'manual')
+      return
+    }
+    if (nextLimit === null) return
+    setPrevLimit(activeLimit)
     setLimit(nextLimit)
   }
 
   const activeTurn = useMemo(() => {
     if (timeline.length === 0) return null
-    if (selectedTurnRef !== null) {
+    if (!keeperMismatch && selectedTurnRef !== null) {
       const found = timeline.find((t) => t.turnRef === selectedTurnRef)
       if (found) return found
     }
     return capturedTurns[0] ?? timeline[0] ?? null
-  }, [timeline, capturedTurns, selectedTurnRef])
+  }, [timeline, capturedTurns, selectedTurnRef, keeperMismatch])
 
   const activeTurnRef = activeTurn?.turnRef ?? null
 
   const compareBaseRef = useMemo(() => {
     if (activeTurn === null || activeTurn.indexEntry === null) return null
-    if (compareBaseMode !== 'auto') {
+    if (!keeperMismatch && compareBaseMode !== 'auto') {
       const explicit = capturedTurns.find((t) => t.turnRef === compareBaseMode && t.turnRef !== activeTurn.turnRef)
       if (explicit) return explicit.turnRef
     }
     return activeTurn.prevCapturedRef
-  }, [activeTurn, compareBaseMode, capturedTurns])
+  }, [activeTurn, compareBaseMode, capturedTurns, keeperMismatch])
 
   const activeIndexDelta = useMemo(() => {
     if (!activeTurn?.indexEntry || !compareBaseRef) return null
@@ -1289,29 +1340,30 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
   const diffObs = resourceCache.observe<PromptDiff>(diffKey(keeperName, compareBaseRef ?? '', activeTurnRef ?? '')).value
 
   useEffect(() => {
-    if (activeTurn !== null && activeTurn.indexEntry !== null) {
+    if (!keeperMismatch && activeTurn !== null && activeTurn.indexEntry !== null) {
       void loadCapture(keeperName, activeTurn.turnRef, 'mount')
     }
-  }, [keeperName, activeTurn?.turnRef, activeTurn?.indexEntry !== null, epoch])
+  }, [keeperName, activeTurn?.turnRef, activeTurn?.indexEntry !== null, epoch, keeperMismatch])
 
   useEffect(() => {
-    if (activeTurnRef !== null) {
+    if (!keeperMismatch && activeTurnRef !== null) {
       void loadProviderInput(keeperName, activeTurnRef, 'mount')
     }
-  }, [keeperName, activeTurnRef, epoch])
+  }, [keeperName, activeTurnRef, epoch, keeperMismatch])
 
   useEffect(() => {
-    if (view === 'diff' && activeTurn?.indexEntry !== null && compareBaseRef !== null && activeTurnRef !== null) {
+    if (!keeperMismatch && view === 'diff' && activeTurn?.indexEntry !== null && compareBaseRef !== null && activeTurnRef !== null) {
       void loadDiff(keeperName, compareBaseRef, activeTurnRef, 'mount')
     }
-  }, [keeperName, view, compareBaseRef, activeTurnRef, activeTurn?.indexEntry !== null, epoch])
+  }, [keeperName, view, compareBaseRef, activeTurnRef, activeTurn?.indexEntry !== null, epoch, keeperMismatch])
 
   const capture = activeTurn?.indexEntry !== null && captureObs.kind === 'value' ? captureObs.data : null
 
   const handleRefresh = async () => {
+    if (keeperMismatch) return
     const [idx, turns] = await Promise.all([
-      loadIndex(keeperName, limit, 'manual'),
-      allowTokenRead ? loadTurnRecords(keeperName, limit, 'manual') : Promise.resolve(null),
+      loadIndex(keeperName, activeLimit, 'manual'),
+      allowTokenRead ? loadTurnRecords(keeperName, activeLimit, 'manual') : Promise.resolve(null),
     ])
     const idxEntries = idx.kind === 'value' ? idx.data.entries : []
     const turnEntries = allowTokenRead && turns !== null && turns.kind === 'value' ? turns.data.entries : []
@@ -1340,9 +1392,12 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
     timeline.length === 0
     && (effectiveIndexObs.kind === 'loading' || (allowTokenRead && effectiveTurnsObs.kind === 'loading'))
 
+  const showTurnsError =
+    allowTokenRead && rawTurnsObs.kind === 'failed' && prevTurnsObs?.kind !== 'value'
+
   const showNotCaptured =
     timeline.length === 0
-    && !(allowTokenRead && effectiveTurnsObs.kind === 'loading')
+    && !(allowTokenRead && (rawTurnsObs.kind === 'loading' || rawTurnsObs.kind === 'failed'))
     && (effectiveIndexObs.kind === 'absent'
       || (effectiveIndexObs.kind === 'value' && effectiveIndexObs.data.entries.length === 0))
 
@@ -1353,8 +1408,16 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
 
   const showUnreported =
     timeline.length === 0
-    && !(allowTokenRead && effectiveTurnsObs.kind === 'loading')
+    && !(allowTokenRead && (rawTurnsObs.kind === 'loading' || rawTurnsObs.kind === 'failed'))
     && effectiveIndexObs.kind === 'unreported'
+
+  const expandErrorMessages: string[] = []
+  if (indexExpandFailed && rawIndexObs.kind === 'failed') {
+    expandErrorMessages.push(`프롬프트 히스토리(${rawIndexObs.error.message})`)
+  }
+  if (turnsExpandFailed && rawTurnsObs.kind === 'failed') {
+    expandErrorMessages.push(`턴 기록(${rawTurnsObs.error.message})`)
+  }
 
   return html`
     <section class="kp-scroll-pane" data-keeper-tab="prompt" aria-label="Keeper 프롬프트">
@@ -1366,6 +1429,16 @@ function KeeperPromptView({ keeperName }: { readonly keeperName: string }) {
 
         ${isInitialLoading && html`<div class="kp-empty">턴 프롬프트 히스토리를 불러오는 중…</div>`}
         ${effectiveIndexObs.kind === 'failed' && html`<div class="ap-error" role="alert">프롬프트 히스토리를 읽지 못했어요: ${effectiveIndexObs.error.message}</div>`}
+        ${expandFailed && html`
+          <div class="ap-error" role="alert" data-testid="keeper-prompt-expand-error">
+            이전 턴(${activeLimit}턴)을 더 불러오지 못했어요: ${expandErrorMessages.join(' · ')}. 기존 ${activePrevLimit}턴 목록을 유지해요.
+          </div>
+        `}
+        ${showTurnsError && html`
+          <div class="ap-error" role="alert" data-testid="keeper-prompt-turns-error">
+            턴 기록(/turn-records)을 읽지 못했어요: ${rawTurnsObs.error.message}
+          </div>
+        `}
         ${showNotCaptured && html`
           <div class="kp-empty" data-testid="keeper-prompt-not-captured">
             ${notCapturedMessage}

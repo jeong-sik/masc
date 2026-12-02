@@ -3118,7 +3118,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           >
             ${copiedPreKey === preKey ? '복사됨' : '복사'}
           </button>
-          ${!isFolded && !isTreeView && isLong && html`
+          ${!isFolded && !isTreeView && sourceView === null && isLong && html`
             <button
               type="button"
               class="btn-ghost kp-toggle-btn"

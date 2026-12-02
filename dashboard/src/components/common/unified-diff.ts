@@ -1,7 +1,7 @@
 import { html } from 'htm/preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import type { CodeToken } from './code-highlighter'
 import { copyToClipboard } from './copyable-code'
+import { codeLineContent, useCodeTokens } from './use-code-tokens'
 import './rich-code-preview.css'
 
 export type UnifiedDiffLineKind = 'add' | 'del' | 'hunk' | 'ctx'
@@ -77,8 +77,6 @@ export function UnifiedDiffView(props: {
 }) {
   const [wrapped, setWrapped] = useState(false)
   const [copied, setCopied] = useState(false)
-  const [tokenRows, setTokenRows] = useState<readonly (readonly CodeToken[])[] | null>(null)
-  const [tokenClasses, setTokenClasses] = useState<((kind: CodeToken['kind']) => string | null) | null>(null)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   useEffect(() => {
@@ -97,24 +95,11 @@ export function UnifiedDiffView(props: {
     [allRows, truncated, props.maxLines],
   )
 
-  useEffect(() => {
-    if (props.inline || !props.language || !props.diffText) {
-      setTokenRows(null)
-      return undefined
-    }
-    let active = true
-    void import('./code-highlighter').then((mod) => {
-      if (!active) return
-      const parsed = mod.parseCodeLanguageTag(`diff:${props.language}`)
-      if (!parsed) return
-      const sliceText = rows.map((r) => r.text).join('\n')
-      setTokenRows(mod.tokenizeCodeLines(sliceText, parsed))
-      setTokenClasses(() => mod.tokenClassName)
-    })
-    return () => {
-      active = false
-    }
-  }, [props.diffText, props.inline, props.language, rows])
+  const shownText = useMemo(() => rows.map((r) => r.text).join('\n'), [rows])
+  const tokens = useCodeTokens(
+    shownText,
+    props.inline || !props.language || !props.diffText ? null : `diff:${props.language}`,
+  )
 
   if (!props.diffText) {
     return props.inline
@@ -176,19 +161,11 @@ export function UnifiedDiffView(props: {
         data-testid=${props.testId}
       >
         ${rows.map((row, idx) => {
-          const tokens = tokenRows?.[idx]
           return html`
             <span key=${idx} class="udiff-row" data-kind=${row.kind}>
               <span class="udiff-gutter udiff-gutter--old" aria-hidden="true">${row.oldLine ?? ''}</span>
               <span class="udiff-gutter udiff-gutter--new" aria-hidden="true">${row.newLine ?? ''}</span>
-              <span class="udiff-code">
-                ${tokens && tokenClasses
-                  ? tokens.map((tok, ti) => {
-                      const cls = tokenClasses(tok.kind)
-                      return cls ? html`<span key=${ti} class=${cls}>${tok.text}</span>` : tok.text
-                    })
-                  : row.text}
-              </span>
+              <span class="udiff-code">${codeLineContent(tokens, idx, row.text)}</span>
             </span>
           `
         })}

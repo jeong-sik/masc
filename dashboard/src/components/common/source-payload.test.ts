@@ -3,6 +3,7 @@ import { parseCodeLanguageTag } from './code-highlighter'
 import {
   PATH_LANGUAGE_EXTENSIONS,
   decodeSourcePayload,
+  editBody,
   languageTagOfPath,
   sourceBody,
   sourceLines,
@@ -45,7 +46,7 @@ describe('decodeSourcePayload', () => {
   })
 
   it('names the file by file_path before path', () => {
-    expect(decodeSourcePayload(json({ file_path: 'a.ml', path: 'b.ts', content: '' }))?.source.path).toBe('a.ml')
+    expect(decodeSourcePayload(json({ file_path: 'a.ml', path: 'b.ts', content: 'x' }))?.source.path).toBe('a.ml')
   })
 
   it('falls back to content when only one side of an edit is present', () => {
@@ -64,6 +65,7 @@ describe('decodeSourcePayload', () => {
     ['no path', json({ content: 'x' })],
     ['a non-string path', json({ path: 3, content: 'x' })],
     ['no text', json({ path: 'a.ml', bytes: 3 })],
+    ['empty content', json({ path: 'a.ml', content: '' })],
     ['non-string content', json({ path: 'a.ml', content: { lines: [] } })],
     ['an array', json([{ path: 'a.ml', content: 'x' }])],
     ['plain text', 'path: a.ml'],
@@ -99,5 +101,14 @@ describe('sourceBody', () => {
     expect(sourceLines(sourceBody('a\n\n'))).toEqual(['a', ''])
     expect(sourceLines(sourceBody(''))).toEqual([])
     expect(sourceLines(sourceBody('\n'))).toEqual([])
+  })
+})
+
+describe('editBody', () => {
+  it('keeps a newline at the end of an edit as an empty row', () => {
+    expect(sourceLines(editBody('x\r\n'))).toEqual(['x', ''])
+    expect(sourceLines(editBody('x'))).toEqual(['x'])
+    expect(sourceLines(editBody('\n'))).toEqual(['', ''])
+    expect(sourceLines(editBody(''))).toEqual([])
   })
 })

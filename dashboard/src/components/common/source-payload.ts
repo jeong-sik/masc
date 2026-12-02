@@ -69,7 +69,8 @@ export function decodeSourcePayload(raw: string): DecodedSourcePayload | null {
     }
   }
   const text = stringField(value, 'content')
-  if (text === null) return null
+  // An empty content has no rows to show; the payload keeps its content field.
+  if (text === null || text === '') return null
   return {
     source: { kind: 'file_text', path, firstLine: lineField(value, 'offset'), text },
     rest: without(value, ['content']),
@@ -113,6 +114,14 @@ export function languageTagOfPath(path: string): string | null {
 export function sourceBody(text: string): string {
   const normalized = text.replace(/\r\n/g, '\n')
   return normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized
+}
+
+/**
+ * An edit's text as the rows it shows: CRLF read as LF. It is a piece of a
+ * file, so a newline at its end is part of the change and stays an empty row.
+ */
+export function editBody(text: string): string {
+  return text.replace(/\r\n/g, '\n')
 }
 
 export function sourceLines(body: string): readonly string[] {

@@ -1,6 +1,7 @@
 import { html } from 'htm/preact'
 import { HighlightedCodeBlock } from './rich-code-preview'
 import {
+  editBody,
   languageTagOfPath,
   sourceBody,
   sourceLines,
@@ -37,8 +38,8 @@ function EditDiffBlock(props: {
   readonly newText: string
   readonly rawLang: string | null
 }) {
-  const oldBody = sourceBody(props.oldText)
-  const newBody = sourceBody(props.newText)
+  const oldBody = editBody(props.oldText)
+  const newBody = editBody(props.newText)
   const oldTokens = useCodeTokens(oldBody, props.rawLang)
   const newTokens = useCodeTokens(newBody, props.rawLang)
   return html`

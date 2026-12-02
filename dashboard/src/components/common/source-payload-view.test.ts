@@ -22,8 +22,8 @@ describe('SourcePayloadView', () => {
   it('shows an edit as removed rows then added rows, even when a line starts with the diff markers', async () => {
     const { container } = renderPayload({
       file_path: 'q.sql',
-      old_string: '-- old note\nselect 1\n',
-      new_string: '++ kept\n--- rule\nselect 2\n',
+      old_string: '-- old note\nselect 1',
+      new_string: '++ kept\n--- rule\nselect 2',
     })
     expect(rows(container).map((row) => [row.dataset['kind'], row.querySelector('.udiff-code')?.textContent]))
       .toEqual([
@@ -48,6 +48,26 @@ describe('SourcePayloadView', () => {
     })
     await waitFor(() => {
       expect(rows(container)[1]?.querySelector('.tok-cmt')?.textContent).toBe('   two *)')
+    })
+  })
+
+  it('shows a newline the edit adds or removes as an empty row', () => {
+    const { container } = renderPayload({ file_path: 'a.ml', old_string: 'x\n', new_string: 'x' })
+    expect(rows(container).map((row) => [row.dataset['kind'], row.querySelector('.udiff-code')?.textContent]))
+      .toEqual([['del', 'x'], ['del', ''], ['add', 'x']])
+  })
+
+  it('never draws the previous text with its tokens after the payload changes', async () => {
+    const first = decodeSourcePayload(JSON.stringify({ path: 'a.ml', content: 'let a = 1' }))!
+    const second = decodeSourcePayload(JSON.stringify({ path: 'b.sql', content: 'select 2' }))!
+    const view = render(html`<${SourcePayloadView} payload=${first} />`)
+    await waitFor(() => {
+      expect(view.container.querySelector('.tok-kw')?.textContent).toBe('let')
+    })
+    view.rerender(html`<${SourcePayloadView} payload=${second} />`)
+    expect(view.container.querySelector('.rich-code-line')?.textContent).toBe('select 2')
+    await waitFor(() => {
+      expect(view.container.querySelector('.tok-kw')?.textContent).toBe('select')
     })
   })
 

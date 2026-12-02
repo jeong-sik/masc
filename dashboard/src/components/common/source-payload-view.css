@@ -11,13 +11,13 @@
   gap: var(--sp-1);
 }
 
+/* A field wraps rather than clips: a long path or error is read in full. */
 .source-payload-field {
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line-1);
   background: var(--bg-2);
   color: var(--fg-2);

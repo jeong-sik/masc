@@ -25,9 +25,9 @@ import { render } from 'preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { ChatPreviewModal } from '../primitives/chat-preview-modal'
 import { AlphaTexScoreView, resolveCssColorToRgba } from './alphatab-score'
-import type { CodeToken } from './code-highlighter'
 import { copyToClipboard } from './copyable-code'
 import { StructuredChartView, parseChartFenceJson } from './structured-chart'
+import { codeLineContent, useCodeTokens } from './use-code-tokens'
 import './rich-code-preview.css'
 
 export type RichCodeKind = 'diagram' | 'alphatex' | 'chart'
@@ -507,27 +507,10 @@ export function HighlightedCodeBlock({
   const bytes = useMemo(() => codeEncoder.encode(source).length, [source])
   const foldable = plainLines.length > CODE_FOLD_LINES || bytes > CODE_FOLD_BYTES
   const [expanded, setExpanded] = useState(false)
-  const [tokenRows, setTokenRows] = useState<readonly (readonly CodeToken[])[] | null>(null)
-  const [tokenClasses, setTokenClasses] = useState<((kind: CodeToken['kind']) => string | null) | null>(null)
+  const tokens = useCodeTokens(normalized, rawLang === '' ? null : rawLang)
   const [wrapped, setWrapped] = useState(false)
   const [copied, setCopied] = useState(false)
   const isDiff = rawLang === 'diff' || rawLang === 'patch' || rawLang.startsWith('diff:')
-
-  useEffect(() => {
-    let active = true
-    setTokenRows(null)
-    if (!rawLang) return undefined
-    void import('./code-highlighter').then((mod) => {
-      if (!active) return
-      const parsed = mod.parseCodeLanguageTag(rawLang)
-      if (!parsed) return
-      setTokenRows(mod.tokenizeCodeLines(normalized, parsed))
-      setTokenClasses(() => mod.tokenClassName)
-    })
-    return () => {
-      active = false
-    }
-  }, [normalized, rawLang])
 
   const badge = rawLang ? rawLang.toUpperCase() : 'CODE'
 
@@ -577,21 +560,11 @@ export function HighlightedCodeBlock({
       </div>
       <pre class="rich-code-pre mono"><code>${plainLines.map((line, idx) => {
         const diffKind = classifyDiffLineRow(line, isDiff)
-        const tokens = tokenRows?.[idx]
         const cls = diffKind ? `rich-code-row is-diff-${diffKind}` : 'rich-code-row'
         return html`
           <span key=${idx} class=${cls}>
             <span class="rich-code-gutter" aria-hidden="true">${firstLine === null ? '' : idx + firstLine}</span>
-            <span class="rich-code-line">
-              ${tokens && tokenClasses
-                ? tokens.map((tok, ti) => {
-                    const tokCls = tokenClasses(tok.kind)
-                    return tokCls
-                      ? html`<span key=${ti} class=${tokCls}>${tok.text}</span>`
-                      : tok.text
-                  })
-                : (line || ' ')}
-            </span>
+            <span class="rich-code-line">${tokens === null ? (line || ' ') : codeLineContent(tokens, idx, line)}</span>
           </span>
         `
       })}</code></pre>

@@ -22,7 +22,7 @@ import { isAdminLockedForSession } from '../../routes/router'
 import { markViewSynced } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedValue, resourceCache } from '../../core/resource-cache'
-import { timeWindow, type TimeWindow } from '../../core/time-window'
+import { setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
 import { apiGet, apiGetV2, apiMutate } from '../../core/transport'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -42,6 +42,9 @@ import {
 } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
+import { WorldMemoryCategoryExplorer } from './world-memory-category-explorer'
+import { WorldMemoryChronology } from './world-memory-chronology'
+import { buildWorldMemoryChronology } from './world-memory-chronology-model'
 import { WorldMemoryKeeperComparison } from './world-memory-keeper-comparison'
 import { indexWorldMemoryParticipation } from './world-memory-participation'
 import {
@@ -292,6 +295,22 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     }
     setFocusClaimReq((current) => ({ rawId: claimId, seq: (current?.seq ?? 0) + 1 }))
   }, [graphProjection])
+  const chronology = useMemo(
+    () => diffData ? buildWorldMemoryChronology(diffData, world?.claims ?? []) : null,
+    [diffData, world?.claims],
+  )
+  const chronologyStatus = diffObs.kind === 'value' ? 'ready'
+    : diffObs.kind === 'failed' ? 'failed'
+      : diffObs.kind === 'absent' || diffObs.kind === 'unreported' ? 'unavailable' : 'loading'
+  const chronologyPane = html`
+    <${WorldMemoryChronology}
+      chronology=${chronology}
+      window=${activeWin}
+      onWindowChange=${setTimeWindow}
+      status=${chronologyStatus}
+      onOpenClaim=${openGraphClaim}
+    />
+  `
 
   const claimColumns = useMemo<readonly DataTableColumn<WorldClaimRow>[]>(() => [
     {
@@ -516,6 +535,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       ${worldGraphLayout && worldBundles && worldParticipation && html`
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
+          chronologyPane=${chronologyPane}
+          categoryPane=${world && html`
+            <${WorldMemoryCategoryExplorer} claims=${world.claims} categories=${worldCategories} onOpenClaim=${openGraphClaim} />
+          `}
           scopeControls=${html`
             <${WorldMemoryScopePanel}
               scope=${graphScope}
@@ -548,6 +571,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           testIdPrefix="world-mg"
         />
       `}
+      ${!worldGraphLayout && chronologyPane}
 
       ${(world || diffData) && html`
         <div class="ov-kpis">

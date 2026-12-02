@@ -1,0 +1,94 @@
+.wm-categories {
+  display: grid;
+  grid-template-columns: minmax(12rem, 1fr) minmax(0, 2.15fr);
+  gap: clamp(1rem, 3cqi, 2.9rem);
+  padding: clamp(1rem, 3.5cqi, 2.8rem);
+  border: 1px solid var(--atlas-rule, var(--line-1));
+  border-radius: var(--r-md, 10px);
+  background: var(--atlas-surface, var(--bg-1));
+}
+
+.wm-categories-list {
+  display: grid;
+  align-content: start;
+  gap: 0.4rem;
+}
+
+.wm-categories-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.35rem 0.6rem;
+  padding: 0.52rem 0.72rem;
+  text-align: start;
+  cursor: pointer;
+  color: var(--fg-1);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm, 8px);
+}
+
+.wm-categories-choice:hover,
+.wm-categories-choice[aria-pressed='true'] {
+  border-color: var(--atlas-rule, var(--line-1));
+  background: var(--atlas-elevated, var(--bg-2));
+}
+
+.wm-categories-bar {
+  grid-column: 1 / -1;
+  height: 2px;
+  background: var(--atlas-rule, var(--line-1));
+}
+
+.wm-categories-bar::before {
+  display: block;
+  width: var(--wm-share);
+  height: 100%;
+  background: var(--territory, var(--info-fg));
+  content: '';
+}
+
+.wm-categories-records { min-width: 0; }
+.wm-categories-records header, .wm-categories-pager {
+  display: flex;
+  gap: 0.62rem;
+  align-items: baseline;
+  color: var(--fg-2);
+}
+.wm-categories-records h4 {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: clamp(1.32rem, 2.7cqi, 2rem);
+  letter-spacing: -0.04em;
+}
+.wm-categories-records ul {
+  list-style: none;
+  padding: 0;
+  margin: 0.85rem 0;
+  border-block-start: 1px solid var(--atlas-rule, var(--line-1));
+}
+.wm-categories-records li { border-block-end: 1px solid var(--atlas-rule, var(--line-1)); }
+.wm-categories-records li button {
+  display: flex;
+  width: 100%;
+  justify-content: space-between;
+  gap: 0.6rem;
+  align-items: center;
+  text-align: start;
+  padding: 0.68rem 0.48rem;
+  color: var(--fg-1);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.wm-categories-records li button:hover { background: var(--atlas-elevated, var(--bg-2)); }
+.wm-categories-records li button span:last-child { color: var(--atlas-blue, var(--info-fg)); }
+.wm-categories-pager > span { margin-inline-end: auto; }
+.wm-categories-pager [aria-disabled='true'] { opacity: 0.55; cursor: default; }
+
+@container (max-width: 620px) {
+  .wm-categories { grid-template-columns: minmax(0, 1fr); }
+  .wm-categories-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr));
+  }
+}

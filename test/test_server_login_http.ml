@@ -4009,7 +4009,7 @@ let a_member_reads_what_the_installation_shares () =
         (* The member's path, and the one the installation is asked. *)
         let relayed =
           [ ( "/api/v1/dashboard/board?hearth=open&limit=5&agent=someone&exclude_system=true&signal_only=true"
-            , "/api/v1/shared/board/posts?hearth=open&limit=5&exclude_system=true" )
+            , "/api/v1/shared/board/posts?hearth=open&limit=5&exclude_system=true&signal_only=true" )
           ; ( "/api/v1/board/p-1?comment_offset=2&voter=someone"
             , "/api/v1/shared/board/posts/p-1?comment_offset=2" )
           ; "/api/v1/board/hearths", "/api/v1/shared/board/hearths"

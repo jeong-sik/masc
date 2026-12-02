@@ -309,6 +309,12 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     return rosterItems[0] ?? null
   }, [rosterItems, props.entityId, localSelectedName])
 
+  const rosterReadError = roster.kind === 'failed'
+    ? roster.error.message
+    : roster.kind === 'absent' || roster.kind === 'unreported'
+      ? roster.reason ?? 'Keeper 목록을 조회할 수 없습니다.'
+      : roster.kind === 'value' ? roster.refreshError?.message : undefined
+
   const handleSelectKeeper = useCallback(
     (name: string) => {
       setLocalSelectedName(name)
@@ -420,11 +426,23 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
         ${!activeKeeper
           ? html`
               <div class="kp-scroll-pane">
-                <div class="kp-empty">
-                  ${roster.kind === 'loading'
-                    ? 'Keeper 목록 불러오는 중…'
-                    : '표시할 Keeper를 선택하거나 "+ Create Keeper"로 새로 만드세요.'}
-                </div>
+                ${rosterReadError !== undefined
+                  ? html`
+                      <div class="ap-error" role="alert">
+                        ${rosterReadError}
+                      </div>
+                      <button type="button" class="btn-ghost" onClick=${() => void refreshRoster('manual')}>목록 다시 불러오기</button>
+                    `
+                  : html`
+                      <div class="kp-empty" role="status">
+                        ${roster.kind === 'loading'
+                          ? 'Keeper 목록 불러오는 중…'
+                          : props.entityId
+                            ? `Keeper 목록에서 ${props.entityId}를 찾을 수 없습니다.`
+                            : '표시할 Keeper를 선택하거나 "+ Create Keeper"로 새로 만드세요.'}
+                      </div>
+                    `}
+                ${props.entityId && html`<a class="btn-ghost" href="#/keepers">목록으로 돌아가기</a>`}
               </div>
             `
           : html`

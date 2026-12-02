@@ -579,6 +579,29 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     )).toBe(false)
   })
 
+  it('retries the personal list from a named detail and opens the creation dialog there if the keeper is absent', async () => {
+    authSession.value = makeMaSession('worker')
+    let unavailable = true
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/v1/auth/keepers') {
+        return unavailable ? jsonResponse({ error: { message: 'offline' } }, 503) : jsonResponse({ keepers: [] })
+      }
+      return jsonResponse(SAMPLE_PROVIDER_ACCOUNTS)
+    }))
+    const view = render(html`<${KeepersWorkspace} subroute="detail" entityId="missing" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const stage = view.container.querySelector<HTMLElement>('.kp-stage')!
+    await waitFor(() => expect(stage.querySelector('[role="alert"]')).not.toBeNull())
+    expect(view.queryByTestId('ma-keeper-not-found')).toBeNull()
+
+    unavailable = false
+    fireEvent.click(view.getByRole('button', { name: '목록 다시 불러오기' }))
+    const missing = await view.findByTestId('ma-keeper-not-found')
+    fireEvent.click(missing.querySelector<HTMLButtonElement>('.btn-primary')!)
+    const dialog = view.getByRole('dialog', { name: '새 개인 Keeper 생성' })
+    expect(dialog.closest('.kp-roster')).toBeNull()
+    expect(dialog.contains(view.getByLabelText('개인 Keeper 이름'))).toBe(true)
+  })
+
   it('keeps SU-only tabs (memory, portrait-candle, work-sandbox, config) honest in MA Admin and rejects malformed payloads without silent fallback', async () => {
     authSession.value = makeMaSession('admin')
     const seenUrls: string[] = []

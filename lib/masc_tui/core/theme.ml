@@ -484,19 +484,19 @@ let down_tone_ai_stops = (0x9F92C8, 0xB89DD9, 0xDBC8EA)
 let builtin_palette =
   let open Palette in
   function
-  (* Preset 1: Midnight — Linear Dark x Obsidian Slate (v2.5 verified WCAG 2.1 AA) *)
+  (* Midnight uses a cool slate surface ramp. *)
   | Midnight ->
       {
-        surface_0 = 0x0B0E14;
-        surface_1 = 0x11161F;
-        surface_2 = 0x18202C;
-        border_subtle = 0x232D3D;
-        border_inactive = 0x323F54;
-        border_focused = 0x58A6FF;
+        surface_0 = 0x0B121A;
+        surface_1 = 0x131B26;
+        surface_2 = 0x192431;
+        border_subtle = 0x2E3843;
+        border_inactive = 0x414D5B;
+        border_focused = 0x66ABE5;
         text_bright = 0xF3F6FA;
         text_primary = 0xDCE3EC;
-        text_secondary = 0xA4B5C9;
-        text_muted = 0x8698AE;
+        text_secondary = 0xBFC9D3;
+        text_muted = 0x97A3AF;
         status_ok = 0x34D399;
         status_active = 0x60B5FF;
         status_attention = 0xFBBF24;
@@ -536,19 +536,19 @@ let builtin_palette =
         warm_stops = (0xB86BFF, 0xFF55CC, 0xFFB3E6);
         ai_stops = (0xB86BFF, 0xD28EFF, 0xF2D4FF);
       }
-  (* Preset 3: Paper_light — Daylight Editorial (v2.5 verified WCAG 2.1 AA) *)
+  (* Paper Light uses warm canvas and raised ivory surfaces. *)
   | Paper_light ->
       {
-        surface_0 = 0xF7F8FA;
-        surface_1 = 0xFFFFFF;
-        surface_2 = 0xECEFF5;
-        border_subtle = 0xDDE3EC;
-        border_inactive = 0xBCC6D6;
+        surface_0 = 0xFAF8F3;
+        surface_1 = 0xFEFCFA;
+        surface_2 = 0xF1EDE7;
+        border_subtle = 0xCECAC3;
+        border_inactive = 0xB6B0A9;
         border_focused = 0x0369A1;
-        text_bright = 0x0B1220;
-        text_primary = 0x1E293B;
-        text_secondary = 0x435064;
-        text_muted = 0x556275;
+        text_bright = 0x191511;
+        text_primary = 0x2B2723;
+        text_secondary = 0x3B3732;
+        text_muted = 0x524E49;
         status_ok = 0x0F7645;
         status_active = 0x0369A1;
         status_attention = 0xA15206;
@@ -557,7 +557,7 @@ let builtin_palette =
         status_historical = 0x556275;
         accent = 0x0369A1;
         selection_bg = 0xE2ECF9;
-        selection_fg = 0x0B1220;
+        selection_fg = 0x191511;
         cool_stops = (0x075985, 0x0369A1, 0x0284C7);
         warm_stops = (0x6D28D9, 0xA21CAF, 0xBE123C);
         ai_stops = (0x5B21B6, 0x7C3AED, 0x9333EA);

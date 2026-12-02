@@ -1,4 +1,4 @@
-# Midnight — Linear Dark x Obsidian Slate (v2.5 verified WCAG 2.1 AA)
+# Midnight — cool slate and brighter secondary ink
 #
 # masc-tui theme palette. One file per preset; the file name must match
 # the preset name. Copy this directory to <base-path>/.masc/config/themes/
@@ -6,16 +6,16 @@
 # color; an unknown key or a bad hex makes the whole file fall back.
 # Contrast floors (standard) stay in lib/masc_tui/core/theme.ml; this file
 # only carries colors. Colors are "#RRGGBB" hex.
-surface_0 = "#0B0E14"
-surface_1 = "#11161F"
-surface_2 = "#18202C"
-border_subtle = "#232D3D"
-border_inactive = "#323F54"
-border_focused = "#58A6FF"
+surface_0 = "#0B121A"
+surface_1 = "#131B26"
+surface_2 = "#192431"
+border_subtle = "#2E3843"
+border_inactive = "#414D5B"
+border_focused = "#66ABE5"
 text_bright = "#F3F6FA"
 text_primary = "#DCE3EC"
-text_secondary = "#A4B5C9"
-text_muted = "#8698AE"
+text_secondary = "#BFC9D3"
+text_muted = "#97A3AF"
 status_ok = "#34D399"
 status_active = "#60B5FF"
 status_attention = "#FBBF24"

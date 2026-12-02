@@ -577,11 +577,11 @@ let test_input_decoder () =
 
 (* ---- (e) Every preset keeps its own text floors (Theme.text_floors) and >= 4.5:1 for status, accent and gradients across ALL 4 surfaces ---- *)
 let test_theme_contrast () =
-  (* v2.5 Midnight calm-selection and exact token invariants *)
+  (* Midnight calm selection and palette anchors *)
   let mid = Theme.of_preset Theme.Midnight in
   Alcotest.(check int) "Midnight calm selection_bg (#1D2C42, not #1D4ED8)"
     0x1D2C42 mid.selection_bg;
-  Alcotest.(check int) "Midnight border_subtle (#232D3D)" 0x232D3D mid.border_subtle;
+  Alcotest.(check int) "Midnight slate border" 0x2E3843 mid.border_subtle;
   Alcotest.(check int) "Midnight text_bright (#F3F6FA)" 0xF3F6FA mid.text_bright;
   Alcotest.(check int) "Midnight status_ai Violet (#C084FC)" 0xC084FC mid.status_ai;
   (* Floors became per-preset data; the original four keep the values they had,

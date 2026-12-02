@@ -632,6 +632,8 @@ val is_keeper_lifecycle_surface : t -> bool
     or sidebar focus is active and the operator is on [4 Keepers] (where bare
     [W]/[D] lifecycle hotkeys apply). *)
 
+val wardrobe_target : keeper:string -> t -> Wire_wardrobe.target option
+
 val selected_keeper_name : t -> string option
 (** Selected keeper name on [4 Keepers]: prefers the loaded roster summary and
     falls back to [fleet.selected_keeper] during cold-start jumps before the

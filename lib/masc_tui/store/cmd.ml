@@ -38,6 +38,7 @@ type get_request =
   | Get_asks of { keeper : string option; include_resolved : bool }
   | Get_tool_approvals
   | Get_gate_pending
+  | Get_keeper_items of { target : Wire_wardrobe.target; generation : int }
   | Get_candle_ledger of { limit : int option }
   | Get_board_feed of {
       sort_by : string;
@@ -770,6 +771,7 @@ let get_request_path = function
       Wire_work.keeper_asks_path ?keeper ~include_resolved ()
   | Get_tool_approvals -> Wire_work.keeper_tool_approvals_path
   | Get_gate_pending -> Wire_work.gate_path
+  | Get_keeper_items { target; _ } -> Wire_wardrobe.path target
   | Get_candle_ledger { limit } -> Wire_work.candle_ledger_path ?limit ()
   | Get_board_feed { sort_by; hearth; signal_only; limit; offset } ->
       Wire_knowledge.board_list_path ~sort_by ?hearth ~signal_only ?limit
@@ -1611,6 +1613,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_chat_history _
   | Get_planning
   | Get_verifications _
+  | Get_keeper_items _
   | Get_candle_ledger _
   | Get_board_feed _
   | Get_board_thread _

@@ -3487,7 +3487,13 @@ def journey(binary, base_path, port, timeout, resume=False):
                 return ended
     chosen = workspace_check(binary, base)['base_path']
     if chosen != base:
-        return journey(binary, chosen, port, timeout)
+        selected = onboarding_status(binary, chosen)
+        if needs_initialization(selected):
+            return journey(binary, chosen, port, timeout)
+        ended = journey_ends_at(binary, selected, port)
+        if ended is not None:
+            return ended
+    base = chosen
     port = workspace_port(binary, base, port)
     port = select_setup_server(binary, base, port)
     if port is None:

@@ -67,6 +67,21 @@ function expectAudible(samples: readonly number[]): void {
 }
 
 describe('parseSmfBytes playback', () => {
+  it('keeps a cross-track release, neutral bend, fractional tempo and final rest on the MIDI clock', () => {
+    const track = (events: number[]) => [77, 84, 114, 107, 0, 0, 0, events.length, ...events]
+    const bytes = Uint8Array.from([
+      77, 84, 104, 100, 0, 0, 0, 6, 0, 1, 0, 2, 0, 96,
+      ...track([0, 0xff, 0x51, 3, 7, 0xa1, 0x21, 0, 0xe0, 0, 64, 0, 0x90, 69, 88, 0, 0xff, 47, 0]),
+      ...track([120, 0x80, 69, 31, 32, 0xff, 47, 0]),
+    ])
+    const { events } = parseSmfBytes(alphaTab, bytes).midiFile
+    const offs = events.filter((e): e is alphaTab.midi.NoteOffEvent => e instanceof alphaTab.midi.NoteOffEvent)
+    expect(offs.map(e => [e.tick, e.noteVelocity])).toEqual([[120, 31]])
+    expect(events.find(e => e instanceof alphaTab.midi.PitchBendEvent)?.value).toBe(8192)
+    expect(events.find(e => e instanceof alphaTab.midi.TempoChangeEvent)?.microSecondsPerQuarterNote).toBe(500001)
+    expect(events.at(-1)?.tick).toBe(152)
+  })
+
   it('is audible when the file names no instrument', () => {
     expectAudible(render(smf(0, 69)))
   })

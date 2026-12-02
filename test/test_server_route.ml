@@ -730,6 +730,59 @@ let test_world_export_authority_and_documents () =
     (List.mem ("cache-control", "no-store") failed.headers)
 ;;
 
+(* The immutable executable and browser assets are a single installation.
+   Public ES module requests carry no bearer header; private documents and
+   commands require Admin under unified Multi_account RBAC. *)
+let test_music_studio_routes () =
+  with_authentication @@ fun ~base_path ~fx ~clock:_ ->
+  let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  let bad = [ "authorization", "Bearer invalid-studio-token" ] in
+  let bin = Filename.concat base_path "bin" in
+  Unix.mkdir bin 0o700;
+  let previous = Sys.getenv_opt "PATH" in
+  Fun.protect ~finally:(fun () ->
+    match previous with None -> Unix.unsetenv "PATH" | Some path -> Unix.putenv "PATH" path)
+  @@ fun () ->
+  Unix.putenv "PATH" bin;
+  let router = Server_routes_http_routes_music.add_routes (Router.create ()) in
+  let capabilities = "/api/v1/music/capabilities" and command = "/api/v1/music/command" in
+  List.iter (fun (method_, path) ->
+    check int "missing credential" 401 (dispatch ~method_ router path).status;
+    check int "invalid credential" 401 (dispatch ~method_ ~headers:bad router path).status;
+    check int "worker cannot access operator songs" 403 (dispatch ~method_ ~headers:worker router path).status)
+    [ "GET", capabilities; "POST", command ];
+  let caps () =
+    let response = dispatch ~headers:admin router capabilities in
+    check int "operator can inspect capability" 200 response.status;
+    check bool "capabilities are uncached" true (List.mem ("cache-control", "no-store") response.headers);
+    Yojson.Safe.from_string response.body in
+  let open Yojson.Safe.Util in
+  check bool "uninstalled" false (caps () |> member "installed" |> to_bool);
+  check int "missing companion refuses command" 503
+    (dispatch ~method_:"POST" ~headers:admin router command).status;
+  let revision = String.make 64 'a' in
+  let dir = Filename.concat base_path revision in
+  let web = Filename.concat dir "studio-web" in
+  Unix.mkdir dir 0o700; Unix.mkdir web 0o700;
+  let write path data = Out_channel.with_open_bin path (fun ch -> output_string ch data) in
+  let executable path = write path ""; Unix.chmod path 0o700 in
+  let viewer = Filename.concat dir "viewer.mjs" in
+  executable viewer; Unix.symlink viewer (Filename.concat bin "masc-alphatex");
+  executable (Filename.concat bin "node");
+  write (Filename.concat dir "studio-command.mjs") "";
+  List.iter (fun name -> write (Filename.concat web name) name) [ "studio.mjs"; "piano-roll.mjs"; "studio.css" ];
+  let available = caps () in
+  check bool "complete bundle installed" true (available |> member "installed" |> to_bool);
+  check string "module revision" revision (available |> member "revision" |> to_string);
+  let asset rev name = dispatch router ("/api/v1/music/assets/" ^ rev ^ "/" ^ name) in
+  let css = asset revision "studio.css" in
+  check int "public immutable asset" 200 css.status;
+  check string "serves only bundled bytes" "studio.css" css.body;
+  check int "old module import cannot mix revisions" 404 (asset (String.make 64 'b') "studio.css").status;
+  check int "private command module has no asset route" 404 (asset revision "studio-command.mjs").status
+;;
+
 (* The status each kind answers with no credential, a Player credential, a
    Worker PAT, and an Admin session. Both routers must agree, and these are
    what they agree on under unified Multi_account RBAC. *)
@@ -1110,6 +1163,8 @@ let () =
             test_memprof_numeric_routes_preserve_operator_read_authority
         ; test_case "numeric memprof wire and selective stacks" `Quick test_memprof_counter_wire_and_selective_stacks
         ; test_case "numeric memprof query and identity refusals" `Quick test_memprof_query_identity_refusals
+        ; test_case "music routes protect songs and serve versioned assets" `Quick
+            test_music_studio_routes
         ; test_case "world export requires Admin and preserves full documents" `Quick
             test_world_export_authority_and_documents
         ] )

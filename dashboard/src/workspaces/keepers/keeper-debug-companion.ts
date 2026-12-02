@@ -63,6 +63,13 @@ import type {
 } from './types'
 import type { PromptCapture, PromptCaptureIndexEntry } from './prompt-capture-wire'
 import type { ProviderInputSnapshot } from '../../api/dashboard-provider-input'
+import {
+  buildTurnCacheHitSeries,
+  computeTurnCacheHit,
+  formatTurnCacheHitChipLabel,
+  formatTurnCacheHitTooltip,
+  turnCacheHitPillTone,
+} from './turn-cache-hit'
 
 export type PromptCacheSegments = {
   readonly cacheHitPct: number | null
@@ -152,16 +159,27 @@ const CONTEXT_SERIES: readonly UPlotSeriesSpec[] = [
   { label: 'Context %', colorToken: '--brass-1', width: 2, fillAlpha: 0.16, unit: '%' },
 ]
 
+const CACHE_HIT_SERIES: readonly UPlotSeriesSpec[] = [
+  { label: 'Cache Hit %', colorToken: '--ok-fg', width: 2, fillAlpha: 0.14, unit: '%' },
+]
+
+export interface DebugCompanionFocusTurn {
+  readonly turnRef: string
+  readonly tab?: DebugCompanionTab
+  readonly seq: number
+}
+
 export interface KeeperDebugCompanionProps {
   readonly keeperName: string
   readonly onClose: () => void
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onMutated?: () => void
+  readonly focusTurn?: DebugCompanionFocusTurn | null
 }
 
 export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
   const { keeperName } = props
-  const [tab, setTab] = useState<DebugCompanionTab>('trace')
+  const [tab, setTab] = useState<DebugCompanionTab>(() => props.focusTurn?.tab ?? 'trace')
 
   // Trace state
   const [turns, setTurns] = useState<TurnRecordsResponse | null>(null)
@@ -172,7 +190,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
   // Context state — `selectedTurnRef` holds explicit user selection only (`null` follows latest).
   const [promptIndex, setPromptIndex] = useState<readonly PromptCaptureIndexEntry[]>([])
-  const [selectedTurnRef, setSelectedTurnRef] = useState<string | null>(null)
+  const [selectedTurnRef, setSelectedTurnRef] = useState<string | null>(() => props.focusTurn?.turnRef ?? null)
   const [lastPrompt, setLastPrompt] = useState<{ readonly turnRef: string; readonly value: PromptCapture } | null>(null)
   const [providerInput, setProviderInput] = useState<{ readonly turnRef: string; readonly value: ProviderInputSnapshot } | null>(null)
   const [checkpoints, setCheckpoints] = useState<CheckpointInventoryData | null>(null)
@@ -222,7 +240,10 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
     }
   }, [])
 
+  const prevKeeperRef = useRef(keeperName)
   useEffect(() => {
+    if (prevKeeperRef.current === keeperName) return
+    prevKeeperRef.current = keeperName
     traceSeqRef.current += 1
     contextSeqRef.current += 1
     turnArtifactSeqRef.current += 1
@@ -415,6 +436,29 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
     void loadTurnArtifacts(turnRef, hasCapture, artifactSeq, startEpoch)
   }, [loadTurnArtifacts, promptIndex])
 
+  const appliedFocusSeqRef = useRef(props.focusTurn?.seq ?? 0)
+  useEffect(() => {
+    const req = props.focusTurn
+    if (!req || req.seq === appliedFocusSeqRef.current) return
+    appliedFocusSeqRef.current = req.seq
+    const targetTab = req.tab ?? 'context'
+    selectedTurnRefRef.current = req.turnRef
+    setSelectedTurnRef(req.turnRef)
+    if (tab === targetTab) {
+      if (targetTab === 'context') {
+        const hasTurnRecord = turns?.entries.some((e) => e.record.turn_ref === req.turnRef) ?? false
+        const needsContextReload = !hasTurnRecord || (canAdminDebug && promptIndex.length === 0)
+        if (needsContextReload) {
+          if (canTokenReadDebug || canAdminDebug) void loadContext()
+        } else if (canAdminDebug) {
+          handleSelectTurn(req.turnRef)
+        }
+      }
+    } else {
+      setTab(targetTab)
+    }
+  }, [props.focusTurn, tab, turns, promptIndex.length, canTokenReadDebug, canAdminDebug, loadContext, handleSelectTurn])
+
   const loadMemory = useCallback(async () => {
     const cur = authSession.peek()
     if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
@@ -465,6 +509,10 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
   }, [keeperName])
 
   useEffect(() => {
+    if (!canTokenReadDebug && !canAdminDebug) {
+      selectedTurnRefRef.current = null
+      setSelectedTurnRef(null)
+    }
     if (!canTokenReadDebug) {
       traceSeqRef.current += 1
       contextSeqRef.current += 1
@@ -476,8 +524,6 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       contextSeqRef.current += 1
       turnArtifactSeqRef.current += 1
       memorySeqRef.current += 1
-      selectedTurnRefRef.current = null
-      setSelectedTurnRef(null)
       setToolCalls(null)
       setRawTraces([])
       setRawTracePage(null)
@@ -491,6 +537,8 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       setMemError(null)
       setMemActStatus(null)
     }
+    if (tab !== 'trace') traceSeqRef.current += 1
+    if (tab !== 'context') contextSeqRef.current += 1
     if (!isSingleUser) return
     if (tab === 'trace' && (canTokenReadDebug || canAdminDebug)) void loadTrace()
     else if (tab === 'context' && (canTokenReadDebug || canAdminDebug)) void loadContext()
@@ -519,6 +567,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
   )
 
   const ctxChart = useMemo(() => buildContextFillSeries(turnRecords), [turnRecords])
+  const cacheHitChart = useMemo(() => buildTurnCacheHitSeries(turnRecords), [turnRecords])
   const selectableTurns = useMemo(() => {
     const map = new Map<string, { readonly turnRef: string; readonly absoluteTurn: number; readonly ts: number; readonly hasCapture: boolean }>()
     for (const e of promptIndex) {
@@ -722,6 +771,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                   const totalPct = Math.max(2, Math.min(100, Math.round(((r.request_latency_ms ?? 0) / maxLatencyMs) * 100)))
                   const ttfrcPct = Math.max(1, Math.min(totalPct, Math.round(((r.ttfrc_ms ?? 0) / maxLatencyMs) * 100)))
                   const isTurnSelected = effectiveTurnRef === r.turn_ref
+                  const rowCacheHit = computeTurnCacheHit(r)
                   return html`
                     <button
                       key=${r.turn_ref || r.absolute_turn}
@@ -734,9 +784,21 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                     >
                       <div class="kp-card-head">
                         <span class="kp-roster-name">#${r.absolute_turn} · ${r.turn_kind}</span>
-                        <span class="kp-roster-sub tnum">
-                          ${r.request_latency_ms != null ? `${Math.round(r.request_latency_ms)}ms` : '없음'}
-                        </span>
+                        <div class="kp-pill-row">
+                          ${rowCacheHit && html`
+                            <span
+                              class="kp-pill mono"
+                              data-testid="companion-turn-cache-hit"
+                              data-tone=${turnCacheHitPillTone(rowCacheHit.hitPct)}
+                              title=${formatTurnCacheHitTooltip(rowCacheHit)}
+                            >
+                              ${formatTurnCacheHitChipLabel(rowCacheHit)}
+                            </span>
+                          `}
+                          <span class="kp-roster-sub tnum">
+                            ${r.request_latency_ms != null ? `${Math.round(r.request_latency_ms)}ms` : '없음'}
+                          </span>
+                        </div>
                       </div>
                       <svg class="kp-svg-bar" viewBox="0 0 100 10" preserveAspectRatio="none" aria-label="턴 지연 바">
                         <rect x="0" y="0" width="100" height="10" class="kp-seg-bg" />
@@ -847,43 +909,76 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                   </div>
                 `}
 
-                <!-- 4-segment Prompt Cache SVG stacked bar (zero inline style) -->
-                <div class="kp-card">
-                  <div class="kp-card-head">
-                    <h3>Prompt Cache (4-Segment)${selectedTurnRecord ? ` · #${selectedTurnRecord.absolute_turn}` : ''}</h3>
-                    <span class="kp-pill" data-tone=${cacheSegs.cacheHitPct !== null ? 'ok' : 'muted'}>
-                      Hit ${cacheSegs.cacheHitPct !== null ? `${cacheSegs.cacheHitPct}%` : '미상'}
+                <${UPlotChart}
+                  id=${`kp-cache-hit-${keeperName}`}
+                  title="60-Turn Cache Hit %"
+                  subtitle=${html`
+                    <span class="kp-pill mono" data-tone=${cacheHitChart.avgHitPct !== null ? turnCacheHitPillTone(cacheHitChart.avgHitPct) : 'muted'}>
+                      ${cacheHitChart.avgHitPct !== null
+                        ? cacheHitChart.scopeKind === 'mixed'
+                          ? `단순 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 혼합 범위)`
+                          : cacheHitChart.scopeKind === 'turn_total'
+                            ? `가중 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 턴 합산)`
+                            : `가중 평균 ${cacheHitChart.avgHitPct}% (${cacheHitChart.sampleCount}턴 · 요청 기준)`
+                        : '캐시 데이터 없음'}
                     </span>
-                  </div>
-                  <div class="kp-roster-sub">사용량 범위: ${USAGE_SCOPE_LABELS[selectedTurnRecord?.usage_scope ?? 'unavailable']}</div>
-                  ${cacheBarKnown
-                    ? html`<svg class="kp-svg-bar" viewBox="0 0 100 12" preserveAspectRatio="none" aria-label="프롬프트 캐시 4구간 막대">
-                    <rect x="0" y="0" width="100" height="12" class="kp-seg-bg" />
-                    <rect x="0" y="0" width=${segReadW} height="12" class="kp-seg-cache-read" />
-                    <rect x=${segReadW} y="0" width=${segCreateW} height="12" class="kp-seg-cache-create" />
-                    <rect x=${segReadW + segCreateW} y="0" width=${segUncachedW} height="12" class="kp-seg-uncached" />
-                    <rect x=${segReadW + segCreateW + segUncachedW} y="0" width=${segOutputW} height="12" class="kp-seg-output" />
-                  </svg>`
-                    : html`<div class="kp-empty" role="status">4구간 막대에 필요한 요청별 사용량을 모두 보고하지 않았습니다.</div>`}
-                  <div class="kp-grid-2">
-                    <div class="kp-kv-box">
-                      <span class="kp-kv-k">Cache Read</span>
-                      <span class="kp-kv-v">${cacheSegs.cacheRead?.toLocaleString('en-US') ?? '미상'}</span>
+                  `}
+                  data=${cacheHitChart.data}
+                  series=${CACHE_HIT_SERIES}
+                  height=${125}
+                  syncCrosshair=${false}
+                  emptyLabel="턴별 캐시 히트 데이터 없음"
+                />
+
+                <!-- 4-segment Prompt Cache SVG stacked bar (zero inline style) -->
+                ${(() => {
+                  const selectedTurnHit = computeTurnCacheHit(selectedTurnRecord)
+                  const headerHitPct = cacheSegs.cacheHitPct ?? selectedTurnHit?.hitPct ?? null
+                  return html`
+                    <div class="kp-card">
+                      <div class="kp-card-head">
+                        <h3>Prompt Cache (4-Segment)${selectedTurnRecord ? ` · #${selectedTurnRecord.absolute_turn}` : ''}</h3>
+                        <span
+                          class="kp-pill"
+                          data-tone=${headerHitPct !== null ? turnCacheHitPillTone(headerHitPct) : 'muted'}
+                          title=${selectedTurnHit ? formatTurnCacheHitTooltip(selectedTurnHit) : undefined}
+                        >
+                          ${headerHitPct !== null
+                            ? `Hit ${headerHitPct}%${cacheSegs.cacheHitPct === null && selectedTurnHit?.scope === 'turn_total' ? ' · 턴' : ''}`
+                            : 'Hit 미상'}
+                        </span>
+                      </div>
+                      <div class="kp-roster-sub">사용량 범위: ${USAGE_SCOPE_LABELS[selectedTurnRecord?.usage_scope ?? 'unavailable']}</div>
+                      ${cacheBarKnown
+                        ? html`<svg class="kp-svg-bar" viewBox="0 0 100 12" preserveAspectRatio="none" aria-label="프롬프트 캐시 4구간 막대">
+                        <rect x="0" y="0" width="100" height="12" class="kp-seg-bg" />
+                        <rect x="0" y="0" width=${segReadW} height="12" class="kp-seg-cache-read" />
+                        <rect x=${segReadW} y="0" width=${segCreateW} height="12" class="kp-seg-cache-create" />
+                        <rect x=${segReadW + segCreateW} y="0" width=${segUncachedW} height="12" class="kp-seg-uncached" />
+                        <rect x=${segReadW + segCreateW + segUncachedW} y="0" width=${segOutputW} height="12" class="kp-seg-output" />
+                      </svg>`
+                        : html`<div class="kp-empty" role="status">4구간 막대에 필요한 요청별 사용량을 모두 보고하지 않았습니다.</div>`}
+                      <div class="kp-grid-2">
+                        <div class="kp-kv-box">
+                          <span class="kp-kv-k">Cache Read</span>
+                          <span class="kp-kv-v">${cacheSegs.cacheRead?.toLocaleString('en-US') ?? '미상'}</span>
+                        </div>
+                        <div class="kp-kv-box">
+                          <span class="kp-kv-k">Cache Write</span>
+                          <span class="kp-kv-v">${cacheSegs.cacheCreate?.toLocaleString('en-US') ?? '미상'}</span>
+                        </div>
+                        <div class="kp-kv-box">
+                          <span class="kp-kv-k">Uncached In</span>
+                          <span class="kp-kv-v">${cacheSegs.uncachedInput?.toLocaleString('en-US') ?? '미상'}</span>
+                        </div>
+                        <div class="kp-kv-box">
+                          <span class="kp-kv-k">Output</span>
+                          <span class="kp-kv-v">${cacheSegs.output?.toLocaleString('en-US') ?? '미상'}</span>
+                        </div>
+                      </div>
                     </div>
-                    <div class="kp-kv-box">
-                      <span class="kp-kv-k">Cache Write</span>
-                      <span class="kp-kv-v">${cacheSegs.cacheCreate?.toLocaleString('en-US') ?? '미상'}</span>
-                    </div>
-                    <div class="kp-kv-box">
-                      <span class="kp-kv-k">Uncached In</span>
-                      <span class="kp-kv-v">${cacheSegs.uncachedInput?.toLocaleString('en-US') ?? '미상'}</span>
-                    </div>
-                    <div class="kp-kv-box">
-                      <span class="kp-kv-k">Output</span>
-                      <span class="kp-kv-v">${cacheSegs.output?.toLocaleString('en-US') ?? '미상'}</span>
-                    </div>
-                  </div>
-                </div>
+                  `
+                })()}
               `}
 
           <div class="kp-card">

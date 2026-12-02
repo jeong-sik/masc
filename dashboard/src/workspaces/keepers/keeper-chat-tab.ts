@@ -41,12 +41,22 @@ import {
 import {
   authSession,
   canUseSingleUserTokenAdmin,
+  canUseSingleUserTokenRead,
   currentSessionEpoch,
   isEpochCurrent,
   localTokenVerificationPending,
   sessionEpoch,
 } from '../../core/auth'
-import { formatObserved } from '../../core/resource-cache'
+import { formatObserved, resourceCache } from '../../core/resource-cache'
+import type { TurnRecordsResponse } from '../../api/dashboard-turn-records'
+import {
+  formatTurnCacheHitChipLabel,
+  formatTurnCacheHitTooltip,
+  indexTurnCacheHitsByRef,
+  keeperTurnRecordsCacheKey,
+  turnCacheHitPillTone,
+  type TurnCacheHitMetric,
+} from './turn-cache-hit'
 import { observerConnected, subscribeObserverFrames, subscribeObserverResync } from '../../core/observer'
 import { randomUuid } from '../../lib/uuid'
 import { readDiscordOperator, type DiscordReplyAuthority } from './discord-reply'
@@ -58,6 +68,7 @@ import {
   fetchKeeperChatHistoryPageApi,
   fetchKeeperControlToken,
   fetchKeeperToolResultApi,
+  fetchKeeperTurnRecordsApi,
   fetchKeeperWaitingInventoryApi,
   fetchQueuedChatOperations,
   formatChatSurfaceLabel,
@@ -151,6 +162,8 @@ import type {
   QueuedChatOperation,
   TurnOpenActivity,
 } from './types'
+
+import type { DebugCompanionFocusTurn } from './keeper-debug-companion'
 
 const LazyKeeperDebugCompanion = lazy(async () => ({
   default: (await import('./keeper-debug-companion')).KeeperDebugCompanion,
@@ -520,6 +533,69 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     setQueueMutationError(null)
   }, [keeper.name, discordEpoch])
   const canAdminLocalChat = canUseSingleUserTokenAdmin(discordSession)
+  const canTokenReadChat = canUseSingleUserTokenRead(discordSession)
+  const turnRecordsCacheKey = keeperTurnRecordsCacheKey(keeper.name, 60)
+  const turnRecordsObs = resourceCache.observe<TurnRecordsResponse>(turnRecordsCacheKey).value
+  const knownTurnRefs = useMemo<ReadonlySet<string>>(() => {
+    if (!canTokenReadChat || turnRecordsObs.kind !== 'value') return new Set()
+    const refs = new Set<string>()
+    for (const row of turnRecordsObs.data.entries) {
+      if (row.record.turn_ref) refs.add(row.record.turn_ref)
+    }
+    return refs
+  }, [canTokenReadChat, turnRecordsObs])
+  const turnCacheHits = useMemo<ReadonlyMap<string, TurnCacheHitMetric>>(
+    () => (canTokenReadChat && turnRecordsObs.kind === 'value'
+      ? indexTurnCacheHitsByRef(turnRecordsObs.data.entries)
+      : new Map()),
+    [canTokenReadChat, turnRecordsObs],
+  )
+  const latestCompletedTurnRef = useMemo(() => {
+    if (!canTokenReadChat) return null
+    for (let i = scopedMessages.length - 1; i >= 0; i -= 1) {
+      const m = scopedMessages[i]!
+      const isSettled =
+        !m.deliveryState
+        || m.deliveryState === 'Delivered'
+        || m.deliveryState === 'Cut_recovered'
+        || m.deliveryState === 'Failed'
+      if (m.role === 'assistant' && m.turnRef && isSettled) {
+        return m.turnRef
+      }
+    }
+    return null
+  }, [canTokenReadChat, scopedMessages])
+  const needsTurnCacheFetch = latestCompletedTurnRef !== null && !knownTurnRefs.has(latestCompletedTurnRef)
+  const [turnCacheRetryGen, setTurnCacheRetryGen] = useState(0)
+  const isTurnCacheStale = turnRecordsObs.kind === 'value' && turnRecordsObs.stale === true
+  const wasTurnCacheStaleRef = useRef(false)
+  useEffect(() => {
+    if (isTurnCacheStale && !wasTurnCacheStaleRef.current) {
+      setTurnCacheRetryGen((n) => n + 1)
+    }
+    wasTurnCacheStaleRef.current = isTurnCacheStale
+  }, [isTurnCacheStale])
+  useEffect(() => subscribeObserverResync(() => {
+    setTurnCacheRetryGen((n) => n + 1)
+  }), [])
+  const attemptedCacheTurnRef = useRef<string | null>(null)
+  useEffect(() => {
+    attemptedCacheTurnRef.current = null
+    wasTurnCacheStaleRef.current = false
+  }, [keeper.name, discordEpoch])
+  useEffect(() => {
+    if (!canTokenReadChat || !needsTurnCacheFetch || !latestCompletedTurnRef) return
+    const attemptKey = `${keeper.name}:${discordEpoch}:${latestCompletedTurnRef}:${turnCacheRetryGen}`
+    if (attemptedCacheTurnRef.current === attemptKey) return
+    attemptedCacheTurnRef.current = attemptKey
+    // Always invalidate before fetching so a newly completed turn never coalesces into a stale in-flight read
+    resourceCache.invalidateKey(turnRecordsCacheKey)
+    void resourceCache.fetch(
+      turnRecordsCacheKey,
+      () => fetchKeeperTurnRecordsApi(keeper.name, 60),
+      { ttlMs: 12_000, topics: ['keeper_turn', 'keeper_turns', 'keeper-prompt'], reason: 'mount' },
+    )
+  }, [canTokenReadChat, keeper.name, discordEpoch, turnRecordsCacheKey, needsTurnCacheFetch, latestCompletedTurnRef, turnCacheRetryGen])
   const [discordAuthority, setDiscordAuthority] = useState<(DiscordReplyAuthority & { epoch: number }) | null>(null)
   const hasDiscordReplySource = scopedMessages.some(msg => msg.discordReplyOrigin)
   const hasBearer = discordSession.kind === 'single_user_local' && canAdminLocalChat && discordSession.tokenPresent
@@ -560,6 +636,24 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [controlToken, setControlToken] = useState<string | null>(keeper.chat_control_token)
   const [companionOpen, setCompanionOpen] = useState(false)
+  const [companionFocusTurn, setCompanionFocusTurn] = useState<DebugCompanionFocusTurn | null>(null)
+  const companionFocusSeqRef = useRef(0)
+  useEffect(() => {
+    setCompanionFocusTurn(null)
+  }, [keeper.name, discordEpoch])
+  const closeCompanion = useCallback(() => {
+    setCompanionOpen(false)
+    setCompanionFocusTurn(null)
+  }, [])
+  const toggleCompanion = useCallback(() => {
+    setCompanionFocusTurn(null)
+    setCompanionOpen((prev) => !prev)
+  }, [])
+  const openCompanionForTurn = useCallback((turnRef: string) => {
+    companionFocusSeqRef.current += 1
+    setCompanionFocusTurn({ turnRef, tab: 'context', seq: companionFocusSeqRef.current })
+    setCompanionOpen(true)
+  }, [])
   const chatShellRef = useRef<HTMLDivElement>(null)
   const { size: companionWidth, setSize: setCompanionWidth } = useSplitSize({
     id: 'keeper-debug-companion',
@@ -2177,7 +2271,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       if (typeof document !== 'undefined' && document.querySelector('[role="dialog"][aria-modal="true"]')) return
       if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key === '.') {
         e.preventDefault()
-        setCompanionOpen((prev) => !prev)
+        toggleCompanion()
         return
       }
       if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && (e.code === 'KeyT' || e.key.toLowerCase() === 't')) {
@@ -2187,7 +2281,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [updateBlockPrefs])
+  }, [toggleCompanion, updateBlockPrefs])
 
   const handleLoadEarlier = async () => {
     if (!nextCursor || loadingHistory) return
@@ -3508,7 +3602,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               type="button"
               class="btn-ghost"
               aria-pressed=${companionOpen ? 'true' : 'false'}
-              onClick=${() => setCompanionOpen((v) => !v)}
+              onClick=${toggleCompanion}
             >
               ${companionOpen ? 'Debug 닫기 (⌘.)' : 'Debug 열기 (⌘.)'}
             </button>
@@ -3590,6 +3684,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
                     const { msg, blocks } = item.entry
                     const timeLabel = formatChatTime(msg.ts)
                     const surfaceLabel = msg.surface ? formatChatSurfaceLabel(msg.surface) : null
+                    const turnCacheHit = msg.role === 'assistant' && msg.turnRef ? (turnCacheHits.get(msg.turnRef) ?? null) : null
                     const showThinking = Boolean(blocks.thinkingText && blockPrefs.thinking !== 'hidden')
                     const showTools = blocks.toolBlocks.length > 0 && blockPrefs.tools !== 'hidden'
                     const showMemory = blocks.memoryItems.length > 0 && blockPrefs.internal === 'shown'
@@ -3621,6 +3716,22 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
                           </span>
                           <div class="kp-pill-row">
                             ${timeLabel && html`<time class="kp-msg-time tnum">${timeLabel}</time>`}
+                            ${turnCacheHit && html`
+                              <button
+                                type="button"
+                                class="kp-pill kp-turn-cache-pill mono"
+                                data-testid="chat-turn-cache-hit"
+                                data-tone=${turnCacheHitPillTone(turnCacheHit.hitPct)}
+                                title=${formatTurnCacheHitTooltip(turnCacheHit)}
+                                aria-label=${`${formatTurnCacheHitTooltip(turnCacheHit)} — 클릭하여 Debug Context에서 이 턴의 캐시 상세 보기`}
+                                onClick=${() => {
+                                  if (msg.turnRef) openCompanionForTurn(msg.turnRef)
+                                  else setCompanionOpen(true)
+                                }}
+                              >
+                                ${formatTurnCacheHitChipLabel(turnCacheHit)}
+                              </button>
+                            `}
                             ${surfaceLabel && html`
                               <span class="kp-pill" data-tone="info">${surfaceLabel}</span>
                             `}
@@ -4075,7 +4186,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           <aside class="kp-companion" aria-label="Debug Companion (⌘.)">
             <div class="kp-companion-head">
               <span role="alert">Debug 패널을 불러오지 못했습니다.</span>
-              <button type="button" class="btn-ghost" onClick=${() => setCompanionOpen(false)}>닫기</button>
+              <button type="button" class="btn-ghost" onClick=${closeCompanion}>닫기</button>
             </div>
           </aside>
         `}>
@@ -4086,7 +4197,8 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           `}>
             <${LazyKeeperDebugCompanion}
               keeperName=${keeper.name}
-              onClose=${() => setCompanionOpen(false)}
+              focusTurn=${companionFocusTurn}
+              onClose=${closeCompanion}
               onInspect=${props.onInspect}
               onMutated=${props.onMutated}
             />

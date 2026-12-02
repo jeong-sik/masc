@@ -5174,4 +5174,165 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(chat.container.textContent).not.toContain('Partial tail recoveredPartial tail')
     chat.unmount()
   })
+
+  it('renders honest per-turn cache hit pills in KeeperChatTab, hides unavailable scopes, and opens Debug Context on click', async () => {
+    const keeper = makeRosterKeeper()
+    const baseRecord = JSON.parse(readFileSync(
+      resolve(__dirname, '../../api/fixtures/turn-record-writer.jsonl'), 'utf8',
+    ).split('\n')[0]!) as Record<string, unknown>
+    const ts1 = 1_800_000_100
+    const ts2 = 1_800_000_200
+    const ts3 = 1_800_000_300
+    // Server returns /turn-records newest-first (entries[0] = #3) so clicking #1 genuinely tests non-latest deep-linking
+    const entries = [
+      {
+        diff_vs_prev: null,
+        record: {
+          ...baseRecord,
+          keeper: keeper.name,
+          turn_ref: 'trace-c#3',
+          trace_id: 'trace-c',
+          absolute_turn: 3,
+          ts: ts3,
+          usage_scope: 'unavailable',
+          input_tokens: undefined,
+          output_tokens: undefined,
+          cache_read_input_tokens: undefined,
+          cache_creation_input_tokens: undefined,
+        },
+      },
+      {
+        diff_vs_prev: null,
+        record: {
+          ...baseRecord,
+          keeper: keeper.name,
+          turn_ref: 'trace-c#2',
+          trace_id: 'trace-c',
+          absolute_turn: 2,
+          ts: ts2,
+          usage_scope: 'turn_total',
+          input_tokens: 200_000,
+          output_tokens: 2_000,
+          cache_read_input_tokens: 120_000,
+          cache_creation_input_tokens: undefined,
+          request_latency_ms: 1400,
+        },
+      },
+      {
+        diff_vs_prev: null,
+        record: {
+          ...baseRecord,
+          keeper: keeper.name,
+          turn_ref: 'trace-c#1',
+          trace_id: 'trace-c',
+          absolute_turn: 1,
+          ts: ts1,
+          usage_scope: 'per_request',
+          input_tokens: 100_000,
+          output_tokens: 1_000,
+          cache_read_input_tokens: 85_000,
+          cache_creation_input_tokens: 5_000,
+          request_latency_ms: 900,
+        },
+      },
+    ]
+    const canonicalTurns = {
+      keeper: keeper.name,
+      count: entries.length,
+      skipped_rows: 0,
+      source: 'turn_record',
+      producer: 'keeper_agent_run.run_turn|keeper_turn_record_writer',
+      durable_store: `.masc/keepers/${keeper.name}/turn-records`,
+      dashboard_surface: '/api/v1/keepers/:name/turn-records',
+      freshness_slo_s: 300,
+      live_turn_in_progress: false,
+      live_turn_started_at_unix: null,
+      live_turn_last_progress_at_unix: null,
+      latest_ts_unix: ts3,
+      latest_ts_iso: new Date(ts3 * 1000).toISOString().replace('.000Z', 'Z'),
+      latest_age_s: 5,
+      health: 'ok',
+      stale_reason: null,
+      memory_os: {
+        keeper: keeper.name,
+        snapshot_store: `.masc/keepers/${keeper.name}.memory-current.json`,
+        recall_enabled: true,
+        revision: 0,
+        updated_at: null,
+        update_source: null,
+        read_errors: [],
+        facts: { shown: 0, current: 0, items: [] },
+        change: { added: [], removed: [], retained: 0, invalidated: [] },
+      },
+      entries,
+    }
+    const requestedEndpoints: string[] = []
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requestedEndpoints.push(url)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.includes('/chat/history/page')) {
+        return json({
+          messages: [
+            { id: 'm-1', role: 'assistant', content: 'Cached per-request answer', ts: ts1, turn_ref: 'trace-c#1' },
+            { id: 'm-2', role: 'assistant', content: 'Turn-total answer', ts: ts2, turn_ref: 'trace-c#2' },
+            { id: 'm-3', role: 'assistant', content: 'Unavailable usage answer', ts: ts3, turn_ref: 'trace-c#3' },
+          ],
+          has_more: false,
+          next_cursor: null,
+        })
+      }
+      if (url.includes('/chat/operations')) return json(queuedOperations())
+      if (url.includes('/turn-records')) return json(canonicalTurns)
+      return json({ rows: [] })
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    await waitFor(() => {
+      const pills = [...chat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')]
+      expect(pills).toHaveLength(2)
+      expect(pills[0]!.textContent?.trim()).toBe('Cache 85%')
+      expect(pills[0]!.getAttribute('aria-label')).toContain('85%')
+      expect(pills[1]!.textContent?.trim()).toBe('Cache 60% · 턴')
+    })
+
+    // Clicking non-latest Turn #1 pill opens Debug Companion directly on Context focused on #1 without firing wasted Trace reads
+    fireEvent.click(chat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')[0]!)
+    const contextTab = await chat.findByRole('tab', { name: 'Context' })
+    await waitFor(() => {
+      expect(contextTab.getAttribute('aria-selected')).toBe('true')
+      expect(chat.container.textContent).toContain('Prompt Cache (4-Segment) · #1')
+    })
+    expect(requestedEndpoints.some((u) => u.includes('/tool-calls') || u.includes('/raw-traces'))).toBe(false)
+
+    // Closing and reopening via ⌘. opens the default Trace tab (not hijacked by stale focusTurn)
+    fireEvent.click(chat.getByRole('button', { name: '닫기' }))
+    expect(chat.queryByRole('tab', { name: 'Context' })).toBeNull()
+    fireEvent.keyDown(window, { key: '.', metaKey: true })
+    const traceTab = await chat.findByRole('tab', { name: 'Trace' })
+    await waitFor(() => expect(traceTab.getAttribute('aria-selected')).toBe('true'))
+    chat.unmount()
+
+    // Token-read-only worker session preserves selected non-latest turn #1 on deep-link (not wiped by !canAdminDebug)
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      role: 'worker',
+      tokenPresent: true,
+      canTokenAdmin: false,
+      canTokenRead: true,
+      authMethods: { google: false, github: false, dev_token: false },
+      workspaceId: 'default',
+    }
+    const workerChat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    await waitFor(() => expect(workerChat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')).toHaveLength(2))
+    fireEvent.click(workerChat.container.querySelectorAll('[data-testid="chat-turn-cache-hit"]')[0]!)
+    await waitFor(() => {
+      expect(workerChat.getByRole('tab', { name: 'Context' }).getAttribute('aria-selected')).toBe('true')
+      expect(workerChat.container.textContent).toContain('Prompt Cache (4-Segment) · #1')
+    })
+    workerChat.unmount()
+  })
 })

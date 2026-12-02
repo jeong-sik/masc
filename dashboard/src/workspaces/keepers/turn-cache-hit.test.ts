@@ -1,0 +1,134 @@
+import { describe, expect, it } from 'vitest'
+import type { TurnRecordEntry } from '../../api/dashboard-turn-records'
+import {
+  buildTurnCacheHitSeries,
+  computeTurnCacheHit,
+  formatTurnCacheHitChipLabel,
+  formatTurnCacheHitTooltip,
+  indexTurnCacheHitsByRef,
+  turnCacheHitPillTone,
+} from './turn-cache-hit'
+
+function makeRecord(overrides: Partial<TurnRecordEntry> = {}): TurnRecordEntry {
+  return {
+    keeper: 'code-reviewer',
+    agent_name: 'keeper-code-reviewer-agent',
+    turn_ref: 'trace-1#10',
+    trace_id: 'trace-1',
+    absolute_turn: 10,
+    ts: 1_800_000_000,
+    turn_kind: 'direct',
+    usage_scope: 'per_request',
+    runtime_profile: 'anthropic.claude-sonnet',
+    request_runtime_profile: 'anthropic.claude-sonnet',
+    request_body_bytes: 12_000,
+    input_components: null,
+    response_observed_model_input: null,
+    execution_ids: [],
+    input_tokens: 100_000,
+    output_tokens: 2_500,
+    cache_read_input_tokens: 80_000,
+    cache_creation_input_tokens: 10_000,
+    request_latency_ms: 1240,
+    blocks: [],
+    request_observations: [],
+    raw_trace_run_ref: null,
+    ...overrides,
+  }
+}
+
+describe('turn-cache-hit', () => {
+  it('computes honest per-turn cache hit for per_request and turn_total, including providers omitting cache_creation', () => {
+    const reqHit = computeTurnCacheHit(makeRecord())
+    expect(reqHit).toEqual({
+      hitPct: 80,
+      scope: 'per_request',
+      cacheRead: 80_000,
+      cacheCreate: 10_000,
+      inputTokens: 100_000,
+      outputTokens: 2_500,
+      latencyMs: 1240,
+    })
+    expect(formatTurnCacheHitChipLabel(reqHit!)).toBe('Cache 80%')
+    expect(formatTurnCacheHitTooltip(reqHit!)).toContain('80% (단일 요청 기준)')
+    expect(formatTurnCacheHitTooltip(reqHit!)).toContain('Read 80,000 / Input 100,000')
+
+    // Official-client turn_total (Claude Code / Codex) reports weighted cache hit across sub-requests
+    const turnTotalHit = computeTurnCacheHit(makeRecord({
+      usage_scope: 'turn_total',
+      input_tokens: 200_000,
+      cache_read_input_tokens: 150_000,
+      cache_creation_input_tokens: undefined,
+    }))
+    expect(turnTotalHit).toMatchObject({
+      hitPct: 75,
+      scope: 'turn_total',
+      cacheRead: 150_000,
+      cacheCreate: null,
+      inputTokens: 200_000,
+    })
+    expect(formatTurnCacheHitChipLabel(turnTotalHit!)).toBe('Cache 75% · 턴')
+    expect(formatTurnCacheHitTooltip(turnTotalHit!)).toContain('75% (턴 합산 기준)')
+  })
+
+  it('returns null for cumulative/unavailable scopes, zero input, missing cache_read, or contradictory counts', () => {
+    expect(computeTurnCacheHit(null)).toBeNull()
+    expect(computeTurnCacheHit(makeRecord({ usage_scope: 'conversation_cumulative' }))).toBeNull()
+    expect(computeTurnCacheHit(makeRecord({ usage_scope: 'unavailable' }))).toBeNull()
+    expect(computeTurnCacheHit(makeRecord({ input_tokens: 0, cache_read_input_tokens: 0 }))).toBeNull()
+    expect(computeTurnCacheHit(makeRecord({ cache_read_input_tokens: undefined }))).toBeNull()
+    // Contradictory: cache_read exceeds input
+    expect(computeTurnCacheHit(makeRecord({ input_tokens: 50_000, cache_read_input_tokens: 60_000 }))).toBeNull()
+    // Contradictory: cache_read + cache_create exceeds input
+    expect(computeTurnCacheHit(makeRecord({
+      input_tokens: 50_000,
+      cache_read_input_tokens: 40_000,
+      cache_creation_input_tokens: 20_000,
+    }))).toBeNull()
+  })
+
+  it('classifies tone bands and builds 60-turn cache hit series with weighted average', () => {
+    expect(turnCacheHitPillTone(85)).toBe('ok')
+    expect(turnCacheHitPillTone(70)).toBe('ok')
+    expect(turnCacheHitPillTone(50)).toBe('info')
+    expect(turnCacheHitPillTone(12)).toBe('warn')
+
+    const built = buildTurnCacheHitSeries([
+      makeRecord({ absolute_turn: 2, ts: 1_800_000_200, input_tokens: 100_000, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 0 }),
+      makeRecord({ absolute_turn: 1, ts: 1_800_000_100, input_tokens: 100_000, cache_read_input_tokens: 50_000, cache_creation_input_tokens: 0 }),
+      makeRecord({ absolute_turn: 3, ts: 1_800_000_300, usage_scope: 'unavailable', cache_read_input_tokens: undefined }),
+      makeRecord({ absolute_turn: 0, ts: 0, input_tokens: 100_000, cache_read_input_tokens: 10_000 }),
+    ])
+    expect(built.data).toEqual([
+      [1_800_000_100, 1_800_000_200, 1_800_000_300],
+      [50, 90, null],
+    ])
+    expect(built.sampleCount).toBe(2)
+    expect(built.avgHitPct).toBe(70)
+    expect(built.scopeKind).toBe('per_request')
+
+    // Post-reset turns (lower absolute_turn with newer ts) stay chronologically ordered,
+    // duplicate timestamps are nudged strictly ascending, and mixed scopes use unweighted mean.
+    const mixed = buildTurnCacheHitSeries([
+      makeRecord({ absolute_turn: 99, ts: 1_800_000_100, usage_scope: 'per_request', input_tokens: 10_000, cache_read_input_tokens: 2_000, cache_creation_input_tokens: 0 }),
+      makeRecord({ absolute_turn: 1, ts: 1_800_000_200, usage_scope: 'turn_total', input_tokens: 1_000_000, cache_read_input_tokens: 800_000, cache_creation_input_tokens: undefined }),
+      makeRecord({ absolute_turn: 2, ts: 1_800_000_200, usage_scope: 'turn_total', input_tokens: 1_000_000, cache_read_input_tokens: 800_000, cache_creation_input_tokens: undefined }),
+    ])
+    expect(mixed.data[0]).toEqual([1_800_000_100, 1_800_000_200, 1_800_000_200.001])
+    expect(mixed.data[1]).toEqual([20, 80, 80])
+    expect(mixed.scopeKind).toBe('mixed')
+    // Unweighted mean of [20, 80, 80] = 60 (not distorted to ~80 by token-weighting)
+    expect(mixed.avgHitPct).toBe(60)
+
+    expect(buildTurnCacheHitSeries([
+      makeRecord({ usage_scope: 'conversation_cumulative' }),
+    ])).toEqual({ data: [[], []], avgHitPct: null, sampleCount: 0, scopeKind: null })
+
+    const indexed = indexTurnCacheHitsByRef([
+      { diff_vs_prev: null, record: makeRecord({ turn_ref: 'trace-1#10', cache_read_input_tokens: 82_000 }) },
+      { diff_vs_prev: null, record: makeRecord({ turn_ref: 'trace-1#11', usage_scope: 'unavailable' }) },
+    ])
+    expect(indexed.get('trace-1#10')?.hitPct).toBe(82)
+    expect(indexed.has('trace-1#11')).toBe(false)
+  })
+})

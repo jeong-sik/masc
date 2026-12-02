@@ -4,6 +4,7 @@ import { OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
 
 import { html } from 'htm/preact'
 import { render } from 'preact'
+import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   acquireViewStream,
@@ -1187,6 +1188,63 @@ describe('workspaces/runtime', () => {
       { channel_id: '900000000000000002', keeper_name: 'lane_a' },
     ]))
     await vi.waitFor(() => expect(container.textContent).toContain('바인딩 해제 실패'))
+  })
+
+  it('requests Discord server names when server binding is selected and reuses the fresh list', async () => {
+    const serverReads: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/gate/connector/names?')) {
+        serverReads.push(url)
+        return jsonResponse({
+          connector_id: 'discord', kind: 'server', has_more: false,
+          mappings: [{ id: '2002', name: 'luna server' }],
+        })
+      }
+      if (url.startsWith('/api/v1/gate/connectors')) {
+        return jsonResponse({
+          connectors: [{
+            connector_id: 'discord', display_name: 'Discord', channel: 'discord',
+            status: 'connected', connected: true, error: '', binding_store_read_ok: true,
+            configured_bindings: [], configured_targets: [],
+          }],
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    const findButton = (label: string) => vi.waitFor(() => {
+      const button = Array.from(container.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === label,
+      )
+      expect(button).toBeDefined()
+      return button!
+    })
+    const connectors = await findButton('Gate 커넥터')
+    await act(() => connectors.click())
+    const bind = await findButton('+ 채널·서버 바인딩')
+    const selectServer = () => act(() => {
+      const field = container.querySelector<HTMLSelectElement>('select[aria-label="바인딩 대상 종류"]')!
+      field.value = 'server'
+      field.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    const serverOption = () => container.querySelector('select[aria-label="서버 선택"] option[value="2002"]')
+
+    await act(() => bind.click())
+    expect(serverReads).toEqual([])
+    await selectServer()
+    await vi.waitFor(() => expect(serverOption()).not.toBeNull())
+    const expected = ['/api/v1/gate/connector/names?name=discord&scope=server&limit=500']
+    expect(serverReads).toEqual(expected)
+
+    await act(() => bind.click())
+    await selectServer()
+    expect(serverOption()).not.toBeNull()
+    expect(serverReads).toEqual(expected)
   })
 
   it('handles Browser Lane HTTP 503 unattached state gracefully on Addons tab', async () => {

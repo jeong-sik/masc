@@ -137,7 +137,7 @@ type provenance =
   | Prov_keeper
   | Prov_env_override
 
-type reload_scope =
+type reload_scope = Shared_types.Config_reload_scope.t =
   | Hot_reload
   | Next_turn
   | Restart_required
@@ -206,18 +206,6 @@ let provenance_of_string raw =
   | "keeper" | "keeper_toml" -> Some Prov_keeper
   | "env_override" -> Some Prov_env_override
   | _ -> None
-
-let reload_scope_of_string raw =
-  match String.lowercase_ascii (String.trim raw) with
-  | "hot_reload" | "live_applied" -> Some Hot_reload
-  | "next_turn" -> Some Next_turn
-  | "restart_required" -> Some Restart_required
-  | _ -> None
-
-let reload_scope_to_string = function
-  | Hot_reload -> "hot_reload"
-  | Next_turn -> "next_turn"
-  | Restart_required -> "restart_required"
 
 let decode_secret_state json =
   match json with
@@ -468,7 +456,7 @@ let decode_schema_field_with_meta json =
   in
   let* provenance = decode_enum ~field:"provenance" provenance_of_string json in
   let* reload_scope =
-    decode_enum ~field:"reload_scope" reload_scope_of_string json
+    decode_enum ~field:"reload_scope" Shared_types.Config_reload_scope.of_string json
   in
   let field =
     {
@@ -932,7 +920,7 @@ let decode_patch_response json =
   let* snapshot_id = optional_nonblank_string body "snapshot_id" in
   let* snapshot_path = optional_nonblank_string body "snapshot_path" in
   let* reload_scope =
-    decode_enum ~field:"reload_scope" reload_scope_of_string body
+    decode_enum ~field:"reload_scope" Shared_types.Config_reload_scope.of_string body
   in
   let* unified_diff = required_string_field body "unified_diff" in
   let* hunk_items = required_list_field body "diff_hunks" in

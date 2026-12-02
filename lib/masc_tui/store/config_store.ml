@@ -417,13 +417,6 @@ let field_sub_group t (f : Wire_config.schema_field) =
   | Some { sub_group = None; entity_group = Some _; _ } -> None
   | Some { sub_group = None; _ } | None -> Wire_config.field_sub_group f
 
-let reload_rank = function
-  | Wire_config.Hot_reload -> 0
-  | Wire_config.Next_turn -> 1
-  | Wire_config.Restart_required -> 2
-
-let max_reload a b = if reload_rank a >= reload_rank b then a else b
-
 let prov_rank = function
   | Wire_config.Prov_default -> 0
   | Wire_config.Prov_global -> 1
@@ -439,7 +432,7 @@ let dominant_provenance fields =
 
 let dominant_reload_scope fields =
   List.fold_left
-    (fun best (f : Wire_config.schema_field) -> max_reload best f.reload_scope)
+    (fun best (f : Wire_config.schema_field) -> Shared_types.Config_reload_scope.combine best f.reload_scope)
     Wire_config.Hot_reload fields
 
 let field_matches_query ?lang ~q (f : Wire_config.schema_field) =

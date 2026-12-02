@@ -1,6 +1,6 @@
 (** Persistent bottom composer widget supporting collapsed 1-line mode, active
     multi-line editing, Compact auto-fold footer pill, per-keeper draft badges,
-    honest pending transmission pills ([전송 대기]/[전송 중]/[응답 대기]/[확인 중]),
+    honest pending transmission pills ([전송 대기]/[전송 중]/[응답 대기]/[전송 확인 중]),
     live Voice PTT Braille mic waveform, and [@] keeper / [/] slash popups.
 
     v2.5 visual polish: refined [surface_1]/[surface_2] elevation, calm
@@ -84,8 +84,10 @@ val draw_activity_runs :
 
 val pending_tx_label : pending_tx -> Say.t option
 val pending_tx_badge : pending_tx -> (Glyph.t * Theme.status_token * Say.t) option
-(** Exact honest transmission state copy ([전송 대기] / [전송 중] / [응답 대기] /
-    [확인 중]) per [tui-chat-design/SKILL.md], or [None] when {!Tx_idle}. *)
+(** Single source of truth for honest pending transmission labels ([전송 대기] /
+    [전송 중] / [응답 대기] / [전송 확인 중] / [중단 요청 중] / [전송 실패])
+    per [tui-chat-design/SKILL.md], also delegated to by
+    {!Masc_tui_store.Drafts.tx_state_label}, or [None] when {!Tx_idle}. *)
 
 val resolve_mode : breakpoint:Layout.breakpoint -> state -> mode
 (** Deterministically resolve composer visual mode. On {!Layout.Compact}, folds

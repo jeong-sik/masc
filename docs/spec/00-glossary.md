@@ -1668,15 +1668,16 @@ status: reference
   → [Runtime.media_overrides](../../lib/runtime/runtime.mli) · [Runtime_agent.vision_reader_candidates_of](../../lib/runtime/runtime_agent.mli) · [keeper_vision_tool](../../lib/keeper/keeper_vision_tool.mli)
 
 **Lane**
-: 모델이 도는 exact-output 작업을 위한 고정 실행 경로. 여섯
+: 모델이 도는 exact-output 작업을 위한 고정 실행 경로. 일곱
   (`Librarian`·`Hitl_auto_judge`·`Board_attention`·`Verifier`·`Candle_appraiser`·
-  `Librarian_memory`)은 닫힌 타입 `Standalone_lane.t` 하나다.
+  `Librarian_memory`·`Workspace_memory_curator`)은 닫힌 타입 `Standalone_lane.t` 하나다.
   `Standalone_lane.all`이 열거하고 `to_id`가 이름을 적는다. `Runtime.exact_lane`은
   이 타입을 그대로 쓴다. 실행 기록의 `Exact_lane_run_registry.lane`은 `Librarian`·
   `Hitl_auto_judge`·`Board_attention`·`Candle_appraiser` 넷이고,
   `lane_of_standalone`이 `Standalone_lane.t`를 이 타입으로 바꾼다(`Verifier`·
-  `Librarian_memory`는 `None`). Verifier 검토는 Task·Goal 검증 기록에 남는다.
-  `Librarian_memory`는 실행 기록을 남기지 않는다(`Lane_run_identity.keeps_run_records`). 그 경로를 선언하는 설정은
+  `Librarian_memory`·`Workspace_memory_curator`는 `None`). Verifier 검토는
+  Task·Goal 검증 기록에 남는다. `Librarian_memory`와 `Workspace_memory_curator`는
+  실행 기록을 남기지 않는다(`Lane_run_identity.keeps_run_records`). 그 경로를 선언하는 설정은
   `Exact-output route`이고, Keeper turn이 runtime 후보를 시도하는 순서
   (`Runtime Candidate Order`)와 다른 층이다.
   경계: 코드와 문서가 lane이라는 말을 네 곳에 더 쓴다. 뜻이 모두 다르다.

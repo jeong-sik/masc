@@ -282,48 +282,59 @@ let test_wire_fleet_bidirectional_media () =
   check string "attachment-only block type" "attachment"
     (List.hd img_only |> member "type" |> to_string);
 
-  (* Live SSE KEEPER_ATTACHMENT and KEEPER_MEDIA_DELTA never Chunk_ignored *)
-  let att_sse =
-    Yojson.Safe.from_string
-      (Printf.sprintf
-         {|{"type":"masc.KEEPER_ATTACHMENT","attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/webp","kind":"image","width":1024,"height":768,"bytes":9999,"filename":"gen.webp"}|}
-         sample_att_id sample_att_id)
-  in
-  (match Wire_fleet.decode_chat_stream_chunk att_sse with
-  | Ok (Wire_fleet.Chunk_attachment { attachment = att; _ }) ->
-      check string "SSE KEEPER_ATTACHMENT id" sample_att_id att.attachment_id;
-      check string "SSE KEEPER_ATTACHMENT mime" "image/webp" att.mime_type;
-      check (option int) "SSE KEEPER_ATTACHMENT width" (Some 1024) att.width
-  | Ok _ -> fail "expected Chunk_attachment"
-  | Error err -> fail ("decode KEEPER_ATTACHMENT failed: " ^ err));
-
-  (* Also test canonical AG-UI CUSTOM envelope for KEEPER_ATTACHMENT *)
+  (* Live SSE canonical AG-UI CUSTOM envelopes for masc.KEEPER_ATTACHMENT and
+     masc.KEEPER_MEDIA_DELTA decode cleanly and are never Chunk_ignored *)
   let custom_att_sse =
     Yojson.Safe.from_string
       (Printf.sprintf
-         {|{"type":"CUSTOM","name":"masc.KEEPER_ATTACHMENT","value":{"attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/png","kind":"image","bytes":1024},"metadata":{"masc":{}}}|}
+         {|{"type":"CUSTOM","name":"masc.KEEPER_ATTACHMENT","value":{"attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/webp","kind":"image","width":1024,"height":768,"bytes":9999,"filename":"gen.webp"},"metadata":{"masc":{}}}|}
          sample_att_id sample_att_id)
   in
   (match Wire_fleet.decode_chat_stream_chunk custom_att_sse with
   | Ok (Wire_fleet.Chunk_attachment { attachment = att; _ }) ->
       check string "AG-UI CUSTOM KEEPER_ATTACHMENT id" sample_att_id
-        att.attachment_id
+        att.attachment_id;
+      check string "AG-UI CUSTOM KEEPER_ATTACHMENT mime" "image/webp"
+        att.mime_type;
+      check (option int) "AG-UI CUSTOM KEEPER_ATTACHMENT width" (Some 1024)
+        att.width
   | Ok _ -> fail "expected Chunk_attachment for CUSTOM envelope"
   | Error err -> fail ("decode CUSTOM KEEPER_ATTACHMENT failed: " ^ err));
 
-  let media_delta_sse =
+  let custom_media_delta_sse =
+    Yojson.Safe.from_string
+      (Printf.sprintf
+         {|{"type":"CUSTOM","name":"masc.KEEPER_MEDIA_DELTA","value":{"mime_type":"image/png","url":"/api/v1/attachments/%s","width":512,"height":512},"metadata":{"masc":{}}}|}
+         sample_att_id)
+  in
+  (match Wire_fleet.decode_chat_stream_chunk custom_media_delta_sse with
+  | Ok (Wire_fleet.Chunk_media_delta { mime_type; url; _ }) ->
+      check (option string) "AG-UI CUSTOM KEEPER_MEDIA_DELTA url"
+        (Some ("/api/v1/attachments/" ^ sample_att_id)) url;
+      check string "AG-UI CUSTOM KEEPER_MEDIA_DELTA mime" "image/png" mime_type
+  | Ok _ -> fail "expected Chunk_media_delta for CUSTOM envelope"
+  | Error err -> fail ("decode CUSTOM KEEPER_MEDIA_DELTA failed: " ^ err));
+
+  (* Non-AG-UI bare top-level type frames for CUSTOM names are refused *)
+  let bare_att_sse =
+    Yojson.Safe.from_string
+      (Printf.sprintf
+         {|{"type":"masc.KEEPER_ATTACHMENT","attachment_id":"%s","url":"/api/v1/attachments/%s","mime_type":"image/webp","kind":"image","bytes":9999}|}
+         sample_att_id sample_att_id)
+  in
+  (match Wire_fleet.decode_chat_stream_chunk bare_att_sse with
+  | Error _ -> ()
+  | Ok _ -> fail "expected bare top-level masc.KEEPER_ATTACHMENT type to be refused");
+
+  let bare_media_delta_sse =
     Yojson.Safe.from_string
       (Printf.sprintf
          {|{"type":"masc.KEEPER_MEDIA_DELTA","mime_type":"image/png","url":"/api/v1/attachments/%s","width":512,"height":512}|}
          sample_att_id)
   in
-  (match Wire_fleet.decode_chat_stream_chunk media_delta_sse with
-  | Ok (Wire_fleet.Chunk_media_delta { mime_type; url; _ }) ->
-      check (option string) "SSE KEEPER_MEDIA_DELTA url"
-        (Some ("/api/v1/attachments/" ^ sample_att_id)) url;
-      check string "SSE KEEPER_MEDIA_DELTA mime" "image/png" mime_type
-  | Ok _ -> fail "expected Chunk_media_delta"
-  | Error err -> fail ("decode KEEPER_MEDIA_DELTA failed: " ^ err));
+  (match Wire_fleet.decode_chat_stream_chunk bare_media_delta_sse with
+  | Error _ -> ()
+  | Ok _ -> fail "expected bare top-level masc.KEEPER_MEDIA_DELTA type to be refused");
 
   (* Chat History: user, tool, and assistant rows all decode attachments & blocks *)
   let att_u = "att_" ^ String.make 64 '1' in

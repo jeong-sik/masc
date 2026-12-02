@@ -7135,19 +7135,15 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with preferences = settle_failed_read x.preferences })))
         ~source:Health.Source_client_http ~ko:"TUI 설정 조회"
         ~en:"TUI preferences fetch" err
-  | Msg.Reply_config_schema_meta { target; meta } ->
+  | Msg.Reply_config_schema { target = _; meta; result = Ok schema } ->
       ( {
           m with
-          config = Config_store.apply_schema_meta ~target meta m.config;
+          config =
+            Config_store.apply_schema ~field_meta:meta ~observed_at:now schema
+              m.config;
         }
       , [] )
-  | Msg.Reply_config_schema { target = _; result = Ok schema } ->
-      ( {
-          m with
-          config = Config_store.apply_schema ~observed_at:now schema m.config;
-        }
-      , [] )
-  | Msg.Reply_config_schema { target; result = Error err } ->
+  | Msg.Reply_config_schema { target; meta = _; result = Error err } ->
       if Config_store.equal_config_target target m.config.target then
         read_err_reply
           ~fail:

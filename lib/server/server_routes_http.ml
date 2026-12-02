@@ -6,15 +6,14 @@ include Server_routes_http_keeper_stream
 
 module Http = Http_server_eio
 
-let make_routes_with_transport ~port:_ ~host:_ ~sw ~transport_sw ~clock =
+let add_routes_with_transport ~port:_ ~host:_ ~sw ~transport_sw ~clock router =
   (* Register connectors before routes are wired up *)
   Channel_gate_connector.register (module Channel_gate_discord_state);
   Channel_gate_connector.register (module Channel_gate_imessage_state);
   Channel_gate_connector.register (module Channel_gate_slack_state);
   Channel_gate_connector.register (module Channel_gate_telegram_state);
-  Http.Router.create ()
+  router
   |> Server_routes_http_routes_frontend.add_routes
-  |> Server_oauth_http.add_routes
   |> Server_keeper_oauth_http.add_routes ~clock
   |> Server_routes_http_routes_dashboard.add_routes ~sw ~clock
   |> Server_routes_http_browser_surface.add_routes
@@ -37,11 +36,6 @@ let make_routes_with_transport ~port:_ ~host:_ ~sw ~transport_sw ~clock =
   |> Server_routes_http_routes_attachments.add_routes
   |> Server_routes_http_routes_published_artifacts.add_routes
   |> Server_routes_http_routes_artifact_drafts.add_routes
-  |> Server_shared_board_http.add_routes
-  |> Server_shared_wiki_http.add_routes
-  |> Server_shared_artifact_http.add_routes
-  |> Server_shared_attachment_http.add_routes
-  |> Server_share_preview_http.add_routes
   |> Server_routes_http_routes_voice.add_routes
   |> Server_routes_http_routes_play_screen.add_routes
   |> Server_routes_http_routes_channel_gate.add_routes ~sw ~clock
@@ -57,6 +51,10 @@ let make_routes_with_transport ~port:_ ~host:_ ~sw ~transport_sw ~clock =
   |> Server_dashboard_http_infra_sandboxes.add_routes ~sw ~clock
   |> Server_dashboard_http_memory_v2.add_routes
   |> Server_dashboard_http_candle_config.add_routes
+
+let make_routes_with_transport ~port ~host ~sw ~transport_sw ~clock =
+  Http.Router.create ()
+  |> add_routes_with_transport ~port ~host ~sw ~transport_sw ~clock
 
 let make_routes ~port ~host ~sw ~clock =
   make_routes_with_transport ~port ~host ~sw ~transport_sw:sw ~clock

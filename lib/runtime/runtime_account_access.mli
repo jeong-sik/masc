@@ -165,6 +165,10 @@ val is_multi_account : unit -> bool
     environment variables; authorization decisions still read the published
     witness directly. *)
 
+val current_multi_account_zone : unit -> (Authz_zone.t * (unit -> int)) option
+(** Returns [Some (zone, now_ms)] when this process has published
+    {!Multi_account} access, and [None] otherwise. *)
+
 (** Whether [path] lies under the workspace's [.masc/accounts] directory.
     Returns [false] before publication. *)
 val is_person_home : string -> bool

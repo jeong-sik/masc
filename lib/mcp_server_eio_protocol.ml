@@ -436,7 +436,7 @@ let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity
   let config = Mcp_server.workspace_config state in
   let reserved = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
       Config.raw_all_tool_schemas in
-  let permitted ~agent_name ~principal ~role access =
+  let permitted ~agent_name ~principal ~role ?(pat_binding = Authz_types.Pat_binding.Not_pat) access =
       let reading = Lane_addon_runtime.tool_export_snapshot ~config ~access ~reserved in
       (* One role answers every name below. [Auth.authorize_tool] resolved it
          again for each name, reading the auth store once per exported tool;
@@ -458,7 +458,8 @@ let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity
         && (match Lazy.force role with
             | Ok role ->
                 Result.is_ok
-                  (Auth.authorize_tool_for_role ~agent_name ~role ~tool_name:permission_tool)
+                  (Auth.authorize_tool_for_principal
+                     ~agent_name ~role ~pat_binding ~tool_name:permission_tool)
             | Error _ -> false) in
       let exports = List.filter (fun (export : Lane_addon_runtime.tool_export) ->
         permits export.tool.name) reading.exports in
@@ -478,7 +479,8 @@ let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity
   let anonymous token =
     permitted ~agent_name:"anonymous" ~principal:Lane_addon_call_context.Anonymous
       ~role:(token_role ~agent_name:"anonymous" token) Lane_addon_sources.Unauthenticated in
-  let credentialed (credential : Masc_domain.agent_credential) ~role =
+  let credentialed (credential : Masc_domain.agent_credential) ~role
+      ?(pat_binding = Authz_types.Pat_binding.Not_pat) () =
     let access = match credential.role with
       | Masc_domain.Admin -> Lane_addon_sources.Operator_configuration
       | Masc_domain.Worker ->
@@ -490,7 +492,7 @@ let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity
       | Lane_addon_sources.Keeper keeper -> Lane_addon_call_context.Keeper keeper
       | Operator_configuration | Unauthenticated ->
           Lane_addon_call_context.Authenticated_agent credential.agent_name in
-    permitted ~agent_name:credential.agent_name ~principal ~role access in
+    permitted ~agent_name:credential.agent_name ~principal ~role ~pat_binding access in
   match profile with
   | Managed_agent | Operator_remote ->
       Ok (Lane_addon_sources.Unauthenticated, Lane_addon_call_context.Anonymous, reserved,
@@ -499,8 +501,8 @@ let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity
       match bearer with
       (* The door resolved the role the same way [Auth.resolve_role] would
          for this credential's owner and this token. *)
-      | Mcp_server_eio_caller_identity.Admitted { credential; role; token = _ } ->
-          Ok (credentialed credential ~role:(Lazy.from_val (Ok role)))
+      | Mcp_server_eio_caller_identity.Admitted { credential; role; pat_binding; token = _ } ->
+          Ok (credentialed credential ~role:(Lazy.from_val (Ok role)) ~pat_binding ())
       | Mcp_server_eio_caller_identity.Unread { token = None; _ } -> Ok (anonymous None)
       | Mcp_server_eio_caller_identity.Unread { token = Some token as auth_token; _ } ->
           match Auth.find_credential_by_token config.base_path ~token with
@@ -509,7 +511,7 @@ let addon_exports_for_request ~profile ~(bearer : Mcp_server_eio_caller_identity
           | Error error -> Error (Masc_domain.masc_error_to_string error)
           | Ok credential ->
               Ok (credentialed credential
-                    ~role:(token_role ~agent_name:credential.agent_name auth_token))
+                    ~role:(token_role ~agent_name:credential.agent_name auth_token) ())
 ;;
 
 (* The worker SDK still models 2025 tool execution hints and a legacy [icon].

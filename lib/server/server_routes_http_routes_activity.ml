@@ -1077,11 +1077,16 @@ let add_routes ~sw ~clock router =
               respond_board_reaction_result request reqd result)))
 
   |> Server_route.get Server_route.Public_read "/api/v1/board/hearths" (fun state req reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           req reqd (fun reader _board_reader_actor ->
-         respond_board_hearths ~reader ~config:(Mcp_server.workspace_config state) req reqd
-       ))
+         let run () =
+           Server_auth.with_board_access
+             ~base_path:(Mcp_server.workspace_config state).base_path
+             req reqd (fun reader _board_reader_actor ->
+           respond_board_hearths ~reader ~config:(Mcp_server.workspace_config state) req reqd)
+         in
+         Server_auth_gate_wrappers.with_human_member
+           reqd
+           ~on_member:(fun _ _ -> run ())
+           ~legacy:run)
 
   |> Server_route.get Server_route.Public_read "/api/v1/board/curation" (fun state req reqd ->
          Server_auth.with_board_access
@@ -1096,11 +1101,16 @@ let add_routes ~sw ~clock router =
        Http.Response.json_value json reqd)
 
   |> Server_route.get Server_route.Public_read "/api/v1/board/sub-boards" (fun state req reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           req reqd (fun reader _board_reader_actor ->
-         respond_board_sub_boards reqd ~reader
-       ))
+         let run () =
+           Server_auth.with_board_access
+             ~base_path:(Mcp_server.workspace_config state).base_path
+             req reqd (fun reader _board_reader_actor ->
+           respond_board_sub_boards reqd ~reader)
+         in
+         Server_auth_gate_wrappers.with_human_member
+           reqd
+           ~on_member:(fun _ _ -> run ())
+           ~legacy:run)
 
   |> Server_route.post (Server_route.Tool_actor { tool_name = Keeper_tool_name.(to_string Keeper_delegate) }) "/api/v1/board/context-inference" (fun state submitted_by request reqd ->
          Server_auth.with_board_access
@@ -1148,16 +1158,21 @@ let add_routes ~sw ~clock router =
                reqd)))
 
   |> Server_route.prefix_get Server_route.Public_read board_sub_board_detail_prefix (fun state request reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           request reqd (fun reader _board_reader_actor ->
-         let status, json =
-           board_sub_board_detail_json ~reader ~path:(Http.Request.path request)
+         let run () =
+           Server_auth.with_board_access
+             ~base_path:(Mcp_server.workspace_config state).base_path
+             request reqd (fun reader _board_reader_actor ->
+           let status, json =
+             board_sub_board_detail_json ~reader ~path:(Http.Request.path request)
+           in
+           Http.Response.json_value ~status json reqd)
          in
-         Http.Response.json_value ~status json reqd
-       ))
+         Server_auth_gate_wrappers.with_human_member
+           reqd
+           ~on_member:(fun _ _ -> run ())
+           ~legacy:run)
 
-  |> Server_route.prefix_delete (Server_route.Tool_actor { tool_name = "masc_board_sub_board_delete" }) "/api/v1/board/sub-boards/" (fun state agent_name request reqd ->
+  |> Server_route.prefix_delete (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/board/sub-boards/" (fun state agent_name request reqd ->
          Server_auth.with_board_access
            ~base_path:(Mcp_server.workspace_config state).base_path
            request reqd (fun reader _board_reader_actor ->
@@ -1202,7 +1217,7 @@ let add_routes ~sw ~clock router =
                      reqd))))
          ))
 
-  |> Server_route.prefix_put (Server_route.Tool_actor { tool_name = "masc_board_sub_board_update" }) "/api/v1/board/sub-boards/" (fun state agent_name request reqd ->
+  |> Server_route.prefix_put (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/board/sub-boards/" (fun state agent_name request reqd ->
          Server_auth.with_board_access
            ~base_path:(Mcp_server.workspace_config state).base_path
            request reqd (fun reader _board_reader_actor ->
@@ -1252,26 +1267,31 @@ let add_routes ~sw ~clock router =
                reqd)))
 
   |> Server_route.prefix_get Server_route.Public_read "/api/v1/board/" (fun state req reqd ->
-         Server_auth.with_board_access
-           ~base_path:(Mcp_server.workspace_config state).base_path
-           req reqd (fun reader board_reader_actor ->
-         let request = req in let path = Http.Request.path request in
-         (match extract_path_param ~prefix:"/api/v1/board/" path with
-          | None ->
-              Http.Response.json_value
-                (`Assoc [("error", `String "post_id is required")])
-                ~status:`Bad_request reqd
-          | Some post_id ->
-              let config = Mcp_server.workspace_config state in
-              let reaction_actor = board_reader_actor in
-              let voter =
-                match reaction_actor with
-                | Some _ -> reaction_actor
-                | None -> board_voter_query req
-              in
-              respond_board_post_detail ~reader ~reaction_actor ~voter ~config
-                ~post_id request reqd)
-       ))
+         let run () =
+           Server_auth.with_board_access
+             ~base_path:(Mcp_server.workspace_config state).base_path
+             req reqd (fun reader board_reader_actor ->
+           let request = req in let path = Http.Request.path request in
+           (match extract_path_param ~prefix:"/api/v1/board/" path with
+            | None ->
+                Http.Response.json_value
+                  (`Assoc [("error", `String "post_id is required")])
+                  ~status:`Bad_request reqd
+            | Some post_id ->
+                let config = Mcp_server.workspace_config state in
+                let reaction_actor = board_reader_actor in
+                let voter =
+                  match reaction_actor with
+                  | Some _ -> reaction_actor
+                  | None -> board_voter_query req
+                in
+                respond_board_post_detail ~reader ~reaction_actor ~voter ~config
+                  ~post_id request reqd))
+         in
+         Server_auth_gate_wrappers.with_human_member
+           reqd
+           ~on_member:(fun _ _ -> run ())
+           ~legacy:run)
 
   (* The four Board post/comment/vote routes below consume the auth resolver's
      actor. An ordinary bearer credential resolves to its owner; an admitted

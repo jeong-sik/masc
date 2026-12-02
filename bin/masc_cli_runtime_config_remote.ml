@@ -25,23 +25,6 @@ type saved =
 let raw_path = "/api/v1/runtime/config/raw"
 let voice_setup_path = "/api/v1/voice/setup"
 
-(* What the command that looks for the server does with it. A command that
-   saves says that nothing was saved when it stops; one that only asks the
-   server a question says nothing of the kind. *)
-type purpose =
-  | Save
-  | Ask
-
-let nothing_was_saved = function
-  | Save -> " Nothing was saved."
-  | Ask -> ""
-
-let sign_in_sentence = function
-  | Save ->
-    "The workspace server is running, and this command saves through it. Sign in first (masc login)."
-  | Ask ->
-    "The workspace server is running, and this command asks it. Sign in first (masc login)."
-
 (* Which process gets the operator bearer, and whether
    the command may write runtime.toml itself, is what the kernel says of the
    lease of [base_path]. Only the server of a single user that the kernel
@@ -49,15 +32,14 @@ let sign_in_sentence = function
    file is written locally only when nothing holds the lease; any other owner
    stops the command. The port is read without credentials only for
    [/health/ready]. *)
-let find_for purpose ~clock ~base_path ~port ~agent =
+let find ~clock ~base_path ~port ~agent =
   let root = (Host_config.host ()).base_path_lease_root in
   match Upgrade.owner_without_making root ~base_path ~port with
   | Ok Upgrade.Unowned -> Ok No_server
   | Error unread ->
     Error
-      (Printf.sprintf "The owner of %s could not be checked (%s).%s" base_path
-         (Server_startup_takeover.owner_capture_error_to_string unread)
-         (nothing_was_saved purpose))
+      (Printf.sprintf "The owner of %s could not be checked (%s). Nothing was saved." base_path
+         (Server_startup_takeover.owner_capture_error_to_string unread))
   | Ok (Upgrade.Single_user_server_here owner) ->
     (* The bearer goes to the port the kernel confirmed, carried by [owner]. *)
     let origin = Masc_network_defaults.masc_http_loopback_origin ~port:(Upgrade.listener_port owner) in
@@ -67,7 +49,8 @@ let find_for purpose ~clock ~base_path ~port ~agent =
      with
      | Ok (200, (_ : string)) ->
        (match Auth_login.read_persisted_http_token ~base_path ~agent_name:agent with
-        | None -> Error (sign_in_sentence purpose)
+        | None ->
+          Error "The workspace server is running, and this command saves through it. Sign in first (masc login)."
         | Some token ->
           Ok
             (Running_server
@@ -84,18 +67,15 @@ let find_for purpose ~clock ~base_path ~port ~agent =
        Error
          (Printf.sprintf
             "The server of %s (pid %d) announces port %d and does not answer there. Run this again \
-             when it does.%s"
-            base_path (Upgrade.listener_pid owner) port (nothing_was_saved purpose)))
+             when it does. Nothing was saved."
+            base_path (Upgrade.listener_pid owner) port))
   | Ok
       (( Upgrade.Single_user_server_elsewhere _ | Upgrade.Owner_unannounced _
        | Upgrade.Account_server_here _ | Upgrade.Account_server_elsewhere _ ) as owner) ->
     Error
       (Upgrade.owner_sentence ~lease_dir:(Upgrade.lease_directory root ~base_path) ~base_path ~port
          owner
-       ^ nothing_was_saved purpose)
-
-let find ~clock ~base_path ~port ~agent = find_for Save ~clock ~base_path ~port ~agent
-let find_to_ask ~clock ~base_path ~port ~agent = find_for Ask ~clock ~base_path ~port ~agent
+       ^ " Nothing was saved.")
 
 (* Every send of the bearer asks the kernel again, right
    before it, whether it still names the server [find] found. A command that
@@ -113,14 +93,14 @@ let string_field json name =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
     Error (Printf.sprintf "The server's runtime.toml answer has no %s." name)
 
-let error_of_body ?(refused = "the save") ~status body =
+let error_of_body ~status body =
   match Yojson.Safe.from_string body with
   | json ->
     (match Yojson.Safe.Util.member "error" json with
-     | `String message -> Printf.sprintf "The server refused %s (HTTP %d): %s" refused status message
+     | `String message -> Printf.sprintf "The server refused the save (HTTP %d): %s" status message
      | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
-       Printf.sprintf "The server refused %s (HTTP %d)." refused status)
-  | exception Yojson.Json_error _ -> Printf.sprintf "The server refused %s (HTTP %d)." refused status
+       Printf.sprintf "The server refused the save (HTTP %d)." status)
+  | exception Yojson.Json_error _ -> Printf.sprintf "The server refused the save (HTTP %d)." status
 
 (* The runtime.toml text the server reads, with the revision and path it read
    it at. *)
@@ -145,21 +125,6 @@ let fetch ~clock server =
   let* revision = string_field json "source_revision" in
   let* path = string_field json "path" in
   Ok { text; revision; path }
-
-(* One GET to a path of the server [find_to_ask] found, read as JSON. *)
-let ask ~clock server ~path =
-  let open Result.Syntax in
-  checked server ~refused:Result.error @@ fun () ->
-  let* status, body =
-    Result.map_error
-      (fun detail -> "The workspace server did not answer: " ^ detail)
-      (Masc_http_client.get_sync ~clock ~url:(server.origin ^ path) ~headers:server.headers ())
-  in
-  if status = 200 then
-    match Yojson.Safe.from_string body with
-    | json -> Ok json
-    | exception Yojson.Json_error detail -> Error ("The server's answer is not JSON: " ^ detail)
-  else Error (error_of_body ~refused:"the request" ~status body)
 
 type store_error =
   | Changed_on_server

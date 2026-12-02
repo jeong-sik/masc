@@ -56,7 +56,110 @@ let validate_origin ~request_authority (request : Httpun.Request.t) =
   | Malformed_origin ->
     false
 
-let mcp_transport_http_deps () : Server_mcp_transport_http.deps =
+let binding_id_of_caller (caller : Auth_gate.authenticated) =
+  match caller.Auth_gate.binding with
+  | Auth_gate.Session id -> Authz_types.Session_id.to_string id
+  | Auth_gate.Pat id -> Authz_types.Pat_id.to_string id
+  | Auth_gate.Service_credential id -> Authz_types.Service_credential_id.to_string id
+  | Auth_gate.Player_credential id -> Authz_types.Player_credential_id.to_string id
+
+let principal_of_auth_gate_caller (caller : Auth_gate.authenticated) =
+  Auth.request_principal_of_auth_gate
+    ~agent_name:(Server_auth_context.actor_of_principal caller.Auth_gate.principal)
+    ~role:(Server_auth_context.effective_tool_role caller)
+    ~pat_binding:caller.Auth_gate.pat_binding
+    ~binding_id:(binding_id_of_caller caller)
+
+let mcp_profile_access = function
+  | Server_mcp_transport_http.Full | Server_mcp_transport_http.Managed_agent ->
+    Route_access.Read_auth
+  | Server_mcp_transport_http.Operator_remote ->
+    Route_access.Permission Masc_domain.CanAdmin
+  | Server_mcp_transport_http.Seat ->
+    Route_access.Permission Masc_domain.CanPlayMachine
+
+let parse_jsonrpc_call body_str =
+  try
+    match Yojson.Safe.from_string body_str with
+    | `Assoc fields ->
+      (match List.assoc_opt "method" fields with
+       | Some (`String meth) ->
+         let id_opt = List.assoc_opt "id" fields in
+         let params_opt = List.assoc_opt "params" fields in
+         let tool_name_opt =
+           match params_opt with
+           | Some (`Assoc params) ->
+             (match List.assoc_opt "name" params with
+              | Some (`String name) -> Some name
+              | Some _ | None -> None)
+           | Some _ | None -> None
+         in
+         Some (meth, id_opt, params_opt, tool_name_opt)
+       | Some _ | None -> None)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+  with Yojson.Json_error _ -> None
+
+let tool_name_of_definition = function
+  | `Assoc fields ->
+    (match List.assoc_opt "name" fields with
+     | Some (`String name) -> Some name
+     | Some _ | None -> None)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
+
+let merge_person_tools_in_list_response response_json =
+  match response_json with
+  | `Assoc top_fields ->
+    (match List.assoc_opt "result" top_fields with
+     | Some (`Assoc result_fields) ->
+       (match List.assoc_opt "tools" result_fields with
+        | Some (`List existing_tools) ->
+          let existing_names =
+            List.filter_map tool_name_of_definition existing_tools
+          in
+          let extra_person_tools =
+            Server_person_mcp.tool_definitions_json ()
+            |> List.filter (fun def ->
+              match tool_name_of_definition def with
+              | Some name -> not (List.mem name existing_names)
+              | None -> false)
+          in
+          let updated_result =
+            `Assoc
+              (List.map
+                 (fun (k, v) ->
+                   if String.equal k "tools"
+                   then k, `List (extra_person_tools @ existing_tools)
+                   else k, v)
+                 result_fields)
+          in
+          `Assoc
+            (List.map
+               (fun (k, v) -> if String.equal k "result" then k, updated_result else k, v)
+               top_fields)
+        | Some _ | None -> response_json)
+     | Some _ | None -> response_json)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> response_json
+
+let respond_person_mcp reqd { Server_person_mcp.status; headers; body } =
+  let headers = headers @ [ "content-length", string_of_int (String.length body) ] in
+  Http_reqd.respond_with_string
+    reqd
+    (Httpun.Response.create ~headers:(Httpun.Headers.of_list headers) status)
+    body
+
+let mcp_transport_http_deps_with ?verified_principal ?handle_request_override ()
+    : Server_mcp_transport_http.deps =
+  let verify_or_legacy legacy ~base_path request =
+    match verified_principal with
+    | Some principal -> Ok principal
+    | None ->
+      (match Server_auth_context.current () with
+       | Some ctx -> Ok (principal_of_auth_gate_caller ctx.caller)
+       | None ->
+         legacy ~base_path request
+         |> Result.map_error
+              Server_mcp_transport_http_types.auth_failure_of_masc_error)
+  in
   {
     get_origin =
       (fun request ->
@@ -88,6 +191,35 @@ let mcp_transport_http_deps () : Server_mcp_transport_http.deps =
         | Some state -> (
             match (state.Mcp_server.sw, state.Mcp_server.clock) with
             | Some sw, Some clock ->
+                let default_handle
+                    ?(profile = Server_mcp_transport_http.Full)
+                    ?mcp_session_id
+                    ?otel_mcp_protocol_version
+                    ?otel_transport_context
+                    ~principal ?auth_token ?internal_keeper_runtime body_str =
+                  Mcp_server_eio.handle_request ~clock ~sw ~profile
+                    ?mcp_session_id ?otel_mcp_protocol_version
+                    ?otel_transport_context
+                    ~sender:(Mcp_server_eio.Admitted principal) ?auth_token
+                    ?internal_keeper_runtime state body_str
+                in
+                let handle_request =
+                  match handle_request_override with
+                  | None -> default_handle
+                  | Some wrap ->
+                    fun ?(profile = Server_mcp_transport_http.Full)
+                        ?mcp_session_id
+                        ?otel_mcp_protocol_version
+                        ?otel_transport_context
+                        ~principal ?auth_token ?internal_keeper_runtime body_str ->
+                      wrap
+                        ~profile
+                        ~default:(fun body ->
+                          default_handle ~profile ?mcp_session_id
+                            ?otel_mcp_protocol_version ?otel_transport_context
+                            ~principal ?auth_token ?internal_keeper_runtime body)
+                        body_str
+                in
                 Ok
                   {
                     base_path = (Mcp_server.workspace_config state).base_path;
@@ -95,17 +227,7 @@ let mcp_transport_http_deps () : Server_mcp_transport_http.deps =
                     clock;
                     tool_allowed_in_profile =
                       Server_mcp_transport_http.tool_allowed_in_profile state;
-                    handle_request =
-                      (fun ?(profile = Server_mcp_transport_http.Full)
-                           ?mcp_session_id
-                           ?otel_mcp_protocol_version
-                           ?otel_transport_context
-                           ~principal ?auth_token ?internal_keeper_runtime body_str ->
-                        Mcp_server_eio.handle_request ~clock ~sw ~profile
-                          ?mcp_session_id ?otel_mcp_protocol_version
-                          ?otel_transport_context
-                          ~sender:(Mcp_server_eio.Admitted principal) ?auth_token
-                          ?internal_keeper_runtime state body_str);
+                    handle_request;
                     clear_resource_subscriptions_for_session =
                       Mcp_server_eio.clear_resource_subscriptions_for_session;
                   }
@@ -117,50 +239,199 @@ let mcp_transport_http_deps () : Server_mcp_transport_http.deps =
         | Some state -> (Mcp_server.workspace_config state).base_path
         | None -> Server_mcp_transport_http.default_base_path ());
     get_server_state = current_server_state_opt;
-    (* The four verdicts below are passed on as they
-       are; only the error is mapped to the transport's failure (#51752). *)
-    verify_mcp_auth =
-      (fun ~base_path request ->
-        verify_mcp_auth ~base_path request
-        |> Result.map_error
-             Server_mcp_transport_http_types.auth_failure_of_masc_error);
-    verify_mcp_observer_stream_auth =
-      (fun ~base_path request ->
-        verify_mcp_observer_stream_auth ~base_path request
-        |> Result.map_error
-             Server_mcp_transport_http_types.auth_failure_of_masc_error);
-    verify_operator_mcp_auth =
-      (fun ~base_path request ->
-        verify_operator_mcp_auth ~base_path request
-        |> Result.map_error
-             Server_mcp_transport_http_types.auth_failure_of_masc_error);
-    verify_seat_mcp_auth =
-      (fun ~base_path request ->
-        verify_seat_mcp_auth ~base_path request
-        |> Result.map_error
-             Server_mcp_transport_http_types.auth_failure_of_masc_error);
+    verify_mcp_auth = verify_or_legacy verify_mcp_auth;
+    verify_mcp_observer_stream_auth = verify_or_legacy verify_mcp_observer_stream_auth;
+    verify_operator_mcp_auth = verify_or_legacy verify_operator_mcp_auth;
+    verify_seat_mcp_auth = verify_or_legacy verify_seat_mcp_auth;
   }
+
+let mcp_transport_http_deps () : Server_mcp_transport_http.deps =
+  mcp_transport_http_deps_with ()
+
+let with_multi_account_mcp_gate ~access request reqd ~legacy ~on_authorized =
+  match Runtime_account_access.current_multi_account_zone () with
+  | None -> legacy ()
+  | Some (zone, now_ms) ->
+    Server_auth_gate_wrappers.authorize_on_zone
+      ~forbid_query_token:true
+      ~zone
+      ~now_ms:(now_ms ())
+      access
+      request
+      reqd
+      (fun allowed authz_state ->
+        match allowed with
+        | Auth_gate.Authenticated caller ->
+          let principal = principal_of_auth_gate_caller caller in
+          Server_auth_context.with_caller ~caller ~state:authz_state (fun () ->
+            on_authorized ~principal)
+        | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
+          Server_auth_context.respond
+            reqd
+            (Server_auth_context.gate_error_answer Auth_gate.Credential_required))
 
 let handle_get_mcp ?(profile = Server_mcp_transport_http.Full) ?sse_kind
     request reqd =
-  Server_mcp_transport_http.handle_get_mcp ~deps:(mcp_transport_http_deps ())
-    ~profile ?sse_kind request reqd
+  with_multi_account_mcp_gate
+    ~access:(mcp_profile_access profile)
+    request
+    reqd
+    ~legacy:(fun () ->
+      Server_mcp_transport_http.handle_get_mcp ~deps:(mcp_transport_http_deps ())
+        ~profile ?sse_kind request reqd)
+    ~on_authorized:(fun ~principal ->
+      let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
+      Server_mcp_transport_http.handle_get_mcp ~deps ~profile ?sse_kind request reqd)
+
+let handle_unified_post_mcp
+    ?person_installation
+    ?zone_override
+    ?(profile = Server_mcp_transport_http.Full)
+    request reqd =
+  let zone_opt =
+    match zone_override with
+    | Some pair -> Some pair
+    | None -> Runtime_account_access.current_multi_account_zone ()
+  in
+  match zone_opt with
+  | None ->
+    Server_mcp_transport_http.handle_post_mcp ~deps:(mcp_transport_http_deps ())
+      ~profile request reqd
+  | Some (zone, now_ms) ->
+    (match Server_request_authority.current () with
+     | None -> Http.Response.internal_error "the request has no admitted authority" reqd
+     | Some request_authority ->
+       (match Authz_zone.read zone with
+        | Error uncertain ->
+          Server_auth_context.respond reqd (Login_routes.zone_uncertain uncertain)
+        | Ok trusted ->
+          let gate_req =
+            Server_auth_gate_wrappers.gate_request
+              ~forbid_query_token:true
+              ~request_authority
+              request
+          in
+          let now_ms_val = now_ms () in
+          (match Auth_gate.decide trusted ~now_ms:now_ms_val (mcp_profile_access profile) gate_req with
+           | Error reason ->
+             Server_auth_context.respond reqd (Server_auth_context.gate_error_answer reason)
+           | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
+             Server_auth_context.respond
+               reqd
+               (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
+           | Ok (Auth_gate.Authenticated caller) ->
+             let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+             let engine_ready =
+               match current_server_state_opt () with
+               | Some _ -> (Server_startup_state.snapshot ()).state_ready
+               | None -> false
+             in
+             if not engine_ready then (
+               match profile, person_installation with
+               | Server_mcp_transport_http.Full, Some inst ->
+                 Http.Request.read_body_async_with_limit
+                   reqd
+                   ~max_bytes:Server_person_mcp.max_message_bytes
+                   ~on_body:(fun body ->
+                     let person_caller =
+                       { Server_person_mcp.trusted; now_ms = now_ms_val; gate = gate_req }
+                     in
+                     respond_person_mcp reqd
+                       (Server_person_mcp.answer inst person_caller request ~body))
+                   ~on_error:(function
+                     | Http.Request.Too_large max_bytes ->
+                       Http.Response.text
+                         ~status:`Payload_too_large
+                         (Http.Request.too_large_body max_bytes)
+                         reqd
+                     | Http.Request.Internal exn ->
+                       Log.Misc.warn "mcp: request body read failed: %s" (Printexc.to_string exn);
+                       Http.Response.internal_error "the request body was not read" reqd)
+               | Server_mcp_transport_http.Full, None
+               | ( Server_mcp_transport_http.Managed_agent
+                 | Server_mcp_transport_http.Operator_remote
+                 | Server_mcp_transport_http.Seat ), (Some _ | None) ->
+                 Server_auth_gate_wrappers.respond_engine_starting reqd)
+             else (
+               let principal = principal_of_auth_gate_caller caller in
+               let handle_request_override ~profile:call_profile ~default body_str =
+                 Server_auth_context.with_caller ~caller ~state:authz_state (fun () ->
+                   match parse_jsonrpc_call body_str with
+                   | Some ("tools/call", id_opt, params_opt, Some tool_name)
+                     when call_profile = Server_mcp_transport_http.Full
+                          && Server_person_mcp.is_person_tool tool_name ->
+                     (match person_installation with
+                      | Some inst ->
+                        let person_caller =
+                          { Server_person_mcp.trusted; now_ms = now_ms_val; gate = gate_req }
+                        in
+                        Server_person_mcp.call_tool_jsonrpc
+                          inst
+                          person_caller
+                          ~id:(Option.value ~default:`Null id_opt)
+                          ~params:params_opt
+                      | None -> default body_str)
+                   | Some ("tools/list", _id_opt, _params_opt, _tool_name)
+                     when call_profile = Server_mcp_transport_http.Full
+                          && Option.is_some person_installation ->
+                     let response = default body_str in
+                     (match caller.Auth_gate.principal, caller.Auth_gate.role with
+                      | Authz_types.Principal.Human _, (Masc_domain.Admin | Masc_domain.Worker) ->
+                        merge_person_tools_in_list_response response
+                      | Authz_types.Principal.Human _, (Masc_domain.Player | Masc_domain.Reader)
+                      | Authz_types.Principal.Service _,
+                        (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader) ->
+                        response)
+                   | Some _ | None ->
+                     default body_str)
+               in
+               let deps =
+                 mcp_transport_http_deps_with
+                   ~verified_principal:principal
+                   ~handle_request_override
+                   ()
+               in
+               Server_auth_context.with_caller ~caller ~state:authz_state (fun () ->
+                 Server_mcp_transport_http.handle_post_mcp ~deps ~profile request reqd)))))
 
 let handle_post_mcp ?(profile = Server_mcp_transport_http.Full) request reqd =
-  Server_mcp_transport_http.handle_post_mcp ~deps:(mcp_transport_http_deps ())
-    ~profile request reqd
+  handle_unified_post_mcp ~profile request reqd
 
 let handle_delete_mcp ?(profile = Server_mcp_transport_http.Full) request reqd =
-  Server_mcp_transport_http.handle_delete_mcp ~deps:(mcp_transport_http_deps ())
-    ~profile request reqd
+  with_multi_account_mcp_gate
+    ~access:(mcp_profile_access profile)
+    request
+    reqd
+    ~legacy:(fun () ->
+      Server_mcp_transport_http.handle_delete_mcp ~deps:(mcp_transport_http_deps ())
+        ~profile request reqd)
+    ~on_authorized:(fun ~principal ->
+      let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
+      Server_mcp_transport_http.handle_delete_mcp ~deps ~profile request reqd)
 
 let handle_ag_ui_events request reqd =
-  Server_mcp_transport_http.handle_ag_ui_events ~deps:(mcp_transport_http_deps ())
-    request reqd
+  with_multi_account_mcp_gate
+    ~access:Route_access.Read_auth
+    request
+    reqd
+    ~legacy:(fun () ->
+      Server_mcp_transport_http.handle_ag_ui_events ~deps:(mcp_transport_http_deps ())
+        request reqd)
+    ~on_authorized:(fun ~principal ->
+      let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
+      Server_mcp_transport_http.handle_ag_ui_events ~deps request reqd)
 
 let handle_presence_events request reqd =
-  Server_mcp_transport_http.handle_presence_events
-    ~deps:(mcp_transport_http_deps ()) request reqd
+  with_multi_account_mcp_gate
+    ~access:Route_access.Read_auth
+    request
+    reqd
+    ~legacy:(fun () ->
+      Server_mcp_transport_http.handle_presence_events
+        ~deps:(mcp_transport_http_deps ()) request reqd)
+    ~on_authorized:(fun ~principal ->
+      let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
+      Server_mcp_transport_http.handle_presence_events ~deps request reqd)
 
 (* Cached + offloaded dashboard read response.
 

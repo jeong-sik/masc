@@ -510,7 +510,6 @@
   test_operator_control_judgment
   test_with_cleanups_on_release
   test_auth_login
-  test_dashboard_dev_token_host_gate
   test_audit_log
   test_console_sink
   test_http_negotiation
@@ -868,7 +867,6 @@
   test_operator_control_judgment
   test_with_cleanups_on_release
   test_auth_login
-  test_dashboard_dev_token_host_gate
   test_audit_log
   test_console_sink
   test_http_negotiation
@@ -4485,7 +4483,6 @@
 (include stanzas/test_https_listener.inc)
 (include stanzas/test_server_connection_socket.inc)
 (include stanzas/test_h2_request_fibers.inc)
-(include stanzas/test_h2_oauth_request_fibers.inc)
 (include stanzas/test_dashboard_asset_worker.inc)
 
 (include stanzas/test_h2_response_window.inc)
@@ -5666,18 +5663,6 @@
 (include stanzas/test_attachments_http_and_gc.inc)
 
 (include stanzas/test_share_config.inc)
-
-(include stanzas/test_share_preview.inc)
-
-(include stanzas/test_shared_board.inc)
-
-(include stanzas/test_shared_wiki.inc)
-
-(include stanzas/test_shared_artifacts.inc)
-
-(include stanzas/test_shared_attachments.inc)
-
-(include stanzas/test_shared_board_routes.inc)
 
 (include stanzas/test_shared_source.inc)
 

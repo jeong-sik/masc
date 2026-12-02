@@ -55,16 +55,16 @@ let boundaries () = Eio_main.run (fun env ->
       Server_auth.publish_server_state state;
       let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
         (Http_server_eio.Router.create ()) in
-      let paths = ["POST","/api/v1/setup/accounts/login";
-        "POST","/api/v1/setup/accounts/login?auth_hints=1";
-        "POST","/api/v1/setup/accounts/login/invalid/input";
-        "POST","/api/v1/setup/accounts/login/invalid/cancel";
-        "GET","/api/v1/setup/accounts/login/invalid"] in
+      let paths = ["POST","/api/v1/setup/host-accounts/login";
+        "POST","/api/v1/setup/host-accounts/login?auth_hints=1";
+        "POST","/api/v1/setup/host-accounts/login/invalid/input";
+        "POST","/api/v1/setup/host-accounts/login/invalid/cancel";
+        "GET","/api/v1/setup/host-accounts/login/invalid"] in
       List.iter (fun (method_,path) ->
         check string "anonymous denied" "401" (request router ~token:None ~method_ ~path ~body:"{}");
         check string "worker denied" "403" (request router ~token:(Some worker) ~method_ ~path ~body:"{}")) paths;
       List.iter (fun body -> check string "admin malformed login refused" "400"
-        (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/accounts/login" ~body))
+        (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login" ~body))
         ["{"; {|{"integration_id":"codex","home":"/tmp/other"}|};
          {|{"integration_id":"codex","cli-path":"arbitrary"}|};
          {|{"integration_id":"codex","integration_id":"claude"}|};
@@ -75,7 +75,7 @@ let boundaries () = Eio_main.run (fun env ->
          {|{"integration_id":"antigravity","terminal_size":{"rows":132,"columns":500}}|};
          {|{"integration_id":"antigravity","terminal_size":{"rows":40,"rows":41}}|}];
       check string "invalid recovery reference refused" "404"
-        (request router ~token:(Some admin) ~method_:"GET" ~path:"/api/v1/setup/accounts/login/invalid" ~body:"");
+        (request router ~token:(Some admin) ~method_:"GET" ~path:"/api/v1/setup/host-accounts/login/invalid" ~body:"");
       (* An operator logs in to a client the workspace has not declared yet,
          and to Antigravity. The login gets past the choice of client and
          stops where it would start one: this process has no environment to
@@ -88,11 +88,11 @@ let boundaries () = Eio_main.run (fun env ->
       check bool "no environment to start a client in" true (Option.is_none (Eio_context.get_env_opt ()));
       List.iter (fun integration ->
         check string ("an operator's login of " ^ integration) "503"
-          (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/accounts/login"
+          (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
              ~body:(Printf.sprintf {|{"integration_id":%S}|} integration)))
         ["codex"; "antigravity"];
       check string "valid terminal size reaches the operator login start" "503"
-        (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/accounts/login"
+        (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
            ~body:{|{"integration_id":"antigravity","terminal_size":{"columns":120,"rows":40}}|});
       List.iter (fun (rows, columns) ->
         let tui_body =
@@ -103,7 +103,7 @@ let boundaries () = Eio_main.run (fun env ->
         check string
           (Printf.sprintf "TUI-encoded %dx%d viewport accepted by server parser" columns rows)
           "503"
-          (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/accounts/login"
+          (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
              ~body:tui_body))
         [ (132, 500); (500, 132); (65535, 65535); (100000, 100000); (0, 120) ])))
 

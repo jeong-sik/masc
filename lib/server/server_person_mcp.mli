@@ -59,6 +59,14 @@ val path : string
 (** The most bytes of one message. *)
 val max_message_bytes : int
 
+(** Whether [name] is one of the person-scoped MCP tools ([masc_whoami],
+    [masc_my_*]) owned by this endpoint. *)
+val is_person_tool : string -> bool
+
+(** JSON tool definitions for the person-scoped MCP tools, for merging into
+    the unified [POST /mcp] [tools/list] catalogue (D3). *)
+val tool_definitions_json : unit -> Yojson.Safe.t list
+
 (** The installation the endpoint answers for: the zone, where a tool that
     makes or changes a record of the person commits it, the environment of
     the process, from which a turn starts the client, and the workspace base
@@ -103,4 +111,13 @@ type answer =
     The status is 200, but a 400 or a 404 where the single-user endpoint
     gives one: an error with a null id, and on a revision that selects its
     protocol per request an error that the revision maps to a status. *)
+(** Dispatch a single person-scoped [tools/call] JSON-RPC request and return
+    its JSON-RPC response payload, for unified [POST /mcp] routing (D3). *)
+val call_tool_jsonrpc
+  :  installation
+  -> caller
+  -> id:Yojson.Safe.t
+  -> params:Yojson.Safe.t option
+  -> Yojson.Safe.t
+
 val answer : installation -> caller -> Httpun.Request.t -> body:string -> answer

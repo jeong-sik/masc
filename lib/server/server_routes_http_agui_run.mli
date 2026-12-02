@@ -18,6 +18,11 @@
 val path_prefix : string
 (** ["/api/v1/ag-ui/keepers/"]; the Keeper name follows it. *)
 
+val keeper_of_path : string -> string option
+(** Extracts and validates the Keeper name following {!path_prefix}, returning
+    [None] when [path] does not carry the prefix or fails
+    {!Keeper_config.validate_name}. *)
+
 val snapshot_rows : int
 (** The newest transcript rows one [MESSAGES_SNAPSHOT] carries, 100. *)
 

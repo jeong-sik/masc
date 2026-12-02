@@ -68,12 +68,52 @@ let serve ?(scope_is_current = fun () -> true) ?scope_replaced ?request
         max_queued_events)
 ;;
 
+let filter_names_for_caller ~state ~caller (names : Fleet_stream.Names.t) =
+  let visible keeper =
+    match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
+    | Some Authz_keeper_state.Operator -> true
+    | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
+      (match caller.Auth_gate.principal with
+       | Authz_types.Principal.Human user_id -> Authz_types.User_id.equal user_id owner
+       | Authz_types.Principal.Service (_ : Authz_types.Service_id.t) -> false)
+    | None -> false
+  in
+  Fleet_stream.Names.to_list names
+  |> List.filter visible
+  |> Fleet_stream.Names.of_list
+;;
+
+let filter_fleet_for_caller ~state ~caller (fleet : Fleet_stream.fleet) =
+  let filter = filter_names_for_caller ~state ~caller in
+  { fleet with
+    fs_bootable_names = filter fleet.fs_bootable_names
+  ; fs_running_names = filter fleet.fs_running_names
+  ; fs_executable_names = filter fleet.fs_executable_names
+  ; fs_turn_configuration_error_names = filter fleet.fs_turn_configuration_error_names
+  ; fs_official_client_recovery_required_names =
+      filter fleet.fs_official_client_recovery_required_names
+  }
+;;
+
+let project_event_for_caller caller_opt (event : Fleet_stream.event) =
+  match caller_opt with
+  | None -> event
+  | Some { Server_auth_context.caller; state } ->
+    (match event with
+     | Fleet_stream.Snapshot s ->
+       Fleet_stream.Snapshot { s with fleet = filter_fleet_for_caller ~state ~caller s.fleet }
+     | Fleet_stream.Changed c ->
+       Fleet_stream.Changed { c with fleet = filter_fleet_for_caller ~state ~caller c.fleet }
+     | Fleet_stream.Unavailable_snapshot _ | Fleet_stream.Degraded _ -> event)
+;;
+
 let add_routes ~sw ~clock router =
   router
   |> Server_route.get
-       Server_route.Public_read
+       Server_route.Read_auth
        Fleet_stream.stream_path
        (fun state request reqd ->
+          let caller_opt = Server_auth_context.current () in
           let scope = Mcp_server.workspace_scope state in
           let scope_is_current () =
             Option.exists (fun active -> active == state) (Server_auth.current_server_state ())
@@ -94,7 +134,7 @@ let add_routes ~sw ~clock router =
           | Some hub ->
           let subscribe ~on_event =
             Fleet_stream_hub.subscribe hub ~on_event:(fun event ->
-              if scope_is_current () then on_event event)
+              if scope_is_current () then on_event (project_event_for_caller caller_opt event))
           in
           serve ~scope_is_current
             ~scope_replaced:(Mcp_server.workspace_scope_replaced scope)

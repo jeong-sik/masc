@@ -94,6 +94,19 @@ val handle_post_mcp :
   Http_reqd.t ->
   unit
 
+(** Unified multi-account [POST /mcp] entrypoint (D3): authorizes via
+    {!Auth_gate.decide} before reading the body, routes [masc_whoami] and
+    [masc_my_*] to {!Server_person_mcp} when [person_installation] is supplied,
+    gates workspace [tools/call] via [Route_access.Tool], and merges personal
+    tools into [tools/list] for active human non-player callers. *)
+val handle_unified_post_mcp :
+  ?person_installation:Server_person_mcp.installation ->
+  ?zone_override:(Authz_zone.t * (unit -> int)) ->
+  ?profile:Server_mcp_transport_http.tool_profile ->
+  Httpun.Request.t ->
+  Http_reqd.t ->
+  unit
+
 val handle_delete_mcp :
   ?profile:Server_mcp_transport_http.tool_profile ->
   Httpun.Request.t ->

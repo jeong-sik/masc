@@ -2985,147 +2985,7 @@ let test_goal_proof_surfaces_share_persisted_criterion_truth () =
   check string "display preserves historical mirror" mirror
     (Fs_compat.load_file (path ^ ".last-good"))
 
-let test_dashboard_shell_auth_json_canonicalizes_token_owner () =
-  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
-  let cfg =
-    { Masc_domain.default_auth_config with enabled = true; require_token = true }
-  in
-  Auth.save_auth_config config.base_path cfg;
-  match Auth.create_token config.base_path ~agent_name:"codex" ~role:Masc_domain.Worker with
-  | Error e -> fail (Masc_domain.masc_error_to_string e)
-  | Ok (raw_token, _) ->
-      let json =
-        Server_dashboard_http_core.dashboard_shell_http_json
-          ~request:
-            (request_with_headers "/api/v1/dashboard/shell"
-               [
-                 ("authorization", "Bearer " ^ raw_token);
-                 ("x-masc-agent", "dashboard");
-               ])
-          config
-      in
-      let open Yojson.Safe.Util in
-      let auth = json |> member "auth" in
-      check bool "token_valid true" true (auth |> member "token_valid" |> to_bool);
-      check string "requested actor surfaced" "dashboard"
-        (auth |> member "requested_agent" |> to_string);
-      check string "token owner surfaced" "codex"
-        (auth |> member "token_agent" |> to_string);
-      check string "effective actor canonicalized to token owner" "codex"
-        (auth |> member "effective_agent" |> to_string);
-      check bool "auth error cleared after canonicalization" true
-        (match auth |> member "auth_error_code" with `Null -> true | _ -> false);
-      check bool "keeper message allowed for canonicalized worker" true
-        (auth |> member "can_keeper_msg" |> to_bool)
-
-let test_dashboard_shell_auth_json_reports_missing_token () =
-  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
-  let cfg =
-    { Masc_domain.default_auth_config with enabled = true; require_token = true }
-  in
-  Auth.save_auth_config config.base_path cfg;
-  let request =
-    request_with_headers "/api/v1/dashboard/shell"
-      [
-        ("origin", "http://localhost:5173");
-        ("host", "localhost:5173");
-      ]
-  in
-  let request_authority =
-    let trust_policy =
-      match
-        Server_request_authority.make_trust_policy
-          ~bind_host:"127.0.0.1"
-          ~bind_port:5173 ~https_port:None
-          ~explicit_base_url:None
-      with
-      | Ok policy -> policy
-      | Error error ->
-        fail (Server_request_authority.trust_policy_error_to_string error)
-    in
-    match
-      Server_request_authority.classify_http1_request ~trust_policy request
-    with
-    | Server_request_authority.Single authority -> authority
-    | ( Server_request_authority.Missing
-      | Server_request_authority.Multiple
-      | Server_request_authority.Malformed
-      | Server_request_authority.Untrusted ) ->
-      fail "expected valid authority"
-  in
-  let json =
-    Server_request_authority.with_current request_authority (fun () ->
-      Server_dashboard_http_core.dashboard_shell_http_json
-        ~request
-        config)
-  in
-  let open Yojson.Safe.Util in
-  let auth = json |> member "auth" in
-  check bool "token_valid false" false (auth |> member "token_valid" |> to_bool);
-  check string "missing token code surfaced" "missing_token"
-    (auth |> member "auth_error_code" |> to_string)
-
-let test_dashboard_shell_auth_json_rejects_stale_token_actor_hint () =
-  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
-  let cfg =
-    { Masc_domain.default_auth_config with enabled = true; require_token = true }
-  in
-  Auth.save_auth_config config.base_path cfg;
-  let json =
-    Server_dashboard_http_core.dashboard_shell_http_json
-      ~request:
-        (request_with_headers "/api/v1/dashboard/shell"
-           [
-             ("authorization", "Bearer stale-dashboard-token");
-             ("x-masc-agent", "dashboard");
-           ])
-      config
-  in
-  let open Yojson.Safe.Util in
-  let auth = json |> member "auth" in
-  check bool "token_valid false" false (auth |> member "token_valid" |> to_bool);
-  check string "requested actor surfaced for diagnosis" "dashboard"
-    (auth |> member "requested_agent" |> to_string);
-  check bool "effective actor not recovered from request hint" true
-    (match auth |> member "effective_agent" with `Null -> true | _ -> false);
-  check bool "effective role unavailable" true
-    (match auth |> member "effective_role" with `Null -> true | _ -> false);
-  check string "invalid token code surfaced" "invalid_token"
-    (auth |> member "auth_error_code" |> to_string);
-  check bool "keeper message blocked" false
-    (auth |> member "can_keeper_msg" |> to_bool)
-
-let test_dashboard_shell_auth_json_rejects_malformed_credential () =
-  with_test_env @@ fun ~env:_ ~sw:_ ~config ->
-  let cfg =
-    { Masc_domain.default_auth_config with enabled = true; require_token = false }
-  in
-  Auth.save_auth_config config.base_path cfg;
-  let json =
-    Server_dashboard_http_core.dashboard_shell_http_json
-      ~request:
-        (request_with_headers "/api/v1/dashboard/shell"
-           [ ("authorization", "Basic malformed")
-           ; ("x-masc-agent", "forged-dashboard")
-           ])
-      config
-  in
-  let open Yojson.Safe.Util in
-  let auth = json |> member "auth" in
-  check bool "credential presence retained" true
-    (auth |> member "token_present" |> to_bool);
-  check bool "malformed credential invalid" false
-    (auth |> member "token_valid" |> to_bool);
-  check bool "effective actor unavailable" true
-    (match auth |> member "effective_agent" with `Null -> true | _ -> false);
-  check bool "effective role unavailable" true
-    (match auth |> member "effective_role" with `Null -> true | _ -> false);
-  check string "malformed credential code surfaced" "missing_token"
-    (auth |> member "auth_error_code" |> to_string);
-  check bool "keeper message blocked" false
-    (auth |> member "can_keeper_msg" |> to_bool)
-
-let test_dashboard_shell_snapshot_selector_injects_auth () =
+let test_dashboard_shell_snapshot_selector_omits_legacy_auth () =
   with_test_env @@ fun ~env:_ ~sw:_ ~config ->
   Dashboard_snapshot.reset_for_test ();
   Fun.protect
@@ -3144,16 +3004,14 @@ let test_dashboard_shell_snapshot_selector_injects_auth () =
        in
        Dashboard_snapshot.publish_for_test snapshot;
        let json =
-         Server_dashboard_snapshot_select.select_shell_json
-           ~request:(request "/api/v1/dashboard/shell")
-           config
+         Server_dashboard_snapshot_select.select_shell_json config
        in
        let open Yojson.Safe.Util in
        check string "snapshot payload preserved" "snapshot"
          (json |> member "status" |> member "project" |> to_string);
-       check bool "snapshot selector injects auth" true
+       check bool "snapshot selector omits legacy single-user auth" true
          (match json |> member "auth" with
-          | `Assoc _ -> true
+          | `Null -> true
           | _ -> false))
 
 let test_execution_actor_for_request_canonicalizes_token_owner () =
@@ -7961,16 +7819,8 @@ let () =
           test_case "planning counts a task awaiting verification on its own"
             `Quick
             test_planning_counts_a_task_awaiting_verification_on_its_own;
-          test_case "shell auth canonicalizes token owner" `Quick
-            test_dashboard_shell_auth_json_canonicalizes_token_owner;
-          test_case "shell auth reports missing token" `Quick
-            test_dashboard_shell_auth_json_reports_missing_token;
-          test_case "shell auth rejects stale token actor hint" `Quick
-            test_dashboard_shell_auth_json_rejects_stale_token_actor_hint;
-          test_case "shell auth rejects malformed credential" `Quick
-            test_dashboard_shell_auth_json_rejects_malformed_credential;
-          test_case "shell snapshot selector injects auth" `Quick
-            test_dashboard_shell_snapshot_selector_injects_auth;
+          test_case "shell snapshot selector omits legacy auth" `Quick
+            test_dashboard_shell_snapshot_selector_omits_legacy_auth;
           test_case "execution actor canonicalizes token owner" `Quick
             test_execution_actor_for_request_canonicalizes_token_owner;
           test_case "execution request resolves actor once" `Quick

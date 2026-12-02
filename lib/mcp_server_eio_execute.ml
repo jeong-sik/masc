@@ -251,17 +251,23 @@ let execute_tool_eio
        call no longer fails with [Auth.Auth_config_error], an I/O error or
        [Invalid_grant] that a read in the window would have raised; a lower
        role is still refused after auth is turned off (RFC §3.3). *)
-    let authorize_role ~role =
+    let authorize_role ~role ~pat_binding =
       match profile with
       | Mcp_server_eio_tool_profile.Operator_remote ->
-        Auth.authorize_permission_for_role
-          ~agent_name
-          ~role
-          ~permission:Masc_domain.CanAdmin
+        Result.bind
+          (Auth.authorize_permission_for_role
+             ~agent_name
+             ~role
+             ~permission:Masc_domain.CanAdmin)
+          (fun () ->
+            Auth.authorize_permission_for_pat_binding
+              ~agent_name
+              ~pat_binding
+              ~permission:Masc_domain.CanAdmin)
       (* A seat tool asks for CanPlayMachine through the same catalog check
          every other tool uses; the profile already refused anything else. *)
       | Full | Managed_agent | Seat ->
-        Auth.authorize_tool_for_role ~agent_name ~role ~tool_name:name
+        Auth.authorize_tool_for_principal ~agent_name ~role ~pat_binding ~tool_name:name
     in
     let authorize_token token =
       if Auth.is_auth_enabled config.base_path
@@ -283,9 +289,10 @@ let execute_tool_eio
     in
     let auth_result =
       match caller_identity.bearer with
-      | Mcp_server_eio_caller_identity.Admitted { credential; role; token } ->
+      | Mcp_server_eio_caller_identity.Admitted { credential; role; pat_binding; token } ->
         if String.equal credential.Masc_domain.agent_name agent_name
-        then authorize_role ~role
+           || String.equal token ""
+        then authorize_role ~role ~pat_binding
         else authorize_token (Some token)
       | Mcp_server_eio_caller_identity.Unread { token; _ } -> authorize_token token
     in

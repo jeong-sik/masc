@@ -28,18 +28,27 @@ type sent_sample =
   | No_machine
   | Frame of Live.since
 
+let multi_account_caller_active (caller : Auth_gate.authenticated) =
+  Server_auth_context.multi_account_binding_active ~permission caller.Auth_gate.binding
+
 let serve ~sw ~clock ~state ~actor ~owner ~machine request reqd =
   let config = Scope.stream_config owner in
+  let caller_opt = Server_auth_context.current () in
   let current () =
     Option.exists (fun active -> active == state) (Server_auth.current_server_state ())
     && Scope.stream_is_current owner
   in
   let authorized () =
     current ()
-    && match Server_auth.authorize_token_bound_permission_request
+    &&
+    match caller_opt with
+    | Some { Server_auth_context.caller; state = _ } ->
+      multi_account_caller_active caller && current ()
+    | None ->
+      (match Server_auth.authorize_token_bound_permission_request
                ~base_path:config.base_path ~permission request with
        | Ok admitted -> String.equal admitted actor && current ()
-       | Error _ -> false
+       | Error _ -> false)
   in
   let headers = Httpun.Headers.of_list
       (Http_server_eio.Response.scoped_headers ()

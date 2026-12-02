@@ -439,9 +439,7 @@ let listener_of_protocol = function
 
 let default_listener = listener_of_protocol Transport_metrics.H1
 
-let single_user_dev_token_enabled () =
-  Server_auth.http_auth_bind_is_loopback ()
-  && not (Server_auth.http_auth_strict_enabled ())
+let single_user_dev_token_enabled () = false
 ;;
 
 let single_user_auth_methods_json () =
@@ -2277,11 +2275,136 @@ let reads_health_cache_key ~full ~listener ~request_authority =
       }
 ;;
 
+let patch_multi_account_health_json ~auth_methods_json json =
+  let account_mode =
+    `String (Masc_domain.account_mode_label Masc_domain.Multi_account)
+  in
+  match json with
+  | `Assoc fields ->
+    let without_overridden =
+      List.filter
+        (fun (k, _) ->
+          not (String.equal k "account_mode")
+          && not (String.equal k Server_health_public.auth_methods_field))
+        fields
+    in
+    `Assoc
+      (( "account_mode", account_mode )
+       :: ( Server_health_public.auth_methods_field, auth_methods_json )
+       :: without_overridden)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> json
+;;
+
+let multi_account_public_health_json ~auth_methods_json =
+  `Assoc
+    [ Server_health_public.server_field, `String Server_health_public.server_name
+    ; Server_health_public.version_field, `String Build_version.current
+    ; "account_mode", `String (Masc_domain.account_mode_label Masc_domain.Multi_account)
+    ; Server_health_public.auth_methods_field, auth_methods_json
+    ]
+;;
+
+let serve_multi_account_health ~zone ~now_ms ~auth_methods_json request reqd =
+  let respond_public () =
+    Http.Response.json_value
+      (multi_account_public_health_json ~auth_methods_json)
+      reqd
+  in
+  let full = full_health_requested request in
+  match Server_request_authority.current () with
+  | None ->
+    if full then Http.Response.internal_error "the request has no admitted authority" reqd
+    else respond_public ()
+  | Some request_authority ->
+    let gate_req = Server_auth_gate_wrappers.gate_request ~request_authority request in
+    (match Authz_zone.read zone with
+     | Error uncertain ->
+       if full
+          || gate_req.Auth_gate.credentials.authorization <> []
+          || gate_req.Auth_gate.credentials.internal_token <> []
+          || gate_req.Auth_gate.credentials.session_cookies <> []
+          || gate_req.Auth_gate.credentials.query_credential
+       then Server_auth_context.respond reqd (Login_routes.zone_uncertain uncertain)
+       else respond_public ()
+     | Ok trusted ->
+       let listener = listener_of_protocol (Http_reqd.protocol reqd) in
+       let respond_authenticated () =
+         let timing = Server_timing.create () in
+         let json =
+           make_health_response_json ~timing ~listener ~request_authority request
+           |> patch_multi_account_health_json ~auth_methods_json
+         in
+         let body =
+           Server_timing.measure timing Server_timing.Json_serialize (fun () ->
+             Yojson.Safe.to_string json)
+         in
+         Http.Response.json
+           ~extra_headers:(Server_timing.extra_header timing)
+           ~request
+           body
+           reqd
+       in
+       if full then
+         (match Auth_gate.decide trusted ~now_ms (Route_access.Permission Masc_domain.CanAdmin) gate_req with
+          | Error reason ->
+            Server_auth_context.respond reqd (Server_auth_context.gate_error_answer reason)
+          | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
+            Server_auth_context.respond
+              reqd
+              (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
+          | Ok (Auth_gate.Authenticated _) ->
+            (match current_server_state_opt () with
+             | None -> Server_auth_gate_wrappers.respond_engine_starting reqd
+             | Some _ -> respond_authenticated ()))
+       else
+         (match Auth_gate.decide trusted ~now_ms Route_access.Always_public gate_req with
+          | Error reason ->
+            Server_auth_context.respond reqd (Server_auth_context.gate_error_answer reason)
+          | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) -> respond_public ()
+          | Ok (Auth_gate.Authenticated _) ->
+            (match Auth_gate.decide trusted ~now_ms Route_access.Read_auth gate_req with
+             | Error reason ->
+               Server_auth_context.respond reqd (Server_auth_context.gate_error_answer reason)
+             | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) ->
+               Server_auth_context.respond
+                 reqd
+                 (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
+             | Ok (Auth_gate.Authenticated _) ->
+               (match current_server_state_opt () with
+                | None -> respond_public ()
+                | Some _ -> respond_authenticated ()))))
+;;
+
+let multi_account_health_handler ~base_path ~(login : Login_routes.t) request reqd =
+  let auth_methods_json =
+    Server_health_public.auth_methods_to_json
+      { Server_health_public.google = Option.is_some login.google
+      ; github = Option.is_some login.github
+      ; local_operator = Login_routes.local_operator_available login ~base_path
+      ; dev_token = false
+      }
+  in
+  let now_ms = int_of_float (Ptime.to_float_s (login.now ()) *. 1000.) in
+  serve_multi_account_health ~zone:login.zone ~now_ms ~auth_methods_json request reqd
+;;
+
 (* Only the [Reads] branch builds or reads
    anything beyond the public probe: the query, the probe body, the operator
    rollup, the full-health snapshot and its refresh request, and the timing
    header. The other two branches run none of it. *)
 let health_handler request reqd =
+  match Runtime_account_access.current_multi_account_zone () with
+  | Some (zone, now_ms) ->
+    let auth_methods_json =
+      Server_health_public.auth_methods_to_json
+        { Server_health_public.google = false
+        ; github = false
+        ; local_operator = false
+        ; dev_token = false
+        }
+    in
+    serve_multi_account_health ~zone ~now_ms:(now_ms ()) ~auth_methods_json request reqd
+  | None ->
   match health_requester request with
   | Reads ->
     let request_authority = Server_request_authority.current_exn () in

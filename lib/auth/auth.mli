@@ -544,6 +544,7 @@ type request_principal = private
   | Bearer of
       { agent_name : string
       ; role : agent_role
+      ; pat_binding : Authz_types.Pat_binding.t
       ; resolved : resolved_bearer
       ; token : string
       }
@@ -556,6 +557,16 @@ type admission_refusal =
   | Bearer_refused of masc_error
       (** The bearer did not resolve to an agent, or its role could not be
           read. *)
+
+val request_principal_of_auth_gate :
+  agent_name:string ->
+  role:agent_role ->
+  pat_binding:Authz_types.Pat_binding.t ->
+  binding_id:string ->
+  request_principal
+(** Construct a verified {!request_principal} from an {!Auth_gate.decide}
+    verdict so unified MCP dispatch uses the canonical principal, effective
+    role, and scoped PAT binding without reading legacy disk token files. *)
 
 val identify_bearer :
   string -> token:string -> internal_keeper_agent:string option ->
@@ -586,6 +597,24 @@ val authorize_tool_for_role :
   agent_name:string -> role:agent_role -> tool_name:string ->
   (unit, masc_error) result
 (** Pure role check against the catalog-owned per-tool permission. *)
+
+val authorize_permission_for_pat_binding :
+  agent_name:string ->
+  pat_binding:Authz_types.Pat_binding.t ->
+  permission:permission ->
+  (unit, masc_error) result
+(** Enforce scoped PAT effect restrictions for [permission]. Non-PAT callers
+    pass unchanged; scoped PATs never receive admin permissions and require
+    the matching {!Authz_types.Effect.t} in [allowed_effects]. *)
+
+val authorize_tool_for_principal :
+  agent_name:string ->
+  role:agent_role ->
+  pat_binding:Authz_types.Pat_binding.t ->
+  tool_name:string ->
+  (unit, masc_error) result
+(** Pure role and scoped PAT check against the catalog-owned per-tool
+    permission. Unregistered tools fail closed. *)
 
 val authorize_tool :
   string -> agent_name:string -> token:string option ->

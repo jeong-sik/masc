@@ -369,7 +369,7 @@ let serve ~sw ~clock ~owner ~request reqd =
 ;;
 
 let add_routes ~sw ~clock router =
-  router |> Server_route.get Server_route.Public_read stream_path (fun state req reqd ->
+  router |> Server_route.get Server_route.Read_auth stream_path (fun state req reqd ->
     Http_server_eio.Response.with_scoped_headers
       (Http_server_eio.Response.scoped_headers () @ Server_auth.public_read_cors_headers req) (fun () ->
     match request req with

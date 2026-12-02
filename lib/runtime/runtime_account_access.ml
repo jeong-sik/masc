@@ -133,6 +133,13 @@ let is_multi_account () =
   | Unpublished | Published (Single_user _) | Test_operator _ -> false
 ;;
 
+let current_multi_account_zone () =
+  match Atomic.get state with
+  | Published (Multi_account { zone; base_path = _; now }) ->
+    Some (zone, fun () -> int_of_float (now () *. 1000.0))
+  | Unpublished | Published (Single_user _) | Test_operator _ -> None
+;;
+
 let is_person_home path =
   match Atomic.get state with
   | Unpublished -> false

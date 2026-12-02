@@ -846,10 +846,10 @@ let add_routes ~sw ~clock router =
                Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                  Lane_addon_subscription.handle ~access ~config:(Mcp_server.workspace_config state) ~caller args) in
              respond request reqd result))
-  |> Server_route.get (Server_route.Tool_actor { tool_name = "masc_lane_declaration_read" }) "/api/v1/lane-addons/declaration" read_declaration
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_declaration_save" }) "/api/v1/lane-addons/declaration" save_declaration
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" read_declaration
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/declaration" save_declaration
   |> Server_route.post (Server_route.Private_token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/operator" operator_control
-  |> Server_route.get (Server_route.Self_authenticated Route_access.Oauth_protocol) "/addons/oauth/callback" operator_callback
+  |> Server_route.get (Server_route.Self_authenticated Route_access.External_oauth_callback) "/addons/oauth/callback" operator_callback
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons" get_inspect
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/slice" get_slice
   |> Server_route.get Server_route.Read_auth "/api/v1/lane-addons/actions" get_action
@@ -859,8 +859,8 @@ let add_routes ~sw ~clock router =
        (fun state actor request reqd ->
          handle_ask_answer ~actor state request reqd)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_act" }) "/api/v1/lane-addons/actions" (post ~operation:Runtime.Act)
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_attach" }) "/api/v1/lane-addons/attach" (post ~operation:Runtime.Attach)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/attach" (post ~operation:Runtime.Attach)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_observe" }) "/api/v1/lane-addons/observe" (post ~operation:Runtime.Observe)
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_detach" }) "/api/v1/lane-addons/detach" (post ~operation:Runtime.Detach)
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/lane-addons/detach" (post ~operation:Runtime.Detach)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "lane_addon_retain_route" }) "/api/v1/lane-addons/retain" (post ~operation:Runtime.Retain)
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_lane_evidence" }) "/api/v1/lane-addons/evidence" (post ~operation:Runtime.Evidence)

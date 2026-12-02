@@ -15,6 +15,7 @@ type bearer =
       token : string;
       credential : Masc_domain.agent_credential;
       role : Masc_domain.agent_role;
+      pat_binding : Authz_types.Pat_binding.t;
     }
   | Unread of {
       token : string option;
@@ -29,9 +30,14 @@ let of_sender (sender : Mcp_server_eio_types.sender) ~auth_token
     ~internal_keeper_runtime =
   match sender with
   | Mcp_server_eio_types.Admitted
-      (Auth.Bearer { resolved = Auth.Token_credential credential; role; token; _ }) ->
+      (Auth.Bearer
+         { resolved = Auth.Token_credential credential; role; pat_binding; token; _ }) ->
       Admitted
-        { token; credential = Auth.token_credential_agent_credential credential; role }
+        { token
+        ; credential = Auth.token_credential_agent_credential credential
+        ; role
+        ; pat_binding
+        }
   | Mcp_server_eio_types.Admitted
       ( Auth.Bearer { resolved = Auth.Internal_keeper_bearer; _ }
       | Auth.Anonymous

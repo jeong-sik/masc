@@ -141,6 +141,11 @@ let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
            inner_reqd
            "invalid keeper name"
        | Some keeper_name ->
+         Server_auth_gate_wrappers.with_keeper_access
+           inner_reqd
+           ~scope:Server_auth_context.Private_read
+           ~keeper:keeper_name
+           (fun () ->
          let headers =
            Httpun.Headers.of_list
              (Server_sse_headers.stream Private_no_store
@@ -186,7 +191,7 @@ let handle_execute_output_stream ~sw ~clock _state req inner_reqd =
                     if write_json (Dashboard_execute_output.stream_event_json event)
                     then loop ()
                   in
-                  loop ()))
+                  loop ())))
 
 module For_testing = struct
   include Server_routes_http_routes_runtime_config.For_testing
@@ -204,17 +209,10 @@ exception Workspace_memory_inventory_unavailable of string
 exception Workspace_memory_ledger_unavailable of string
 
 module Shell_http_key = struct
-  type t = {
-    sh_light : bool;
-    sh_auth : Server_dashboard_http_core.shell_auth_summary;
-  }
+  type t = bool
 
-  let equal (a : t) (b : t) =
-    Bool.equal a.sh_light b.sh_light
-    && Server_dashboard_http_core.equal_shell_auth_summary a.sh_auth b.sh_auth
-
-  let hash (k : t) =
-    Hashtbl.hash (k.sh_light, Server_dashboard_http_core.hash_shell_auth_summary k.sh_auth)
+  let equal = Bool.equal
+  let hash = Hashtbl.hash
 end
 
 module Shell_http_tbl = Hashtbl.Make (Shell_http_key)
@@ -226,14 +224,11 @@ type cached_shell_http_entry = {
 }
 
 let shell_http_cache_mu = Stdlib.Mutex.create ()
-let shell_http_cache : cached_shell_http_entry Shell_http_tbl.t = Shell_http_tbl.create 16
-let shell_http_cache_max = 32
+let shell_http_cache : cached_shell_http_entry Shell_http_tbl.t = Shell_http_tbl.create 4
+let shell_http_cache_max = 8
 
-let respond_shell_snapshot ~light ~timing ~config ~req reqd base_shell =
-  let auth_summary =
-    Server_dashboard_http_core.dashboard_shell_auth_summary ~request:req config
-  in
-  let key = { Shell_http_key.sh_light = light; sh_auth = auth_summary } in
+let respond_shell_snapshot ~light ~timing ~req reqd base_shell =
+  let key = light in
   let entry =
     match
       Stdlib.Mutex.protect shell_http_cache_mu (fun () ->
@@ -243,13 +238,7 @@ let respond_shell_snapshot ~light ~timing ~config ~req reqd base_shell =
     with
     | Some cached -> cached
     | None ->
-      let auth_json = Server_dashboard_http_core.shell_auth_summary_to_json auth_summary in
-      let full_json =
-        match base_shell with
-        | `Assoc fields -> `Assoc (("auth", auth_json) :: List.remove_assoc "auth" fields)
-        | other -> other
-      in
-      let raw = Yojson.Safe.to_string full_json in
+      let raw = Yojson.Safe.to_string base_shell in
       let etag = Http.Response.weak_etag_value raw in
       let encoded = Http_response_payload.prepare raw in
       let built = { base_shell; etag; encoded } in
@@ -263,7 +252,7 @@ let respond_shell_snapshot ~light ~timing ~config ~req reqd base_shell =
   let body, enc_headers =
     Http_response_payload.select_prepared
       ~accept_encoding:(Http_response_payload.accept_encoding_fields
-        (Httpun.Headers.get_multi req.headers "accept-encoding"))
+        (Httpun.Headers.get_multi req.Httpun.Request.headers "accept-encoding"))
       entry.encoded
   in
   Http.Response.json_lazy ~compress:false ~request:req ~etag:entry.etag
@@ -278,10 +267,10 @@ let add_routes ~sw ~clock router =
            handle_broadcast state agent_name reqd body_str
          )
        )
-  |> Server_route.prefix_get Server_route.Public_read
+  |> Server_route.prefix_get Server_route.Read_auth
        "/api/dashboard/execute-output/"
        (handle_execute_output_stream ~sw ~clock)
-  |> Server_route.prefix_get Server_route.Public_read
+  |> Server_route.prefix_get Server_route.Read_auth
        "/api/v1/dashboard/execute-output/"
        (handle_execute_output_stream ~sw ~clock)
 
@@ -298,7 +287,7 @@ let add_routes ~sw ~clock router =
              Server_timing.measure timing (Server_timing.Custom "snapshot_read")
                (fun () -> if light then trimmed else full)
            in
-           respond_shell_snapshot ~light ~timing ~config ~req reqd base_shell
+           respond_shell_snapshot ~light ~timing ~req reqd base_shell
          | None ->
            let json =
              Server_dashboard_snapshot_select.select_shell_json
@@ -479,69 +468,6 @@ let add_routes ~sw ~clock router =
                reqd)
        )
   |> Server_route.get Server_route.Public_read "/api/v1/dashboard/workspace" handle_dashboard_workspace
-  (* Dev-only bearer for the dashboard UI, minted at the role named by
-     [Server_routes_http_dashboard_dev_token.dashboard_dev_role]. Served
-     exclusively when the server binds to loopback and strict-auth env
-     overrides are disabled, so that a LAN deployment never hands out a
-     credential over the wire. The token is canonicalized to the [dashboard]
-     actor and persisted at [.masc/auth/dashboard.token]. *)
-  |> Server_route.get (Server_route.Self_authenticated Route_access.Loopback_dev_token) "/api/v1/dashboard/dev-token" (fun request reqd ->
-       if (not (http_auth_bind_is_loopback ()))
-          || http_auth_strict_enabled () then
-         Keeper_api_types.respond_error ~status:`Not_found ~request reqd
-           "dev-token endpoint disabled (non-loopback bind or strict auth)"
-       else
-         with_public_read (fun state req reqd ->
-           (* [with_public_read] checks a read precondition before this handler,
-              but the active scope can change between that check and the token
-              operation. Validate the same snapshot whose base path is used
-              for issuance. Unbound bootstrap requests remain supported. *)
-           let scope = Mcp_server.workspace_scope state in
-           match Server_auth.validate_read_workspace_precondition ~config:scope.config req with
-           | Error error -> respond_goal_tree_workspace_refusal req reqd error
-           | Ok (Server_auth.Workspace_read_unbound | Server_auth.Workspace_read_matched) ->
-             let raw_result =
-               Server_routes_http_dashboard_dev_token.ensure_dashboard_dev_token_for_authority
-                 ~request_authority:(Server_request_authority.current_exn ())
-                 ~base_path:scope.config.base_path
-             in
-             let no_store_headers =
-               [ "cache-control", "no-store"; "pragma", "no-cache" ]
-             in
-             begin
-               match raw_result with
-               | Ok token ->
-                 Http.Response.json_value ~request:req ~extra_headers:no_store_headers
-                   (`Assoc
-                      [ "token", `String token.raw
-                      ; "actor", `String token.actor
-                      ; ( "role"
-                        , `String (Masc_domain.agent_role_to_string token.role) )
-                      ]) reqd
-               | Error err ->
-                 let status =
-                   Server_routes_http_dashboard_dev_token.request_error_status err
-                 in
-                 let error_code =
-                   Server_routes_http_dashboard_dev_token.request_error_code err
-                 in
-                 let message =
-                   Server_routes_http_dashboard_dev_token.request_error_to_string err
-                 in
-                 Log.Auth.error
-                   "dashboard dev-token denied code=%s detail=%s"
-                   error_code
-                   message;
-                 Http.Response.json_value
-                   ~status
-                   ~request:req
-                   ~extra_headers:no_store_headers
-                   (`Assoc
-                      [ "error", `String message
-                      ; "error_code", `String error_code
-                      ])
-                   reqd
-             end) request reqd)
   |> Server_routes_http_routes_setup.add_routes
   |> Server_route.get (Server_route.Permission runtime_probe_read_permission) "/api/v1/dashboard/runtime-probe" (fun _state req reqd ->
        let force = Server_utils.bool_query_param req "force" ~default:false in
@@ -622,7 +548,7 @@ let add_routes ~sw ~clock router =
          let json = Dashboard_cache.stats () in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/logs" (fun state req reqd ->
+  |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/dashboard/logs" (fun state req reqd ->
          match Server_logs_query.of_request req with
          | Error json ->
            Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req json reqd
@@ -640,7 +566,7 @@ let add_routes ~sw ~clock router =
        )
   (* surface/section open counters. Aggregate Otel_metric_store
      counters only; the request body is discarded after increment. *)
-  |> Server_route.post Server_route.Public_read "/api/v1/dashboard/nav-event" (fun _state req reqd ->
+  |> Server_route.post Server_route.Read_auth "/api/v1/dashboard/nav-event" (fun _state req reqd ->
          Http.Request.read_body_async reqd (fun body_str ->
            let result =
              try
@@ -818,36 +744,62 @@ let add_routes ~sw ~clock router =
                (operator_error_json message)
          )
 
-  |> Server_route.get Server_route.Public_read "/api/v1/operator" (fun state req reqd ->
+  |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/operator" (fun state req reqd ->
          let json =
-           operator_snapshot_http_json
-             ~state
-             ~sw
-             ~clock
-             req
+           match Server_auth_context.current () with
+           | Some ctx ->
+             operator_snapshot_for_actor_http_json
+               ~state
+               ~sw
+               ~clock
+               ~actor:(Server_auth_context.actor_of_principal ctx.caller.principal)
+               req
+           | None ->
+             operator_snapshot_http_json
+               ~state
+               ~sw
+               ~clock
+               req
          in
          Http.Response.json_value ~compress:true ~request:req json reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/operator/digest" (fun state req reqd ->
-         let request = req in match operator_digest_http_json ~state ~sw ~clock req with
+  |> Server_route.get (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/operator/digest" (fun state req reqd ->
+         let request = req in
+         let result =
+           match Server_auth_context.current () with
+           | Some ctx ->
+             operator_digest_for_actor_http_json
+               ~state
+               ~sw
+               ~clock
+               ~actor:(Server_auth_context.actor_of_principal ctx.caller.principal)
+               req
+           | None ->
+             operator_digest_http_json ~state ~sw ~clock req
+         in
+         match result with
          | Ok json ->
              Http.Response.json_value ~compress:true ~request:req json reqd
          | Error message ->
              respond_json_value_with_cors ~status:`Bad_request request reqd (operator_error_json message)
        )
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_operator_action" }) "/api/v1/operator/action" (fun state authorized_actor req reqd ->
-         let request = req in Http.Request.read_body_async reqd (fun body_str ->
+         let request = req in
+         let auth_caller =
+           Option.map (fun (ctx : Server_auth_context.caller_context) -> ctx.caller)
+             (Server_auth_context.current ())
+         in
+         Http.Request.read_body_async reqd (fun body_str ->
            try
              let args = Yojson.Safe.from_string body_str in
-             match
-               operator_action_http_json
-                 ~state
-                 ~sw
-                 ~clock
-                 ~authorized_actor
-                 req
-                 ~args
-             with
+             let result =
+               match auth_caller with
+               | Some caller ->
+                 operator_action_for_caller_http_json ~state ~sw ~clock ~caller ~args
+               | None ->
+                 operator_action_http_json ~state ~sw ~clock ~authorized_actor req ~args
+             in
+             match result with
              | Ok json ->
                  respond_json_value_with_cors request reqd json
              | Error message ->
@@ -857,18 +809,22 @@ let add_routes ~sw ~clock router =
          )
        )
   |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_operator_confirm" }) "/api/v1/operator/confirm" (fun state authorized_actor req reqd ->
-         let request = req in Http.Request.read_body_async reqd (fun body_str ->
+         let request = req in
+         let auth_caller =
+           Option.map (fun (ctx : Server_auth_context.caller_context) -> ctx.caller)
+             (Server_auth_context.current ())
+         in
+         Http.Request.read_body_async reqd (fun body_str ->
            try
              let args = Yojson.Safe.from_string body_str in
-             match
-               operator_confirm_http_json
-                 ~state
-                 ~sw
-                 ~clock
-                 ~authorized_actor
-                 req
-                 ~args
-             with
+             let result =
+               match auth_caller with
+               | Some caller ->
+                 operator_confirm_for_caller_http_json ~state ~sw ~clock ~caller ~args
+               | None ->
+                 operator_confirm_http_json ~state ~sw ~clock ~authorized_actor req ~args
+             in
+             match result with
              | Ok json ->
                  respond_json_value_with_cors request reqd json
              | Error message ->
@@ -889,7 +845,7 @@ let add_routes ~sw ~clock router =
      exception capture all live in the SSOT; this handler is
      just the auth + transport wrapper. *)
   |> Server_route.get Server_route.Public_read "/api/v1/dashboard/bootstrap" (fun state req reqd ->
-         let json = dashboard_bootstrap_http_json ~state ~sw ~clock req in
+         let json = dashboard_bootstrap_http_json ~include_request_auth:false ~state ~sw ~clock req in
          Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd
        )
   |> Server_route.get Server_route.Public_read "/api/v1/dashboard/goals" (fun state req reqd ->
@@ -1064,28 +1020,44 @@ let add_routes ~sw ~clock router =
          Http.Response.json_value ~request:req json reqd
        )
   |> Server_route.get Server_route.Public_read "/api/v1/dashboard/tools" (fun state req reqd ->
-           let request = req in let timing = Server_timing.create () in
-           (* wait-free read via
-              [Dashboard_snapshot.current ()] for the global catalog. An exact
-              Keeper selector computes the effective surface beside it. *)
-           let response =
-             Server_dashboard_snapshot_select.select_tools_response
-               ~timing
-               ?keeper:(Server_utils.query_param request "keeper")
-               (Mcp_server.workspace_config state)
+           let request = req in
+           let keeper =
+             Option.bind (Server_utils.query_param request "keeper") (fun raw ->
+               let trimmed = String.trim raw in
+               if String.equal trimmed "" then None else Some trimmed)
            in
-           let extra_headers = public_read_cors_headers req @ Server_timing.extra_header timing in
-           match response with
-           | Server_dashboard_snapshot_select.Tools_json json ->
-             Http.Response.json_value ~compress:true ~request:req
-               ~extra_headers json reqd
-           | Tools_prepared tools ->
-             let body, headers = Http_response_payload.select_prepared
-               ~accept_encoding:(Httpun.Headers.get req.headers "accept-encoding")
-               tools.encoded in
-             Http.Response.json_lazy ~compress:false ~request:req ~etag:tools.etag
-               ~extra_headers:(headers @ extra_headers)
-               (fun () -> body) reqd
+           let run () =
+             let timing = Server_timing.create () in
+             (* wait-free read via
+                [Dashboard_snapshot.current ()] for the global catalog. An exact
+                Keeper selector computes the effective surface beside it. *)
+             let response =
+               Server_dashboard_snapshot_select.select_tools_response
+                 ~timing
+                 ?keeper
+                 (Mcp_server.workspace_config state)
+             in
+             let extra_headers = public_read_cors_headers req @ Server_timing.extra_header timing in
+             match response with
+             | Server_dashboard_snapshot_select.Tools_json json ->
+               Http.Response.json_value ~compress:true ~request:req
+                 ~extra_headers json reqd
+             | Tools_prepared tools ->
+               let body, headers = Http_response_payload.select_prepared
+                 ~accept_encoding:(Httpun.Headers.get req.headers "accept-encoding")
+                 tools.encoded in
+               Http.Response.json_lazy ~compress:false ~request:req ~etag:tools.etag
+                 ~extra_headers:(headers @ extra_headers)
+                 (fun () -> body) reqd
+           in
+           match keeper with
+           | Some keeper ->
+             Server_auth_gate_wrappers.with_keeper_access
+               reqd
+               ~scope:Server_auth_context.Sandbox_or_stop
+               ~keeper
+               run
+           | None -> run ()
        )
   (* Schedule projection, served by its owner. The no-query aggregate keeps its
      shared live cache; an exact schedule_id lookup reads the same ledger and

@@ -531,15 +531,15 @@ let add_routes router =
            respond_json_value_with_cors ~status request reqd json))
   |> Server_route.post (Server_route.Tool_actor { tool_name = (Msx_tool.name Msx_tool.Press) }) "/api/v1/msx/press" (fun state who request reqd ->
            handle_press ~state ~who request reqd)
-  |> Server_route.post (Server_route.Tool_actor { tool_name = (Msx_tool.name Msx_tool.Load) }) "/api/v1/msx/load" (fun state agent_name request reqd ->
+  |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/msx/load" (fun state agent_name request reqd ->
            handle_load ~state ~agent_name request reqd)
-  |> Server_route.post (Server_route.Tool { tool_name = (Msx_tool.name Msx_tool.Save) }) "/api/v1/msx/save" (fun state request reqd ->
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/msx/save" (fun state request reqd ->
            handle_checkpoint ~state ~restore:false
              request reqd)
-  |> Server_route.post (Server_route.Tool { tool_name = (Msx_tool.name Msx_tool.Restore) }) "/api/v1/msx/restore" (fun state request reqd ->
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/msx/restore" (fun state request reqd ->
            handle_checkpoint ~state ~restore:true
              request reqd)
-  |> Server_route.post (Server_route.Tool { tool_name = (Msx_tool.name Msx_tool.Change_disk) }) "/api/v1/msx/disk" (fun state request reqd ->
+  |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/msx/disk" (fun state request reqd ->
            handle_change_disk ~state request reqd)
   |> Server_route.post (Server_route.Tool { tool_name = (Msx_tool.name Msx_tool.Step) }) "/api/v1/msx/tick" (fun state request reqd -> handle_tick ~config:(Mcp_server.workspace_config state) request reqd)
 ;;

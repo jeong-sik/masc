@@ -1548,12 +1548,24 @@ let add_routes router =
               ~from_rev:(Server_utils.query_param req "from_rev")
               ~to_rev:(Server_utils.query_param req "to_rev")
           in
-          let result =
-            match parsed with
-            | Error (field, msg) -> error_result ~field Env.Invalid_param msg
-            | Ok (scope, range) ->
+          match parsed with
+          | Error (field, msg) ->
+            respond_result ~req reqd (error_result ~field Env.Invalid_param msg)
+          | Ok ((Scope_keeper keeper as scope), range) ->
+            Server_auth_gate_wrappers.with_keeper_access
+              reqd
+              ~scope:Server_auth_context.Private_read
+              ~keeper
+              (fun () ->
+                 let result =
+                   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                     diff_json ~config ~scope ~range ())
+                 in
+                 respond_result ~req reqd result)
+          | Ok ((Scope_world as scope), range) ->
+            let result =
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                 diff_json ~config ~scope ~range ())
-          in
-          respond_result ~req reqd result)
+            in
+            respond_result ~req reqd result)
 ;;

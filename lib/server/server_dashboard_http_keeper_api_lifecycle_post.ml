@@ -508,6 +508,39 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                 ])
              reqd
          | Some _ | None ->
+           let operator_registration_ok =
+             match action, Runtime_account_access.current_multi_account_zone (), Server_auth_context.current () with
+             | Lifecycle_up, Some (zone, _), Some { Server_auth_context.caller; state = authz_state } ->
+               (match Authz_keeper_state.engine_owner authz_state.Authz_state.keepers name with
+                | Some Authz_keeper_state.Operator -> Ok ()
+                | Some (Authz_keeper_state.Person _) ->
+                  Error (`Forbidden, "cannot manage a Person Keeper via Operator lifecycle")
+                | None ->
+                  if not (Server_auth_context.is_admin_session caller)
+                  then Error (`Forbidden, "Operator Keeper registration requires an active Admin session")
+                  else (
+                    match Authz_types.Engine_name.of_string name with
+                    | Error err ->
+                      Error (`Bad_request, Authz_id.error_to_string err)
+                    | Ok engine_name ->
+                      (match
+                         Authz_keeper.register_operator
+                           zone
+                           ~author:(Authz_records.Author.Authenticated caller.Auth_gate.principal)
+                           engine_name
+                       with
+                       | Ok () -> Ok ()
+                       | Error err ->
+                         Error (`Service_unavailable, Authz_keeper.error_detail err))))
+             | Lifecycle_up, None, (Some _ | None)
+             | Lifecycle_up, Some _, None
+             | (Lifecycle_boot | Lifecycle_shutdown | Lifecycle_reset | Lifecycle_clear), (Some _ | None), (Some _ | None) ->
+               Ok ()
+           in
+           (match operator_registration_ok with
+            | Error (status, msg) ->
+              respond_error ~status ~request:req ~ok:false reqd msg
+            | Ok () ->
            (match Keeper_tool_surface.dispatch keeper_ctx ~name:tool_name ~args with
             | Some result when Tool_result.is_success result ->
               (match action with
@@ -644,7 +677,7 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
             | None ->
               log_lifecycle_result Dispatch_none;
               respond_error ~status:`Internal_server_error ~request:req ~ok:false
-                reqd "dispatch returned None")))
+                reqd "dispatch returned None"))))
 
 let complete_resume_missing_registry_lane
       ~sw

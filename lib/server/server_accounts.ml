@@ -93,27 +93,11 @@ let refusal_to_string = function
 let health_server_field = Server_health_public.server_field
 let health_version_field = Server_health_public.version_field
 let health_account_mode_field = "account_mode"
-let health_auth_methods_field = Server_health_public.auth_methods_field
 let health_server_name = Server_health_public.server_name
 let health_account_mode = Masc_domain.account_mode_label Masc_domain.Multi_account
 
-let health ~base_path (login : Login_routes.t) (_ : Httpun.Request.t) reqd =
-  let auth_methods =
-    Server_health_public.auth_methods_to_json
-      { Server_health_public.google = Option.is_some login.google
-      ; github = Option.is_some login.github
-      ; local_operator = Login_routes.local_operator_available login ~base_path
-      ; dev_token = false
-      }
-  in
-  Http.Response.json_value
-    (`Assoc
-       [ health_server_field, `String health_server_name
-       ; health_version_field, `String Build_version.current
-       ; health_account_mode_field, `String health_account_mode
-       ; health_auth_methods_field, auth_methods
-       ])
-    reqd
+let health ~base_path (login : Login_routes.t) request reqd =
+  Server_routes_http_runtime.multi_account_health_handler ~base_path ~login request reqd
 ;;
 
 (* The release version in an answer of [health], for a command line that
@@ -163,11 +147,9 @@ let readiness ~engine zone (_ : Httpun.Request.t) reqd =
     | Error (_ : Authz_zone.uncertain) -> not_ready ())
 ;;
 
-let add_routes_of_people ~shared_source login ~env ~base_path router =
+let add_routes_of_people ~shared_source:_ login ~env ~base_path router =
   router
-  |> Server_login_http.add_routes
-       ~reads_shared_source:(Option.is_some shared_source)
-       login
+  |> Server_login_http.add_routes ~reads_shared_source:false login
   |> Server_login_http.add_person_routes login ~env ~base_path
   |> Server_account_console.add_routes
 ;;
@@ -175,8 +157,8 @@ let add_routes_of_people ~shared_source login ~env ~base_path router =
 let register
       ?person_keeper_routes
       ?(dashboard_state = fun () -> None)
-      ~shared_source
       ~sw
+      ~transport_sw
       ~login
       ~env
       ~base_path
@@ -184,19 +166,20 @@ let register
       zone
       router
   =
+  let clock = Eio.Stdenv.clock env in
   let router =
     router
+    |> Server_routes_http.add_routes_with_transport ~port:0 ~host:"" ~sw ~transport_sw ~clock
     |> Server_route.get Server_route.Always_public Server_health_paths.health (health ~base_path login)
-    |> Server_route.get Server_route.Always_public Server_health_paths.liveness liveness
+    |> Server_route.Serving.get Server_route.Always_public Server_health_paths.liveness liveness
     |> Server_route.get
          Server_route.Always_public
          Server_health_paths.readiness
          (readiness ~engine zone)
-    |> add_routes_of_people ~shared_source login ~env ~base_path
+    |> add_routes_of_people ~shared_source:None login ~env ~base_path
     |> Server_account_dashboard_bridge.add_routes
-         ~shared_source
          ~sw
-         ~clock:(Eio.Stdenv.clock env)
+         ~clock
          ~login
          ~engine_state:dashboard_state
   in
@@ -518,17 +501,12 @@ let run
       log_login_refusal refusal;
       Error (Login_client_refused refusal)
   in
-  let* shared_source =
+  let* (_shared_source : Shared_source.t option) =
     match M.multi_account_shared_source multi_account with
     | None -> Ok None
     | Some declared ->
       (match Shared_source.of_config declared with
-       | Ok source ->
-         Log.Server.info
-           "the account server shows the shared records of the installation at %s, and no \
-            Board, wiki page, published artifact or attachment of its own base path"
-           (Shared_source.origin_to_string source);
-         Ok (Some source)
+       | Ok source -> Ok (Some source)
        | Error refusal -> Error (Shared_source_refused refusal))
   in
   let login = Server_account_login.routes ~clock ~zone login_clients in
@@ -543,21 +521,22 @@ let run
      the access is published, below. So the probe reads this promise, which
      is resolved when the one of the engine is. *)
   let engine_ready, engine_became_ready = Eio.Promise.create () in
-  let* table =
+  let build_table ~transport_sw =
     Result.map_error
       (fun refusal -> Route_of_another_kind refusal)
       (Table.checked
          (register
             ?person_keeper_routes
             ?dashboard_state
-            ~shared_source
             ~sw
+            ~transport_sw
             ~login
             ~env
             ~base_path
             ~engine:engine_ready
             zone))
   in
+  let* initial_table = build_table ~transport_sw:sw in
   (* Read before [make_http_config], which writes the address the listener
      binds into this variable when the operator left it unset: after it, a
      base URL of the operator and that address read the same. *)
@@ -568,173 +547,173 @@ let run
       (fun reason -> Https_listener_refused reason)
       (Server_bootstrap_http.https_listener_of_env ~base_path ~bind_host:config.host)
   in
-  (* The port is bound here and accepted on in [serve], below. *)
-  let* socket =
-    Result.map_error
-      (fun reason -> Listener_not_bound { host = config.host; port = config.port; reason })
-      (Server_bootstrap_http.listen_socket_result ~sw ~net ~address config)
-  in
-  let https_listener =
-    Server_bootstrap_http.listen_https_socket ~sw ~net ~address ~config https
-  in
-  (* The port of the TLS listener that bound, as the single-user server
-     reads it: a configured port that did not bind is no trusted identity. *)
-  let https_port =
-    Option.map
-      (fun ((listener : Server_bootstrap_http.https_listener), _socket) -> listener.https_port)
-      https_listener
-  in
-  let* trust_policy =
-    Result.map_error
-      (fun error -> Trust_policy_refused error)
-      (Server_request_authority.make_trust_policy
-         ~bind_host:config.host
-         ~bind_port:config.port
-         ~https_port
-         ~explicit_base_url:(Env_config_core.masc_http_base_url_opt ()))
-  in
-  let* () =
-    match
-      Server_account_login.redirects_on_the_server
-        ~base_url:
-          (* [make_http_config] keeps a base URL that is set, so the
-             identity the policy projects is the operator's. *)
-          (Option.map
-             (fun (_ : string) -> Server_request_authority.projection_context trust_policy)
-             operator_base_url)
-        login_clients
-    with
-    | Error refusal ->
-      log_login_refusal refusal;
-      Error (Login_client_refused refusal)
-    | Ok Server_account_login.Compared_with_the_base_url -> Ok ()
-    | Ok Server_account_login.No_base_url ->
-      (match login_clients with
-       | { Server_account_login.google = None; github = None } -> ()
-       | { Server_account_login.google = Some _; github = Some _ | None }
-       | { Server_account_login.google = None; github = Some _ } ->
-         Log.Server.info
-           "no base URL is set (%s): the redirect_uri of a login client is not compared with \
-            the address of this server"
-           Env_config_core.http_base_url_setting_names);
-      Ok ()
-  in
-  (match login_clients with
-   | { Server_account_login.google = None; github = None } ->
-     Log.Server.warn
-       "multi-account login preflight: provider=google status=disabled reason=%s \
-        provider=github status=disabled reason=%s (the login routes answer 404 and nobody logs in)"
-       (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
-       (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
-   | { Server_account_login.google = None; github = Some _ } ->
-     Log.Server.info
-       "multi-account login preflight: provider=google status=disabled reason=%s provider=github \
-        status=enabled"
-       (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
-   | { Server_account_login.google = Some _; github = None } ->
-     Log.Server.info
-       "multi-account login preflight: provider=google status=enabled provider=github \
-        status=disabled reason=%s"
-       (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
-   | { Server_account_login.google = Some _; github = Some _ } ->
-     Log.Server.info
-       "multi-account login preflight: provider=google status=enabled provider=github \
-        status=enabled");
-  (match login_clients with
-   | { Server_account_login.google = None; github = None } -> ()
-   | { Server_account_login.google = Some _; github = Some _ | None }
-   | { Server_account_login.google = None; github = Some _ } ->
-     let transport =
-       Server_request_authority.projection_context trust_policy
-       |> Server_login_http.cookie_transport_of_authority
-     in
-     (match Authz_browser_request.cookie_transport_warning transport with
-      | None -> ()
-      | Some warning ->
-        Log.Server.warn
-          "multi-account login cookie transport=%s: %s"
-          (Authz_browser_request.cookie_transport_code transport)
-          warning));
-  (* The host reads the port of this server from the kernel
-     ([Server_startup_takeover.announce_account_server]). The probes say
-     nothing of the workspace, so [masc restart] stops only an owner that
-     announces the port it was asked about, and takes a replacement for
-     ready only once it announces. A server that cannot announce could not
-     be replaced by a command, so its boot stops.
-
-     Only a socket that a command line reaches at the loopback origin is
-     announced. A server bound elsewhere serves without an announcement:
-     commands on this host dial 127.0.0.1 and could reach another process
-     there. [sw] owns [socket], so the withdrawal registered on it runs
-     before the socket closes.
-
-     It comes after every check that can stop a boot: a command that reads
-     the announcement reads a server that goes on to serve. The one step
-     after it that can refuse is the publication, which refuses a process
-     that published before, and a boot publishes once. *)
-  let* () =
-    match Server_startup_takeover.loopback_listener ~address ~port:config.port with
-    | Error unreached ->
-      Log.Server.warn
-        "the port of the account server is not announced to the host (%s): a command line \
-         on this host finds no server for this workspace"
-        (Server_startup_takeover.loopback_unreached_to_string unreached);
-      Ok ()
-    | Ok listener ->
+  let bind_and_serve ~serving_sw ~reuse_initial_table ~isolate_serving_domain =
+    let on_owner f =
+      if isolate_serving_domain then Eio_context.run_on_owner_domain f else f ()
+    in
+    (* The port is bound here and accepted on in [serve], below. *)
+    let* socket =
       Result.map_error
-        (fun rejection -> Port_not_announced rejection)
-        (Server_startup_takeover.announce_account_server
-           lease
-           listener
-           ~withdraw_with:(Eio.Switch.on_release sw))
+        (fun reason -> Listener_not_bound { host = config.host; port = config.port; reason })
+        (Server_bootstrap_http.listen_socket_result ~sw:serving_sw ~net ~address config)
+    in
+    let https_listener =
+      Server_bootstrap_http.listen_https_socket ~sw:serving_sw ~net ~address ~config https
+    in
+    (* The port of the TLS listener that bound, as the single-user server
+       reads it: a configured port that did not bind is no trusted identity. *)
+    let https_port =
+      Option.map
+        (fun ((listener : Server_bootstrap_http.https_listener), _socket) -> listener.https_port)
+        https_listener
+    in
+    let* table =
+      if reuse_initial_table then Ok initial_table
+      else on_owner (fun () -> build_table ~transport_sw:serving_sw)
+    in
+    let* trust_policy =
+      Result.map_error
+        (fun error -> Trust_policy_refused error)
+        (Server_request_authority.make_trust_policy
+           ~bind_host:config.host
+           ~bind_port:config.port
+           ~https_port
+           ~explicit_base_url:(Env_config_core.masc_http_base_url_opt ()))
+    in
+    let* () =
+      match
+        Server_account_login.redirects_on_the_server
+          ~base_url:
+            (* [make_http_config] keeps a base URL that is set, so the
+               identity the policy projects is the operator's. *)
+            (Option.map
+               (fun (_ : string) -> Server_request_authority.projection_context trust_policy)
+               operator_base_url)
+          login_clients
+      with
+      | Error refusal ->
+        log_login_refusal refusal;
+        Error (Login_client_refused refusal)
+      | Ok Server_account_login.Compared_with_the_base_url -> Ok ()
+      | Ok Server_account_login.No_base_url ->
+        (match login_clients with
+         | { Server_account_login.google = None; github = None } -> ()
+         | { Server_account_login.google = Some _; github = Some _ | None }
+         | { Server_account_login.google = None; github = Some _ } ->
+           Log.Server.info
+             "no base URL is set (%s): the redirect_uri of a login client is not compared with \
+              the address of this server"
+             Env_config_core.http_base_url_setting_names);
+        Ok ()
+    in
+    (match login_clients with
+     | { Server_account_login.google = None; github = None } ->
+       Log.Server.warn
+         "multi-account login preflight: provider=google status=disabled reason=%s \
+          provider=github status=disabled reason=%s (the login routes answer 404 and nobody logs in)"
+         (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
+         (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
+     | { Server_account_login.google = None; github = Some _ } ->
+       Log.Server.info
+         "multi-account login preflight: provider=google status=disabled reason=%s provider=github \
+          status=enabled"
+         (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
+     | { Server_account_login.google = Some _; github = None } ->
+       Log.Server.info
+         "multi-account login preflight: provider=google status=enabled provider=github \
+          status=disabled reason=%s"
+         (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
+     | { Server_account_login.google = Some _; github = Some _ } ->
+       Log.Server.info
+         "multi-account login preflight: provider=google status=enabled provider=github \
+          status=enabled");
+    (match login_clients with
+     | { Server_account_login.google = None; github = None } -> ()
+     | { Server_account_login.google = Some _; github = Some _ | None }
+     | { Server_account_login.google = None; github = Some _ } ->
+       let transport =
+         Server_request_authority.projection_context trust_policy
+         |> Server_login_http.cookie_transport_of_authority
+       in
+       (match Authz_browser_request.cookie_transport_warning transport with
+        | None -> ()
+        | Some warning ->
+          Log.Server.warn
+            "multi-account login cookie transport=%s: %s"
+            (Authz_browser_request.cookie_transport_code transport)
+            warning));
+    let* () =
+      match Server_startup_takeover.loopback_listener ~address ~port:config.port with
+      | Error unreached ->
+        Log.Server.warn
+          "the port of the account server is not announced to the host (%s): a command line \
+           on this host finds no server for this workspace"
+          (Server_startup_takeover.loopback_unreached_to_string unreached);
+        Ok ()
+      | Ok listener ->
+        Result.map_error
+          (fun rejection -> Port_not_announced rejection)
+          (Server_startup_takeover.announce_account_server
+             lease
+             listener
+             ~withdraw_with:(Eio.Switch.on_release serving_sw))
+    in
+    let* access =
+      on_owner (fun () ->
+        Result.map_error
+          (fun error -> Access_not_published error)
+          (Runtime_account_access.publish
+             (Runtime_account_access.Multi_account
+                { zone; base_path; now = (fun () -> Eio.Time.now clock) })))
+    in
+    (* Nothing below refuses: a boot that stops records no port and leaves no
+       fiber behind. *)
+    on_owner (fun () ->
+      Eio_context.set_env env;
+      Eio_context.set_switch sw;
+      let engine = start_engine access in
+      Eio.Fiber.fork ~sw (fun () ->
+        let (_ : engine) = Eio.Promise.await engine in
+        Eio.Promise.resolve engine_became_ready ());
+      record_port ~base_path config;
+      Rate_limit.start_global_cleanup_loop ~sw ~clock;
+      Server_stopped_work.start ~sw ~env ~zone ~base_path;
+      Log.Server.info
+        "the account server of the multi-account installation listens on %s:%d (https port %s); it \
+         serves the %d route(s) of its unified table"
+        config.host
+        config.port
+        (match https_port with
+         | Some port -> string_of_int port
+         | None -> "off")
+        (Table.route_count table);
+      List.iter
+        (fun line -> Log.Server.warn "%s" line)
+        (Server_person_integrations.start_lines ~base_path);
+      Option.iter (fun on_ready -> on_ready ()) on_ready);
+    serve ~sw:serving_sw ~clock ~http_mode ~config ~socket ~https_listener ~trust_policy table;
+    Ok ()
   in
-  let* access =
-    Result.map_error
-      (fun error -> Access_not_published error)
-      (Runtime_account_access.publish
-         (Runtime_account_access.Multi_account
-            { zone; base_path; now = (fun () -> Eio.Time.now clock) }))
-  in
-  (* Nothing below refuses: a boot that stops records no port and leaves no
-     fiber behind. *)
-  (* A login reaches its provider over [Masc_http_client], which makes its
-     connections from the environment and under the switch of the process
-     ([Eio_context]). The single-user boot sets the two in its owner state.
-     The engine below sets them again when it builds its own, and a login
-     does not wait for it. *)
-  Eio_context.set_env env;
-  Eio_context.set_switch sw;
-  (* The engine starts on the access published above, in a fiber
-     ([Server_runtime_bootstrap.start_engine]). The boot does not wait for
-     it: the routes serve while it initializes. The fiber below resolves the
-     promise the probe of readiness reads once the engine is ready. *)
-  let engine = start_engine access in
-  Eio.Fiber.fork ~sw (fun () ->
-    let (_ : engine) = Eio.Promise.await engine in
-    Eio.Promise.resolve engine_became_ready ());
-  record_port ~base_path config;
-  Rate_limit.start_global_cleanup_loop ~sw ~clock;
-  (* What a stopped server left ends beside the routes. The access is
-     published above. *)
-  Server_stopped_work.start ~sw ~env ~zone ~base_path;
-  Log.Server.info
-    "the account server of the multi-account installation listens on %s:%d (https port %s); it \
-     serves the %d route(s) of its own table, and no route that reads the credentials of a \
-     single user"
-    config.host
-    config.port
-    (match https_port with
-     | Some port -> string_of_int port
-     | None -> "off")
-    (Table.route_count table);
-  (* Said once, here, for the operator: which providers offer people no model
-     to check. The access is published, which the calls of a provider are
-     read from. The routes read runtime.toml again at each request, so an
-     edit after the start is not said here. *)
-  List.iter
-    (fun line -> Log.Server.warn "%s" line)
-    (Server_person_integrations.start_lines ~base_path);
-  Option.iter (fun on_ready -> on_ready ()) on_ready;
-  serve ~sw ~clock ~http_mode ~config ~socket ~https_listener ~trust_policy table;
-  Ok ()
+  if Env_config.Transport.serving_domain_enabled () then (
+    Log.Server.info
+      "HTTP serving domain isolation enabled (RFC-0204 Phase 3): accept loop isolated on dedicated domain";
+    let domain_mgr = Eio.Stdenv.domain_mgr env in
+    let mono_clock = Eio.Stdenv.mono_clock env in
+    Eio_context.set_switch sw;
+    Eio.Domain_manager.run (Minor_heap.domain_mgr Minor_heap.Tuned domain_mgr) (fun () ->
+      Eio.Switch.run (fun serving_sw ->
+        Eio.Fiber.fork_daemon ~sw:serving_sw (fun () ->
+          Eio.Switch.run (fun probe_sw ->
+            Scheduler_lag.start ~sw:probe_sw ~mono_clock Scheduler_lag.serving);
+          `Stop_daemon);
+        Eio_context.with_turn_switch serving_sw (fun () ->
+          bind_and_serve
+            ~serving_sw
+            ~reuse_initial_table:false
+            ~isolate_serving_domain:true))))
+  else
+    bind_and_serve
+      ~serving_sw:sw
+      ~reuse_initial_table:true
+      ~isolate_serving_domain:false
 ;;

@@ -1595,7 +1595,15 @@ let seat_response ~config ~name =
     let snapshot = Auth.with_credential_transaction config.Workspace.base_path (fun transaction ->
       let now = Time_compat.now () in
       let open Result.Syntax in
-      let* participation = Play_participation.current ~transaction ~base_path:config.base_path ~name in
+      let* participation =
+        match Server_auth_context.current () with
+        | Some { Server_auth_context.caller; _ } ->
+          (match caller.Auth_gate.role with
+           | Masc_domain.Admin | Masc_domain.Player ->
+             Play_participation.read_for_seat ~transaction ~base_path:config.base_path ~name
+           | Masc_domain.Worker | Masc_domain.Reader -> Ok Play_participation.Connected)
+        | None -> Play_participation.current ~transaction ~base_path:config.base_path ~name
+      in
       Ok (participation, controller_json ~transaction ~config ~now observation))
       |> Result.map_error Masc_domain.masc_error_to_string |> Result.join in
     (match snapshot with
@@ -1613,24 +1621,37 @@ let participants_response ~config =
   | Ok participants ->
     `OK, `Assoc [ ("participants", `List (List.map (fun p -> `String p) participants)) ]
 
-let session_response ~config ~name ~token body =
-  let decoded = try match Yojson.Safe.from_string body with
+let decode_session_connected body =
+  try match Yojson.Safe.from_string body with
     | `Assoc ["connected", `Bool connected] -> Ok connected
     | _ -> Error "expected exactly {connected: boolean}"
-    with Yojson.Json_error _ -> Error "session body is not JSON" in
-  match decoded with
+  with Yojson.Json_error _ -> Error "session body is not JSON"
+
+let session_result_response ~connected = function
+  | Ok () -> `OK, `Assoc ["ok", `Bool true; "connected", `Bool connected]
+  | Error Keeper_dos_controller.Credential_changed ->
+    refuse Server_refusal.Code.(Play Credential_changed) "the invitation is no longer current"
+  | Error Keeper_dos_controller.Not_a_seat ->
+    refuse Server_refusal.Code.(Play Not_a_seat)
+      "a Worker credential is an agent's MCP client, not a play seat"
+  | Error (Keeper_dos_controller.Participation_unavailable detail) ->
+    refuse Server_refusal.Code.(Play Participation_unavailable) detail
+
+let session_response ~config ~name ~token body =
+  match decode_session_connected body with
   | Error detail -> refuse Server_refusal.Code.Invalid_request detail
   | Ok connected ->
     let participation = if connected then Play_participation.Connected else Departed in
-    (match Keeper_dos_controller.set_participation ~config ~who:name ~token participation with
-     | Ok () -> `OK, `Assoc ["ok", `Bool true; "connected", `Bool connected]
-     | Error Keeper_dos_controller.Credential_changed ->
-       refuse Server_refusal.Code.(Play Credential_changed) "the invitation is no longer current"
-     | Error Keeper_dos_controller.Not_a_seat ->
-       refuse Server_refusal.Code.(Play Not_a_seat)
-         "a Worker credential is an agent's MCP client, not a play seat"
-     | Error (Keeper_dos_controller.Participation_unavailable detail) ->
-       refuse Server_refusal.Code.(Play Participation_unavailable) detail)
+    session_result_response ~connected
+      (Keeper_dos_controller.set_participation ~config ~who:name ~token participation)
+
+let session_response_multi_account ~config ~name ~role body =
+  match decode_session_connected body with
+  | Error detail -> refuse Server_refusal.Code.Invalid_request detail
+  | Ok connected ->
+    let participation = if connected then Play_participation.Connected else Departed in
+    session_result_response ~connected
+      (Keeper_dos_controller.set_participation_for_seat ~config ~who:name ~role participation)
 
 let add_routes router =
   router
@@ -1644,10 +1665,20 @@ let add_routes router =
            respond_json_value_with_cors ~status request reqd json)
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanPlayMachine) session_path (fun state name request reqd ->
            Http.Request.read_body_async reqd (fun body ->
-             let status, json = match auth_token_from_request request with
-               | Some token -> session_response ~config:(Mcp_server.workspace_config state) ~name ~token body
+             let status, json =
+               match Server_auth_context.current () with
+               | Some { Server_auth_context.caller; _ } ->
+                 session_response_multi_account
+                   ~config:(Mcp_server.workspace_config state)
+                   ~name
+                   ~role:caller.Auth_gate.role
+                   body
                | None ->
-                 refuse
-                   Server_refusal.Code.(Auth Masc_domain.Auth_error_code.Missing_token)
-                   "a bearer is required" in
+                 (match auth_token_from_request request with
+                  | Some token -> session_response ~config:(Mcp_server.workspace_config state) ~name ~token body
+                  | None ->
+                    refuse
+                      Server_refusal.Code.(Auth Masc_domain.Auth_error_code.Missing_token)
+                      "a bearer is required")
+             in
              respond_json_value_with_cors ~status request reqd json))

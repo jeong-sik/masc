@@ -1,6 +1,7 @@
 type self_authenticated_reason =
   | Mcp_transport
   | Oauth_protocol
+  | External_oauth_callback
   | Websocket_upgrade
   | Browser_session
   | Person_mcp
@@ -29,6 +30,7 @@ type t =
 let reason_to_string = function
   | Mcp_transport -> "mcp_transport"
   | Oauth_protocol -> "oauth_protocol"
+  | External_oauth_callback -> "external_oauth_callback"
   | Websocket_upgrade -> "websocket_upgrade"
   | Browser_session -> "browser_session"
   | Person_mcp -> "person_mcp"

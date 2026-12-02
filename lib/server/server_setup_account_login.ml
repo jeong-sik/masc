@@ -3,7 +3,8 @@ module Session = Runtime_setup_login_session
 module Client = Runtime_setup_login_client
 module Receipt = Runtime_setup_login_receipt
 open Result.Syntax
-let prefix = "/api/v1/setup/accounts/login/"
+let person_prefix = "/api/v1/setup/accounts/login/"
+let host_prefix = "/api/v1/setup/host-accounts/login/"
 
 (* [code] is there for a case a screen tells apart by it. *)
 let respond ?code ~status ~request reqd message =
@@ -429,8 +430,13 @@ let start ~owner ~base_path ~body request reqd =
      | Ok () -> ()
      | Error error -> respond ~status:(session_status error) ~request reqd (Session.error_message error))
 
+let prefix_of_owner = function
+  | Operator { actor = (_ : string) } -> host_prefix
+  | Person (_ : person) -> person_prefix
+
 let status ~owner ~base_path request reqd =
   let actor = actor_of owner in
+  let prefix = prefix_of_owner owner in
   let path = Uri.path (Uri.of_string request.Httpun.Request.target) in
   let result = match Server_utils.extract_path_param ~prefix path with
     | None -> Error Receipt.Not_found
@@ -448,6 +454,7 @@ let status ~owner ~base_path request reqd =
 
 let control ~owner ~base_path ~body request reqd =
   let actor = actor_of owner in
+  let prefix = prefix_of_owner owner in
   let path = Uri.path (Uri.of_string request.Httpun.Request.target) in
   let suffix = Server_utils.extract_path_param ~prefix path in
   let result = match suffix with

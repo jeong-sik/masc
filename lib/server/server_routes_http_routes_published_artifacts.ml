@@ -85,20 +85,45 @@ let decode_share_request ~config ~body =
   | _ -> Error (error_response (Store.Invalid "expected a JSON object"))
 
 
+type host_detail = Shown | Withheld
+
 (* A shared artifact reads without a token and a private one only with the admin
    token. The route is registered [Public_read]; this checks the token when the
    request carries one. *)
 let capability_read handler state request reqd =
-  let base_path = (Mcp_server.workspace_config state).base_path in
-  match authorize_optional_token_bound_permission_request
-          ~base_path ~permission:Masc_domain.CanAdmin request with
-  | Error err -> respond_auth_error request reqd err
-  | Ok actor ->
-      match check_agent_rate_limit
-              ~quota:(read_request_quota request.Httpun.Request.meth)
-              request reqd with
-      | Ok () -> handler state actor request reqd
-      | Error () -> ()
+  match Runtime_account_access.current_multi_account_zone () with
+  | Some _ ->
+    (match Server_auth_context.current () with
+     | None -> handler state ~host_detail:Withheld None request reqd
+     | Some { Server_auth_context.caller; _ } ->
+       (match caller.Auth_gate.principal, caller.Auth_gate.role with
+        | Authz_types.Principal.Human (_ : Authz_types.User_id.t), (Masc_domain.Admin | Masc_domain.Worker) ->
+          let host_detail =
+            if Server_auth_context.is_admin_session caller then Shown else Withheld
+          in
+          handler
+            state
+            ~host_detail
+            (Some (Server_auth_context.actor_of_principal caller.Auth_gate.principal))
+            request
+            reqd
+        | Authz_types.Principal.Human (_ : Authz_types.User_id.t), (Masc_domain.Player | Masc_domain.Reader)
+        | Authz_types.Principal.Service (_ : Authz_types.Service_id.t),
+          (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader) ->
+          Server_auth_gate_wrappers.respond_forbidden
+            reqd
+            "service and player credentials do not read member artifacts"))
+  | None ->
+    let base_path = (Mcp_server.workspace_config state).base_path in
+    match authorize_optional_token_bound_permission_request
+            ~base_path ~permission:Masc_domain.CanAdmin request with
+    | Error err -> respond_auth_error request reqd err
+    | Ok actor ->
+        match check_agent_rate_limit
+                ~quota:(read_request_quota request.Httpun.Request.meth)
+                request reqd with
+        | Ok () -> handler state ~host_detail:Shown actor request reqd
+        | Error () -> ()
 
 let parse_revision = function
   | None -> Ok None
@@ -112,8 +137,6 @@ let revision_param request = parse_revision (query_param request "revision")
 let response_of_pair (json, status) = { status; json }
 let ok json = { status = `OK; json }
 let artifact_error error = response_of_pair (error_response error)
-
-type host_detail = Shown | Withheld
 
 (* A store failure names files of the host. A reader who is not shown them
    still learns which kind of failure it was. *)
@@ -281,16 +304,24 @@ let respond_operation ?cors request reqd response =
 
 let add_routes router =
   router
-  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/published-artifacts" (fun state _actor request reqd ->
+  |> Server_route.get Server_route.Read_auth "/api/v1/published-artifacts" (fun state request reqd ->
     let base_path = (Mcp_server.workspace_config state).base_path in
-    respond_operation request reqd (list ~host_detail:Shown ~base_path))
+    Server_auth_gate_wrappers.with_human_member
+      reqd
+      ~on_member:(fun caller (_ : Authz_state.t) ->
+        let host_detail =
+          if Server_auth_context.is_admin_session caller then Shown else Withheld
+        in
+        respond_operation request reqd (list ~host_detail ~base_path))
+      ~legacy:(fun () ->
+        respond_operation request reqd (list ~host_detail:Shown ~base_path)))
   (* A capability-addressed link: the 128-bit random artifact-<32hex> id is the
      capability, so the read stays open under strict auth and [capability_read]
-     takes an optional token. A private artifact still answers 401, and the
-     catalog listing above needs CanAdmin. *)
-  |> Server_route.prefix_get Server_route.Public_read_open_when_strict "/api/v1/published-artifacts/" (capability_read (fun state actor request reqd ->
+     takes an optional credential. A private artifact still answers 401 for
+     anonymous callers, while authenticated Human members may read private
+     artifacts with non-Admin host details withheld. *)
+  |> Server_route.prefix_get Server_route.Public_read_open_when_strict "/api/v1/published-artifacts/" (capability_read (fun state ~host_detail actor request reqd ->
     let base_path = (Mcp_server.workspace_config state).base_path in
-    let host_detail = match actor with None -> Withheld | Some _ -> Shown in
     match read ~host_detail ~base_path ~actor ~request with
     | Response response -> respond_operation request reqd response
     | Private ->

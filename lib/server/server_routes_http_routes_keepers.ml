@@ -19,6 +19,33 @@ module Keeper_event_queue_operator =
 module Keeper_shutdown_reconciliation =
   Server_dashboard_http_keeper_shutdown_reconciliation
 
+let keeper_name_of_subpath path =
+  let prefix = "/api/v1/keepers/" in
+  if not (String.starts_with ~prefix path)
+  then None
+  else (
+    let rest = String.sub path (String.length prefix) (String.length path - String.length prefix) in
+    match String.index_opt rest '/' with
+    | None -> None
+    | Some idx ->
+      let raw = String.sub rest 0 idx |> Uri.pct_decode |> String.trim in
+      if String.equal raw "" then None else Some raw)
+;;
+
+let with_subpath_keeper_or_admin ~scope ~path ~permission handler request reqd =
+  match keeper_name_of_subpath path with
+  | Some keeper ->
+    Server_auth_gate_wrappers.with_keeper_subpath_auth
+      ~scope
+      ~keeper
+      ~legacy:(with_token_permission_auth ~permission)
+      handler
+      request
+      reqd
+  | None ->
+    Server_auth_gate_wrappers.with_token_permission_auth ~permission handler request reqd
+;;
+
 let add_routes ~sw ~clock router =
   router
   (* Bulk keeper directive — operator can pause/resume/wakeup N keepers in
@@ -73,14 +100,19 @@ let add_routes ~sw ~clock router =
                   ~media_store:(Tool_blob_media_store.of_base_path ~base_path))
            with
            | Ok payload ->
-               handle_keeper_chat_stream
-                 ~sw
-                 ~clock
-                 ~submitted_by
-                 state
-                 request
+               Server_auth_gate_wrappers.with_keeper_access
                  reqd
-                 payload
+                 ~scope:Server_auth_context.Private_mutate
+                 ~keeper:payload.name
+                 (fun () ->
+                   handle_keeper_chat_stream
+                     ~sw
+                     ~clock
+                     ~submitted_by
+                     state
+                     request
+                     reqd
+                     payload)
            | Error message ->
                respond_json_value_with_cors ~status:`Bad_request request reqd
                  (keeper_chat_stream_error_json message)
@@ -93,15 +125,27 @@ let add_routes ~sw ~clock router =
        (Server_route.Tool_actor { tool_name = Keeper_tool_name.(to_string Keeper_delegate) })
        Server_routes_http_agui_run.path_prefix
        (fun state submitted_by request reqd ->
-          Server_routes_http_agui_run.handle ~sw ~clock ~submitted_by state request reqd)
+          match Server_routes_http_agui_run.keeper_of_path (Http.Request.path request) with
+          | Some keeper ->
+            Server_auth_gate_wrappers.with_keeper_access
+              reqd
+              ~scope:Server_auth_context.Private_mutate
+              ~keeper
+              (fun () ->
+                Server_routes_http_agui_run.handle ~sw ~clock ~submitted_by state request reqd)
+          | None ->
+            Server_routes_http_agui_run.handle ~sw ~clock ~submitted_by state request reqd)
 
   (* Keeper GET sub-routes: /config, /chat/history, /trajectory *)
   |> Server_route.prefix_get (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/" (fun request reqd ->
-       match Keeper_memory_personal.route (Http.Request.path request) with
+       let path = Http.Request.path request in
+       match Keeper_memory_personal.route path with
        | Some name ->
-         (* Personal rows of every account: the private operator wrapper. *)
-         with_private_token_permission_auth
-           ~permission:Keeper_memory_personal.permission
+         (* Personal rows: Operator Keeper -> Admin; Person Keeper -> Owner-only (D4). *)
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Private_read
+           ~keeper:name
+           ~legacy:(with_private_token_permission_auth ~permission:Keeper_memory_personal.permission)
            (fun state actor req reqd ->
               (* A read bound to another workspace is refused, as on the other
                  authenticated reads. *)
@@ -111,86 +155,138 @@ let add_routes ~sw ~clock router =
                 req reqd)
            request reqd
        | None ->
-       match Keeper_items.route (Http.Request.path request) with
+       match Keeper_items.route path with
        | Some name ->
-         with_token_permission_auth ~permission:Keeper_items.permission
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Private_read
+           ~keeper:name
+           ~legacy:(with_token_permission_auth ~permission:Keeper_items.permission)
            (fun state _actor req reqd -> Keeper_items.handle_get state req reqd name)
            request reqd
        | None ->
-       match Keeper_portrait.route (Http.Request.path request) with
+       match Keeper_portrait.route path with
        | Some name ->
-         with_public_read
+         Server_auth_gate_wrappers.with_public_read
            (fun state req reqd -> Keeper_portrait.handle_get state req reqd name)
            request reqd
        | None ->
-       match Keeper_shutdown_reconciliation.route (Http.Request.path request) with
+       match Keeper_shutdown_reconciliation.route path with
        | Some target ->
-         with_token_permission_auth ~permission:Keeper_shutdown_reconciliation.permission
+         with_subpath_keeper_or_admin
+           ~scope:Server_auth_context.Sandbox_or_stop
+           ~path
+           ~permission:Keeper_shutdown_reconciliation.permission
            (fun state _actor req reqd ->
              Keeper_shutdown_reconciliation.handle_get state req reqd target)
            request reqd
        | None ->
-       if Http.Request.path request = Server_dashboard_http_hitl_recover.uncertain_path then
-         with_token_permission_auth ~permission:Server_dashboard_http_hitl_recover.permission
+       if path = Server_dashboard_http_hitl_recover.uncertain_path then
+         Server_auth_gate_wrappers.with_token_permission_auth
+           ~permission:Server_dashboard_http_hitl_recover.permission
            (fun state _actor req reqd -> Server_dashboard_http_hitl_recover.handle_uncertain_get state req reqd)
            request reqd
        else
-       match Server_dashboard_http_keeper_child_content.route (Http.Request.path request) with
+       match Server_dashboard_http_keeper_child_content.route path with
        | Some route ->
-         with_token_permission_auth
+         with_subpath_keeper_or_admin
+           ~scope:Server_auth_context.Private_read
+           ~path
            ~permission:Server_dashboard_http_keeper_child_content.permission
            (fun state _agent_name req reqd ->
              Server_dashboard_http_keeper_child_content.handle_get state req reqd route)
            request reqd
        | None ->
-       match Server_dashboard_http_keeper_native_tasks.route (Http.Request.path request) with
+       match Server_dashboard_http_keeper_native_tasks.route path with
        | Some route ->
-         with_token_permission_auth
+         with_subpath_keeper_or_admin
+           ~scope:Server_auth_context.Private_read
+           ~path
            ~permission:Server_dashboard_http_keeper_native_tasks.permission
            (fun state _agent_name req reqd ->
              Server_dashboard_http_keeper_native_tasks.handle_get state req reqd route)
            request reqd
        | None ->
-       match Server_dashboard_http_keeper_execution_history.route (Http.Request.path request) with
+       match Server_dashboard_http_keeper_execution_history.route path with
        | Some route ->
-         with_token_permission_auth
+         with_subpath_keeper_or_admin
+           ~scope:Server_auth_context.Private_read
+           ~path
            ~permission:Server_dashboard_http_keeper_execution_history.permission
            (fun state _agent_name req reqd ->
              Server_dashboard_http_keeper_execution_history.handle_get state req reqd route)
            request reqd
        | None ->
-       match Keeper_chat_operations.get_route (Http.Request.path request) with
+       match Keeper_chat_operations.get_route path with
        | Some route ->
-         let handle state req reqd =
+         let handle state _agent_name req reqd =
            Keeper_chat_operations.handle_get state req reqd route
          in
-         (match route with
-          | Operation_list _ | Operation_exact _ ->
-            with_permission_auth
+         let legacy =
+           match route with
+           | Operation_list _ | Operation_exact _ ->
+             fun h req r ->
+               with_permission_auth
+                 ~permission:(Keeper_chat_operations.get_permission route)
+                 (fun state req reqd -> h state "" req reqd)
+                 req r
+           | Chat_events _ | Turn_events _ ->
+             with_token_permission_auth
+               ~permission:(Keeper_chat_operations.get_permission route)
+         in
+         (match keeper_name_of_subpath path with
+          | Some keeper ->
+            Server_auth_gate_wrappers.with_keeper_subpath_auth
+              ~scope:Server_auth_context.Private_read
+              ~keeper
+              ~legacy
+              handle
+              request reqd
+          | None ->
+            Server_auth_gate_wrappers.with_token_permission_auth
               ~permission:(Keeper_chat_operations.get_permission route)
-              handle request reqd
-          | Chat_events _ | Turn_events _ ->
-            with_token_permission_auth
-              ~permission:(Keeper_chat_operations.get_permission route)
-              (fun state _agent_name req reqd -> handle state req reqd)
+              handle
               request reqd)
        | None ->
-         (match
-            Keeper_api.keeper_get_permission
-              ~include_thinking:
-                (Server_utils.bool_query_param request "include_thinking"
-                   ~default:false)
-              (Http.Request.path request)
-          with
-          | Some permission ->
-           with_token_permission_auth ~permission
-             (fun state _agent_name req reqd ->
-               Keeper_api.handle_keeper_get_subroutes state req request reqd
-             ) request reqd
-          | None ->
-           with_public_read (fun state req reqd ->
-             Keeper_api.handle_keeper_get_subroutes state req request reqd
-           ) request reqd))
+         (match Server_dashboard_http_keeper_get_route.of_path path with
+          | Some (Server_dashboard_http_keeper_get_route.Keeper (_keeper_route, keeper)) ->
+            let legacy =
+              match
+                Keeper_api.keeper_get_permission
+                  ~include_thinking:
+                    (Server_utils.bool_query_param request "include_thinking"
+                       ~default:false)
+                  path
+              with
+              | Some permission -> with_token_permission_auth ~permission
+              | None ->
+                fun h req r ->
+                  with_public_read (fun state req reqd -> h state "" req reqd) req r
+            in
+            Server_auth_gate_wrappers.with_keeper_subpath_auth
+              ~scope:Server_auth_context.Private_read
+              ~keeper
+              ~legacy
+              (fun state _agent_name req reqd ->
+                Keeper_api.handle_keeper_get_subroutes state req request reqd)
+              request reqd
+          | Some Server_dashboard_http_keeper_get_route.Fleet_composite | None ->
+            (match
+               Keeper_api.keeper_get_permission
+                 ~include_thinking:
+                   (Server_utils.bool_query_param request "include_thinking"
+                      ~default:false)
+                 path
+             with
+             | Some permission ->
+               Server_auth_gate_wrappers.with_token_permission_auth ~permission
+                 (fun state _agent_name req reqd ->
+                   Keeper_api.handle_keeper_get_subroutes state req request reqd)
+                 request reqd
+             | None ->
+               Server_auth_gate_wrappers.with_public_read
+                 (fun state req reqd ->
+                   Keeper_api.handle_keeper_get_subroutes state req request reqd)
+                 request reqd)))
 
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/keepers/turn/run-next" (fun state actor req reqd -> Server_routes_http_keeper_control.handle_keeper_run_next state ~actor req reqd)
 
@@ -202,59 +298,61 @@ let add_routes ~sw ~clock router =
        (fun state _agent_name req reqd ->
           Server_dashboard_http_keeper_efficiency.handle_get state req reqd)
 
-  |> Server_route.post (Server_route.Tool_actor { tool_name = Keeper_tool_name.(to_string Keeper_delegate_cancel) }) "/api/v1/keepers/turn/interrupt" (fun state actor request reqd ->
-         Server_routes_http_keeper_control.handle_keeper_turn_interrupt ~actor state request reqd)
+  |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/turn/interrupt"
+       (Server_auth_gate_wrappers.with_keeper_body_mutation_auth
+          ~legacy_tool_name:Keeper_tool_name.(to_string Keeper_delegate_cancel)
+          (fun state actor request reqd ->
+             Server_routes_http_keeper_control.handle_keeper_turn_interrupt ~actor state request reqd))
 
-  (* Answers a tool call the keeper is holding. Same authority as interrupting
-     a turn: both decide what a running turn is allowed to do next. The route
-     carries its own catalog auth key (keeper_tool_approval_route) rather than
-     borrowing a dispatchable tool's name, so the permission it enforces stays
-     reviewable on its own terms. *)
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "keeper_tool_approval_route" }) "/api/v1/keepers/tool-approval" (fun state actor request reqd ->
-         Server_routes_http_keeper_control.handle_keeper_tool_approval ~actor state request reqd)
+  (* Answers a tool call the keeper is holding. D4: Person Keeper Owner-only
+     (Admin DENIED); Operator Keeper Admin-only. *)
+  |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/tool-approval"
+       (Server_auth_gate_wrappers.with_keeper_body_mutation_auth
+          ~legacy_tool_name:"keeper_tool_approval_route"
+          (fun state actor request reqd ->
+             Server_routes_http_keeper_control.handle_keeper_tool_approval ~actor state request reqd))
 
   (* What one Keeper is waiting on a human for. *)
   |> Server_route.get (Server_route.Tool { tool_name = "masc_ask_status" }) "/api/v1/keepers/asks" (fun state request reqd ->
          Server_routes_http_keeper_asks.handle_keeper_asks_list ~sw ~clock state request reqd)
 
-  (* Answers a Keeper's question. The operator may be at any surface; the
-     log settles concurrent submissions on first write. Carries its own Admin
-     catalog auth key so a Worker token cannot forge an operator answer. *)
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "keeper_ask_answer_route" }) "/api/v1/keepers/ask-answer" (fun state actor request reqd ->
-         Server_routes_http_keeper_asks.handle_keeper_ask_answer ~actor state request reqd)
+  (* Answers a Keeper's question. D4: Person Keeper Owner-only (Admin DENIED);
+     Operator Keeper Admin-only. *)
+  |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/ask-answer"
+       (Server_auth_gate_wrappers.with_keeper_body_mutation_auth
+          ~legacy_tool_name:"keeper_ask_answer_route"
+          (fun state actor request reqd ->
+             Server_routes_http_keeper_asks.handle_keeper_ask_answer ~actor state request reqd))
 
   (* Lists the tool calls keepers are holding, so a wait whose owning stream
      watcher is gone can still be answered instead of only timing out
-     (masc#30034). Read authority follows the operator snapshot (public
-     read): the listing names what is being asked; answering stays behind
-     the authed POST above. *)
+     (masc#30034). *)
   |> Server_route.get Server_route.Public_read "/api/v1/keepers/tool-approvals" (fun state request reqd ->
          Server_routes_http_keeper_control.handle_keeper_tool_approvals_list state request reqd)
 
-  (* Which keepers are mid-turn right now. Read-only Owner projection with
-     the same read authority as the listing above: it names activity, and
-     every mutation stays behind its own authed route. *)
+  (* Which keepers are mid-turn right now. *)
   |> Server_route.get Server_route.Public_read "/api/v1/keepers/turns" (fun state request reqd ->
          Server_routes_http_keeper_control.handle_keeper_turns_list state request reqd)
 
-  (* The per-keeper approval stance the gate consults per call. Reading the
-     overrides is a public-read projection like the listing above; setting
-     one decides what a running turn may do next, so it carries the same
-     authority as answering a held call (and its own catalog auth key,
-     keeper_tool_approval_mode_route). *)
+  (* The per-keeper approval stance the gate consults per call. D4: Person
+     Keeper Owner-only (Admin DENIED); Operator Keeper Admin-only. *)
   |> Server_route.get Server_route.Public_read "/api/v1/keepers/tool-approval-mode" (fun state request reqd ->
          Server_routes_http_keeper_control.handle_keeper_tool_approval_mode_get state request reqd)
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "keeper_tool_approval_mode_route" }) "/api/v1/keepers/tool-approval-mode" (fun state agent_name request reqd ->
-           Server_routes_http_keeper_control.handle_keeper_tool_approval_mode_set ~actor:agent_name state request
-             reqd)
+  |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/tool-approval-mode"
+       (Server_auth_gate_wrappers.with_keeper_body_mutation_auth
+          ~legacy_tool_name:"keeper_tool_approval_mode_route"
+          (fun state agent_name request reqd ->
+             Server_routes_http_keeper_control.handle_keeper_tool_approval_mode_set ~actor:agent_name state request
+               reqd))
 
   (* Keeper POST sub-routes. *)
   |> Server_route.prefix_post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/" (fun request reqd ->
+       let path = Http.Request.path request in
        match
-         Server_dashboard_http_hitl_recover.route (Http.Request.path request)
+         Server_dashboard_http_hitl_recover.route path
        with
        | Some approval_id ->
-         with_token_permission_auth
+         Server_auth_gate_wrappers.with_token_permission_auth
            ~permission:Server_dashboard_http_hitl_recover.permission
            (fun state actor req reqd ->
               Http.Request.read_body_async reqd (fun body ->
@@ -267,44 +365,62 @@ let add_routes ~sw ~clock router =
                   body))
             request reqd
        | None ->
-       if Http.Request.path request = Server_dashboard_http_hitl_recover.journal_restore_path then
-         with_token_permission_auth
+       if path = Server_dashboard_http_hitl_recover.journal_restore_path then
+         Server_auth_gate_wrappers.with_token_permission_auth
            ~permission:Server_dashboard_http_hitl_recover.permission
            (fun state _actor req reqd ->
              Server_dashboard_http_hitl_recover.handle_journal_restore state req reqd)
            request reqd
        else
-       match Keeper_shutdown_reconciliation.route (Http.Request.path request) with
+       match Keeper_shutdown_reconciliation.route path with
        | Some target ->
-         with_token_permission_auth ~permission:Keeper_shutdown_reconciliation.permission
+         with_subpath_keeper_or_admin
+           ~scope:Server_auth_context.Sandbox_or_stop
+           ~path
+           ~permission:Keeper_shutdown_reconciliation.permission
            (fun state actor req reqd ->
              Http.Request.read_body_async reqd (fun body ->
                Keeper_shutdown_reconciliation.handle_post state ~actor req reqd target body))
            request reqd
        | None ->
-       match Keeper_chat_operations.mutation_route (Http.Request.path request) with
+       match Keeper_chat_operations.mutation_route path with
        | Some route ->
-         (* Queue control follows chat submission's credential and same-origin
-            policy, including workspaces that do not require a token. *)
-         with_tool_auth
-           ~tool_name:Keeper_tool_name.(to_string Keeper_delegate)
-           (fun state req reqd ->
-             Http.Request.read_body_async reqd (fun body_str ->
-               Keeper_chat_operations.handle_mutation
-                 state
-                 req
-                 reqd
-                 route
-                 body_str))
-           request
-           reqd
+         let legacy h req r =
+           with_tool_auth
+             ~tool_name:Keeper_tool_name.(to_string Keeper_delegate)
+             (fun state req reqd -> h state "" req reqd)
+             req r
+         in
+         let handle state _actor req reqd =
+           Http.Request.read_body_async reqd (fun body_str ->
+             Keeper_chat_operations.handle_mutation
+               state
+               req
+               reqd
+               route
+               body_str)
+         in
+         (match keeper_name_of_subpath path with
+          | Some keeper ->
+            Server_auth_gate_wrappers.with_keeper_subpath_auth
+              ~scope:Server_auth_context.Private_mutate
+              ~keeper
+              ~legacy
+              handle
+              request reqd
+          | None ->
+            Server_auth_gate_wrappers.with_tool_auth
+              ~tool_name:Keeper_tool_name.(to_string Keeper_delegate)
+              (fun state req reqd -> handle state "" req reqd)
+              request reqd)
        | None ->
        match
-         Server_dashboard_http_keeper_memory_cleanup.route
-           (Http.Request.path request)
+         Server_dashboard_http_keeper_memory_cleanup.route path
        with
        | Some target ->
-         with_token_permission_auth
+         with_subpath_keeper_or_admin
+           ~scope:Server_auth_context.Private_mutate
+           ~path
            ~permission:Server_dashboard_http_keeper_memory_cleanup.permission
            (fun state actor req reqd ->
              Http.Request.read_body_async reqd (fun body_str ->
@@ -315,13 +431,14 @@ let add_routes ~sw ~clock router =
                  reqd
                  target
                  body_str))
-           request
-           reqd
+           request reqd
        | None ->
-       match Server_dashboard_http_keeper_memory_act.route (Http.Request.path request) with
+       match Server_dashboard_http_keeper_memory_act.route path with
        | Some keeper_name ->
-         with_token_permission_auth
-           ~permission:Server_dashboard_http_keeper_memory_act.permission
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Private_mutate
+           ~keeper:keeper_name
+           ~legacy:(with_token_permission_auth ~permission:Server_dashboard_http_keeper_memory_act.permission)
            (fun state actor req reqd ->
              Http.Request.read_body_async reqd (fun body_str ->
                Server_dashboard_http_keeper_memory_act.handle_post
@@ -331,13 +448,14 @@ let add_routes ~sw ~clock router =
                  reqd
                  keeper_name
                  body_str))
-           request
-           reqd
+           request reqd
        | None ->
-       match Keeper_event_queue_operator.route (Http.Request.path request) with
+       match Keeper_event_queue_operator.route path with
        | Some keeper_name ->
-         with_token_permission_auth
-           ~permission:Keeper_event_queue_operator.operator_permission
+         Server_auth_gate_wrappers.with_keeper_subpath_auth
+           ~scope:Server_auth_context.Operator_admin
+           ~keeper:keeper_name
+           ~legacy:(with_token_permission_auth ~permission:Keeper_event_queue_operator.operator_permission)
            (fun state agent_name req reqd ->
              Http.Request.read_body_async reqd (fun body_str ->
                Keeper_event_queue_operator.handle_post
@@ -349,10 +467,13 @@ let add_routes ~sw ~clock router =
                  body_str))
            request reqd
        | None ->
-       match Keeper_api.classify_keeper_post_route (Http.Request.path request) with
+       match Keeper_api.classify_keeper_post_route path with
        | Keeper_api.Keeper_post_board_attention_quarantine_recovery
            { keeper_name; partition_id } ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           Server_auth_gate_wrappers.with_keeper_subpath_auth
+             ~scope:Server_auth_context.Operator_admin
+             ~keeper:keeper_name
+             ~legacy:(with_token_permission_auth ~permission:Masc_domain.CanAdmin)
              (fun state agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_board_attention_quarantine_recovery_post
@@ -365,46 +486,58 @@ let add_routes ~sw ~clock router =
                    body_str))
              request reqd
        | Keeper_api.Keeper_post_config ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_config_post ~sw ~clock state agent_name req reqd body_str
                )
              ) request reqd
        | Keeper_api.Keeper_post_secrets ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state _agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_secrets_post state req reqd body_str
                )
              ) request reqd
        | Keeper_api.Keeper_post_github_login ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state _agent_name req reqd ->
                Keeper_api.handle_keeper_github_login_post ~sw ~clock state req reqd)
              request reqd
        | Keeper_api.Keeper_post_github_token ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state _agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_github_token_post state req reqd body_str
                )
              ) request reqd
        | Keeper_api.Keeper_post_identity_refresh ->
-           (* Reads from a provider and writes a catalog into this keeper's
-              own state, so it carries the same authority as starting the
-              login that produced the credential. *)
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state _agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_identity_refresh_post ~clock state req reqd body_str
                )
              ) request reqd
        | Keeper_api.Keeper_post_identity_switch ->
-           (* Decides whether this keeper's turns are handed that provider's
-              tools at all, so it carries the same authority as the attach
-              that produced them. The operator name feeds the audit row. *)
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_identity_switch_post state
@@ -412,22 +545,29 @@ let add_routes ~sw ~clock router =
                )
              ) request reqd
        | Keeper_api.Keeper_post_oauth_login ->
-           (* Same authority as writing a secret by hand: what this begins
-              ends with credentials in that keeper's scope. *)
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state _agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_oauth_login_post ~clock state req reqd body_str
                )
              ) request reqd
        | Keeper_api.Keeper_post_boot ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state agent_name req reqd ->
                Keeper_api.handle_keeper_lifecycle_post ~sw ~clock
                  ~action:Keeper_api.Lifecycle_boot state agent_name req reqd
              ) request reqd
        | Keeper_api.Keeper_post_up ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           (* D3: active Admin session may create/start an Operator Keeper and
+              commit Operator_registered; Person Keepers are refused inside
+              handle_keeper_lifecycle_post. *)
+           Server_auth_gate_wrappers.with_token_permission_auth ~permission:Masc_domain.CanAdmin
              (fun state agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                    Keeper_api.handle_keeper_lifecycle_post ~body_str ~sw ~clock
@@ -436,19 +576,29 @@ let add_routes ~sw ~clock router =
                )
              ) request reqd
        | Keeper_api.Keeper_post_shutdown ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           (* D4: emergency shutdown permits Admin OR Person Keeper owner. *)
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Sandbox_or_stop
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state agent_name req reqd ->
                Keeper_api.handle_keeper_lifecycle_post ~sw ~clock
                  ~action:Keeper_api.Lifecycle_shutdown state agent_name req reqd
              ) request reqd
        | Keeper_api.Keeper_post_reset ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state agent_name req reqd ->
                Keeper_api.handle_keeper_lifecycle_post ~sw ~clock
                  ~action:Keeper_api.Lifecycle_reset state agent_name req reqd
              ) request reqd
        | Keeper_api.Keeper_post_clear ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_lifecycle_post ~body_str ~sw ~clock
@@ -457,14 +607,20 @@ let add_routes ~sw ~clock router =
                )
              ) request reqd
        | Keeper_api.Keeper_post_checkpoints ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state _agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_checkpoints_post state req reqd body_str
                )
              ) request reqd
        | Keeper_api.Keeper_post_directive ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_directive_post
@@ -472,7 +628,10 @@ let add_routes ~sw ~clock router =
                )
              ) request reqd
        | Keeper_api.Keeper_post_paused_work ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state _agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_paused_work_post
@@ -480,14 +639,33 @@ let add_routes ~sw ~clock router =
                )
              ) request reqd
        | Keeper_api.Keeper_post_fusion ->
-           with_tool_auth ~tool_name:"masc_fusion"
-             (fun state req reqd ->
-               Http.Request.read_body_async reqd (fun body_str ->
-                 Keeper_api.handle_keeper_fusion_post state req reqd body_str
-               )
-             ) request reqd
+           let legacy h req r =
+             with_tool_auth
+               ~tool_name:"masc_fusion"
+               (fun state req reqd -> h state "" req reqd)
+               req r
+           in
+           let handle state _actor req reqd =
+             Http.Request.read_body_async reqd (fun body_str ->
+               Keeper_api.handle_keeper_fusion_post state req reqd body_str)
+           in
+           (match keeper_name_of_subpath path with
+            | Some keeper ->
+              Server_auth_gate_wrappers.with_keeper_subpath_auth
+                ~scope:Server_auth_context.Private_mutate
+                ~keeper
+                ~legacy
+                handle
+                request reqd
+            | None ->
+              Server_auth_gate_wrappers.with_tool_auth ~tool_name:"masc_fusion"
+                (fun state req reqd -> handle state "" req reqd)
+                request reqd)
        | Keeper_api.Keeper_post_operator_note ->
-           with_token_permission_auth ~permission:Masc_domain.CanAdmin
+           with_subpath_keeper_or_admin
+             ~scope:Server_auth_context.Operator_admin
+             ~path
+             ~permission:Masc_domain.CanAdmin
              (fun state agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_operator_note_post

@@ -636,22 +636,43 @@ let respond_get_error delivery request reqd err =
       reqd
 ;;
 
+let may_read_attachment
+      ~state
+      ~(caller : Auth_gate.authenticated)
+      store
+      (meta : Attachment_store.meta)
+  =
+  match meta.retention with
+  | Attachment_store.Durable -> true
+  | Attachment_store.Ephemeral _ ->
+    let actor = Server_auth_context.actor_of_principal caller.Auth_gate.principal in
+    let keepers = actor :: Server_auth_context.visible_keeper_names ~state caller in
+    Eio_unix.run_in_systhread (fun () ->
+      List.exists
+        (fun keeper -> Attachment_store.has_ephemeral_pin store ~keeper ~sha256:meta.sha256)
+        keepers)
+;;
+
 let authorize_http_read_meta ~base_path ~store ~(meta : Attachment_store.meta) request =
   match meta.retention with
   | Attachment_store.Durable -> true
   | Attachment_store.Ephemeral _ ->
-    Eio_unix.run_in_systhread (fun () ->
-      let auth_cfg = Auth.load_auth_config base_path in
-      let token = Server_auth.auth_token_from_request request in
-      let internal_keeper_agent = Http.Request.header request "x-masc-keeper-name" in
-      match Auth.admit_request base_path ~auth_cfg ~token ~internal_keeper_agent with
-      | Ok Auth.Auth_off | Ok Auth.Anonymous -> true
-      | Ok (Auth.Bearer { role = Masc_domain.Admin; _ }) -> true
-      (* A Reader holds no Keeper pin and reads only Durable attachments. *)
-      | Ok (Auth.Bearer { role = Masc_domain.Reader; _ }) -> false
-      | Ok (Auth.Bearer { agent_name; role = Masc_domain.Worker | Masc_domain.Player; _ }) ->
-        Attachment_store.has_ephemeral_pin store ~keeper:agent_name ~sha256:meta.sha256
-      | Error _ -> false)
+    (match Server_auth_context.current () with
+     | Some { Server_auth_context.caller; state } ->
+       may_read_attachment ~state ~caller store meta
+     | None ->
+       Eio_unix.run_in_systhread (fun () ->
+         let auth_cfg = Auth.load_auth_config base_path in
+         let token = Server_auth.auth_token_from_request request in
+         let internal_keeper_agent = Http.Request.header request "x-masc-keeper-name" in
+         match Auth.admit_request base_path ~auth_cfg ~token ~internal_keeper_agent with
+         | Ok Auth.Auth_off | Ok Auth.Anonymous -> true
+         | Ok (Auth.Bearer { role = Masc_domain.Admin; _ }) -> true
+         (* A Reader holds no Keeper pin and reads only Durable attachments. *)
+         | Ok (Auth.Bearer { role = Masc_domain.Reader; _ }) -> false
+         | Ok (Auth.Bearer { agent_name; role = Masc_domain.Worker | Masc_domain.Player; _ }) ->
+           Attachment_store.has_ephemeral_pin store ~keeper:agent_name ~sha256:meta.sha256
+         | Error _ -> false))
 ;;
 
 let respond_forbidden_ephemeral delivery request reqd =
@@ -1678,8 +1699,14 @@ let serve_stored ~delivery ~store ~meta request reqd =
 
 let handle_get_subpath state request reqd =
   let base_path = (Mcp_server.workspace_config state).base_path in
-  let may_read store meta = authorize_http_read_meta ~base_path ~store ~meta request in
-  serve_get_subpath ~may_read ~extra_headers:[] ~base_path request reqd
+  Server_auth_gate_wrappers.with_human_member
+    reqd
+    ~on_member:(fun caller authz_state ->
+      let may_read = may_read_attachment ~state:authz_state ~caller in
+      serve_get_subpath ~may_read ~extra_headers:[ "vary", "Cookie" ] ~base_path request reqd)
+    ~legacy:(fun () ->
+      let may_read store meta = authorize_http_read_meta ~base_path ~store ~meta request in
+      serve_get_subpath ~may_read ~extra_headers:[] ~base_path request reqd)
 ;;
 
 let add_routes router =

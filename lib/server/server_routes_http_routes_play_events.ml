@@ -91,15 +91,35 @@ let query request =
       |> Result.map_error Play_room.error_message in
   Ok (machine, presence)
 
-let serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (credential : Masc_domain.agent_credential) =
+type sse_credential =
+  | Legacy of Masc_domain.agent_credential
+  | Multi_account of
+      { role : Masc_domain.agent_role
+      ; binding : Auth_gate.binding
+      ; expires_at : float option
+      }
+
+let multi_account_binding_active ~binding =
+  Server_auth_context.multi_account_binding_active
+    ~permission:Masc_domain.CanPlayMachine
+    binding
+
+let serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (credential : sse_credential) =
   let scope = Mcp_server.workspace_scope state in
   let config = scope.config in
   let current () =
     Option.exists (fun active -> active == state) (current_server_state ())
     && Mcp_server.Workspace_scope_epoch.equal scope.epoch (Mcp_server.workspace_scope state).epoch
-    && match authorize_token_bound_permission_request ~base_path:config.base_path
-         ~permission:Masc_domain.CanPlayMachine request with
-       | Ok actor -> String.equal actor name | Error _ -> false in
+    &&
+    match credential with
+    | Legacy _ ->
+      (match authorize_token_bound_permission_request ~base_path:config.base_path
+               ~permission:Masc_domain.CanPlayMachine request with
+       | Ok actor -> String.equal actor name
+       | Error _ -> false)
+    | Multi_account { binding; expires_at = _; role = _ } ->
+      multi_account_binding_active ~binding
+  in
   let client_id = Sse.fresh_client_id () in
   let id = "play-observation-" ^ string_of_int client_id in
   let response = Server_sse_response.respond ~sw ~clock
@@ -112,7 +132,11 @@ let serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (credential 
     Eio.Switch.run (fun connection ->
       let stopped, stop = Eio.Promise.create () in
       let joined = ref false in
-      let role = credential.Masc_domain.role in
+      let role =
+        match credential with
+        | Legacy cred -> cred.Masc_domain.role
+        | Multi_account { role; _ } -> role
+      in
       let presence_call f presence = f ~base_path:config.base_path ~agent_name:name ~role
           ~scope:presence ~sse_client_id:client_id in
       let disconnect () = Option.iter (fun presence ->
@@ -126,24 +150,42 @@ let serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (credential 
       let sync_presence () = match presence with
         | None -> true
         | Some presence ->
-          (* Keep exact credential admission through the presence effect. A
-             revoke/role replacement cannot slip between the read and Join. *)
-          (match Auth.with_credential_transaction config.base_path (fun transaction ->
-             match Auth.current_credential_in_transaction transaction name with
-             | Error _ | Ok None -> false
-             | Ok (Some actual) ->
-               String.equal actual.token credential.token && actual.role = role
-               && Masc_domain.has_permission actual.role Masc_domain.CanPlayMachine
-               && Play_invite.expired ~now:(Time_compat.now ()) actual = Ok false
-               && match Play_participation.current ~transaction ~base_path:config.base_path ~name with
-                  | Error _ -> false
-                  | Ok Play_participation.Departed -> disconnect (); joined := false; true
-                  | Ok Play_participation.Connected ->
-                    if !joined then Result.is_ok (presence_call Play_room_presence.renew presence)
-                    else match presence_call Play_room_presence.connect presence with
-                      | Ok Play_room_presence.Connected -> joined := true; true
-                      | Ok Play_room_presence.Stale | Error _ -> false) with
-           | Ok admitted -> admitted | Error _ -> false) in
+          let apply_participation participation =
+            match participation with
+            | Error _ -> false
+            | Ok Play_participation.Departed -> disconnect (); joined := false; true
+            | Ok Play_participation.Connected ->
+              if !joined then Result.is_ok (presence_call Play_room_presence.renew presence)
+              else match presence_call Play_room_presence.connect presence with
+                | Ok Play_room_presence.Connected -> joined := true; true
+                | Ok Play_room_presence.Stale | Error _ -> false
+          in
+          (match credential with
+           | Legacy cred ->
+             (* Keep exact credential admission through the presence effect. A
+                revoke/role replacement cannot slip between the read and Join. *)
+             (match Auth.with_credential_transaction config.base_path (fun transaction ->
+                match Auth.current_credential_in_transaction transaction name with
+                | Error _ | Ok None -> false
+                | Ok (Some actual) ->
+                  String.equal actual.token cred.token && actual.role = role
+                  && Masc_domain.has_permission actual.role Masc_domain.CanPlayMachine
+                  && Play_invite.expired ~now:(Time_compat.now ()) actual = Ok false
+                  && apply_participation
+                       (Play_participation.current ~transaction ~base_path:config.base_path ~name)) with
+              | Ok admitted -> admitted | Error _ -> false)
+           | Multi_account { role = ma_role; binding; expires_at = _ } ->
+             multi_account_binding_active ~binding
+             &&
+             (match Auth.with_credential_transaction config.base_path (fun transaction ->
+                let participation =
+                  match ma_role with
+                  | Masc_domain.Admin | Masc_domain.Player ->
+                    Play_participation.read_for_seat ~transaction ~base_path:config.base_path ~name
+                  | Masc_domain.Worker | Masc_domain.Reader -> Ok Play_participation.Connected
+                in
+                apply_participation participation) with
+              | Ok admitted -> admitted | Error _ -> false)) in
       let queue = Server_sse_pump.Queue.create ~max_queued_events:Sse.stream_capacity in
       let expiry_wake = Eio.Stream.create 1 in
       let expiry_mu = Stdlib.Mutex.create () in
@@ -196,10 +238,18 @@ let serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (credential 
           deadlines (); `Stop_daemon);
         pump ())
         else ignore (Server_sse_response.send response unavailable) in
-      let expiry () = match credential_expiry credential with
-        | Error _ -> ()
-        | Ok None -> Eio.Promise.await (Mcp_server.workspace_scope_replaced scope)
-        | Ok (Some at) -> Wall_deadline.sleep_until at in
+      let expiry () =
+        match credential with
+        | Legacy cred ->
+          (match credential_expiry cred with
+           | Error _ -> ()
+           | Ok None -> Eio.Promise.await (Mcp_server.workspace_scope_replaced scope)
+           | Ok (Some at) -> Wall_deadline.sleep_until at)
+        | Multi_account { expires_at = None; _ } ->
+          Eio.Promise.await (Mcp_server.workspace_scope_replaced scope)
+        | Multi_account { expires_at = Some at; _ } ->
+          Wall_deadline.sleep_until at
+      in
       ignore (Eio.Fiber.first
         (fun () -> transport ())
         (fun () -> Eio.Fiber.first expiry
@@ -208,6 +258,9 @@ let serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (credential 
          children; on_release alone runs too late on an ordinary disconnect. *)
       ignore (Eio.Promise.try_resolve stop ())))
 
+let expires_at_of_multi_account ~(authz_state : Authz_state.t) (caller : Auth_gate.authenticated) =
+  Server_auth_context.multi_account_binding_expires_at ~state:authz_state caller.Auth_gate.binding
+
 let add_routes router =
   let respond_refusal request reqd code message =
     let status, json = Server_refusal.to_status_and_json (Server_refusal.make code message) in
@@ -215,23 +268,38 @@ let add_routes router =
   router |> Server_route.get (Server_route.Token_permission Masc_domain.CanPlayMachine) path
     (fun state name request reqd ->
       let config = Mcp_server.workspace_config state in
-      match query request, auth_token_from_request request, state.Mcp_server.sw, state.clock with
-      | Error detail, _, _, _ ->
+      match query request with
+      | Error detail ->
           respond_refusal request reqd Server_refusal.Code.(Play Invalid_play_observation) detail
-      | Ok _, None, _, _ ->
-          respond_refusal request reqd Server_refusal.Code.(Play Play_bearer_required)
-            "Play observation requires a bearer header"
-      | Ok _, Some _, None, _ | Ok _, Some _, _, None ->
-          respond_refusal request reqd Server_refusal.Code.Not_ready
-            "Play observation is not ready"
-      | Ok (machine, presence), Some token, Some sw, Some clock ->
-        (match Auth.verify_token config.base_path ~agent_name:name ~token with
-         | Error _ ->
-             respond_refusal request reqd Server_refusal.Code.(Play Invalid_play_credential)
-               "Play credential is unavailable"
-         | Ok credential -> serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence credential))
+      | Ok (machine, presence) ->
+        (match Server_auth_context.current () with
+         | Some { Server_auth_context.caller; state = authz_state } ->
+           (match state.Mcp_server.sw, state.clock with
+            | None, _ | _, None ->
+              respond_refusal request reqd Server_refusal.Code.Not_ready
+                "Play observation is not ready"
+            | Some sw, Some clock ->
+              let expires_at = expires_at_of_multi_account ~authz_state caller in
+              serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence
+                (Multi_account { role = caller.Auth_gate.role; binding = caller.Auth_gate.binding; expires_at }))
+         | None ->
+           (match auth_token_from_request request, state.Mcp_server.sw, state.clock with
+            | None, _, _ ->
+              respond_refusal request reqd Server_refusal.Code.(Play Play_bearer_required)
+                "Play observation requires a bearer header"
+            | Some _, None, _ | Some _, _, None ->
+              respond_refusal request reqd Server_refusal.Code.Not_ready
+                "Play observation is not ready"
+            | Some token, Some sw, Some clock ->
+              (match Auth.verify_token config.base_path ~agent_name:name ~token with
+               | Error _ ->
+                 respond_refusal request reqd Server_refusal.Code.(Play Invalid_play_credential)
+                   "Play credential is unavailable"
+               | Ok credential -> serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (Legacy credential)))))
 
 module For_testing = struct
   let next_seat_expiry = next_seat_expiry
   let observe_seat_expiry = observe_seat_expiry
+  let multi_account_binding_active = multi_account_binding_active
+  let expires_at_of_multi_account = expires_at_of_multi_account
 end

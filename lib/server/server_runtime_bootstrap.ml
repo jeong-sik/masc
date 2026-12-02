@@ -1845,16 +1845,162 @@ let boot_stage_recorder () =
     record ()
 ;;
 
-(* The engine on an access its caller published: the four steps the stdio
-   server starts, in a fiber, as the single-user server starts its owner. No
-   server state is published and no HTTP surface of the owner starts (RFC
-   a-persons-keeper-runs-on-the-engine, S1). Its stages are logged as the
-   single-user server logs its own. *)
-let start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine access =
+let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
+    ~ready_notification ~startup_banner ~background_request_authority state =
+  let failures =
+    Server_auxiliary_startup.run_all Server_auxiliary_startup.global
+      { Server_auxiliary_startup.ready_notification
+      ; scheduler_probe = (fun () ->
+          (match Eio_context.get_mono_clock_opt () with
+           | Some mono_clock ->
+             Scheduler_lag.start ~sw ~mono_clock Scheduler_lag.global;
+             Log.Server.info
+               "scheduler lag probe started on the main domain: interval=%.0fms window=%.0fs"
+               (Scheduler_lag.default_interval_s *. 1000.0)
+               (Scheduler_lag.default_interval_s
+                *. Float.of_int Scheduler_lag.default_window)
+           | None ->
+             Log.Server.warn
+               "scheduler lag probe not started: Eio_context has no monotonic clock"))
+      ; full_health_refresh = (fun () ->
+          Option.iter
+            (fun request_authority ->
+              Server_routes_http_runtime.start_full_health_snapshot_refresh_loop
+                ~sw
+                ~clock
+                ~request_authority)
+            background_request_authority)
+      ; heap_roots = (fun () ->
+          List.iter
+            (fun (name, value) ->
+               match Heap_roots.register ~name value with
+               | Ok () -> ()
+               | Error `Duplicate ->
+                 Log.Server.warn
+                   "heap root %S was already registered; the first registration stands"
+                   name)
+            [ ("exact_lane_runs", fun walk -> walk (Some (Obj.repr (Exact_lane_run_registry.global ()))))
+            ; ("verification_runs", fun walk -> walk (Some (Obj.repr (Verification_run_registry.global ()))))
+            ; ( "goal_verification_runs"
+              , fun walk -> walk (Some (Obj.repr (Goal_verification_run_registry.global ()))) )
+            ; ("fusion_runs", fun walk -> walk (Some (Obj.repr (Fusion_run_registry.global ()))))
+            ; ("sse_clients", fun walk -> walk (Some (Obj.repr (Atomic.get Sse.clients))))
+            ; ("dashboard_snapshot", fun walk -> walk (Option.map Obj.repr (Dashboard_snapshot.current ())))
+            ; ( "keeper_registry"
+              , fun walk -> Keeper_registry.heap_root (fun value -> walk (Some value)) )
+            ; ( "keeper_owner_pools"
+              , fun walk -> Keeper_owner_registry.heap_root (fun value -> walk (Some value)) )
+            ; ( "board_attention_partition_caches"
+              , fun walk -> Keeper_board_attention_partition.heap_root (fun value -> walk (Some value)) )
+            ; ( "activity_graph_caches"
+              , fun walk -> Activity_graph.heap_root (fun value -> walk (Some value)) )
+            ; ( "telemetry_trajectory_summaries"
+              , fun walk -> Telemetry_unified.heap_root (fun value -> walk (Some value)) )
+            ])
+      ; owner_lanes = (fun () ->
+          boot_stage "post_ready_lanes.begin";
+          ignore (start_post_ready_owner_lanes ~sw ~clock ~env ~access state : string * string);
+          boot_stage "post_ready_lanes.end")
+      ; discord_gateway = (fun () ->
+          boot_stage "discord_gateway.begin";
+          Server_discord_in_process_gateway.start ~sw ~env ~clock ~state;
+          boot_stage "discord_gateway.end")
+      ; slack_gateway = (fun () ->
+          boot_stage "slack_gateway.begin";
+          Server_slack_in_process_gateway.start ~sw ~env ~state;
+          boot_stage "slack_gateway.end")
+      ; slack_poll = (fun () ->
+          boot_stage "slack_poll.begin";
+          Server_slack_poll_lane.start ~sw ~env ~state;
+          boot_stage "slack_poll.end")
+      ; imessage_gateway = (fun () ->
+          boot_stage "imessage_gateway.begin";
+          Server_imessage_in_process_gateway.start ~sw ~env ~state;
+          boot_stage "imessage_gateway.end")
+      ; telegram_gateway = (fun () ->
+          boot_stage "telegram_gateway.begin";
+          Server_telegram_in_process_gateway.start ~sw ~env ~state;
+          boot_stage "telegram_gateway.end")
+      ; startup_banner
+      ; execution_refresh = (fun () ->
+          Server_dashboard_http.start_execution_refresh_loop ~state ~sw ~clock ~net ~mono_clock)
+      ; transport_health_refresh = (fun () ->
+          Server_dashboard_http.start_transport_health_refresh_loop ~state ~sw ~clock)
+      ; execution_trust_refresh = (fun () ->
+          Server_dashboard_http.start_execution_trust_refresh_loop ~state ~sw ~clock)
+      ; mission_refresh = (fun () ->
+          Server_dashboard_http.start_mission_refresh_loop ~state ~sw ~clock ~mono_clock)
+      ; operator_snapshot_refresh = (fun () ->
+          Server_dashboard_http.start_operator_snapshot_refresh_loop ~state ~sw ~clock ~mono_clock)
+      ; operator_digest_refresh = (fun () ->
+          Server_dashboard_http.start_operator_digest_refresh_loop ~state ~sw ~clock ~mono_clock)
+      ; shell_prewarm = (fun () ->
+          Atomic.set Server_dashboard_http.shell_warming true;
+          Eio.Fiber.fork ~sw (fun () ->
+            Eio.Switch.run ~name:"dashboard-shell-prewarm" @@ fun _ ->
+            let outer_timeout_sec =
+              Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec
+            in
+            try
+               match
+                 Watched_work.run
+                   ~watcher:(fun () ->
+                     Eio.Time.sleep clock outer_timeout_sec;
+                     Error `Timeout)
+                   (fun () ->
+                      Server_dashboard_http.warm_dashboard_surfaces state;
+                      Ok ())
+               with
+               | Ok () -> ()
+               | Error `Timeout ->
+                 Log.Dashboard.warn "dashboard surfaces pre-warm timed out (%.1fs)"
+                   outer_timeout_sec
+             with
+             | Eio.Cancel.Cancelled _ as e -> raise e
+             | exn ->
+                 Log.Dashboard.warn "dashboard surfaces pre-warm failed: %s"
+                 (Printexc.to_string exn)))
+      }
+  in
+  match failures with
+  | [] -> ()
+  | _ :: _ ->
+      let names =
+        List.map
+          (fun (component, _) -> Server_auxiliary_startup.component_name component)
+          failures
+      in
+      Server_startup_state.mark_degraded
+        ~error:("Auxiliary starts failed: " ^ String.concat ", " names);
+      Server_routes_http_runtime.invalidate_full_health_snapshot ();
+      List.iter
+        (fun (component, failure) ->
+          Log.Server.error "Auxiliary startup failed component=%s: %s"
+            (Server_auxiliary_startup.component_name component)
+            (Printexc.to_string failure.Server_auxiliary_startup.cause))
+        failures
+;;
+
+(* The unified multi-account engine on an access its caller published: runs
+   owner initialization, activation, state publication, readiness transition,
+   and all auxiliary services (gateways, refresh loops, full-health refresh,
+   heap roots, scheduler probe, owner lanes). *)
+let start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
+    ~accept_store_quarantine access =
   let clock, mono_clock, net, domain_mgr, proc_mgr, fs = init_runtime_context env in
   let engine, set_engine = Eio.Promise.create () in
+  clear_server_state ();
   Server_startup_state.reset ();
   let boot_stage = boot_stage_recorder () in
+  let background_request_authority =
+    match request_authority with
+    | Some _ as auth -> auth
+    | None ->
+      Result.to_option
+        (Server_request_authority.of_host_port
+           ~host:"127.0.0.1"
+           ~port:(Env_config_core.masc_http_port_int ()))
+  in
   Eio.Fiber.fork ~sw (fun () ->
     Eio.Switch.run ~name:"engine-initialization" @@ fun _ ->
     owner_initialization @@ fun () ->
@@ -1866,16 +2012,27 @@ let start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine 
       let activated =
         activate_owner_state ~boot_stage ~sw ~clock ~mono_clock ~net ~proc_mgr initialized
       in
+      boot_stage "owner_publication.begin";
+      publish_server_state activated.state;
       (match mark_owner_state_ready () with
        | Ok () -> ()
        | Error error -> raise (Owner_initialization_failed error));
-      (* Resolved at readiness, before the lanes start: a lane that fails
-         after it marks the engine degraded and leaves it ready, as the
-         single-user server goes on serving degraded. *)
+      boot_stage "owner_publication.end";
+      (* Resolved at readiness, before auxiliaries start: a failing auxiliary
+         marks the engine degraded while keeping the ready owner serving. *)
       Eio.Promise.resolve set_engine activated.state;
-      boot_stage "post_ready_lanes.begin";
-      ignore (start_post_ready_owner_lanes ~sw ~clock ~env ~access activated.state : string * string);
-      boot_stage "post_ready_lanes.end");
+      run_auxiliary_startup
+        ~sw
+        ~clock
+        ~mono_clock
+        ~net
+        ~env
+        ~access
+        ~boot_stage
+        ~ready_notification:(fun () -> ())
+        ~startup_banner:(fun () -> ())
+        ~background_request_authority
+        activated.state);
   start_startup_watchdog ~sw ~clock;
   engine
 ;;
@@ -2018,158 +2175,32 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
        | Ok () -> ()
        | Error error -> raise (Owner_initialization_failed error));
       boot_stage "owner_publication.end";
-      (* Each synchronous start owns its attempt outcome. Returning can mean
-         a worker was forked or disabled configuration was skipped; actual
-         transport/gateway readiness remains with its existing owner. *)
-      let failures =
-        Server_auxiliary_startup.run_all Server_auxiliary_startup.global
-        { Server_auxiliary_startup.ready_notification = (fun () ->
-            (* Caller-owned effects still wait for both owner and HTTP bind. *)
-            (match on_ready with
-             | None -> ()
-             | Some on_ready ->
-               boot_stage "listener_wait.begin";
-               Eio.Promise.await listener_bound;
-               on_ready ();
-               boot_stage "listener_wait.end"))
-        ; scheduler_probe = (fun () ->
-            (match Eio_context.get_mono_clock_opt () with
-             | Some mono_clock ->
-               Scheduler_lag.start ~sw ~mono_clock Scheduler_lag.global;
-               Log.Server.info
-                 "scheduler lag probe started on the main domain: interval=%.0fms window=%.0fs"
-                 (Scheduler_lag.default_interval_s *. 1000.0)
-                 (Scheduler_lag.default_interval_s
-                  *. Float.of_int Scheduler_lag.default_window)
-             | None ->
-               Log.Server.warn
-                 "scheduler lag probe not started: Eio_context has no monotonic clock"))
-        ; full_health_refresh = (fun () ->
-            Server_routes_http_runtime.start_full_health_snapshot_refresh_loop
-              ~sw
-              ~clock
-              ~request_authority:background_request_authority)
-        ; heap_roots = (fun () ->
-            List.iter
-              (fun (name, value) ->
-                 match Heap_roots.register ~name value with
-                 | Ok () -> ()
-                 | Error `Duplicate ->
-                   Log.Server.warn
-                     "heap root %S was already registered; the first registration stands"
-                     name)
-              [ ("exact_lane_runs", fun walk -> walk (Some (Obj.repr (Exact_lane_run_registry.global ()))))
-              ; ("verification_runs", fun walk -> walk (Some (Obj.repr (Verification_run_registry.global ()))))
-              ; ( "goal_verification_runs"
-                , fun walk -> walk (Some (Obj.repr (Goal_verification_run_registry.global ()))) )
-              ; ("fusion_runs", fun walk -> walk (Some (Obj.repr (Fusion_run_registry.global ()))))
-              ; ("sse_clients", fun walk -> walk (Some (Obj.repr (Atomic.get Sse.clients))))
-              ; ("dashboard_snapshot", fun walk -> walk (Option.map Obj.repr (Dashboard_snapshot.current ())))
-              ; ( "keeper_registry"
-                , fun walk -> Keeper_registry.heap_root (fun value -> walk (Some value)) )
-              ; ( "keeper_owner_pools"
-                , fun walk -> Keeper_owner_registry.heap_root (fun value -> walk (Some value)) )
-              ; ( "board_attention_partition_caches"
-                , fun walk -> Keeper_board_attention_partition.heap_root (fun value -> walk (Some value)) )
-              ; ( "activity_graph_caches"
-                , fun walk -> Activity_graph.heap_root (fun value -> walk (Some value)) )
-              ; ( "telemetry_trajectory_summaries"
-                , fun walk -> Telemetry_unified.heap_root (fun value -> walk (Some value)) )
-              ])
-        ; owner_lanes = (fun () ->
-            boot_stage "post_ready_lanes.begin";
-            ignore (start_post_ready_owner_lanes ~sw ~clock ~env ~access state : string * string);
-            boot_stage "post_ready_lanes.end")
-        ; discord_gateway = (fun () ->
-            boot_stage "discord_gateway.begin";
-            Server_discord_in_process_gateway.start ~sw ~env ~clock ~state;
-            boot_stage "discord_gateway.end")
-        ; slack_gateway = (fun () ->
-            boot_stage "slack_gateway.begin";
-            Server_slack_in_process_gateway.start ~sw ~env ~state;
-            boot_stage "slack_gateway.end")
-        ; slack_poll = (fun () ->
-            boot_stage "slack_poll.begin";
-            Server_slack_poll_lane.start ~sw ~env ~state;
-            boot_stage "slack_poll.end")
-        ; imessage_gateway = (fun () ->
-            boot_stage "imessage_gateway.begin";
-            Server_imessage_in_process_gateway.start ~sw ~env ~state;
-            boot_stage "imessage_gateway.end")
-        ; telegram_gateway = (fun () ->
-            boot_stage "telegram_gateway.begin";
-            Server_telegram_in_process_gateway.start ~sw ~env ~state;
-            boot_stage "telegram_gateway.end")
-        ; startup_banner = (fun () ->
-            boot_stage "listening_banner.begin";
-            let workspace_config = Mcp_server.workspace_config state in
-            Server_bootstrap_http.print_startup_banner ~config ~https
-              ~resolved_base:workspace_config.base_path ~base_path
-              ~masc_dir:(Workspace.masc_dir workspace_config)
-              ~path_diagnostics:activated_owner.path_diagnostics;
-            boot_stage "listening_banner.end")
-        ; execution_refresh = (fun () ->
-            Server_dashboard_http.start_execution_refresh_loop ~state ~sw ~clock ~net ~mono_clock)
-        ; transport_health_refresh = (fun () ->
-            Server_dashboard_http.start_transport_health_refresh_loop ~state ~sw ~clock)
-        ; execution_trust_refresh = (fun () ->
-            Server_dashboard_http.start_execution_trust_refresh_loop ~state ~sw ~clock)
-        ; mission_refresh = (fun () ->
-            Server_dashboard_http.start_mission_refresh_loop ~state ~sw ~clock ~mono_clock)
-        ; operator_snapshot_refresh = (fun () ->
-            Server_dashboard_http.start_operator_snapshot_refresh_loop ~state ~sw ~clock ~mono_clock)
-        ; operator_digest_refresh = (fun () ->
-            Server_dashboard_http.start_operator_digest_refresh_loop ~state ~sw ~clock ~mono_clock)
-        ; shell_prewarm = (fun () ->
-            Atomic.set Server_dashboard_http.shell_warming true;
-            Eio.Fiber.fork ~sw (fun () ->
-              Eio.Switch.run ~name:"dashboard-shell-prewarm" @@ fun _ ->
-              let outer_timeout_sec =
-                Env_config_runtime.Dashboard.shell_prewarm_outer_timeout_sec
-              in
-              try
-                 (* A pre-warm that finished as its window closed has finished. *)
-                 match
-                   Watched_work.run
-                     ~watcher:(fun () ->
-                       Eio.Time.sleep clock outer_timeout_sec;
-                       Error `Timeout)
-                     (fun () ->
-                        Server_dashboard_http.warm_dashboard_surfaces state;
-                        Ok ())
-                 with
-                 | Ok () -> ()
-                 | Error `Timeout ->
-                   Log.Dashboard.warn "dashboard surfaces pre-warm timed out (%.1fs)"
-                     outer_timeout_sec
-               with
-               | Eio.Cancel.Cancelled _ as e -> raise e
-               | exn ->
-                   Log.Dashboard.warn "dashboard surfaces pre-warm failed: %s"
-                   (Printexc.to_string exn)))
-        }
-      in
-      (match failures with
-       | [] -> ()
-       | _ :: _ ->
-           let names =
-             List.map
-               (fun (component, _) -> Server_auxiliary_startup.component_name component)
-               failures
-           in
-           Server_startup_state.mark_degraded
-             ~error:("Auxiliary starts failed: " ^ String.concat ", " names);
-           Server_routes_http_runtime.invalidate_full_health_snapshot ();
-           (* Diagnostics follow every eligible start, so a failing observer or
-              logger cannot skip unrelated components. Private causes stay out
-              of the health projection. *)
-           List.iter
-             (fun (component, failure) ->
-               Log.Server.error "Auxiliary startup failed component=%s: %s"
-                 (Server_auxiliary_startup.component_name component)
-                 (Printexc.to_string failure.Server_auxiliary_startup.cause))
-             failures);
-      ());
+      run_auxiliary_startup
+        ~sw
+        ~clock
+        ~mono_clock
+        ~net
+        ~env
+        ~access
+        ~boot_stage
+        ~ready_notification:(fun () ->
+          match on_ready with
+          | None -> ()
+          | Some on_ready ->
+            boot_stage "listener_wait.begin";
+            Eio.Promise.await listener_bound;
+            on_ready ();
+            boot_stage "listener_wait.end")
+        ~startup_banner:(fun () ->
+          boot_stage "listening_banner.begin";
+          let workspace_config = Mcp_server.workspace_config state in
+          Server_bootstrap_http.print_startup_banner ~config ~https
+            ~resolved_base:workspace_config.base_path ~base_path
+            ~masc_dir:(Workspace.masc_dir workspace_config)
+            ~path_diagnostics:activated_owner.path_diagnostics;
+          boot_stage "listening_banner.end")
+        ~background_request_authority:(Some background_request_authority)
+        state);
 
   (* 2b. The startup watchdog ([start_startup_watchdog]). *)
   start_startup_watchdog ~sw ~clock;
@@ -2382,13 +2413,27 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
      routes of the single-user server are not started for it. *)
   match judged.booted with
   | Authz_boot_mode_read.Multi_account multi_account ->
+    Web_dashboard.log_bundle_freshness_warning ();
     let engine_state : Mcp_server.server_state option Atomic.t = Atomic.make None in
+    let request_authority =
+      let bind_host = Ipaddr.to_string address in
+      match
+        Server_request_authority.make_trust_policy
+          ~bind_host
+          ~bind_port:port
+          ~https_port:None
+          ~explicit_base_url:(Env_config_core.masc_http_base_url_opt ())
+      with
+      | Ok policy -> Some (Server_request_authority.projection_context policy)
+      | Error _ -> None
+    in
     (match
        Server_accounts.run ~sw ~env ~address ~port ~lease:judged.lease ?on_ready
          ~dashboard_state:(fun () -> Atomic.get engine_state)
          ~start_engine:(fun access ->
            let state_promise =
-             start_engine ~sw ~runtime_sw ~env ?input_base_path ~accept_store_quarantine access
+             start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
+               ~accept_store_quarantine access
            in
            let ready_promise, resolve_ready = Eio.Promise.create () in
            Eio.Fiber.fork ~sw (fun () ->

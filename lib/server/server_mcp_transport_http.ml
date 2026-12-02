@@ -760,7 +760,17 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
             ~session_id
             ~protocol_version
             failure
-      | Ok _ ->
+      | Ok principal ->
+          let verified_credential =
+            if Runtime_account_access.is_multi_account () then
+              match principal with
+              | Auth.Bearer { resolved = Auth.Token_credential tc; _ } ->
+                Some (Auth.token_credential_agent_credential tc)
+              | Auth.Bearer { resolved = Auth.Internal_keeper_bearer; _ }
+              | Auth.Anonymous
+              | Auth.Auth_off -> None
+            else None
+          in
           (match last_event_id with
           | Error error ->
               respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
@@ -944,13 +954,13 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
                let last_event_id = Option.value ~default:0 last_event_id in
                match standalone_observer_instance with
                | Some observer_instance_id ->
-                 Sse.register_standalone_observer_with_client ~auth
+                 Sse.register_standalone_observer_with_client ?verified_credential ~auth
                     ~observer_instance_id
                     ~admit:(fun credential ->
                       check_standalone_observer_connect_guard ~observer_instance_id ~credential)
                     ~on_disconnect session_id ~last_event_id
                | None ->
-                 Sse.register_session_with_client ~kind:session_kind ~auth ?observer_instance_id
+                 Sse.register_session_with_client ~kind:session_kind ?verified_credential ~auth ?observer_instance_id
                     ~admit:(fun _credential -> check_sse_connect_guard session_id)
                     ~on_disconnect session_id ~last_event_id)
            with

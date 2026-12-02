@@ -11,10 +11,11 @@
 
 import './memory-graph-view.css'
 import { html } from 'htm/preact'
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { injectPeleThemeIntoSvg, isValidSvgDocument, resolvePeleThemeVars } from '../../components/common/rich-code-preview'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { formatBrushRangeLabel, type UPlotBrushRange } from '../../components/primitives/uplot-chart'
+import { layoutMemoryDependencies } from './memory-dependency-layout'
 import {
   generateMemoryMermaid,
   shortMemoryId,
@@ -54,6 +55,8 @@ const ZOOM_STEP = 0.2
 const KEYBOARD_PAN_STEP = 48
 const STAGE_VIEW_W = 920
 const STAGE_VIEW_H = 460
+const READABLE_ZOOM = 0.85
+const CANVAS_OVERSCAN = 80
 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, v))
@@ -115,6 +118,17 @@ function useThemeRevision(): number {
     return () => observer.disconnect()
   }, [])
   return rev
+}
+
+function relationLabel(edge: GraphEdgePath): string {
+  if (edge.label) return edge.label
+  switch (edge.kind) {
+    case 'activity_in': return '이벤트 입력'
+    case 'activity_out': return '이벤트 결과'
+    case 'activity_conflict': return '철회·제거 기록'
+    case 'activity_unconfirmed': return '관계 미확인'
+    default: return edge.kind
+  }
 }
 
 function splitNodeTitleLines(text: string, maxChars = 34): readonly [string, string] {
@@ -533,6 +547,72 @@ function FormationTreePane({
   `
 }
 
+function MemoryEvidence({ node, findClaim, onFollow }: {
+  readonly node: GraphNodeBox
+  readonly findClaim: (rawId: string) => GraphNodeBox | undefined
+  readonly onFollow: (node: GraphNodeBox) => void
+}) {
+  const evidence = node.evidence
+  if (!evidence) return null
+
+  let sources
+  if (evidence.kind === 'keeper') {
+    const { basis } = evidence
+    switch (basis.kind) {
+      case 'observed_board': {
+        const path = `#/knowledge/board/${encodeURIComponent(basis.postId)}`
+        const href = basis.commentId ? `${path}?comment=${encodeURIComponent(basis.commentId)}` : path
+        sources = html`<a href=${href}>${basis.commentId ? 'Board 댓글 열기' : 'Board 게시물 열기'}</a>`
+        break
+      }
+      case 'derived':
+        sources = basis.derivations.map((derivation) => html`
+          <div key=${JSON.stringify([derivation.ruleId, ...derivation.premiseIds])}>
+            ${derivation.ruleId && html`<strong>${derivation.ruleId}</strong>`}
+            ${derivation.premiseIds.length > 0 && html`
+              <ul>${derivation.premiseIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
+            `}
+          </div>
+        `)
+        break
+      case 'personal':
+        sources = html`
+          <div>${basis.scopeLabel}</div>
+          ${basis.messageIds.length > 0 && html`
+            <ul>${basis.messageIds.map((id) => html`<li key=${id}><code>${id}</code></li>`)}</ul>
+          `}
+        `
+        break
+      case 'observed':
+      case 'unknown':
+        if (!evidence.origin) return null
+        break
+    }
+  } else {
+    const { provenance } = evidence
+    const ids = provenance.kind === 'proposed_by' ? provenance.sourceFactIds : provenance.sourceWorldFactIds
+    sources = html`
+      ${provenance.kind === 'proposed_by'
+        ? html`<span>제안 · <${KeeperBadge} id=${provenance.keeperId} size="sm" /></span>`
+        : html`<span>Keeper 간 종합</span>`}
+      ${ids.length > 0 && html`<ul>${ids.map((id) => {
+        const target = provenance.kind === 'cross_keeper_synthesized' ? findClaim(id) : undefined
+        return html`<li key=${id}>${target
+          ? html`<button type="button" class="mg-link-btn" onClick=${() => onFollow(target)}>${target.fullClaim}</button>`
+          : html`<code>${id}</code>`}</li>`
+      })}</ul>`}
+    `
+  }
+
+  return html`
+    <section class="mg-evidence" aria-label="원본 근거">
+      <h4>원본 근거</h4>
+      ${evidence.kind === 'keeper' && evidence.origin && html`<div>${evidence.origin}</div>`}
+      ${sources}
+    </section>
+  `
+}
+
 export function MemoryGraphView(props: MemoryGraphViewProps) {
   const hasMergeTab = props.mergeLayout !== undefined && props.mergeLayout !== null
   const [tab, setTab] = useState<MemoryGraphTab>(props.defaultTab ?? 'categories')
@@ -544,6 +624,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const [matchCursor, setMatchCursor] = useState<number | null>(null)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState<{ readonly x: number; readonly y: number }>({ x: 0, y: 0 })
+  const [viewport, setViewport] = useState({ w: STAGE_VIEW_W, h: STAGE_VIEW_H })
   const [panning, setPanning] = useState(false)
   const dragOrigin = useRef<{
     x: number
@@ -561,7 +642,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const minimapDraggingRef = useRef(false)
   const minimapDraggedRef = useRef(false)
   const shellRef = useRef<HTMLElement | null>(null)
-  const stageWrapRef = useRef<HTMLDivElement | null>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
   const stageSvgRef = useRef<SVGSVGElement | null>(null)
   const zoomRef = useRef(zoom)
   zoomRef.current = zoom
@@ -570,12 +651,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const inertiaRafRef = useRef<number | null>(null)
   const wheelRafRef = useRef<number | null>(null)
   const wheelIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const primaryLayoutRef = useRef(props.primaryLayout)
-  primaryLayoutRef.current = props.primaryLayout
-  const graphSourceRef = useRef(graphSource)
-  graphSourceRef.current = graphSource
+  const claimRef = useRef<HTMLParagraphElement>(null)
+  const focusInspectorRef = useRef(false)
+  const primaryGraph = useMemo(() => layoutMemoryDependencies(props.primaryLayout), [props.primaryLayout])
   const lastHandledFocusSeqRef = useRef<number | null>(null)
-  const skipNextFitRef = useRef(false)
 
   const cancelMotionRafs = () => {
     if (wheelIdleTimerRef.current !== null) {
@@ -602,9 +681,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }
 
   const activeSource: 'primary' | 'merge' = graphSource === 'merge' && props.mergeLayout ? 'merge' : 'primary'
-  const activeGraphLayout = activeSource === 'merge' && props.mergeLayout
+  const graphVisible = tab === 'categories' || tab === 'merge'
+  const isDependencyMap = activeSource === 'primary'
+  const activeSourceLayout = activeSource === 'merge' && props.mergeLayout
     ? props.mergeLayout
     : props.primaryLayout
+  const activeGraphLayout = isDependencyMap ? primaryGraph : activeSourceLayout
   const showBrushBanner = Boolean(
     props.brushRange
     && (
@@ -613,6 +695,20 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       || (props.brushAppliesTo === 'primary' && activeSource === 'primary')
     ),
   )
+
+  useLayoutEffect(() => {
+    const stage = stageRef.current
+    if (!stage) return
+    const measure = () => {
+      const { clientWidth: w, clientHeight: h } = stage
+      if (w > 0 && h > 0) setViewport((previous) => previous.w === w && previous.h === h ? previous : { w, h })
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(stage)
+    return () => observer.disconnect()
+  }, [graphVisible, activeGraphLayout.nodes.length > 0])
 
   const clampPanToLayout = (
     rawPan: { readonly x: number; readonly y: number },
@@ -623,10 +719,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     const contentH = layout.height * curZoom
     const marginX = 96
     const marginY = 72
-    const minX = Math.min(marginX, STAGE_VIEW_W - contentW - marginX)
-    const maxX = Math.max(marginX, STAGE_VIEW_W - contentW)
-    const minY = Math.min(marginY, STAGE_VIEW_H - contentH - marginY)
-    const maxY = Math.max(marginY, STAGE_VIEW_H - contentH)
+    const minX = Math.min(marginX, viewport.w - contentW - marginX)
+    const maxX = Math.max(marginX, viewport.w - contentW)
+    const minY = Math.min(marginY, viewport.h - contentH - marginY)
+    const maxY = Math.max(marginY, viewport.h - contentH)
     return {
       x: clamp(rawPan.x, minX, maxX),
       y: clamp(rawPan.y, minY, maxY),
@@ -640,77 +736,33 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     setPan(clamped)
   }
 
-  const applyZoomImmediate = (nextZoom: number) => {
+  const applyTransform = (nextZoom: number, nextPan: { readonly x: number; readonly y: number }) => {
     cancelMotionRafs()
-    const clampedZoom = clamp(Number(nextZoom.toFixed(2)), MIN_ZOOM, MAX_ZOOM)
-    const clampedPan = clampPanToLayout(panRef.current, clampedZoom, activeGraphLayout)
-    zoomRef.current = clampedZoom
-    panRef.current = clampedPan
-    setZoom(clampedZoom)
-    setPan(clampedPan)
-  }
-
-  // Fit graph nicely whenever layout dimensions or mode change (declared BEFORE focusRequest
-  // so same-commit dimension changes from clearing categoryFilter fit first, then focus centers)
-  const fitToView = (layout: MemoryGraphLayout) => {
-    cancelMotionRafs()
-    const scaleX = (STAGE_VIEW_W - 24) / Math.max(1, layout.width)
-    const scaleY = (STAGE_VIEW_H - 24) / Math.max(1, layout.height)
-    const nextZoom = clamp(Number(Math.min(1, scaleX, scaleY).toFixed(2)), MIN_ZOOM, 1)
-    const nextPan = {
-      x: Math.round(Math.max(12, (STAGE_VIEW_W - layout.width * nextZoom) / 2)),
-      y: Math.round(Math.max(12, (STAGE_VIEW_H - layout.height * nextZoom) / 2)),
-    }
     zoomRef.current = nextZoom
     panRef.current = nextPan
     setZoom(nextZoom)
     setPan(nextPan)
   }
 
-  useEffect(() => {
-    if (skipNextFitRef.current) {
-      skipNextFitRef.current = false
-      return
-    }
-    fitToView(activeGraphLayout)
-  }, [activeGraphLayout.mode, activeGraphLayout.width, activeGraphLayout.height])
+  const centerNode = (node: GraphNodeBox, scale: number) => {
+    applyTransform(scale, {
+      x: viewport.w / 2 - (node.x + node.w / 2) * scale,
+      y: viewport.h / 2 - (node.y + node.h / 2) * scale,
+    })
+  }
 
-  useEffect(() => {
-    setMatchCursor(null)
-  }, [activeGraphLayout])
-
-  // External focus sync (versioned request: fires ONLY on a new seq, never fights zoom/pan/selection)
-  const focusSeq = props.focusRequest?.seq ?? null
-  const focusRawId = props.focusRequest?.rawId ?? null
-  useEffect(() => {
-    if (focusSeq === null || !focusRawId || focusSeq === lastHandledFocusSeqRef.current) return
-    lastHandledFocusSeqRef.current = focusSeq
-    // Clear active inline search so the requested node is never dimmed
-    setNodeQuery('')
-    setMatchCursor(null)
-    const layout = primaryLayoutRef.current
-    const match = layout.nodes.find((n) => n.rawId === focusRawId)
-    if (graphSourceRef.current !== 'categories') {
-      skipNextFitRef.current = true
-      setGraphSource('categories')
-    }
-    setTab('categories')
-    shellRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
-    if (match) {
-      setSelectedNodeId(match.id)
-      const cx = match.x + match.w / 2
-      const cy = match.y + match.h / 2
-      const curZoom = zoomRef.current
-      const centered = clampPanToLayout(
-        { x: Math.round(STAGE_VIEW_W / 2 - cx * curZoom), y: Math.round(STAGE_VIEW_H / 2 - cy * curZoom) },
-        curZoom,
-        layout,
-      )
-      cancelMotionRafs()
-      panRef.current = centered
-      setPan(centered)
-    }
-  }, [focusSeq, focusRawId])
+  const fitScale = Math.min(1,
+    Math.max(1, viewport.w - 24) / activeGraphLayout.width,
+    Math.max(1, viewport.h - 24) / activeGraphLayout.height,
+  )
+  const minZoom = Math.min(MIN_ZOOM, fitScale)
+  const fitToView = (readableStart: boolean) => {
+    const nextZoom = readableStart && isDependencyMap && fitScale < MIN_ZOOM ? READABLE_ZOOM : fitScale
+    applyTransform(nextZoom, {
+      x: Math.max(12, (viewport.w - activeGraphLayout.width * nextZoom) / 2),
+      y: Math.max(12, (viewport.h - activeGraphLayout.height * nextZoom) / 2),
+    })
+  }
 
   const nodeById = useMemo(
     () => new Map<string, GraphNodeBox>(activeGraphLayout.nodes.map((n) => [n.id, n])),
@@ -718,26 +770,64 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   )
 
   const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null
+  useLayoutEffect(() => {
+    if (selectedNode) centerNode(selectedNode, zoomRef.current)
+    else fitToView(true)
+  }, [activeGraphLayout.mode, activeGraphLayout.width, activeGraphLayout.height, viewport])
 
-  const connectedIds = useMemo(() => {
-    if (!selectedNode) return null
-    const set = new Set<string>([selectedNode.id])
-    for (const e of activeGraphLayout.edges) {
-      if (e.fromId === selectedNode.id) set.add(e.toId)
-      if (e.toId === selectedNode.id) set.add(e.fromId)
+  useEffect(() => { setMatchCursor(null) }, [activeGraphLayout.nodes])
+
+  const focusSeq = props.focusRequest?.seq ?? null
+  const focusRawId = props.focusRequest?.rawId ?? null
+  useLayoutEffect(() => {
+    if (focusSeq === null || !focusRawId || focusSeq === lastHandledFocusSeqRef.current) return
+    if (tab !== 'categories') {
+      selectTab('categories')
+      return
     }
-    return set
-  }, [selectedNode, activeGraphLayout.edges])
-
-  const relatedEdges = useMemo(() => {
-    if (!selectedNode) return { incoming: [] as GraphEdgePath[], outgoing: [] as GraphEdgePath[] }
-    return {
-      incoming: activeGraphLayout.edges.filter((e) => e.toId === selectedNode.id),
-      outgoing: activeGraphLayout.edges.filter((e) => e.fromId === selectedNode.id),
+    const match = primaryGraph.nodes.find((node) => node.rawId === focusRawId)
+    lastHandledFocusSeqRef.current = focusSeq
+    setNodeQuery('')
+    setMatchCursor(null)
+    shellRef.current?.scrollIntoView?.({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'nearest' })
+    if (match) {
+      setSelectedNodeId(match.id)
+      centerNode(match, Math.max(zoomRef.current, READABLE_ZOOM))
     }
-  }, [selectedNode, activeGraphLayout.edges])
+  }, [focusSeq, focusRawId, tab, primaryGraph])
 
-  const mermaidSource = useMemo(() => generateMemoryMermaid(activeGraphLayout), [activeGraphLayout])
+  const edgesByNode = useMemo(() => {
+    const incident = new Map<string, GraphEdgePath[]>()
+    for (const edge of activeGraphLayout.edges) {
+      for (const id of new Set([edge.fromId, edge.toId])) {
+        const list = incident.get(id)
+        if (list) list.push(edge)
+        else incident.set(id, [edge])
+      }
+    }
+    return incident
+  }, [activeGraphLayout.edges])
+
+  const relatedEdges = selectedNode ? edgesByNode.get(selectedNode.id) ?? [] : []
+  const connectedIds = selectedNode
+    ? new Set([selectedNode.id, ...relatedEdges.flatMap((edge) => [edge.fromId, edge.toId])])
+    : null
+  const followNode = (node: GraphNodeBox) => {
+    if (selectedNodeId !== node.id) focusInspectorRef.current = true
+    setSelectedNodeId(node.id)
+    centerNode(node, Math.max(zoomRef.current, READABLE_ZOOM))
+  }
+  useLayoutEffect(() => {
+    if (focusInspectorRef.current) {
+      focusInspectorRef.current = false
+      claimRef.current?.focus({ preventScroll: true })
+    }
+  }, [selectedNodeId])
+
+  const mermaidSource = useMemo(
+    () => tab === 'mermaid' ? generateMemoryMermaid(activeSourceLayout) : '',
+    [tab, activeSourceLayout],
+  )
 
   const searchMatches = useMemo(() => {
     const q = nodeQuery.trim().toLowerCase()
@@ -755,24 +845,6 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     [searchMatches],
   )
 
-  const centerOnNode = (node: GraphNodeBox) => {
-    cancelMotionRafs()
-    setSelectedNodeId(node.id)
-    const curZoom = zoomRef.current
-    const cx = node.x + node.w / 2
-    const cy = node.y + node.h / 2
-    const nextPan = clampPanToLayout(
-      {
-        x: Math.round(STAGE_VIEW_W / 2 - cx * curZoom),
-        y: Math.round(STAGE_VIEW_H / 2 - cy * curZoom),
-      },
-      curZoom,
-      activeGraphLayout,
-    )
-    panRef.current = nextPan
-    setPan(nextPan)
-  }
-
   const stepSearchMatch = (delta: number) => {
     if (searchMatches.length === 0) return
     const nextIdx = matchCursor === null
@@ -780,7 +852,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       : (matchCursor + delta + searchMatches.length) % searchMatches.length
     setMatchCursor(nextIdx)
     const target = searchMatches[nextIdx]
-    if (target) centerOnNode(target)
+    if (target) {
+      setSelectedNodeId(target.id)
+      centerNode(target, Math.max(zoomRef.current, READABLE_ZOOM))
+    }
   }
 
   const startPanInertia = (vxInit: number, vyInit: number) => {
@@ -818,8 +893,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   // Non-passive native wheel listener: cursor-centered pinch-zoom + bounded horizontal/zoomed pan
   // (vertical wheel over an unzoomed/edge-clamped graph passes through to page scrolling)
   useEffect(() => {
-    const wrap = stageWrapRef.current
-    if (!wrap || (tab !== 'categories' && tab !== 'merge') || activeGraphLayout.nodes.length === 0) return
+    const wrap = stageRef.current
+    if (!wrap || !graphVisible || activeGraphLayout.nodes.length === 0) return
 
     let pendingZoom = zoomRef.current
     let pendingPan = panRef.current
@@ -850,8 +925,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       if (rect.width <= 0 || rect.height <= 0) return
 
       const { dx, dy } = normalizeGraphWheelDelta(e)
-      const scaleX = STAGE_VIEW_W / rect.width
-      const scaleY = STAGE_VIEW_H / rect.height
+      const scaleX = viewport.w / rect.width
+      const scaleY = viewport.h / rect.height
 
       if (wheelRafRef.current === null) {
         pendingZoom = zoomRef.current
@@ -877,7 +952,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
           factor,
           anchorX,
           anchorY,
-          minZoom: MIN_ZOOM,
+          minZoom,
           maxZoom: MAX_ZOOM,
         })
         pendingZoom = next.zoom
@@ -896,7 +971,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       )
       const movedX = Math.abs(nextPan.x - pendingPan.x) > 0.25
       const movedY = Math.abs(nextPan.y - pendingPan.y) > 0.25
-      const contentOverflowsY = activeGraphLayout.height * pendingZoom > STAGE_VIEW_H - 12
+      const contentOverflowsY = activeGraphLayout.height * pendingZoom > viewport.h - 12
 
       // Never trap normal vertical page scroll when the graph fits vertically or is already at its vertical edge
       if (!horizontalDominant && (!contentOverflowsY || !movedY)) {
@@ -938,7 +1013,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       setPanning(false)
       minimapDraggingRef.current = false
     }
-  }, [tab, activeGraphLayout])
+  }, [graphVisible, activeGraphLayout, minZoom, viewport])
 
   const handlePointerDown = (e: PointerEvent) => {
     if (e.button !== 0) return
@@ -947,8 +1022,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     cancelMotionRafs()
     const svgEl = stageSvgRef.current
     const rect = svgEl?.getBoundingClientRect()
-    const scaleX = rect && rect.width > 0 ? STAGE_VIEW_W / rect.width : 1
-    const scaleY = rect && rect.height > 0 ? STAGE_VIEW_H / rect.height : 1
+    const scaleX = rect && rect.width > 0 ? viewport.w / rect.width : 1
+    const scaleY = rect && rect.height > 0 ? viewport.h / rect.height : 1
     setPanning(true)
     dragOrigin.current = {
       x: e.clientX,
@@ -1002,21 +1077,26 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     }
   }
 
+  const changeZoom = (delta: number) => {
+    const current = zoomRef.current
+    const next = clamp(current + delta, minZoom, MAX_ZOOM)
+    const ratio = next / current
+    applyTransform(next, clampPanToLayout({
+      x: viewport.w / 2 + (panRef.current.x - viewport.w / 2) * ratio,
+      y: viewport.h / 2 + (panRef.current.y - viewport.h / 2) * ratio,
+    }, next, activeGraphLayout))
+  }
+
   const scrubMinimap = (svg: SVGSVGElement, clientX: number, clientY: number) => {
-    const rect = svg.getBoundingClientRect()
-    if (rect.width <= 0 || rect.height <= 0) return
-    const rx = clamp((clientX - rect.left) / rect.width, 0, 1)
-    const ry = clamp((clientY - rect.top) / rect.height, 0, 1)
-    const worldX = rx * activeGraphLayout.width
-    const worldY = ry * activeGraphLayout.height
-    applyPanImmediate(clampPanToLayout(
-      {
-        x: Math.round(STAGE_VIEW_W / 2 - worldX * zoomRef.current),
-        y: Math.round(STAGE_VIEW_H / 2 - worldY * zoomRef.current),
-      },
-      zoomRef.current,
-      activeGraphLayout,
-    ))
+    const matrix = svg.getScreenCTM()
+    if (!matrix) return
+    const point = new DOMPoint(clientX, clientY).matrixTransform(matrix.inverse())
+    const worldX = clamp(point.x, 0, activeGraphLayout.width)
+    const worldY = clamp(point.y, 0, activeGraphLayout.height)
+    applyPanImmediate({
+      x: viewport.w / 2 - worldX * zoomRef.current,
+      y: viewport.h / 2 - worldY * zoomRef.current,
+    })
   }
 
   const handleMinimapClick = (e: MouseEvent) => {
@@ -1036,13 +1116,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if ((e.target as HTMLElement | null)?.tagName === 'INPUT') return
     if (e.key === '+' || e.key === '=') {
       e.preventDefault()
-      applyZoomImmediate(zoomRef.current + ZOOM_STEP)
+      changeZoom(ZOOM_STEP)
     } else if (e.key === '-') {
       e.preventDefault()
-      applyZoomImmediate(zoomRef.current - ZOOM_STEP)
+      changeZoom(-ZOOM_STEP)
     } else if (e.key === '0') {
       e.preventDefault()
-      fitToView(activeGraphLayout)
+      fitToView(false)
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault()
       applyPanImmediate(clampPanToLayout({ x: panRef.current.x + KEYBOARD_PAN_STEP, y: panRef.current.y }, zoomRef.current, activeGraphLayout))
@@ -1061,12 +1141,39 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     }
   }
 
+  const viewX = clamp(-pan.x / zoom, 0, activeGraphLayout.width)
+  const viewY = clamp(-pan.y / zoom, 0, activeGraphLayout.height)
   const viewportBox = {
-    x: clamp(-pan.x / zoom, 0, activeGraphLayout.width),
-    y: clamp(-pan.y / zoom, 0, activeGraphLayout.height),
-    w: Math.min(activeGraphLayout.width, STAGE_VIEW_W / zoom),
-    h: Math.min(activeGraphLayout.height, STAGE_VIEW_H / zoom),
+    x: viewX,
+    y: viewY,
+    w: clamp((viewport.w - pan.x) / zoom, viewX, activeGraphLayout.width) - viewX,
+    h: clamp((viewport.h - pan.y) / zoom, viewY, activeGraphLayout.height) - viewY,
   }
+  const visibleScene = useMemo(() => {
+    if (!isDependencyMap) return activeGraphLayout
+    const left = (-pan.x - CANVAS_OVERSCAN) / zoom
+    const top = (-pan.y - CANVAS_OVERSCAN) / zoom
+    const right = (viewport.w - pan.x + CANVAS_OVERSCAN) / zoom
+    const bottom = (viewport.h - pan.y + CANVAS_OVERSCAN) / zoom
+    const inside = (x: number, y: number, w: number, h: number) =>
+      x + w >= left && y + h >= top && x <= right && y <= bottom
+    return {
+      clusters: activeGraphLayout.clusters.filter(({ x, y, w, h }) => inside(x, y, w, h)),
+      nodes: activeGraphLayout.nodes.filter(({ x, y, w, h }) => inside(x, y, w, h)),
+      edges: activeGraphLayout.edges.filter(({ fromId, toId }) => {
+        const from = nodeById.get(fromId)
+        const to = nodeById.get(toId)
+        if (!from || !to) return false
+        const x = Math.min(from.x, to.x)
+        const y = Math.min(from.y, to.y)
+        return inside(x, y, Math.max(from.x + from.w, to.x + to.w) - x, Math.max(from.y + from.h, to.y + to.h) - y)
+      }),
+    }
+  }, [activeGraphLayout, isDependencyMap, nodeById, pan, viewport, zoom])
+  const minimapNodes = useMemo(
+    () => activeGraphLayout.nodes.map(({ x, y, w, h }) => `M${x},${y}h${w}v${h}h-${w}z`).join(' '),
+    [activeGraphLayout.nodes],
+  )
 
   const prefix = props.testIdPrefix ?? 'mg'
 
@@ -1087,7 +1194,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             aria-selected=${tab === 'categories'}
             onClick=${() => selectTab('categories')}
           >
-            ${props.primaryLayout.mode === 'world' ? '종합 · 충돌 그래프' : '카테고리 · 유도'}
+            의존 관계 지도
             <span class="mg-seg-count">${props.primaryLayout.stats.nodes}</span>
           </button>
           ${hasMergeTab && html`
@@ -1139,7 +1246,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         <div key=${idx} class="mg-note-banner" role="note">${note}</div>
       `)}
 
-      ${(tab === 'categories' || tab === 'merge') && html`
+      ${graphVisible && html`
         <div class="mg-controls-row">
           <div class="mg-cat-chips" role="group" aria-label="카테고리 필터">
             ${props.availableCategories && props.availableCategories.length > 0 && props.onCategoryFilterChange && tab === 'categories' && html`
@@ -1149,7 +1256,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 aria-pressed=${!props.activeCategoryFilter}
                 onClick=${() => props.onCategoryFilterChange?.(null)}
               >
-                전체 <span class="mg-seg-count">${props.primaryLayout.stats.nodes}</span>
+                전체
               </button>
               ${props.availableCategories.map((c) => html`
                 <button
@@ -1204,19 +1311,21 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 `}
               `}
             </div>
-            <button type="button" class="mg-zoom-btn" aria-label="축소" onClick=${() => applyZoomImmediate(zoomRef.current - ZOOM_STEP)}>−</button>
+            <button type="button" class="mg-zoom-btn" aria-label="축소" onClick=${() => changeZoom(-ZOOM_STEP)}>−</button>
             <span class="mg-seg-count">${Math.round(zoom * 100)}%</span>
-            <button type="button" class="mg-zoom-btn" aria-label="확대" onClick=${() => applyZoomImmediate(zoomRef.current + ZOOM_STEP)}>+</button>
-            <button type="button" class="mg-zoom-btn" onClick=${() => fitToView(activeGraphLayout)}>맞춤</button>
+            <button type="button" class="mg-zoom-btn" aria-label="확대" onClick=${() => changeZoom(ZOOM_STEP)}>+</button>
+            <button type="button" class="mg-zoom-btn" onClick=${() => fitToView(false)}>전체 맞춤</button>
           </div>
         </div>
-
+      `}
+      <div class=${graphVisible && activeGraphLayout.nodes.length > 0 ? 'mg-content mg-content--interactive' : 'mg-content'}>
+      ${graphVisible && html`
         ${activeGraphLayout.nodes.length === 0
           ? html`<div class="mg-empty" role="status">현재 조건에 해당하는 메모리 노드나 병합 이벤트가 없습니다.</div>`
           : html`
               <div
-                ref=${stageWrapRef}
                 class="mg-stage-wrap"
+                ref=${stageRef}
                 role="region"
                 tabIndex=${0}
                 aria-label="메모리 그래프 캔버스 — 스와이프로 이동, 핀치 또는 ⌘+휠로 확대/축소"
@@ -1225,7 +1334,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 <svg
                   ref=${stageSvgRef}
                   class=${`mg-stage-svg ${panning ? 'is-panning' : ''}`}
-                  viewBox=${`0 0 ${STAGE_VIEW_W} ${STAGE_VIEW_H}`}
+                  viewBox=${`0 0 ${viewport.w} ${viewport.h}`}
                   data-testid="mg-svg-canvas"
                   onPointerDown=${handlePointerDown}
                   onPointerMove=${handlePointerMove}
@@ -1250,7 +1359,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   </defs>
 
                   <g transform=${`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-                    ${activeGraphLayout.clusters.map((cluster) => html`
+                    ${visibleScene.clusters.map((cluster) => html`
                       <g key=${cluster.id} data-testid="mg-cluster">
                         <rect
                           x=${cluster.x}
@@ -1260,12 +1369,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                           rx="10"
                           class=${`mg-cluster-box mg-cluster-box--${cluster.tone}`}
                         />
-                        <text x=${cluster.x + 14} y=${cluster.y + 22} class="mg-cluster-title">${cluster.label}</text>
-                        <text x=${cluster.x + cluster.w - 14} y=${cluster.y + 22} text-anchor="end" class="mg-cluster-sub">${cluster.subtitle}</text>
+                        ${cluster.label && html`<text x=${cluster.x + 10} y=${cluster.y + 18} class="mg-cluster-title">${cluster.label}</text>`}
+                        ${cluster.subtitle && html`<text x=${cluster.x + cluster.w - 14} y=${cluster.y + 22} text-anchor="end" class="mg-cluster-sub">${cluster.subtitle}</text>`}
                       </g>
                     `)}
 
-                    ${activeGraphLayout.edges.map((edge) => {
+                    ${visibleScene.edges.map((edge) => {
                       const isActive = selectedNode !== null && (edge.fromId === selectedNode.id || edge.toId === selectedNode.id)
                       const isDimmed = selectedNode !== null && !isActive
                       return html`
@@ -1274,9 +1383,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                             d=${edge.pathD}
                             class=${`mg-edge-path mg-edge--${edge.tone} ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                             stroke-dasharray=${edge.dashed ? '6 4' : undefined}
-                            marker-end=${`url(#mg-arrow-${prefix}-${edge.tone})`}
+                            marker-end=${edge.kind === 'contradicts' ? undefined : `url(#mg-arrow-${prefix}-${edge.tone})`}
                           />
-                          ${edge.label && html`
+                          ${edge.label && (!isDependencyMap || isActive) && html`
                             <g transform=${`translate(${edge.labelX}, ${edge.labelY})`} opacity=${isDimmed ? 0.25 : 1}>
                               <rect x="-42" y="-10" width="84" height="18" rx="9" class="mg-edge-pill-bg" />
                               <text x="0" y="3" text-anchor="middle" class="mg-edge-pill-text">
@@ -1288,12 +1397,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       `
                     })}
 
-                    ${activeGraphLayout.nodes.map((node) => {
+                    ${visibleScene.nodes.map((node) => {
                       const isSelected = selectedNode?.id === node.id
-                      const isSearchMatch = searchMatchIds !== null && searchMatchIds.has(node.id)
+                      const isSearchMatch = searchMatchIds?.has(node.id) === true
                       const isDimmed = (connectedIds !== null && !connectedIds.has(node.id))
-                        || (nodeQuery.trim() !== '' && searchMatchIds !== null && !isSearchMatch)
-                      const [titleLine1, titleLine2] = splitNodeTitleLines(node.fullClaim, 34)
+                        || (searchMatchIds !== null && !isSearchMatch)
+                      const [titleLine1, titleLine2] = splitNodeTitleLines(node.fullClaim, isDependencyMap ? 17 : 34)
                       const heatLabel = node.retrievedCount !== null && node.retrievedCount > 0 ? `×${node.retrievedCount}` : null
                       return html`
                         <g
@@ -1316,14 +1425,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                         >
                           <rect x="0" y="0" width=${node.w} height=${node.h} rx="8" class="mg-node-rect" />
                           <rect x="0" y="0" width="5" height=${node.h} rx="2" class=${`mg-node-accent--${node.tone}`} />
-                          <text x="14" y="20" class="mg-node-tag">${node.tag} · ${node.category}</text>
-                          <text x=${node.w - 10} y="20" text-anchor="end" class="mg-node-badge">${node.badge}</text>
-                          <text x="14" y="44" class="mg-node-title">${titleLine1}</text>
-                          <text x="14" y="62" class="mg-node-title">${titleLine2}</text>
-                          <text x="14" y="80" class="mg-node-sub">${node.subtitle}</text>
-                          ${heatLabel && html`
-                            <text x=${node.w - 10} y="80" text-anchor="end" class="mg-node-heat">${heatLabel}</text>
-                          `}
+                          <text x="14" y=${isDependencyMap ? 15 : 20} class="mg-node-tag">${isDependencyMap ? node.category : `${node.tag} · ${node.category}`}</text>
+                          ${!isDependencyMap && html`<text x=${node.w - 10} y="20" text-anchor="end" class="mg-node-badge">${node.badge}</text>`}
+                          <text x="14" y=${isDependencyMap ? 33 : 44} class="mg-node-title">${titleLine1}</text>
+                          ${titleLine2 && html`<text x="14" y=${isDependencyMap ? 49 : 62} class="mg-node-title">${titleLine2}</text>`}
+                          ${!isDependencyMap && html`<text x="14" y="80" class="mg-node-sub">${node.subtitle}</text>`}
+                          ${heatLabel && html`<text x=${node.w - 10} y=${isDependencyMap ? 15 : 80} text-anchor="end" class="mg-node-heat">${heatLabel}</text>`}
                         </g>
                       `
                     })}
@@ -1356,17 +1463,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   ${activeGraphLayout.clusters.map((c) => html`
                     <rect key=${c.id} x=${c.x} y=${c.y} width=${c.w} height=${c.h} rx="6" class="mg-minimap-cluster" />
                   `)}
-                  ${activeGraphLayout.nodes.map((n) => html`
-                    <rect
-                      key=${n.id}
-                      x=${n.x}
-                      y=${n.y}
-                      width=${n.w}
-                      height=${n.h}
-                      rx="4"
-                      class=${n.id === selectedNode?.id ? 'mg-minimap-node--selected' : 'mg-minimap-node'}
-                    />
-                  `)}
+                  <path d=${minimapNodes} class="mg-minimap-node" />
+                  ${selectedNode && html`<rect
+                    x=${selectedNode.x} y=${selectedNode.y} width=${selectedNode.w} height=${selectedNode.h}
+                    class="mg-minimap-node--selected"
+                  />`}
                   <rect
                     x=${viewportBox.x}
                     y=${viewportBox.y}
@@ -1396,13 +1497,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
       ${tab === 'tree' && html`
         <${FormationTreePane}
-          layout=${activeGraphLayout}
+          layout=${activeSourceLayout}
           selectedId=${selectedNodeId}
           onSelectNode=${(nid: string) => setSelectedNodeId(nid)}
         />
       `}
 
-      ${selectedNode && html`
+      ${selectedNode ? html`
         <aside class="mg-inspector" data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
           <div class="mg-inspector-head">
             <div class="mg-inspector-meta">
@@ -1427,7 +1528,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             </div>
           </div>
 
-          <p class="mg-inspector-claim">${selectedNode.fullClaim}</p>
+          <p class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</p>
 
           ${selectedNode.keepers.length > 0 && html`
             <div class="mg-cat-chips">
@@ -1435,28 +1536,36 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
             </div>
           `}
 
-          ${(relatedEdges.incoming.length > 0 || relatedEdges.outgoing.length > 0) && html`
-            <div class="mg-inspector-links">
-              ${relatedEdges.incoming.map((e) => {
-                const src = nodeById.get(e.fromId)
+          <${MemoryEvidence} node=${selectedNode} findClaim=${(id: string) => nodeById.get(`wc:${id}`)} onFollow=${followNode} />
+
+          ${([
+            { title: '선행 기억', direction: '←', edges: relatedEdges.filter((edge) => edge.kind !== 'contradicts' && edge.toId === selectedNode.id) },
+            { title: '후속 기억', direction: '→', edges: relatedEdges.filter((edge) => edge.kind !== 'contradicts' && edge.fromId === selectedNode.id) },
+            { title: '충돌', direction: '↔', edges: relatedEdges.filter((edge) => edge.kind === 'contradicts') },
+          ]).map(({ title, direction, edges }) => edges.length > 0 && html`
+            <section key=${title} class="mg-relations" aria-label=${title}>
+              <h4>${title}</h4>
+              <ul>${edges.map((edge) => {
+                const otherId = edge.fromId === selectedNode.id ? edge.toId : edge.fromId
+                const target = nodeById.get(otherId)
+                if (!target) return null
                 return html`
-                  <button key=${e.id} type="button" class="mg-link-btn" onClick=${() => src && setSelectedNodeId(src.id)}>
-                    ← ${e.label || e.kind}: ${src ? `${src.tag} (${shortMemoryId(src.rawId)})` : e.fromId}
-                  </button>
+                  <li key=${edge.id}>
+                    <button type="button" class="mg-link-btn mg-relation" onClick=${() => followNode(target)}>
+                      <span class="mg-relation-kind"><span aria-hidden="true">${direction}</span> ${relationLabel(edge)}</span>
+                      <span>${target.fullClaim}</span>
+                    </button>
+                    ${edge.reason && html`<p class="mg-relation-reason">${edge.reason}</p>`}
+                  </li>
                 `
-              })}
-              ${relatedEdges.outgoing.map((e) => {
-                const dst = nodeById.get(e.toId)
-                return html`
-                  <button key=${e.id} type="button" class="mg-link-btn" onClick=${() => dst && setSelectedNodeId(dst.id)}>
-                    → ${e.label || e.kind}: ${dst ? `${dst.tag} (${shortMemoryId(dst.rawId)})` : e.toId}
-                  </button>
-                `
-              })}
-            </div>
-          `}
+              })}</ul>
+            </section>
+          `)}
         </aside>
+      ` : graphVisible && activeGraphLayout.nodes.length > 0 && html`
+        <aside class="mg-inspector mg-inspector--empty">기억을 선택하면 연결과 원본 근거가 표시됩니다.</aside>
       `}
+      </div>
     </section>
   `
 }

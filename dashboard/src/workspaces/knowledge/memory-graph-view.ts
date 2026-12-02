@@ -41,6 +41,9 @@ export interface MemoryGraphViewProps {
   readonly onCategoryFilterChange?: (category: string | null) => void
   readonly availableCategories?: readonly { readonly category: string; readonly count: number; readonly pendingMolt?: boolean }[]
   readonly focusRequest?: MemoryGraphFocusRequest | null
+  readonly highlightedClaimIds?: ReadonlySet<string>
+  readonly pinnedClaimIds?: ReadonlySet<string>
+  readonly onTogglePinnedClaim?: (id: string) => void
   readonly onSelectForRetract?: (memoryId: string) => void
   readonly brushRange?: UPlotBrushRange | null
   /** Declares which graph source(s) are genuinely filtered by `brushRange`. Omit when neither layout is time-filtered. */
@@ -473,10 +476,12 @@ function PeleMermaidPane({ source, filename }: { readonly source: string; readon
 function FormationTreePane({
   layout,
   selectedId,
+  highlightedClaimIds,
   onSelectNode,
 }: {
   readonly layout: MemoryGraphLayout
   readonly selectedId: string | null
+  readonly highlightedClaimIds?: ReadonlySet<string>
   readonly onSelectNode: (nodeId: string) => void
 }) {
   const nodeById = useMemo(() => new Map(layout.nodes.map((n) => [n.id, n])), [layout.nodes])
@@ -513,6 +518,9 @@ function FormationTreePane({
                     <div class="mg-cat-chips">
                       <span class="mono">${node.tag}</span>
                       <span class="kn-badge">${node.badge}</span>
+                      ${highlightedClaimIds && html`
+                        <span class="kn-badge">${highlightedClaimIds.has(node.rawId) ? '직접 일치' : '연결된 기억'}</span>
+                      `}
                       ${node.hasSourceBound && html`<span class="kn-badge kn-badge--ok">Source-Bound</span>`}
                       ${layout.mode === 'world' && node.keepers.slice(0, 3).map((k) => html`
                         <${KeeperBadge} key=${k} id=${k} size="sm" />
@@ -774,7 +782,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   useLayoutEffect(() => {
     if (selectedNode) centerNode(selectedNode, zoomRef.current)
     else fitToView(true)
-  }, [activeGraphLayout.mode, activeGraphLayout.width, activeGraphLayout.height, viewport])
+  }, [activeGraphLayout, viewport])
 
   useEffect(() => { setMatchCursor(null) }, [activeGraphLayout.nodes])
 
@@ -827,8 +835,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }, [selectedNodeId])
 
   const mermaidSource = useMemo(
-    () => tab === 'mermaid' ? generateMemoryMermaid(activeSourceLayout) : '',
-    [tab, activeSourceLayout],
+    () => tab === 'mermaid' ? generateMemoryMermaid(activeSourceLayout, props.highlightedClaimIds) : '',
+    [tab, activeSourceLayout, props.highlightedClaimIds],
   )
 
   const searchMatches = useMemo(() => {
@@ -1407,6 +1415,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       const isSearchMatch = searchMatchIds?.has(node.id) === true
                       const isDimmed = (connectedIds !== null && !connectedIds.has(node.id))
                         || (searchMatchIds !== null && !isSearchMatch)
+                      const scopeMatch = props.highlightedClaimIds?.has(node.rawId)
                       const [titleLine1, titleLine2] = splitNodeTitleLines(node.fullClaim, isDependencyMap ? 17 : 34)
                       const heatLabel = node.retrievedCount !== null && node.retrievedCount > 0 ? `×${node.retrievedCount}` : null
                       return html`
@@ -1414,9 +1423,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                           key=${node.id}
                           data-mg-node="true"
                           data-testid="mg-node"
+                          data-scope-match=${scopeMatch === undefined ? undefined : scopeMatch ? 'direct' : 'context'}
                           role="button"
                           tabindex="0"
-                          aria-label=${`${node.tag} ${node.category}: ${node.title}`}
+                          aria-label=${`${node.tag} ${node.category}: ${node.title}${scopeMatch === undefined ? '' : scopeMatch ? ' · 직접 일치' : ' · 연결된 기억'}`}
                           aria-pressed=${isSelected}
                           class=${`mg-node ${isSelected ? 'is-selected' : ''} ${isSearchMatch ? 'is-matched' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                           transform=${`translate(${node.x}, ${node.y})`}
@@ -1504,6 +1514,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         <${FormationTreePane}
           layout=${activeSourceLayout}
           selectedId=${selectedNodeId}
+          highlightedClaimIds=${props.highlightedClaimIds}
           onSelectNode=${(nid: string) => {
             const node = nodeById.get(nid)
             if (node) followNode(node)
@@ -1523,6 +1534,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               ${selectedNode.hasSourceBound && html`<span class="kn-badge kn-badge--ok">Source-Bound</span>`}
             </div>
             <div class="mg-zoom-bar">
+              ${props.onTogglePinnedClaim && selectedNode.kind === 'claim' && html`
+                <button type="button" class="mg-cat-chip" data-testid="world-scope-pin"
+                  aria-pressed=${props.pinnedClaimIds?.has(selectedNode.rawId) === true}
+                  onClick=${() => props.onTogglePinnedClaim?.(selectedNode.rawId)}>
+                  기억 고정
+                </button>
+              `}
               ${props.onSelectForRetract && selectedNode.kind === 'fact' && selectedNode.status !== 'consumed' && html`
                 <button
                   type="button"

@@ -203,7 +203,7 @@ let internal_keeper_token_hash_opt ~base_path =
      with Sys_error _ -> None)
 
 type cached_dashboard_surface_status = {
-  ds_env_key : string option * string * string option * string option;
+  ds_env_key : string option * string option * string option;
   ds_index_path : string;
   ds_index_stat : health_file_stat;
   ds_stamp_path : string option;
@@ -226,7 +226,6 @@ let cached_dashboard_surface_status_json () =
   let manifest_path = Sys.getenv_opt "MASC_INSTALLED_RELEASE_MANIFEST" in
   let env_key =
     ( (Host_config.from_env ()).assets_dir
-    , Config_dir_resolver.current_working_dir ()
     , Sys.getenv_opt "MASC_LAUNCH_SOURCE_ROOT"
     , manifest_path )
   in

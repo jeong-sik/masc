@@ -13,25 +13,17 @@ val build_stamp_path : unit -> string option
 type bundle_freshness =
   | Fresh
   | Mismatched of
-      { dashboard_commit : string
-      ; binary_commit : string
-      ; dashboard_source_identity : string
-      ; binary_source_identity : string
-      }
+      { dashboard_source_identity : string; binary_source_identity : string }
   | Unknown_identity
 
 val bundle_freshness : unit -> bundle_freshness
 val log_bundle_freshness_warning : unit -> unit
 
 (** Health reports source mismatch, unknown provenance and missing assets
-    separately. Bound manifests retain their integrity checks. *)
+    separately. Bound manifests retain their integrity checks. Every status
+    carries [binary_source_identity], and [dashboard_source_identity] when the
+    bundle declares one. *)
 val surface_status_json : unit -> Yojson.Safe.t
-
-(** Generate the dashboard HTML page *)
-val html : unit -> string
-
-(** ETag for cache validation *)
-val etag : unit -> string
 
 (** Validate user-provided dashboard asset subpaths.
     Rejects absolute paths, parent traversal, and empty segments. *)
@@ -106,14 +98,14 @@ val reload_dashboard_asset
 module For_testing : sig
   val surface_status_json :
     ?binary_source:string option ->
-    ?binary_commit:string option ->
     Installed_dashboard.selection ->
     Yojson.Safe.t
   (** Health projection with an explicit, already selected installed authority.
       Performs the real asset and receipt checks afresh on every call.
-      When both [?binary_source] and [?binary_commit] are provided,
-      [?binary_source] takes precedence; otherwise [?binary_commit] is treated
-      as a clean source identity and omitting both uses [Source_identity.current]. *)
+      [?binary_source] is the declared form, [<commit>/<state>]; a string that
+      does not parse is a binary without a declared identity, [None] is one
+      that declares nothing, and omitting the argument uses
+      [Source_identity.current]. *)
 
   val select_installed_authority :
     launch_source_root_state:Build_identity.launch_source_root_state ->
@@ -132,11 +124,12 @@ module For_testing : sig
     launch_source_root_state:Build_identity.launch_source_root_state ->
     configured_assets_dir:string option ->
     exe_dir:string ->
-    cwd:string ->
     is_dir:(string -> bool) ->
     string option
   (** Pure authority selection used by [assets_root]. A bound launch source
-      always wins and does not fall back when its asset directory is absent. *)
+      always wins and does not fall back when its asset directory is absent.
+      An unbound launch takes the configured directory, then the assets of the
+      checkout a binary was built in, then the assets beside the binary. *)
 
   val load_and_verify_dashboard_blob :
     ?after_exact_read:(unit -> unit) ->

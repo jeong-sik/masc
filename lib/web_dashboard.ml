@@ -10,22 +10,25 @@
     (serve_dashboard_index in server_routes_http_pages.ml).
 *)
 
+(* Two places hold the assets of a binary: its checkout, for a binary that
+   runs from <checkout>/_build/default/bin, and the directory it is installed
+   in. MASC_BASE_PATH is the runtime data root for .masc, not a dashboard asset
+   root, and the working directory is not searched either: the server is
+   started from the workspace, where the installer before #55524 left its
+   bundles. *)
 let select_assets_root
       ~launch_source_root_state
       ~configured_assets_dir
       ~exe_dir
-      ~cwd
       ~is_dir
   =
   let inferred_repo_assets =
     let root = Filename.dirname (Filename.dirname (Filename.dirname exe_dir)) in
     Filename.concat root "assets"
   in
-  (* MASC_BASE_PATH is the runtime data root for .masc, not a dashboard asset root. *)
   let candidates =
     [ inferred_repo_assets
     ; Filename.concat exe_dir "assets"
-    ; Filename.concat cwd "assets"
     ]
   in
   match launch_source_root_state with
@@ -68,7 +71,6 @@ let assets_root () =
     ~launch_source_root_state:(Build_identity.launch_source_root_state ())
     ~configured_assets_dir:(Host_config.from_env ()).assets_dir
     ~exe_dir:(Filename.dirname Sys.executable_name)
-    ~cwd:(Config_dir_resolver.current_working_dir ())
     ~is_dir
 ;;
 
@@ -324,12 +326,16 @@ let dashboard_asset_root () =
 type bundle_freshness =
   | Fresh
   | Mismatched of
-      { dashboard_commit : string
-      ; binary_commit : string
-      ; dashboard_source_identity : string
-      ; binary_source_identity : string
-      }
+      { dashboard_source_identity : string; binary_source_identity : string }
   | Unknown_identity
+
+(* The identity an unbound bundle declares, with the verdict on it. A source
+   manifest, an installed release and a bundle without a valid declaration
+   declare nothing here. *)
+type source_verdict =
+  { freshness : bundle_freshness; dashboard_source : Source_identity.t option }
+
+let declares_nothing = { freshness = Unknown_identity; dashboard_source = None }
 
 let has_duplicate_keys fields =
   let rec loop seen = function
@@ -373,16 +379,18 @@ let parse_dashboard_source_identity body =
 (* Unbound assets declare their build source; this does not verify the served
    asset tree. Installed and source-bound manifests retain their own integrity
    checks. File timestamps are observations, never source identity. *)
-let source_bundle_freshness ~binary_source () =
+let source_bundle_verdict ~binary_source () =
   match Build_identity.resolve_dashboard_asset "index.html" with
   | Build_identity.Dashboard_asset_bound _ ->
     (match Build_identity.resolve_dashboard_asset ".build-stamp" with
-     | Build_identity.Dashboard_asset_bound _ -> Fresh
+     | Build_identity.Dashboard_asset_bound _ ->
+       { freshness = Fresh; dashboard_source = None }
      | Build_identity.Dashboard_assets_unbound | Build_identity.Dashboard_assets_unavailable
-     | Build_identity.Dashboard_asset_not_manifested | Build_identity.Dashboard_assets_invalid _ -> Unknown_identity)
+     | Build_identity.Dashboard_asset_not_manifested | Build_identity.Dashboard_assets_invalid _ ->
+       declares_nothing)
   | Build_identity.Dashboard_assets_invalid _
   | Build_identity.Dashboard_assets_unavailable
-  | Build_identity.Dashboard_asset_not_manifested -> Unknown_identity
+  | Build_identity.Dashboard_asset_not_manifested -> declares_nothing
   | Build_identity.Dashboard_assets_unbound ->
     (match binary_source,
            load_dashboard_asset_for_selection Installed_dashboard.Not_installed
@@ -390,33 +398,32 @@ let source_bundle_freshness ~binary_source () =
      | Some binary_source, Ok { body; version = _ } ->
        (match parse_dashboard_source_identity body with
         | Some dashboard_source ->
-          if Source_identity.equal dashboard_source binary_source then Fresh
-          else
-            Mismatched
-              { dashboard_commit = dashboard_source.commit
-              ; binary_commit = binary_source.commit
-              ; dashboard_source_identity = Source_identity.to_string dashboard_source
-              ; binary_source_identity = Source_identity.to_string binary_source
-              }
-        | None -> Unknown_identity)
-     | None, (Ok _ | Error _) | Some _, Error _ -> Unknown_identity)
+          let dashboard_source_identity = Source_identity.to_string dashboard_source in
+          let binary_source_identity = Source_identity.to_string binary_source in
+          { dashboard_source = Some dashboard_source
+          ; freshness =
+              (if Source_identity.equal dashboard_source binary_source then Fresh
+               else Mismatched { dashboard_source_identity; binary_source_identity })
+          }
+        | None -> declares_nothing)
+     | None, (Ok _ | Error _) | Some _, Error _ -> declares_nothing)
 
 (* Request-local observation: installed freshness and the final health verdict
    share one fully verified stamp read, never a result from an earlier request. *)
 type bundle_observation =
-  | Source_bundle of bundle_freshness
+  | Source_bundle of source_verdict
   | Installed_unavailable of Installed_dashboard.error
   | Installed_stamp of (unit, Installed_dashboard.error) result
 
 let observe_bundle ~binary_source = function
-  | Installed_dashboard.Not_installed -> Source_bundle (source_bundle_freshness ~binary_source ())
+  | Installed_dashboard.Not_installed -> Source_bundle (source_bundle_verdict ~binary_source ())
   | Installed_dashboard.Unavailable e -> Installed_unavailable e
   | Installed_dashboard.Bound binding ->
     Installed_stamp
       (Result.map (fun _ -> ()) (Installed_dashboard.load binding ".build-stamp"))
 
 let observed_freshness = function
-  | Source_bundle freshness -> freshness
+  | Source_bundle { freshness; _ } -> freshness
   | Installed_stamp (Ok ()) -> Fresh
   | Installed_stamp (Error _) | Installed_unavailable _ -> Unknown_identity
 
@@ -430,7 +437,7 @@ let log_bundle_freshness_warning () =
   | Unknown_identity ->
     Log.Dashboard.warn
       "dashboard source identity unavailable — inspect /health dashboard_surface.recovery with the workspace credential"
-  | Mismatched { dashboard_source_identity; binary_source_identity; _ } ->
+  | Mismatched { dashboard_source_identity; binary_source_identity } ->
     Log.Dashboard.warn
       "dashboard source %s differs from server source %s — inspect /health dashboard_surface.recovery with the workspace credential"
       dashboard_source_identity binary_source_identity
@@ -524,15 +531,11 @@ let surface_recovery_json = function
 (** Source identity and asset availability remain separate in health. *)
 let surface_status_json_for_selection
       ?binary_source
-      ?binary_commit
       installed =
   let binary_source =
-    match binary_source, binary_commit with
-    | Some (Some raw), _ -> Source_identity.of_string raw
-    | Some None, _ -> None
-    | None, Some (Some commit) -> Source_identity.of_string (commit ^ "/clean")
-    | None, Some None -> None
-    | None, None -> Source_identity.current
+    match binary_source with
+    | Some binary_source -> binary_source
+    | None -> Source_identity.current
   in
   let asset_resolution = Build_identity.resolve_dashboard_asset "index.html" in
   let manifest_identity = Build_identity.dashboard_manifest_identity () in
@@ -543,6 +546,16 @@ let surface_status_json_for_selection
   in
   let bundle = observe_bundle ~binary_source installed in
   let freshness = observed_freshness bundle in
+  (* Every status names both sources it knows, so one health body tells the
+     pair's two builds apart without waiting for a mismatch to report them. *)
+  let binary_source_identity = Option.map Source_identity.to_string binary_source in
+  let dashboard_source_identity =
+    match bundle with
+    | Source_bundle { dashboard_source = Some dashboard_source; _ } ->
+      Some (Source_identity.to_string dashboard_source)
+    | Source_bundle { dashboard_source = None; _ }
+    | Installed_unavailable _ | Installed_stamp _ -> None
+  in
   let index_present = Result.is_ok loaded_index in
   let bound_invalid =
     match asset_resolution with
@@ -555,18 +568,7 @@ let surface_status_json_for_selection
   let freshness_status, freshness_fields =
     match freshness with
     | Unknown_identity -> ("unknown", [])
-    | Mismatched
-        { dashboard_commit
-        ; binary_commit
-        ; dashboard_source_identity
-        ; binary_source_identity
-        } ->
-      ( "mismatched"
-      , [ "dashboard_source_commit", `String dashboard_commit
-        ; "binary_source_commit", `String binary_commit
-        ; "dashboard_source_identity", `String dashboard_source_identity
-        ; "binary_source_identity", `String binary_source_identity
-        ] )
+    | Mismatched _ -> ("mismatched", [])
     | Fresh ->
       let stamp = match installed with
         | Installed_dashboard.Bound binding -> Installed_dashboard.build_stamp_mtime binding
@@ -615,6 +617,8 @@ let surface_status_json_for_selection
     ([ ("schema", `String "masc.dashboard_surface.v1")
      ; ("installed_release", installed_evidence)
      ; ("status", `String status)
+     ; ("binary_source_identity", Json_util.string_opt_to_json binary_source_identity)
+     ; ("dashboard_source_identity", Json_util.string_opt_to_json dashboard_source_identity)
      ; ("source_provenance", `String
           (match installed, asset_resolution with
            | Installed_dashboard.Bound _, _ -> "installed_manifest"
@@ -726,19 +730,6 @@ let surface_status_json_for_selection
 let surface_status_json () =
   surface_status_json_for_selection (installed_selection ())
 
-let html () =
-  match load_dashboard_asset "index.html" with
-  | Ok { body; version = _ } -> body
-  | Error _ ->
-    "<html><body>Dashboard assets unavailable. Inspect /health dashboard_surface.recovery.</body></html>"
-
-let etag () =
-  match load_dashboard_asset "index.html" with
-  | Ok { body; version = _ } ->
-    let hash = Digest.string body |> Digest.to_hex in
-    String.sub hash 0 12
-  | Error _ -> "none"
-
 let is_safe_asset_relative_path rel =
   String.length rel > 0
   && Filename.is_relative rel
@@ -777,7 +768,17 @@ let is_public_asset_relative_path rel =
      | [] -> false
 
 module For_testing = struct
-  let surface_status_json = surface_status_json_for_selection
+  (* [?binary_source] is the declared form, `<commit>/<state>`. None is a
+     binary without a declared identity; omitting the argument is this
+     binary. *)
+  let surface_status_json ?binary_source installed =
+    let binary_source =
+      match binary_source with
+      | None -> Source_identity.current
+      | Some None -> None
+      | Some (Some raw) -> Source_identity.of_string raw
+    in
+    surface_status_json_for_selection ~binary_source installed
   let select_installed_authority = select_installed_authority
   let surface_recovery = surface_recovery
   let surface_recovery_json = surface_recovery_json

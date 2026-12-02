@@ -1,9 +1,8 @@
-(** Web_dashboard Module Coverage Tests
+(** Web_dashboard tests
 
-    Tests for MASC Web Dashboard (Preact + HTM SPA):
-    - html: reads Vite-built index.html from assets/dashboard/
-    - etag: mtime-based content hash for caching
-    - fallback: returns error page when build not found
+    Which assets root a server without a manifest selects, which paths may be
+    read, and what /health says about the Dashboard's source against the
+    binary's.
 *)
 
 open Alcotest
@@ -47,12 +46,6 @@ let () =
   if Sys.getenv_opt "MASC_ASSETS_DIR" = None then
     let assets = Filename.concat (project_root ()) "assets" in
     if Sys.file_exists assets then Unix.putenv "MASC_ASSETS_DIR" assets
-
-let contains_re re s =
-  try
-    let _ = Str.search_forward (Str.regexp re) s 0 in
-    true
-  with Not_found -> false
 
 let restore_env name = function
   | Some value -> Unix.putenv name value
@@ -99,148 +92,25 @@ let make_temp_dir label =
   root
 
 (* ============================================================
-   html Tests — Vite SPA index.html
-   When assets/dashboard/ is not built (e.g. CI without pnpm run build),
-   Web_dashboard.html() returns a fallback page.  Tests adapt accordingly.
+   Asset root selection
    ============================================================ *)
 
-let dashboard_built () =
-  let root = project_root () in
-  let index = Filename.concat (Filename.concat root "assets") "dashboard/index.html" in
-  Sys.file_exists index
-
-let test_html_nonempty () =
-  let html = Web_dashboard.html () in
-  check bool "nonempty" true (String.length html > 0)
-
-let test_html_starts_with_doctype () =
-  let html = Web_dashboard.html () in
-  if dashboard_built () then
-    check bool "doctype" true
-      (String.length html >= 15 && String.sub html 0 15 = "<!DOCTYPE html>")
-  else
-    check bool "fallback contains error" true
-      (String_util.contains_substring html "Dashboard assets unavailable")
-
-let test_html_contains_head () =
-  let html = Web_dashboard.html () in
-  if dashboard_built () then
-    check bool "has head" true (String_util.contains_substring html "<head>")
-  else
-    check bool "fallback is non-empty" true (String.length html > 0)
-
-let test_html_contains_body () =
-  let html = Web_dashboard.html () in
-  check bool "has body" true (String_util.contains_substring html "<body>")
-
-let test_html_contains_title () =
-  let html = Web_dashboard.html () in
-  if dashboard_built () then
-    check bool "has MASC title" true (String_util.contains_substring html "MASC Dashboard")
-  else
-    check bool "fallback mentions dashboard" true
-      (String_util.contains_substring html "Dashboard")
-
-let test_html_contains_stylesheet () =
-  let html = Web_dashboard.html () in
-  if dashboard_built () then
-    check bool "has stylesheet link" true
-      (contains_re "rel=\"stylesheet\"" html
-       || String_util.contains_substring html "<style>")
-  else
-    check bool "fallback has no stylesheet" true
-      (not (contains_re "rel=\"stylesheet\"" html)
-       && not (String_util.contains_substring html "<style>"))
-
-let test_html_contains_script () =
-  let html = Web_dashboard.html () in
-  if dashboard_built () then
-    check bool "has script" true (contains_re "<script" html)
-  else
-    check bool "fallback has no script" true
-      (not (contains_re "<script" html))
-
-let test_html_contains_app_mount () =
-  let html = Web_dashboard.html () in
-  if dashboard_built () then
-    check bool "has app mount div" true (String_util.contains_substring html "id=\"app\"")
-  else
-    check bool "fallback has no app mount" true
-      (not (String_util.contains_substring html "id=\"app\""))
-
-let test_html_ends_with_html_tag () =
-  let html = Web_dashboard.html () in
-  let trimmed = String.trim html in
-  let len = String.length trimmed in
-  check bool "ends with </html>" true
-    (len >= 7 && String.sub trimmed (len - 7) 7 = "</html>")
-
-let test_html_references_dashboard_assets () =
-  let html = Web_dashboard.html () in
-  if dashboard_built () then
-    check bool "references dashboard assets" true
-      (String_util.contains_substring html "/dashboard/assets/")
-  else
-    check bool "fallback does not reference assets" false
-      (String_util.contains_substring html "/dashboard/assets/")
-
-
-(* ============================================================
-   etag Tests
-   ============================================================ *)
-
-let test_etag_nonempty () =
-  let etag = Web_dashboard.etag () in
-  check bool "etag nonempty" true (String.length etag > 0)
-
-let test_etag_length () =
-  let etag = Web_dashboard.etag () in
-  (* etag is a 12-char hex hash or "none" *)
-  check bool "etag is 12 chars or 'none'" true
-    (String.length etag = 12 || etag = "none")
-
-let test_etag_stable () =
-  let e1 = Web_dashboard.etag () in
-  let e2 = Web_dashboard.etag () in
-  check string "etag is stable across calls" e1 e2
-
-(* ============================================================
-   Fallback behavior
-   ============================================================ *)
-
-let test_fallback_on_missing_asset () =
-  let missing_assets_root = make_temp_dir "missing-assets" in
+(* A configured directory is the root even when it holds no Dashboard: the
+   server reports the missing index instead of reading somewhere else. *)
+let test_configured_directory_is_the_root_without_a_dashboard () =
+  let empty_root = make_temp_dir "empty-assets" in
   Fun.protect
     (fun () ->
-      with_env
-        [
-          ("MASC_ASSETS_DIR", missing_assets_root);
-          ("MASC_BASE_PATH", "");
-        ]
-        (fun () ->
-          let html = Web_dashboard.html () in
-          let etag = Web_dashboard.etag () in
-          check bool "fallback html contains error message" true
-            (String_util.contains_substring html "Dashboard assets unavailable");
-          check string "fallback etag is none" "none" etag))
-    ~finally:(fun () -> Unix.rmdir missing_assets_root)
+      with_env ["MASC_ASSETS_DIR", empty_root] (fun () ->
+        check (option string) "configured directory is the assets root" (Some empty_root)
+          (Web_dashboard.assets_root ());
+        check bool "its missing index does not load" true
+          (Result.is_error (Web_dashboard.load_dashboard_asset "index.html"))))
+    ~finally:(fun () -> Unix.rmdir empty_root)
 
-let test_html_ignores_invalid_explicit_assets_dir () =
-  let base_root = make_temp_dashboard_root "base-fallback" "dashboard-from-base-path" in
-  Fun.protect
-    (fun () ->
-      with_env
-        [
-          ("MASC_ASSETS_DIR", "/tmp/nonexistent_masc_assets_67890");
-          ("MASC_BASE_PATH", base_root);
-        ]
-        (fun () ->
-          let html = Web_dashboard.html () in
-          check bool "does not fall back to base_path assets" false
-            (String_util.contains_substring html "dashboard-from-base-path")))
-    ~finally:(fun () -> cleanup_temp_dashboard_root base_root)
-
-let test_html_ignores_base_path_assets () =
+(* The runtime base path holds .masc. The installer that once put the
+   Dashboard there is gone, and a bundle left in a workspace is not served. *)
+let test_runtime_base_path_is_not_an_assets_root () =
   let base_root = make_temp_dashboard_root "base" "dashboard-from-base-path" in
   Fun.protect
     (fun () ->
@@ -250,12 +120,11 @@ let test_html_ignores_base_path_assets () =
           ("MASC_BASE_PATH", base_root);
         ]
         (fun () ->
-          let html = Web_dashboard.html () in
-          check bool "ignores base_path assets" false
-            (String_util.contains_substring html "dashboard-from-base-path")))
-    ~finally:(fun () ->
-      cleanup_temp_dashboard_root base_root)
-
+          check bool "the base path is not searched" false
+            (Option.equal String.equal (Web_dashboard.assets_root ())
+               (Some (Filename.concat base_root "assets")))))
+    ~finally:(fun () -> cleanup_temp_dashboard_root base_root)
+;;
 let test_bound_worktree_assets_override_valid_common_assets () =
   let common_root = make_temp_dashboard_root "common-authority" "common-dashboard" in
   let worktree_root =
@@ -271,7 +140,6 @@ let test_bound_worktree_assets_override_valid_common_assets () =
           ~launch_source_root_state:(Build_identity.Bound_valid worktree_root)
           ~configured_assets_dir:(Some (Filename.concat common_root "assets"))
           ~exe_dir:(Filename.concat common_root "_build/default/bin")
-          ~cwd:common_root
           ~is_dir:Sys.is_directory
       in
       check (option string) "bound worktree asset root wins"
@@ -288,7 +156,6 @@ let test_invalid_binding_never_falls_back_but_unbound_launch_can () =
       ~launch_source_root_state:state
       ~configured_assets_dir:(Some configured)
       ~exe_dir:"/repo/_build/default/bin"
-      ~cwd:"/cwd"
       ~is_dir:(fun path -> String.equal path configured)
   in
   check (option string) "unbound uses configured root" (Some configured)
@@ -307,7 +174,6 @@ let test_unbound_launch_with_no_candidate_on_disk_has_no_root () =
       ~launch_source_root_state:Build_identity.Unbound
       ~configured_assets_dir:None
       ~exe_dir:"/Users/someone/.local/bin"
-      ~cwd:"/Users/someone"
       ~is_dir:(fun _ -> false)
   in
   check (option string) "no candidate on disk is no root" None selected;
@@ -316,7 +182,6 @@ let test_unbound_launch_with_no_candidate_on_disk_has_no_root () =
       ~launch_source_root_state:Build_identity.Unbound
       ~configured_assets_dir:(Some "/configured/missing")
       ~exe_dir:"/Users/someone/.local/bin"
-      ~cwd:"/Users/someone"
       ~is_dir:(fun _ -> false)
   in
   check (option string) "a configured directory that is not there is no root" None
@@ -553,8 +418,8 @@ let recovery_reason_of json = match recovery_field "reason" json with
   | Some (`String reason) -> reason | _ -> fail "recovery reason missing"
 let restart_required_of json = match recovery_field "restart_required" json with
   | Some (`Bool required) -> required | _ -> fail "restart flag missing"
-let health ?(binary_commit = Some source_commit) () =
-  Web_dashboard.For_testing.surface_status_json ~binary_commit Installed_dashboard.Not_installed
+let health ?(binary_source = Some (source_commit ^ "/clean")) () =
+  Web_dashboard.For_testing.surface_status_json ~binary_source Installed_dashboard.Not_installed
 
 let test_surface_source_matches_across_build_times () =
   List.iter (fun stamp_mtime ->
@@ -573,7 +438,12 @@ let test_surface_source_matches_across_build_times () =
       check bool "matching declaration is not verified installation" true
         (assoc_field "installed_release" json = Some `Null);
       check bool "declaration scope is explicit" true
-        (assoc_field "source_provenance" json = Some (`String "declared_build_source"))))
+        (assoc_field "source_provenance" json = Some (`String "declared_build_source"));
+      check bool "a matching pair names both sources" true
+        (assoc_field "dashboard_source_identity" json
+         = Some (`String (source_commit ^ "/clean"))
+         && assoc_field "binary_source_identity" json
+         = Some (`String (source_commit ^ "/clean")))))
     [1.; Unix.gettimeofday () +. 86400.]
 
 let test_surface_source_mismatch () =
@@ -581,12 +451,8 @@ let test_surface_source_mismatch () =
     let json = health () in
     check string "different sources" "mismatched" (status_of json);
     check bool "actual dashboard source" true
-      (assoc_field "dashboard_source_commit" json = Some (`String other_commit));
-    check bool "embedded server source" true
-      (assoc_field "binary_source_commit" json = Some (`String source_commit));
-    check bool "actual dashboard source identity" true
       (assoc_field "dashboard_source_identity" json = Some (`String (other_commit ^ "/clean")));
-    check bool "embedded server source identity" true
+    check bool "embedded server source" true
       (assoc_field "binary_source_identity" json = Some (`String (source_commit ^ "/clean")));
     check string "CI artifact action" "install_matching_ci_artifacts" (recovery_kind_of json))
 
@@ -621,7 +487,7 @@ let test_surface_modified_source_identity () =
     check string "matching clean source_identity is ok" "ok" (status_of matched);
     check string "matching clean source_identity needs no recovery" "none"
       (recovery_kind_of matched);
-    let diff_commit = health ~binary_commit:(Some other_commit) () in
+    let diff_commit = health ~binary_source:(Some (other_commit ^ "/clean")) () in
     check string "different clean source_identity mismatches" "mismatched"
       (status_of diff_commit);
     check bool "clean source_identity projected on mismatch" true
@@ -652,7 +518,9 @@ let test_surface_unknown_identity () =
     with_temp_dashboard_root ?identity ~stamp_mtime:1. (fun () ->
       let json = health () in
       check string "missing or invalid identity is unknown" "unknown" (status_of json);
-      check string "unknown source cause" "unbound_identity_unavailable" (recovery_reason_of json)))
+      check string "unknown source cause" "unbound_identity_unavailable" (recovery_reason_of json);
+      check bool "a bundle without an identity names none" true
+        (assoc_field "dashboard_source_identity" json = Some `Null)))
     [None; Some "{"; Some "{}"; Some (identity "");
      Some {|{"schema":"masc.dashboard-build.v1","source_commit":null}|};
      Some {|{"schema":"masc.dashboard-build.v1","source_commit":null,"source_identity":null}|};
@@ -667,8 +535,10 @@ let test_surface_unknown_identity () =
      Some (Printf.sprintf {|{"schema":"masc.dashboard-build.v1","source_commit":"%s","source_commit":"%s"}|}
              source_commit source_commit)];
   with_temp_dashboard_root ~identity:(identity source_commit) (fun () ->
-    check string "missing embedded server identity is unknown" "unknown"
-      (status_of (health ~binary_commit:None ())))
+    let json = health ~binary_source:None () in
+    check string "missing embedded server identity is unknown" "unknown" (status_of json);
+    check bool "a binary without an identity names none" true
+      (assoc_field "binary_source_identity" json = Some `Null))
 
 let test_surface_missing_index () =
   with_temp_dashboard_root ~identity:(identity source_commit) (fun () ->
@@ -726,35 +596,11 @@ let test_surface_recovery_exact_states () =
 
 let () =
   run "Web_dashboard Coverage" [
-    "html", [
-      test_case "nonempty" `Quick test_html_nonempty;
-      test_case "doctype" `Quick test_html_starts_with_doctype;
-      test_case "head" `Quick test_html_contains_head;
-      test_case "body" `Quick test_html_contains_body;
-      test_case "title" `Quick test_html_contains_title;
-      test_case "stylesheet" `Quick test_html_contains_stylesheet;
-      test_case "script" `Quick test_html_contains_script;
-      test_case "app mount" `Quick test_html_contains_app_mount;
-      test_case "ends with html" `Quick test_html_ends_with_html_tag;
-      test_case "dashboard assets" `Quick test_html_references_dashboard_assets;
-      test_case "verified blob rejects replacement" `Quick
-        test_verified_blob_returns_manifest_bytes_and_rejects_replacement;
-      test_case "verified blob rejects root replacement" `Quick
-        test_verified_blob_rejects_same_path_root_replacement;
-      test_case "verified blob rejects launch source replacement" `Quick
-        test_verified_blob_rejects_launch_source_replacement;
-      test_case "asset error status preserves failures" `Quick
-        test_asset_error_http_status_preserves_identity_failures;
-    ];
-    "etag", [
-      test_case "nonempty" `Quick test_etag_nonempty;
-      test_case "length" `Quick test_etag_length;
-      test_case "stable" `Quick test_etag_stable;
-    ];
-    "fallback", [
-      test_case "missing asset dir" `Quick test_fallback_on_missing_asset;
-      test_case "invalid explicit assets dir ignores base path" `Quick test_html_ignores_invalid_explicit_assets_dir;
-      test_case "base_path assets ignored" `Quick test_html_ignores_base_path_assets;
+    "asset_root", [
+      test_case "configured directory is the root without a Dashboard" `Quick
+        test_configured_directory_is_the_root_without_a_dashboard;
+      test_case "base path is not an assets root" `Quick
+        test_runtime_base_path_is_not_an_assets_root;
       test_case "bound worktree assets override common assets" `Quick
         test_bound_worktree_assets_override_valid_common_assets;
       test_case "invalid binding does not fall back" `Quick
@@ -768,6 +614,16 @@ let () =
       test_case "reject nested traversal" `Quick test_safe_asset_relative_path_rejects_nested_parent_traversal;
       test_case "reject empty segment" `Quick test_safe_asset_relative_path_rejects_empty_segment;
       test_case "reject absolute path" `Quick test_safe_asset_relative_path_rejects_absolute;
+    ];
+    "verified_blob", [
+      test_case "verified blob rejects replacement" `Quick
+        test_verified_blob_returns_manifest_bytes_and_rejects_replacement;
+      test_case "verified blob rejects root replacement" `Quick
+        test_verified_blob_rejects_same_path_root_replacement;
+      test_case "verified blob rejects launch source replacement" `Quick
+        test_verified_blob_rejects_launch_source_replacement;
+      test_case "asset error status preserves failures" `Quick
+        test_asset_error_http_status_preserves_identity_failures;
     ];
     "source_provenance", [
       test_case "same source at different build times" `Quick test_surface_source_matches_across_build_times;

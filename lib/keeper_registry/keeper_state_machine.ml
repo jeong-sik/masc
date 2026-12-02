@@ -1,5 +1,10 @@
 (** Keeper State Machine — Deterministic Core.
-    See .mli for documentation. *)
+    Pure lifecycle phase derivation, condition updates, symbolic entry actions,
+    and transition evaluation are proved in
+    [proofs/keeper_state_machine/KeeperStateMachineLaws.v] and extracted to
+    [Keeper_state_machine_laws]. This module owns total constructor bijections,
+    lifecycle string formatting, wall-clock timestamp passthrough, and
+    [Attribution.t] envelope rendering. *)
 
 (* ── Phase ─────────────────────────────────────────────── *)
 
@@ -7,364 +12,157 @@
    [Keeper_state_machine_types] (godfile decomp). *)
 include Keeper_state_machine_types
 
-(** [is_terminal phase] is true iff [phase] cannot accept new turns.
+module Laws = Keeper_state_machine_laws
 
-    Stopped is terminal: in [can_transition] every outgoing edge from that
-    source is denied. Centralized here so the FSM, health surfaces, and the
-    mermaid renderer share one source of truth instead of re-matching the
-    terminal phase at each consumer.
-    Exhaustive (no [_] wildcard) so adding a phase variant surfaces a
-    compile-time warning here. *)
-let is_terminal = function
-  | Stopped -> true
-  | Offline
-  | Running
-  | Failing
-  | Draining
-  | Paused
-  | Crashed
-  | Restarting -> false
+let phase_to_laws : phase -> Laws.phase = function
+  | Offline -> Laws.Offline
+  | Running -> Laws.Running
+  | Failing -> Laws.Failing
+  | Draining -> Laws.Draining
+  | Paused -> Laws.Paused
+  | Stopped -> Laws.Stopped
+  | Crashed -> Laws.Crashed
+  | Restarting -> Laws.Restarting
+;;
 
+let phase_of_laws : Laws.phase -> phase = function
+  | Laws.Offline -> Offline
+  | Laws.Running -> Running
+  | Laws.Failing -> Failing
+  | Laws.Draining -> Draining
+  | Laws.Paused -> Paused
+  | Laws.Stopped -> Stopped
+  | Laws.Crashed -> Crashed
+  | Laws.Restarting -> Restarting
+;;
+
+let conditions_to_laws (c : conditions) : Laws.conditions =
+  { Laws.launch_pending = c.launch_pending
+  ; fiber_alive = c.fiber_alive
+  ; heartbeat_healthy = c.heartbeat_healthy
+  ; turn_healthy = c.turn_healthy
+  ; context_handoff_needed = c.context_handoff_needed
+  ; operator_paused = c.operator_paused
+  ; stop_requested = c.stop_requested
+  ; restart_requested = c.restart_requested
+  ; drain_complete = c.drain_complete
+  }
+;;
+
+let conditions_of_laws (c : Laws.conditions) : conditions =
+  { launch_pending = c.Laws.launch_pending
+  ; fiber_alive = c.Laws.fiber_alive
+  ; heartbeat_healthy = c.Laws.heartbeat_healthy
+  ; turn_healthy = c.Laws.turn_healthy
+  ; context_handoff_needed = c.Laws.context_handoff_needed
+  ; operator_paused = c.Laws.operator_paused
+  ; stop_requested = c.Laws.stop_requested
+  ; restart_requested = c.Laws.restart_requested
+  ; drain_complete = c.Laws.drain_complete
+  }
+;;
+
+(* Exhaustive mapping with no wildcard catch-all: adding a constructor to
+   [event] surfaces a compile error here rather than silently inheriting
+   default behavior. Observational payloads are dropped at this boundary so
+   [Keeper_state_machine_laws] structurally cannot branch on counts or text. *)
+let event_to_laws : event -> Laws.event = function
+  | Heartbeat_ok -> Laws.Heartbeat_ok
+  | Heartbeat_failed _ -> Laws.Heartbeat_failed
+  | Turn_succeeded -> Laws.Turn_succeeded
+  | Turn_failed _ -> Laws.Turn_failed
+  | Context_measured { context_actions; _ } ->
+    Laws.Context_measured context_actions.handoff
+  | Operator_pause -> Laws.Operator_pause
+  | Operator_resume -> Laws.Operator_resume
+  | Stop_requested -> Laws.Stop_requested
+  | Drain_complete -> Laws.Drain_complete
+  | Fiber_started -> Laws.Fiber_started
+  | Fiber_terminated _ -> Laws.Fiber_terminated
+  | Supervisor_restart_attempt _ -> Laws.Supervisor_restart_attempt
+  | Operator_clear_requested _ -> Laws.Operator_clear_requested
+;;
+
+let entry_action_of_laws
+      ~(event : event)
+      ((kind, detail_kind) : Laws.entry_event_kind * Laws.entry_detail_kind)
+  : entry_action
+  =
+  let event_name =
+    match kind with
+    | Laws.Lifecycle_draining -> "draining"
+    | Laws.Lifecycle_stopped -> "stopped"
+    | Laws.Lifecycle_failing -> "failing"
+    | Laws.Lifecycle_paused -> "paused"
+    | Laws.Lifecycle_restarting -> "restarting"
+    | Laws.Lifecycle_restarted -> "restarted"
+    | Laws.Lifecycle_recovered -> "recovered"
+    | Laws.Lifecycle_resumed -> "resumed"
+  in
+  let detail =
+    match detail_kind with
+    | Laws.Detail_empty -> ""
+    | Laws.Detail_drain_complete -> "drain_complete"
+    | Laws.Detail_operator_request -> "operator request"
+    | Laws.Detail_supervisor_restart_requested -> "supervisor restart requested"
+    | Laws.Detail_fiber_launched -> "fiber launched"
+    | Laws.Detail_failure_counters_reset -> "failure counters reset"
+    | Laws.Detail_fiber_recovered -> "fiber recovered"
+    | Laws.Detail_event_name -> event_to_string event
+  in
+  Log_lifecycle { event_name; detail }
+;;
+
+let is_terminal phase = Laws.is_terminal (phase_to_laws phase)
 
 (* ── derive_phase ──────────────────────────────────────── *)
 
 let derive_phase (c : conditions) : phase =
-  (* Priority order: first match wins.
-
-     Design note: stop_requested + drain_complete -> Stopped is checked
-     BEFORE fiber_alive checks. This means a keeper that completed its
-     drain cleanly (drain_complete=true) reaches Stopped even if the
-     fiber subsequently exits. This is correct: the drain succeeded,
-     so the keeper should be Stopped, not Crashed.
-
-     However, if the fiber dies DURING drain (drain_complete=false),
-     the fiber_alive checks fire first and the keeper goes to Crashed.
-     This is also correct: the drain did not complete.
-
-     *)
-
-  (* 1. Completed stop — drain succeeded *)
-  if c.stop_requested && c.drain_complete
-  then Stopped (* 2. Pre-start registration. This is the only path into Offline. *)
-  else if c.launch_pending && not c.fiber_alive
-  then Offline (* 3. Fiber lifecycle — Restarting / Crashed *)
-  else if (not c.fiber_alive) && c.restart_requested
-  then Restarting
-  else if not c.fiber_alive
-  then Crashed (* 5. In-progress stop — still draining *)
-  else if c.stop_requested
-  then Draining
-    (* 6. Only an explicit operator action pauses a Keeper. Recovery
-       observations and retry counts never synthesize operator authority. *)
-  else if c.operator_paused
-  then Paused
-  else if
-    (not c.heartbeat_healthy)
-    || (not c.turn_healthy)
-  then Failing (* 10. Healthy running *)
-  (* [fiber_alive] is guaranteed here: branch 3 routes a dead fiber to
-     Crashed, so the fallthrough can only be Running. *)
-  else Running
+  phase_of_laws (Laws.derive_phase (conditions_to_laws c))
 ;;
 
 (* ── Condition Updaters ────────────────────────────────── *)
 
-(** Update conditions based on an event. Returns new conditions. *)
 let update_conditions (c : conditions) (ev : event) : conditions =
-  match ev with
-  | Heartbeat_ok -> { c with heartbeat_healthy = true }
-  | Heartbeat_failed _ ->
-    (* Any failure makes heartbeat unhealthy. Recovery requires Heartbeat_ok.
-       The [consecutive] payload is an observation, not an authorization
-       threshold — mirrors TLA+ HeartbeatFailed which sets
-       [heartbeat_healthy' = FALSE] unconditionally
-       (specs/keeper-state-machine/KeeperStateMachine.tla §HeartbeatFailed). *)
-    { c with heartbeat_healthy = false }
-  | Turn_succeeded -> { c with turn_healthy = true }
-  | Turn_failed _ ->
-    (* Mirrors TLA+ TurnFailed: [turn_healthy' = FALSE] unconditional.
-       Same observational payload semantics as Heartbeat_failed. *)
-    { c with turn_healthy = false }
-  | Context_measured { context_actions; _ } ->
-    { c with context_handoff_needed = context_actions.handoff }
-  | Operator_pause -> { c with operator_paused = true }
-  | Operator_resume -> { c with operator_paused = false }
-  | Stop_requested -> { c with stop_requested = true }
-  | Drain_complete -> { c with drain_complete = true }
-  | Fiber_started ->
-    (* A new fiber = a new life. Reset health, buffer, backoff, and stop conditions.
-       Previous heartbeat/turn failures, context-handoff recommendations,
-       and supervisor backoff state are all irrelevant to the new fiber.
-
-       TLA+ model checking found that preserving stop_requested across fiber
-       restart causes a liveness violation: the new fiber enters Draining
-       immediately and can never complete drain, creating an infinite loop.
-       Restart = "bring this keeper back" which contradicts "stop this keeper."
-       Therefore stop_requested is reset on fiber start.
-
-       operator_paused IS preserved — pause is an operator investigation tool
-       that should survive restarts. *)
-    { c with
-      launch_pending = false
-    ; fiber_alive = true
-    ; heartbeat_healthy = true
-    ; turn_healthy = true
-    ; restart_requested = false
-    ; drain_complete = false
-    ; stop_requested = false
-    }
-  | Fiber_terminated _ -> { c with fiber_alive = false }
-  | Supervisor_restart_attempt _ -> { c with restart_requested = true }
-  | Operator_clear_requested _ ->
-    (* Last resort: context fully dropped by [masc_keeper_clear]. The
-       context payload change is owned by the clear runtime; no lifecycle
-       condition changes. *)
-    c
-;;
-
-(** Compute entry actions for a phase transition.
-    [Log_lifecycle] is consumed by the registry runtime; the remaining
-    variants describe work whose effects are owned by their runtime boundary.
-
-    Structure (Iteration 2, /loop FSM drift hunt — Phase A-2):
-    Outer match is on [new_phase] so every phase variant is exhaustively
-    enumerated and the compiler warns on future phase addition. Inner
-    matches on [prev_phase] enumerate every variant explicitly (no
-    wildcard) so the same future-proofing applies to prev-dependent arms.
-    Pre-refactor behaviour is preserved verbatim — the four classes that
-    previously fell through the [| _ -> []] catch-all (transitions into
-    Offline, Crashed, into Running from non-{Restarting,Failing,Paused},
-    into Restarting from non-Crashed) now return [] from explicit arms
-    with comments documenting *why* the no-op is intentional. *)
-let entry_actions_for ~prev_phase ~new_phase ~(event : event) : entry_action list =
-  let lifecycle name detail = Log_lifecycle { event_name = name; detail } in
-  match new_phase with
-  | Draining -> [ lifecycle "draining" "" ]
-  | Stopped ->
-    [ lifecycle
-        "stopped"
-        (match event with
-         | Drain_complete -> "drain_complete"
-         | Heartbeat_ok
-         | Heartbeat_failed _
-         | Turn_succeeded
-         | Turn_failed _
-         | Context_measured _
-         | Operator_pause
-         | Operator_resume
-         | Stop_requested
-         | Fiber_started
-         | Fiber_terminated _
-         | Supervisor_restart_attempt _
-         | Operator_clear_requested _ -> event_to_string event)
-    ]
-  | Failing -> [ lifecycle "failing" (event_to_string event) ]
-  | Paused ->
-    let detail =
-      match event with
-      | Operator_pause -> "operator request"
-      | Heartbeat_ok
-      | Heartbeat_failed _
-      | Turn_succeeded
-      | Turn_failed _
-      | Context_measured _
-      | Operator_resume
-      | Stop_requested
-      | Drain_complete
-      | Fiber_started
-      | Fiber_terminated _
-      | Supervisor_restart_attempt _
-      | Operator_clear_requested _ ->
-        (* These events should not normally trigger a Paused transition,
-           but if they do, label generically rather than mis-attributing
-           to "operator request". *)
-        event_to_string event
-    in
-    [ lifecycle "paused" detail ]
-  | Restarting ->
-    (match prev_phase with
-     | Crashed -> [ lifecycle "restarting" "supervisor restart requested" ]
-     | Offline
-     | Running
-     | Failing
-     | Draining
-     | Paused
-     | Stopped
-     | Restarting ->
-       (* Direct transitions to Restarting from non-Crashed phases are not
-          a normal lifecycle path; the supervisor / registry owns publishing
-          for those rare corner cases. Intentional no-op (matches the
-          pre-refactor catch-all [| _ -> []]). *)
-       [])
-  | Running ->
-    (match prev_phase with
-     | Restarting -> [ lifecycle "restarted" "fiber launched" ]
-     | Failing -> [ lifecycle "recovered" "failure counters reset" ]
-     | Paused ->
-       let detail =
-         match event with
-         | Operator_resume -> "operator request"
-         | Fiber_terminated _ -> "fiber recovered"
-         | Heartbeat_ok
-         | Heartbeat_failed _
-         | Turn_succeeded
-         | Turn_failed _
-         | Context_measured _
-         | Operator_pause
-         | Stop_requested
-         | Drain_complete
-         | Fiber_started
-         | Supervisor_restart_attempt _
-         | Operator_clear_requested _ ->
-           (* These events should not normally trigger a Paused→Running
-              transition; label generically via [event_to_string]. *)
-           event_to_string event
-       in
-       [ lifecycle "resumed" detail ]
-     | Offline
-     | Running
-     | Draining
-     | Stopped
-     | Crashed ->
-       (* [register] takes Init → Running without traversing this function
-          (it uses [register_with_state] directly). For other prevs the
-          registry runtime publishes its own lifecycle event covering the
-          recovery semantics. Intentional
-          no-op (matches the pre-refactor catch-all [| _ -> []]). *)
-       [])
-  | Offline ->
-    (* Returning to Offline is rare and typically driven by registry-level
-       lifecycle (register_offline or unregister-then-readmit). Intentional
-       no-op (matches the pre-refactor catch-all [| _ -> []]). Future RFC
-       candidate: emit a distinct "offline" lifecycle when transitioning
-       *from* a non-Offline phase, for dashboard auditability. *)
-    []
-  | Crashed ->
-    (* The fiber terminated unexpectedly. The supervisor publishes its own
-       lifecycle event via [Supervisor_restart_attempt] follow-up, so we
-       avoid double-publishing here. Intentional no-op (matches the
-       pre-refactor catch-all [| _ -> []]). Future RFC candidate: emit a
-       distinct "crashed" lifecycle with the terminating event's detail
-       so dashboards can distinguish crash cause without relying on the
-       supervisor's follow-up. *)
-    []
-;;
-
-(* ── Event preconditions (R-A-9 minimal layer) ──────────
-
-   This helper enforces structural buffer-operation preconditions at the
-   [apply_event] boundary so silent corruption becomes a typed
-   [Precondition_violation] result.  Operator_clear_requested is
-   deliberately *not* arm-enforced beyond the terminal guard — see its arm
-   below for the operator escape-hatch rationale.
-   Other events have no spec preconditions beyond NotTerminal and are
-   listed explicitly in the final arm.
-
-   Background:
-     - iter 9 PR #14730 (systematic gap class) *)
-let check_event_precondition (c : conditions) (ev : event)
-  : (unit, transition_error) result
-  =
-  (* [reason] strings are short stable tags ("context_overflow=false" etc).
-     They flow into [transition_error_to_string] log lines and the
-     [Attribution.policy_failed.reason] telemetry field — keeping them
-     low-cardinality lets operators aggregate / alert on the exact
-     precondition that failed, while the long explanatory text stays
-     in source comments above each branch. *)
-  match ev with
-  | Operator_clear_requested _ ->
-    (* TLA+ §OperatorClearRequested deliberately requires only NotTerminal
-       (lib §masc_keeper_clear: "Last-resort: operator drops the keeper's
-       context entirely").  The terminal guard at the top of [apply_event]
-       already enforces this, so no extra arm is needed here.  Documented
-       to make the deliberate minimal precondition explicit — adding any
-       check beyond NotTerminal would weaken the operator escape-hatch. *)
-    Ok ()
-  (* The remaining events have no TLA+ state preconditions beyond what
-     [apply_event]'s terminal guard already enforces; their semantics
-     are encoded in [update_conditions] + [derive_phase] (e.g.
-     [Heartbeat_failed] always flips [heartbeat_healthy] to false
-     regardless of prior state).  Adding speculative checks here would
-     drift from the spec.
-
-     They are listed rather than caught by [| _ ->] so that adding an
-     event forces this decision to be made once, in this arm, instead of
-     inheriting Ok () silently.  Listing is not a check: the answer for
-     every event below is still "no precondition". *)
-  | Heartbeat_ok
-  | Heartbeat_failed _
-  | Turn_succeeded
-  | Turn_failed _
-  | Context_measured _
-  | Operator_pause
-  | Operator_resume
-  | Stop_requested
-  | Drain_complete
-  | Fiber_started
-  | Fiber_terminated _
-  | Supervisor_restart_attempt _ -> Ok ()
+  conditions_of_laws (Laws.update_conditions (conditions_to_laws c) (event_to_laws ev))
 ;;
 
 (* ── apply_event ───────────────────────────────────────── *)
 
 let apply_event ~current_phase ~conditions ~event ~now =
-  (* Terminal states reject all events. Non-terminal phases enumerated
-     explicitly per software-development.md §"FSM Sparse Match" — if a
-     new phase variant is added, this match surfaces warning 8 instead
-     of silently routing the new phase to the non-terminal branch
-     (which is wrong if the new phase is itself intended terminal).
-     Mirrors the [can_transition] exhaustive refactor in #16747. *)
-  match current_phase with
-  | Stopped ->
+  match
+    Laws.apply_event
+      (phase_to_laws current_phase)
+      (conditions_to_laws conditions)
+      (event_to_laws event)
+  with
+  | Laws.Ok_tr step ->
+    Ok
+      { prev_phase = phase_of_laws step.Laws.prev_phase
+      ; new_phase = phase_of_laws step.Laws.new_phase
+      ; updated_conditions = conditions_of_laws step.Laws.updated_conditions
+      ; entry_actions = List.map (entry_action_of_laws ~event) step.Laws.entry_actions
+      ; timestamp = now
+      }
+  | Laws.Err_tr (Laws.Terminal_state_err current) ->
     Error
-      (Terminal_state { current = current_phase; attempted_event = event_to_string event })
-  | Offline
-  | Running
-  | Failing
-  | Draining
-  | Paused
-  | Crashed
-  | Restarting ->
-    (match check_event_precondition conditions event with
-     | Error _ as e -> e
-     | Ok () ->
-    let updated_conditions = update_conditions conditions event in
-    let new_phase = derive_phase updated_conditions in
-    (* Validate transition is allowed *)
-    if new_phase = current_phase
-    then
-      (* No transition — still valid *)
-      Ok
-        { prev_phase = current_phase
-        ; new_phase
-        ; updated_conditions
-        ; entry_actions = []
-        ; timestamp = now
-        }
-    else if can_transition ~from_phase:current_phase ~to_phase:new_phase
-    then
-      Ok
-        { prev_phase = current_phase
-        ; new_phase
-        ; updated_conditions
-        ; entry_actions = entry_actions_for ~prev_phase:current_phase ~new_phase ~event
-        ; timestamp = now
-        }
-    else
-      (* derive_phase produced a phase that can_transition rejects.
-         This indicates a logic error between derive_phase and the matrix. *)
-      Error
-        (Invalid_transition
-           { from_phase = current_phase
-           ; to_phase = new_phase
-           ; reason =
-               Printf.sprintf
-                 "event %s caused derive_phase to produce %s from %s, but this \
-                  transition is not in the matrix"
-                 (event_to_string event)
-                 (phase_to_string new_phase)
-                 (phase_to_string current_phase)
-           }))
+      (Terminal_state
+         { current = phase_of_laws current; attempted_event = event_to_string event })
+  | Laws.Err_tr (Laws.Invalid_transition_err (from_p, to_p)) ->
+    let from_phase = phase_of_laws from_p in
+    let to_phase = phase_of_laws to_p in
+    Error
+      (Invalid_transition
+         { from_phase
+         ; to_phase
+         ; reason =
+             Printf.sprintf
+               "event %s caused derive_phase to produce %s from %s, but this \
+                transition is not in the matrix"
+               (event_to_string event)
+               (phase_to_string to_phase)
+               (phase_to_string from_phase)
+         })
 ;;
 
 (* ── JSON Serialization ────────────────────────────────── *)

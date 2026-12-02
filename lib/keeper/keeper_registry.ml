@@ -225,16 +225,11 @@ let is_running ~base_path name =
   (* Enumerate every [Keeper_state_machine.phase] variant so the
      compiler flags any new phase added to the FSM.
 
-     This predicate is intentionally narrower than
-     [Keeper_state_machine.can_execute_turn] (defined alongside the
-     phase type): [can_execute_turn] returns [true] for both [Running]
-     and [Failing] because a keeper in [Failing] may still complete
-     its in-flight turn before the recovery transition; [is_running]
-     answers the operator-facing question "is this keeper currently
-     running?" and treats only [Running] as such. The other phases
-     (Offline, Failing, Draining, Paused, Stopped, Crashed,
-     Restarting) yield [false]
-     here. A future phase variant (e.g. a hypothetical [Migrating] or
+     [is_running] answers the operator-facing question "is this keeper
+     currently running?" and treats only [Running] as such; a failing
+     turn or heartbeat is a failure observation, not a phase. The other
+     phases (Offline, Draining, Paused, Stopped, Crashed, Restarting)
+     yield [false] here. A future phase variant (e.g. a hypothetical [Migrating] or
      [Healing]) would silently inherit [false] under the previous
      [Some _ -> false] catch-all without a review point on whether
      the new phase should count as "running" for any downstream
@@ -247,7 +242,6 @@ let is_running ~base_path name =
   | Some
       { phase =
           ( Offline
-          | Failing
           | Draining
           | Paused
           | Stopped
@@ -406,17 +400,17 @@ let wakeup_running_entry ~intent (entry : registry_entry) =
     Deferred_lifecycle denial
   | Keeper_lifecycle_admission.Autonomous_admitted ->
     (* Exhaustive on purpose: a new phase must state whether a wake reaches it.
-       [Running] and [Failing] are the two phases [derive_phase] can produce
-       while [fiber_alive] holds, so they are the two that can receive the
+       [Running] is the phase [derive_phase] produces while [fiber_alive]
+       holds with no stop or pause, so it is the one that can receive the
        hint. Every other phase either has no fiber to signal or is mid-operation.
 
-       [Failing] is derived from [turn_healthy = false] — the record of a turn
-       that already ended. Refusing the wake on it deadlocks the keeper: only a
-       turn can set [turn_healthy] back, and only a wake starts a turn. Measured
-       2026-08-28: one upstream 500 left a keeper refusing 181 wakes over 18
-       hours, recoverable only by an operator calling keeper_up. *)
+       A failed turn leaves the keeper Running with a failure observation.
+       Refusing the wake then would deadlock it: only a turn clears the
+       observation, and only a wake starts a turn. Measured 2026-08-28: one
+       upstream 500 left a keeper refusing 181 wakes over 18 hours while a
+       failing phase refused them. *)
     (match entry.phase with
-     | Keeper_state_machine.Running | Keeper_state_machine.Failing ->
+     | Keeper_state_machine.Running ->
        (* tla-lint: allow-mutation: lifecycle-admitted fiber hint signal *)
        Atomic.set entry.fiber_wakeup true;
        Signaled
@@ -518,7 +512,7 @@ let wakeup_cadence_sleeper_exact (expected : registry_entry) =
             Cadence_sleeper_lifecycle_denied denial
           | Keeper_lifecycle_admission.Autonomous_admitted ->
             (match current.phase with
-             | Keeper_state_machine.Running | Keeper_state_machine.Failing ->
+             | Keeper_state_machine.Running ->
                (match current.current_turn_observation with
                 | Some _ -> Cadence_sleeper_in_flight
                 | None ->
@@ -542,7 +536,7 @@ let fiber_health_of ~base_path name =
      | Stopped ->
        if lane_has_exited entry then Fiber_unknown else Fiber_alive
      | Offline -> Fiber_unknown
-     | Running | Paused | Failing | Draining ->
+     | Running | Paused | Draining ->
        (match Eio.Promise.peek entry.done_p with
         | None -> Fiber_alive
         | Some `Stopped ->
@@ -727,7 +721,6 @@ let rec dispatch_event_with_audit_internal
          })
   | Some entry ->
     let now = Time_compat.now () in
-    let pending_turn_measurement = pending_measurement_after_event now entry event in
     let result =
         Keeper_state_machine.apply_event
           ~current_phase:entry.phase
@@ -784,7 +777,6 @@ let rec dispatch_event_with_audit_internal
               phase = tr.new_phase
             ; conditions = tr.updated_conditions
             ; transition_seq = new_seq
-            ; pending_turn_measurement
             }
         with
         | Entry_install_invalid err ->
@@ -851,13 +843,13 @@ let rec dispatch_event_with_audit_internal
              broadcast cannot leave the gauge or observers out of sync. *)
           (match tr.prev_phase, tr.new_phase with
            | ( Running
-             , (Offline | Failing | Draining | Paused | Stopped | Crashed | Restarting) ) ->
+             , (Offline | Draining | Paused | Stopped | Crashed | Restarting) ) ->
              decr_running_count_clamped ()
-           | ( (Offline | Failing | Draining | Paused | Stopped | Crashed | Restarting)
+           | ( (Offline | Draining | Paused | Stopped | Crashed | Restarting)
              , Running ) -> Atomic.incr running_count_atomic
            | Running, Running -> ()
-           | ( (Offline | Failing | Draining | Paused | Stopped | Crashed | Restarting)
-             , (Offline | Failing | Draining | Paused | Stopped | Crashed | Restarting) )
+           | ( (Offline | Draining | Paused | Stopped | Crashed | Restarting)
+             , (Offline | Draining | Paused | Stopped | Crashed | Restarting) )
              -> ());
           Otel_metric_store.inc_counter
             Keeper_metrics.(to_string LifecycleTransitions)
@@ -915,7 +907,6 @@ let rec dispatch_event_with_audit_internal
             { entry with
               conditions = tr.updated_conditions
             ; transition_seq = new_seq
-            ; pending_turn_measurement
             }
         with
         | Entry_install_invalid err ->

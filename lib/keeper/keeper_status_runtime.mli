@@ -87,9 +87,8 @@ val keeper_metric_producer_active : base_path:string -> bool
     live producer even when the prior row exceeds its age-only SLO. *)
 val keepalive_running_of_phase : Keeper_state_machine.phase option -> bool
 (** Whether a keeper's keepalive is running, read from its registry phase:
-    [true] exactly in the phases that may execute a turn (Running and
-    Failing), [false] for every other phase and for a keeper with no registry
-    entry. *)
+    [true] exactly in the phase that may execute a turn (Running), [false]
+    for every other phase and for a keeper with no registry entry. *)
 
 val keeper_diagnostic_observation :
   meta:keeper_meta ->

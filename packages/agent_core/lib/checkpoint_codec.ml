@@ -156,18 +156,12 @@ let validate_checkpoint_json ~context json =
 module Wire_block = struct
   open Llm_provider.Types
 
-  let tool_result_to_json ~tool_use_id ~content ~outcome content_override =
+  let tool_result_to_json ~tool_use_id ~content ~outcome encoded_blocks =
     let fields =
-      Llm_provider.Api_common.tool_result_wire_fields ~tool_use_id ~content ~outcome
-    in
-    let fields =
-      match content_override with
-      | None -> fields
-      | Some content ->
-        List.map
-          (fun (name, value) ->
-             if String.equal name "content" then name, content else name, value)
-          fields
+      match encoded_blocks with
+      | None -> Llm_provider.Api_common.tool_result_wire_fields ~tool_use_id ~content ~outcome
+      | Some blocks ->
+        Llm_provider.Api_common.tool_result_wire_fields_of_blocks ~tool_use_id ~outcome blocks
     in
     let provenance =
       match outcome with
@@ -182,7 +176,7 @@ module Wire_block = struct
     in
     `Assoc
       (fields @ provenance
-       @ match content_override with
+       @ match encoded_blocks with
          | None -> []
          | Some _ -> [ "text_content", `String content ])
   ;;
@@ -193,12 +187,7 @@ module Wire_block = struct
   let rec to_json (block : content_block) =
     match block with
     | ToolResult { tool_use_id; content; outcome; json = _; content_blocks } ->
-      let content_override =
-        Option.map
-          (fun blocks -> `List (List.map to_json blocks))
-          content_blocks
-      in
-      tool_result_to_json ~tool_use_id ~content ~outcome content_override
+      tool_result_to_json ~tool_use_id ~content ~outcome (Option.map (List.map to_json) content_blocks)
     | Text _
     | Thinking _
     | ReasoningDetails _

@@ -420,6 +420,18 @@ type tool_result_content_style =
   | Tool_result_content_string
   | Tool_result_content_text_blocks
 
+let tool_result_fields ~tool_use_id ~outcome content =
+  [ "type", `String "tool_result"
+  ; "tool_use_id", `String tool_use_id
+  ; "content", content
+  ; "is_error", `Bool (tool_result_outcome_is_error outcome)
+  ]
+;;
+
+let tool_result_wire_fields_of_blocks ~tool_use_id ~outcome blocks =
+  tool_result_fields ~tool_use_id ~outcome (`List blocks)
+;;
+
 (** Content block <-> JSON *)
 let rec content_block_to_json_with
           ?(map_tool_id = Fun.id)
@@ -553,11 +565,7 @@ and tool_result_wire_fields_with
                ]
            ])
   in
-  [ "type", `String "tool_result"
-  ; "tool_use_id", `String (map_tool_id tool_use_id)
-  ; "content", content_json
-  ; "is_error", `Bool (tool_result_outcome_is_error outcome)
-  ]
+  tool_result_fields ~tool_use_id:(map_tool_id tool_use_id) ~outcome content_json
 ;;
 
 let content_block_to_json block =

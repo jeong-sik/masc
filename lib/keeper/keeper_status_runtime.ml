@@ -376,7 +376,8 @@ let keeper_surface_status ~(diagnostic : Yojson.Safe.t) =
     match health_state with
     | KH_healthy -> Surface_active
     (* A failing keeper is still executing turns. The display word stays the
-       one for that; health and phase carry the failure. *)
+       one for that; health carries the failure, read from the failure
+       observations while the phase stays Running. *)
     | KH_failing -> Surface_active
     | KH_idle -> Surface_idle
     | KH_offline -> Surface_offline

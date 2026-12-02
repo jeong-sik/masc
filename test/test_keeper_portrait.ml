@@ -50,12 +50,9 @@ let reaches label all seen =
     (fun c -> Alcotest.(check bool) (label ^ ": some name gets every constructor") true (List.mem c seen))
     all
 
-(* The lists come from the type declarations; this checks generation uses
-   them, so a constructor that no name can get (a zero weight, an item left
-   out of the starting sets) fails here. *)
+(* Generated names cover each body trait, including the weighted flames. *)
 let test_names_reach_every_constructor () =
   let bodies = List.map body_of_name fixture_names in
-  let kit = List.map equipment_of_name fixture_names in
   reaches "wax" all_wax (List.map (fun (b : body) -> b.wax) bodies);
   reaches "flame" all_flames (List.map (fun (b : body) -> b.flame) bodies);
   reaches "horn style" all_horn_styles (List.map (fun (b : body) -> b.horns) bodies);
@@ -64,12 +61,7 @@ let test_names_reach_every_constructor () =
   reaches "mouth" all_mouths (List.map (fun (b : body) -> b.mouth) bodies);
   reaches "twin flame" [ true; false ] (List.map (fun (b : body) -> b.twin_flame) bodies);
   reaches "blush" [ true; false ] (List.map (fun (b : body) -> b.blush) bodies);
-  reaches "drip count" (List.init (max_drips + 1) Fun.id) (List.map (fun (b : body) -> List.length b.drips) bodies);
-  reaches "face item" all_face_items (List.map (fun e -> e.face) kit);
-  reaches "neck item" all_neck_items (List.map (fun e -> e.neck) kit);
-  reaches "head item" all_head_items (List.map (fun e -> e.head) kit);
-  reaches "hand item" all_hand_items (List.map (fun e -> e.hand) kit);
-  reaches "base item" all_base_items (List.map (fun e -> e.base) kit)
+  reaches "drip count" (List.init (max_drips + 1) Fun.id) (List.map (fun (b : body) -> List.length b.drips) bodies)
 
 let test_names_give_bodies_in_range () =
   List.iter
@@ -101,19 +93,6 @@ let test_body_rejects_out_of_range () =
   rejects "four drips" Too_many_drips (with_ ~drips:[ drip; drip; drip; drip ] ());
   rejects "a drip past the side" Drip_out_of_range (with_ ~drips:[ { drip with drip_x = 0.29 } ] ())
 
-(* Every item a slot can hold, once, and nothing but bare sets besides. *)
-let test_starting_equipment_lists_every_item () =
-  let worn_alone slot_items empty wear = List.filter_map (fun i -> if i = empty then None else Some (wear i)) slot_items in
-  let expected =
-    worn_alone all_face_items bare.face (fun face -> { bare with face })
-    @ worn_alone all_neck_items bare.neck (fun neck -> { bare with neck })
-    @ worn_alone all_head_items bare.head (fun head -> { bare with head })
-    @ worn_alone all_hand_items bare.hand (fun hand -> { bare with hand })
-  in
-  let worn = List.filter (fun e -> e <> bare) starting_equipment in
-  Alcotest.(check bool) "one set per item" true (List.sort compare worn = List.sort compare expected);
-  Alcotest.(check bool) "some bare sets" true (List.exists (fun e -> e = bare) starting_equipment)
-
 let test_every_flame_has_a_weight () =
   List.iter (fun f -> Alcotest.(check bool) "weight above zero" true (flame_weight f > 0)) all_flames
 
@@ -143,7 +122,7 @@ let test_pinned_name () =
   in
   Alcotest.(check bool) "body" true (body_of_name name = expected);
   Alcotest.(check bool) "equipment" true (equipment_of_name name = { bare with hand = Mug; base = Dish Gilt });
-  Alcotest.(check string) "pixels at 64" "78ce1b73ed85ffb2b2675afd3bad4234"
+  Alcotest.(check string) "pixels at 64" "6804ffba98f6edd27f7ab3274c19d85b"
     (Digest.to_hex (Digest.string (draw ~equipment:(equipment_of_name name) (body_of_name name) 64)))
 
 (* A roster the size of the live one. Two names are stand-ins: the live
@@ -182,26 +161,16 @@ let test_every_body_variant_shows () =
 
 let test_every_item_shows () =
   let bare_image = draw base_body 96 in
-  let worn label equipment =
-    Alcotest.(check bool) (label ^ " changes the portrait") false (String.equal bare_image (draw ~equipment base_body 96))
+  let module Item = Keeper_portrait_item in
+  let images =
+    List.map (fun item ->
+      let equipment = Item.preview item bare in
+      Alcotest.(check bool) (Item.id item ^ " round trips through equipment")
+        true (Keeper_portrait_equipment.of_json (Keeper_portrait_equipment.to_json equipment) = Ok equipment);
+      draw ~equipment base_body 96) Item.all
   in
-  List.iter
-    (fun face -> match face with Bare_face -> () | Glasses | Shades | Eye_patch | Plaster | Freckles | Beard -> worn "face item" { bare with face })
-    all_face_items;
-  List.iter
-    (fun neck -> match neck with Bare_neck -> () | Scarf | Bow_tie | Medal -> worn "neck item" { bare with neck })
-    all_neck_items;
-  List.iter
-    (fun head -> match head with Bare_head -> () | Bow | Crown | Beanie -> worn "head item" { bare with head })
-    all_head_items;
-  List.iter
-    (fun hand -> match hand with Empty_hand -> () | Book | Mug | Quill -> worn "hand item" { bare with hand })
-    all_hand_items;
-  List.iter
-    (fun base -> match base with No_dish -> () | Dish _ -> worn "dish" { bare with base })
-    all_base_items;
-  let dishes = List.map (fun base -> draw ~equipment:{ bare with base } base_body 96) all_base_items in
-  Alcotest.(check int) "each dish is its own" (List.length all_base_items) (distinct dishes)
+  Alcotest.(check int) "each catalog item has a distinct portrait"
+    (1 + List.length Item.all) (distinct (bare_image :: images))
 
 let test_size_and_alpha () =
   Alcotest.(check bool) "too small" true (D.size_of_int (D.min_size - 1) = None);
@@ -323,7 +292,7 @@ let test_neck_item_leaves_the_mouth () =
     (fun neck ->
       match neck with
       | Bare_neck -> ()
-      | Scarf | Bow_tie | Medal ->
+      | Scarf | Bow_tie | Medal | Pearl_collar ->
         List.iter
           (fun mouth ->
             List.iter
@@ -422,7 +391,7 @@ let extreme_cases () =
       List.map
         (fun neck ->
           let equipment =
-            { face; neck; head = Bow; hand = List.nth all_hand_items (k mod List.length all_hand_items); base = Dish (List.nth dishes (k mod List.length dishes)) }
+            { face; neck; back = List.nth all_back_items (k mod List.length all_back_items); head = List.nth all_head_items (k mod List.length all_head_items); hand = List.nth all_hand_items (k mod List.length all_hand_items); base = Dish (List.nth dishes (k mod List.length dishes)) }
           in
           (body, equipment))
         all_neck_items)
@@ -629,7 +598,6 @@ let () =
           Alcotest.test_case "names reach every constructor" `Quick test_names_reach_every_constructor;
           Alcotest.test_case "names give bodies in range" `Quick test_names_give_bodies_in_range;
           Alcotest.test_case "body rejects out of range" `Quick test_body_rejects_out_of_range;
-          Alcotest.test_case "starting equipment lists every item" `Quick test_starting_equipment_lists_every_item;
           Alcotest.test_case "every flame has a weight" `Quick test_every_flame_has_a_weight;
           Alcotest.test_case "same name, same bytes" `Quick test_same_name_same_bytes;
           Alcotest.test_case "pinned name" `Quick test_pinned_name;

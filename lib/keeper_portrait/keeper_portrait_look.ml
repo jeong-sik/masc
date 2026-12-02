@@ -26,12 +26,14 @@ type body = {
   backdrop_hue : float;
 }
 
-type face_item = Bare_face | Glasses | Shades | Eye_patch | Plaster | Freckles | Beard [@@deriving enumerate]
-type neck_item = Bare_neck | Scarf | Bow_tie | Medal [@@deriving enumerate]
-type head_item = Bare_head | Bow | Crown | Beanie [@@deriving enumerate]
-type hand_item = Empty_hand | Book | Mug | Quill [@@deriving enumerate]
-type dish = Gilt | Silver | Oak [@@deriving enumerate]
+type face_item = Bare_face | Glasses | Shades | Eye_patch | Plaster | Freckles | Beard | Monocle [@@deriving enumerate]
+type neck_item = Bare_neck | Scarf | Bow_tie | Medal | Pearl_collar [@@deriving enumerate]
+type head_item = Bare_head | Bow | Crown | Beanie | Beret | Sprout [@@deriving enumerate]
+type hand_item = Empty_hand | Book | Mug | Quill | Lantern | Hourglass [@@deriving enumerate]
+type dish = Gilt | Silver | Oak | Jade_stone | Porcelain [@@deriving enumerate]
 type base_item = No_dish | Dish of dish [@@deriving enumerate]
+
+type back_item = Bare_back | Leaf_wings | Moth_wings | Satchel [@@deriving enumerate]
 
 type equipment = {
   face : face_item;
@@ -39,9 +41,10 @@ type equipment = {
   head : head_item;
   hand : hand_item;
   base : base_item;
+  back : back_item;
 }
 
-let bare = { face = Bare_face; neck = Bare_neck; head = Bare_head; hand = Empty_hand; base = No_dish }
+let bare = { face = Bare_face; neck = Bare_neck; head = Bare_head; hand = Empty_hand; base = No_dish; back = Bare_back }
 
 (* Membership comes from the type declarations (ppx_enumerate), so a new
    constructor is in its list without anyone remembering to add it. *)
@@ -56,6 +59,7 @@ let all_neck_items = all_of_neck_item
 let all_head_items = all_of_head_item
 let all_hand_items = all_of_hand_item
 let all_base_items = all_of_base_item
+let all_back_items = all_of_back_item
 
 (* ---- deterministic generator ---------------------------------------------
 
@@ -219,11 +223,8 @@ let body ~wax ~half_width ~half_height ~corner ~drips ~flame ~flame_size ~flame_
 
 (* ---- starting equipment -------------------------------------------------- *)
 
-(* One starting item: three draws in [nothing_share + items] wear nothing, the
-   rest one of every item a slot can hold, in the slot it belongs to. Written
-   out so the order stays the one names were first given; the test checks it
-   against the enumerations, so an item left out fails there. Adding an item
-   changes the list's length and with it most names' draws. *)
+(* The starter draw stays stable when the shop adds pieces. Ownership and
+   the paid wardrobe are independent of this initial appearance. *)
 let nothing_share = 3
 
 let starting_equipment =
@@ -249,7 +250,7 @@ let starting_equipment =
 let equipment_of_name name =
   let g = generator_of (equipment_key ^ name) in
   let start = pick g starting_equipment in
-  let base = pick g all_base_items in
+  let base = pick g [ No_dish; Dish Gilt; Dish Silver; Dish Oak ] in
   { start with base }
 
 (* ---- the mascot ---------------------------------------------------------- *)

@@ -89,9 +89,11 @@ val same_owned : t -> t -> bool
 val credit : t -> at:Candle_time.t -> Candle_payment.t -> (t, error) result
 
 (** Check funds and existing ownership, then derive both the reduced balance
-    and the new inventory together. The input is never changed on failure. *)
+    and the new inventory together. [wear] also selects the item in its
+    canonical slot. The input is never changed on failure. *)
 val purchase
-  :  t
+  :  ?wear:bool
+  -> t
   -> at:Candle_time.t
   -> keeper:string
   -> item:Keeper_portrait_item.t

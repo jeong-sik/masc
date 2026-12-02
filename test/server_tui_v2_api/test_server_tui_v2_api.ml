@@ -1277,6 +1277,15 @@ let test_candle_ledger_diagnostics () =
       |> ok_or_fail "GET /api/v1/candle/ledger"
       |> json_member_exn "data"
     in
+    let recent_for name =
+      Candle_cfg_api.candle_ledger_json ~now ~keeper:name ~limit:1 ~base_path ()
+      |> ok_or_fail "Keeper Candle history"
+      |> json_member_exn "data"
+      |> json_list_exn "recent_events"
+      |> List.map (json_int_exn "seq")
+    in
+    Alcotest.(check (list int)) "own grant keeps global sequence" [2] (recent_for "alpha");
+    Alcotest.(check (list int)) "other wallet sees policy only" [1] (recent_for "beta");
     let balances = json_list_exn "balances" ledger_data in
     Alcotest.(check int) "1 wallet balance (alpha)" 1 (List.length balances);
     Alcotest.(check string) "wallet keeper" "alpha" (json_string_exn "keeper" (List.hd balances));

@@ -7,6 +7,9 @@ type touched =
   | Every_keeper  (** The half-life moved, so every balance does. *)
   | Keepers of string list  (** Sorted, without duplicates; may be empty. *)
 
+val event_touches : Candle_event.t -> touched
+(** Wallets affected by a single ledger fact. *)
+
 val keepers_touched : Candle_event.t list -> touched
 (** The Keepers whose balance, equipment or account revision the events
     change: exactly the Keepers whose account revision reads each event. *)

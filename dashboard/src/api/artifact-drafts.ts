@@ -1,7 +1,8 @@
 /**
  * Typed HTTP client & strict decoders for shared Markdown artifact block drafts
  * (`POST /api/v1/artifact-drafts`, `GET /api/v1/artifact-drafts/:id`,
- * `POST /api/v1/artifact-drafts/:id/{saves,discussion,publications}`).
+ * `POST /api/v1/artifact-drafts/:id/{saves,discussion,publications,exports}`,
+ * `POST /api/v1/artifact-drafts/imports`).
  *
  * Zero Yjs / zero browser Office bundle bloat.
  */
@@ -9,6 +10,13 @@
 import type { ObserverFrame } from '../core/observer'
 import { apiGet, apiMutate, type ApiError } from '../core/transport'
 import { err, ok, type Result } from '../lib/result'
+import {
+  DOCUMENT_RENDERER_SETUP_COMMAND,
+  decodeAttachmentRef,
+  parseDocumentFormat,
+  type AttachmentRef,
+  type DocumentFormat,
+} from './attachments'
 
 export interface DraftTarget {
   readonly artifact_id: string
@@ -176,6 +184,32 @@ export interface DraftThread {
   readonly answers: readonly DraftAnswer[]
 }
 
+export const DRAFT_EXPORT_FORMATS = ['docx', 'pptx', 'pdf', 'xlsx', 'hwpx'] as const
+export type DraftExportFormat = (typeof DRAFT_EXPORT_FORMATS)[number]
+
+export interface DraftExportReceipt {
+  readonly format: DraftExportFormat
+  readonly attachment: string
+  readonly draft_revision: number
+  readonly actor: string
+  readonly at: string
+}
+
+export interface PublishedArtifactSummary {
+  readonly id: string
+  readonly revision: number
+  readonly title: string
+  readonly summary: string
+  readonly format: 'markdown' | 'html'
+  readonly author: string
+  readonly created_at: string
+  readonly sha256: string
+  readonly bytes: number | null
+  readonly task_id: string | null
+  readonly goal_id: string | null
+  readonly url: string | null
+}
+
 export interface DraftFullView {
   readonly mode: 'full'
   readonly target: DraftTarget
@@ -185,6 +219,7 @@ export interface DraftFullView {
   readonly blocks: readonly DraftBlock[]
   readonly content: string
   readonly threads: readonly DraftThread[]
+  readonly exports?: readonly DraftExportReceipt[]
   readonly next_request_id: string
 }
 
@@ -199,8 +234,40 @@ export interface DraftDeltaView {
   readonly deleted_blocks: readonly string[]
   readonly block_order: readonly string[]
   readonly threads: readonly DraftThread[]
+  readonly exports?: readonly DraftExportReceipt[]
   readonly next_request_id: string
 }
+
+export type DraftExportResult =
+  | {
+      readonly status: 'exported'
+      readonly format: DraftExportFormat
+      readonly draft_revision: number
+      readonly attachment: AttachmentRef
+      readonly export: DraftExportReceipt
+      readonly exports: readonly DraftExportReceipt[]
+    }
+  | { readonly status: 'no_table'; readonly message: string }
+  | { readonly status: 'unsupported_hwpx_export'; readonly message: string }
+  | { readonly status: 'document_refused'; readonly message: string }
+  | { readonly status: 'image_missing'; readonly message: string; readonly setup_command: string }
+  | { readonly status: 'renderer_unavailable'; readonly message: string }
+  | { readonly status: 'draft_generation_changed'; readonly target: DraftTarget | null; readonly message: string }
+
+export type DraftImportResult =
+  | {
+      readonly status: 'imported'
+      readonly source_attachment_id: string
+      readonly source_format: DocumentFormat
+      readonly artifact: PublishedArtifactSummary
+      readonly draft: DraftFullView
+    }
+  | { readonly status: 'attachment_not_found'; readonly message: string }
+  | { readonly status: 'unsupported_import_format'; readonly message: string }
+  | { readonly status: 'empty_document'; readonly message: string }
+  | { readonly status: 'document_refused'; readonly message: string }
+  | { readonly status: 'image_missing'; readonly message: string; readonly setup_command: string }
+  | { readonly status: 'renderer_unavailable'; readonly message: string }
 
 export type DraftReadView = DraftFullView | DraftDeltaView
 
@@ -868,6 +935,70 @@ function decodeThread(raw: unknown): DraftThread | null {
   }
 }
 
+export function parseDraftExportFormat(raw: unknown): DraftExportFormat | null {
+  if (typeof raw !== 'string') return null
+  const normalized = raw.trim().toLowerCase()
+  for (const fmt of DRAFT_EXPORT_FORMATS) {
+    if (fmt === normalized) return fmt
+  }
+  return null
+}
+
+export function decodeDraftExportReceipt(raw: unknown): DraftExportReceipt | null {
+  if (!isRec(raw)) return null
+  const format = parseDraftExportFormat(raw.format)
+  const attachment = asStr(raw.attachment)?.trim() ?? ''
+  const draft_revision = asInt(raw.draft_revision)
+  const actor = asStr(raw.actor)?.trim() ?? ''
+  const at = asStr(raw.at)?.trim() ?? ''
+  if (!format || !attachment || draft_revision === null || draft_revision < 0 || !actor || !at) {
+    return null
+  }
+  return { format, attachment, draft_revision, actor, at }
+}
+
+function decodeDraftExportReceiptList(raw: unknown, allowOmitted: boolean): readonly DraftExportReceipt[] | null {
+  if (raw === undefined) return allowOmitted ? [] : null
+  if (!Array.isArray(raw)) return null
+  const out: DraftExportReceipt[] = []
+  for (const item of raw) {
+    const dec = decodeDraftExportReceipt(item)
+    if (!dec) return null
+    out.push(dec)
+  }
+  return out
+}
+
+export function decodePublishedArtifactSummary(raw: unknown): PublishedArtifactSummary | null {
+  if (!isRec(raw)) return null
+  const id = asStr(raw.id)?.trim() ?? ''
+  const title = asStr(raw.title)?.trim() ?? ''
+  const revision = asInt(raw.revision)
+  if (!id || !title || revision === null || revision < 1) return null
+  if (raw.format !== 'markdown' && raw.format !== 'html') return null
+  const bodyObj = isRec(raw.body) ? raw.body : null
+  const blobObj = bodyObj && isRec(bodyObj._blob) ? bodyObj._blob : bodyObj
+  const sha256 = (blobObj ? asStr(blobObj.sha256)?.trim() : null) || asStr(raw.sha256)?.trim() || ''
+  const bytes = blobObj ? asInt(blobObj.bytes) : asInt(raw.bytes)
+  const taskId = asStr(raw.task_id)?.trim() || null
+  const goalId = asStr(raw.goal_id)?.trim() || null
+  const url = asStr(raw.url)?.trim() || null
+  return {
+    id,
+    revision,
+    title,
+    summary: asStr(raw.summary) ?? '',
+    format: raw.format,
+    author: asStr(raw.author) ?? 'unknown',
+    created_at: asStr(raw.created_at) ?? '',
+    sha256,
+    bytes,
+    task_id: taskId,
+    goal_id: goalId,
+    url,
+  }
+}
+
 export function decodeDraftReadView(raw: unknown): DraftReadView | null {
   if (!isRec(raw)) return null
   const target = decodeTarget(raw.target)
@@ -885,6 +1016,9 @@ export function decodeDraftReadView(raw: unknown): DraftReadView | null {
       threads.push(dec)
     }
   }
+
+  const exports = decodeDraftExportReceiptList(raw.exports, true)
+  if (!exports) return null
 
   if (raw.mode === 'delta') {
     const from_rev = asInt(raw.from_rev)
@@ -910,6 +1044,7 @@ export function decodeDraftReadView(raw: unknown): DraftReadView | null {
       deleted_blocks,
       block_order,
       threads,
+      exports,
       next_request_id,
     }
   }
@@ -931,6 +1066,7 @@ export function decodeDraftReadView(raw: unknown): DraftReadView | null {
     blocks,
     content,
     threads,
+    exports,
     next_request_id,
   }
 }
@@ -1088,6 +1224,7 @@ export function applyDraftDelta(current: DraftFullView, delta: DraftDeltaView): 
     blocks: ordered,
     content: ordered.map((b) => renderDraftBlockToMarkdown(b.body)).join('\n\n'),
     threads: delta.threads,
+    exports: delta.exports ?? current.exports ?? [],
     next_request_id: delta.next_request_id,
   }
 }
@@ -1285,4 +1422,198 @@ export async function publishArtifactDraft(
   }
   if (!res.ok) return res
   return ok({ status: 'error', message: '아티팩트 발행 응답을 해석할 수 없습니다.' })
+}
+
+function extractStructuredErrorDetails(error: ApiError): {
+  readonly code: string | null
+  readonly message: string | null
+  readonly setupCommand: string | null
+  readonly target: DraftTarget | null
+} {
+  const body = isRec(error.body) ? error.body : null
+  const nested = body && isRec(body.error) ? body.error : null
+  const code =
+    (nested ? asStr(nested.code) : null)
+    ?? (body ? asStr(body.code) : null)
+    ?? error.code
+  const message =
+    (nested ? asStr(nested.message) : null)
+    ?? (body ? asStr(body.error) : null)
+    ?? (body ? asStr(body.message) : null)
+    ?? (error.message || null)
+  const setupCommand =
+    (nested ? asStr(nested.setup_command) : null)
+    ?? (body ? asStr(body.setup_command) : null)
+  const target =
+    (nested ? decodeTarget(nested.target) : null)
+    ?? (body ? decodeTarget(body.target) : null)
+  return { code, message, setupCommand, target }
+}
+
+export function decodeDraftExportSuccess(raw: unknown): Extract<DraftExportResult, { readonly status: 'exported' }> | null {
+  if (!isRec(raw) || raw.status !== 'exported') return null
+  const format = parseDraftExportFormat(raw.format)
+  const draft_revision = asInt(raw.draft_revision)
+  const attachment = decodeAttachmentRef(raw.attachment)
+  const receipt = decodeDraftExportReceipt(raw.export)
+  const exports = decodeDraftExportReceiptList(raw.exports, false)
+  if (!format || draft_revision === null || draft_revision < 0 || !attachment || !receipt || !exports) {
+    return null
+  }
+  return {
+    status: 'exported',
+    format,
+    draft_revision,
+    attachment,
+    export: receipt,
+    exports,
+  }
+}
+
+export async function exportArtifactDraft(
+  artifactId: string,
+  payload: {
+    readonly target: DraftTarget
+    readonly format: DraftExportFormat
+    readonly draft_revision: number
+  },
+  opts?: { readonly signal?: AbortSignal; readonly fetchImpl?: typeof fetch },
+): Promise<Result<DraftExportResult, ApiError>> {
+  const res = await apiMutate<unknown>(
+    'POST',
+    `/api/v1/artifact-drafts/${encodeURIComponent(artifactId)}/exports`,
+    payload,
+    { signal: opts?.signal, fetchImpl: opts?.fetchImpl },
+  )
+  if (!res.ok) {
+    const details = extractStructuredErrorDetails(res.error)
+    switch (details.code) {
+      case 'no_table':
+        return ok({
+          status: 'no_table',
+          message: details.message ?? 'XLSX로 내보내려면 문서에 표(Table) 블록이 1개 이상 필요합니다.',
+        })
+      case 'unsupported_hwpx_export':
+        return ok({
+          status: 'unsupported_hwpx_export',
+          message: details.message ?? '현재 문서는 HWPX 내보내기를 지원하지 않습니다.',
+        })
+      case 'document_refused':
+        return ok({
+          status: 'document_refused',
+          message: details.message ?? '문서 변환기가 내보내기를 거부했습니다.',
+        })
+      case 'image_missing':
+        return ok({
+          status: 'image_missing',
+          message: details.message ?? '문서 변환기가 설치되지 않았습니다.',
+          setup_command: details.setupCommand || DOCUMENT_RENDERER_SETUP_COMMAND,
+        })
+      case 'renderer_unavailable':
+        return ok({
+          status: 'renderer_unavailable',
+          message: details.message ?? '문서 변환기를 사용할 수 없습니다.',
+        })
+      case 'draft_generation_changed':
+        return ok({
+          status: 'draft_generation_changed',
+          target: details.target,
+          message: details.message ?? '초안 세대가 변경되었습니다. 최신 초안을 다시 불러옵니다.',
+        })
+      default:
+        return res
+    }
+  }
+  const decoded = decodeDraftExportSuccess(res.value)
+  if (!decoded) {
+    return err(decodeError('문서 내보내기 응답을 해석할 수 없습니다.'))
+  }
+  return ok(decoded)
+}
+
+export function decodeDraftImportSuccess(raw: unknown): Extract<DraftImportResult, { readonly status: 'imported' }> | null {
+  if (!isRec(raw) || raw.status !== 'imported') return null
+  const source_attachment_id = asStr(raw.source_attachment_id)?.trim() ?? ''
+  const source_format = parseDocumentFormat(raw.source_format)
+  const artifact = decodePublishedArtifactSummary(raw.artifact)
+  const draft = decodeDraftReadView(raw.draft)
+  if (!source_attachment_id || !source_format || !artifact || !draft || draft.mode !== 'full') {
+    return null
+  }
+  return {
+    status: 'imported',
+    source_attachment_id,
+    source_format,
+    artifact,
+    draft,
+  }
+}
+
+export async function importDocumentToArtifactDraft(
+  payload: {
+    readonly attachment_id: string
+    readonly title?: string
+    readonly summary?: string
+    readonly task_id?: string
+    readonly goal_id?: string
+  },
+  opts?: { readonly signal?: AbortSignal; readonly fetchImpl?: typeof fetch },
+): Promise<Result<DraftImportResult, ApiError>> {
+  const body: Record<string, string> = {
+    attachment_id: payload.attachment_id.trim(),
+  }
+  if (payload.title?.trim()) body.title = payload.title.trim()
+  if (payload.summary?.trim()) body.summary = payload.summary.trim()
+  if (payload.task_id?.trim()) body.task_id = payload.task_id.trim()
+  if (payload.goal_id?.trim()) body.goal_id = payload.goal_id.trim()
+
+  const res = await apiMutate<unknown>(
+    'POST',
+    '/api/v1/artifact-drafts/imports',
+    body,
+    { signal: opts?.signal, fetchImpl: opts?.fetchImpl },
+  )
+  if (!res.ok) {
+    const details = extractStructuredErrorDetails(res.error)
+    switch (details.code) {
+      case 'attachment_not_found':
+        return ok({
+          status: 'attachment_not_found',
+          message: details.message ?? '첨부 파일을 찾을 수 없습니다.',
+        })
+      case 'unsupported_import_format':
+        return ok({
+          status: 'unsupported_import_format',
+          message: details.message ?? '초안으로 가져올 수 없는 문서 형식입니다.',
+        })
+      case 'empty_document':
+        return ok({
+          status: 'empty_document',
+          message: details.message ?? '문서에서 추출된 텍스트가 없어 초안을 만들 수 없습니다.',
+        })
+      case 'document_refused':
+        return ok({
+          status: 'document_refused',
+          message: details.message ?? '문서 변환기가 이 문서를 처리하지 못했습니다.',
+        })
+      case 'image_missing':
+        return ok({
+          status: 'image_missing',
+          message: details.message ?? '문서 변환기가 설치되지 않았습니다.',
+          setup_command: details.setupCommand || DOCUMENT_RENDERER_SETUP_COMMAND,
+        })
+      case 'renderer_unavailable':
+        return ok({
+          status: 'renderer_unavailable',
+          message: details.message ?? '문서 변환기를 사용할 수 없습니다.',
+        })
+      default:
+        return res
+    }
+  }
+  const decoded = decodeDraftImportSuccess(res.value)
+  if (!decoded) {
+    return err(decodeError('문서 가져오기 응답을 해석할 수 없습니다.'))
+  }
+  return ok(decoded)
 }

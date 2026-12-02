@@ -49,6 +49,11 @@ endpoint can accept the next connection. The harness writes each run to a new
 directory. Keep the runtime's own lifecycle output with the Keeper receipt
 when verifying a snapshot or restore.
 
+For a deliberately small disposable guest, set
+`MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB` to the disk reserve needed for
+that run. The harness forwards this existing MASC setting to its isolated
+server.
+
 ## Gondolin on macOS or Linux
 
 Install `@earendil-works/gondolin@0.14.0` in a dedicated Node package
@@ -96,9 +101,9 @@ The [Pi example](https://github.com/TencentCloud/CubeSandbox/tree/v0.8.0/example
 sets up the agent against CubeSandbox's E2B API and reconnects to the same
 sandbox after `pause()`.
 
-Set `E2B_API_URL` and `E2B_API_KEY` for the CubeSandbox deployment and use a
-ready Linux template. The lifecycle example checks that the service reports
-one guest as paused while the other advances, then checks the original
+Use E2B SDK 2.67.1 and a ready Linux template. Set `E2B_API_URL` and
+`E2B_API_KEY` for the CubeSandbox deployment. The lifecycle example checks that
+the service reports one guest as paused while the other advances, then checks the original
 guest's file, RAM-resident marker, and boot ID after resume.
 
 ```sh

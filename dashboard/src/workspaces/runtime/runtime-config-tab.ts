@@ -172,14 +172,14 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
   }
 
   return html`
-    <section class="ap-panel flex flex-col gap-2" aria-labelledby="runtime-config-title">
-      <h2 id="runtime-config-title">런타임 추가 · 편집</h2>
+    <section class="flex min-w-0 flex-col gap-2 px-4 py-4 sm:px-6" aria-labelledby="runtime-config-title">
+      <h2 class="text-base font-semibold" id="runtime-config-title">런타임 추가 · 편집</h2>
       <p class="ap-muted">runtime.toml에서 프로바이더와 모델을 선언하고 모델을 프로바이더에 연결합니다.</p>
       <div class="flex flex-wrap items-center gap-2">
-        <button type="button" class="btn-secondary" disabled=${busy !== null} onClick=${() => void load()}>
+        <button type="button" class="btn-ghost" disabled=${busy !== null} onClick=${() => void load()}>
           최신 원문 읽기
         </button>
-        ${base && html`<code>${base.source_path}</code>`}
+        ${base && html`<code class="min-w-0 break-all">${base.source_path}</code>`}
       </div>
       ${busy && html`<p role="status">${{ read: '원문 읽는 중…', preview: '변경 검증 중…', save: '설정 저장 중…' }[busy]}</p>`}
       ${feedback && html`<div role=${feedback.kind === 'error' ? 'alert' : 'status'}>${feedback.lines.map(line => html`<p>${line}</p>`)}</div>`}
@@ -188,7 +188,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
         <section aria-label="원문 변경 비교">
           <p>편집을 시작한 뒤 저장된 변경입니다. 초안에 반영한 뒤 최신 원문을 저장 기준으로 선택하세요.</p>
           <${UnifiedDiffView} diffText=${buildLaneUnifiedDiff(base.source_text, incoming.source_text, incoming.source_path)} />
-          <button type="button" class="btn-secondary" disabled=${busy !== null || incoming.generation !== generation}
+          <button type="button" class="btn-ghost" disabled=${busy !== null || incoming.generation !== generation}
             onClick=${() => adoptSource(incoming)}>최신 원문을 저장 기준으로 사용</button>
         </section>
       `}
@@ -200,7 +200,7 @@ function RuntimeTomlEditor({ epoch }: { epoch: number }) {
             setPreview(null)
           }} />
         <div class="flex flex-wrap gap-2">
-          <button type="button" class="btn-secondary" disabled=${busy !== null || !fresh || !dirty || incoming !== null} onClick=${validate}>변경 미리보기</button>
+          <button type="button" class="btn-ghost" disabled=${busy !== null || !fresh || !dirty || incoming !== null} onClick=${validate}>변경 미리보기</button>
           <button type="button" class="btn-primary" disabled=${busy !== null || !fresh || incoming !== null || !preview?.ok || !preview.can_save} onClick=${save}>런타임 설정 저장</button>
         </div>
       `}

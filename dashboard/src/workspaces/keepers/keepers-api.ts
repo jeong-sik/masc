@@ -45,6 +45,7 @@ import {
   apiMutate,
   type ApiError,
 } from '../../core/transport'
+import { keeperRosterSources } from '../../core/observer'
 import { acquireViewStream } from '../../core/view-stream-slot'
 import { isAdminLockedForSession } from '../../routes/router'
 import {
@@ -482,54 +483,99 @@ export function filterAndSortRoster(
   })
 }
 
-export const KEEPER_ROSTER_OBSERVER_TOPICS: readonly string[] = [
-  'keeper',
-  'keeper_roster_changed',
-  'keeper_row_changed',
-  'keeper_turn_changed',
-  'keeper_turn_complete',
-  'keeper_waiting_inventory_changed',
-  'provider_standing',
-  'keeper_turn',
-  'keeper_lifecycle',
-]
+export type KeeperRosterSource = keyof typeof keeperRosterSources
 
-const KEEPER_ROSTER_KEY = 'keepers:roster'
-const KEEPER_TURNS_KEY = 'keepers:turns'
+export interface KeeperListing {
+  readonly rows: readonly KeeperRosterItem[]
+  readonly observerInstance: string | null
+  readonly hasCandleProjection: boolean
+}
+
+function decodeKeeperListing(raw: unknown): KeeperListing {
+  return {
+    rows: decodeKeeperRoster(raw),
+    observerInstance: isRecord(raw) ? asStr(raw.observer_instance_id) : null,
+    hasCandleProjection: isRecord(raw) && Object.hasOwn(raw, 'candle'),
+  }
+}
+
+export function sameKeeperListingScope(a: KeeperListing, b: KeeperListing): boolean {
+  return a.observerInstance === b.observerInstance && a.hasCandleProjection === b.hasCandleProjection
+}
+
+const rosterPath = '/api/v1/gate/keepers?detailed=true'
 
 function loadKeeperTurns(reason: FetchReason) {
   return resourceCache.fetch<ReadonlyMap<string, TurnListItem>>(
-    KEEPER_TURNS_KEY,
+    keeperRosterSources.turns,
     (signal) => apiGet('/api/v1/keepers/turns', { signal, decode: decodeTurnsList }),
-    { ttlMs: 10_000, topics: ['keeper', 'keeper_turn', 'keeper_lifecycle', 'keeper_turn_changed'], reason },
+    { ttlMs: 10_000, topics: [keeperRosterSources.turns], reason },
   )
 }
 
 export function readKeeperRosterSources() {
   return {
-    roster: resourceCache.observe<readonly KeeperRosterItem[]>(KEEPER_ROSTER_KEY).value,
-    turns: resourceCache.observe<ReadonlyMap<string, TurnListItem>>(KEEPER_TURNS_KEY).value,
+    roster: resourceCache.observe<KeeperListing>(keeperRosterSources.listing).value,
+    turns: resourceCache.observe<ReadonlyMap<string, TurnListItem>>(keeperRosterSources.turns).value,
   }
+}
+
+export function keeperRowName(data: unknown): string | null {
+  const payload = observerEventPayload(data)
+  return payload ? asStr(payload.name) : null
+}
+
+export type KeeperRosterRead = 'settled' | 'scope_changed'
+
+export async function loadKeeperRosterSource(
+  source: KeeperRosterSource, reason: FetchReason, keeperName: string | null = null,
+): Promise<KeeperRosterRead> {
+  if (source === 'turns') {
+    await loadKeeperTurns(reason)
+    return 'settled'
+  }
+  const key = keeperRosterSources.listing
+  const previous = resourceCache.peek<KeeperListing>(key)
+  const epoch = currentSessionEpoch()
+  let scopeRefusal: ApiError | null = null
+  const observed = await resourceCache.fetch<KeeperListing>(key, async (signal) => {
+    if (keeperName && previous?.kind === 'value' && previous.data.observerInstance && !previous.refreshError) {
+      const index = previous.data.rows.findIndex(row => row.name === keeperName)
+      if (index >= 0) {
+        const result = await apiGet(rosterPath + '&name=' + encodeURIComponent(keeperName), { signal, decode: decodeKeeperListing })
+        if (!result.ok && result.error.kind !== 'not_found') return result
+        if (result.ok) {
+          const next = result.value
+          if (!sameKeeperListingScope(previous.data, next)) {
+            // A retryable full-read failure must not retain another workspace
+            // or an earlier operator's Candle projection.
+            scopeRefusal = { kind: 'conflict_cas', status: null, code: 'keeper_listing_scope_changed',
+              message: 'Keeper 목록 조회 범위가 변경되었습니다.', retryable: false }
+            return err(scopeRefusal)
+          }
+          if (next.rows.length === 1 && next.rows[0]?.name === keeperName) {
+            const rows = [...previous.data.rows]
+            rows[index] = next.rows[0]
+            return ok({ ...next, rows })
+          }
+        }
+      }
+    }
+    // The complete endpoint owns membership, order and truncation. A
+    // disappeared or previously unlisted name must reconcile there.
+    const path = reason === 'sse' || reason === 'manual' ? rosterPath + '&fresh=true' : rosterPath
+    return apiGet(path, { signal, decode: decodeKeeperListing })
+  }, { ttlMs: 10_000, topics: [key, 'keeper_row_changed'], reason, retainOnRetryableError: true })
+  return observed.kind === 'failed' && observed.error === scopeRefusal && isEpochCurrent(epoch)
+    ? 'scope_changed' : 'settled'
 }
 
 export async function loadKeeperRoster(reason: FetchReason = 'mount'): Promise<void> {
   if (reason === 'sse') {
-    resourceCache.invalidateKey(KEEPER_ROSTER_KEY)
-    resourceCache.invalidateKey(KEEPER_TURNS_KEY)
+    resourceCache.invalidateKey(keeperRosterSources.listing)
+    resourceCache.invalidateKey(keeperRosterSources.turns)
   }
-  await Promise.all([
-    resourceCache.fetch<readonly KeeperRosterItem[]>(
-      KEEPER_ROSTER_KEY,
-      (signal) => apiGet('/api/v1/gate/keepers?detailed=true', { signal, decode: decodeKeeperRoster }),
-      {
-        ttlMs: 10_000,
-        topics: ['keeper', 'keeper_turn', 'keeper_lifecycle', 'keeper_row_changed', 'keeper_roster_changed'],
-        reason,
-        retainOnRetryableError: true,
-      },
-    ),
-    loadKeeperTurns(reason),
-  ])
+  await Promise.all([loadKeeperRosterSource('listing', reason), loadKeeperRosterSource('turns', reason)])
 }
 
 export async function fetchKeeperControlToken(keeperName: string): Promise<string | null> {

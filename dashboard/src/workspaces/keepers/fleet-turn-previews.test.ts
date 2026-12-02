@@ -12,7 +12,7 @@ import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import type { ReceivedTurnPreview } from './chat-turn-progress'
 import { NO_FLEET_TURN_PREVIEWS, retainFleetTurnPreview, withObservedTurn } from './fleet-turn-previews'
 import { KeepersWorkspace } from './index'
-import { KEEPER_ROSTER_OBSERVER_TOPICS, parseKeeperTurnPreviewEvent } from './keepers-api'
+import { parseKeeperTurnPreviewEvent } from './keepers-api'
 import type { KeeperActiveTurn, KeeperActiveTurnPreview, KeeperRosterItem } from './types'
 
 const preview = (revision: number | null, statusText = `at ${revision}`): KeeperActiveTurnPreview => ({
@@ -243,7 +243,6 @@ describe('the Keepers workspace between two reads of the turns', () => {
     expect(rosterLine('beta-two')).toBe('추론 중')
 
     // A preview is not a reason to read the turns again: it is the news itself.
-    expect(KEEPER_ROSTER_OBSERVER_TOPICS).not.toContain('keeper_turn_preview_changed')
     expect(turnsRead).toBe(readsBefore)
 
     // Another session starts from the snapshot: what this one heard is not shown to it.

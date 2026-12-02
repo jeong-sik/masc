@@ -596,7 +596,9 @@ let keeper_list_max_limit = 200
     it is not listed; that read never uses the list cache and is not cut by
     [limit]. A [name] that is not one Keeper name answers 400. *)
 let handle_gate_keepers ~sw ~clock state request reqd =
-  let config = Mcp_server.workspace_config state in
+  let scope = Mcp_server.workspace_scope state in
+  let config = scope.config in
+  let instance = Server_observer_scope.instance_id scope in
   let expected_fields =
     Uri.query (Uri.of_string request.Httpun.Request.target)
     |> List.concat_map (fun (key, values) ->
@@ -664,16 +666,20 @@ let handle_gate_keepers ~sw ~clock state request reqd =
       (authorize_token_bound_permission_request ~base_path:config.base_path
          ~permission:Masc_domain.CanAdmin request)
   in
-  let project =
-    if is_admin then Dashboard_projection_cache.with_current_gate_keeper_observations ~config
-    else Fun.id
+  let project roster =
+    let roster = if is_admin then
+        Dashboard_projection_cache.with_current_gate_keeper_observations ~config roster
+      else roster in
+    match roster with
+    | `Assoc fields -> `Assoc (("observer_instance_id", `String instance) :: fields)
+    | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as other -> other
   in
   if fresh || Option.is_some named then
     respond_keeper_tool_json ~config ~project
       ~sw ~clock state request reqd
       ~tool_name:"masc_keeper_list" ~args
   else
-    let key = config.base_path, limit, detailed, is_admin in
+    let key = instance, limit, detailed, is_admin in
     let now = Time_compat.now () in
     let stamp_before = current_gate_keepers_stamp ~config in
     let hit =

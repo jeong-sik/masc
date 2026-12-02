@@ -38,6 +38,8 @@ let subject_body = function
   | Subject.Pat id -> id_object "pat" (Pat_id.to_string id)
   | Subject.Service_credential id ->
     id_object "service_credential" (Service_credential_id.to_string id)
+  | Subject.Player_credential id ->
+    id_object "player_credential" (Player_credential_id.to_string id)
   | Subject.Invite id -> id_object "invite" (Invite_id.to_string id)
   | Subject.Registration id -> id_object "registration" (Registration_id.to_string id)
   | Subject.Policy id -> id_object "policy" (Policy_id.to_string id)
@@ -120,6 +122,8 @@ let subject_of_body body =
   | Some ("pat", members) -> id_of Pat_id.of_string (fun id -> Subject.Pat id) members
   | Some ("service_credential", members) ->
     id_of Service_credential_id.of_string (fun id -> Subject.Service_credential id) members
+  | Some ("player_credential", members) ->
+    id_of Player_credential_id.of_string (fun id -> Subject.Player_credential id) members
   | Some ("invite", members) -> id_of Invite_id.of_string (fun id -> Subject.Invite id) members
   | Some ("registration", members) ->
     id_of Registration_id.of_string (fun id -> Subject.Registration id) members

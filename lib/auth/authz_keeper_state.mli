@@ -10,9 +10,9 @@
     {b Who may write.} An active human principal makes a Keeper for
     themselves, and gives it a Runtime they own. An Admin makes none for
     another person, gives no Runtime to the Keeper of another person, and
-    gives their own Keeper no Runtime of another person. Only the local
-    operator can register an operator Keeper engine name. A service and the
-    system authors write no Keeper records.
+    gives their own Keeper no Runtime of another person. The local operator
+    or an active human Admin can register an operator Keeper engine name (D3).
+    A service and the system authors write no Keeper records.
 
     {b One name per person.} A Keeper is named by its owner and its id (user
     decision 2026-11-12, issue #51073). Two persons may each make a Keeper of
@@ -65,6 +65,9 @@ val owned_by : t -> Authz_types.User_id.t -> (Authz_types.Keeper_id.t * keeper) 
 (** All person-owned Keepers, in the order of [(owner, keeper_id)]. *)
 val all : t -> (Authz_types.User_id.t * Authz_types.Keeper_id.t * keeper) list
 
+(** All registered operator Keeper engine names, in ascending order. *)
+val operator_engine_names : t -> Authz_types.Engine_name.t list
+
 type refusal =
   | Already_made of Authz_types.Keeper_id.t  (** Its owner made it before. *)
   | Engine_name_already_used of Authz_types.Engine_name.t
@@ -97,12 +100,14 @@ type refusal =
 val refusal_to_string : refusal -> string
 
 (** What one Keeper record does to the Keepers. [is_active] says whether a
-    human principal is there and active, and [runtime_owner] who owns a
+    human principal is there and active, [is_admin] whether a human principal
+    has an active Admin assignment in force, and [runtime_owner] who owns a
     Runtime, if it was made. *)
 val apply
   :  t
   -> author:Authz_records.Author.t
   -> is_active:(Authz_types.User_id.t -> bool)
+  -> is_admin:(Authz_types.User_id.t -> bool)
   -> runtime_owner:(Authz_types.Runtime_id.t -> Authz_types.User_id.t option)
   -> Authz_keeper_event.t
   -> (t, refusal) result

@@ -62,6 +62,14 @@ let all t =
   |> List.map (fun ((owner, keeper_id), keeper) -> owner, keeper_id, keeper)
 ;;
 
+let operator_engine_names t =
+  Engine_name_map.bindings t.by_engine_name
+  |> List.filter_map (fun (name, owner) ->
+    match owner with
+    | Operator -> Some name
+    | Person _ -> None)
+;;
+
 type refusal =
   | Already_made of Keeper_id.t
   | Engine_name_already_used of Engine_name.t
@@ -171,14 +179,23 @@ let assign t ~author ~is_active ~runtime_owner ~keeper_id ~runtime_id =
 ;;
 
 (* The author is matched before the event, so a branch says what each author
-   may write. *)
-let apply t ~(author : Author.t) ~is_active ~runtime_owner (event : E.t) =
+   may write. Both the local operator and an active human Admin may commit
+   [Operator_registered] (D3). *)
+let apply t ~(author : Author.t) ~is_active ~is_admin ~runtime_owner (event : E.t) =
   match author, event with
   | Author.Local_operator, E.Operator_registered engine_name ->
     if Engine_name_map.mem engine_name t.by_engine_name
     then Error (Engine_name_already_used engine_name)
     else Ok { t with by_engine_name = Engine_name_map.add engine_name Operator t.by_engine_name }
-  | ( (Author.Authenticated _ | Author.System_cron | Author.System_maintenance)
+  | Author.Authenticated (Principal.Human id), E.Operator_registered engine_name ->
+    if not (is_active id)
+    then Error (User_not_active id)
+    else if not (is_admin id)
+    then Error (Not_a_keeper_author author)
+    else if Engine_name_map.mem engine_name t.by_engine_name
+    then Error (Engine_name_already_used engine_name)
+    else Ok { t with by_engine_name = Engine_name_map.add engine_name Operator t.by_engine_name }
+  | ( (Author.Authenticated (Principal.Service _) | Author.System_cron | Author.System_maintenance)
     , E.Operator_registered _ ) -> Error (Not_a_keeper_author author)
   | ( Author.Authenticated (Principal.Human id)
     , E.Made { keeper_id; user_id; engine_name; policy_id; turn_scope } ) ->

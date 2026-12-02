@@ -12,6 +12,9 @@ let ( let* ) = Result.bind
 let name_hex_length = 16
 let name_prefix = "authz-install-"
 let name_suffix = ".json"
+let store_dir_name = "authz-stores"
+let store_name_prefix = "authz-hw-"
+let store_name_suffix = ".jsonl"
 let base_path_member = "base_path"
 let external_store_member = "external_store"
 let directory_mode = 0o700
@@ -48,11 +51,19 @@ let locate_error_to_string = function
       config_dir
 ;;
 
-let file_name canonical_base_path =
+let base_path_short_hex canonical_base_path =
   let hex =
     Agent_core_sha256.to_hex (Agent_core_sha256.digest_string canonical_base_path)
   in
-  name_prefix ^ String.sub hex 0 name_hex_length ^ name_suffix
+  String.sub hex 0 name_hex_length
+;;
+
+let file_name canonical_base_path =
+  name_prefix ^ base_path_short_hex canonical_base_path ^ name_suffix
+;;
+
+let default_store_name canonical_base_path =
+  store_name_prefix ^ base_path_short_hex canonical_base_path ^ store_name_suffix
 ;;
 
 let locate ~config_dir ~base_path =
@@ -122,6 +133,16 @@ module Store_path = struct
 
   let equal = String.equal
 end
+
+let default_external_store_path t =
+  let normalized_config_dir = Fs_compat.realpath_lenient t.config_dir in
+  let path =
+    Filename.concat
+      (Filename.concat normalized_config_dir store_dir_name)
+      (default_store_name t.canonical_base_path)
+  in
+  Store_path.of_string path
+;;
 
 type corruption =
   | Not_json

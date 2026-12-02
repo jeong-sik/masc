@@ -123,6 +123,14 @@ module Store_path : sig
   val equal : t -> t -> bool
 end
 
+(** The default external store path for this installation:
+    [<config dir>/authz-stores/authz-hw-<16 hex>.jsonl], where [<16 hex>] is
+    the SHA-256 prefix of the canonical base path. [Authz_bootstrap.prepare]
+    validates that the path lies strictly outside [base_path] (so a workspace
+    whose [base_path] contains [config_dir], such as [$HOME], fails closed with
+    [Inside_base_path]). *)
+val default_external_store_path : t -> (Store_path.t, Store_path.problem) result
+
 type corruption =
   | Not_json
   | Wrong_members

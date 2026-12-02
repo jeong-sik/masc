@@ -80,6 +80,14 @@ val is_admin : t -> Authz_types.User_id.t -> bool
     the role, where {!is_admin} is the role that acts. *)
 val has_admin_assignment : t -> Authz_types.User_id.t -> bool
 
+(** Whether the principal is [Active] and was admitted with the [Player] role
+    (D2). A disabled Player does not act. *)
+val is_player : t -> Authz_types.User_id.t -> bool
+
+(** Whether the principal holds the [Player] role, active or not. Disjoint from
+    {!has_admin_assignment}. *)
+val has_player_assignment : t -> Authz_types.User_id.t -> bool
+
 (** The Admin who wrote the grant ({!grant_admin}) of the assignment in force.
     [None] for an assignment an Admin invitation made, and for no assignment.
     The granter stands behind the principal as the approver of its join does
@@ -172,6 +180,8 @@ type grant_refusal =
       (** The store gave up a revocation of the principal (design 8.3): it does
           not act, and a grant would raise what the store holds lowered. *)
   | Grantee_disabled of Authz_types.User_id.t
+  | Grantee_is_player of Authz_types.User_id.t
+      (** An external guest Player cannot be granted an Admin assignment (D2). *)
   | Already_an_admin of Authz_types.User_id.t
       (** An assignment is in force already, the principal's own included. *)
 

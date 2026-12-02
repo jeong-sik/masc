@@ -33,6 +33,7 @@ let subjects =
   ; Subject.Session (get (Session_id.of_string "session-1"))
   ; Subject.Pat (get (Pat_id.of_string "pat-1"))
   ; Subject.Service_credential (get (Service_credential_id.of_string "cred-1"))
+  ; Subject.Player_credential (get (Player_credential_id.of_string "player-cred-1"))
   ; invite
   ; Subject.Registration (get (Registration_id.of_string "registration-1"))
   ; Subject.Policy (get (Policy_id.of_string "policy-1"))

@@ -47,6 +47,52 @@ module Policy_id = Authz_id.Make ()
 module Session_id = Authz_id.Make ()
 module Pat_id = Authz_id.Make ()
 module Service_credential_id = Authz_id.Make ()
+module Player_credential_id = Authz_id.Make ()
+
+module Player_name = struct
+  module Id = Authz_id.Make ()
+  include Id
+
+  let max_length = 64
+
+  let is_first_byte = function
+    | 'a' .. 'z' | '0' .. '9' -> true
+    | _ -> false
+  ;;
+
+  let is_rest_byte = function
+    | 'a' .. 'z' | '0' .. '9' | '_' | '-' -> true
+    | _ -> false
+  ;;
+
+  let first_invalid_byte s =
+    let len = String.length s in
+    if len = 0
+    then None
+    else if not (is_first_byte s.[0])
+    then Some 0
+    else (
+      let rec scan index =
+        if index >= len
+        then None
+        else if is_rest_byte s.[index]
+        then scan (index + 1)
+        else Some index
+      in
+      scan 1)
+  ;;
+
+  let of_string s =
+    if String.equal s ""
+    then Error Authz_id.Empty
+    else if String.length s > max_length
+    then Error Authz_id.Too_long
+    else (
+      match first_invalid_byte s with
+      | Some index -> Error (Authz_id.Invalid_byte { index })
+      | None -> Id.of_string s)
+  ;;
+end
 module Workspace_id = Authz_id.Make ()
 module Invite_id = Authz_id.Make ()
 module Registration_id = Authz_id.Make ()

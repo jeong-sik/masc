@@ -70,7 +70,8 @@ let authorize (trusted : Authz_zone.trusted) ~now_ms tier (request : Auth_gate.r
                Login_routes.Forbidden_403
                "cross-origin observer event streams are forbidden")
         | ( (Auth_gate.Pat (_ : Authz_types.Pat_id.t)
-            | Auth_gate.Service_credential (_ : Authz_types.Service_credential_id.t))
+            | Auth_gate.Service_credential (_ : Authz_types.Service_credential_id.t)
+            | Auth_gate.Player_credential (_ : Authz_types.Player_credential_id.t))
           , ( Authz_browser_request.Same_origin
             | Authz_browser_request.No_origin
             | Authz_browser_request.Other_origin ) ) ->

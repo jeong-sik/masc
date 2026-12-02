@@ -170,3 +170,69 @@ val invite
   -> anonymous_mutations:bool
   -> now_ms:(unit -> int)
   -> (invitation, invite_error) result
+
+(** Result of automatic local-operator bootstrap on a fresh workspace
+    ([No_mode_event + Authz_high_water.Absent]). *)
+type auto_bootstrapped =
+  { workspace_id : Authz_types.Workspace_id.t
+  ; external_store : string
+  ; user_id : Authz_types.User_id.t
+  ; operator_keepers : Authz_types.Engine_name.t list
+  ; key_path : string
+  ; session_path : string
+  }
+
+type auto_bootstrap_step =
+  | Open_zone
+  | Issue_admin_invite
+  | Admit_local_operator
+  | Enroll_operator_keeper of Authz_types.Engine_name.t
+  | Issue_admin_session
+  | Write_local_operator_key
+  | Write_local_operator_session
+
+val auto_bootstrap_step_to_string : auto_bootstrap_step -> string
+
+type auto_bootstrap_error =
+  | Auto_already_active
+  | Auto_turned_off
+  | Auto_refused of string
+  | Auto_default_store_invalid of Authz_install_record.Store_path.problem
+  | Auto_workspace_id_not_built of Authz_id.error
+  | Auto_bootstrap_failed of Authz_bootstrap.error
+  | Auto_bootstrap_partial of
+      { step : auto_bootstrap_step
+      ; detail : string
+      }
+      (** A credential or enrollment step failed. An initial credential write
+          can fail before the mode record has been committed. *)
+
+val auto_bootstrap_error_to_string : auto_bootstrap_error -> string
+
+(** Automatically bootstraps a fresh workspace whose log has [No_mode_event]
+    and whose external store is [Authz_high_water.Absent].
+
+    When [external_store] is [None], uses
+    {!Authz_install_record.default_external_store_path}, which fails closed via
+    {!Authz_bootstrap.prepare} if [base_path] contains [config_dir] (for
+    example, [base_path = $HOME]).
+
+    Enrolls each pre-validated engine name in [operator_keepers] as an
+    [Operator] Keeper (keeping [masc.auth] independent of [masc.keeper]),
+    admits [Authz_external_identity.local_operator] as the initial Admin,
+    issues an initial Admin browser session, and writes [0600]
+    [local-operator.key] and [local-operator.session] under
+    [<base_path>/.masc/auth/]. *)
+val auto_bootstrap
+  :  base_path:string
+  -> config_dir:string option
+  -> external_store:string option
+  -> operator_keepers:Authz_types.Engine_name.t list
+  -> anonymous_mutations:bool
+  -> now_ms:(unit -> int)
+  -> (auto_bootstrapped, auto_bootstrap_error) result
+
+(** Finishes only an interrupted, matching initial enrollment. Ordinary,
+    manually activated and completed installations grant no new credentials. *)
+val resume_initial_operator : booted:Authz_boot_mode_read.multi_account ->
+  now_ms:(unit -> int) -> (unit, string) result

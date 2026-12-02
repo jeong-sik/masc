@@ -296,6 +296,7 @@ let revoke_pat t request reqd =
 let access = Server_route.Self_authenticated Route_access.Browser_session
 let google_callback_path = "/auth/oidc/callback"
 let github_callback_path = "/auth/github/callback"
+let local_login_path = Login_routes.local_login_path
 
 let add_routes ~reads_shared_source t router =
   router
@@ -602,10 +603,43 @@ let person_mcp (t : R.t) ~env ~base_path request reqd =
           respond_mcp reqd (Server_person_mcp.answer installation caller request ~body))))
 ;;
 
+let local_login (t : R.t) ~base_path request reqd =
+  with_authority reqd (fun request_authority ->
+    let is_loopback_peer =
+      Server_request_authority.current_peer_is_loopback ()
+      && Masc_network_defaults.is_loopback_host (Server_request_authority.host request_authority)
+    in
+    if not is_loopback_peer
+    then
+      respond
+        reqd
+        (R.local_login
+           t
+           ~base_path
+           ~is_loopback_peer:false
+           ~origin:(origin_of ~request_authority request)
+           ~content_type:(Http.Request.header request "content-type")
+           ~session_cookie:(session_cookies request)
+           ~body:"")
+    else
+      with_body reqd (fun body ->
+        respond
+          reqd
+          (R.local_login
+             t
+             ~base_path
+             ~is_loopback_peer:true
+             ~origin:(origin_of ~request_authority request)
+             ~content_type:(Http.Request.header request "content-type")
+             ~session_cookie:(session_cookies request)
+             ~body)))
+;;
+
 let add_person_routes t ~env ~base_path router =
   router
   |> Server_route.get Server_route.Always_public "/" (page Auth_preview.home_page t)
   |> Server_route.get Server_route.Always_public Authz_activation.invitation_path (page Auth_preview.invite_page t)
+  |> Server_route.post access local_login_path (local_login t ~base_path)
   |> Server_route.get access whoami_path (whoami t)
   |> Server_route.get access Auth_preview.provider_accounts_path (provider_accounts t ~base_path)
   |> Server_route.get access Server_person_integrations.path (integrations t ~base_path)

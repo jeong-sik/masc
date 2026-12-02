@@ -220,7 +220,8 @@ let answering_failures reqd steps =
    credential I/O or URL projection can observe an untrusted Host or an
    ambiguous/malformed Origin field set. *)
 let admitted ~routes ~client_addr ~request_authority request reqd =
-  Server_request_authority.with_current request_authority (fun () ->
+  let peer_is_loopback = Server_request_authority.is_loopback_sockaddr client_addr in
+  Server_request_authority.with_current ~peer_is_loopback request_authority (fun () ->
     let path = Http.Request.path request in
     let is_mcp_transport = Common.is_mcp_transport_request routes request in
     if try_rate_limit_block ~is_mcp_transport ~path ~client_addr ~request reqd
@@ -241,7 +242,8 @@ let admitted ~routes ~client_addr ~request_authority request reqd =
 (* The whole surface is the table: no agent bucket, no MCP check, no
    workspace precondition, and no arm outside the router. *)
 let admitted_to_table ~table ~client_addr ~request_authority request reqd =
-  Server_request_authority.with_current request_authority (fun () ->
+  let peer_is_loopback = Server_request_authority.is_loopback_sockaddr client_addr in
+  Server_request_authority.with_current ~peer_is_loopback request_authority (fun () ->
     let path = Http.Request.path request in
     if try_client_rate_limit_block ~exempt:(is_rate_limit_exempt path) ~client_addr reqd
     then ()

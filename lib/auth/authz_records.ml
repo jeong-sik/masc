@@ -81,6 +81,7 @@ module Subject = struct
     | Session of Session_id.t
     | Pat of Pat_id.t
     | Service_credential of Service_credential_id.t
+    | Player_credential of Player_credential_id.t
     | Invite of Invite_id.t
     | Registration of Registration_id.t
     | Policy of Policy_id.t
@@ -98,6 +99,7 @@ module Subject = struct
     | Session x, Session y -> Session_id.equal x y
     | Pat x, Pat y -> Pat_id.equal x y
     | Service_credential x, Service_credential y -> Service_credential_id.equal x y
+    | Player_credential x, Player_credential y -> Player_credential_id.equal x y
     | Invite x, Invite y -> Invite_id.equal x y
     | Registration x, Registration y -> Registration_id.equal x y
     | Policy x, Policy y -> Policy_id.equal x y
@@ -110,6 +112,7 @@ module Subject = struct
         | Session _
         | Pat _
         | Service_credential _
+        | Player_credential _
         | Invite _
         | Registration _
         | Policy _
@@ -121,6 +124,7 @@ module Subject = struct
         | Session _
         | Pat _
         | Service_credential _
+        | Player_credential _
         | Invite _
         | Registration _
         | Policy _
@@ -135,6 +139,7 @@ module Subject = struct
     | Session id -> "session:" ^ Session_id.to_string id
     | Pat id -> "pat:" ^ Pat_id.to_string id
     | Service_credential id -> "service_credential:" ^ Service_credential_id.to_string id
+    | Player_credential id -> "player_credential:" ^ Player_credential_id.to_string id
     | Invite id -> "invite:" ^ Invite_id.to_string id
     | Registration id -> "registration:" ^ Registration_id.to_string id
     | Policy id -> "policy:" ^ Policy_id.to_string id

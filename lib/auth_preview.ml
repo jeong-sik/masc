@@ -388,6 +388,8 @@ let binding_json = function
   | Auth_gate.Pat id -> `Assoc [ "kind", `String "pat"; "id", `String (Pat_id.to_string id) ]
   | Auth_gate.Service_credential id ->
     `Assoc [ "kind", `String "service_credential"; "id", `String (Service_credential_id.to_string id) ]
+  | Auth_gate.Player_credential id ->
+    `Assoc [ "kind", `String "player_credential"; "id", `String (Player_credential_id.to_string id) ]
 ;;
 
 let refused reason =

@@ -70,15 +70,18 @@ end
 
 module Pat : S with type id = Authz_types.Pat_id.t
 module Service_credential : S with type id = Authz_types.Service_credential_id.t
+module Player_credential : S with type id = Authz_types.Player_credential_id.t
 
 type reading =
   | Pat_token of Pat.t
   | Service_credential_token of Service_credential.t
+  | Player_credential_token of Player_credential.t
   | Pat_malformed
       (** The text starts with [mpat_], and the rest is not an id, a [.], and
           64 lowercase hex characters. *)
   | Service_credential_malformed  (** The same, for [msvc_]. *)
-  | No_prefix  (** The text starts with neither prefix. *)
+  | Player_credential_malformed  (** The same, for [mplay_]. *)
+  | No_prefix  (** The text starts with none of the prefixes. *)
 
 (** Reads the text of a bearer. *)
 val read : string -> reading

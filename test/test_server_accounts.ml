@@ -1380,7 +1380,11 @@ let test_serves_its_table_alone () =
            (match List.assoc_opt "auth_methods" fields with
             | Some
                 (`Assoc
-                    [ ("google", `Bool false); ("github", `Bool true); ("dev_token", `Bool false) ])
+                    [ ("google", `Bool false)
+                    ; ("github", `Bool true)
+                    ; ("local_operator", `Bool false)
+                    ; ("dev_token", `Bool false)
+                    ])
               -> true
             | _ -> false);
          Alcotest.(check bool)

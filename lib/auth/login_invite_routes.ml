@@ -5,7 +5,7 @@ module R = Login_routes
 module S = Authz_state
 
 let path = "/api/v1/auth/invites"
-let shape = {|The body is {"role": "member"} or {"role": "admin"}.|}
+let shape = {|The body is {"role": "member"}, {"role": "admin"}, or {"role": "player"}.|}
 let refused status text = R.json status [ "error", `String text ]
 
 let role_of_body body =
@@ -67,6 +67,8 @@ let state_status = function
   | S.Pat _
   | S.Service_credential_unreadable _
   | S.Service_credential _
+  | S.Player_credential_unreadable _
+  | S.Player_credential _
   | S.Provider_account_unreadable _
   | S.Provider_account _
   | S.Runtime_unreadable _

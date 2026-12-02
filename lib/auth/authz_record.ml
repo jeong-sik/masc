@@ -32,6 +32,7 @@ module Kind = struct
     | Delegate_policy
     | Principal
     | Internal_service_credential
+    | Player_credential
     | Permission_revocation
     | Trigger_evidence
     | Lease_terminal_evidence
@@ -57,6 +58,7 @@ module Kind = struct
     ; Delegate_policy
     ; Principal
     ; Internal_service_credential
+    ; Player_credential
     ; Permission_revocation
     ; Trigger_evidence
     ; Lease_terminal_evidence
@@ -84,6 +86,7 @@ module Kind = struct
     | Delegate_policy -> "delegate_policy"
     | Principal -> "principal"
     | Internal_service_credential -> "internal_service_credential"
+    | Player_credential -> "player_credential"
     | Permission_revocation -> "permission_revocation"
     | Trigger_evidence -> "trigger_evidence"
     | Lease_terminal_evidence -> "lease_terminal_evidence"
@@ -147,17 +150,18 @@ let writers : Kind.t -> writer list = function
   | Kind.Keeper -> [ Authenticated_principal ]
   | Kind.Trigger_evidence -> [ Cron ]
   | Kind.Lease_terminal_evidence | Kind.Preauthorized_expiry -> [ Maintenance ]
-  | Kind.Local_recovery | Kind.Mode_event | Kind.Internal_service_credential | Kind.Operator_keeper ->
+  | Kind.Local_recovery | Kind.Mode_event | Kind.Internal_service_credential ->
     [ Host_operator ]
+  | Kind.Operator_keeper | Kind.Player_credential ->
+    [ Host_operator; Authenticated_principal ]
   | Kind.Invite -> [ Host_operator; Authenticated_principal ]
   | Kind.Purge -> [ Authenticated_principal; Maintenance ]
   | Kind.Legacy_attribution -> [ Host_operator; Authenticated_principal ]
 ;;
 
-(* A Service principal never writes a legacy attribution record: only the
-   person the bootstrap admission bound claims or retires a Keeper (design
-   10.3). [writers] names kinds of author and cannot tell a Human from a
-   Service, so the one exclusion is a list here. *)
+(* A Service principal never writes a legacy attribution, operator Keeper, or
+   guest Player credential record. [writers] names kinds of author and cannot
+   tell a Human from a Service, so those exclusions are listed here. *)
 let service_author = function
   | Author.Authenticated (Principal.Human _) -> false
   | Author.Authenticated (Principal.Service _) -> true
@@ -166,7 +170,9 @@ let service_author = function
   | Author.System_maintenance -> false
 ;;
 
-let human_only_kinds = [ Kind.Legacy_attribution ]
+let human_only_kinds =
+  [ Kind.Legacy_attribution; Kind.Operator_keeper; Kind.Player_credential ]
+;;
 
 let admits kind author =
   List.mem (writer_of author) (writers kind)

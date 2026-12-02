@@ -97,11 +97,12 @@ let health_auth_methods_field = Server_health_public.auth_methods_field
 let health_server_name = Server_health_public.server_name
 let health_account_mode = Masc_domain.account_mode_label Masc_domain.Multi_account
 
-let health (login : Login_routes.t) (_ : Httpun.Request.t) reqd =
+let health ~base_path (login : Login_routes.t) (_ : Httpun.Request.t) reqd =
   let auth_methods =
     Server_health_public.auth_methods_to_json
       { Server_health_public.google = Option.is_some login.google
       ; github = Option.is_some login.github
+      ; local_operator = Login_routes.local_operator_available login ~base_path
       ; dev_token = false
       }
   in
@@ -185,7 +186,7 @@ let register
   =
   let router =
     router
-    |> Server_route.get Server_route.Always_public Server_health_paths.health (health login)
+    |> Server_route.get Server_route.Always_public Server_health_paths.health (health ~base_path login)
     |> Server_route.get Server_route.Always_public Server_health_paths.liveness liveness
     |> Server_route.get
          Server_route.Always_public

@@ -12,6 +12,7 @@ let get = function
 
 let pat_of text = get (Pat_id.of_string text)
 let credential_of text = get (Service_credential_id.of_string text)
+let player_credential_of text = get (Player_credential_id.of_string text)
 let sha text = Agent_core_sha256.to_hex (Agent_core_sha256.digest_string text)
 let secret = String.make 64 'a'
 let other_secret = String.make 64 'b'
@@ -23,39 +24,64 @@ let pat_token text =
   match T.read text with
   | T.Pat_token token -> token
   | T.Service_credential_token _
+  | T.Player_credential_token _
   | T.Pat_malformed
   | T.Service_credential_malformed
+  | T.Player_credential_malformed
   | T.No_prefix -> Alcotest.failf "%S is not read as a PAT" text
 ;;
 
 let service_token text =
   match T.read text with
   | T.Service_credential_token token -> token
-  | T.Pat_token _ | T.Pat_malformed | T.Service_credential_malformed | T.No_prefix ->
+  | T.Pat_token _
+  | T.Player_credential_token _
+  | T.Pat_malformed
+  | T.Service_credential_malformed
+  | T.Player_credential_malformed
+  | T.No_prefix ->
     Alcotest.failf "%S is not read as a Service credential" text
+;;
+
+let player_token text =
+  match T.read text with
+  | T.Player_credential_token token -> token
+  | T.Pat_token _
+  | T.Service_credential_token _
+  | T.Pat_malformed
+  | T.Service_credential_malformed
+  | T.Player_credential_malformed
+  | T.No_prefix ->
+    Alcotest.failf "%S is not read as a Player credential" text
 ;;
 
 type shape =
   | Is_pat
   | Is_service
+  | Is_player
   | Bad_pat
   | Bad_service
+  | Bad_player
   | Not_prefixed
 
 let shape_of text =
   match T.read text with
   | T.Pat_token _ -> Is_pat
   | T.Service_credential_token _ -> Is_service
+  | T.Player_credential_token _ -> Is_player
   | T.Pat_malformed -> Bad_pat
   | T.Service_credential_malformed -> Bad_service
+  | T.Player_credential_malformed -> Bad_player
   | T.No_prefix -> Not_prefixed
 ;;
 
 let shape_to_string = function
   | Is_pat -> "a PAT"
   | Is_service -> "a Service credential"
+  | Is_player -> "a Player credential"
   | Bad_pat -> "a malformed PAT"
   | Bad_service -> "a malformed Service credential"
+  | Bad_player -> "a malformed Player credential"
   | Not_prefixed -> "no prefix"
 ;;
 
@@ -193,7 +219,27 @@ let malformed_texts () =
     ; "the service prefix alone", "msvc_", Bad_service
     ; "service no dot", "msvc_svc-1" ^ secret, Bad_service
     ; "service secret not hex", "msvc_svc-1." ^ String.make 64 'z', Bad_service
+    ; "the player prefix alone", "mplay_", Bad_player
+    ; "player no dot", "mplay_play-1" ^ secret, Bad_player
+    ; "player secret not hex", "mplay_play-1." ^ String.make 64 'z', Bad_player
     ]
+;;
+
+let a_drawn_player_credential_reads_back () =
+  let id = player_credential_of "player-guest-1" in
+  let token = T.Player_credential.draw id in
+  let text = T.Player_credential.to_string token in
+  Alcotest.(check bool) "prefix" true (String.starts_with ~prefix:"mplay_player-guest-1." text);
+  Alcotest.(check shape) "reads as player" Is_player (shape_of text);
+  let back = player_token text in
+  Alcotest.(check string) "id" "player-guest-1" (Player_credential_id.to_string (T.Player_credential.id back));
+  Alcotest.(check bool)
+    "digest"
+    true
+    (T.Player_credential.Digest.equal
+       (T.Player_credential.secret_digest token)
+       (T.Player_credential.secret_digest back));
+  Alcotest.(check string) "text" text (T.Player_credential.to_string back)
 ;;
 
 let texts_without_a_prefix () =
@@ -225,6 +271,10 @@ let () =
             "a drawn Service credential reads back"
             `Quick
             a_drawn_service_credential_reads_back
+        ; Alcotest.test_case
+            "a drawn Player credential reads back"
+            `Quick
+            a_drawn_player_credential_reads_back
         ; Alcotest.test_case "two draws have two secrets" `Quick two_draws_have_two_secrets
         ; Alcotest.test_case "an id with a dot reads back" `Quick an_id_with_a_dot_reads_back
         ; Alcotest.test_case "the longest id" `Quick the_longest_id

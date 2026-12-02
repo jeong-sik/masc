@@ -98,9 +98,11 @@ let pat zone ~user_id ~id ~scope =
 type credentials =
   { admin_session : string
   ; member_session : string
+  ; player_session : string
   ; admin_pat : string
   ; read_only_pat : string
   ; service : string
+  ; player_credential : string
   }
 
 (* Runs [f] on the snapshot a decision rests on, taken after every credential
@@ -131,6 +133,7 @@ let with_credentials f =
         | Ok zone ->
           let admin_token = String.make 64 'a' in
           let member_token = String.make 64 'b' in
+          let player_token = String.make 64 'c' in
           invite zone Author.Local_operator ~id:"invite-admin" ~token:admin_token E.Admin;
           let admin = join zone ~sub:"111" ~token:admin_token in
           invite
@@ -140,6 +143,13 @@ let with_credentials f =
             ~token:member_token
             E.Member;
           let member = join zone ~sub:"222" ~token:member_token in
+          invite
+            zone
+            (Author.Authenticated (Principal.Human admin))
+            ~id:"invite-player"
+            ~token:player_token
+            E.Player;
+          let player = join zone ~sub:"333" ~token:player_token in
           let read_only =
             { Authorization_scope.all with
               Authorization_scope.allowed_effects = Effect_scope.only (Effect.Set.singleton Effect.Read_state)
@@ -156,12 +166,27 @@ let with_credentials f =
             | Error error ->
               Alcotest.failf "no credential: %s" (Authz_service_credential.error_to_string error)
           in
+          let player_credential =
+            match
+              Authz_player_credential.issue
+                zone
+                ~author:(Author.Authenticated (Principal.Human admin))
+                ~player_name:(get (Player_name.of_string "minsu"))
+                ~expires_at_ms:(start_ms + 3_600_000)
+                ~draw:(drawing [ "play-1" ])
+            with
+            | Ok token -> "Bearer " ^ T.Player_credential.to_string token
+            | Error error ->
+              Alcotest.failf "no player credential: %s" (Authz_player_credential.error_to_string error)
+          in
           let credentials =
             { admin_session = session zone ~user_id:admin ~id:"session-admin"
             ; member_session = session zone ~user_id:member ~id:"session-member"
+            ; player_session = session zone ~user_id:player ~id:"session-player"
             ; admin_pat = pat zone ~user_id:admin ~id:"pat-all" ~scope:Authorization_scope.all
             ; read_only_pat = pat zone ~user_id:admin ~id:"pat-read" ~scope:read_only
             ; service
+            ; player_credential
             }
           in
           match Z.read zone with
@@ -211,7 +236,8 @@ let outcome trusted access request =
       (match binding with
        | G.Session id -> Session_id.to_string id
        | G.Pat id -> Pat_id.to_string id
-       | G.Service_credential id -> Service_credential_id.to_string id)
+       | G.Service_credential id -> Service_credential_id.to_string id
+       | G.Player_credential id -> Player_credential_id.to_string id)
   | Error reason -> refused reason
 ;;
 
@@ -351,6 +377,51 @@ let each_kind_of_route_judges_the_request () =
         , Route_access.Manage_own_keeper
         , request (Bearer c.service)
         , refused (G.Service_owns_no_keeper (get (Service_id.of_string "keeper-runner"))) )
+      (* D2: Player session and Player credential hold ONLY CanPlayMachine. *)
+      ; ( "play machine, Player session"
+        , Route_access.Permission Masc_domain.CanPlayMachine
+        , request (Cookie c.player_session)
+        , "player by session-player" )
+      ; ( "play machine, Player credential"
+        , Route_access.Permission Masc_domain.CanPlayMachine
+        , request (Bearer c.player_credential)
+        , "player by play-1" )
+      ; ( "read, Player session"
+        , Route_access.Read_auth
+        , request (Cookie c.player_session)
+        , refused (G.Permission_denied Masc_domain.CanReadState) )
+      ; ( "read, Player credential"
+        , Route_access.Read_auth
+        , request (Bearer c.player_credential)
+        , refused (G.Permission_denied Masc_domain.CanReadState) )
+      ; ( "admin, Player session"
+        , Route_access.Permission Masc_domain.CanAdmin
+        , request (Cookie c.player_session)
+        , refused (G.Permission_denied Masc_domain.CanAdmin) )
+      ; ( "admin, Player credential"
+        , Route_access.Permission Masc_domain.CanAdmin
+        , request (Bearer c.player_credential)
+        , refused (G.Permission_denied Masc_domain.CanAdmin) )
+      ; ( "add task, Player credential"
+        , add_task
+        , request (Bearer c.player_credential)
+        , refused (G.Permission_denied Masc_domain.CanAddTask) )
+      ; ( "own provider, Player session"
+        , Route_access.Manage_own_provider
+        , request (Cookie c.player_session)
+        , refused G.Player_owns_no_provider )
+      ; ( "own provider, Player credential"
+        , Route_access.Manage_own_provider
+        , request (Bearer c.player_credential)
+        , refused G.Player_owns_no_provider )
+      ; ( "own keeper, Player session"
+        , Route_access.Manage_own_keeper
+        , request (Cookie c.player_session)
+        , refused G.Player_owns_no_keeper )
+      ; ( "own keeper, Player credential"
+        , Route_access.Manage_own_keeper
+        , request (Bearer c.player_credential)
+        , refused G.Player_owns_no_keeper )
       ]
     in
     List.iter
@@ -387,6 +458,12 @@ let the_preview_whoami_names_the_principal () =
         Alcotest.(check string) label expected (answer presented))
       [ "Admin session", Cookie c.admin_session, "200 admin human by session"
       ; "Member session", Cookie c.member_session, "200 worker human by session"
+      ; ( "Player session denied workspace whoami"
+        , Cookie c.player_session
+        , "403 " ^ G.reason_to_string (G.Permission_denied Masc_domain.CanReadState) )
+      ; ( "Player credential denied workspace whoami"
+        , Bearer c.player_credential
+        , "403 " ^ G.reason_to_string (G.Permission_denied Masc_domain.CanReadState) )
       ; "service", Bearer c.service, "200 worker service by service_credential"
       ; "nothing", Nothing, "401 " ^ G.reason_to_string G.Credential_required
       ; "legacy bearer", Bearer legacy, "401 " ^ G.reason_to_string G.Legacy_credential_forbidden

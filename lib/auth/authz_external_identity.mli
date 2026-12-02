@@ -16,14 +16,19 @@
       change, so it is not a key. The id is positive and at most 2^53 - 1, the
       largest integer that every reader of the log reads exactly
       ({!Authz_body.int}).
+    - [Local_operator] is the host-local operator identity admitted during
+      automatic bootstrap. It is constructed only in OCaml ({!local_operator})
+      and is never accepted from OIDC flows or HTTP allowlist input.
 
-    {b Body.} [{"provider":"google","sub":...}] or
-    [{"provider":"github","user_id":...}], with the members in this order. The
+    {b Body.} [{"provider":"google","sub":...}],
+    [{"provider":"github","user_id":...}], or
+    [{"provider":"local_operator"}], with the members in this order. The
     labels are on disk. *)
 
 type t = private
   | Google of { sub : string }
   | Github of { user_id : int }
+  | Local_operator
 
 type error =
   | Google_sub_empty
@@ -36,11 +41,12 @@ type error =
 val error_to_string : error -> string
 val google : sub:string -> (t, error) result
 val github : user_id:int -> (t, error) result
+val local_operator : t
 val equal : t -> t -> bool
 val compare : t -> t -> int
 
-(** A label for logs and refusals: [google:<sub>] or [github:<id>]. It is not
-    parsed back. *)
+(** A label for logs and refusals: [google:<sub>], [github:<id>], or
+    [local_operator]. It is not parsed back. *)
 val to_string : t -> string
 
 (** The body member of a record that names an identity. The error cannot come

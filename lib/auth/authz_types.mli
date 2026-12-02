@@ -39,6 +39,17 @@ module Pat_id : Authz_id.S
     credentials over time. *)
 module Service_credential_id : Authz_id.S
 
+(** The id of an external guest Player credential (D2). The token carries it
+    with the secret of the credential; the log names the credential by it.
+    A Player credential holds ONLY [CanPlayMachine] and expires. *)
+module Player_credential_id : Authz_id.S
+
+(** The guest participant name of a Player credential: starts with a lowercase
+    ASCII letter or digit, up to 64 bytes of lowercase ASCII letters, digits,
+    [_], or [-]. Strict subset of {!Service_id} and accepts every Play invite
+    name. *)
+module Player_name : Authz_id.S
+
 module Workspace_id : Authz_id.S
 module Invite_id : Authz_id.S
 

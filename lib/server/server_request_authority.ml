@@ -556,13 +556,47 @@ let serialized_origin_matches_authority
        (effective_port ~scheme:authority.scheme authority)
 ;;
 
-let current_key : authority Eio.Fiber.key = Eio.Fiber.create_key ()
+let is_loopback_ipaddr = function
+  | Ipaddr.V4 addr -> Ipaddr.V4.Prefix.(mem addr loopback)
+  | Ipaddr.V6 addr ->
+    (match Ipaddr.v4_of_v6 addr with
+     | Some mapped -> Ipaddr.V4.Prefix.(mem mapped loopback)
+     | None -> Ipaddr.V6.compare addr Ipaddr.V6.localhost = 0)
+;;
 
-let with_current authority f =
-  let bind inner = Eio.Fiber.with_binding current_key authority inner in
+let is_loopback_sockaddr (addr : Eio.Net.Sockaddr.stream) =
+  match addr with
+  | `Unix _ -> true
+  | `Tcp (ip, _) ->
+    let ipaddr =
+      Eio.Net.Ipaddr.fold
+        ~v4:(fun v4 ->
+          Ipaddr.V4 (Ipaddr.V4.of_octets_exn (v4 : [ `V4 ] Eio.Net.Ipaddr.t :> string)))
+        ~v6:(fun v6 ->
+          Ipaddr.V6 (Ipaddr.V6.of_octets_exn (v6 : [ `V6 ] Eio.Net.Ipaddr.t :> string)))
+        ip
+    in
+    is_loopback_ipaddr ipaddr
+;;
+
+let current_key : authority Eio.Fiber.key = Eio.Fiber.create_key ()
+let peer_loopback_key : bool Eio.Fiber.key = Eio.Fiber.create_key ()
+
+let with_current ?(peer_is_loopback = false) authority f =
+  let bind inner =
+    Eio.Fiber.with_binding current_key authority (fun () ->
+      Eio.Fiber.with_binding peer_loopback_key peer_is_loopback inner)
+  in
   bind (fun () -> Http_reqd.with_callback_context bind f)
 ;;
+
 let current () = Eio.Fiber.get current_key
+
+let current_peer_is_loopback () =
+  match Eio.Fiber.get peer_loopback_key with
+  | Some value -> value
+  | None -> false
+;;
 
 let current_exn () =
   match current () with

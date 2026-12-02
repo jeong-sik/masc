@@ -63,6 +63,10 @@ val google_callback_path : string
     path on the address of the server. *)
 val github_callback_path : string
 
+(** [/api/v1/auth/local-login]: loopback-only session exchange backed by
+    [local-operator.key]. *)
+val local_login_path : string
+
 (** Cookie transport on the browser's admitted origin. *)
 val cookie_transport_of_authority
   :  Server_request_authority.authority

@@ -13,9 +13,12 @@
     that logs and lets through (design 5.3). Single-user requests do not come
     here: their own functions judge them (user decision 2026-11-07).
 
-    {b Roles} (user decision 2026-11-08). A Human with an Admin assignment in
-    force has the permissions of [Admin]; another active Human and a service
-    have those of [Worker]. No [agent_credential] role is read.
+    {b Roles} (user decision 2026-11-08, D2). A Human with an Admin assignment
+    in force has the permissions of [Admin]; a Human admitted as an external
+    guest [Player] and a [Player_credential] token have ONLY the permissions of
+    [Player] ([CanPlayMachine], strictly denied [CanReadState], [CanAdmin],
+    and all workspace state); another active Human and a service have those of
+    [Worker]. No [agent_credential] role is read.
 
     {b PATs} (design 4.4, user decision 2026-11-08). A request that comes with
     a PAT never gets [CanInit], [CanReset] or [CanAdmin]. Its other
@@ -47,13 +50,14 @@ type binding =
   | Session of Authz_types.Session_id.t
   | Pat of Authz_types.Pat_id.t
   | Service_credential of Authz_types.Service_credential_id.t
+  | Player_credential of Authz_types.Player_credential_id.t
 
 type authenticated =
   { principal : Authz_types.Principal.t
   ; binding : binding
   ; pat_binding : Authz_types.Pat_binding.t
         (** [Not_pat] but for a PAT: {!Authz_decision} reads it (design 5.3). *)
-  ; role : Masc_domain.agent_role  (** [Admin] or [Worker]. *)
+  ; role : Masc_domain.agent_role  (** [Admin], [Worker], or [Player]. *)
   }
 
 type allowed =
@@ -73,6 +77,7 @@ type reason =
   | Session_refused of Authz_browser_request.refusal
   | Pat_refused of Authz_pat.refusal
   | Service_credential_refused of Authz_service_credential.refusal
+  | Player_credential_refused of Authz_player_credential.refusal
   | Permission_denied of Masc_domain.permission  (** The role does not hold it. *)
   | Pat_admin_permission of Masc_domain.permission
   | Pat_scope_lacks of
@@ -85,12 +90,16 @@ type reason =
   | Service_owns_no_provider of Authz_types.Service_id.t
       (** A [Manage_own_provider] route, and a service calls it: a person
           links their own subscription (plan D1-3). *)
+  | Player_owns_no_provider
+      (** A [Manage_own_provider] route, and a Player guest calls it (D2). *)
   | Pat_scope_lacks_own_provider
       (** A [Manage_own_provider] route, and the scope of the PAT does not
           hold that effect (design 4.4). *)
   | Service_owns_no_keeper of Authz_types.Service_id.t
       (** A [Manage_own_keeper] route, and a service calls it: a person makes
           their own Keeper (plan D1-5). *)
+  | Player_owns_no_keeper
+      (** A [Manage_own_keeper] route, and a Player guest calls it (D2). *)
   | Pat_scope_lacks_own_keeper
       (** A [Manage_own_keeper] route, and the scope of the PAT does not hold
           that effect (design 4.4). *)

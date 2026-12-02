@@ -5,6 +5,7 @@ let ( let* ) = Result.bind
 type t =
   | Google of { sub : string }
   | Github of { user_id : int }
+  | Local_operator
 
 type error =
   | Google_sub_empty
@@ -57,12 +58,17 @@ let github ~user_id =
   else Ok (Github { user_id })
 ;;
 
+let local_operator = Local_operator
+
 let compare a b =
   match a, b with
   | Google a, Google b -> String.compare a.sub b.sub
   | Github a, Github b -> Int.compare a.user_id b.user_id
-  | Google _, Github _ -> -1
+  | Local_operator, Local_operator -> 0
+  | Google _, (Github _ | Local_operator) -> -1
   | Github _, Google _ -> 1
+  | Github _, Local_operator -> -1
+  | Local_operator, (Google _ | Github _) -> 1
 ;;
 
 let equal a b = Int.equal (compare a b) 0
@@ -70,10 +76,12 @@ let equal a b = Int.equal (compare a b) 0
 let to_string = function
   | Google { sub } -> "google:" ^ sub
   | Github { user_id } -> "github:" ^ string_of_int user_id
+  | Local_operator -> "local_operator"
 ;;
 
 let google_label = "google"
 let github_label = "github"
+let local_operator_label = "local_operator"
 
 let to_body = function
   | Google { sub } ->
@@ -84,6 +92,9 @@ let to_body = function
     let* provider = Authz_body.string github_label in
     let* user_id = Authz_body.int user_id in
     Authz_body.object_ [ "provider", provider; "user_id", user_id ]
+  | Local_operator ->
+    let* provider = Authz_body.string local_operator_label in
+    Authz_body.object_ [ "provider", provider ]
 ;;
 
 type body_error =
@@ -96,8 +107,9 @@ let body_error_to_string = function
   | Not_an_object -> "an identity is an object"
   | Unknown_provider label -> Printf.sprintf "%S is not a provider of an identity" label
   | Wrong_members ->
-    "a Google identity has the members provider and sub, both strings, and a GitHub identity \
-     provider, a string, and user_id, a number, in this order"
+    "a Google identity has the members provider and sub, both strings, a GitHub identity \
+     provider, a string, and user_id, a number, and a local_operator identity only provider, \
+     in this order"
   | Invalid error -> error_to_string error
 ;;
 
@@ -121,6 +133,11 @@ let of_body (body : Authz_body.t) =
          | Some user_id -> valid (github ~user_id)
          | None -> Error Wrong_members)
       | _ -> Error Wrong_members)
+    else if String.equal provider local_operator_label
+    then (
+      match members with
+      | [] -> Ok Local_operator
+      | _ :: _ -> Error Wrong_members)
     else Error (Unknown_provider provider)
   | Authz_body.Object _ -> Error Wrong_members
   | Authz_body.Null

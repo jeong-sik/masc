@@ -81,7 +81,8 @@
     Host is an identity of the server ({!Server_http_ingress.serve_table}),
     and say nothing of the host or of the process.
     - [GET /health]: the server name, the release version, the account
-      mode, and [auth_methods] ([google], [github], [dev_token = false]).
+      mode, and [auth_methods] ([google], [github], [local_operator],
+      [dev_token = false]).
     - [GET /health/live]: [{"live": true}] once the listener answers.
     - [GET /health/ready]: [{"ready": true}] once the engine is ready and
       while a decision can rest on the authorization zone

@@ -25,6 +25,7 @@ type t =
   ; sessions : Authz_session_state.t
   ; pats : Authz_pat_state.t
   ; service_credentials : Authz_service_credential_state.t
+  ; player_credentials : Authz_player_credential_state.t
   ; provider_accounts : Authz_provider_account_state.t
   ; runtimes : Authz_runtime_state.t
   ; keepers : Authz_keeper_state.t
@@ -41,6 +42,7 @@ let empty =
   ; sessions = Authz_session_state.empty
   ; pats = Authz_pat_state.empty
   ; service_credentials = Authz_service_credential_state.empty
+  ; player_credentials = Authz_player_credential_state.empty
   ; provider_accounts = Authz_provider_account_state.empty
   ; runtimes = Authz_runtime_state.empty
   ; keepers = Authz_keeper_state.empty
@@ -185,6 +187,8 @@ type refusal =
   | Pat of Authz_pat_state.refusal
   | Service_credential_unreadable of Authz_service_credential_event.error
   | Service_credential of Authz_service_credential_state.refusal
+  | Player_credential_unreadable of Authz_player_credential_event.error
+  | Player_credential of Authz_player_credential_state.refusal
   | Provider_account_unreadable of Authz_provider_account_event.error
   | Provider_account of Authz_provider_account_state.refusal
   | Runtime_unreadable of Authz_runtime_event.error
@@ -269,6 +273,10 @@ let refusal_to_string = function
     "the Service credential record cannot be read: "
     ^ Authz_service_credential_event.error_to_string error
   | Service_credential refusal -> Authz_service_credential_state.refusal_to_string refusal
+  | Player_credential_unreadable error ->
+    "the Player credential record cannot be read: "
+    ^ Authz_player_credential_event.error_to_string error
+  | Player_credential refusal -> Authz_player_credential_state.refusal_to_string refusal
   | Provider_account_unreadable error ->
     "the provider account record cannot be read: "
     ^ Authz_provider_account_event.error_to_string error
@@ -558,6 +566,7 @@ let owner_behind state = function
   | Authz_records.Subject.Session _
   | Authz_records.Subject.Pat _
   | Authz_records.Subject.Service_credential _
+  | Authz_records.Subject.Player_credential _
   | Authz_records.Subject.Credential _
   | Authz_records.Subject.Runtime _
   | Authz_records.Subject.Keeper_conversation _ -> None
@@ -580,6 +589,7 @@ let granted_by state subject canceller =
   | Authz_records.Subject.Session _
   | Authz_records.Subject.Pat _
   | Authz_records.Subject.Service_credential _
+  | Authz_records.Subject.Player_credential _
   | Authz_records.Subject.Credential _
   | Authz_records.Subject.Runtime _
   | Authz_records.Subject.Keeper_conversation _
@@ -672,7 +682,9 @@ let pat state (record : R.t) =
          state.pats
          ~author:record.R.author
          ~at_ms:record.R.at_ms
-         ~is_active:(Authz_principal_state.is_active state.principals)
+         ~is_active:(fun user_id ->
+           Authz_principal_state.is_active state.principals user_id
+           && not (Authz_principal_state.has_player_assignment state.principals user_id))
          event
      with
      | Error refusal -> Error (Pat refusal)
@@ -710,6 +722,33 @@ let service_credential state (record : R.t) =
                 })
        in
        Ok { state = { state with service_credentials }; high_water })
+;;
+
+let player_credential state (record : R.t) =
+  match Authz_player_credential_event.of_body record.R.body with
+  | Error error -> Error (Player_credential_unreadable error)
+  | Ok event ->
+    (match
+       Authz_player_credential_state.apply
+         state.player_credentials
+         ~author:record.R.author
+         ~at_ms:record.R.at_ms
+         ~is_admin:(Authz_principal_state.is_admin state.principals)
+         event
+     with
+     | Error refusal -> Error (Player_credential refusal)
+     | Ok player_credentials ->
+       let high_water =
+         match event with
+         | Authz_player_credential_event.Issued _ -> None
+         | Authz_player_credential_event.Revoked { credential_id } ->
+           Some
+             (C.Authz
+                { event = C.Revoke
+                ; subject = Authz_records.Subject.Player_credential credential_id
+                })
+       in
+       Ok { state = { state with player_credentials }; high_water })
 ;;
 
 (* A link takes no intent: cut back to before it, the account has no owner,
@@ -775,6 +814,7 @@ let keeper state (record : R.t) =
          state.keepers
          ~author:record.R.author
          ~is_active:(Authz_principal_state.is_active state.principals)
+         ~is_admin:(Authz_principal_state.is_admin state.principals)
          ~runtime_owner:(Authz_runtime_state.owner state.runtimes)
          event
      with
@@ -836,6 +876,8 @@ let read state (record : R.t) =
   | K.Internal_service_credential, Authz_mode_state.Multi_account _ -> service_credential state record
   | K.Internal_service_credential, Authz_mode_state.Off _ ->
     Error (Accounts_off K.Internal_service_credential)
+  | K.Player_credential, Authz_mode_state.Multi_account _ -> player_credential state record
+  | K.Player_credential, Authz_mode_state.Off _ -> Error (Accounts_off K.Player_credential)
   | K.Provider_account, Authz_mode_state.Multi_account _ -> provider_account state record
   | K.Provider_account, Authz_mode_state.Off _ -> Error (Accounts_off K.Provider_account)
   | K.Runtime, Authz_mode_state.Multi_account _ -> runtime state record
@@ -848,6 +890,7 @@ let read state (record : R.t) =
       | K.Delegate_policy
       | K.Principal
       | K.Internal_service_credential
+      | K.Player_credential
       | K.Permission_revocation
       | K.Trigger_evidence
       | K.Lease_terminal_evidence
@@ -956,6 +999,7 @@ let closed_by (record : R.t) =
   | K.Delegate_policy
   | K.Principal
   | K.Internal_service_credential
+  | K.Player_credential
   | K.Permission_revocation
   | K.Trigger_evidence
   | K.Lease_terminal_evidence

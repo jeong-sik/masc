@@ -11,6 +11,7 @@ type unreadable =
   | Not_a_bearer
   | Malformed_pat
   | Malformed_service_credential
+  | Malformed_player_credential
   | Not_a_session_cookie
 
 type t =
@@ -18,6 +19,7 @@ type t =
   | Session of Authz_browser_session.Cookie.t
   | Pat of Authz_credential_token.Pat.t
   | Service_credential of Authz_credential_token.Service_credential.t
+  | Player_credential of Authz_credential_token.Player_credential.t
   | Mcp_oauth_token
   | Legacy_bearer
   | Query_credential
@@ -28,6 +30,7 @@ let unreadable_to_string = function
   | Not_a_bearer -> "the Authorization field is not Bearer and a token"
   | Malformed_pat -> "the bearer starts as a PAT and is not one"
   | Malformed_service_credential -> "the bearer starts as a Service credential and is not one"
+  | Malformed_player_credential -> "the bearer starts as a Player credential and is not one"
   | Not_a_session_cookie -> "the session cookie does not hold a session"
 ;;
 
@@ -36,6 +39,7 @@ let to_string = function
   | Session _ -> "a browser session"
   | Pat _ -> "a scoped PAT"
   | Service_credential _ -> "a Service credential"
+  | Player_credential _ -> "a Player credential"
   | Mcp_oauth_token -> "an MCP OAuth token"
   | Legacy_bearer -> "a legacy bearer"
   | Query_credential -> "a query credential"
@@ -66,9 +70,12 @@ let of_bearer field =
     (match Authz_credential_token.read token with
      | Authz_credential_token.Pat_token token -> Pat token
      | Authz_credential_token.Service_credential_token token -> Service_credential token
+     | Authz_credential_token.Player_credential_token token -> Player_credential token
      | Authz_credential_token.Pat_malformed -> Unreadable Malformed_pat
      | Authz_credential_token.Service_credential_malformed ->
        Unreadable Malformed_service_credential
+     | Authz_credential_token.Player_credential_malformed ->
+       Unreadable Malformed_player_credential
      | Authz_credential_token.No_prefix ->
        if String.starts_with ~prefix:oauth_access_prefix token
        then Mcp_oauth_token

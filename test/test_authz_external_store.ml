@@ -39,6 +39,7 @@ let policy = Subject.Policy (get (Policy_id.of_string "policy-1"))
 let session = Subject.Session (get (Session_id.of_string "session-1"))
 let pat = Subject.Pat (get (Pat_id.of_string "pat-1"))
 let service_credential = Subject.Service_credential (get (Service_credential_id.of_string "cred-1"))
+let player_credential = Subject.Player_credential (get (Player_credential_id.of_string "player-cred-1"))
 
 let keeper_conversation =
   Subject.Keeper_conversation
@@ -54,6 +55,7 @@ let subjects =
   ; session
   ; pat
   ; service_credential
+  ; player_credential
   ; human
   ; service
   ; invite

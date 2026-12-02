@@ -9,19 +9,21 @@ let phase_field = "phase"
 type auth_methods =
   { google : bool
   ; github : bool
+  ; local_operator : bool
   ; dev_token : bool
   }
 
-let auth_methods_to_json { google; github; dev_token } =
+let auth_methods_to_json { google; github; local_operator; dev_token } =
   `Assoc
     [ "google", `Bool google
     ; "github", `Bool github
+    ; "local_operator", `Bool local_operator
     ; "dev_token", `Bool dev_token
     ]
 ;;
 
 let single_user_auth_methods ~dev_token =
-  { google = false; github = false; dev_token }
+  { google = false; github = false; local_operator = false; dev_token }
 ;;
 
 let readiness_fields ~ready ~phase =

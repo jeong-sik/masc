@@ -47,7 +47,8 @@ let writers_of =
     ; Provider_account, authenticated
     ; Runtime, authenticated
     ; Keeper, authenticated
-    ; Operator_keeper, [ "local operator" ]
+    ; Operator_keeper, [ "local operator"; "authenticated human" ]
+    ; Player_credential, [ "local operator"; "authenticated human" ]
     ; Purge, authenticated @ [ "system maintenance" ]
     ; Legacy_attribution, [ "local operator"; "authenticated human" ]
     ]
@@ -90,6 +91,7 @@ let ordinal = function
   | R.Kind.Purge -> 20
   | R.Kind.Legacy_attribution -> 21
   | R.Kind.Operator_keeper -> 22
+  | R.Kind.Player_credential -> 23
 ;;
 
 let kinds_are_all_listed () =
@@ -421,6 +423,7 @@ let kind_labels_are_the_names_on_disk () =
     ; "runtime"
     ; "keeper"
     ; "operator_keeper"
+    ; "player_credential"
     ; "purge"
     ; "legacy_attribution"
     ]

@@ -22,11 +22,12 @@ val auth_methods_field : string
 type auth_methods =
   { google : bool
   ; github : bool
+  ; local_operator : bool
   ; dev_token : bool
   }
 
 val auth_methods_to_json : auth_methods -> Yojson.Safe.t
-(** [{"google": bool, "github": bool, "dev_token": bool}]. *)
+(** [{"google": bool, "github": bool, "local_operator": bool, "dev_token": bool}]. *)
 
 val single_user_auth_methods : dev_token:bool -> auth_methods
 (** Public authentication discovery for a single-user server: browser OAuth

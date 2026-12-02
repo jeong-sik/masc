@@ -903,7 +903,7 @@ let operator_actor_of_caller (caller : Auth_gate.authenticated) =
         | Masc_domain.Admin -> Operator_control.Browser_operator name
         | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader ->
           Operator_control.Actor_name name)
-     | Auth_gate.Pat _ | Auth_gate.Service_credential _ ->
+     | Auth_gate.Pat _ | Auth_gate.Service_credential _ | Auth_gate.Player_credential _ ->
        Operator_control.Actor_name name)
   | Authz_types.Principal.Service id ->
     Operator_control.Actor_name (Authz_types.Service_id.to_string id)

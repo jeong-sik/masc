@@ -41,3 +41,11 @@ module Sandbox_read_for_testing : sig
   val http_status_code_of_outbound : Channel_gate.outbound_message -> int
   val http_status_code_of_gate_error : Channel_gate.gate_error -> int
 end
+
+module Gate_roster_for_testing : sig
+  val add_route :
+    read_candle:(base_path:string -> Candle_observe.t) ->
+    sw:Eio.Switch.t ->
+    clock:float Eio.Time.clock_ty Eio.Resource.t ->
+    Http_server_eio.Router.t -> Http_server_eio.Router.t
+end

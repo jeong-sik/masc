@@ -339,9 +339,9 @@ export async function encodeMidiFile({ division, tracks, extraChunks = [] }, { c
   }
   return Buffer.concat([...parts, ...extraChunks.map(value => chunk(value.type, value.data))])
 }
-export function exportMidiSource(source) {
+export function exportMidiSource(source, { additionalTracks = [] } = {}) {
   const parsed = materialize(source)
-  if (!source.changes.length && !source.insertions.length && !source.orders?.length) return Uint8Array.from(parsed.bytes)
+  if (!additionalTracks.length && !source.changes.length && !source.insertions.length && !source.orders?.length) return Uint8Array.from(parsed.bytes)
   const touched = new Set([...source.insertions.map(event => event.track), ...(source.orders ?? []).map(order => order.track)])
   for (const patch of source.changes) touched.add(Number(patch.id.split(':')[0]))
   let index = 0
@@ -351,6 +351,14 @@ export function exportMidiSource(source) {
     if (!touched.has(track)) return part.bytes
     return encodeTrack(parsed.tracks[track])
   })
+  if (additionalTracks.length) {
+    if (parsed.format === 2 && parsed.tracks.length > 1) throw new Error('Choose a single performance before adding parts')
+    const count = integer(parsed.tracks.length + additionalTracks.length, 'MIDI track count', 1, 65535)
+    const header = Buffer.from(parsed.parts[0].data)
+    header.writeUInt16BE(1, 0); header.writeUInt16BE(count, 2)
+    parts[0] = chunk('MThd', header)
+    for (const track of additionalTracks) parts.push(encodeTrack(track))
+  }
   const smf = Buffer.concat(parts)
   if (!parsed.container) return Uint8Array.from(smf)
   const wrapped = Buffer.concat([Buffer.from('RMID'), ...parsed.container.map(part => part.type === 'data' ? chunk('data', smf, true, true) : part.bytes)])

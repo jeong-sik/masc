@@ -398,12 +398,10 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
            let owner = Server_observer_scope.capture_stream ~state in
            let observer_instance_id = Server_observer_scope.stream_instance owner in
            let is_current () = Server_observer_scope.stream_is_current owner in
-           let headers =
-             Httpun.Headers.of_list
-               (Server_sse_headers.stream Private_no_store
-                @ [ ( Server_mcp_transport_http_headers.observer_idle_timeout_header
-                 , string_of_int Server_mcp_transport_http_headers.observer_idle_timeout_ms )
-               ])
+           let handshake, cursor =
+             Sse_wire.negotiate_observer
+               ~instance_id:observer_instance_id ~current_event_id:(Sse.current_id ())
+               ~headers:(Httpun.Headers.to_list request.headers) ~last_event_id:last_event_id_opt
            in
            let active_auth () =
              if not (is_current ()) then None
@@ -421,21 +419,6 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                   | Ok auth -> Some auth
                   | Error (_ : Login_routes.answer) -> None)
            in
-           (* A quiet stream asks again whether its reader may still read: a
-              keepalive while it may, the end once it may not. *)
-           let response =
-             Server_sse_response.respond
-               ~sw
-               ~clock
-               ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
-               ~flush_headers_immediately:true
-               ~idle:(fun () ->
-                 match active_auth () with
-                 | Some (_ : authorized) -> Server_sse_response.Keepalive
-                 | None -> Server_sse_response.Finish)
-               reqd
-               (Httpun.Response.create ~headers `OK)
-           in
            let queue = Server_sse_pump.Queue.create ~max_queued_events:Sse.stream_capacity in
            (* Subscribe BEFORE replay lookup so no event committed between replay
               capture and live pump startup can be lost; overlap is deduplicated
@@ -445,22 +428,43 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
                ~observer_instance_id
                (Server_sse_pump.Queue.push queue)
            in
-           let replay_opt =
-             Option.map
-               (fun last_event_id ->
-                 let replay =
-                   Sse.replay_after_for_session
-                     ~observer_instance_id
-                     ~session_id:("ma-observer-" ^ string_of_int (Sse.fresh_client_id ()))
-                     ~kind:Sse.Observer
-                     last_event_id
-                 in
-                 last_event_id, replay)
-               last_event_id_opt
+           let response, replay_opt =
+             try
+               let replay =
+                 Option.map
+                   (fun last_event_id ->
+                     let replay =
+                       Sse.replay_after_for_session ~observer_instance_id
+                         ~session_id:("ma-observer-" ^ string_of_int (Sse.fresh_client_id ()))
+                         ~kind:Sse.Observer last_event_id
+                     in
+                     last_event_id, replay)
+                   cursor
+               in
+               let headers =
+                 Httpun.Headers.of_list
+                   (Server_sse_headers.stream Private_no_store
+                    @ Server_observer_scope.replay_headers handshake (Option.map snd replay))
+               in
+               let response =
+                 Server_sse_response.respond
+                   ~sw ~clock
+                   ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
+                   ~flush_headers_immediately:true
+                   ~idle:(fun () ->
+                     match active_auth () with
+                     | Some (_ : authorized) -> Server_sse_response.Keepalive
+                     | None -> Server_sse_response.Finish)
+                   reqd (Httpun.Response.create ~headers `OK)
+               in
+               response, replay
+             with exn ->
+               unsubscribe ();
+               raise exn
            in
            let seen_replay_ids : (int, unit) Hashtbl.t = Hashtbl.create 32 in
            Option.iter
-             (fun (_last_id, (replay : Sse.replay)) ->
+             (fun (_, (replay : Sse.replay)) ->
                List.iter
                  (fun (delivery : Sse.delivery) ->
                    Hashtbl.replace seen_replay_ids delivery.Sse.event_id ())
@@ -477,7 +481,17 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
            in
            let send_replay () =
              match replay_opt with
-             | None -> true
+             | None ->
+               (* Last-Event-ID alone cannot identify a workspace generation.
+                  SSE readers that only consume frames must refresh as well. *)
+               (match handshake.replay with
+                | Sse_wire.Reset Sse_wire.Unscoped_cursor ->
+                  send_frame
+                    (Sse.format_event_yojson ~event_type:"observer_resync_required"
+                       (`Assoc [ "type", `String "observer_resync_required"
+                               ; "reason", `String "unscoped_cursor" ]))
+                | Sse_wire.Fresh | Sse_wire.Resumed | Sse_wire.Resumed_after_gap _
+                | Sse_wire.Reset (Sse_wire.Instance_changed | Sse_wire.Cursor_ahead) -> true)
              | Some (last_event_id, { Sse.deliveries; continuity }) ->
                let after_gap_ok =
                  match continuity with

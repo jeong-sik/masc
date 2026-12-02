@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { observerHeaders } from '../fixtures/observer/headers'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h, render } from 'preact'
 import { act, fireEvent, waitFor, within } from '@testing-library/preact'
@@ -104,7 +105,7 @@ describe('Proposal A+ Application Shell (src/app.ts)', () => {
       }
       if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream<Uint8Array>(), {
-          headers: { 'content-type': 'text/event-stream' },
+          headers: observerHeaders,
         })
       }
       if (url === '/api/v1/keepers/tool-approvals') return jsonResponse({ pending: [] })

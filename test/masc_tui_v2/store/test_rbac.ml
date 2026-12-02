@@ -272,6 +272,7 @@ let all_route_accesses : (string * Rbac.route_access) list =
     ("Multi_account_whoami_probe", Rbac.Multi_account_whoami_probe);
     ("Workspace_read", Rbac.Workspace_read);
     ("Single_user_read", Rbac.Single_user_read);
+    ("Account_observer", Rbac.Account_observer);
     ("Single_user_token_read", Rbac.Single_user_token_read);
     ("Single_user_write", Rbac.Single_user_write);
     ("Su_read_ma_admin", Rbac.Su_read_ma_admin);
@@ -465,6 +466,7 @@ let test_exhaustive_decision_matrix () =
         | Rbac.Single_user_token_admin_only
         | Rbac.Own_provider_manage
         | Rbac.Multi_account_own_provider
+        | Rbac.Account_observer
         | Rbac.Multi_account_own_keeper
         | Rbac.Keepers_workspace_access
         | Rbac.Own_keeper_sandbox_read
@@ -496,6 +498,7 @@ let test_exhaustive_decision_matrix () =
         | Rbac.Single_user_token_admin_only
         | Rbac.Own_provider_manage
         | Rbac.Multi_account_own_provider
+        | Rbac.Account_observer
         | Rbac.Multi_account_own_keeper
         | Rbac.Keepers_workspace_access
         | Rbac.Own_keeper_sandbox_read
@@ -527,6 +530,7 @@ let test_exhaustive_decision_matrix () =
         | Rbac.Single_user_token_admin_only
         | Rbac.Own_provider_manage
         | Rbac.Multi_account_own_provider
+        | Rbac.Account_observer
         | Rbac.Multi_account_own_keeper
         | Rbac.Keepers_workspace_access
         | Rbac.Own_keeper_sandbox_read
@@ -558,6 +562,7 @@ let test_exhaustive_decision_matrix () =
             | Rbac.Single_user_token_admin_only
             | Rbac.Own_provider_manage
             | Rbac.Multi_account_own_provider
+            | Rbac.Account_observer
             | Rbac.Multi_account_own_keeper
             | Rbac.Keepers_workspace_access
             | Rbac.Own_keeper_sandbox_read

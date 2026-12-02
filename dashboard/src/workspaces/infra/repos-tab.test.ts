@@ -4,6 +4,8 @@ import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   authSession,
+  extractObserverTopics,
+  observerFrame,
   resetAuthStateForTests,
   resetObserverStateForTests,
   resourceCache,
@@ -553,7 +555,9 @@ describe('workspaces/infra repos tab', () => {
     expect(repoLine('stale')).toBeUndefined()
   })
 
-  it('follows a clone in progress and stops when it ends', async () => {
+  // The server announces `repositories` when a clone ends. The list is read
+  // again on that event, and no timer reads it while the clone runs.
+  it('reads a clone\'s end from the repositories event, not from a timer', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     let gammaStatus = 'cloning'
     const seen = stubServer((url) => (url.pathname === '/api/v1/repositories'
@@ -562,67 +566,28 @@ describe('workspaces/infra repos tab', () => {
         })
       : undefined))
     const listReads = () => seen.filter((line) => line === 'GET /api/v1/repositories').length
-    // A tick that finds the read of the tick before still out starts none,
-    // so each step waits for the list to have answered.
     const listAnswered = (reads: number) => vi.waitFor(() => {
       expect(listReads()).toBe(reads)
       expect(resourceCache.peek(REPOS_KEY)).toMatchObject({ kind: 'value', stale: false })
     })
-    // The poll timer is set and cleared by an effect, a moment after the
-    // render that calls for it. `act` is over when the effects of what it
-    // rendered have run: the clock is moved after it.
     await act(() => { mount() })
     await act(async () => { await listAnswered(1) })
-    await settled()
     expect(repoLine('gamma')?.textContent).toContain('가져오는 중')
 
-    vi.advanceTimersByTime(5_000)
-    await listAnswered(2)
+    await act(async () => { vi.advanceTimersByTime(60_000) })
+    expect(listReads()).toBe(1)
 
     gammaStatus = 'active'
-    await act(async () => {
-      vi.advanceTimersByTime(5_000)
-      await listAnswered(3)
-    })
+    const ended = observerFrame(
+      'message',
+      JSON.stringify({ type: 'workspace_dataset_changed', dataset: 'repositories', ts_unix: NOW_SEC }),
+    )
+    // The read starts from the effect that sees the entry go stale, which runs
+    // when `act` is over, so the wait comes after it.
+    await act(() => { resourceCache.invalidateTopics(extractObserverTopics(ended)) })
+    await listAnswered(2)
+    await settled()
     expect(repoLine('gamma')?.textContent).not.toContain('가져오는 중')
-    vi.advanceTimersByTime(30_000)
-    await settled()
-    expect(listReads()).toBe(3)
-  })
-
-  it('starts no poll while the list read of the poll before is out', async () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-    const gate = { held: false, open: () => {} }
-    const listAnswer = () => jsonResponse({
-      repositories: [...REPOS.repositories, repoRow('gamma', { status: 'cloning', updated_at: NOW_SEC - 10 })],
-    })
-    const seen = stubServer((url) => {
-      if (url.pathname !== '/api/v1/repositories') return undefined
-      if (!gate.held) return listAnswer()
-      return new Promise<Response>((resolve) => {
-        gate.open = () => resolve(listAnswer())
-      })
-    })
-    const listReads = () => seen.filter((line) => line === 'GET /api/v1/repositories').length
-    await act(() => { mount() })
-    await act(async () => { await vi.waitFor(() => expect(listReads()).toBe(1)) })
-    await settled()
-
-    gate.held = true
-    vi.advanceTimersByTime(5_000)
-    await vi.waitFor(() => expect(listReads()).toBe(2))
-    // Three more ticks pass while that read is out.
-    vi.advanceTimersByTime(15_000)
-    await Promise.resolve()
-    expect(listReads()).toBe(2)
-
-    gate.held = false
-    await act(async () => {
-      gate.open()
-      await vi.waitFor(() => expect(resourceCache.peek(REPOS_KEY)).toMatchObject({ kind: 'value', stale: false }))
-    })
-    vi.advanceTimersByTime(5_000)
-    await vi.waitFor(() => expect(listReads()).toBe(3))
   })
 
   it('reads the clone of another repository only when it is selected', async () => {

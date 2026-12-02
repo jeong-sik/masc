@@ -904,17 +904,6 @@ let hitl_selection_has_recorded_continuation ~projections
 ;;
 
 
-(* Pure: the status event for a turn that ran in this cycle. The cycle's own
-   result chooses the event; the stored streak only fills [consecutive]. *)
-let turn_status_event ~turn_fail_count (result : cycle_turn_result)
-  : Keeper_state_machine.event
-  =
-  match result with
-  | Cycle_turn_succeeded -> Keeper_state_machine.Turn_succeeded
-  | Cycle_turn_failed ->
-    Keeper_state_machine.Turn_failed { consecutive = turn_fail_count }
-;;
-
 let failure_reason_after_turn_status ~turn_fail_count current =
   if turn_fail_count <= 0
   then current
@@ -1750,8 +1739,8 @@ let run_keepalive_unified_turn
       Printexc.raise_with_backtrace e backtrace
     | exn ->
       (* T6 audit: keep the fiber alive, but surface the crash as a
-         turn failure so the caller does not dispatch
-         [Turn_succeeded] for a cycle that never completed. *)
+         turn failure so the caller does not record a success for a
+         cycle that never completed. *)
       handle_cycle_exception
         ~record_pulse:(turn_opened () && not !pulse_recorded)
         ~registry_entry
@@ -2085,10 +2074,10 @@ let run_heartbeat_loop
            ()
          | Refresh_without_turn_status ->
            (* No turn ran in this cycle, or the provider stated when its
-              quota resets and the turn had no effect: neither
-              [Turn_succeeded] nor [Turn_failed] is true of it, so the
-              Keeper's phase and failure cause stay as they were. The cycle
-              itself ran, so it renews the work-health lease. *)
+              quota resets and the turn had no effect: it neither succeeded
+              nor failed, so the Keeper's failure observations stay as they
+              were. The cycle itself ran, so it renews the work-health
+              lease. *)
            refresh_work_as_heartbeat
              ~ctx
              ~meta_after_proactive
@@ -2096,20 +2085,17 @@ let run_heartbeat_loop
              ~work_as_hb
              ~consecutive_failures
          | Record_turn_status (turn_result, work_heartbeat_action) ->
-             (* The registry streak is observation: it fills [consecutive]
-                and the failure cause, and does not choose the event. *)
-             let turn_fail_count =
-               Keeper_registry.get_turn_failures
-                 ~base_path:ctx.config.base_path
-                 m.name
-             in
-             (* Dispatch turn status event *)
-             Keeper_keepalive_signal.dispatch_keepalive_event
-               ~ctx
-               ~keeper_name:m.name
-               (turn_status_event ~turn_fail_count turn_result);
+             (* The turn's own outcome already wrote the turn failure
+                observation; the lifecycle phase does not record it. A
+                failed turn refreshes the failure cause from the stored
+                streak. *)
              (match turn_result with
               | Cycle_turn_failed ->
+                let turn_fail_count =
+                  Keeper_registry.get_turn_failures
+                    ~base_path:ctx.config.base_path
+                    m.name
+                in
                 refresh_failure_reason_after_turn
                   ~registry_entry
                   ~turn_fail_count

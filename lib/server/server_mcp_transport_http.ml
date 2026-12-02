@@ -145,7 +145,7 @@ let stream_post_sse_json ~session_id response (json : Yojson.Safe.t) =
    POST whose response body is the notification stream. Unlike the tools/call
    streaming path it does not end when a result is written: the JSON-RPC
    response comes only when the server ends the subscription itself
-   ({!Mcp_subscriptions.end_all}), and a stream the client closes carries
+   ({!Mcp_subscriptions.shut_down}), and a stream the client closes carries
    none. *)
 let body_is_subscriptions_listen body_str =
   match body_jsonrpc_method body_str with

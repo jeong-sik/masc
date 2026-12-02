@@ -22,7 +22,7 @@ val serve :
     the client is gone (an HTTP/2 peer that resets the stream ends it at
     once), accepted no frame within [stalled_after_s], or let
     [max_queued_events] notifications wait; the server ended every
-    subscription ({!Mcp_subscriptions.end_all}); or [reqd]'s fiber is
+    subscription ({!Mcp_subscriptions.shut_down}); or [reqd]'s fiber is
     cancelled. A server-ended stream writes the [notifications/cancelled] and
     the completion result it was handed, then ends. A client that fell behind
     gets a [notifications/cancelled] naming the reason and no completion

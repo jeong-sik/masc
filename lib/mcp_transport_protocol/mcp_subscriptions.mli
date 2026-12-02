@@ -31,8 +31,10 @@ type retired
 val retire : token -> retired
 (** Remove a stream from discovery immediately. A delivery that acquired its
     send lock before retirement may still be in flight; [await_retired] drains
-    it. The token retains its entry even if another publisher already removed
-    it; repeated retirement is safe and returns the same drain authority. *)
+    it. Nothing is sent to the stream after retirement, {!shut_down}'s
+    closing included. The token retains its entry even if another publisher
+    already removed it; repeated retirement is safe and returns the same drain
+    authority. *)
 
 val await_retired : retired -> unit
 (** Wait until the retired stream's in-flight delivery has left its send lock. *)
@@ -60,7 +62,8 @@ val register_after_ack :
     the gap; a failed acknowledgement leaves no registration. The registry's
     shared mutex is not held while writing to a transport. A blocked write
     remains cancellable and cleanup removes the pending entry. Callbacks must
-    not synchronously unregister their own subscription. *)
+    not synchronously unregister their own subscription. After {!shut_down}
+    the subscription is ended right after the acknowledgement. *)
 
 val unregister : token -> unit
 (** Idempotent: the transport unregisters on close and a failed send retires
@@ -108,14 +111,16 @@ val completion : subscription_id:Yojson.Safe.t -> Yojson.Safe.t
     [_meta]. It tells the client the server ended the subscription on purpose;
     a stream that closes without it is an unexpected disconnect. *)
 
-type ended = { closed : int; refused : int }
-(** [closed] streams took their closing messages; [refused] ones had a peer
-    that was already gone or too far behind to take them. *)
+type ended = { closed : int; refused : int; failed : exn list }
+(** What {!shut_down} found. [closed] streams took the closing messages to
+    write; [refused] ones had a peer that was already gone or too far behind
+    to take them; [failed] holds what a transport's [send] raised. *)
 
-val end_all : reason:string -> ended
-(** The server ends every open subscription on its own initiative, as at
+val shut_down : reason:string -> ended
+(** The server ends every open subscription on its own initiative, at
     shutdown. Each stream leaves the registry at once, then gets a [Closing]
     with {!cancellation} and {!completion}, after any delivery already being
-    written to it. *)
+    written to it. A subscription registered afterwards gets the same
+    [Closing] right after its acknowledgement. Cancellation is re-raised. *)
 
 val reset_for_test : unit -> unit

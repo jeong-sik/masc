@@ -25,25 +25,30 @@ let tools_changed =
 type client =
   { connection : Httpun.Server_connection.t
   ; received : Buffer.t
+  ; served : unit Eio.Promise.t  (** Resolved when [Listen.serve] returns. *)
   }
 
 (* An in-memory httpun connection answered by [Listen.serve] in a fiber of
    [sw]. A written byte reaches the client only when the test takes it, so a
    client that stops reading is one the test stops taking from. *)
 let open_stream ~sw ~clock ~id =
+  let served, set_served = Eio.Promise.create () in
   let connection =
     Httpun.Server_connection.create (fun reqd ->
       Eio.Fiber.fork ~sw (fun () ->
         Listen.serve ~clock ~stalled_after_s ~max_queued_events
           ~subscription_id:(`Int id) ~filter
           ~headers:(Httpun.Headers.of_list [ "content-type", "text/event-stream" ])
-          (Masc.Http_reqd.of_httpun reqd)))
+          (Masc.Http_reqd.of_httpun reqd);
+        Eio.Promise.resolve set_served ()))
   in
   let raw = "GET /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n" in
   let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
   ignore (Httpun.Server_connection.read connection input ~off:0 ~len:(String.length raw) : int);
-  { connection; received = Buffer.create 256 }
+  { connection; received = Buffer.create 256; served }
 ;;
+
+let ended client = Eio.Promise.is_resolved client.served
 
 let rec take_writes client =
   match Httpun.Server_connection.next_write_operation client.connection with
@@ -116,8 +121,10 @@ let test_the_acknowledgement_comes_first_and_notifications_follow () =
 ;;
 
 (* The second client reads nothing after its acknowledgement. Each delivery
-   returns at once and the reading client gets every notification; the idle
-   stream ends when its frame has waited [stalled_after_s]. *)
+   returns at once and the reading client gets every notification. The idle
+   stream's queue fills, so it leaves the subscriptions at once; its sender is
+   still waiting on the frame it took, and the stream ends when that frame has
+   waited [stalled_after_s]. *)
 let test_a_client_that_stops_reading_holds_up_no_other_subscription () =
   with_streams (fun ~sw ~clock ~before ->
     let reading = open_stream ~sw ~clock ~id:2 in
@@ -130,11 +137,13 @@ let test_a_client_that_stops_reading_holds_up_no_other_subscription () =
     done;
     check int "the reading client got every notification" notifications_beyond_the_queue
       (occurrences ~needle:"notifications/tools/list_changed" (Buffer.contents reading.received));
-    check int "the idle stream is still subscribed before its bound" (before + 2)
+    check int "the idle stream left the subscriptions when its queue filled" (before + 1)
       (Mcp_subscriptions.count ());
+    check bool "the idle stream is still open before its bound" false (ended idle);
     Eio_mock.Clock.set_time clock stalled_after_s;
     read_all reading;
-    check int "the idle stream ended at its bound" (before + 1) (Mcp_subscriptions.count ()))
+    check bool "the idle stream ended at its bound" true (ended idle);
+    check bool "the reading stream is still open" false (ended reading))
 ;;
 
 (* The notifications arrive before the stream's sender runs again. The
@@ -154,7 +163,8 @@ let test_a_client_that_falls_behind_is_closed_at_once () =
     done;
     read_all client;
     let text = Buffer.contents client.received in
-    check int "the stream ended and left the subscriptions" before (Mcp_subscriptions.count ());
+    check int "the stream left the subscriptions" before (Mcp_subscriptions.count ());
+    check bool "the stream ended" true (ended client);
     check int "no notification was written" 0
       (occurrences ~needle:"notifications/tools/list_changed" text);
     check int "the cancellation names the listen request" 1
@@ -163,33 +173,48 @@ let test_a_client_that_falls_behind_is_closed_at_once () =
       (occurrences ~needle:{|"resultType":"complete"|} text))
 ;;
 
+(* What a stream the server ended wrote: the acknowledgement, the
+   cancellation, then the completion result of listen request [id], and no
+   notification after them. *)
+let check_closed_by_the_server ~id client =
+  let text = Buffer.contents client.received in
+  let acknowledged = position ~needle:"notifications/subscriptions/acknowledged" text in
+  let cancelled = position ~needle:"notifications/cancelled" text in
+  let completed = position ~needle:{|"resultType":"complete"|} text in
+  check bool "the acknowledgement, then the cancellation, then the completion" true
+    (acknowledged < cancelled && cancelled < completed);
+  check int "the cancellation names the listen request" 1
+    (occurrences ~needle:(Printf.sprintf {|"requestId":%d|} id) text);
+  check int "the completion answers the listen request" 1
+    (occurrences ~needle:(Printf.sprintf {|"id":%d|} id) text);
+  check int "nothing is written after the end" 0
+    (occurrences ~needle:"notifications/tools/list_changed" text);
+  check bool "the stream ended" true (ended client)
+;;
+
 (* At shutdown the server ends every subscription itself. The stream writes
    the cancellation, then the completion result of its listen request, and
-   ends; a later notification reaches nobody. *)
-let test_the_server_ending_a_subscription_cancels_then_completes () =
+   ends; a later notification reaches nobody. A listen opened after that is
+   ended the same way right after its acknowledgement. *)
+let test_the_server_shutting_down_cancels_then_completes () =
   with_streams (fun ~sw ~clock ~before ->
-    let client = open_stream ~sw ~clock ~id:5 in
-    read_all client;
-    check int "subscribed while the stream runs" (before + 1) (Mcp_subscriptions.count ());
-    let ended = Mcp_subscriptions.end_all ~reason:"server shutdown" in
-    check int "the stream took its closing messages" 1 ended.Mcp_subscriptions.closed;
-    check int "no stream refused it" 0 ended.Mcp_subscriptions.refused;
-    read_all client;
-    check int "the subscription is gone" before (Mcp_subscriptions.count ());
-    Mcp_subscriptions.notify_tools_list_changed tools_changed;
-    read_all client;
-    let text = Buffer.contents client.received in
-    let acknowledged = position ~needle:"notifications/subscriptions/acknowledged" text in
-    let cancelled = position ~needle:"notifications/cancelled" text in
-    let completed = position ~needle:{|"resultType":"complete"|} text in
-    check bool "the acknowledgement, then the cancellation, then the completion" true
-      (acknowledged < cancelled && cancelled < completed);
-    check int "the cancellation names the listen request" 1
-      (occurrences ~needle:{|"requestId":5|} text);
-    check int "the completion answers the listen request" 1
-      (occurrences ~needle:{|"id":5|} text);
-    check int "nothing is written after the end" 0
-      (occurrences ~needle:"notifications/tools/list_changed" text))
+    Fun.protect ~finally:Mcp_subscriptions.reset_for_test (fun () ->
+      let open_before = open_stream ~sw ~clock ~id:5 in
+      read_all open_before;
+      check int "subscribed while the stream runs" (before + 1) (Mcp_subscriptions.count ());
+      let shut = Mcp_subscriptions.shut_down ~reason:"server shutdown" in
+      check int "the stream took its closing messages" 1 shut.Mcp_subscriptions.closed;
+      check int "no stream refused them" 0 shut.Mcp_subscriptions.refused;
+      check int "no send failed" 0 (List.length shut.Mcp_subscriptions.failed);
+      read_all open_before;
+      let opened_after = open_stream ~sw ~clock ~id:6 in
+      read_all opened_after;
+      check int "no subscription is left" before (Mcp_subscriptions.count ());
+      Mcp_subscriptions.notify_tools_list_changed tools_changed;
+      read_all open_before;
+      read_all opened_after;
+      check_closed_by_the_server ~id:5 open_before;
+      check_closed_by_the_server ~id:6 opened_after))
 ;;
 
 let () =
@@ -202,8 +227,8 @@ let () =
             test_a_client_that_stops_reading_holds_up_no_other_subscription
         ; test_case "a client that falls behind is closed at once" `Quick
             test_a_client_that_falls_behind_is_closed_at_once
-        ; test_case "the server ending a subscription cancels then completes" `Quick
-            test_the_server_ending_a_subscription_cancels_then_completes
+        ; test_case "the server shutting down cancels then completes" `Quick
+            test_the_server_shutting_down_cancels_then_completes
         ] )
     ]
 ;;

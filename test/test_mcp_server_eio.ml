@@ -1415,6 +1415,62 @@ let test_subscription_retirement_keeps_drain_authority () =
     Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await published);
     Alcotest.(check int) "entry remains absent" before (Mcp_subscriptions.count ()))
 
+(* Shutdown takes the subscription out of the registry at once, waits for the
+   delivery already being written to it, and hands it the closing after that
+   delivery: the cancellation, then the completion result. A notification
+   published after the shutdown reaches nobody. *)
+let test_subscription_shutdown_follows_the_delivery_in_flight () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  Eio.Switch.run @@ fun sw ->
+  let was_ready = Eio_guard.is_ready () in
+  Eio_guard.enable ();
+  Fun.protect
+    ~finally:(fun () ->
+      Mcp_subscriptions.reset_for_test ();
+      if not was_ready then Eio_guard.disable ())
+    (fun () ->
+      let before = Mcp_subscriptions.count () in
+      let started, signal_started = Eio.Promise.create () in
+      let release, signal_release = Eio.Promise.create () in
+      let shut, signal_shut = Eio.Promise.create () in
+      let written = ref [] in
+      let label message =
+        match Yojson.Safe.Util.member "method" message, Yojson.Safe.Util.member "result" message with
+        | `String name, _ -> name
+        | _, `Assoc _ -> "result"
+        | _, _ -> "other"
+      in
+      let filter = { Mcp_transport_protocol.empty_subscription_filter with tools_list_changed = true } in
+      let _token : Mcp_subscriptions.token =
+        Mcp_subscriptions.register ~subscription_id:(`Int 45) ~filter
+          ~send:(function
+            | Mcp_subscriptions.Notification _ ->
+              Eio.Promise.resolve signal_started ();
+              Eio.Promise.await release;
+              written := !written @ [ "notification" ];
+              true
+            | Mcp_subscriptions.Closing messages ->
+              written := !written @ List.map label messages;
+              true)
+      in
+      Eio.Fiber.fork ~sw (fun () -> Mcp_subscriptions.notify_tools_list_changed (`Assoc []));
+      Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await started);
+      Eio.Fiber.fork ~sw (fun () ->
+        Eio.Promise.resolve signal_shut (Mcp_subscriptions.shut_down ~reason:"test shutdown"));
+      let rec wait_until_taken () =
+        if Mcp_subscriptions.count () <> before then (Eio.Fiber.yield (); wait_until_taken ())
+      in
+      Eio.Time.with_timeout_exn clock 5. wait_until_taken;
+      Alcotest.(check bool) "shutdown waits for the delivery being written" false
+        (Eio.Promise.is_resolved shut);
+      Mcp_subscriptions.notify_tools_list_changed (`Assoc []);
+      Eio.Promise.resolve signal_release ();
+      let ended = Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Promise.await shut) in
+      Alcotest.(check int) "the stream took the closing" 1 ended.Mcp_subscriptions.closed;
+      Alcotest.(check (list string)) "the closing follows the delivery in flight"
+        [ "notification"; "notifications/cancelled"; "result" ] !written)
+
 let test_stdio_subscription_requires_auth () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -5194,6 +5250,8 @@ let eio_tests = [
     test_stdio_write_failure_never_appends_another_frame;
   "subscription retirement keeps drain authority", `Quick,
     test_subscription_retirement_keeps_drain_authority;
+  "subscription shutdown follows the delivery in flight", `Quick,
+    test_subscription_shutdown_follows_the_delivery_in_flight;
   "stdio EOF reports external send failure", `Quick,
     test_stdio_eof_reports_external_send_failure;
   "stdio prior failure precedes drain cancellation", `Quick,

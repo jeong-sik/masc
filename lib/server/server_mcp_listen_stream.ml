@@ -73,7 +73,9 @@ let serve ~clock ~stalled_after_s ~max_queued_events ~subscription_id ~filter ~h
             (* The server tears this subscription down because its client fell
                behind, so it names the listen request in a cancellation. It
                sends no completion result: notifications were dropped, and the
-               client should treat the end as one to recover from. *)
+               client should treat the end as one to recover from. The write
+               waits for this slow client at most [stalled_after_s], and only
+               this stream's fiber waits. *)
             Atomic.set ended true;
             let reason =
               Printf.sprintf "the client was %d notifications behind" max_queued_events

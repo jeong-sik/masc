@@ -29,6 +29,10 @@ let with_lock f = Eio_guard.with_mutex mutex f
 let entries : (int, entry) Hashtbl.t = Hashtbl.create 16
 let next_token = ref 0
 
+(* Set once, under the registry lock, by [shut_down]. A subscription
+   registered after it is ended right after its acknowledgement. *)
+let shutdown_reason : string option Atomic.t = Atomic.make None
+
 let make_entry ~subscription_id ~filter ~send =
   { filter; subscription_id; send; send_mutex = Eio.Mutex.create ()
   ; active = Atomic.make true }
@@ -44,12 +48,15 @@ let register ~subscription_id ~filter ~send =
   with_lock (fun () -> register_unlocked entry)
 ;;
 
+(* The token's entry stops taking messages even when [shut_down] already
+   took it out of the table, so nothing is sent to a stream its owner has
+   retired. *)
 let remove token =
+  Atomic.set token.entry.active false;
   with_lock (fun () ->
     match Hashtbl.find_opt entries token.id with
     | None -> None
     | Some entry ->
-      Atomic.set entry.active false;
       Hashtbl.remove entries token.id;
       Some entry)
 ;;
@@ -64,13 +71,60 @@ let with_send_lock mutex f =
   | true, Eio_guard.Non_eio ->
     raise (Eio_guard.Non_eio_mutex_context Eio_guard.Read_write)
 
+(* The cancellation page makes a server that tears a subscription down send
+   [notifications/cancelled] naming the listen request; the subscriptions page
+   adds the completion result for an end the server chose, which tells the
+   client the stream ended on purpose rather than dropped. *)
+let cancellation ~subscription_id ~reason =
+  Mcp_transport_protocol.tag_notification_with_subscription
+    ~subscription_id
+    (Mcp_transport_protocol.jsonrpc_notification
+       "notifications/cancelled"
+       ~params:
+         (`Assoc [ "requestId", subscription_id; "reason", `String reason ]))
+;;
+
+let completion ~subscription_id =
+  Mcp_transport_protocol.make_response
+    ~id:subscription_id
+    (`Assoc
+      [ ( "_meta"
+        , `Assoc [ Mcp_transport_protocol.subscription_id_meta_key, subscription_id ] )
+      ])
+;;
+
+(* Called with [entry]'s send lock held, so the closing follows any delivery
+   already being written and, once [active] is false, nothing follows it. *)
+let send_closing entry ~reason =
+  if not (Atomic.exchange entry.active false) then Ok `Already_ended
+  else
+    let subscription_id = entry.subscription_id in
+    match
+      entry.send
+        (Closing [ cancellation ~subscription_id ~reason; completion ~subscription_id ])
+    with
+    | true -> Ok `Closed
+    | false -> Ok `Refused
+    | exception exn -> Error exn
+;;
+
 let register_after_ack ~subscription_id ~filter ~send ~acknowledge =
   let entry = make_entry ~subscription_id ~filter ~send in
   let outcome =
     with_send_lock entry.send_mutex (fun () ->
       let token = with_lock (fun () -> register_unlocked entry) in
       match (try Ok (acknowledge ()) with exn -> Error exn) with
-      | Ok true -> Ok (Some token)
+      | Ok true ->
+        (match Atomic.get shutdown_reason with
+         | None -> Ok (Some token)
+         | Some reason ->
+           (* The server is shutting down, so this subscription ends as soon
+              as it is acknowledged; the transport still writes both. *)
+           let closing = send_closing entry ~reason in
+           Eio.Cancel.protect (fun () -> ignore (remove token : entry option));
+           (match closing with
+            | Ok (`Closed | `Refused | `Already_ended) -> Ok (Some token)
+            | Error exn -> Error exn))
       | Ok false ->
         Eio.Cancel.protect (fun () -> ignore (remove token : entry option));
         Ok None
@@ -185,67 +239,32 @@ let acknowledgement ~subscription_id filter =
            ]))
 ;;
 
-(* The cancellation page makes a server that tears a subscription down send
-   [notifications/cancelled] naming the listen request; the subscriptions page
-   adds the completion result for an end the server chose, which tells the
-   client the stream ended on purpose rather than dropped. *)
-let cancellation ~subscription_id ~reason =
-  Mcp_transport_protocol.tag_notification_with_subscription
-    ~subscription_id
-    (Mcp_transport_protocol.jsonrpc_notification
-       "notifications/cancelled"
-       ~params:
-         (`Assoc [ "requestId", subscription_id; "reason", `String reason ]))
-;;
+type ended = { closed : int; refused : int; failed : exn list }
 
-let completion ~subscription_id =
-  Mcp_transport_protocol.make_response
-    ~id:subscription_id
-    (`Assoc
-      [ ( "_meta"
-        , `Assoc [ Mcp_transport_protocol.subscription_id_meta_key, subscription_id ] )
-      ])
-;;
-
-type ended = { closed : int; refused : int }
-
-(* Taking every entry out under the registry lock first means no publisher
-   finds them again; each closing then waits on that entry's send lock, so it
-   follows any delivery already being written and nothing follows it. *)
-let end_all ~reason =
+(* The shutdown reason is set and every entry taken out of the table under the
+   registry lock, so a registration either lands in this snapshot or sees the
+   reason after its acknowledgement; no publisher finds a taken entry again. *)
+let shut_down ~reason =
   let ending =
     with_lock (fun () ->
+      Atomic.set shutdown_reason (Some reason);
       let all = Hashtbl.fold (fun _ entry acc -> entry :: acc) entries [] in
       Hashtbl.reset entries;
       all)
   in
   List.fold_left
     (fun ended entry ->
-       let outcome =
-         with_send_lock entry.send_mutex (fun () ->
-           if not (Atomic.exchange entry.active false) then Ok `Already_ended
-           else
-             let subscription_id = entry.subscription_id in
-             match
-               entry.send
-                 (Closing
-                    [ cancellation ~subscription_id ~reason
-                    ; completion ~subscription_id
-                    ])
-             with
-             | true -> Ok `Closed
-             | false -> Ok `Refused
-             | exception exn -> Error exn)
-       in
-       match outcome with
+       match with_send_lock entry.send_mutex (fun () -> send_closing entry ~reason) with
        | Ok `Closed -> { ended with closed = ended.closed + 1 }
        | Ok `Already_ended -> ended
+       | Ok `Refused -> { ended with refused = ended.refused + 1 }
        | Error (Eio.Cancel.Cancelled _ as exn) -> raise exn
-       | Ok `Refused | Error _ -> { ended with refused = ended.refused + 1 })
-    { closed = 0; refused = 0 }
+       | Error exn -> { ended with failed = exn :: ended.failed })
+    { closed = 0; refused = 0; failed = [] }
     ending
 ;;
 
 let reset_for_test () = with_lock (fun () ->
+  Atomic.set shutdown_reason None;
   Hashtbl.iter (fun _ entry -> Atomic.set entry.active false) entries;
   Hashtbl.reset entries)

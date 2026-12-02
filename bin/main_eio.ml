@@ -759,15 +759,23 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
             Sse.broadcast (Yojson.Safe.from_string shutdown_data);
             (* Each subscriptions/listen stream gets its cancellation and
                completion result now, while its sender can still write them;
-               the delay below lets them go out before the switch is cancelled. *)
+               the delay below lets them go out before the switch is cancelled.
+               A listen opened from here on gets them after its
+               acknowledgement. *)
             let listens =
-              Mcp_subscriptions.end_all ~reason:("server shutdown: " ^ signal_name)
+              Mcp_subscriptions.shut_down ~reason:("server shutdown: " ^ signal_name)
             in
+            List.iter
+              (fun exn ->
+                Log.Server.warn "[Shutdown] subscriptions/listen closing failed: %s"
+                  (Printexc.to_string exn))
+              listens.Mcp_subscriptions.failed;
             Log.Server.info
-              "[Shutdown] Phase 1/4 NOTIFY: sent to %d SSE clients, ended %d subscriptions/listen streams (%d refused the closing) (%.2fs) [active conn: %d]"
+              "[Shutdown] Phase 1/4 NOTIFY: sent to %d SSE clients, handed the closing to %d subscriptions/listen streams (%d refused, %d failed) (%.2fs) [active conn: %d]"
               (Sse.client_count ())
               listens.Mcp_subscriptions.closed
               listens.Mcp_subscriptions.refused
+              (List.length listens.Mcp_subscriptions.failed)
               (Unix.gettimeofday () -. t_phase)
               (Server_mcp_transport_http_conn.active_session_count ());
 

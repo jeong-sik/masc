@@ -26,7 +26,7 @@ let count fields key =
   let* value = field fields key in
   match value with
   | Some value ->
-      (match Runtime_json_integer.of_json value with
+      (match Shared_types.Json_safe_integer.of_json value with
        | Ok value when value >= 0 -> Ok value
        | Ok _ | Error _ -> Error (Invalid_field key))
   | None -> Error (Invalid_field key)

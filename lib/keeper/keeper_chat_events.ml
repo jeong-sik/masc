@@ -636,7 +636,7 @@ let model_content_activity_of_json json =
       let open Result.Syntax in
       let index key = match List.assoc_opt key fields with
         | Some json ->
-            (match Runtime_json_integer.of_json json with
+            (match Shared_types.Json_safe_integer.of_json json with
              | Ok value when value >= 0 -> Ok value
              | Ok _ | Error _ -> error (key ^ " must be a nonnegative safe integer"))
         | None -> error (key ^ " must be a nonnegative safe integer") in
@@ -672,7 +672,7 @@ let response_identity_of_json = function
       let open Result.Syntax in
       let index key = match List.assoc_opt key fields with
         | Some json ->
-          (match Runtime_json_integer.of_json json with
+          (match Shared_types.Json_safe_integer.of_json json with
            | Ok n when n >= 0 -> Ok n
            | Ok _ | Error _ -> Error (key ^ " must be a nonnegative safe integer"))
         | None -> Error ("missing " ^ key) in
@@ -702,7 +702,7 @@ let generated_media_of_json = function
         | Some _ | None -> Error ("generated media " ^ key ^ " must be a nonblank string") in
       let* index = match List.assoc_opt "index" fields with
         | Some (`Int n) when n >= 0 ->
-          Runtime_json_integer.of_json (`Int n)
+          Shared_types.Json_safe_integer.of_json (`Int n)
           |> Result.map_error (fun _ -> "generated media index must be a nonnegative safe integer")
         | Some _ | None -> Error "generated media index must be a nonnegative safe integer" in
       let* media_type = nonblank "media_type" in
@@ -736,7 +736,7 @@ let text_response_of_fields ~owner_field ~scope_field fields =
        safe-integer range once the shape is established. *)
     (match value with
      | `Int _ ->
-       (match Runtime_json_integer.of_json value with
+       (match Shared_types.Json_safe_integer.of_json value with
         | Ok scope when scope >= 0 -> Ok (Unobserved_scope (Some scope))
         | Ok _ | Error _ -> Error "text scope must be a nonnegative safe integer")
      | _ -> Error "text scope must be a nonnegative safe integer")

@@ -43,7 +43,7 @@ let error_to_string = function
 let cleanup_failure_to_string (failure : cleanup_failure) = failure.operation ^ ": " ^ failure.detail
 let cursor ~store_id ~after_sequence =
   if String.trim store_id = "" then Error (Invalid_scope "empty cursor incarnation")
-  else match Runtime_json_integer.of_json (`Int after_sequence) with
+  else match Shared_types.Json_safe_integer.of_json (`Int after_sequence) with
     | Ok n when n >= 0 -> Ok {store_id;after_sequence=n}
     | Ok _ | Error _ -> Error (Invalid_scope "invalid cursor sequence")
 let next_cursor (snapshot : snapshot) =
@@ -216,7 +216,7 @@ let decode_row scope stmt =
   let* seq =
     let as_int = Int64.to_int seq64 in
     if Int64.equal (Int64.of_int as_int) seq64 then
-      Runtime_json_integer.of_json (`Int as_int)
+      Shared_types.Json_safe_integer.of_json (`Int as_int)
       |> Result.map_error (fun detail -> Corrupt {line=0;detail})
     else Error (Corrupt {line=0;detail="sequence outside the OCaml int range"}) in
   let* event_uuid = text (Sqlite3.column stmt 1) in

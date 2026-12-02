@@ -434,19 +434,27 @@ let pins_scanned_key ~scan current =
 ;;
 
 let install_known_hosts ~replace endpoint path scan =
-  let* () = confirm_host_key endpoint scan in
-  let* current =
-    if path_exists path then read_regular_file path |> Result.map Option.some
-    else Ok None
+  let pin_needs_write () =
+    let* current =
+      if path_exists path then read_regular_file path |> Result.map Option.some
+      else Ok None
+    in
+    match current with
+    | Some value when pins_scanned_key ~scan value -> Ok false
+    | Some _ when not replace ->
+      Error
+        (Printf.sprintf
+           "known_hosts at %s does not pin the ED25519 key the host presents; verify rotation and rerun with --replace-host-key"
+           path)
+    | Some _ | None -> Ok true
   in
-  match current with
-  | Some value when pins_scanned_key ~scan value -> Ok ()
-  | Some _ when not replace ->
-    Error
-      (Printf.sprintf
-         "known_hosts at %s does not pin the ED25519 key the host presents; verify rotation and rerun with --replace-host-key"
-         path)
-  | Some _ | None -> write_atomic ~mode:0o600 path scan
+  let* needs_confirmation = pin_needs_write () in
+  if not needs_confirmation
+  then Ok ()
+  else (
+    let* () = confirm_host_key endpoint scan in
+    let* needs_write = pin_needs_write () in
+    if needs_write then write_atomic ~mode:0o600 path scan else Ok ())
 ;;
 
 let authorize_key endpoint ~known_hosts_file public_file =

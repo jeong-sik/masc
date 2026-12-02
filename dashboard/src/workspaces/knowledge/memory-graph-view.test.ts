@@ -309,7 +309,7 @@ describe('MemoryGraphView', () => {
       disconnect() {}
     })
     const canvas = () => container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')
-    const searchbox = () => container.querySelector<HTMLInputElement>('input[type="search"]')
+    const searchbox = () => container.querySelector<HTMLInputElement>('[data-testid="mg-atlas-index"] input[type="search"]')
     const show = () => render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
 
     try {

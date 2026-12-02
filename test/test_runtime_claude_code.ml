@@ -1757,9 +1757,25 @@ let test_quota_refusal_still_reports_the_turns_spend () =
           (List.length reports))
 ;;
 
+let quota_result_with_zero_usage =
+  {|{"type":"result","subtype":"success","is_error":true,"session_id":"__SESSION__","uuid":"turn-quota-zero-usage-1","result":"not inspected","api_error_status":429,"terminal_reason":"api_error","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}|}
+;;
+
 (* A refusal before any model response has no model to attribute a spend
-   to, so nothing is reported (the runtime logs it). *)
+   to, so nothing is reported; non-zero usage is still warned, while an
+   all-zero pre-model refusal logs no spurious unattributed-usage warning. *)
 let test_quota_refusal_before_any_response_reports_no_spend () =
+  let latest_seq () =
+    match Log.Ring.recent ~limit:1 () with
+    | entry :: _ -> entry.Log.Ring.seq
+    | [] -> -1
+  in
+  let has_unattributed_warn since_seq turn_id =
+    Log.Ring.recent ~limit:Log.Ring.capacity ~since_seq ()
+    |> List.exists (fun (entry : Log.Ring.entry) ->
+      String_util.contains_substring entry.message turn_id
+      && String_util.contains_substring entry.message "with no measured model response")
+  in
   let reported = ref 0 in
   let on_stream_event = function
     | Runtime_claude_code.Usage_reported _ -> incr reported
@@ -1767,12 +1783,24 @@ let test_quota_refusal_before_any_response_reports_no_spend () =
     | Native_tool_started _ | Native_tool_finished _ | Native_tool_progress _ | Native_task_observed _ | Usage_windows_reported _
     | Provider_retry_observed _ | Conversation_compacted | Turn_finished _ -> ()
   in
+  let before_nonzero = latest_seq () in
   with_fixture [ Emit rate_limit_rejected; Emit quota_result_with_usage ] (fun path ->
     (match run_fixture ~on_stream_event path with
      | Error (Runtime_claude_code.Quota_blocked _) -> ()
      | Error error -> fail (Runtime_claude_code.error_to_string error)
      | Ok _ -> fail "quota refusal was reported as completion");
-    check int "no usage report without a model response" 0 !reported)
+    check int "no usage report without a model response" 0 !reported;
+    check bool "non-zero usage without a model response still logs a warning" true
+      (has_unattributed_warn before_nonzero "turn-quota-usage-1"));
+  let before_zero = latest_seq () in
+  with_fixture [ Emit rate_limit_rejected; Emit quota_result_with_zero_usage ] (fun path ->
+    (match run_fixture ~on_stream_event path with
+     | Error (Runtime_claude_code.Quota_blocked _) -> ()
+     | Error error -> fail (Runtime_claude_code.error_to_string error)
+     | Ok _ -> fail "zero-usage quota refusal was reported as completion");
+    check int "no usage report for zero-usage refusal" 0 !reported;
+    check bool "all-zero pre-model refusal does not log unattributed-usage warning" false
+      (has_unattributed_warn before_zero "turn-quota-zero-usage-1"))
 ;;
 
 (* A result frame naming another session is a protocol error, and what it

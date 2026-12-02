@@ -24,7 +24,7 @@ type named_provider = {id:string; display_name:string; model_key:string; origin:
 type t = {choice:choice; model:string; context:int; tools:bool; streaming:bool;
   supports_image_input:bool option;
   transport:transport; canonical_spec:string; declared_provider_id:string option; requested_provider_id:string option;
-  existing_inline : (string * string) option; named_provider:named_provider option}
+  named_provider:named_provider option}
 type error = Invalid_spec of string
 let error_message (Invalid_spec field) = "Invalid runtime setup specification: " ^ field
 open Result.Syntax
@@ -154,7 +154,7 @@ let[@warning "+9"] transport_json transport =
 let[@warning "+9"] canonical_spec_of
       ({ choice; model; context; tools; streaming; supports_image_input; transport;
          canonical_spec = _; declared_provider_id = _; requested_provider_id = _;
-         existing_inline = _; named_provider } : t)
+         named_provider } : t)
   =
   Yojson.Safe.to_string (`Assoc ([
     "choice",`String (choice_name choice); "model",`String model;
@@ -324,7 +324,7 @@ let of_json ?home_dir = function
           Ok (None,None) in
       Ok (Client {command;oauth;timeout;account_home})) in
     let parsed = {choice;model;context;tools;streaming;supports_image_input;transport;
-      canonical_spec="";declared_provider_id=None;requested_provider_id;existing_inline=None;named_provider} in
+      canonical_spec="";declared_provider_id=None;requested_provider_id;named_provider} in
     Ok {parsed with canonical_spec = canonical_spec_of parsed}
   | _ -> invalid "object or duplicate fields"
 (* Mirrors the loader's rule: a protocol that already determines the dialect
@@ -379,7 +379,7 @@ let account_home_matches choice left right =
     | Antigravity | Mistral_vibe | Kimi_acp | Antigravity_acp -> Fun.id in
   effective left = effective right
 let same_connection left right =
-  protocol left.choice=protocol right.choice && left.existing_inline=right.existing_inline
+  protocol left.choice=protocol right.choice
   && match left.transport,right.transport with
     | Http a,Http b -> a.endpoint=b.endpoint && a.kind=b.kind && a.credential=b.credential
       && effective_path ~endpoint:a.endpoint ~kind:a.kind a.request_path
@@ -397,21 +397,14 @@ let same_selection left right =
     | None, Some _ | Some _, None -> false
   in
   left.canonical_spec=right.canonical_spec && same_named_selection left.named_provider right.named_provider
-  && left.existing_inline=right.existing_inline
 let connection_matches spec (provider : Runtime_schema.provider) =
-  let credential_matches expected = match spec.existing_inline, expected, provider.credentials with
-    | Some (id, original), None, Some (Runtime_schema.Inline configured) ->
-        id=provider.id && original=configured
-    | None, None, None -> true
-    | None, Some (Env_reference name), Some (Runtime_schema.Env configured) -> name=configured
-    | None, Some (File_reference path), Some (Runtime_schema.File configured) -> path=configured
-    | Some _, None, (None | Some (Runtime_schema.Env _ | Runtime_schema.File _))
-    | Some _, Some (Env_reference _ | File_reference _),
-      (None | Some (Runtime_schema.Env _ | Runtime_schema.File _ | Runtime_schema.Inline _))
-    | None, None,
-      Some (Runtime_schema.Env _ | Runtime_schema.File _ | Runtime_schema.Inline _)
-    | None, Some (Env_reference _), (None | Some (Runtime_schema.File _ | Runtime_schema.Inline _))
-    | None, Some (File_reference _), (None | Some (Runtime_schema.Env _ | Runtime_schema.Inline _))
+  let credential_matches expected = match expected, provider.credentials with
+    | None, None -> true
+    | Some (Env_reference name), Some (Runtime_schema.Env configured) -> name=configured
+    | Some (File_reference path), Some (Runtime_schema.File configured) -> path=configured
+    | None, Some (Runtime_schema.Env _ | Runtime_schema.File _ | Runtime_schema.Inline _)
+    | Some (Env_reference _), (None | Some (Runtime_schema.File _ | Runtime_schema.Inline _))
+    | Some (File_reference _), (None | Some (Runtime_schema.Env _ | Runtime_schema.Inline _))
       -> false in
   let connection_matches = match spec.transport, provider.transport with
     | Client client, Runtime_schema.Cli command ->
@@ -453,17 +446,6 @@ let for_provider spec (provider : Runtime_schema.provider) =
       | None -> None in
     Some {spec with declared_provider_id=Some provider.id; named_provider}
   else None
-let for_existing_inline_provider spec (provider : Runtime_schema.provider) =
-  match spec.transport, spec.existing_inline, provider.credentials with
-  | Http {credential=None; _}, None, Some (Runtime_schema.Inline original)
-    when (match spec.requested_provider_id with None -> true | Some id -> id=provider.id) ->
-      (* Provenance belongs to this parsed configured provider, not to a
-         temporary file or a JSON assertion. The locked resolver rechecks it. *)
-      for_provider {spec with existing_inline=Some (provider.id, original)} provider
-  | (Http { credential = None;_}, None, Some (Runtime_schema.Env _ | Runtime_schema.File _))
-  | (Http { credential = None;_}, None, None) | (Http { credential = None;_}, Some _, _)
-  | (Http { credential = Some _;_}, _, _) | (Client _, _, _)
-  | (Http {credential=None; _ }, None, Some (Inline _)) -> None
 let resolve_provider spec providers =
   let* () = match spec.named_provider with
     | None -> Ok ()
@@ -588,7 +570,7 @@ let render ?include_provider ?wizard_default spec =
     @ (match spec.named_provider with None -> ["max-context",`Int spec.context] | Some _ -> []) @ reasoning in
   let image_fields = match spec.supports_image_input with None -> [] | Some value -> ["supports-image-input", `Bool value] in
   let capabilities = (match spec.named_provider with None -> ["reasoning-streaming-format",`String "none"] | Some _ -> []) @ image_fields in
-  let runtime = (if include_provider && Option.is_none spec.existing_inline then runtime else "")
+  let runtime = (if include_provider then runtime else "")
     ^ table [Runtime_toml_namespace.(key Models);model_key] model_fields
     (* Setup declares model capabilities explicitly, including on connections
        with generated provider IDs that no catalog entry can name. Discovery

@@ -56,7 +56,6 @@ type host_client =
   | Antigravity
   | Acp_client of Runtime_acp_client.driver
   | Api_provider
-  | Model_list
   | Files_api
   | Replacement_catalog
   | Web_search
@@ -71,7 +70,6 @@ let host_client_name = function
   | Antigravity -> "Antigravity"
   | Acp_client driver -> "ACP (" ^ Runtime_acp_client.driver_to_string driver ^ ")"
   | Api_provider -> "An API provider of the runtime table"
-  | Model_list -> "A model-list or serving-window request of a setup connection"
   | Files_api -> "The Files API of masc_file_*"
   | Replacement_catalog -> "A target of the replacement catalog AGENT_CORE_MODEL_CATALOG names"
   | Web_search -> "A web search provider that masc_web_search calls with its key"
@@ -282,7 +280,6 @@ let refusal_to_string = function
       (Authz_provider_account.unavailable_to_string reason)
   | Host_account
       (( Api_provider
-       | Model_list
        | Files_api
        | Replacement_catalog
        | Web_search

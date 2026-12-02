@@ -528,7 +528,7 @@ let rbac_denied_toast ~now reason (m : Model.t) =
   , [] )
 
 let save_settings_config ~now (m : Model.t) =
-  match Rbac.decide m.auth_session Rbac.Bridged_token_admin with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
   | Rbac.Allowed -> (
       match Config_store.build_patch_request ~dry_run:false m.config with
@@ -541,7 +541,7 @@ let save_settings_config ~now (m : Model.t) =
           , [] ))
 
 let dry_run_settings_config ~now (m : Model.t) =
-  match Rbac.decide m.auth_session Rbac.Bridged_token_admin with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
   | Rbac.Allowed -> (
       match Config_store.build_patch_request ~dry_run:true m.config with
@@ -1301,7 +1301,7 @@ let upvote_board_target ~now (m : Model.t) =
           ] )
 
 let toggle_board_pin ~now (m : Model.t) =
-  match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
   | Rbac.Allowed -> (
       match selected_board_post_for_crud m with
@@ -1612,47 +1612,40 @@ let open_setup_account_key_modal (m : Model.t) ?(integration_default = "") () =
     ]
 
 let open_setup_login_modal (m : Model.t) ?(integration_default = "") () =
-  if Rbac.is_multi_account m.auth_session then
-    let default_id =
-      if String.equal (String.trim integration_default) "" then "claude"
-      else integration_default
-    in
-    open_custom_inline_modal ~kind:Nav.Setup_login_start_form m
+  let host = Rbac.is_host_session m.auth_session in
+  let integration =
+    {
+      Model.key = "setup_login_integration";
+      label =
+        (if host then
+           Say.make
+             ~ko:"로그인 통합 ID (예: claude-code, codex, vibe_acp, kimi_acp)"
+             ~en:"Login integration ID (e.g. claude-code, codex, vibe_acp, kimi_acp)"
+         else Say.make ~ko:"로그인 통합 ID (claude | codex)"
+                ~en:"Login integration ID (claude | codex)");
+      value =
+        (if not host && String.equal (String.trim integration_default) "" then
+           "claude"
+         else integration_default);
+      required = true;
+      secret = false;
+    }
+  in
+  let fields =
+    if host then
       [
+        integration;
         {
-          key = "setup_login_integration";
-          label =
-            Say.make
-              ~ko:"로그인 통합 ID (다중 계정: claude | codex)"
-              ~en:"Login integration ID (Multi-Account: claude | codex)";
-          value = default_id;
-          required = true;
-          secret = false;
-        };
-      ]
-  else
-    open_custom_inline_modal ~kind:Nav.Setup_login_start_form m
-      [
-        {
-          key = "setup_login_integration";
-          label =
-            Say.make
-              ~ko:"로그인 통합 ID (예: claude-code, codex, vibe_acp, kimi_acp)"
-              ~en:"Login integration ID (e.g. claude-code, codex, vibe_acp, kimi_acp)";
-          value = integration_default;
-          required = true;
-          secret = false;
-        };
-        {
-          key = "setup_login_account_ref";
-          label =
-            Say.make ~ko:"기존 계정 참조 (선택, 새 로그인 시 비움)"
-              ~en:"Existing account_ref (optional, blank for new login)";
+          Model.key = "setup_login_account_ref";
+          label = Say.make ~ko:"기존 계정 참조 (선택)" ~en:"Existing account reference (optional)";
           value = "";
           required = false;
           secret = false;
         };
       ]
+    else [ integration ]
+  in
+  open_custom_inline_modal ~kind:Nav.Setup_login_start_form m fields
 
 let dismiss_keeper_chat_errors ~now ~keeper (m : Model.t) =
   let drafts, removed = Drafts.dismiss_notices_for_keeper ~keeper m.drafts in
@@ -1886,7 +1879,7 @@ let back_out_of_personal_memory (m : Model.t) =
   else set_personal_memory m (Personal_memory_store.close m.personal_memory)
 
 let begin_personal_memory_confirmation ~now (m : Model.t) =
-  match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
   | Rbac.Allowed ->
       ( set_personal_memory m
@@ -1896,7 +1889,7 @@ let begin_personal_memory_confirmation ~now (m : Model.t) =
 (* The second step of a retraction: the typed reason goes with the exact id.
    A blank reason sends nothing. *)
 let send_personal_memory_retraction ~now (m : Model.t) =
-  match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
   | Rbac.Allowed -> (
       let plan_id = "tui-retract-" ^ Random_id.uuid_v7 () in
@@ -1917,7 +1910,7 @@ let send_personal_memory_retraction ~now (m : Model.t) =
 
 let request_keeper_interrupt ?(from_escape = false) ~now ~keeper ~target
     (m : Model.t) =
-  match Rbac.decide m.auth_session Rbac.Single_user_write with
+  match Rbac.decide m.auth_session Rbac.Workspace_write with
   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
   | Rbac.Allowed ->
   let fleet0, drafts =
@@ -1961,7 +1954,7 @@ let expected_ws_pair (m : Model.t) =
 
 let dispatch_keeper_lifecycle ~now ~op ~toast ~include_expected_workspace
     (m : Model.t) keeper =
-  match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+  match Rbac.decide m.auth_session Rbac.Admin_only with
   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
   | Rbac.Allowed ->
   let expected_workspace =
@@ -8114,7 +8107,7 @@ and execute_action ~now (m : Model.t) action =
       else
       match board_recovery_keeper m with
       | Some keeper -> (
-          match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+          match Rbac.decide m.auth_session Rbac.Admin_only with
           | Rbac.Denied reason -> rbac_denied_toast ~now reason m
           | Rbac.Allowed ->
           (match Board_recovery.start ~keeper m.knowledge.board_recovery with
@@ -8124,7 +8117,7 @@ and execute_action ~now (m : Model.t) action =
       | None ->
       match active_artifact_target m with
       | Some art -> (
-          match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+          match Rbac.decide m.auth_session Rbac.Admin_only with
           | Rbac.Denied reason -> rbac_denied_toast ~now reason m
           | Rbac.Allowed ->
           let rev, sha =
@@ -8335,7 +8328,7 @@ and execute_action ~now (m : Model.t) action =
                   ->
                     (m, []))))
   | Keymap.Toggle_artifact_share -> (
-      match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+      match Rbac.decide m.auth_session Rbac.Admin_only with
       | Rbac.Denied reason -> rbac_denied_toast ~now reason m
       | Rbac.Allowed ->
       match active_artifact_target m with
@@ -8660,7 +8653,7 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Unbind_connector -> (
       match active_keeper_for_tab Nav.Keeper_identity m with
       | Some keeper -> (
-          match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+          match Rbac.decide m.auth_session Rbac.Admin_only with
           | Rbac.Denied reason -> rbac_denied_toast ~now reason m
           | Rbac.Allowed ->
           let ks =
@@ -8699,7 +8692,7 @@ and execute_action ~now (m : Model.t) action =
         | Nav.Runtime
           when Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_connectors
           -> (
-            match Rbac.decide m.auth_session Rbac.Single_user_write with
+            match Rbac.decide m.auth_session Rbac.Admin_only with
             | Rbac.Denied reason -> rbac_denied_toast ~now reason m
             | Rbac.Allowed ->
             match Runtime_store.selected_connector m.runtime with
@@ -8781,7 +8774,7 @@ and execute_action ~now (m : Model.t) action =
             with
             | Some (Update_nav.Identity_oauth { provider; enabled; _ }) -> (
                 match
-                  Rbac.decide m.auth_session Rbac.Single_user_token_admin_only
+                  Rbac.decide m.auth_session Rbac.Admin_only
                 with
                 | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                 | Rbac.Allowed ->
@@ -8875,7 +8868,7 @@ and execute_action ~now (m : Model.t) action =
                 | Some keeper -> (
                     match
                       Rbac.decide m.auth_session
-                        Rbac.Single_user_token_admin_only
+                        Rbac.Admin_only
                     with
                     | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                     | Rbac.Allowed ->
@@ -8904,7 +8897,7 @@ and execute_action ~now (m : Model.t) action =
                 | Some name -> (
                     match
                       Rbac.decide m.auth_session
-                        Rbac.Single_user_token_admin_only
+                        Rbac.Admin_only
                     with
                     | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                     | Rbac.Allowed ->
@@ -8956,7 +8949,7 @@ and execute_action ~now (m : Model.t) action =
                   | Some p -> (
                       match
                         Rbac.decide m.auth_session
-                          Rbac.Single_user_token_admin_only
+                          Rbac.Admin_only
                       with
                       | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                       | Rbac.Allowed ->
@@ -9071,7 +9064,7 @@ and execute_action ~now (m : Model.t) action =
                         | Some rule -> (
                             match
                               Rbac.decide m.auth_session
-                                Rbac.Single_user_token_admin_only
+                                Rbac.Admin_only
                             with
                             | Rbac.Denied reason ->
                                 rbac_denied_toast ~now reason m
@@ -9136,7 +9129,7 @@ and execute_action ~now (m : Model.t) action =
                 | Runtime_store.Tools_prompts_presets -> (
                     match m.runtime.pp_section with
                     | Runtime_store.Sec_prompts -> (
-                        match Rbac.decide m.auth_session Rbac.Single_user_role_admin with
+                        match Rbac.decide m.auth_session Rbac.Admin_only with
                         | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                         | Rbac.Allowed -> (
                             match Runtime_store.selected_prompt_item m.runtime with
@@ -9158,7 +9151,7 @@ and execute_action ~now (m : Model.t) action =
                             | None -> (m, [])))
                     | Runtime_store.Sec_presets -> (
                         match
-                          Rbac.decide m.auth_session Rbac.Single_user_token_admin_only
+                          Rbac.decide m.auth_session Rbac.Admin_only
                         with
                         | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                         | Rbac.Allowed -> (
@@ -9177,7 +9170,7 @@ and execute_action ~now (m : Model.t) action =
                                   ] )
                             | None -> (m, [])))
                     | Runtime_store.Sec_params -> (
-                        match Rbac.decide m.auth_session Rbac.Single_user_role_admin with
+                        match Rbac.decide m.auth_session Rbac.Admin_only with
                         | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                         | Rbac.Allowed -> (
                             match Runtime_store.selected_runtime_param m.runtime with
@@ -9582,7 +9575,7 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Account_login -> (
       match active_keeper_for_tab Nav.Keeper_identity m with
       | Some keeper -> (
-          match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+          match Rbac.decide m.auth_session Rbac.Admin_only with
           | Rbac.Denied reason -> rbac_denied_toast ~now reason m
           | Rbac.Allowed ->
           let ks =
@@ -9635,7 +9628,7 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Poll_account_login -> (
       match active_keeper_for_tab Nav.Keeper_identity m with
       | Some keeper -> (
-          match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+          match Rbac.decide m.auth_session Rbac.Admin_only with
           | Rbac.Denied reason -> rbac_denied_toast ~now reason m
           | Rbac.Allowed ->
           let ks =
@@ -9678,7 +9671,7 @@ and execute_action ~now (m : Model.t) action =
             else
               match m.nav.workspace with
               | Nav.Runtime -> (
-                  match Rbac.decide m.auth_session Rbac.Own_provider_manage with
+                  match Rbac.decide m.auth_session Rbac.Provider_login with
                   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                   | Rbac.Allowed ->
                   match m.runtime.setup_login_receipt with
@@ -9765,7 +9758,7 @@ and execute_action ~now (m : Model.t) action =
               ->
                 (m, [])))
   | Keymap.Board_vote dir -> (
-      match Rbac.decide m.auth_session Rbac.Single_user_write with
+      match Rbac.decide m.auth_session Rbac.Workspace_write with
       | Rbac.Denied reason -> rbac_denied_toast ~now reason m
       | Rbac.Allowed ->
       let target_opt =
@@ -9958,7 +9951,7 @@ and execute_action ~now (m : Model.t) action =
       in
       match target_opt with
       | Some (target, label) -> (
-          match Rbac.decide m.auth_session Rbac.Bridged_token_admin with
+          match Rbac.decide m.auth_session Rbac.Admin_only with
           | Rbac.Denied reason -> rbac_denied_toast ~now reason m
           | Rbac.Allowed ->
           ( Model.with_toast ~now ~level:Model.Toast_info
@@ -9979,7 +9972,7 @@ and execute_action ~now (m : Model.t) action =
         | Nav.Runtime
           when Nav.equal_runtime_tab m.runtime.active_tab
                  Nav.Runtime_addons_browser -> (
-            match Rbac.decide m.auth_session Rbac.Single_user_read with
+            match Rbac.decide m.auth_session Rbac.Workspace_read with
             | Rbac.Denied reason -> rbac_denied_toast ~now reason m
             | Rbac.Allowed ->
             match Runtime_store.selected_browser_client m.runtime with
@@ -10227,7 +10220,7 @@ and execute_action ~now (m : Model.t) action =
   | Keymap.Keeper_stop_armed -> (
       if not (Model.is_keeper_lifecycle_surface m) then (m, [])
       else
-        match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+        match Rbac.decide m.auth_session Rbac.Admin_only with
         | Rbac.Denied reason -> rbac_denied_toast ~now reason m
         | Rbac.Allowed ->
         match Model.target_keeper_for_lifecycle m with

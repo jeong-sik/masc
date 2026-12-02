@@ -669,6 +669,10 @@ val uses_keeper_split : width:int -> t -> bool
 val is_keeper_config_active : t -> bool
 (** [true] when [overlay = None], no dive is active, and [4 Keepers] Split
     [pane 1] or zoomed view has [fleet.keeper_dive_tab = Keeper_config]. *)
+
+val fast_approval_entry_access : Attention.entry -> Rbac.route_access
+(** Authority for the entry in the approval strip and its contextual actions. *)
+
 val fast_approval_strip_item : t -> Attention.entry option
 val composer_mode : t -> composer_mode
 (** Compact auto-fold selector: on {!Compact} / {!Micro}, folds to

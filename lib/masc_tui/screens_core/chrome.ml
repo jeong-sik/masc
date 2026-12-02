@@ -1605,7 +1605,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
             let ma_hints =
               (if
                  Rbac.is_allowed model.auth_session
-                   Rbac.Multi_account_own_provider
+                   Rbac.Manage_own_provider
                then
                  [
                    mk "l" "로그인" "Login" Keymap.Account_login;
@@ -1615,7 +1615,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                else [])
               @
               if
-                Rbac.is_allowed model.auth_session Rbac.Multi_account_own_keeper
+                Rbac.is_allowed model.auth_session Rbac.Manage_own_keeper
               then [ mk "p" "개인 키퍼" "Keepers" Keymap.Open_account ]
               else []
             in
@@ -1962,24 +1962,22 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
                   h.action
               with
               | Rbac.Always_public -> true
-              | Rbac.Single_user_shell_probe
-              | Rbac.Multi_account_whoami_probe
+              | Rbac.Identity_probe
               | Rbac.Workspace_read
-              | Rbac.Single_user_read
-              | Rbac.Single_user_token_read
-              | Rbac.Single_user_write
-              | Rbac.Su_read_ma_admin
-              | Rbac.Bridged_token_admin
-              | Rbac.Published_artifact_read _
-              | Rbac.Single_user_role_admin
-              | Rbac.Single_user_token_admin_only
-              | Rbac.Own_provider_manage
+              | Rbac.Workspace_write
+              | Rbac.Host_workspace_read
+              | Rbac.Host_workspace_write
+              | Rbac.Host_admin
+              | Rbac.Member_read
+              | Rbac.Admin_only
+              | Rbac.Keeper_operator_decision
+              | Rbac.Manage_own_provider
+              | Rbac.Provider_login
+              | Rbac.Infra_operator_read
+              | Rbac.Artifact_catalog_read
+              | Rbac.Manage_own_keeper
               | Rbac.Own_keeper_sandbox_read
-              | Rbac.Multi_account_own_provider
-              | Rbac.Account_observer
-              | Rbac.Multi_account_own_keeper
-              | Rbac.Keepers_workspace_access
-              | Rbac.Memory_diff_read _
+              | Rbac.Observer_sse
               | Rbac.Machine_play ->
                   false))
         candidates

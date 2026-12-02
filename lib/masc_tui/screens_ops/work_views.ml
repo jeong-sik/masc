@@ -3000,6 +3000,9 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   else
     let theme = Ops_common.theme_of_model model in
     let bp = Ops_common.layout_bp model in
+    let can_create =
+      Rbac_policy.can_access_inline_action model.auth_session Nav.Schedule_form
+    in
     let filtered_scheds = Work_store.filtered_schedules model.work in
     let n_scheds = List.length filtered_scheds in
     let sched_sel_opt =
@@ -3105,8 +3108,10 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         Ops_common.draw_observed_empty grid ~rect:s_inner ~theme
           ~lang:model.lang model.work.schedule_page
           ~empty_msg:
-            (Say.make ~ko:"예약된 일정이 없습니다 · [n] 키로 새 일정 추가"
-               ~en:"No scheduled automations · Press [n] to create one")
+            (if can_create then
+               Say.make ~ko:"예약된 일정이 없습니다 · [n] 키로 새 일정 추가"
+                 ~en:"No scheduled automations · Press [n] to create one"
+             else Say.make ~ko:"예약된 일정이 없습니다" ~en:"No scheduled automations")
       else
         let cols : Table.column list =
           [
@@ -3261,7 +3266,10 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             Ops_common.draw_observed_empty grid ~rect:content ~theme
               ~lang:model.lang model.work.schedule_page
               ~empty_msg:
-                (Say.make ~ko:"일정을 선택하거나 [n]으로 추가" ~en:"Select a schedule or press [n] to create one")
+                (if can_create then
+                   Say.make ~ko:"일정을 선택하거나 [n]으로 추가"
+                     ~en:"Select a schedule or press [n] to create one"
+                 else Say.make ~ko:"일정을 선택하세요" ~en:"Select a schedule")
         | Some row ->
             let lines =
               Schedule_view_model.lines ~lang:model.lang ~tz_offset_sec:model.tz_offset_sec
@@ -4199,7 +4207,7 @@ let render_inbox_history ~(model : Model.t) ~cache ~(rect : Rect.t)
                 (List.length late_rows)))
         with
         hotkey =
-          if Rbac.can_single_user_token_admin model.auth_session then
+          if Rbac.can_admin model.auth_session then
             Some "/gate ack-uncertain · /gate restore-late"
           else None;
       }

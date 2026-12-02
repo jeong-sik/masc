@@ -11,7 +11,7 @@ let t0 = Clock.Mono.of_ns 10_000_000_000L
 
 let on_workspace ws =
   let m =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
       ()
   in
   { m with nav = { m.nav with workspace = ws } }
@@ -528,13 +528,17 @@ let test_turns_arrive_before_the_first_observer () =
     | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true | _ -> false) |> List.length in
   let token (m : Model.t) = Fleet_store.chat_control_token_for ~keeper:"alpha" m.fleet in
   let probing = on_workspace Nav.Keepers in
-  let probing = { probing with auth_session = Rbac.Probing_single_user { auth_methods = Rbac.default_auth_methods } } in
-  let shell = ok (Wire_fleet.decode_dashboard_shell ~observed_at:t0 (`Assoc [
-    "counts", `Assoc ["agents", `Int 0; "tasks", `Int 0; "keepers", `Int 1; "total_runtimes", `Int 0];
-    "auth", `Assoc ["enabled", `Bool false; "require_token", `Bool false; "token_present", `Bool false;
-                    "token_valid", `Bool false; "effective_role", `String "admin";
-                    "effective_admin", `Bool true; "can_keeper_msg", `Bool true]])) in
-  let initial, boot = from_http ~now:t0 probing (Msg.Reply_dashboard_shell (Ok shell)) in
+  let probing =
+    { probing with auth_session = Rbac.Probing_identity { auth_methods = Rbac.default_auth_methods } }
+  in
+  let admin_whoami : Wire_common.auth_whoami =
+    {
+      principal = { kind = Rbac.Human; id = "usr-admin" };
+      role = Rbac.Admin;
+      binding = { kind = Rbac.Session; id = "ses-1" };
+    }
+  in
+  let initial, boot = from_http ~now:t0 probing (Msg.Reply_auth_whoami (Ok admin_whoami)) in
   Alcotest.(check bool) "Keepers bootstrap opens the Observer" true
     (List.exists (function Cmd.Sync_streams { streams; _ } ->
        List.exists (Subscriptions.equal_stream_id Subscriptions.Stream_observer) streams

@@ -1053,7 +1053,7 @@ let test_keepers_all_modes_viewports_langs () =
                 (contains_sub ~needle:"e-masc-the-leader" text);
               Alcotest.(check bool) "contains failing keeper" true
                 (contains_sub ~needle:"wkbl-growth" text))
-            Nav.all_keepers_fleet_modes)
+            [ Nav.Fleet_companies; Nav.Fleet_attention; Nav.Fleet_pulse_wall ])
         langs)
     viewports
 

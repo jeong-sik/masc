@@ -96,6 +96,13 @@ type invalid =
   | Unknown_thread of string
   | Request_reused
 
+type save_unavailable =
+  | Invalid_actor
+  | Invalid_artifact_id
+  | Draft_missing
+  | Body_too_large
+  | Storage_failure of string
+
 type save_result =
   | Saved of
       { rev : int
@@ -109,7 +116,7 @@ type save_result =
       }
   | Generation_changed of target
   | Invalid of invalid
-  | Unavailable of string
+  | Unavailable of save_unavailable
   | Commit_uncertain
 
 type delta =
@@ -246,6 +253,9 @@ val save_of_author_json :
 
 val storage_unavailable_message : string
 (** Public wording for a storage failure reported by a draft operation. *)
+
+val save_unavailable_message : save_unavailable -> string
+(** Public wording for a save refusal. Storage diagnostics stay internal. *)
 
 val save_result_to_json : save_result -> Yojson.Safe.t
 val delta_to_json : delta -> Yojson.Safe.t

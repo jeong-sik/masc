@@ -28968,6 +28968,19 @@ let test_runtime_quota_scope_disambiguates_shared_provider_id () =
          (Some 0.80) m.cost_usd
    | None -> Alcotest.fail "expected scope_24h_metrics for exclusive provider");
   let observed_at = Clock.Mono.after_ms t0 1 in
+  let resolved_before_sibling =
+    { resolved with usage_windows = Some { usage with accounts = [ acc_team_b; acc_legacy ] } }
+  in
+  let sibling_in_usage_only =
+    rt
+    |> Runtime_store.apply_runtime_resolved ~observed_at resolved_before_sibling
+    |> Runtime_store.apply_usage_windows ~observed_at:(Clock.Mono.after_ms observed_at 1) usage
+  in
+  Alcotest.(check bool)
+    "a healthy unscoped runtime cannot mask a blocked account when its sibling is in usage"
+    true
+    (Runtime_store.account_usability ~now_unix sibling_in_usage_only acc_team_b
+     = Runtime_store.Unusable Runtime_store.Unusable_payment_refused);
   let accounts_in_usage_only =
     rt
     |> Runtime_store.apply_runtime_resolved ~observed_at { resolved with usage_windows = None }

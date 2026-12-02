@@ -114,9 +114,7 @@ let probe_chat_completion_compatible
       let provider_config =
         Llm_provider.Provider_config.make
           ~kind:Llm_provider.Provider_config.OpenAI_compat
-          ~model_id ~base_url:endpoint.url
-          ~request_path:Masc_network_defaults.openai_chat_completions_path
-          ~max_tokens:1 ()
+          ~model_id ~base_url:endpoint.url ~max_tokens:1 ()
       in
       let messages : Llm_provider.Types.message list = [ Llm_provider.Types.user_msg "hi" ] in
       let run_completion () =

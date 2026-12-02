@@ -4558,15 +4558,21 @@ let test_ollama_host_env_var_ssot () =
     Llm_provider.Discovery.ollama_host_env_var
     Env_config_runtime.Ollama.host_env_var;
   let getenv bindings key = List.assoc_opt key bindings in
-  let resolve value =
+  let read value =
     Env_config_runtime.Ollama.resolve_server_url
       ~getenv:(getenv [ "OLLAMA_HOST", value ]) ()
+  in
+  let resolve value =
+    match read value with
+    | Ok (Some url) -> url
+    | Ok None -> failf "OLLAMA_HOST %S read as unset" value
+    | Error message -> failf "OLLAMA_HOST %S refused: %s" value message
   in
   check string "bare host:port normalized to http://"
     "http://127.0.0.1:11434" (resolve "127.0.0.1:11434");
   check string "wildcard 0.0.0.0:11434 normalized to loopback IPv4"
     "http://127.0.0.1:11434" (resolve "0.0.0.0:11434");
-  check string "wildcard 0.0.0.0 without port uses default port"
+  check string "wildcard 0.0.0.0 without port uses Ollama's port"
     "http://127.0.0.1:11434" (resolve "0.0.0.0");
   check string "IPv6 wildcard [::]:11434 normalized to loopback IPv4"
     "http://127.0.0.1:11434" (resolve "[::]:11434");
@@ -4576,16 +4582,20 @@ let test_ollama_host_env_var_ssot () =
     "http://127.0.0.1:11434" (resolve ":11434");
   check string "https scheme preserved and trailing slash stripped"
     "https://ollama.local:11434" (resolve "https://ollama.local:11434/");
-  check string "legacy OLLAMA_SERVER_URL is not consulted"
-    Masc_network_defaults.ollama_default_url
+  (* No address of its own: an unset variable leaves the choice to
+     runtime.toml, and a set but malformed one is refused, never replaced. *)
+  check bool "unset OLLAMA_HOST reads as no address" true
+    (Env_config_runtime.Ollama.resolve_server_url ~getenv:(getenv []) () = Ok None);
+  check bool "legacy OLLAMA_SERVER_URL is not consulted" true
     (Env_config_runtime.Ollama.resolve_server_url
-       ~getenv:(getenv [ "OLLAMA_SERVER_URL", "http://legacy.invalid:11434" ]) ());
+       ~getenv:(getenv [ "OLLAMA_SERVER_URL", "http://legacy.invalid:11434" ]) ()
+     = Ok None);
+  check bool "blank OLLAMA_HOST reads as unset" true (read "   " = Ok None);
   List.iter
     (fun bad ->
-       check string (Printf.sprintf "malformed OLLAMA_HOST %S falls back to default" bad)
-         Masc_network_defaults.ollama_default_url
-         (resolve bad))
-    [ "   "; "///"; "http://"; "https://"; "http:///"; ":0"; ":abc"; "ftp://127.0.0.1:11434" ]
+       check bool (Printf.sprintf "malformed OLLAMA_HOST %S is refused" bad) true
+         (Result.is_error (read bad)))
+    [ "///"; "http://"; "https://"; "http:///"; ":0"; ":abc"; "ftp://127.0.0.1:11434" ]
 ;;
 
 let () =

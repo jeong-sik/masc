@@ -65,12 +65,14 @@ module Ollama : sig
       Ref: https://docs.ollama.com/faq *)
   val host_env_var : string
 
-  (** Call-time resolver reading {!host_env_var}, normalizing bare [host:port]
-      values to [http://host:port], and falling back to
-      {!Masc_network_defaults.ollama_default_url}. *)
-  val resolve_server_url : ?getenv:(string -> string option) -> unit -> string
-
-  val server_url : string
+  (** Call-time reader of {!host_env_var}. A bare [host:port] becomes
+      [http://host:port], a value without a port gets Ollama's 11434, and a
+      wildcard or localhost host becomes the loopback peer. [Ok None] when the
+      variable is unset or blank: the caller then reads [providers.ollama] in
+      runtime.toml. A value that is set but is not an address is an [Error],
+      never a reason to read the next source. *)
+  val resolve_server_url :
+    ?getenv:(string -> string option) -> unit -> (string option, string) result
   val default_model : string
 end
 

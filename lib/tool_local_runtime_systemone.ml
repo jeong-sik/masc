@@ -37,12 +37,30 @@ let backend_id = function
   | Local -> "local"
   | Cloud -> "cloud"
 
-let local_url =
-  Masc_network_defaults.ollama_default_url ^ Masc_network_defaults.ollama_systemone_path
+(* Ollama names this path; the operator does not choose it. The local Ollama
+   serves it under its root, and Ollama Cloud under the /v1 that its
+   runtime.toml endpoint already carries (https://ollama.com/v1), so the join
+   drops the repeated version. Ollama Cloud bills the caller's usage credits
+   per input token. *)
+let systemone_path = "/v1/systemone"
 
-(* Ollama Cloud serves the same path under https://ollama.com and bills the
-   caller's usage credits per input token. *)
-let cloud_url = "https://ollama.com" ^ Masc_network_defaults.ollama_systemone_path
+let url_of_endpoint endpoint =
+  endpoint
+  ^ Runtime_adapter.normalize_http_request_path
+      ~kind:Llm_provider.Provider_config.OpenAI_compat ~base_url:endpoint
+      ~request_path:systemone_path
+
+(* Where each backend listens is runtime.toml's to say
+   ([providers.ollama], [providers.ollama_cloud]); OLLAMA_HOST names the
+   local one first. *)
+let url_of_backend backend =
+  let config = Runtime.source_config () in
+  let endpoint =
+    match backend with
+    | Local -> Runtime_ollama_address.local config
+    | Cloud -> Runtime_ollama_address.cloud config
+  in
+  Result.map url_of_endpoint endpoint
 
 let default_model = function
   | Local -> "nimble"
@@ -593,7 +611,6 @@ let cloud_headers (_ : Runtime_account_access.host_account) =
 let decide ~timeout_sec (request : request) (backend : backend) :
     (Yojson.Safe.t, string) result =
   let* () = validate_request request in
-  let url = match backend with Local -> local_url | Cloud -> cloud_url in
   let headers =
     match backend with
     | Local -> Ok []
@@ -605,6 +622,10 @@ let decide ~timeout_sec (request : request) (backend : backend) :
         cloud_headers host
   in
   let* headers = headers in
+  (* The address is read after the account check, as it was when the
+     address was fixed: a host account refused the cloud backend gets that
+     refusal whatever runtime.toml declares. *)
+  let* url = url_of_backend backend in
   let body = Yojson.Safe.to_string (request_to_yojson request) in
   match
     Tool_local_runtime_http.http_post_json_text_with_status_with_headers ~timeout_sec

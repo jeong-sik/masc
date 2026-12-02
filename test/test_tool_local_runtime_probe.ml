@@ -331,6 +331,15 @@ let test_endpoint_urls_use_normalized_base () =
     (Masc.Tool_local_runtime_probe.ollama_generate_url
        "http://127.0.0.1:11434///")
 
+(* SystemOne joins Ollama's /v1/systemone to the endpoint runtime.toml
+   declares. The local Ollama's endpoint is its root; Ollama Cloud's already
+   ends in /v1, which the join must not repeat. *)
+let test_systemone_url_joins_the_declared_endpoint () =
+  check string "local Ollama root" "http://127.0.0.1:11434/v1/systemone"
+    (Masc.Tool_local_runtime_systemone.url_of_endpoint "http://127.0.0.1:11434");
+  check string "Ollama Cloud endpoint carrying /v1" "https://ollama.com/v1/systemone"
+    (Masc.Tool_local_runtime_systemone.url_of_endpoint "https://ollama.com/v1")
+
 (* A model reads the cause, never the URL it sent: a bare "curl" left a
    Keeper retrying one unresolvable host 16 times. A code without a named
    cause is still reported by number. *)
@@ -914,6 +923,8 @@ let () =
             test_normalize_server_url_strips_trailing_slashes;
           test_case "builds normalized endpoint urls" `Quick
             test_endpoint_urls_use_normalized_base;
+          test_case "SystemOne joins its path to the declared endpoint" `Quick
+            test_systemone_url_joins_the_declared_endpoint;
           test_case "response with headers splits status, headers and body" `Quick
             test_response_with_headers_splits_status_headers_and_body;
           test_case "response with headers skips an interim block" `Quick

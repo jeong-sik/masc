@@ -2316,6 +2316,34 @@ let discover_boot_path_fixture_runtime_tomls () =
       else None)
 ;;
 
+(* The probe and SystemOne dial the Ollama that runtime.toml declares. The
+   shipped file names the addresses they dialled before #56516 took the
+   copies out of code, so a fresh workspace reaches the same Ollama. *)
+let test_repo_runtime_toml_names_the_ollama_addresses () =
+  with_deployment_agent_core_model_catalog @@ fun _catalog ->
+  let path = Filename.concat (repo_root ()) "config/runtime.toml" in
+  let cfg =
+    match Runtime_toml.parse_file path with
+    | Ok cfg -> Some cfg
+    | Error errors -> failf "repo runtime.toml parse failed: %s" (render_runtime_toml_errors errors)
+  in
+  let no_env _ = None in
+  let ollama_host value = function "OLLAMA_HOST" -> Some value | _ -> None in
+  check (result string string) "local Ollama is [providers.ollama]"
+    (Ok "http://127.0.0.1:11434") (Runtime_ollama_address.local ~getenv:no_env cfg);
+  check (result string string) "OLLAMA_HOST names the local Ollama first"
+    (Ok "http://10.0.0.5:11434")
+    (Runtime_ollama_address.local ~getenv:(ollama_host "10.0.0.5") cfg);
+  check (result string string) "Ollama Cloud is [providers.ollama_cloud]"
+    (Ok "https://ollama.com/v1") (Runtime_ollama_address.cloud cfg);
+  check bool "a malformed OLLAMA_HOST is refused, not replaced" true
+    (Result.is_error (Runtime_ollama_address.local ~getenv:(ollama_host ":abc") cfg));
+  check bool "an undeclared provider names no address" true
+    (Result.is_error (Runtime_ollama_address.declared_endpoint cfg "no_such_provider"));
+  check bool "no loaded configuration names no address" true
+    (Result.is_error (Runtime_ollama_address.local ~getenv:no_env None))
+;;
+
 let test_repo_runtime_toml_vendor_ssot_alignment () =
   with_deployment_agent_core_model_catalog @@ fun _catalog ->
   let path = Filename.concat (repo_root ()) "config/runtime.toml" in
@@ -8116,6 +8144,8 @@ let () =
             test_repo_runtime_toml_loads;
           test_case "repo runtime.toml vendor SSOT alignment" `Quick
             test_repo_runtime_toml_vendor_ssot_alignment;
+          test_case "repo runtime.toml names the Ollama addresses" `Quick
+            test_repo_runtime_toml_names_the_ollama_addresses;
           test_case "seed Codex profiles preserve advertised efforts" `Quick
             test_seed_codex_profiles_preserve_advertised_efforts;
           test_case "seed capability keys the catalog row decides agree with it" `Quick

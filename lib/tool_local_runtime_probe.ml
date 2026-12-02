@@ -330,13 +330,15 @@ module For_testing = struct
   let pin_ollama_resolution = pin_ollama_resolution
 end
 
-let ollama_ps_url server_url =
-  normalize_ollama_server_url server_url
-  ^ Masc_network_defaults.ollama_api_ps_path
+(* Ollama's native API names these paths: the models it holds in memory and
+   one generation. They are the API's words, not settings. *)
+let ollama_ps_path = "/api/ps"
+let ollama_generate_path = "/api/generate"
+
+let ollama_ps_url server_url = normalize_ollama_server_url server_url ^ ollama_ps_path
 
 let ollama_generate_url server_url =
-  normalize_ollama_server_url server_url
-  ^ Masc_network_defaults.ollama_api_generate_path
+  normalize_ollama_server_url server_url ^ ollama_generate_path
 
 let ollama_http_error operation http_status =
   match http_status with
@@ -748,7 +750,7 @@ let run_single_probe ~pinned_resolution ~think_enabled ~keep_alive ~server_url
             ollama_probe_run_of_generate_json ~run_index ~http_status
               ~wall_clock_ms json
 
-let runtime_ollama_probe_json ?server_url ?model ?prompt ?(probe_runs = 2)
+let runtime_ollama_probe_json ~server_url ?model ?prompt ?(probe_runs = 2)
     ?keep_alive ?(max_tokens = 16) ?(think_mode = Think_auto)
     ?(timeout_sec = 6) ?(ps_timeout_sec = 2) ?(generate_when_unloaded = true)
     ?(run_generate = true) () =
@@ -757,11 +759,7 @@ let runtime_ollama_probe_json ?server_url ?model ?prompt ?(probe_runs = 2)
     | Ok accepted -> accepted
     | Error message -> invalid_arg message
   in
-  let server_url =
-    Option.bind server_url String_util.trim_nonempty
-    |> Option.value ~default:Env_config_runtime.Ollama.server_url
-    |> accept validate_ollama_server_url
-  in
+  let server_url = accept validate_ollama_server_url server_url in
   let prompt =
     Option.bind prompt String_util.trim_nonempty |> Option.value ~default:(default_probe_prompt ())
   in

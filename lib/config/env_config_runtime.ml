@@ -92,6 +92,13 @@ end
 module Ollama = struct
   let host_env_var = "OLLAMA_HOST"
 
+  (* How Ollama reads its own variable: a value without a scheme and port is
+     port 11434, where Ollama listens unless told otherwise
+     (https://docs.ollama.com/faq). This parses OLLAMA_HOST; it does not say
+     where this workspace's Ollama runs. That is [providers.ollama] in
+     runtime.toml. *)
+  let port_when_unwritten = 11434
+
   let has_scheme_separator s =
     let len = String.length s in
     let rec loop i =
@@ -132,7 +139,7 @@ module Ollama = struct
       then
         Option.map
           (fun port ->
-             Printf.sprintf "http://%s:%d" Masc_network_defaults.masc_http_default_host port)
+             Printf.sprintf "http://%s:%d" Host_address.loopback_peer port)
           (parse_port_only trimmed)
       else (
         let candidate =
@@ -156,9 +163,7 @@ module Ollama = struct
             let uri =
               if (not has_http_scheme) && Option.is_none (Uri.port uri)
               then
-                Uri.with_port
-                  uri
-                  (Uri.port (Uri.of_string Masc_network_defaults.ollama_default_url))
+                Uri.with_port uri (Some port_when_unwritten)
               else uri
             in
             let normalized_host = Host_address.normalize_advertised_host host in
@@ -172,14 +177,17 @@ module Ollama = struct
 
   let resolve_server_url ?(getenv = Sys.getenv_opt) () =
     match getenv host_env_var with
+    | None -> Ok None
+    | Some raw when String.trim raw = "" -> Ok None
     | Some raw ->
-      Option.value
-        ~default:Masc_network_defaults.ollama_default_url
-        (normalize_host_url raw)
-    | None -> Masc_network_defaults.ollama_default_url
+      (match normalize_host_url raw with
+       | Some url -> Ok (Some url)
+       | None ->
+         Error
+           (host_env_var
+            ^ " is set but is not an Ollama address (host, host:port, :port or an \
+               http(s) URL)"))
   ;;
-
-  let server_url = resolve_server_url ()
 
   let default_model =
     get_string ~default:"" "OLLAMA_DEFAULT_MODEL"

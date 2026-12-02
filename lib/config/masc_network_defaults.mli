@@ -5,34 +5,6 @@
 
     @since 2.241.0 *)
 
-(** {1 Ollama defaults} *)
-
-(** ["http://127.0.0.1:<ollama_default_port>"]. *)
-val ollama_default_url : string
-
-(** Ollama native API path for the running-models ("process status")
-    endpoint. Used by {!Tool_local_runtime_probe}. *)
-val ollama_api_ps_path : string
-
-(** Ollama native API path for text generation. Used by the tool-level
-    probe path that exercises a model end-to-end. *)
-val ollama_api_generate_path : string
-
-(** Ollama path for structured decisions (/v1/systemone). Used by
-    {!Tool_local_runtime_systemone}; Ollama Cloud serves the same path. *)
-val ollama_systemone_path : string
-
-
-(** {1 OpenAI-compatible API paths} *)
-
-(** [/v1/chat/completions]. *)
-val openai_chat_completions_path : string
-
-(** [/chat/completions] — version-free path for [Provider_config.t] where
-    [base_url] already includes the version segment.  Matches the AGENT_CORE
-    Agent Core's internal default in [api_openai.ml]. *)
-val chat_completions_path : string
-
 (** {1 MASC HTTP server} *)
 
 val masc_http_default_port : int

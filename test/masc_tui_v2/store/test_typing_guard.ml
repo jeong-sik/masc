@@ -209,7 +209,7 @@ let keepers_screen () =
       (Msg.Http_reply
          { epoch = base.epoch
          ; reply =
-             Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "alpha" ]))
+             Msg.Reply_keepers_roster { started_at = t0; result = Ok (roster_of [ sample_keeper "alpha" ], None, None) }
          })
   in
   fst (press m (char_key "4"))

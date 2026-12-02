@@ -85,6 +85,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
       Rbac.Single_user_token_admin_only
   (* Single-user Public_read / CanReadState / Read_auth reads (404 in MA) *)
   | Cmd.Get_keepers_roster
+  | Cmd.Get_keeper_row _
   | Cmd.Get_keeper_turns
   | Cmd.Get_chat_history _
   | Cmd.Get_chat_queue _

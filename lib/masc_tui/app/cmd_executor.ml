@@ -1118,6 +1118,8 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   (* A re-read must not join the read of an earlier view. *)
   | Cmd.Get_keeper_personal_memory { generation; _ } ->
       scoped (Printf.sprintf "#personal=%d" generation)
+  | Cmd.Get_keeper_row { observer_instance_id; _ } ->
+      scoped ("#owner=" ^ Wire_common.percent_encode observer_instance_id)
   | Cmd.Get_sandboxes | Cmd.Get_keeper_sandbox _ -> scoped ""
   | Cmd.Get_keeper_turn_records _ -> scoped "#fleet-turns"
   | Cmd.Get_keeper_context_turn_records _ -> scoped "#context-turns"
@@ -1391,32 +1393,16 @@ let rec execute_get t ~epoch req =
             in
             Msg.Http_reply { epoch; reply }
         | Cmd.Get_keepers_roster ->
-            let roster_res =
-              fetch_and_decode_get t ~path ~decode:(fun json ->
-                  match Wire_fleet.decode_keepers_roster ~observed_at json with
-                  | Error _ as err -> err
-                  | Ok roster ->
-                      let extras =
-                        match Wire_fleet.decode_keepers_roster_extras json with
-                        | Ok ex -> Some ex
-                        | Error _ -> None
-                      in
-                      Ok (roster, extras))
-            in
-            let reply =
-              match roster_res with
-              | Ok (roster, extras_opt) ->
-                  Option.iter
-                    (fun ex ->
-                      Ui_bus.publish_snapshot t.bus
-                        ~key:(Key_get (epoch, path ^ "#extras"))
-                        (Msg.Http_reply
-                           { epoch; reply = Msg.Reply_keepers_roster_extras ex }))
-                    extras_opt;
-                  Msg.Reply_keepers_roster (Ok roster)
-              | Error _ as err -> Msg.Reply_keepers_roster err
-            in
-            Msg.Http_reply { epoch; reply }
+            let result = fetch_and_decode_get t ~path ~decode:(fun json ->
+              Result.map (fun roster ->
+                roster, Result.to_option (Wire_fleet.decode_keepers_roster_extras json),
+                Wire_fleet.roster_observer_instance_id json)
+                (Wire_fleet.decode_keepers_roster ~observed_at json)) in
+            Msg.Http_reply { epoch; reply = Msg.Reply_keepers_roster { started_at = requested_at; result } }
+        | Cmd.Get_keeper_row { keeper; observer_instance_id } ->
+            let result = fetch_and_decode_get t ~path
+                ~decode:(Wire_fleet.decode_named_roster_row ~keeper ~observer_instance_id ~observed_at) in
+            Msg.Http_reply { epoch; reply = Msg.Reply_keeper_row { keeper; observer_instance_id; started_at = requested_at; result } }
         | Cmd.Get_keeper_turns ->
             (* A failed read must settle the reducer's in-flight reservation. *)
             let result =

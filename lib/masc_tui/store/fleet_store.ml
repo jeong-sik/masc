@@ -140,10 +140,27 @@ let current_tool buf =
       | Tool_settled | Tool_unfinished -> pending)
     None buf.tools
 
+(* The last complete read covers every name. A truncated read covers only
+   its returned names. Keep individual answers that a later full read has
+   not covered, so an older full answer can fill its other rows. *)
+type roster_read_order = {
+  observer_instance_id : string option;
+  latest_full : Clock.Mono.t option;
+  complete : Clock.Mono.t option;
+  covered : Clock.Mono.t String_map.t;
+  named : (Clock.Mono.t * Wire_fleet.named_roster_row) String_map.t;
+}
+
+let empty_roster_read_order = {
+  observer_instance_id = None; latest_full = None; complete = None; covered = String_map.empty;
+  named = String_map.empty;
+}
+
 type t = {
   shell : Wire_fleet.dashboard_shell Observed.t;
   raw_shell_scorecard : Wire_fleet.daily_scorecard option;
   keepers : Wire_fleet.keeper_summary list Observed.t;
+  roster_read_order : roster_read_order;
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
   turns : Wire_fleet.keeper_turn_row list Observed.t;
   turns_background_refresh : bool;
@@ -194,6 +211,7 @@ let empty =
     shell = Observed.unreported;
     raw_shell_scorecard = None;
     keepers = Observed.unreported;
+    roster_read_order = empty_roster_read_order;
     unreadable_keepers = [];
     turns = Observed.unreported;
     turns_background_refresh = false;
@@ -1150,22 +1168,14 @@ let sync_selection_after_change ~prev_index ~reset_scroll ~clear_if_empty next =
       selected_collapsed_company;
     }
 
-let overlay_turns_on_keepers (rows : Wire_fleet.keeper_turn_row list)
-    (ks : Wire_fleet.keeper_summary list) =
-  List.map
-    (fun (k : Wire_fleet.keeper_summary) ->
-      match
-        List.find_opt
-          (fun (r : Wire_fleet.keeper_turn_row) ->
-            String.equal r.keeper_name k.name)
-          rows
-      with
-      | Some { state = Wire_fleet.Turn_active turn; _ } ->
-          { k with active_turn = Some turn }
-      | Some { state = Wire_fleet.Turn_idle; _ } ->
-          { k with active_turn = None }
-      | Some { state = Wire_fleet.Turn_unavailable _; _ } | None -> k)
-    ks
+let overlay_turn_on_keeper rows (k : Wire_fleet.keeper_summary) =
+  match List.find_opt (fun (r : Wire_fleet.keeper_turn_row) ->
+    String.equal r.keeper_name k.name) rows with
+  | Some { state = Wire_fleet.Turn_active turn; _ } -> { k with active_turn = Some turn }
+  | Some { state = Wire_fleet.Turn_idle; _ } -> { k with active_turn = None }
+  | Some { state = Wire_fleet.Turn_unavailable _; _ } | None -> k
+
+let overlay_turns_on_keepers rows ks = List.map (overlay_turn_on_keeper rows) ks
 
 let with_newer_preview (preview : Wire_fleet.turn_preview)
     (turn : Wire_fleet.active_turn) =
@@ -1218,26 +1228,24 @@ let observe_turn_preview ~keeper (update : Wire_fleet.turn_preview_update) t =
 let clear_turn_preview_updates t =
   { t with turn_preview_updates = String_map.empty }
 
+let roster_keeper_with_turn t (keeper : Wire_fleet.keeper_summary) =
+  match Observed.to_option t.turns with
+  | Some rows -> overlay_turn_on_keeper rows keeper
+  | None ->
+      (match String_map.find_opt keeper.name t.turn_preview_updates with
+       | Some update -> apply_keeper_preview update keeper
+       | None -> keeper)
+
+let settle_keepers ~observed_at ks t =
+  let ks = List.map (roster_keeper_with_turn t) ks in
+  { t with keepers = Observed.settle (Observed.answer ~observed_at ks) t.keepers }
+
+let sync_roster_selection ~previous next =
+  let prev_index = resolve_current_index previous (filtered_keepers previous) in
+  sync_selection_after_change ~prev_index ~reset_scroll:false ~clear_if_empty:true next
+
 let apply_keepers ~observed_at ks t =
-  let prev_index = resolve_current_index t (filtered_keepers t) in
-  let ks_with_turns =
-    match Observed.to_option t.turns with
-    | Some rows -> overlay_turns_on_keepers rows ks
-    | None ->
-        List.map (fun (keeper : Wire_fleet.keeper_summary) ->
-          match String_map.find_opt keeper.name t.turn_preview_updates with
-          | Some update -> apply_keeper_preview update keeper
-          | None -> keeper) ks
-  in
-  let next =
-    {
-      t with
-      keepers =
-        Observed.settle (Observed.answer ~observed_at ks_with_turns) t.keepers;
-    }
-  in
-  sync_selection_after_change ~prev_index ~reset_scroll:false
-    ~clear_if_empty:true next
+  settle_keepers ~observed_at ks t |> sync_roster_selection ~previous:t
 
 let apply_roster ~observed_at (roster : Wire_fleet.keepers_roster) t =
   apply_keepers ~observed_at roster.keepers
@@ -1281,6 +1289,97 @@ let apply_roster_extras (extras : Wire_fleet.keeper_roster_extras) t =
     roster_total = extras.roster_total;
     roster_truncated = extras.roster_truncated;
   }
+
+let clear_roster_read_order t = { t with roster_read_order = empty_roster_read_order }
+
+let roster_observer_instance_id t =
+  if Observed.is_value t.keepers then t.roster_read_order.observer_instance_id else None
+
+let started_after ~started_at = function
+  | None -> true
+  | Some previous -> Clock.Mono.compare started_at previous >= 0
+
+let current_roster_read ~started_at t =
+  started_after ~started_at t.roster_read_order.latest_full
+
+let current_keeper_row_read ~keeper ~started_at t =
+  let order = t.roster_read_order in
+  started_after ~started_at order.complete
+  && started_after ~started_at (String_map.find_opt keeper order.covered)
+  && started_after ~started_at (Option.map fst (String_map.find_opt keeper order.named))
+
+(* Existing rows keep their places, including rosters from an older server.
+   Insert a new name in the lexical order used by the gate route. *)
+let replace_roster_member name_of keeper replacement rows =
+  let matches row = String.equal (name_of row) keeper in
+  match replacement with
+  | None -> List.filter (fun row -> not (matches row)) rows
+  | Some value when List.exists matches rows ->
+      List.map (fun row -> if matches row then value else row) rows
+  | Some value ->
+      let rec insert = function
+        | [] -> [value]
+        | head :: _ as rest when String.compare keeper (name_of head) < 0 -> value :: rest
+        | head :: tail -> head :: insert tail
+      in
+      insert rows
+
+let patch_roster_row keeper row t =
+  let summary, unreadable, extras = match row with
+    | Wire_fleet.Listed (summary, extras) -> Some (roster_keeper_with_turn t summary), None, Some extras
+    | Unreadable unreadable -> None, Some unreadable, None
+    | Not_listed -> None, None, None in
+  (* Sandbox profiles and balances also come from other projections. A
+     readable row that omits one leaves that observation in place. *)
+  let patch_extra field ~retain map =
+    match Option.bind extras field with
+    | Some value -> String_map.add keeper value map
+    | None when retain && Option.is_some summary -> map
+    | None -> String_map.remove keeper map in
+  { t with
+    keepers = Observed.map (replace_roster_member
+      (fun (k : Wire_fleet.keeper_summary) -> k.name) keeper summary) t.keepers;
+    unreadable_keepers = replace_roster_member
+      (fun (u : Wire_fleet.unreadable_keeper) -> u.name) keeper unreadable t.unreadable_keepers;
+    sandbox_profiles = patch_extra (fun ex -> ex.sandbox_profile) ~retain:true t.sandbox_profiles;
+    candle_balances_milli = patch_extra (fun ex -> ex.balance_milli) ~retain:true t.candle_balances_milli;
+    turn_pulses = patch_extra (fun ex -> ex.pulse) ~retain:false t.turn_pulses;
+    keeper_diagnostics = patch_extra (fun ex -> ex.diagnostics) ~retain:false t.keeper_diagnostics }
+
+let observe_keeper_row ~keeper ~started_at row t =
+  let order = t.roster_read_order in
+  let named = String_map.add keeper (started_at, row) order.named in
+  patch_roster_row keeper row { t with roster_read_order = { order with named } }
+  |> sync_roster_selection ~previous:t
+
+let observe_roster ~observer_instance_id ~started_at ~observed_at (roster : Wire_fleet.keepers_roster) extras t =
+  let order = if Option.equal String.equal observer_instance_id t.roster_read_order.observer_instance_id
+    then t.roster_read_order else empty_roster_read_order in
+  let names =
+    List.fold_left (fun acc (k : Wire_fleet.keeper_summary) -> String_set.add k.name acc)
+      String_set.empty roster.keepers
+    |> fun names ->
+    List.fold_left (fun acc (u : Wire_fleet.unreadable_keeper) -> String_set.add u.name acc)
+      names roster.unreadable in
+  let complete = match extras with
+    | Some (ex : Wire_fleet.keeper_roster_extras) ->
+        not ex.roster_truncated && Option.equal Int.equal ex.roster_total (Some (String_set.cardinal names))
+    | None -> false in
+  let named = String_map.filter (fun keeper (at, _) ->
+    Clock.Mono.compare at started_at > 0 || (not complete && not (String_set.mem keeper names)))
+    order.named in
+  let roster_read_order = {
+    observer_instance_id; latest_full = Some started_at;
+    complete = (if complete then Some started_at else order.complete);
+    covered = (if complete then String_map.empty else
+      String_set.fold (fun name acc -> String_map.add name started_at acc) names order.covered);
+    named;
+  } in
+  let next = settle_keepers ~observed_at roster.keepers
+      { t with roster_read_order; unreadable_keepers = roster.unreadable } in
+  let next = Option.fold ~none:next ~some:(fun ex -> apply_roster_extras ex next) extras in
+  String_map.fold (fun keeper (_, row) acc -> patch_roster_row keeper row acc) named next
+  |> sync_roster_selection ~previous:t
 
 let diagnostics_for ~keeper t = String_map.find_opt keeper t.keeper_diagnostics
 

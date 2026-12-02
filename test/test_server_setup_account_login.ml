@@ -68,7 +68,12 @@ let boundaries () = Eio_main.run (fun env ->
         ["{"; {|{"integration_id":"codex","home":"/tmp/other"}|};
          {|{"integration_id":"codex","cli-path":"arbitrary"}|};
          {|{"integration_id":"codex","integration_id":"claude"}|};
-         {|{"integration_id":"codex","account_ref":"bad"}|}];
+         {|{"integration_id":"codex","account_ref":"bad"}|};
+         {|{"integration_id":"antigravity","terminal_size":{"rows":0,"columns":120}}|};
+         {|{"integration_id":"antigravity","terminal_size":{"rows":40,"columns":65536}}|};
+         {|{"integration_id":"antigravity","terminal_size":{"rows":300,"columns":300}}|};
+         {|{"integration_id":"antigravity","terminal_size":{"rows":132,"columns":500}}|};
+         {|{"integration_id":"antigravity","terminal_size":{"rows":40,"rows":41}}|}];
       check string "invalid recovery reference refused" "404"
         (request router ~token:(Some admin) ~method_:"GET" ~path:"/api/v1/setup/accounts/login/invalid" ~body:"");
       (* An operator logs in to a client the workspace has not declared yet,
@@ -85,7 +90,22 @@ let boundaries () = Eio_main.run (fun env ->
         check string ("an operator's login of " ^ integration) "503"
           (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/accounts/login"
              ~body:(Printf.sprintf {|{"integration_id":%S}|} integration)))
-        ["codex"; "antigravity"])))
+        ["codex"; "antigravity"];
+      check string "valid terminal size reaches the operator login start" "503"
+        (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/accounts/login"
+           ~body:{|{"integration_id":"antigravity","terminal_size":{"columns":120,"rows":40}}|});
+      List.iter (fun (rows, columns) ->
+        let tui_body =
+          Masc_tui_protocol.Wire_runtime.encode_setup_account_login_start
+            ~integration_id:"antigravity" ~terminal_size:(rows, columns) ()
+          |> Yojson.Safe.to_string
+        in
+        check string
+          (Printf.sprintf "TUI-encoded %dx%d viewport accepted by server parser" columns rows)
+          "503"
+          (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/accounts/login"
+             ~body:tui_body))
+        [ (132, 500); (500, 132); (65535, 65535); (100000, 100000); (0, 120) ])))
 
 let acp_person_refusals () =
   let cfg_toml = {|[runtime]

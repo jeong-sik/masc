@@ -7798,22 +7798,103 @@ let test_tui_memory_os_internals_fetch_and_runtime_assignment_setup_cmds () =
         in
         { m_login_modal with inline_modal = Some { st with fields } }
   in
-  let m_after_login, login_cmds =
-    Update.step ~now:t0 m_login_filled (Msg.Key_event (key Keymap.Input.Enter))
+  let resized, _ =
+    Update.step ~now:t0 m_login_filled (Msg.Resize { cols = 136; rows = 36 })
   in
-  Alcotest.(check bool) "Submitting [l] modal emits Post_setup_login_start" true
+  let m_after_login, login_cmds =
+    Update.step ~now:t0 resized (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool) "Submitting login sends the resized viewport" true
     (List.exists
        (function
          | Cmd.Http_post
              {
                req =
-                 Cmd.Post_setup_login_start
-                   { integration_id = "vibe_acp"; account_ref = None };
+                 (Cmd.Post_setup_login_start
+                   {
+                     integration_id = "vibe_acp";
+                     account_ref = None;
+                     terminal_size = Some (36, 136);
+                   } as request);
                _;
              } ->
-             true
+             Cmd.post_request_body request =
+             `Assoc
+               [ ("integration_id", `String "vibe_acp");
+                 ("terminal_size",
+                  `Assoc [ ("rows", `Int 36); ("columns", `Int 136) ]) ]
          | _ -> false)
        (Cmd.flatten login_cmds));
+  let resized_4k, _ =
+    Update.step ~now:t0 m_login_filled (Msg.Resize { cols = 500; rows = 132 })
+  in
+  let _, login_cmds_4k =
+    Update.step ~now:t0 resized_4k (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool)
+    "Submitting login on 500x132 viewport clamps terminal_size within 65,536 cells"
+    true
+    (List.exists
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 (Cmd.Post_setup_login_start
+                   {
+                     integration_id = "vibe_acp";
+                     account_ref = None;
+                     terminal_size = Some (r, c);
+                   } as request);
+               _;
+             } ->
+             r > 0 && c > 0 && r <= 65535 && c <= 65535 && r <= 65536 / c
+             && r = 131 && c = 498
+             && Cmd.post_request_body request
+                = `Assoc
+                    [
+                      ("integration_id", `String "vibe_acp");
+                      ( "terminal_size"
+                      , `Assoc [ ("rows", `Int r); ("columns", `Int c) ] );
+                    ]
+         | _ -> false)
+       (Cmd.flatten login_cmds_4k));
+  let resized_max, _ =
+    Update.step ~now:t0 m_login_filled
+      (Msg.Resize { cols = 65535; rows = 65535 })
+  in
+  let _, login_cmds_max =
+    Update.step ~now:t0 resized_max (Msg.Key_event (key Keymap.Input.Enter))
+  in
+  Alcotest.(check bool)
+    "Submitting login on 65535x65535 viewport clamps to 256x256 (65,536 cells)"
+    true
+    (List.exists
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 (Cmd.Post_setup_login_start
+                   {
+                     integration_id = "vibe_acp";
+                     account_ref = None;
+                     terminal_size = Some (256, 256);
+                   } as request);
+               _;
+             } ->
+             Cmd.post_request_body request
+             = `Assoc
+                 [
+                   ("integration_id", `String "vibe_acp");
+                   ( "terminal_size"
+                   , `Assoc [ ("rows", `Int 256); ("columns", `Int 256) ] );
+                 ]
+         | _ -> false)
+       (Cmd.flatten login_cmds_max));
+  Alcotest.(check bool)
+    "Encoder omits terminal_size for non-positive dimensions" true
+    (Wire_runtime.encode_setup_account_login_start ~integration_id:"vibe_acp"
+       ~terminal_size:(0, 120) ()
+     = `Assoc [ ("integration_id", `String "vibe_acp") ]);
   let m_with_recp, _ =
     Update.step ~now:t0 m_after_login
       (Msg.Http_reply
@@ -22608,7 +22689,7 @@ let test_oauth_auto_open_input_and_tick_poll () =
     "/api/v1/setup/accounts/login?auth_hints=1"
     (Cmd.post_request_path
        (Cmd.Post_setup_login_start
-          { integration_id = "codex_cli"; account_ref = None }));
+          { integration_id = "codex_cli"; account_ref = None; terminal_size = None }));
   let txt_req =
     Cmd.Post_setup_login_input
       {

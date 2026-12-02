@@ -321,6 +321,7 @@ type post_request =
   | Post_setup_login_start of {
       integration_id : string;
       account_ref : string option;
+      terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {
       login_id : string;

@@ -122,6 +122,26 @@ raise SystemExit(0 if received == expected else 3)
   check int "terminal replies do not acknowledge operator input" 0 !acknowledgements;
   Ok ())
 
+let requested_terminal_size () = run_process (fun env path session ->
+  let rows = 30 and columns = 96 in
+  let terminal_size =
+    match S.terminal_size ~rows ~columns with
+    | Some size -> size
+    | None -> fail "requested terminal size rejected" in
+  let screen = ref None in
+  let result = S.run ~terminal_size session ~env ~child_env:(Unix.environment ()) ~cwd:path
+    ~argv:["python3";"-c";
+           "import os,sys\nsize=os.get_terminal_size(0)\n"
+           ^ "assert (size.lines,size.columns)==(30,96)\n"
+           ^ "sys.stdout.write('\\x1b[30;96HX')"]
+    ~terminal:true ~is_closed:(fun () -> false)
+    ~on_ready:(fun () -> ()) ~on_input_ready:(fun () -> ())
+    ~on_output:(function S.Screen text -> screen := Some (S.strip_ansi text)
+                         | S.Piped _ -> fail "a terminal login wrote to a pipe") in
+  get result;
+  check (option string) "screen reaches the same bottom right cell as the PTY"
+    (Some (String.make (rows - 1) '\n' ^ String.make (columns - 1) ' ' ^ "X")) !screen;
+  Ok ())
 let explicit_cancel () = run_process (fun env path session ->
   let result = S.run session ~env ~child_env:(Unix.environment ()) ~cwd:path
     ~argv:["python3";"-c";"import time; time.sleep(60)"] ~terminal:false ~is_closed:(fun () -> false)
@@ -359,6 +379,7 @@ let () = run "setup-login-session" ["ownership", [test_case "scope and physical 
     test_case "browser login finishes without terminal activity" `Quick saved_login_without_terminal_output;
     test_case "failed login observation" `Quick failed_login_observation;
     test_case "terminal screen" `Quick terminal_screen;
+    test_case "requested terminal size" `Quick requested_terminal_size;
     test_case "terminal replies reach the native login process" `Quick terminal_query_replies;
     test_case "cancel" `Quick explicit_cancel;
     test_case "disconnect" `Quick disconnect; test_case "pipe EOF" `Quick pipe_eof; test_case "server shutdown" `Quick server_shutdown];

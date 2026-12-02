@@ -7782,6 +7782,9 @@ let submit_inline_modal ~now (m : Model.t) =
                               account_ref =
                                 (if Rbac.is_multi_account m.auth_session then None
                                  else account_ref);
+                              terminal_size =
+                                Wire_runtime.clamp_setup_login_terminal_size
+                                  ~rows:m.viewport.rows ~columns:m.viewport.cols;
                             };
                       };
                   ] ))
@@ -7805,7 +7808,13 @@ let submit_inline_modal ~now (m : Model.t) =
                         epoch = m.epoch;
                         req =
                           Cmd.Post_setup_login_start
-                            { integration_id; account_ref = None };
+                            {
+                              integration_id;
+                              account_ref = None;
+                              terminal_size =
+                                Wire_runtime.clamp_setup_login_terminal_size
+                                  ~rows:m.viewport.rows ~columns:m.viewport.cols;
+                            };
                       };
                   ] )
           | Nav.Ma_provider_key_add_form ->

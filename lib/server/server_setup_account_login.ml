@@ -13,11 +13,20 @@ let respond ?code ~status ~request reqd message =
   Http.Response.json_value ~status ~request ~extra_headers:["cache-control", "no-store"]
     (`Assoc (("error", `String message) :: code)) reqd
 
+let parse_terminal_size = function
+  | None -> Ok None
+  | Some (`Assoc [("rows", `Int rows); ("columns", `Int columns)])
+  | Some (`Assoc [("columns", `Int columns); ("rows", `Int rows)]) ->
+    (match Session.terminal_size ~rows ~columns with
+     | Some size -> Ok (Some size)
+     | None -> Error "terminal_size must be positive, fit the PTY, and contain at most 65536 cells.")
+  | Some _ -> Error "terminal_size must contain integer rows and columns."
+
 let parse body =
   try
     match Yojson.Safe.from_string body with
     | `Assoc fields when List.length fields = List.length (List.sort_uniq String.compare (List.map fst fields))
-      && List.for_all (fun (key, _) -> List.mem key ["integration_id"; "account_ref"]) fields ->
+      && List.for_all (fun (key, _) -> List.mem key ["integration_id"; "account_ref"; "terminal_size"]) fields ->
       (match List.assoc_opt "integration_id" fields, List.assoc_opt "account_ref" fields with
        | Some (`String integration_id), reference when String.trim integration_id <> "" ->
          let* reference = match reference with
@@ -25,9 +34,10 @@ let parse body =
            | Some (`String value) -> Runtime_setup_accounts.reference_of_string value
                |> Result.map Option.some |> Result.map_error Runtime_setup_accounts.error_message
            | Some _ -> Error "account_ref must be an account reference." in
-         Ok (integration_id, reference)
+         let* terminal_size = parse_terminal_size (List.assoc_opt "terminal_size" fields) in
+         Ok (integration_id, reference, terminal_size)
        | _ -> Error "integration_id is required.")
-    | _ -> Error "Expected integration_id and an optional account_ref."
+    | _ -> Error "Expected integration_id and optional account_ref and terminal_size."
   with Yojson.Json_error _ -> Error "Invalid login request."
 
 let session_status = function
@@ -228,7 +238,7 @@ let start ~owner ~base_path ~body request reqd =
     status, error_message error
   in
   let prepared =
-    let* integration_id, reference = parse body |> Result.map_error bad_request in
+    let* integration_id, reference, terminal_size = parse body |> Result.map_error bad_request in
     let* config = Server_runtime_setup_actions.config ~base_path
       |> Result.map_error target_error in
     let* target = match owner with
@@ -249,12 +259,12 @@ let start ~owner ~base_path ~body request reqd =
       | Operator _, Some reference -> Runtime_setup_accounts.resolve ~workspace:base_path ~integration_id ~cli_path reference
           |> Result.map Option.some
           |> Result.map_error (fun error -> bad_request (Runtime_setup_accounts.error_message error)) in
-    Ok (integration_id, client, cli_path, spawn_path, reference, existing)
+    Ok (integration_id, client, cli_path, spawn_path, reference, existing, terminal_size)
   in
   match prepared, Eio_context.get_env_opt () with
   | Error (status, message), _ -> respond ~status ~request reqd message
   | Ok _, None -> respond ~status:`Service_unavailable ~request reqd "Login requires the server process environment."
-  | Ok (integration_id, client, cli_path, spawn_path, reference, existing), Some env ->
+  | Ok (integration_id, client, cli_path, spawn_path, reference, existing, terminal_size), Some env ->
     let account_key = match existing with
       | None -> Ok (Auth.generate_token ())
       | Some (Runtime_setup_accounts.Native_home {account_home}) -> canonical_account_key account_home
@@ -364,7 +374,7 @@ let start ~owner ~base_path ~body request reqd =
             try
               Session.monitor session ~env ~is_closed (fun () ->
                 let* () = Session.run ?saved_login:(Client.saved_login_check home)
-                  ?on_auth_hint
+                  ?on_auth_hint ?terminal_size
                   session ~env ~child_env ~cwd:(Client.home_dir home)
                   ~argv:(Client.argv ~cli_path:spawn_path home) ~terminal:(Client.is_pty home)
                   ~is_closed ~on_ready ~on_output ~on_input_ready

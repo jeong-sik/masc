@@ -145,16 +145,27 @@ let python ~binary =
 (* 80 x 24 is the VT100's screen and the window xterm and macOS Terminal open
    with. The helper gives the PTY this size, so the program lays out the
    screen this module reads. *)
-let screen_rows = 24
-let screen_cols = 80
+type terminal_size = { rows : int; columns : int }
+
+let default_terminal_size = { rows = 24; columns = 80 }
+
+let terminal_size ~rows ~columns =
+  (* PTY dimensions use unsigned 16-bit fields. Bound total cells as well:
+     the VTE allocates buffers and serializes the screen for each session. *)
+  let max_dimension = 65535 in
+  let max_cells = 65536 in
+  if rows > 0 && rows <= max_dimension && columns > 0
+     && columns <= max_dimension && rows <= max_cells / columns
+  then Some { rows; columns }
+  else None
 
 (* A full-screen login redraws in place: it moves the cursor up and writes
    over what it drew. Only a terminal's screen shows what the program meant.
    Model the VT core that can reply from its own state. It keeps no scrollback:
    only the screen is sent, and agy draws its login on the alternate screen,
    which has none. *)
-let terminal_screen () =
-  Vte.create ~extensions:[] ~scrollback:0 ~rows:screen_rows ~cols:screen_cols ()
+let terminal_screen { rows; columns } =
+  Vte.create ~extensions:[] ~scrollback:0 ~rows ~cols:columns ()
 
 (* The rows down to the last one that shows text, each with its SGR styles
    and OSC 8 hyperlinks, one per line. A row the terminal wrapped goes on in the next row, so it
@@ -445,7 +456,7 @@ let extract_auth_hints raw =
 
 let max_pipe_hint_buffer = 65536
 
-let run_with interpreter t ~saved_login ~on_auth_hint ~env ~child_env ~cwd ~argv ~terminal ~is_closed ~on_ready ~on_input_ready ~on_output =
+let run_with interpreter t ~saved_login ~on_auth_hint ~env ~child_env ~cwd ~argv ~terminal ~terminal_size ~is_closed ~on_ready ~on_input_ready ~on_output =
   let clock = Eio.Stdenv.clock env in
   Atomic.set t.terminal terminal;
   let run_child () = Eio.Switch.run (fun sw ->
@@ -458,7 +469,7 @@ let run_with interpreter t ~saved_login ~on_auth_hint ~env ~child_env ~cwd ~argv
       ~cwd:Eio.Path.(Eio.Stdenv.fs env / cwd)
       ~stdin:stdin_r ~stdout:stdout_w ~stderr:stderr_w
       ([interpreter; "-I"; "-B"; "-c"; Embedded_account_login.script]
-       @ (if terminal then ["pty"; string_of_int screen_rows; string_of_int screen_cols] else ["pipe"])
+       @ (if terminal then ["pty"; string_of_int terminal_size.rows; string_of_int terminal_size.columns] else ["pipe"])
        @ argv) in
     Eio.Flow.close stdin_r; Eio.Flow.close stdout_w; Eio.Flow.close stderr_w;
     (* Close only: a release-hook await can deadlock after Eio cancels its
@@ -517,7 +528,7 @@ let run_with interpreter t ~saved_login ~on_auth_hint ~env ~child_env ~cwd ~argv
     (* The helper reads at most 64 KiB per chunk; JSON escaping expands one
        byte at most sixfold. This is a wire-frame bound, never a login budget. *)
     let reader = Eio.Buf_read.of_flow ~max_size:(6 * 65536 + 1024) stdout_r in
-    let screen = if terminal then Some (terminal_screen ()) else None in
+    let screen = if terminal then Some (terminal_screen terminal_size) else None in
     let emit_hints =
       match on_auth_hint with
       | None -> fun ?include_trailing_token:_ _ -> ()
@@ -665,11 +676,11 @@ let run_with interpreter t ~saved_login ~on_auth_hint ~env ~child_env ~cwd ~argv
   | Yojson.Json_error _ | Eio.Buf_read.Buffer_limit_exceeded -> Error Transport_failed
 ;;
 
-let run ?saved_login ?on_auth_hint t ~env ~child_env ~cwd ~argv ~terminal ~is_closed ~on_ready ~on_input_ready ~on_output =
+let run ?saved_login ?on_auth_hint ?(terminal_size = default_terminal_size) t ~env ~child_env ~cwd ~argv ~terminal ~is_closed ~on_ready ~on_input_ready ~on_output =
   let binary =
     try Unix.realpath Sys.executable_name with Unix.Unix_error _ | Sys_error _ -> Sys.executable_name
   in
   match python ~binary with
   | None -> Error Interpreter_missing
   | Some interpreter ->
-    run_with interpreter t ~saved_login ~on_auth_hint ~env ~child_env ~cwd ~argv ~terminal ~is_closed ~on_ready ~on_input_ready ~on_output
+    run_with interpreter t ~saved_login ~on_auth_hint ~env ~child_env ~cwd ~argv ~terminal ~terminal_size ~is_closed ~on_ready ~on_input_ready ~on_output

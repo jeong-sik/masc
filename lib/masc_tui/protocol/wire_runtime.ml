@@ -4523,14 +4523,47 @@ let encode_setup_credential ~provider_id ~secret ~source_revision =
       ("source_revision", `String source_revision);
     ]
 
-let encode_setup_account_login_start ~integration_id ?account_ref () =
-  `Assoc
-    (("integration_id", `String integration_id)
-    ::
-    (match account_ref with
+let clamp_setup_login_terminal_size ~rows ~columns =
+  let max_dimension = 65535 in
+  let max_cells = 65536 in
+  if rows <= 0 || columns <= 0 then None
+  else
+    let r = Int.min max_dimension rows in
+    let c = Int.min max_dimension columns in
+    if r <= max_cells / c then Some (r, c)
+    else
+      let scale =
+        Float.sqrt
+          (Float.of_int max_cells /. (Float.of_int r *. Float.of_int c))
+      in
+      let c' =
+        Int.max 1
+          (Int.min max_dimension (int_of_float (Float.floor (Float.of_int c *. scale))))
+      in
+      let r_scaled =
+        Int.max 1
+          (Int.min max_dimension (int_of_float (Float.floor (Float.of_int r *. scale))))
+      in
+      let r' = Int.max 1 (Int.min r_scaled (max_cells / c')) in
+      Some (r', c')
+
+let encode_setup_account_login_start ~integration_id ?account_ref ?terminal_size () =
+  let account_fields =
+    match account_ref with
     | Some r when not (String.equal (String.trim r) "") ->
         [ ("account_ref", `String (String.trim r)) ]
-    | Some _ | None -> []))
+    | Some _ | None -> []
+  in
+  let size_fields =
+    match
+      Option.bind terminal_size (fun (rows, columns) ->
+          clamp_setup_login_terminal_size ~rows ~columns)
+    with
+    | Some (rows, columns) ->
+        [ ("terminal_size", `Assoc [ ("rows", `Int rows); ("columns", `Int columns) ]) ]
+    | None -> []
+  in
+  `Assoc (("integration_id", `String integration_id) :: (account_fields @ size_fields))
 
 type setup_login_key =
   | Login_key_enter

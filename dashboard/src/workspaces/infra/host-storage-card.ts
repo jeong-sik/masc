@@ -15,7 +15,7 @@ import { apiGet } from '../../core/transport'
 import {
   classifyDiskPressure,
   decodeDiskObservation,
-  isRecentEnospcObservation,
+  isEnospcExhausted,
   type DiskPressureLevel,
   type HostDiskObservation,
 } from '../../shell/shell-state'
@@ -201,7 +201,7 @@ export function HostStorageCard(props: HostStorageCardProps) {
   const capacityPct = fs?.capacityPercent ?? null
   const clampedPct = capacityPct !== null ? Math.max(0, Math.min(100, capacityPct)) : null
   const exhaustionTotal = decoded?.exhaustionTotal ?? 0
-  const recentEnospc = isRecentEnospcObservation(decoded)
+  const recentEnospc = isEnospcExhausted(decoded)
 
   const storesList = storesState.kind === 'ready' ? storesState.stores : []
   const totalStoreBytes = completeStoreTotal(storesList)

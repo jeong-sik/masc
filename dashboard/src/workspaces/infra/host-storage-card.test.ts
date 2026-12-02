@@ -19,6 +19,13 @@ const GIB = 1024 * 1024 * 1024
 const frameListeners = new Set<(frame: ObserverFrame) => void>()
 const reconnectListeners = new Set<() => void>()
 
+// Failed-read retries get delays no other timer here uses, so the test can
+// tell them apart from the transport's request deadline.
+const RETRY_DELAY_BASE_MS = 3_600_000
+vi.mock('../../lib/warm-retry', () => ({
+  warmRetryDelayFor: (attempt: number) => RETRY_DELAY_BASE_MS + attempt,
+}))
+
 vi.mock('../../core/observer', async () => {
   const actual = await vi.importActual<typeof import('../../core/observer')>('../../core/observer')
   return {
@@ -65,6 +72,8 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     resetAuthStateForTests()
     resetShellStateForTests()
     resetRouterForTests()
+    frameListeners.clear()
+    reconnectListeners.clear()
   })
 
   afterEach(() => {
@@ -146,14 +155,15 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(view.queryByText('store-1')).toBeNull()
   })
 
-  it('renders ENOSPC alert banner when exhaustion observation is recent and collapses >5 store rows by default', async () => {
+  it('renders ENOSPC alert banner when the server judges the exhaustion recent and collapses >5 store rows by default', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json(makeObservablesPayload(7))))
     const recentTs = Math.floor(Date.now() / 1000) - 60
 
     const view = render(html`
       <${HostStorageCard}
         hostStorage=${{
-          status: 'degraded',
+          status: 'error',
+          health_status: 'exhausted_enospc',
           status_reasons: ['enospc observed'],
           storage_space_exhaustion_observations_total: 2,
           last_storage_space_exhaustion_ts: recentTs,
@@ -190,6 +200,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     const staleTs = Math.floor(Date.now() / 1000) - 7200
     const recoveredPayload = {
       status: 'ok',
+      health_status: 'healthy',
       storage_space_exhaustion_observations_total: 3,
       last_storage_space_exhaustion_ts: staleTs,
       filesystem: {
@@ -217,6 +228,26 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(cardView.getByTestId('host-storage-enospc-history').textContent).toContain('3')
   })
 
+
+  it('follows the server on whether an ENOSPC is recent, not the browser clock', () => {
+    const lastExhaustionTs = Math.floor(Date.now() / 1000) - 885
+    const disk = (health_status: string, status: string) => ({
+      status,
+      health_status,
+      storage_space_exhaustion_observations_total: 2,
+      last_storage_space_exhaustion_ts: lastExhaustionTs,
+      filesystem: { capacity_percent: 42.0 },
+    })
+
+    // The server ended the window by its own clock; the browser's says 885 s.
+    updateHostDiskObservation(disk('healthy', 'ok'))
+    expect(diskPressureSummary.value.level).toBe('ok')
+
+    // The server still counts it as recent even if the browser's clock is ahead.
+    updateHostDiskObservation({ ...disk('exhausted_enospc', 'error'), last_storage_space_exhaustion_ts: 1 })
+    expect(diskPressureSummary.value.level).toBe('exhausted')
+    expect(diskPressureSummary.value.label).toBe('ENOSPC ×2')
+  })
 
   it('uses server critical status below 80% and refreshes recovery without mounting Pulse', async () => {
     resetRouterForTests('/infra/sandboxes')
@@ -283,6 +314,51 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     }
     expect(frameListeners.size).toBe(0)
     expect(reconnectListeners.size).toBe(0)
+  })
+
+  it('retries a failed disk read on the failed-read schedule and stops after a success', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    authSession.value = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      role: 'admin',
+      tokenPresent: true,
+      authMethods: { google: false, github: false, dev_token: false },
+      workspaceId: 'default',
+    }
+    const shell = (capacity_percent: number) =>
+      Response.json({ runtime_resolution: { disk_observation: { status: 'ok', filesystem: { capacity_percent } } } })
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(shell(40))
+      .mockResolvedValueOnce(new Response('busy', { status: 503 }))
+      .mockResolvedValueOnce(shell(95))
+    const realSetTimeout = globalThis.setTimeout
+    const owed: Array<{ run: () => void, ms: number }> = []
+    const timeouts = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
+      if (ms !== undefined && ms > RETRY_DELAY_BASE_MS) {
+        owed.push({ run, ms })
+        return 0 as unknown as ReturnType<typeof setTimeout>
+      }
+      return realSetTimeout(run, ms)
+    }) as typeof setTimeout)
+    const stop = installHostDiskObservation(fetchImpl)
+    try {
+      await waitFor(() => expect(diskPressureSummary.value.label).toBe('디스크 40%'))
+      expect(owed).toHaveLength(0)
+
+      for (const listener of frameListeners) listener(observation('runtime_resolved'))
+      await waitFor(() => expect(owed).toHaveLength(1))
+      expect(owed[0]!.ms).toBe(RETRY_DELAY_BASE_MS + 1)
+      expect(diskPressureSummary.value.label).toBe('디스크 40%')
+
+      owed[0]!.run()
+      await waitFor(() => expect(diskPressureSummary.value.level).toBe('critical'))
+      expect(fetchImpl).toHaveBeenCalledTimes(3)
+      expect(owed).toHaveLength(1)
+    } finally {
+      stop()
+      timeouts.mockRestore()
+    }
   })
 
   it('keeps TopBar completely silent when healthy and shows clickable warning pill when pressured', async () => {

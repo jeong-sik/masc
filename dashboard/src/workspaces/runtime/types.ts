@@ -168,6 +168,8 @@ export interface RuntimeResolution {
   readonly is_default: boolean
   readonly credential_state?: RuntimeCredentialState
   readonly quota_rest: RuntimeQuotaRest | null
+  /** Server-emitted quota scope label matching `ProviderUsageScope.scope` when present. */
+  readonly quota_scope?: string | null
   readonly capabilities?: RuntimeCapabilities | null
   readonly supports_image_input?: boolean
   readonly supports_image_output?: boolean
@@ -689,13 +691,82 @@ export interface BrowserTabRow {
   readonly openedBy?: string | null
 }
 
-// ── 3-Tier Quota Billing Honesty Classifier (mirrors wire_runtime.mli) ──
+// ── Quota Billing Honesty Classifier & Currency Formatters ──
+
+export function canonicalizeCurrency(currency: string): string {
+  const raw = currency.trim()
+  const norm = raw.toUpperCase()
+  if (norm === '' || norm === 'USD' || norm === '$') return 'USD'
+  if (norm === 'CNY' || norm === 'RMB') return 'CNY'
+  if (norm === 'CREDITS' || norm === 'CREDIT') return 'CREDITS'
+  return raw
+}
+
+export function formatCreditAmount(amount: number, currency: string): string {
+  if (!Number.isFinite(amount)) return '없음'
+  const canonical = canonicalizeCurrency(currency)
+  const isSmallPositive = amount > 0 && amount < 0.01
+  const formatted = amount.toLocaleString('en-US', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })
+  if (canonical === 'USD') {
+    return isSmallPositive ? '$<0.01' : `$${formatted}`
+  }
+  if (canonical === 'CNY') {
+    return isSmallPositive ? 'CNY <0.01' : `CNY ${formatted}`
+  }
+  if (canonical === 'CREDITS') {
+    return isSmallPositive ? '<0.01 credits' : `${formatted} credits`
+  }
+  return isSmallPositive ? `<0.01 ${canonical}` : `${formatted} ${canonical}`
+}
+
+export function formatCreditBalance(
+  remaining: number,
+  total: number | null,
+  currency: string,
+): string {
+  const rem = formatCreditAmount(remaining, currency)
+  if (total !== null && Number.isFinite(total) && total > 0) {
+    return `${rem} / ${formatCreditAmount(total, currency)}`
+  }
+  return rem
+}
+
+export function isWindowResetElapsed(
+  w: ProviderUsageWindow,
+  nowSec: number = Date.now() / 1000,
+): boolean {
+  return w.resets_at !== null && w.resets_at <= nowSec && w.observed_at < w.resets_at
+}
 
 export type QuotaCostClassification =
   | { readonly kind: 'subscription_zero'; readonly badge: '$0 Sub' }
+  | { readonly kind: 'overage'; readonly inUse: boolean; readonly badge: string }
   | { readonly kind: 'exhausted_zero'; readonly badge: '$0 Exhausted' }
-  | { readonly kind: 'amount'; readonly amount: number; readonly currency: string; readonly badge: string }
+  | {
+      readonly kind: 'amount'
+      readonly amount: number
+      readonly total: number | null
+      readonly currency: string
+      readonly badge: string
+    }
+  | {
+      readonly kind: 'spend'
+      readonly amount: number
+      readonly currency: 'USD'
+      readonly badge: string
+    }
   | { readonly kind: 'unreported'; readonly badge: '? Unreported' }
+
+function isDisplayOnlyBoosterCredit(w: ProviderUsageWindow): boolean {
+  return (
+    w.role === 'counts_other_use'
+    && w.window.kind === 'provider_label'
+    && w.window.label.trim().toLowerCase() === 'booster credit balance'
+  )
+}
 
 export function classifyQuotaScope(
   scope: ProviderUsageScope,
@@ -708,21 +779,37 @@ export function classifyQuotaScope(
   let hasSub = false
   let hasCreditUnlimited = false
   let hasOverage = false
-  let hasExhaustedPlan = false
-  let hasSpentGatingCredit = false
-  let hasSpentAnyCredit = false
-  let hasSpentUsdCap = false
-  let bestAmount: { amount: number; currency: string } | null = null
+  let overageInUse = false
+  let hasResetCreditAllowance = false
+  const positiveCredits: {
+    remaining: number
+    total: number | null
+    currency: string
+    displayOnlyBooster: boolean
+  }[] = []
+  let spentGatingCreditBalanceCount = 0
+  let hasSpentAnyCreditBalance = false
+  let hasSpentGatingUsdCap = false
+  let bestUsdUsage: { value: number; limit: number | null } | null = null
+  let hasSpentGatingPlanWindow = false
+  let hasOpenGatingPlanWindow = false
+  let hasEveryWindowMustBeSpentSource = false
 
   for (const w of scope.windows) {
     const u = w.utilization
     const currentlySpent = isWindowCurrentlySpent(w, nowSec)
-    const gatesCalls = w.role !== 'counts_other_use'
+    const gatesCalls = w.role === 'gates_model_calls'
+    if (w.source === 'antigravity.usage' || w.source === 'deepseek.balance') {
+      hasEveryWindowMustBeSpentSource = true
+    }
     switch (u.unit) {
       case 'fraction':
       case 'percent':
-        hasSub = true
-        if (currentlySpent && gatesCalls) hasExhaustedPlan = true
+        if (gatesCalls) {
+          hasSub = true
+          if (currentlySpent) hasSpentGatingPlanWindow = true
+          else hasOpenGatingPlanWindow = true
+        }
         break
       case 'credit_unlimited':
         hasSub = true
@@ -731,22 +818,28 @@ export function classifyQuotaScope(
       case 'credit_overage':
         hasSub = true
         hasOverage = true
+        if (u.in_use) overageInUse = true
         break
       case 'credit_balance':
         if (!currentlySpent && u.remaining > 0) {
-          if (bestAmount === null || (u.currency || 'USD').toUpperCase() === 'USD') {
-            bestAmount = { amount: u.remaining, currency: u.currency || 'USD' }
-          }
+          positiveCredits.push({
+            remaining: u.remaining,
+            total: u.total,
+            currency: canonicalizeCurrency(u.currency || 'USD'),
+            displayOnlyBooster: isDisplayOnlyBoosterCredit(w),
+          })
+        } else if (!currentlySpent && u.remaining <= 0 && isWindowResetElapsed(w, nowSec)) {
+          hasResetCreditAllowance = true
         } else if (currentlySpent) {
-          hasSpentAnyCredit = true
-          if (gatesCalls) hasSpentGatingCredit = true
+          hasSpentAnyCreditBalance = true
+          if (gatesCalls) spentGatingCreditBalanceCount += 1
         }
         break
       case 'usd':
         if (currentlySpent && gatesCalls) {
-          hasSpentUsdCap = true
-        } else if (!currentlySpent && bestAmount === null) {
-          bestAmount = { amount: u.value, currency: 'USD' }
+          hasSpentGatingUsdCap = true
+        } else if (!currentlySpent) {
+          bestUsdUsage = { value: u.value, limit: u.limit }
         }
         break
       case 'credit_retracted':
@@ -754,18 +847,104 @@ export function classifyQuotaScope(
     }
   }
 
-  if (hasSpentUsdCap) return { kind: 'exhausted_zero', badge: '$0 Exhausted' }
-  if (bestAmount !== null) {
-    const formatted = bestAmount.currency === 'USD'
-      ? `$${bestAmount.amount.toFixed(2)}`
-      : `${bestAmount.amount.toFixed(2)} ${bestAmount.currency}`
-    return { kind: 'amount', amount: bestAmount.amount, currency: bestAmount.currency, badge: formatted }
-  }
-  if (hasCreditUnlimited || hasOverage) return { kind: 'subscription_zero', badge: '$0 Sub' }
-  if (hasExhaustedPlan || hasSpentGatingCredit || (hasSpentAnyCredit && !hasSub)) {
+  // An explicit key-level USD spend cap hit (e.g. OpenRouter /key limit_remaining = 0)
+  // blocks this key even if an org-level balance observation still shows positive credits.
+  if (hasSpentGatingUsdCap) {
     return { kind: 'exhausted_zero', badge: '$0 Exhausted' }
   }
-  if (hasSub) return { kind: 'subscription_zero', badge: '$0 Sub' }
+
+  const planExhausted = hasEveryWindowMustBeSpentSource
+    ? hasSpentGatingPlanWindow && !hasOpenGatingPlanWindow
+    : hasSpentGatingPlanWindow
+
+  const bypassingCredits = positiveCredits.filter((c) => !c.displayOnlyBooster)
+  const effectiveCredits = planExhausted ? bypassingCredits : positiveCredits
+
+  // Positive remaining credits keep hybrid accounts (Codex, Ollama Cloud) and
+  // multi-currency balances (DeepSeek CNY + USD) usable. Display-only Kimi booster
+  // balances do not bypass a spent Kimi gating plan window.
+  if (effectiveCredits.length > 0) {
+    const byCurrency = new Map<string, { remaining: number; total: number | null; count: number }>()
+    for (const c of effectiveCredits) {
+      const existing = byCurrency.get(c.currency)
+      if (existing) {
+        existing.remaining += c.remaining
+        existing.total = existing.total !== null && c.total !== null ? existing.total + c.total : null
+        existing.count += 1
+      } else {
+        byCurrency.set(c.currency, { remaining: c.remaining, total: c.total, count: 1 })
+      }
+    }
+    const preferredCurrency = byCurrency.has('USD')
+      ? 'USD'
+      : effectiveCredits[0]!.currency
+    const preferred = byCurrency.get(preferredCurrency)!
+    if (
+      preferredCurrency === 'USD'
+      && bestUsdUsage !== null
+      && bestUsdUsage.limit !== null
+      && bestUsdUsage.limit > 0
+    ) {
+      const keyRemaining = Math.max(0, bestUsdUsage.limit - bestUsdUsage.value)
+      if (keyRemaining < preferred.remaining) {
+        return {
+          kind: 'amount',
+          amount: keyRemaining,
+          total: bestUsdUsage.limit,
+          currency: 'USD',
+          badge: `${formatCreditAmount(keyRemaining, 'USD')} 남음`,
+        }
+      }
+    }
+    return {
+      kind: 'amount',
+      amount: preferred.remaining,
+      total: preferred.total,
+      currency: preferredCurrency,
+      badge: formatCreditAmount(preferred.remaining, preferredCurrency),
+    }
+  }
+
+  if (hasCreditUnlimited) {
+    return { kind: 'subscription_zero', badge: '$0 Sub' }
+  }
+
+  if (hasOverage && (overageInUse || planExhausted)) {
+    return {
+      kind: 'overage',
+      inUse: overageInUse,
+      badge: overageInUse ? '추가 크레딧 사용 중' : '추가 크레딧 활성',
+    }
+  }
+
+  if (
+    planExhausted
+    || spentGatingCreditBalanceCount > 0
+    || (hasSpentAnyCreditBalance && !hasSub && !hasResetCreditAllowance)
+  ) {
+    return { kind: 'exhausted_zero', badge: '$0 Exhausted' }
+  }
+
+  if (bestUsdUsage !== null) {
+    if (bestUsdUsage.limit !== null && bestUsdUsage.limit > 0) {
+      const remaining = Math.max(0, bestUsdUsage.limit - bestUsdUsage.value)
+      return {
+        kind: 'amount',
+        amount: remaining,
+        total: bestUsdUsage.limit,
+        currency: 'USD',
+        badge: `${formatCreditAmount(remaining, 'USD')} 남음`,
+      }
+    }
+    return {
+      kind: 'spend',
+      amount: bestUsdUsage.value,
+      currency: 'USD',
+      badge: `${formatCreditAmount(bestUsdUsage.value, 'USD')} 누적 사용`,
+    }
+  }
+
+  if (hasSub || hasResetCreditAllowance) return { kind: 'subscription_zero', badge: '$0 Sub' }
   return { kind: 'unreported', badge: '? Unreported' }
 }
 
@@ -775,10 +954,11 @@ export function maxUtilizationPct(
 ): number | null {
   let maxPct: number | null = null
   for (const w of scope.windows) {
+    if (w.role !== 'gates_model_calls') continue
     // A stale reading (taken before its reset time, which has since passed)
     // says nothing about now and is skipped; a reading seen spent at or after
     // its own reset still speaks (see isWindowCurrentlySpent / gating_reading).
-    if (w.resets_at !== null && w.resets_at <= nowSec && w.observed_at < w.resets_at) continue
+    if (isWindowResetElapsed(w, nowSec)) continue
     const u = w.utilization
     let pct: number | null = null
     if (u.unit === 'fraction') pct = Math.min(100, Math.max(0, u.value * 100))
@@ -798,9 +978,10 @@ export interface PartitionedQuotas {
   readonly tier3Unreported: readonly ProviderUsageScope[]
 }
 
-/** Provider ids with at least one unavailable runtime (quota rest, refused
- *  credential, or active rate limit). Compared with `scope.providers[].id`, so
- *  it is keyed by `provider_id`, never by the display name in `provider`. */
+/** Provider ids with at least one currently unavailable runtime (active quota
+ *  rest, refused credential, or active rate limit). Compared with
+ *  `scope.providers[].id`, so it is keyed by `provider_id`, never by the
+ *  display name in `provider`. */
 export function restingProviderIds(
   runtimes: readonly RuntimeResolution[],
   nowSec: number = Date.now() / 1000,
@@ -812,17 +993,48 @@ export function restingProviderIds(
   return ids
 }
 
-/** The quota rest the card of a scope speaks of: that of a runtime whose
- *  provider the scope lists, joined as `restingProviderIds` joins. `null`
- *  when none of them rests. */
+export interface ScopeQuotaRestSummary {
+  readonly rest: RuntimeQuotaRest
+  readonly restingCount: number
+  readonly totalCount: number
+}
+
+/** Active quota rest summary across all runtimes matching `scope`, prioritizing
+ *  `payment_refused` over other causes and skipping expired rests (`until <= nowSec`). */
+export function scopeQuotaRestSummary(
+  scope: ProviderUsageScope,
+  runtimes: readonly RuntimeResolution[],
+  nowSec: number = Date.now() / 1000,
+): ScopeQuotaRestSummary | null {
+  let totalCount = 0
+  let restingCount = 0
+  let chosen: RuntimeQuotaRest | null = null
+  for (const rt of runtimes) {
+    if (!scope.providers.some((p) => p.id === rt.provider_id)) continue
+    totalCount += 1
+    if (rt.quota_rest !== null && rt.quota_rest.until > nowSec) {
+      restingCount += 1
+      if (
+        chosen === null
+        || (rt.quota_rest.cause === 'payment_refused' && chosen.cause !== 'payment_refused')
+        || (rt.quota_rest.cause === chosen.cause && rt.quota_rest.until > chosen.until)
+      ) {
+        chosen = rt.quota_rest
+      }
+    }
+  }
+  if (chosen === null) return null
+  return { rest: chosen, restingCount, totalCount }
+}
+
+/** The active quota rest the card of a scope speaks of. `null` when none of
+ *  the scope's runtimes currently rests. */
 export function quotaRestOfScope(
   scope: ProviderUsageScope,
   runtimes: readonly RuntimeResolution[],
+  nowSec: number = Date.now() / 1000,
 ): RuntimeQuotaRest | null {
-  for (const rt of runtimes) {
-    if (rt.quota_rest !== null && scope.providers.some((p) => p.id === rt.provider_id)) return rt.quota_rest
-  }
-  return null
+  return scopeQuotaRestSummary(scope, runtimes, nowSec)?.rest ?? null
 }
 
 export function partitionQuotaScopes(
@@ -841,7 +1053,7 @@ export function partitionQuotaScopes(
 
     if (cls.kind === 'exhausted_zero' || cls.kind === 'amount' || isResting || (pct !== null && pct >= 90)) {
       tier1.push(scope)
-    } else if (cls.kind === 'subscription_zero') {
+    } else if (cls.kind === 'subscription_zero' || cls.kind === 'overage') {
       tier2.push(scope)
     } else {
       tier3.push(scope)

@@ -75,6 +75,9 @@ export function summarizeQuotaWindows(
   let subscription = 0
   if (usage.kind === 'value' && usage.data.state === 'available') {
     const latest = latestQuotaReadings(usage.data)
+    // Multi-currency DeepSeek balance scopes are callable whenever ANY currency has
+    // positive balance (backend Every_window_must_be_spent). Do not count a $0/CNY 0
+    // secondary currency row as spent when the same scope still has positive credit.
     const positiveDeepseekScopes = new Set<string>()
     for (const pt of latest) {
       if (

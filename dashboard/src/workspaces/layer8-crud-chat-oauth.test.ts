@@ -1657,9 +1657,13 @@ candidates = ["safe.model"]
       b.textContent?.includes('Keeper OAuth'),
     ) as HTMLButtonElement
     oauthTab.click()
-    await flushUi(50)
+    // The selector renders once the roster read answers; a fixed flush lost
+    // that race about one run in three.
+    await vi.waitFor(() => {
+      const sel = container.querySelector('select[aria-label="OAuth 대상 Keeper"]') as HTMLSelectElement | null
+      expect(sel?.value).toBe('e-masc-the-leader')
+    })
     const keeperSelect = container.querySelector('select[aria-label="OAuth 대상 Keeper"]') as HTMLSelectElement
-    expect(keeperSelect.value).toBe('e-masc-the-leader')
     expect([...keeperSelect.options].map((o) => o.value)).toEqual([
       'e-masc-the-leader',
       'sangsu',

@@ -21,11 +21,17 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 - Update `test_initial_system_control_lowering` in `test_provider_agnostic_reasoning_replay` to expect trailing `System_context` user slots and dropped `Historical_system_context` under initial-system lowering (#56382).
 - Single and batch Task creation both store an integral JSON priority such as `2.0` as 2. Omitting priority uses 3, and an invalid priority rejects the batch before any task is stored (#56408).
 - Dashboard builds, linting and tests install patched dependency versions for the open dashboard lockfile security advisories (#56424).
+- Prepare the Keeper sandbox image and enable real Docker execution on `minimal=true` targeted `Test` workflow runs when any requested suite requires the sandbox image, while keeping non-sandbox minimal runs Docker-free (#56383).
+- Draft imports and exports report actionable failure categories while keeping storage paths and renderer diagnostics private (#56443).
 
 ### Added
 
 - Keep the Discord channel to guild relation across restarts. Each relation Discord names is appended to `channel_guilds.jsonl` beside the binding store, one append per guild's channel list, so a Keeper bound to a server can post to its channels right after a restart. Connector status reports read failures, and the next registry access retries the read so appends can resume after repair (#56351).
 - Pick a Discord server from a list in the Dashboard bind form, and choose the `user_only` trigger with a Discord user id. The list comes from the read-authenticated connector names route, and a list that cannot be read or is cut short still leaves the server id field working. The form sends `user_only:<id>` and does not submit without an id (#56353).
+- Add the closed 5-format collaborative draft export pipeline (`docx`, `pptx`, `pdf`, `xlsx`, `hwpx`), Pandoc/LibreOffice/RHWP container `export` worker with host `Media_format.detect` verification, pure pre-checks for table-free XLSX and unsupported HWPX images, and durable `Exported` draft journal ledger entries (#56358).
+- Expose draft export ledger history and HTTP routes `POST /api/v1/artifact-drafts/<id>/exports` and `POST /api/v1/artifact-drafts/imports` for exporting collaborative drafts and importing document attachments into new editable Markdown drafts without modifying originals (#56359).
+- Add Dashboard collaborative draft export (`DOCX`, `PPTX`, `PDF`, `XLSX`, `HWPX`) and document import UI (`artifact-drafts.ts`, `unified-doc-editor.ts`, `artifacts-tab.ts`), and gate Knowledge Artifacts check/draft/import actions on `canUseSingleUserTokenAdmin` to eliminate 404 requests on multi-account and shared-source sessions (#56364).
+- Add lazy-loaded `@rhwp/editor@0.9.1` HWP/HWPX editing modal (`0 B` initial bundle delta) and gate `DocumentPreviewCard`/`DocumentPageViewerModal` against `/rendition` 404 requests when reading shared sources (#56365).
 
 ## [0.83.23] - 2026-12-02
 

@@ -2,11 +2,10 @@
  * MASC Dashboard Design System — Single OKLCH Token Source (SSOT)
  *
  * "Tempered Slate + Surgical Hearth"
- * - Dark default (:root): neutral-warm slate surfaces oklch(0.145..0.270 0.005 70),
- *   Bone primary CTA, Steel-Ice focus ring, Candle Brass domain-only accent,
+ * - Dark default (:root): cool slate surfaces, pale slate primary action,
+ *   Steel-Ice focus and selection, Candle Brass domain accent,
  *   5 disjoint status hues (ok 152°, warn 95°, err 24°, info 238°, stalled 310°).
- * - Light theme ([data-theme="light"]): "Warm Archival Paper" bg-0 oklch(0.975 0.005 75),
- *   fg-1 oklch(0.200 0.010 70).
+ * - Light theme ([data-theme="light"]): warm paper canvas and raised ivory surfaces.
  * - Static High-Contrast preset ([data-contrast="high"] & @media (prefers-contrast: more)):
  *   APCA Lc >= 90 with zero runtime color conversion (0 culori, 0 raw hex).
  *
@@ -65,30 +64,30 @@ const KEEPER_HUE_NAMES = [
 export const raw: ReadonlyArray<TokenBase> = (() => {
   const out: TokenBase[] = []
 
-  // Surfaces — Tempered Slate (0.005 chroma @ 70° warm-neutral)
-  out.push(t('bg-0', 'oklch(0.145 0.005 70)', 'raw', 'color', 'page canvas'))
-  out.push(t('bg-1', 'oklch(0.175 0.005 70)', 'raw', 'color', 'topbar / nav rail'))
-  out.push(t('bg-2', 'oklch(0.205 0.005 70)', 'raw', 'color', 'panel surface'))
-  out.push(t('bg-3', 'oklch(0.238 0.005 70)', 'raw', 'color', 'elevated card / popover'))
-  out.push(t('bg-4', 'oklch(0.270 0.005 70)', 'raw', 'color', 'hover / active row'))
+  // Surfaces — Tempered Slate
+  out.push(t('bg-0', 'oklch(0.180 0.020 253)', 'raw', 'color', 'page canvas'))
+  out.push(t('bg-1', 'oklch(0.220 0.024 253)', 'raw', 'color', 'topbar / nav rail / card'))
+  out.push(t('bg-2', 'oklch(0.255 0.029 253)', 'raw', 'color', 'panel surface'))
+  out.push(t('bg-3', 'oklch(0.290 0.033 253)', 'raw', 'color', 'elevated card / popover'))
+  out.push(t('bg-4', 'oklch(0.328 0.035 253)', 'raw', 'color', 'hover / pressed control'))
 
   // Hairlines
-  out.push(t('line-1', 'oklch(0.295 0.006 70)', 'raw', 'color', 'default hairline border'))
-  out.push(t('line-2', 'oklch(0.365 0.007 70)', 'raw', 'color', 'emphasized border'))
-  out.push(t('line-3', 'oklch(0.455 0.008 70)', 'raw', 'color', 'zone divider'))
+  out.push(t('line-1', 'oklch(0.335 0.024 253)', 'raw', 'color', 'default hairline border'))
+  out.push(t('line-2', 'oklch(0.415 0.029 253)', 'raw', 'color', 'emphasized border'))
+  out.push(t('line-3', 'oklch(0.520 0.031 253)', 'raw', 'color', 'zone divider'))
 
   // Foreground ink — 4 steps (APCA Lc >= 75 primary, >= 60 secondary)
-  out.push(t('fg-1', 'oklch(0.935 0.008 80)', 'raw', 'color', 'primary ink (Lc >= 85)'))
-  out.push(t('fg-2', 'oklch(0.790 0.010 78)', 'raw', 'color', 'secondary ink (Lc >= 60)'))
-  out.push(t('fg-3', 'oklch(0.650 0.009 75)', 'raw', 'color', 'muted labels'))
-  out.push(t('fg-4', 'oklch(0.490 0.008 72)', 'raw', 'color', 'disabled controls, separators'))
+  out.push(t('fg-1', 'oklch(0.955 0.010 248)', 'raw', 'color', 'primary ink (Lc >= 85)'))
+  out.push(t('fg-2', 'oklch(0.830 0.018 248)', 'raw', 'color', 'secondary ink (Lc >= 60)'))
+  out.push(t('fg-3', 'oklch(0.710 0.022 248)', 'raw', 'color', 'muted labels'))
+  out.push(t('fg-4', 'oklch(0.540 0.020 248)', 'raw', 'color', 'disabled controls, separators'))
 
-  // Bone Primary CTA (neutral high-contrast — separates CTA from Candle Brass)
-  out.push(t('cta-bg', 'oklch(0.920 0.010 80)', 'raw', 'color', 'Bone primary CTA fill'))
-  out.push(t('cta-fg', 'oklch(0.160 0.008 75)', 'raw', 'color', 'Bone primary CTA dark ink'))
-  out.push(t('cta-bg-hover', 'oklch(0.960 0.008 80)', 'raw', 'color', 'Bone primary CTA hover fill'))
+  // Primary action
+  out.push(t('cta-bg', 'oklch(0.895 0.039 248)', 'raw', 'color', 'primary action fill'))
+  out.push(t('cta-fg', 'oklch(0.175 0.022 253)', 'raw', 'color', 'primary action ink'))
+  out.push(t('cta-bg-hover', 'oklch(0.945 0.025 248)', 'raw', 'color', 'primary action hover fill'))
 
-  // Steel-Ice Focus Ring (disjoint from brass and status hues)
+  // Steel-Ice focus and selection accent
   out.push(t('focus', 'oklch(0.720 0.110 245)', 'raw', 'color', 'steel-ice :focus-visible ring'))
 
   // Candle Brass — domain-only accent (Candle economy / live Hearth / active run)
@@ -174,6 +173,7 @@ export const raw: ReadonlyArray<TokenBase> = (() => {
   out.push(t('radius-sm', '4px', 'raw', 'dimension'))
   out.push(t('radius-md', '6px', 'raw', 'dimension'))
   out.push(t('radius-lg', '10px', 'raw', 'dimension'))
+  out.push(t('radius-xl', '14px', 'raw', 'dimension', 'large card and pane corners'))
   out.push(t('radius-pill', '999px', 'raw', 'dimension'))
   out.push(t('radius-circle', '50%', 'raw', 'dimension'))
 
@@ -199,7 +199,7 @@ export const raw: ReadonlyArray<TokenBase> = (() => {
 })()
 
 // ─────────────────────────────────────────────────────────────────────────
-// Semantic & Component Role tokens — pure var() / color-mix(in oklch, ...)
+// Semantic & Component Role tokens — var() and perceptual color mixes
 // ─────────────────────────────────────────────────────────────────────────
 
 export const semantic: ReadonlyArray<TokenBase> = (() => {
@@ -296,7 +296,12 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('white-6', mix('fg-1', 6), 'role', 'color'))
   out.push(t('white-8', mix('fg-1', 8), 'role', 'color'))
 
-  // Interactive component slots (Bone CTA primary, steel-ice focus)
+  // Mix in OKLab so a warm canvas keeps a blue accent blue.
+  out.push(t('selection-bg', 'color-mix(in oklab, var(--focus) 15%, var(--bg-1))', 'role', 'color'))
+  out.push(t('selection-bg-inactive', 'color-mix(in oklab, var(--selection-bg) 65%, var(--bg-1))', 'role', 'color'))
+  out.push(t('selection-border', 'color-mix(in oklab, var(--focus) 78%, var(--line-1))', 'role', 'color'))
+
+  // Interactive component slots
   out.push(t('button-primary-bg', 'var(--cta-bg)', 'role', 'color'))
   out.push(t('button-primary-fg', 'var(--cta-fg)', 'role', 'color'))
   out.push(t('button-primary-border', 'transparent', 'role', 'color'))
@@ -307,7 +312,7 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
   out.push(t('button-ghost-fg', 'var(--fg-1)', 'role', 'color'))
   out.push(t('button-ghost-border', 'var(--line-1)', 'role', 'color'))
   out.push(t('button-ghost-bg-hover', 'var(--white-8)', 'role', 'color'))
-  out.push(t('button-ghost-bg-pressed', 'var(--bg-4)', 'role', 'color'))
+  out.push(t('button-ghost-bg-pressed', 'var(--selection-bg)', 'role', 'color'))
 
   out.push(t('button-danger-bg', 'var(--err-soft)', 'role', 'color'))
   out.push(t('button-danger-fg', 'var(--err-fg)', 'role', 'color'))
@@ -366,11 +371,11 @@ export const semantic: ReadonlyArray<TokenBase> = (() => {
 
 const lightTokens: ReadonlyArray<TokenBase> = (() => {
   const out: TokenBase[] = [
-    t('bg-0', 'oklch(0.975 0.005 75)', 'raw', 'color', 'Warm Archival Paper canvas'),
-    t('bg-1', 'oklch(0.955 0.006 75)', 'raw', 'color', 'topbar / nav rail'),
-    t('bg-2', 'oklch(0.930 0.007 75)', 'raw', 'color', 'panel surface'),
-    t('bg-3', 'oklch(0.900 0.008 75)', 'raw', 'color', 'elevated card'),
-    t('bg-4', 'oklch(0.865 0.009 75)', 'raw', 'color', 'hover / active row'),
+    t('bg-0', 'oklch(0.968 0.007 75)', 'raw', 'color', 'Warm Archival Paper canvas'),
+    t('bg-1', 'oklch(0.992 0.003 75)', 'raw', 'color', 'topbar / nav rail / card'),
+    t('bg-2', 'oklch(0.948 0.009 75)', 'raw', 'color', 'panel surface'),
+    t('bg-3', 'oklch(0.920 0.011 75)', 'raw', 'color', 'elevated card'),
+    t('bg-4', 'oklch(0.884 0.014 75)', 'raw', 'color', 'hover / pressed control'),
     t('line-1', 'oklch(0.840 0.010 75)', 'raw', 'color'),
     t('line-2', 'oklch(0.760 0.012 75)', 'raw', 'color'),
     t('line-3', 'oklch(0.670 0.014 75)', 'raw', 'color'),
@@ -378,9 +383,9 @@ const lightTokens: ReadonlyArray<TokenBase> = (() => {
     t('fg-2', 'oklch(0.340 0.010 70)', 'raw', 'color'),
     t('fg-3', 'oklch(0.425 0.009 70)', 'raw', 'color', 'AA-safe muted labels on warm archival paper'),
     t('fg-4', 'oklch(0.475 0.008 70)', 'raw', 'color', 'AA-safe subtle glyphs & separators'),
-    t('cta-bg', 'oklch(0.210 0.010 70)', 'raw', 'color'),
-    t('cta-fg', 'oklch(0.975 0.005 75)', 'raw', 'color'),
-    t('cta-bg-hover', 'oklch(0.290 0.010 70)', 'raw', 'color'),
+    t('cta-bg', 'oklch(0.315 0.050 248)', 'raw', 'color'),
+    t('cta-fg', 'oklch(0.987 0.003 248)', 'raw', 'color'),
+    t('cta-bg-hover', 'oklch(0.395 0.064 248)', 'raw', 'color'),
     t('focus', 'oklch(0.470 0.140 245)', 'raw', 'color'),
     t('brass-1', 'oklch(0.435 0.125 74)', 'raw', 'color', 'AA-safe burnished brass on archival paper'),
     t('brass-2', 'oklch(0.400 0.115 72)', 'raw', 'color'),
@@ -421,6 +426,7 @@ const highContrastDarkTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('fg-4', 'oklch(0.670 0.004 72)', 'raw', 'color'),
   t('cta-bg', 'oklch(0.985 0.000 0)', 'raw', 'color'),
   t('cta-fg', 'oklch(0.080 0.000 0)', 'raw', 'color'),
+  t('cta-bg-hover', 'oklch(0.935 0.000 0)', 'raw', 'color'),
   t('focus', 'oklch(0.840 0.140 245)', 'raw', 'color'),
   t('brass-1', 'oklch(0.860 0.150 74)', 'raw', 'color'),
   t('ok', 'oklch(0.830 0.150 152)', 'raw', 'color'),
@@ -451,6 +457,7 @@ const highContrastLightTokens: ReadonlyArray<TokenBase> = Object.freeze([
   t('fg-4', 'oklch(0.460 0.004 70)', 'raw', 'color'),
   t('cta-bg', 'oklch(0.100 0.000 0)', 'raw', 'color'),
   t('cta-fg', 'oklch(0.995 0.000 0)', 'raw', 'color'),
+  t('cta-bg-hover', 'oklch(0.200 0.000 0)', 'raw', 'color'),
   t('focus', 'oklch(0.400 0.165 245)', 'raw', 'color'),
   t('brass-1', 'oklch(0.430 0.145 74)', 'raw', 'color'),
   t('ok', 'oklch(0.380 0.145 152)', 'raw', 'color'),

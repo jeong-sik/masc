@@ -16,10 +16,10 @@
 
 ## Visual foundations ("Tempered Slate + Surgical Hearth")
 
-- **Pure OKLCH, zero raw hex**: Warm-neutral Tempered Slate dark surfaces (`oklch(0.145..0.270 0.005 70)`) and Warm Archival Paper light surfaces (`oklch(0.975..0.865 0.005..0.009 75)`), plus static High-Contrast presets (`APCA Lc >= 90`) with zero runtime color conversion.
+- **Pure OKLCH, zero raw hex**: Cool Tempered Slate dark surfaces and Warm Archival Paper light surfaces, plus static High-Contrast presets with zero runtime color conversion.
 - **Role separation**:
-  - **Bone Primary CTA** (`--cta-bg` / `--cta-fg`) for primary actions.
-  - **Steel-Ice Focus Ring** (`--focus`, 245°) for `:focus-visible`.
+  - **Primary CTA** (`--cta-bg` / `--cta-fg`) for primary actions.
+  - **Focus and selection** use `--focus` for the keyboard ring and as the source for selected backgrounds and borders.
   - **Candle Brass** (`--brass-1`, 74°) reserved for domain-active states (Candle economy, live Hearth, staged changes).
   - **5 disjoint status hues** (`ok` 152°, `warn` 95°, `err` 24°, `info` 238°, `stalled` 310°) + neutral `idle`.
   - **12-slot Keeper spectrum** (`--k-1..12`, 30° stride) always paired with 2-letter sigils (`<KeeperBadge>`).

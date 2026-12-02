@@ -25,11 +25,11 @@
 
 | Tier | 이름 패턴 | 역할 | 변경 빈도 | 예시 |
 |------|-----------|------|-----------|------|
-| **Raw** | `--bg-0`, `--cta-bg`, `--focus`, `--brass-1`, `--ok` | 원시 OKLCH 색·치수·모션 값. 테마별 다른 값을 가질 수 있는 가장 낮은 layer. | 테마 추가/조정 시 | `--bg-0: oklch(0.145 0.005 70);` |
-| **Semantic** | `--ok-soft`, `--brass-border`, `--color-bg-page`, `--enter-duration` | 의도를 표현하는 alias 또는 `color-mix(in oklch, ...)` 파생 토큰. 테마 override 시 의미는 유지하고 raw만 바뀐다. | spec 갱신 시 | `--color-bg-page: var(--bg-0);` |
+| **Raw** | `--bg-0`, `--cta-bg`, `--focus`, `--brass-1`, `--ok` | 원시 OKLCH 색·치수·모션 값. 테마별 다른 값을 가질 수 있는 가장 낮은 layer. | 테마 추가/조정 시 | `--bg-0: oklch(0.180 0.020 253);` |
+| **Semantic** | `--ok-soft`, `--brass-border`, `--color-bg-page`, `--enter-duration` | 의도를 표현하는 alias 또는 `color-mix(...)` 파생 토큰. 테마 override 시 의미는 유지하고 raw만 바뀐다. | spec 갱신 시 | `--color-bg-page: var(--bg-0);` |
 | **Role** | `--button-primary-bg`, `--input-border-focus`, `--mobile-touch-target-min`, `--focus-ring` | 컴포넌트 contract을 표현하는 역할 토큰. | 컴포넌트 패턴 추가 시 | `--mobile-touch-target-min: 44px;` |
 
-**Tier 간 참조 방향**: Role → Semantic → Raw (반대 방향 금지). 모든 색상은 perceptual OKLCH(`oklch(...)` 또는 `color-mix(in oklch, ...)`)만 사용하며 **raw hex 리터럴은 0건**을 유지한다.
+**Tier 간 참조 방향**: Role → Semantic → Raw. 원시 색상은 `oklch(...)`로 표현한다. 파생 색상은 OKLCH 또는 같은 색 공간의 직교 좌표인 OKLab에서 혼합한다. 선택 색상은 OKLab을 사용해 따뜻한 배경 위에서도 강조색의 색조를 유지한다. **Raw hex 리터럴은 0건**을 유지한다.
 
 ---
 
@@ -39,11 +39,13 @@
 
 | Canonical (Role) | Raw | Dark default (OKLCH) | Light (`Warm Archival Paper`) | 의미 |
 |------------------|-----|----------------------|-------------------------------|------|
-| `--color-bg-page` | `--bg-0` | `oklch(0.145 0.005 70)` | `oklch(0.975 0.005 75)` | 페이지 캔버스 |
-| `--color-bg-surface` | `--bg-1` | `oklch(0.175 0.005 70)` | `oklch(0.955 0.006 75)` | topbar / nav rail / 기본 카드 |
-| `--color-bg-panel-alt` | `--bg-2` | `oklch(0.205 0.005 70)` | `oklch(0.930 0.007 75)` | 패널 표면 / 툴바 |
-| `--color-bg-elevated` | `--bg-3` | `oklch(0.238 0.005 70)` | `oklch(0.900 0.008 75)` | 떠있는 카드 / 팝오버 / 활성 탭 |
-| `--color-bg-hover` | `--bg-4` | `oklch(0.270 0.005 70)` | `oklch(0.865 0.009 75)` | hover / 선택 행 |
+| `--color-bg-page` | `--bg-0` | `oklch(0.180 0.020 253)` | `oklch(0.968 0.007 75)` | 페이지 캔버스 |
+| `--color-bg-surface` | `--bg-1` | `oklch(0.220 0.024 253)` | `oklch(0.992 0.003 75)` | topbar / nav rail / 기본 카드 |
+| `--color-bg-panel-alt` | `--bg-2` | `oklch(0.255 0.029 253)` | `oklch(0.948 0.009 75)` | 패널 표면 / 툴바 |
+| `--color-bg-elevated` | `--bg-3` | `oklch(0.290 0.033 253)` | `oklch(0.920 0.011 75)` | 떠있는 카드 / 팝오버 |
+| `--color-bg-hover` | `--bg-4` | `oklch(0.328 0.035 253)` | `oklch(0.884 0.014 75)` | hover / 누른 컨트롤 |
+
+큰 카드와 분할 패널에는 `--radius-xl` (`14px`)을 사용한다.
 
 ### 3.2 Text (4-step ink, APCA Lc >= 75 primary / >= 60 secondary)
 
@@ -66,9 +68,10 @@
 
 | 역할 | Canonical / Raw | 의미 |
 |------|-----------------|------|
-| **Bone Primary CTA** | `--button-primary-bg` (`--cta-bg`), `--button-primary-fg` (`--cta-fg`), `--button-primary-bg-hover` (`--cta-bg-hover`) | 중립 고대비 주요 실행 버튼. Candle Brass와 분리해 CTA와 도메인 활성 상태가 충돌하지 않게 한다. |
+| **Primary CTA** | `--button-primary-bg` (`--cta-bg`), `--button-primary-fg` (`--cta-fg`), `--button-primary-bg-hover` (`--cta-bg-hover`) | 주요 실행 버튼. 다크에서는 밝은 슬레이트, 라이트에서는 짙은 잉크 색을 사용한다. |
 | **Candle Brass (the ONE domain accent)** | `--color-accent-fg` / `--color-fg-accent` (`--brass-1`), `--brass-2`, `--color-accent-fg-dim` (`--brass-3`), `--color-accent-soft` (`--brass-soft`), `--color-brass-border` (`--brass-border`) | Candle economy, live Hearth, active run / modified stage 표시 전용. |
-| **Steel-Ice Focus Ring** | `--color-focus-ring` (`--focus`), `--focus-ring`, `--focus-ring-err` | `:focus-visible` 키보드 포커스 전용 (245° Steel-Ice). Brass·Status 색상과 완전히 분리된다. |
+| **Focus Ring** | `--color-focus-ring` (`--focus`), `--focus-ring`, `--focus-ring-err` | 키보드 포커스 표시. 기본은 Steel-Ice(245°)이며 강조색 설정을 따른다. |
+| **Selection** | `--selection-bg`, `--selection-bg-inactive`, `--selection-border` | 탐색 탭, 선택 행, 토글에 쓰는 강조색 배경과 경계. 텍스트는 기본 잉크를 사용한다. |
 
 ### 3.5 Status (data, not chrome — 5 disjoint hues + idle)
 
@@ -146,7 +149,7 @@
 ### 4.2 User preference presets & accents (`user-prefs.css` / `userPrefs`)
 
 - `system` 프리셋은 OS의 `prefers-color-scheme`을 따른다. OS 설정이 바뀌어도 저장된 프리셋은 `system`으로 유지되며, `data-theme-preset`에 실제 적용한 프리셋이 들어간다.
-- 추가 테마 프리셋: `midnight` (OLED), `ash` (Cool Slate), `paper-sepia` (Sepia Paper) — `:root[data-theme-preset="..."]:not([data-contrast="high"])`.
+- 추가 테마 프리셋은 `midnight` (OLED), `ash` (Cool Slate), `paper-sepia` (Sepia Paper)다. 직접 고른 고대비와 `Auto`에서 감지한 시스템 고대비가 팔레트보다 우선한다.
 - 강조색 프리셋: `brass` (기본), `steel`, `jade`, `rose`, `iris` — `:root[data-accent="..."]`.
 - **Single Appearance Owner**: `src/lib/user-prefs.ts` (`localStorage` key `masc:user-prefs:v1`)가 테마·대비·강조색·언어(`ko`/`en`)·글꼴·배율·밀도·모션 감소 설정의 단일 소유자다 (`?theme=`, `?contrast=`, `?lang=` 쿼리 지원).
 - 새 테마 추가 시 모든 필수 raw 카테고리(Surface, Text, Border, Accent, Status)를 빠짐없이 override해야 한다.
@@ -194,7 +197,7 @@
 ### 6.1 새 token 추가 절차
 
 1. 본 `SPEC.md`에 token 항목과 용도를 먼저 문서화한다.
-2. `dashboard/design-system/tokens/source.ts`의 `raw` / `semantic` / `themes`에 OKLCH 값 또는 `var()` / `color-mix(in oklch, ...)` 식으로 정의한다.
+2. `dashboard/design-system/tokens/source.ts`의 `raw` / `semantic` / `themes`에 OKLCH 값 또는 `var()` / `color-mix(...)` 식으로 정의한다.
 3. `pnpm --dir dashboard tokens:build`를 실행해 2개 artifact를 생성한다:
    - `dashboard/src/styles/tokens.generated.css` (`:root` + theme override + Tailwind v4 `@theme inline`)
    - `dashboard/design-system/tokens/build/tokens.json` (DTCG 2025.10)

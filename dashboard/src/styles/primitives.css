@@ -126,7 +126,7 @@
   width: 100%;
   min-width: 0;
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   background: var(--bg-1);
   overflow: hidden;
   transition: border-color var(--t-fast) var(--ease);
@@ -163,8 +163,8 @@
   padding: var(--sp-2) var(--sp-3);
   background: var(--bg-2);
   border-bottom: 1px solid var(--line-1);
-  color: var(--fg-3);
-  font-size: var(--fs-11);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
   font-weight: 600;
   text-align: left;
   white-space: nowrap;
@@ -217,12 +217,15 @@
 }
 
 .dtable tbody tr[data-selected="true"] {
-  background: var(--bg-4);
+  background: var(--selection-bg);
+}
+
+.dtable tbody tr[data-selected="true"] > td:first-child {
+  box-shadow: inset var(--sp-1) 0 0 var(--focus);
 }
 
 .dtable-wrap:not(:focus-within) .dtable tbody tr[data-selected="true"] {
-  background: color-mix(in oklch, var(--bg-3) 72%, var(--bg-1));
-  color: var(--fg-2);
+  background: var(--selection-bg-inactive);
 }
 
 /* A sentence that is read ("없음", "항목을 선택하세요", "불러오는 중…"), so the
@@ -324,7 +327,7 @@
   min-height: 0;
   overflow-y: auto;
   border: 1px solid var(--line-1);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-xl);
   background: var(--bg-1);
   transition: border-color var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
 }
@@ -356,7 +359,8 @@
 }
 
 .md-switch-btn[aria-pressed="true"] {
-  background: var(--bg-4);
+  background: var(--selection-bg);
+  box-shadow: inset 0 -2px var(--focus);
   color: var(--fg-1);
   font-weight: 600;
 }
@@ -396,7 +400,7 @@
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     border: 1px solid var(--line-1);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-lg);
     background: var(--bg-2);
     overflow: hidden;
   }
@@ -575,7 +579,7 @@
   gap: var(--sp-1);
   min-height: var(--btn-h, 32px);
   padding: var(--sp-1) var(--sp-3);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   font-size: var(--fs-12);
   font-weight: 500;
@@ -598,11 +602,10 @@
   background: var(--bg-2);
   color: var(--button-ghost-fg);
 }
-.btn-ghost:hover:not(:disabled) { background: var(--bg-3); border-color: var(--line-2); }
+.btn-ghost:where(:hover:not(:disabled)) { background: var(--bg-3); border-color: var(--line-2); }
 .btn-ghost[aria-pressed="true"] {
   background: var(--button-ghost-bg-pressed);
-  border-color: var(--brass-border);
-  color: var(--brass-1);
+  border-color: var(--selection-border);
 }
 
 .btn-danger {

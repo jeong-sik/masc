@@ -57,9 +57,9 @@ describe('single OKLCH design-system token SSOT (source.ts)', () => {
 
   it('pins the Tempered Slate dark, Warm Archival Paper light, and static High-Contrast presets', () => {
     const byName = new Map(ALL.map((tok) => [tok.name, tok.value]))
-    expect(byName.get('bg-0')).toBe('oklch(0.145 0.005 70)')
-    expect(byName.get('bg-4')).toBe('oklch(0.270 0.005 70)')
-    expect(byName.get('cta-bg')).toBe('oklch(0.920 0.010 80)')
+    expect(byName.get('bg-0')).toBe('oklch(0.180 0.020 253)')
+    expect(byName.get('bg-4')).toBe('oklch(0.328 0.035 253)')
+    expect(byName.get('cta-bg')).toBe('oklch(0.895 0.039 248)')
     expect(byName.get('focus')).toBe('oklch(0.720 0.110 245)')
     expect(byName.get('brass-1')).toBe('oklch(0.770 0.135 74)')
     expect(byName.get('warn')).toBe('oklch(0.830 0.150 95)')
@@ -67,7 +67,7 @@ describe('single OKLCH design-system token SSOT (source.ts)', () => {
 
     const light = source.themes.find((th) => th.id === 'light')
     expect(light?.selector).toBe('[data-theme="light"]')
-    expect(light?.tokens.find((tok) => tok.name === 'bg-0')?.value).toBe('oklch(0.975 0.005 75)')
+    expect(light?.tokens.find((tok) => tok.name === 'bg-0')?.value).toBe('oklch(0.968 0.007 75)')
     expect(light?.tokens.find((tok) => tok.name === 'fg-1')?.value).toBe('oklch(0.200 0.010 70)')
 
     const hcDark = source.themes.find((th) => th.id === 'high-contrast-dark')

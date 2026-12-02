@@ -37,6 +37,7 @@ import { useLateRead } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
+import { ShellIcon, type ShellIconName } from '../../shell/icons'
 import type { WorkspaceViewProps } from '../types'
 import { OperatorBroadcast } from './operator-broadcast'
 import { PulseObservabilityPanel } from './pulse-observability-panel'
@@ -59,8 +60,16 @@ import type {
   PulseAttentionItem,
   PulseGoalSummary,
   PulseKeeperRow,
+  PulseKpiCard,
 } from './types'
 import './pulse.css'
+
+const KPI_ICONS: Record<PulseKpiCard['id'], ShellIconName> = {
+  active_keepers: 'keepers',
+  tasks_24h: 'work',
+  turns_24h: 'pulse',
+  spend_24h: 'runtime',
+}
 
 function PulseReadWarning({ observation, late }: { observation: Observed<unknown>; late: boolean }) {
   const error = observation.kind === 'value' ? observation.refreshError : undefined
@@ -399,10 +408,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   return html`
     <div class="pulse-root" data-workspace="pulse">
       <header class="pulse-header">
-        <div class="pulse-header-title">
-          <span class="ov-eyebrow">1 PULSE · OPERATIONS OVERVIEW</span>
-          <h1>Fleet Pulse</h1>
-        </div>
+        <h1>Fleet Pulse</h1>
         <div class="pulse-header-meta">
           <${OperatorBroadcast} />
           <${RefreshButton} onRefresh=${() => refresh('manual')} />
@@ -423,6 +429,10 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               title=${kpi.exactTooltip ?? text}
               onClick=${() => props.onNavigate(kpi.route)}
             >
+              <span class="pulse-kpi-top">
+                <span class="pulse-kpi-icon"><${ShellIcon} name=${KPI_ICONS[kpi.id]} /></span>
+                <${ShellIcon} name="chevron" size=${14} className="pulse-kpi-chevron" />
+              </span>
               <span class="pulse-kpi-label">${kpi.label}</span>
               <span
                 class="pulse-kpi-value tnum"
@@ -431,7 +441,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               >
                 ${text}
               </span>
-              <span class="pulse-kpi-sub">${kpi.secondary ?? '상세 보기 →'}</span>
+              ${kpi.secondary !== null && html`<span class="pulse-kpi-sub">${kpi.secondary}</span>`}
             </button>
           `
         })}

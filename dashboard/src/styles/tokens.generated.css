@@ -2,21 +2,21 @@
 
 :root {
   color-scheme: dark;
-  --bg-0: oklch(0.145 0.005 70);
-  --bg-1: oklch(0.175 0.005 70);
-  --bg-2: oklch(0.205 0.005 70);
-  --bg-3: oklch(0.238 0.005 70);
-  --bg-4: oklch(0.270 0.005 70);
-  --line-1: oklch(0.295 0.006 70);
-  --line-2: oklch(0.365 0.007 70);
-  --line-3: oklch(0.455 0.008 70);
-  --fg-1: oklch(0.935 0.008 80);
-  --fg-2: oklch(0.790 0.010 78);
-  --fg-3: oklch(0.650 0.009 75);
-  --fg-4: oklch(0.490 0.008 72);
-  --cta-bg: oklch(0.920 0.010 80);
-  --cta-fg: oklch(0.160 0.008 75);
-  --cta-bg-hover: oklch(0.960 0.008 80);
+  --bg-0: oklch(0.180 0.020 253);
+  --bg-1: oklch(0.220 0.024 253);
+  --bg-2: oklch(0.255 0.029 253);
+  --bg-3: oklch(0.290 0.033 253);
+  --bg-4: oklch(0.328 0.035 253);
+  --line-1: oklch(0.335 0.024 253);
+  --line-2: oklch(0.415 0.029 253);
+  --line-3: oklch(0.520 0.031 253);
+  --fg-1: oklch(0.955 0.010 248);
+  --fg-2: oklch(0.830 0.018 248);
+  --fg-3: oklch(0.710 0.022 248);
+  --fg-4: oklch(0.540 0.020 248);
+  --cta-bg: oklch(0.895 0.039 248);
+  --cta-fg: oklch(0.175 0.022 253);
+  --cta-bg-hover: oklch(0.945 0.025 248);
   --focus: oklch(0.720 0.110 245);
   --brass-1: oklch(0.770 0.135 74);
   --brass-2: oklch(0.680 0.125 72);
@@ -86,6 +86,7 @@
   --radius-sm: 4px;
   --radius-md: 6px;
   --radius-lg: 10px;
+  --radius-xl: 14px;
   --radius-pill: 999px;
   --radius-circle: 50%;
   --t-fast: 120ms;
@@ -251,6 +252,9 @@
   --white-4: color-mix(in oklch, var(--fg-1) 4%, transparent);
   --white-6: color-mix(in oklch, var(--fg-1) 6%, transparent);
   --white-8: color-mix(in oklch, var(--fg-1) 8%, transparent);
+  --selection-bg: color-mix(in oklab, var(--focus) 15%, var(--bg-1));
+  --selection-bg-inactive: color-mix(in oklab, var(--selection-bg) 65%, var(--bg-1));
+  --selection-border: color-mix(in oklab, var(--focus) 78%, var(--line-1));
   --button-primary-bg: var(--cta-bg);
   --button-primary-fg: var(--cta-fg);
   --button-primary-border: transparent;
@@ -260,7 +264,7 @@
   --button-ghost-fg: var(--fg-1);
   --button-ghost-border: var(--line-1);
   --button-ghost-bg-hover: var(--white-8);
-  --button-ghost-bg-pressed: var(--bg-4);
+  --button-ghost-bg-pressed: var(--selection-bg);
   --button-danger-bg: var(--err-soft);
   --button-danger-fg: var(--err-fg);
   --button-danger-border: var(--err-border);
@@ -304,11 +308,11 @@
 
 [data-theme="light"] {
   color-scheme: light;
-  --bg-0: oklch(0.975 0.005 75);
-  --bg-1: oklch(0.955 0.006 75);
-  --bg-2: oklch(0.930 0.007 75);
-  --bg-3: oklch(0.900 0.008 75);
-  --bg-4: oklch(0.865 0.009 75);
+  --bg-0: oklch(0.968 0.007 75);
+  --bg-1: oklch(0.992 0.003 75);
+  --bg-2: oklch(0.948 0.009 75);
+  --bg-3: oklch(0.920 0.011 75);
+  --bg-4: oklch(0.884 0.014 75);
   --line-1: oklch(0.840 0.010 75);
   --line-2: oklch(0.760 0.012 75);
   --line-3: oklch(0.670 0.014 75);
@@ -316,9 +320,9 @@
   --fg-2: oklch(0.340 0.010 70);
   --fg-3: oklch(0.425 0.009 70);
   --fg-4: oklch(0.475 0.008 70);
-  --cta-bg: oklch(0.210 0.010 70);
-  --cta-fg: oklch(0.975 0.005 75);
-  --cta-bg-hover: oklch(0.290 0.010 70);
+  --cta-bg: oklch(0.315 0.050 248);
+  --cta-fg: oklch(0.987 0.003 248);
+  --cta-bg-hover: oklch(0.395 0.064 248);
   --focus: oklch(0.470 0.140 245);
   --brass-1: oklch(0.435 0.125 74);
   --brass-2: oklch(0.400 0.115 72);
@@ -366,6 +370,7 @@
   --fg-4: oklch(0.670 0.004 72);
   --cta-bg: oklch(0.985 0.000 0);
   --cta-fg: oklch(0.080 0.000 0);
+  --cta-bg-hover: oklch(0.935 0.000 0);
   --focus: oklch(0.840 0.140 245);
   --brass-1: oklch(0.860 0.150 74);
   --ok: oklch(0.830 0.150 152);
@@ -398,6 +403,7 @@
     --fg-4: oklch(0.670 0.004 72);
     --cta-bg: oklch(0.985 0.000 0);
     --cta-fg: oklch(0.080 0.000 0);
+    --cta-bg-hover: oklch(0.935 0.000 0);
     --focus: oklch(0.840 0.140 245);
     --brass-1: oklch(0.860 0.150 74);
     --ok: oklch(0.830 0.150 152);
@@ -430,6 +436,7 @@
   --fg-4: oklch(0.460 0.004 70);
   --cta-bg: oklch(0.100 0.000 0);
   --cta-fg: oklch(0.995 0.000 0);
+  --cta-bg-hover: oklch(0.200 0.000 0);
   --focus: oklch(0.400 0.165 245);
   --brass-1: oklch(0.430 0.145 74);
   --ok: oklch(0.380 0.145 152);
@@ -446,7 +453,7 @@
 }
 
 @media (prefers-contrast: more) {
-  [data-theme="light"]:not([data-contrast="normal"]) {
+  :root[data-theme="light"]:not([data-contrast="normal"]) {
     color-scheme: light;
     --bg-0: oklch(0.995 0.000 0);
     --bg-1: oklch(0.975 0.000 0);
@@ -462,6 +469,7 @@
     --fg-4: oklch(0.460 0.004 70);
     --cta-bg: oklch(0.100 0.000 0);
     --cta-fg: oklch(0.995 0.000 0);
+    --cta-bg-hover: oklch(0.200 0.000 0);
     --focus: oklch(0.400 0.165 245);
     --brass-1: oklch(0.430 0.145 74);
     --ok: oklch(0.380 0.145 152);
@@ -532,6 +540,7 @@
   --radius-sm: var(--radius-sm);
   --radius-md: var(--radius-md);
   --radius-lg: var(--radius-lg);
+  --radius-xl: var(--radius-xl);
   --radius-pill: var(--radius-pill);
   --radius-circle: var(--radius-circle);
   --color-err-soft: var(--err-soft);
@@ -578,6 +587,9 @@
   --color-text-body: var(--color-text-body);
   --color-text-muted: var(--color-text-muted);
   --color-text-dim: var(--color-text-dim);
+  --color-selection-bg: var(--selection-bg);
+  --color-selection-bg-inactive: var(--selection-bg-inactive);
+  --color-selection-border: var(--selection-border);
   --color-button-primary-bg: var(--button-primary-bg);
   --color-button-primary-fg: var(--button-primary-fg);
   --color-button-primary-border: var(--button-primary-border);

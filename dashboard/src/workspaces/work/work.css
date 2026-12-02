@@ -115,7 +115,7 @@
 
 .wk-heading {
   margin: var(--sp-1) 0 0;
-  font-size: var(--fs-16);
+  font-size: var(--fs-20);
   font-weight: 600;
   color: var(--fg-1);
 }
@@ -292,8 +292,8 @@
 }
 
 .wk-chip[aria-pressed="true"] {
-  background: var(--bg-4);
-  border-color: var(--line-3);
+  background: var(--selection-bg);
+  border-color: var(--selection-border);
   color: var(--fg-1);
   font-weight: 600;
 }
@@ -351,7 +351,7 @@
 
 .wk-pane-title {
   margin: 0;
-  font-size: var(--fs-13);
+  font-size: var(--fs-14);
   font-weight: 600;
   color: var(--fg-1);
   white-space: nowrap;
@@ -467,7 +467,7 @@
 }
 
 .wk-row-btn[data-selected="true"] {
-  background: var(--bg-4);
+  background: var(--selection-bg);
   box-shadow: inset var(--sp-1) 0 0 var(--focus);
 }
 
@@ -477,8 +477,7 @@
 
 .wk-pane-col:not(:focus-within) .wk-row-btn[data-selected="true"],
 .ap-shell[data-window-focused="false"] .wk-row-btn[data-selected="true"] {
-  background: color-mix(in oklch, var(--bg-3) 72%, var(--bg-1));
-  box-shadow: inset var(--sp-1) 0 0 var(--line-3);
+  background: var(--selection-bg-inactive);
 }
 
 .wk-goal-row {

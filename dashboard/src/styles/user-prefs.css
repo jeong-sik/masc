@@ -13,9 +13,9 @@
 /* ── Concrete OKLCH Theme Presets ────────────────────────────────────── */
 /* Default `dark` ("Tempered Slate + Surgical Hearth") and `light` ("Warm Archival Paper")
    are provided by tokens.generated.css. The presets below layer additional OKLCH palettes
-   while yielding to explicit `[data-contrast="high"]`. */
+   with lower specificity than the generated system high-contrast media rules. */
 
-:root[data-theme-preset="midnight"]:not([data-contrast="high"]) {
+:root[data-theme-preset="midnight"]:where(:not([data-contrast="high"])) {
   color-scheme: dark;
   --bg-0: oklch(0.070 0.004 260);
   --bg-1: oklch(0.105 0.005 260);
@@ -31,7 +31,7 @@
   --fg-4: oklch(0.485 0.007 250);
 }
 
-:root[data-theme-preset="ash"]:not([data-contrast="high"]) {
+:root[data-theme-preset="ash"]:where(:not([data-contrast="high"])) {
   color-scheme: dark;
   --bg-0: oklch(0.195 0.009 245);
   --bg-1: oklch(0.228 0.010 245);
@@ -47,7 +47,7 @@
   --fg-4: oklch(0.540 0.009 240);
 }
 
-:root[data-theme-preset="paper-sepia"]:not([data-contrast="high"]) {
+:root[data-theme-preset="paper-sepia"]:where(:not([data-contrast="high"])) {
   color-scheme: light;
   --bg-0: oklch(0.955 0.020 82);
   --bg-1: oklch(0.930 0.022 80);
@@ -245,7 +245,7 @@
   flex-direction: column;
   gap: var(--sp-1);
   padding: var(--sp-2);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--line-1);
   background: var(--bg-1);
   text-align: left;
@@ -259,8 +259,8 @@
 }
 
 .up-theme-swatch.is-active {
-  border-color: var(--brass-1);
-  background: var(--brass-soft);
+  border-color: var(--selection-border);
+  background: var(--selection-bg);
 }
 
 .up-swatch-preview {

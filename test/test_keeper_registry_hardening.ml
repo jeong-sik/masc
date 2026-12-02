@@ -578,21 +578,23 @@ let test_wakeup_running_reports_typed_outcome () =
      fail "offline keeper did not return Deferred_not_running")
 ;;
 
-(* A turn failure derives phase [Failing] while the fiber stays alive. Only a
-   turn can set [turn_healthy] back, and only a wake starts a turn, so refusing
-   the wake here deadlocks the keeper permanently. Measured 2026-08-28: one
-   upstream 500 left a keeper refusing 181 wakes over 18 hours. *)
+(* A turn failure leaves the phase Running while the fiber stays alive. Only a
+   turn can clear the failure observation, and only a wake starts a turn, so
+   refusing the wake here deadlocks the keeper permanently. Measured
+   2026-08-28: one upstream 500 left a keeper refusing 181 wakes over 18
+   hours. *)
 let test_wakeup_reaches_failing_keeper () =
   KR.For_testing.clear ();
   let failing = register "failing" in
-  (match
-     KR.dispatch_event ~base_path "failing" (KSM.Turn_failed { consecutive = 1 })
-   with
-   | Ok _ -> ()
-   | Error _ -> fail "turn failure was not accepted");
+  KR.increment_turn_failures ~base_path "failing";
   (match KR.get ~base_path "failing" with
    | Some entry ->
-     check string "turn failure derives failing" "failing" (KSM.phase_to_string entry.phase)
+     check string "a turn failure leaves the phase running" "running"
+       (KSM.phase_to_string entry.phase);
+     check bool "the turn failure is observed" true
+       (match KR.failure_observation entry with
+        | KR.Failure_observed _ -> true
+        | KR.No_failure_observed -> false)
    | None -> fail "failing keeper left the registry");
   Atomic.set failing.fiber_wakeup false;
   match KR.wakeup_running ~intent:KR.Hitl_resolution ~base_path "failing" with

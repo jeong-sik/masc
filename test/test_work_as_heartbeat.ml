@@ -191,8 +191,8 @@ let test_completed_cycle_records_and_refreshes () =
 ;;
 
 (* #34673: a cycle that ran no turn says nothing about a turn. It renews the
-   lease, because the cycle itself ran, and dispatches no turn status, so a
-   failure streak the fiber inherited cannot move the Keeper to failing. *)
+   lease, because the cycle itself ran, and records no turn status, so a
+   failure streak the fiber inherited cannot grow. *)
 let test_cycle_without_turn_records_no_turn_status () =
   match
     Masc.Keeper_heartbeat_loop.decide_keepalive_cycle_action
@@ -200,7 +200,7 @@ let test_cycle_without_turn_records_no_turn_status () =
   with
   | Masc.Keeper_heartbeat_loop.Refresh_without_turn_status -> ()
   | Masc.Keeper_heartbeat_loop.Record_turn_status _ ->
-    fail "a cycle without a turn must not dispatch Turn_succeeded or Turn_failed"
+    fail "a cycle without a turn must not record a turn status"
   | Masc.Keeper_heartbeat_loop.Skip_interrupted_turn
   | Masc.Keeper_heartbeat_loop.Skip_unadmitted_cycle
   | Masc.Keeper_heartbeat_loop.Defer_autonomous_work _ ->
@@ -213,7 +213,7 @@ let test_unadmitted_cycle_records_nothing () =
        match Masc.Keeper_heartbeat_loop.decide_keepalive_cycle_action status with
        | Masc.Keeper_heartbeat_loop.Skip_unadmitted_cycle -> ()
        | Masc.Keeper_heartbeat_loop.Record_turn_status _ ->
-         fail "an unadmitted cycle must not dispatch Turn_succeeded or Turn_failed"
+         fail "an unadmitted cycle must not record a turn status"
        | Masc.Keeper_heartbeat_loop.Refresh_without_turn_status
        | Masc.Keeper_heartbeat_loop.Skip_interrupted_turn
        | Masc.Keeper_heartbeat_loop.Defer_autonomous_work _ ->
@@ -245,8 +245,8 @@ let test_busy_cycle_defers_typed_block () =
 ;;
 
 (* A provider's dated quota refusal neither succeeded nor failed: the rested
-   cycle renews the lease and dispatches no turn status, so the Keeper's phase
-   and failure cause stay where they were. *)
+   cycle renews the lease and records no turn status, so the Keeper's failure
+   streak and cause stay where they were. *)
 let test_rested_cycle_records_no_turn_status () =
   match
     Masc.Keeper_heartbeat_loop.decide_keepalive_cycle_action
@@ -254,7 +254,7 @@ let test_rested_cycle_records_no_turn_status () =
   with
   | Masc.Keeper_heartbeat_loop.Refresh_without_turn_status -> ()
   | Masc.Keeper_heartbeat_loop.Record_turn_status _ ->
-    fail "a rested cycle must not dispatch Turn_succeeded or Turn_failed"
+    fail "a rested cycle must not record a turn status"
   | Masc.Keeper_heartbeat_loop.Skip_interrupted_turn
   | Masc.Keeper_heartbeat_loop.Skip_unadmitted_cycle
   | Masc.Keeper_heartbeat_loop.Defer_autonomous_work _ ->

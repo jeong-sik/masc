@@ -74,8 +74,7 @@ let test_stopped_keeper_is_offline () =
 ;;
 
 (* Health is computed from the phase and the failure observation together,
-   so the Failing phase alone no longer reads failing and a Running phase
-   with an observation does. *)
+   so a Running phase with an observation reads failing. *)
 let test_health_follows_the_failure_observation () =
   let health ?failure phase =
     member "health_state"
@@ -86,10 +85,6 @@ let test_health_follows_the_failure_observation () =
     "running with a failure observation is failing"
     true
     (health ~failure:failing Keeper_state_machine.Running = Some (`String "failing"));
-  Alcotest.(check bool)
-    "the Failing phase without an observation is healthy"
-    true
-    (health Keeper_state_machine.Failing = Some (`String "healthy"));
   Alcotest.(check bool)
     "a stopped phase wins over a failure observation"
     true

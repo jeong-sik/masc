@@ -553,9 +553,6 @@ let test_diagnostic_health_is_a_projection_of_phase_and_turns () =
   Alcotest.(check string) "running with a turn behind it reads healthy"
     "healthy"
     (health ~total_turns:1 ~phase:(Some Keeper_state_machine.Running) ~failure:no_failure);
-  Alcotest.(check string) "the Failing phase with no observation reads healthy"
-    "healthy"
-    (health ~total_turns:1 ~phase:(Some Keeper_state_machine.Failing) ~failure:no_failure);
   List.iter
     (fun (phase, total_turns) ->
       Alcotest.(check string)
@@ -563,8 +560,7 @@ let test_diagnostic_health_is_a_projection_of_phase_and_turns () =
            (Keeper_state_machine.phase_to_string phase) total_turns)
         "failing"
         (health ~total_turns ~phase:(Some phase) ~failure:observed_failure))
-    [ Keeper_state_machine.Running, 0; Keeper_state_machine.Running, 1
-    ; Keeper_state_machine.Failing, 0; Keeper_state_machine.Failing, 1 ];
+    [ Keeper_state_machine.Running, 0; Keeper_state_machine.Running, 1 ];
   (* Every phase, so the enumeration in the projection and the state
      machine's own [can_execute_turn] cannot drift apart: offline is exactly
      the phases that admit no turn, and the published [keepalive_running]

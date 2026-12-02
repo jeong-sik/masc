@@ -5263,8 +5263,7 @@ let test_a_failed_memory_call_never_ends_the_turn () =
     "an applied file write ends the turn"
     1
     (marks KTD.Tool_write_file Tool_result.Proven_post_effect);
-  (* The rest of the table, because a composition now asks it for every failed
-     node (#36662): a write ends the turn only when its change is proven
+  (* The rest of the table: a write ends the turn only when its change is proven
      applied, and a handler that may leave a running effect ends it on any
      failure it cannot prove clean. *)
   List.iter
@@ -6191,11 +6190,9 @@ let test_frozen_surface_direct_dispatch_accepts_included_exact_descriptor () =
     (outcome_label name_result.disposition)
 ;;
 
-(* Direct descriptor dispatch is the only route that can present a descriptor
-   the surface does not hold. A composition plan cannot: create resolves every
-   descriptor by its registered id, indexes nodes by the registered
-   descriptor's [keeper_model_names] alone, and refuses a name with no model
-   name as [Tool_off_keeper_surface] before execution starts. *)
+(* Direct descriptor dispatch takes the descriptor object from its caller, so
+   a copy that keeps a registered id can present fields the surface does not
+   hold. The surface refuses it. *)
 let test_frozen_surface_rejects_same_id_counterfeit_descriptor () =
   with_exec_fixture "frozen-surface-counterfeit-descriptor"
   @@ fun ~config ~meta ~publication_recovery ~ctx_work ->

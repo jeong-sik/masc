@@ -798,12 +798,13 @@ let test_poller_loader_and_sse_suppression () =
                 (Rbac.is_allowed session
                    (Subscriptions.route_access_of_stream_id sid)))
             plan;
-          if
-            Rbac.is_multi_account session || not (Rbac.is_authenticated session)
-          then
-            Alcotest.(check int)
-              (Printf.sprintf "%s zero SSE streams" s_lbl)
-              0 (List.length plan);
+          if Rbac.is_multi_account session then
+            let expected = if Rbac.is_allowed session Rbac.Account_observer
+              then [Subscriptions.Stream_observer] else [] in
+            Alcotest.(check bool) (s_lbl ^ " subscribes only its account Observer")
+              true (Subscriptions.equal_plan expected plan)
+          else if not (Rbac.is_authenticated session) then
+            Alcotest.(check int) (s_lbl ^ " unauthenticated streams") 0 (List.length plan);
           assert_all_cmds_allowed (s_lbl ^ "/ws") session
             (View_fetches.fetches_for_current_view m_ws))
         Nav.all_workspaces;
@@ -877,7 +878,7 @@ let test_poller_loader_and_sse_suppression () =
        (Cmd.Get_setup_login_status { login_id = "l-1" }));
 
   (* Server Truth Check #3: GET /api/v1/dashboard/logs/stream is Public_read in SU
-     (allowed for SU Worker), and 404 in MA (0 SSE streams even for MA Admin Session). *)
+     (allowed for SU Worker), and unavailable in MA, which has its own account Observer. *)
   let m_worker_logs =
     let m = Model.initial ~auth_session:Rbac.single_user_local_worker () in
     {
@@ -4089,9 +4090,8 @@ let test_ma_rest_snapshot_and_post_delete_history_fallback () =
   let t0 = Clock.Mono.of_ns 20_000_000_000L in
   let t1 = Clock.Mono.of_ns 25_000_000_000L in
 
-  (* Bug #6: Multi-Account authenticated sessions (PAT/Session, Worker/Admin) have
-     0 SSE subscriptions, so Model.active_view_ssot_mode settles to Model.Snapshot_only
-     instead of staying stuck in Live_sse/Synced_snapshot Health.Connecting. *)
+  (* These account views read their content on demand. Their freshness must not
+     depend on the host Fleet or view-specific streams. *)
   List.iter
     (fun (label, session) ->
       let m_base =

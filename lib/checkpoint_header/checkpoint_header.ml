@@ -21,7 +21,6 @@ let wire_error_to_string = function
       Printf.sprintf "unsupported turn_head_summary schema_version %d" v
   | Invalid_summary_field detail -> detail
 
-(* Pure RFC 6234 SHA-256 so this leaf library carries zero C/OpenSSL link deps. *)
 let sha256_k : int32 array =
   [|
     0x428a2f98l; 0x71374491l; 0xb5c0fbcfL |> Int64.to_int32;
@@ -702,7 +701,7 @@ let delta_slice_to_yojson = function
         [
           ("kind", `String "incremental_append");
           ("from_seq_exclusive", `Int from_seq_exclusive);
-          ("to_seq_inclusive", `Int from_seq_inclusive);
+          ("to_seq_inclusive", `Int to_seq_inclusive);
           ("frames", `List (List.map turn_frame_to_yojson frames));
           ("new_cursor", delta_cursor_to_yojson new_cursor);
           ("wire_bytes_saved", `Int wire_bytes_saved);
@@ -725,6 +724,21 @@ let delivery_state_to_yojson = function
           ("failed_reason", `String failed_reason);
         ]
 
+let delivery_state_of_yojson = function
+  | `Assoc fields ->
+      let ( let* ) = Result.bind in
+      let* status = decode_string fields "status" in
+      (match status with
+       | "settled" -> Ok Settled
+       | "pending_retry" ->
+           let* failed_reason = decode_string fields "failed_reason" in
+           Ok (Pending_retry { failed_reason })
+       | other ->
+           Error
+             (Malformed_wire_json
+                (Printf.sprintf "unknown delivery_state status %S" other)))
+  | _ -> Error (Malformed_wire_json "delivery_state must be a JSON object")
+
 let gate_entry_to_yojson (e : gate_entry) : Yojson.Safe.t =
   `Assoc
     [
@@ -734,3 +748,24 @@ let gate_entry_to_yojson (e : gate_entry) : Yojson.Safe.t =
       ("skipped_unchanged_count", `Int e.skipped_unchanged_count);
       ("delivery_state", delivery_state_to_yojson e.delivery_state);
     ]
+
+let gate_entry_of_yojson = function
+  | `Assoc fields ->
+      let ( let* ) = Result.bind in
+      let* source_id = decode_string fields "source_id" in
+      let* last_sha256 = decode_string fields "last_sha256" in
+      let* observed_seq = decode_int fields "observed_seq" in
+      let* skipped_unchanged_count =
+        decode_int fields "skipped_unchanged_count"
+      in
+      let* raw_delivery = find_field fields "delivery_state" in
+      let* delivery_state = delivery_state_of_yojson raw_delivery in
+      Ok
+        {
+          source_id;
+          last_sha256;
+          observed_seq;
+          skipped_unchanged_count;
+          delivery_state;
+        }
+  | _ -> Error (Malformed_wire_json "gate_entry must be a JSON object")

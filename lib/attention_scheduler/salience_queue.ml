@@ -97,6 +97,7 @@ type error =
   | Empty_operator_id
   | Empty_topic_key
   | Empty_evidence_id
+  | Duplicate_evidence_id of string
   | Invalid_salience_bps of int
   | Negative_tick of int
   | Invalid_slot_budget of int
@@ -108,6 +109,8 @@ let error_to_string = function
   | Empty_operator_id -> "operator_id must not be empty"
   | Empty_topic_key -> "topic_key must not be empty"
   | Empty_evidence_id -> "evidence_id must not be empty"
+  | Duplicate_evidence_id id ->
+    Printf.sprintf "evidence_id %S already exists in another topic envelope" id
   | Invalid_salience_bps bps ->
     Printf.sprintf "salience %d bps lies outside 0..10000" bps
   | Negative_tick tick -> Printf.sprintf "observed_tick %d is negative" tick
@@ -155,7 +158,7 @@ let create ~keeper_id ~posture =
 
 let keeper_id queue = queue.keeper_id
 let posture queue = queue.posture
-let set_posture posture queue = { queue with posture }
+let pause_to_quarantine queue = { queue with posture = Paused_quarantine }
 
 let request_quarantine_requeue ~operator_id queue =
   let op = String.trim operator_id in
@@ -245,6 +248,17 @@ let merge_stimulus (stim : stimulus) (env : digest_envelope) =
   }
 ;;
 
+let exists_in_other_envelope (stim : stimulus) envelopes =
+  List.exists
+    (fun (env : digest_envelope) ->
+       let same_bucket =
+         same_lane env.lane stim.lane && String.equal env.topic_key stim.topic_key
+       in
+       (not same_bucket)
+       && List.exists (String.equal stim.evidence_id) env.evidence_ids)
+    envelopes
+;;
+
 let rec upsert_envelope (stim : stimulus) = function
   | [] ->
     [ { lane = stim.lane
@@ -274,6 +288,8 @@ let enqueue (stim : stimulus) queue =
   then Error (Invalid_salience_bps stim.base_salience_bps)
   else if stim.observed_tick < 0
   then Error (Negative_tick stim.observed_tick)
+  else if exists_in_other_envelope stim queue.envelopes
+  then Error (Duplicate_evidence_id stim.evidence_id)
   else Ok { queue with envelopes = upsert_envelope stim queue.envelopes }
 ;;
 

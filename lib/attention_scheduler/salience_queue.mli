@@ -6,11 +6,11 @@
        Keeper): stimuli sharing [(lane, topic_key)] fold into a single
        [digest_envelope] whose [retained_items] list preserves every individual
        [stimulus] record so callers can still inspect or CAS-consume individual
-       items by [evidence_id].
+       items by globally unique [evidence_id].
     2. Paused-Keeper queue rot (e.g. 62.5-day waiting rows on paused Keepers):
        a Keeper in [Paused_quarantine] keeps every queued envelope and its
        original [lane] intact while reporting zero actionable wake pressure,
-       exiting quarantine through explicit operator recovery
+       exiting quarantine strictly through operator recovery
        ([Paused_quarantine -> Requeue_requested -> Active_owner]). *)
 
 type lane =
@@ -73,6 +73,7 @@ type error =
   | Empty_operator_id
   | Empty_topic_key
   | Empty_evidence_id
+  | Duplicate_evidence_id of string
   | Invalid_salience_bps of int
   | Negative_tick of int
   | Invalid_slot_budget of int
@@ -87,8 +88,8 @@ val validate_policy : policy -> (policy, error) result
 val create : keeper_id:string -> posture:owner_posture -> (t, error) result
 val keeper_id : t -> string
 val posture : t -> owner_posture
-val set_posture : owner_posture -> t -> t
 
+val pause_to_quarantine : t -> t
 val request_quarantine_requeue : operator_id:string -> t -> (t, error) result
 val complete_quarantine_requeue : t -> (t, error) result
 

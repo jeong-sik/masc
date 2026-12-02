@@ -43,7 +43,7 @@ type acquisition_step = {
 }
 
 let root = { depth = 0; witness = Unheld_witness }
-let current_depth token = token.depth
+let current_depth (token : _ token) = token.depth
 
 let target_of_proof : type h n. (h, n) can_acquire -> rank_name * n = function
   | From_unheld_to_l1 -> Rank_l1_intake, L1_intake_witness

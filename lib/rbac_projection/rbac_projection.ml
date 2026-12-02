@@ -15,23 +15,17 @@ type capability =
   | Cap_govern_constitution
   | Cap_export_world_pack
 
-let capability_equal a b =
-  match (a, b) with
-  | Cap_view_public_summary, Cap_view_public_summary
-  | Cap_view_order_book, Cap_view_order_book
-  | Cap_view_own_portfolio, Cap_view_own_portfolio
-  | Cap_view_keeper_queues, Cap_view_keeper_queues
-  | Cap_mutate_keeper_lifecycle, Cap_mutate_keeper_lifecycle
-  | Cap_propose_dividend_or_ipo, Cap_propose_dividend_or_ipo
-  | Cap_govern_constitution, Cap_govern_constitution
-  | Cap_export_world_pack, Cap_export_world_pack ->
-      true
-  | ( ( Cap_view_public_summary | Cap_view_order_book | Cap_view_own_portfolio
-      | Cap_view_keeper_queues | Cap_mutate_keeper_lifecycle
-      | Cap_propose_dividend_or_ipo | Cap_govern_constitution
-      | Cap_export_world_pack ),
-      _ ) ->
-      false
+let capability_rank = function
+  | Cap_view_public_summary -> 0
+  | Cap_view_order_book -> 1
+  | Cap_view_own_portfolio -> 2
+  | Cap_view_keeper_queues -> 3
+  | Cap_mutate_keeper_lifecycle -> 4
+  | Cap_propose_dividend_or_ipo -> 5
+  | Cap_govern_constitution -> 6
+  | Cap_export_world_pack -> 7
+
+let capability_equal a b = Int.equal (capability_rank a) (capability_rank b)
 
 let capabilities_of_role = function
   | Public_spectator -> [ Cap_view_public_summary ]
@@ -106,6 +100,35 @@ let can_see_raw_endpoints = function
   | Corp_director _ ->
       false
 
+let orders_for_corp_or_ticker exchange (c : corp_runtime_view) =
+  let by_id =
+    Candle_exchange.resting_orders_for ~corp_id:c.corporation_id exchange
+  in
+  match by_id with
+  | _ :: _ -> by_id
+  | [] -> Candle_exchange.resting_orders_for ~corp_id:c.ticker exchange
+
+let compute_best_bid_ask orders =
+  List.fold_left
+    (fun (best_b, best_a) (o : Candle_exchange.resting_order) ->
+      match o.side with
+      | Candle_exchange.Bid ->
+          let next_b =
+            match best_b with
+            | None -> Some o.price_milli
+            | Some prev -> Some (Z.max prev o.price_milli)
+          in
+          (next_b, best_a)
+      | Candle_exchange.Ask ->
+          let next_a =
+            match best_a with
+            | None -> Some o.price_milli
+            | Some prev -> Some (Z.min prev o.price_milli)
+          in
+          (best_b, next_a))
+    (None, None)
+    orders
+
 let project_single_corp ~role ~exchange (c : corp_runtime_view) : Yojson.Safe.t =
   let base_fields =
     [
@@ -118,7 +141,7 @@ let project_single_corp ~role ~exchange (c : corp_runtime_view) : Yojson.Safe.t 
   let market_fields =
     if has_capability role Cap_view_order_book then
       let bid, ask =
-        Candle_exchange.best_bid_ask exchange ~symbol:c.ticker
+        compute_best_bid_ask (orders_for_corp_or_ticker exchange c)
       in
       let z_opt = function
         | None -> `Null
@@ -167,17 +190,48 @@ let role_name = function
 let project_portfolio ~role ~exchange (corporations : corp_runtime_view list) =
   match role with
   | Shareholder_observer { holder_id } ->
-      let avail, escrowed =
-        Candle_exchange.wallet_balance exchange ~actor_id:holder_id
+      let avail =
+        Candle_exchange.wallet_balance_milli ~keeper_id:holder_id exchange
+      in
+      let escrowed =
+        List.fold_left
+          (fun acc (c : corp_runtime_view) ->
+            List.fold_left
+              (fun inner (o : Candle_exchange.resting_order) ->
+                if String.equal o.trader_id holder_id then
+                  Z.add inner o.escrowed_milli
+                else inner)
+              acc
+              (orders_for_corp_or_ticker exchange c))
+          Z.zero
+          corporations
       in
       let holdings =
         corporations
         |> List.map (fun (c : corp_runtime_view) ->
-             let sh_avail, sh_escrow =
+             let sh_id =
                Candle_exchange.share_balance
+                 ~corp_id:c.corporation_id
+                 ~holder_id
                  exchange
-                 ~symbol:c.ticker
-                 ~actor_id:holder_id
+             in
+             let sh_avail =
+               if Z.compare sh_id Z.zero > 0 then sh_id
+               else
+                 Candle_exchange.share_balance
+                   ~corp_id:c.ticker
+                   ~holder_id
+                   exchange
+             in
+             let sh_escrow =
+               List.fold_left
+                 (fun inner (o : Candle_exchange.resting_order) ->
+                   match o.side with
+                   | Candle_exchange.Ask when String.equal o.trader_id holder_id ->
+                       Z.add inner o.remaining_shares
+                   | Candle_exchange.Bid | Candle_exchange.Ask -> inner)
+                 Z.zero
+                 (orders_for_corp_or_ticker exchange c)
              in
              `Assoc
                [
@@ -189,8 +243,8 @@ let project_portfolio ~role ~exchange (corporations : corp_runtime_view list) =
       `Assoc
         [
           ("holder_id", `String holder_id);
-          ("available_millicandles", `String (Z.to_string avail));
-          ("escrowed_millicandles", `String (Z.to_string escrowed));
+          ("available_milli", `String (Z.to_string avail));
+          ("escrowed_milli", `String (Z.to_string escrowed));
           ("positions", `List holdings);
         ]
   | Public_spectator | Keeper_operator _ | Corp_director _ | Farm_governor ->

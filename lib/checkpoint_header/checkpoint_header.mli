@@ -118,11 +118,6 @@ val slice_resume_delta :
   history:turn_frame list ->
   delta_slice
 
-(** Two-phase source digest cursor obeying [failure_keeps_evidence]:
-    [probe_source_payload] never marks an observation settled before delivery;
-    only [commit_source_wake] advances [settled_sha256], while
-    [record_source_delivery_failure] keeps [Pending_retry] so maintenance pulse
-    wakes the consumer again even when the source file itself has not changed. *)
 type source_delivery_state =
   | Settled
   | Pending_retry of { failed_reason : string }
@@ -174,3 +169,4 @@ val turn_head_summary_to_yojson : turn_head_summary -> Yojson.Safe.t
 val request_forecast_to_yojson : request_forecast -> Yojson.Safe.t
 val delta_slice_to_yojson : delta_slice -> Yojson.Safe.t
 val gate_entry_to_yojson : gate_entry -> Yojson.Safe.t
+val gate_entry_of_yojson : Yojson.Safe.t -> (gate_entry, wire_error) result

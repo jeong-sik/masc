@@ -593,7 +593,7 @@ let keeper_root_mode = 0o700
 let effective_keeper_root ~tenant ~corporation (endpoint : Exec_ssh_endpoint.t) keeper =
   match (tenant, corporation) with
   | None, None -> Ok (Filename.concat endpoint.remote_root keeper)
-  | _ ->
+  | Some _, _ | None, Some _ ->
     Sandbox_tenancy.keeper_tenant_root
       ~remote_base_root:endpoint.remote_root
       ~tenant_id:tenant
@@ -789,7 +789,7 @@ let parse_keeper_token value =
       |> String.trim
     in
     if keeper = "" || path = "" then Error value else Ok (keeper, path)
-  | _ -> Error value
+  | Some _ | None -> Error value
 ;;
 
 let validate_endpoint_for_bootstrap (endpoint : Exec_ssh_endpoint.t) =

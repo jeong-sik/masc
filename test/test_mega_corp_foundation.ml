@@ -1,8 +1,9 @@
 (* Unit suite for Phase-N Mega-Corporation Decision Farm foundations:
    1. GADT compile-time lock hierarchy (L1 -> L2 -> L3 -> L4)
    2. 5-lane salience coalescing (61 duplicate board_attention signals -> 1
-      lossless digest envelope with per-item retention & per-ID consumption) +
-      Paused_quarantine -> Requeue_requested -> Active_owner recovery
+      lossless digest envelope with per-item retention, global evidence_id
+      uniqueness, and per-ID consumption) + pause_to_quarantine ->
+      Requeue_requested -> Active_owner recovery
    3. Zarith double-entry Corporate Exchange (incorporation, CDA stock matching
       with price-improvement refund, exact largest-remainder dividends,
       shareholder governance quorum)
@@ -99,6 +100,22 @@ let test_salience_coalesces_61_duplicate_board_signals () =
       push (i + 1) next_q)
   in
   let q = push 1 q in
+  (* Global evidence_id uniqueness across envelopes rejected via Duplicate_evidence_id. *)
+  let dup_cross_envelope : Queue.stimulus =
+    { lane = Queue.Q0_interrupt
+    ; topic_key = "operator:alert"
+    ; evidence_id = "post-030"
+    ; wake_mode = Queue.Wake_now
+    ; base_salience_bps = 9_000
+    ; observed_tick = 62
+    ; summary = "Cross-envelope collision attempt"
+    }
+  in
+  (match Queue.enqueue dup_cross_envelope q with
+   | Error (Queue.Duplicate_evidence_id "post-030") -> ()
+   | Error other ->
+     Alcotest.fail ("unexpected enqueue error: " ^ Queue.error_to_string other)
+   | Ok _ -> Alcotest.fail "expected Duplicate_evidence_id across envelopes");
   (* Verify individual item inspection & single-ID consumption inside coalesced digest. *)
   Alcotest.check
     Alcotest.bool
@@ -147,14 +164,15 @@ let test_salience_coalesces_61_duplicate_board_signals () =
     Alcotest.check Alcotest.string "Q1 SLA leads turn" "q1_contract_sla" (Queue.lane_to_string first.lane);
     Alcotest.check Alcotest.int "61 board notices preserved in one digest" 61 second.occurrence_count;
     Alcotest.check Alcotest.int "all 61 full stimulus items retained" 61 (List.length second.retained_items)
-  | _ -> Alcotest.fail "expected exactly two admitted envelopes"
+  | [] | [ _ ] | _ :: _ :: _ :: _ ->
+    Alcotest.fail "expected exactly two admitted envelopes"
 ;;
 
 let test_paused_keeper_quarantine_preserves_evidence () =
   let q =
     unwrap_ok
       Queue.error_to_string
-      (Queue.create ~keeper_id:"gayo-yoga-leader" ~posture:Queue.Paused_quarantine)
+      (Queue.create ~keeper_id:"gayo-yoga-leader" ~posture:Queue.Active_owner)
   in
   let stim : Queue.stimulus =
     { lane = Queue.Q0_interrupt
@@ -167,6 +185,7 @@ let test_paused_keeper_quarantine_preserves_evidence () =
     }
   in
   let q = unwrap_ok Queue.error_to_string (Queue.enqueue stim q) in
+  let q = Queue.pause_to_quarantine q in
   Alcotest.check
     Alcotest.int
     "paused Keeper reports zero actionable wake pressure"
@@ -201,7 +220,7 @@ let test_paused_keeper_quarantine_preserves_evidence () =
 ;;
 
 let test_candle_exchange_cda_dividend_and_trial_balance () =
-  let unwrap = unwrap_ok Candle_exchange.error_to_string in
+  let unwrap x = unwrap_ok Candle_exchange.error_to_string x in
   let ex = Candle_exchange.empty in
   let ex =
     unwrap

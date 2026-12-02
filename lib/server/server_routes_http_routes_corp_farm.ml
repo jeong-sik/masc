@@ -1,6 +1,7 @@
 module Http = Http_server_eio
 
 type committed_receipt = {
+  actor : string;
   payload_sha256 : string;
   tool_name : string;
   result_json : Yojson.Safe.t;
@@ -25,7 +26,6 @@ let cache : cached_ledger =
     receipts = Hashtbl.create 64;
   }
 
-(* Separate corporate simulation ledger file; never touches candle-ledger.jsonl. *)
 let journal_path ~base_path =
   Filename.concat
     (Filename.concat base_path Common.masc_dirname)
@@ -95,57 +95,65 @@ let append_event_line ~base_path ~request_id ~tool_name ~actor ~payload_sha256
         Ok ())
   with Sys_error msg -> Error msg
 
+let find_non_empty_str fields key =
+  match List.assoc_opt key fields with
+  | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
+  | Some _ | None -> None
+
 let track_corp_from_args known_corps ~tool_name (args : Yojson.Safe.t) =
   if not (String.equal tool_name "masc_corp_incorporate") then known_corps
   else
     match args with
     | `Assoc fields ->
-        (match List.assoc_opt "symbol" fields with
-         | Some (`String sym) when sym <> "" && not (List.mem sym known_corps) ->
-             known_corps @ [ sym ]
-         | _ ->
-             (match List.assoc_opt "corp_id" fields with
-              | Some (`String cid)
-                when cid <> "" && not (List.mem cid known_corps) ->
-                  known_corps @ [ cid ]
-              | _ -> known_corps))
+        (match find_non_empty_str fields "symbol" with
+         | Some sym ->
+             if List.mem sym known_corps then known_corps
+             else known_corps @ [ sym ]
+         | None ->
+             (match find_non_empty_str fields "corp_id" with
+              | Some cid ->
+                  if List.mem cid known_corps then known_corps
+                  else known_corps @ [ cid ]
+              | None -> known_corps))
     | _ -> known_corps
 
+let req_non_empty_str fields key =
+  match find_non_empty_str fields key with
+  | Some v -> Ok v
+  | None -> Error ("corrupt_journal_row: missing required string field " ^ key)
+
+let req_json_field fields key =
+  match List.assoc_opt key fields with
+  | Some v -> Ok v
+  | None -> Error ("corrupt_journal_row: missing required field " ^ key)
+
 let apply_journal_line ~receipts (exch, corps) raw_line =
+  let ( let* ) = Result.bind in
   match Yojson.Safe.from_string raw_line with
   | `Assoc fields ->
-      (match
-         ( List.assoc_opt "request_id" fields,
-           List.assoc_opt "tool_name" fields,
-           List.assoc_opt "actor" fields,
-           List.assoc_opt "payload_sha256" fields,
-           List.assoc_opt "row_sha256" fields,
-           List.assoc_opt "args" fields )
-       with
-       | ( Some (`String request_id),
-           Some (`String tool_name),
-           Some (`String actor),
-           Some (`String payload_sha256),
-           Some (`String row_sha256),
-           Some args ) ->
-           let expected_row =
-             row_body_digest ~request_id ~tool_name ~actor ~payload_sha256
-           in
-           let actual_payload = canonical_payload_digest ~tool_name args in
-           if
-             not (String.equal expected_row row_sha256)
-             || not (String.equal actual_payload payload_sha256)
-           then Error "corrupt_journal_row: SHA-256 integrity mismatch"
-           else
-             (match Candle_exchange_mcp.dispatch_tool exch ~tool_name ~args with
-              | Ok (exch', result_json) ->
-                  Hashtbl.replace
-                    receipts
-                    request_id
-                    { payload_sha256; tool_name; result_json };
-                  Ok (exch', track_corp_from_args corps ~tool_name args)
-              | Error detail -> Error detail)
-       | _ -> Error "corrupt_journal_row: missing required envelope fields")
+      let* request_id = req_non_empty_str fields "request_id" in
+      let* tool_name = req_non_empty_str fields "tool_name" in
+      let* actor = req_non_empty_str fields "actor" in
+      let* payload_sha256 = req_non_empty_str fields "payload_sha256" in
+      let* row_sha256 = req_non_empty_str fields "row_sha256" in
+      let* args = req_json_field fields "args" in
+      let expected_row =
+        row_body_digest ~request_id ~tool_name ~actor ~payload_sha256
+      in
+      let actual_payload = canonical_payload_digest ~tool_name args in
+      if
+        not (String.equal expected_row row_sha256)
+        || not (String.equal actual_payload payload_sha256)
+      then Error "corrupt_journal_row: SHA-256 integrity mismatch"
+      else (
+        match Candle_exchange_mcp.dispatch_tool exch ~tool_name ~args with
+        | Ok (exch', result_json) ->
+            Hashtbl.replace
+              receipts
+              request_id
+              { actor; payload_sha256; tool_name; result_json };
+            Ok (exch', track_corp_from_args corps ~tool_name args)
+        | Error detail -> Error detail)
   | _ -> Error "corrupt_journal_row: journal line must be a JSON object"
   | exception Yojson.Json_error msg ->
       Error ("corrupt_journal_row: torn or invalid JSON (" ^ msg ^ ")")
@@ -188,34 +196,24 @@ let is_read_only_corp_tool = function
   | "masc_corp_governance_check" | "masc_corp_exchange_snapshot" -> true
   | _ -> false
 
-let resolve_projection_role ~base_path ~agent_name request =
-  let lens = Server_utils.query_param request "lens" in
-  match Server_auth.request_credential_standing ~base_path request with
-  | Server_auth.Operator_credential ->
-      (match lens with
-       | Some "public" -> Rbac_projection.Public_spectator
-       | Some "shareholder" ->
-           let holder_id =
-             Option.value
-               (Server_utils.query_param request "holder_id")
-               ~default:agent_name
-           in
-           Rbac_projection.Shareholder_observer { holder_id }
-       | Some "director" ->
-           let corporation_id =
-             Option.value
-               (Server_utils.query_param request "corp_id")
-               ~default:"default-corp"
-           in
-           Rbac_projection.Corp_director { corporation_id }
-       | _ -> Rbac_projection.Farm_governor)
-  | Server_auth.Agent_credential ->
-      Rbac_projection.Shareholder_observer { holder_id = agent_name }
-  | Server_auth.Player_credential
-  | Server_auth.Reader_credential
-  | Server_auth.No_credential
-  | Server_auth.Unreadable_credential ->
-      Rbac_projection.Public_spectator
+let resolve_projection_role ~agent_name request =
+  match Server_utils.query_param request "lens" with
+  | Some "public" -> Rbac_projection.Public_spectator
+  | Some "shareholder" ->
+      let holder_id =
+        Option.value
+          (Server_utils.query_param request "holder_id")
+          ~default:agent_name
+      in
+      Rbac_projection.Shareholder_observer { holder_id }
+  | Some "director" ->
+      let corporation_id =
+        Option.value
+          (Server_utils.query_param request "corp_id")
+          ~default:"default-corp"
+      in
+      Rbac_projection.Corp_director { corporation_id }
+  | Some _ | None -> Rbac_projection.Farm_governor
 
 let build_corp_views corps =
   List.map
@@ -271,17 +269,17 @@ let collect_world_assets ~base_path =
       match read_file_if_exists fs_path with
       | Some content when String.trim content <> "" ->
           Some (logical_path, kind, content)
-      | _ -> None)
+      | Some _ | None -> None)
     candidates
 
 let add_routes router =
   router
   |> Server_route.get
-       (Server_route.Token_permission Masc_domain.CanReadState)
+       (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v2/corporation-farm/snapshot"
        (fun state agent_name request reqd ->
          let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-         let role = resolve_projection_role ~base_path ~agent_name request in
+         let role = resolve_projection_role ~agent_name request in
          let synced =
            Stdlib.Mutex.protect ledger_mutex (fun () ->
              load_synced_locked ~base_path)
@@ -310,7 +308,7 @@ let add_routes router =
                    ("projection", projected);
                  ]))
   |> Server_route.get
-       (Server_route.Token_permission Masc_domain.CanReadState)
+       (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v2/corporation-farm/receipts"
        (fun state _agent_name request reqd ->
          let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
@@ -360,12 +358,13 @@ let add_routes router =
                         ("ok", `Bool true);
                         ("request_id", `String (String.trim req_id));
                         ("state", `String "committed");
+                        ("actor", `String r.actor);
                         ("tool_name", `String r.tool_name);
                         ("payload_sha256", `String r.payload_sha256);
                         ("result", r.result_json);
                       ])))
   |> Server_route.post
-       (Server_route.Token_permission Masc_domain.CanBroadcast)
+       (Server_route.Token_permission Masc_domain.CanAdmin)
        "/api/v2/corporation-farm/rpc"
        (fun state agent_name request reqd ->
          let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
@@ -378,16 +377,8 @@ let add_routes router =
                  reqd
                  (`Assoc [ ("ok", `Bool false); ("error", `String detail) ])
            | Ok fields ->
-               let tool_name_opt =
-                 match List.assoc_opt "tool_name" fields with
-                 | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
-                 | _ -> None
-               in
-               let req_id_opt =
-                 match List.assoc_opt "request_id" fields with
-                 | Some (`String s) when String.trim s <> "" -> Some (String.trim s)
-                 | _ -> None
-               in
+               let tool_name_opt = find_non_empty_str fields "tool_name" in
+               let req_id_opt = find_non_empty_str fields "request_id" in
                let args =
                  Option.value (List.assoc_opt "args" fields) ~default:(`Assoc [])
                in
@@ -428,13 +419,15 @@ let add_routes router =
                               (match req_id_opt with
                                | Some rid when Hashtbl.mem cache.receipts rid ->
                                    let prior = Hashtbl.find cache.receipts rid in
-                                   if String.equal prior.payload_sha256 payload_sha256
+                                   if
+                                     String.equal prior.actor agent_name
+                                     && String.equal prior.payload_sha256 payload_sha256
                                    then Ok (true, prior.result_json)
                                    else
                                      Error
                                        ( `Conflict,
-                                         "request_id_reused: request_id already bound to different payload" )
-                               | _ ->
+                                         "request_id_reused: request_id already bound to different actor or payload" )
+                               | Some _ | None ->
                                    (match
                                       Candle_exchange_mcp.dispatch_tool
                                         exch
@@ -463,6 +456,7 @@ let add_routes router =
                                                  cache.receipts
                                                  rid
                                                  {
+                                                   actor = agent_name;
                                                    payload_sha256;
                                                    tool_name;
                                                    result_json;

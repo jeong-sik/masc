@@ -111,8 +111,15 @@ let test_sandbox_tenancy_and_tier_priority () =
       ()
   in
   (match pick_ssh with
-   | Sandbox_tenancy.Selected_tier { tier = Tier_remote_ssh; degraded_from = []; _ } -> ()
-   | _ -> Alcotest.fail "expected Tier_remote_ssh with empty degraded_from");
+   | Sandbox_tenancy.Selected_tier { tier; degraded_from; _ } ->
+       Alcotest.(check string)
+         "tier is remote_ssh"
+         "remote_ssh"
+         (Sandbox_tenancy.tier_to_string tier);
+       Alcotest.(check int) "empty degraded_from" 0 (List.length degraded_from)
+   | Sandbox_tenancy.Isolation_floor_unsatisfied _
+   | Sandbox_tenancy.No_sandbox_available _ ->
+       Alcotest.fail "expected Selected_tier for Tier_remote_ssh");
   let pick_vm =
     Sandbox_tenancy.select_sandbox_tier
       ~isolation_floor:Sandbox_tenancy.Floor_vm_or_remote
@@ -126,9 +133,18 @@ let test_sandbox_tenancy_and_tier_priority () =
       ()
   in
   (match pick_vm with
-   | Sandbox_tenancy.Selected_tier
-       { tier = Tier_microvm_firecracker; degraded_from = [ Tier_remote_ssh ]; _ } -> ()
-   | _ -> Alcotest.fail "expected Tier_microvm_firecracker recording degraded_from=[Tier_remote_ssh]");
+   | Sandbox_tenancy.Selected_tier { tier; degraded_from; _ } ->
+       Alcotest.(check string)
+         "tier is microvm_firecracker"
+         "microvm_firecracker"
+         (Sandbox_tenancy.tier_to_string tier);
+       Alcotest.(check (list string))
+         "records degraded_from=[remote_ssh]"
+         [ "remote_ssh" ]
+         (List.map Sandbox_tenancy.tier_to_string degraded_from)
+   | Sandbox_tenancy.Isolation_floor_unsatisfied _
+   | Sandbox_tenancy.No_sandbox_available _ ->
+       Alcotest.fail "expected Tier_microvm_firecracker with degraded_from");
   (* Strong isolation floor refuses silent downgrade to Docker even when Docker is ready. *)
   let block_docker_by_floor =
     Sandbox_tenancy.select_sandbox_tier
@@ -143,8 +159,14 @@ let test_sandbox_tenancy_and_tier_priority () =
       ()
   in
   match block_docker_by_floor with
-  | Sandbox_tenancy.Isolation_floor_unsatisfied { floor = Floor_vm_or_remote; _ } -> ()
-  | _ -> Alcotest.fail "expected Isolation_floor_unsatisfied when VM/SSH unavailable"
+  | Sandbox_tenancy.Isolation_floor_unsatisfied { floor; _ } ->
+      Alcotest.(check string)
+        "floor is vm_or_remote"
+        "vm_or_remote"
+        (Sandbox_tenancy.isolation_floor_to_string floor)
+  | Sandbox_tenancy.Selected_tier _
+  | Sandbox_tenancy.No_sandbox_available _ ->
+      Alcotest.fail "expected Isolation_floor_unsatisfied when VM/SSH unavailable"
 
 let test_checkpoint_header_and_io_gates () =
   Alcotest.(check string)
@@ -186,7 +208,12 @@ let test_checkpoint_header_and_io_gates () =
   (* Oversized raw wire payload returns typed Wire_exceeds_max_bytes error. *)
   (match Checkpoint_header.decode_head_summary_wire (String.make 5000 'x') with
    | Error (Checkpoint_header.Wire_exceeds_max_bytes _) -> ()
-   | _ -> Alcotest.fail "expected typed Wire_exceeds_max_bytes");
+   | Error
+       ( Checkpoint_header.Malformed_wire_json _
+       | Checkpoint_header.Unsupported_schema_version _
+       | Checkpoint_header.Invalid_summary_field _ )
+   | Ok _ ->
+       Alcotest.fail "expected typed Wire_exceeds_max_bytes");
   let decoded =
     unwrap_wire
       "decode_head_summary_wire"
@@ -196,10 +223,12 @@ let test_checkpoint_header_and_io_gates () =
   (* Crash-recovery body reconciliation check. *)
   (match Checkpoint_header.reconcile_head_with_body decoded ~body_blob with
    | Checkpoint_header.Header_verified_against_body -> ()
-   | _ -> Alcotest.fail "expected Header_verified_against_body");
+   | Checkpoint_header.Header_body_mismatch_rescan_required _ ->
+       Alcotest.fail "expected Header_verified_against_body");
   (match Checkpoint_header.reconcile_head_with_body decoded ~body_blob:"torn-body" with
    | Checkpoint_header.Header_body_mismatch_rescan_required _ -> ()
-   | _ -> Alcotest.fail "expected Header_body_mismatch_rescan_required on torn write");
+   | Checkpoint_header.Header_verified_against_body ->
+       Alcotest.fail "expected Header_body_mismatch_rescan_required on torn write");
   let forecast =
     Checkpoint_header.forecast_next_request
       ~compaction_threshold_bps:8000
@@ -230,7 +259,8 @@ let test_checkpoint_header_and_io_gates () =
   let cursor_after_2 =
     match initial_slice with
     | Checkpoint_header.Incremental_append { new_cursor; _ } -> new_cursor
-    | _ -> Alcotest.fail "expected initial Incremental_append"
+    | Checkpoint_header.Cursor_diverged_full_resync _ ->
+        Alcotest.fail "expected initial Incremental_append"
   in
   let f3 =
     Checkpoint_header.make_turn_frame ~seq:3 ~role:"user" ~content:"delta-only"
@@ -248,8 +278,9 @@ let test_checkpoint_header_and_io_gates () =
          "saves 100,000 historical bytes"
          100_000
          wire_bytes_saved
-   | _ -> Alcotest.fail "expected incremental slice for f3");
-  (* Two-phase SHA-256 source digest gate: failed delivery wakes again without source edit! *)
+   | Checkpoint_header.Cursor_diverged_full_resync _ ->
+       Alcotest.fail "expected incremental slice for f3");
+  (* Two-phase SHA-256 source digest gate + restart persistence roundtrip! *)
   let p1 =
     match
       Checkpoint_header.probe_source_payload
@@ -259,28 +290,51 @@ let test_checkpoint_header_and_io_gates () =
         ~payload:"score:64-61"
     with
     | Checkpoint_header.Probe_wake_changed { pending; _ } -> pending
-    | _ -> Alcotest.fail "first probe must wake"
+    | Checkpoint_header.Probe_wake_retry_failed_delivery _
+    | Checkpoint_header.Probe_skip_unchanged_settled _ ->
+        Alcotest.fail "first probe must wake"
   in
   let failed_entry =
     Checkpoint_header.record_source_delivery_failure
       p1
       ~failed_reason:"rate_limited"
   in
+  (* Simulate daemon restart by serializing & deserializing gate_entry JSON. *)
+  let reloaded_failed_entry =
+    unwrap_wire
+      "gate_entry_of_yojson roundtrip"
+      (Checkpoint_header.gate_entry_of_yojson
+         (Checkpoint_header.gate_entry_to_yojson failed_entry))
+  in
   let p2_retry =
     match
       Checkpoint_header.probe_source_payload
-        ~entry:(Some failed_entry)
+        ~entry:(Some reloaded_failed_entry)
         ~source_id:"wkbl-pbp"
         ~observed_seq:2
         ~payload:"score:64-61"
     with
-    | Checkpoint_header.Probe_wake_retry_failed_delivery { pending; _ } -> pending
-    | _ -> Alcotest.fail "failed delivery must re-wake even when payload SHA-256 is unchanged"
+    | Checkpoint_header.Probe_wake_retry_failed_delivery
+        { failed_reason; pending } ->
+        Alcotest.(check string)
+          "preserves failed_reason across restart"
+          "rate_limited"
+          failed_reason;
+        pending
+    | Checkpoint_header.Probe_wake_changed _
+    | Checkpoint_header.Probe_skip_unchanged_settled _ ->
+        Alcotest.fail "failed delivery must re-wake even when payload SHA-256 is unchanged"
   in
   let settled_entry = Checkpoint_header.commit_source_wake p2_retry in
+  let reloaded_settled_entry =
+    unwrap_wire
+      "settled gate_entry_of_yojson roundtrip"
+      (Checkpoint_header.gate_entry_of_yojson
+         (Checkpoint_header.gate_entry_to_yojson settled_entry))
+  in
   match
     Checkpoint_header.probe_source_payload
-      ~entry:(Some settled_entry)
+      ~entry:(Some reloaded_settled_entry)
       ~source_id:"wkbl-pbp"
       ~observed_seq:3
       ~payload:"score:64-61"
@@ -290,7 +344,9 @@ let test_checkpoint_header_and_io_gates () =
         "increments skipped_unchanged_count only after settled commit"
         1
         updated_entry.skipped_unchanged_count
-  | _ -> Alcotest.fail "settled identical payload must skip wake"
+  | Checkpoint_header.Probe_wake_changed _
+  | Checkpoint_header.Probe_wake_retry_failed_delivery _ ->
+      Alcotest.fail "settled identical payload must skip wake"
 
 let test_core_signal_system12_and_multimodal () =
   (* Boundary decode rejects opaque placeholder "runtime" into typed Opaque_placeholder_tag. *)
@@ -302,7 +358,9 @@ let test_core_signal_system12_and_multimodal () =
        ~slot_id:"slot-0"
    with
    | Error Core_signal.Opaque_placeholder_tag -> ()
-   | _ -> Alcotest.fail "expected Opaque_placeholder_tag for 'runtime'");
+   | Error (Core_signal.Empty_model_wire_tag | Core_signal.Empty_slot_id)
+   | Ok _ ->
+       Alcotest.fail "expected Opaque_placeholder_tag for 'runtime'");
   let id_primary =
     unwrap_ok
       "primary system1 id"
@@ -357,7 +415,9 @@ let test_core_signal_system12_and_multimodal () =
          "sys1-flash-backup"
          chosen_slot.slot_id;
        Alcotest.(check int) "fallback depth = 1" 1 fallback_depth
-   | _ -> Alcotest.fail "expected System-1 failover to backup slot");
+   | Core_signal.Escalate_system2_deliberation _
+   | Core_signal.Degraded_deterministic_heuristic _ ->
+       Alcotest.fail "expected System-1 failover to backup slot");
   let route_sys2 =
     Core_signal.select_cognitive_route
       ~slots:[ s1 ]
@@ -369,7 +429,9 @@ let test_core_signal_system12_and_multimodal () =
   (match route_sys2 with
    | Core_signal.Escalate_system2_deliberation { panel_size; _ } ->
        Alcotest.(check int) "System-2 panel size" 5 panel_size
-   | _ -> Alcotest.fail "expected System-2 escalation on typed System1_needs_deliberation");
+   | Core_signal.Route_system1_fast _
+   | Core_signal.Degraded_deterministic_heuristic _ ->
+       Alcotest.fail "expected System-2 escalation on typed System1_needs_deliberation");
   let mm =
     Core_signal.route_multimodal_input
       ~native_modalities:[]
@@ -410,7 +472,9 @@ let test_core_signal_system12_and_multimodal () =
         "approved at stage_c_fusion"
         "stage_c_fusion"
         stage_reached
-  | _ -> Alcotest.fail "expected Verdict_approved via Stage C Fusion"
+  | Core_signal.Verdict_rejected _
+  | Core_signal.Verdict_escalate_system2 _ ->
+      Alcotest.fail "expected Verdict_approved via Stage C Fusion"
 
 let test_bitemporal_graph_and_tool_morphisms () =
   let g = Temporal_graph.empty in
@@ -540,7 +604,7 @@ let test_bitemporal_graph_and_tool_morphisms () =
         (Some 5)
         (match List.assoc_opt "succeeded" fields with
          | Some (`Int n) -> Some n
-         | _ -> None)
+         | Some _ | None -> None)
   | _ -> Alcotest.fail "expected batch digest object"
 
 let test_tui_studio_sequencer_midi_and_alphatex () =
@@ -570,9 +634,14 @@ let test_tui_studio_sequencer_midi_and_alphatex () =
   let has_commit_eff =
     List.exists
       (function
-        | Tui_studio.Eff_commit_take { take_id = "take1"; alphatex } ->
-            String.length alphatex > 0
-        | _ -> false)
+        | Tui_studio.Eff_commit_take { take_id; alphatex } ->
+            String.equal take_id "take1" && String.length alphatex > 0
+        | Tui_studio.Eff_midi_trigger _
+        | Tui_studio.Eff_midi_all_notes_off
+        | Tui_studio.Eff_audition_alphatex _
+        | Tui_studio.Eff_execute_command _
+        | Tui_studio.Eff_status_toast _ ->
+            false)
       commit_effs
   in
   Alcotest.(check bool) "emitted Eff_commit_take with alphaTex" true has_commit_eff;
@@ -672,7 +741,7 @@ let test_exchange_mcp_rbac_and_world_pack () =
          (Some 1)
          (match List.assoc_opt "fills_count" fields with
           | Some (`Int n) -> Some n
-          | _ -> None)
+          | Some _ | None -> None)
    | _ -> Alcotest.fail "expected order receipt");
   let corp_view : Rbac_projection.corp_runtime_view =
     {
@@ -698,7 +767,9 @@ let test_exchange_mcp_rbac_and_world_pack () =
     (String.contains pub_str '@');
   (match Rbac_projection.classify_dashboard_route "/api/v1/raw-checkpoint-dump" with
    | Rbac_projection.Purged_messy_surface _ -> ()
-   | _ -> Alcotest.fail "expected legacy raw-checkpoint-dump route to be purged");
+   | Rbac_projection.Canonical_v2_surface _
+   | Rbac_projection.Deprecated_redirect _ ->
+       Alcotest.fail "expected legacy raw-checkpoint-dump route to be purged");
   let eff_report =
     Candle_exchange_mcp.evaluate_token_efficiency
       {

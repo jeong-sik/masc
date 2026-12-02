@@ -37,21 +37,17 @@ let req_int fields key =
   | Some _ -> Error (Printf.sprintf "field %S must be an integer" key)
   | None -> Error (Printf.sprintf "missing required field %S" key)
 
-let req_int64 fields key =
+let opt_int fields key ~default =
   match List.assoc_opt key fields with
-  | Some (`Int n) -> Ok (Int64.of_int n)
-  | Some (`Intlit s) | Some (`String s) ->
-      (match Int64.of_string_opt (String.trim s) with
-       | Some v -> Ok v
-       | None -> Error (Printf.sprintf "field %S is not a valid int64" key))
+  | Some (`Int n) -> Ok n
+  | Some `Null | None -> Ok default
   | Some _ -> Error (Printf.sprintf "field %S must be an integer" key)
-  | None -> Error (Printf.sprintf "missing required field %S" key)
 
 let parse_side fields =
   match req_string fields "side" with
   | Error _ as err -> err
-  | Ok "bid" | Ok "buy" -> Ok Candle_exchange.Bid
-  | Ok "ask" | Ok "sell" -> Ok Candle_exchange.Ask
+  | Ok ("bid" | "buy") -> Ok Candle_exchange.Bid
+  | Ok ("ask" | "sell") -> Ok Candle_exchange.Ask
   | Ok other ->
       Error (Printf.sprintf "invalid side %S (expected \"bid\" or \"ask\")" other)
 
@@ -72,6 +68,14 @@ let map_ex_err = function
   | Ok v -> Ok v
   | Error err -> Error (Candle_exchange.error_to_string err)
 
+let escrowed_milli_for_actor ex ~corp_id ~actor_id =
+  Candle_exchange.resting_orders_for ~corp_id ex
+  |> List.fold_left
+       (fun acc (o : Candle_exchange.resting_order) ->
+         if String.equal o.trader_id actor_id then Z.add acc o.escrowed_milli
+         else acc)
+       Z.zero
+
 let dispatch_tool ex ~tool_name ~args =
   let ( let* ) = Result.bind in
   let* fields = get_assoc args in
@@ -80,9 +84,14 @@ let dispatch_tool ex ~tool_name ~args =
       let* actor_id = req_string fields "actor_id" in
       let* amount_mc = req_z fields "amount_mc" in
       let* ex' =
-        map_ex_err (Candle_exchange.credit_millicandles ex ~actor_id ~amount_mc)
+        map_ex_err
+          (Candle_exchange.mint_to_keeper
+             ~keeper_id:actor_id
+             ~amount_milli:amount_mc
+             ~memo:"mcp:fund_wallet"
+             ex)
       in
-      let avail, esc = Candle_exchange.wallet_balance ex' ~actor_id in
+      let avail = Candle_exchange.wallet_balance_milli ~keeper_id:actor_id ex' in
       Ok
         ( ex',
           `Assoc
@@ -90,7 +99,7 @@ let dispatch_tool ex ~tool_name ~args =
               ("ok", `Bool true);
               ("actor_id", `String actor_id);
               ("available_mc", `String (Z.to_string avail));
-              ("escrowed_mc", `String (Z.to_string esc));
+              ("escrowed_mc", `String "0");
             ] )
   | "masc_corp_incorporate" ->
       let* symbol = req_string fields "symbol" in
@@ -98,26 +107,29 @@ let dispatch_tool ex ~tool_name ~args =
       let* initial_capital_mc = req_z fields "initial_capital_mc" in
       let* authorized_shares = req_z fields "authorized_shares" in
       let* quorum_bps = req_int fields "quorum_bps" in
-      let* ex' =
-        map_ex_err
-          (Candle_exchange.incorporate
-             ex
-             ~symbol
-             ~founder_id
-             ~initial_capital_mc
-             ~authorized_shares
-             ~quorum_bps)
-      in
-      Ok
-        ( ex',
-          `Assoc
-            [
-              ("ok", `Bool true);
-              ("symbol", `String symbol);
-              ("founder_id", `String founder_id);
-              ("authorized_shares", `String (Z.to_string authorized_shares));
-              ("treasury_mc", `String (Z.to_string initial_capital_mc));
-            ] )
+      if quorum_bps < 1 || quorum_bps > 10_000 then
+        Error (Printf.sprintf "quorum_bps %d must lie in 1..10000" quorum_bps)
+      else
+        let* ex' =
+          map_ex_err
+            (Candle_exchange.incorporate
+               ~corp_id:symbol
+               ~charter_digest:("charter:" ^ symbol)
+               ~founder_allocations:[ (founder_id, authorized_shares) ]
+               ~seed_capital_from:[ (founder_id, initial_capital_mc) ]
+               ex)
+        in
+        Ok
+          ( ex',
+            `Assoc
+              [
+                ("ok", `Bool true);
+                ("symbol", `String symbol);
+                ("founder_id", `String founder_id);
+                ("authorized_shares", `String (Z.to_string authorized_shares));
+                ("treasury_mc", `String (Z.to_string initial_capital_mc));
+                ("quorum_bps", `Int quorum_bps);
+              ] )
   | "masc_corp_order_place" ->
       let* order_id = req_string fields "order_id" in
       let* actor_id = req_string fields "actor_id" in
@@ -125,24 +137,29 @@ let dispatch_tool ex ~tool_name ~args =
       let* side = parse_side fields in
       let* limit_price_mc = req_z fields "limit_price_mc" in
       let* qty = req_z fields "qty" in
-      let* timestamp_seq = req_int64 fields "timestamp_seq" in
-      let* ex', fills, resting =
+      let* _timestamp_seq = opt_int fields "timestamp_seq" ~default:0 in
+      let* ex', fills =
         map_ex_err
           (Candle_exchange.place_limit_order
-             ex
              ~order_id
-             ~actor_id
-             ~symbol
+             ~corp_id:symbol
+             ~trader_id:actor_id
              ~side
-             ~limit_price_mc
-             ~qty
-             ~timestamp_seq)
+             ~price_milli:limit_price_mc
+             ~shares:qty
+             ex)
       in
       let resting_qty =
-        match resting with
+        match
+          List.find_opt
+            (fun (o : Candle_exchange.resting_order) ->
+              String.equal o.order_id order_id)
+            (Candle_exchange.resting_orders_for ~corp_id:symbol ex')
+        with
         | None -> "0"
-        | Some o -> Z.to_string o.remaining_qty
+        | Some o -> Z.to_string o.remaining_shares
       in
+      let escrowed_mc = escrowed_milli_for_actor ex' ~corp_id:symbol ~actor_id in
       Ok
         ( ex',
           `Assoc
@@ -151,15 +168,11 @@ let dispatch_tool ex ~tool_name ~args =
               ("order_id", `String order_id);
               ("fills_count", `Int (List.length fills));
               ("resting_qty", `String resting_qty);
+              ("actor_escrowed_mc", `String (Z.to_string escrowed_mc));
             ] )
   | "masc_corp_order_cancel" ->
-      let* symbol = req_string fields "symbol" in
       let* order_id = req_string fields "order_id" in
-      let* actor_id = req_string fields "actor_id" in
-      let* ex' =
-        map_ex_err
-          (Candle_exchange.cancel_order ex ~symbol ~order_id ~actor_id)
-      in
+      let* ex' = map_ex_err (Candle_exchange.cancel_order ~order_id ex) in
       Ok
         ( ex',
           `Assoc
@@ -170,44 +183,67 @@ let dispatch_tool ex ~tool_name ~args =
   | "masc_corp_dividend_distribute" ->
       let* symbol = req_string fields "symbol" in
       let* total_payout_mc = req_z fields "total_payout_mc" in
-      let* ex', receipt =
+      let* ex', payouts =
         map_ex_err
-          (Candle_exchange.distribute_dividend ex ~symbol ~total_payout_mc)
+          (Candle_exchange.distribute_dividend
+             ~corp_id:symbol
+             ~total_milli:total_payout_mc
+             ~memo:("mcp:dividend:" ^ symbol)
+             ex)
+      in
+      let distributed =
+        List.fold_left
+          (fun acc (p : Candle_exchange.dividend_payout) ->
+            Z.add acc p.paid_milli)
+          Z.zero
+          payouts
       in
       Ok
         ( ex',
           `Assoc
             [
               ("ok", `Bool true);
-              ("symbol", `String receipt.symbol);
-              ( "total_distributed_mc",
-                `String (Z.to_string receipt.total_distributed_mc) );
-              ("recipient_count", `Int (List.length receipt.payouts));
+              ("symbol", `String symbol);
+              ("total_distributed_mc", `String (Z.to_string distributed));
+              ("recipient_count", `Int (List.length payouts));
             ] )
   | "masc_corp_governance_check" ->
       let* symbol = req_string fields "symbol" in
       let* yes_votes_by_holder = parse_votes fields in
-      let* tally =
+      let* quorum_bps = opt_int fields "quorum_bps" ~default:5_000 in
+      let* passed, achieved_bps =
         map_ex_err
           (Candle_exchange.check_governance_quorum
-             ex
-             ~symbol
-             ~yes_votes_by_holder)
+             ~corp_id:symbol
+             ~approving_holders:yes_votes_by_holder
+             ~quorum_bps
+             ex)
       in
       Ok
         ( ex,
           `Assoc
             [
               ("ok", `Bool true);
-              ("symbol", `String tally.symbol);
-              ("yes_shares", `String (Z.to_string tally.yes_shares));
-              ("total_shares", `String (Z.to_string tally.total_shares));
-              ("achieved_bps", `Int tally.achieved_bps);
-              ("required_bps", `Int tally.required_bps);
-              ("passed", `Bool tally.passed);
+              ("symbol", `String symbol);
+              ("achieved_bps", `Int achieved_bps);
+              ("required_bps", `Int quorum_bps);
+              ("passed", `Bool passed);
             ] )
   | "masc_corp_exchange_snapshot" ->
-      Ok (ex, Candle_exchange.to_yojson ex)
+      let* circulating = map_ex_err (Candle_exchange.verify_trial_balance ex) in
+      let entries =
+        Candle_exchange.journal_entries ex
+        |> List.map Candle_exchange.journal_entry_to_yojson
+      in
+      Ok
+        ( ex,
+          `Assoc
+            [
+              ("ok", `Bool true);
+              ("circulating_milli", `String (Z.to_string circulating));
+              ("journal_count", `Int (List.length entries));
+              ("journal", `List entries);
+            ] )
   | unknown -> Error (Printf.sprintf "unknown corporate exchange tool %S" unknown)
 
 type telemetry_sample = {
@@ -243,7 +279,9 @@ type efficiency_report = {
 let evaluate_token_efficiency (s : telemetry_sample) : efficiency_report =
   let denom_in = max 1 s.total_input_tokens in
   let denom_bytes = max 1 s.total_prompt_bytes in
-  let cache_hit_bps = (min s.cached_input_tokens s.total_input_tokens * 10000) / denom_in in
+  let cache_hit_bps =
+    (min s.cached_input_tokens s.total_input_tokens * 10000) / denom_in
+  in
   let schema_share_bps = (s.tool_schema_bytes * 10000) / denom_bytes in
   let memory_share_bps = (s.memory_recall_bytes * 10000) / denom_bytes in
   let total_tokens = s.total_input_tokens + s.total_output_tokens in

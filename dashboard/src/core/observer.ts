@@ -509,30 +509,124 @@ export async function startObserverStream(
         })
 
         let frames: ObserverFrame[] = []
-        const flush = () => {
-          dispatchFrameBurst(frames)
-          frames = []
-        }
-        await readSse(response.body, (event, data, id) => {
-          frames.push(observerFrame(event, data, id))
-        }, {
-          signal: controller.signal,
-          idleTimeoutMs,
-          onChunkEnd: flush,
-          onCursor: id => {
-            flush()
-            lastEventIdSignal.value = id || null
-          },
-          onRetry: milliseconds => { retryDelayMs = milliseconds },
-        })
+        let pendingCursorId: string | null | undefined = undefined
+        let scheduledRafId: number | null = null
+        let microtaskScheduled = false
+        let flushToken = 0
 
-        if (isEpochCurrent(startEpoch) && !controller.signal.aborted) {
+        const clearScheduledFlush = () => {
+          flushToken += 1
+          if (scheduledRafId !== null) {
+            if (typeof globalThis.cancelAnimationFrame === 'function') {
+              globalThis.cancelAnimationFrame(scheduledRafId)
+            }
+            scheduledRafId = null
+          }
+          microtaskScheduled = false
+        }
+
+        const cancelPendingFlush = () => {
+          clearScheduledFlush()
+          frames = []
+          pendingCursorId = undefined
+        }
+
+        const flushNow = () => {
+          clearScheduledFlush()
+          if (!isEpochCurrent(startEpoch) || controller.signal.aborted) {
+            frames = []
+            pendingCursorId = undefined
+            return
+          }
+          if (frames.length === 0 && pendingCursorId === undefined) return
+          const burst = frames
+          const nextCursor = pendingCursorId
+          frames = []
+          pendingCursorId = undefined
           batch(() => {
-            connectedSignal.value = false
-            setObserverSseInstanceId(null)
-            markStreamGap('observer_eof')
+            if (burst.length > 0) {
+              dispatchFrameBurst(burst)
+            }
+            if (nextCursor !== undefined && isEpochCurrent(startEpoch) && !controller.signal.aborted) {
+              lastEventIdSignal.value = nextCursor
+            }
           })
-          shouldReconnect = true
+        }
+
+        const scheduleFlush = () => {
+          if (!isEpochCurrent(startEpoch) || controller.signal.aborted) {
+            cancelPendingFlush()
+            return
+          }
+          if (frames.length === 0 && pendingCursorId === undefined) return
+          const canUseRaf =
+            typeof globalThis.requestAnimationFrame === 'function'
+            && (typeof document === 'undefined' || document.visibilityState !== 'hidden')
+          if (!canUseRaf && scheduledRafId !== null) {
+            // Tab transitioned to hidden while an rAF was pending; cancel the
+            // browser-paused rAF and fall back to a microtask flush.
+            clearScheduledFlush()
+          }
+          if (scheduledRafId !== null || microtaskScheduled) return
+          const token = flushToken
+          if (canUseRaf) {
+            scheduledRafId = globalThis.requestAnimationFrame(() => {
+              if (token !== flushToken) return
+              scheduledRafId = null
+              flushNow()
+            })
+          } else {
+            microtaskScheduled = true
+            queueMicrotask(() => {
+              if (token !== flushToken) return
+              microtaskScheduled = false
+              flushNow()
+            })
+          }
+        }
+
+        const onVisibilityChange = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden' && scheduledRafId !== null) {
+            scheduleFlush()
+          }
+        }
+
+        controller.signal.addEventListener('abort', cancelPendingFlush, { once: true })
+        if (typeof document !== 'undefined') {
+          document.addEventListener('visibilitychange', onVisibilityChange)
+        }
+        try {
+          await readSse(response.body, (event, data, id) => {
+            if (id !== null) pendingCursorId = undefined
+            frames.push(observerFrame(event, data, id))
+          }, {
+            signal: controller.signal,
+            idleTimeoutMs,
+            onChunkEnd: scheduleFlush,
+            onCursor: id => {
+              pendingCursorId = id || null
+              scheduleFlush()
+            },
+            onRetry: milliseconds => { retryDelayMs = milliseconds },
+          })
+
+          if (isEpochCurrent(startEpoch) && !controller.signal.aborted) {
+            flushNow()
+            if (isEpochCurrent(startEpoch) && !controller.signal.aborted) {
+              batch(() => {
+                connectedSignal.value = false
+                setObserverSseInstanceId(null)
+                markStreamGap('observer_eof')
+              })
+              shouldReconnect = true
+            }
+          }
+        } finally {
+          cancelPendingFlush()
+          controller.signal.removeEventListener('abort', cancelPendingFlush)
+          if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', onVisibilityChange)
+          }
         }
       }
     }

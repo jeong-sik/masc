@@ -556,14 +556,19 @@ let test_gate_named_roster_reads_one_keeper_with_auth () =
       let url name =
         "/api/v1/gate/keepers?detailed=true&name="
         ^ Uri.pct_encode ~component:`Query_value name in
+      let scope response =
+        Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "observer_instance_id" |> to_string) in
+      let whole () = get ~router ~token:worker "/api/v1/gate/keepers?detailed=true" in
+      let current = whole () in
+      check int "the whole roster is read and cached" 200 current.status;
+      let instance = scope current in
       let one_row ~token name =
         let response = get ~router ~token (url name) in
+        check string "a named row belongs to the scope of the listing" instance (scope response);
         check int "authorized named read succeeds" 200 response.status;
         match Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "keepers" |> to_list) with
         | [ row ] -> row
         | rows -> failf "expected one row for %s, got %d" name (List.length rows) in
-      check int "the whole roster is read and cached" 200
-        (get ~router ~token:worker "/api/v1/gate/keepers?detailed=true").status;
       let added = "named-roster-new-keeper" in
       let meta = require_ok Fun.id
         (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String added ])) in
@@ -580,6 +585,11 @@ let test_gate_named_roster_reads_one_keeper_with_auth () =
       check bool "an operator named read carries the account revision" true
         (Json_util.assoc_member_opt "candle_account_revision" (one_row ~token:operator added) <> None);
       check int "a named read still requires a read token" 401 (get ~router (url added)).status;
+      let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
+      require_ok Mcp_server.workspace_switch_error_to_string (Mcp_server.set_workspace_config state config);
+      let replacement = scope (whole ()) in
+      check bool "replacing the workspace at the same path retires the cached roster" false (String.equal instance replacement);
+      check string "new named rows belong to the new listing" replacement (scope (get ~router ~token:worker (url added)));
       List.iter (fun suffix ->
         check int ("a malformed name is refused: " ^ suffix) 400
           (get ~router ~token:worker ("/api/v1/gate/keepers?" ^ suffix)).status)

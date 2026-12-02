@@ -487,6 +487,73 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.restoreAllMocks()
   })
 
+  it('reads only the changed Keeper source, coalesces a burst, and reconciles a removed row', async () => {
+    const alpha = makeRosterKeeper({ name: 'alpha' })
+    const beta = makeRosterKeeper({ name: 'beta' })
+    let rows = [alpha, beta]
+    let scope = 'workspace-a'
+    let observer!: ReadableStreamDefaultController<Uint8Array>
+    let release!: () => void
+    const holdRow = new Promise<void>(resolve => { release = resolve })
+    const requests: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (url.pathname === '/mcp') {
+        return new Response(new ReadableStream({ start: controller => { observer = controller } }), { headers: observerHeaders })
+      }
+      if (url.pathname === '/api/v1/gate/keepers') {
+        const name = url.searchParams.get('name')
+        requests.push(name ?? (url.searchParams.has('fresh') ? 'fresh listing' : 'listing'))
+        if (name) await holdRow
+        return Response.json({ observer_instance_id: scope, keepers: name ? rows.filter(row => row.name === name) : rows })
+      }
+      if (url.pathname === '/api/v1/keepers/turns') requests.push('turns')
+      return Response.json({ keepers: [], rows: [], operations: [], messages: [] })
+    }))
+    const stream = startObserverStream({ autoReconnect: false })
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const view = render(html`<${KeepersWorkspace} subroute="" entityId="alpha" entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    const emit = (...events: { type: string; name: string }[]) => observer.enqueue(new TextEncoder().encode(
+      events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''),
+    ))
+    try {
+      const heading = () => view.container.querySelector('.kp-hero-name')?.textContent
+      await waitFor(() => expect(heading()).toBe('alpha'))
+      requests.length = 0
+      const rowChange = { type: 'keeper_row_changed', name: 'alpha' }
+      emit(rowChange, rowChange)
+      await waitFor(() => expect(requests).toEqual(['alpha']))
+      emit({ type: 'keeper_waiting_inventory_changed', name: 'beta' })
+      await waitFor(() => expect(requests).toEqual(['alpha', 'turns']))
+      rows = [{ ...alpha, health: 'refreshed' }, beta]
+      release()
+      await waitFor(() => expect(view.container.querySelector('.kp-hero')?.textContent).toContain('refreshed'))
+      expect(requests).toEqual(['alpha', 'turns'])
+
+      requests.length = 0
+      emit(rowChange, { type: 'keeper_row_changed', name: 'beta' })
+      await waitFor(() => expect(requests).toEqual(['fresh listing']))
+      await waitFor(() => expect(readKeeperRosterSources().roster).toMatchObject({ kind: 'value', stale: false }))
+      // Names overlap after the server replaces its workspace. Throw away the
+      // old inventory and join the new full list even when the named row exists.
+      scope = 'workspace-b'
+      rows = [{ ...alpha, health: 'replacement' }, makeRosterKeeper({ name: 'gamma' })]
+      requests.length = 0
+      emit(rowChange)
+      await waitFor(() => expect(view.container.querySelector('.kp-hero')?.textContent).toContain('replacement'))
+      await waitFor(() => expect([...requests].sort()).toEqual(['alpha', 'fresh listing', 'turns']))
+      rows = [beta]
+      requests.length = 0
+      emit(rowChange)
+      await waitFor(() => expect(heading()).toBeUndefined())
+      await waitFor(() => expect([...requests].sort()).toEqual(['alpha', 'fresh listing', 'turns']))
+    } finally {
+      release()
+      observer.close()
+      await stream
+    }
+  })
+
   it('keeps the same observed turn working during a background reread', async () => {
     const keeper = makeRosterKeeper()
     const turn = {

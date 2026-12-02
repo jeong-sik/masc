@@ -141,10 +141,14 @@ let resolve_channel_name ~base_dir ~channel_id =
       | Error _ -> None
       | Ok snowflake -> (
         match
-          Discord_rest_client.get_channel ~token ~channel_id:snowflake ()
+          Discord_rest_client.get_channel
+            ?clock:(Eio_context.get_clock_opt ()) ~token ~channel_id:snowflake ()
         with
-        (* No access, a rate limit, a deleted channel. None of those stops the
-           message: the id stands in and the next inbound retries. *)
+        (* No access, a rate limit, a deleted channel, no answer within the
+           request window. None of those stops the message: the id stands in
+           and the next inbound retries. The window needs the clock: without
+           one the request waits for the answer as long as it takes, and a
+           triggered message waits here on the ordered dispatch worker. *)
         | Error _ -> None
         | Ok json -> (
           match Json_util.get_string json "name" with

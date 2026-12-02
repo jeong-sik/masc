@@ -19,7 +19,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { formatBrushRangeLabel, type UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
 import { AtlasIndex } from './memory-atlas-index'
-import { AtlasTerritory, atlasOverviewPaths } from './memory-atlas-overview'
+import { AtlasTerritory, atlasOverviewPaths, atlasTerritoryLabelFits } from './memory-atlas-overview'
 import { indexMemoryGraphScene } from './memory-graph-scene'
 import {
   generateMemoryMermaid,
@@ -410,7 +410,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     Math.max(1, viewport.h - 24) / activeGraphLayout.height,
   )
   const showAtlasIndex = graphVisible && isAtlas && (atlasSurface === 'index'
-    || (atlasSurface === 'auto' && fitScale < ATLAS_LABEL_MIN_ZOOM))
+    || (atlasSurface === 'auto' && (fitScale < ATLAS_LABEL_MIN_ZOOM
+      || activeGraphLayout.clusters.some(cluster => !atlasTerritoryLabelFits(cluster, fitScale)))))
   const canvasVisible = graphVisible && !showAtlasIndex
   const atlasOverview = canvasVisible && isAtlas && zoom < ATLAS_DETAIL_ZOOM
   const drawOverviewPaths = atlasOverview && zoom >= ATLAS_LABEL_MIN_ZOOM
@@ -863,7 +864,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         ${activeGraphLayout.nodes.length === 0
           ? html`<div class="mg-empty" role="status">현재 조건에 해당하는 메모리 노드나 병합 이벤트가 없습니다.</div>`
           : html`
-              <div class=${showAtlasIndex ? 'mg-stage-wrap mg-stage-wrap--index' : 'mg-stage-wrap'} ref=${stageRef}>
+              <div class=${showAtlasIndex ? 'mg-stage-wrap mg-stage-wrap--index' : 'mg-stage-wrap'} ref=${stageRef}
+                onFocusIn=${isAtlas && atlasSurface === 'auto' ? () => setAtlasSurface(showAtlasIndex ? 'index' : 'map') : undefined}>
                 ${showAtlasIndex ? html`
                   <div class="mg-atlas-index-wrap" onKeyDown=${(event: KeyboardEvent) => {
                     if (atlasSurface !== 'index' || event.key !== 'Escape') return

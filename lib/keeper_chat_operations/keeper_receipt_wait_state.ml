@@ -1,23 +1,33 @@
+module Laws = Keeper_receipt_wait_state_laws
+
 type awaiting =
   | No_receipts
   | Receipt_pending
   | Receipts_arrived
 
+let obligation_to_laws (obligation : Keeper_semantic_execution.receipt_obligation) =
+  match obligation.state with
+  | Keeper_semantic_execution.Pending -> Laws.Obs_pending
+  | Keeper_semantic_execution.Arrived Keeper_semantic_execution.Receipt_in_outbox ->
+    Laws.Obs_in_outbox
+  | Keeper_semantic_execution.Arrived Keeper_semantic_execution.Source_lost ->
+    Laws.Obs_source_lost
+;;
+
+let awaiting_of_laws = function
+  | Laws.Aw_no_receipts -> No_receipts
+  | Laws.Aw_receipt_pending -> Receipt_pending
+  | Laws.Aw_receipts_arrived -> Receipts_arrived
+;;
+
+let awaiting_to_laws = function
+  | No_receipts -> Laws.Aw_no_receipts
+  | Receipt_pending -> Laws.Aw_receipt_pending
+  | Receipts_arrived -> Laws.Aw_receipts_arrived
+;;
+
 let awaiting (obligations : Keeper_semantic_execution.receipt_obligation list) =
-  match obligations with
-  | [] -> No_receipts
-  | _ :: _ ->
-    if
-      List.exists
-        (fun (obligation : Keeper_semantic_execution.receipt_obligation) ->
-          match obligation.state with
-          | Keeper_semantic_execution.Pending -> true
-          | Keeper_semantic_execution.Arrived
-              (Keeper_semantic_execution.Receipt_in_outbox
-              | Keeper_semantic_execution.Source_lost) -> false)
-        obligations
-    then Receipt_pending
-    else Receipts_arrived
+  List.map obligation_to_laws obligations |> Laws.derive_awaiting |> awaiting_of_laws
 ;;
 
 type task =
@@ -29,20 +39,51 @@ type task =
   | Failed
   | Cancelled
 
+let op_state_to_laws = function
+  | Keeper_chat_operation.Queued -> Laws.Op_queued
+  | Keeper_chat_operation.Running _ -> Laws.Op_running
+  | Keeper_chat_operation.Succeeded _ -> Laws.Op_succeeded
+  | Keeper_chat_operation.Failed _ -> Laws.Op_failed
+  | Keeper_chat_operation.Cancelled _ -> Laws.Op_cancelled
+;;
+
+let task_of_laws = function
+  | Laws.Tk_queued -> Queued
+  | Laws.Tk_waiting -> Waiting
+  | Laws.Tk_ready -> Ready
+  | Laws.Tk_running -> Running
+  | Laws.Tk_succeeded -> Succeeded
+  | Laws.Tk_failed -> Failed
+  | Laws.Tk_cancelled -> Cancelled
+;;
+
+let task_to_laws = function
+  | Queued -> Laws.Tk_queued
+  | Waiting -> Laws.Tk_waiting
+  | Ready -> Laws.Tk_ready
+  | Running -> Laws.Tk_running
+  | Succeeded -> Laws.Tk_succeeded
+  | Failed -> Laws.Tk_failed
+  | Cancelled -> Laws.Tk_cancelled
+;;
+
 let task (state : Keeper_chat_operation.state) awaiting =
-  match state, awaiting with
-  | Keeper_chat_operation.Queued, No_receipts -> Queued
-  | Keeper_chat_operation.Queued, Receipt_pending -> Waiting
-  | Keeper_chat_operation.Queued, Receipts_arrived -> Ready
-  | Keeper_chat_operation.Running _, (No_receipts | Receipt_pending | Receipts_arrived) -> Running
-  | Keeper_chat_operation.Succeeded _, (No_receipts | Receipt_pending | Receipts_arrived) -> Succeeded
-  | Keeper_chat_operation.Failed _, (No_receipts | Receipt_pending | Receipts_arrived) -> Failed
-  | Keeper_chat_operation.Cancelled _, (No_receipts | Receipt_pending | Receipts_arrived) -> Cancelled
+  Laws.derive_task (op_state_to_laws state) (awaiting_to_laws awaiting) |> task_of_laws
 ;;
 
 type receipt_presence =
   | Receipt_written
   | Receipt_not_written
+
+let presence_to_laws = function
+  | Receipt_written -> Laws.Rp_written
+  | Receipt_not_written -> Laws.Rp_not_written
+;;
+
+let presence_of_laws = function
+  | Laws.Rp_written -> Receipt_written
+  | Laws.Rp_not_written -> Receipt_not_written
+;;
 
 type event =
   | Claim
@@ -53,14 +94,42 @@ type event =
   | Cancel
   | Restart
 
+let event_to_laws = function
+  | Claim -> Laws.Ev_claim
+  | Wait presence -> Laws.Ev_wait (presence_to_laws presence)
+  | Resolve -> Laws.Ev_resolve
+  | Complete -> Laws.Ev_complete
+  | Fail -> Laws.Ev_fail
+  | Cancel -> Laws.Ev_cancel
+  | Restart -> Laws.Ev_restart
+;;
+
+let event_of_laws = function
+  | Laws.Ev_claim -> Claim
+  | Laws.Ev_wait presence -> Wait (presence_of_laws presence)
+  | Laws.Ev_resolve -> Resolve
+  | Laws.Ev_complete -> Complete
+  | Laws.Ev_fail -> Fail
+  | Laws.Ev_cancel -> Cancel
+  | Laws.Ev_restart -> Restart
+;;
+
 type outcome =
   | Moves_to of task
   | Stays
   | Rejected
 
-(* Every pair is written out and no case is a wildcard, so a new task or event
-   is a compile error here until each of its cells says what happens and which
-   code path does it.
+let outcome_of_laws = function
+  | Laws.Out_moves_to next -> Moves_to (task_of_laws next)
+  | Laws.Out_stays -> Stays
+  | Laws.Out_rejected -> Rejected
+;;
+
+(* The 7x8 transition table is proved in
+   [proofs/receipt_wait_state/ReceiptWaitStateLaws.v] and extracted to
+   [Keeper_receipt_wait_state_laws]. Every boundary converter above is total
+   and wildcard-free, so adding a task or event constructor fails compilation
+   here until the proof, extracted laws, and converters all handle it.
 
    Paths, by event:
    - Claim: [Keeper_chat_operation_store.claim_next]. [blocked_queued_scopes]
@@ -84,84 +153,12 @@ type outcome =
      A [Running] row with a durable continuation goes back to [Queued]
      instead; the table is for the row without one. *)
 let step task event =
-  match task, event with
-  (* Queued *)
-  | Queued, Claim -> Moves_to Running (* claim_next claims the row *)
-  | Queued, Wait (Receipt_written | Receipt_not_written) ->
-    Rejected (* defer_direct_checkpoint: the row is not Running *)
-  | Queued, Resolve -> Stays (* resolve_receipt: no execution owns the request; RFC 3.2 writes Rejected, see above *)
-  | Queued, Complete -> Rejected (* succeed_running: Not_running *)
-  | Queued, Fail -> Rejected (* fail_running: Not_running *)
-  | Queued, Cancel -> Moves_to Cancelled (* cancel_queued *)
-  | Queued, Restart -> Stays (* settle_running_without_executor reads Running rows only *)
-  (* Waiting *)
-  | Waiting, Claim -> Rejected (* blocked_queued_scopes: a pending entry blocks the claim *)
-  | Waiting, Wait (Receipt_written | Receipt_not_written) ->
-    Rejected (* defer_direct_checkpoint: the row is not Running *)
-  | Waiting, Resolve -> Moves_to Ready (* resolve_receipt: Pending becomes Arrived *)
-  | Waiting, Complete -> Rejected (* succeed_running: Not_running *)
-  | Waiting, Fail -> Rejected (* fail_running: Not_running *)
-  | Waiting, Cancel -> Moves_to Cancelled (* cancel_queued; Settle Cancelled empties the entries *)
-  | Waiting, Restart -> Stays (* the row and its entries are durable; no executor was running *)
-  (* Ready *)
-  | Ready, Claim -> Moves_to Running (* claim_next: every entry arrived, so nothing blocks *)
-  | Ready, Wait (Receipt_written | Receipt_not_written) ->
-    Rejected (* defer_direct_checkpoint: the row is not Running *)
-  | Ready, Resolve -> Stays (* resolve_receipt: the entry is already Arrived *)
-  | Ready, Complete -> Rejected (* succeed_running: Not_running *)
-  | Ready, Fail -> Rejected (* fail_running: Not_running *)
-  | Ready, Cancel -> Moves_to Cancelled (* cancel_queued; Settle Cancelled empties the entries *)
-  | Ready, Restart -> Stays (* the row and its entries are durable; no executor was running *)
-  (* Running *)
-  | Running, Claim -> Rejected (* claim_next: the slot is taken *)
-  | Running, Wait Receipt_written -> Moves_to Ready (* Await_receipt Arrived, then Suspend, in one transaction *)
-  | Running, Wait Receipt_not_written -> Moves_to Waiting (* Await_receipt Pending, then Suspend, in one transaction *)
-  | Running, Resolve -> Stays (* resolve_receipt: a running task's entries are Arrived, or it has none *)
-  | Running, Complete -> Moves_to Succeeded (* succeed_running *)
-  | Running, Fail -> Moves_to Failed (* fail_running *)
-  | Running, Cancel -> Rejected (* cancel_queued: Not_queued *)
-  | Running, Restart -> Moves_to Failed (* settle_running_without_executor, no continuation *)
-  (* Succeeded *)
-  | Succeeded, Claim -> Rejected (* claim_next reads Queued rows only *)
-  | Succeeded, Wait (Receipt_written | Receipt_not_written) ->
-    Rejected (* defer_direct_checkpoint: Not_running *)
-  | Succeeded, Resolve -> Stays (* resolve_receipt: Settle emptied the entries *)
-  | Succeeded, Complete -> Rejected (* succeed_running: Not_running *)
-  | Succeeded, Fail -> Rejected (* fail_running: Not_running *)
-  | Succeeded, Cancel -> Rejected (* cancel_queued: Not_queued *)
-  | Succeeded, Restart -> Stays (* settle_running_without_executor reads Running rows only *)
-  (* Failed *)
-  | Failed, Claim -> Rejected (* claim_next reads Queued rows only *)
-  | Failed, Wait (Receipt_written | Receipt_not_written) ->
-    Rejected (* defer_direct_checkpoint: Not_running *)
-  | Failed, Resolve -> Stays (* resolve_receipt: Settle emptied the entries *)
-  | Failed, Complete -> Rejected (* succeed_running: Not_running *)
-  | Failed, Fail -> Rejected (* fail_running: Not_running *)
-  | Failed, Cancel -> Rejected (* cancel_queued: Not_queued *)
-  | Failed, Restart -> Stays (* settle_running_without_executor reads Running rows only *)
-  (* Cancelled *)
-  | Cancelled, Claim -> Rejected (* claim_next reads Queued rows only *)
-  | Cancelled, Wait (Receipt_written | Receipt_not_written) ->
-    Rejected (* defer_direct_checkpoint: Not_running *)
-  | Cancelled, Resolve -> Stays (* resolve_receipt: Settle emptied the entries *)
-  | Cancelled, Complete -> Rejected (* succeed_running: Not_running *)
-  | Cancelled, Fail -> Rejected (* fail_running: Not_running *)
-  | Cancelled, Cancel -> Rejected (* cancel_queued: Not_queued *)
-  | Cancelled, Restart -> Stays (* settle_running_without_executor reads Running rows only *)
+  Laws.step (task_to_laws task) (event_to_laws event) |> outcome_of_laws
 ;;
 
-let all_tasks = [ Queued; Waiting; Ready; Running; Succeeded; Failed; Cancelled ]
+let all_tasks = List.map task_of_laws Laws.all_tasks
 
-let all_events =
-  [ Claim
-  ; Wait Receipt_written
-  ; Wait Receipt_not_written
-  ; Resolve
-  ; Complete
-  ; Fail
-  ; Cancel
-  ; Restart
-  ]
+let all_events = List.map event_of_laws Laws.all_events
 ;;
 
 let task_to_string = function

@@ -53,6 +53,7 @@ type delta_view =
   ; base_sha256 : string
   ; delta : Artifact_draft.delta
   ; threads : thread_view list
+  ; exports : Artifact_draft.export_record list
   }
 
 type read_view =
@@ -198,6 +199,45 @@ val publish :
     past [base_publication], and [Base_uncertain] if publication succeeded but
     recording [Published] in the draft failed (idempotently recoverable by
     retrying the same call). *)
+
+type export_result =
+  | Exported of
+      { format : Export_format.t
+      ; draft_revision : int
+      ; attachment : Attachment_store.meta
+      ; record : Artifact_draft.export_record
+      ; exports : Artifact_draft.export_record list
+      }
+  | No_table
+  | Unsupported_hwpx_export of { reason : string }
+  | Export_invalid of string
+  | Export_missing
+  | Export_generation_changed of Artifact_draft.target
+  | Export_refused of Document_renderer.refusal
+  | Export_unavailable of Document_renderer.unavailable
+  | Export_store_unavailable of string
+
+val export_draft :
+  ?runner:Document_renderer.runner ->
+  ?expected_generation:string ->
+  ?draft_revision:int ->
+  base_path:string ->
+  actor:string ->
+  artifact_id:string ->
+  format:Export_format.t ->
+  unit ->
+  export_result
+(** Export a shared draft snapshot (current revision by default, or an explicit
+    [draft_revision] in [[0, rev]]) into a downloadable {!Export_format.t}
+    attachment via {!Document_renderer.export_document}.
+
+    Runs pure host pre-checks before invoking the isolated container:
+    - [Xlsx] with zero [Table] blocks returns [No_table].
+    - [Hwpx] with empty blocks or unsupported image formats (WebP/GIF) returns
+      [Unsupported_hwpx_export] rather than dropping content silently.
+
+    Verified output bytes are stored as a new [Durable] attachment and recorded
+    in the draft JSONL ledger via [Exported], triggering SSE invalidation. *)
 
 val validate_all_files :
   base_path:string -> ((string * (unit, string) result) list, string) result

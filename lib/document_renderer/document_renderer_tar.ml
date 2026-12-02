@@ -213,16 +213,33 @@ let write_octal buf ~offset ~width value =
     Ok ())
 ;;
 
-let create_tar entries =
+let is_export_safe_path name =
+  let len = String.length name in
+  if len = 0 || len > 100
+  then false
+  else if is_flat_safe_filename name
+  then true
+  else if String.starts_with ~prefix:"media/" name
+  then (
+    let rest = String.sub name 6 (len - 6) in
+    is_flat_safe_filename rest)
+  else false
+;;
+
+let write_tar_entries ~valid_name entries =
   let open Result.Syntax in
   let out = Buffer.create 2048 in
+  let seen = Hashtbl.create 16 in
   let* () =
     List.fold_left
       (fun acc (name, payload) ->
          let* () = acc in
-         if (not (is_flat_safe_filename name)) || String.length name > 100
+         if (not (valid_name name)) || String.length name > 100
          then Error (Printf.sprintf "invalid tar entry name %S" name)
+         else if Hashtbl.mem seen name
+         then Error (Printf.sprintf "duplicate tar entry %S" name)
          else (
+           Hashtbl.add seen name ();
            let header = Bytes.make block_size '\000' in
            Bytes.blit_string name 0 header 0 (String.length name);
            let* () = write_octal header ~offset:100 ~width:8 0o644 in
@@ -251,3 +268,7 @@ let create_tar entries =
   Buffer.add_string out (String.make (block_size * 2) '\000');
   Ok (Buffer.contents out)
 ;;
+
+let create_tar entries = write_tar_entries ~valid_name:is_flat_safe_filename entries
+
+let create_export_tar entries = write_tar_entries ~valid_name:is_export_safe_path entries

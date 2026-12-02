@@ -516,11 +516,13 @@ type operation =
   | Render of Document_format.t
   | Page of int
   | Pdf of Document_format.t
+  | Export of Export_format.t
 
 let worker_command = function
   | Render fmt -> [ "render"; format_token fmt ]
   | Page n -> [ "page"; string_of_int n ]
   | Pdf fmt -> [ "pdf"; format_token fmt ]
+  | Export fmt -> [ "export"; Export_format.to_string fmt ]
 ;;
 
 let container_resources runtime =
@@ -861,6 +863,95 @@ let validate_pdf_tar archive =
     Ok (bytes, sha)
   | Ok [] -> Error (Output_invalid "missing document.pdf")
   | Ok (_ :: _ :: _) -> Error (Output_invalid "unexpected extra tar entries")
+;;
+
+let document_format_equal a b = String.equal (format_token a) (format_token b)
+
+let validate_export_tar ~format archive =
+  let expected_name = Export_format.output_filename format in
+  let expected_token = Export_format.to_string format in
+  let expected_doc_fmt = Export_format.to_document_format format in
+  let allowed name =
+    String.equal name "manifest.json" || String.equal name expected_name
+  in
+  match
+    Document_renderer_tar.extract_closed
+      ~allowed
+      ~max_bytes:render_output_max_bytes
+      archive
+  with
+  | Error err -> Error (Output_invalid (Document_renderer_tar.error_to_string err))
+  | Ok entries ->
+    let find name = List.assoc_opt name entries in
+    let* manifest_raw =
+      match find "manifest.json" with
+      | Some s -> Ok s
+      | None -> Error (Output_invalid "missing manifest.json")
+    in
+    let* manifest_json =
+      match Yojson.Safe.from_string manifest_raw with
+      | j -> Ok j
+      | exception Yojson.Json_error msg ->
+        Error (Output_invalid ("invalid manifest.json: " ^ msg))
+    in
+    let* fields =
+      expect_object manifest_json |> Result.map_error (fun m -> Output_invalid m)
+    in
+    let* declared_fmt =
+      (assoc_field fields "format" >>= expect_string "format")
+      |> Result.map_error (fun m -> Output_invalid m)
+    in
+    let* () =
+      if String.equal declared_fmt expected_token
+      then Ok ()
+      else
+        Error
+          (Output_invalid
+             (Printf.sprintf
+                "export manifest format mismatch: expected %s, got %s"
+                expected_token
+                declared_fmt))
+    in
+    let* declared_filename =
+      (assoc_field fields "filename" >>= expect_string "filename")
+      |> Result.map_error (fun m -> Output_invalid m)
+    in
+    let* () =
+      if String.equal declared_filename expected_name
+      then Ok ()
+      else
+        Error
+          (Output_invalid
+             (Printf.sprintf
+                "export manifest filename mismatch: expected %s, got %s"
+                expected_name
+                declared_filename))
+    in
+    let* bytes =
+      match find expected_name with
+      | Some b -> Ok b
+      | None -> Error (Output_invalid ("missing " ^ expected_name))
+    in
+    if String.length bytes = 0
+    then Error (Output_invalid (expected_name ^ " is empty"))
+    else (
+      match Media_format.detect bytes with
+      | Media_format.Document detected when document_format_equal detected expected_doc_fmt ->
+        Ok (bytes, sha256_hex bytes)
+      | Media_format.Document detected ->
+        Error
+          (Output_invalid
+             (Printf.sprintf
+                "%s detected as %s, expected %s"
+                expected_name
+                (format_token detected)
+                expected_token))
+      | Media_format.Encrypted _ ->
+        Error (Output_invalid (expected_name ^ " is encrypted"))
+      | Media_format.Unknown _ ->
+        Error
+          (Output_invalid
+             (Printf.sprintf "%s failed %s format verification" expected_name expected_token)))
 ;;
 
 (* --- Container execution runner ------------------------------------------ *)
@@ -1775,4 +1866,30 @@ let get_extracted_text
               | Some text_md -> Ok (text_md, sha256, r.renderer)
               | None ->
                 Error (Text_unavailable (Output_invalid "cached text.md missing"))))))
+;;
+
+type export_error =
+  | Export_refused of refusal
+  | Export_unavailable of unavailable
+
+let export_document
+      ?(runner = default_docker_runner ())
+      ~base_path
+      ~format
+      ~input_tar
+      ()
+  =
+  match runner.resolve_renderer () with
+  | Error reason -> Error (Export_unavailable reason)
+  | Ok renderer ->
+    with_serial_turn (fun () ->
+      match
+        runner.run ~renderer ~base_path ~op:(Export format) ~stdin:input_tar
+      with
+      | Reply_unavailable reason -> Error (Export_unavailable reason)
+      | Reply_refused reason -> Error (Export_refused reason)
+      | Reply_tar { stdout; stderr = _ } ->
+        (match validate_export_tar ~format stdout with
+         | Error reason -> Error (Export_unavailable reason)
+         | Ok (bytes, sha) -> Ok (bytes, sha, renderer)))
 ;;

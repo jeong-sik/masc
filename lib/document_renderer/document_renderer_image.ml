@@ -33,6 +33,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libreoffice-calc \
       libreoffice-impress \
       libreoffice-writer \
+      pandoc \
       poppler-utils \
       python3 \
     && fc-cache -f \
@@ -56,6 +57,7 @@ RUN set -eux; \
     chmod 0755 /usr/local/bin/rhwp; \
     /usr/local/bin/rhwp --version; \
     soffice --version; \
+    pandoc --version; \
     pdfinfo -v; \
     pdftoppm -v; \
     pdftotext -v; \
@@ -91,6 +93,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import xml.etree.ElementTree as ET
+import xml.sax.saxutils as xml_sax
+import zipfile
 
 RENDER_DPI = 110
 FONT_PATH = "/usr/share/fonts"
@@ -108,6 +113,14 @@ FORMAT_EXT = {
     "xlsx": ".xlsx",
     "ppt": ".ppt",
     "pptx": ".pptx",
+}
+
+EXPORT_EXT = {
+    "docx": ".docx",
+    "pptx": ".pptx",
+    "pdf": ".pdf",
+    "xlsx": ".xlsx",
+    "hwpx": ".hwpx",
 }
 
 
@@ -452,9 +465,273 @@ def handle_pdf(fmt: str, payload: bytes) -> None:
         emit_tar([("document.pdf", pdf_bytes)])
 
 
+def is_safe_segment(seg: str) -> bool:
+    if not seg or seg in (".", ".."):
+        return False
+    return all(0x20 <= ord(c) <= 0x7E and c not in ("/", "\\") for c in seg)
+
+
+def extract_export_input_tar(payload: bytes, workdir: str) -> dict[str, str]:
+    extracted: dict[str, str] = {}
+    try:
+        with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as tf:
+            for member in tf.getmembers():
+                if not member.isfile():
+                    fail_refusal("corrupt", f"non-regular entry in export tar: {member.name}")
+                parts = member.name.split("/")
+                valid = (
+                    (len(parts) == 1 and is_safe_segment(parts[0]))
+                    or (len(parts) == 2 and parts[0] == "media" and is_safe_segment(parts[1]))
+                )
+                if not valid:
+                    fail_refusal("corrupt", f"disallowed path in export tar: {member.name}")
+                if member.name in extracted:
+                    fail_refusal("corrupt", f"duplicate entry in export tar: {member.name}")
+                fh = tf.extractfile(member)
+                if fh is None:
+                    fail_refusal("corrupt", f"unreadable entry in export tar: {member.name}")
+                dest = os.path.join(workdir, *parts)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                with open(dest, "wb") as out_fh:
+                    out_fh.write(fh.read())
+                extracted[member.name] = dest
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        fail_refusal("corrupt", f"invalid export input tar: {exc}")
+    return extracted
+
+
+def sanitize_sheet_name(raw: str, idx: int, used: set[str]) -> str:
+    cleaned = re.sub(r"[\\/?*\[\]:]", " ", raw).strip()[:31]
+    base = cleaned if cleaned else f"Sheet {idx}"
+    candidate = base
+    suffix = 2
+    while candidate.lower() in used:
+        tag = f" ({suffix})"
+        candidate = base[: 31 - len(tag)] + tag
+        suffix += 1
+    used.add(candidate.lower())
+    return candidate
+
+
+def build_ods_from_tables(tables: list[dict], ods_path: str) -> None:
+    used_names: set[str] = set()
+    table_chunks: list[str] = []
+    for idx, tbl in enumerate(tables, start=1):
+        name = sanitize_sheet_name(str(tbl.get("name", f"Sheet {idx}")), idx, used_names)
+        rows = tbl.get("rows", [])
+        row_chunks: list[str] = []
+        for row in rows:
+            cell_chunks: list[str] = []
+            for cell in row:
+                text = xml_sax.escape(str(cell))
+                cell_chunks.append(
+                    f'<table:table-cell office:value-type="string"><text:p>{text}</text:p></table:table-cell>'
+                )
+            row_chunks.append("<table:table-row>" + "".join(cell_chunks) + "</table:table-row>")
+        table_chunks.append(
+            f"<table:table table:name={xml_sax.quoteattr(name)}>"
+            + "".join(row_chunks)
+            + "</table:table>"
+        )
+    content_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<office:document-content'
+        ' xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"'
+        ' xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"'
+        ' xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"'
+        ' office:version="1.2">'
+        "<office:body><office:spreadsheet>"
+        + "".join(table_chunks)
+        + "</office:spreadsheet></office:body></office:document-content>"
+    ).encode("utf-8")
+    manifest_xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<manifest:manifest'
+        ' xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"'
+        ' manifest:version="1.2">'
+        '<manifest:file-entry manifest:full-path="/"'
+        ' manifest:media-type="application/vnd.oasis.opendocument.spreadsheet"/>'
+        '<manifest:file-entry manifest:full-path="content.xml"'
+        ' manifest:media-type="text/xml"/>'
+        "</manifest:manifest>"
+    ).encode("utf-8")
+    with zipfile.ZipFile(ods_path, "w") as zf:
+        zf.writestr(
+            "mimetype",
+            "application/vnd.oasis.opendocument.spreadsheet",
+            compress_type=zipfile.ZIP_STORED,
+        )
+        zf.writestr("META-INF/manifest.xml", manifest_xml, compress_type=zipfile.ZIP_DEFLATED)
+        zf.writestr("content.xml", content_xml, compress_type=zipfile.ZIP_DEFLATED)
+
+
+def count_hwpx_paragraphs(hwpx_path: str) -> int:
+    try:
+        with zipfile.ZipFile(hwpx_path, "r") as zf:
+            xml_bytes = zf.read("Contents/section0.xml")
+        root = ET.fromstring(xml_bytes)
+        return sum(1 for child in root if child.tag == "p" or child.tag.endswith("}p"))
+    except (zipfile.BadZipFile, KeyError, ET.ParseError, OSError) as exc:
+        fail_refusal("corrupt", f"failed to inspect scaffolded hwpx section0.xml: {exc}")
+        return 0
+
+
+def handle_export(fmt: str, payload: bytes) -> None:
+    ext = EXPORT_EXT.get(fmt)
+    if ext is None:
+        sys.stderr.write(f"unknown export format: {fmt}\n")
+        sys.exit(1)
+    if len(payload) == 0:
+        fail_refusal("empty_document", "export input tar is empty")
+    out_name = "export" + ext
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="masc-export-") as workdir:
+        files = extract_export_input_tar(payload, workdir)
+        out_path = os.path.join(workdir, out_name)
+
+        if fmt == "docx":
+            md_path = files.get("document.md")
+            if md_path is None:
+                fail_refusal("corrupt", "docx export tar missing document.md")
+            run_cmd(
+                [
+                    "pandoc",
+                    "--from=gfm",
+                    "--resource-path=" + workdir,
+                    "-o",
+                    out_path,
+                    md_path,
+                ],
+                cwd=workdir,
+            )
+        elif fmt == "pptx":
+            md_path = files.get("document.md")
+            if md_path is None:
+                fail_refusal("corrupt", "pptx export tar missing document.md")
+            run_cmd(
+                [
+                    "pandoc",
+                    "--from=gfm",
+                    "--slide-level=1",
+                    "--resource-path=" + workdir,
+                    "-o",
+                    out_path,
+                    md_path,
+                ],
+                cwd=workdir,
+            )
+        elif fmt == "pdf":
+            md_path = files.get("document.md")
+            if md_path is None:
+                fail_refusal("corrupt", "pdf export tar missing document.md")
+            tmp_docx = os.path.join(workdir, "intermediate.docx")
+            run_cmd(
+                [
+                    "pandoc",
+                    "--from=gfm",
+                    "--resource-path=" + workdir,
+                    "-o",
+                    tmp_docx,
+                    md_path,
+                ],
+                cwd=workdir,
+            )
+            pdf_out = os.path.join(workdir, "pdf-out")
+            profile_dir = os.path.join(workdir, "lo-profile")
+            os.makedirs(pdf_out, exist_ok=True)
+            os.makedirs(profile_dir, exist_ok=True)
+            soffice_convert(tmp_docx, "pdf", pdf_out, profile_dir)
+            out_path = os.path.join(pdf_out, "intermediate.pdf")
+        elif fmt == "xlsx":
+            tables_path = files.get("tables.json")
+            if tables_path is None:
+                fail_refusal("corrupt", "xlsx export tar missing tables.json")
+            try:
+                with open(tables_path, "r", encoding="utf-8") as fh:
+                    tables = json.load(fh)
+            except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+                fail_refusal("corrupt", f"invalid tables.json: {exc}")
+            if not isinstance(tables, list) or len(tables) == 0:
+                fail_refusal("empty_document", "xlsx export requires at least one table")
+            ods_path = os.path.join(workdir, "tables.ods")
+            build_ods_from_tables(tables, ods_path)
+            xlsx_out = os.path.join(workdir, "xlsx-out")
+            profile_dir = os.path.join(workdir, "lo-profile")
+            os.makedirs(xlsx_out, exist_ok=True)
+            os.makedirs(profile_dir, exist_ok=True)
+            soffice_convert(ods_path, "xlsx", xlsx_out, profile_dir)
+            out_path = os.path.join(xlsx_out, "tables.xlsx")
+        elif fmt == "hwpx":
+            spec_path = files.get("hwpx.json")
+            if spec_path is None:
+                fail_refusal("corrupt", "hwpx export tar missing hwpx.json")
+            try:
+                with open(spec_path, "r", encoding="utf-8") as fh:
+                    spec = json.load(fh)
+            except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
+                fail_refusal("corrupt", f"invalid hwpx.json: {exc}")
+            scaffold = spec.get("scaffold") if isinstance(spec, dict) else None
+            pictures = spec.get("pictures", []) if isinstance(spec, dict) else []
+            if not isinstance(scaffold, dict):
+                fail_refusal("corrupt", "hwpx.json missing scaffold object")
+            scaffold_path = os.path.join(workdir, "scaffold.json")
+            with open(scaffold_path, "w", encoding="utf-8") as fh:
+                json.dump(scaffold, fh, ensure_ascii=False)
+            cur_hwpx = os.path.join(workdir, "step-0.hwpx")
+            run_cmd(["rhwp", "scaffold", scaffold_path, "-o", cur_hwpx, "--json"], cwd=workdir)
+            title_offset = 1 if scaffold.get("title") else 0
+            para_count = count_hwpx_paragraphs(cur_hwpx)
+            for idx, pic in enumerate(pictures, start=1):
+                rel = pic.get("path") if isinstance(pic, dict) else None
+                block_idx = pic.get("block_index") if isinstance(pic, dict) else None
+                if not isinstance(rel, str) or rel not in files or not isinstance(block_idx, int):
+                    fail_refusal("corrupt", "invalid picture descriptor in hwpx.json")
+                para_idx = block_idx + title_offset
+                if para_idx < 0 or para_idx >= para_count:
+                    fail_refusal(
+                        "corrupt",
+                        f"hwpx picture paragraph index {para_idx} out of range (0..{para_count - 1})",
+                    )
+                next_hwpx = os.path.join(workdir, f"step-{idx}.hwpx")
+                run_cmd(
+                    [
+                        "rhwp",
+                        "edit",
+                        "insert-picture",
+                        cur_hwpx,
+                        "--image",
+                        files[rel],
+                        "--section",
+                        "0",
+                        "--para",
+                        str(para_idx),
+                        "--offset",
+                        "0",
+                        "-o",
+                        next_hwpx,
+                        "--json",
+                    ],
+                    cwd=workdir,
+                )
+                cur_hwpx = next_hwpx
+            out_path = cur_hwpx
+
+        out_bytes = read_expected_file(out_path, out_name)
+        if len(out_bytes) == 0:
+            fail_refusal("empty_document", f"exported {fmt} output is empty")
+        manifest = {
+            "format": fmt,
+            "filename": out_name,
+            "bytes": len(out_bytes),
+        }
+        emit_tar([
+            ("manifest.json", json.dumps(manifest).encode("utf-8")),
+            (out_name, out_bytes),
+        ])
+
+
 def main() -> None:
     if len(sys.argv) < 3:
-        sys.stderr.write("usage: worker.py <render <fmt> | page <n> | pdf <fmt>>\n")
+        sys.stderr.write("usage: worker.py <render <fmt> | page <n> | pdf <fmt> | export <fmt>>\n")
         sys.exit(1)
     op = sys.argv[1]
     arg = sys.argv[2]
@@ -465,6 +742,8 @@ def main() -> None:
         handle_page(arg, payload)
     elif op == "pdf":
         handle_pdf(arg, payload)
+    elif op == "export":
+        handle_export(arg, payload)
     else:
         sys.stderr.write(f"unknown operation: {op}\n")
         sys.exit(1)

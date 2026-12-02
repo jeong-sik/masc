@@ -930,6 +930,43 @@ let test_the_account_server_reads_this_installation () =
     "the chosen post"
     true
     (contains (answer "the post" (post installation.chosen_post_id)) chosen_marker);
+  let add_comment post_id content =
+    match
+      Board_dispatch.add_comment ~reader:Masc_board_handlers.Board_access.Operator
+        ~post_id ~author:"alice" ~content ()
+    with
+    | Ok comment -> Board.Comment_id.to_string comment.id
+    | Error error -> fail (Board.show_board_error error)
+  in
+  let first_comment = add_comment installation.chosen_post_id "First comment" in
+  let cited_comment = add_comment installation.chosen_post_id "Cited comment" in
+  let unshared_comment = add_comment installation.other_post_id "Unshared comment" in
+  let focused_answer comment_id =
+    let query = function
+      | "comment_limit" -> Some "1"
+      | "comment_focus" -> Some comment_id
+      | _ -> None
+    in
+    let request =
+      match Shared_source.board_post ~query ~post_id:installation.chosen_post_id with
+      | Some request -> request
+      | None -> fail "the chosen post was refused"
+    in
+    Yojson.Safe.from_string (answer "the focused post" request)
+  in
+  let comment_ids field json =
+    let open Yojson.Safe.Util in
+    member field json |> to_list |> List.map (fun row -> member "id" row |> to_string)
+  in
+  let focused = focused_answer cited_comment in
+  check (list string) "numeric page is unchanged" [ first_comment ] (comment_ids "comments" focused);
+  check (list string) "cited comment outside page survives relay" [ cited_comment ]
+    (comment_ids "comment_context" focused);
+  check int "focus does not advance the numeric cursor" 1
+    (let open Yojson.Safe.Util in
+     member "comment_page" focused |> member "next_offset" |> to_int);
+  check (list string) "focus cannot include another post's comment" []
+    (comment_ids "comment_context" (focused_answer unshared_comment));
   check
     bool
     "a post that was not chosen is no record"

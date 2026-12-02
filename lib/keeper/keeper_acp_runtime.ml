@@ -2878,6 +2878,7 @@ let run_without_lifecycle
     Host.dynamic_tools
       ~result_scope:(Some result_scope)
       ~base_path
+      ~arrived_stimuli:(Host.arrived_stimuli_of_input_source input_source)
       ~content_transport:Runtime_official_client_tool.Mcp
       ~accepts_image_input
       ~tool_approval:None

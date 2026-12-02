@@ -2319,7 +2319,18 @@ let dynamic_tool_of_agent_core ?base_path ~content_transport ~accepts_image_inpu
   }
 ;;
 
-let dynamic_tools ~result_scope ?base_path ?read_arrived ~content_transport ~accepts_image_input ~tool_approval ~runtime_label
+type arrived_stimuli_source =
+  | Arrived_stimuli_disabled
+  | Arrived_stimuli_from_workspace
+  | Arrived_stimuli_reader of
+      (unit -> (Keeper_event_queue_state.pending_selection list, string) result)
+
+let arrived_stimuli_of_input_source = function
+  | Keeper_request_source.Completion_review -> Arrived_stimuli_disabled
+  | Keeper_request_source.Keeper_history _ -> Arrived_stimuli_from_workspace
+;;
+
+let dynamic_tools ~result_scope ?base_path ~arrived_stimuli ~content_transport ~accepts_image_input ~tool_approval ~runtime_label
     ~keeper_name ~turn_count ~tools ~loading_plan
     ~hooks ~event_bus ~context_injector ~context ~terminal_effect_state
     ~terminal_error ~pre_tool_rejects
@@ -2347,9 +2358,11 @@ let dynamic_tools ~result_scope ?base_path ?read_arrived ~content_transport ~acc
         |> Result.map_error (config_error ~field:"tool_result_producer") in
     let next_dynamic_invocation_index = Atomic.make 0 in
     let arrival =
-      match read_arrived, base_path with
-      | Some read, _ -> Some (arrival_source ~keeper_name ~base_path ~read)
-      | None, Some base_path ->
+      match arrived_stimuli, base_path with
+      | Arrived_stimuli_disabled, (Some _ | None) -> None
+      | Arrived_stimuli_reader read, (Some _ | None) ->
+        Some (arrival_source ~keeper_name ~base_path ~read)
+      | Arrived_stimuli_from_workspace, Some base_path ->
         (* The workspace config is resolved inside the reader call: a failure
            there is one unlisted round, handled where [with_arrived_rows]
            handles every other reader failure. *)
@@ -2362,7 +2375,7 @@ let dynamic_tools ~result_scope ?base_path ?read_arrived ~content_transport ~acc
                  ~config:(Workspace.default_config base_path)
                  ~keeper_name
                  ()))
-      | None, None -> None
+      | Arrived_stimuli_from_workspace, None -> None
     in
     Ok
       (List.map

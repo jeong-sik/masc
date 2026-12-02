@@ -83,11 +83,11 @@ let arrive ~base_path =
     (List.fold_left Keeper_event_queue.enqueue Keeper_event_queue.empty rows);
   List.length rows
 
-let project ~result_scope ~base_path =
+let project ~arrived_stimuli ~result_scope ~base_path =
   let tool = Agent_core.Tool.create ~name:"CompleteEffect" ~description:"Complete an effect once"
       ~parameters:[]
       (fun _ -> Ok {Agent_core.Types.content=tool_text;content_blocks=None;_meta=None}) in
-  match Host.dynamic_tools ~result_scope:(Some result_scope) ~base_path
+  match Host.dynamic_tools ~result_scope:(Some result_scope) ~base_path ~arrived_stimuli
     ~content_transport:Runtime_official_client_tool.Mcp
     ~accepts_image_input:true ~tool_approval:None ~runtime_label:"arrived-preview-fixture"
     ~keeper_name ~turn_count:7 ~tools:[tool] ~loading_plan:Host.All_on_demand
@@ -109,7 +109,7 @@ let test_a_tool_result_lists_only_the_rows_the_keeper_can_read () =
   get (Keeper_meta_store.replace_snapshot config (register_keeper ~base_path));
   declare_reader_aliases ~base_path [];
   Eio.Switch.run @@ fun result_scope ->
-  let tool = project ~result_scope ~base_path in
+  let tool = project ~arrived_stimuli:Host.Arrived_stimuli_from_workspace ~result_scope ~base_path in
   let queued = arrive ~base_path in
   let as_outsider = tool.call ~call_id:"as-outsider" (`Assoc []) in
   check bool "the tool's own text comes first" true
@@ -138,11 +138,74 @@ let test_without_readership_metadata_a_tool_result_lists_nothing () =
   with_workspace @@ fun ~base_path ~config:_ ->
   ignore (register_keeper ~base_path : Keeper_meta_contract.keeper_meta);
   Eio.Switch.run @@ fun result_scope ->
-  let tool = project ~result_scope ~base_path in
+  let tool = project ~arrived_stimuli:Host.Arrived_stimuli_from_workspace ~result_scope ~base_path in
   ignore (arrive ~base_path : int);
   let result = tool.call ~call_id:"no-metadata" (`Assoc []) in
   check string "readership cannot be judged, so the result goes out as it was" tool_text
     result.content
+
+let latest_ring_seq () =
+  match Log.Ring.recent ~limit:1 () with
+  | entry :: _ -> entry.Log.Ring.seq
+  | [] -> -1
+
+let test_completion_review_disables_arrived_stimuli () =
+  let source_is_disabled =
+    match Host.arrived_stimuli_of_input_source Keeper_request_source.Completion_review with
+    | Host.Arrived_stimuli_disabled -> true
+    | Host.Arrived_stimuli_from_workspace | Host.Arrived_stimuli_reader _ -> false
+  in
+  let history_uses_workspace =
+    match
+      Host.arrived_stimuli_of_input_source
+        (Keeper_request_source.Keeper_history { trace_id = "trace-preview" })
+    with
+    | Host.Arrived_stimuli_from_workspace -> true
+    | Host.Arrived_stimuli_disabled | Host.Arrived_stimuli_reader _ -> false
+  in
+  check bool "Completion_review disables arrived stimuli" true source_is_disabled;
+  check bool "Keeper_history reads arrived stimuli from workspace" true history_uses_workspace;
+  (* Sub-case 1: without readership metadata (the Completion_review scratch-dir
+     shape), arrived-stimuli projection must not attempt a workspace read or
+     emit an unavailable warning. *)
+  Fun.protect
+    ~finally:(fun () -> Log.set_level Log.Info)
+    (fun () ->
+      Log.set_level Log.Warn;
+      with_workspace @@ fun ~base_path ~config:_ ->
+      ignore (register_keeper ~base_path : Keeper_meta_contract.keeper_meta);
+      Eio.Switch.run @@ fun result_scope ->
+      let tool =
+        project
+          ~arrived_stimuli:(Host.arrived_stimuli_of_input_source Keeper_request_source.Completion_review)
+          ~result_scope
+          ~base_path
+      in
+      ignore (arrive ~base_path : int);
+      let since_seq = latest_ring_seq () in
+      let result = tool.call ~call_id:"completion-review-no-meta" (`Assoc []) in
+      check string "Completion_review without metadata returns bare tool result" tool_text
+        result.content;
+      let entries = Log.Ring.recent ~limit:Log.Ring.capacity ~since_seq () in
+      check bool "no arrived-stimuli warning is logged for Completion_review" false
+        (List.exists
+           (fun (entry : Log.Ring.entry) -> has entry.message "arrived stimuli unavailable")
+           entries));
+  (* Sub-case 2: even when readership metadata and readable arrived rows exist,
+     Completion_review suppresses arrived-stimuli projection entirely. *)
+  with_workspace @@ fun ~base_path ~config ->
+  get (Keeper_meta_store.replace_snapshot config (register_keeper ~base_path));
+  declare_reader_aliases ~base_path [addressed_reader];
+  Eio.Switch.run @@ fun result_scope ->
+  let tool =
+    project
+      ~arrived_stimuli:(Host.arrived_stimuli_of_input_source Keeper_request_source.Completion_review)
+      ~result_scope
+      ~base_path
+  in
+  ignore (arrive ~base_path : int);
+  let result = tool.call ~call_id:"completion-review-with-meta" (`Assoc []) in
+  check string "Completion_review suppresses readable arrived rows" tool_text result.content
 
 let () =
   run "Arrived-row preview follows Board readership"
@@ -150,4 +213,6 @@ let () =
      [ test_case "lists only the rows the Keeper can read" `Quick
          test_a_tool_result_lists_only_the_rows_the_keeper_can_read
      ; test_case "lists nothing without readership metadata" `Quick
-         test_without_readership_metadata_a_tool_result_lists_nothing ]]
+         test_without_readership_metadata_a_tool_result_lists_nothing
+     ; test_case "Completion_review disables arrived-stimuli reads" `Quick
+         test_completion_review_disables_arrived_stimuli ]]

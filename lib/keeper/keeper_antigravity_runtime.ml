@@ -1255,6 +1255,7 @@ let run_without_lifecycle ~on_guidance_prepared ~result_scope ~input_source ~arg
       Host.dynamic_tools
         ~result_scope:(Some result_scope)
         ~base_path
+        ~arrived_stimuli:(Host.arrived_stimuli_of_input_source input_source)
         ~content_transport:Runtime_official_client_tool.Mcp
         ~accepts_image_input
         (* These lanes drive a provider CLI that has no place to show an

@@ -1416,6 +1416,7 @@ let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_sour
     let* (host_dynamic_tools, _) =
       Host.dynamic_tools
         ~result_scope:None
+        ~arrived_stimuli:Host.Arrived_stimuli_disabled
         ~content_transport:Runtime_official_client_tool.Codex
         ~accepts_image_input
         (* These lanes drive a provider CLI that has no place to show an
@@ -1513,6 +1514,7 @@ let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_sour
       Host.dynamic_tools
         ~result_scope:(Some result_scope)
         ~base_path
+        ~arrived_stimuli:(Host.arrived_stimuli_of_input_source input_source)
         ~content_transport:Runtime_official_client_tool.Codex
         ~accepts_image_input
         (* These lanes drive a provider CLI that has no place to show an
@@ -1825,18 +1827,23 @@ let run_without_lifecycle ~on_guidance_prepared ~on_failed_execution ~input_sour
                 response} in
              let* () = Keeper_client_tool_outbox.retain ~base_path ~keeper_name receipt in
              (* The receipt is committed even if notification cannot commit.
-                Startup and the existing maintenance pulse rediscover it. *)
-             (match Keeper_client_tool_outbox_wake.notify ~base_path ~keeper_name with
-              | Ok () -> ()
-              | Error (Keeper_client_tool_outbox_wake.Intake_shutdown_reserved operation_id) ->
-                Log.Keeper.routine ~keeper_name
-                  "retained tool result notification held by shutdown operation=%s"
-                  (Keeper_shutdown_types.Operation_id.to_string operation_id)
-              | Error (Keeper_client_tool_outbox_wake.Notify_failed detail) -> Log.Keeper.warn ~keeper_name
-                  "retained tool result notification deferred: %s" detail
-              | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-              | exception exn -> Log.Keeper.warn ~keeper_name
-                  "retained tool result notification raised: %s" (Printexc.to_string exn));
+                Startup and the existing maintenance pulse rediscover it.
+                Completion_review runs in a disposable scratch workspace with
+                no Keeper heartbeat loop to wake. *)
+             (match input_source with
+              | Keeper_request_source.Completion_review -> ()
+              | Keeper_request_source.Keeper_history _ ->
+                (match Keeper_client_tool_outbox_wake.notify ~base_path ~keeper_name with
+                 | Ok () -> ()
+                 | Error (Keeper_client_tool_outbox_wake.Intake_shutdown_reserved operation_id) ->
+                   Log.Keeper.routine ~keeper_name
+                     "retained tool result notification held by shutdown operation=%s"
+                     (Keeper_shutdown_types.Operation_id.to_string operation_id)
+                 | Error (Keeper_client_tool_outbox_wake.Notify_failed detail) -> Log.Keeper.warn ~keeper_name
+                     "retained tool result notification deferred: %s" detail
+                 | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+                 | exception exn -> Log.Keeper.warn ~keeper_name
+                     "retained tool result notification raised: %s" (Printexc.to_string exn)));
              Ok ())
          ~on_tool_response_confirmed:(fun ~call_id ->
            confirmed_tool_calls := call_id :: !confirmed_tool_calls)

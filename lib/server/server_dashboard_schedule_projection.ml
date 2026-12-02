@@ -1088,6 +1088,14 @@ let schedule_live_supported_non_terminal_evidence_json schedules =
     ]
 ;;
 
+let selected_schedule_instances schedules =
+  List.fold_left
+    (fun acc (request : Schedule_domain.schedule_request) ->
+       Occurrence_map.add (request.schedule_id, request.schedule_instance_id) () acc)
+    Occurrence_map.empty
+    schedules
+;;
+
 (* Retained wake outcomes across the selected schedules. [counts] describes
    definitions: a schedule that is Scheduled today says nothing about the 27
    attempts that failed behind it the day before, and the fleet page carried
@@ -1099,21 +1107,15 @@ let schedule_live_supported_non_terminal_evidence_json schedules =
    [active_with_failed_newest_wake] is the actionable one -- a live
    definition whose latest attempt did not land. *)
 let schedule_wake_counts_json
+      ~selected_instances
       (schedules : Schedule_domain.schedule_request list)
       (state : Schedule_store.state)
   =
-  let selected =
-    List.fold_left
-      (fun acc (request : Schedule_domain.schedule_request) ->
-         Occurrence_map.add (request.schedule_id, request.schedule_instance_id) () acc)
-      Occurrence_map.empty
-      schedules
-  in
   let retained, running, succeeded, failed =
     List.fold_left
       (fun (retained, running, succeeded, failed)
         (wake : Schedule_domain.wake_record) ->
-         if Occurrence_map.mem (wake.schedule_id, wake.schedule_instance_id) selected
+         if Occurrence_map.mem (wake.schedule_id, wake.schedule_instance_id) selected_instances
          then (
            match wake.status with
            | Schedule_domain.Wake_running ->
@@ -1361,23 +1363,16 @@ let scheduled_automation_dashboard_page_json
   (* A narrowed page keeps only the signals of the schedules it selected.
      Fleet-wide signal rows on a one-Keeper page read as that Keeper's, and on
      an active-only page the signal of a schedule that has ended reads as a
-     live one's. The store read below is the only place that knows which
-     schedule ids were selected, so the filter is applied there and this is the
-     unnarrowed default. *)
-  let signal_rows_for schedules =
+     live one's. A replaced instance may still have signals in the store. *)
+  let signal_rows_for selected_instances =
     if not narrowed
     then all_signal_rows
     else
-      let selected_ids =
-        List.fold_left
-          (fun acc (request : Schedule_domain.schedule_request) ->
-             String_set.add request.schedule_id acc)
-          String_set.empty
-          schedules
-      in
       List.filter
         (fun (signal : Schedule_runner.wake_signal) ->
-           String_set.mem signal.schedule_id selected_ids)
+           Occurrence_map.mem
+             (signal.schedule_id, signal.schedule_instance_id)
+             selected_instances)
         all_signal_rows
   in
   let base_fields_for signal_rows =
@@ -1406,7 +1401,7 @@ let scheduled_automation_dashboard_page_json
       "schedule store read failed: " ^ Schedule_store.read_error_to_string err
     in
     `Assoc
-      (base_fields_for (signal_rows_for [])
+      (base_fields_for (signal_rows_for Occurrence_map.empty)
        @ [ "status", `String "unknown"
          ; "schedule_store_known", `Bool false
          ; "schedule_store_read_error", `String read_error
@@ -1431,6 +1426,7 @@ let scheduled_automation_dashboard_page_json
          ])
   | Ok state ->
     let schedules = List.filter selects state.schedules in
+    let selected_instances = selected_schedule_instances schedules in
     let keeper_targets =
       match payload_target with
       | Some _ -> `Null
@@ -1483,7 +1479,7 @@ let scheduled_automation_dashboard_page_json
         request_rows
     in
     `Assoc
-      (base_fields_for (signal_rows_for schedules)
+      (base_fields_for (signal_rows_for selected_instances)
        @ [ "status", `String "ok"
          ; "schedule_store_known", `Bool true
          ; "schedule_store_read_error", `Null
@@ -1494,7 +1490,7 @@ let scheduled_automation_dashboard_page_json
          ; "page_cursor", (match cursor with None -> `Null | Some value -> `String value)
          ; "next_cursor", (match next_cursor with None -> `Null | Some value -> `String value)
          ; "counts", schedule_counts_json schedules
-         ; "wake_counts", schedule_wake_counts_json schedules state
+         ; "wake_counts", schedule_wake_counts_json ~selected_instances schedules state
          ; "payload_support", payload_support
          ; ( "live_supported_non_terminal_evidence"
            , schedule_live_supported_non_terminal_evidence_json schedules )

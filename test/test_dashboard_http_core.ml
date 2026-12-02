@@ -2178,8 +2178,14 @@ let test_schedule_page_counts_retained_wakes () =
   insert ~schedule_id:"sched-wakes-retried" ~keeper:"alpha";
   insert ~schedule_id:"sched-wakes-accepted" ~keeper:"beta";
   insert ~schedule_id:"sched-wakes-never" ~keeper:"beta";
-  store_ok "refresh" (Schedule_store.refresh_due config ~now:201.0
-    ~retention_days:Schedule_store.terminal_schedule_retention_days);
+  let tick =
+    match Schedule_runner.tick ~pending_settlements:[] config ~now:201.0
+      ~retention_days:Schedule_store.terminal_schedule_retention_days with
+    | Ok tick -> tick
+    | Error error -> fail (Schedule_runner.tick_failure_to_string error)
+  in
+  check int "the runner recorded the signals before retargeting" 3
+    (List.length tick.emitted);
   (* alpha: the attempt failed retryably, so the definition is still live
      (Due) and its newest wake is Failed. *)
   let start schedule_id =
@@ -2260,12 +2266,29 @@ let test_schedule_page_counts_retained_wakes () =
   let retargeted =
     Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
       ~payload_target:"keeper:beta" config
-    |> member "wake_counts"
   in
+  let retargeted_counts = retargeted |> member "wake_counts" in
   check int "retargeting keeps beta's own recorded success" 1
-    (retargeted |> member "succeeded" |> to_int);
+    (retargeted_counts |> member "succeeded" |> to_int);
   check int "a replaced instance's failure is not assigned to the new Keeper" 0
-    (retargeted |> member "failed" |> to_int)
+    (retargeted_counts |> member "failed" |> to_int);
+  let signal_ids page =
+    page |> member "signals" |> to_list
+    |> List.map (fun signal -> signal |> member "schedule_id" |> to_string)
+    |> List.sort String.compare
+  in
+  check (list string) "the new Keeper only sees its own signals"
+    [ "sched-wakes-accepted"; "sched-wakes-never" ] (signal_ids retargeted);
+  let active =
+    Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
+      ~active_only:true config
+  in
+  check (list string) "the active page drops signals from ended and replaced instances"
+    [ "sched-wakes-never" ] (signal_ids active);
+  let fleet = Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config in
+  check (list string) "the fleet keeps every retained signal"
+    [ "sched-wakes-accepted"; "sched-wakes-never"; "sched-wakes-retried" ]
+    (signal_ids fleet)
 
 
 (* The window selects which rows the scan covers, so two windows must not share

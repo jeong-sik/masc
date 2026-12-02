@@ -42,38 +42,15 @@ type read =
   | Read of Yojson.Safe.t
   | Timed_out of string
 
-let compact_keeper_runtime_trust_observation_inner ~profile_snapshot ~config ~meta =
-  let observation =
-    match profile_snapshot with
-    | Some profile_snapshot ->
-      Keeper_runtime_trust_snapshot.summary_observation_with_profile_snapshot
-        ~profile_snapshot
-        ~config
-        ~meta
-    | None -> Keeper_runtime_trust_snapshot.summary_observation ~config ~meta
-  in
+let compact_observation (observation : Dashboard_projection_read.observation) =
   {observation with json = project_compact_runtime_trust observation.json}
 ;;
 
 let compact_keeper_runtime_trust_observation ~config ~meta =
-  compact_keeper_runtime_trust_observation_inner ~profile_snapshot:None ~config ~meta
+  Keeper_runtime_trust_snapshot.summary_observation ~config ~meta |> compact_observation
 ;;
 
-let read_compact_keeper_runtime_trust_inner
-      ~profile_snapshot
-      ~read_policy
-      ~(config : Workspace.config)
-      ~(meta : Keeper_meta_contract.keeper_meta)
-  =
-  let read () =
-    match profile_snapshot with
-    | Some profile_snapshot ->
-      Keeper_runtime_trust_snapshot.summary_json_with_profile_snapshot
-        ~profile_snapshot
-        ~config
-        ~meta
-    | None -> Keeper_runtime_trust_snapshot.summary_json ~config ~meta
-  in
+let read_compact ~read_policy ~config ~meta read =
   let runtime_trust =
     match read_policy with
     | Dashboard_projection_read.Current -> read ()
@@ -97,17 +74,16 @@ let read_compact_keeper_runtime_trust_inner
 ;;
 
 let read_compact_keeper_runtime_trust ~read_policy ~config ~meta =
-  read_compact_keeper_runtime_trust_inner ~profile_snapshot:None ~read_policy ~config ~meta
+  read_compact ~read_policy ~config ~meta (fun () ->
+    Keeper_runtime_trust_snapshot.summary_json ~config ~meta)
 ;;
 
-let keeper_runtime_trust_observation_inner ~profile_snapshot ~read_policy ~config ~meta =
+let observe_row ~observe ~read_policy ~config ~meta =
   try
     match read_policy with
-    | Dashboard_projection_read.Current ->
-      compact_keeper_runtime_trust_observation_inner ~profile_snapshot ~config ~meta
+    | Dashboard_projection_read.Current -> compact_observation (observe ~meta)
     | Reuse ->
-      (match
-         read_compact_keeper_runtime_trust_inner ~profile_snapshot ~read_policy ~config ~meta
+      (match read_compact ~read_policy ~config ~meta (fun () -> (observe ~meta).json)
        with
        | Read json ->
          { Dashboard_projection_read.json
@@ -134,13 +110,17 @@ let keeper_runtime_trust_observation_inner ~profile_snapshot ~read_policy ~confi
 ;;
 
 let keeper_runtime_trust_observation ~read_policy ~config ~meta =
-  keeper_runtime_trust_observation_inner ~profile_snapshot:None ~read_policy ~config ~meta
+  observe_row ~observe:(Keeper_runtime_trust_snapshot.summary_observation ~config)
+    ~read_policy ~config ~meta
 ;;
 
-let keeper_runtime_trust_observation_with_profile_snapshot ~profile_snapshot ~read_policy ~config ~meta =
-  keeper_runtime_trust_observation_inner
-    ~profile_snapshot:(Some profile_snapshot)
-    ~read_policy
-    ~config
-    ~meta
+let fleet_reader ~profile_snapshot ~read_policy ~config =
+  let observe = match read_policy with
+    | Dashboard_projection_read.Current ->
+      Keeper_runtime_trust_snapshot.fleet_summary_reader ~profile_snapshot ~config
+    | Reuse ->
+      Keeper_runtime_trust_snapshot.summary_observation_with_profile_snapshot
+        ~profile_snapshot ~config
+  in
+  observe_row ~observe ~read_policy ~config
 ;;

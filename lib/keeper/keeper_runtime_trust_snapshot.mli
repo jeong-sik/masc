@@ -27,6 +27,14 @@ val summary_observation_with_profile_snapshot :
     files from disk. Precondition: [profile_snapshot] was read from
     [config.base_path]. *)
 
+val fleet_summary_reader :
+  profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
+  config:Workspace.config -> (meta:Keeper_meta_contract.keeper_meta ->
+    Dashboard_projection_read.observation)
+(** A reader for one current fleet projection. The first row captures the
+    approval audit index and the other rows select their own latest event
+    from it. Each new projection observes the store again. *)
+
 val latest_decision_result :
   config:Workspace.config -> keeper_name:string ->
   (Yojson.Safe.t option, Keeper_memory_recall_exn_class.t) result

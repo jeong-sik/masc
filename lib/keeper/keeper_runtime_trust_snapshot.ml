@@ -699,13 +699,12 @@ let collect_raw_observations_with_pending_reader
     ~(read_pending :
        base_path:string ->
        (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result)
-    ~approval_audit_limit ~(config : Workspace.config) ~(meta : keeper_meta) =
+    ~read_approval_audit ~(config : Workspace.config) ~(meta : keeper_meta) =
   let latest_decision = latest_decision_json ~config ~keeper_name:meta.name in
   let latest_tool_call = latest_tool_call_json ~keeper_name:meta.name in
   let latest_receipt = latest_receipt_json ~config ~keeper_name:meta.name in
   let recent_approval_audit_rows =
-    Keeper_approval.Audit.read_recent ~base_path:config.base_path
-      ~keeper_name:meta.name ~n:approval_audit_limit ()
+    read_approval_audit meta.name
     |> approval_audit_rows_or_fail
   in
   let latest_approval_audit =
@@ -740,11 +739,11 @@ let collect_raw_observations_with_pending_reader
   , recent_approval_audit_rows )
 ;;
 
-let collect_summary_raw ~(config : Workspace.config) ~(meta : keeper_meta) =
+let collect_summary_raw ~read_approval_audit ~(config : Workspace.config) ~(meta : keeper_meta) =
   collect_raw_observations_with_pending_reader
     ~read_pending:
       Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-    ~approval_audit_limit:1 ~config ~meta
+    ~read_approval_audit ~config ~meta
   |> fst
 ;;
 
@@ -826,9 +825,9 @@ let effective_meta_for_trust
      | Error _ -> meta)
 ;;
 
-let summary_observation_inner ~profile_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) =
+let summary_observation_inner ~read_approval_audit ~profile_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) =
   let meta = effective_meta_for_trust ~profile_snapshot ~config meta in
-  let raw = collect_summary_raw ~config ~meta in
+  let raw = collect_summary_raw ~read_approval_audit ~config ~meta in
   let completeness = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
     | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
@@ -836,12 +835,25 @@ let summary_observation_inner ~profile_snapshot ~(config : Workspace.config) ~(m
    next_deadline_unix = None; completeness}
 ;;
 
+let read_approval_audit (config : Workspace.config) ~n keeper_name =
+  Keeper_approval.Audit.read_recent ~base_path:config.base_path ~keeper_name ~n ()
+;;
+
 let summary_observation ~config ~meta =
-  summary_observation_inner ~profile_snapshot:None ~config ~meta
+  summary_observation_inner ~read_approval_audit:(read_approval_audit config ~n:1)
+    ~profile_snapshot:None ~config ~meta
 ;;
 
 let summary_observation_with_profile_snapshot ~profile_snapshot ~config ~meta =
-  summary_observation_inner ~profile_snapshot:(Some profile_snapshot) ~config ~meta
+  summary_observation_inner ~read_approval_audit:(read_approval_audit config ~n:1)
+    ~profile_snapshot:(Some profile_snapshot) ~config ~meta
+;;
+
+let fleet_summary_reader ~profile_snapshot ~(config : Workspace.config) =
+  let audit = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
+    Keeper_approval.Audit.latest_rows_by_keeper ~base_path:config.base_path) in
+  summary_observation_inner ~read_approval_audit:(fun name -> (Eio.Lazy.force audit) name)
+    ~profile_snapshot:(Some profile_snapshot) ~config
 ;;
 
 let summary_json ~config ~meta = (summary_observation ~config ~meta).json
@@ -954,7 +966,7 @@ let collect_raw_snapshot_with_pending_reader
   in
   let observations, recent_approval_audit_rows =
     collect_raw_observations_with_pending_reader ~read_pending
-      ~approval_audit_limit:8 ~config ~meta
+      ~read_approval_audit:(read_approval_audit config ~n:8) ~config ~meta
   in
   { observations
   ; registry_entry

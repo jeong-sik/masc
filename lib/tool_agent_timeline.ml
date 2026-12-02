@@ -62,7 +62,7 @@ type timeline_event = {
   detail : Yojson.Safe.t;
 }
 
-let dashboard_surface = "/api/v1/agent-timeline"
+let dashboard_surface = "masc_agent_timeline"
 let dashboard_source = "agent_timeline_read_model"
 let turn_completed_tag = Activity_event_kind.to_string (Keeper_turn Completed)
 

@@ -76,7 +76,7 @@ let percentile_sorted_float (sorted : float array) (p : float) : float =
     let frac = rank -. Float.of_int lo in
     sorted.(lo) *. (1.0 -. frac) +. sorted.(hi) *. frac
 
-let keeper_decisions_dashboard_surface = "/api/v1/dashboard/keeper-decisions"
+let keeper_decisions_dashboard_surface = "keeper_decisions"
 
 let k2_feed_limit limit = max 1 (min 200 limit)
 

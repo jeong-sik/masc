@@ -49,6 +49,7 @@ val latest_receipt_ts_of_keeper_rows :
 val nonempty_string_opt : string -> string option
 val percentile_sorted_float : float array -> float -> float
 val keeper_decisions_dashboard_surface : string
+(** Surface identifier for the keeper-decisions read model. *)
 
 (** {1 K2 decisions feed helpers} *)
 

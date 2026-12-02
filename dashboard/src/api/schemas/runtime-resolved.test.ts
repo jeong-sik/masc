@@ -171,6 +171,8 @@ describe('runtime-resolved schema', () => {
     { unit: 'credit_balance', currency: 'USD', total: 100.5, remaining: 74.75 },
     { unit: 'credit_balance', currency: 'CNY', total: null, remaining: 0 },
     { unit: 'credit_unlimited' },
+    { unit: 'credit_overage', in_use: true },
+    { unit: 'credit_overage', in_use: false },
     { unit: 'credit_retracted' },
   ])('retains a reported Credit balance without inventing usage: %j', (utilization) => {
     const parsed = parseRuntimeResolvedResponse({ ...responseWith(validRuntime),
@@ -217,10 +219,19 @@ describe('runtime-resolved schema', () => {
       .toThrow(RuntimeResolvedSchemaDriftError)
   })
 
-  it('keeps the usage scope join key', () => {
-    const parsed = parseRuntimeResolvedResponse({ ...responseWith(validRuntime),
-      provider_usage_windows: [{ scope: 'account:1', scope_id: 'scope-abc', providers: [], state: 'not_reported_since_start', windows: [] }],
+  it('keeps the usage scope join key and credential_state', () => {
+    const parsed = parseRuntimeResolvedResponse({ ...responseWith({ ...validRuntime, credential_state: 'configured' }),
+      provider_usage_windows: [{
+        scope: 'account:1',
+        scope_id: 'scope-abc',
+        credential_state: 'missing',
+        providers: [],
+        state: 'not_reported_since_start',
+        windows: [],
+      }],
     })
+    expect(parsed.runtimes[0]?.credential_state).toBe('configured')
     expect(parsed.provider_usage_windows?.[0]?.scope_id).toBe('scope-abc')
+    expect(parsed.provider_usage_windows?.[0]?.credential_state).toBe('missing')
   })
 })

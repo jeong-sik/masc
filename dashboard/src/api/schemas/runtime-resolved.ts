@@ -78,6 +78,15 @@ const RuntimeCapabilitiesSchema = object({
   image_output: optional(boolean()),
 })
 
+const RuntimeCredentialStateSchema = union([
+  literal('configured'),
+  literal('not_required'),
+  literal('client_managed'),
+  literal('person_scoped'),
+  literal('missing'),
+  literal('unconfigured'),
+])
+
 const RuntimeMediaOverridesSchema = object({
   vision_reader: optional(nullable(string())),
   image_generator: optional(nullable(string())),
@@ -96,6 +105,7 @@ const RuntimeResolutionSchema = object({
   max_output_tokens: nullable(number()),
   is_local: boolean(),
   is_default: boolean(),
+  credential_state: optional(RuntimeCredentialStateSchema),
   quota_rest: nullable(RuntimeQuotaRestSchema),
   capabilities: optional(nullable(RuntimeCapabilitiesSchema)),
   supports_image_input: optional(boolean()),
@@ -161,6 +171,7 @@ const ProviderUsageWindowSchema = object({
     object({ unit: literal('usd'), value: number(), limit: nullable(number()) }),
     object({ unit: literal('credit_balance'), currency: string(), total: nullable(number()), remaining: number() }),
     object({ unit: literal('credit_unlimited') }),
+    object({ unit: literal('credit_overage'), in_use: boolean() }),
     object({ unit: literal('credit_retracted') }),
   ]),
   resets_at: nullable(number()),
@@ -182,6 +193,7 @@ const ProviderUsageScopeSchema = object({
   scope: string(),
   // Join key for provider-usage-history rows; `scope` is a response-local label.
   scope_id: optional(string()),
+  credential_state: optional(RuntimeCredentialStateSchema),
   providers: array(ProviderUsageProviderSchema),
   state: union([literal('reported'), literal('reported_no_windows'), literal('not_reported_since_start')]),
   observed_at: optional(number()),
@@ -222,6 +234,7 @@ const RuntimeResolvedResponseSchema = object({
 })
 
 export type MaxContextSource = InferOutput<typeof MaxContextSourceSchema>
+export type RuntimeCredentialState = InferOutput<typeof RuntimeCredentialStateSchema>
 export type RuntimeCapabilities = InferOutput<typeof RuntimeCapabilitiesSchema>
 export type RuntimeMediaOverrides = InferOutput<typeof RuntimeMediaOverridesSchema>
 export type RuntimeResolution = InferOutput<typeof RuntimeResolutionSchema>

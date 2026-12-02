@@ -3535,7 +3535,10 @@ let fast_deny_top ~now (m : Model.t) =
           , cmds ))
 
 let focus_attention_entry_in_inbox (m : Model.t) (entry : Attention.entry) =
-  let work0 = Work_store.set_tab Nav.Work_inbox m.work in
+  let work0 =
+    m.work |> Work_store.set_tab Nav.Work_inbox
+    |> Work_store.set_inbox_subview Work_store.Inbox_queue
+  in
   let visible_under_filter =
     List.exists
       (fun (e : Attention.entry) -> String.equal e.id entry.id)

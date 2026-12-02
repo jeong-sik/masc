@@ -1172,7 +1172,9 @@ let apply_http_reply ~now (m : Model.t) reply =
     (* A roster change can mean a finished turn, which leaves the Context
        tab's turn records stale; the drawer opens over any view. *)
     let cmds =
-      if
+      if Fleet_store.roster_refresh_required fleet then
+        [Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keepers_roster }]
+      else if
         Nav.equal_workspace next.nav.workspace Nav.Keepers
         && Option.is_none next.nav.inspector
         && Option.is_some fleet.selected_keeper
@@ -2358,10 +2360,9 @@ let apply_http_reply ~now (m : Model.t) reply =
       when not (Fleet_store.current_keeper_row_read ~keeper ~started_at m.fleet) -> (m, [])
   | Msg.Reply_keeper_row { keeper; started_at; result = Ok row; _ } ->
       roster_updated (Fleet_store.observe_keeper_row ~keeper ~started_at row m.fleet)
-  | Msg.Reply_keeper_row { result = Error err; _ } ->
+  | Msg.Reply_keeper_row { started_at; result = Error err; _ } ->
       let next, cmds = err_reply
-        ~fail:(on_fleet (fun (fleet : Fleet_store.t) ->
-          { fleet with keepers = Observed.invalidate fleet.keepers }))
+        ~fail:(on_fleet (Fleet_store.require_roster_read ~since:started_at))
         ~source:Health.Source_client_http ~ko:"키퍼 행 조회" ~en:"Keeper row fetch" err in
       (match err with
        | Msg.Workspace_mismatch _ -> (next, cmds)

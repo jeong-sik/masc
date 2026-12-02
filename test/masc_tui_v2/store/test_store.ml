@@ -3030,7 +3030,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
             } );
         ];
       diagnostics = [];
-      roster_total = None;
+      roster_total = Some 1;
       roster_truncated = false;
     }
   in
@@ -3102,7 +3102,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     Update.step ~now:t1 stale
       (Msg.Http_reply
          { epoch = stale.epoch; reply = Msg.Reply_keeper_row { keeper = k_masc.name; observer_instance_id = "roster-owner"; started_at = t1;
-             result = Ok (Wire_fleet.Listed (k_masc, ssh_extras)) } })
+             result = Ok (Wire_fleet.Listed (k_masc, ssh_extras), extras.candle_summary) } })
   in
   let check_fallback_activity (m : Model.t) expected_calls =
     let snapshot = Option.get (Observed.to_option m.infra.sandboxes) in

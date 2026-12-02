@@ -495,24 +495,30 @@ let invalidate_efficiency_and_runtime_metrics (rt : Runtime_store.t) =
     runtime_metrics = Observed.invalidate rt.runtime_metrics;
   }
 
+(* A second notice queues a trailing GET in the executor. Let the first
+   recovery settle while new notices arrive. *)
+let await_roster ~now fleet =
+  if Fleet_store.roster_refresh_required fleet then fleet
+  else Fleet_store.require_roster_read ~since:now fleet
+
 (* Row notifications do not supersede the observation of the whole roster.
    Bootstrap and reconnect still need its membership and aggregate fields. *)
-let keeper_row_changed ~keeper ~may_end_turn (m : Model.t) =
+let keeper_row_changed ~now ~keeper ~may_end_turn (m : Model.t) =
   let turn_records = Fleet_store.String_map.update keeper (Option.map Observed.invalidate)
       m.fleet.turn_records in
   let fleet = { m.fleet with turn_records } in
   let fleet = if may_end_turn then
       { fleet with turns = Observed.invalidate fleet.turns; turns_background_refresh = false }
     else fleet in
-  let req = match Fleet_store.roster_observer_instance_id fleet with
-    | Some observer_instance_id when
+  let fleet, req = match Fleet_store.roster_observer_instance_id fleet with
+    | Some observer_instance_id when Fleet_store.can_read_roster_member ~keeper fleet &&
         Option.fold ~none:true ~some:(String.equal observer_instance_id)
           m.server_identity.observer_instance_id ->
-        Cmd.Get_keeper_row { keeper; observer_instance_id }
-    | Some _ | None -> Cmd.Get_keepers_roster in
+        fleet, Cmd.Get_keeper_row { keeper; observer_instance_id }
+    | Some _ | None -> await_roster ~now fleet, Cmd.Get_keepers_roster in
   ({ m with fleet }, [get_cmd m.epoch req])
 
-let apply_observation_changed (m : Model.t)
+let apply_observation_changed ~now (m : Model.t)
     (payload : Sse_event.Types.dashboard_observation_changed_payload) =
   let e = m.epoch in
   match payload.topic with
@@ -563,9 +569,9 @@ let apply_observation_changed (m : Model.t)
       ({ m with runtime }, cmds)
   | `Keeper_composite | `Keeper_runtime_trace ->
       (match payload.scope with
-       | `Keeper keeper -> keeper_row_changed ~keeper ~may_end_turn:false m
+       | `Keeper keeper -> keeper_row_changed ~now ~keeper ~may_end_turn:false m
        | `Workspace | `Operation _ | `Artifact _ ->
-           let fleet = Fleet_store.mark_keeper_details_stale m.fleet in
+           let fleet = Fleet_store.mark_keeper_details_stale m.fleet |> await_roster ~now in
            ({ m with fleet }, [ get_cmd e Cmd.Get_keepers_roster ]))
   | `Keeper_turns ->
       let wants_turns =
@@ -885,9 +891,9 @@ let apply_internal_agent_runs_changed (m : Model.t)
   let next = { m with runtime = rt } in
   (next, queue_cmds @ View_fetches.internal_agent_run_fetches next)
 
-let apply_observer_event (m : Model.t) = function
+let apply_observer_event ~now (m : Model.t) = function
   | Wire_observer.Observation_changed payload ->
-      apply_observation_changed m payload
+      apply_observation_changed ~now m payload
   | Wire_observer.Dataset_changed ds -> apply_dataset_invalidation m ds
   | Wire_observer.Agent_core ev -> apply_agent_core m ev
   | Wire_observer.Keeper_heartbeat { keeper; in_turn; at_unix; _ } ->
@@ -1172,9 +1178,9 @@ let apply_observer_event (m : Model.t) = function
         | Wire_fleet.Chunk_ignored ->
             (next, []))
   | Wire_observer.Keeper_roster_changed (Some keeper) ->
-      keeper_row_changed ~keeper ~may_end_turn:true m
+      keeper_row_changed ~now ~keeper ~may_end_turn:true m
   | Wire_observer.Keeper_roster_changed None ->
-      let fleet = Fleet_store.mark_keepers_stale m.fleet in
+      let fleet = Fleet_store.mark_keepers_stale m.fleet |> await_roster ~now in
       ({ m with fleet }, [ get_cmd m.epoch Cmd.Get_keepers_roster ])
   | Wire_observer.Keeper_turn_preview { keeper; update } ->
       let fleet = Fleet_store.observe_turn_preview ~keeper update m.fleet in
@@ -1340,6 +1346,7 @@ let apply_sse_event ~now (m : Model.t) = function
       if hs.needs_cold_resync || instance_changed then
         let fleet = Fleet_store.clear_turn_preview_updates next.fleet in
         let fleet = if instance_changed then Fleet_store.clear_roster_read_order fleet else fleet in
+        let fleet = await_roster ~now fleet in
         let next =
           { next with fleet; infra = Infra_store.forget_log_cursor next.infra }
           |> Model.mark_all_domains_stale
@@ -1375,7 +1382,7 @@ let apply_sse_event ~now (m : Model.t) = function
       let m' = { m with freshness } in
       match delivery.decoded with
       | Wire_observer.Event ev ->
-          let next, cmds = apply_observer_event m' ev in
+          let next, cmds = apply_observer_event ~now m' ev in
           (next, Rbac_policy.filter_cmds next.auth_session cmds)
       | Wire_observer.Undecodable reason ->
           let incidents, _ =

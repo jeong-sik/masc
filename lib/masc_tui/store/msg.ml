@@ -283,7 +283,7 @@ type http_reply =
       keeper : string;
       observer_instance_id : string;
       started_at : Clock.Mono.t;
-      result : (Wire_fleet.named_roster_row, http_error) result;
+      result : (Wire_fleet.named_roster_row * Wire_fleet.candle_observation option, http_error) result;
     }
   | Reply_execution_enrichments of
       (Wire_fleet.execution_keeper_enrichment list

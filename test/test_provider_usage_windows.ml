@@ -1309,6 +1309,12 @@ is-non-interactive = true
 type = "file"
 path = %S
 
+[providers.cred_cli_only]
+protocol = "claude-code"
+command = "/usr/bin/true"
+is-non-interactive = true
+account-home = %S
+
 [models.m_http]
 api-name = "gpt-5"
 max-context = 128000
@@ -1327,6 +1333,7 @@ max-context = 200000
 [ollama.m_local]
 [cred_cli.m_cli]
 [cred_cli_file_ok.m_cli]
+[cred_cli_only.m_cli]
 
 [runtime]
 default = "cred_configured.m_http"
@@ -1335,6 +1342,7 @@ default = "cred_configured.m_http"
              missing_env
              key_file
              key_file
+             (key_file ^ ".claude-home")
          in
          with_temp_file ~suffix:".toml" config (fun path ->
            match Runtime.init_default ~config_path:path with
@@ -1358,8 +1366,14 @@ default = "cred_configured.m_http"
              check string "missing HTTP scope" "missing" (sc_state "cred_missing.m_http");
              check string "file HTTP scope" "configured" (sc_state "cred_file_http.m_http");
              check string "local Ollama scope" "not_required" (sc_state "ollama.m_local");
-             check string "CLI scope" "client_managed" (sc_state "cred_cli.m_cli");
-             check string "CLI file scope" "configured" (sc_state "cred_cli_file_ok.m_cli"))))
+             let shared = runtime_scope_label doc "cred_cli.m_cli" in
+             check string "CLI rows using the same home share a quota scope" shared
+               (runtime_scope_label doc "cred_cli_file_ok.m_cli");
+             check string "one configured runtime makes the shared CLI scope configured"
+               "configured" (sc_state "cred_cli.m_cli");
+             check bool "the managed-only CLI has a separate account home" false
+               (String.equal shared (runtime_scope_label doc "cred_cli_only.m_cli"));
+             check string "standalone CLI scope" "client_managed" (sc_state "cred_cli_only.m_cli"))))
 ;;
 
 (* agy 1.2.11's answer to [agy -p "/usage" --output-format json], taken on

@@ -27,7 +27,7 @@ import * as observer from '../../core/observer'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow } from '../../core/time-window'
-import { resolveRoute } from '../../routes/router'
+import { resetRouterForTests, resolveRoute } from '../../routes/router'
 import {
   KnowledgeWorkspace,
   buildMemoryFlowSeries,
@@ -1239,6 +1239,34 @@ describe('workspaces/knowledge', () => {
     await flushUi()
     expect(reads.at(-1)?.get('comment_offset')).toBe('40')
     expect(visibleReply()).toHaveLength(1)
+  })
+
+  it('requests and shows a cited Board comment outside the first page', async () => {
+    const post = { id: 'source-post', title: 'Source post', body: 'Source', author: 'keeper', post_kind: 'direct' }
+    const comment = { id: 'older-reply', post_id: post.id, parent_id: null, author: 'keeper', content: 'Cited evidence' }
+    const reads: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://local')
+      if (url.pathname === '/api/v1/board') return jsonResponse({ posts: [post] })
+      if (url.pathname === `/api/v1/board/${post.id}`) {
+        const focus = url.searchParams.get('comment_focus')
+        if (focus) reads.push(focus)
+        return jsonResponse({
+          post, comments: [], comment_context: focus === comment.id ? [comment] : [],
+          comment_page: { offset: 0, returned: 0, total: 41, next_offset: 40 },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    resetRouterForTests(`/knowledge/board/${post.id}?comment=${comment.id}`)
+    try {
+      render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await vi.waitFor(() => expect(container.querySelector('.kn-comment')?.textContent).toContain(comment.content))
+      expect(reads).toContain(comment.id)
+    } finally {
+      resetRouterForTests()
+    }
   })
 
   it('BoardTab renders @audience targets, feed truncation/filtered notice, and comment_page load-more pagination', async () => {

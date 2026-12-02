@@ -17,7 +17,7 @@ import {
 
 vi.mock('pele/lazy', () => ({
   renderAsync: vi.fn(async (src: string) => ({
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" style="max-width:100%;height:auto" data-src-len="${src.length}"><text>ok</text></svg>`,
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" style="max-width:100%;height:auto;background:transparent" data-src-len="${src.length}"><text>ok</text></svg>`,
     type: 'flowchart',
   })),
 }))
@@ -123,6 +123,10 @@ describe('MemoryGraphView', () => {
     expect(openTag.match(/\bstyle=/g)).toHaveLength(1)
     expect(openTag).toContain('--pele-fg:')
     expect(openTag).toContain('max-width:100%')
+    const root = new DOMParser().parseFromString(decodedSvg, 'image/svg+xml').documentElement
+    expect(root.localName).toBe('svg')
+    expect(root.namespaceURI).toBe('http://www.w3.org/2000/svg')
+    expect(root.getAttribute('style')).toContain('background:transparent')
 
     // Switch to Formation Tree tab
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-tree"]')!.click()
@@ -285,6 +289,17 @@ describe('MemoryGraphView', () => {
     const worldAfterY = (anchorY - next.pan.y) / next.zoom
     expect(worldAfterX).toBeCloseTo(worldBeforeX, 5)
     expect(worldAfterY).toBeCloseTo(worldBeforeY, 5)
+
+    const fromFit = computeCursorCenteredTransform({
+      curZoom: 0.01,
+      curPan,
+      factor: 1.008,
+      anchorX,
+      anchorY,
+      minZoom: 0.01,
+      maxZoom: 2,
+    })
+    expect(fromFit.zoom).toBeGreaterThan(0.01)
   })
 
   it('supports inline node search with match counting, first-Enter selection on match #1, and stepping across multiple matches', async () => {

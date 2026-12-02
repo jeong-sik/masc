@@ -1,3 +1,4 @@
+import { EQUIPMENT_IDS } from '../src/lib/keeper-portrait.ts'
 import { chromium } from 'playwright'
 import { createHash } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -6,11 +7,7 @@ const fixtureUrl = process.env.KEEPER_ITEMS_FIXTURE_URL
 if (!fixtureUrl) throw new Error('KEEPER_ITEMS_FIXTURE_URL is required')
 const artifactDir = process.env.KEEPER_ITEMS_ARTIFACT_DIR ?? '/tmp'
 await mkdir(artifactDir, { recursive: true })
-const catalog = Object.entries({
-  face: ['glasses', 'shades', 'eye_patch', 'plaster', 'freckles', 'beard'],
-  neck: ['scarf', 'bow_tie', 'medal'], head: ['bow', 'crown', 'beanie'],
-  hand: ['book', 'mug', 'quill'], base: ['dish_gilt', 'dish_silver', 'dish_oak'],
-}).flatMap(([slot, ids]) => ids.map(id => ({ id, slot, price_status: 'unpriced' })))
+const catalog = Object.entries(EQUIPMENT_IDS).flatMap(([slot, ids]) => ids.slice(1).map(id => ({ id, slot, price_status: 'unpriced' })))
 const errors = [], captures = [], executionReads = [], accountReads = []
 let recovered = false
 const browser = await chromium.launch({ headless: true })
@@ -57,7 +54,7 @@ try {
     throw new Error('expected warmup execution refresh to reject with initializing')
   }
   await page.getByText('현재 작업 공간을 확인하는 중…', { exact: true }).waitFor()
-  for (const text of ['0.800 Candle', '미리보기 · beanie', '보유 1 / 18개']) {
+  for (const text of ['0.800 Candle', '미리보기 · beanie', `보유 1 / ${catalog.length}개`]) {
     if (await page.getByText(text, { exact: true }).count()) throw new Error(`warm-up retained ${text}`)
   }
   if (await page.getByRole('alert').count()) throw new Error('warm-up retained old preview failure')
@@ -66,7 +63,7 @@ try {
   await page.evaluate(() => window.updateKeeperItemsFixture('1'.repeat(64)))
   await page.evaluate(() => window.refreshKeeperItemsExecutionFixture())
   await page.getByText('0.600 Candle', { exact: true }).waitFor()
-  await page.getByText('보유 2 / 18개', { exact: true }).waitFor()
+  await page.getByText(`보유 2 / ${catalog.length}개`, { exact: true }).waitFor()
   await page.getByText('현재 착용 모습', { exact: true }).waitFor()
   if (await page.getByText('미리보기 · beanie', { exact: true }).count()) throw new Error('workspace recovery revived old preview')
   if (await page.getByRole('alert').count()) throw new Error('workspace recovery retained old preview failure')

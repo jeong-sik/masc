@@ -5,7 +5,7 @@ import type { DiscordReplyOrigin } from './discord-reply'
  */
 
 import type { AttachmentRef } from '../../api/attachments'
-import type { EQUIPMENT_IDS, KeeperEquipment } from '../../lib/keeper-portrait'
+import type { KeeperEquipment, KeeperPortraitReading, PortraitSlot } from '../../lib/keeper-portrait'
 import type { KeeperChatDeliveryProvenance } from '../../keeper-delivery-provenance'
 import type { TelemetryFreshnessMetadata } from '../../api/dashboard-shared'
 
@@ -235,6 +235,7 @@ export interface KeeperRosterItem {
   readonly directory_issue: string | null
   readonly turns_24h: number | null
   readonly turns_24h_breakdown?: KeeperTurnBreakdown | null
+  readonly candle_account_revision?: string | null
   readonly candle_balance_milli: string | number | null
   readonly portrait_equipment: KeeperEquipment | null
   readonly chat_control_token: string | null
@@ -619,15 +620,14 @@ export type { MemoryRecoveryActPayload as MemoryActPayload } from '../../lib/mem
 
 // ── Portrait & Candle (#36) ───────────────────────────────────────────────
 
-export type PortraitSlot = keyof typeof EQUIPMENT_IDS
+export type { PortraitSlot }
 
 export interface CandleBalanceRow {
   readonly keeper: string
-  readonly balance_milli: number
+  readonly balance_milli: string | null
   readonly decayed_milli: string
   readonly last_event_unix: number | null
   readonly owned_items: readonly string[]
-  readonly equipped: Readonly<Record<PortraitSlot, string | null>>
 }
 
 export interface CandleLedgerEventRow {
@@ -645,30 +645,33 @@ export interface KeeperCandleLedgerData {
   readonly disabled_reason: string | null
   readonly pricing_mode: string
   readonly half_life_hours: number | null
+  readonly balance_error: string | null
   readonly supply: {
     readonly issued_milli: string
     readonly burned_milli: string
     readonly circulating_milli: string
-  }
+  } | null
   readonly balance: CandleBalanceRow | null
   readonly recent_events: readonly CandleLedgerEventRow[]
 }
 
 export interface KeeperCatalogItem {
-  readonly id: string
+  readonly id: KeeperEquipment[PortraitSlot]
   readonly slot: PortraitSlot
   readonly price_status: 'priced' | 'unpriced'
   readonly price_milli: string | null
 }
 
-export interface KeeperItemsData {
-  readonly status: 'off' | 'disabled' | 'ready'
-  readonly reason?: string
-  readonly account_revision: string | null
-  readonly balance_milli: string | null
-  readonly owned_items: readonly string[]
-  readonly catalog: readonly KeeperCatalogItem[]
-}
+export type KeeperItemsData =
+  | { readonly status: 'off'; readonly portrait: KeeperPortraitReading }
+  | { readonly status: 'disabled'; readonly reason: string; readonly portrait: KeeperPortraitReading }
+  | {
+      readonly status: 'ready'
+      readonly equipment: KeeperEquipment
+      readonly balance_milli: string
+      readonly owned_items: readonly string[]
+      readonly catalog: readonly KeeperCatalogItem[]
+    }
 
 // ── Work & Sandbox ────────────────────────────────────────────────────────
 

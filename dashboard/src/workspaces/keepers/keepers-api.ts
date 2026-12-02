@@ -48,13 +48,15 @@ import {
 import { acquireViewStream } from '../../core/view-stream-slot'
 import { isAdminLockedForSession } from '../../routes/router'
 import {
+  formatObserved,
   observedAbsent,
   observedValue,
   resourceCache,
   type FetchReason,
   type Observed,
 } from '../../core/resource-cache'
-import { isKeeperEquipment, type KeeperEquipment } from '../../lib/keeper-portrait'
+import { readCandleAccountRevision } from '../../lib/candle-observation'
+import { isKeeperEquipment, isPortraitItem, isPortraitSlot, readKeeperPortrait, type KeeperEquipment } from '../../lib/keeper-portrait'
 import { recordedToolOutcome } from '../../lib/recorded-tool-outcome'
 
 /**
@@ -157,7 +159,6 @@ import type {
   KeeperWaitingUnavailable,
   MemoryActPayload,
   OrdinaryMemoryBranch,
-  PortraitSlot,
   QueuedChatOperation,
   RawTraceTurnItem,
   RosterMode,
@@ -254,7 +255,7 @@ export function isKeeperPathResting(
 /**
  * Builds the portrait preview URL matching live OCaml server contract:
  * - `preview`: single bare portrait item ID (`Keeper_portrait_item.of_id`, e.g. `?size=256&preview=crown`)
- * - `expected_equipment`: 5-key JSON object (`Keeper_portrait_equipment.of_json`)
+ * - `expected_equipment`: complete slot map (`Keeper_portrait_equipment.of_json`)
  */
 export function buildPortraitPreviewUrl(
   keeper: string,
@@ -268,16 +269,7 @@ export function buildPortraitPreviewUrl(
     params.set('preview', trimmedPreview)
   }
   if (expectedEquipment) {
-    params.set(
-      'expected_equipment',
-      JSON.stringify({
-        face: expectedEquipment.face,
-        neck: expectedEquipment.neck,
-        head: expectedEquipment.head,
-        hand: expectedEquipment.hand,
-        base: expectedEquipment.base,
-      }),
-    )
+    params.set('expected_equipment', JSON.stringify(expectedEquipment))
   }
   return `/api/v1/keepers/${encodeURIComponent(keeper)}/portrait.png?${params.toString()}`
 }
@@ -425,6 +417,7 @@ export function decodeKeeperRoster(gateRaw: unknown): KeeperRosterItem[] {
       turns_24h: turns24h,
       turns_24h_breakdown: turnsBreakdown,
       candle_balance_milli: candleVal,
+      candle_account_revision: readCandleAccountRevision(raw.candle_account_revision),
       portrait_equipment: portraitEquipment,
       chat_control_token: null,
       waiting_summary: null,
@@ -3029,6 +3022,26 @@ export function postKeeperMemoryRetractions(
 
 // ── Portrait & Candle (V2Envelope + Flat /items + MCP purchase/equip) ────
 
+function exactLedgerAmount(value: unknown): string | null {
+  if (typeof value === 'string' && /^\d+$/.test(value)) return value
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) return String(value)
+  return null
+}
+
+function describeCandleEvent(event: Record<string, unknown>): string {
+  const amount = exactLedgerAmount(event.amount_milli)
+  switch (event.kind) {
+    case 'purchased':
+      return [asStr(event.item), amount === null ? '가격 미확인' : `${formatObserved(formatCandleMilli(amount))} C`,
+        event.equipped === true ? '착용' : null].filter(Boolean).join(' · ')
+    case 'equipped':
+      return [asStr(event.slot), asStr(event.choice)].filter(Boolean).join(' · ')
+    default:
+      return asStr(event.item) ?? asStr(event.goal_id)
+        ?? (amount === null ? asStr(event.reason) ?? '' : `${amount} mC`)
+  }
+}
+
 export function fetchKeeperCandleLedgerApi(
   keeper: string,
   limit = 100,
@@ -3040,30 +3053,23 @@ export function fetchKeeperCandleLedgerApi(
       signal,
       decode: (raw) => {
         const rec = isRecord(raw) ? raw : {}
+        const balanceError = asStr(rec.balance_error)
         const policy = isRecord(rec.policy) ? rec.policy : {}
         const halfLife = isRecord(policy.half_life) ? policy.half_life : {}
         const supply = isRecord(rec.supply) ? rec.supply : {}
         const strMilli = (v: unknown) =>
           typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(Math.trunc(v)) : '0'
         const balances = Array.isArray(rec.balances) ? rec.balances.filter(isRecord) : []
-        const balRaw = balances.find((b) => asStr(b.keeper) === keeper) ?? balances[0] ?? null
-        const eqRaw = balRaw && isRecord(balRaw.equipped) ? balRaw.equipped : {}
-        const balance: CandleBalanceRow | null = balRaw
+        const balRaw = balances.find((b) => asStr(b.keeper) === keeper) ?? null
+        const balance: CandleBalanceRow | null = balRaw && !balanceError
           ? {
               keeper: asStr(balRaw.keeper) ?? keeper,
-              balance_milli: asNum(balRaw.balance_milli) ?? 0,
+              balance_milli: exactLedgerAmount(balRaw.balance_milli),
               decayed_milli: strMilli(balRaw.decayed_milli),
               last_event_unix: asNum(balRaw.last_event_unix),
               owned_items: Array.isArray(balRaw.owned_items)
                 ? balRaw.owned_items.filter((x): x is string => typeof x === 'string')
                 : [],
-              equipped: {
-                face: asStr(eqRaw.face),
-                neck: asStr(eqRaw.neck),
-                head: asStr(eqRaw.head),
-                hand: asStr(eqRaw.hand),
-                base: asStr(eqRaw.base),
-              },
             }
           : null
 
@@ -3073,12 +3079,7 @@ export function fetchKeeperCandleLedgerApi(
               at_unix: asNum(ev.at_unix) ?? 0,
               at_rfc3339: asStr(ev.at_rfc3339) ?? '',
               kind: asStr(ev.kind) ?? 'event',
-              summary:
-                asStr(ev.item)
-                  ?? asStr(ev.goal_id)
-                  ?? (typeof ev.amount_milli === 'string' || typeof ev.amount_milli === 'number'
-                    ? `${strMilli(ev.amount_milli)} mC`
-                    : asStr(ev.reason) ?? ''),
+              summary: describeCandleEvent(ev),
             }))
           : []
 
@@ -3090,7 +3091,8 @@ export function fetchKeeperCandleLedgerApi(
           disabled_reason: asStr(policy.disabled_reason),
           pricing_mode: asStr(policy.pricing_mode) ?? 'off',
           half_life_hours: asNum(halfLife.half_life_hours),
-          supply: {
+          balance_error: balanceError,
+          supply: balanceError ? null : {
             issued_milli: strMilli(supply.issued_milli),
             burned_milli: strMilli(supply.burned_milli),
             circulating_milli: strMilli(supply.circulating_milli),
@@ -3112,33 +3114,31 @@ export function fetchKeeperItemsApi(
     {
       signal,
       decode: (raw) => {
-        const rec = isRecord(raw) ? raw : {}
-        const status = rec.status === 'ready' ? 'ready' : rec.status === 'disabled' ? 'disabled' : 'off'
-        const catalog: KeeperCatalogItem[] = Array.isArray(rec.catalog)
-          ? rec.catalog.filter(isRecord).map((c) => {
-              const slotRaw = asStr(c.slot)
-              const slot: PortraitSlot =
-                slotRaw === 'face' || slotRaw === 'neck' || slotRaw === 'head' || slotRaw === 'hand' || slotRaw === 'base'
-                  ? slotRaw
-                  : 'head'
-              const priceStatus: KeeperCatalogItem['price_status'] =
-                c.price_status === 'priced' ? 'priced' : 'unpriced'
-              return {
-                id: asStr(c.id) ?? '',
-                slot,
-                price_status: priceStatus,
-                price_milli: typeof c.price_milli === 'string' ? c.price_milli : null,
-              }
-            }).filter((c) => c.id.length > 0)
-          : []
+        if (!isRecord(raw) || raw.keeper !== keeper) throw new Error('Keeper 아이템 응답을 확인할 수 없습니다.')
+        const status = raw.status
+        if (status === 'off') return { status, portrait: readKeeperPortrait(raw.portrait) }
+        if (status === 'disabled' && typeof raw.reason === 'string') {
+          return { status, reason: raw.reason, portrait: readKeeperPortrait(raw.portrait) }
+        }
+        if (status !== 'ready' || !isKeeperEquipment(raw.equipment) || !Array.isArray(raw.owned_items)
+          || !raw.owned_items.every((id): id is string => typeof id === 'string')
+          || !Array.isArray(raw.catalog) || typeof raw.balance_milli !== 'string' || !/^\d+$/.test(raw.balance_milli)) {
+          throw new Error('Keeper 지갑 응답을 확인할 수 없습니다.')
+        }
+        const catalog: KeeperCatalogItem[] = raw.catalog.map((item: unknown) => {
+          if (!isRecord(item) || !isPortraitSlot(item.slot) || !isPortraitItem(item.slot, item.id)) throw new Error('알 수 없는 장신구입니다.')
+          const { id, slot, price_status } = item
+          if (price_status === 'unpriced') return { id, slot, price_status, price_milli: null }
+          if (price_status === 'priced' && typeof item.price_milli === 'string' && /^\d+$/.test(item.price_milli)) {
+            return { id, slot, price_status, price_milli: item.price_milli }
+          }
+          throw new Error('장신구 가격을 확인할 수 없습니다.')
+        })
         return {
           status,
-          reason: asStr(rec.reason) ?? undefined,
-          account_revision: asStr(rec.account_revision),
-          balance_milli: typeof rec.balance_milli === 'string' ? rec.balance_milli : null,
-          owned_items: Array.isArray(rec.owned_items)
-            ? rec.owned_items.filter((x): x is string => typeof x === 'string')
-            : [],
+          equipment: raw.equipment,
+          balance_milli: raw.balance_milli,
+          owned_items: raw.owned_items,
           catalog,
         }
       },

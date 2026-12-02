@@ -45,6 +45,36 @@ val classify_health :
 val note_exception : ?site:string -> exn -> unit
 (** Record and log only typed [Unix_error (ENOSPC, _, _)]. *)
 
+val snapshot_ttl_sec : unit -> float
+(** How long one [statvfs(2)] probe is reused. *)
+
+type reading =
+  { health : health_status
+  ; probe_error : string option
+  ; used_half_percents : int option
+      (** The used share counted in half-percent steps, rounded down. A
+          reader that rounds the share to a whole percent, or compares it
+          with a whole-percent threshold, sees a change only across a step. *)
+  ; enospc_observations : int
+  }
+(** What a reader of {!snapshot_json} would notice changing: the
+    classification, a probe failure, the used share and the count of
+    [ENOSPC] failures. Byte counts that move within a step are left out, so
+    comparing two readings does not report every write. *)
+
+val reading_of_snapshot :
+  ?now:float ->
+  enospc_observations:int ->
+  last_enospc_ts:float option ->
+  snapshot_result ->
+  reading
+
+val reading : ?now:float -> masc_root:string -> unit -> reading
+(** Probe [masc_root] (reusing a probe younger than {!snapshot_ttl_sec}) and
+    read the recorded [ENOSPC] failures. *)
+
+val equal_reading : reading -> reading -> bool
+
 val reset_for_tests : unit -> unit
 val observation_fields : unit -> (string * Yojson.Safe.t) list
 val snapshot_json : ?now:float -> masc_root:string -> unit -> Yojson.Safe.t

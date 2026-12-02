@@ -258,6 +258,39 @@ let observation_fields () =
   ]
 ;;
 
+type reading =
+  { health : health_status
+  ; probe_error : string option
+  ; used_half_percents : int option
+  ; enospc_observations : int
+  }
+
+let reading_of_snapshot ?now ~enospc_observations ~last_enospc_ts snapshot =
+  { health = classify_health ?now ~enospc_observations ~last_enospc_ts snapshot
+  ; probe_error =
+      (match snapshot with
+       | Probe_error detail -> Some detail
+       | Snapshot _ -> None)
+  ; used_half_percents =
+      (match snapshot with
+       | Snapshot s -> Some (Float.to_int (Float.floor (s.capacity_percent *. 2.0)))
+       | Probe_error _ -> None)
+  ; enospc_observations
+  }
+;;
+
+let reading ?now ~masc_root () =
+  let now = Option.value ~default:(Time_compat.now ()) now in
+  reading_of_snapshot ~now
+    ~enospc_observations:(Atomic.get storage_space_exhaustion_total)
+    ~last_enospc_ts:(Atomic.get last_storage_space_exhaustion_ts)
+    (probe_masc_root ~now ~masc_root ())
+;;
+
+(* Every field is a variant, a string or an int, so structural equality is
+   the equality readers would notice. *)
+let equal_reading (a : reading) (b : reading) = a = b
+
 let snapshot_json ?now ~masc_root () =
   let now_ts = Option.value ~default:(Time_compat.now ()) now in
   let snapshot = probe_masc_root ~now:now_ts ~masc_root () in

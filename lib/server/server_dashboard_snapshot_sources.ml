@@ -5,7 +5,7 @@ type component = Shell | Tools | Telemetry | Cost_24h
 
 let components_of_topic : Sse_event.Types.dashboard_observation_topic -> component list = function
   | `Runtime_resolved | `Runtime_probe -> [Shell; Tools]
-  | `Ide_presence -> [Shell]
+  | `Ide_presence | `Host_disk -> [Shell]
   | `Tools | `Tool_metrics | `Skill_usage -> [Tools; Telemetry]
   | `Telemetry -> [Telemetry]
   | `Model_metrics -> [Cost_24h]

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import type { ObserverFrame } from '../../core/observer'
 import { currentRoute, resetRouterForTests } from '../../routes/router'
 import {
   diskPressureSummary,
@@ -14,6 +15,30 @@ import { TopBar } from '../../shell/top-bar'
 import { HostStorageCard } from './host-storage-card'
 
 const GIB = 1024 * 1024 * 1024
+
+const frameListeners = new Set<(frame: ObserverFrame) => void>()
+const reconnectListeners = new Set<() => void>()
+
+vi.mock('../../core/observer', async () => {
+  const actual = await vi.importActual<typeof import('../../core/observer')>('../../core/observer')
+  return {
+    ...actual,
+    subscribeObserverFrames: (listener: (frame: ObserverFrame) => void) => {
+      frameListeners.add(listener)
+      return () => { frameListeners.delete(listener) }
+    },
+    subscribeObserverReconnect: (listener: () => void) => {
+      reconnectListeners.add(listener)
+      return () => { reconnectListeners.delete(listener) }
+    },
+  }
+})
+
+/** The frame the server sends when it has published a rebuilt Shell. */
+function observation(topic: string): ObserverFrame {
+  const data = { type: 'workspace_dataset_changed', dataset: 'dashboard_observation', topic, scope: ['workspace'] }
+  return { id: null, event: 'message', data, raw: JSON.stringify(data) }
+}
 
 function makeObservablesPayload(storeCount: number) {
   const stores = Array.from({ length: storeCount }, (_, i) => ({
@@ -221,6 +246,43 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     } finally {
       stop()
     }
+  })
+
+  it('reads the disk again when the server publishes a rebuilt Shell, not on a timer', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const shell = (capacity_percent: number) =>
+      Response.json({ runtime_resolution: { disk_observation: { status: 'ok', filesystem: { capacity_percent } } } })
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(shell(40))
+      .mockResolvedValueOnce(shell(86))
+      .mockResolvedValueOnce(shell(92))
+    const intervals = vi.spyOn(globalThis, 'setInterval')
+    const timeouts = vi.spyOn(globalThis, 'setTimeout')
+    const stop = installHostDiskObservation(fetchImpl)
+    expect(intervals).not.toHaveBeenCalled()
+    expect(timeouts).not.toHaveBeenCalled()
+    intervals.mockRestore()
+    timeouts.mockRestore()
+    try {
+      await waitFor(() => expect(diskPressureSummary.value.label).toBe('디스크 40%'))
+      for (const listener of frameListeners) listener(observation('tool_metrics'))
+      await Promise.resolve()
+      expect(fetchImpl).toHaveBeenCalledTimes(1)
+
+      for (const listener of frameListeners) listener(observation('runtime_resolved'))
+      await waitFor(() => expect(diskPressureSummary.value.level).toBe('warning'))
+      expect(fetchImpl).toHaveBeenCalledTimes(2)
+
+      // A reconnect may have dropped an announcement.
+      for (const listener of reconnectListeners) listener()
+      await waitFor(() => expect(diskPressureSummary.value.level).toBe('critical'))
+      expect(fetchImpl).toHaveBeenCalledTimes(3)
+    } finally {
+      stop()
+    }
+    expect(frameListeners.size).toBe(0)
+    expect(reconnectListeners.size).toBe(0)
   })
 
   it('keeps TopBar completely silent when healthy and shows clickable warning pill when pressured', async () => {

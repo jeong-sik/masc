@@ -399,22 +399,32 @@ export function updateHostDiskObservation(raw: unknown): HostDiskObservation | n
   return decoded
 }
 
-const HOST_DISK_REFRESH_MS = 60_000
-
-/** Refresh the top bar's reading while the authenticated shell is visible. */
+/**
+ * Keep the top bar's reading current while the authenticated shell is visible.
+ * The server measures the disk and rebuilds the Shell when what readers see
+ * would change, then announces `runtime_resolved`. The reading is taken from
+ * the Shell on that announcement, after a reconnect or a stream gap that may
+ * have dropped one, and when the page becomes visible again.
+ */
 export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void {
   let inflight: AbortController | null = null
+  let readAgain = false
   const retireRead = () => {
     inflight?.abort()
     inflight = null
+    readAgain = false
   }
-  const refresh = async () => {
-    diskObservationClock.value = Date.now() / 1000
+  const refresh = async (): Promise<void> => {
     if (
-      inflight
-      || (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+      (typeof document !== 'undefined' && document.visibilityState === 'hidden')
       || !canAccessMemberWorkspace(authSession.peek())
     ) return
+    // A change announced during a read is read after it.
+    if (inflight) {
+      readAgain = true
+      return
+    }
+    readAgain = false
 
     const controller = new AbortController()
     const epoch = currentSessionEpoch()
@@ -429,7 +439,10 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
         : shell.disk_observation
       updateHostDiskObservation(disk)
     } finally {
-      if (inflight === controller) inflight = null
+      if (inflight === controller) {
+        inflight = null
+        if (readAgain) void refresh()
+      }
     }
   }
 
@@ -449,12 +462,18 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
     updateHostDiskObservation(null)
     void refresh()
   })
-  const interval = setInterval(onVisible, HOST_DISK_REFRESH_MS)
+  const unsubFrames = subscribeObserverFrames((frame) => {
+    if (extractObserverTopics(frame).includes('runtime_resolved')) void refresh()
+  })
+  const unsubReconnect = subscribeObserverReconnect(onVisible)
+  const unsubResync = subscribeObserverResync(onVisible)
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible)
   return () => {
     unsubAuth()
     unsubEpoch()
-    clearInterval(interval)
+    unsubFrames()
+    unsubReconnect()
+    unsubResync()
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible)
     retireRead()
   }

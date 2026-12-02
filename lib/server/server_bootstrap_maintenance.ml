@@ -640,6 +640,9 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
       ~sw
       ~clock
       ~base_path:(Mcp_server.workspace_config state).base_path;
+  (* Free space has no change notification, so one fiber per workspace
+     measures it and tells the readers when what they show would change. *)
+  Host_disk_observer.install ~state ~sw ~clock;
   (* Open pull requests of the registered GitHub repositories, read
      with the declared pr_reader Keeper's token and held in memory only. *)
   Server_repository_pulls.start

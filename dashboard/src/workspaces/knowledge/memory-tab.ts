@@ -543,7 +543,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
 
   return html`
     <div class="kn-scroll-body">
-      <div class="kn-toolbar">
+      <div class="kn-toolbar wm-provenance">
         <div class="kn-chips">
           ${world && html`<span class="kn-badge kn-badge--info">
             ${world.sourceKind === 'world_memory_db'
@@ -632,7 +632,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       ${!worldGraphLayout && chronologyPane}
 
       ${(world || diffData) && html`
-        <div class="ov-kpis">
+        <div class="ov-kpis wm-totals">
           ${world && html`
             <div class="ov-kpi">
               <div class="ov-kpi-k">Claims</div>

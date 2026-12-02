@@ -1385,8 +1385,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   `
 
   return html`
-    <section ref=${shellRef} class=${`mg-shell ${isAtlas ? 'mg-shell--atlas' : ''}`} data-testid=${`${prefix}-shell`}
-      aria-label=${props.chronologyPane ? '월드 메모리' : activeGraphLayout.title}>
+    <section ref=${shellRef}
+      class=${`mg-shell${isAtlas ? ' mg-shell--atlas' : ''}${props.matrixPane ? ' mg-shell--world-explorer' : ''}`}
+      data-testid=${`${prefix}-shell`} aria-label=${props.chronologyPane ? '월드 메모리' : activeGraphLayout.title}>
       <header class="mg-header">
         <div class="mg-heading">
           <h3 class="mg-title">${isAtlas ? props.chronologyPane ? '월드 메모리' : '월드 메모리 지도' : activeGraphLayout.title}</h3>
@@ -1572,7 +1573,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 ` : html`
                 <svg
                   ref=${stageSvgRef}
-                  class=${`mg-stage-svg ${panning ? 'is-panning' : ''}`}
+                  class=${`mg-stage-svg${isAtlas ? ' mg-world-map' : ''}${panning ? ' is-panning' : ''}`}
                   viewBox=${`0 0 ${viewport.w} ${viewport.h}`}
                   data-testid="mg-svg-canvas"
                   role="group"
@@ -1600,7 +1601,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                         orient="auto"
                         class=${`mg-edge--${tone}`}
                       >
-                        <path d="M 0 1 L 7 4 L 0 7 z" fill="currentColor" />
+                        ${isAtlas
+                          ? html`<path d="M1 1.5 6.5 4 1 6.5" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" />`
+                          : html`<path d="M 0 1 L 7 4 L 0 7 z" fill="currentColor" />`}
                       </marker>
                     `)}
                   </defs>
@@ -1649,8 +1652,9 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                           />
                           ${edge.label && (!isDependencyMap || isActive) && html`
                             <g transform=${`translate(${edge.labelX}, ${edge.labelY})`} opacity=${isDimmed ? 0.25 : 1}>
-                              <rect x="-42" y="-10" width="84" height="18" rx="9" class="mg-edge-pill-bg" />
-                              <text x="0" y="3" text-anchor="middle" class="mg-edge-pill-text">
+                              ${!isAtlas && html`<rect x="-42" y="-10" width="84" height="18" rx="9" class="mg-edge-pill-bg" />`}
+                              <text x="0" y=${isAtlas ? -5 : 3} text-anchor="middle"
+                                class=${isAtlas ? 'mg-atlas-edge-label' : 'mg-edge-pill-text'}>
                                 ${edge.label.length > 14 ? `${edge.label.slice(0, 13)}…` : edge.label}
                               </text>
                             </g>
@@ -1689,16 +1693,18 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                             }
                           }}
                         >
-                          <rect x="0" y="0" width=${node.w} height=${node.h} rx="8" class="mg-node-rect" />
+                          <rect x="0" y="0" width=${node.w} height=${node.h} rx=${isAtlas ? 0 : 8} class="mg-node-rect" />
                           ${isAtlas ? html`
-                            <rect x="3" y="9" width="3" height=${node.h - 18} rx="1.5" class=${`mg-node-accent--${nodeTone}`} />
+                            <circle cx="14" cy="11.5" r="2.75" class=${`mg-atlas-category-mark mg-atlas-territory--${nodeTone}`} aria-hidden="true" />
                             ${participantCount > 1 && html`
                               <g class="mg-atlas-contributors" aria-hidden="true" transform=${`translate(${node.w - 25}, 14)`}>
                                 <circle cx="-4" cy="0" r="3.5" /><circle cx="2" cy="0" r="3.5" />
                               </g>
                             `}
                           ` : html`<rect x="0" y="0" width="5" height=${node.h} rx="2" class=${`mg-node-accent--${nodeTone}`} />`}
-                          <text x="14" y=${isDependencyMap ? 15 : 20} class="mg-node-tag">${isDependencyMap ? node.category : `${node.tag} · ${node.category}`}</text>
+                          <text x=${isAtlas ? 22 : 14} y=${isDependencyMap ? 15 : 20} class="mg-node-tag">
+                            ${isAtlas ? node.category.replaceAll('_', ' ') : isDependencyMap ? node.category : `${node.tag} · ${node.category}`}
+                          </text>
                           ${!isDependencyMap && html`<text x=${node.w - 10} y="20" text-anchor="end" class="mg-node-badge">${node.badge}</text>`}
                           <text x="14" y=${isDependencyMap ? 33 : 44} class="mg-node-title">${titleLine1}</text>
                           ${titleLine2 && html`<text x="14" y=${isDependencyMap ? 49 : 62} class="mg-node-title">${titleLine2}</text>`}

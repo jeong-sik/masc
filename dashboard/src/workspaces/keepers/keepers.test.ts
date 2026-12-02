@@ -638,17 +638,28 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(document.activeElement).toBe(stage)
   })
 
-  it('keeps the single-user creation dialog outside the roster on named Keeper routes', async () => {
+  it('keeps Keeper creation available and returns focus to details when the roster is hidden', async () => {
     const keeper = makeRosterKeeper()
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).includes('/api/v1/gate/keepers')) return Response.json({ keepers: [keeper] })
       return Response.json({ operations: [], messages: [], rows: [], keepers: [] })
     }))
     const view = render(html`<${KeepersWorkspace} subroute="" entityId=${keeper.name} entityTab="chat" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
-    fireEvent.click(view.getByRole('button', { name: '+ Create Keeper' }))
+    const opener = view.getByRole('button', { name: '+ Create Keeper' })
+    opener.focus()
+    fireEvent.click(opener)
     const dialog = await view.findByRole('dialog', { name: '새 Keeper 생성' })
     expect(dialog.closest('.kp-roster')).toBeNull()
     expect(dialog.closest('[data-keeper-pane="detail"]')).not.toBeNull()
+    const name = within(dialog).getByRole('textbox', { name: 'Keeper Name (필수)' })
+    await waitFor(() => expect(document.activeElement).toBe(name))
+
+    // The mobile media query hides the opener while the dialog stays mounted.
+    vi.spyOn(opener, 'getClientRects').mockReturnValue(document.createElement('div').getClientRects())
+    vi.spyOn(opener, 'focus').mockImplementation(() => {})
+    fireEvent.keyDown(name, { key: 'Escape' })
+    await waitFor(() => expect(view.queryByRole('dialog', { name: '새 Keeper 생성' })).toBeNull())
+    expect(document.activeElement).toBe(view.getByRole('region', { name: 'Keeper 워크스페이스' }))
   })
 
   it('retains the mounted Keeper chat and draft on a retryable roster refresh failure', async () => {

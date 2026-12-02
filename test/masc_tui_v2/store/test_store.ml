@@ -28694,6 +28694,42 @@ let test_runtime_usability_partition_and_currency_summary () =
     |> Runtime_store.apply_runtime_metrics ~observed_at:t0 metrics
     |> Runtime_store.apply_runtime_standings [ ("anthropic_bad.sonnet", refused_standing) ]
   in
+  let blocked = { acc_refused with scope = "account:1"; scope_id = "blocked" } in
+  let ready = { acc_refused with scope = "account:2"; scope_id = "ready" } in
+  let shared = List.find
+      (fun (r : Wire_runtime.runtime_option) -> String.equal r.id "anthropic_bad.sonnet")
+      resolved.runtimes in
+  let scoped = { resolved with
+    runtimes =
+      [ { shared with quota_scope = Some blocked.scope };
+        { shared with id = "sibling"; quota_scope = Some ready.scope } ];
+    usage_windows = Some { since_unix = now_unix; accounts = [blocked; ready] };
+  } in
+  let scoped_store = rt |> Runtime_store.apply_runtime_resolved ~observed_at:t0 scoped in
+  let blocked_after_refresh = { blocked with scope = ready.scope } in
+  let ready_after_refresh = { ready with scope = blocked.scope } in
+  let scoped_store = scoped_store |> Runtime_store.apply_usage_windows ~observed_at:t0
+      { since_unix = now_unix; accounts = [ready_after_refresh; blocked_after_refresh] } in
+  Alcotest.(check bool) "a sibling using the same provider stays ready" true
+    (Runtime_store.account_usability ~now_unix scoped_store ready_after_refresh
+     = Runtime_store.Usable_api_unreported Runtime_store.Api_configured_no_balance_api);
+  Alcotest.(check bool) "separate usage refresh preserves the refused account by stable ID" true
+    (Runtime_store.account_usability ~now_unix scoped_store blocked_after_refresh
+     = Runtime_store.Unusable Runtime_store.Unusable_credential_refused);
+  let scoped_metrics =
+    { metrics with runtimes =
+        List.map (fun (row : Wire_runtime.model_metrics_row) ->
+          { row with model_id = shared.id }) metrics.runtimes }
+  in
+  let scoped_store = scoped_store |> Runtime_store.apply_runtime_metrics ~observed_at:t0 scoped_metrics in
+  let calls account =
+    Option.map (fun (row : Runtime_store.scope_24h_metrics) -> row.calls)
+      (Runtime_store.scope_24h_metrics scoped_store account)
+  in
+  Alcotest.(check (option int)) "the blocked account owns its past calls"
+    (Some 15) (calls blocked_after_refresh);
+  Alcotest.(check (option int)) "its sibling has no calls in that interval"
+    (Some 0) (calls ready_after_refresh);
   let up = Runtime_store.partition_accounts_by_usability ~now_unix rt in
   Alcotest.(check int) "3 usable credits/overage (openrouter, deepseek, claude_code)"
     3 (List.length up.usable_credits);

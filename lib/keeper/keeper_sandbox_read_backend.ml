@@ -613,48 +613,48 @@ let confined_read_argv ~(confined : confined_path) read =
   [ "sh"; "-c"; confined_open_prelude ^ body; "sh"; confined.root; confined.path ]
   @ operands
 
-let read_error_of_refusal ~profile_label ~host_path = function
+let read_error_of_refusal ~profile_label ~visible_path = function
   | Path_missing ->
     Missing_file
       (Printf.sprintf
          "%s_read_failed: path_not_found: %s (no file there; verify the path \
           before calling Read)"
-         profile_label host_path)
+         profile_label visible_path)
   | Not_a_regular_file ->
     Not_a_file
       (Printf.sprintf
          "%s_read_failed: path_is_not_a_file: %s (Read requires a regular \
           file; to list a directory use Execute with ls, e.g. \
           argv=['ls','-la','%s'])"
-         profile_label host_path host_path)
+         profile_label visible_path visible_path)
   | Open_failed ->
     Read_failed
-      (Printf.sprintf "%s_read_failed: open_failed: %s" profile_label host_path)
+      (Printf.sprintf "%s_read_failed: open_failed: %s" profile_label visible_path)
   | Outside_root ->
     Read_refused
       (Printf.sprintf
          "%s_read_refused: path_resolves_outside_sandbox: %s (a symlink on the \
           way leads to a file outside the sandbox root)"
-         profile_label host_path)
+         profile_label visible_path)
   | Opened_file_unresolved ->
     Read_failed
       (Printf.sprintf
          "%s_read_failed: opened_file_unresolved: %s (the backend could not \
           resolve the opened file or the sandbox root, so containment was \
           not proven)"
-         profile_label host_path)
+         profile_label visible_path)
   | Root_moved ->
     Read_refused
       (Printf.sprintf
          "%s_read_refused: sandbox_root_moved: %s (the sandbox root no longer \
           resolves to the directory it was configured as; a configured root \
           must name its resolved directory)"
-         profile_label host_path)
+         profile_label visible_path)
 
 (* One run of a confined read, classified. [capture] picks text ([Some n])
    or exact bytes ([None]). *)
 let run_confined_read ?read_authority ?turn_sandbox_factory ~config ~(meta : keeper_meta)
-    ~host_path ~confined ~read ~capture ~timeout_sec () =
+    ~confined ~read ~capture ~timeout_sec () =
   let profile_label = Keeper_types_profile.sandbox_profile_to_string meta.sandbox_profile in
   match
     run_command_with_capture ?read_authority ?turn_sandbox_factory
@@ -667,18 +667,18 @@ let run_confined_read ?read_authority ?turn_sandbox_factory ~config ~(meta : kee
   | Ok (Unix.WEXITED 0, body) -> Ok body
   | Ok (Unix.WEXITED code, _) ->
     (match confined_open_refusal_of_exit code with
-     | Some refusal -> Error (read_error_of_refusal ~profile_label ~host_path refusal)
+     | Some refusal -> Error (read_error_of_refusal ~profile_label ~visible_path:confined.path refusal)
      (* [ok_exit_codes] admits only 0 and the refusal exits. *)
      | None ->
        Error
          (Read_failed
             (Printf.sprintf "%s_read_failed: unexpected exit %d for %s"
-               profile_label code host_path)))
+               profile_label code confined.path)))
   | Ok ((Unix.WSIGNALED _ | Unix.WSTOPPED _), _) ->
     Error
       (Read_failed
          (Printf.sprintf "%s_read_failed: unexpected status for %s"
-            profile_label host_path))
+            profile_label confined.path))
 
 let read_file ?read_authority ?turn_sandbox_factory ?(start_line = 1) ~config ~(meta : keeper_meta)
     ~host_path ~(max_bytes : int) ~(timeout_sec : float) () : (string, read_error) result =
@@ -705,7 +705,7 @@ let read_file ?read_authority ?turn_sandbox_factory ?(start_line = 1) ~config ~(
 
          Same shape, and same reason, as the bounded [od -N] chunk read in
          Keeper_browser_upload. *)
-      run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta ~host_path
+      run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta
         ~confined ~read:(Line_window { start_line; max_bytes })
         ~capture:(Some max_bytes) ~timeout_sec ()
     in
@@ -723,30 +723,25 @@ let read_file ?read_authority ?turn_sandbox_factory ?(start_line = 1) ~config ~(
              (Printf.sprintf
                 "%s_read_failed: path_is_directory: %s (Read requires a file; to \
                  list a directory use Execute with ls, e.g. argv=['ls','-la','%s'])"
-                profile_label host_path host_path))
+                profile_label confined.path confined.path))
       | { Unix.st_kind =
             ( Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO
             | Unix.S_SOCK )
         ; _
         } -> read ()
       | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-        Error
-          (Missing_file
-             (Printf.sprintf
-                "%s_read_failed: path_not_found: %s (host path does not exist; \
-                 verify the relative path under your playground before calling Read)"
-                profile_label host_path))
-      | exception Unix.Unix_error (error, operation, argument) ->
+        Error (read_error_of_refusal ~profile_label ~visible_path:confined.path Path_missing)
+      | exception Unix.Unix_error (error, operation, _) ->
         Error
           (Read_failed
              (Printf.sprintf "%s_read_failed: %s(%s): %s" profile_label
-                operation argument (Unix.error_message error)))
+                operation confined.path (Unix.error_message error)))
 
 let read_complete_file ?read_authority ?turn_sandbox_factory ~config ~(meta : keeper_meta) ~host_path ~timeout_sec () =
   match confined_path_of_host_impl ~read_authority ~config ~meta ~host_path with
   | Error _ as error -> error
   | Ok confined ->
-    run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta ~host_path
+    run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta
       ~confined ~read:Whole_file ~capture:None ~timeout_sec ()
     |> Result.map_error read_error_to_string
 
@@ -768,5 +763,5 @@ let read_raw_prefix ?read_authority ?turn_sandbox_factory ~config ~(meta : keepe
   match confined_path_of_host_impl ~read_authority ~config ~meta ~host_path with
   | Error detail -> Error (Read_failed detail)
   | Ok confined ->
-    run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta ~host_path
+    run_confined_read ?read_authority ?turn_sandbox_factory ~config ~meta
       ~confined ~read:(Byte_prefix { max_bytes }) ~capture:None ~timeout_sec ()

@@ -72,7 +72,7 @@ let backend_read ~turn_sandbox_factory ~config ~(meta : Keeper_meta_contract.kee
            | Some refusal ->
              Error
                (Keeper_sandbox_read_backend.read_error_to_string
-                  (Keeper_sandbox_read_backend.read_error_of_refusal ~profile_label ~host_path
+                  (Keeper_sandbox_read_backend.read_error_of_refusal ~profile_label ~visible_path:confined.path
                      refusal))
            (* [ok_exit_codes] admits only 0 and the refusal exits. *)
            | None ->

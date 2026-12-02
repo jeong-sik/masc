@@ -97,10 +97,10 @@ val confined_open_exits : int list
     path and its own operands ([$3] onward) as positional arguments. *)
 val confined_open_prelude : string
 
-(** The [read_error] a refusal of a read of [host_path] reports, worded
-    with the keeper's [profile_label]. *)
+(** Describe a refusal using the path passed to the backend. The Keeper can
+    use [visible_path] in its next command. *)
 val read_error_of_refusal :
-  profile_label:string -> host_path:string -> confined_open_refusal -> read_error
+  profile_label:string -> visible_path:string -> confined_open_refusal -> read_error
 
 (** What a confined read takes from the opened file. *)
 type confined_read =

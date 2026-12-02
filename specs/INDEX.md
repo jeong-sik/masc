@@ -5,7 +5,7 @@ Edit the generator, not this file. Re-run: scripts/gen-tla-index.sh > specs/INDE
 
 # TLA+ Spec Index
 
-Generated: 2026-11-30T01:41:06Z (HEAD: 5c50a6b710362)
+Generated: 2026-12-02T19:57:10Z (HEAD: 6be2d266ba236)
 
 Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to refresh.
 
@@ -13,12 +13,12 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 
 | Metric | Value |
 |--------|-------|
-| Total .tla files | 44 |
-| Manual specs | 44 |
+| Total .tla files | 43 |
+| Manual specs | 43 |
 | TTrace (auto-generated) | 0 |
 | Directories | 9 |
-| Total .cfg files | 247 |
-| Buggy .cfg (bug-model pair) | 180 |
+| Total .cfg files | 245 |
+| Buggy .cfg (bug-model pair) | 179 |
 
 `kind` column: **manual** = hand-authored spec; **ttrace** = TLC counterexample export (`*TTrace*` or trace marker in header). `cfg`/`buggy` columns count companion `.cfg` files. `invariants/properties` lists names per cfg label (`clean=...`, `buggy=...`). `source hash` is the tracked `.tla` blob fingerprint.
 
@@ -66,18 +66,17 @@ Source of truth: `specs/`. Run `scripts/gen-tla-index.sh > specs/INDEX.md` to re
 | SSEBroadcastBlock.tla | SSEBroadcastBlock | manual | 2 | 1 | clean={inv:TypeOK, inv:NoPermanentBlock} buggy={inv:TypeOK, inv:NoPermanentBlock} | baa8b016ef40 |
 | SlotScheduler.tla | SlotScheduler | manual | 2 | 1 | clean={inv:TypeOK, inv:MutualExclusion, inv:NeverStuck} buggy={inv:TypeOK, inv:NeverStuck} | 71a2d144944a |
 
-### specs/keeper-state-machine (9 specs)
+### specs/keeper-state-machine (8 specs)
 
 | File | Module | Kind | cfg | buggy | Invariants / Properties | Source Hash |
 |------|--------|------|-----|-------|-------------------------|---------------|
 | KeeperBacklogPreemption.tla | KeeperBacklogPreemption | manual | 5 | 4 | clean={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} direct-buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} receipt-buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} successor-buggy={inv:TypeOK, inv:RowsFromCalls, inv:TurnsFollowOutsideCauses} | e82fbfd1a1ff |
 | KeeperDecisionPipeline.tla | KeeperDecisionPipeline | manual | 2 | 1 | clean={inv:TypeOK, inv:Safety, prop:Liveness} buggy={inv:DecisionBoundaryRequiresMeasurement} | 619f821c8779 |
-| KeeperDwellMonotone.tla | KeeperDwellMonotone | manual | 2 | 1 | clean={inv:Safety} buggy={inv:DwellNonNegative} | af7ab0cf000b |
+| KeeperDwellMonotone.tla | KeeperDwellMonotone | manual | 2 | 1 | clean={inv:Safety} buggy={inv:DwellNonNegative} | b2e8fd6fb43c |
 | KeeperEventQueue.tla | KeeperEventQueue | manual | 2 | 1 | clean={inv:TypeOK, inv:SafetyInvariant} buggy={inv:TypeOK, inv:SafetyInvariant} | cf9b1da37ed0 |
 | KeeperHeartbeat.tla | KeeperHeartbeat | manual | 2 | 1 | clean={inv:TypeOK, inv:SafetyInvariant} buggy={inv:TypeOK, inv:SafetyInvariant} | e49ab9eadd9f |
 | KeeperHitlDeferred.tla | KeeperHitlDeferred | manual | 6 | 5 | clean={inv:Safety, prop:UnrelatedLaneKeepsProgressing, prop:ResolutionEventuallyConsumed} blocking-buggy={inv:DeferredImmediately} consume-buggy={inv:ResolutionConsumedAtMostOnce} early-signal-buggy={inv:WakeAfterDurableEnqueue} restart-buggy={prop:ResolutionEventuallyConsumed} wake-buggy={inv:ResolutionWakesOriginOnly} | bfceede02283 |
 | KeeperReactionQueue.tla | KeeperReactionQueue | manual | 11 | 8 | clean={inv:TypeOK, inv:SafetyInvariant} buggy={inv:RaisedRoutable} claim-one-source-buggy={inv:AtTickAgeBound} fair={inv:TypeOK, inv:SafetyInvariant} interval-past-cap-buggy={inv:CarryAgeBound} long-turn={inv:TypeOK, inv:SafetyInvariant} now-waits-for-boundary-buggy={inv:NowRoutable} one-turn-per-tick-buggy={inv:RaisedRoutable} periodic-skips-carry-buggy={inv:CarryAgeBound} turn-for-unraised-input-buggy={inv:TurnHasCause} | fe943cf10867 |
-| KeeperStateMachine.tla | KeeperStateMachine | manual | 2 | 1 | clean={inv:TypeOK, inv:PausedRequiresOperator, inv:StoppedRequiresOperatorStop, inv:RestartingRequiresTypedIntent, prop:StoppedIsForever} buggy={inv:TypeOK, inv:StoppedRequiresOperatorStop} | 73e938ddae8d |
 | KeeperTurnCycle.tla | KeeperTurnCycle | manual | 2 | 1 | clean={inv:TypeOK, inv:Safety, prop:Liveness} buggy={inv:ExecutingRequiresToolPolicyMustHold} | c754ff459dbe |
 
 ### specs/keeper-switch-hierarchy (3 specs)

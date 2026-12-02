@@ -61,7 +61,7 @@
 \*     should never fire in practice.
 \*
 \* Out of scope here (sibling specs):
-\*   - phase selection logic (KeeperStateMachine)
+\*   - phase selection logic (proofs/keeper_state_machine, Rocq)
 \*   - per-turn time accounting (KeeperTurnCycle)
 
 EXTENDS Integers, TLC
@@ -81,7 +81,6 @@ vars == << phase, entered_at, now >>
 PhaseSet == {
     "Offline",
     "Running",
-    "Failing",
     "Draining",
     "Paused",
     "Stopped",

@@ -5686,6 +5686,8 @@
 
 (include stanzas/test_composable_errors.inc)
 
+(include stanzas/test_server_refusal.inc)
+
 
 (rule
  (alias runtest)

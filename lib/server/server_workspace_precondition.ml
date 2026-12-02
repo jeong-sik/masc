@@ -52,9 +52,17 @@ let refusal_headers = function
   | Precondition.Invalid_precondition _ | Precondition.Workspace_mismatch -> []
 ;;
 
+let refusal_code = function
+  | Precondition.Invalid_precondition _ ->
+    Server_refusal.Code.(Workspace Invalid_workspace_precondition)
+  | Precondition.Workspace_mismatch ->
+    Server_refusal.Code.(Workspace Workspace_precondition_failed)
+  | Precondition.Server_booting -> Server_refusal.Code.(Workspace Server_booting)
+;;
+
 let refusal_body refusal =
   Server_refusal.json
-    ~code:(Precondition.refusal_code refusal)
+    ~code:(refusal_code refusal)
     (Precondition.refusal_message refusal)
 ;;
 
@@ -86,19 +94,20 @@ let workspace_matches ~expected (served : Precondition.workspace) =
 ;;
 
 let invalid_guard_refusal message =
+  let code = Server_refusal.Code.(Workspace Invalid_workspace_precondition) in
   Guard_refused
     { status = `Bad_request
     ; headers = []
     ; body =
-        `Assoc
-          [ "error", `String "invalid_workspace_precondition"
-          ; "code", `String "invalid_workspace_precondition"
-          ; "message", `String message
-          ]
+        Server_refusal.json
+          ~code
+          ~fields:[ "message", `String message ]
+          (Server_refusal.Code.to_string code)
     }
 ;;
 
 let mismatch_refusal ~reason ?expected_instance ?observed_instance ?observed_workspace_sha256 message =
+  let code = Server_refusal.Code.(Workspace Workspace_mismatch) in
   let extra =
     (match expected_instance with
      | Some value -> [ "expected_instance", `String value ]
@@ -114,13 +123,10 @@ let mismatch_refusal ~reason ?expected_instance ?observed_instance ?observed_wor
     { status = `Conflict
     ; headers = []
     ; body =
-        `Assoc
-          ([ "error", `String "workspace_mismatch"
-           ; "code", `String "workspace_mismatch"
-           ; "reason", `String reason
-           ; "message", `String message
-           ]
-           @ extra)
+        Server_refusal.json
+          ~code
+          ~fields:(("reason", `String reason) :: ("message", `String message) :: extra)
+          (Server_refusal.Code.to_string code)
     }
 ;;
 
@@ -130,7 +136,7 @@ let booting_guard_refusal () =
     ; headers = Server_auth.not_initialized_headers
     ; body =
         Server_refusal.json
-          ~code:"server_booting"
+          ~code:Server_refusal.Code.(Workspace Server_booting)
           (Precondition.refusal_message Precondition.Server_booting)
     }
 ;;

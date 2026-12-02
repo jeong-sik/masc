@@ -2341,10 +2341,9 @@ let board_comment_request_of_query ~offset ~limit =
        | None -> Error (Printf.sprintf "%s must be an integer" name))
   in
   let error message =
-    `Assoc
-      [ "error", `String message
-      ; "code", `String "invalid_board_comment_page"
-      ]
+    Server_refusal.json
+      ~code:Server_refusal.Code.(Shared_board Invalid_board_comment_page)
+      message
   in
   let parsed =
     let* offset = integer_field "comment_offset" offset in
@@ -2452,22 +2451,18 @@ let board_post_detail_json ~reader ?(comment_request = default_board_comment_req
       | Board.Comment_page.Offset_out_of_range { requested; total } ->
         ( `Bad_request
         , Yojson.Safe.to_string
-            (`Assoc
-               [ "error", `String
-                   (Printf.sprintf
-                      "comment_offset %d is past the end of a thread with %d comments"
-                      requested total)
-               ; "code", `String "invalid_board_comment_page"
-               ]) )
+            (Server_refusal.json
+               ~code:Server_refusal.Code.(Shared_board Invalid_board_comment_page)
+               (Printf.sprintf
+                  "comment_offset %d is past the end of a thread with %d comments"
+                  requested total)) )
       | Board.Comment_page.Comment_not_found { comment_id; _ } ->
         ( `Bad_request
         , Yojson.Safe.to_string
-            (`Assoc
-               [ "error", `String
-                   (Printf.sprintf "comment %s is not in this thread"
-                      (Board.Comment_id.to_string comment_id))
-               ; "code", `String "invalid_board_comment_page"
-               ]) )
+            (Server_refusal.json
+               ~code:Server_refusal.Code.(Shared_board Invalid_board_comment_page)
+               (Printf.sprintf "comment %s is not in this thread"
+                  (Board.Comment_id.to_string comment_id))) )
       | Board.Comment_page.Page page ->
         let context_comments = board_comment_context ~focused_comment comments page.items in
         let comments = page.items in

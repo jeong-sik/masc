@@ -9,33 +9,21 @@ module Http = Http_server_eio
 
 let base_path_of_state state = (Mcp_server.workspace_config state).base_path
 
-(* The scope vocabulary is shared with the LSP proxy; both surfaces resolve
-   through [Server_ide_scope] so a reader cannot address one store here
-   and a different one there. Equality re-declaration keeps this module's
-   existing field access on [ide_error] unchanged. *)
-type ide_error = Server_ide_scope.ide_error =
-  { code : string
-  ; message : string
-  }
-
 let json_error ?code message =
-  let fields = [ "ok", `Bool false; "error", `String message ] in
-  let fields =
-    match code with
-    | None -> fields
-    | Some code -> fields @ [ "code", `String code ]
-  in
-  `Assoc fields
+  Server_refusal.json ?code ~fields:[ "ok", `Bool false ] message
 ;;
 
 let respond_ide_error ~status ~request err reqd =
   Http.Response.json_value
     ~status
     ~request
-    (json_error ~code:err.code err.message)
+    (json_error ~code:err.Server_ide_scope.refusal_code err.Server_ide_scope.message)
     reqd
 ;;
 
+(* The scope vocabulary is shared with the LSP proxy; both surfaces resolve
+   through [Server_ide_scope] so a reader cannot address one store here
+   and a different one there. *)
 let codebase_of_ide_scope = Server_ide_scope.codebase_of_ide_scope
 let resolve_ide_scope_for_query = Server_ide_scope.resolve_ide_scope_for_query
 
@@ -528,22 +516,30 @@ let add_routes router =
               | Error (`Unavailable detail) ->
                 Http.Response.json_value
                   ~status:`Internal_server_error ~request
-                  (json_error ~code:"repository_catalog_unavailable" detail)
+                  (json_error
+                     ~code:Server_refusal.Code.(Repository Repository_catalog_unavailable)
+                     detail)
                   reqd
               | Error (`Not_found detail) ->
                 Http.Response.json_value
                   ~status:`Not_found ~request
-                  (json_error ~code:"repository_not_found" detail)
+                  (json_error
+                     ~code:Server_refusal.Code.(Repository Repository_not_found)
+                     detail)
                   reqd
               | Error (`Ambiguous detail) ->
                 Http.Response.json_value
                   ~status:`Conflict ~request
-                  (json_error ~code:"repository_ambiguous" detail)
+                  (json_error
+                     ~code:Server_refusal.Code.(Repository Repository_ambiguous)
+                     detail)
                   reqd
               | Error (`No_codebase detail) ->
                 Http.Response.json_value
                   ~status:`Bad_request ~request
-                  (json_error ~code:"repository_has_no_codebase" detail)
+                  (json_error
+                     ~code:Server_refusal.Code.(Repository Repository_has_no_codebase)
+                     detail)
                   reqd
               | Ok (repository, codebase) ->
                 let repo_id = repository.Repo_manager_types.id in
@@ -552,7 +548,7 @@ let add_routes router =
                    Http.Response.json_value
                      ~status:`Bad_request ~request
                      (json_error
-                        ~code:"invalid_file_path"
+                        ~code:Server_refusal.Code.(Ide Invalid_file_path)
                         (Agent_observation.Code_address.invalid_to_string invalid))
                      reqd
                  | Ok _ ->
@@ -599,7 +595,7 @@ let add_routes router =
                     match events with
                     | Error _ ->
                       Http.Response.json_value ~status:`Service_unavailable ~request
-                        (json_error ~code:"tool_activity_unavailable"
+                        (json_error ~code:Server_refusal.Code.(Ide Tool_activity_unavailable)
                            "Canonical tool activity is unavailable") reqd
                     | Ok events ->
                     let kind_json =
@@ -643,7 +639,7 @@ let add_routes router =
            | Error detail ->
              Http.Response.json_value
                ~status:`Bad_request ~request:req
-               (json_error ~code:"invalid_ask" detail)
+               (json_error ~code:Server_refusal.Code.(Ide Invalid_ask) detail)
                reqd
            | Ok ask ->
              let config = Mcp_server.workspace_config state in
@@ -682,7 +678,7 @@ let add_routes router =
                    mapping stays total if that ever changes. *)
                 Http.Response.json_value
                   ~status:`Bad_request ~request:req
-                  (json_error ~code:"invalid_ask"
+                  (json_error ~code:Server_refusal.Code.(Ide Invalid_ask)
                      (Workspace_task.add_task_error_to_string error))
                   reqd
               | Error
@@ -694,7 +690,7 @@ let add_routes router =
                    | Workspace_task.Unexpected_error _) as error) ->
                 Http.Response.json_value
                   ~status:`Internal_server_error ~request:req
-                  (json_error ~code:"ask_store_unavailable"
+                  (json_error ~code:Server_refusal.Code.(Ide Ask_store_unavailable)
                      (Workspace_task.add_task_error_to_string error))
                   reqd)))
 ;;

@@ -3,7 +3,7 @@ module Http = Http_server_eio
 module Runtime = Lane_addon_runtime
 
 open Result.Syntax
-let error_json message = `Assoc ["error", `String message]
+let error_json message = Server_refusal.json message
 let decode_body body =
   try match Yojson.Safe.from_string body with
     | `Assoc fields as json ->
@@ -551,7 +551,7 @@ let get_live = (fun state request reqd ->
          | Ok Live_superseded -> respond_json_value_with_cors ~status:`Service_unavailable request reqd
              (Server_refusal.json ~code:"machine_observation_unavailable" superseded_message)
          | Error detail -> respond_json_value_with_cors ~status:`Service_unavailable request reqd
-             (Server_refusal.json ~code:"machine_observation_unavailable" detail)))
+             (Server_refusal.json ~code:Server_refusal.Code.(Lane_addon Machine_observation_unavailable) detail)))
 
 let post ~operation state caller request reqd =
     Http.Request.read_body_async reqd (fun body ->

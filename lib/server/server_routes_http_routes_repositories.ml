@@ -5,7 +5,7 @@ module Http = Http_server_eio
 let base_path_of_state state = (Mcp_server.workspace_config state).base_path
 
 let json_error message =
-  `Assoc [("ok", `Bool false); ("error", `String message)]
+  Server_refusal.json ~fields:[ "ok", `Bool false ] message
 
 let json_response ~status req reqd json =
   Http.Response.json_value ~status ~request:req json reqd

@@ -223,12 +223,19 @@ let anchor_authority_of_source ~scope source =
   let refuse code message = Error (Server_ide_scope.ide_error code message) in
   match source, scope with
   | `RepositoryUnknown repo_id, _ ->
-    refuse "repository_unknown" ("Unknown repository: " ^ repo_id)
+    refuse
+      Server_refusal.Code.(Repository Repository_unknown)
+      ("Unknown repository: " ^ repo_id)
   | `RepositoryMissing repo_id, _ ->
-    refuse "repository_missing" ("Repository has no local checkout: " ^ repo_id)
-  | `KeeperUnknown name, _ -> refuse "keeper_unknown" ("Unknown keeper: " ^ name)
+    refuse
+      Server_refusal.Code.(Repository Repository_missing)
+      ("Repository has no local checkout: " ^ repo_id)
+  | `KeeperUnknown name, _ ->
+    refuse Server_refusal.Code.(Ide Keeper_unknown) ("Unknown keeper: " ^ name)
   | `PlaygroundMissing name, _ ->
-    refuse "playground_missing" ("Keeper playground directory is missing: " ^ name)
+    refuse
+      Server_refusal.Code.(Ide Playground_missing)
+      ("Keeper playground directory is missing: " ^ name)
   | (`Repository _ | `Playground _), _ | `Project, Some _ -> Ok Anchor_declared
   | `Project, None -> Ok Anchor_from_root_uri
 ;;
@@ -1195,11 +1202,7 @@ let add_routes ~transport_sw:sw ~clock router =
                 Http.Response.json_value
                   ~status
                   ~request
-                  (`Assoc
-                     [ "ok", `Bool false
-                     ; "error", `String message
-                     ; "code", `String code
-                     ])
+                  (Server_refusal.json ~code ~fields:[ "ok", `Bool false ] message)
                   reqd
               in
               (match state.Mcp_server.proc_mgr with
@@ -1209,7 +1212,7 @@ let add_routes ~transport_sw:sw ~clock router =
                  Log.Server.warn "LSP WebSocket: no proc_mgr available";
                  refuse
                    ~status:`Service_unavailable
-                   ~code:"lsp_process_manager_unavailable"
+                   ~code:Server_refusal.Code.(Ide Lsp_process_manager_unavailable)
                    "Language servers cannot be started on this server"
                | Some proc_mgr ->
                  let uri = Uri.of_string request.Httpun.Request.target in
@@ -1217,7 +1220,7 @@ let add_routes ~transport_sw:sw ~clock router =
                   | Error err ->
                     refuse
                       ~status:`Bad_request
-                      ~code:err.Server_ide_scope.code
+                      ~code:err.Server_ide_scope.refusal_code
                       err.Server_ide_scope.message
                   | Ok (anchor_authority, workspace_base) ->
                  (* Drive the upgraded connection via the shared

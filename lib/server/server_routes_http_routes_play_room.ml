@@ -4,11 +4,11 @@ let path = "/api/v1/play/room"
 let response ~viewer = function
   | Ok snapshot -> `OK, Play_room.snapshot_json ~viewer snapshot
   | Error error ->
-    let status, code = match error with
-      | Play_room.Invalid_request _ -> `Bad_request, "invalid_room_request"
-      | Conflict _ -> `Conflict, "room_message_conflict"
-      | Unavailable _ -> `Service_unavailable, "room_unavailable" in
-    status, Server_refusal.json ~code (Play_room.error_message error)
+    let code = match error with
+      | Play_room.Invalid_request _ -> Server_refusal.Code.(Play Invalid_room_request)
+      | Conflict _ -> Server_refusal.Code.(Play Room_message_conflict)
+      | Unavailable _ -> Server_refusal.Code.(Play Room_unavailable) in
+    Server_refusal.to_status_and_json (Server_refusal.make code (Play_room.error_message error))
 let respond ~viewer request reqd result =
   let status, json = response ~viewer result in
   respond_json_value_with_cors ~status request reqd json

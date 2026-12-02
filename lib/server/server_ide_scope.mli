@@ -9,11 +9,12 @@
     vocabularies. *)
 
 type ide_error =
-  { code : string
+  { refusal_code : Server_refusal.Code.t
+  ; code : string
   ; message : string
   }
 
-val ide_error : string -> string -> ide_error
+val ide_error : Server_refusal.Code.t -> string -> ide_error
 
 (** One wire key. [Scope_codebase] carries the canonical slug itself — the
     codebase address on the tool-call rows and the value the co-view context

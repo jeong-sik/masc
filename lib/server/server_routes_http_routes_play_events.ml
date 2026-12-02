@@ -209,20 +209,26 @@ let serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence (credential 
       ignore (Eio.Promise.try_resolve stop ())))
 
 let add_routes router =
+  let respond_refusal request reqd code message =
+    let status, json = Server_refusal.to_status_and_json (Server_refusal.make code message) in
+    respond_json_value_with_cors ~status request reqd json in
   router |> Server_route.get (Server_route.Token_permission Masc_domain.CanPlayMachine) path
     (fun state name request reqd ->
       let config = Mcp_server.workspace_config state in
       match query request, auth_token_from_request request, state.Mcp_server.sw, state.clock with
-      | Error detail, _, _, _ -> respond_json_value_with_cors ~status:`Bad_request request reqd
-          (Server_refusal.json ~code:"invalid_play_observation" detail)
-      | Ok _, None, _, _ -> respond_json_value_with_cors ~status:`Unauthorized request reqd
-          (Server_refusal.json ~code:"play_bearer_required" "Play observation requires a bearer header")
-      | Ok _, Some _, None, _ | Ok _, Some _, _, None -> respond_json_value_with_cors
-          ~status:`Service_unavailable request reqd (Server_refusal.json ~code:"not_ready" "Play observation is not ready")
+      | Error detail, _, _, _ ->
+          respond_refusal request reqd Server_refusal.Code.(Play Invalid_play_observation) detail
+      | Ok _, None, _, _ ->
+          respond_refusal request reqd Server_refusal.Code.(Play Play_bearer_required)
+            "Play observation requires a bearer header"
+      | Ok _, Some _, None, _ | Ok _, Some _, _, None ->
+          respond_refusal request reqd Server_refusal.Code.Not_ready
+            "Play observation is not ready"
       | Ok (machine, presence), Some token, Some sw, Some clock ->
         (match Auth.verify_token config.base_path ~agent_name:name ~token with
-         | Error _ -> respond_json_value_with_cors ~status:`Unauthorized request reqd
-             (Server_refusal.json ~code:"invalid_play_credential" "Play credential is unavailable")
+         | Error _ ->
+             respond_refusal request reqd Server_refusal.Code.(Play Invalid_play_credential)
+               "Play credential is unavailable"
          | Ok credential -> serve ~state ~name ~request ~reqd ~sw ~clock ~machine ~presence credential))
 
 module For_testing = struct

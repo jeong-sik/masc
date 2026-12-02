@@ -182,7 +182,8 @@ let record_audit record =
        The enclosing response retains the Keeper and mutation identity. *)
     `Assoc
       [ "recorded", `Bool false
-      ; "code", `String "keeper_event_queue_audit_unavailable"
+      ; Server_refusal.code_field
+          Server_refusal.Code.(Keeper_read Keeper_event_queue_audit_unavailable)
       ; "error", `String "The event queue audit could not be recorded."
       ]
 ;;

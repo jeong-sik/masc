@@ -10,23 +10,25 @@ type response = Server_shared_http.response
 let reader = Masc_board_handlers.Board_access.Anonymous
 
 (* The body shape of [/api/v1/attachments] errors. *)
-let error_response status code message : response =
-  status, `Assoc [ "ok", `Bool false; "code", `String code; "error", `String message ]
+let error_response status (code : Server_refusal.Code.t) message : response =
+  status, `Assoc [ "ok", `Bool false; Server_refusal.code_field code; "error", `String message ]
 ;;
 
-let not_found = error_response `Not_found "not_found" "attachment not found"
+let not_found =
+  error_response `Not_found Server_refusal.Code.Not_found "attachment not found"
+;;
 
 let unavailable =
   error_response
     `Service_unavailable
-    "shared_attachment_unavailable"
+    Server_refusal.Code.(Attachment Shared_attachment_unavailable)
     "attachment unreadable"
 ;;
 
 let share_config_invalid =
   error_response
     `Service_unavailable
-    "share_config_invalid"
+    Server_refusal.Code.(Artifact Share_config_invalid)
     "The share settings of this installation cannot be read."
 ;;
 

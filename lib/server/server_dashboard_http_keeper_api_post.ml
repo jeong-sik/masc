@@ -1699,10 +1699,9 @@ let respond_directive_request_error ~request reqd = function
   | Invalid_directive_request detail ->
     respond_error ~status:`Bad_request ~request ~ok:false reqd detail
   | Directive_workspace_changed ->
-    let refusal = Request_workspace_precondition.Workspace_mismatch in
     Http.Response.json_value ~status:`Conflict ~request
       (Server_refusal.json
-         ~code:(Request_workspace_precondition.refusal_code refusal)
+         ~code:Server_refusal.Code.(Workspace Workspace_precondition_failed)
          ~fields:[ "ok", `Bool false ]
          "workspace changed since identity probe; Keeper directive was not applied")
       reqd

@@ -1,11 +1,16 @@
 (** IDE observation scope — see [server_ide_scope.mli]. *)
 
 type ide_error =
-  { code : string
+  { refusal_code : Server_refusal.Code.t
+  ; code : string
   ; message : string
   }
 
-let ide_error code message = { code; message }
+let ide_error refusal_code message =
+  { refusal_code
+  ; code = Server_refusal.Code.to_string refusal_code
+  ; message
+  }
 
 let nonempty_query_param uri key =
   match Uri.get_query_param uri key with
@@ -32,10 +37,13 @@ let resolve_declared_scope ~params =
     else
       Error
         (ide_error
-           "invalid_codebase"
+           Server_refusal.Code.(Ide Invalid_codebase)
            "codebase must be a canonical host_path slug (e.g. example.com_owner_repo)")
   | None ->
-    Error (ide_error "missing_ide_scope" "IDE scope is required; pass codebase=<slug>")
+    Error
+      (ide_error
+         Server_refusal.Code.(Ide Missing_ide_scope)
+         "IDE scope is required; pass codebase=<slug>")
 ;;
 
 let resolve_ide_scope_for_query ~state:_ ~uri =

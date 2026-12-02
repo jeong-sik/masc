@@ -29,15 +29,14 @@ let of_query = function
 
 let error_json (Unsupported supplied) =
   let supported_formats = List.map to_wire supported in
-  `Assoc
-    [ ( "error"
-      , `String
-          (Printf.sprintf
-             "format must be one of: %s"
-             (String.concat ", " supported_formats)) )
-    ; "code", `String "unsupported_board_post_response_format"
-    ; "supplied", `String supplied
-    ; ( "supported_formats"
-      , `List (List.map (fun value -> `String value) supported_formats) )
-    ]
+  Server_refusal.json
+    ~code:Server_refusal.Code.(Shared_board Unsupported_board_post_response_format)
+    ~fields:
+      [ "supplied", `String supplied
+      ; ( "supported_formats"
+        , `List (List.map (fun value -> `String value) supported_formats) )
+      ]
+    (Printf.sprintf
+       "format must be one of: %s"
+       (String.concat ", " supported_formats))
 ;;

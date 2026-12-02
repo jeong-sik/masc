@@ -342,10 +342,9 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
       | Error Invalid_workspace_precondition ->
         respond_error ~request:req ~ok:false reqd "invalid expected_workspace precondition"
       | Error Workspace_precondition_failed ->
-        let refusal = Request_workspace_precondition.Workspace_mismatch in
         Http.Response.json_value ~status:`Conflict ~request:req
           (Server_refusal.json
-             ~code:(Request_workspace_precondition.refusal_code refusal)
+             ~code:Server_refusal.Code.(Workspace Workspace_precondition_failed)
              ~fields:[ "ok", `Bool false ]
              "workspace changed since identity probe; Keeper was not created")
           reqd
@@ -420,7 +419,7 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
              ~status:`Conflict
              ~request:req
              (Server_refusal.json
-                ~code:Keeper_boot_refusal.keeper_boot_phase_conflict_code
+                ~code:Server_refusal.Code.Keeper_boot_phase_conflict
                 ~fields:[ "ok", `Bool false ]
                 why)
              reqd

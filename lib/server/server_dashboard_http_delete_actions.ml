@@ -1038,7 +1038,7 @@ let respond_expected_workspace_error ~request reqd = function
     let refusal = Request_workspace_precondition.Workspace_mismatch in
     Http.Response.json_value ~status:`Conflict ~request
       (Server_refusal.json
-         ~code:(Request_workspace_precondition.refusal_code refusal)
+         ~code:Server_refusal.Code.(Workspace Workspace_precondition_failed)
          ~fields:[ "ok", `Bool false ]
          (Request_workspace_precondition.refusal_message refusal))
       reqd

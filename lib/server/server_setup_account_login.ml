@@ -7,11 +7,8 @@ let prefix = "/api/v1/setup/accounts/login/"
 
 (* [code] is there for a case a screen tells apart by it. *)
 let respond ?code ~status ~request reqd message =
-  let code = match code with
-    | None -> []
-    | Some code -> [ "code", `String code ] in
   Http.Response.json_value ~status ~request ~extra_headers:["cache-control", "no-store"]
-    (`Assoc (("error", `String message) :: code)) reqd
+    (Server_refusal.json ?code message) reqd
 
 let parse_terminal_size = function
   | None -> Ok None
@@ -739,7 +736,14 @@ let runtime_error_answer = function
   | Refused ((`Bad_request | `Not_found | `Service_unavailable) as status, message) ->
     status, message, None
   | Key_unusable reason ->
-    `Conflict, key_unusable_message reason, Some (Runtime_api_key_file.read_error_code reason)
+    let code =
+      match reason with
+      | Runtime_api_key_file.Key_missing ->
+        Server_refusal.Code.(Key_account Key_missing)
+      | Runtime_api_key_file.Key_unreadable (_ : Runtime_api_key_file.unreadable) ->
+        Server_refusal.Code.(Key_account Key_unreadable)
+    in
+    `Conflict, key_unusable_message reason, Some code
 
 let verify ~person ~base_path ~body request reqd =
   let answer =

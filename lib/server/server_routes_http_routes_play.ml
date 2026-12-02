@@ -50,14 +50,17 @@ let workspace_precondition ~config json =
   | Ok args -> Ok args
   | Error error -> Error (Server_refusal.expected_workspace_error error)
 
+let refuse ?status ?fields code message =
+  Server_refusal.to_status_and_json (Server_refusal.make ?status ?fields code message)
+
 let issue_response ~config ~body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error detail ->
-    `Bad_request, Server_refusal.json ~code:"invalid_request" detail
+    refuse Server_refusal.Code.Invalid_request detail
   | json -> match workspace_precondition ~config json with
   | Error refusal -> refusal
   | Ok args -> match decode_issue (Yojson.Safe.to_string args) with
-  | Error message -> `Bad_request, Server_refusal.json ~code:"invalid_request" message
+  | Error message -> refuse Server_refusal.Code.Invalid_request message
   | Ok (name, hours) ->
     (match
        Play_invite.issue ~base_path:config.Workspace.base_path
@@ -72,27 +75,26 @@ let issue_response ~config ~body =
            ; ("link", `String link)
            ] )
      | Error (Play_invite.Not_ready gaps) ->
-       ( `Conflict
-       , Server_refusal.json ~code:"not_ready"
-           ~fields:
-             [ ( "missing"
-               , `List (List.map (fun gap -> `String (Play_invite.readiness_gap_to_string gap)) gaps) )
-             ]
-           "an invite needs auth enabled with require_token, and MASC_HTTP_BASE_URL set to an http(s) base URL" )
+       refuse ~status:`Conflict
+         ~fields:
+           [ ( "missing"
+             , `List (List.map (fun gap -> `String (Play_invite.readiness_gap_to_string gap)) gaps) )
+           ]
+         Server_refusal.Code.Not_ready
+         "an invite needs auth enabled with require_token, and MASC_HTTP_BASE_URL set to an http(s) base URL"
      | Error (Play_invite.Name_taken by) ->
-       ( `Conflict
-       , Server_refusal.json ~code:"name_taken"
-           ~fields:[ ("taken_by", `String (Play_invite.taken_by_to_string by)) ]
-           "another participant already has this name" )
+       refuse
+         ~fields:[ ("taken_by", `String (Play_invite.taken_by_to_string by)) ]
+         Server_refusal.Code.(Play Name_taken)
+         "another participant already has this name"
      | Error (Play_invite.Keeper_names_unreadable detail) ->
-       `Service_unavailable, Server_refusal.json ~code:"keepers_unreadable" detail
+       refuse Server_refusal.Code.(Play Keepers_unreadable) detail
      | Error (Play_invite.Hours_out_of_range hours) ->
-       ( `Bad_request
-       , Server_refusal.json ~code:"invalid_request"
-           (Printf.sprintf "hours must be between %d and %d, got %d"
-              Masc_domain.min_token_expiry_hours Masc_domain.max_token_expiry_hours hours) )
+       refuse Server_refusal.Code.Invalid_request
+         (Printf.sprintf "hours must be between %d and %d, got %d"
+            Masc_domain.min_token_expiry_hours Masc_domain.max_token_expiry_hours hours)
      | Error (Play_invite.Credential_not_saved err) ->
-       `Internal_server_error, Server_refusal.json ~code:"not_saved" (Masc_domain.masc_error_to_string err))
+       refuse Server_refusal.Code.(Play Not_saved) (Masc_domain.masc_error_to_string err))
 
 (* Listing and revoking name the workspace in query fields: both or neither. *)
 let query_workspace_precondition ~config request =
@@ -106,7 +108,7 @@ let query_workspace_precondition ~config request =
     | Some [base], Some [root] when List.length expected = 2 ->
       workspace_precondition ~config (`Assoc ["expected_workspace",
         `Assoc ["base_path", `String base; "masc_root", `String root]])
-    | _ -> Error (`Bad_request, Server_refusal.json ~code:"invalid_workspace_precondition"
+    | _ -> Error (refuse Server_refusal.Code.(Workspace Invalid_workspace_precondition)
         "expected_base_path and expected_masc_root must each occur once")
 
 (* Who holds the shared DOS controller, read once for the whole invite list.
@@ -148,9 +150,9 @@ let controller_json = function
 let list_json ~config =
   match Play_invite.list ~base_path:config.Workspace.base_path ~now:(Time_compat.now ()) with
   | Error (Play_invite.Credentials_unavailable error) ->
-    `Service_unavailable, Server_refusal.json ~code:"credentials_unreadable" (Masc_domain.masc_error_to_string error)
+    refuse Server_refusal.Code.(Play Credentials_unreadable) (Masc_domain.masc_error_to_string error)
   | Error (Play_invite.Invalid_expiry (Masc_domain.Credential_expiry.Invalid_timestamp stamp)) ->
-    `Service_unavailable, Server_refusal.json ~code:"invalid_credential_expiry" ("invalid credential expiry: " ^ stamp)
+    refuse Server_refusal.Code.(Play Invalid_credential_expiry) ("invalid credential expiry: " ^ stamp)
   | Ok invites ->
     let controller = current_controller ~config in
     (match controller with
@@ -199,11 +201,12 @@ let release_fields = function
 
 let revoke_response ~config ~by ~raw_name =
   match Play_invite.Name.of_string raw_name with
-  | Error message -> `Bad_request, Server_refusal.json ~code:"invalid_request" message
+  | Error message -> refuse Server_refusal.Code.Invalid_request message
   | Ok name ->
     let holder = Play_invite.Name.to_string name in
     let events = Machine_addon_host.dos_event_batch ~author:by in
-    let no_such_invite () = `Not_found, Server_refusal.json ~code:"no_such_invite" ("no invite is named " ^ raw_name) in
+    let no_such_invite () =
+      refuse Server_refusal.Code.(Play No_such_invite) ("no invite is named " ^ raw_name) in
     let after_revoke = function
      | Play_invite.Deleted ->
        ( `OK
@@ -217,7 +220,7 @@ let revoke_response ~config ~by ~raw_name =
         when that one is let go. *)
      | Play_invite.Already_gone ->
        (match Play_seat.keeper_names config with
-        | Error detail -> `Service_unavailable, Server_refusal.json ~code:"keepers_unreadable" detail
+        | Error detail -> refuse Server_refusal.Code.(Play Keepers_unreadable) detail
         | Ok keepers when Play_invite.is_keeper_name ~keepers name -> no_such_invite ()
         | Ok _ ->
           (match release_controller ~config ~events ~holder ~by with
@@ -227,11 +230,11 @@ let revoke_response ~config ~by ~raw_name =
                  (("name", `String holder) :: ("revoked", `Bool false) :: release_fields Released) )
            | Not_held -> no_such_invite ()
            | Release_failed message as failed ->
-             ( `Internal_server_error
-             , Server_refusal.json ~code:"release_failed"
-                 ~fields:(("name", `String holder) :: release_fields failed)
-                 (Printf.sprintf "%s holds the DOS controller and it could not be released: %s"
-                    holder message) )))
+             refuse
+               ~fields:(("name", `String holder) :: release_fields failed)
+               Server_refusal.Code.(Play Release_failed)
+               (Printf.sprintf "%s holds the DOS controller and it could not be released: %s"
+                  holder message)))
     in
     let revoked =
       Fun.protect ~finally:(fun () -> Machine_addon_events.ready events) (fun () ->
@@ -241,18 +244,16 @@ let revoke_response ~config ~by ~raw_name =
     (match revoked with
      | Ok response -> response
      | Error (Play_invite.Not_an_invite role) ->
-       ( `Conflict
-       , Server_refusal.json ~code:"not_an_invite"
-           (Printf.sprintf "%s is a %s credential, not an invite" raw_name
-              (Masc_domain.agent_role_to_string role)) )
+       refuse Server_refusal.Code.(Play Not_an_invite)
+         (Printf.sprintf "%s is a %s credential, not an invite" raw_name
+            (Masc_domain.agent_role_to_string role))
      | Error (Play_invite.Credential_not_deleted error) ->
-       `Service_unavailable,
-       Server_refusal.json ~code:"not_deleted" (Masc_domain.masc_error_to_string error)
+       refuse Server_refusal.Code.(Play Not_deleted) (Masc_domain.masc_error_to_string error)
      | Error Play_invite.Credential_unreadable ->
-       `Service_unavailable, Server_refusal.json ~code:"credential_unreadable"
+       refuse Server_refusal.Code.(Play Credential_unreadable)
          ("the credential for " ^ raw_name ^ " could not be read")
      | Error (Play_invite.Credential_identity_mismatch owner) ->
-       `Service_unavailable, Server_refusal.json ~code:"credential_identity_mismatch"
+       refuse Server_refusal.Code.(Play Credential_identity_mismatch)
          (Printf.sprintf "the credential for %s resolves to %s" raw_name owner))
 
 module For_testing = struct
@@ -280,7 +281,7 @@ let add_routes router =
   |> Server_route.prefix_delete (Server_route.Token_permission Masc_domain.CanAdmin) invite_prefix (fun state by request reqd ->
            let status, json =
              match Server_utils.extract_path_param ~prefix:invite_prefix (Http.Request.path request) with
-             | None -> `Bad_request, Server_refusal.json ~code:"invalid_request" "an invite name is required"
+             | None -> refuse Server_refusal.Code.Invalid_request "an invite name is required"
              | Some raw_name ->
                one_at_a_time (fun () ->
                  let config = Mcp_server.workspace_config state in

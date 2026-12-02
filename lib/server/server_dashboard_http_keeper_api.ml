@@ -50,10 +50,13 @@ let file_changes_max_window_hours = 72.0
 let keeper_metrics_response ~config ~keeper_name req =
   let error status code detail =
     status, `Assoc [ "keeper", `String keeper_name
-                  ; "code", `String code; "error", `String detail ]
+                  ; Server_refusal.code_field code
+                  ; "error", `String detail ]
   in
   if not (Keeper_config.validate_name keeper_name) then
-    error `Bad_request "invalid_keeper_name" "invalid keeper name"
+    error `Bad_request
+      Server_refusal.Code.(Memory_cleanup Invalid_keeper_name)
+      "invalid keeper name"
   else
     let limit_parameters =
       Uri.query (Uri.of_string req.Httpun.Request.target)
@@ -66,7 +69,7 @@ let keeper_metrics_response ~config ~keeper_name req =
     if limit_parameters <> [] then
       error
         `Bad_request
-        "invalid_metrics_limit"
+        Server_refusal.Code.(Keeper_read Invalid_metrics_limit)
         (Printf.sprintf "the metrics window is fixed at %d rows" limit)
     else
       let reading =
@@ -86,7 +89,10 @@ let keeper_metrics_response ~config ~keeper_name req =
               Error (Printf.sprintf "%s %s: %s" operation path (Unix.error_message cause))))
       in
       match reading with
-      | Error detail -> error `Service_unavailable "metrics_store_unavailable" detail
+      | Error detail ->
+        error `Service_unavailable
+          Server_refusal.Code.(Keeper_read Metrics_store_unavailable)
+          detail
       | Ok (scanned_rows, parsed_metrics) ->
         let series, window_summary =
           Dashboard_http_keeper_detail.compute_metrics_window
@@ -106,7 +112,8 @@ let keeper_metrics_response ~config ~keeper_name req =
             ; "limit", `Int limit
             ]
         | _ ->
-          error `Service_unavailable "metrics_projection_invalid"
+          error `Service_unavailable
+            Server_refusal.Code.(Keeper_read Metrics_projection_invalid)
             "metrics projection row count disagrees with the read window"
 ;;
 
@@ -467,10 +474,16 @@ let handle_keeper_get_subroutes state req request reqd =
            ~extra_headers:[Sse_wire.instance_header, instance] json reqd
        | Error error ->
          let status, code = match error with
-           | Server_observer_scope.Ambiguous_instance -> `Bad_request, "observer_instance_ambiguous"
-           | Instance_mismatch | Scope_changed -> `Conflict, "observer_instance_changed" in
+           | Server_observer_scope.Ambiguous_instance ->
+             `Bad_request, Server_refusal.Code.(Observer Observer_instance_ambiguous)
+           | Instance_mismatch | Scope_changed ->
+             `Conflict, Server_refusal.Code.(Observer Observer_instance_changed) in
          Http.Response.json_value ~status ~request:req
-           (`Assoc ["code", `String code; "error", `String "observer generation unavailable"]) reqd))
+           (`Assoc
+              [ Server_refusal.code_field code
+              ; "error", `String "observer generation unavailable"
+              ])
+           reqd))
   | Some Route.(Keeper (Working_context, name)) ->
     Memory_reads.handle_working_context_get state req reqd name
   | Some Route.(Keeper (Memory_facts, name)) ->

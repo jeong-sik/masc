@@ -8,22 +8,22 @@ module Published = Server_routes_http_routes_published_artifacts
 type response = Server_shared_http.response
 
 let error_response status code message : response =
-  status, `Assoc [ "error", `String message; "code", `String code ]
+  status, Server_refusal.json ~code message
 ;;
 
-let not_found = error_response `Not_found "not_found" "Not found."
+let not_found = error_response `Not_found Server_refusal.Code.Not_found "Not found."
 
 let unavailable =
   error_response
     `Service_unavailable
-    "shared_artifacts_unavailable"
+    Server_refusal.Code.(Artifact Shared_artifacts_unavailable)
     "The artifacts cannot be read."
 ;;
 
 let share_config_invalid =
   error_response
     `Service_unavailable
-    "share_config_invalid"
+    Server_refusal.Code.(Artifact Share_config_invalid)
     "The share settings of this installation cannot be read."
 ;;
 

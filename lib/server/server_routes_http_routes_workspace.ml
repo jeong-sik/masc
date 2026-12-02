@@ -121,7 +121,7 @@ let resolve_workspace_base ~state ~uri =
     ~keeper_param:(Uri.get_query_param uri "keeper")
 
 let json_error message =
-  `Assoc [("ok", `Bool false); ("error", `String message)]
+  Server_refusal.json ~fields:[ "ok", `Bool false ] message
 
 let json_response ~status req reqd json =
   Http.Response.json_value ~status ~request:req json reqd
@@ -1757,8 +1757,8 @@ let handle_workspace_file_post
   Http.Request.read_body_async reqd (fun body ->
     let refuse status code detail =
       json_response ~status request reqd
-        (`Assoc ["ok", `Bool false; "code", `String code; "error", `String detail]) in
-    let invalid () = refuse `Bad_request "invalid_workspace_file_save"
+        (Server_refusal.json ~code ~fields:[ "ok", `Bool false ] detail) in
+    let invalid () = refuse `Bad_request Server_refusal.Code.(Workspace Invalid_workspace_file_save)
         "Provide path, expected_revision, content and expected_workspace" in
     match Yojson.Safe.from_string body with
     | exception Yojson.Json_error _ -> invalid ()
@@ -1772,7 +1772,7 @@ let handle_workspace_file_post
          (match Workspace.validate_expected_workspace ~config (`Assoc fields) with
           | Error Workspace.Invalid_workspace_precondition -> invalid ()
           | Error Workspace.Workspace_precondition_failed ->
-            refuse `Conflict "workspace_precondition_failed" "Workspace changed; retain the draft and refresh its identity"
+            refuse `Conflict Server_refusal.Code.(Workspace Workspace_precondition_failed) "Workspace changed; retain the draft and refresh its identity"
           | Ok _ ->
             let uri = Uri.of_string request.target in
             let scope_valid = match Uri.query uri with
@@ -1784,48 +1784,48 @@ let handle_workspace_file_post
               let base, source = resolve_workspace_base ~state ~uri in
               match source with
               | `RepositoryMissing _ | `RepositoryUnknown _ | `PlaygroundMissing _ | `KeeperUnknown _ ->
-                refuse `Not_found "workspace_unavailable" "The selected workspace is unavailable"
+                refuse `Not_found Server_refusal.Code.(Workspace Workspace_unavailable) "The selected workspace is unavailable"
               | `Project | `Repository _ | `Playground _ ->
                 (match save_workspace_file
                   ~publication_recovery:(Mcp_server.publication_recovery_availability_provider state)
                   ~base ~path ~expected_revision ~content with
                  | Ok revision -> json_response_with_source ~status:`OK ~source request reqd
                    (`Assoc ["ok", `Bool true; "revision", `String revision])
-                 | Error Save_invalid_path -> refuse `Bad_request "invalid_path" "Invalid path"
+                 | Error Save_invalid_path -> refuse `Bad_request Server_refusal.Code.(Workspace Invalid_path) "Invalid path"
                  | Error Save_invalid_revision -> invalid ()
-                 | Error Save_conflict -> refuse `Conflict "workspace_file_changed" "File changed; retain the draft and compare the current source"
+                 | Error Save_conflict -> refuse `Conflict Server_refusal.Code.(Workspace Workspace_file_changed) "File changed; retain the draft and compare the current source"
                  | Error Save_too_large | Error (Save_read_failed (File_too_large _)) ->
-                   refuse `Payload_too_large "workspace_file_too_large" "File exceeds the configured readable size"
+                   refuse `Payload_too_large Server_refusal.Code.(Workspace Workspace_file_too_large) "File exceeds the configured readable size"
                  | Error (Save_read_failed (File_not_found | File_not_regular)) ->
-                   refuse `Not_found "workspace_file_unavailable" "The existing file is unavailable"
+                   refuse `Not_found Server_refusal.Code.(Workspace Workspace_file_unavailable) "The existing file is unavailable"
                  | Error (Save_read_failed File_changed_during_open) ->
-                   refuse `Conflict "workspace_file_changed" "File changed; retain the draft"
+                   refuse `Conflict Server_refusal.Code.(Workspace Workspace_file_changed) "File changed; retain the draft"
                  | Error (Save_read_failed (File_read_failed _)) ->
-                   refuse `Service_unavailable "workspace_file_read_failed" "Could not read the current file; retain the draft"
+                   refuse `Service_unavailable Server_refusal.Code.(Workspace Workspace_file_read_failed) "Could not read the current file; retain the draft"
                  | Error (Save_recovery_unavailable error) ->
                    Log.Server.warn "workspace file recovery unavailable: %s"
                      (Keeper_publication_recovery_availability.unavailable_to_string error);
-                   refuse `Service_unavailable "workspace_file_save_unavailable" "Save is unavailable; retain the draft"
+                   refuse `Service_unavailable Server_refusal.Code.(Workspace Workspace_file_save_unavailable) "Save is unavailable; retain the draft"
                  | Error (Save_recovery_release_failed { save_result; release_failure }) ->
                    Log.Server.warn "workspace file recovery release failed saved=%b evidence=%s"
                      (Result.is_ok save_result)
                      (Fs_compat.Publication_recovery.lane_release_failure_to_string release_failure);
-                   refuse `Internal_server_error "workspace_file_save_uncertain" "File may have been saved; retain the draft and reread before another save"
+                   refuse `Internal_server_error Server_refusal.Code.(Workspace Workspace_file_save_uncertain) "File may have been saved; retain the draft and reread before another save"
                  | Error (Save_io_failed { publication_may_have_started; detail }) ->
                    Log.Server.warn "workspace file save IO failed publication_started=%b evidence=%s"
                      publication_may_have_started detail;
                    if publication_may_have_started then
-                     refuse `Internal_server_error "workspace_file_save_uncertain" "File may have been saved; retain the draft and reread before another save"
+                     refuse `Internal_server_error Server_refusal.Code.(Workspace Workspace_file_save_uncertain) "File may have been saved; retain the draft and reread before another save"
                    else
-                     refuse `Service_unavailable "workspace_file_read_failed" "Could not read the current file; retain the draft"
+                     refuse `Service_unavailable Server_refusal.Code.(Workspace Workspace_file_read_failed) "Could not read the current file; retain the draft"
                  | Error (Save_write_failed error) ->
                    Log.Server.warn "workspace file publication failed: %s"
                      (Fs_compat.capability_write_error_to_string error);
                    (match error.target_effect with
-                    | Fs_compat.Target_unchanged -> refuse `Internal_server_error "workspace_file_save_failed" "Save failed before publication; retain the draft"
+                    | Fs_compat.Target_unchanged -> refuse `Internal_server_error Server_refusal.Code.(Workspace Workspace_file_save_failed) "Save failed before publication; retain the draft"
                     | Fs_compat.Target_created
                     | Fs_compat.Target_replaced | Fs_compat.Target_state_unknown ->
-                      refuse `Internal_server_error "workspace_file_save_uncertain" "File may have been saved; retain the draft and reread before another save")))
+                      refuse `Internal_server_error Server_refusal.Code.(Workspace Workspace_file_save_uncertain) "File may have been saved; retain the draft and reread before another save")))
        | _ -> invalid ())
     | _ -> invalid ())
 

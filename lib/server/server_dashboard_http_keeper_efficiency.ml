@@ -31,20 +31,22 @@ let active_only_parameter req =
      | _ -> Error (Printf.sprintf "invalid active_only: %s (expected true or false)" raw))
 ;;
 
-let error_json code detail =
-  `Assoc [ ("error", `String detail); ("code", `String code) ]
-;;
+let error_json code detail = Server_refusal.json ~code detail
 
 let handle_get state req reqd =
   let month = month_parameter req in
   if not (Keeper_efficiency.valid_month month) then
     Server_auth.respond_json_value_with_cors ~status:`Bad_request req reqd
-      (error_json "keeper_efficiency_invalid_month" ("invalid month: " ^ month))
+      (error_json
+         Server_refusal.Code.(Keeper_read Keeper_efficiency_invalid_month)
+         ("invalid month: " ^ month))
   else
     match active_only_parameter req with
     | Error detail ->
       Server_auth.respond_json_value_with_cors ~status:`Bad_request req reqd
-        (error_json "keeper_efficiency_invalid_active_only" detail)
+        (error_json
+           Server_refusal.Code.(Keeper_read Keeper_efficiency_invalid_active_only)
+           detail)
     | Ok active_only ->
       let base_path = (Mcp_server.workspace_config state).base_path in
       let masc_root = Common.masc_dir_from_base_path ~base_path in
@@ -78,7 +80,9 @@ let handle_get state req reqd =
       match reading with
       | Error detail ->
         Server_auth.respond_json_value_with_cors ~status:`Service_unavailable req reqd
-          (error_json "keeper_efficiency_unavailable" detail)
+          (error_json
+             Server_refusal.Code.(Keeper_read Keeper_efficiency_unavailable)
+             detail)
       | Ok (view, registered_keepers) ->
         Http.Response.json_value ~status:`OK ~compress:true ~request:req
           ~extra_headers:(Server_auth.admitted_cors_headers req)

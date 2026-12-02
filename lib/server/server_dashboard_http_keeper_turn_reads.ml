@@ -9,9 +9,7 @@ let keeper_turn_record_lookup_response ~config ~keeper_name req =
     Uri.query (Uri.of_string req.Httpun.Request.target)
     |> List.filter (fun (name, _) -> String.equal name "turn_ref")
   in
-  let error status code detail =
-    Some (status, `Assoc [ "error", `String detail; "code", `String code ])
-  in
+  let error status code detail = Some (status, Server_refusal.json ~code detail) in
   let lookup turn_ref =
     let reading =
       Eio_guard.with_named_switch "keeper-exact-turn-record" (fun () ->
@@ -25,10 +23,12 @@ let keeper_turn_record_lookup_response ~config ~keeper_name req =
     in
     match reading with
     | Error error_detail ->
-        error `Service_unavailable "turn_record_unavailable"
+        error `Service_unavailable
+          Server_refusal.Code.(Keeper_read Turn_record_unavailable)
           (Server_keeper_turn_records.exact_error_to_string error_detail)
     | Ok (None, _) ->
-        error `Not_found "turn_record_not_found"
+        error `Not_found
+          Server_refusal.Code.(Keeper_read Turn_record_not_found)
           "No turn record with this Turn_ref exists for this Keeper"
     | Ok (Some record, skipped_rows) ->
         Some
@@ -50,13 +50,19 @@ let keeper_turn_record_lookup_response ~config ~keeper_name req =
   | [] -> None
   | [ _, [ value ] ] ->
       if not (Keeper_config.validate_name keeper_name) then
-        error `Bad_request "invalid_keeper_name" "invalid keeper name"
+        error `Bad_request
+          Server_refusal.Code.(Memory_cleanup Invalid_keeper_name)
+          "invalid keeper name"
       else
         (match Ids.Turn_ref.of_string value with
-         | None -> error `Bad_request "invalid_turn_ref" "invalid Turn_ref"
+         | None ->
+           error `Bad_request
+             Server_refusal.Code.(Keeper_read Invalid_turn_ref)
+             "invalid Turn_ref"
          | Some turn_ref -> lookup turn_ref)
   | _ ->
-      error `Bad_request "invalid_turn_ref"
+      error `Bad_request
+        Server_refusal.Code.(Keeper_read Invalid_turn_ref)
         "turn_ref must occur exactly once with one valid value"
 ;;
 

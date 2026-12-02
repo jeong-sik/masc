@@ -352,8 +352,8 @@ let parse_multipart ~boundary body =
           Ok { data; filename; content_type }))
 ;;
 
-let error_body ~code ~message ~extra =
-  `Assoc ([ "ok", `Bool false; "code", `String code; "error", `String message ] @ extra)
+let error_body ~(code : Server_refusal.Code.t) ~message ~extra =
+  `Assoc ([ "ok", `Bool false; Server_refusal.code_field code; "error", `String message ] @ extra)
 ;;
 
 let respond_err ~status ~code ~message ?(extra = []) request reqd =
@@ -375,24 +375,45 @@ let respond_serve_error delivery ~status ~code ~message request reqd =
 
 let put_error_http = function
   | Attachment_store.Empty_payload ->
-    `Bad_request, "empty_upload", Attachment_store.put_error_to_string Empty_payload, []
+    ( `Bad_request
+    , Server_refusal.Code.(Attachment Empty_upload)
+    , Attachment_store.put_error_to_string Empty_payload
+    , [] )
   | Attachment_store.Payload_too_large { actual; maximum } as err ->
     ( `Payload_too_large
-    , "payload_too_large"
+    , Server_refusal.Code.(Attachment Payload_too_large)
     , Attachment_store.put_error_to_string err
     , [ "bytes", `Int actual; "maximum_bytes", `Int maximum ] )
   | Attachment_store.Forbidden_mime _ as err ->
-    `Unsupported_media_type, "forbidden_mime", Attachment_store.put_error_to_string err, []
+    ( `Unsupported_media_type
+    , Server_refusal.Code.(Attachment Forbidden_mime)
+    , Attachment_store.put_error_to_string err
+    , [] )
   | Attachment_store.Unsupported_or_unknown_format _ as err ->
-    `Unsupported_media_type, "unsupported_format", Attachment_store.put_error_to_string err, []
+    ( `Unsupported_media_type
+    , Server_refusal.Code.(Attachment Unsupported_format)
+    , Attachment_store.put_error_to_string err
+    , [] )
   | Attachment_store.Mime_mismatch _ as err ->
-    `Unsupported_media_type, "mime_mismatch", Attachment_store.put_error_to_string err, []
+    ( `Unsupported_media_type
+    , Server_refusal.Code.(Attachment Mime_mismatch)
+    , Attachment_store.put_error_to_string err
+    , [] )
   | Attachment_store.Encrypted_document _ as err ->
-    `Unsupported_media_type, "encrypted_document", Attachment_store.put_error_to_string err, []
+    ( `Unsupported_media_type
+    , Server_refusal.Code.(Attachment Encrypted_document)
+    , Attachment_store.put_error_to_string err
+    , [] )
   | Attachment_store.Invalid_keeper_name _ as err ->
-    `Bad_request, "invalid_keeper", Attachment_store.put_error_to_string err, []
+    ( `Bad_request
+    , Server_refusal.Code.(Attachment Invalid_keeper)
+    , Attachment_store.put_error_to_string err
+    , [] )
   | Attachment_store.Store_io_failed _ as err ->
-    `Internal_server_error, "store_io_failed", Attachment_store.put_error_to_string err, []
+    ( `Internal_server_error
+    , Server_refusal.Code.(Attachment Store_io_failed)
+    , Attachment_store.put_error_to_string err
+    , [] )
 ;;
 
 let handle_upload state request reqd =
@@ -425,7 +446,7 @@ let handle_upload state request reqd =
       | Some declared when declared <> received ->
         respond_err
           ~status:`Bad_request
-          ~code:"truncated_upload"
+          ~code:Server_refusal.Code.(Attachment Truncated_upload)
           ~message:"upload ended before its Content-Length"
           ~extra:[ "declared_bytes", `Int declared; "received_bytes", `Int received ]
           request
@@ -452,7 +473,12 @@ let handle_upload state request reqd =
         in
         (match extracted with
          | Error msg ->
-           respond_err ~status:`Bad_request ~code:"invalid_multipart" ~message:msg request reqd
+           respond_err
+             ~status:`Bad_request
+             ~code:Server_refusal.Code.(Attachment Invalid_multipart)
+             ~message:msg
+             request
+             reqd
          | Ok (bytes, declared_mime, filename) ->
            (* Public HTTP uploads ALWAYS enforce [User_upload] + [Durable],
               ignoring any untrusted client origin/retention/keeper headers. *)
@@ -485,7 +511,7 @@ let handle_upload state request reqd =
       | Http.Request.Too_large maximum ->
         respond_err
           ~status:`Payload_too_large
-          ~code:"payload_too_large"
+          ~code:Server_refusal.Code.(Attachment Payload_too_large)
           ~message:"upload exceeds attachment size limit"
           ~extra:[ "maximum_bytes", `Int maximum ]
           request
@@ -494,7 +520,7 @@ let handle_upload state request reqd =
         Log.Misc.error "attachment upload body read failed: %s" (Printexc.to_string exn);
         respond_err
           ~status:`Internal_server_error
-          ~code:"upload_read_failed"
+          ~code:Server_refusal.Code.(Attachment Upload_read_failed)
           ~message:"attachment upload failed"
           request
           reqd)
@@ -543,7 +569,8 @@ let parse_fetch_query (request : Httpun.Request.t) =
 ;;
 
 let invalid_query message =
-  `Bad_request, error_body ~code:"invalid_query" ~message ~extra:[]
+  ( `Bad_request
+  , error_body ~code:Server_refusal.Code.(Attachment Invalid_query) ~message ~extra:[] )
 ;;
 
 let etag_for_query ~(meta : Attachment_store.meta) (q : fetch_query) =
@@ -592,7 +619,7 @@ let respond_get_error delivery request reqd err =
     respond_serve_error
       delivery
       ~status:`Bad_request
-      ~code:"invalid_id"
+      ~code:Server_refusal.Code.(Attachment Invalid_id)
       ~message:(Attachment_store.get_error_to_string err)
       request
       reqd
@@ -603,7 +630,7 @@ let respond_get_error delivery request reqd err =
     respond_serve_error
       delivery
       ~status:`Service_unavailable
-      ~code:"attachment_unreadable"
+      ~code:Server_refusal.Code.(Attachment Attachment_unreadable)
       ~message:"attachment unreadable"
       request
       reqd
@@ -631,7 +658,7 @@ let respond_forbidden_ephemeral delivery request reqd =
   respond_serve_error
     delivery
     ~status:`Forbidden
-    ~code:"forbidden_ephemeral_scope"
+    ~code:Server_refusal.Code.(Attachment Forbidden_ephemeral_scope)
     ~message:"ephemeral attachment belongs to another keeper"
     request
     reqd
@@ -692,7 +719,7 @@ let serve_loaded_meta
            respond_serve_error
              delivery
              ~status:`Not_found
-             ~code:"not_found"
+             ~code:Server_refusal.Code.Not_found
              ~message:"attachment blob not found"
              request
              reqd
@@ -731,7 +758,7 @@ let serve_loaded_meta
            respond_serve_error
              delivery
              ~status:`Not_found
-             ~code:"not_found"
+             ~code:Server_refusal.Code.Not_found
              ~message:"attachment blob not found"
              request
              reqd
@@ -744,7 +771,7 @@ let serve_loaded_meta
                respond_serve_error
                  delivery
                  ~status:(`Code 422)
-                 ~code:"not_an_image"
+                 ~code:Server_refusal.Code.(Attachment Not_an_image)
                  ~message:(Attachment_store.derivative_error_to_string err)
                  request
                  reqd
@@ -752,7 +779,7 @@ let serve_loaded_meta
                respond_serve_error
                  delivery
                  ~status:`Bad_request
-                 ~code:"invalid_max_px"
+                 ~code:Server_refusal.Code.(Attachment Invalid_max_px)
                  ~message:(Attachment_store.derivative_error_to_string err)
                  request
                  reqd
@@ -764,7 +791,7 @@ let serve_loaded_meta
                respond_serve_error
                  delivery
                  ~status:`Internal_server_error
-                 ~code:"transform_failed"
+                 ~code:Server_refusal.Code.(Attachment Transform_failed)
                  ~message:"image transform failed"
                  request
                  reqd
@@ -954,7 +981,7 @@ let respond_rendition_get_error ~extra_headers request reqd err =
   | Attachment_store.Invalid_id _ ->
     respond_rendition_err
       ~status:`Bad_request
-      ~code:"invalid_id"
+      ~code:Server_refusal.Code.(Attachment Invalid_id)
       ~message:(Attachment_store.get_error_to_string err)
       ~extra_headers
       request
@@ -965,7 +992,7 @@ let respond_rendition_get_error ~extra_headers request reqd err =
     Log.Misc.error "attachment read failed: %s" (Attachment_store.get_error_to_string err);
     respond_rendition_err
       ~status:`Service_unavailable
-      ~code:"attachment_unreadable"
+      ~code:Server_refusal.Code.(Attachment Attachment_unreadable)
       ~message:"attachment unreadable"
       ~extra_headers
       request
@@ -985,7 +1012,7 @@ let with_loaded_document
   | Error msg ->
     respond_rendition_err
       ~status:`Bad_request
-      ~code:"invalid_id"
+      ~code:Server_refusal.Code.(Attachment Invalid_id)
       ~message:msg
       ~extra_headers
       request
@@ -1001,7 +1028,7 @@ let with_loaded_document
      | Ok None ->
        respond_rendition_err
          ~status:`Not_found
-         ~code:"not_found"
+         ~code:Server_refusal.Code.Not_found
          ~message:"attachment not found"
          ~extra_headers
          request
@@ -1011,7 +1038,7 @@ let with_loaded_document
        then
          respond_rendition_err
            ~status:`Forbidden
-           ~code:"forbidden_ephemeral_scope"
+           ~code:Server_refusal.Code.(Attachment Forbidden_ephemeral_scope)
            ~message:"ephemeral attachment belongs to another keeper"
            ~extra_headers
            request
@@ -1021,7 +1048,7 @@ let with_loaded_document
          | None ->
            respond_rendition_err
              ~status:`Unsupported_media_type
-             ~code:"not_a_document"
+             ~code:Server_refusal.Code.(Attachment Not_a_document)
              ~message:"attachment is not a supported document format"
              ~extra_headers
              request
@@ -1036,7 +1063,7 @@ let with_loaded_document
             | Ok None ->
               respond_rendition_err
                 ~status:`Not_found
-                ~code:"not_found"
+                ~code:Server_refusal.Code.Not_found
                 ~message:"attachment blob not found"
                 ~extra_headers
                 request
@@ -1192,7 +1219,7 @@ let serve_document_page
   | Error msg ->
     respond_rendition_err
       ~status:`Bad_request
-      ~code:"invalid_page_number"
+      ~code:Server_refusal.Code.(Attachment Invalid_page_number)
       ~message:msg
       ~extra_headers
       request
@@ -1202,7 +1229,7 @@ let serve_document_page
      | Error msg ->
        respond_rendition_err
          ~status:`Bad_request
-         ~code:"invalid_query"
+         ~code:Server_refusal.Code.(Attachment Invalid_query)
          ~message:msg
          ~extra_headers
          request
@@ -1230,7 +1257,7 @@ let serve_document_page
               respond_rendition_err
                 ~status:`Not_found
                 ~cache_control:rendition_cache_control
-                ~code:"page_out_of_range"
+                ~code:Server_refusal.Code.(Attachment Page_out_of_range)
                 ~message:
                   (Printf.sprintf
                      "page %d is out of range (document has %d pages)"
@@ -1244,7 +1271,7 @@ let serve_document_page
               respond_rendition_err
                 ~status:(`Code 422)
                 ~cache_control:rendition_cache_control
-                ~code:"document_refused"
+                ~code:Server_refusal.Code.(Draft Document_refused)
                 ~message:(refusal_message refusal)
                 ~extra:[ "refusal", Document_renderer.refusal_to_json refusal ]
                 ~extra_headers
@@ -1254,7 +1281,7 @@ let serve_document_page
               respond_rendition_err
                 ~status:`Service_unavailable
                 ~cache_control:"no-store"
-                ~code:"document_renderer_unavailable"
+                ~code:Server_refusal.Code.(Attachment Document_renderer_unavailable)
                 ~message:(unavailable_message unavailable)
                 ~extra:[ "unavailable", Document_renderer.unavailable_to_json unavailable ]
                 ~extra_headers
@@ -1296,7 +1323,7 @@ let serve_document_page
                | Error (Attachment_store.Not_an_image _ as err) ->
                  respond_rendition_err
                    ~status:(`Code 422)
-                   ~code:"not_an_image"
+                   ~code:Server_refusal.Code.(Attachment Not_an_image)
                    ~message:(Attachment_store.derivative_error_to_string err)
                    ~extra_headers
                    request
@@ -1304,7 +1331,7 @@ let serve_document_page
                | Error (Attachment_store.Invalid_max_px _ as err) ->
                  respond_rendition_err
                    ~status:`Bad_request
-                   ~code:"invalid_max_px"
+                   ~code:Server_refusal.Code.(Attachment Invalid_max_px)
                    ~message:(Attachment_store.derivative_error_to_string err)
                    ~extra_headers
                    request
@@ -1317,7 +1344,7 @@ let serve_document_page
                    (Attachment_store.derivative_error_to_string err);
                  respond_rendition_err
                    ~status:`Internal_server_error
-                   ~code:"transform_failed"
+                   ~code:Server_refusal.Code.(Attachment Transform_failed)
                    ~message:"page image transform failed"
                    ~extra_headers
                    request
@@ -1377,7 +1404,7 @@ let serve_document_pdf
          respond_rendition_err
            ~status:(`Code 422)
            ~cache_control:rendition_cache_control
-           ~code:"document_refused"
+           ~code:Server_refusal.Code.(Draft Document_refused)
            ~message:(refusal_message refusal)
            ~extra:[ "refusal", Document_renderer.refusal_to_json refusal ]
            ~extra_headers
@@ -1387,7 +1414,7 @@ let serve_document_pdf
          respond_rendition_err
            ~status:`Service_unavailable
            ~cache_control:"no-store"
-           ~code:"document_renderer_unavailable"
+           ~code:Server_refusal.Code.(Attachment Document_renderer_unavailable)
            ~message:(unavailable_message unavailable)
            ~extra:[ "unavailable", Document_renderer.unavailable_to_json unavailable ]
            ~extra_headers
@@ -1445,7 +1472,7 @@ let serve_document_text
          respond_rendition_err
            ~status:`Not_found
            ~cache_control:rendition_cache_control
-           ~code:"pdf_text_not_served"
+           ~code:Server_refusal.Code.(Attachment Pdf_text_not_served)
            ~message:
              "PDF text is read through the builtin PDF reader, not the rendition text route"
            ~extra_headers
@@ -1455,7 +1482,7 @@ let serve_document_text
          respond_rendition_err
            ~status:(`Code 422)
            ~cache_control:rendition_cache_control
-           ~code:"document_refused"
+           ~code:Server_refusal.Code.(Draft Document_refused)
            ~message:(refusal_message refusal)
            ~extra:[ "refusal", Document_renderer.refusal_to_json refusal ]
            ~extra_headers
@@ -1465,7 +1492,7 @@ let serve_document_text
          respond_rendition_err
            ~status:`Service_unavailable
            ~cache_control:"no-store"
-           ~code:"document_renderer_unavailable"
+           ~code:Server_refusal.Code.(Attachment Document_renderer_unavailable)
            ~message:(unavailable_message unavailable)
            ~extra:[ "unavailable", Document_renderer.unavailable_to_json unavailable ]
            ~extra_headers
@@ -1497,7 +1524,7 @@ let serve_get_subpath_with_runner ?runner ~may_read ~extra_headers ~base_path re
   | None ->
     respond_err
       ~status:`Bad_request
-      ~code:"missing_id"
+      ~code:Server_refusal.Code.(Attachment Missing_id)
       ~message:"attachment id required"
       request
       reqd
@@ -1506,7 +1533,12 @@ let serve_get_subpath_with_runner ?runner ~may_read ~extra_headers ~base_path re
      | [ raw_id; "meta" ] ->
        (match Attachment_store.parse_id raw_id with
         | Error msg ->
-          respond_err ~status:`Bad_request ~code:"invalid_id" ~message:msg request reqd
+          respond_err
+            ~status:`Bad_request
+            ~code:Server_refusal.Code.(Attachment Invalid_id)
+            ~message:msg
+            request
+            reqd
         | Ok sha256 ->
           let store = Attachment_store.create ~base_path in
           let meta_res =
@@ -1518,7 +1550,7 @@ let serve_get_subpath_with_runner ?runner ~may_read ~extra_headers ~base_path re
            | Ok None ->
              respond_err
                ~status:`Not_found
-               ~code:"not_found"
+               ~code:Server_refusal.Code.Not_found
                ~message:"attachment not found"
                request
                reqd
@@ -1574,7 +1606,12 @@ let serve_get_subpath_with_runner ?runner ~may_read ~extra_headers ~base_path re
      | [ raw_id ] ->
        (match Attachment_store.parse_id raw_id with
         | Error msg ->
-          respond_err ~status:`Bad_request ~code:"invalid_id" ~message:msg request reqd
+          respond_err
+            ~status:`Bad_request
+            ~code:Server_refusal.Code.(Attachment Invalid_id)
+            ~message:msg
+            request
+            reqd
         | Ok sha256 ->
           (match parse_fetch_query request with
            | Error msg ->
@@ -1591,7 +1628,7 @@ let serve_get_subpath_with_runner ?runner ~may_read ~extra_headers ~base_path re
               | Ok None ->
                 respond_err
                   ~status:`Not_found
-                  ~code:"not_found"
+                  ~code:Server_refusal.Code.Not_found
                   ~message:"attachment not found"
                   request
                   reqd
@@ -1608,7 +1645,7 @@ let serve_get_subpath_with_runner ?runner ~may_read ~extra_headers ~base_path re
      | _ ->
        respond_err
          ~status:`Not_found
-         ~code:"not_found"
+         ~code:Server_refusal.Code.Not_found
          ~message:"unknown attachment route"
          request
          reqd)

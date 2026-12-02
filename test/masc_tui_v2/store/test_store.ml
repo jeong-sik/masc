@@ -3195,6 +3195,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
     {
       scope = "provider:" ^ scope_id;
       scope_id;
+      credential_state = None;
       providers = [ { id = scope_id; display_name = scope_id } ];
       state;
       cost_state;
@@ -16389,6 +16390,7 @@ let test_ux_batch4_knowledge_runtime_infra () =
     {
       scope = "anthropic";
       scope_id = "acct-prod-1";
+      credential_state = Some Wire_runtime.Credential_configured;
       providers = [ { id = "anthropic"; display_name = "Anthropic" } ];
       state = Wire_runtime.Account_not_reported_since_start;
       cost_state =
@@ -21232,10 +21234,13 @@ let test_runtime_lane_crud_requests_and_cas () =
             id = "rt-a";
             provider_id = "p1";
             provider = "anthropic";
+            quota_scope = None;
             model = Some "claude";
             declared_reasoning_effort = None;
             transport = None;
+            is_local = false;
             is_default = true;
+            credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -21243,10 +21248,13 @@ let test_runtime_lane_crud_requests_and_cas () =
             id = "rt-b";
             provider_id = "p2";
             provider = "openai";
+            quota_scope = None;
             model = Some "gpt";
             declared_reasoning_effort = None;
             transport = None;
+            is_local = false;
             is_default = false;
+            credential_state = None;
             supports_image_input = None;
             supports_image_output = None;
           };
@@ -28423,9 +28431,500 @@ let test_config_schema_meta_atomic_replace () =
     (Some "binding:msx")
     (Config_store.field_sub_group t3 f_msx)
 
+let test_runtime_usability_partition_and_currency_summary () =
+  let t0 = Clock.Mono.of_ns 1_000_000_000L in
+  let now_unix = 1795250000.0 in
+  let mk_acc ~id ~cred ~state : Wire_runtime.account_usage =
+    {
+      scope = "provider:" ^ id;
+      scope_id = id;
+      credential_state = cred;
+      providers = [ { id; display_name = id } ];
+      state;
+      cost_state = Wire_runtime.classify_account_cost_state state;
+    }
+  in
+  let win ?(role = Wire_runtime.Role_gates_model_calls)
+      ?(kind = Wire_runtime.Window_five_hour) ?(resets_at_unix = None)
+      utilization : Wire_runtime.usage_window =
+    {
+      limit_id = None;
+      kind;
+      role;
+      utilization;
+      resets_at_unix;
+      observed_at_unix = now_unix;
+    }
+  in
+  let acc_openrouter =
+    mk_acc ~id:"openrouter" ~cred:(Some Wire_runtime.Credential_configured)
+      ~state:
+        (Wire_runtime.Account_reported
+           [
+             win ~kind:(Wire_runtime.Window_provider_label "credits")
+               (Wire_runtime.Util_credit_balance
+                  { currency = "USD"; total = Some 100.0; remaining = 42.5 });
+           ])
+  in
+  let acc_deepseek =
+    mk_acc ~id:"deepseek" ~cred:(Some Wire_runtime.Credential_configured)
+      ~state:
+        (Wire_runtime.Account_reported
+           [
+             win ~kind:(Wire_runtime.Window_provider_label "balance")
+               (Wire_runtime.Util_credit_balance
+                  { currency = "USD"; total = None; remaining = 0.0 });
+             win ~kind:(Wire_runtime.Window_provider_label "balance")
+               (Wire_runtime.Util_credit_balance
+                  { currency = "RMB"; total = None; remaining = 50.0 });
+           ])
+  in
+  let acc_claude_overage =
+    mk_acc ~id:"claude_code" ~cred:(Some Wire_runtime.Credential_client_managed)
+      ~state:
+        (Wire_runtime.Account_reported
+           [
+             win (Wire_runtime.Util_percent 100);
+             win ~role:Wire_runtime.Role_counts_other_use
+               (Wire_runtime.Util_credit_overage { in_use = true });
+           ])
+  in
+  let acc_zai =
+    mk_acc ~id:"zai" ~cred:(Some Wire_runtime.Credential_configured)
+      ~state:
+        (Wire_runtime.Account_reported
+           [
+             win (Wire_runtime.Util_percent 12);
+             win ~role:Wire_runtime.Role_counts_other_use
+               (Wire_runtime.Util_percent 100);
+             win ~role:Wire_runtime.Role_unclassified_limit
+               (Wire_runtime.Util_percent 100);
+           ])
+  in
+  let acc_openai_key =
+    mk_acc ~id:"openai" ~cred:(Some Wire_runtime.Credential_configured)
+      ~state:Wire_runtime.Account_not_reported_since_start
+  in
+  let acc_ollama_local =
+    mk_acc ~id:"ollama" ~cred:(Some Wire_runtime.Credential_configured)
+      ~state:Wire_runtime.Account_not_reported_since_start
+  in
+  let acc_remote_open =
+    mk_acc ~id:"custom_open" ~cred:(Some Wire_runtime.Credential_not_required)
+      ~state:Wire_runtime.Account_not_reported_since_start
+  in
+  let acc_ollama_post_reset =
+    mk_acc ~id:"ollama_cloud_reset" ~cred:(Some Wire_runtime.Credential_configured)
+      ~state:
+        (Wire_runtime.Account_reported
+           [
+             {
+               limit_id = Some "included";
+               kind = Wire_runtime.Window_provider_label "included credit";
+               role = Wire_runtime.Role_gates_model_calls;
+               utilization =
+                 Wire_runtime.Util_credit_balance
+                   { currency = "USD"; total = Some 20.0; remaining = 0.0 };
+               resets_at_unix = Some (now_unix -. 60.0);
+               observed_at_unix = now_unix -. 600.0;
+             };
+           ])
+  in
+  let acc_xai_missing =
+    mk_acc ~id:"xai" ~cred:(Some Wire_runtime.Credential_missing)
+      ~state:Wire_runtime.Account_not_reported_since_start
+  in
+  let acc_exhausted_sub =
+    mk_acc ~id:"kimi" ~cred:(Some Wire_runtime.Credential_configured)
+      ~state:
+        (Wire_runtime.Account_reported
+           [
+             win (Wire_runtime.Util_percent 100);
+             win ~role:Wire_runtime.Role_counts_other_use
+               ~kind:(Wire_runtime.Window_provider_label "booster credit balance")
+               (Wire_runtime.Util_credit_balance
+                  { currency = "CNY"; total = Some 100.0; remaining = 50.0 });
+           ])
+  in
+  let acc_refused =
+    mk_acc ~id:"anthropic_bad" ~cred:(Some Wire_runtime.Credential_configured)
+      ~state:Wire_runtime.Account_not_reported_since_start
+  in
+  let resolved : Wire_runtime.runtime_resolved_snapshot =
+    {
+      generated_at_iso = "2026-12-02T00:00:00Z";
+      config_path = None;
+      default_route = None;
+      lanes = [];
+      runtimes =
+        [
+          {
+            id = "openai.gpt5";
+            provider_id = "openai";
+            provider = "openai";
+            quota_scope = Some "provider:openai";
+            model = Some "gpt-5";
+            declared_reasoning_effort = None;
+            transport = Some "http";
+            is_local = false;
+            is_default = false;
+            credential_state = Some Wire_runtime.Credential_configured;
+            supports_image_input = None;
+            supports_image_output = None;
+          };
+          {
+            id = "ollama.qwen";
+            provider_id = "ollama";
+            provider = "ollama";
+            quota_scope = Some "provider:ollama";
+            model = Some "qwen3";
+            declared_reasoning_effort = None;
+            transport = Some "http";
+            is_local = true;
+            is_default = false;
+            credential_state = Some Wire_runtime.Credential_configured;
+            supports_image_input = None;
+            supports_image_output = None;
+          };
+          {
+            id = "custom_open.m1";
+            provider_id = "custom_open";
+            provider = "custom_open";
+            quota_scope = Some "provider:custom_open";
+            model = Some "m1";
+            declared_reasoning_effort = None;
+            transport = Some "http";
+            is_local = false;
+            is_default = false;
+            credential_state = Some Wire_runtime.Credential_not_required;
+            supports_image_input = None;
+            supports_image_output = None;
+          };
+          {
+            id = "anthropic_bad.sonnet";
+            provider_id = "anthropic_bad";
+            provider = "anthropic";
+            quota_scope = Some "provider:anthropic_bad";
+            model = Some "claude-sonnet";
+            declared_reasoning_effort = None;
+            transport = Some "http";
+            is_local = false;
+            is_default = false;
+            credential_state = Some Wire_runtime.Credential_configured;
+            supports_image_input = None;
+            supports_image_output = None;
+          };
+        ];
+      provider_admission = [];
+      usage_windows =
+        Some
+          {
+            since_unix = now_unix -. 3600.0;
+            accounts =
+              [
+                acc_openrouter;
+                acc_deepseek;
+                acc_claude_overage;
+                acc_zai;
+                acc_ollama_post_reset;
+                acc_openai_key;
+                acc_ollama_local;
+                acc_remote_open;
+                acc_xai_missing;
+                acc_exhausted_sub;
+                acc_refused;
+              ];
+          };
+      media = None;
+    }
+  in
+  let metrics : Wire_runtime.runtime_metrics_snapshot =
+    {
+      state = Wire_runtime.Runtime_metrics_ready;
+      observed_at_unix = Some now_unix;
+      window_minutes = 1440;
+      attributed_entries = 15;
+      unattributed_entries = 0;
+      runtimes =
+        [
+          {
+            model_id = "openai.gpt5";
+            entry_count = 15;
+            success_count = 14;
+            error_count = 1;
+            avg_tok_per_sec = None;
+            p50_latency_ms = None;
+            p95_latency_ms = None;
+            total_input_tokens = None;
+            total_output_tokens = None;
+            total_cache_read_tokens = None;
+            total_cache_creation_tokens = None;
+            cached_input = None;
+            total_cost_usd = Some 1.25;
+            total_tool_calls = 0;
+            buckets = [];
+          };
+        ];
+      hourly_buckets = [];
+      fleet_cache_hit_pct = Observed.absent;
+      fleet_cost_usd = Observed.known ~observed_at:t0 1.25;
+      fleet_input_tokens = 0;
+      fleet_output_tokens = 0;
+      fleet_cache_read_tokens = 0;
+      fleet_cache_creation_tokens = 0;
+      fleet_tool_calls = 0;
+    }
+  in
+  let refused_standing : Wire_runtime.runtime_standing =
+    {
+      quota_rest_cause = None;
+      quota_rest_until_unix = None;
+      quota_rest_reset_stated = false;
+      credential_refused_at_unix = Some (now_unix -. 60.0);
+      rate_limited = false;
+      rate_limit_resets_at_unix = None;
+      failed_attempt_failure = None;
+      failed_attempt_noted_at_unix = None;
+      failed_attempt_by = None;
+    }
+  in
+  let rt =
+    Runtime_store.empty
+    |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
+    |> Runtime_store.apply_runtime_metrics ~observed_at:t0 metrics
+    |> Runtime_store.apply_runtime_standings [ ("anthropic_bad.sonnet", refused_standing) ]
+  in
+  let up = Runtime_store.partition_accounts_by_usability ~now_unix rt in
+  Alcotest.(check int) "3 usable credits/overage (openrouter, deepseek, claude_code)"
+    3 (List.length up.usable_credits);
+  Alcotest.(check int) "2 usable subs (zai + post-reset ollama_cloud)"
+    2 (List.length up.usable_subscriptions);
+  Alcotest.(check int) "3 usable api_ready (openai key + local ollama w/token + remote open)"
+    3 (List.length up.usable_api_ready);
+  Alcotest.(check int) "3 unusable hidden by default (xai missing, kimi 100% + booster, anthropic_bad 401)"
+    3 (List.length up.unusable);
+  Alcotest.(check bool) "openai_key is Api_configured_no_balance_api" true
+    (Runtime_store.account_usability ~now_unix rt acc_openai_key
+     = Runtime_store.Usable_api_unreported
+         Runtime_store.Api_configured_no_balance_api);
+  Alcotest.(check bool) "local ollama with token is Api_local_runtime" true
+    (Runtime_store.account_usability ~now_unix rt acc_ollama_local
+     = Runtime_store.Usable_api_unreported Runtime_store.Api_local_runtime);
+  Alcotest.(check bool) "remote not_required is Api_no_credential_required" true
+    (Runtime_store.account_usability ~now_unix rt acc_remote_open
+     = Runtime_store.Usable_api_unreported
+         Runtime_store.Api_no_credential_required);
+  Alcotest.(check bool) "post-reset Exhausted_zero recovers to Usable_subscription" true
+    (Runtime_store.account_usability ~now_unix rt acc_ollama_post_reset
+     = Runtime_store.Usable_subscription);
+  Alcotest.(check bool) "kimi 100% + display-only booster is Unusable_exhausted_or_resting" true
+    (Runtime_store.account_usability ~now_unix rt acc_exhausted_sub
+     = Runtime_store.Unusable Runtime_store.Unusable_exhausted_or_resting);
+  Alcotest.(check bool) "anthropic_bad is Unusable_credential_refused" true
+    (Runtime_store.account_usability ~now_unix rt acc_refused
+     = Runtime_store.Unusable Runtime_store.Unusable_credential_refused);
+  Alcotest.(check bool) "xai_missing is Unusable_missing_credential" true
+    (Runtime_store.account_usability ~now_unix rt acc_xai_missing
+     = Runtime_store.Unusable Runtime_store.Unusable_missing_credential);
+  Alcotest.(check (list string)) "multi-currency credit totals (USD first, RMB->CNY; excludes kimi booster)"
+    [ "$42.50"; "CNY 50.00" ]
+    (Runtime_store.summarize_credit_balances_by_currency ~now_unix rt);
+  (match Runtime_store.scope_24h_metrics rt acc_openai_key with
+   | Some m ->
+       Alcotest.(check int) "openai 24h calls = 15" 15 m.calls;
+       Alcotest.(check int) "openai 24h errors = 1" 1 m.errors;
+       Alcotest.(check (option (float 0.001))) "openai 24h cost = $1.25"
+         (Some 1.25) m.cost_usd
+   | None -> Alcotest.fail "expected scope_24h_metrics for openai");
+  Alcotest.(check int) "visible_credit_accounts collapsed = 8" 8
+    (List.length (Runtime_store.visible_credit_accounts ~now_unix rt));
+  (* selected_credit_account returns None on toggle row (idx 8) and right account on row 9 when expanded *)
+  Alcotest.(check bool) "toggle row at idx 8 returns None for selected_credit_account"
+    true
+    (Option.is_none
+       (Runtime_store.selected_credit_account ~now_unix
+          { rt with selected_index = 8 }));
+  let rt_exp = Runtime_store.toggle_unreported_accounts ~now_unix rt in
+  Alcotest.(check int) "visible_credit_accounts expanded = 11" 11
+    (List.length (Runtime_store.visible_credit_accounts ~now_unix rt_exp));
+  Alcotest.(check bool) "expanded row at idx 9 returns Some unusable account"
+    true
+    (Option.is_some
+       (Runtime_store.selected_credit_account ~now_unix
+          { rt_exp with selected_index = 9 }));
+  (* Collapsing clamps stale quota_scroll_offset cleanly *)
+  let rt_collapsed_scroll =
+    Runtime_store.set_show_unreported_accounts ~now_unix false
+      { rt_exp with quota_scroll_offset = 50 }
+  in
+  Alcotest.(check bool) "collapsing clamps quota_scroll_offset" true
+    (rt_collapsed_scroll.quota_scroll_offset
+     < Runtime_store.subscription_window_count ~now_unix rt_collapsed_scroll
+     || rt_collapsed_scroll.quota_scroll_offset = 0)
+
+let test_runtime_quota_scope_disambiguates_shared_provider_id () =
+  let t0 = Clock.Mono.of_ns 2_000_000_000L in
+  let now_unix = 1795250000.0 in
+  let mk_acc ~scope ~scope_id ~provider_id : Wire_runtime.account_usage =
+    {
+      scope;
+      scope_id;
+      credential_state = None;
+      providers = [ { id = provider_id; display_name = provider_id } ];
+      state = Wire_runtime.Account_not_reported_since_start;
+      cost_state = Format_val.Unreported;
+    }
+  in
+  let acc_team_a =
+    mk_acc ~scope:"openai:team-a" ~scope_id:"team-a" ~provider_id:"openai"
+  in
+  let acc_team_b =
+    mk_acc ~scope:"openai:team-b" ~scope_id:"team-b" ~provider_id:"openai"
+  in
+  let acc_legacy =
+    mk_acc ~scope:"provider:legacy" ~scope_id:"legacy" ~provider_id:"legacy"
+  in
+  let mk_rt ~id ~provider_id ~quota_scope : Wire_runtime.runtime_option =
+    {
+      id;
+      provider_id;
+      provider = provider_id;
+      quota_scope;
+      model = Some "m1";
+      declared_reasoning_effort = None;
+      transport = Some "http";
+      is_local = false;
+      is_default = false;
+      credential_state = Some Wire_runtime.Credential_configured;
+      supports_image_input = None;
+      supports_image_output = None;
+    }
+  in
+  let resolved : Wire_runtime.runtime_resolved_snapshot =
+    {
+      generated_at_iso = "2026-12-02T00:00:00Z";
+      config_path = None;
+      default_route = None;
+      lanes = [];
+      runtimes =
+        [
+          mk_rt ~id:"openai.team_a" ~provider_id:"openai"
+            ~quota_scope:(Some "openai:team-a");
+          mk_rt ~id:"openai.team_b" ~provider_id:"openai"
+            ~quota_scope:(Some "openai:team-b");
+          mk_rt ~id:"legacy.m1" ~provider_id:"legacy" ~quota_scope:None;
+        ];
+      provider_admission = [];
+      usage_windows =
+        Some
+          {
+            since_unix = now_unix -. 3600.0;
+            accounts = [ acc_team_a; acc_team_b; acc_legacy ];
+          };
+      media = None;
+    }
+  in
+  let mk_row ~model_id ~entry_count ~error_count ~cost :
+      Wire_runtime.model_metrics_row =
+    {
+      model_id;
+      entry_count;
+      success_count = entry_count - error_count;
+      error_count;
+      avg_tok_per_sec = None;
+      p50_latency_ms = None;
+      p95_latency_ms = None;
+      total_input_tokens = None;
+      total_output_tokens = None;
+      total_cache_read_tokens = None;
+      total_cache_creation_tokens = None;
+      cached_input = None;
+      total_cost_usd = Some cost;
+      total_tool_calls = 0;
+      buckets = [];
+    }
+  in
+  let metrics : Wire_runtime.runtime_metrics_snapshot =
+    {
+      state = Wire_runtime.Runtime_metrics_ready;
+      observed_at_unix = Some now_unix;
+      window_minutes = 1440;
+      attributed_entries = 15;
+      unattributed_entries = 0;
+      runtimes =
+        [
+          mk_row ~model_id:"openai.team_a" ~entry_count:12 ~error_count:0
+            ~cost:0.80;
+          mk_row ~model_id:"openai.team_b" ~entry_count:3 ~error_count:3
+            ~cost:0.10;
+        ];
+      hourly_buckets = [];
+      fleet_cache_hit_pct = Observed.absent;
+      fleet_cost_usd = Observed.known ~observed_at:t0 0.90;
+      fleet_input_tokens = 0;
+      fleet_output_tokens = 0;
+      fleet_cache_read_tokens = 0;
+      fleet_cache_creation_tokens = 0;
+      fleet_tool_calls = 0;
+    }
+  in
+  let payment_refused_standing : Wire_runtime.runtime_standing =
+    {
+      quota_rest_cause = Some "payment_refused";
+      quota_rest_until_unix = Some (now_unix +. 3600.0);
+      quota_rest_reset_stated = true;
+      credential_refused_at_unix = None;
+      rate_limited = false;
+      rate_limit_resets_at_unix = None;
+      failed_attempt_failure = None;
+      failed_attempt_noted_at_unix = None;
+      failed_attempt_by = None;
+    }
+  in
+  let rt =
+    Runtime_store.empty
+    |> Runtime_store.apply_runtime_resolved ~observed_at:t0 resolved
+    |> Runtime_store.apply_runtime_metrics ~observed_at:t0 metrics
+    |> Runtime_store.apply_runtime_standings
+         [ ("openai.team_b", payment_refused_standing) ]
+  in
+  Alcotest.(check bool)
+    "team-a stays usable despite sibling openai:team-b payment_refused" true
+    (Runtime_store.account_usability ~now_unix rt acc_team_a
+     = Runtime_store.Usable_api_unreported
+         Runtime_store.Api_configured_no_balance_api);
+  Alcotest.(check bool)
+    "team-b is isolated as Unusable_payment_refused" true
+    (Runtime_store.account_usability ~now_unix rt acc_team_b
+     = Runtime_store.Unusable Runtime_store.Unusable_payment_refused);
+  Alcotest.(check bool)
+    "legacy runtime with quota_scope=None falls back to provider_id" true
+    (Runtime_store.account_usability ~now_unix rt acc_legacy
+     = Runtime_store.Usable_api_unreported
+         Runtime_store.Api_configured_no_balance_api);
+  (match Runtime_store.scope_24h_metrics rt acc_team_a with
+   | Some m ->
+       Alcotest.(check int) "team-a 24h calls = 12" 12 m.calls;
+       Alcotest.(check int) "team-a 24h errors = 0" 0 m.errors;
+       Alcotest.(check (option (float 0.001))) "team-a 24h cost = $0.80"
+         (Some 0.80) m.cost_usd
+   | None -> Alcotest.fail "expected scope_24h_metrics for team-a");
+  (match Runtime_store.scope_24h_metrics rt acc_team_b with
+   | Some m ->
+       Alcotest.(check int) "team-b 24h calls = 3" 3 m.calls;
+       Alcotest.(check int) "team-b 24h errors = 3" 3 m.errors;
+       Alcotest.(check (option (float 0.001))) "team-b 24h cost = $0.10"
+         (Some 0.10) m.cost_usd
+   | None -> Alcotest.fail "expected scope_24h_metrics for team-b")
+
 let () =
   Alcotest.run "masc_tui_store"
     [
+      ( "runtime_usability"
+      , [ Alcotest.test_case "usability partition, credential_state, 24h metrics & currency totals"
+            `Quick test_runtime_usability_partition_and_currency_summary;
+          Alcotest.test_case "quota_scope separates scopes sharing provider_id"
+            `Quick test_runtime_quota_scope_disambiguates_shared_provider_id ] );
       ( "keeper_failing_since"
       , [ Alcotest.test_case "failing_since only while the keeper is unhealthy" `Quick
             test_keeper_failing_since ] );

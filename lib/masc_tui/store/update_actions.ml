@@ -7256,14 +7256,10 @@ and execute_action ~now (m : Model.t) action =
                           (fun (r : Wire_runtime.fusion_run) -> r.run_id)
                           (Runtime_store.selected_fusion_run m.runtime)
                     | Nav.Runtime_quotas_credits ->
-                        let accs = Runtime_store.filtered_accounts m.runtime in
-                        let idx =
-                          Update_nav.clamp_index (List.length accs)
-                            m.runtime.selected_index
-                        in
                         Option.map
                           (fun (a : Wire_runtime.account_usage) -> a.scope_id)
-                          (List.nth_opt accs idx)
+                          (Runtime_store.selected_credit_account
+                             ~now_unix:m.freshness.last_wall_unix m.runtime)
                     | Nav.Runtime_efficiency_spend ->
                         Option.map
                           (fun (r : Runtime_store.keeper_spend_row) -> r.keeper)
@@ -8629,7 +8625,8 @@ and execute_action ~now (m : Model.t) action =
                 ( {
                     m with
                     runtime =
-                      Runtime_store.toggle_unreported_accounts m.runtime;
+                      Runtime_store.toggle_unreported_accounts
+                        ~now_unix:m.freshness.last_wall_unix m.runtime;
                   }
                 , [] )
             | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime

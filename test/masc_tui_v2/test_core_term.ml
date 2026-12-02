@@ -1018,6 +1018,35 @@ let test_observed_and_format_val () =
     (Format_val.format_cost Format_val.Unreported ~lang:Say.Lang_en);
   Alcotest.(check string) "Amount USD" "$40.95"
     (Format_val.format_cost (Format_val.Amount 40.95) ~lang:Say.Lang_en);
+  Alcotest.(check string) "Credit USD" "$25.50"
+    (Format_val.format_credit_amount ~currency:"USD" 25.5);
+  Alcotest.(check string) "Credit small positive USD" "$<0.01"
+    (Format_val.format_credit_amount ~currency:"USD" 0.004);
+  Alcotest.(check string) "Credit CNY" "CNY 50.00"
+    (Format_val.format_credit_amount ~currency:"CNY" 50.0);
+  Alcotest.(check string) "Credit RMB alias" "CNY 12.34"
+    (Format_val.format_credit_amount ~currency:"RMB" 12.34);
+  Alcotest.(check string) "Credit unit" "2500.75 cr"
+    (Format_val.format_credit_amount ~currency:"credits" 2500.75);
+  Alcotest.(check string) "Credit balance with total" "$74.75 / $100.00"
+    (Format_val.format_credit_balance ~currency:"USD" ~total:(Some 100.0)
+       ~remaining:74.75);
+  Alcotest.(check string) "Credit balance without total" "CNY 50.00"
+    (Format_val.format_credit_balance ~currency:"CNY" ~total:None
+       ~remaining:50.0);
+  Alcotest.(check string) "Credit NaN formats as ?" "?"
+    (Format_val.format_credit_amount ~currency:"USD" Float.nan);
+  Alcotest.(check string) "Credit_amount cost_state CNY" "CNY 50.00"
+    (Format_val.format_cost
+       (Format_val.Credit_amount
+          { remaining = 50.0; total = None; currency = "CNY" })
+       ~lang:Say.Lang_en);
+  Alcotest.(check string) "Overage active EN" "Overage active"
+    (Format_val.format_cost (Format_val.Overage { in_use = true })
+       ~lang:Say.Lang_en);
+  Alcotest.(check string) "Overage ready KO" "추가 크레딧 활성"
+    (Format_val.format_cost (Format_val.Overage { in_use = false })
+       ~lang:Say.Lang_ko);
   Alcotest.(check string) "Compact count" "38.7k"
     (Format_val.format_value Format_val.Count 38_700.);
   Alcotest.(check string) "Candles" "12.400 C"

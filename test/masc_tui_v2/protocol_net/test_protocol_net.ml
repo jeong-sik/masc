@@ -2794,15 +2794,16 @@ let test_v25_data_pipeline_decoders () =
   (* 4. Human provider alias resolution *)
   let runtimes : Wire_runtime.runtime_option list =
     [
-      { id = "alice.opus"; provider_id = "claude_code_a1b2c3d4"; provider = "claude_code_a1b2c3d4"; model = Some "claude-opus-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_default = true; supports_image_input = None; supports_image_output = None };
-      { id = "bob.sonnet"; provider_id = "claude_code_b2c3d4e5"; provider = "claude_code_b2c3d4e5"; model = Some "claude-sonnet-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_default = false; supports_image_input = None; supports_image_output = None };
-      { id = "carol.sonnet"; provider_id = "claude_code_c3d4e5f6"; provider = "claude_code_c3d4e5f6"; model = Some "claude-sonnet-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_default = false; supports_image_input = None; supports_image_output = None };
+      { id = "alice.opus"; provider_id = "claude_code_a1b2c3d4"; provider = "claude_code_a1b2c3d4"; quota_scope = None; model = Some "claude-opus-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = true; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "bob.sonnet"; provider_id = "claude_code_b2c3d4e5"; provider = "claude_code_b2c3d4e5"; quota_scope = None; model = Some "claude-sonnet-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
+      { id = "carol.sonnet"; provider_id = "claude_code_c3d4e5f6"; provider = "claude_code_c3d4e5f6"; quota_scope = None; model = Some "claude-sonnet-4-6"; declared_reasoning_effort = None; transport = Some "cli"; is_local = false; is_default = false; credential_state = None; supports_image_input = None; supports_image_output = None };
     ]
   in
   let mk_acct ?(display_name = "") scope_id pids : Wire_runtime.account_usage =
     {
       scope = "provider:" ^ scope_id;
       scope_id;
+      credential_state = None;
       providers =
         List.map
           (fun id ->
@@ -3057,10 +3058,13 @@ let test_v25_data_pipeline_decoders () =
         id = "alice.opus";
         provider_id = "claude_code_deadbeef";
         provider = "claude_code_deadbeef";
+        quota_scope = None;
         model = Some "claude-opus-4-6";
         declared_reasoning_effort = None;
         transport = Some "cli";
+        is_local = false;
         is_default = false;
+        credential_state = None;
         supports_image_input = None;
         supports_image_output = None;
       };
@@ -5081,7 +5085,239 @@ let test_account_cost_state_credit_and_quota () =
   Alcotest.(check string) "fraction 1.0 quota + $0 credit" "$0 Exhausted"
     (cost [ window (Wire_runtime.Util_fraction 1.0); credit_zero ]);
   Alcotest.(check string) "NaN fraction quota + $0 credit" "$0 Exhausted"
-    (cost [ window (Wire_runtime.Util_fraction Float.nan); credit_zero ])
+    (cost [ window (Wire_runtime.Util_fraction Float.nan); credit_zero ]);
+  (* Multi-currency balance: positive CNY beats $0 USD; USD preferred when both positive *)
+  let credit_cny =
+    window
+      (Wire_runtime.Util_credit_balance
+         { currency = "CNY"; total = None; remaining = 50.0 })
+  in
+  let credit_usd =
+    window
+      (Wire_runtime.Util_credit_balance
+         { currency = "USD"; total = None; remaining = 10.0 })
+  in
+  Alcotest.(check string) "DeepSeek $0 USD + CNY 50 -> CNY 50.00" "CNY 50.00"
+    (cost [ credit_zero; credit_cny ]);
+  Alcotest.(check string) "DeepSeek CNY 50 + USD 10 -> $10.00" "$10.00"
+    (cost [ credit_cny; credit_usd ]);
+  (* Spent 5h plan window overridden by positive credit or active overage *)
+  Alcotest.(check string) "100% 5h + positive USD credit -> credit balance"
+    "$10.00" (cost [ window (Wire_runtime.Util_percent 100); credit_usd ]);
+  Alcotest.(check string) "100% 5h + overage in_use -> Overage active"
+    "Overage active"
+    (cost
+       [
+         window (Wire_runtime.Util_percent 100);
+         window (Wire_runtime.Util_credit_overage { in_use = true });
+       ]);
+  (* OpenRouter $0 credit + counts_other_use free_model_daily_requests stays $0 Exhausted *)
+  let other_use_free =
+    {
+      Wire_runtime.limit_id = Some "free_model_daily_requests";
+      kind = Wire_runtime.Window_provider_label "free_model_daily_requests";
+      role = Wire_runtime.Role_counts_other_use;
+      utilization = Wire_runtime.Util_fraction 0.1;
+      resets_at_unix = None;
+      observed_at_unix = 0.0;
+    }
+  in
+  Alcotest.(check string) "$0 credit + counts_other_use -> $0 Exhausted"
+    "$0 Exhausted" (cost [ credit_zero; other_use_free ]);
+  (* Kimi 5h 100% + display-only booster credit balance stays Subscription_zero (saturated), NOT Credit_amount *)
+  let kimi_booster =
+    {
+      Wire_runtime.limit_id = None;
+      kind = Wire_runtime.Window_provider_label "booster credit balance";
+      role = Wire_runtime.Role_counts_other_use;
+      utilization =
+        Wire_runtime.Util_credit_balance
+          { currency = "CNY"; total = Some 100.0; remaining = 50.0 };
+      resets_at_unix = None;
+      observed_at_unix = 0.0;
+    }
+  in
+  Alcotest.(check string) "Kimi 100% 5h + display-only booster -> $0 Sub (not CNY 50)"
+    "$0 Sub" (cost [ window (Wire_runtime.Util_percent 100); kimi_booster ]);
+  (* Claude 5h 0%, 7d 100% + overage ready -> Overage ready *)
+  let win_7d_spent =
+    {
+      Wire_runtime.limit_id = Some "7d";
+      kind = Wire_runtime.Window_seven_day;
+      role = Wire_runtime.Role_gates_model_calls;
+      utilization = Wire_runtime.Util_percent 100;
+      resets_at_unix = None;
+      observed_at_unix = 0.0;
+    }
+  in
+  Alcotest.(check string) "5h 0% + 7d 100% + overage ready -> Overage ready"
+    "Overage ready"
+    (cost
+       [
+         window (Wire_runtime.Util_percent 0);
+         win_7d_spent;
+         window (Wire_runtime.Util_credit_overage { in_use = false });
+       ]);
+  (* Ollama Cloud credit plan: included $12 + purchased $5 -> $17.00 *)
+  let ollama_inc =
+    window
+      (Wire_runtime.Util_credit_balance
+         { currency = "USD"; total = Some 20.0; remaining = 12.0 })
+  in
+  let ollama_pur =
+    window
+      (Wire_runtime.Util_credit_balance
+         { currency = "USD"; total = None; remaining = 5.0 })
+  in
+  Alcotest.(check string) "Ollama included $12 + purchased $5 -> $17.00" "$17.00"
+    (cost [ ollama_inc; ollama_pur ]);
+  (* OpenRouter org $50 + tighter /key cap $2/$10 ($8 remaining) -> $8.00 *)
+  let or_org =
+    window
+      (Wire_runtime.Util_credit_balance
+         { currency = "USD"; total = Some 100.0; remaining = 50.0 })
+  in
+  let or_key_cap =
+    window (Wire_runtime.Util_usd { used = 2.0; limit = Some 10.0 })
+  in
+  Alcotest.(check string) "OpenRouter org $50 + key cap $8 rem -> $8.00" "$8.00"
+    (cost [ or_org; or_key_cap ]);
+  Alcotest.(check string) "OpenRouter key cap $2/$10 alone -> $8.00" "$8.00"
+    (cost [ or_key_cap ]);
+  (* Credential_state wire decoding (real server schema + strict unknown rejection) *)
+  let decoded =
+    expect_ok "decode_provider_usage_windows credential_state & credit_overage"
+      (Wire_runtime.decode_provider_usage_windows
+         (parse_json
+            {|{
+              "provider_usage_windows_since": 1700000000.0,
+              "provider_usage_windows": [
+                {
+                  "scope": "provider:openai",
+                  "scope_id": "openai",
+                  "credential_state": "configured",
+                  "providers": [{"id": "openai", "display_name": "OpenAI"}],
+                  "state": "not_reported_since_start",
+                  "windows": []
+                },
+                {
+                  "scope": "provider:xai",
+                  "scope_id": "xai",
+                  "credential_state": "missing",
+                  "providers": [{"id": "xai", "display_name": "xAI"}],
+                  "state": "not_reported_since_start",
+                  "windows": []
+                },
+                {
+                  "scope": "provider:claude_code",
+                  "scope_id": "claude_code",
+                  "credential_state": "client_managed",
+                  "providers": [{"id": "claude_code", "display_name": "Claude Code"}],
+                  "state": "reported",
+                  "windows": [
+                    {
+                      "limit_id": null,
+                      "window": {"kind": "five_hour"},
+                      "role": "gates_model_calls",
+                      "utilization": {"unit": "percent", "value": 100},
+                      "observed_at": 1700000100.0
+                    },
+                    {
+                      "limit_id": "extra_usage",
+                      "window": {"kind": "provider_label", "label": "extra_usage"},
+                      "role": "counts_other_use",
+                      "utilization": {"unit": "credit_overage", "in_use": true},
+                      "observed_at": 1700000100.0
+                    }
+                  ]
+                }
+              ]
+            }|}))
+  in
+  Alcotest.(check int) "decoded 3 accounts" 3 (List.length decoded.accounts);
+  let a0 = List.nth decoded.accounts 0 in
+  let a1 = List.nth decoded.accounts 1 in
+  let a2 = List.nth decoded.accounts 2 in
+  Alcotest.(check bool) "openai credential_state = configured" true
+    (a0.credential_state = Some Wire_runtime.Credential_configured);
+  Alcotest.(check bool) "xai credential_state = missing" true
+    (a1.credential_state = Some Wire_runtime.Credential_missing);
+  Alcotest.(check bool) "claude_code credential_state = client_managed" true
+    (a2.credential_state = Some Wire_runtime.Credential_client_managed);
+  Alcotest.(check string) "claude_code 100% + overage cost_state"
+    "Overage active" (Format_val.format_cost a2.cost_state ~lang:Say.Lang_en);
+  let bad_cred =
+    Wire_runtime.decode_provider_usage_windows
+      (parse_json
+         {|{
+           "provider_usage_windows_since": 1700000000.0,
+           "provider_usage_windows": [
+             {
+               "scope": "provider:x",
+               "scope_id": "x",
+               "credential_state": "bogus_state",
+               "providers": [{"id": "x", "display_name": "X"}],
+               "state": "not_reported_since_start",
+               "windows": []
+             }
+           ]
+         }|})
+  in
+  (match bad_cred with
+   | Error msg ->
+       let needle = "unknown credential_state" in
+       let nlen = String.length needle in
+       let slen = String.length msg in
+       let rec has_sub i =
+         if i + nlen > slen then false
+         else if String.equal (String.sub msg i nlen) needle then true
+         else has_sub (i + 1)
+       in
+       Alcotest.(check bool) "error specifically rejects unknown credential_state"
+         true (has_sub 0)
+   | Ok _ -> Alcotest.fail "expected unknown credential_state to be rejected");
+  (* decode_runtime_resolved decodes runtime_option credential_state & is_local *)
+  let resolved_dec =
+    expect_ok "decode_runtime_resolved credential_state & is_local"
+      (Wire_runtime.decode_runtime_resolved
+         (parse_json
+            {|{
+              "generated_at": "2026-12-02T00:00:00Z",
+              "config_path": "config/runtime.toml",
+              "default_route": "default",
+              "lanes": [],
+              "runtimes": [
+                {
+                  "id": "ollama.qwen",
+                  "provider_id": "ollama",
+                  "provider": "Ollama",
+                  "quota_scope": "ollama:local",
+                  "model": "qwen3",
+                  "is_local": true,
+                  "credential_state": "configured"
+                },
+                {
+                  "id": "custom.model",
+                  "provider_id": "custom_remote",
+                  "provider": "Custom Remote",
+                  "model": "m1",
+                  "is_local": false,
+                  "credential_state": "not_required"
+                }
+              ]
+            }|}))
+  in
+  Alcotest.(check int) "decoded 2 runtimes" 2 (List.length resolved_dec.runtimes);
+  let r0 = List.nth resolved_dec.runtimes 0 in
+  let r1 = List.nth resolved_dec.runtimes 1 in
+  Alcotest.(check bool) "ollama.qwen is_local = true" true r0.is_local;
+  Alcotest.(check (option string)) "ollama.qwen quota_scope decoded" (Some "ollama:local") r0.quota_scope;
+  Alcotest.(check bool) "ollama.qwen credential_state = configured" true
+    (r0.credential_state = Some Wire_runtime.Credential_configured);
+  Alcotest.(check bool) "custom.model is_local = false" false r1.is_local;
+  Alcotest.(check (option string)) "custom.model omitted quota_scope = None" None r1.quota_scope;
+  Alcotest.(check bool) "custom.model credential_state = not_required" true
+    (r1.credential_state = Some Wire_runtime.Credential_not_required)
 
 let test_feature_wave1_wire_decoders () =
   (* 1. Live GET /api/v1/published-artifacts native body._blob + detail *)

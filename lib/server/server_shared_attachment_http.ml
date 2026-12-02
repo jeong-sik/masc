@@ -59,7 +59,9 @@ type absence =
   | Not_all_read (* Something that did not read could point at it. *)
 
 (* The chosen post or comment that lists the attachment [id]. With no hearth
-   chosen no post is, so the Board is not searched. *)
+   chosen no post is, so the Board is not searched. The search walks every post
+   and then every comment, and any id starts it, so it runs on a worker, off the
+   domain that serves requests, as the hearth counts do. *)
 let board_record config ~id =
   match Share_config.board_hearths config with
   | [] -> Error Not_listed
@@ -75,10 +77,12 @@ let board_record config ~id =
             (Shared_comment.of_comment ~post comment))
     in
     (match
-       Board_dispatch.find_attachment_listing
-         ~reader
-         ~choose:(Shared_post.selected config)
-         ~attachment_id:id
+       Pool_work.submit
+         (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+            Board_dispatch.find_attachment_listing
+              ~reader
+              ~choose:(Shared_post.selected config)
+              ~attachment_id:id))
      with
      | Ok listing -> Option.to_result ~none:Not_listed (Option.bind listing record_of)
      | Error error ->

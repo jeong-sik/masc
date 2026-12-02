@@ -158,6 +158,38 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(entry.textContent).toContain('Use strict OKLCH tokens across Dashboard CSS')
     expect(entry.textContent).toContain('Before')
     expect(entry.textContent).toContain('After')
+
+    const openComparison = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === '두 Keeper 비교')!
+    openComparison.click()
+    const comparison = () => container.querySelector('[aria-label="두 Keeper의 공개 기억 비교"]')
+    await vi.waitFor(() => expect(comparison()).not.toBeNull())
+    const choose = (index: number, value: string) => {
+      const select = comparison()!.querySelectorAll<HTMLSelectElement>('select')[index]!
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    choose(0, 'atlas')
+    choose(1, 'ocaml-dev')
+    await vi.waitFor(() => {
+      const shared = comparison()!.querySelector('[aria-label="두 Keeper가 함께 기여한 기억"]')
+      expect(shared?.textContent).toContain('Synthesized multi-node memory visualization contract')
+      expect(shared?.textContent).toContain('atlas')
+      expect(shared?.textContent).toContain('ocaml-dev')
+    })
+    const relations = [...comparison()!.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('기억 관계'))!
+    relations.click()
+    await vi.waitFor(() => {
+      expect(comparison()!.querySelector('[aria-label="출처에서 결과로 종합"]')).not.toBeNull()
+      expect(comparison()!.querySelector('.wk-comparison-reason')?.textContent).toContain('Derived UI spec from OKLCH policy')
+    })
+    const endpoints = comparison()!.querySelectorAll<HTMLButtonElement>('.wk-comparison-claim')
+    expect(endpoints[0]?.textContent).toContain('Use strict OKLCH tokens')
+    expect(endpoints[1]?.textContent).toContain('Synthesized multi-node')
+    endpoints[0]!.click()
+    await vi.waitFor(() =>
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('wf-1'))
   })
 
   it('combines public World Memory scopes while retaining related claims', async () => {

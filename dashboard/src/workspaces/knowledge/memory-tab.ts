@@ -15,7 +15,7 @@
 
 import { html } from 'htm/preact'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useEffect, useMemo, useState } from 'preact/hooks'
+import { useCallback, useEffect, useMemo, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import { authSession, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isAdminLockedForSession } from '../../routes/router'
@@ -42,6 +42,7 @@ import {
 } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
+import { WorldMemoryKeeperComparison } from './world-memory-keeper-comparison'
 import { indexWorldMemoryParticipation } from './world-memory-participation'
 import {
   emptyWorldMemoryScope,
@@ -285,6 +286,12 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       claimIds: graphProjection.visible,
     })
   }, [world, worldEdges, fullWorldGraph, graphProjection])
+  const openGraphClaim = useCallback((claimId: string) => {
+    if (graphProjection && !graphProjection.visible.has(claimId)) {
+      setGraphScope((current) => ({ ...emptyWorldMemoryScope, pinned: current.pinned }))
+    }
+    setFocusClaimReq((current) => ({ rawId: claimId, seq: (current?.seq ?? 0) + 1 }))
+  }, [graphProjection])
 
   const claimColumns = useMemo<readonly DataTableColumn<WorldClaimRow>[]>(() => [
     {
@@ -302,12 +309,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             <button
               type="button"
               class="btn-ghost kn-btn-compact"
-              onClick=${() => {
-                if (graphProjection && !graphProjection.visible.has(r.claimId)) {
-                  setGraphScope((current) => ({ ...emptyWorldMemoryScope, pinned: current.pinned }))
-                }
-                setFocusClaimReq((prev) => ({ rawId: r.claimId, seq: (prev?.seq ?? 0) + 1 }))
-              }}
+              onClick=${() => openGraphClaim(r.claimId)}
             >
               그래프 보기
             </button>
@@ -349,7 +351,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             </div>
           `,
     },
-  ], [graphProjection])
+  ], [openGraphClaim])
 
   const writerColumns = useMemo<readonly DataTableColumn<LibrarianWriterRow>[]>(() => [
     {
@@ -522,6 +524,17 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               bundles=${worldBundles.bundles}
               keepers=${worldParticipation.keepers}
               projection=${graphProjection}
+              keeperComparison=${world && worldParticipation.keepers.length > 1 && html`
+                <${WorldMemoryKeeperComparison}
+                  key=${epoch}
+                  claims=${world.claims}
+                  edges=${worldEdges}
+                  participation=${worldParticipation}
+                  visibleClaimIds=${graphProjection?.visible}
+                  initialKeepers=${graphScope.keepers}
+                  onOpenClaim=${openGraphClaim}
+                />
+              `}
             />
           `}
           highlightedClaimIds=${graphProjection?.matched}

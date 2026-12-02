@@ -76,6 +76,24 @@ class PrSourceChangesTest(unittest.TestCase):
         found = self._scope(merge, changes.Lower(7))
         self.assertIsNone(changes.dashboard_since(found))
 
+    def test_proofs_only_change_needs_no_type_check(self) -> None:
+        merge = self._commit({"proofs/goal_phase/GoalPhaseLaws.v": "(* doc *)\n"})
+        found = self._scope(merge, changes.Alone("no stack"))
+        self.assertEqual(found.paths, ("proofs/goal_phase/GoalPhaseLaws.v",))
+        self.assertFalse(changes.needs_type_check(found.paths))
+        self.assertIsNone(changes.dashboard_since(found))
+
+    def test_extracted_laws_ml_still_needs_type_check(self) -> None:
+        merge = self._commit(
+            {
+                "proofs/goal_phase/GoalPhaseLaws.v": "(* proof *)\n",
+                "lib/goal/goal_phase_laws.ml": "let x = 1\n",
+            }
+        )
+        found = self._scope(merge, changes.Alone("no stack"))
+        self.assertTrue(changes.needs_type_check(found.paths))
+        self.assertIsNone(changes.dashboard_since(found))
+
     def test_stack_top_is_measured_from_the_stack_base(self) -> None:
         self._commit({"dashboard/src/a.ts": "2\n"})
         merge = self._commit({"lib/a.ml": "let a = 3\n"})

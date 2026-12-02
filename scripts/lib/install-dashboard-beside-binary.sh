@@ -2,6 +2,10 @@
 # Sourced by install-local-build.sh. The local server and the prefix Dashboard
 # are selected together, using the exact staged binary's source declaration.
 # The release installer has its own manifest-bound publication path.
+# A replaced Dashboard is moved aside only for the swap's two renames and is
+# deleted once the pair is committed. The server keeps no earlier binary
+# either, and an earlier Dashboard beside a newer server is the pair this
+# transaction exists to prevent.
 
 # The Vite marker is issued from the checkout's own source identity
 # (<commit>/clean or <commit>/modified:<digest>) via lib/build_commit/probe-commit.sh.
@@ -145,7 +149,7 @@ lock_local_install_prefix() {
 install_server_and_dashboard() {
   local bundle=$1 prefix=$2 binary=$3 workspace=$4
   local assets="$prefix/assets" dest="$prefix/assets/dashboard"
-  local staged_server="" staged_dashboard="" staged_assets="" backup=""
+  local staged_server="" staged_dashboard="" staged_assets="" previous=""
   local workspace_prepared=false made_prefix=false
   local source="" checkout_identity="" installed_identity="" install_bundle=false
   local checkout_status=0 installed_status=0 reservation
@@ -167,13 +171,16 @@ install_server_and_dashboard() {
         dashboard_install_replace "$dest" "$staged_dashboard" ||
           printf '%s\n' "install-local-build: could not remove the staged Dashboard from $dest" >&2
       fi
-      if [ -n "$backup" ] && [ -e "$backup" ]; then
-        dashboard_install_replace "$backup" "$dest" ||
-          printf '%s\n' "install-local-build: the previous Dashboard remains at $backup" >&2
+      if [ -n "$previous" ] && [ -e "$previous" ]; then
+        dashboard_install_replace "$previous" "$dest" ||
+          printf '%s\n' "install-local-build: the previous Dashboard remains at $previous" >&2
       fi
       if [ "$workspace_prepared" = true ]; then "$workspace" rollback; fi
-    elif [ "$workspace_prepared" = true ]; then
-      "$workspace" finish
+    else
+      if [ -n "$previous" ] && ! rm -rf -- "$previous"; then
+        printf '%s\n' "install-local-build: could not remove $previous; delete it by hand" >&2
+      fi
+      if [ "$workspace_prepared" = true ]; then "$workspace" finish; fi
     fi
     if [ -n "$staged_server" ]; then rm -f "$staged_server" || true; fi
     if [ -n "$staged_assets" ]; then
@@ -242,19 +249,19 @@ install_server_and_dashboard() {
     [ "$(dashboard_bundle_source_identity "$staged_dashboard")" = "$checkout_identity" ] ||
       refuse "the staged Dashboard does not declare the selected server source"
     if [ -e "$dest" ]; then
-      reservation=$(mktemp -d "$assets/dashboard-backup-$(date -u +%Y%m%dT%H%M%SZ).XXXXXX") ||
-        refuse "could not reserve a Dashboard backup in $assets"
-      rmdir "$reservation" || refuse "could not prepare the Dashboard backup at $reservation"
-      backup="$reservation"
+      reservation=$(mktemp -d "$assets/.dashboard.previous.XXXXXX") ||
+        refuse "could not reserve a name for the previous Dashboard in $assets"
+      rmdir "$reservation" || refuse "could not prepare the previous Dashboard name at $reservation"
+      previous="$reservation"
     fi
   fi
 
   workspace_prepared=true
   "$workspace" prepare "$staged_server" || exit "$?"
   if [ "$install_bundle" = true ]; then
-    if [ -n "$backup" ]; then
-      dashboard_install_replace "$dest" "$backup" ||
-        refuse "could not back up the Dashboard at $dest"
+    if [ -n "$previous" ]; then
+      dashboard_install_replace "$dest" "$previous" ||
+        refuse "could not move the previous Dashboard aside at $dest"
     fi
     if [ -n "$staged_assets" ]; then
       dashboard_install_replace "$staged_assets" "$assets" ||
@@ -269,9 +276,6 @@ install_server_and_dashboard() {
 
   if [ "$install_bundle" = true ]; then
     printf '%s\n' "install-local-build: installed the Dashboard at $dest for server source $source"
-    if [ -n "$backup" ]; then
-      printf '%s\n' "install-local-build: the previous Dashboard is kept at $backup"
-    fi
   fi
   cleanup_server_pair
   trap - EXIT HUP INT TERM

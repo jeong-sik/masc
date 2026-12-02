@@ -40,8 +40,13 @@ make_server() {
 # the production decoder against the same declared identities.
 source_identity_of() { sed -n 's/^# MASC_SOURCE_IDENTITY=\(.*\);$/\1/p' "$1"; }
 
-count_backups() {
-    find "$1/assets" -maxdepth 1 -type d -name 'dashboard-backup-*' | wc -l | tr -d ' '
+# Nothing of a replaced Dashboard stays beside a committed pair: neither a
+# kept copy nor a staging directory.
+assert_no_leftovers() {
+    local left
+    left=$(find "$1/assets" -maxdepth 1 \
+        \( -name 'dashboard-backup-*' -o -name '.dashboard.previous.*' -o -name '.dashboard.partial.*' \))
+    [ -z "$left" ] || fail "a replaced or staged Dashboard was left behind: $left"
 }
 
 run_pair() (
@@ -82,9 +87,7 @@ run_pair "$checkout" "$prefix" "$new_binary" >"$OUT" 2>"$ERR"
 assert_server "$prefix" "$new_commit"
 assert_bundle "$prefix" "$new_commit" selected
 [ "$(cat "$prefix/assets/dashboard/assets/app.js")" = selected ] || fail "nested file missing"
-[ "$(count_backups "$prefix")" = 1 ] || fail "previous Dashboard not backed up"
-backup=$(find "$prefix/assets" -maxdepth 1 -type d -name 'dashboard-backup-*')
-[ "$(cat "$backup/index.html")" = previous ] || fail "backup has the wrong bytes"
+assert_no_leftovers "$prefix"
 [ -z "$(find "$prefix" -name '*.partial.*')" ] || fail "staging was left behind"
 
 # A matching installed bundle stays in place even when this checkout has not
@@ -93,7 +96,7 @@ run_pair "$FIXTURE_DIR/absent" "$prefix" "$new_binary" >"$OUT" 2>"$ERR"
 make_bundle "$checkout" unrelated "$old_commit" 202612011722
 run_pair "$checkout" "$prefix" "$new_binary" >"$OUT" 2>"$ERR"
 assert_bundle "$prefix" "$new_commit" selected
-[ "$(count_backups "$prefix")" = 1 ] || fail "matching bundle was backed up again"
+assert_no_leftovers "$prefix"
 
 if run_pair "$FIXTURE_DIR/absent" "$prefix" "$old_binary" >"$OUT" 2>"$ERR"; then
     fail "a missing checkout bundle allowed mismatched installed assets"
@@ -140,7 +143,7 @@ assert_server "$prefix" "$new_commit"
 assert_bundle "$prefix" "$new_commit" selected
 
 # A modified server and modified Dashboard built from the exact same checkout
-# state install together and back up the previous bundle.
+# state install together and leave nothing of the bundle they replace.
 modified_prefix="$FIXTURE_DIR/modified-pair"
 make_bundle "$modified_prefix/assets/dashboard" before-edit "$new_commit" 202611071722
 cp "$new_binary" "$modified_prefix/masc"
@@ -149,7 +152,7 @@ run_pair "$checkout" "$modified_prefix" "$FIXTURE_DIR/dirty-server" >"$OUT" 2>"$
     { cat "$ERR" >&2; fail "matching modified pair did not install"; }
 assert_server_source "$modified_prefix" "$old_commit/modified:$new_commit"
 assert_bundle_source "$modified_prefix" "$old_commit/modified:$new_commit" dirty-ui
-[ "$(count_backups "$modified_prefix")" = 1 ] || fail "previous bundle was not backed up for modified pair"
+assert_no_leftovers "$modified_prefix"
 # Restore clean checkout fixture for the rollback/symlink cases below.
 make_bundle "$checkout" unrelated "$old_commit" 202612011722
 
@@ -191,7 +194,7 @@ if (
 fi
 assert_server "$prefix" "$new_commit"
 assert_bundle "$prefix" "$new_commit" selected
-[ "$(count_backups "$prefix")" = 1 ] || fail "rollback left an extra backup"
+assert_no_leftovers "$prefix"
 
 # A failed first Dashboard publication must also restore an absent prefix
 # assets root so the preceding server can still use its workspace assets.

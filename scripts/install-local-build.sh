@@ -50,11 +50,11 @@
 #
 # A Dashboard beside the installed server must declare the same source identity
 # (<commit>/clean or <commit>/modified:<digest>) as the staged binary. The
-# install keeps a matching bundle, installs a matching checkout bundle with a
-# backup, or stops before replacing the pair. If neither location has a built
-# bundle, a binary-only install is allowed. A normal build prepares a matching
-# Dashboard from its checkout. --skip-build uses the existing output of
-# build-dashboard-if-needed.sh.
+# install keeps a matching bundle, replaces a mismatching one with the matching
+# checkout bundle and keeps no copy of the one it replaced, or stops before
+# replacing the pair. If neither location has a built bundle, a binary-only
+# install is allowed. A normal build prepares a matching Dashboard from its
+# checkout. --skip-build uses the existing output of build-dashboard-if-needed.sh.
 #
 # Pele, the TUI's Mermaid and SVG renderer, goes with masc-tui (#47301). A
 # prefix that holds masc-pele gets this checkout's tools/pele through

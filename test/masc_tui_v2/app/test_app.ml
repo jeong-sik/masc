@@ -2856,10 +2856,18 @@ let test_observer_reconnect_after_session_change () =
   Fun.protect ~finally:(fun () -> Sse_hub.shutdown hub) (fun () ->
     (match Sse_hub.sync_streams hub ~on_event:delivered [ Sse_hub.Stream_spec.default_observer ] with
     | Ok _ -> () | Error reason -> Alcotest.fail reason);
-    let serve ~cookie ~cursor ~event_id ~rotate =
+    let rec accept_http_request () =
       let flow, _ = Eio.Net.accept ~sw listener in
+      let reader = Eio.Buf_read.of_flow flow ~max_size:8192 in
+      match Eio.Buf_read.peek_char reader with
+      | None ->
+          Eio.Flow.close flow;
+          accept_http_request ()
+      | Some _ -> flow, reader
+    in
+    let serve ~cookie ~cursor ~event_id ~rotate =
+      let flow, reader = accept_http_request () in
       Fun.protect ~finally:(fun () -> Eio.Flow.close flow) (fun () ->
-        let reader = Eio.Buf_read.of_flow flow ~max_size:8192 in
         let request = Eio.Buf_read.line reader in
         Alcotest.(check bool) "account Observer route" true
           (String.starts_with ~prefix:"GET /api/v1/auth/events " request);

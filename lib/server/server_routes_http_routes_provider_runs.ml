@@ -70,7 +70,13 @@ let add_routes ~sw:_ router =
            Server_model_metrics_stream.read_workspace_rest_snapshot ~scope ~request
              ~now:(Time_compat.now ()))) in
          match result with
-         | Ok snapshot -> Http.Response.json_value ~compress:true ~request:req snapshot.json reqd
+         | Ok snapshot ->
+           Server_model_metrics_stream.respond_workspace_rest_snapshot ~state ~now:Time_compat.now
+             ~respond:(fun json ->
+               let response, body = Http.Response.prepare_json ~compress:true ~request:req
+                   ~extra_headers:(Http.Response.scoped_headers ()) (Yojson.Safe.to_string json) in
+               Http_reqd.try_respond_with_string reqd response body)
+             snapshot
          | Error detail -> Http.Response.json_value ~status:`Service_unavailable ~request:req
              (`Assoc ["error", `String detail]) reqd
        )

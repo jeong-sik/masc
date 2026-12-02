@@ -289,22 +289,30 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
           check bool "production reader succeeded" false obs.read_failed;
           check (option (float 0.)) "the rows have no reported cost" None obs.cost_usd
         in
+        let check_json label expected json =
+          check int label expected Yojson.Safe.Util.(json |> member "total_entries" |> to_int)
+        in
         let check_snapshot label expected = function
           | Error detail -> fail detail
           | Ok (snapshot : Metrics.snapshot) ->
-            check int label expected Yojson.Safe.Util.(snapshot.json |> member "total_entries" |> to_int)
+            check_json label expected snapshot.json
         in
         let check_entries ?(request = request) label expected =
-          check_snapshot label expected
-            (Metrics.read_workspace_rest_snapshot ~scope ~request ~now:(Eio.Time.now clock))
+          let now () = Eio.Time.now clock in
+          match Metrics.read_workspace_rest_snapshot ~scope ~request ~now:(now ()) with
+          | Error detail -> fail detail
+          | Ok snapshot ->
+            Metrics.respond_workspace_rest_snapshot ~state ~now snapshot
+              ~respond:(fun json ->
+                check_json label expected json;
+                Http_reqd.Accepted_by_writer)
         in
         let early_sample = first_cutoff -. Metrics.max_cached_staleness_s -. 1.0 in
         Eio_mock.Clock.set_time clock early_sample;
         check_entries "an early REST read shows both rows" 2;
         for window_minutes = 1 to Metrics.max_cached_windows do
-          check_snapshot "other REST windows fill the cursor cache" 0
-            (Metrics.read_workspace_rest_snapshot ~scope ~now:early_sample
-               ~request:{ window_minutes; bucket_minutes = 0 })
+          check_entries ~request:{ window_minutes; bucket_minutes = 0 }
+            "other REST windows fill the cursor cache" 0
         done;
         check_snapshot "rebuild the LRU-evicted cursor without recording another REST expiry" 2
           (Metrics.read_cached_snapshot ~base_path ~request ~now:early_sample);

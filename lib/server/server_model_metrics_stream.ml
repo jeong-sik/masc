@@ -195,14 +195,35 @@ let read_cached_snapshot ~base_path ~(request : request) ~now =
   result
 ;;
 
+type rest_snapshot =
+  { response_json : Yojson.Safe.t
+  ; expiry_24h : (Mcp_server.workspace_scope * float) option
+  }
+
 let read_workspace_rest_snapshot ~(scope : Mcp_server.workspace_scope) ~request ~now =
-  let result = read_cached_snapshot ~base_path:scope.config.base_path ~request ~now in
-  (match result with
-   | Ok { retry_read = false; next_change_at = Some at; _ }
-     when request.window_minutes = cost_24h_window_minutes ->
-     Mcp_server.remember_model_metrics_24h_deadline scope ~at
-   | Ok _ | Error _ -> ());
-  result
+  read_cached_snapshot ~base_path:scope.config.base_path ~request ~now
+  |> Result.map (fun snapshot ->
+     let expiry_24h = match snapshot with
+       | { retry_read = false; next_change_at = Some at; _ }
+         when request.window_minutes = cost_24h_window_minutes -> Some (scope, at)
+       | _ -> None
+     in
+     { response_json = snapshot.json; expiry_24h })
+;;
+
+let respond_workspace_rest_snapshot ~state ~now ~respond snapshot =
+  let is_current (scope : Mcp_server.workspace_scope) =
+    Mcp_server.Workspace_scope_epoch.equal scope.epoch (Mcp_server.workspace_scope state).epoch
+  in
+  match respond snapshot.response_json, snapshot.expiry_24h with
+  | Http_reqd.Accepted_by_writer, Some (scope, at) when is_current scope ->
+    (match Mcp_server.remember_model_metrics_24h_deadline scope ~at with
+     | Awaiting_warmer -> ()
+     | Warmer_sampled_past_expiry ->
+       (* A clock correction can put this edge in the future again. *)
+       if at <= now () && is_current scope then
+         Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace `Model_metrics)
+  | Accepted_by_writer, (None | Some _) | Rejected_by_writer, (None | Some _) -> ()
 ;;
 
 type cost_24h_observation =

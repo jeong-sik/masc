@@ -881,7 +881,9 @@ let log_signal_skip ~op ~read ~id detail =
 
 let add_comment_with_unresolved ~reader ~post_id ~author ~content ?parent_id
     ?(ttl_hours = Board.Limits.default_ttl_hours) ?attachment_ids () =
+  let open Result.Syntax in
   let store = backend () in
+  let* () = Board_write_target.prepare store (Reply (post_id, parent_id)) in
       (match
          Board.add_comment_with_audience store ~reader ~lookup:(recipient_lookup ())
            ~post_id ~author ~content ?parent_id ~ttl_hours ?attachment_ids ()
@@ -965,7 +967,9 @@ let emit_vote_board_signal ~target ~target_author ~voter ~direction
 
 let vote ~reader ~voter ~post_id ~direction =
   let result =
+    let open Result.Syntax in
     let store = backend () in
+    let* () = Board_write_target.prepare store (Post post_id) in
         (match Board.vote store ~reader ~voter ~post_id ~direction with
          | Ok _score as ok ->
              (match Board.read_post store ~post_id with
@@ -1001,7 +1005,9 @@ let current_vote_for_comment ~reader ~voter ~comment_id =
 
 let vote_comment ~reader ~voter ~comment_id ~direction =
   let result =
+    let open Result.Syntax in
     let store = backend () in
+    let* () = Board_write_target.prepare store (Comment comment_id) in
         (match Board.vote_comment store ~reader ~voter ~comment_id ~direction with
          | Ok _score as ok ->
              (match Board.get_comment store ~comment_id with
@@ -1059,9 +1065,31 @@ let readable_reaction_target ~reader ~target_type ~target_id =
       | Board.Reaction_comment -> Board.Comment_not_found target_id)
   | Error _ as error -> error
 
+let prepare_reaction_target store ~target_type ~target_id =
+  let target = match target_type with
+    | Board.Reaction_post -> Board_write_target.Post target_id
+    | Board.Reaction_comment -> Board_write_target.Comment target_id in
+  Board_write_target.prepare store target
+
 let require_readable_target ~reader ~target_type ~target_id =
-  readable_reaction_target ~reader ~target_type ~target_id
-  |> Result.map (fun _post -> ())
+  let open Result.Syntax in
+  let* () = prepare_reaction_target (backend ()) ~target_type ~target_id in
+  readable_reaction_target ~reader ~target_type ~target_id |> Result.map ignore
+
+let require_readable_reply_target ~reader ~post_id ~parent_id ~promotes_attachments =
+  let open Result.Syntax in
+  let store = backend () in
+  let* () = Board_write_target.prepare ~confirm_current:promotes_attachments
+      store (Reply (post_id, parent_id)) in
+  let* post = readable_reaction_target ~reader ~target_type:Board.Reaction_post ~target_id:post_id in
+  match parent_id with
+  | None -> Ok ()
+  | Some raw ->
+    let* parent = Board.Comment_id.of_string raw in
+    Board.with_persist_lock store (fun () ->
+      let* () = Board_comments_source.require_readable store in
+      Board.with_lock store (fun () ->
+        Board_comments.require_reply_parent_unlocked store post.id (Some parent)))
 
 let emit_reaction_board_signal store (toggled : Board.reaction_toggle_result) =
   match
@@ -1101,7 +1129,9 @@ type reaction_write =
   }
 
 let toggle_reaction ~reader ~target_type ~target_id ~user_id ~emoji =
+  let open Result.Syntax in
   let store = backend () in
+  let* () = prepare_reaction_target store ~target_type ~target_id in
   match readable_reaction_target ~reader ~target_type ~target_id with
   | Error _ as error -> error
   | Ok _ ->

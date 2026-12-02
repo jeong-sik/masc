@@ -139,6 +139,106 @@ let test_create_and_get_post () =
           Alcotest.(check string) "content matches"
             "dispatch test post" fetched.body
 
+let test_acknowledged_foreign_targets () =
+  let require = function
+    | Ok value -> value
+    | Error error -> Alcotest.fail (Board.show_board_error error) in
+  let open_store () =
+    let store = Board.create_store ~base_path:(Env_config_core.base_path ()) () in
+    require (Board.initialize_store store);
+    store in
+  let publish ?visibility text =
+    get_created (Board.create_post (open_store ()) ~lookup:every_name_declared
+      ~author:"publisher" ~content:text ~post_kind:Board.Human_post ?visibility ()) in
+  let reader = Masc_board_handlers.Board_access.named "participant" in
+  let post = publish "a post acknowledged by another store" in
+  let post_id = Board.Post_id.to_string post.id in
+  Alcotest.(check int) "vote on a previously unseen post" 1
+    (require (Board_dispatch.vote ~reader ~post_id ~voter:"participant" ~direction:Board.Up));
+  let publish_comment content =
+    require (Board.add_comment (open_store ()) ~reader ~lookup:every_name_declared
+      ~author:"publisher" ~post_id ~content ()) in
+  let first = publish_comment "a comment acknowledged by another store" in
+  let first_id = Board.Comment_id.to_string first.id in
+  Alcotest.(check int) "vote on a previously unseen comment" 1
+    (require (Board_dispatch.vote_comment ~reader ~comment_id:first_id
+      ~voter:"participant" ~direction:Board.Up));
+  let second = publish_comment "the parent of a nested reply" in
+  let nested = require (Board_dispatch.add_comment ~reader ~post_id
+      ~parent_id:(Board.Comment_id.to_string second.id) ~author:"participant"
+      ~content:"a nested reply" ()) in
+  let fresh = open_store () in
+  let durable_post = require (Board.read_post fresh ~post_id |> Result.map_error Board.board_error_of_read_error) in
+  Alcotest.(check int) "all acknowledged replies survived" 3 durable_post.reply_count;
+  Alcotest.(check int) "post vote survived" 1 durable_post.votes_up;
+  Alcotest.(check int) "comment vote survived" 1
+    (require (Board.get_comment fresh ~comment_id:first_id)).votes_up;
+  let durable_reply = require (Board.get_comment fresh ~comment_id:(Board.Comment_id.to_string nested.id)) in
+  Alcotest.(check bool) "durable parent is the acknowledged comment" true
+    (durable_reply.parent_id = Some second.id);
+  let hidden = publish ~visibility:Board.Direct "private @recipient" in
+  let private_id = Board.Post_id.to_string hidden.id in
+  match Board_dispatch.vote ~reader ~post_id:private_id ~voter:"participant" ~direction:Board.Up with
+  | Error (Board.Post_not_found _) -> ()
+  | Error error -> Alcotest.fail (Board.show_board_error error)
+  | Ok _ -> Alcotest.fail "refresh must preserve direct readership"
+
+let test_rejected_reply_keeps_ephemeral_attachment () =
+  let require = function Ok value -> value | Error error -> Alcotest.fail (Board.show_board_error error) in
+  let base_path = Env_config_core.base_path () in
+  let reader = Masc_board_handlers.Board_access.named "participant" in
+  let publish text = get_created (Board_dispatch.create_post ~author:"publisher" ~content:text
+      ~post_kind:Board.Human_post ()) |> fun post -> Board.Post_id.to_string post.id in
+  let thread = publish "a thread with an existing reply" in
+  let other = publish "another thread" in
+  let first = require (Board_dispatch.add_comment ~reader ~post_id:thread ~author:"participant"
+      ~content:"the only reply" ()) in
+  let parent = Board.Comment_id.to_string first.id in
+  let attachments = Attachment_store.create ~base_path in
+  let retention = Attachment_store.Ephemeral { keeper = "participant" } in
+  let id = match Attachment_store.put ~origin:Attachment_store.User_upload
+      ~created_by:"participant" ~retention attachments ~bytes:"GIF89a\001\000\001\000\000\000\000;" with
+    | Ok metadata -> metadata.id
+    | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error) in
+  let submit post_id parent_id =
+    let args = `Assoc ["post_id", `String post_id; "parent_id", `String parent_id;
+      "author", `String "participant"; "content", `String "reply with an attachment";
+      "attachment_ids", `List [`String id]] in
+    Board_tool_dispatch.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
+      "masc_board_comment" args in
+  let refused post_id parent_id =
+    let result = submit post_id parent_id in
+    Alcotest.(check bool) "invalid reply refused before attachment promotion" true
+      (Option.is_some (Tool_result.failure_class result));
+    match Attachment_store.get_meta attachments ~id with
+    | Ok (Some metadata) -> Alcotest.(check bool) "attachment still ephemeral" true (metadata.retention = retention)
+    | Ok None -> Alcotest.fail "ephemeral attachment disappeared"
+    | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error) in
+  let typo = "post.with.dot" in
+  Alcotest.(check bool) "the post id parser rejects the typo" true
+    (Result.is_error (Board.Post_id.of_string typo));
+  refused typo parent;
+  refused other parent;
+  refused other (Board.Comment_id.to_string (Board.Comment_id.generate ()));
+  let foreign = Board.create_store ~base_path () in
+  require (Board.initialize_store foreign);
+  ignore (require (Board.delete_post foreign ~authorization:Board.Operator_deletion ~post_id:thread));
+  refused thread parent;
+  let fresh = Board.create_store ~base_path () in
+  require (Board.initialize_store fresh);
+  let survivor = require (Board.read_post fresh ~post_id:other |> Result.map_error Board.board_error_of_read_error) in
+  Alcotest.(check int) "no attempted reply was appended" 0 survivor.reply_count;
+  let valid = require (Board_dispatch.add_comment ~reader ~post_id:other ~author:"participant"
+      ~content:"the parent of an accepted attachment" ()) in
+  let accepted = submit other (Board.Comment_id.to_string valid.id) in
+  Alcotest.(check bool) "valid attached reply accepted" true
+    (Option.is_none (Tool_result.failure_class accepted));
+  match Attachment_store.get_meta attachments ~id with
+  | Ok (Some metadata) -> Alcotest.(check bool) "accepted attachment is durable" true
+      (metadata.retention = Attachment_store.Durable)
+  | Ok None -> Alcotest.fail "accepted attachment disappeared"
+  | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)
+
 let test_content_update_time_survives_activity_and_reload () =
   let get = function Ok value -> value | Error error -> Alcotest.fail (Board.show_board_error error) in
   let post = get_created (Board_dispatch.create_post ~author:"content-owner"
@@ -3665,6 +3765,10 @@ let () =
         (test_initialization_refuses_foreign_workspace_alias ~lookup_installed:true);
       Alcotest.test_case "default backend" `Quick (with_eio test_default_backend);
       Alcotest.test_case "returns jsonl" `Quick (with_eio test_backend_returns_jsonl);
+      Alcotest.test_case "writes to acknowledged foreign targets" `Quick
+        (with_eio test_acknowledged_foreign_targets);
+      Alcotest.test_case "rejected reply preserves ephemeral attachment" `Quick
+        (with_eio test_rejected_reply_keeps_ephemeral_attachment);
     ];
     "posts", [
       Alcotest.test_case "edit emits only changed content" `Quick (with_eio test_edit_emits_exact_signal_only_for_changed_content);

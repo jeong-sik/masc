@@ -700,4 +700,9 @@ val get_post_and_comments_unchecked :
   post_id:string ->
   (Board.post * Board.comment list, Board.board_error) Result.t
 
+val require_readable_reply_target : reader:Board_access.reader -> post_id:string ->
+  parent_id:string option -> promotes_attachments:bool -> (unit, Board.board_error) result
+(** Check the reply's parent before the tool handler can promote attachments.
+    An unseen post or comment may already be durable in this workspace. *)
+
 val require_readable_target : reader:Board_access.reader -> target_type:Board.reaction_target_type -> target_id:string -> (unit, Board.board_error) result

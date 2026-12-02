@@ -20,7 +20,18 @@ let handle_tool ?post_origin ~reader ~result_boundary name args : Tool_result.re
     else Ok ()
   in
   let access = match B.of_string name with
-    | Some (B.Board_post_update | B.Board_comment | B.Board_vote
+    | Some B.Board_comment ->
+      let post_id = Tool_args.get_string args "post_id" "" in
+      if String.equal (String.trim post_id) "" then Ok ()
+      else
+        let open Result.Syntax in
+        let* _ = Board.Post_id.of_string post_id in
+        let promotes_attachments = match Yojson.Safe.Util.member "attachment_ids" args with
+          | `List (_ :: _) -> true
+          | _ -> false in
+        Board_dispatch.require_readable_reply_target ~reader ~post_id ~promotes_attachments
+          ~parent_id:(Tool_args.get_string_opt args "parent_id")
+    | Some (B.Board_post_update | B.Board_vote
         | B.Board_delete | B.Board_close | B.Board_reopen) ->
       require_target Board.Reaction_post (Tool_args.get_string args "post_id" "")
     | Some B.Board_comment_vote ->

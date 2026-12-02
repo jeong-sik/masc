@@ -908,7 +908,7 @@ export function TasksTab(props: WorkspaceViewProps) {
       <div class="wk-filter-bar">
         <div class="wk-filter-row">
           <select
-            class="wk-select"
+            class="ap-select"
             data-testid="tasks-status-filter"
             aria-label="태스크 상태 필터"
             value=${chip}

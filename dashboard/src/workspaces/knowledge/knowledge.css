@@ -73,7 +73,7 @@
   flex-wrap: wrap;
 }
 
-.kn-wiki-head > .kn-select {
+.kn-wiki-head > .ap-select {
   flex: 1 1 6em;
   width: 0;
 }
@@ -380,11 +380,6 @@
 .kn-hearth-strip .kn-chip:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;
-}
-
-.kn-tag-popover {
-  max-height: 280px;
-  overflow-y: auto;
 }
 
 .kn-diff-summary-text {

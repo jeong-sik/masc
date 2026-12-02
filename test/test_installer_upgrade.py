@@ -43,6 +43,7 @@ shift
 seed_base=""
 skills_only=0
 config_only=0
+mode_only=0
 force_seed=0
 record_default=0
 while [ "$#" -gt 0 ]; do
@@ -50,6 +51,7 @@ while [ "$#" -gt 0 ]; do
     --base-path) seed_base="$2"; shift 2 ;;
     --skills-only) skills_only=1; shift ;;
     --config-only) config_only=1; shift ;;
+    --account-mode-only) mode_only=1; shift ;;
     --force) force_seed=1; shift ;;
     # The installer asks for this only on a terminal. The fake leaves a marker
     # so the test can tell a terminal install from a scripted one.
@@ -58,9 +60,11 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 test -n "$seed_base"
+if [ "$mode_only" -eq 1 ]; then echo single_user; exit 0; fi
 if [ "$record_default" -eq 1 ]; then touch "$seed_base/record-default-requested"; fi
 cfg="$seed_base/.masc/config"
 if [ "$skills_only" -eq 0 ]; then
+  mkdir -p "$cfg"
   for name in runtime.toml optional.toml; do
     if [ ! -e "$cfg/$name" ] || [ "$force_seed" -eq 1 ]; then
       echo seeded > "$cfg/$name"
@@ -97,6 +101,9 @@ SEED_CONFIG=1
 DRY_RUN=0
 DRY_RUN_WITHOUT_PYTHON=0
 CONFIG_PREEXISTING=0
+WORKSPACE_MODE=
+SINGLE_USER=0
+TEAM=
 WIZARD=auto
 WIZARD_PROVIDER=""
 WIZARD_SANDBOX=""
@@ -121,6 +128,8 @@ curl() {
   esac
 }
 '''
+            script += 'prepare_workspace_mode() {' + section('prepare_workspace_mode() {', '\nprint_install_summary()')
+            script += '\n[ ! -d "$BASE_PATH/.masc/config" ] || CONFIG_PREEXISTING=1\nprepare_workspace_mode\n'
             script += 'maybe_run_wizard() {' + section('maybe_run_wizard() {', '\nis_tty()')
             script += section('# --- 4. seed minimum config', '# --- 4c. keeper team preset').split('\n', 1)[1]
             script += 'seed_team() {' + section('seed_team() {', '\nif [ -n "$TEAM" ]; then')

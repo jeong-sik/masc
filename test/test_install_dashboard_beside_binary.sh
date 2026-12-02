@@ -171,8 +171,8 @@ grep -q 'is a symlink' "$ERR" || fail "missing symlink diagnostic"
 [ ! -e "$symlink_prefix/masc" ] || fail "server changed on symlink refusal"
 assert_bundle "$prefix" "$new_commit" selected
 
-# No copy failure can publish a server or leave a fresh assets root blocking
-# the assets a workspace already serves.
+# No copy failure can publish a server or leave a new assets root in the
+# prefix.
 missing_prefix="$FIXTURE_DIR/copy-failure"
 if (cp() { return 1; }; run_pair "$checkout" "$missing_prefix" "$old_binary") >"$OUT" 2>"$ERR"; then
     fail "copy failure was reported as a successful install"
@@ -212,8 +212,8 @@ assert_server "$prefix" "$new_commit"
 assert_bundle "$prefix" "$new_commit" selected
 assert_no_leftovers "$prefix"
 
-# A failed first Dashboard publication must also restore an absent prefix
-# assets root so the preceding server can still use its workspace assets.
+# A failed first Dashboard publication must also remove the assets root it
+# created, so the prefix is as it was.
 if (
     dashboard_install_replace() {
         if [ "$2" = "$headless/masc" ]; then return 1; fi

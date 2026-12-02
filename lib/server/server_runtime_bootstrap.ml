@@ -1908,12 +1908,14 @@ let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user 
     init_runtime_context env
   in
   let configured_http_mode = Env_config.Transport.configure_h2_from_env () in
-  (* 0. Dashboard bundle freshness — a stale bundle silently keeps calling
-     routes the current binary already removed (#24332 governance->gate:
-     the served SPA still called DELETE'd /api/v1/dashboard/governance for
-     3+ days because scripts/build-dashboard-if-needed.sh was never re-run
-     after the binary shipped). Cheap synchronous stat comparison; not worth
-     its own fiber. *)
+  (* 0. Dashboard bundle against the binary's source identity. A stale bundle
+     keeps calling routes the current binary already removed (#24332
+     governance->gate: the served SPA still called DELETE'd
+     /api/v1/dashboard/governance for 3+ days because
+     scripts/build-dashboard-if-needed.sh was never re-run after the binary
+     shipped), and a binary published without its bundle did it again
+     (#56344). /health dashboard_surface carries the verdict; this is its one
+     line in the log. Synchronous file reads; not worth its own fiber. *)
   Web_dashboard.log_bundle_freshness_warning ();
   Rate_limit.start_global_cleanup_loop ~sw ~clock;
   let boot_stage = boot_stage_recorder () in

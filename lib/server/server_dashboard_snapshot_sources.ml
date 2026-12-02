@@ -245,8 +245,9 @@ let install ~state ~sw ~clock ~mono_clock ~on_shell_published =
           if cost_24h_needs_shell_refresh previous obs then signal Shell;
           (* The read must have sampled the window at or past the previous
              edge. A read that finished past it may still include the old row. *)
-          let previous_edge = Option.bind previous (fun prev -> prev.next_change_at) in
-          if Option.exists (fun edge -> edge <= observed_at) previous_edge
+          let previous_warmer_deadline = Option.bind previous (fun prev -> prev.next_change_at) in
+          if Mcp_server.settle_model_metrics_24h_deadlines scope
+               ~now:observed_at ~previous_warmer_deadline
           then announce `Model_metrics)))
 ;;
 

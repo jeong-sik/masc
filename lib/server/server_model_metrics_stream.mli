@@ -40,6 +40,12 @@ val read_cached_snapshot :
     lane; atomic CAS state updates touch only the in-memory table, never disk
     I/O. *)
 
+val read_workspace_rest_snapshot :
+  scope:Masc.Mcp_server.workspace_scope -> request:request -> now:float ->
+  (snapshot, string) result
+(** Read the workspace's REST snapshot through the shared cursor and retain a
+    successful 24h response's pending expiry on the captured workspace scope. *)
+
 type cost_24h_observation =
   { cost_usd : float option
   ; read_failed : bool

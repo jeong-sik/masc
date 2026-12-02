@@ -241,6 +241,7 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
         let config = Mcp_server.workspace_config state in
         ignore (Workspace.init config ~agent_name:None);
         let request : Metrics.request = { window_minutes = 24 * 60; bucket_minutes = 60 } in
+        let scope = Mcp_server.workspace_scope state in
         let window_s = Float.of_int request.window_minutes *. 60.0 in
         let clock = Eio_mock.Clock.make () in
         let initial_at = Float.floor (Time_compat.now ()) in
@@ -266,11 +267,12 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
         in
         append "expires-first" first_cutoff;
         append "expires-second" second_cutoff;
+        let shell_release, release_shell = Eio.Promise.create () in
         let keepalive_release, release_keepalive = Eio.Promise.create () in
         let cost_reads = Eio.Stream.create 4 and notices = Eio.Stream.create 4 in
         let last_sample = ref initial_at in
         let readers : Sources.For_testing.readers = {
-          shell = (fun ~light:_ _ -> `Assoc []);
+          shell = (fun ~light:_ _ -> Eio.Promise.await shell_release; `Assoc []);
           tools = (fun _ -> Dashboard_snapshot.Tools_ready (`Assoc []));
           telemetry = (fun ~now:_ _ ->
             { Telemetry_unified.json = `Assoc []; next_change_at_unix = None; read_failed = false });
@@ -287,13 +289,28 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
           check bool "production reader succeeded" false obs.read_failed;
           check (option (float 0.)) "the rows have no reported cost" None obs.cost_usd
         in
-        let check_entries label expected =
-          let now = Eio.Time.now clock in
-          match Metrics.read_cached_snapshot ~base_path ~request ~now with
+        let check_snapshot label expected = function
           | Error detail -> fail detail
-          | Ok snapshot ->
+          | Ok (snapshot : Metrics.snapshot) ->
             check int label expected Yojson.Safe.Util.(snapshot.json |> member "total_entries" |> to_int)
         in
+        let check_entries ?(request = request) label expected =
+          check_snapshot label expected
+            (Metrics.read_workspace_rest_snapshot ~scope ~request ~now:(Eio.Time.now clock))
+        in
+        let early_sample = first_cutoff -. Metrics.max_cached_staleness_s -. 1.0 in
+        Eio_mock.Clock.set_time clock early_sample;
+        check_entries "an early REST read shows both rows" 2;
+        for window_minutes = 1 to Metrics.max_cached_windows do
+          check_snapshot "other REST windows fill the cursor cache" 0
+            (Metrics.read_workspace_rest_snapshot ~scope ~now:early_sample
+               ~request:{ window_minutes; bucket_minutes = 0 })
+        done;
+        check_snapshot "rebuild the LRU-evicted cursor without recording another REST expiry" 2
+          (Metrics.read_cached_snapshot ~base_path ~request ~now:early_sample);
+        Eio_mock.Clock.set_time clock first_cutoff;
+        check_snapshot "both rows are still included after the rebuilt cursor exceeds its TTL" 2
+          (Metrics.read_cached_snapshot ~base_path ~request ~now:first_cutoff);
         Sources.For_testing.with_readers readers (fun () ->
           Eio.Switch.run (fun sw ->
             let id = "snapshot-sources:" ^ Random_id.uuid_v7 () in
@@ -303,12 +320,14 @@ let test_model_metrics_notify_on_24h_expiry_without_writes () =
             Sources.install ~state ~sw ~clock:(clock :> float Eio.Time.clock_ty Eio.Resource.t)
               ~mono_clock:(Eio.Stdenv.mono_clock env)
               ~on_shell_published:(fun ~scope:_ ~shell:_ ~shell_light:_ -> ());
-            check_read initial_at;
-            Eio_mock.Clock.set_time clock first_cutoff;
-            check_entries "both rows are included at the inclusive cutoff" 2;
+            (* Pulse can read the shared window while the warmer still waits
+               for Shell. A different bucket observes the same window edge. *)
             Eio_mock.Clock.set_time clock first_expiry;
+            check_entries ~request:{ request with bucket_minutes = 0 }
+              "a newer REST read sees one row before the warmer starts" 1;
+            Eio.Promise.resolve release_shell ();
             check_read first_expiry;
-            check (float 0.) "first expiry publishes model_metrics" first_expiry
+            check (float 0.) "first warmer sample publishes the prior REST expiry" first_expiry
               (Eio.Stream.take notices);
             check_entries "the re-read drops the first row" 1;
             Eio_mock.Clock.set_time clock keepalive_at;

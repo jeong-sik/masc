@@ -65,9 +65,9 @@ let add_routes ~sw:_ router =
          | Error detail -> Http.Response.json_value ~status:`Bad_request
              (`Assoc ["error", `String detail]) reqd
          | Ok request ->
-         let base_path = (Mcp_server.workspace_config state).base_path in
+         let scope = Mcp_server.workspace_scope state in
          let result = Pool_work.submit (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-           Server_model_metrics_stream.read_cached_snapshot ~base_path ~request
+           Server_model_metrics_stream.read_workspace_rest_snapshot ~scope ~request
              ~now:(Time_compat.now ()))) in
          match result with
          | Ok snapshot -> Http.Response.json_value ~compress:true ~request:req snapshot.json reqd

@@ -2,6 +2,7 @@ let stream_path = "/api/v1/models/metrics/stream"
 let max_window_minutes = 7 * 24 * 60
 let max_cached_windows = 8
 let max_cached_staleness_s = 900.0
+let cost_24h_window_minutes = 24 * 60
 
 type request = { window_minutes : int; bucket_minutes : int }
 
@@ -194,6 +195,16 @@ let read_cached_snapshot ~base_path ~(request : request) ~now =
   result
 ;;
 
+let read_workspace_rest_snapshot ~(scope : Mcp_server.workspace_scope) ~request ~now =
+  let result = read_cached_snapshot ~base_path:scope.config.base_path ~request ~now in
+  (match result with
+   | Ok { retry_read = false; next_change_at = Some at; _ }
+     when request.window_minutes = cost_24h_window_minutes ->
+     Mcp_server.remember_model_metrics_24h_deadline scope ~at
+   | Ok _ | Error _ -> ());
+  result
+;;
+
 type cost_24h_observation =
   { cost_usd : float option
   ; read_failed : bool
@@ -209,18 +220,18 @@ let find_fresh_shared_kept ~base_path ~window_minutes ~now =
 ;;
 
 let peek_cached_cost_24h_usd ~base_path ~now =
-  match find_fresh_shared_kept ~base_path ~window_minutes:1440 ~now with
+  match find_fresh_shared_kept ~base_path ~window_minutes:cost_24h_window_minutes ~now with
   | Some entry -> entry.kept_cost_usd
   | None -> None
 ;;
 
 let observe_cost_24h_usd ~base_path ~now =
-  let request = { window_minutes = 1440; bucket_minutes = 0 } in
+  let request = { window_minutes = cost_24h_window_minutes; bucket_minutes = 0 } in
   let cache_was_absent =
     Option.is_none (peek_cached_cost_24h_usd ~base_path ~now)
   in
   let previous =
-    load_shared_kept ~base_path ~window_minutes:1440 ~now
+    load_shared_kept ~base_path ~window_minutes:cost_24h_window_minutes ~now
       ~fallback:Model_inference_metrics_kept.empty
   in
   let next, cost_usd, result =
@@ -232,7 +243,7 @@ let observe_cost_24h_usd ~base_path ~now =
     | Ok snap -> snap.retry_read, snap.next_change_at
   in
   if not read_failed
-  then store_shared_kept ~base_path ~window_minutes:1440 ~now ?cost_usd next;
+  then store_shared_kept ~base_path ~window_minutes:cost_24h_window_minutes ~now ?cost_usd next;
   { cost_usd; read_failed; next_change_at; cache_was_absent }
 ;;
 

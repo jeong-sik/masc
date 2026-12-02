@@ -107,10 +107,7 @@ let chosen =
     "[share]\nboard_hearths = [\"open\", \"crew\", \"direct-only\", \"empty\"]\n"
 ;;
 
-type fixture =
-  { shown_in_open : Board.post list
-  ; sub_board_slugs : string list
-  }
+type fixture = { shown_in_open : Board.post list }
 
 let make_fixture () =
   let public_one =
@@ -163,25 +160,18 @@ let make_fixture () =
   ignore
     (create_post ~visibility:Board.Public ~title:"TITLE-NO-HEARTH" "no hearth"
      : Board.post);
-  { shown_in_open = [ public_one; public_two; unlisted; internal ]
-  ; sub_board_slugs = [ "crew" ]
-  }
+  { shown_in_open = [ public_one; public_two; unlisted; internal ] }
 ;;
 
-(* The Board read of the server route, as that route makes it. *)
-let rows fixture =
-  let posts =
-    Board_dispatch.list_posts
-      ~reader:operator
-      ~choose:(fun (post : Board.post) ->
-        match post.hearth with
-        | Some hearth -> Share_config.mem_hearth chosen hearth
-        | None -> false)
-      ~sort_by:Board_dispatch.Recent
-      ~limit:max_int
-      ()
-  in
-  Share_preview.hearth_rows chosen ~sub_board_slugs:fixture.sub_board_slugs posts
+(* The Board read of the server route itself, so the reader, the choice of
+   posts and the sub-board slugs are the ones the route uses. A route that read
+   as an anonymous reader would count no Direct post, one that chose posts with
+   [Shared_post.selected] would drop them, and one that named a sub-board by its
+   name and not its slug would find none; each changes a number below. *)
+let rows () =
+  match Server_share_preview_http.board_hearths chosen with
+  | Ok rows -> rows
+  | Error _ -> fail "the preview route could not read the Board"
 ;;
 
 let row_named name rows =
@@ -190,8 +180,8 @@ let row_named name rows =
   | None -> failf "no row for the hearth %s" name
 ;;
 
-let test_a_hearth_is_counted_apart_from_what_is_never_shown fixture () =
-  let rows = rows fixture in
+let test_a_hearth_is_counted_apart_from_what_is_never_shown () =
+  let rows = rows () in
   check
     (list string)
     "one row for each name of the table, in its order"
@@ -225,7 +215,7 @@ let test_a_hearth_is_counted_apart_from_what_is_never_shown fixture () =
 ;;
 
 let test_the_dates_are_those_of_the_shown_posts fixture () =
-  let open_row = row_named "open" (rows fixture) in
+  let open_row = row_named "open" (rows ()) in
   let created = List.map (fun (post : Board.post) -> post.created_at) fixture.shown_in_open in
   check
     (option (float 0.))
@@ -237,7 +227,7 @@ let test_the_dates_are_those_of_the_shown_posts fixture () =
     "the newest shown post"
     (Some (List.fold_left Float.max Float.neg_infinity created))
     open_row.newest;
-  let rows = rows fixture in
+  let rows = rows () in
   check
     (option (float 0.))
     "no shown post, no date"
@@ -248,7 +238,7 @@ let test_the_dates_are_those_of_the_shown_posts fixture () =
 
 (* The number the shared hearths route reports for a hearth is the number of
    posts a reader of the account server finds in it. *)
-let test_the_shown_counts_are_those_of_the_shared_hearths fixture () =
+let test_the_shown_counts_are_those_of_the_shared_hearths () =
   let shared =
     Board_dispatch.list_hearths
       ~reader:anonymous
@@ -261,7 +251,7 @@ let test_the_shown_counts_are_those_of_the_shared_hearths fixture () =
          match row.public + row.unlisted + row.internal with
          | 0 -> None
          | shown -> Some (row.name, shown))
-      (rows fixture)
+      (rows ())
   in
   check
     (list (pair string int))
@@ -270,11 +260,11 @@ let test_the_shown_counts_are_those_of_the_shared_hearths fixture () =
     (List.sort compare previewed)
 ;;
 
-let test_the_preview_holds_no_text_of_a_post fixture () =
+let test_the_preview_holds_no_text_of_a_post () =
   let preview =
     { Share_preview.table = Share_preview.Table_read
     ; restart_needed = false
-    ; board_hearths = rows fixture
+    ; board_hearths = rows ()
     ; wiki_pages = []
     ; artifacts = []
     }
@@ -304,6 +294,28 @@ let test_the_preview_holds_no_text_of_a_post fixture () =
     ; "owner-marker"
     ; "SUB-BOARD-NAME-MARKER"
     ]
+;;
+
+(* A Board list returns 50 posts unless it is asked for more. A hearth that
+   holds more than that is still counted whole, or the preview would show a
+   smaller hearth than the shared routes serve. *)
+let more_than_a_default_page = 120
+
+let test_a_busy_hearth_is_counted_in_full () =
+  for number = 1 to more_than_a_default_page do
+    ignore
+      (create_post
+         ~hearth:"empty"
+         ~visibility:Board.Public
+         ~title:(Printf.sprintf "TITLE-BULK-%03d" number)
+         (Printf.sprintf "BODY-BULK-%03d" number)
+       : Board.post)
+  done;
+  check
+    int
+    "every public post of the hearth is counted"
+    more_than_a_default_page
+    (row_named "empty" (rows ())).public
 ;;
 
 (* Without a Board. *)
@@ -518,7 +530,17 @@ let test_the_lines_for_the_terminal () =
     ; "After a restart every shared route answers 503 until this is fixed."
     ]
     (Share_preview.render
-       (Share_preview.unreadable_table ~restart_needed:true "runtime.toml parse error: x"))
+       (Share_preview.unreadable_table ~restart_needed:true "runtime.toml parse error: x"));
+  check
+    (list string)
+    "a table the server holds as unreadable, or has not read, needs a restart once the \
+     file is fixed"
+    [ "runtime.toml [share]: cannot be read: runtime.toml parse error: x"
+    ; "Every shared route answers 503 now or on its next request, until this is \
+       fixed and the server restarts."
+    ]
+    (Share_preview.render
+       (Share_preview.unreadable_table ~restart_needed:false "runtime.toml parse error: x"))
 ;;
 
 let () =
@@ -529,7 +551,8 @@ let () =
             "a hearth is counted apart from what is never shown"
             `Quick
             (with_board (fun () ->
-               test_a_hearth_is_counted_apart_from_what_is_never_shown (make_fixture ()) ()))
+               let (_ : fixture) = make_fixture () in
+               test_a_hearth_is_counted_apart_from_what_is_never_shown ()))
         ; test_case
             "the dates are those of the shown posts"
             `Quick
@@ -539,12 +562,18 @@ let () =
             "the shown counts are those of the shared hearths"
             `Quick
             (with_board (fun () ->
-               test_the_shown_counts_are_those_of_the_shared_hearths (make_fixture ()) ()))
+               let (_ : fixture) = make_fixture () in
+               test_the_shown_counts_are_those_of_the_shared_hearths ()))
         ; test_case
             "the preview holds no text of a post"
             `Quick
             (with_board (fun () ->
-               test_the_preview_holds_no_text_of_a_post (make_fixture ()) ()))
+               let (_ : fixture) = make_fixture () in
+               test_the_preview_holds_no_text_of_a_post ()))
+        ; test_case
+            "a busy hearth is counted in full"
+            `Quick
+            (with_board test_a_busy_hearth_is_counted_in_full)
         ] )
     ; ( "preview"
       , [ test_case "the json round trips" `Quick test_the_json_round_trips

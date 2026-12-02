@@ -34,8 +34,10 @@ type hearth =
 type table =
   | Table_read
   | Table_unreadable of string
-      (** What {!Share_config.load} said. After a restart every shared route
-          answers 503 until the file is fixed. *)
+      (** What {!Share_config.load} said. A server that holds a table that read
+          keeps using it, and answers 503 on every shared route after a
+          restart until the file is fixed. A server that holds none, or one
+          that did not read, answers 503 now or on the next request. *)
 
 type t =
   { table : table

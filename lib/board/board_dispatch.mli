@@ -349,7 +349,8 @@ val list_posts : reader:Board_access.reader ->
 
     [choose] is asked right after the reader's access check and before every
     other filter, so a post it refuses costs no text match and does not use up
-    [limit]. It runs under the Board lock and must not call the Board. *)
+    [limit]. It runs under the Board lock, so it must not call the Board, and
+    an exception from it disables that lock for every later Board call. *)
 
 val list_recent_posts_matching_author_unchecked :
   author_matches:(Board.Agent_id.t -> bool) ->
@@ -580,8 +581,10 @@ val list_hearths
   -> (string * int) list
 (** Aggregates hearth counts over the same typed post-kind filter axis used by
     [list_posts]. Omitted filters preserve the complete Board aggregate. Most
-    posts first, then by name. [choose] counts only the posts it accepts, as
-    in [list_posts]: it runs under the Board lock and must not call the Board. *)
+    posts first, then by name. It schedules the periodic sweep and flush, as
+    [list_posts] does. [choose] counts only the posts it accepts, as in
+    [list_posts]: it runs under the Board lock and must neither call the Board
+    nor raise. *)
 
 type author_profile_totals =
   { post_count : int

@@ -149,10 +149,11 @@ let posts config ~base_path request : response =
   let signal_only = bool_query_param request "signal_only" ~default:false in
   (* [signal_only] reports how many chosen posts it hides, so it reads every
      chosen post. Any other read asks the Board for one post past the page,
-     which is the post [has_more] asks about. Hot, Recent and Updated stop
-     there; Trending and Discussed score every chosen post before they cut.
-     The Board skips a post that was not chosen before it matches the text or
-     counts it against the limit. *)
+     which is the post [has_more] asks about. Hot, Recent and Updated stop at
+     that post, or at the end of the Board when it is not there; Trending and
+     Discussed score every chosen post before they cut. The Board skips a post
+     that was not chosen before it matches the text or counts it against the
+     limit. *)
   let read_limit =
     if signal_only then max_int else saturating_add (saturating_add offset limit) 1
   in

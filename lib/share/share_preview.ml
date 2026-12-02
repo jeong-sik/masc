@@ -348,7 +348,11 @@ let render t =
     | Table_read -> [ "runtime.toml [share]: read" ]
     | Table_unreadable message ->
       [ "runtime.toml [share]: cannot be read: " ^ message
-      ; "After a restart every shared route answers 503 until this is fixed."
+      ; (if t.restart_needed
+         then "After a restart every shared route answers 503 until this is fixed."
+         else
+           "Every shared route answers 503 now or on its next request, until this is \
+            fixed and the server restarts.")
       ]
   in
   let restart_lines =

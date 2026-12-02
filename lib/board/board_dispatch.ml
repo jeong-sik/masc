@@ -1346,8 +1346,9 @@ let find_attachment_listing ~reader ~choose ~attachment_id =
 
 let list_hearths ~reader ?choose ?(exclude_system = false) ?(exclude_automation = false) () =
   let store = backend () in
-  (* [list_posts] sweeps expired posts before it reads. Without the same
-     sweep a count could include a post that the list no longer shows. *)
+  (* Like the other Board reads, this schedules the periodic sweep and flush.
+     The flusher runs them later, so this read still sees the posts they
+     remove. *)
   Board_core_persist.maybe_sweep store;
   let chosen (post : Board.post) =
     match choose with

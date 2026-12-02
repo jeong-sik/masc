@@ -8,6 +8,12 @@
 
 type t
 
+val in_chosen_hearth : Share_config.t -> Board.post -> bool
+(** Whether the hearth of the post is in {!Share_config.board_hearths}, whatever
+    the visibility of the post. {!selected} is this and a visibility other than
+    [Direct]. The preview of the [share] table counts a [Direct] post of a
+    chosen hearth with this, to say that it is never shown. *)
+
 val selected : Share_config.t -> Board.post -> bool
 (** The one decision about a post. A [Public], [Unlisted] or [Internal] post is
     chosen when its hearth is in {!Share_config.board_hearths}. A [Direct] post

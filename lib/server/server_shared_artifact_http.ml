@@ -122,8 +122,12 @@ let chosen_states config ~base_path =
               | None -> Share_preview.Missing)
            | Error Store.Missing -> Share_preview.Missing
            | Error
-               ( Store.Invalid _ | Store.Conflict _ | Store.Unavailable _
-               | Store.Commit_uncertain _ ) -> Share_preview.Unreadable
+               ((Store.Invalid _ | Store.Conflict _ | Store.Unavailable _
+                | Store.Commit_uncertain _) as error) ->
+             (* The cause goes to the log, as the list logs it. The preview
+                says only that the artifact cannot be read. *)
+             log_unreadable id error;
+             Share_preview.Unreadable
          in
          id, state)
       results

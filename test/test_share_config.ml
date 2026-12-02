@@ -131,6 +131,44 @@ let test_load_reads_the_runtime_toml_of_the_base_path () =
   check bool "a mistake in the table is an error" true
     (Result.is_error (Share_config.load ~base_path))
 
+(* [Otoml.Parser.from_file] documents Parse_error and Sys_error only. A table
+   or a key written twice raises Duplicate_key. An integer past the range, and
+   a table nested under a name that is also an array of tables, raise Failure.
+   Each must come back as an error, or the shared routes and the preview answer
+   500 instead of saying the table is unreadable. *)
+let test_a_table_that_otoml_refuses_with_another_exception_is_an_error () =
+  with_temp_dir "share-config" @@ fun base_path ->
+  let refused what text =
+    write_runtime_toml ~base_path text;
+    check bool what true (Result.is_error (Share_config.load ~base_path))
+  in
+  refused
+    "a table written twice"
+    "[share]\nboard_hearths = [\"ops\"]\n[share]\nwiki_pages = [\"runbook\"]\n";
+  refused
+    "a key written twice"
+    "[share]\nboard_hearths = [\"ops\"]\nboard_hearths = [\"dev\"]\n";
+  refused "an integer past the range" "[share]\nboard_hearths = [99999999999999999999999]\n";
+  refused
+    "a table nested under a name that is also an array of tables"
+    "[share.x]\na = 1\n[[share]]\nb = 2\n"
+
+(* [cached] keeps the first result, an error too, so a table written twice is
+   read once and stays an error for the process even after the file is fixed.
+   Before [load] caught Duplicate_key, [cached] raised and kept nothing, so
+   every request read the file again and answered 500. *)
+let test_an_unreadable_table_is_held_like_a_readable_one () =
+  with_temp_dir "share-config" @@ fun base_path ->
+  write_runtime_toml ~base_path "[share]\n[share]\n";
+  let is_error () = Result.is_error (Share_config.cached ~base_path) in
+  check bool "the first read is an error" true (is_error ());
+  write_runtime_toml ~base_path "[share]\nboard_hearths = [\"ops\"]\n";
+  check bool "a fixed file does not change what the process holds" true (is_error ());
+  match Share_config.active ~base_path with
+  | Some (Error _) -> ()
+  | Some (Ok _) -> fail "the held table is not the error"
+  | None -> fail "cached read nothing"
+
 let test_two_tables_are_equal_when_they_choose_the_same_names () =
   let table = shared in
   let base = table "[share]\nboard_hearths = [\"ops\", \"dev\"]\nwiki_pages = [\"runbook\"]\n" in
@@ -185,6 +223,10 @@ let () =
             test_a_mistake_is_an_error_not_a_smaller_selection
         ; test_case "load reads the runtime.toml of the base path" `Quick
             test_load_reads_the_runtime_toml_of_the_base_path
+        ; test_case "a table that otoml refuses with another exception is an error" `Quick
+            test_a_table_that_otoml_refuses_with_another_exception_is_an_error
+        ; test_case "an unreadable table is held like a readable one" `Quick
+            test_an_unreadable_table_is_held_like_a_readable_one
         ; test_case "tables that choose the same names are equal" `Quick
             test_two_tables_are_equal_when_they_choose_the_same_names
         ; test_case "active is what cached read and never reads" `Quick

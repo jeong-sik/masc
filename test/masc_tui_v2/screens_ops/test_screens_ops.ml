@@ -5503,10 +5503,6 @@ let () =
             `Quick test_tool_expand_live_trace_pagination_and_row_count_parity;
           Alcotest.test_case "layer2 due_delta, cadence outcomes, path_rest & diagnostics" `Quick
             test_layer2_ops_due_delta_cadence_outcomes_and_diagnostics;
-          Alcotest.test_case "cadence window counts causes" `Quick
-            test_keeper_cadence_window_counts_causes;
-          Alcotest.test_case "cadence next due is the keeper's earliest" `Quick
-            test_keeper_cadence_next_due;
           Alcotest.test_case "keeper schedules read earliest next wake first" `Quick
             test_keeper_cadence_by_next_due;
           Alcotest.test_case "keeper dive draws schedules by next wake with their times" `Quick

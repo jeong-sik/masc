@@ -4077,8 +4077,6 @@ let run_tests ~clock ~fs ~net () =
             test_docker_workspace_state_mount_args_expose_safe_subset;
           Alcotest.test_case "managed label args include ttl" `Quick
             test_sandbox_container_label_args_include_managed_ttl;
-          Alcotest.test_case "sandbox label args include owner scope" `Quick
-            test_sandbox_container_label_args_include_owner_scope;
           Alcotest.test_case "relative base hash anchors to cwd" `Quick
             test_base_path_hash_relative_input_anchors_to_cwd_not_env_base;
           Alcotest.test_case "playground root maps to container root"

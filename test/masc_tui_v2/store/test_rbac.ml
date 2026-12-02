@@ -2161,7 +2161,11 @@ let test_action_hotkey_modal_palette_and_slash_gating () =
     {
       base with
       nav = { base.nav with workspace = Nav.Keepers };
-      fleet = { base.fleet with keeper_dive_tab = Nav.Keeper_config };
+      fleet =
+        {
+          (Fleet_store.set_fleet_mode Nav.Fleet_personal base.fleet) with
+          keeper_dive_tab = Nav.Keeper_config;
+        };
     }
   in
   Alcotest.(check bool) "MA Admin Session allowed [d] on Personal Keepers"
@@ -2356,13 +2360,17 @@ let test_chrome_footer_help_and_locked_screens () =
   Alcotest.(check bool) "MA Worker Verification_inspector renders LOCKED panel" true
     (contains_ci ~needle:"LOCKED" txt_ma_verif_dive);
 
-  (* Multi-account Admin PAT on Keepers: badge MA ADMIN·PAT, unlocked Personal Keepers *)
+  (* Multi-account Admin PAT on Keepers (Fleet_personal): badge MA ADMIN·PAT, unlocked Personal Keepers *)
   let m_ma_pat_keepers =
     let m =
       Model.initial ~auth_session:ma_human_admin_pat ~lang:Say.Lang_en
         ~cols:140 ~rows:40 ()
     in
-    { m with nav = { m.nav with workspace = Nav.Keepers } }
+    {
+      m with
+      nav = { m.nav with workspace = Nav.Keepers };
+      fleet = Fleet_store.set_fleet_mode Nav.Fleet_personal m.fleet;
+    }
   in
   let txt_ma_pat = render_full_frame m_ma_pat_keepers in
   Alcotest.(check bool) "MA Admin PAT badge shown" true
@@ -4170,7 +4178,13 @@ let test_ma_rest_snapshot_and_post_delete_history_fallback () =
       Model.initial ~lang:Say.Lang_en ~auth_session:ma_human_worker_pat
         ~cols:140 ~rows:40 ()
     in
-    let m1 = { b with nav = { b.nav with workspace = Nav.Keepers } } in
+    let m1 =
+      {
+        b with
+        nav = { b.nav with workspace = Nav.Keepers };
+        fleet = Fleet_store.set_fleet_mode Nav.Fleet_personal b.fleet;
+      }
+    in
     fst
       (Update.step ~now:t0 m1
          (Msg.Http_reply
@@ -4573,13 +4587,17 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
           (Yojson.Safe.from_string
              {|{"conversation_id":"conv-1","vendor_copy":"unknown"}|})));
 
-  (* D. Route isolation: MA Keepers emits ONLY /api/v1/auth/*, SU Keepers emits ZERO /api/v1/auth/keepers* *)
+  (* D. Route isolation: Fleet_personal emits ONLY /api/v1/auth/*, Operator Fleet emits ZERO /api/v1/auth/keepers* *)
   let m_ma =
     let b =
       Model.initial ~lang:Say.Lang_en ~auth_session:ma_human_worker_pat
         ~cols:140 ~rows:40 ()
     in
-    { b with nav = { b.nav with workspace = Nav.Keepers } }
+    {
+      b with
+      nav = { b.nav with workspace = Nav.Keepers };
+      fleet = Fleet_store.set_fleet_mode Nav.Fleet_personal b.fleet;
+    }
   in
   let ma_paths =
     View_fetches.fetches_for_current_view m_ma
@@ -4635,15 +4653,24 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
   let m_from_acct, cmds_from_acct =
     Update.step ~now:t0 m_acct (Msg.Key_event (char_key "p"))
   in
-  Alcotest.(check bool) "'p' in MA Account opens Keepers workspace & fetches personal keepers"
+  Alcotest.(check bool) "'p' in MA Account opens Keepers Fleet_personal & fetches personal keepers"
     true
     (Option.is_none m_from_acct.nav.overlay
      && Nav.equal_workspace m_from_acct.nav.workspace Nav.Keepers
+     && Model.is_personal_keepers_mode m_from_acct
      && List.exists
           (function
             | Cmd.Http_get { req = Cmd.Get_auth_keepers; _ } -> true
             | _ -> false)
           (Cmd.flatten cmds_from_acct));
+  (* Pane 0 ']' cycles Fleet_personal -> Fleet_companies (Operator Fleet) *)
+  let m_back_to_fleet, _ =
+    Update.step ~now:t0 m_from_acct (Msg.Key_event (char_key "]"))
+  in
+  Alcotest.(check bool) "pane 0 ']' cycles from Fleet_personal back to Fleet_companies"
+    true
+    (Nav.equal_keepers_fleet_mode m_back_to_fleet.fleet.fleet_mode
+       Nav.Fleet_companies);
 
   (* F. PAT 403 (Pat_scope_lacks_own_keeper): non-logout, explicit banner, zero retry storm, manual [r] clears *)
   let m_403, _ =
@@ -4758,9 +4785,12 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
      && contains_ci ~needle:"[UNRECORDED]" txt_conv
      && contains_ci ~needle:"DELETION FAILED" txt_conv);
 
-  (* Cycling onto Deletion_failed conversation must NOT emit ?conversation_id=<failed_id> *)
+  (* Cycling onto Deletion_failed conversation (pane 1 focused) must NOT emit ?conversation_id=<failed_id> *)
+  let m_seeded_pane1 =
+    { m_seeded with nav = { m_seeded.nav with pane_index = 1 } }
+  in
   let m_cyc, cmds_cyc =
-    Update.step ~now:t0 m_seeded (Msg.Key_event (char_key "]"))
+    Update.step ~now:t0 m_seeded_pane1 (Msg.Key_event (char_key "]"))
   in
   Alcotest.(check int) "selecting Deletion_failed conversation emits zero conversation GET"
     0 (List.length cmds_cyc);
@@ -5011,9 +5041,12 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
      match Personal_keepers_store.conversation_for_selected m_after_late_err.personal_keepers with
      | Some s -> String.equal s.keeper_id "k2" && s.conversation_id = Some "conv-k2"
      | None -> false);
-  (* Cycle ']' to conv-k2-old -> late current (None) reply is ignored; cycle '[' back to current emits conversation_id = None *)
+  (* Cycle ']' (pane 1 focused) to conv-k2-old -> late current (None) reply is ignored; cycle '[' back to current emits conversation_id = None *)
+  let m_k2_pane1 =
+    { m_k2_loaded with nav = { m_k2_loaded.nav with pane_index = 1 } }
+  in
   let m_k2_hist, cmds_hist =
-    Update.step ~now:t1 m_k2_loaded (Msg.Key_event (char_key "]"))
+    Update.step ~now:t1 m_k2_pane1 (Msg.Key_event (char_key "]"))
   in
   Alcotest.(check (option string)) "cycling to history sets requested_conversation_id"
     (Some "conv-k2-old") m_k2_hist.personal_keepers.requested_conversation_id;
@@ -5062,6 +5095,39 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
                 } -> true
             | _ -> false)
           (Cmd.flatten cmds_back));
+
+  let compact, _ =
+    Update.step ~now:t1 m_k2_loaded (Msg.Resize { cols = 84; rows = 30 })
+  in
+  let fetches_conversation conversation_id cmds =
+    List.exists (function
+      | Cmd.Http_get { req = Cmd.Get_auth_keeper_conversation req; _ } ->
+          String.equal req.keeper_id "k2" && Option.equal String.equal req.conversation_id conversation_id
+      | _ -> false) (Cmd.flatten cmds)
+  in
+  Alcotest.(check int) "compact Keepers has one focusable pane" 1
+    (Model.focusable_pane_count compact);
+  let history, history_cmds =
+    Update.step ~now:t1 compact (Msg.Key_event (char_key "]"))
+  in
+  Alcotest.(check (option string)) "compact ] selects the older conversation"
+    (Some "conv-k2-old") history.personal_keepers.requested_conversation_id;
+  Alcotest.(check bool) "compact ] requests the selected conversation" true
+    (fetches_conversation (Some "conv-k2-old") history_cmds);
+  let current, current_cmds =
+    Update.step ~now:t1 history (Msg.Key_event (char_key "["))
+  in
+  Alcotest.(check (option string)) "compact [ selects the current conversation"
+    None current.personal_keepers.requested_conversation_id;
+  Alcotest.(check bool) "compact [ requests the current conversation" true
+    (fetches_conversation None current_cmds);
+  let fleet, fleet_cmds = Update.step ~now:t1 current (Msg.Key_event (char_key "F")) in
+  Alcotest.(check bool) "compact F opens Fleet" true
+    (Nav.equal_keepers_fleet_mode fleet.fleet.fleet_mode Nav.Fleet_companies);
+  Alcotest.(check bool) "compact F keeps the single-user roster behind its auth boundary" false
+    (List.exists (function
+       | Cmd.Http_get { req = Cmd.Get_keepers_roster; _ } -> true
+       | _ -> false) (Cmd.flatten fleet_cmds));
 
   (* P2-5: transient refresh error on loaded keepers and same-keeper conversation retains stale Value *)
   let m_pk_stale_k, _ =

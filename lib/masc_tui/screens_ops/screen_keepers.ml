@@ -563,7 +563,7 @@ let render_narrow_company_rail ?precomputed_groups ?precomputed_ks
             if collapsed then [ hdr ]
             else hdr :: List.map (fun k -> `Keeper k) g.keepers)
           groups
-    | Nav.Fleet_attention | Nav.Fleet_pulse_wall ->
+    | Nav.Fleet_attention | Nav.Fleet_pulse_wall | Nav.Fleet_personal ->
         let ks =
           match precomputed_ks with
           | Some xs -> xs
@@ -1037,6 +1037,7 @@ let render_full_width_roster grid ~(rect : Rect.t) ~(theme : Theme.t)
       | None -> None
     in
     match model.fleet.fleet_mode with
+    | Nav.Fleet_personal -> ()
     | Nav.Fleet_companies ->
         let groups = company_groups_for_model ~model in
         let rows =
@@ -1275,8 +1276,18 @@ let render_with_history_rows
         Masc_tui_screens_core.Render_util.draw_locked_panel grid ~cache ~rect
           ~theme ~model ~title:(Nav.workspace_label Nav.Keepers) ~reason
     | Rbac.Allowed ->
-    if Rbac.is_multi_account model.auth_session then
-      Screen_personal_keepers.render ~model ~cache ~rect grid
+    if Model.is_personal_keepers_mode model then
+      match
+        Rbac_policy.decide_keepers_fleet_mode model.auth_session
+          Nav.Fleet_personal
+      with
+      | Rbac.Denied reason ->
+          Masc_tui_screens_core.Render_util.draw_locked_panel grid ~cache ~rect
+            ~theme ~model
+            ~title:(Nav.keepers_fleet_mode_label Nav.Fleet_personal)
+            ~reason
+      | Rbac.Allowed ->
+          Screen_personal_keepers.render ~model ~cache ~rect grid
     else
     let bp = Ops_common.layout_bp model in
     let selected_keeper_name_opt = Model.selected_keeper_name model in
@@ -1327,7 +1338,7 @@ let render_with_history_rows
                 in
                 if uncollapsed <> [] then uncollapsed
                 else List.concat_map (fun (g : Wire_fleet.company_group) -> g.keepers) groups
-            | Nav.Fleet_attention | Nav.Fleet_pulse_wall ->
+            | Nav.Fleet_attention | Nav.Fleet_pulse_wall | Nav.Fleet_personal ->
                 Fleet_store.filtered_keepers model.fleet
           in
           let counts = count_fleet ~model all_ks in

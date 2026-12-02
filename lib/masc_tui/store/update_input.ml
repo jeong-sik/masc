@@ -998,6 +998,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                 {
                   m with
                   nav = { m.nav with overlay = None; return_overlay = None };
+                  fleet = Fleet_store.set_fleet_mode Nav.Fleet_personal m.fleet;
                 }
               in
               Some
@@ -1847,7 +1848,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
     || m.nav.filter_focused
     || Drafts.is_focused m.drafts
     || not (Nav.equal_workspace m.nav.workspace Nav.Keepers)
-    || not (Rbac.is_multi_account m.auth_session)
+    || not (Model.is_personal_keepers_mode m)
     || not (Rbac.is_allowed m.auth_session Rbac.Multi_account_own_keeper)
   then None
   else
@@ -1958,6 +1959,8 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
             in
             Some (next, cmds)
       in
+      let single_pane = Model.focusable_pane_count m = 1 in
+      let conversation_keys_active = m.nav.pane_index >= 1 || single_pane in
       match norm.key with
       | Keymap.Input.Char "j" when is_printable_key norm -> move_or_scroll 1
       | Keymap.Input.Char "k" when is_printable_key norm -> move_or_scroll (-1)
@@ -2180,8 +2183,14 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
                            ~en:"No conversation to delete")
                         m
                     , [] )))
-      | Keymap.Input.Char "[" when is_printable_key norm -> cycle_conv (-1)
-      | Keymap.Input.Char "]" when is_printable_key norm -> cycle_conv 1
+      | Keymap.Input.Char "[" when is_printable_key norm && conversation_keys_active
+        ->
+          cycle_conv (-1)
+      | Keymap.Input.Char "]" when is_printable_key norm && conversation_keys_active
+        ->
+          cycle_conv 1
+      | Keymap.Input.Char "F" when is_printable_key norm && single_pane ->
+          Some (Update_nav.cycle_sub_tab m Keymap.Next)
       | Keymap.Input.Char "r" when is_printable_key norm ->
           let next =
             {
@@ -2497,7 +2506,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
     && (not (Drafts.is_focused m.drafts))
     && (not m.nav.filter_focused)
     && Nav.equal_workspace m.nav.workspace Nav.Keepers
-    && Rbac.is_multi_account m.auth_session
+    && Model.is_personal_keepers_mode m
     && Rbac.is_allowed m.auth_session Rbac.Multi_account_own_keeper
   in
   let is_pk_delete_confirm_key =
@@ -3601,7 +3610,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       && (not (Drafts.is_focused m.drafts))
                       && (not m.nav.filter_focused)
                       && Nav.equal_workspace m.nav.workspace Nav.Keepers
-                      && Rbac.is_multi_account m.auth_session
+                      && Model.is_personal_keepers_mode m
                       && Rbac.is_allowed m.auth_session
                            Rbac.Multi_account_own_keeper
                     then dispatch_ma_personal_keepers_key ~now m norm

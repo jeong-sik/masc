@@ -127,10 +127,10 @@ masc-exec-ssh-bootstrap \
   --github-token-file keeper-a=/secure/tmp/keeper-a.token
 ```
 
-The tool prints the scanned ED25519 fingerprint. Verify it through a separate
-channel (provider console, host administrator, or direct console), then retype
-the exact `SHA256:...` value. Retyping a value copied only from the same scan is
-not out-of-band verification.
+On first enrollment or explicit key rotation, the tool prints the scanned
+ED25519 fingerprint. Verify it through a separate channel (provider console,
+host administrator, or direct console), then retype the exact `SHA256:...`
+value. Use the fingerprint from that separate channel.
 
 The bootstrap then:
 
@@ -153,9 +153,9 @@ The bootstrap then:
 Delete the input token file after successful provisioning using the
 organization's approved secret-file procedure.
 
-An existing known_hosts file is kept when one of its lines already pins the
-ED25519 key the host presents for that host, even if it pins other key types
-too. When it does not, bootstrap stops before it authorizes its key there. For a
+When an existing known_hosts file already pins the presented ED25519 key for
+that host, bootstrap reuses the file without prompting. The file may also pin
+other key types. A mismatch stops bootstrap before it authorizes its key. For a
 planned host-key rotation, verify the new fingerprint out of band and rerun
 with `--replace-host-key`. Never use that flag merely to clear a mismatch.
 

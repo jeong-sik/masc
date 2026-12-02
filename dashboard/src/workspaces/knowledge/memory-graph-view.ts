@@ -31,7 +31,7 @@ import {
   type MemoryGraphLayout,
 } from './memory-graph-model'
 
-export type MemoryGraphTab = 'categories' | 'merge' | 'mermaid' | 'tree'
+export type MemoryGraphTab = 'chronology' | 'browse' | 'categories' | 'merge' | 'mermaid' | 'tree'
 
 export interface MemoryGraphFocusRequest {
   readonly rawId: string
@@ -51,6 +51,8 @@ export interface MemoryGraphViewProps {
   readonly highlightedClaimIds?: ReadonlySet<string>
   readonly worldParticipants?: ReadonlyMap<string, ReadonlySet<string>>
   readonly scopeControls?: ComponentChildren
+  readonly chronologyPane?: ComponentChildren
+  readonly categoryPane?: ComponentChildren
   readonly pinnedClaimIds?: ReadonlySet<string>
   readonly onTogglePinnedClaim?: (id: string) => void
   readonly onSelectForRetract?: (memoryId: string) => void
@@ -364,7 +366,7 @@ function MemoryEvidence({ node, findClaim, onFollow }: {
 
 export function MemoryGraphView(props: MemoryGraphViewProps) {
   const hasMergeTab = props.mergeLayout !== undefined && props.mergeLayout !== null
-  const [tab, setTab] = useState<MemoryGraphTab>(props.defaultTab ?? 'categories')
+  const [tab, setTab] = useState<MemoryGraphTab>(props.defaultTab ?? (props.chronologyPane ? 'chronology' : 'categories'))
   const [graphSource, setGraphSource] = useState<'categories' | 'merge'>(
     props.defaultTab === 'merge' && hasMergeTab ? 'merge' : 'categories',
   )
@@ -387,13 +389,20 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const inspectorRef = useRef<HTMLElement>(null)
   const claimRef = useRef<HTMLParagraphElement>(null)
   const focusInspectorRef = useRef<'follow' | 'reveal' | null>(null)
-  const primaryGraph = useMemo(() => layoutMemoryDependencies(props.primaryLayout, compactAtlas), [props.primaryLayout, compactAtlas])
+  const overviewTab = tab === 'chronology' || tab === 'browse'
+  const primaryGraph = useMemo(
+    () => overviewTab ? props.primaryLayout : layoutMemoryDependencies(props.primaryLayout, compactAtlas),
+    [props.primaryLayout, compactAtlas, overviewTab],
+  )
   const lastHandledFocusSeqRef = useRef<number | null>(null)
 
   const selectTab = (next: MemoryGraphTab) => {
     setTab(next)
     if (next === 'categories' || next === 'merge') {
       setGraphSource(next)
+    }
+    if (next === 'categories' && props.chronologyPane) {
+      setAtlasSurface((current) => current === 'index' ? 'map' : current)
     }
   }
 
@@ -410,7 +419,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     Math.max(1, viewport.h - 24) / activeGraphLayout.height,
   )
   const showAtlasIndex = graphVisible && isAtlas && (atlasSurface === 'index'
-    || (atlasSurface === 'auto' && fitScale < ATLAS_LABEL_MIN_ZOOM))
+    || (!props.chronologyPane && atlasSurface === 'auto' && fitScale < ATLAS_LABEL_MIN_ZOOM))
   const canvasVisible = graphVisible && !showAtlasIndex
   const atlasOverview = canvasVisible && isAtlas && zoom < ATLAS_DETAIL_ZOOM
   const drawOverviewPaths = atlasOverview && zoom >= ATLAS_LABEL_MIN_ZOOM
@@ -513,17 +522,31 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   }
 
   const nodeById = useMemo(
-    () => new Map<string, GraphNodeBox>(activeGraphLayout.nodes.map((n) => [n.id, n])),
-    [activeGraphLayout.nodes],
+    () => new Map<string, GraphNodeBox>(overviewTab ? [] : activeGraphLayout.nodes.map((n) => [n.id, n])),
+    [activeGraphLayout.nodes, overviewTab],
   )
 
   const selectedNode = selectedNodeId ? nodeById.get(selectedNodeId) ?? null : null
   useLayoutEffect(() => {
+    if (!graphVisible) return
     const territory = territoryFocus.current && activeGraphLayout.clusters.find(({ id }) => id === territoryFocus.current)
+    const firstTerritory = activeGraphLayout.clusters[0]
+    if (isAtlas && props.chronologyPane && atlasSurface === 'auto') {
+      const stage = stageRef.current
+      const shellWidth = shellRef.current?.clientWidth ?? 0
+      if (stage?.clientWidth && stage.clientHeight && (stage.clientWidth !== viewport.w || stage.clientHeight !== viewport.h
+        || (shellWidth > 0 && compactAtlas !== (shellWidth < ATLAS_COMPACT_WIDTH)))) return
+      setAtlasSurface('map')
+      if (!selectedNode && !territory && firstTerritory && fitScale < ATLAS_LABEL_MIN_ZOOM) {
+        territoryFocus.current = firstTerritory.id
+        positionTerritory(firstTerritory)
+        return
+      }
+    }
     if (selectedNode) centerNode(selectedNode, zoom)
     else if (territory) positionTerritory(territory)
     else fitToView(true)
-  }, [activeGraphLayout, viewport])
+  }, [activeGraphLayout, viewport, graphVisible, compactAtlas])
 
   const revealInspector = () => {
     stageRef.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
@@ -557,6 +580,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
   const edgesByNode = useMemo(() => {
     const incident = new Map<string, GraphEdgePath[]>()
+    if (overviewTab) return incident
     for (const edge of activeGraphLayout.edges) {
       for (const id of new Set([edge.fromId, edge.toId])) {
         const list = incident.get(id)
@@ -565,7 +589,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       }
     }
     return incident
-  }, [activeGraphLayout.edges])
+  }, [activeGraphLayout.edges, overviewTab])
 
   const relatedEdges = selectedNode ? edgesByNode.get(selectedNode.id) ?? [] : []
   const connectedIds = useMemo(() => selectedNode
@@ -741,25 +765,43 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const prefix = props.testIdPrefix ?? 'mg'
   const interactive = graphVisible && activeGraphLayout.nodes.length > 0
   const twoColumns = interactive && !showAtlasIndex && (!isAtlas || selectedNode !== null)
+  const focusedTerritory = isAtlas && territoryFocus.current
+    ? activeGraphLayout.clusters.find(({ id }) => id === territoryFocus.current)
+    : undefined
+  const rendererTabs = html`
+    <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-mermaid"
+      aria-selected=${tab === 'mermaid'} onClick=${() => selectTab('mermaid')}>Pele / Mermaid</button>
+    <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-tree"
+      aria-selected=${tab === 'tree'} onClick=${() => selectTab('tree')}>포메이션 트리</button>
+  `
 
   return html`
-    <section ref=${shellRef} class=${`mg-shell ${isAtlas ? 'mg-shell--atlas' : ''}`} data-testid=${`${prefix}-shell`} aria-label=${activeGraphLayout.title}>
+    <section ref=${shellRef} class=${`mg-shell ${isAtlas ? 'mg-shell--atlas' : ''}`} data-testid=${`${prefix}-shell`}
+      aria-label=${props.chronologyPane ? '월드 메모리' : activeGraphLayout.title}>
       <header class="mg-header">
         <div class="mg-heading">
-          <h3 class="mg-title">${isAtlas ? '월드 메모리 지도' : activeGraphLayout.title}</h3>
+          <h3 class="mg-title">${isAtlas ? props.chronologyPane ? '월드 메모리' : '월드 메모리 지도' : activeGraphLayout.title}</h3>
           <span class="mg-subtitle mono">${activeGraphLayout.subtitle}</span>
         </div>
 
-        <div class="mg-segmented" role="tablist" aria-label="메모리 시각화 모드">
+        <div class=${`mg-segmented${props.chronologyPane ? ' mg-segmented--world' : ''}`} role="tablist" aria-label="메모리 시각화 모드">
+          ${props.chronologyPane && html`
+            <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-chronology"
+              aria-selected=${tab === 'chronology'} onClick=${() => selectTab('chronology')}>연대기</button>
+          `}
+          ${props.categoryPane && html`
+            <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-browse"
+              aria-selected=${tab === 'browse'} onClick=${() => selectTab('browse')}>카테고리</button>
+          `}
           <button
             type="button"
             role="tab"
             class="mg-seg-btn"
             data-testid="mg-tab-categories"
-            aria-selected=${tab === 'categories'}
+            aria-selected=${tab === 'categories' || Boolean(props.chronologyPane && (tab === 'mermaid' || tab === 'tree'))}
             onClick=${() => selectTab('categories')}
           >
-            ${isAtlas ? '지도' : html`의존 관계 지도 <span class="mg-seg-count">${props.primaryLayout.stats.nodes}</span>`}
+            ${isAtlas ? '관계도' : html`의존 관계 지도 <span class="mg-seg-count">${props.primaryLayout.stats.nodes}</span>`}
           </button>
           ${hasMergeTab && html`
             <button
@@ -774,30 +816,21 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               <span class="mg-seg-count">${props.mergeLayout!.stats.edges}</span>
             </button>
           `}
-          <button
-            type="button"
-            role="tab"
-            class="mg-seg-btn"
-            data-testid="mg-tab-mermaid"
-            aria-selected=${tab === 'mermaid'}
-            onClick=${() => selectTab('mermaid')}
-          >
-            Pele / Mermaid
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="mg-seg-btn"
-            data-testid="mg-tab-tree"
-            aria-selected=${tab === 'tree'}
-            onClick=${() => selectTab('tree')}
-          >
-            포메이션 트리
-          </button>
+          ${!props.chronologyPane && rendererTabs}
         </div>
       </header>
 
-      ${props.scopeControls}
+      ${!overviewTab && props.scopeControls}
+
+      ${tab === 'chronology' && props.chronologyPane}
+      ${tab === 'browse' && props.categoryPane}
+      ${props.chronologyPane && !overviewTab && html`
+        <div class="mg-segmented mg-world-renderers" role="tablist" aria-label="관계도 렌더링">
+          <button type="button" role="tab" class="mg-seg-btn" aria-selected=${tab === 'categories'}
+            onClick=${() => selectTab('categories')}>지도</button>
+          ${rendererTabs}
+        </div>
+      `}
 
       ${showBrushBanner && props.brushRange && html`
         <div class="mg-brush-banner" data-testid="mg-brush-banner" role="status">
@@ -808,14 +841,15 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         </div>
       `}
 
-      ${activeGraphLayout.notes.map((note, idx) => html`
+      ${!overviewTab && activeGraphLayout.notes.map((note, idx) => html`
         <div key=${idx} class="mg-note-banner" role="note">${note}</div>
       `)}
 
       ${graphVisible && !showAtlasIndex && html`
         <div class="mg-controls-row">
           ${isAtlas ? html`<span class="mg-atlas-caption">
-            기억 묶음 <strong>${activeGraphLayout.clusters.length.toLocaleString()}</strong>
+            ${focusedTerritory ? html`<strong>${focusedTerritory.label}</strong>` : html`
+              기억 묶음 <strong>${activeGraphLayout.clusters.length.toLocaleString()}</strong>`}
             ${atlasOverview && !drawOverviewPaths && html`<span class="mg-atlas-zoom-hint">확대하면 관계선이 표시됩니다</span>`}
           </span>` : html`
           <div class="mg-cat-chips" role="group" aria-label="카테고리 필터">
@@ -1073,7 +1107,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         />
       `}
 
-      ${selectedNode && !showAtlasIndex ? html`
+      ${selectedNode && !overviewTab && !showAtlasIndex ? html`
         <aside ref=${inspectorRef} class="mg-inspector" data-testid="mg-inspector" aria-label="선택한 메모리 노드 상세">
           <div class="mg-inspector-head">
             <div class="mg-inspector-meta">

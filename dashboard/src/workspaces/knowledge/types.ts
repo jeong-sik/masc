@@ -935,6 +935,8 @@ export function decodeWorkspaceInventoryFallback(raw: unknown): Result<WorldMemo
 
 export interface WorldDiffViewModel {
   readonly window: string | null
+  readonly rangeStartSec?: number | null
+  readonly rangeEndSec?: number | null
   readonly counts: {
     readonly totalClaimsNow: number
     readonly added: number
@@ -989,6 +991,8 @@ export function decodeWorldDiff(raw: unknown): Result<WorldDiffViewModel, string
   }
   return ok({
     window: asNonEmptyString(range.window),
+    rangeStartSec: asFiniteNumber(range.from_unix),
+    rangeEndSec: asFiniteNumber(range.to_unix),
     counts: {
       totalClaimsNow: asSafeInt(counts.total_claims_now) ?? 0,
       added: asSafeInt(counts.added) ?? 0,

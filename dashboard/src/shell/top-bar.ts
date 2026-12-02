@@ -619,7 +619,8 @@ export function TopBar(): VNode {
       </div>
 
       ${!mobile && subtabs.length > 0 && html`
-        <nav class="ap-subtabs" aria-label=${`${navDef.label} 하위 탭`}>
+        <nav class="ap-subtabs" aria-label=${`${navDef.label} 하위 탭`}
+          data-keeper-detail-nav=${route.workspace === 'keepers' && route.entityId ? '' : undefined}>
           ${subtabs.map(renderSubtabLink)}
         </nav>
       `}
@@ -737,6 +738,7 @@ export function TopBar(): VNode {
           class="ap-mobile-subtabs"
           aria-label=${`${navDef.label} 하위 탭`}
           data-testid="mobile-subtabs"
+          data-keeper-detail-nav=${route.workspace === 'keepers' && route.entityId ? '' : undefined}
         >
           ${route.workspace === 'keepers' && route.entityId
             ? html`

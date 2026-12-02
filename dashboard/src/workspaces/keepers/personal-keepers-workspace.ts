@@ -16,6 +16,7 @@
  */
 
 import { html } from 'htm/preact'
+import type { RefObject } from 'preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { useFocusScope } from '../../../design-system/headless-preact/use-focus-scope'
 import { InlineSpinner } from '../../components/common/inline-spinner'
@@ -61,6 +62,7 @@ type MultiAccountSignedInSession = Extract<AuthSession, { readonly kind: 'multi_
 
 export interface PersonalKeepersWorkspaceProps extends WorkspaceViewProps {
   readonly session: MultiAccountSignedInSession
+  readonly workspaceRef?: RefObject<HTMLDivElement>
 }
 
 function runtimeOptionLabel(rt: PersonalRuntimeOption): string {
@@ -393,6 +395,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
 
   return html`
     <div
+      ref=${props.workspaceRef}
       class="kp-root"
       data-workspace="keepers"
       data-keeper-pane=${props.entityId ? 'detail' : 'list'}
@@ -400,7 +403,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       data-testid="ma-personal-keepers-workspace"
     >
       <!-- Left 260px Personal Keeper Roster -->
-      <aside class="kp-roster" aria-label="개인 Keeper 목록">
+      <aside class="kp-roster" aria-label="개인 Keeper 목록" tabIndex="-1">
         <div class="kp-roster-head">
           <div class="kp-roster-top">
             <h2 class="kp-roster-title">
@@ -521,7 +524,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
       </aside>
 
       <!-- Right Stage -->
-      <section class="kp-stage" aria-label="개인 Keeper 워크스페이스">
+      <section class="kp-stage" aria-label="개인 Keeper 워크스페이스" tabIndex="-1">
         ${!activeKeeper
           ? html`
               <div class="kp-scroll-pane">

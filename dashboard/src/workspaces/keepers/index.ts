@@ -13,11 +13,12 @@
 import { html } from 'htm/preact'
 import { Suspense } from 'preact/compat'
 import { computed, useSignal, type ReadonlySignal } from '@preact/signals'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { authSession, currentSessionEpoch, isSingleUserMember, sessionEpoch } from '../../core/auth'
 import { extractObserverTopics, markViewSynced, observerConnected, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { parseKeeperEntityTab, type KeeperEntityTab } from '../../routes/router'
+import { isMobileViewport } from '../../shell/shell-state'
 import { registerSubroutePreloader } from '../registry'
 import type { WorkspaceViewProps } from '../types'
 import {
@@ -106,6 +107,51 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   const session = authSession.value
   const isSingleUser = isSingleUserMember(session)
   const epoch = sessionEpoch.value
+  const mobile = isMobileViewport.value
+  const workspaceRef = useRef<HTMLDivElement>(null)
+  const lastFocus = useRef<{ control: HTMLElement; workspace: HTMLDivElement; epoch: number } | null>(null)
+
+  useLayoutEffect(() => {
+    const noteFocus = (event: FocusEvent) => {
+      const control = event.target
+      const workspace = workspaceRef.current
+      lastFocus.current = workspace && control instanceof HTMLElement
+        && (workspace.contains(control) || control.closest('[data-keeper-detail-nav]'))
+        ? { control, workspace, epoch }
+        : null
+    }
+    const noteBlur = (event: FocusEvent) => {
+      const previous = lastFocus.current
+      if (!previous || previous.control !== event.target) return
+      queueMicrotask(() => {
+        // The reader left a visible control, or the browser removed focus from a hidden one.
+        if (lastFocus.current === previous && previous.control.getClientRects().length > 0) {
+          lastFocus.current = null
+        }
+      })
+    }
+    document.addEventListener('focusin', noteFocus)
+    document.addEventListener('focusout', noteBlur)
+    return () => {
+      document.removeEventListener('focusin', noteFocus)
+      document.removeEventListener('focusout', noteBlur)
+    }
+  }, [epoch])
+
+  useLayoutEffect(() => {
+    const previous = lastFocus.current
+    const workspace = workspaceRef.current
+    if (!previous || previous.workspace !== workspace || previous.epoch !== epoch) return
+    if (previous.control.getClientRects().length > 0) return
+    const active = document.activeElement
+    if (active !== previous.control && active !== document.body) return
+    const target = props.entityId
+      ? workspace.querySelector<HTMLElement>('.kp-stage')
+      : workspace.querySelector<HTMLElement>('.kp-roster-row[data-selected="true"]')
+        ?? workspace.querySelector<HTMLElement>('.kp-roster')
+    target?.focus({ preventScroll: true })
+  }, [epoch, mobile, props.entityId])
+
   const { roster: listing, turns } = readKeeperRosterSources()
   const roster = useMemo(() => {
     if (listing.kind !== 'value' || turns.kind !== 'value') return listing
@@ -303,6 +349,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
     return html`
       <${PersonalKeepersWorkspace}
         key=${`ma:${epoch}:${session.accountId}`}
+        workspaceRef=${workspaceRef}
         session=${session}
         subroute=${props.subroute}
         entityId=${props.entityId}
@@ -331,7 +378,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
   }
 
   return html`
-    <div class="kp-workspace-shell" data-workspace="keepers" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
+    <div ref=${workspaceRef} class="kp-workspace-shell" data-workspace="keepers" data-keeper-pane=${props.entityId ? 'detail' : 'list'}>
       <${KeeperGroupBar}
         keepers=${rosterItems}
         groupsRevision=${groupsRevision}
@@ -369,7 +416,7 @@ export function KeepersWorkspace(props: WorkspaceViewProps) {
           label="Keeper 로스터 너비 조절"
         />
 
-        <section class="kp-stage" aria-label="Keeper 워크스페이스">
+        <section class="kp-stage" aria-label="Keeper 워크스페이스" tabIndex="-1">
         ${!activeKeeper
           ? html`
               <div class="kp-scroll-pane">

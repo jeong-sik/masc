@@ -245,7 +245,21 @@ let valid kind ~source artifact (result, data) =
 let test_instruction () = with_fixture @@ fun artifact call ->
   let source = instruction "proposed" in
   let exported = artifact source in
-  call (args exported) |> valid "instruction" ~source exported
+  let tool_name = "keeper_skill_validate" in
+  let descriptor =
+    match Keeper_tool_runtime.descriptor_for_internal tool_name with
+    | Some descriptor -> descriptor
+    | None -> fail "public validation descriptor missing"
+  in
+  let prepare input =
+    Keeper_tool_descriptor_resolution.prepare_model_input_for_descriptor
+      ~tool_name descriptor ~input
+  in
+  let draft_only = `Assoc [ "package_id", `String "proposed"; "draft_sha256", exported ] in
+  check bool "model contract refuses a draft-only request" true
+    (Result.is_error (prepare draft_only));
+  let input = prepare (args exported) |> require "model can submit the exported artifact" in
+  call input |> valid "instruction" ~source exported
 ;;
 
 (* Composition skills were retired (#54361). This tool never passes an expected

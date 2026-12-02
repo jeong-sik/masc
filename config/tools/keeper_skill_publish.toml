@@ -13,13 +13,9 @@ recording. Use the publication status and reference for the write outcome; do no
 republish solely to repair an audit. Before publishing, recheck the evidence for each reusable \
 claim and preserve its applicability and limits. Keep case-specific instructions \
 scoped to their case; a Skill does not override current authoritative state or \
-later explicit instructions. Pass source_text or draft_sha256 from a run \
-that froze skill metadata; the latter publishes those exact bytes after owner \
-and frozen-contract revalidation. Where completion authority is relevant, distinguish \
-Task verdicts from Goal human confirmation and allow explicitly reopened work. \
-Inline Read/Edit Skills may overlap independent supported Keeper-owned files \
-when their inputs are already resolved. Declare data/order dependencies with \
-after and use input templates for upstream values."""
+later explicit instructions. Pass the authored SKILL.md as source_text. \
+Where completion authority is relevant, distinguish \
+Task verdicts from Goal human confirmation and allow explicitly reopened work."""
 additional_properties = false
 
 [[params]]
@@ -31,12 +27,8 @@ description = "New Skill package directory name. Must match the SKILL.md name."
 [[params]]
 name = "source_text"
 type = "string"
+required = true
 description = "The complete SKILL.md text, frontmatter included."
-
-[[params]]
-name = "draft_sha256"
-type = "string"
-description = "Exact digest of the prepared composition draft whose frozen SKILL.md is being published; replaces source_text."
 
 [[params]]
 name = "evidence"
@@ -45,13 +37,3 @@ required = true
 items = { type = "string" }
 min_items = 1
 description = "Where this procedure worked: Memory fact ids, turn references, or tool call references. Check what each reference supports, including later correction or retraction; listing a reference alone does not establish a reusable rule. Recorded for operators to review later."
-
-[[one_of]]
-required = ["source_text"]
-forbidden = ["draft_sha256"]
-description = "Publish authored SKILL.md bytes."
-
-[[one_of]]
-required = ["draft_sha256"]
-forbidden = ["source_text"]
-description = "Publish the exact Skill source frozen in a composition draft."

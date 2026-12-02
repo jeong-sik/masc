@@ -653,7 +653,8 @@ export function buildKeeperCategoryGraphLayout(input: {
     }
   }
 
-  const invalidations = (input.invalidations ?? []).filter((inv) => {
+  const allInvalidations = input.invalidations ?? []
+  const matchingInvalidations = allInvalidations.filter((inv) => {
     if (catFilter && catFilter !== 'invalidated') {
       return knownFactIds.has(inv.memoryId)
     }
@@ -662,13 +663,7 @@ export function buildKeeperCategoryGraphLayout(input: {
       || inv.memoryId.toLowerCase().includes(q)
       || inv.missingPremiseIds.some((pid) => pid.toLowerCase().includes(q))
   })
-  const standaloneInvalidations: KeeperGraphInvalidation[] = []
-  const invalidIds = new Set<string>()
-  for (const inv of invalidations) {
-    if (!knownFactIds.has(inv.memoryId) && !invalidIds.has(inv.memoryId)) {
-      invalidIds.add(inv.memoryId)
-      standaloneInvalidations.push(inv)
-    }
+  for (const inv of allInvalidations) {
     for (const pid of inv.missingPremiseIds) {
       addEdge({
         fromRawId: pid,
@@ -682,9 +677,16 @@ export function buildKeeperCategoryGraphLayout(input: {
   }
 
   const visibleIds = catFilter || q ? connectedMemoryIds(
-    new Set([...knownFactIds, ...invalidIds]),
+    new Set([...knownFactIds, ...matchingInvalidations.map((inv) => inv.memoryId)]),
     rawEdges.map(({ fromRawId, toRawId }) => [fromRawId, toRawId] as const),
   ) : null
+  const invalidations = visibleIds ? allInvalidations.filter((inv) => visibleIds.has(inv.memoryId)) : allInvalidations
+  const standaloneInvalidations = new Map<string, KeeperGraphInvalidation>()
+  for (const inv of invalidations) {
+    if (!allLiveFactById.has(inv.memoryId) && !standaloneInvalidations.has(inv.memoryId)) {
+      standaloneInvalidations.set(inv.memoryId, inv)
+    }
+  }
   const visibleEdges = visibleIds ? rawEdges.filter((edge) => visibleIds.has(edge.fromRawId)) : rawEdges
   const externalLiveFacts: KeeperGraphFact[] = []
   const externalLiveSeen = new Set<string>()
@@ -692,7 +694,7 @@ export function buildKeeperCategoryGraphLayout(input: {
   const priorSeen = new Set<string>()
   for (const e of visibleEdges) {
     for (const rawId of [e.fromRawId, e.toRawId]) {
-      if (knownFactIds.has(rawId) || invalidIds.has(rawId)) continue
+      if (knownFactIds.has(rawId) || standaloneInvalidations.has(rawId)) continue
       const liveFact = allLiveFactById.get(rawId)
       if (liveFact) {
         if (!externalLiveSeen.has(rawId)) {
@@ -814,15 +816,15 @@ export function buildKeeperCategoryGraphLayout(input: {
     })
   }
 
-  if (standaloneInvalidations.length > 0) {
+  if (standaloneInvalidations.size > 0) {
     const cid = 'cat:__invalidated'
     drafts.push({
       id: cid,
       label: '근거 상실 (Support Invalidated)',
-      subtitle: `${standaloneInvalidations.length}건`,
+      subtitle: `${standaloneInvalidations.size}건`,
       tone: 'err',
       pendingMolt: false,
-      items: standaloneInvalidations.map((inv) => ({
+      items: Array.from(standaloneInvalidations.values(), (inv) => ({
         id: `node:${inv.memoryId}`,
         rawId: inv.memoryId,
         kind: 'fact',

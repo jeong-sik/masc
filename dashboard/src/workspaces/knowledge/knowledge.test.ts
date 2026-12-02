@@ -1641,7 +1641,7 @@ describe('workspaces/knowledge', () => {
     )
   })
 
-  it('uses PopoverMenu for Wiki tag filter, collapses Wiki links & Memory diff JSON, and removes duplicate timeWindow chips in Memory tab', async () => {
+  it('keeps Wiki filters and links compact and shares the Memory time window', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/wiki?')) {
@@ -1749,8 +1749,11 @@ describe('workspaces/knowledge', () => {
     filters.querySelector('summary')!.click()
     const tagFilter = filters.querySelector<HTMLSelectElement>('[data-testid="wiki-tag-filter"]')!
     expect([...tagFilter.options].map(option => option.value)).toContain('ux')
-    const linksDisclosure = container.querySelector<HTMLDetailsElement>('[data-testid="wiki-links-disclosure"]')
-    expect(linksDisclosure).not.toBeNull()
+    const linksDisclosure = await vi.waitFor(() => {
+      const links = container.querySelector<HTMLDetailsElement>('[data-testid="wiki-links-disclosure"]')
+      expect(links).not.toBeNull()
+      return links!
+    })
     expect(linksDisclosure?.open).toBe(false)
     expect(linksDisclosure?.querySelector('summary')?.textContent).toContain('Backlinks 1 · Outgoing 1')
 

@@ -13,6 +13,7 @@
 import { html } from 'htm/preact'
 import type { VNode } from 'preact'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
+import { focusNavigationControl } from '../lib/keyboard'
 import {
   FOOTER_NAV,
   TRUNK_NAV,
@@ -145,7 +146,13 @@ export function NavRail(): VNode {
         </button>
       </div>
 
-      <div class="ap-rail-trunks" role="group" aria-label="워크스페이스">
+      <div
+        class="ap-rail-trunks"
+        role="group"
+        aria-label="워크스페이스"
+        aria-keyshortcuts="ArrowUp ArrowDown Home End"
+        onKeyDown=${(event: KeyboardEvent) => focusNavigationControl(event, 'a[data-nav-id]', 'vertical')}
+      >
         ${TRUNK_NAV.map((item) =>
           renderNavItem(
             item,

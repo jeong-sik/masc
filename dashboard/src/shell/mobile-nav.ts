@@ -11,6 +11,7 @@ import type { VNode } from 'preact'
 import { useEffect, useRef } from 'preact/hooks'
 import { useFocusScope } from '../../design-system/headless-preact/use-focus-scope'
 import { authSession, canAccessMemberWorkspace } from '../core/auth'
+import { focusNavigationControl } from '../lib/keyboard'
 import {
   WORKSPACE_NAV_BY_ID,
   currentRoute,
@@ -160,7 +161,13 @@ export function MobileNav(): VNode {
       </div>
     `}
 
-    <nav class="ap-mobile-bar" aria-label="모바일 탐색" data-testid="mobile-nav-bar">
+    <nav
+      class="ap-mobile-bar"
+      aria-label="모바일 탐색"
+      aria-keyshortcuts="ArrowLeft ArrowRight Home End"
+      data-testid="mobile-nav-bar"
+      onKeyDown=${(event: KeyboardEvent) => focusNavigationControl(event, '.ap-mobile-tab', 'horizontal')}
+    >
       ${MOBILE_PRIMARY_TABS.map((id) => {
         const def = WORKSPACE_NAV_BY_ID[id]
         const active = route.workspace === id

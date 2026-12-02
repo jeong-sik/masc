@@ -19,15 +19,16 @@
  *   stops naming an item. The screen can opt to show the list at its base
  *   address. Otherwise the reader keeps the pane they were using.
  *
- * The focus stays with the pane it was in: it moves to the pane shown when
- * its own is hidden, and to its own pane when the control that had it goes
- * away, as a link in the detail does when it opens another item.
+ * Activating a row with the keyboard moves focus to the detail. Escape in
+ * the detail returns focus to the row that opened it, or to the list pane.
+ * Focus also follows when a pane is hidden or a focused control is removed.
  */
 
 import { html } from 'htm/preact'
 import type { ComponentChildren } from 'preact'
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import { tCommon } from '../../lib/copy'
+import { isEditableTarget, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { EmptyState } from '../common/feedback-state'
 import { SplitHandle, useSplitSize } from './split-handle'
 
@@ -114,6 +115,8 @@ export function MasterDetail(props: MasterDetailProps) {
   const splitRef = useRef<HTMLDivElement>(null)
   const masterRef = useRef<HTMLElement>(null)
   const detailRef = useRef<HTMLElement>(null)
+  const listOpener = useRef<HTMLElement | null>(null)
+  const returningByEscape = useRef(false)
   const { size: masterWidth, setSize: setMasterWidth } = useSplitSize({
     id: resolvedSplitId,
     defaultSize: defaultMasterWidth,
@@ -193,8 +196,22 @@ export function MasterDetail(props: MasterDetailProps) {
 
   const onMasterClick = (event: MouseEvent) => {
     if (!followsSelection) return
-    if (eventIn(event, OPENER_SELECTOR)) take('detail')
-    else useMasterWhileLinked()
+    if (!eventIn(event, OPENER_SELECTOR)) {
+      useMasterWhileLinked()
+      return
+    }
+    const active = document.activeElement
+    listOpener.current = active instanceof HTMLElement && active !== masterRef.current
+      && event.composedPath().includes(active) ? active : null
+    take('detail')
+    // Native keyboard activation produces a trusted click without a click count.
+    // On a narrow pane the existing visibility change also moves focus.
+    const detail = detailRef.current
+    if (event.isTrusted && event.detail === 0 && listOpener.current
+      && detail && getComputedStyle(detail).visibility !== 'hidden'
+      && document.activeElement !== detail) {
+      detail.focus({ preventScroll: true })
+    }
   }
 
   const onMasterKeyDown = (event: KeyboardEvent) => {
@@ -203,9 +220,36 @@ export function MasterDetail(props: MasterDetailProps) {
     useMasterWhileLinked()
   }
 
-  const onDetailKeyDown = () => {
-    if (followsSelection && awaited !== null) take('detail')
+  const focusMaster = () => {
+    const master = masterRef.current
+    const opener = listOpener.current
+    if (master?.contains(opener)) opener?.focus()
+    if (!master?.contains(document.activeElement)) master?.focus({ preventScroll: true })
   }
+
+  const onDetailKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Escape' && followsSelection && awaited !== null) take('detail')
+  }
+
+  // Let controls and document-level popovers consume Escape first.
+  useLayoutEffect(() => {
+    if (!followsSelection || nothingSelected) return
+    const returnToList = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || !isUnmodifiedKeyDown(event)) return
+      const master = masterRef.current
+      const target = event.target
+      if (!master || !(target instanceof Element) || target.closest('.md-detail') !== detailRef.current
+        || isEditableTarget(target) || eventIn(event, '[role="menu"], [role="listbox"], [role="dialog"]')
+        || document.querySelector('[aria-modal="true"]')) return
+      event.preventDefault()
+      const masterHidden = getComputedStyle(master).visibility === 'hidden'
+      returningByEscape.current = masterHidden
+      take('master')
+      if (!masterHidden) focusMaster()
+    }
+    window.addEventListener('keydown', returnToList)
+    return () => window.removeEventListener('keydown', returnToList)
+  })
 
   // Heard on the way down, before the control's own handler: a control of the
   // detail that selects another item finds the detail already the reader's,
@@ -267,11 +311,14 @@ export function MasterDetail(props: MasterDetailProps) {
     const hadItUntilHidden = last !== null && last.pane === hiddenPane && !last.left
     const wasInHidden = nowhere ? hadItUntilHidden : hidden.contains(active)
     if (!wasInHidden) return
-    if (getComputedStyle(hidden).visibility === 'hidden') shown.focus({ preventScroll: true })
+    if (getComputedStyle(hidden).visibility !== 'hidden') return
+    if (shownNow === 'master' && returningByEscape.current) focusMaster()
+    else shown.focus({ preventScroll: true })
   }
 
   const observePanes = () => {
     followFocus(shownPane)
+    if (shownPane === 'master') returningByEscape.current = false
     if (props.onDetailVisibilityChange && detailRef.current) {
       props.onDetailVisibilityChange(getComputedStyle(detailRef.current).visibility !== 'hidden')
     }
@@ -366,6 +413,7 @@ export function MasterDetail(props: MasterDetailProps) {
           class="md-detail ap-scroll-shadow"
           tabindex="-1"
           aria-label=${detailLabel}
+          aria-keyshortcuts=${followsSelection && !nothingSelected ? 'Escape' : undefined}
           onClickCapture=${onDetailClick}
           onKeyDown=${onDetailKeyDown}
         >

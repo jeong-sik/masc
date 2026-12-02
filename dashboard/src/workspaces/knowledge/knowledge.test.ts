@@ -263,7 +263,15 @@ describe('workspaces/knowledge', () => {
     triggerBtn.click()
     await flushUi(2)
     expect(container.querySelector('.kn-react-picker')!.textContent).toContain('🔥')
+    triggerBtn.focus()
+    triggerBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+    await flushUi(2)
+    expect(container.querySelector('.kn-react-picker')).toBeNull()
+    expect(document.activeElement).toBe(triggerBtn)
+    expect(reactCalls).toEqual([])
 
+    triggerBtn.click()
+    await flushUi(2)
     const fireBtn = [...container.querySelectorAll('.kn-react-picker button')].find((b) =>
       b.textContent?.trim() === '🔥',
     ) as HTMLButtonElement

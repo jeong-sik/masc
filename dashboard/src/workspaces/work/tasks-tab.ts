@@ -1088,6 +1088,7 @@ export function TasksTab(props: WorkspaceViewProps) {
                 estimateSize=${104}
                 height="100%"
                 ariaLabel="예약 자동화 목록"
+                keyboardNavigation=${true}
                 getItemKey=${scheduleKey}
                 empty=${schedulesCurrent
                   ? html`<div class="wk-detail-pad"><span class="dtable-absent">${schedulesActiveOnly ? '활성 예약이 없습니다 (0).' : '기록된 예약 이력이 없습니다 (0).'}</span></div>`
@@ -1149,6 +1150,7 @@ export function TasksTab(props: WorkspaceViewProps) {
                 estimateSize=${76}
                 height="100%"
                 ariaLabel="태스크 목록"
+                keyboardNavigation=${true}
                 getItemKey=${(t: TaskItem) => t.id}
                 empty=${tasksCurrent
                   ? html`<div class="wk-detail-pad"><span class="dtable-absent">${(execution?.omitted ?? 0) > 0

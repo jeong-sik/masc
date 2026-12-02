@@ -899,6 +899,7 @@ export function GoalsTab(props: WorkspaceViewProps) {
               estimateSize=${96}
               height="100%"
               ariaLabel="목표 목록"
+              keyboardNavigation=${true}
               getItemKey=${(g: GoalItem) => g.id}
               empty=${goalsCurrent && html`<div class="wk-detail-pad"><span class="dtable-absent">${goalRead.rejectedCount > 0
                 ? '읽은 범위에 표시할 목표가 없습니다.' : '표시할 목표가 없습니다.'}</span></div>`}

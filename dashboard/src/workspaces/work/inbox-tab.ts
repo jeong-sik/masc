@@ -1071,6 +1071,7 @@ export function InboxTab(props: WorkspaceViewProps) {
         estimateSize=${76}
         height="100%"
         ariaLabel="통합 HITL 대기열"
+        keyboardNavigation=${true}
         getItemKey=${(e: InboxEntry) => e.key}
         empty=${filterCurrent
           ? html`<div class="wk-detail-pad"><span class="dtable-absent">처리가 필요한 항목이 없습니다.</span></div>`

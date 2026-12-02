@@ -825,6 +825,7 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
               estimateSize=${76}
               height="100%"
               ariaLabel="발행된 아티팩트 목록"
+              keyboardNavigation=${true}
               getItemKey=${(a: PublishedArtifactItem) => a.id}
               empty=${html`<div class="kn-detail-pad"><span class="dtable-absent">발행된 HTML/Markdown 아티팩트가 없습니다.</span></div>`}
               renderItem=${(a: PublishedArtifactItem) => {

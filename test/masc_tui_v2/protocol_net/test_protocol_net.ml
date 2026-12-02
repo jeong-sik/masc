@@ -1564,13 +1564,13 @@ let test_wire_config () =
   let receipt =
     parse_json
       {|{
-              "applied": false, "dry_run": true, "target": "keepers/wkbl-growth.toml",
-              "changed": true, "before_sha256": "a19d4e7f", "new_sha256": "bbccdd",
-              "snapshot_id": null, "reload_scope": "next_turn",
-              "unified_diff": "--- a\n+++ b\n@@ -1,1 +1,1 @@\n-old\n+new",
-              "diff_hunks": [{ "old_start": 1, "old_count": 1, "new_start": 1, "new_count": 1, "header": "@@ -1,1 +1,1 @@", "lines": ["-old", "+new"] }],
-              "validation_warnings": []
-            }|}
+        "applied": false, "dry_run": true, "target": "keepers/wkbl-growth.toml",
+        "changed": true, "before_sha256": "a19d4e7f", "new_sha256": "bbccdd",
+        "snapshot_id": null, "reload_scope": "next_turn",
+        "unified_diff": "--- a\n+++ b\n@@ -1,1 +1,1 @@\n-old\n+new",
+        "diff_hunks": [{ "old_start": 1, "old_count": 1, "new_start": 1, "new_count": 1, "header": "@@ -1,1 +1,1 @@", "lines": ["-old", "+new"] }],
+        "validation_warnings": []
+      }|}
   in
   let patch_resp = expect_ok "patch response" (Wire_config.decode_patch_response receipt) in
   let fields = Yojson.Safe.Util.to_assoc receipt in

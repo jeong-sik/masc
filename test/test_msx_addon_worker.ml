@@ -228,7 +228,19 @@ let test_stdio_machine_lifecycle () =
                 Yojson.Safe.Util.(data (observe ()) |> member "rows" |> to_list |> List.length);
               ignore (call "masc_msx_eject" (`Assoc []));
               check bool "eject removes screen context" true
-                (Yojson.Safe.Util.(live_observation (observe ()) |> member "state") = `String "no_machine")))
+                (Yojson.Safe.Util.(live_observation (observe ()) |> member "state") = `String "no_machine");
+              (* Asking for the frame must not turn a refused advance into a
+                 success: the step answers no_machine as the plain step does. *)
+              let unloaded = frame_tick () in
+              check bool "a frame tick without a machine is refused" true
+                (unloaded.is_error = Some true);
+              check (option string) "and names the missing machine" (Some "no_machine")
+                (match unloaded.S._meta with
+                 | Some (`Assoc fields) ->
+                   (match List.assoc_opt "io.github.jeong-sik/masc.machine.errorCode" fields with
+                    | Some (`String code) -> Some code
+                    | Some _ | None -> None)
+                 | Some _ | None -> None)))
 
 (* Original synthetic firmware and cartridge whose screen changes once per key
    press. The boot ROM routes page 1 to slot 2, the cartridge, and jumps into

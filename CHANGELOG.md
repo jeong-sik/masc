@@ -1,5 +1,23 @@
 ## [Unreleased]
 
+## [0.83.24] - 2026-12-02
+
+### Changed
+
+- Wire `pruneSchedules` into the Work Schedules tab with Admin capability and shared-source gating, replace single-user-only phrasing with host/capability copy, and remove the unused `dashboard.ts` barrel plus 11 dead dashboard API modules tracked in #56181 (#56360).
+- Mount an on-demand Pulse Server Observability Diagnostics disclosure for the 5 bridged bootstrap/execution/telemetry surfaces, remove the remaining 6 unreached #56181 dashboard API modules together with their 6 uncalled HTTP routes, and clear all #56181 entries from `check-unreached-modules.mjs` (#56361).
+
+### Fixed
+
+- Add HTTP regression coverage on the Keeper memory facts route for lower-bound retraction count disclosure after re-compacting counterless legacy folds and when stored counter rows lag behind `folded.through_seq` (#56081).
+- Discord·Slack 트리거 정책 테스트의 실패-audit 케이스가 #56282 이후 typed "Fs_compat.Append_io_error" 를 잡지 못해 main Test 가 빨개지던 문제를 고쳐요 (#56370). 파라미터 commit 이후 audit append 실패는 여전히 예외로 표면되고 상태는 유지됩니다.
+- Official-client `Completion_review` runs now disable arrived-stimuli projection and Codex outbox wakeups instead of reading Keeper readership metadata from disposable scratch workspaces, preventing spurious `task-351 guard` errors and `arrived stimuli unavailable` warnings on every review tool call (#56372).
+- Keeper chat journal audit now joins `Role.Tool` rows written under a `Batch_bound` leader's `execution_id`, resumed continuation delivery keys (`Operation_checkpoint` / `Operation_native`), or `Tool_transcript_committed` keys without allowing a batch leader's terminal row to mask a missing member terminal row, fixing false-positive `Tool_rows` audit mismatches on interrupted batched or resumed turns (#56373).
+- Kimi `/coding/v1/usages` decoding now treats a proto3-omitted zero `booster_wallet.balance.amount` as no booster credit without logging a warning when `amountLeft` is also absent or zero, while still warning and preserving plan windows when `amountLeft` is positive with a missing or zero `amount` (#56374).
+- Claude Code result handling now skips the unattributed-usage warning when a pre-model refusal reports all-zero token counts (`input`, `output`, `cache_creation`, `cache_read`) with no assistant message, while continuing to warn with all four token counts whenever any token count is non-zero (#56375).
+- HTTP/1.1 and HTTP/2 request error handlers and `Keeper_heartbeat_loop` keepalive metadata lookups now log `Eio.Cancel.Cancelled` and `Keeper_owner_registry.Inventory_stopping` at debug instead of `ERROR`, eliminating spurious error bursts during graceful shutdown while preserving error logging for real failures (#56376).
+- Follow resolved Wiki links in the TUI while the page index catches up (#56378).
+
 ## [0.83.23] - 2026-12-02
 
 ### Added

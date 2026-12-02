@@ -412,96 +412,108 @@ let test_download_serves_a_stored_body_whole () =
          "The stored text does not match its recorded size or SHA-256" detail
      | Ok _ -> Alcotest.fail "changed stored bytes were served"))
 
-let http_get_evidence ~router ?token target =
-  let output=Buffer.create 1024 in
-  let connection=Httpun.Server_connection.create (fun reqd ->
-    Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd)) in
-  let auth=match token with None -> "" | Some token -> "Authorization: Bearer " ^ token ^ "\r\n" in
-  let wire="GET " ^ target ^ " HTTP/1.1\r\nHost: localhost\r\n" ^ auth ^ "\r\n" in
-  let input=Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
-  ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
-  let rec drain () = match Httpun.Server_connection.next_write_operation connection with
-    | `Write iovecs ->
-      let bytes=List.fold_left (fun count (iov:Bigstringaf.t Httpun.IOVec.t) ->
-        Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);count+iov.len) 0 iovecs in
-      Httpun.Server_connection.report_write_result connection (`Ok bytes);drain ()
-    | `Yield | `Close _ -> () in
-  drain ();
-  let lines=String.split_on_char '\n' (Buffer.contents output) in
-  let status=match lines with
-    | first::_ -> (match String.split_on_char ' ' first with _::code::_ -> int_of_string code | _ -> Alcotest.fail "invalid HTTP status")
-    | [] -> Alcotest.fail "missing HTTP status" in
-  let rec body = function "\r"::rest -> String.concat "\n" rest | _::rest -> body rest | [] -> Alcotest.fail "missing HTTP body" in
-  status,Yojson.Safe.from_string (body lines)
+let loopback_request_authority () =
+  match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+  | Ok authority -> authority
+  | Error `Malformed -> Alcotest.fail "failed to construct loopback request authority"
+
+let http_get_evidence ~router ?(headers = []) target =
+  Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
+    let output=Buffer.create 1024 in
+    let connection=Httpun.Server_connection.create (fun reqd ->
+      Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd)) in
+    let extra_headers =
+      String.concat "" (List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers)
+    in
+    let wire="GET " ^ target ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n" ^ extra_headers ^ "\r\n" in
+    let input=Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
+    ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+    let rec drain () = match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+        let bytes=List.fold_left (fun count (iov:Bigstringaf.t Httpun.IOVec.t) ->
+          Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);count+iov.len) 0 iovecs in
+        Httpun.Server_connection.report_write_result connection (`Ok bytes);drain ()
+      | `Yield | `Close _ -> () in
+    drain ();
+    let lines=String.split_on_char '\n' (Buffer.contents output) in
+    let status=match lines with
+      | first::_ -> (match String.split_on_char ' ' first with _::code::_ -> int_of_string code | _ -> Alcotest.fail "invalid HTTP status")
+      | [] -> Alcotest.fail "missing HTTP status" in
+    let rec body = function "\r"::rest -> String.concat "\n" rest | _::rest -> body rest | [] -> Alcotest.fail "missing HTTP body" in
+    status,Yojson.Safe.from_string (body lines))
 
 let test_actual_download_route_and_local_export () =
   let open Masc in
-  with_base_path_env (fun env base ->
-    ignore (Server_startup_state.mark_state_ready ());
-    let state=Mcp_server.For_testing.create_state ~base_path:base in
-    Auth.save_auth_config base {Masc_domain.default_auth_config with enabled=true;require_token=true};
-    let token agent_name role = match Auth.create_token base ~agent_name ~role with
-      | Ok (raw,_) -> raw | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error) in
-    let admin=token "download-admin" Masc_domain.Admin and worker=token "download-worker" Masc_domain.Worker in
-    let prior=Server_auth.For_testing.snapshot_server_state () in
-    Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state prior) (fun () ->
-      Server_auth.publish_server_state state;
-      let router=Server_routes_http_routes_verification.add_routes (Masc.Http_server_eio.Router.create ()) in
-      let pdf="%PDF-1.7\n" ^ String.make ceiling 'p' in
-      let binary=filed_binary ~base_path:base ~request_id:"vr-http-body" ~index:0 ~format:"pdf" pdf in
-      let png=png_of_length (ceiling+1) in
-      let image=filed_binary ~base_path:base ~request_id:"vr-http-body" ~index:1 ~format:"png" png in
-      let output=`Assoc ["task_title",`String "download selected evidence";"required_artifacts",`List [];
-        "submitted_evidence",`List (List.map Store.submitted_evidence_item_to_yojson [binary;image])] in
-      let request=match Verification.create_request ~base_path:base ~task_id:"task-http-download" ~worker:"producer" ~output ~criteria:[] () with
-        | Ok value -> value | Error detail -> Alcotest.fail detail in
-      let target ?(task_id=request.task_id) ?(index="0") ?(expected_base=base) () =
-        Uri.to_string (Uri.make ~path:"/api/v1/verification/evidence" ~query:[
-          "task_id",[task_id];"verification_id",[request.id];"item_index",[index];
-          "expected_base_path",[expected_base];"expected_masc_root",[Common.masc_dir_from_base_path ~base_path:base]] ()) in
-      let get ?token target=http_get_evidence ~router ?token target in
-      let denied status ?token target =
-        let actual,body=get ?token target in
-        Alcotest.(check int) "HTTP boundary refusal" status actual;
-        Alcotest.(check bool) "no binary payload on refusal" false
-          (match Yojson.Safe.Util.member "result" body with `Null -> false | _ -> true) in
-      denied 401 (target ());
-      denied 403 ~token:worker (target ());
-      denied 409 ~token:admin (target ~expected_base:(Filename.concat base "another-workspace") ());
-      denied 400 ~token:admin (target ~task_id:"another-task" ());
-      denied 400 ~token:admin (target ~index:"-1" ());
-      denied 400 ~token:admin (target ~index:"2" ());
-      List.iteri (fun item_idx (original,name) ->
-        let status,wire=get ~token:admin (target ~index:(string_of_int item_idx) ()) in
-        Alcotest.(check int) "large retained file is downloadable" 200 status;
-        let open Yojson.Safe.Util in
-        Alcotest.(check bool) "download response ok" true (wire |> member "ok" |> to_bool);
-        let result = wire |> member "result" in
-        Alcotest.(check string) "download task_id matches" request.task_id
-          (result |> member "task_id" |> to_string);
-        Alcotest.(check string) "download verification_id matches" request.id
-          (result |> member "verification_id" |> to_string);
-        Alcotest.(check int) "download item_index matches" item_idx
-          (result |> member "item_index" |> to_int);
-        Alcotest.(check string) "original filename retained" name
-          (result |> member "name" |> to_string);
-        Alcotest.(check string) "real HTTP preserves original binary" original
-          (Base64.decode_exn (result |> member "body_base64" |> to_string)))
-        [pdf,"shot-0.pdf";png,"shot-1.png"];
-      (match Operator.previews ~base_path:base [binary;image] with
-      | [Some (Operator.Withheld Operator.Not_image_format);
-         Some (Operator.Withheld (Operator.Over_delivery_ceiling _))] -> ()
-      | _ -> Alcotest.fail "operator download changed model-facing preview rules");
-      let path=match binary with
-        | Store.Evidence_artifact_binary {body=Some relative;_} ->
-          Filename.concat (Common.masc_dir_from_base_path ~base_path:base) relative
-        | _ -> Alcotest.fail "binary was not retained" in
-      let changed=Bytes.of_string pdf in
-      Bytes.set changed (Bytes.length changed-1) 'q';
-      Fs_compat.save_file path (Bytes.to_string changed);
-      denied 400 ~token:admin (target ());
-      Fs_compat.save_file path (pdf ^ "extra");
-      denied 400 ~token:admin (target ())))
+  with_base_path_env (fun _env base ->
+    Fun.protect ~finally:Server_startup_state.reset (fun () ->
+      ignore (Server_startup_state.mark_state_ready ());
+      Masc_test_rbac_fixture.with_fixture ~base_path:base (fun fx ->
+        let state=Mcp_server.For_testing.create_state ~base_path:base in
+        let admin = Masc_test_rbac_fixture.admin_headers fx in
+        let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+        let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+        let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+        let prior=Server_auth.For_testing.snapshot_server_state () in
+        Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state prior) (fun () ->
+          Server_auth.publish_server_state state;
+          let router=Server_routes_http_routes_verification.add_routes (Masc.Http_server_eio.Router.create ()) in
+          let pdf="%PDF-1.7\n" ^ String.make ceiling 'p' in
+          let binary=filed_binary ~base_path:base ~request_id:"vr-http-body" ~index:0 ~format:"pdf" pdf in
+          let png=png_of_length (ceiling+1) in
+          let image=filed_binary ~base_path:base ~request_id:"vr-http-body" ~index:1 ~format:"png" png in
+          let output=`Assoc ["task_title",`String "download selected evidence";"required_artifacts",`List [];
+            "submitted_evidence",`List (List.map Store.submitted_evidence_item_to_yojson [binary;image])] in
+          let request=match Verification.create_request ~base_path:base ~task_id:"task-http-download" ~worker:"producer" ~output ~criteria:[] () with
+            | Ok value -> value | Error detail -> Alcotest.fail detail in
+          let target ?(task_id=request.task_id) ?(index="0") ?(expected_base=base) () =
+            Uri.to_string (Uri.make ~path:"/api/v1/verification/evidence" ~query:[
+              "task_id",[task_id];"verification_id",[request.id];"item_index",[index];
+              "expected_base_path",[expected_base];"expected_masc_root",[Common.masc_dir_from_base_path ~base_path:base]] ()) in
+          let get ?headers target=http_get_evidence ~router ?headers target in
+          let denied status ?headers target =
+            let actual,body=get ?headers target in
+            Alcotest.(check int) "HTTP boundary refusal" status actual;
+            Alcotest.(check bool) "no binary payload on refusal" false
+              (match Yojson.Safe.Util.member "result" body with `Null -> false | _ -> true) in
+          denied 401 (target ());
+          denied 403 ~headers:worker (target ());
+          denied 403 ~headers:admin_pat (target ());
+          denied 403 ~headers:player (target ());
+          denied 409 ~headers:admin (target ~expected_base:(Filename.concat base "another-workspace") ());
+          denied 400 ~headers:admin (target ~task_id:"another-task" ());
+          denied 400 ~headers:admin (target ~index:"-1" ());
+          denied 400 ~headers:admin (target ~index:"2" ());
+          List.iteri (fun item_idx (original,name) ->
+            let status,wire=get ~headers:admin (target ~index:(string_of_int item_idx) ()) in
+            Alcotest.(check int) "large retained file is downloadable" 200 status;
+            let open Yojson.Safe.Util in
+            Alcotest.(check bool) "download response ok" true (wire |> member "ok" |> to_bool);
+            let result = wire |> member "result" in
+            Alcotest.(check string) "download task_id matches" request.task_id
+              (result |> member "task_id" |> to_string);
+            Alcotest.(check string) "download verification_id matches" request.id
+              (result |> member "verification_id" |> to_string);
+            Alcotest.(check int) "download item_index matches" item_idx
+              (result |> member "item_index" |> to_int);
+            Alcotest.(check string) "original filename retained" name
+              (result |> member "name" |> to_string);
+            Alcotest.(check string) "real HTTP preserves original binary" original
+              (Base64.decode_exn (result |> member "body_base64" |> to_string)))
+            [pdf,"shot-0.pdf";png,"shot-1.png"];
+          (match Operator.previews ~base_path:base [binary;image] with
+          | [Some (Operator.Withheld Operator.Not_image_format);
+             Some (Operator.Withheld (Operator.Over_delivery_ceiling _))] -> ()
+          | _ -> Alcotest.fail "operator download changed model-facing preview rules");
+          let path=match binary with
+            | Store.Evidence_artifact_binary {body=Some relative;_} ->
+              Filename.concat (Common.masc_dir_from_base_path ~base_path:base) relative
+            | _ -> Alcotest.fail "binary was not retained" in
+          let changed=Bytes.of_string pdf in
+          Bytes.set changed (Bytes.length changed-1) 'q';
+          Fs_compat.save_file path (Bytes.to_string changed);
+          denied 400 ~headers:admin (target ());
+          Fs_compat.save_file path (pdf ^ "extra");
+          denied 400 ~headers:admin (target ())))))
 
 let () =
   Alcotest.run "Verification operator evidence"

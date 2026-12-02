@@ -64,34 +64,6 @@ let init_runtime_default_for_tests () =
        | Error detail -> failf "Runtime.init_default failed: %s" detail)
 ;;
 
-let with_reaction_auth_base f =
-  let base_path = Filename.temp_dir "board-reaction-auth-" "" in
-  Auth.save_auth_config
-    base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = true };
-  f base_path
-
-let reaction_auth_request ?token () =
-  let headers =
-    match token with
-    | None -> Httpun.Headers.of_list []
-    | Some token ->
-      Httpun.Headers.of_list [ "authorization", "Bearer " ^ token ]
-  in
-  Httpun.Request.create ~headers `GET "/api/v1/board/reactions"
-
-let reaction_internal_auth_request token =
-  Httpun.Request.create
-    ~headers:(Httpun.Headers.of_list [ "x-masc-internal-token", token ])
-    `GET
-    "/api/v1/board/reactions"
-
-let reaction_raw_auth_request header value =
-  Httpun.Request.create
-    ~headers:(Httpun.Headers.of_list [ header, value ])
-    `GET
-    "/api/v1/board/reactions"
-
 (* /api/v1/tools/* endpoints called by the dashboard Board tab, plus the
    goal lifecycle routes and the schedule create and cancel routes the TUI
    consumes, plus the schedule replacement route and the Lane action schedule
@@ -187,7 +159,7 @@ let loopback_request_authority () =
   | Error `Malformed -> fail "failed to construct loopback request authority"
 ;;
 
-let dispatch_response ?(meth = "POST") ?token ~router ~path ~extra_headers ~body () =
+let dispatch_response ?(meth = "POST") ?(headers = []) ~router ~path ~extra_headers ~body () =
   Server_request_authority.with_current
     (loopback_request_authority ())
     (fun () ->
@@ -196,22 +168,24 @@ let dispatch_response ?(meth = "POST") ?token ~router ~path ~extra_headers ~body
          Httpun.Server_connection.create (fun reqd ->
            Http.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
        in
-       let extra_headers =
-         extra_headers
+       let combined_headers = headers @ extra_headers in
+       let has_origin =
+         List.exists
+           (fun (name, _) -> String.equal (String.lowercase_ascii name) "origin")
+           combined_headers
+       in
+       let origin_line =
+         if has_origin then "" else "Origin: http://127.0.0.1:8935\r\n"
+       in
+       let rendered_headers =
+         combined_headers
          |> List.map (fun (name, value) -> name ^ ": " ^ value ^ "\r\n")
          |> String.concat ""
-       in
-       let authorization =
-         Option.fold
-           ~none:""
-           ~some:(fun token -> "Authorization: Bearer " ^ token ^ "\r\n")
-           token
        in
        let raw_request =
          Printf.sprintf
            "%s %s HTTP/1.1\r\n\
             Host: 127.0.0.1:8935\r\n\
-            Origin: http://127.0.0.1:8935\r\n\
             %s%s\
             Content-Type: application/json\r\n\
             Content-Length: %d\r\n\
@@ -219,8 +193,8 @@ let dispatch_response ?(meth = "POST") ?token ~router ~path ~extra_headers ~body
             %s"
            meth
            path
-           authorization
-           extra_headers
+           origin_line
+           rendered_headers
            (String.length body)
            body
        in
@@ -260,23 +234,15 @@ let dispatch_response ?(meth = "POST") ?token ~router ~path ~extra_headers ~body
        status, String.sub raw offset (String.length raw - offset))
 ;;
 
-let dispatch_json ?meth ?token ~router ~path ~extra_headers ~body () =
+let dispatch_json ?meth ?headers ~router ~path ~extra_headers ~body () =
   let status, body =
-    dispatch_response ?meth ?token ~router ~path ~extra_headers ~body () in
+    dispatch_response ?meth ?headers ~router ~path ~extra_headers ~body () in
   status, Yojson.Safe.from_string body
 ;;
 
-(* [Server_auth.http_auth_strict_enabled] reads these variables, and a shell
-   that exports a public [MASC_HTTP_BASE_URL] (the Cloudflare tunnel a live
-   install runs behind) turns strict auth on by itself. Strict mode refuses the
-   deliberately tokenless same-origin dashboard write these routes must keep
-   serving, so the fixture pins all three to loopback. A variable that was
-   unset cannot be unset again, so it is left empty, which every reader treats
-   as unset (#47727). *)
 let with_loopback_http_environment f =
   let bindings =
-    [ "MASC_HTTP_AUTH_STRICT", "false"
-    ; "MASC_HOST", "127.0.0.1"
+    [ "MASC_HOST", "127.0.0.1"
     ; "MASC_HTTP_BASE_URL", "http://127.0.0.1:8935"
     ]
   in
@@ -285,12 +251,15 @@ let with_loopback_http_environment f =
   Fun.protect
     ~finally:(fun () ->
       List.iter
-        (fun (name, old) -> Unix.putenv name (Option.value old ~default:""))
+        (fun (name, old) ->
+           match old with
+           | Some value -> Unix.putenv name value
+           | None -> Unix.unsetenv name)
         previous)
     f
 ;;
 
-let with_authenticated_activity_router ~prefix ~agent_name f =
+let with_authenticated_activity_router ~prefix f =
   with_loopback_http_environment @@ fun () ->
   let base_path = Filename.temp_dir prefix "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -304,23 +273,19 @@ let with_authenticated_activity_router ~prefix ~agent_name f =
        Fs_compat.set_fs (Eio.Stdenv.fs env);
        Eio.Switch.run
        @@ fun sw ->
+       Masc_test_rbac_fixture.with_fixture ~base_path
+       @@ fun fx ->
        let state = Masc.Mcp_server.For_testing.create_state ~base_path in
        let config = Masc.Mcp_server.workspace_config state in
        ignore (Masc.Workspace.init config ~agent_name:(Some "test"));
        Server_auth.For_testing.restore_server_state (Some state);
-       Auth.save_auth_config base_path
-         { Masc_domain.default_auth_config with
-           enabled = true
-         ; require_token = true
-         };
-       let token =
-         match
-           Auth.create_token base_path ~agent_name
-             ~role:Masc_domain.Admin
-       with
-         | Ok (token, _) -> token
-         | Error error -> fail (Masc_domain.masc_error_to_string error)
+       let admin_actor = Masc_test_rbac_fixture.admin_actor fx in
+       let worker_actor = Masc_test_rbac_fixture.worker_actor fx in
+       let admin_get = Masc_test_rbac_fixture.admin_headers fx in
+       let admin_post =
+         Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
        in
+       let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
        let clock = Eio.Stdenv.clock env in
        let router =
          Server_routes_http_routes_activity.add_routes
@@ -328,14 +293,95 @@ let with_authenticated_activity_router ~prefix ~agent_name f =
            ~clock
            (Http.Router.create ())
        in
-       f ~base_path ~config ~state ~sw ~clock ~router ~token)
+       f
+         ~fx
+         ~base_path
+         ~config
+         ~state
+         ~sw
+         ~clock
+         ~router
+         ~admin_actor
+         ~admin_get
+         ~admin_post
+         ~worker
+         ~worker_actor)
+;;
+
+let admit_extra_worker_pat
+      (fx : Masc_test_rbac_fixture.t)
+      ~invite_id
+      ~user_id
+      ~namespace
+      ~sub
+  =
+  let open Authz_types in
+  let open Authz_records in
+  let get_id label = function
+    | Ok value -> value
+    | Error err -> failf "invalid %s id: %s" label (Authz_id.error_to_string err)
+  in
+  let get_body label = function
+    | Ok value -> value
+    | Error err -> failf "invalid %s body: %s" label (Authz_body.error_to_string err)
+  in
+  let commit ~author ~kind body =
+    match Authz_zone.commit fx.zone { Authz_zone.author; kind; body } with
+    | Ok (_ : Authz_zone.committed) -> ()
+    | Error err -> failf "authz commit failed: %s" (Authz_zone.error_detail err)
+  in
+  let draw () = Random_id.hex ~bytes:32 in
+  let invite_id = get_id "invite" (Invite_id.of_string invite_id) in
+  let admin_author = Author.Authenticated (Principal.Human fx.admin_user_id) in
+  commit
+    ~author:admin_author
+    ~kind:Authz_record.Kind.Invite
+    (get_body
+       "invite"
+       (Authz_invite_event.to_body
+          (Authz_invite_event.Issued
+             { invite_id
+             ; token_digest = Authz_invite_event.Token_digest.of_token (draw ())
+             ; expires_at_ms = fx.now_ms () + (24 * 60 * 60 * 1000)
+             ; role = Authz_invite_event.Member
+             })));
+  let user_id = get_id "user" (User_id.of_string user_id) in
+  let namespace = get_id "namespace" (Account_home_namespace.of_string namespace) in
+  let identity =
+    match Authz_external_identity.google ~sub with
+    | Ok identity -> identity
+    | Error err -> fail (Authz_external_identity.error_to_string err)
+  in
+  commit
+    ~author:(Author.Authenticated (Principal.Human user_id))
+    ~kind:Authz_record.Kind.Admission
+    (get_body
+       "admission"
+       (Authz_admission_event.to_body
+          { Authz_admission_event.user_id
+          ; identity
+          ; through = Authz_admission_event.Invite invite_id
+          ; membership =
+              { Authz_admission_event.workspace_id = fx.workspace_id
+              ; account_home_namespace = namespace
+              }
+          }));
+  match
+    Authz_pat.issue
+      fx.zone
+      ~user_id
+      ~draw
+      ~scope:Authorization_scope.all
+      ~expires_at_ms:(Some (fx.now_ms () + (24 * 60 * 60 * 1000)))
+  with
+  | Ok pat -> Masc_test_rbac_fixture.pat_headers pat
+  | Error err -> fail (Authz_pat.error_to_string err)
 ;;
 
 let test_schedule_cancel_actor_is_the_authenticated_caller () =
   with_authenticated_activity_router
     ~prefix:"schedule-cancel-http-actor-"
-    ~agent_name:"credential-owner"
-  @@ fun ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   let actor : Schedule_domain.actor =
     { id = "test"
     ; kind = Schedule_domain.Human_operator
@@ -366,7 +412,7 @@ let test_schedule_cancel_actor_is_the_authenticated_caller () =
     |> Yojson.Safe.to_string
   in
   let status, response =
-    dispatch_json ~router ~token
+    dispatch_json ~router ~headers:admin_post
       ~path:"/api/v1/tools/masc_schedule_cancel"
       ~extra_headers:[ "X-Masc-Agent", "forged-header-actor" ] ~body:forged ()
   in
@@ -382,12 +428,12 @@ let test_schedule_cancel_actor_is_the_authenticated_caller () =
     |> Yojson.Safe.to_string
   in
   let status, response =
-    dispatch_json ~router ~token
+    dispatch_json ~router ~headers:admin_post
       ~path:"/api/v1/tools/masc_schedule_cancel"
       ~extra_headers:[ "X-Masc-Agent", "forged-header-actor" ] ~body ()
   in
   check int "cancel accepted" 200 status;
-  check string "credential owner is the canceller" "credential-owner"
+  check string "credential owner is the canceller" admin_actor
     (response |> member "data" |> member "cancelled_by" |> member "id"
      |> to_string);
   check string "the kind is the action's default" "human_operator"
@@ -402,18 +448,9 @@ let test_schedule_cancel_actor_is_the_authenticated_caller () =
 let test_schedule_cancel_with_a_worker_credential_is_not_the_operator () =
   with_authenticated_activity_router
     ~prefix:"schedule-cancel-http-worker-"
-    ~agent_name:"credential-owner"
-  @@ fun ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~token:_ ->
-  let worker_token =
-    match
-      Auth.create_token base_path ~agent_name:"keeper-shell"
-        ~role:Masc_domain.Worker
-    with
-    | Ok (token, _) -> token
-    | Error error -> fail (Masc_domain.masc_error_to_string error)
-  in
+  @@ fun ~fx:_ ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post:_ ~worker ~worker_actor:_ ->
   let operator : Schedule_domain.actor =
-    { id = "credential-owner"
+    { id = admin_actor
     ; kind = Schedule_domain.Human_operator
     ; display_name = None
     }
@@ -434,9 +471,9 @@ let test_schedule_cancel_with_a_worker_credential_is_not_the_operator () =
     | Error error -> fail (Schedule_service.service_error_to_string error)
   in
   let status, _ =
-    dispatch_json ~router ~token:worker_token
+    dispatch_json ~router ~headers:worker
       ~path:"/api/v1/tools/masc_schedule_cancel"
-      ~extra_headers:[ "X-Masc-Agent", "credential-owner" ]
+      ~extra_headers:[ "X-Masc-Agent", admin_actor ]
       ~body:
         (Yojson.Safe.to_string
            (`Assoc
@@ -461,8 +498,7 @@ let test_schedule_cancel_with_a_worker_credential_is_not_the_operator () =
 let test_schedule_create_actor_comes_from_auth () =
   with_authenticated_activity_router
     ~prefix:"schedule-create-http-actor-"
-    ~agent_name:"credential-owner"
-  @@ fun ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   let body extra =
     `Assoc
       ([ "schedule_id", `String "sched-http-create"
@@ -475,7 +511,7 @@ let test_schedule_create_actor_comes_from_auth () =
     |> Yojson.Safe.to_string
   in
   let post body =
-    dispatch_json ~router ~token
+    dispatch_json ~router ~headers:admin_post
       ~path:"/api/v1/tools/masc_schedule_create"
       ~extra_headers:[ "X-Masc-Agent", "forged-header-actor" ] ~body ()
   in
@@ -489,9 +525,9 @@ let test_schedule_create_actor_comes_from_auth () =
   check int "create accepted" 201 status;
   match (Schedule_store.read_state config).schedules with
   | [ stored ] ->
-    check string "scheduler is the credential owner" "credential-owner"
+    check string "scheduler is the credential owner" admin_actor
       stored.Schedule_domain.scheduled_by.Schedule_domain.id;
-    check string "requester is the credential owner" "credential-owner"
+    check string "requester is the credential owner" admin_actor
       stored.Schedule_domain.requested_by.Schedule_domain.id;
     check bool "the operator surface records a human operator" true
       (stored.Schedule_domain.requested_by.Schedule_domain.kind
@@ -506,8 +542,7 @@ let test_schedule_create_actor_comes_from_auth () =
 let test_lane_act_schedule_routes_record_the_operator () =
   with_authenticated_activity_router
     ~prefix:"schedule-lane-act-http-"
-    ~agent_name:"credential-owner"
-  @@ fun ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   let body questions =
     `Assoc
       [ "schedule_id", `String "sched-http-lane"
@@ -518,7 +553,7 @@ let test_lane_act_schedule_routes_record_the_operator () =
     |> Yojson.Safe.to_string
   in
   let post path body =
-    fst (dispatch_json ~router ~token ~path ~extra_headers:[] ~body ())
+    fst (dispatch_json ~router ~headers:admin_post ~path ~extra_headers:[] ~body ())
   in
   (* The refused body is a complete Keeper wake plus the Lane fields, so the
      Lane fields are the only reason left to refuse it. *)
@@ -527,7 +562,7 @@ let test_lane_act_schedule_routes_record_the_operator () =
     | `Assoc fields ->
       `Assoc
         (fields
-         @ [ "keeper_name", `String "credential-owner"
+         @ [ "keeper_name", `String admin_actor
            ; "message", `String "check the queue"
            ; "allow_unregistered_keeper", `Bool true
            ])
@@ -561,36 +596,38 @@ let test_lane_act_schedule_routes_record_the_operator () =
   | rows -> failf "expected one stored schedule, got %d" (List.length rows)
 ;;
 
-(* A credential the store cannot read is the server's failure, not the
-   client's request: a schedule write with an unreadable credential answers
-   503 so the client retries instead of concluding its token is wrong. A
-   mode-0 file stands in for the failed open. Root opens a mode-0 file, so
-   there is nothing to make unreadable. *)
+(* An authz zone whose log was moved under it cannot be trusted: a schedule
+   write answers 503 so the client retries instead of concluding its
+   credential is wrong. *)
 let test_schedule_create_with_unreadable_credential_answers_503 () =
-  if Unix.geteuid () = 0 then skip ();
   with_authenticated_activity_router
     ~prefix:"schedule-create-unreadable-"
-    ~agent_name:"credential-owner"
-  @@ fun ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~token ->
-  let cred_file = Auth.credential_file base_path "credential-owner" in
-  Unix.chmod cred_file 0o000;
-  Fun.protect
-    ~finally:(fun () ->
-      (try Unix.chmod cred_file 0o600 with Unix.Unix_error _ -> ()))
-    (fun () ->
-       let status, _ =
-         dispatch_response ~router ~token
-           ~path:"/api/v1/tools/masc_schedule_create"
-           ~extra_headers:[] ~body:"{}" ()
-       in
-       check int "an unreadable credential answers 503" 503 status)
+  @@ fun ~fx ~base_path:_ ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
+  Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o600 fx.log_path (fun channel ->
+    Out_channel.output_string channel "{}\n");
+  (match
+     Authz_pat.issue
+       fx.zone
+       ~user_id:fx.admin_user_id
+       ~draw:(fun () -> Random_id.hex ~bytes:32)
+       ~scope:Authz_types.Authorization_scope.all
+       ~expires_at_ms:None
+   with
+   | Error (_ : Authz_pat.error) -> ()
+   | Ok (_ : Authz_credential_token.Pat.t) ->
+     fail "expected authz zone to stop after external log mutation");
+  let status, _ =
+    dispatch_response ~router ~headers:admin_post
+      ~path:"/api/v1/tools/masc_schedule_create"
+      ~extra_headers:[] ~body:"{}" ()
+  in
+  check int "an uncertain authz zone answers 503" 503 status
 ;;
 
 let test_goal_transition_uses_authenticated_actor () =
   with_authenticated_activity_router
     ~prefix:"goal-transition-http-actor-"
-    ~agent_name:"credential-owner"
-  @@ fun ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   let goal =
     match
       Goal_store.upsert_goal_with_events ~actor:"test" config
@@ -616,7 +653,7 @@ let test_goal_transition_uses_authenticated_actor () =
     ; "note", `String "route actor audit"
     ] in
   let post fields =
-    dispatch_json ~router ~token
+    dispatch_json ~router ~headers:admin_post
       ~path:"/api/v1/tools/masc_goal_transition"
       ~extra_headers:[ "X-Masc-Agent", "forged-header-actor" ]
       ~body:(Yojson.Safe.to_string (`Assoc fields)) ()
@@ -654,7 +691,7 @@ let test_goal_transition_uses_authenticated_actor () =
     (event |> member "event_type" |> to_string);
   check string "goal event phase" "dropped"
     (event |> member "payload" |> member "phase" |> to_string);
-  check string "goal event actor" "credential-owner"
+  check string "goal event actor" admin_actor
     (event |> member "payload" |> member "actor" |> to_string)
 ;;
 
@@ -680,14 +717,20 @@ let with_board_store ?(recipient_lookup = Masc.Recipient_lookup.none_declared) ~
 
 let test_dashboard_task_delete_rejects_invalid_task_id () =
   with_authenticated_activity_router
-    ~prefix:"task-delete-invalid-id-" ~agent_name:"task-delete-admin"
-  @@ fun ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+    ~prefix:"task-delete-invalid-id-"
+  @@ fun ~fx:_ ~base_path:_ ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post ~worker ~worker_actor:_ ->
   let router = Server_dashboard_http_delete_actions.add_delete_action_routes router in
   let open Yojson.Safe.Util in
+  let worker_status, _ =
+    dispatch_json ~router ~headers:worker ~path:"/api/v1/dashboard/tasks/delete"
+      ~extra_headers:[]
+      ~body:(Yojson.Safe.to_string (`Assoc [ "task_id", `String "task-001" ])) ()
+  in
+  check int "worker lacks CanAdmin on task delete" 403 worker_status;
   List.iter
     (fun bad_id ->
        let status, body =
-         dispatch_json ~router ~token ~path:"/api/v1/dashboard/tasks/delete"
+         dispatch_json ~router ~headers:admin_post ~path:"/api/v1/dashboard/tasks/delete"
            ~extra_headers:[]
            ~body:(Yojson.Safe.to_string (`Assoc [ "task_id", `String bad_id ])) ()
        in
@@ -706,8 +749,8 @@ let test_dashboard_task_delete_rejects_invalid_task_id () =
 
 let test_dashboard_delete_preserves_applied_pending_and_refused () =
   with_authenticated_activity_router
-    ~prefix:"board-delete-persistence-" ~agent_name:"board-delete-operator"
-  @@ fun ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+    ~prefix:"board-delete-persistence-"
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path @@ fun () ->
   let router = Server_dashboard_http_delete_actions.add_delete_action_routes router in
   let create content =
@@ -719,7 +762,7 @@ let test_dashboard_delete_preserves_applied_pending_and_refused () =
     | Error error -> fail (Masc.Board.Post_publication_failure.to_string error)
   in
   let delete post_id =
-    dispatch_json ~router ~token ~path:"/api/v1/dashboard/board/delete"
+    dispatch_json ~router ~headers:admin_post ~path:"/api/v1/dashboard/board/delete"
       ~extra_headers:[]
       ~body:(Yojson.Safe.to_string (`Assoc ["post_id", `String post_id])) ()
   in
@@ -796,15 +839,15 @@ let test_dashboard_delete_preserves_applied_pending_and_refused () =
 
 let test_board_write_routes_reject_foreign_workspace () =
   with_authenticated_activity_router
-    ~prefix:"board-write-workspace-" ~agent_name:"workspace-writer"
-  @@ fun ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+    ~prefix:"board-write-workspace-"
+  @@ fun ~fx:_ ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path @@ fun () ->
   let expected root = `Assoc
       [ "base_path", `String (Unix.realpath config.Masc.Workspace.base_path)
       ; "masc_root", `String root ] in
   let current = expected (Unix.realpath (Masc.Workspace.masc_dir config)) in
   let post path workspace fields =
-    dispatch_json ~router ~token ~path ~extra_headers:[]
+    dispatch_json ~router ~headers:admin_post ~path ~extra_headers:[]
       ~body:(Yojson.Safe.to_string (`Assoc (("expected_workspace", workspace) :: fields))) () in
   let status, _ = post "/api/v1/tools/masc_board_post" current
       [ "title", `String "workspace seed"; "body", `String "seed" ] in
@@ -840,14 +883,14 @@ let test_board_write_routes_reject_foreign_workspace () =
        (Masc.Board.Comment_id.to_string comment.id)
    | Ok _ -> fail "refused comment changed the seed comment set"
    | Error error -> fail (Masc.Board.show_board_error error));
-  (match Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"workspace-writer" ~comment_id with
+  (match Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~comment_id with
    | Ok None -> ()
    | Ok (Some _) -> fail "refused workspace changed the comment vote"
    | Error error -> fail (Masc.Board.show_board_error error));
   List.iter (fun (path, status, fields) ->
     let actual, _ = post path current fields in
     check int (path ^ " accepts matching workspace") status actual) writes;
-  match Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:"workspace-writer" ~comment_id with
+  match Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~comment_id with
   | Ok (Some Masc.Board.Up) -> ()
   | Ok (Some Masc.Board.Down) | Ok None -> fail "matching workspace did not store comment vote"
   | Error error -> fail (Masc.Board.show_board_error error)
@@ -855,8 +898,8 @@ let test_board_write_routes_reject_foreign_workspace () =
 
 let test_board_post_route_preserves_publication_evidence () =
   with_authenticated_activity_router
-    ~prefix:"board-post-publication-" ~agent_name:"publication-operator"
-  @@ fun ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+    ~prefix:"board-post-publication-"
+  @@ fun ~fx:_ ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path @@ fun () ->
   let open Yojson.Safe.Util in
   let workspace masc_root = `Assoc
@@ -864,7 +907,7 @@ let test_board_post_route_preserves_publication_evidence () =
       ; "masc_root", `String masc_root ] in
   let current = workspace (Unix.realpath (Masc.Workspace.masc_dir config)) in
   let post ~expected_workspace title =
-    dispatch_json ~router ~token ~path:"/api/v1/tools/masc_board_post"
+    dispatch_json ~router ~headers:admin_post ~path:"/api/v1/tools/masc_board_post"
       ~extra_headers:[] ~body:(Yojson.Safe.to_string (`Assoc
         [ "expected_workspace", expected_workspace
         ; "title", `String title
@@ -901,7 +944,7 @@ let test_board_post_route_preserves_publication_evidence () =
     | Error error -> fail (Masc.Board.show_board_error error) in
   check string "the error receipt identifies the actual committed body"
     "committed before the HTTP observer fault" committed.body;
-  check string "publication uses the authenticated actor" "publication-operator"
+  check string "publication uses the authenticated actor" admin_actor
     (Masc.Board.Agent_id.to_string committed.author);
   check int "the failed response still has one actual WAL row" 1
     (List.length (Fs_compat.load_jsonl (Masc.Board.persist_path (Masc.Board.global ()))));
@@ -947,12 +990,11 @@ let test_board_post_route_preserves_publication_evidence () =
 let test_board_write_routes_use_authenticated_actor () =
   with_authenticated_activity_router
     ~prefix:"board-write-http-actor-"
-    ~agent_name:"credential-owner"
-  @@ fun ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker ~worker_actor ->
   with_board_store ~base_path
   @@ fun () ->
-  let post_json path fields =
-    dispatch_json ~router ~token ~path
+  let post_json ?(headers = admin_post) path fields =
+    dispatch_json ~router ~headers ~path
       ~extra_headers:[ "X-Masc-Agent", "forged-header-actor" ]
       ~body:(Yojson.Safe.to_string (`Assoc fields)) ()
   in
@@ -970,7 +1012,7 @@ let test_board_write_routes_use_authenticated_actor () =
     | None -> fail "board route did not create the post"
   in
   let post_id = Masc.Board.Post_id.to_string post.id in
-  check string "post author" "credential-owner"
+  check string "post author" admin_actor
     (Masc.Board.Agent_id.to_string post.author);
   let status, _ =
     post_json "/api/v1/tools/masc_board_comment"
@@ -994,7 +1036,7 @@ let test_board_write_routes_use_authenticated_actor () =
     | Error error -> fail (Masc.Board.show_board_error error)
   in
   let comment_id = Masc.Board.Comment_id.to_string comment.id in
-  check string "comment author" "credential-owner"
+  check string "comment author" admin_actor
     (Masc.Board.Agent_id.to_string comment.author);
   let status, _ =
     post_json "/api/v1/tools/masc_board_vote"
@@ -1013,7 +1055,7 @@ let test_board_write_routes_use_authenticated_actor () =
   in
   check int "comment vote accepted" 200 status;
   (match
-     Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:"credential-owner" ~post_id
+     Masc.Board_dispatch.current_vote_for_post ~reader:Masc_board_handlers.Board_access.Operator ~voter:admin_actor ~post_id
    with
    | Ok (Some Masc.Board.Up) -> ()
    | Ok (Some Masc.Board.Down) | Ok None -> fail "canonical post vote was not stored"
@@ -1026,7 +1068,7 @@ let test_board_write_routes_use_authenticated_actor () =
    | Error error -> fail (Masc.Board.show_board_error error));
   (match
      Masc.Board_dispatch.current_vote_for_comment ~reader:Masc_board_handlers.Board_access.Operator
-       ~voter:"credential-owner"
+       ~voter:admin_actor
        ~comment_id
    with
    | Ok (Some Masc.Board.Down) -> ()
@@ -1040,33 +1082,38 @@ let test_board_write_routes_use_authenticated_actor () =
    | Ok None -> ()
    | Ok (Some _) -> fail "forged header actor owns the comment vote"
    | Error error -> fail (Masc.Board.show_board_error error));
-  Auth.save_auth_config base_path
-    { Masc_domain.default_auth_config with
-      enabled = false
-    ; require_token = false
-    };
-  let status, _ =
-    dispatch_json ~router
+  let unauth_status, _ =
+    dispatch_json ~router ~headers:[]
       ~path:"/api/v1/tools/masc_board_post"
       ~extra_headers:[ "X-Masc-Agent", "local-dashboard-actor" ]
       ~body:
         (Yojson.Safe.to_string
            (`Assoc
-              [ "title", `String "tokenless local dashboard actor"
-              ; "body", `String "same-origin local attribution remains available"
+              [ "title", `String "unauthenticated dashboard post"
+              ; "body", `String "must be refused without a credential"
               ; "author", `String "forged-body-actor"
               ]))
       ()
   in
-  check int "tokenless same-origin dashboard post accepted" 201 status;
-  let local_post =
-    match board_post_by_title "tokenless local dashboard actor" with
-    | Some post -> post
-    | None -> fail "tokenless dashboard route did not create the post"
+  check int "unauthenticated board post is refused" 401 unauth_status;
+  check bool "refused unauthenticated post was not stored" true
+    (Option.is_none (board_post_by_title "unauthenticated dashboard post"));
+  let worker_status, _ =
+    post_json ~headers:worker "/api/v1/tools/masc_board_post"
+      [ "title", `String "worker PAT dashboard actor"
+      ; "body", `String "worker PAT writes under its verified principal"
+      ; "author", `String "forged-body-actor"
+      ]
   in
-  check string "tokenless local actor comes from admitted auth resolver"
-    "local-dashboard-actor"
-    (Masc.Board.Agent_id.to_string local_post.author)
+  check int "worker PAT dashboard post accepted" 201 worker_status;
+  let worker_post =
+    match board_post_by_title "worker PAT dashboard actor" with
+    | Some post -> post
+    | None -> fail "worker PAT board route did not create the post"
+  in
+  check string "worker PAT actor comes from verified principal"
+    worker_actor
+    (Masc.Board.Agent_id.to_string worker_post.author)
 ;;
 
 (* The Board list page is one projection for both transports, kept with its
@@ -1102,13 +1149,12 @@ let page_titles (page : Yojson.Safe.t) =
 let test_board_list_route_and_projection_share_the_kept_page () =
   with_authenticated_activity_router
     ~prefix:"board-list-kept-"
-    ~agent_name:"list-reader"
-  @@ fun ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get ~admin_post ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path
   @@ fun () ->
   let post title =
     let status, _ =
-      dispatch_json ~router ~token ~path:"/api/v1/tools/masc_board_post"
+      dispatch_json ~router ~headers:admin_post ~path:"/api/v1/tools/masc_board_post"
         ~extra_headers:[]
         ~body:
           (Yojson.Safe.to_string
@@ -1118,21 +1164,21 @@ let test_board_list_route_and_projection_share_the_kept_page () =
     check int ("post accepted: " ^ title) 201 status
   in
   let path = "/api/v1/board?sort_by=recent" in
-  (* The route reads as the token's own reader. An Admin credential is one
+  (* The route reads as the credential's own reader. An Admin session is one
      person's, so since D1 that reader is [Workspace_member] of the credential's
-     agent, not [Operator]; the projection has to ask as the same reader or it
+     principal, not [Operator]; the projection has to ask as the same reader or it
      lands on a different cache entry. *)
   let reader =
     Masc_board_handlers.Board_access.Workspace_member
-      { actor_id = "list-reader"; owned_keeper_ids = [] }
+      { actor_id = admin_actor; owned_keeper_ids = [] }
   in
-  let page ?(reaction_actor = Some "list-reader") ?(target = path) () =
+  let page ?(reaction_actor = Some admin_actor) ?(target = path) () =
     Server_board_list_http.payload ~reader ~config ~reaction_actor
       (Httpun.Request.create `GET target)
   in
   let route_titles () =
     let status, json =
-      dispatch_json ~meth:"GET" ~router ~token ~path ~extra_headers:[] ~body:"" ()
+      dispatch_json ~meth:"GET" ~router ~headers:admin_get ~path ~extra_headers:[] ~body:"" ()
     in
     check int "the route answers" 200 status;
     page_titles json
@@ -1172,14 +1218,14 @@ let test_board_list_route_and_projection_share_the_kept_page () =
 
 let test_board_list_timeout_cannot_be_not_modified () =
   with_authenticated_activity_router
-    ~prefix:"board-list-timeout-" ~agent_name:"timeout-reader"
-  @@ fun ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+    ~prefix:"board-list-timeout-"
+  @@ fun ~fx:_ ~base_path ~config ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get ~admin_post:_ ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path @@ fun () ->
   (* Publish a builder-produced result through the real cache API. This
      exact route entry includes both the workspace and authenticated actor;
      a key mismatch returns a normal Board page and fails the wire checks. *)
-  let actor = "timeout-reader" in
-  (* An Admin credential is a workspace member since D1, so the cache key names
+  let actor = admin_actor in
+  (* An Admin session is a workspace member since D1, so the cache key names
      that member and its (empty) Keeper list instead of [operator]. *)
   let key = Printf.sprintf
     "board:list:member:%d:%s|keepers:0::%d:%s:-:recent:false:false:-:50:0:%d:%s:%d:%s"
@@ -1188,7 +1234,7 @@ let test_board_list_timeout_cannot_be_not_modified () =
     (String.length actor) actor
     (String.length actor) actor in
   let read ?etag () =
-    dispatch_response ~meth:"GET" ~router ~token
+    dispatch_response ~meth:"GET" ~router ~headers:admin_get
       ~path:"/api/v1/board?sort_by=recent"
       ~extra_headers:(match etag with None -> [] | Some value -> ["if-none-match", value])
       ~body:"" () in
@@ -1223,14 +1269,13 @@ let test_board_list_timeout_cannot_be_not_modified () =
 let test_board_http_typed_attachments () =
   with_authenticated_activity_router
     ~prefix:"board-http-attachments-"
-    ~agent_name:"credential-owner"
-  @@ fun ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path
   @@ fun () ->
   let post title extra =
     dispatch_json
       ~router
-      ~token
+      ~headers:admin_post
       ~path:"/api/v1/tools/masc_board_post"
       ~extra_headers:[]
       ~body:
@@ -1294,12 +1339,11 @@ let test_board_http_typed_attachments () =
 let test_sub_board_routes_use_authenticated_owner () =
   with_authenticated_activity_router
     ~prefix:"sub-board-http-owner-"
-    ~agent_name:"credential-owner"
-  @@ fun ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker ~worker_actor:_ ->
   with_board_store ~base_path
   @@ fun () ->
-  let request ?meth path fields =
-    dispatch_json ?meth ~router ~token ~path
+  let request ?(headers = admin_post) ?meth path fields =
+    dispatch_json ?meth ~router ~headers ~path
       ~extra_headers:[ "X-Masc-Agent", "forged-header-actor" ]
       ~body:(Yojson.Safe.to_string (`Assoc fields)) ()
   in
@@ -1313,9 +1357,18 @@ let test_sub_board_routes_use_authenticated_owner () =
   in
   let open Yojson.Safe.Util in
   check int "sub-board create accepted" 200 status;
-  check string "sub-board owner" "credential-owner"
+  check string "sub-board owner" admin_actor
     (created |> member "owner" |> to_string);
   let sub_board_id = created |> member "id" |> to_string in
+  let worker_put_status, _ =
+    request ~headers:worker ~meth:"PUT" ("/api/v1/board/sub-boards/" ^ sub_board_id)
+      [ "name", `String "Worker cannot update" ]
+  in
+  check int "Worker PAT denied CanAdmin on sub-board PUT" 403 worker_put_status;
+  let worker_delete_status, _ =
+    request ~headers:worker ~meth:"DELETE" ("/api/v1/board/sub-boards/" ^ sub_board_id) []
+  in
+  check int "Worker PAT denied CanAdmin on sub-board DELETE" 403 worker_delete_status;
   let status, updated =
     request ~meth:"PUT" ("/api/v1/board/sub-boards/" ^ sub_board_id)
       [ "name", `String "Canonical owner updated" ]
@@ -1358,12 +1411,11 @@ let test_sub_board_routes_use_authenticated_owner () =
 let test_sub_board_routes_reject_unknown_access () =
   with_authenticated_activity_router
     ~prefix:"sub-board-http-access-"
-    ~agent_name:"access-owner"
-  @@ fun ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path
   @@ fun () ->
   let request ?meth path fields =
-    dispatch_json ?meth ~router ~token ~path ~extra_headers:[]
+    dispatch_json ?meth ~router ~headers:admin_post ~path ~extra_headers:[]
       ~body:(Yojson.Safe.to_string (`Assoc fields)) ()
   in
   let open Yojson.Safe.Util in
@@ -1422,18 +1474,18 @@ let test_sub_board_routes_reject_unknown_access () =
 let test_sub_board_update_empty_members_clears_non_owners () =
   with_authenticated_activity_router
     ~prefix:"sub-board-http-empty-members-"
-    ~agent_name:"bob"
-  @@ fun ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path
   @@ fun () ->
   let request ?meth path fields =
-    dispatch_json ?meth ~router ~token ~path ~extra_headers:[]
+    dispatch_json ?meth ~router ~headers:admin_post ~path ~extra_headers:[]
       ~body:(Yojson.Safe.to_string (`Assoc fields)) ()
   in
   let open Yojson.Safe.Util in
   let member_names_of_json json =
     json |> member "members" |> to_list |> List.map to_string |> List.sort String.compare
   in
+  let expected_with_carol = List.sort String.compare [ admin_actor; "carol" ] in
   let status, created =
     request "/api/v1/board/sub-boards"
       [ "slug", `String "http-team-room"
@@ -1444,7 +1496,7 @@ let test_sub_board_update_empty_members_clears_non_owners () =
   in
   check int "sub-board create with member returns 200" 200 status;
   check (list string) "created sub-board has owner and carol"
-    [ "bob"; "carol" ] (member_names_of_json created);
+    expected_with_carol (member_names_of_json created);
   let sub_board_id = created |> member "id" |> to_string in
   let status, renamed =
     request ~meth:"PUT" ("/api/v1/board/sub-boards/" ^ sub_board_id)
@@ -1452,19 +1504,19 @@ let test_sub_board_update_empty_members_clears_non_owners () =
   in
   check int "update omitting members returns 200" 200 status;
   check (list string) "omitting members preserves carol"
-    [ "bob"; "carol" ] (member_names_of_json renamed);
+    expected_with_carol (member_names_of_json renamed);
   let status, cleared =
     request ~meth:"PUT" ("/api/v1/board/sub-boards/" ^ sub_board_id)
       [ "members", `List [] ]
   in
   check int "update with members=[] returns 200" 200 status;
   check (list string) "members=[] response leaves owner only"
-    [ "bob" ] (member_names_of_json cleared);
+    [ admin_actor ] (member_names_of_json cleared);
   (match Masc.Board_dispatch.get_sub_board ~reader:Masc_board_handlers.Board_access.Operator ~sub_board_id with
    | Error error -> fail (Board_tool.board_error_to_string error)
    | Ok sub_board ->
      check (list string) "stored sub-board leaves owner only"
-       [ "bob" ]
+       [ admin_actor ]
        (List.map Masc.Board.Agent_id.to_string sub_board.members));
   let status, _ =
     request ~meth:"PUT" ("/api/v1/board/sub-boards/" ^ sub_board_id)
@@ -1483,12 +1535,11 @@ let test_sub_board_update_empty_members_clears_non_owners () =
 let test_sub_board_update_description_keep_clear_reject () =
   with_authenticated_activity_router
     ~prefix:"sub-board-http-description-"
-    ~agent_name:"dana"
-  @@ fun ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path
   @@ fun () ->
   let request ?meth path fields =
-    dispatch_json ?meth ~router ~token ~path ~extra_headers:[]
+    dispatch_json ?meth ~router ~headers:admin_post ~path ~extra_headers:[]
       ~body:(Yojson.Safe.to_string (`Assoc fields)) ()
   in
   let open Yojson.Safe.Util in
@@ -1521,31 +1572,37 @@ let test_sub_board_update_description_keep_clear_reject () =
     check string "rejected update leaves description" "kept text" sub_board.description
 ;;
 
-(* Strict HTTP auth covers the sub-board reads like every other Board read. *)
+(* Multi-account RBAC covers sub-board reads: anonymous -> 401, Player/Service -> 403,
+   Human Worker/Admin -> 200. *)
 let test_sub_board_reads_require_auth_in_strict_mode () =
   with_authenticated_activity_router
     ~prefix:"sub-board-http-strict-read-"
-    ~agent_name:"strict-reader"
-  @@ fun ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor ~admin_get ~admin_post:_ ~worker ~worker_actor:_ ->
   with_board_store ~base_path
   @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" (Some "1")
-  @@ fun () ->
-  let get ?token path =
-    dispatch_json ~meth:"GET" ?token ~router ~path ~extra_headers:[] ~body:"" ()
+  let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+  let service = Masc_test_rbac_fixture.service_headers fx.service_credential in
+  let get headers path =
+    dispatch_json ~meth:"GET" ~headers ~router ~path ~extra_headers:[] ~body:"" ()
   in
   (match
      Masc.Board_dispatch.create_sub_board ~reader:Masc_board_handlers.Board_access.Operator ~slug:"strict-read" ~name:"Strict"
-       ~description:"" ~owner:"strict-reader" ~members:[] ()
+       ~description:"" ~owner:admin_actor ~members:[] ()
    with
    | Ok _ -> ()
    | Error error -> fail (Board_tool.board_error_to_string error));
   List.iter
     (fun path ->
-       let status, _ = get path in
-       check int (path ^ " without a token") 401 status;
-       let status, _ = get ~token path in
-       check int (path ^ " with a token") 200 status)
+       let status, _ = get [] path in
+       check int (path ^ " without a credential") 401 status;
+       let status, _ = get player path in
+       check int (path ^ " as Player") 403 status;
+       let status, _ = get service path in
+       check int (path ^ " as Service") 403 status;
+       let status, _ = get worker path in
+       check int (path ^ " as Worker") 200 status;
+       let status, _ = get admin_get path in
+       check int (path ^ " as Admin") 200 status)
     [ "/api/v1/board/sub-boards"; "/api/v1/board/sub-boards/strict-read" ]
 ;;
 
@@ -1553,8 +1610,7 @@ let test_board_context_inference_uses_current_owner_contract_and_actor () =
   init_runtime_default_for_tests ();
   with_authenticated_activity_router
     ~prefix:"board-context-inference-http-actor-"
-    ~agent_name:"credential-owner"
-  @@ fun ~base_path ~config ~state ~sw ~clock ~router ~token ->
+  @@ fun ~fx:_ ~base_path ~config ~state ~sw ~clock ~router ~admin_actor ~admin_get:_ ~admin_post ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path
   @@ fun () ->
   let keeper_name = "context-inference-target" in
@@ -1604,7 +1660,7 @@ let test_board_context_inference_uses_current_owner_contract_and_actor () =
     | Error error -> fail (Masc.Board.Post_publication_failure.to_string error)
   in
   let submit () =
-    dispatch_json ~router ~token
+    dispatch_json ~router ~headers:admin_post
       ~path:"/api/v1/board/context-inference"
       ~extra_headers:[ "X-Masc-Agent", "forged-header-actor" ]
       ~body:
@@ -1637,7 +1693,7 @@ let test_board_context_inference_uses_current_owner_contract_and_actor () =
   check bool "separate requests have separate operation receipts" false
     (String.equal repeated_id (response |> member "operation_id" |> to_string));
   List.iter (fun (operation : Keeper_chat_operation.t) ->
-    check string "both operations record the credential owner" "credential-owner"
+    check string "both operations record the credential owner" admin_actor
       (operation.source |> member "submitted_by" |> to_string)) queued;
   check bool "repeated receipt identifies an actual queued operation" true
     (List.exists (fun (operation : Keeper_chat_operation.t) ->
@@ -1668,11 +1724,11 @@ let test_board_context_inference_uses_current_owner_contract_and_actor () =
     | Error error ->
       fail (Masc.Keeper_owner_registry.command_error_to_string error)
   in
-  check string "credential owner is the durable submitter" "credential-owner"
+  check string "credential owner is the durable submitter" admin_actor
     (operation.source |> member "submitted_by" |> to_string);
   let keeper_ctx : _ Masc.Keeper_tool_surface.context =
     { config
-    ; agent_name = "credential-owner"
+    ; agent_name = admin_actor
     ; sw
     ; clock
     ; proc_mgr = state.Masc.Mcp_server.proc_mgr
@@ -1698,7 +1754,7 @@ let test_board_context_inference_uses_current_owner_contract_and_actor () =
         | None -> fail "masc_keeper_msg was not dispatched")
     ; "lane evidence adapter", 4, (fun () ->
         Masc.Keeper_tool_surface.dispatch_keeper_msg
-          ~submitted_by:"credential-owner" keeper_ctx ~message)
+          ~submitted_by:admin_actor keeper_ctx ~message)
     ]
   in
   List.iter
@@ -1718,7 +1774,7 @@ let test_board_context_inference_uses_current_owner_contract_and_actor () =
        in
        match Masc.Keeper_owner_registry.exact_operation ~base_path ~keeper_name id with
        | Ok (Some stored) ->
-         check string (label ^ " durable submitter") "credential-owner"
+         check string (label ^ " durable submitter") admin_actor
            (stored.source |> member "submitted_by" |> to_string)
        | Ok None -> fail (label ^ " did not persist its operation")
        | Error error -> fail (Masc.Keeper_owner_registry.command_error_to_string error))
@@ -1849,95 +1905,110 @@ let test_board_reaction_batch_rejects_an_unknown_target_type () =
   | Error _ -> ()
 
 let test_board_reaction_optional_auth_is_anonymous_only_without_header () =
-  with_reaction_auth_base (fun base_path ->
-    match
-      Server_auth.authorize_optional_token_bound_permission_request
-        ~base_path
-        ~permission:Masc_domain.CanReadState
-        (reaction_auth_request ())
-    with
-    | Ok None -> ()
-    | Ok (Some actor) ->
-      failf "headerless request unexpectedly resolved actor %s" actor
-    | Error error -> fail (Masc_domain.masc_error_to_string error))
+  with_authenticated_activity_router
+    ~prefix:"board-reaction-auth-none-"
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post:_ ~worker:_ ~worker_actor:_ ->
+  with_board_store ~base_path @@ fun () ->
+  let status, _ =
+    dispatch_json ~meth:"GET" ~router ~headers:[]
+      ~path:"/api/v1/board/reactions?target_type=post&target_id=p-1"
+      ~extra_headers:[] ~body:"" ()
+  in
+  check int "headerless reaction read requires a credential" 401 status
 
 let test_board_reaction_optional_auth_rejects_invalid_header () =
-  with_reaction_auth_base (fun base_path ->
-    match
-      Server_auth.authorize_optional_token_bound_permission_request
-        ~base_path
-        ~permission:Masc_domain.CanReadState
-        (reaction_auth_request ~token:"invalid-board-reaction-token" ())
-    with
-    | Error error ->
-      check bool "invalid credential is unauthorized" true
-        (Server_auth.http_status_of_auth_error error = `Unauthorized)
-    | Ok None -> fail "invalid Authorization header fell back to anonymous"
-    | Ok (Some actor) -> failf "invalid credential resolved actor %s" actor)
+  with_authenticated_activity_router
+    ~prefix:"board-reaction-auth-invalid-"
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post:_ ~worker:_ ~worker_actor:_ ->
+  with_board_store ~base_path @@ fun () ->
+  let status, _ =
+    dispatch_json ~meth:"GET" ~router
+      ~headers:[ "authorization", "Bearer invalid-board-reaction-token" ]
+      ~path:"/api/v1/board/reactions?target_type=post&target_id=p-1"
+      ~extra_headers:[] ~body:"" ()
+  in
+  check int "invalid bearer is unauthorized" 401 status
 
 let test_board_reaction_optional_auth_rejects_invalid_internal_header () =
-  with_reaction_auth_base (fun base_path ->
-    match
-      Server_auth.authorize_optional_token_bound_permission_request
-        ~base_path
-        ~permission:Masc_domain.CanReadState
-        (reaction_internal_auth_request "invalid-internal-token")
-    with
-    | Error error ->
-      check bool "invalid internal credential is unauthorized" true
-        (Server_auth.http_status_of_auth_error error = `Unauthorized)
-    | Ok None -> fail "invalid internal bearer fell back to anonymous"
-    | Ok (Some actor) -> failf "invalid internal bearer resolved actor %s" actor)
+  with_authenticated_activity_router
+    ~prefix:"board-reaction-auth-internal-"
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post:_ ~worker:_ ~worker_actor:_ ->
+  with_board_store ~base_path @@ fun () ->
+  let status, _ =
+    dispatch_json ~meth:"GET" ~router
+      ~headers:[ "x-masc-internal-token", "invalid-internal-token" ]
+      ~path:"/api/v1/board/reactions?target_type=post&target_id=p-1"
+      ~extra_headers:[] ~body:"" ()
+  in
+  check int "invalid internal token is unauthorized" 401 status
 
 let test_board_reaction_optional_auth_rejects_malformed_credentials () =
-  with_reaction_auth_base (fun base_path ->
-    List.iter
-      (fun (label, request) ->
-         check bool
-           (label ^ " is detected as a credential")
-           true
-           (Server_auth.request_carries_auth_credential request);
-         match
-           Server_auth.authorize_optional_token_bound_permission_request
-             ~base_path
-             ~permission:Masc_domain.CanReadState
-             request
-         with
-         | Error error ->
-           check bool
-             (label ^ " is unauthorized")
-             true
-             (Server_auth.http_status_of_auth_error error = `Unauthorized)
-         | Ok None -> failf "%s fell back to anonymous" label
-         | Ok (Some actor) -> failf "%s resolved actor %s" label actor)
-      [ ( "malformed Authorization"
-        , reaction_raw_auth_request "authorization" "Basic not-a-bearer" )
-      ; ( "empty internal credential"
-        , reaction_raw_auth_request "x-masc-internal-token" " " )
-      ])
+  with_authenticated_activity_router
+    ~prefix:"board-reaction-auth-malformed-"
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post:_ ~worker:_ ~worker_actor:_ ->
+  with_board_store ~base_path @@ fun () ->
+  List.iter
+    (fun (label, headers) ->
+       let status, _ =
+         dispatch_json ~meth:"GET" ~router ~headers
+           ~path:"/api/v1/board/reactions?target_type=post&target_id=p-1"
+           ~extra_headers:[] ~body:"" ()
+       in
+       check int (label ^ " is unauthorized") 401 status)
+    [ "malformed Authorization", [ "authorization", "Basic not-a-bearer" ]
+    ; "empty internal credential", [ "x-masc-internal-token", " " ]
+    ]
 
 let test_dashboard_dev_token_can_vote_as_credential_owner () =
-  with_reaction_auth_base (fun base_path ->
+  with_authenticated_activity_router
+    ~prefix:"board-reaction-auth-vote-"
+  @@ fun ~fx ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post:_ ~worker ~worker_actor ->
+  with_board_store ~base_path @@ fun () ->
+  let post =
     match
-      Auth.create_token base_path ~agent_name:"dashboard" ~role:Masc_domain.Worker
+      Masc.Board_dispatch.create_post ~author:worker_actor ~content:"reaction target"
+        ~post_kind:Masc.Board.Human_post ()
     with
-    | Error error ->
-      fail (Masc_domain.masc_error_to_string error)
-    | Ok (raw_token, _) ->
-      match
-        Server_auth.authorize_token_bound_permission_request
-          ~base_path
-          ~permission:Masc_domain.CanVote
-          (reaction_auth_request ~token:raw_token ())
-      with
-      | Ok actor -> check string "dashboard credential owner" "dashboard" actor
-      | Error error -> fail (Masc_domain.masc_error_to_string error))
+    | Ok post -> post
+    | Error error -> fail (Masc.Board.Post_publication_failure.to_string error)
+  in
+  let post_id = Masc.Board.Post_id.to_string post.id in
+  let body =
+    Yojson.Safe.to_string
+      (`Assoc
+         [ "target_type", `String "post"
+         ; "target_id", `String post_id
+         ; "emoji", `String "🚀"
+         ])
+  in
+  let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+  let player_status, _ =
+    dispatch_json ~meth:"POST" ~router ~headers:player ~path:"/api/v1/board/reactions"
+      ~extra_headers:[] ~body ()
+  in
+  check int "Player lacks CanVote on reactions" 403 player_status;
+  let status, response =
+    dispatch_json ~meth:"POST" ~router ~headers:worker ~path:"/api/v1/board/reactions"
+      ~extra_headers:[] ~body ()
+  in
+  check int "Worker PAT can react as credential owner" 200 status;
+  let open Yojson.Safe.Util in
+  check string "reaction attributed to authenticated Worker" worker_actor
+    (response |> member "user_id" |> to_string);
+  check bool "reaction toggle active" true
+    (response |> member "reacted" |> to_bool);
+  let summary = response |> member "summary" |> to_list in
+  check bool "reaction recorded in summary for authenticated Worker" true
+    (List.exists
+       (fun row ->
+          String.equal (row |> member "emoji" |> to_string) "🚀"
+          && (row |> member "reacted" |> to_bool))
+       summary)
 
 let test_board_detail_defaults_to_latest_comments_with_older_pages () =
   with_authenticated_activity_router
     ~prefix:"board-detail-pages-"
-    ~agent_name:"page-reader"
-  @@ fun ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~token ->
+  @@ fun ~fx:_ ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get ~admin_post:_ ~worker:_ ~worker_actor:_ ->
   with_board_store ~base_path
   @@ fun () ->
   let post =
@@ -1960,7 +2031,7 @@ let test_board_detail_defaults_to_latest_comments_with_older_pages () =
     | Error error -> fail (Board_tool.board_error_to_string error)
   done;
   let read suffix =
-    dispatch_json ~meth:"GET" ~router ~token
+    dispatch_json ~meth:"GET" ~router ~headers:admin_get
       ~path:("/api/v1/board/" ^ post_id ^ "?format=flat" ^ suffix)
       ~extra_headers:[] ~body:"" ()
   in
@@ -2005,52 +2076,61 @@ let test_board_detail_defaults_to_latest_comments_with_older_pages () =
 let test_direct_board_http_readership_and_cache () =
   let open Masc in
   with_authenticated_activity_router
-    ~prefix:"board-direct-http-" ~agent_name:"direct-operator"
-  @@ fun ~base_path ~config:_ ~state:_ ~sw ~clock ~router ~token ->
+    ~prefix:"board-direct-http-"
+  @@ fun ~fx ~base_path ~config:_ ~state:_ ~sw ~clock ~router ~admin_actor ~admin_get ~admin_post:_ ~worker:recipient ~worker_actor ->
   let recipient_lookup = Recipient_lookup.make (fun candidate ->
     Ok (Result.to_option
       (Board.Agent_id.parse (Recipient_lookup.Candidate.to_string candidate)))) in
   with_board_store ~recipient_lookup ~base_path @@ fun () ->
   let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock router in
-  let worker name = match Auth.create_token base_path ~agent_name:name ~role:Masc_domain.Worker with
-    | Ok (token, _) -> token
-    | Error error -> fail (Masc_domain.masc_error_to_string error)
+  let outsider =
+    admit_extra_worker_pat
+      fx
+      ~invite_id:"invite-fixture-outsider"
+      ~user_id:"user-fixture-outsider"
+      ~namespace:"ns-fixture-outsider"
+      ~sub:"fixture-outsider-sub"
   in
-  let recipient = worker "direct-reader" in
-  let outsider = worker "outside-reader" in
   let create ~title ~body ~visibility =
-    (* The Direct post is authored by the recipient, not by the Admin whose token
+    (* The Direct post is authored by the recipient, not by the Admin whose session
        reads the list. An author always reads their own Direct post, so an
        Admin-authored one would still be returned and the assertion below would
        be asking for something the design never promised. *)
-    match Board_dispatch.create_post ~author:"direct-reader" ~content:body
+    match Board_dispatch.create_post ~author:worker_actor ~content:body
         ~title ~body ~visibility ~hearth:title ~post_kind:Board.Human_post () with
     | Ok post -> post
     | Error error -> fail (Board.Post_publication_failure.to_string error)
   in
   let public = create ~title:"public older post" ~body:"public body" ~visibility:Board.Public in
-  let direct = create ~title:"private latest post" ~body:"@direct-reader private body" ~visibility:Board.Direct in
+  let direct =
+    create
+      ~title:"private latest post"
+      ~body:("@" ^ worker_actor ^ " private body")
+      ~visibility:Board.Direct
+  in
   let public_id = Board.Post_id.to_string public.id in
   let post_id = Board.Post_id.to_string direct.id in
-  let get token path =
-    dispatch_json ~meth:"GET" ~router ~token ~path ~extra_headers:[] ~body:"" ()
+  let get ?(extra_headers = []) headers path =
+    dispatch_json ~meth:"GET" ~router ~headers ~path ~extra_headers ~body:"" ()
   in
   Dashboard_cache.invalidate_all ();
-  let _, operator_page = get token "/api/v1/board?sort_by=recent" in
+  let _, operator_page = get admin_get "/api/v1/board?sort_by=recent" in
   check (list string)
-    "an Admin credential no longer reads another person's Direct post"
+    "an Admin session no longer reads another person's Direct post"
     ["public older post"] (page_titles operator_page);
-  let _, outsider_page = get outsider "/api/v1/board?sort_by=recent&limit=1&voter=direct-reader" in
+  let _, outsider_page =
+    get outsider ("/api/v1/board?sort_by=recent&limit=1&voter=" ^ worker_actor)
+  in
   check (list string) "filter before the page limit and ignore forged voter"
     ["public older post"] (page_titles outsider_page);
   let _, recipient_page = get recipient "/api/v1/board?sort_by=recent" in
   check (list string) "recipient reads the recorded Direct target"
     ["private latest post"; "public older post"] (page_titles recipient_page);
-  let status, _ = get outsider ("/api/v1/board/" ^ post_id ^ "?voter=direct-reader") in
+  let status, _ = get outsider ("/api/v1/board/" ^ post_id ^ "?voter=" ^ worker_actor) in
   check int "non-reader detail is absent" 404 status;
   let status, _ = get recipient ("/api/v1/board/" ^ post_id) in
   check int "recipient detail exists" 200 status;
-  let _, operator_dashboard = get token "/api/v1/dashboard/board?sort_by=recent" in
+  let _, operator_dashboard = get admin_get "/api/v1/dashboard/board?sort_by=recent" in
   check int "Admin dashboard excludes a Direct post addressed to someone else" 1
     (List.length (page_titles operator_dashboard));
   let _, outsider_dashboard = get outsider "/api/v1/dashboard/board?sort_by=recent" in
@@ -2060,19 +2140,19 @@ let test_direct_board_http_readership_and_cache () =
   let hearth_names json = json |> member "hearths" |> to_list
       |> List.map (fun row -> row |> member "name" |> to_string)
       |> List.sort String.compare in
-  let _, operator_hearths = get token "/api/v1/board/hearths" in
+  let _, operator_hearths = get admin_get "/api/v1/board/hearths" in
   check (list string)
-    "an Admin credential seeds hearths without another person's Direct name"
+    "an Admin session seeds hearths without another person's Direct name"
     ["public older post"] (hearth_names operator_hearths);
   (* The narrowing must not close the Admin's own deliveries: a Direct post
      addressed to the Admin's own Board id stays readable to it. *)
   let _own_direct =
     create ~title:"operator own private post"
-      ~body:"@direct-operator own private body" ~visibility:Board.Direct
+      ~body:("@" ^ admin_actor ^ " own private body") ~visibility:Board.Direct
   in
   Dashboard_cache.invalidate_all ();
-  let _, own_page = get token "/api/v1/board?sort_by=recent" in
-  check (list string) "an Admin credential keeps reading its own Direct post"
+  let _, own_page = get admin_get "/api/v1/board?sort_by=recent" in
+  check (list string) "an Admin session keeps reading its own Direct post"
     ["operator own private post"; "public older post"] (page_titles own_page);
   let _, outsider_hearths = get outsider "/api/v1/board/hearths" in
   check (list string) "hearth cache does not expose another reader's private name"
@@ -2085,7 +2165,7 @@ let test_direct_board_http_readership_and_cache () =
     (hearth_names recipient_hearths);
   check int "dashboard total excludes unreadable posts" 1
     (outsider_dashboard |> member "total" |> to_int);
-  let status, _ = dispatch_json ~router ~token:outsider
+  let status, _ = dispatch_json ~router ~headers:outsider
       ~path:"/api/v1/tools/masc_board_comment" ~extra_headers:[]
       ~body:(Yojson.Safe.to_string (`Assoc ["post_id", `String post_id;
         "content", `String "a non-reader must not write through the private id"])) () in
@@ -2095,7 +2175,7 @@ let test_direct_board_http_readership_and_cache () =
    | Error error -> fail (Board.show_board_error error));
   (match Board_dispatch.toggle_reaction ~reader:Masc_board_handlers.Board_access.Operator
       ~target_type:Board.Reaction_post ~target_id:post_id
-      ~user_id:"direct-reader" ~emoji:"🚀" with
+      ~user_id:worker_actor ~emoji:"🚀" with
    | Ok _ -> ()
    | Error error -> fail (Board.show_board_error error));
   let _, recipient_reactions = get recipient
@@ -2111,19 +2191,22 @@ let test_direct_board_http_readership_and_cache () =
      |> List.for_all (fun row ->
           row |> member "target_id" |> to_string <> post_id
           || row |> member "reactions" |> to_list = []));
-  let request = Httpun.Request.create
-      ~headers:(Httpun.Headers.of_list ["authorization", "Bearer " ^ outsider;
-        "x-masc-agent", "direct-reader"])
-      `GET "/api/v1/board?voter=direct-reader" in
-  (match Server_auth.board_access_for_request ~base_path request with
-   | Ok (Masc_board_handlers.Board_access.Named {name; _}, Some actor) ->
-       check string "credential owns readership" "outside-reader" name;
-       check string "same observation owns reactions" name actor
-   | Ok (Masc_board_handlers.Board_access.Anonymous, _) | Ok (Masc_board_handlers.Board_access.Operator, _)
-   | Ok (Masc_board_handlers.Board_access.Named _, None)
-   | Ok (Masc_board_handlers.Board_access.Workspace_member _, _) ->
-     fail "worker was not a named credential reader"
-   | Error error -> fail (Masc_domain.masc_error_to_string error));
+  (* Forged identity headers and query parameters cannot override verified principal readership. *)
+  let _, forged_list =
+    get
+      ~extra_headers:[ "X-Masc-Agent", worker_actor ]
+      outsider
+      ("/api/v1/board?sort_by=recent&voter=" ^ worker_actor)
+  in
+  check (list string) "forged X-Masc-Agent cannot read another member's Direct post"
+    ["public older post"] (page_titles forged_list);
+  let forged_detail_status, _ =
+    get
+      ~extra_headers:[ "X-Masc-Agent", worker_actor ]
+      outsider
+      ("/api/v1/board/" ^ post_id)
+  in
+  check int "forged X-Masc-Agent cannot open Direct post detail" 404 forged_detail_status;
   Dashboard_cache.invalidate_all ()
 ;;
 

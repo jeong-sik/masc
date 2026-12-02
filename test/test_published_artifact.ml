@@ -680,119 +680,126 @@ let test_http_publication_errors () =
 (* Exercise the registered routes through Httpun so permission wrappers and
    anonymous sharing are tested together. *)
 let test_workspace_http_permissions () = with_base (fun base_path ->
-  let module Http = Masc.Http_server_eio in
-  Auth.save_auth_config base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = true };
-  let token role agent_name = match Auth.create_token base_path ~agent_name ~role with
-    | Ok (token, _) -> token
-    | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error) in
-  let worker = token Masc_domain.Worker "worker" and player = token Masc_domain.Player "player"
-  and admin = token Masc_domain.Admin "admin" in
-  let artifact, _ = publish ~base_path (request "workspace shared document") in
-  let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-  let router = Http.Router.create ()
-    |> Server_routes_http_routes_published_artifacts.add_routes in
-  let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
-    | Ok authority -> authority | Error `Malformed -> Alcotest.fail "invalid test request authority" in
-  let previous_state = Server_auth.For_testing.snapshot_server_state () in
-  let previous_startup = Masc.Server_startup_state.snapshot () in
-  Server_auth.publish_server_state state;
-  Fun.protect ~finally:(fun () ->
-    Server_auth.For_testing.restore_server_state previous_state;
-    Masc.Server_startup_state.For_testing.restore previous_startup) (fun () ->
-    (match Masc.Server_startup_state.mark_state_ready () with
-     | Ok () -> ()
-     | Error error -> Alcotest.fail (Masc.Server_startup_state.state_ready_error_to_string error));
-    Server_request_authority.with_current authority (fun () ->
-      let request ?(meth = "GET") ?(body = "") bearer path =
-        let output = Buffer.create 2048 in
-        let connection = Httpun.Server_connection.create (fun reqd ->
-          let request = Httpun.Reqd.request reqd in
-          let reqd = Masc.Http_reqd.of_httpun reqd in
-          Server_workspace_precondition.guard ~path:(Http.Request.path request) request reqd
-            ~admitted:(fun () -> Http.Router.dispatch router request reqd)) in
-        let authorization = match bearer with
-          | None -> "" | Some token -> "Authorization: Bearer " ^ token ^ "\r\n" in
-        let wire = Printf.sprintf "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: %d\r\n\r\n%s"
-          meth path authorization (String.length body) body in
-        let input = Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
-        ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
-        let rec drain () = match Httpun.Server_connection.next_write_operation connection with
-          | `Write iovecs ->
-            let n = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
-              Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-              total + iov.len) 0 iovecs in
-            Httpun.Server_connection.report_write_result connection (`Ok n); drain ()
-          | `Yield when Buffer.length output = 0 ->
-            let ready, resolve = Eio.Promise.create () in
-            Httpun.Server_connection.yield_writer connection (fun () -> Eio.Promise.resolve resolve ());
-            Eio.Promise.await ready; drain ()
-          | `Yield | `Close _ -> () in
-        drain ();
-        let response = Buffer.contents output in
-        match String.split_on_char ' ' response with
-        | _ :: status :: _ -> int_of_string status, response
-        | _ -> Alcotest.failf "invalid HTTP response: %S" response in
-      let status ?meth ?body bearer path = fst (request ?meth ?body bearer path) in
-      let check label expected actual = Alcotest.(check int) label expected actual in
-      let doc = "/api/v1/published-artifacts/" ^ artifact.id in
-      let list = "/api/v1/published-artifacts" in
-      List.iter (fun path ->
-        check "anonymous workspace listing requires a token" 401 (status None path);
-        check "Player cannot read workspace artifacts" 403 (status (Some player) path))
-        [list; "/api/v1/published-artifact-checks"];
-      List.iter (fun path ->
-        check "Worker cannot read private workspace artifacts" 403 (status (Some worker) path))
-        [list; "/api/v1/published-artifact-checks"; doc];
-      check "Admin reads artifact list" 200 (status (Some admin) list);
-      check "Admin reads checks" 200 (status (Some admin) "/api/v1/published-artifact-checks");
-      let admin_status, admin_response = request (Some admin) doc in
-      check "Admin reads workspace artifact" 200 admin_status;
-      Alcotest.(check bool) "workspace artifact is not cached" true
-        (String.lowercase_ascii admin_response |> String.split_on_char '\n'
-         |> List.exists (fun line -> String.trim line = "cache-control: private, no-store"));
-      check "private artifact is not anonymous" 401 (status None doc);
-      check "Player cannot read even an authenticated private document" 403 (status (Some player) doc);
-      let post ?(body = "{}") bearer path = status ~meth:"POST" ~body bearer path in
-      List.iter (fun path ->
-        check "Admin can reach workspace write parser" 400 (post (Some admin) path);
-        check "Worker cannot write workspace artifacts" 403 (post (Some worker) path);
-        check "Player cannot write workspace artifacts" 403 (post (Some player) path);
-        check "anonymous cannot write workspace artifacts" 401 (post None path))
-        [list];
-      List.iter (fun path ->
-        check "Worker cannot change admin-only artifact state" 403 (post (Some worker) path);
-        check "Admin reaches admin-only write parser" 400 (post (Some admin) path))
-        ["/api/v1/published-artifact-checks"; "/api/v1/published-artifact-shares"];
-      let served = match Server_workspace_precondition.served_workspace () with
-        | Some served -> served | None -> Alcotest.fail "test workspace not available" in
-      let operation = share_request artifact "000000000099" 0 true in
-      let share_body = Yojson.Safe.to_string (`Assoc ["id", `String artifact.id; "shared", `Bool true;
-        "operation_id", `String operation.operation_id; "expected_version", `Int operation.expected_version;
-        "expected_artifact_revision", `Int operation.expected_artifact_revision;
-        "expected_artifact_sha256", `String operation.expected_artifact_sha256;
-        "expected_workspace", `Assoc ["base_path", `String served.base_path; "masc_root", `String served.masc_root]]) in
-      let legacy = Yojson.Safe.to_string (`Assoc ["id", `String artifact.id; "shared", `Bool true]) in
-      check "unguarded sharing request is refused" 400 (post ~body:legacy (Some admin) "/api/v1/published-artifact-shares");
-      check "Admin enables external sharing" 200 (post ~body:share_body (Some admin) "/api/v1/published-artifact-shares");
-      check "same sharing operation can be reconciled" 200 (post ~body:share_body (Some admin) "/api/v1/published-artifact-shares");
-      check "explicitly shared document is anonymously readable" 200 (status None doc);
-      check "Player token does not bypass its permission even for a shared document" 403 (status (Some player) doc);
-      check "invalid token does not become an anonymous shared read" 401 (status (Some "invalid") doc);
-      Fs_compat.save_file (metadata_path base_path artifact.id) "{corrupt";
-      let diagnostic = match S.read ~base_path ~id:artifact.id ~revision:None with
-        | Error (S.Unavailable message) -> Yojson.Safe.to_string (`String message)
-        | Error _ | Ok _ -> Alcotest.fail "expected an unavailable metadata fixture" in
-      let anonymous_status, anonymous_body = request None doc in
-      let admin_status, admin_body = request (Some admin) doc in
-      check "anonymous shared read reports storage failure" 503 anonymous_status;
-      check "admin shared read reports storage failure" 503 admin_status;
-      Alcotest.(check bool) "anonymous reader receives the public message" true
-        (String_util.contains_substring anonymous_body "artifact store unavailable");
-      Alcotest.(check bool) "anonymous reader receives no storage diagnostic" false
-        (String_util.contains_substring anonymous_body diagnostic);
-      Alcotest.(check bool) "authorized admin receives the diagnostic" true
-        (String_util.contains_substring admin_body diagnostic))))
+  Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+    let module Http = Masc.Http_server_eio in
+    let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+    let service = Masc_test_rbac_fixture.service_headers fx.service_credential in
+    let admin_get = Masc_test_rbac_fixture.admin_headers fx in
+    let admin_post =
+      Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+    in
+    let invalid = [ "authorization", "Bearer invalid" ] in
+    let artifact, _ = publish ~base_path (request "workspace shared document") in
+    let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+    let router = Http.Router.create ()
+      |> Server_routes_http_routes_published_artifacts.add_routes in
+    let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+      | Ok authority -> authority | Error `Malformed -> Alcotest.fail "invalid test request authority" in
+    let previous_state = Server_auth.For_testing.snapshot_server_state () in
+    let previous_startup = Masc.Server_startup_state.snapshot () in
+    Server_auth.publish_server_state state;
+    Fun.protect ~finally:(fun () ->
+      Server_auth.For_testing.restore_server_state previous_state;
+      Masc.Server_startup_state.For_testing.restore previous_startup) (fun () ->
+      (match Masc.Server_startup_state.mark_state_ready () with
+       | Ok () -> ()
+       | Error error -> Alcotest.fail (Masc.Server_startup_state.state_ready_error_to_string error));
+      Server_request_authority.with_current authority (fun () ->
+        let request ?(meth = "GET") ?(body = "") headers path =
+          let output = Buffer.create 2048 in
+          let connection = Httpun.Server_connection.create (fun reqd ->
+            let request = Httpun.Reqd.request reqd in
+            let reqd = Masc.Http_reqd.of_httpun reqd in
+            Server_workspace_precondition.guard ~path:(Http.Request.path request) request reqd
+              ~admitted:(fun () -> Http.Router.dispatch router request reqd)) in
+          let extra_headers =
+            List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
+            |> String.concat ""
+          in
+          let wire = Printf.sprintf "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: %d\r\n\r\n%s"
+            meth path extra_headers (String.length body) body in
+          let input = Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
+          ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+          let rec drain () = match Httpun.Server_connection.next_write_operation connection with
+            | `Write iovecs ->
+              let n = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+                Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+                total + iov.len) 0 iovecs in
+              Httpun.Server_connection.report_write_result connection (`Ok n); drain ()
+            | `Yield when Buffer.length output = 0 ->
+              let ready, resolve = Eio.Promise.create () in
+              Httpun.Server_connection.yield_writer connection (fun () -> Eio.Promise.resolve resolve ());
+              Eio.Promise.await ready; drain ()
+            | `Yield | `Close _ -> () in
+          drain ();
+          let response = Buffer.contents output in
+          match String.split_on_char ' ' response with
+          | _ :: status :: _ -> int_of_string status, response
+          | _ -> Alcotest.failf "invalid HTTP response: %S" response in
+        let status ?meth ?body headers path = fst (request ?meth ?body headers path) in
+        let check label expected actual = Alcotest.(check int) label expected actual in
+        let doc = "/api/v1/published-artifacts/" ^ artifact.id in
+        let list = "/api/v1/published-artifacts" in
+        List.iter (fun path ->
+          check "anonymous workspace listing requires a credential" 401 (status [] path);
+          check "Player cannot read workspace artifacts" 403 (status player path))
+          [list; "/api/v1/published-artifact-checks"];
+        check "Service cannot read member artifact list" 403 (status service list);
+        check "Worker reads member artifact list" 200 (status worker list);
+        check "Worker reads private workspace artifact" 200 (status worker doc);
+        check "Service cannot read private workspace artifact" 403 (status service doc);
+        check "Worker cannot read admin checks" 403 (status worker "/api/v1/published-artifact-checks");
+        check "Admin reads artifact list" 200 (status admin_get list);
+        check "Admin reads checks" 200 (status admin_get "/api/v1/published-artifact-checks");
+        let admin_status, admin_response = request admin_get doc in
+        check "Admin reads workspace artifact" 200 admin_status;
+        Alcotest.(check bool) "workspace artifact is not cached" true
+          (String.lowercase_ascii admin_response |> String.split_on_char '\n'
+           |> List.exists (fun line -> String.trim line = "cache-control: private, no-store"));
+        check "private artifact is not anonymous" 401 (status [] doc);
+        check "Player cannot read even an authenticated private document" 403 (status player doc);
+        let post ?(body = "{}") headers path = status ~meth:"POST" ~body headers path in
+        List.iter (fun path ->
+          check "Admin can reach workspace write parser" 400 (post admin_post path);
+          check "Worker cannot write workspace artifacts" 403 (post worker path);
+          check "Player cannot write workspace artifacts" 403 (post player path);
+          check "anonymous cannot write workspace artifacts" 401 (post [] path))
+          [list];
+        List.iter (fun path ->
+          check "Worker cannot change admin-only artifact state" 403 (post worker path);
+          check "Admin reaches admin-only write parser" 400 (post admin_post path))
+          ["/api/v1/published-artifact-checks"; "/api/v1/published-artifact-shares"];
+        let served = match Server_workspace_precondition.served_workspace () with
+          | Some served -> served | None -> Alcotest.fail "test workspace not available" in
+        let operation = share_request artifact "000000000099" 0 true in
+        let share_body = Yojson.Safe.to_string (`Assoc ["id", `String artifact.id; "shared", `Bool true;
+          "operation_id", `String operation.operation_id; "expected_version", `Int operation.expected_version;
+          "expected_artifact_revision", `Int operation.expected_artifact_revision;
+          "expected_artifact_sha256", `String operation.expected_artifact_sha256;
+          "expected_workspace", `Assoc ["base_path", `String served.base_path; "masc_root", `String served.masc_root]]) in
+        let legacy = Yojson.Safe.to_string (`Assoc ["id", `String artifact.id; "shared", `Bool true]) in
+        check "unguarded sharing request is refused" 400 (post ~body:legacy admin_post "/api/v1/published-artifact-shares");
+        check "Admin enables external sharing" 200 (post ~body:share_body admin_post "/api/v1/published-artifact-shares");
+        check "same sharing operation can be reconciled" 200 (post ~body:share_body admin_post "/api/v1/published-artifact-shares");
+        check "explicitly shared document is anonymously readable" 200 (status [] doc);
+        check "Player token does not bypass its permission even for a shared document" 403 (status player doc);
+        check "Service token cannot read shared document as member" 403 (status service doc);
+        check "invalid token does not become an anonymous shared read" 401 (status invalid doc);
+        Fs_compat.save_file (metadata_path base_path artifact.id) "{corrupt";
+        let diagnostic = match S.read ~base_path ~id:artifact.id ~revision:None with
+          | Error (S.Unavailable message) -> Yojson.Safe.to_string (`String message)
+          | Error _ | Ok _ -> Alcotest.fail "expected an unavailable metadata fixture" in
+        let anonymous_status, anonymous_body = request [] doc in
+        let admin_status, admin_body = request admin_get doc in
+        check "anonymous shared read reports storage failure" 503 anonymous_status;
+        check "admin shared read reports storage failure" 503 admin_status;
+        Alcotest.(check bool) "anonymous reader receives the public message" true
+          (String_util.contains_substring anonymous_body "artifact store unavailable");
+        Alcotest.(check bool) "anonymous reader receives no storage diagnostic" false
+          (String_util.contains_substring anonymous_body diagnostic);
+        Alcotest.(check bool) "authorized admin receives the diagnostic" true
+          (String_util.contains_substring admin_body diagnostic)))))
 
 let test_publication_and_sharing_notify () = with_base (fun base_path ->
   with_publication_changes (fun changes ->

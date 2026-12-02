@@ -64,28 +64,20 @@ let test_artifact_bytes_require_operator_auth () =
     true
     (Masc_domain.has_permission Masc_domain.Admin A.artifact_read_permission)
 
-let create_token_exn base_path ~agent_name ~role =
-  match Auth.create_token base_path ~agent_name ~role with
-  | Ok (raw_token, _) -> raw_token
-  | Error error ->
-    Alcotest.fail
-      ("create_token failed: " ^ Masc_domain.masc_error_to_string error)
-;;
-
-let http_request ~path ?token ?origin () =
-  let headers = [ "host", "localhost"; "content-length", "0" ] in
-  let headers =
-    match origin with
-    | None -> headers
-    | Some value -> ("origin", value) :: headers
+let http_request ~path ?(headers = []) ?origin () =
+  let has_origin =
+    List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) "origin") headers
   in
-  let headers =
-    match token with
-    | None -> headers
-    | Some value -> ("authorization", "Bearer " ^ value) :: headers
+  let origin_hdr =
+    match origin with
+    | Some value when not has_origin -> [ "origin", value ]
+    | Some _ | None -> []
+  in
+  let all_headers =
+    headers @ origin_hdr @ [ "host", "localhost"; "content-length", "0" ]
   in
   Httpun.Request.create
-    ~headers:(Httpun.Headers.of_list headers)
+    ~headers:(Httpun.Headers.of_list all_headers)
     `GET
     path
 ;;
@@ -99,65 +91,64 @@ let request_trust_policy =
 ;;
 
 let dispatch router request =
-  Eio_main.run (fun _env ->
-    let response_buf = Buffer.create 1024 in
-    let conn =
-      Httpun.Server_connection.create (fun reqd ->
-        let request = Httpun.Reqd.request reqd in
-        let reqd = Masc.Http_reqd.of_httpun reqd in
-        match Server_request_authority.classify_http1_request
-          ~trust_policy:request_trust_policy request with
-        | Server_request_authority.Single authority ->
-          Server_request_authority.with_current authority (fun () ->
-            Http.Router.dispatch router request reqd)
-        | Server_request_authority.Missing
-        | Server_request_authority.Multiple
-        | Server_request_authority.Malformed
-        | Server_request_authority.Untrusted ->
-          Alcotest.fail "test request must have an admitted authority")
-    in
-    let request_head =
-      Printf.sprintf
-        "%s %s HTTP/1.1\r\n%s"
-        (Httpun.Method.to_string request.Httpun.Request.meth)
-        request.Httpun.Request.target
-        (Httpun.Headers.to_string request.Httpun.Request.headers)
-    in
-    let bytes =
-      Bigstringaf.of_string ~off:0 ~len:(String.length request_head) request_head
-    in
-    let rec feed off =
-      let remaining = Bigstringaf.length bytes - off in
-      if remaining > 0
-      then (
-        let consumed =
-          Httpun.Server_connection.read conn bytes ~off ~len:remaining
-        in
-        if consumed <= 0 then Alcotest.fail "httpun test feed made no progress";
-        feed (off + consumed))
-    in
-    feed 0;
-    let rec flush () =
-      match Httpun.Server_connection.next_write_operation conn with
-      | `Write iovecs ->
-        List.iter
-          (fun (iov : Bigstringaf.t Httpun.IOVec.t) ->
-             Buffer.add_string
-               response_buf
-               (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len))
-          iovecs;
-        let written =
-          List.fold_left
-            (fun total (iov : Bigstringaf.t Httpun.IOVec.t) -> total + iov.len)
-            0
-            iovecs
-        in
-        Httpun.Server_connection.report_write_result conn (`Ok written);
-        flush ()
-      | `Yield | `Close _ -> ()
-    in
-    flush ();
-    Buffer.contents response_buf)
+  let response_buf = Buffer.create 1024 in
+  let conn =
+    Httpun.Server_connection.create (fun reqd ->
+      let request = Httpun.Reqd.request reqd in
+      let reqd = Masc.Http_reqd.of_httpun reqd in
+      match Server_request_authority.classify_http1_request
+        ~trust_policy:request_trust_policy request with
+      | Server_request_authority.Single authority ->
+        Server_request_authority.with_current authority (fun () ->
+          Http.Router.dispatch router request reqd)
+      | Server_request_authority.Missing
+      | Server_request_authority.Multiple
+      | Server_request_authority.Malformed
+      | Server_request_authority.Untrusted ->
+        Alcotest.fail "test request must have an admitted authority")
+  in
+  let request_head =
+    Printf.sprintf
+      "%s %s HTTP/1.1\r\n%s"
+      (Httpun.Method.to_string request.Httpun.Request.meth)
+      request.Httpun.Request.target
+      (Httpun.Headers.to_string request.Httpun.Request.headers)
+  in
+  let bytes =
+    Bigstringaf.of_string ~off:0 ~len:(String.length request_head) request_head
+  in
+  let rec feed off =
+    let remaining = Bigstringaf.length bytes - off in
+    if remaining > 0
+    then (
+      let consumed =
+        Httpun.Server_connection.read conn bytes ~off ~len:remaining
+      in
+      if consumed <= 0 then Alcotest.fail "httpun test feed made no progress";
+      feed (off + consumed))
+  in
+  feed 0;
+  let rec flush () =
+    match Httpun.Server_connection.next_write_operation conn with
+    | `Write iovecs ->
+      List.iter
+        (fun (iov : Bigstringaf.t Httpun.IOVec.t) ->
+           Buffer.add_string
+             response_buf
+             (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len))
+        iovecs;
+      let written =
+        List.fold_left
+          (fun total (iov : Bigstringaf.t Httpun.IOVec.t) -> total + iov.len)
+          0
+          iovecs
+      in
+      Httpun.Server_connection.report_write_result conn (`Ok written);
+      flush ()
+    | `Yield | `Close _ -> ()
+  in
+  flush ();
+  Buffer.contents response_buf
 ;;
 
 let status_of_response response =
@@ -191,227 +182,219 @@ let check_workspace_receipt expected response =
 
 let test_artifact_route_enforces_admin_token () =
   with_temp_base_path (fun base_path ->
-    let auth_config =
-      { Masc_domain.default_auth_config with enabled = true; require_token = true }
-    in
-    Auth.save_auth_config base_path auth_config;
-    let worker =
-      create_token_exn
-        base_path
-        ~agent_name:"artifact-worker"
-        ~role:Masc_domain.Worker
-    in
-    let admin =
-      create_token_exn
-        base_path
-        ~agent_name:"artifact-admin"
-        ~role:Masc_domain.Admin
-    in
-    let store = B.create ~base_path in
-    let payload = "operator-only exact artifact bytes" in
-    let sha256 =
-      match B.put store ~bytes:payload ~mime:"text/plain" with
-      | O.Stored { sha256; _ } -> sha256
-    in
-    let saved_state = Server_auth.For_testing.snapshot_server_state () in
-    Fun.protect
-      ~finally:(fun () -> Server_auth.For_testing.restore_server_state @@ saved_state)
-      (fun () ->
-         let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-         Server_auth.For_testing.restore_server_state (Some state);
-         let router = A.add_routes (Http.Router.create ()) in
-         let path = "/api/v1/artifacts/" ^ sha256 in
-         let anonymous = dispatch router (http_request ~path ()) in
-         let worker_response =
-           dispatch router (http_request ~path ~token:worker ())
-         in
-         let admin_response =
-           dispatch router (http_request ~path ~token:admin ())
-         in
-         Alcotest.(check int) "anonymous denied" 401 (status_of_response anonymous);
-         Alcotest.(check int) "Worker denied" 403 (status_of_response worker_response);
-         Alcotest.(check int) "Admin allowed" 200 (status_of_response admin_response);
-         Alcotest.(check bool)
-           "Admin receives exact bytes"
-           true
-           (Astring.String.is_infix ~affix:payload admin_response);
-         let binary = "\000\255board\128attachment" in
-         let binary_sha =
-           match B.put store ~bytes:binary ~mime:"application/octet-stream" with
-           | O.Stored { sha256; _ } -> sha256
-         in
-         let raw_path = "/api/v1/artifact-bytes/" ^ binary_sha in
-         let anonymous_raw = dispatch router (http_request ~path:raw_path ()) in
-         let worker_raw = dispatch router (http_request ~path:raw_path ~token:worker ()) in
-         let admin_raw = dispatch router (http_request ~path:raw_path ~token:admin ()) in
-         Alcotest.(check int) "raw anonymous denied" 401 (status_of_response anonymous_raw);
-         Alcotest.(check int) "raw Worker denied" 403 (status_of_response worker_raw);
-         Alcotest.(check int) "raw Admin allowed" 200 (status_of_response admin_raw);
-         Alcotest.(check bool) "raw response keeps binary bytes" true
-           (Astring.String.is_infix ~affix:binary admin_raw);
-         Alcotest.(check bool) "raw response is a download" true
-           (Astring.String.is_infix ~affix:"application/octet-stream" admin_raw);
-         check_workspace_receipt [] admin_raw;
-         let encode = Uri.pct_encode ~component:`Query_value in
-         let base = Unix.realpath base_path in
-         let root = Unix.realpath
-           (Masc.Workspace.masc_dir (Masc.Mcp_server.workspace_config state)) in
-         let bound_path = raw_path ^ "?expected_base_path=" ^ encode base
-           ^ "&expected_masc_root=" ^ encode root in
-         let matched = dispatch router (http_request ~path:bound_path ~token:admin ()) in
-         Alcotest.(check int) "matched raw read succeeds" 200 (status_of_response matched);
-         check_workspace_receipt ["matched-v1"] matched;
-         let headers, body = headers_and_body matched in
-         Alcotest.(check string) "matched read preserves the entire binary body" binary body;
-         List.iter (fun (name, value) ->
-           Alcotest.(check (option string)) name (Some value)
-             (Httpun.Headers.get headers name))
-           [ "content-type", "application/octet-stream"
-           ; "content-length", string_of_int (String.length binary)
-           ; "cache-control", "no-store"
-           ; "x-content-type-options", "nosniff"
-           ; "content-disposition", "attachment; filename=artifact-" ^ binary_sha ^ ".bin"
-           ];
-         List.iter (fun (token, expected_status) ->
-           let refused = dispatch router (http_request ~path:bound_path ?token ()) in
-           Alcotest.(check int) "bound read still requires Admin" expected_status
-             (status_of_response refused);
-           check_workspace_receipt [] refused)
-           [ None, 401; Some worker, 403 ];
-         List.iter (fun (query, expected_status) ->
-           let response = dispatch router
-             (http_request ~path:(raw_path ^ "?" ^ query) ~token:admin ()) in
-           Alcotest.(check int) "invalid workspace cannot read bytes" expected_status
-             (status_of_response response);
-           check_workspace_receipt [] response;
-           let _, body = headers_and_body response in
-           Alcotest.(check bool) "refusal excludes artifact body" false
-             (Astring.String.is_infix ~affix:binary body))
-           [ "expected_base_path=" ^ encode (base ^ "-foreign")
-               ^ "&expected_masc_root=" ^ encode root, 409
-           ; "expected_base_path=" ^ encode base, 400
-           ; "expected_base_path=" ^ encode base
-               ^ "&expected_masc_root=" ^ encode root
-               ^ "&expected_masc_root=" ^ encode root, 400
-           ];
-         let unbound_again = dispatch router (http_request ~path:raw_path ~token:admin ()) in
-         Alcotest.(check int) "later unbound read succeeds" 200 (status_of_response unbound_again);
-         check_workspace_receipt [] unbound_again;
-         let source = Filename.concat base_path "oversized.bin" in
-         let fd = Unix.openfile source [ Unix.O_CREAT; Unix.O_WRONLY ] 0o600 in
-         Fun.protect
-           ~finally:(fun () -> Unix.close fd)
-           (fun () -> Unix.ftruncate fd (A.maximum_artifact_response_bytes + 1));
-         let oversized : O.artifact_ref =
-           B.put_file_durable store ~path:source ~mime:"application/octet-stream"
-         in
-         let oversized_path = "/api/v1/artifact-bytes/" ^ oversized.sha256 in
-         let oversized_response =
-           dispatch router (http_request ~path:oversized_path ~token:admin ())
-         in
-         Alcotest.(check int) "oversized raw artifact refused" 413
-           (status_of_response oversized_response);
-         Alcotest.(check bool) "response states the byte limit" true
-           (Astring.String.is_infix ~affix:"maximum_bytes" oversized_response)))
+    Eio_main.run (fun _env ->
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+        let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+        let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+        let admin = Masc_test_rbac_fixture.admin_headers fx in
+        let store = B.create ~base_path in
+        let payload = "operator-only exact artifact bytes" in
+        let sha256 =
+          match B.put store ~bytes:payload ~mime:"text/plain" with
+          | O.Stored { sha256; _ } -> sha256
+        in
+        let saved_state = Server_auth.For_testing.snapshot_server_state () in
+        Fun.protect
+          ~finally:(fun () -> Server_auth.For_testing.restore_server_state @@ saved_state)
+          (fun () ->
+             let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+             Server_auth.For_testing.restore_server_state (Some state);
+             let router = A.add_routes (Http.Router.create ()) in
+             let path = "/api/v1/artifacts/" ^ sha256 in
+             let anonymous = dispatch router (http_request ~path ()) in
+             let worker_response =
+               dispatch router (http_request ~path ~headers:worker ())
+             in
+             let admin_pat_response =
+               dispatch router (http_request ~path ~headers:admin_pat ())
+             in
+             let admin_response =
+               dispatch router (http_request ~path ~headers:admin ())
+             in
+             Alcotest.(check int) "anonymous denied" 401 (status_of_response anonymous);
+             Alcotest.(check int) "Worker denied" 403 (status_of_response worker_response);
+             Alcotest.(check int) "Admin PAT denied CanAdmin" 403 (status_of_response admin_pat_response);
+             Alcotest.(check int) "Admin session allowed" 200 (status_of_response admin_response);
+             Alcotest.(check bool)
+               "Admin receives exact bytes"
+               true
+               (Astring.String.is_infix ~affix:payload admin_response);
+             let binary = "\000\255board\128attachment" in
+             let binary_sha =
+               match B.put store ~bytes:binary ~mime:"application/octet-stream" with
+               | O.Stored { sha256; _ } -> sha256
+             in
+             let raw_path = "/api/v1/artifact-bytes/" ^ binary_sha in
+             let anonymous_raw = dispatch router (http_request ~path:raw_path ()) in
+             let worker_raw = dispatch router (http_request ~path:raw_path ~headers:worker ()) in
+             let admin_raw = dispatch router (http_request ~path:raw_path ~headers:admin ()) in
+             Alcotest.(check int) "raw anonymous denied" 401 (status_of_response anonymous_raw);
+             Alcotest.(check int) "raw Worker denied" 403 (status_of_response worker_raw);
+             Alcotest.(check int) "raw Admin allowed" 200 (status_of_response admin_raw);
+             Alcotest.(check bool) "raw response keeps binary bytes" true
+               (Astring.String.is_infix ~affix:binary admin_raw);
+             Alcotest.(check bool) "raw response is a download" true
+               (Astring.String.is_infix ~affix:"application/octet-stream" admin_raw);
+             check_workspace_receipt [] admin_raw;
+             let encode = Uri.pct_encode ~component:`Query_value in
+             let base = Unix.realpath base_path in
+             let root = Unix.realpath
+               (Masc.Workspace.masc_dir (Masc.Mcp_server.workspace_config state)) in
+             let bound_path = raw_path ^ "?expected_base_path=" ^ encode base
+               ^ "&expected_masc_root=" ^ encode root in
+             let matched = dispatch router (http_request ~path:bound_path ~headers:admin ()) in
+             Alcotest.(check int) "matched raw read succeeds" 200 (status_of_response matched);
+             check_workspace_receipt ["matched-v1"] matched;
+             let headers, body = headers_and_body matched in
+             Alcotest.(check string) "matched read preserves the entire binary body" binary body;
+             List.iter (fun (name, value) ->
+               Alcotest.(check (option string)) name (Some value)
+                 (Httpun.Headers.get headers name))
+               [ "content-type", "application/octet-stream"
+               ; "content-length", string_of_int (String.length binary)
+               ; "cache-control", "no-store"
+               ; "x-content-type-options", "nosniff"
+               ; "content-disposition", "attachment; filename=artifact-" ^ binary_sha ^ ".bin"
+               ];
+             List.iter (fun (headers, expected_status) ->
+               let refused = dispatch router (http_request ~path:bound_path ~headers ()) in
+               Alcotest.(check int) "bound read still requires Admin" expected_status
+                 (status_of_response refused);
+               check_workspace_receipt [] refused)
+               [ [], 401; worker, 403 ];
+             List.iter (fun (query, expected_status) ->
+               let response = dispatch router
+                 (http_request ~path:(raw_path ^ "?" ^ query) ~headers:admin ()) in
+               Alcotest.(check int) "invalid workspace cannot read bytes" expected_status
+                 (status_of_response response);
+               check_workspace_receipt [] response;
+               let _, body = headers_and_body response in
+               Alcotest.(check bool) "refusal excludes artifact body" false
+                 (Astring.String.is_infix ~affix:binary body))
+               [ "expected_base_path=" ^ encode (base ^ "-foreign")
+                   ^ "&expected_masc_root=" ^ encode root, 409
+               ; "expected_base_path=" ^ encode base, 400
+               ; "expected_base_path=" ^ encode base
+                   ^ "&expected_masc_root=" ^ encode root
+                   ^ "&expected_masc_root=" ^ encode root, 400
+               ];
+             let unbound_again = dispatch router (http_request ~path:raw_path ~headers:admin ()) in
+             Alcotest.(check int) "later unbound read succeeds" 200 (status_of_response unbound_again);
+             check_workspace_receipt [] unbound_again;
+             let source = Filename.concat base_path "oversized.bin" in
+             let fd = Unix.openfile source [ Unix.O_CREAT; Unix.O_WRONLY ] 0o600 in
+             Fun.protect
+               ~finally:(fun () -> Unix.close fd)
+               (fun () -> Unix.ftruncate fd (A.maximum_artifact_response_bytes + 1));
+             let oversized : O.artifact_ref =
+               B.put_file_durable store ~path:source ~mime:"application/octet-stream"
+             in
+             let oversized_path = "/api/v1/artifact-bytes/" ^ oversized.sha256 in
+             let oversized_response =
+               dispatch router (http_request ~path:oversized_path ~headers:admin ())
+             in
+             Alcotest.(check int) "oversized raw artifact refused" 413
+               (status_of_response oversized_response);
+             Alcotest.(check bool) "response states the byte limit" true
+               (Astring.String.is_infix ~affix:"maximum_bytes" oversized_response)))))
 ;;
 
 let test_generated_audio_workspace_receipt () =
   with_temp_base_path (fun base_path ->
-    Auth.save_auth_config base_path
-      {Masc_domain.default_auth_config with enabled=true; require_token=true};
-    let token = create_token_exn base_path ~agent_name:"audio-reader" ~role:Masc_domain.Admin in
-    let saved = Server_auth.For_testing.snapshot_server_state () in
-    Fun.protect
-      ~finally:(fun () -> Server_auth.For_testing.restore_server_state saved)
-      (fun () ->
-        let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-        Server_auth.For_testing.restore_server_state (Some state);
-        let payload = "RIFF\000\255audio\128bytes" in
-        let path = match Masc.Keeper_chat_media_store.persist_result
-          ~base_dir:base_path ~media_type:"audio/wav" ~data:payload with
-          | Ok (_, path) -> path | Error detail -> Alcotest.fail detail in
-        let router = Server_routes_http_routes_voice.add_routes (Http.Router.create ()) in
-        let encode = Uri.pct_encode ~component:`Query_value in
-        let base = Unix.realpath base_path in
-        let root = Unix.realpath (Masc.Workspace.masc_dir (Masc.Mcp_server.workspace_config state)) in
-        let query base = "?expected_base_path=" ^ encode base
-          ^ "&expected_masc_root=" ^ encode root in
-        let matched = dispatch router (http_request ~path:(path ^ query base) ~token ()) in
-        Alcotest.(check int) "original workspace reads generated audio" 200 (status_of_response matched);
-        check_workspace_receipt ["matched-v1"] matched;
-        let headers, body = headers_and_body matched in
-        Alcotest.(check string) "audio bytes are unchanged" payload body;
-        Alcotest.(check (option string)) "audio MIME" (Some "audio/wav")
-          (Httpun.Headers.get headers "content-type");
-        let refused = dispatch router
-          (http_request ~path:(path ^ query (base ^ "-other")) ~token ()) in
-        Alcotest.(check int) "different workspace cannot supply playback bytes" 409
-          (status_of_response refused);
-        check_workspace_receipt [] refused;
-        let unbound = dispatch router (http_request ~path ~token ()) in
-        check_workspace_receipt [] unbound;
-        let _, original = headers_and_body unbound in
-        Alcotest.(check string) "receipt is scoped to the bound request" payload original))
+    Eio_main.run (fun _env ->
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+        let headers = Masc_test_rbac_fixture.admin_headers fx in
+        let saved = Server_auth.For_testing.snapshot_server_state () in
+        Fun.protect
+          ~finally:(fun () -> Server_auth.For_testing.restore_server_state saved)
+          (fun () ->
+            let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+            Server_auth.For_testing.restore_server_state (Some state);
+            let payload = "RIFF\000\255audio\128bytes" in
+            let path = match Masc.Keeper_chat_media_store.persist_result
+              ~base_dir:base_path ~media_type:"audio/wav" ~data:payload with
+              | Ok (_, path) -> path | Error detail -> Alcotest.fail detail in
+            let router = Server_routes_http_routes_voice.add_routes (Http.Router.create ()) in
+            let encode = Uri.pct_encode ~component:`Query_value in
+            let base = Unix.realpath base_path in
+            let root = Unix.realpath (Masc.Workspace.masc_dir (Masc.Mcp_server.workspace_config state)) in
+            let query base = "?expected_base_path=" ^ encode base
+              ^ "&expected_masc_root=" ^ encode root in
+            let matched = dispatch router (http_request ~path:(path ^ query base) ~headers ()) in
+            Alcotest.(check int) "original workspace reads generated audio" 200 (status_of_response matched);
+            check_workspace_receipt ["matched-v1"] matched;
+            let resp_headers, body = headers_and_body matched in
+            Alcotest.(check string) "audio bytes are unchanged" payload body;
+            Alcotest.(check (option string)) "audio MIME" (Some "audio/wav")
+              (Httpun.Headers.get resp_headers "content-type");
+            let refused = dispatch router
+              (http_request ~path:(path ^ query (base ^ "-other")) ~headers ()) in
+            Alcotest.(check int) "different workspace cannot supply playback bytes" 409
+              (status_of_response refused);
+            check_workspace_receipt [] refused;
+            let unbound = dispatch router (http_request ~path ~headers ()) in
+            check_workspace_receipt [] unbound;
+            let _, original = headers_and_body unbound in
+            Alcotest.(check string) "receipt is scoped to the bound request" payload original))))
 ;;
 
 let test_generated_media_cors_and_read_authority () =
   with_temp_base_path (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let token =
-      create_token_exn base_path ~agent_name:"media-reader" ~role:Masc_domain.Worker
-    in
-    let saved = Server_auth.For_testing.snapshot_server_state () in
-    Fun.protect
-      ~finally:(fun () -> Server_auth.For_testing.restore_server_state saved)
-      (fun () ->
-        let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-        Server_auth.For_testing.restore_server_state (Some state);
-        let payload = "RIFF\000\255media\128bytes" in
-        let path =
-          match Masc.Keeper_chat_media_store.persist_result
-            ~base_dir:base_path ~media_type:"audio/wav" ~data:payload with
-          | Ok (_, path) -> path
-          | Error detail -> Alcotest.fail detail
-        in
-        let router = Server_routes_http_routes_voice.add_routes (Http.Router.create ()) in
-        List.iter (fun (origin, expected_origin) ->
-          let response = dispatch router (http_request ~path ~token ?origin ()) in
-          Alcotest.(check int) "authenticated reader receives media" 200
-            (status_of_response response);
-          let headers, body = headers_and_body response in
-          Alcotest.(check string) "the complete media body is preserved" payload body;
-          Alcotest.(check (option string)) "only an admitted Origin is reflected"
-            expected_origin (Httpun.Headers.get headers "access-control-allow-origin");
-          Alcotest.(check (option string)) "credentials follow Origin admission"
-            (Option.map (fun _ -> "true") expected_origin)
-            (Httpun.Headers.get headers "access-control-allow-credentials");
-          Alcotest.(check (option string)) "responses vary by Origin" (Some "Origin")
-            (Httpun.Headers.get headers "vary");
-          Alcotest.(check (option string)) "the media MIME type is preserved"
-            (Some "audio/wav") (Httpun.Headers.get headers "content-type");
-          Alcotest.(check (option string)) "the media length is preserved"
-            (Some (string_of_int (String.length payload)))
-            (Httpun.Headers.get headers "content-length"))
-          [ Some "http://localhost", Some "http://localhost"
-          ; Some "https://foreign.example", None
-          ; Some "not a serialized origin", None
-          ; None, None
-          ];
-        (* An origin that may not make this request is refused before the
-           credential is read, so it answers 403 and not 401. The 401 below is
-           the allowed origin's answer: the locator alone still grants no read
-           authority. Either way no media byte leaves. *)
-        List.iter (fun (origin, expected_status) ->
-          let response = dispatch router (http_request ~path ?origin ()) in
-          Alcotest.(check int) "a content locator alone grants no read authority"
-            expected_status (status_of_response response);
-          let _, body = headers_and_body response in
-          Alcotest.(check bool) "unauthenticated response excludes media" false
-            (Astring.String.is_infix ~affix:payload body))
-          [ Some "http://localhost", 401
-          ; Some "https://foreign.example", 403
-          ]))
+    Eio_main.run (fun _env ->
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+        let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+        let worker_session = Masc_test_rbac_fixture.worker_headers fx in
+        let saved = Server_auth.For_testing.snapshot_server_state () in
+        Fun.protect
+          ~finally:(fun () -> Server_auth.For_testing.restore_server_state saved)
+          (fun () ->
+            let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+            Server_auth.For_testing.restore_server_state (Some state);
+            let payload = "RIFF\000\255media\128bytes" in
+            let path =
+              match Masc.Keeper_chat_media_store.persist_result
+                ~base_dir:base_path ~media_type:"audio/wav" ~data:payload with
+              | Ok (_, path) -> path
+              | Error detail -> Alcotest.fail detail
+            in
+            let router = Server_routes_http_routes_voice.add_routes (Http.Router.create ()) in
+            List.iter (fun (origin, expected_origin) ->
+              let response = dispatch router (http_request ~path ~headers:worker ?origin ()) in
+              Alcotest.(check int) "authenticated reader receives media" 200
+                (status_of_response response);
+              let headers, body = headers_and_body response in
+              Alcotest.(check string) "the complete media body is preserved" payload body;
+              Alcotest.(check (option string)) "only an admitted Origin is reflected"
+                expected_origin (Httpun.Headers.get headers "access-control-allow-origin");
+              Alcotest.(check (option string)) "credentials follow Origin admission"
+                (Option.map (fun _ -> "true") expected_origin)
+                (Httpun.Headers.get headers "access-control-allow-credentials");
+              Alcotest.(check (option string)) "responses vary by Origin" (Some "Origin")
+                (Httpun.Headers.get headers "vary");
+              Alcotest.(check (option string)) "the media MIME type is preserved"
+                (Some "audio/wav") (Httpun.Headers.get headers "content-type");
+              Alcotest.(check (option string)) "the media length is preserved"
+                (Some (string_of_int (String.length payload)))
+                (Httpun.Headers.get headers "content-length"))
+              [ Some "http://localhost", Some "http://localhost"
+              ; Some "https://foreign.example", None
+              ; Some "not a serialized origin", None
+              ; None, None
+              ];
+            (* Unauthenticated requests answer 401 regardless of Origin, while a
+               browser session from a foreign Origin is refused with 403. Either
+               way no media byte leaves. *)
+            List.iter (fun (headers, origin, expected_status) ->
+              let response = dispatch router (http_request ~path ~headers ?origin ()) in
+              Alcotest.(check int) "unauthenticated or cross-origin session refused"
+                expected_status (status_of_response response);
+              let _, body = headers_and_body response in
+              Alcotest.(check bool) "refused response excludes media" false
+                (Astring.String.is_infix ~affix:payload body))
+              [ [], Some "http://localhost", 401
+              ; [], Some "https://foreign.example", 401
+              ; worker_session, Some "https://foreign.example", 403
+              ]))))
 ;;
 
 (* --- blob_response shape --- *)

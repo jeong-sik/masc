@@ -666,7 +666,7 @@ let test_route_delivers_open_stream_and_releases_on_disconnect () =
   Unix.mkdir (Filename.concat base ".masc") 0o700;
   let base = Unix.realpath base in
   let root = Unix.realpath (Filename.concat base ".masc") in
-  let env_keys = [ "MASC_HTTP_AUTH_STRICT"; "MASC_HOST"; "MASC_HTTP_BASE_URL"; "MASC_BASE_PATH" ] in
+  let env_keys = [ "MASC_HOST"; "MASC_HTTP_BASE_URL"; "MASC_BASE_PATH" ] in
   let previous_env = List.map (fun name -> name, Sys.getenv_opt name) env_keys in
   let restore_env (name, value) =
     match value with Some value -> Unix.putenv name value | None -> Unix.unsetenv name
@@ -678,7 +678,6 @@ let test_route_delivers_open_stream_and_releases_on_disconnect () =
       List.iter restore_env previous_env;
       Masc_test_deps.cleanup_test_workspace base)
     (fun () ->
-      Unix.putenv "MASC_HTTP_AUTH_STRICT" "false";
       Unix.putenv "MASC_HOST" "127.0.0.1";
       Unix.unsetenv "MASC_HTTP_BASE_URL";
       Server_auth.publish_server_state
@@ -688,6 +687,12 @@ let test_route_delivers_open_stream_and_releases_on_disconnect () =
        | Ok () -> ()
        | Error error -> fail (Masc.Server_startup_state.state_ready_error_to_string error));
       Eio_main.run (fun env ->
+        Masc_test_rbac_fixture.with_fixture ~base_path:base ~operator_keepers:[ "alpha" ] (fun fx ->
+        let admin = Masc_test_rbac_fixture.admin_headers fx in
+        let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+        let format_headers headers =
+          String.concat "" (List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers)
+        in
         Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5.0 (fun () ->
           Eio.Switch.run (fun sw ->
             let routes = Server_routes_http_routes_dashboard.add_routes
@@ -701,7 +706,11 @@ let test_route_delivers_open_stream_and_releases_on_disconnect () =
             EO.inject_for_testing ~keeper_name:"alpha" ~task_id:"first"
               ~stdout:"before subscription\n" ~stderr:"" ~status:status_ok ();
             let connection = Httpun.Server_connection.create dispatch in
-            let request = "GET /api/v1/dashboard/execute-output/alpha HTTP/1.1\r\nHost: localhost\r\n\r\n" in
+            let request =
+              Printf.sprintf
+                "GET /api/v1/dashboard/execute-output/alpha HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%s\r\n"
+                (format_headers admin)
+            in
             let input = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
             ignore (Httpun.Server_connection.read connection input ~off:0 ~len:(Bigstringaf.length input));
             let received = Buffer.create 1024 in
@@ -745,12 +754,18 @@ let test_route_delivers_open_stream_and_releases_on_disconnect () =
             disconnect_when_writable ();
 
             (* The browser may send an Origin on an EventSource GET. A
-               rejected origin must not receive permission to read output,
-               even when the loopback server allows unauthenticated reads. *)
-            let stream_headers ?(target = "/api/v1/dashboard/execute-output/alpha") origin =
+               rejected origin must not receive permission to read output, and
+               Operator Keeper streams stay closed to anonymous and non-Admin
+               callers. *)
+            let stream_headers ?(headers = admin) ?(target = "/api/v1/dashboard/execute-output/alpha") origin =
               let conn = Httpun.Server_connection.create dispatch in
+              let has_origin =
+                List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) "origin") headers
+              in
+              let origin_line = if has_origin then "" else Printf.sprintf "Origin: %s\r\n" origin in
               let request = Printf.sprintf
-                  "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: %s\r\n\r\n" target origin in
+                  "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%s%s\r\n"
+                  target origin_line (format_headers headers) in
               let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
               ignore (Httpun.Server_connection.read conn bytes ~off:0 ~len:(Bigstringaf.length bytes));
               let response = Buffer.create 512 in
@@ -772,6 +787,12 @@ let test_route_delivers_open_stream_and_releases_on_disconnect () =
                     read ()
                   | `Close _ -> fail "stream closed before response headers" in
               read () in
+            let anon = stream_headers ~headers:[] "http://127.0.0.1:8935" in
+            check bool "anonymous stream is rejected with 401" true
+              (String_util.contains_substring anon " 401 ");
+            let worker_resp = stream_headers ~headers:worker "http://127.0.0.1:8935" in
+            check bool "worker PAT cannot read operator keeper execute output" true
+              (String_util.contains_substring worker_resp " 403 ");
             let evil = String.lowercase_ascii (stream_headers "https://evil.example") in
             check bool "cross-origin stream does not grant browser read access" false
               (String_util.contains_substring evil "access-control-allow-origin:");
@@ -791,7 +812,7 @@ let test_route_delivers_open_stream_and_releases_on_disconnect () =
             check bool "mismatched stream is refused" true
               (String_util.contains_substring wrong_stream " 409 ");
             check bool "mismatched stream does not reveal output" false
-              (String_util.contains_substring wrong_stream "before subscription")))))
+              (String_util.contains_substring wrong_stream "before subscription"))))))
 
 let test_dashboard_routes_match_keeper_path () =
   Eio_main.run (fun env ->

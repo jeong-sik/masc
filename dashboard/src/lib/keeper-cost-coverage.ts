@@ -4,6 +4,7 @@ export interface KeeperCostCoverage {
   priced_readings: number
   unpriced_readings: number
   unresolved_readings: number
+  price_only_unresolved_readings?: number
   unobserved_attempts: number
   history: 'complete' | 'unobserved'
 }
@@ -24,15 +25,19 @@ export function readKeeperCostCoverage(raw: unknown): KeeperCostCoverage | null 
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return null
   const row = raw as Record<string, unknown>
   const keys = Object.keys(row)
-  if (keys.length !== fields.length || !fields.every(field => keys.includes(field))) return null
+  const hasPriceOnly = keys.includes('price_only_unresolved_readings')
+  if (keys.length !== fields.length + Number(hasPriceOnly) || !fields.every(field => keys.includes(field))) return null
   if (!amount(row.known_cost_usd) || !count(row.priced_readings)
     || !count(row.unpriced_readings) || !count(row.unresolved_readings)
     || !count(row.unobserved_attempts)
     || (row.history !== 'complete' && row.history !== 'unobserved')) return null
   if (row.history === 'complete' && row.priced_readings === 0 && row.known_cost_usd !== 0) return null
+  const priceOnly = hasPriceOnly ? row.price_only_unresolved_readings : 0
+  if (!count(priceOnly) || priceOnly > row.unresolved_readings) return null
   return { known_cost_usd: row.known_cost_usd, priced_readings: row.priced_readings,
     unpriced_readings: row.unpriced_readings, unresolved_readings: row.unresolved_readings,
-    unobserved_attempts: row.unobserved_attempts, history: row.history }
+    unobserved_attempts: row.unobserved_attempts, history: row.history,
+    ...(hasPriceOnly && { price_only_unresolved_readings: priceOnly }) }
 }
 
 export function keeperCostSummary(cost: KeeperCostCoverage | null | undefined): string {

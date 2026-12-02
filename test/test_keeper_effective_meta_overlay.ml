@@ -1642,6 +1642,8 @@ let test_config_snapshot_accounts_only_resolved_usage () =
   check [Cost.Priced 0.] (tokens (`Float 0.));
   check [Cost.Price_not_reported] (tokens `Null);
   check [Cost.Priced 0.1; Cost.Price_not_reported] (tokens `Null);
+  check [Cost.Priced 0.1; Cost.Price_delta_unresolved] (tokens `Null);
+  check [Cost.Price_delta_unresolved; Cost.Usage_unresolved] `Null;
   check [Cost.Priced 0.1; Cost.Attempt_unobserved] `Null;
   check [Cost.Usage_unresolved] `Null;
   check [] `Null

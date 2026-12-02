@@ -1463,7 +1463,13 @@ status: reference
   - 이력(`history`): `Complete`는 처음부터 근거를 세어 왔다는 뜻이고, `Unobserved`는
     과거 구간의 가격 근거를 모른 채 보고 합계만 남았다는 뜻이다. `Unobserved`는 합계가
     0이어도 "가격이 다 붙은 0"이 아니며, 새 읽기가 와도 그 불확실성을 지우지 않는다.
-  - 저장·전송 모양: Keeper meta의 `total_cost_usd`는 숫자이거나 위 여섯 칸
+  - 누적 가격의 이전 값이 없고 토큰 증가량은 확정되면 `Price_delta_unresolved`로 센다.
+    `price_only_unresolved_readings`는 `unresolved_readings` 가운데 이 사유가 확인된 개수다.
+    이 추가 필드가 없는 저장 기록에서는 미확정 읽기의 토큰을 추정하지 않는다.
+    사용량의 이력이 완전하고 모든 시도의 토큰이 확정되면 Keeper 설정의
+    `metrics.accounted_usage`에 입출력 합계가 나온다. 가격이 확정되지 않은 경우
+    그 안의 `cost_usd`는 `null`이다.
+  - 저장·전송 모양: Keeper meta의 `total_cost_usd`는 숫자이거나 기본 여섯 칸
     (`known_cost_usd`·`priced_readings`·`unpriced_readings`·`unresolved_readings`·
     `unobserved_attempts`·`history`)을 갖는 객체다. 숫자는 "합계는 알지만 근거 이력은
     모른다"는 뜻이고, 완전히 빈 상태와 가격이 다 붙은 0은 반드시 객체다. 모양이 어긋난

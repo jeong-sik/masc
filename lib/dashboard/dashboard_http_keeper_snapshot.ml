@@ -427,10 +427,10 @@ let keeper_config_json_once ~config_revision (config : Workspace.config) (name :
                ; "cost_usd", cost_usd ]
       in
       let accounted_usage =
-        match Keeper_cost_coverage.knowledge usage.total_cost_usd with
-        | Fully_priced -> token_totals (`Float usage.total_cost_usd.known_cost_usd)
-        | No_reported_prices | Partly_priced -> token_totals `Null
-        | No_observations | Unresolved -> `Null
+        match Keeper_cost_coverage.accounted_usage usage.total_cost_usd with
+        | Tokens_and_cost amount -> token_totals (`Float amount)
+        | Tokens_only -> token_totals `Null
+        | Incomplete -> `Null
       in
       let metrics =
         `Assoc [

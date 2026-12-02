@@ -25,6 +25,11 @@ describe('Keeper lifetime pricing evidence', () => {
     const unresolved = { ...empty, unresolved_readings: 2, unobserved_attempts: 1 }
     expect(keeperCostSummary(unresolved)).toContain('2 unresolved readings · 1 unobserved attempts')
   })
+  it('retains the subset whose tokens were exact while the price delta was unknown', () => {
+    const reading = { ...empty, unresolved_readings: 1, price_only_unresolved_readings: 1 }
+    expect(readKeeperCostCoverage(reading)).toEqual(reading)
+    expect(readKeeperCostCoverage({ ...reading, price_only_unresolved_readings: 2 })).toBeNull()
+  })
   it.each([undefined, null, '0', -1, Number.NaN, Number.POSITIVE_INFINITY,
     { ...empty, known_cost_usd: 2 }, { ...empty, extra: 1 },
     { ...empty, history: 'future' }, { ...empty, priced_readings: -1 },

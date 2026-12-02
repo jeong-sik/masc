@@ -93,8 +93,13 @@ includes failed episodes. A missing
 measurement or zero solves leaves the ratio unknown. The run's dedicated
 manual Keeper must have settled its admitted operation and committed a single
 turn with accounted usage. Its tokens can be known even if the provider
-omits the price. Earlier receipts without a usage scope contribute to the
-unreported count. External system calls are outside the Keeper measurement.
+omits the price or reports a cumulative price whose earlier value is missing.
+An explicit null usage scope requires null token and USD fields. Earlier
+receipts without a usage scope form their own `unscoped_keeper_snapshot`
+cohorts. Their reported prices are preserved in `unscoped_snapshot_prices`.
+The suite's episode cost and cost-per-solve metrics exclude those prices and
+remain unknown wherever an episode lacks scoped spending. External system
+calls are outside the Keeper measurement.
 Quality, cost and confidence intervals are calculated per cohort. Provider/model
 labels identify the configured request; they do not attest which provider a
 failover actually selected.

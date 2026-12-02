@@ -63,7 +63,7 @@ let help_text =
       "  --themes-dir <path>           Directory of <preset>.toml palette files";
       "                                (default: <base-path>/.masc/config/themes)";
       "  --lang <ko|en>                UI language (default: ko)";
-      "  --token <token>               Bearer token or PAT (overrides MASC_TOKEN and admin.token)";
+      "  --token <token>               Bearer token or PAT (overrides MASC_TOKEN and local operator session)";
       "  --no-auto-start               Do not auto-start a local masc server when offline";
       "  --version                     Print build version (and short commit SHA) and exit";
       "  --build-commit                Print embedded Git commit SHA and exit";

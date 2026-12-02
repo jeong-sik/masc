@@ -11,6 +11,8 @@ open Masc_tui_protocol
 
 val expected_instance_header : string
 val expected_workspace_header : string
+val session_cookie_name : string
+val csrf_header_name : string
 
 type workspace_guard = {
   expected_instance : string option;
@@ -19,11 +21,36 @@ type workspace_guard = {
 
 val no_guard : workspace_guard
 
+type credential =
+  | No_credential
+  | Bearer_token of string
+  | Session_cookie of {
+      raw_value : string;
+      csrf_token : string;
+    }
+
+val equal_credential : credential -> credential -> bool
+
+val csrf_token_of_session_cookie : string -> string option
+(** Derive the [x-masc-csrf-token] hex digest from a valid
+    [<session_id>.<64-lower-hex-secret>] cookie value using the same domain
+    prefix as {!Authz_browser_session.csrf_token}. Returns [None] when the
+    cookie value is malformed. *)
+
+val session_cookie_of_raw_value : string -> credential option
+(** Parse a raw [<session_id>.<64-lower-hex-secret>] cookie value and derive
+    its {!Session_cookie} credential, or [None] if malformed. *)
+
+val parse_set_session_cookie : (string * string) list -> string option
+(** Extract the final valid [__Host-masc_session] raw cookie value from HTTP
+    response [Set-Cookie] headers. Returns [None] when absent, cleared
+    (empty value), or malformed. *)
+
 type endpoint = {
   scheme : string;
   host : string;
   port : int;
-  bearer_token : string option;
+  credential : credential;
   guard : workspace_guard;
 }
 
@@ -31,12 +58,15 @@ val make_endpoint :
   ?scheme:string ->
   host:string ->
   port:int ->
+  ?credential:credential ->
   ?bearer_token:string ->
   ?guard:workspace_guard ->
   unit ->
   endpoint
 
 val with_guard : endpoint -> workspace_guard -> endpoint
+val with_credential : endpoint -> credential -> endpoint
+val has_credential : endpoint -> bool
 
 type http_error =
   | Transport of Health.transport_error
@@ -58,16 +88,20 @@ val http_error_to_string : http_error -> string
 (** {1 Pure Helpers (Testable Without Sockets)} *)
 
 val build_url : endpoint -> path:string -> string
+val build_origin : endpoint -> string
 
 val build_headers :
   ?extra:(string * string) list ->
   ?content_type:string ->
+  ?unsafe:bool ->
   endpoint ->
   (string * string) list
 (** Build sanitized HTTP headers, stripping NUL and ASCII control bytes from
     values, dropping invalid/CTL header names, and automatically injecting
-    [X-Masc-Expected-Instance], [X-Masc-Expected-Workspace], and
-    [Authorization: Bearer ...] when configured on [endpoint]. *)
+    [X-Masc-Expected-Instance], [X-Masc-Expected-Workspace], and either
+    [Authorization: Bearer ...] (for {!Bearer_token}) or [Cookie] + [Origin]
+    (+ [x-masc-csrf-token] when [unsafe = true], for {!Session_cookie}).
+    Never emits both [Cookie] and [Authorization] on the same request. *)
 
 val classify_response :
   endpoint -> status:int -> body:string -> (string, http_error) result

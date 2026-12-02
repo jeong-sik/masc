@@ -267,17 +267,15 @@ let loopback_request_authority () =
     Alcotest.fail "failed to construct loopback request authority"
 ;;
 
-let create_token_exn base_path ~agent_name ~role =
-  match Auth.create_token base_path ~agent_name ~role with
-  | Ok token_info -> token_info
-  | Error msg ->
-    Alcotest.failf "create_token failed: %s" (Masc_domain.masc_error_to_string msg)
-;;
-
 let status_of_response response =
   match String.split_on_char ' ' response with
   | _ :: status :: _ -> int_of_string status
   | _ -> Alcotest.failf "could not parse response status: %S" response
+;;
+
+let format_headers headers =
+  List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
+  |> String.concat ""
 ;;
 
 (* Drive the real dashboard router with a GET, then return the raw HTTP
@@ -287,7 +285,7 @@ let dispatch_get
       ~sw
       ~clock
       ~state
-      ~token
+      ~headers
       ()
   =
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
@@ -307,10 +305,10 @@ let dispatch_get
         Printf.sprintf
           "GET %s HTTP/1.1\r\n\
            Host: 127.0.0.1:8935\r\n\
-           Authorization: Bearer %s\r\n\
+           %s\
            \r\n"
           path
-          token
+          (format_headers headers)
       in
       let bytes =
         Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str
@@ -354,11 +352,6 @@ let json_body_of response =
 
 let test_get_surfaces_restore_error () =
   with_temp_dir @@ fun base_path ->
-  Auth.save_auth_config base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = true };
-  let token, _ =
-    create_token_exn base_path ~agent_name:"mode-reader" ~role:Masc_domain.Admin
-  in
   let state = Mcp_server.For_testing.create_state ~base_path in
   (* GET routes answer through [with_public_read], which 503s until the
      server marks its startup state ready; the POST suite does not need it. *)
@@ -367,9 +360,11 @@ let test_get_surfaces_restore_error () =
     (fun () ->
       ignore (Server_startup_state.mark_state_ready ());
       Eio_main.run @@ fun env ->
+      Masc_test_rbac_fixture.with_fixture ~base_path @@ fun fx ->
+      let headers = Masc_test_rbac_fixture.admin_headers fx in
       Eio.Switch.run @@ fun sw ->
       let clock = Eio.Stdenv.clock env in
-      let healthy = dispatch_get ~sw ~clock ~state ~token () in
+      let healthy = dispatch_get ~sw ~clock ~state ~headers () in
       check int "GET succeeds on a healthy store" 200
         (status_of_response healthy);
       check bool "restore_error is null on a healthy store" true
@@ -379,7 +374,7 @@ let test_get_surfaces_restore_error () =
       (match Mode.bind ~base_path (Mode.shared ()) with
        | Ok () -> fail "bind succeeded on a corrupt store"
        | Error _ -> ());
-      let corrupt = dispatch_get ~sw ~clock ~state ~token () in
+      let corrupt = dispatch_get ~sw ~clock ~state ~headers () in
       check int "GET keeps 200 on a corrupt store" 200
         (status_of_response corrupt);
       (match
@@ -397,7 +392,7 @@ let test_get_surfaces_restore_error () =
       (match Mode.bind ~base_path (Mode.shared ()) with
        | Ok () -> ()
        | Error detail -> fail ("cleanup rebind failed: " ^ detail));
-      let repaired = dispatch_get ~sw ~clock ~state ~token () in
+      let repaired = dispatch_get ~sw ~clock ~state ~headers () in
       check bool "restore_error clears after a clean rebind" true
         (Yojson.Safe.Util.member "restore_error" (json_body_of repaired)
          = `Null))
@@ -462,7 +457,7 @@ let dispatch_post
       ~sw
       ~clock
       ~state
-      ~token
+      ~headers
       ~keeper
       ~mode
       ()
@@ -485,14 +480,13 @@ let dispatch_post
         Printf.sprintf
           "POST %s HTTP/1.1\r\n\
            Host: 127.0.0.1:8935\r\n\
-           Origin: http://127.0.0.1:8935\r\n\
-           Authorization: Bearer %s\r\n\
+           %s\
            Content-Type: application/json\r\n\
            Content-Length: %d\r\n\
            \r\n\
            %s"
           path
-          token
+          (format_headers headers)
           (String.length body)
           body
       in
@@ -529,11 +523,6 @@ let dispatch_post
 
 let test_post_surfaces_audit_error_on_200 () =
   with_temp_dir @@ fun base_path ->
-  Auth.save_auth_config base_path
-    { Masc_domain.default_auth_config with enabled = true; require_token = true };
-  let token, _ =
-    create_token_exn base_path ~agent_name:"mode-writer" ~role:Masc_domain.Admin
-  in
   let state = Mcp_server.For_testing.create_state ~base_path in
   let keeper = "audit-fail-route-canary" in
   ignore
@@ -550,10 +539,17 @@ let test_post_surfaces_audit_error_on_200 () =
       ignore (Mode.bind ~base_path (Mode.shared ())))
     (fun () ->
       Eio_main.run @@ fun env ->
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper ] @@ fun fx ->
+      let headers =
+        Masc_test_rbac_fixture.admin_headers
+          ~origin:"http://127.0.0.1:8935"
+          ~unsafe:true
+          fx
+      in
       Eio.Switch.run @@ fun sw ->
       let clock = Eio.Stdenv.clock env in
       let response =
-        dispatch_post ~sw ~clock ~state ~token ~keeper ~mode:"yolo" ()
+        dispatch_post ~sw ~clock ~state ~headers ~keeper ~mode:"yolo" ()
       in
       check int "POST still returns 200 when stance applied but audit failed" 200
         (status_of_response response);

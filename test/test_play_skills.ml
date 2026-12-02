@@ -276,13 +276,6 @@ let with_fixture f =
     Fs_compat.mkdir_p declarations;
     let package = Filename.concat root "packages/dos-guides" in
     List.iter (fun (relative, contents) -> write_file (Filename.concat package relative) contents) package_files;
-    Auth.save_auth_config root
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let player =
-      match Auth.create_token root ~agent_name:"minsu" ~role:Masc_domain.Player with
-      | Ok (token, _) -> token
-      | Error error -> fail (Masc_domain.masc_error_to_string error)
-    in
     let state = Masc.Mcp_server.For_testing.create_state ~base_path:root in
     let config = Masc.Mcp_server.workspace_config state in
     Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some config_root) (fun () ->
@@ -296,18 +289,23 @@ let with_fixture f =
         Eio.Switch.run (fun sw ->
         Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env) ~clock
           ~mono_clock:(Eio.Stdenv.mono_clock env) (fun () ->
-          Lane.For_testing.reset ();
-          let workspace =
-            match Service.workspace_of_base_path ~base_path:root with
-            | Ok workspace -> workspace
-            | Error _ -> fail "the fixture workspace path is not canonical"
-          in
-          Fun.protect ~finally:(fun () -> Service.retire ~workspace) (fun () ->
-            Lane.register_skill_export_handler Server_skill_snapshot_runtime.publish_lane_skills;
-            let stops = ref 0 in
-            Lane.For_testing.with_backend (backend ~stops) (fun () ->
-              f { root; state; config; workspace; declarations; package; player; stops;
-                  sleep = Eio.Time.sleep clock }))))))))))
+          Masc_test_rbac_fixture.with_fixture ~base_path:root (fun rbac ->
+            let player =
+              Masc_test_rbac_fixture.issue_player_credential rbac ~player_name:"minsu"
+              |> Authz_credential_token.Player_credential.to_string
+            in
+            Lane.For_testing.reset ();
+            let workspace =
+              match Service.workspace_of_base_path ~base_path:root with
+              | Ok workspace -> workspace
+              | Error _ -> fail "the fixture workspace path is not canonical"
+            in
+            Fun.protect ~finally:(fun () -> Service.retire ~workspace) (fun () ->
+              Lane.register_skill_export_handler Server_skill_snapshot_runtime.publish_lane_skills;
+              let stops = ref 0 in
+              Lane.For_testing.with_backend (backend ~stops) (fun () ->
+                f { root; state; config; workspace; declarations; package; player; stops;
+                    sleep = Eio.Time.sleep clock })))))))))))
 
 let guide fx =
   let response = get fx Masc.Play_invite.agent_guide_path in

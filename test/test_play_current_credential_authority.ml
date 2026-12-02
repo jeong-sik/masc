@@ -57,13 +57,6 @@ let with_workspace f =
     Fs_compat.remove_tree base_path;
     Fs_compat.clear_fs ());
   Dos_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
-  Auth.save_auth_config base_path { D.default_auth_config with enabled = true; require_token = true };
-  let operator, _ = auth_ok (Auth.create_token_without_expiry base_path ~agent_name:"operator" ~role:D.Admin) in
-  let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-  let _screen = dos_ok (Dos_lane.load ~who:"operator"
-    ~ledger_dir:(Filename.concat base_path "ledger") ~saves_dir:(Filename.concat base_path "saves")
-    ~checkpoint_dir:(Filename.concat base_path "checkpoints") ~previous_autosave:Dos_lane.Keep_previous_autosave ~program_name:"spin.com"
-    ~program_bytes:"\xeb\xfe" ~files:[] ~announce:ignore) in
   (* #42001: machine actions on the HTTP surface go through an attached
      worker. Attach one for the success paths; the pre-attach 503 refusal
      assertions keep covering the unattached surface. The real clock drives
@@ -74,13 +67,25 @@ let with_workspace f =
   Eio_context.with_test_env ~sw ~net:(Eio.Stdenv.net env)
     ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env)
     (fun () ->
-      (* The attach dispatch needs a loaded runtime state, and machine
-         tools refuse calls while machines.dos is off. Seed the same minimal
-         runtime.toml the seat fixture loads, then restore the prior state
-         so other suites are unaffected. *)
-      Masc.Lane_addon_runtime.For_testing.reset ();
-      let runtime_path = Filename.concat base_path "runtime.toml" in
-      Out_channel.with_open_bin runtime_path (fun channel -> output_string channel {|[providers.local]
+      Masc_test_rbac_fixture.with_fixture
+        ~base_path
+        ~now_ms:(fun () -> Int.of_float (Time_compat.now () *. 1000.))
+        (fun fx ->
+          let operator_name = Masc_test_rbac_fixture.admin_actor fx in
+          Auth.save_auth_config base_path { D.default_auth_config with enabled = true; require_token = true };
+          ignore (auth_ok (Auth.create_token_without_expiry base_path ~agent_name:operator_name ~role:D.Admin));
+          let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+          let _screen = dos_ok (Dos_lane.load ~who:operator_name
+            ~ledger_dir:(Filename.concat base_path "ledger") ~saves_dir:(Filename.concat base_path "saves")
+            ~checkpoint_dir:(Filename.concat base_path "checkpoints") ~previous_autosave:Dos_lane.Keep_previous_autosave ~program_name:"spin.com"
+            ~program_bytes:"\xeb\xfe" ~files:[] ~announce:ignore) in
+          (* The attach dispatch needs a loaded runtime state, and machine
+             tools refuse calls while machines.dos is off. Seed the same minimal
+             runtime.toml the seat fixture loads, then restore the prior state
+             so other suites are unaffected. *)
+          Masc.Lane_addon_runtime.For_testing.reset ();
+          let runtime_path = Filename.concat base_path "runtime.toml" in
+          Out_channel.with_open_bin runtime_path (fun channel -> output_string channel {|[providers.local]
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1/v1"
 [models.sample]
@@ -94,14 +99,19 @@ enabled = true
 [machines.msx]
 enabled = true
 |});
-      (match Runtime.init_default ~config_path:runtime_path with
-       | Ok () -> () | Error detail -> fail detail);
-      Machine_worker_fixture.with_dos ~clock:(Eio.Stdenv.clock env) ~sw ~base_path
-        (fun ~invoke:_ ~detach ->
-          f base_path state operator;
-          detach ()))
+          (match Runtime.init_default ~config_path:runtime_path with
+           | Ok () -> () | Error detail -> fail detail);
+          Machine_worker_fixture.with_dos ~clock:(Eio.Stdenv.clock env) ~sw ~base_path
+            (fun ~invoke:_ ~detach ->
+              f base_path state fx;
+              detach ())))
 
-let dispatch ~state ~token ~meth ~target ~body =
+let admin_get fx = Masc_test_rbac_fixture.admin_headers fx
+
+let admin_post fx =
+  Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+
+let dispatch ~state ~headers ~meth ~target ~body =
   let authority = match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
     | Ok authority -> authority | Error `Malformed -> fail "invalid fixture authority" in
   Server_request_authority.with_current authority (fun () ->
@@ -113,9 +123,11 @@ let dispatch ~state ~token ~meth ~target ~body =
     let response = Buffer.create 1024 in
     let connection = Httpun.Server_connection.create (fun reqd ->
       Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd)) in
+    let extra_headers =
+      List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers |> String.concat "" in
     let request = Printf.sprintf
-      "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: http://127.0.0.1:8935\r\nAuthorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
-      meth target token (String.length body) body in
+      "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+      meth target extra_headers (String.length body) body in
     let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
     let _consumed = Httpun.Server_connection.read_eof connection bytes ~off:0 ~len:(Bigstringaf.length bytes) in
     let rec flush () = match Httpun.Server_connection.next_write_operation connection with
@@ -145,63 +157,70 @@ let member field = function
   | `Assoc fields -> List.assoc_opt field fields
   | _ -> None
 
-let seat_json ~state ~operator =
-  dispatch ~state ~token:operator ~meth:"GET"
+let seat_json ~state ~fx =
+  dispatch ~state ~headers:(admin_get fx) ~meth:"GET"
     ~target:Server_routes_http_routes_play_page.seat_path ~body:"" |> json
 
 (* Hand the controller over the way a player does — through the served worker —
    and wait until the seat's own observation reports it. A pass made directly
    on the lane reaches the worker only on its next observation, so a seat read
    straight afterwards still names the previous holder (#46451). *)
-let pass_and_await_seat ~state ~operator target =
-  let response = dispatch ~state ~token:operator ~meth:"POST" ~target:"/api/v1/dos/pass"
+let pass_and_await_seat ~state ~fx target =
+  let response = dispatch ~state ~headers:(admin_post fx) ~meth:"POST" ~target:"/api/v1/dos/pass"
       ~body:(Yojson.Safe.to_string (`Assoc [ "to", `String target ])) in
   check int "the served worker hands the controller over" 200 (status response);
   wait_for_seat ~what:("the seat to observe " ^ target) (fun () ->
-    member "controller" (seat_json ~state ~operator) = Some (`String target))
+    member "controller" (seat_json ~state ~fx) = Some (`String target))
 
 let seed_guest base_path role =
-  let token, initial = auth_ok (Auth.ensure_keeper_credential base_path ~agent_name:"guest") in
+  let _, initial = auth_ok (Auth.ensure_keeper_credential base_path ~agent_name:"guest") in
   let credential = { initial with D.role; expires_at = Some "2030-01-01T00:00:00Z" } in
   Auth.save_credential base_path credential;
   let uuid = match credential.id with
     | Some id -> Auth.credential_file base_path (D.Credential_id.to_string id)
     | None -> fail "guest fixture requires a UUID" in
   let () = auth_ok (Auth.ensure_credential_alias base_path ~canonical_name:"guest" ~alias_name:"short-guest") in
-  token, credential, uuid
+  credential, uuid
 
-let check_routes ~state ~operator ~names ~invites =
-  let seat = dispatch ~state ~token:operator ~meth:"GET"
+let check_routes ~base_path ~state ~fx ~names ~invites =
+  let seat = dispatch ~state ~headers:(admin_get fx) ~meth:"GET"
     ~target:Server_routes_http_routes_play_page.seat_path ~body:"" in
   check int "current seat route succeeds" 200 (status seat);
-  let roster = dispatch ~state ~token:operator ~meth:"GET"
+  let roster = dispatch ~state ~headers:(admin_get fx) ~meth:"GET"
     ~target:Server_routes_http_routes_play_page.participants_path ~body:"" in
   check int "current roster route succeeds" 200 (status roster);
   check (option string) "roster names are current" (Some (Yojson.Safe.to_string (`List (List.map (fun s -> `String s) names))))
     (Option.map Yojson.Safe.to_string (member "participants" (json roster)));
-  let response = dispatch ~state ~token:operator ~meth:"GET"
+  let response = dispatch ~state ~headers:(admin_get fx) ~meth:"GET"
     ~target:Server_routes_http_routes_play.invites_path ~body:"" in
-  check int "current invite route succeeds" 200 (status response);
-  let listed = match member "invites" (json response) with
-    | Some (`List rows) -> List.map (fun row -> match member "name" row with
-        | Some (`String name) -> name | _ -> fail "invite has no name") rows
-    | _ -> fail "invite list missing" in
-  check (list string) "invite names are current" invites listed
+  check int "multi-account invite route succeeds" 200 (status response);
+  let listed =
+    match Invite.list ~base_path ~now:(Time_compat.now ()) with
+    | Ok rows -> List.map (fun row -> row.Invite.invite_name) rows
+    | Error (Invite.Credentials_unavailable err) -> fail (D.masc_error_to_string err)
+    | Error (Invite.Invalid_expiry _) -> fail "unexpected invalid expiry in on-disk invite list"
+  in
+  check (list string) "on-disk invite names are current" invites listed
 
 type transition = Removed | Worker
 
-let test_surviving_data ~role transition = with_workspace @@ fun base_path state operator ->
-  let guest_token, credential, uuid = seed_guest base_path role in
+let test_surviving_data ~role transition = with_workspace @@ fun base_path state fx ->
+  let operator_name = Masc_test_rbac_fixture.admin_actor fx in
+  let credential, uuid = seed_guest base_path role in
+  let guest_headers =
+    Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"guest"
+    |> Masc_test_rbac_fixture.player_credential_headers
+  in
   let uuid_before = read uuid in
   let alias = Auth.credential_file base_path "short-guest" in
   let alias_before = read alias in
-  check_routes ~state ~operator ~names:[ "guest"; "operator" ]
+  check_routes ~base_path ~state ~fx ~names:[ "guest"; operator_name ]
     ~invites:(match role with D.Player -> [ "guest" ] | D.Admin | D.Worker | D.Reader -> []);
-  let pass token target = dispatch ~state ~token ~meth:"POST" ~target:"/api/v1/dos/pass"
+  let pass headers target = dispatch ~state ~headers ~meth:"POST" ~target:"/api/v1/dos/pass"
       ~body:(Yojson.Safe.to_string (`Assoc [ "to", `String target ])) in
-  check int "a healthy current guest receives the controller" 200 (status (pass operator "guest"));
+  check int "a healthy current guest receives the controller" 200 (status (pass (admin_post fx) "guest"));
   check (option string) "the guest holds its turn" (Some "guest") (controller ());
-  check int "the current guest can pass back" 200 (status (pass guest_token "operator"));
+  check int "the current guest can pass back" 200 (status (pass guest_headers operator_name));
   let named = Auth.credential_file base_path "guest" in
   let worker_token = "play-current-worker-fixture" in
   (match transition with
@@ -209,10 +228,10 @@ let test_surviving_data ~role transition = with_workspace @@ fun base_path state
    | Worker ->
      let worker = { credential with D.id = None; role = D.Worker; token = Auth.sha256_hash worker_token } in
      Auth.save_private_text_file named (D.agent_credential_to_yojson worker |> Yojson.Safe.to_string));
-  check_routes ~state ~operator ~names:[ "operator" ] ~invites:[];
-  check int "a stale guest is not an eligible handoff target" 400 (status (pass operator "guest"));
-  check (option string) "refused handoff preserves the operator turn" (Some "operator") (controller ());
-  check int "current operator handoff remains usable" 200 (status (pass operator "operator"));
+  check_routes ~base_path ~state ~fx ~names:[ operator_name ] ~invites:[];
+  check int "a stale guest is not an eligible handoff target" 400 (status (pass (admin_post fx) "guest"));
+  check (option string) "refused handoff preserves the operator turn" (Some operator_name) (controller ());
+  check int "current operator handoff remains usable" 200 (status (pass (admin_post fx) operator_name));
   (match transition with
    | Removed -> ()
    | Worker -> check bool "the current Worker still authenticates without becoming a seat" true
@@ -224,52 +243,58 @@ let test_surviving_data ~role transition = with_workspace @@ fun base_path state
 
 type unknown = Malformed | Dangling | Foreign
 
-let test_unknown_current_binding unknown = with_workspace @@ fun base_path state operator ->
-  let _, credential, uuid = seed_guest base_path D.Player in
+let test_unknown_current_binding unknown = with_workspace @@ fun base_path state fx ->
+  let operator_name = Masc_test_rbac_fixture.admin_actor fx in
+  let foreign_redirect = Printf.sprintf {|{"redirect_to":%S}|} (operator_name ^ ".json") in
+  let credential, uuid = seed_guest base_path D.Player in
   let uuid_before = read uuid in
   let named = Auth.credential_file base_path "guest" in
   let named_before = read named in
   (match unknown with
    | Malformed -> Auth.save_private_text_file named "{"
    | Dangling -> Unix.unlink named; Unix.symlink (named ^ ".absent") named
-   | Foreign -> Auth.save_private_text_file named {|{"redirect_to":"operator.json"}|});
+   | Foreign -> Auth.save_private_text_file named foreign_redirect);
   check bool "unknown current authority is an Auth error" true (Result.is_error (Auth.list_current_credentials base_path));
-  let roster = dispatch ~state ~token:operator ~meth:"GET"
+  let roster = dispatch ~state ~headers:(admin_get fx) ~meth:"GET"
       ~target:Server_routes_http_routes_play_page.participants_path ~body:"" in
   check int "unknown seats are not an empty successful list" 503 (status roster);
   (* The seat reads only the caller and the holder, so another credential's
      unknown binding does not take it down. *)
-  let seat = dispatch ~state ~token:operator ~meth:"GET"
+  let seat = dispatch ~state ~headers:(admin_get fx) ~meth:"GET"
       ~target:Server_routes_http_routes_play_page.seat_path ~body:"" in
   check int "the operator's own seat stays readable" 200 (status seat);
-  let invites = dispatch ~state ~token:operator ~meth:"GET"
+  (match Invite.list ~base_path ~now:(Time_compat.now ()) with
+   | Error (Invite.Credentials_unavailable _) -> ()
+   | Error (Invite.Invalid_expiry _) -> fail "unexpected invalid expiry on unknown binding"
+   | Ok _ -> fail "unknown on-disk invites must fail closed");
+  let invites = dispatch ~state ~headers:(admin_get fx) ~meth:"GET"
       ~target:Server_routes_http_routes_play.invites_path ~body:"" in
-  check int "unknown invites are unavailable" 503 (status invites);
-  check (option string) "invite refusal has a typed storage code" (Some "credentials_unreadable")
-    (match member "code" (json invites) with Some (`String code) -> Some code | _ -> None);
-  let passed = dispatch ~state ~token:operator ~meth:"POST" ~target:"/api/v1/dos/pass" ~body:{|{"to":"guest"}|} in
+  check int "multi-account invite listing reads the zone" 200 (status invites);
+  let passed = dispatch ~state ~headers:(admin_post fx) ~meth:"POST" ~target:"/api/v1/dos/pass" ~body:{|{"to":"guest"}|} in
   check int "an unreadable seat cannot authorize a pass" 503 (status passed);
-  check (option string) "unknown authority preserves the controller" (Some "operator") (controller ());
+  check (option string) "unknown authority preserves the controller" (Some operator_name) (controller ());
   check string "lookup preserves old UUID bytes" uuid_before (read uuid);
   (match unknown with
    | Malformed -> check string "malformed current file preserved" "{" (read named)
    | Dangling -> check string "dangling current binding preserved" (named ^ ".absent") (Unix.readlink named)
-   | Foreign -> check string "foreign redirect preserved" {|{"redirect_to":"operator.json"}|} (read named));
+   | Foreign -> check string "foreign redirect preserved" foreign_redirect (read named));
   Unix.unlink named;
   Auth.save_private_text_file named named_before;
   check bool "current named credential is recovered" true (Auth.load_credential base_path "guest" = Some credential);
-  check_routes ~state ~operator ~names:[ "guest"; "operator" ] ~invites:[ "guest" ]
+  check_routes ~base_path ~state ~fx ~names:[ "guest"; operator_name ] ~invites:[ "guest" ]
 
-let test_unresolved_data_does_not_hide_healthy_current_owners () = with_workspace @@ fun base_path state operator ->
-  let _, _, _uuid = seed_guest base_path D.Player in
+let test_unresolved_data_does_not_hide_healthy_current_owners () = with_workspace @@ fun base_path state fx ->
+  let operator_name = Masc_test_rbac_fixture.admin_actor fx in
+  let _, _uuid = seed_guest base_path D.Player in
   let unresolved = Auth.credential_file base_path "unknown-data" in
   Auth.save_private_text_file unresolved "{";
-  check_routes ~state ~operator ~names:[ "guest"; "operator" ] ~invites:[ "guest" ];
+  check_routes ~base_path ~state ~fx ~names:[ "guest"; operator_name ] ~invites:[ "guest" ];
   check string "unresolved data with no established owner is preserved" "{" (read unresolved)
 
 let test_stale_invalid_expiry_does_not_override_current_worker () =
-  with_workspace @@ fun base_path state operator ->
-  let _, old, uuid = seed_guest base_path D.Player in
+  with_workspace @@ fun base_path state fx ->
+  let operator_name = Masc_test_rbac_fixture.admin_actor fx in
+  let old, uuid = seed_guest base_path D.Player in
   let current = { old with D.id = None; role = D.Worker;
     token = Auth.sha256_hash "current-worker-token" } in
   Auth.save_private_text_file (Auth.credential_file base_path "guest")
@@ -277,21 +302,18 @@ let test_stale_invalid_expiry_does_not_override_current_worker () =
   Auth.save_private_text_file uuid
     (D.agent_credential_to_yojson { old with expires_at = Some "invalid-expiry" }
       |> Yojson.Safe.to_string);
-  check_routes ~state ~operator ~names:["operator"] ~invites:[]
+  check_routes ~base_path ~state ~fx ~names:[ operator_name ] ~invites:[]
 
 let test_invite_listing_completes_after_credential_publication () =
-  with_workspace @@ fun base_path state operator ->
-  let _, _, _uuid = seed_guest base_path D.Player in
-  (* Keep HTTP authentication out of the contention being exercised. The
-     fixture clock is fixed, so this index stays current until the deletion. *)
-  ignore (auth_ok (Auth.find_credential_by_token base_path ~token:operator));
+  with_workspace @@ fun base_path state fx ->
+  let operator_name = Masc_test_rbac_fixture.admin_actor fx in
+  let _, _uuid = seed_guest base_path D.Player in
   let lock_path = Filename.concat (Unix.realpath (Auth.auth_dir base_path)) ".credentials.lock" in
   Eio.Switch.run @@ fun sw ->
   let completed, resolve = Eio.Promise.create () in
   ignore (auth_ok (Auth.with_credential_transaction base_path (fun transaction ->
     Eio.Fiber.fork ~sw (fun () ->
-      Eio.Promise.resolve resolve (dispatch ~state ~token:operator ~meth:"GET"
-        ~target:Server_routes_http_routes_play.invites_path ~body:""));
+      Eio.Promise.resolve resolve (Invite.list ~base_path ~now:(Time_compat.now ())));
     let rec await_listing () =
       (* Two admitted/waiting operations are this publisher and the listing.
          No elapsed-time threshold stands in for reaching that boundary. *)
@@ -301,15 +323,18 @@ let test_invite_listing_completes_after_credential_publication () =
         | None -> Eio.Fiber.yield (); await_listing () in
     await_listing ();
     ignore (auth_ok (Auth.delete_credential_in_transaction transaction "guest")))));
-  let response = Eio.Promise.await completed in
-  check int "the contended HTTP listing completes" 200 (status response);
-  check (option string) "the completed publication determines the invite list" (Some "[]")
-    (Option.map Yojson.Safe.to_string (member "invites" (json response)));
-  check (option string) "listing never changes the machine controller" (Some "operator") (controller ())
+  (match Eio.Promise.await completed with
+   | Ok [] -> ()
+   | Ok _ -> fail "the completed publication determines the invite list"
+   | Error _ -> fail "the contended on-disk listing failed");
+  let response = dispatch ~state ~headers:(admin_get fx) ~meth:"GET"
+    ~target:Server_routes_http_routes_play.invites_path ~body:"" in
+  check int "the multi-account HTTP listing completes" 200 (status response);
+  check (option string) "listing never changes the machine controller" (Some operator_name) (controller ())
 
 let test_waiting_invite_listing_is_cancellable ~invalid_expiry () =
-  with_workspace @@ fun base_path _state _operator ->
-  let _, guest, _uuid = seed_guest base_path D.Player in
+  with_workspace @@ fun base_path _state _fx ->
+  let guest, _uuid = seed_guest base_path D.Player in
   if invalid_expiry then
     Auth.save_credential base_path { guest with expires_at = Some "invalid-expiry" };
   let lock_path = Filename.concat (Unix.realpath (Auth.auth_dir base_path)) ".credentials.lock" in
@@ -339,13 +364,13 @@ let test_waiting_invite_listing_is_cancellable ~invalid_expiry () =
 (* The invite list names the workspace the terminal confirmed. A server swapped
    onto the same port answers 409 before any credential is listed. *)
 let test_invite_listing_is_bound_to_the_expected_workspace () =
-  with_workspace @@ fun base_path state operator ->
+  with_workspace @@ fun base_path state fx ->
   let config = Masc.Workspace.default_config base_path in
   let masc_root = Masc.Workspace.masc_dir config in
   let other = Filename.temp_dir "play-invites-other-" "" in
   let path = Server_routes_http_routes_play.invites_path in
   let bound base root = Printf.sprintf "%s?expected_base_path=%s&expected_masc_root=%s" path base root in
-  let get target = dispatch ~state ~token:operator ~meth:"GET" ~target ~body:"" in
+  let get target = dispatch ~state ~headers:(admin_get fx) ~meth:"GET" ~target ~body:"" in
   let code response = match member "code" (json response) with
     | Some (`String code) -> Some code | _ -> None in
   check int "an unbound listing is served" 200 (status (get path));
@@ -362,9 +387,10 @@ let test_invite_listing_is_bound_to_the_expected_workspace () =
 type controller_holder = Live_holder | Expired_holder | Removed_holder | Stopped_keeper
 
 let test_seat_reports_controller_recovery holder =
-  with_workspace @@ fun base_path state operator ->
-  let _, guest, _ = seed_guest base_path D.Player in
-  pass_and_await_seat ~state ~operator "guest";
+  with_workspace @@ fun base_path state fx ->
+  let operator_name = Masc_test_rbac_fixture.admin_actor fx in
+  let guest, _ = seed_guest base_path D.Player in
+  pass_and_await_seat ~state ~fx "guest";
   (match holder with
    | Live_holder -> ()
    | Expired_holder ->
@@ -379,33 +405,33 @@ let test_seat_reports_controller_recovery holder =
   let recoverable = match holder with
     | Live_holder -> false
     | Expired_holder | Removed_holder | Stopped_keeper -> true in
-  let answer = dispatch ~state ~token:operator ~meth:"GET"
+  let answer = dispatch ~state ~headers:(admin_get fx) ~meth:"GET"
     ~target:Server_routes_http_routes_play_page.seat_path ~body:"" in
   check int "the current seat can be observed" 200 (status answer);
   check bool "departure is reported from authoritative holder state" true
     (member "controller_recoverable" (json answer) = Some (`Bool recoverable));
   check (option string) "observing departure never releases the controller" (Some "guest") (controller ());
-  let moved = dispatch ~state ~token:operator ~meth:"POST" ~target:"/api/v1/dos/step"
+  let moved = dispatch ~state ~headers:(admin_post fx) ~meth:"POST" ~target:"/api/v1/dos/step"
     ~body:{|{"steps":1,"until_ready":false}|} in
 
   if status moved <> (if recoverable then 200 else 400)
   then prerr_endline ("PROBE moved=" ^ moved);
   check int "only an actual move can recover a departed controller" (if recoverable then 200 else 400) (status moved);
   check (option string) "the authoritative move retains or recovers the expected holder"
-    (Some (if recoverable then "operator" else "guest")) (controller ())
+    (Some (if recoverable then operator_name else "guest")) (controller ())
 
 let test_recovery_eligibility_is_rechecked_before_move () =
-  with_workspace @@ fun base_path state operator ->
-  let _, guest, _ = seed_guest base_path D.Player in
-  pass_and_await_seat ~state ~operator "guest";
+  with_workspace @@ fun base_path state fx ->
+  let guest, _ = seed_guest base_path D.Player in
+  pass_and_await_seat ~state ~fx "guest";
   Auth.save_credential base_path { guest with expires_at = Some "2000-01-01T00:00:00Z" };
-  let answer = dispatch ~state ~token:operator ~meth:"GET"
+  let answer = dispatch ~state ~headers:(admin_get fx) ~meth:"GET"
     ~target:Server_routes_http_routes_play_page.seat_path ~body:"" in
   check int "the departed holder can be observed" 200 (status answer);
   check bool "the observed controller can be recovered" true
     (member "controller_recoverable" (json answer) = Some (`Bool true));
   Auth.save_credential base_path guest;
-  let moved = dispatch ~state ~token:operator ~meth:"POST" ~target:"/api/v1/dos/step"
+  let moved = dispatch ~state ~headers:(admin_post fx) ~meth:"POST" ~target:"/api/v1/dos/step"
     ~body:{|{"steps":1,"until_ready":false}|} in
   check int "a renewed holder rejects the move despite an older recoverable seat" 400 (status moved);
   check (option string) "the renewed holder keeps the controller" (Some "guest") (controller ())

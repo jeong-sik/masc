@@ -55,12 +55,6 @@ let loopback_request_authority () =
   | Ok authority -> authority
   | Error `Malformed -> Alcotest.fail "failed to construct loopback request authority"
 
-let create_token_exn base_path ~agent_name ~role =
-  match Auth.create_token base_path ~agent_name ~role with
-  | Ok token_info -> token_info
-  | Error msg ->
-    Alcotest.failf "create_token failed: %s" (Masc_domain.masc_error_to_string msg)
-
 let make_keeper_meta name =
   match
     Masc_test_deps.meta_of_json_fixture
@@ -72,9 +66,9 @@ let make_keeper_meta name =
   | Ok meta -> meta
   | Error err -> Alcotest.fail ("meta_of_json failed: " ^ err)
 
-(* Drive the real dashboard router with a POST carrying a bearer token and a
-   JSON body, then return the raw HTTP response. *)
-let dispatch_post ~sw ~clock ~state ~token ~path ~body =
+(* Drive the real dashboard router with a POST carrying authenticated headers
+   and a JSON body, then return the raw HTTP response. *)
+let dispatch_post ~sw ~clock ~state ~headers ~path ~body =
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
     let router =
       Server_routes_http_routes_dashboard.add_routes
@@ -88,17 +82,20 @@ let dispatch_post ~sw ~clock ~state ~token ~path ~body =
       Httpun.Server_connection.create (fun reqd ->
         Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
     in
+    let extra_headers =
+      List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
+      |> String.concat ""
+    in
     let request_str =
       Printf.sprintf
         "POST %s HTTP/1.1\r\n\
          Host: 127.0.0.1:8936\r\n\
-         Origin: http://127.0.0.1:8936\r\n\
-         Authorization: Bearer %s\r\n\
+         %s\
          Content-Type: application/json\r\n\
          Content-Length: %d\r\n\
          \r\n\
          %s"
-        path token (String.length body) body
+        path extra_headers (String.length body) body
     in
     let bytes =
       Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str
@@ -162,13 +159,6 @@ let keeper_entries_since seq =
 
 let with_actor_test_setup f =
   with_temp_dir (fun base_path ->
-    let auth_config =
-      { Masc_domain.default_auth_config with enabled = true; require_token = true }
-    in
-    Auth.save_auth_config base_path auth_config;
-    let token, _cred =
-      create_token_exn base_path ~agent_name:"probe-operator" ~role:Masc_domain.Admin
-    in
     let state = Mcp_server.For_testing.create_state ~base_path in
     let keeper = "decision-canary" in
     ignore
@@ -180,8 +170,16 @@ let with_actor_test_setup f =
       (fun () ->
          Eio_main.run (fun env ->
            let clock = Eio.Stdenv.clock env in
-           Eio.Switch.run (fun sw ->
-             f ~sw ~clock ~base_path ~state ~token ~keeper))))
+           Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper ] (fun fx ->
+             let headers =
+               Masc_test_rbac_fixture.admin_headers
+                 ~origin:"http://127.0.0.1:8936"
+                 ~unsafe:true
+                 fx
+             in
+             let actor = Masc_test_rbac_fixture.admin_actor fx in
+             Eio.Switch.run (fun sw ->
+               f ~sw ~clock ~base_path ~state ~headers ~actor ~keeper)))))
 
 (* An ask exists to answer, so the success path — not merely a refusal — is
    what gets its responder checked. *)
@@ -218,40 +216,40 @@ let record_one_question ~base_path ~keeper =
    | Ok () -> ()
    | Error e -> Alcotest.fail ("record_ask: " ^ e))
 
-let test_ask_answer_records_the_token_owner ~sw ~clock ~base_path ~state ~token ~keeper =
+let test_ask_answer_records_the_token_owner ~sw ~clock ~base_path ~state ~headers ~actor ~keeper =
   record_one_question ~base_path ~keeper;
   let before_seq = latest_seq () in
-  (* The body claims a different actor. The record must carry the token
-     owner instead — a self-reported identity is exactly what task-1662
+  (* The body claims a different actor. The record must carry the authenticated
+     principal instead — a self-reported identity is exactly what task-1662
      removes from the trust path. *)
   let body =
     {|{"name":"decision-canary","ask_id":"ask-actor-1","actor_id":"spoofed-name","answers":[{"question_id":"q1","response":{"kind":"chose","choice_ids":["a"]}}]}|}
   in
   let response =
-    dispatch_post ~sw ~clock ~state ~token ~path:"/api/v1/keepers/ask-answer" ~body
+    dispatch_post ~sw ~clock ~state ~headers ~path:"/api/v1/keepers/ask-answer" ~body
   in
   check int "ask-answer POST succeeds" 200 (status_of_response response);
   let json =
     Yojson.Safe.from_string (body_of_response response)
   in
-  check string "the response echoes the token owner as actor" "probe-operator"
+  check string "the response echoes the authenticated actor" actor
     (U.member "actor" json |> U.to_string);
-  (* The durable row, folded fresh off disk, names the token owner. *)
+  (* The durable row, folded fresh off disk, names the authenticated actor. *)
   (match Keeper_ask_store.settled ~base_path ~keeper_name:keeper ~ask_id:"ask-actor-1" with
    | Some (Keeper_ask.Answered_by { responder; _ }) ->
-     check (option string) "the recorded responder is the token owner"
-       (Some "probe-operator") responder.Keeper_ask.actor_id
+     check (option string) "the recorded responder is the authenticated actor"
+       (Some actor) responder.Keeper_ask.actor_id
    | other ->
      Alcotest.failf "expected an answered resolution, got %s"
        (match other with
         | Some _ -> "a non-answered resolution"
         | None -> "none"));
   let entries = keeper_entries_since before_seq in
-  check bool "the ask-answer log line carries the token owner" true
+  check bool "the ask-answer log line carries the authenticated actor" true
     (List.exists
        (fun (entry : Log.Ring.entry) ->
           Astring.String.is_infix ~affix:"keeper_ask_answer" entry.message
-          && Astring.String.is_infix ~affix:"actor=probe-operator" entry.message)
+          && Astring.String.is_infix ~affix:("actor=" ^ actor) entry.message)
        entries);
   check bool "no log line repeats the spoofed name" true
     (not
@@ -260,7 +258,7 @@ let test_ask_answer_records_the_token_owner ~sw ~clock ~base_path ~state ~token 
              Astring.String.is_infix ~affix:"spoofed-name" entry.message)
           entries))
 
-let test_tool_approval_stamps_the_token_owner ~sw ~clock ~base_path:_ ~state ~token ~keeper:_ =
+let test_tool_approval_stamps_the_token_owner ~sw ~clock ~base_path:_ ~state ~headers ~actor ~keeper:_ =
   let before_seq = latest_seq () in
   let body =
     Yojson.Safe.to_string (`Assoc
@@ -268,26 +266,26 @@ let test_tool_approval_stamps_the_token_owner ~sw ~clock ~base_path:_ ~state ~to
        "approval_id", `String (Random_id.uuid_v7 ()); "decision", `String "approve"])
   in
   let response =
-    dispatch_post ~sw ~clock ~state ~token ~path:"/api/v1/keepers/tool-approval" ~body
+    dispatch_post ~sw ~clock ~state ~headers ~path:"/api/v1/keepers/tool-approval" ~body
   in
   check int "tool-approval POST succeeds" 200 (status_of_response response);
   let json =
     Yojson.Safe.from_string (body_of_response response)
   in
-  check string "the response echoes the token owner as actor" "probe-operator"
+  check string "the response echoes the authenticated actor" actor
     (U.member "actor" json |> U.to_string);
   let entries = keeper_entries_since before_seq in
-  check bool "the tool-approval log line carries the token owner" true
+  check bool "the tool-approval log line carries the authenticated actor" true
     (List.exists
        (fun (entry : Log.Ring.entry) ->
           Astring.String.is_infix ~affix:"keeper_tool_approval" entry.message
-          && Astring.String.is_infix ~affix:"actor=probe-operator" entry.message)
+          && Astring.String.is_infix ~affix:("actor=" ^ actor) entry.message)
        entries)
 
-let test_interrupt_stamps_the_token_owner ~sw ~clock ~base_path:_ ~state ~token ~keeper =
+let test_interrupt_stamps_the_token_owner ~sw ~clock ~base_path:_ ~state ~headers ~actor ~keeper =
   let body = Printf.sprintf {|{"name":%S}|} keeper in
   let response =
-    dispatch_post ~sw ~clock ~state ~token ~path:"/api/v1/keepers/turn/interrupt" ~body
+    dispatch_post ~sw ~clock ~state ~headers ~path:"/api/v1/keepers/turn/interrupt" ~body
   in
   check int "turn-interrupt POST succeeds" 200 (status_of_response response);
   let json =
@@ -295,14 +293,14 @@ let test_interrupt_stamps_the_token_owner ~sw ~clock ~base_path:_ ~state ~token 
   in
   check bool "no turn was in flight" false
     (U.member "signalled" json |> U.to_bool);
-  check string "the response echoes the token owner as actor" "probe-operator"
+  check string "the response echoes the authenticated actor" actor
     (U.member "actor" json |> U.to_string)
 
 (* A turn is in flight, so the route takes its success arm: the cancelled
    turn's response carries the actor like the two refusal arms do. The turn
    runs in its own sub-switch so failing it does not cancel the test fiber
    (the shape test_keeper_turn_interrupt.ml uses). *)
-let test_cancelled_turn_response_carries_the_actor ~sw ~clock ~base_path ~state ~token ~keeper =
+let test_cancelled_turn_response_carries_the_actor ~sw ~clock ~base_path ~state ~headers ~actor ~keeper =
   Masc.Keeper_registry.mark_turn_started ~turn_id:1 ~observation_token:(Masc.Keeper_turn_observation_token.fresh ()) ~base_path
     ~wake:Masc.Keeper_registry.Proactive_tick keeper;
   let registered, set_registered = Eio.Promise.create () in
@@ -318,16 +316,16 @@ let test_cancelled_turn_response_carries_the_actor ~sw ~clock ~base_path ~state 
   Eio.Promise.await registered;
   let body = Printf.sprintf {|{"name":%S}|} keeper in
   let response =
-    dispatch_post ~sw ~clock ~state ~token ~path:"/api/v1/keepers/turn/interrupt" ~body
+    dispatch_post ~sw ~clock ~state ~headers ~path:"/api/v1/keepers/turn/interrupt" ~body
   in
   check int "turn-interrupt POST succeeds" 200 (status_of_response response);
   let json = Yojson.Safe.from_string (body_of_response response) in
   check bool "the in-flight turn was signalled" true
     (U.member "signalled" json |> U.to_bool);
-  check string "the response echoes the token owner as actor" "probe-operator"
+  check string "the response echoes the authenticated actor" actor
     (U.member "actor" json |> U.to_string)
 
-let test_tool_approval_expected_workspace_admission ~sw ~clock ~base_path ~state ~token ~keeper:_ =
+let test_tool_approval_expected_workspace_admission ~sw ~clock ~base_path ~state ~headers ~actor:_ ~keeper:_ =
   let config = Mcp_server.workspace_config state in
   let base = Unix.realpath config.base_path in
   let root = Unix.realpath (Workspace.masc_dir config) in
@@ -344,7 +342,7 @@ let test_tool_approval_expected_workspace_admission ~sw ~clock ~base_path ~state
             ; ("decision", `String "approve")
             ] @ fields))
     in
-    dispatch_post ~sw ~clock ~state ~token ~path:"/api/v1/keepers/tool-approval" ~body
+    dispatch_post ~sw ~clock ~state ~headers ~path:"/api/v1/keepers/tool-approval" ~body
   in
   let no_wait_id = Random_id.uuid_v7 () in
   let dispatch fields = dispatch_with_id ~tool_call_id:"call-actor-1"
@@ -387,7 +385,7 @@ let test_tool_approval_expected_workspace_admission ~sw ~clock ~base_path ~state
          ])
   in
   let res_unregistered =
-    dispatch_post ~sw ~clock ~state ~token ~path:"/api/v1/keepers/tool-approval" ~body:body_unregistered
+    dispatch_post ~sw ~clock ~state ~headers ~path:"/api/v1/keepers/tool-approval" ~body:body_unregistered
   in
   check int "foreign workspace fails before keeper lookup" 400 (status_of_response res_unregistered);
   check bool "foreign workspace error precedes not found" true
@@ -483,7 +481,7 @@ let test_tool_approval_expected_workspace_admission ~sw ~clock ~base_path ~state
   check bool "reused answer is not remembered" false (U.member "remembered" reused_json |> U.to_bool)
 
 let test_published_tool_approval_is_already_registered
-    ~sw ~clock ~base_path ~state ~token ~keeper =
+    ~sw ~clock ~base_path ~state ~headers ~actor:_ ~keeper =
   let module Registry = Keeper_tool_approval_registry in
   let registry = Registry.shared () in
   let requests = ref [] in
@@ -509,7 +507,7 @@ let test_published_tool_approval_is_already_registered
                 "expected_workspace", `Assoc
                   [ "base_path", `String (Unix.realpath base_path);
                     "masc_root", `String (Unix.realpath (Workspace.masc_dir config)) ] ]) in
-            responses := dispatch_post ~sw ~clock ~state ~token
+            responses := dispatch_post ~sw ~clock ~state ~headers
               ~path:"/api/v1/keepers/tool-approval" ~body :: !responses
         | _ -> ())
       ~redact_text:Fun.id ~clock ~base_path ~keeper_name:keeper ~timeout_sec:0.05
@@ -552,7 +550,7 @@ let test_published_tool_approval_is_already_registered
     (List.map (fun event -> U.member "approval_id" event |> U.to_string) encoded)
 
 let test_tool_approval_cannot_answer_a_replacement
-    ~sw ~clock ~base_path ~state ~token ~keeper =
+    ~sw ~clock ~base_path ~state ~headers ~actor:_ ~keeper =
   let module Registry = Keeper_tool_approval_registry in
   let registry = Registry.shared () in
   let requests = ref [] in
@@ -606,7 +604,7 @@ let test_tool_approval_cannot_answer_a_replacement
             [ "base_path", `String (Unix.realpath base_path);
               "masc_root", `String (Unix.realpath (Workspace.masc_dir config)) ] ])
     in
-    let response = dispatch_post ~sw ~clock ~state ~token
+    let response = dispatch_post ~sw ~clock ~state ~headers
       ~path:"/api/v1/keepers/tool-approval" ~body in
     check int "decision response" 200 (status_of_response response);
     Yojson.Safe.from_string (body_of_response response)

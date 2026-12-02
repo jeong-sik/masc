@@ -39,6 +39,12 @@ let operation_fixture keeper_name =
   ; created_at = now; updated_at = now }
 ;;
 
+let loopback_request_authority () =
+  match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+  | Ok authority -> authority
+  | Error `Malformed -> fail "failed to construct loopback request authority"
+;;
+
 let with_fixture f =
   let base_path = Filename.temp_dir "keeper-shutdown-ack-http" "" in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
@@ -50,6 +56,9 @@ let with_fixture f =
       remove_tree base_path)
     (fun () -> Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Masc_test_rbac_fixture.with_fixture ~base_path
+        ~operator_keepers:[ "absent-http-owner"; "retry-http-owner"; "audit-retry-owner" ]
+      @@ fun fx ->
       Eio.Switch.run @@ fun sw ->
       let state = Mcp_server.For_testing.create_state ~base_path in
       let config = Mcp_server.workspace_config state in
@@ -58,17 +67,16 @@ let with_fixture f =
         (Keeper_owner_registry.install_from_store ~sw ~operation_runner:None
           config));
       Server_auth.For_testing.restore_server_state (Some state);
-      Auth.save_auth_config base_path
-        { Masc_domain.default_auth_config with enabled = true; require_token = true };
-      let token agent_name role =
-        fst (require_ok Masc_domain.masc_error_to_string (Auth.create_token base_path ~agent_name ~role)) in
-      let admin = token "ack-admin" Masc_domain.Admin in
-      let worker = token "ack-worker" Masc_domain.Worker in
+      let admin_get = Masc_test_rbac_fixture.admin_headers fx in
+      let admin_post =
+        Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+      in
+      let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
       let router = Server_routes_http_routes_dashboard.add_routes ~sw
         ~clock:(Eio.Stdenv.clock env) (Http.Router.create ()) in
       let operation = operation_fixture "absent-http-owner" in
       store_ok (Keeper_shutdown_store.persist_new ~config operation);
-      f ~config ~router ~operation ~admin ~worker)
+      f ~config ~router ~operation ~fx ~admin_get ~admin_post ~worker)
 ;;
 
 let path operation = Printf.sprintf
@@ -76,32 +84,35 @@ let path operation = Printf.sprintf
   operation.keeper_name (Operation_id.to_string operation.operation_id)
 ;;
 
-let http ~router ?token ~meth ~path ?(body = "") () =
-  let output = Buffer.create 1024 in
-  let connection = Httpun.Server_connection.create (fun reqd ->
-    Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
-  let authorization = match token with
-    | None -> "" | Some token -> "Authorization: Bearer " ^ token ^ "\r\n" in
-  let raw_request = Printf.sprintf
-    "%s %s HTTP/1.1\r\nHost: x\r\n%sX-Masc-Agent: spoofed-header-actor\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
-    meth path authorization (String.length body) body in
-  let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
-  ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
-  let rec drain () = match Httpun.Server_connection.next_write_operation connection with
-    | `Write iovecs ->
-      let bytes = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
-        Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-        total + iov.len) 0 iovecs in
-      Httpun.Server_connection.report_write_result connection (`Ok bytes); drain ()
-    | `Yield | `Close _ -> () in
-  drain ();
-  let raw = Buffer.contents output in
-  let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
-  let rec body_offset index =
-    if index + 4 > String.length raw then fail ("no HTTP body: " ^ raw)
-    else if String.sub raw index 4 = "\r\n\r\n" then index + 4 else body_offset (index + 1) in
-  let offset = body_offset 0 in
-  status, Yojson.Safe.from_string (String.sub raw offset (String.length raw - offset))
+let http ~router ?(headers = []) ~meth ~path ?(body = "") () =
+  Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
+    let output = Buffer.create 1024 in
+    let connection = Httpun.Server_connection.create (fun reqd ->
+      Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
+    let extra_headers =
+      List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
+      |> String.concat ""
+    in
+    let raw_request = Printf.sprintf
+      "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sX-Masc-Agent: spoofed-header-actor\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+      meth path extra_headers (String.length body) body in
+    let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
+    ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+    let rec drain () = match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+        let bytes = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+          Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+          total + iov.len) 0 iovecs in
+        Httpun.Server_connection.report_write_result connection (`Ok bytes); drain ()
+      | `Yield | `Close _ -> () in
+    drain ();
+    let raw = Buffer.contents output in
+    let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
+    let rec body_offset index =
+      if index + 4 > String.length raw then fail ("no HTTP body: " ^ raw)
+      else if String.sub raw index 4 = "\r\n\r\n" then index + 4 else body_offset (index + 1) in
+    let offset = body_offset 0 in
+    status, Yojson.Safe.from_string (String.sub raw offset (String.length raw - offset)))
 ;;
 
 let request_fields preview =
@@ -117,16 +128,16 @@ let load ~config operation = store_ok (Keeper_shutdown_store.load ~config
 ;;
 
 let test_real_router_requires_admin_for_preview_and_commit () =
-  with_fixture (fun ~config ~router ~operation ~admin ~worker ->
+  with_fixture (fun ~config ~router ~operation ~fx:_ ~admin_get ~admin_post ~worker ->
     let path = path operation in
     List.iter (fun meth ->
       let status, _ = http ~router ~meth ~path () in
       check int "anonymous denied before handler" 401 status;
-      let status, _ = http ~router ~token:"invalid-token" ~meth ~path () in
+      let status, _ = http ~router ~headers:[ "authorization", "Bearer invalid-token" ] ~meth ~path () in
       check int "invalid bearer denied" 401 status;
-      let status, _ = http ~router ~token:worker ~meth ~path () in
+      let status, _ = http ~router ~headers:worker ~meth ~path () in
       check int "worker forbidden" 403 status) [ "GET"; "POST" ];
-    let status, preview = http ~router ~token:admin ~meth:"GET" ~path () in
+    let status, preview = http ~router ~headers:admin_get ~meth:"GET" ~path () in
     check int "admin preview" 200 status;
     check bool "preview never authorizes eligibility" false
       Yojson.Safe.Util.(preview |> member "eligibility_checked" |> to_bool);
@@ -135,9 +146,9 @@ let test_real_router_requires_admin_for_preview_and_commit () =
     let unknown_path = Printf.sprintf
       "/api/v1/keepers/%s/shutdown-operations/%s/absence-acknowledgement"
       operation.keeper_name (Operation_id.to_string (Operation_id.generate ())) in
-    let status, _ = http ~router ~token:admin ~meth:"GET" ~path:unknown_path () in
+    let status, _ = http ~router ~headers:admin_get ~meth:"GET" ~path:unknown_path () in
     check int "preview requires the exact existing operation" 404 status;
-    let status, _ = http ~router ~token:admin ~meth:"POST" ~path:unknown_path
+    let status, _ = http ~router ~headers:admin_post ~meth:"POST" ~path:unknown_path
       ~body:(Yojson.Safe.to_string (`Assoc (request_fields preview))) () in
     check int "commit cannot redirect an unknown operation identity" 404 status;
     check bool "unauthorized calls and preview do not mutate" true (load ~config operation = operation);
@@ -146,14 +157,14 @@ let test_real_router_requires_admin_for_preview_and_commit () =
 ;;
 
 let test_commit_rechecks_preview_and_records_verified_actor () =
-  with_fixture (fun ~config ~router ~operation ~admin ~worker:_ ->
+  with_fixture (fun ~config ~router ~operation ~fx ~admin_get ~admin_post ~worker:_ ->
     let path = path operation in
     let preview () =
-      let status, json = http ~router ~token:admin ~meth:"GET" ~path () in
+      let status, json = http ~router ~headers:admin_get ~meth:"GET" ~path () in
       check int "preview succeeds" 200 status; json in
     let first = preview () in
     let fields = request_fields first in
-    let post fields = http ~router ~token:admin ~meth:"POST" ~path
+    let post fields = http ~router ~headers:admin_post ~meth:"POST" ~path
       ~body:(Yojson.Safe.to_string (`Assoc fields)) () in
     List.iter (fun malformed ->
       let status, _ = post malformed in
@@ -183,7 +194,8 @@ let test_commit_rechecks_preview_and_records_verified_actor () =
       (Yojson.Safe.Util.member "operation" response = Keeper_shutdown_store.to_json acknowledged);
     (match acknowledged.phase, operation.phase with
      | Operator_absence_acknowledged ack, Finalized original ->
-       check string "actor is verified bearer owner" "ack-admin" ack.actor;
+       check string "actor is verified bearer owner"
+         (Masc_test_rbac_fixture.admin_actor fx) ack.actor;
        check bool "original retained finalization unchanged" true (ack.finalization = original);
        check bool "does not manufacture removal" false ack.finalization.meta_removed
      | _ -> fail "missing durable acknowledgement");
@@ -195,7 +207,7 @@ let test_commit_rechecks_preview_and_records_verified_actor () =
 ;;
 
 let test_purge_workspace_admission_and_retry () =
-  with_fixture (fun ~config ~router ~operation:_ ~admin ~worker:_ ->
+  with_fixture (fun ~config ~router ~operation:_ ~fx:_ ~admin_get:_ ~admin_post ~worker:_ ->
     let existing_name = "http-existing-purge" in
     let new_keeper_name = "http-new-purge" in
     let agent_name = "http-plain-agent" in
@@ -235,7 +247,7 @@ let test_purge_workspace_admission_and_retry () =
     let expected base_path masc_root =
       `Assoc [ "base_path", `String base_path; "masc_root", `String masc_root ] in
     let post name fields =
-      http ~router ~token:admin ~meth:"POST" ~path:"/api/v1/dashboard/agents/purge"
+      http ~router ~headers:admin_post ~meth:"POST" ~path:"/api/v1/dashboard/agents/purge"
         ~body:(Yojson.Safe.to_string (`Assoc (("agent_name", `String name) :: fields))) () in
     let assert_unchanged () =
       check bool "existing purge is unchanged" true (load ~config existing = existing);
@@ -268,7 +280,7 @@ let test_purge_workspace_admission_and_retry () =
       ; [ "expected_workspace", `Assoc [ "base_path", `String base ] ]
       ; [ "expected_workspace", expected "" root ]
       ; [ "expected_workspace", expected base root; "expected_workspace", expected base root ] ];
-    let status, _ = http ~router ~token:admin ~meth:"POST"
+    let status, _ = http ~router ~headers:admin_post ~meth:"POST"
       ~path:"/api/v1/dashboard/agents/purge" ~body:"{}" () in
     check int "missing agent name remains invalid" 400 status;
     let status, _ = post "" [] in
@@ -285,7 +297,7 @@ let test_purge_workspace_admission_and_retry () =
     let status, response = post existing_name [] in
     assert_existing status response;
     let post_retry path fields =
-      http ~router ~token:admin ~meth:"POST" ~path
+      http ~router ~headers:admin_post ~meth:"POST" ~path
         ~body:(Yojson.Safe.to_string (`Assoc
           (("keeper_name", `String existing_name)
            :: ("operation_id", `String (Operation_id.to_string existing.operation_id))
@@ -318,7 +330,7 @@ let test_purge_workspace_admission_and_retry () =
 ;;
 
 let test_explicit_task_retry_authorization_cas_and_readback () =
-  with_fixture (fun ~config ~router ~operation:ownerless ~admin ~worker ->
+  with_fixture (fun ~config ~router ~operation:ownerless ~fx ~admin_get ~admin_post ~worker ->
     let retry_path operation = Printf.sprintf
       "/api/v1/keepers/%s/shutdown-operations/%s/task-settlement-retry"
       operation.keeper_name (Operation_id.to_string operation.operation_id) in
@@ -326,9 +338,9 @@ let test_explicit_task_retry_authorization_cas_and_readback () =
     List.iter (fun meth ->
       let status, _ = http ~router ~meth ~path () in
       check int "anonymous retry endpoint denied" 401 status;
-      let status, _ = http ~router ~token:worker ~meth ~path () in
+      let status, _ = http ~router ~headers:worker ~meth ~path () in
       check int "worker cannot preview or retry task settlement" 403 status) ["GET"; "POST"];
-    let status, observed = http ~router ~token:admin ~meth:"GET" ~path () in
+    let status, observed = http ~router ~headers:admin_get ~meth:"GET" ~path () in
     check int "finalized record is readable without an Owner" 200 status;
     check bool "owner absence does not hide original completion evidence" true
       (Yojson.Safe.Util.member "operation" observed = Keeper_shutdown_store.to_json ownerless);
@@ -350,14 +362,14 @@ let test_explicit_task_retry_authorization_cas_and_readback () =
      | Restored | Already_restored -> () | Restore_conflict _ -> fail "retry fence fixture failed");
     let path = retry_path operation in
     let preview () =
-      let status, json = http ~router ~token:admin ~meth:"GET" ~path () in
+      let status, json = http ~router ~headers:admin_get ~meth:"GET" ~path () in
       check int "exact blocked operation preview" 200 status; json in
     let fields preview =
       [ "schema", `String "masc.keeper_shutdown.task_settlement_retry.request.v1"
       ; "expected_revision", Yojson.Safe.Util.member "expected_revision" preview
       ; "expected_backlog_version", Yojson.Safe.Util.member "expected_backlog_version" preview
       ; "reason", `String "Rechecked the original owner, trace, task receipts and backlog" ] in
-    let post fields = http ~router ~token:admin ~meth:"POST" ~path
+    let post fields = http ~router ~headers:admin_post ~meth:"POST" ~path
       ~body:(Yojson.Safe.to_string (`Assoc fields)) () in
     let first = preview () in
     check bool "exact retained operation is eligible" true
@@ -387,7 +399,7 @@ let test_explicit_task_retry_authorization_cas_and_readback () =
     check bool "preparation preserves immutable actor and intent" true (immutable_fields_equal operation committed);
     check bool "POST did not mutate the canonical Task backlog" true
       (require_ok Fun.id (Workspace_backlog.read_backlog_r config) = before);
-    let status, readback = http ~router ~token:admin ~meth:"GET" ~path () in
+    let status, readback = http ~router ~headers:admin_get ~meth:"GET" ~path () in
     check int "the same GET observes post-prepare progress" 200 status;
     let current = load ~config operation in
     check bool "readback returns the current canonical operation phase and receipts" true
@@ -404,12 +416,12 @@ let test_explicit_task_retry_authorization_cas_and_readback () =
       | GateDecision _ | RuntimeConfigWrite | Unknown _ -> false) in
     check bool "authenticated actor and supplied reason are audited" true
       (List.exists (fun (entry : Audit_log.audit_entry) ->
-        String.equal entry.agent_id "ack-admin"
+        String.equal entry.agent_id (Masc_test_rbac_fixture.admin_actor fx)
         && Yojson.Safe.Util.member "reason" entry.details = List.assoc "reason" fresh) audit))
 ;;
 
 let test_audit_io_failure_keeps_the_applied_receipt () =
-  with_fixture (fun ~config ~router ~operation:original ~admin ~worker:_ ->
+  with_fixture (fun ~config ~router ~operation:original ~fx:_ ~admin_get ~admin_post ~worker:_ ->
     let keeper_name = "audit-retry-owner" in
     let meta = require_ok Fun.id (Masc_test_deps.meta_of_json_fixture
       (`Assoc [ "name", `String keeper_name; "trace_id", `String "http-absence-original" ])) in
@@ -437,14 +449,14 @@ let test_audit_io_failure_keeps_the_applied_receipt () =
     if existed then Unix.rename audit_dir saved;
     Fs_compat.save_file audit_dir "a file cannot contain an audit day ledger";
     Fun.protect ~finally:(fun () -> Unix.unlink audit_dir; if existed then Unix.rename saved audit_dir) (fun () ->
-      let status, response = http ~router ~token:admin ~meth:"POST" ~path ~body () in
+      let status, response = http ~router ~headers:admin_post ~meth:"POST" ~path ~body () in
       check bool "audit I/O cannot erase an applied response" true (status = 200 || status = 202);
       check bool "operation CAS remains applied" true Yojson.Safe.Util.(response |> member "applied" |> to_bool);
       check string "audit failure is a separate observation" "unavailable"
         Yojson.Safe.Util.(response |> member "audit" |> member "state" |> to_string);
       let prepared = store_ok (Keeper_shutdown_store.of_json (Yojson.Safe.Util.member "operation" response)) in
       check int "preparation revision survives audit failure" (operation.revision + 1) prepared.revision;
-      let status, readback = http ~router ~token:admin ~meth:"GET" ~path () in
+      let status, readback = http ~router ~headers:admin_get ~meth:"GET" ~path () in
       check int "the exact operation remains observable" 200 status;
       check bool "readback is the stored operation" true
         (Yojson.Safe.Util.member "operation" readback = Keeper_shutdown_store.to_json (load ~config operation))))

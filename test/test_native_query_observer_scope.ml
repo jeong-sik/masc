@@ -6,14 +6,17 @@ let paths = [Server_model_metrics_stream.stream_path;
   Server_routes_http_routes_log_stream.stream_path]
 
 let with_workspace f =
-  let bindings = ["MASC_HTTP_AUTH_STRICT", "false"; "MASC_HOST", "127.0.0.1";
+  let bindings = ["MASC_HOST", "127.0.0.1";
     "MASC_HTTP_BASE_URL", "http://127.0.0.1:8935"] in
   let previous = List.map (fun (name, _) -> name, Sys.getenv_opt name) bindings in
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   let previous_startup = Server_startup_state.snapshot () in
   List.iter (fun (name, value) -> Unix.putenv name value) bindings;
   Fun.protect ~finally:(fun () ->
-    List.iter (fun (name, value) -> Unix.putenv name (Option.value value ~default:"")) previous;
+    List.iter (fun (name, value) ->
+      match value with
+      | Some v -> Unix.putenv name v
+      | None -> Unix.unsetenv name) previous;
     Server_auth.For_testing.restore_server_state previous_state;
     Server_startup_state.For_testing.restore previous_startup) (fun () ->
     Eio_main.run (fun env ->
@@ -21,17 +24,18 @@ let with_workspace f =
       Fun.protect ~finally:Fs_compat.clear_fs (fun () ->
         let base_path = Masc_test_deps.setup_test_workspace () in
         Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace base_path) (fun () ->
-          Eio.Switch.run (fun sw ->
-            let state = Mcp_server.For_testing.create_state ~base_path in
-            Server_auth.publish_server_state state;
-            (match Server_startup_state.mark_state_ready () with
-             | Ok () -> () | Error error -> fail (Server_startup_state.state_ready_error_to_string error));
-            let clock = Eio.Stdenv.clock env in
-            let router = Http_server_eio.Router.create ()
-              |> Server_model_metrics_stream.add_routes ~sw ~clock
-              |> Server_tool_metrics_series_stream.add_routes ~sw ~clock
-              |> Server_routes_http_routes_log_stream.add_routes ~sw ~clock in
-            f ~state ~clock ~router)))))
+          Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+            Eio.Switch.run (fun sw ->
+              let state = Mcp_server.For_testing.create_state ~base_path in
+              Server_auth.publish_server_state state;
+              (match Server_startup_state.mark_state_ready () with
+               | Ok () -> () | Error error -> fail (Server_startup_state.state_ready_error_to_string error));
+              let clock = Eio.Stdenv.clock env in
+              let router = Http_server_eio.Router.create ()
+                |> Server_model_metrics_stream.add_routes ~sw ~clock
+                |> Server_tool_metrics_series_stream.add_routes ~sw ~clock
+                |> Server_routes_http_routes_log_stream.add_routes ~sw ~clock in
+              f ~state ~clock ~router ~fx))))))
 ;;
 
 let request router path headers =
@@ -72,26 +76,31 @@ let replace state = match Mcp_server.set_workspace_config state (Mcp_server.work
   | Ok () -> () | Error _ -> fail "same-path workspace replacement failed"
 ;;
 
-let test_all_routes_require_original_instance () = with_workspace (fun ~state ~clock:_ ~router ->
+let test_all_routes_require_original_instance () = with_workspace (fun ~state ~clock:_ ~router ~fx ->
+  let auth = Masc_test_rbac_fixture.admin_headers fx in
   let original = Server_observer_scope.instance_id (Mcp_server.workspace_scope state) in
   List.iter (fun path ->
-    let status, _, _ = request router path [] in
+    let status, _, _ = request router path auth in
     check int (path ^ " requires original scope") 400 status;
-    let status, _, _ = request router path [Sse_wire.instance_header, original;
-      Sse_wire.instance_header, original] in
+    let status, _, _ = request router path (auth @ [Sse_wire.instance_header, original;
+      Sse_wire.instance_header, original]) in
     check int (path ^ " refuses duplicate scope") 400 status;
-    let status, _, _ = request router path [Sse_wire.instance_header, "foreign-instance"] in
+    let status, _, _ = request router path (auth @ [Sse_wire.instance_header, "foreign-instance"]) in
     check int (path ^ " refuses foreign scope") 409 status) paths;
   replace state;
   List.iter (fun path ->
-    let status, _, _ = request router path [Sse_wire.instance_header, original] in
+    let status, _, _ = request router path (auth @ [Sse_wire.instance_header, original]) in
     check int (path ^ " refuses retired same-path scope") 409 status) paths)
 ;;
 
-let test_admitted_streams_attest_and_retire () = with_workspace (fun ~state ~clock ~router ->
+let test_admitted_streams_attest_and_retire () = with_workspace (fun ~state ~clock ~router ~fx ->
   let original = Server_observer_scope.instance_id (Mcp_server.workspace_scope state) in
+  let headers =
+    Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" fx
+    @ [Sse_wire.instance_header, original]
+  in
   let streams = List.map (fun path ->
-    let status, header, drain = request router path [Sse_wire.instance_header, original; "origin", "http://127.0.0.1:8935"] in
+    let status, header, drain = request router path headers in
     check int (path ^ " admits original scope") 200 status;
     check (option string) (path ^ " attests original scope") (Some original) (header Sse_wire.instance_header);
     check (option string) (path ^ " preserves admitted browser origin")
@@ -113,7 +122,7 @@ let test_admitted_streams_attest_and_retire () = with_workspace (fun ~state ~clo
     (Sse.external_subscriber_count_with_prefix "tool-series:"))
 ;;
 
-let test_scope_owner_cannot_borrow_the_current_scope () = with_workspace (fun ~state ~clock:_ ~router:_ ->
+let test_scope_owner_cannot_borrow_the_current_scope () = with_workspace (fun ~state ~clock:_ ~router:_ ~fx:_ ->
   let original = Server_observer_scope.instance_id (Mcp_server.workspace_scope state) in
   let request = Httpun.Request.create
       ~headers:(Httpun.Headers.of_list [Sse_wire.instance_header, original]) `GET "/native" in

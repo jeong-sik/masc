@@ -4294,77 +4294,109 @@ let test_tools_prepared_selector_scope_and_keeper_contract () =
     Dashboard_snapshot.reset_for_test ();
     expect_json config None)
 
-let tools_h1_wire_response ?body ~router ~headers target =
-  let output = Buffer.create 4096 in
-  let connection = Httpun.Server_connection.create (fun reqd ->
-    Lib.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd)) in
-  let method_name, meth, body, body_headers = match body with
-    | None -> "GET", `GET, "", []
-    | Some body -> "POST", `POST, body,
-      ["content-type", "application/json"; "content-length", string_of_int (String.length body)] in
-  let request = Httpun.Request.create
-    ~headers:(Httpun.Headers.of_list (("host", "localhost:8935") :: (body_headers @ headers))) meth target in
-  let raw = Printf.sprintf "%s %s HTTP/1.1\r\n%s%s" method_name target
-    (Httpun.Headers.to_string request.headers) body in
-  let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
-  ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
-  let rec drain () =
-    match Httpun.Server_connection.next_write_operation connection with
-    | `Write iovecs ->
-      let written = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
-        Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-        total + iov.len) 0 iovecs in
-      Httpun.Server_connection.report_write_result connection (`Ok written);
-      drain ()
-    | `Yield | `Close _ -> ()
+let localhost_authority () =
+  match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
+  | Ok authority -> authority
+  | Error `Malformed -> fail "invalid fixture authority"
+
+let with_worker_caller (fx : Masc_test_rbac_fixture.t) f =
+  let trusted =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> snapshot
+    | Error _ -> fail "fixture zone uncertain"
   in
-  drain ();
-  let raw = Buffer.contents output in
-  let boundary = try Str.search_forward (Str.regexp_string "\r\n\r\n") raw 0
-    with Not_found -> failf "tools route produced invalid H1 response: %S" raw in
-  let head = String.sub raw 0 boundary |> String.split_on_char '\n' in
-  let status = int_of_string (List.nth (String.split_on_char ' ' (List.hd head)) 1) in
-  let headers = List.tl head |> List.map (fun line ->
-    let colon = String.index line ':' in
-    String.lowercase_ascii (String.sub line 0 colon),
-    String.trim (String.sub line (colon + 1) (String.length line - colon - 1))) in
-  status, headers, String.sub raw (boundary + 4) (String.length raw - boundary - 4)
+  let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+  let gate_req : Masc.Auth_gate.request =
+    { credentials =
+        { authorization = [ "Bearer " ^ Authz_credential_token.Pat.to_string fx.worker_pat ]
+        ; internal_token = []
+        ; session_cookies = []
+        ; query_credential = false
+        }
+    ; method_ = Authz_browser_request.Safe
+    ; origin = Authz_browser_request.No_origin
+    ; csrf = None
+    }
+  in
+  match Masc.Auth_gate.decide trusted ~now_ms:(fx.now_ms ()) Masc.Route_access.Read_auth gate_req with
+  | Ok (Masc.Auth_gate.Authenticated caller) ->
+    Server_auth_context.with_caller ~caller ~state:authz_state f
+  | Ok (Masc.Auth_gate.Anonymous | Masc.Auth_gate.Judged_by_route) | Error _ ->
+    fail "fixture worker PAT refused by Auth_gate"
+
+let tools_h1_wire_response ?body ~router ~headers target =
+  Server_request_authority.with_current (localhost_authority ()) (fun () ->
+    let output = Buffer.create 4096 in
+    let connection = Httpun.Server_connection.create (fun reqd ->
+      Lib.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd)) in
+    let method_name, meth, body, body_headers = match body with
+      | None -> "GET", `GET, "", []
+      | Some body -> "POST", `POST, body,
+        ["content-type", "application/json"; "content-length", string_of_int (String.length body)] in
+    let request = Httpun.Request.create
+      ~headers:(Httpun.Headers.of_list (("host", "localhost:8935") :: (body_headers @ headers))) meth target in
+    let raw = Printf.sprintf "%s %s HTTP/1.1\r\n%s%s" method_name target
+      (Httpun.Headers.to_string request.headers) body in
+    let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
+    ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+    let rec drain () =
+      match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+        let written = List.fold_left (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+          Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+          total + iov.len) 0 iovecs in
+        Httpun.Server_connection.report_write_result connection (`Ok written);
+        drain ()
+      | `Yield | `Close _ -> ()
+    in
+    drain ();
+    let raw = Buffer.contents output in
+    let boundary = try Str.search_forward (Str.regexp_string "\r\n\r\n") raw 0
+      with Not_found -> failf "tools route produced invalid H1 response: %S" raw in
+    let head = String.sub raw 0 boundary |> String.split_on_char '\n' in
+    let status = int_of_string (List.nth (String.split_on_char ' ' (List.hd head)) 1) in
+    let headers = List.tl head |> List.map (fun line ->
+      let colon = String.index line ':' in
+      String.lowercase_ascii (String.sub line 0 colon),
+      String.trim (String.sub line (colon + 1) (String.length line - colon - 1))) in
+    status, headers, String.sub raw (boundary + 4) (String.length raw - boundary - 4))
 
 let test_new_skill_authoring_routes_are_read_only () =
   with_test_env @@ fun ~env ~sw ~config ->
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous_state) (fun () ->
-    let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
-    let config = Lib.Mcp_server.workspace_config state in
-    ignore (Workspace.init config ~agent_name:None);
-    Server_auth.For_testing.restore_server_state (Some state);
-    Auth.save_auth_config config.base_path
-      { Types.default_auth_config with enabled = true; require_token = true };
-    let token = match Auth.create_token config.base_path ~agent_name:"skill-author" ~role:Types.Admin with
-      | Ok (token, _) -> token | Error error -> fail (Types.masc_error_to_string error) in
-    let headers = ["authorization", "Bearer " ^ token; "accept-encoding", "identity"] in
-    let router = Server_routes_http_routes_dashboard.add_routes ~sw
-      ~clock:(Eio.Stdenv.clock env) (Lib.Http_server_eio.Router.create ()) in
-    let tool_status, _, tool_body = tools_h1_wire_response ~router ~headers "/api/v1/skills/editor/tools" in
-    check int "operator can discover actual authoring contracts" 200 tool_status;
-    let open Yojson.Safe.Util in
-    let tools = Yojson.Safe.from_string tool_body |> member "tools" |> to_list in
-    check bool "canonical lane capability is discoverable" true
-      (List.exists (fun tool -> tool |> member "name" |> to_string = "keeper_lane_status") tools);
-    let source_text = "---\nname: new-draft\ndescription: Preview an unpublished procedure.\n---\n\nKeep the evidence.\n" in
-    let body = Yojson.Safe.to_string (`Assoc ["source_id", `String "workspace"; "kind", `String "instruction";
-      "package_id", `String "new-draft"; "source_text", `String source_text]) in
-    let status, _, payload = tools_h1_wire_response ~body ~router ~headers "/api/v1/skills/editor/preview-new" in
-    check int "preview does not require an existing package reference" 200 status;
-    let profile = Yojson.Safe.from_string payload |> member "preview" |> member "profile" in
-    check string "preview names the unpublished package" "new-draft"
-      (profile |> member "reference" |> member "identity" |> member "package_id" |> to_string);
-    let mismatched_body = Yojson.Safe.to_string (`Assoc ["source_id", `String "workspace";
-      "kind", `String "composition"; "package_id", `String "new-draft"; "source_text", `String source_text]) in
-    let mismatch, _, _ = tools_h1_wire_response ~body:mismatched_body ~router ~headers "/api/v1/skills/editor/preview-new" in
-    check int "HTTP preview enforces explicit authoring intent" 400 mismatch;
-    check bool "preview writes no candidate package" false
-      (Sys.file_exists (Filename.concat config.base_path "skills/new-draft")))
+    Masc_test_rbac_fixture.with_fixture ~base_path:config.base_path (fun fx ->
+      let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
+      let config = Lib.Mcp_server.workspace_config state in
+      ignore (Workspace.init config ~agent_name:None);
+      Server_auth.For_testing.restore_server_state (Some state);
+      let get_headers = ("accept-encoding", "identity") :: Masc_test_rbac_fixture.admin_headers fx in
+      let post_headers =
+        ("accept-encoding", "identity")
+        :: Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost:8935" ~unsafe:true fx
+      in
+      let router = Server_routes_http_routes_dashboard.add_routes ~sw
+        ~clock:(Eio.Stdenv.clock env) (Lib.Http_server_eio.Router.create ()) in
+      let tool_status, _, tool_body = tools_h1_wire_response ~router ~headers:get_headers "/api/v1/skills/editor/tools" in
+      check int "operator can discover actual authoring contracts" 200 tool_status;
+      let open Yojson.Safe.Util in
+      let tools = Yojson.Safe.from_string tool_body |> member "tools" |> to_list in
+      check bool "canonical lane capability is discoverable" true
+        (List.exists (fun tool -> tool |> member "name" |> to_string = "keeper_lane_status") tools);
+      let source_text = "---\nname: new-draft\ndescription: Preview an unpublished procedure.\n---\n\nKeep the evidence.\n" in
+      let body = Yojson.Safe.to_string (`Assoc ["source_id", `String "workspace"; "kind", `String "instruction";
+        "package_id", `String "new-draft"; "source_text", `String source_text]) in
+      let status, _, payload = tools_h1_wire_response ~body ~router ~headers:post_headers "/api/v1/skills/editor/preview-new" in
+      check int "preview does not require an existing package reference" 200 status;
+      let profile = Yojson.Safe.from_string payload |> member "preview" |> member "profile" in
+      check string "preview names the unpublished package" "new-draft"
+        (profile |> member "reference" |> member "identity" |> member "package_id" |> to_string);
+      let mismatched_body = Yojson.Safe.to_string (`Assoc ["source_id", `String "workspace";
+        "kind", `String "composition"; "package_id", `String "new-draft"; "source_text", `String source_text]) in
+      let mismatch, _, _ = tools_h1_wire_response ~body:mismatched_body ~router ~headers:post_headers "/api/v1/skills/editor/preview-new" in
+      check int "HTTP preview enforces explicit authoring intent" 400 mismatch;
+      check bool "preview writes no candidate package" false
+        (Sys.file_exists (Filename.concat config.base_path "skills/new-draft"))))
 
 let test_asks_list_publishes_written_alternative_capability () =
   with_test_env @@ fun ~env ~sw ~config ->
@@ -4380,53 +4412,60 @@ let test_asks_list_publishes_written_alternative_capability () =
   Fun.protect
     ~finally:(fun () -> ignore (Masc.Keeper_registry.unregister_exact entry))
     (fun () ->
-      let choice = match Ask.choice ~choice_id:"offered" ~label:"Offered route" () with
-        | Ok choice -> choice
-        | Error error -> fail (Ask.invalid_choice_to_string error)
-      in
-      let question id mode free_text =
-        match Ask.question ~question_id:id ~header:id ~prompt:"Choose or explain another route"
-          ~choices:[choice] ~mode ~free_text with
-        | Ok question -> question
-        | Error error -> fail (Ask.invalid_question_to_string error)
-      in
-      let questions =
-        [ question "single" Ask.Single Ask.Choices_only;
-          question "multi" Ask.Multi Ask.Choices_only;
-          question "hinted" Ask.Single (Ask.Free_text_allowed {hint = Some "Explain the constraint"}) ]
-      in
-      let ask = match Ask.ask ~ask_id:"ask-capability" ~keeper_name:name ~questions
-        ~continuation:(Keeper_continuation_channel.unrouted "projection fixture")
-        ~asked_at:100. () with
-        | Ok ask -> ask
-        | Error error -> fail (Ask.invalid_ask_to_string error)
-      in
-      (match Masc.Keeper_ask_store.record_ask ~base_path:config.base_path ask with
-       | Ok () -> () | Error detail -> fail detail);
-      let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
-      let router = Lib.Http_server_eio.Router.create ()
-        |> Server_route.get Server_route.Always_public "/api/v1/keepers/asks"
-             (Server_routes_http_keeper_asks.handle_keeper_asks_list
-                ~sw ~clock:(Eio.Stdenv.clock env) state)
-      in
-      let status, _, body = tools_h1_wire_response ~router ~headers:[]
-        ("/api/v1/keepers/asks?name=" ^ name) in
-      check int "asks list HTTP success" 200 status;
-      let open Yojson.Safe.Util in
-      let wire_questions = Yojson.Safe.from_string body |> member "asks" |> index 0
-        |> member "questions" |> to_list in
-      check int "all authored questions published" 3 (List.length wire_questions);
-      List.iter (fun json -> check bool "every question permits a written alternative" true
-        (json |> member "free_text" |> member "allowed" |> to_bool)) wire_questions;
-      check string "author hint survives capability projection" "Explain the constraint"
-        (List.nth wire_questions 2 |> member "free_text" |> member "hint" |> to_string);
-      match Masc.Keeper_ask_store.rows ~base_path:config.base_path ~keeper_name:name with
-      | [_, (stored, Ask.Open)] ->
-        check bool "wire capability does not rewrite stored author metadata" true
-          (List.map (fun (q : Ask.question) -> q.free_text) stored.questions
-           = [Ask.Choices_only; Ask.Choices_only;
-              Ask.Free_text_allowed {hint = Some "Explain the constraint"}])
-      | _ -> fail "stored open question metadata changed")
+      Masc_test_rbac_fixture.with_fixture ~base_path:config.base_path ~operator_keepers:[ name ]
+        (fun fx ->
+          let previous_state = Server_auth.For_testing.snapshot_server_state () in
+          Fun.protect
+            ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous_state)
+            (fun () ->
+              let choice = match Ask.choice ~choice_id:"offered" ~label:"Offered route" () with
+                | Ok choice -> choice
+                | Error error -> fail (Ask.invalid_choice_to_string error)
+              in
+              let question id mode free_text =
+                match Ask.question ~question_id:id ~header:id ~prompt:"Choose or explain another route"
+                  ~choices:[choice] ~mode ~free_text with
+                | Ok question -> question
+                | Error error -> fail (Ask.invalid_question_to_string error)
+              in
+              let questions =
+                [ question "single" Ask.Single Ask.Choices_only;
+                  question "multi" Ask.Multi Ask.Choices_only;
+                  question "hinted" Ask.Single (Ask.Free_text_allowed {hint = Some "Explain the constraint"}) ]
+              in
+              let ask = match Ask.ask ~ask_id:"ask-capability" ~keeper_name:name ~questions
+                ~continuation:(Keeper_continuation_channel.unrouted "projection fixture")
+                ~asked_at:100. () with
+                | Ok ask -> ask
+                | Error error -> fail (Ask.invalid_ask_to_string error)
+              in
+              (match Masc.Keeper_ask_store.record_ask ~base_path:config.base_path ask with
+               | Ok () -> () | Error detail -> fail detail);
+              let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
+              Server_auth.For_testing.restore_server_state (Some state);
+              let router =
+                Server_routes_http_routes_keepers.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
+                  (Lib.Http_server_eio.Router.create ())
+              in
+              let status, _, body = tools_h1_wire_response ~router
+                ~headers:(Masc_test_rbac_fixture.admin_headers fx)
+                ("/api/v1/keepers/asks?name=" ^ name) in
+              check int "asks list HTTP success" 200 status;
+              let open Yojson.Safe.Util in
+              let wire_questions = Yojson.Safe.from_string body |> member "asks" |> index 0
+                |> member "questions" |> to_list in
+              check int "all authored questions published" 3 (List.length wire_questions);
+              List.iter (fun json -> check bool "every question permits a written alternative" true
+                (json |> member "free_text" |> member "allowed" |> to_bool)) wire_questions;
+              check string "author hint survives capability projection" "Explain the constraint"
+                (List.nth wire_questions 2 |> member "free_text" |> member "hint" |> to_string);
+              match Masc.Keeper_ask_store.rows ~base_path:config.base_path ~keeper_name:name with
+              | [_, (stored, Ask.Open)] ->
+                check bool "wire capability does not rewrite stored author metadata" true
+                  (List.map (fun (q : Ask.question) -> q.free_text) stored.questions
+                   = [Ask.Choices_only; Ask.Choices_only;
+                      Ask.Free_text_allowed {hint = Some "Explain the constraint"}])
+              | _ -> fail "stored open question metadata changed")))
 
 (* A request driven straight through the gateway or [Http_reqd.of_h2] gets
    its stream's flush bound from a Stream_end of its own. Every answer here
@@ -4553,115 +4592,115 @@ let test_tools_routes_serve_prepared_http_representations () =
     Server_auth.For_testing.restore_server_state previous_state;
     Dashboard_snapshot.reset_for_test ();
     Dashboard_cache.invalidate_all ()) (fun () ->
-    let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
-    let config = Lib.Mcp_server.workspace_config state in
-    ignore (Workspace.init config ~agent_name:None);
-    Server_auth.For_testing.restore_server_state (Some state);
-    Auth.save_auth_config config.base_path
-      { Types.default_auth_config with enabled = true; require_token = true };
-    let token = match Auth.create_token config.base_path ~agent_name:"tools-wire-reader" ~role:Types.Worker with
-      | Ok (token, _) -> token
-      | Error error -> fail (Types.masc_error_to_string error) in
-    let final_json = `Assoc
-      [ "tool_inventory", `List (List.init 200 (fun i -> `Assoc
-          [ "name", `String ("tool-" ^ string_of_int i); "description", `String "full final snapshot tool description" ]))
-      ; "keeper_waiting_inventory", `Assoc [ "wire_marker", `String "final-decoration" ]
-      ; "effective_keeper_surface", `Null ] in
-    let snapshot = Dashboard_snapshot.make_for_test ~config ~shell:`Null ~tools:final_json
-      ~telemetry_summary:`Null () in
-    Dashboard_snapshot.publish_for_test snapshot;
-    (* Keep exact-Keeper fallback cheap while still resolving its live fields. *)
-    ignore (Dashboard_cache.get_or_compute ("tools:" ^ config.base_path) ~ttl:60.
-      (Pool_work.cpu ~name:__FUNCTION__ (fun () -> `Assoc [ "tool_inventory", `List [] ])));
-    let router = Server_routes_http_routes_dashboard.add_routes ~sw
-      ~clock:(Eio.Stdenv.clock env) (Lib.Http_server_eio.Router.create ()) in
-    let trust_policy = match Server_request_authority.make_trust_policy
-      ~bind_host:"localhost" ~bind_port:8935 ~https_port:None ~explicit_base_url:None with
-      | Ok policy -> policy
-      | Error error -> fail (Server_request_authority.trust_policy_error_to_string error) in
-    let h2_gateway = Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock:(Eio.Stdenv.clock env)) ~trust_policy in
-    let h2_handler h2_reqd = h2_gateway
-      ~stream_end:(stream_end_of ~sw ~clock:(Eio.Stdenv.clock env) h2_reqd)
-      (* A real client address: the shared ingress charges the per-client-IP
-         bucket with it on HTTP/2 as on HTTP/1.1. *)
-      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 54321)) h2_reqd in
-    let request_headers = [ "origin", "http://localhost:8935";
-      "authorization", "Bearer " ^ token ] in
-    let path = "/api/v1/dashboard/tools" in
-    List.iter (fun (protocol, send) ->
-      let check_headers headers =
-        if protocol = "H2" then
-          List.iter (fun (name, _) ->
-            check string "H2 wire field names are lowercase"
-              (String.lowercase_ascii name) name) headers;
-        check (option string) (protocol ^ " CORS reflects admitted origin")
-          (Some "http://localhost:8935") (List.assoc_opt "access-control-allow-origin" headers);
-        let vary = List.filter_map (fun (name, value) ->
-          if name = "vary" then Some value else None) headers |> String.concat "," in
-        check bool (protocol ^ " Vary preserves Origin") true (String_util.contains_substring vary "Origin");
-        check bool (protocol ^ " Vary preserves Accept-Encoding") true
-          (String_util.contains_substring vary "Accept-Encoding");
-        check (option string) (protocol ^ " validator") (Some snapshot.tools.etag)
-          (List.assoc_opt "etag" headers);
-        check (option string) (protocol ^ " revalidate cache policy") (Some "no-cache")
-          (List.assoc_opt "cache-control" headers);
-        check bool (protocol ^ " request-local snapshot timing") true
-          (String_util.contains_substring
-            (Option.value ~default:"" (List.assoc_opt "server-timing" headers)) "snapshot_read")
+    Masc_test_rbac_fixture.with_fixture ~base_path:config.base_path (fun fx ->
+      Masc_test_rbac_fixture.create_person_keeper fx
+        ~owner:fx.worker_user_id
+        ~keeper_id:"missing-wire-keeper"
+        ~engine_name:"missing-wire-keeper";
+      let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
+      let config = Lib.Mcp_server.workspace_config state in
+      ignore (Workspace.init config ~agent_name:None);
+      Server_auth.For_testing.restore_server_state (Some state);
+      let worker_pat_headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+      let final_json = `Assoc
+        [ "tool_inventory", `List (List.init 200 (fun i -> `Assoc
+            [ "name", `String ("tool-" ^ string_of_int i); "description", `String "full final snapshot tool description" ]))
+        ; "keeper_waiting_inventory", `Assoc [ "wire_marker", `String "final-decoration" ]
+        ; "effective_keeper_surface", `Null ] in
+      let snapshot = Dashboard_snapshot.make_for_test ~config ~shell:`Null ~tools:final_json
+        ~telemetry_summary:`Null () in
+      Dashboard_snapshot.publish_for_test snapshot;
+      (* Keep exact-Keeper fallback cheap while still resolving its live fields. *)
+      ignore (Dashboard_cache.get_or_compute ("tools:" ^ config.base_path) ~ttl:60.
+        (Pool_work.cpu ~name:__FUNCTION__ (fun () -> `Assoc [ "tool_inventory", `List [] ])));
+      let router = Server_routes_http_routes_dashboard.add_routes ~sw
+        ~clock:(Eio.Stdenv.clock env) (Lib.Http_server_eio.Router.create ()) in
+      let trust_policy = match Server_request_authority.make_trust_policy
+        ~bind_host:"localhost" ~bind_port:8935 ~https_port:None ~explicit_base_url:None with
+        | Ok policy -> policy
+        | Error error -> fail (Server_request_authority.trust_policy_error_to_string error) in
+      let h2_gateway = Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock:(Eio.Stdenv.clock env)) ~trust_policy in
+      let h2_handler h2_reqd = h2_gateway
+        ~stream_end:(stream_end_of ~sw ~clock:(Eio.Stdenv.clock env) h2_reqd)
+        (* A real client address: the shared ingress charges the per-client-IP
+           bucket with it on HTTP/2 as on HTTP/1.1. *)
+        (`Tcp (Eio.Net.Ipaddr.V4.loopback, 54321)) h2_reqd in
+      let request_headers = ("origin", "http://localhost:8935") :: worker_pat_headers in
+      let path = "/api/v1/dashboard/tools" in
+      List.iter (fun (protocol, send) ->
+        let check_headers headers =
+          if protocol = "H2" then
+            List.iter (fun (name, _) ->
+              check string "H2 wire field names are lowercase"
+                (String.lowercase_ascii name) name) headers;
+          check (option string) (protocol ^ " CORS reflects admitted origin")
+            (Some "http://localhost:8935") (List.assoc_opt "access-control-allow-origin" headers);
+          let vary = List.filter_map (fun (name, value) ->
+            if name = "vary" then Some value else None) headers |> String.concat "," in
+          check bool (protocol ^ " Vary preserves Origin") true (String_util.contains_substring vary "Origin");
+          check bool (protocol ^ " Vary preserves Accept-Encoding") true
+            (String_util.contains_substring vary "Accept-Encoding");
+          check (option string) (protocol ^ " validator") (Some snapshot.tools.etag)
+            (List.assoc_opt "etag" headers);
+          check (option string) (protocol ^ " revalidate cache policy") (Some "no-cache")
+            (List.assoc_opt "cache-control" headers);
+          check bool (protocol ^ " request-local snapshot timing") true
+            (String_util.contains_substring
+              (Option.value ~default:"" (List.assoc_opt "server-timing" headers)) "snapshot_read")
+        in
+        List.iter (fun encoding ->
+          let headers = ("accept-encoding", encoding) :: request_headers in
+          let status, reply_headers, body = send ~headers path in
+          check int (protocol ^ " compressed success") 200 status;
+          check_headers reply_headers;
+          check (option string) (protocol ^ " selected content encoding") (Some encoding)
+            (List.assoc_opt "content-encoding" reply_headers);
+          check (option string) (protocol ^ " length describes compressed bytes")
+            (Some (string_of_int (String.length body))) (List.assoc_opt "content-length" reply_headers);
+          let decode body = if encoding = "gzip" then tools_gunzip body else
+            match Compression_codec.decompress ~orig_size:(String.length snapshot.tools.encoded.identity) body with
+            | Ok json -> json | Error error -> fail error in
+          check string (protocol ^ " decoded body is complete final projection")
+            (Yojson.Safe.to_string final_json) (decode body);
+          let status, reply_headers, body = send
+            ~headers:(("if-none-match", snapshot.tools.etag) :: headers) path in
+          check int (protocol ^ " matching validator") 304 status;
+          check_headers reply_headers;
+          check string (protocol ^ " 304 has no body") "" body;
+          check (option string) (protocol ^ " 304 omits Content-Length") None
+            (List.assoc_opt "content-length" reply_headers);
+          let status, reply_headers, body = send ~headers:(("if-none-match", "W/\"older\"") :: headers) path in
+          check int (protocol ^ " stale validator receives current representation") 200 status;
+          check_headers reply_headers;
+          check string (protocol ^ " stale validator receives complete current bytes")
+            (Yojson.Safe.to_string final_json) (decode body))
+          [ "gzip"; "zstd" ];
+        let status, _, body = send ~headers:request_headers (path ^ "?keeper=missing-wire-keeper") in
+        check int (protocol ^ " exact Keeper fallback succeeds") 200 status;
+        let json = Yojson.Safe.from_string body in
+        check string (protocol ^ " exact Keeper uses live effective projection") "keeper_not_found"
+          Yojson.Safe.Util.(json |> member "effective_keeper_surface" |> member "reason" |> to_string);
+        check bool (protocol ^ " exact Keeper does not receive default snapshot decoration") false
+          (String_util.contains_substring body "final-decoration"))
+        [ "H1", tools_h1_wire_response ?body:None ~router; "H2", tools_h2_wire_response ~handler:h2_handler ];
+      (* Start from fresh address keys: a previously used bucket may refill during
+         the request, so comparing consecutive reads of it is timing-dependent. *)
+      let check_first_h2_charge label headers target expected_status =
+        let client_addr = `Unix (Filename.basename config.base_path ^ "-" ^ label) in
+        let gateway = Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock:(Eio.Stdenv.clock env)) ~trust_policy in
+        let handler h2_reqd = gateway
+          ~stream_end:(stream_end_of ~sw ~clock:(Eio.Stdenv.clock env) h2_reqd) client_addr h2_reqd in
+        let rl_key = Masc.Rate_limit.key_of_sockaddr client_addr in
+        let before = Masc.Rate_limit.remaining_global ~key:rl_key in
+        let status, _, _ = tools_h2_wire_response ~handler ~headers target in
+        check int (label ^ " response") expected_status status;
+        check int (label ^ " charges exactly one client token") (before - 1)
+          (Masc.Rate_limit.remaining_global ~key:rl_key)
       in
-      List.iter (fun encoding ->
-        let headers = ("accept-encoding", encoding) :: request_headers in
-        let status, reply_headers, body = send ~headers path in
-        check int (protocol ^ " compressed success") 200 status;
-        check_headers reply_headers;
-        check (option string) (protocol ^ " selected content encoding") (Some encoding)
-          (List.assoc_opt "content-encoding" reply_headers);
-        check (option string) (protocol ^ " length describes compressed bytes")
-          (Some (string_of_int (String.length body))) (List.assoc_opt "content-length" reply_headers);
-        let decode body = if encoding = "gzip" then tools_gunzip body else
-          match Compression_codec.decompress ~orig_size:(String.length snapshot.tools.encoded.identity) body with
-          | Ok json -> json | Error error -> fail error in
-        check string (protocol ^ " decoded body is complete final projection")
-          (Yojson.Safe.to_string final_json) (decode body);
-        let status, reply_headers, body = send
-          ~headers:(("if-none-match", snapshot.tools.etag) :: headers) path in
-        check int (protocol ^ " matching validator") 304 status;
-        check_headers reply_headers;
-        check string (protocol ^ " 304 has no body") "" body;
-        check (option string) (protocol ^ " 304 omits Content-Length") None
-          (List.assoc_opt "content-length" reply_headers);
-        let status, reply_headers, body = send ~headers:(("if-none-match", "W/\"older\"") :: headers) path in
-        check int (protocol ^ " stale validator receives current representation") 200 status;
-        check_headers reply_headers;
-        check string (protocol ^ " stale validator receives complete current bytes")
-          (Yojson.Safe.to_string final_json) (decode body))
-        [ "gzip"; "zstd" ];
-      let status, _, body = send ~headers:request_headers (path ^ "?keeper=missing-wire-keeper") in
-      check int (protocol ^ " exact Keeper fallback succeeds") 200 status;
-      let json = Yojson.Safe.from_string body in
-      check string (protocol ^ " exact Keeper uses live effective projection") "keeper_not_found"
-        Yojson.Safe.Util.(json |> member "effective_keeper_surface" |> member "reason" |> to_string);
-      check bool (protocol ^ " exact Keeper does not receive default snapshot decoration") false
-        (String_util.contains_substring body "final-decoration"))
-      [ "H1", tools_h1_wire_response ?body:None ~router; "H2", tools_h2_wire_response ~handler:h2_handler ];
-    (* Start from fresh address keys: a previously used bucket may refill during
-       the request, so comparing consecutive reads of it is timing-dependent. *)
-    let check_first_h2_charge label headers target expected_status =
-      let client_addr = `Unix (Filename.basename config.base_path ^ "-" ^ label) in
-      let gateway = Server_h2_gateway.make_request_handler ~routes:(Server_routes_http.make_routes ~port:0 ~host:"127.0.0.1" ~sw ~clock:(Eio.Stdenv.clock env)) ~trust_policy in
-      let handler h2_reqd = gateway
-        ~stream_end:(stream_end_of ~sw ~clock:(Eio.Stdenv.clock env) h2_reqd) client_addr h2_reqd in
-      let rl_key = Masc.Rate_limit.key_of_sockaddr client_addr in
-      let before = Masc.Rate_limit.remaining_global ~key:rl_key in
-      let status, _, _ = tools_h2_wire_response ~handler ~headers target in
-      check int (label ^ " response") expected_status status;
-      check int (label ^ " charges exactly one client token") (before - 1)
-        (Masc.Rate_limit.remaining_global ~key:rl_key)
-    in
-    check_first_h2_charge "observation" request_headers path 200;
-    check_first_h2_charge "origin-refusal"
-      [ "origin", "https://disallowed.example"; "authorization", "Bearer " ^ token ]
-      "/mcp" 403)
+      check_first_h2_charge "observation" request_headers path 200;
+      check_first_h2_charge "origin-refusal"
+        (("origin", "https://disallowed.example") :: worker_pat_headers)
+        "/mcp" 403))
 
 (* A dashboard read that answers straight from [Dashboard_cache] sends the bytes
    the cache serialized with the entry. The prepared-payload hook fires each
@@ -4680,85 +4719,79 @@ let test_cached_dashboard_reads_send_the_kept_bytes () =
     Server_auth.For_testing.restore_server_state previous_state;
     Masc.Keeper_tool_call_log.reset_for_testing ();
     Dashboard_cache.invalidate_all ()) (fun () ->
-    let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
-    let config = Lib.Mcp_server.workspace_config state in
-    ignore (Workspace.init config ~agent_name:None);
-    Server_auth.For_testing.restore_server_state (Some state);
-    (* The tool-quality cached read aggregates the per-base-path tool-call
-       log index. Open an empty index so the aggregate answers 200 with zero
-       calls instead of the log-unavailable 503 (audit F397 keeps that 503
-       for real index failures). *)
-    Masc.Keeper_tool_call_log.init ~base_path:config.base_path ();
-    Unix.mkdir (Filename.concat config.base_path "fixture-dir") 0o755;
-    (* The absent auth file is the secure default (require_token), so the
-       fixture states its own config and reads with a real token: what is
-       under test is the kept bytes, not whether an anonymous read opens. *)
-    Auth.save_auth_config config.base_path
-      { Types.default_auth_config with enabled = true; require_token = true };
-    let token =
-      match Auth.create_token config.base_path ~agent_name:"cache-reader" ~role:Types.Admin with
-      | Ok (token, _) -> token
-      | Error detail -> Alcotest.fail (Masc_domain.masc_error_to_string detail)
-    in
-    let authorized = ["authorization", "Bearer " ^ token] in
-    let router =
-      Server_routes_http_routes_dashboard.add_routes ~sw
-        ~clock:(Eio.Stdenv.clock env) (Lib.Http_server_eio.Router.create ())
-      |> Server_routes_http_routes_workspace.add_routes
-    in
-    List.iter (fun target ->
-      Dashboard_cache.invalidate_all ();
-      let prepared = ref 0 in
-      let (first_status, first_headers, first_body),
-          (second_status, second_headers, second_body) =
-        Dashboard_cache.For_testing.with_payload_prepared_hook
-          (fun _ -> incr prepared)
-          (fun () ->
-             let first = tools_h1_wire_response ~router ~headers:authorized target in
-             first, tools_h1_wire_response ~router ~headers:authorized target)
-      in
-      check int (target ^ " answers") 200 first_status;
-      check int (target ^ " answers again") 200 second_status;
-      check int (target ^ " serializes its page once") 1 !prepared;
-      check string (target ^ " sends the kept bytes again") first_body second_body;
-      check (option string) (target ^ " keeps one validator")
-        (List.assoc_opt "etag" first_headers)
-        (List.assoc_opt "etag" second_headers))
-      [ "/api/v1/dashboard/planning"
-      ; "/api/v1/dashboard/goals"
-      ; "/api/v1/dashboard/goals/detail?goal_id=goal-absent"
-      ; "/api/v1/dashboard/tool-quality?window_hours=1"
-      ; "/api/v1/keepers/fixture-keeper/tool-stats"
-      ; "/api/v1/workspace/tree"
-      ; "/api/v1/workspace/children?path=fixture-dir"
-      ];
-    (* Mission's captured owner/private query cache retains JSON rather than
-       a second encoded route page. Its actual authenticated HTTP reads must
-       still retain the observed body and validator without installing their
-       actor-local rows into the default workspace publication. *)
-    let module Mission = Server_dashboard_mission_observation in
-    let owner = Mission.owner_for_scope ~state (Lib.Mcp_server.workspace_scope state) in
-    let original = Mission.publication owner in
-    let prepared = ref 0 in
-    let (first_status, first_headers, first_body),
-        (second_status, second_headers, second_body) =
-      Dashboard_cache.For_testing.with_payload_prepared_hook
-        (fun _ -> incr prepared)
-        (fun () ->
-          let read () = tools_h1_wire_response ~router ~headers:authorized
-              "/api/v1/dashboard/briefing" in
-          let first = read () in first, read ()) in
-    check int "Mission answers" 200 first_status;
-    check int "Mission answers again" 200 second_status;
-    check int "Mission reads do not construct another encoded route cache" 0 !prepared;
-    check string "Mission retains its observed response bytes" first_body second_body;
-    check (option string) "Mission retains its validator"
-      (List.assoc_opt "etag" first_headers) (List.assoc_opt "etag" second_headers);
-    check string "Mission HTTP retains its captured workspace instance"
-      (Server_observer_scope.instance_id (Lib.Mcp_server.workspace_scope state))
-      Yojson.Safe.Util.(Yojson.Safe.from_string first_body |> member "observer_instance_id" |> to_string);
-    check bool "actor-local reads leave canonical source rows untouched" true
-      ((Mission.publication owner).source == original.source))
+    Masc_test_rbac_fixture.with_fixture
+      ~base_path:config.base_path
+      ~operator_keepers:[ "fixture-keeper" ]
+      (fun fx ->
+        let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
+        let config = Lib.Mcp_server.workspace_config state in
+        ignore (Workspace.init config ~agent_name:None);
+        Server_auth.For_testing.restore_server_state (Some state);
+        (* The tool-quality cached read aggregates the per-base-path tool-call
+           log index. Open an empty index so the aggregate answers 200 with zero
+           calls instead of the log-unavailable 503 (audit F397 keeps that 503
+           for real index failures). *)
+        Masc.Keeper_tool_call_log.init ~base_path:config.base_path ();
+        Unix.mkdir (Filename.concat config.base_path "fixture-dir") 0o755;
+        let authorized = Masc_test_rbac_fixture.admin_headers fx in
+        let router =
+          Server_routes_http_routes_dashboard.add_routes ~sw
+            ~clock:(Eio.Stdenv.clock env) (Lib.Http_server_eio.Router.create ())
+          |> Server_routes_http_routes_workspace.add_routes
+        in
+        List.iter (fun target ->
+          Dashboard_cache.invalidate_all ();
+          let prepared = ref 0 in
+          let (first_status, first_headers, first_body),
+              (second_status, second_headers, second_body) =
+            Dashboard_cache.For_testing.with_payload_prepared_hook
+              (fun _ -> incr prepared)
+              (fun () ->
+                 let first = tools_h1_wire_response ~router ~headers:authorized target in
+                 first, tools_h1_wire_response ~router ~headers:authorized target)
+          in
+          check int (target ^ " answers") 200 first_status;
+          check int (target ^ " answers again") 200 second_status;
+          check int (target ^ " serializes its page once") 1 !prepared;
+          check string (target ^ " sends the kept bytes again") first_body second_body;
+          check (option string) (target ^ " keeps one validator")
+            (List.assoc_opt "etag" first_headers)
+            (List.assoc_opt "etag" second_headers))
+          [ "/api/v1/dashboard/planning"
+          ; "/api/v1/dashboard/goals"
+          ; "/api/v1/dashboard/goals/detail?goal_id=goal-absent"
+          ; "/api/v1/dashboard/tool-quality?window_hours=1"
+          ; "/api/v1/keepers/fixture-keeper/tool-stats"
+          ; "/api/v1/workspace/tree"
+          ; "/api/v1/workspace/children?path=fixture-dir"
+          ];
+        (* Mission's captured owner/private query cache retains JSON rather than
+           a second encoded route page. Its actual authenticated HTTP reads must
+           still retain the observed body and validator without installing their
+           actor-local rows into the default workspace publication. *)
+        let module Mission = Server_dashboard_mission_observation in
+        let owner = Mission.owner_for_scope ~state (Lib.Mcp_server.workspace_scope state) in
+        let original = Mission.publication owner in
+        let prepared = ref 0 in
+        let (first_status, first_headers, first_body),
+            (second_status, second_headers, second_body) =
+          Dashboard_cache.For_testing.with_payload_prepared_hook
+            (fun _ -> incr prepared)
+            (fun () ->
+              let read () = tools_h1_wire_response ~router ~headers:authorized
+                  "/api/v1/dashboard/briefing" in
+              let first = read () in first, read ()) in
+        check int "Mission answers" 200 first_status;
+        check int "Mission answers again" 200 second_status;
+        check int "Mission reads do not construct another encoded route cache" 0 !prepared;
+        check string "Mission retains its observed response bytes" first_body second_body;
+        check (option string) "Mission retains its validator"
+          (List.assoc_opt "etag" first_headers) (List.assoc_opt "etag" second_headers);
+        check string "Mission HTTP retains its captured workspace instance"
+          (Server_observer_scope.instance_id (Lib.Mcp_server.workspace_scope state))
+          Yojson.Safe.Util.(Yojson.Safe.from_string first_body |> member "observer_instance_id" |> to_string);
+        check bool "actor-local reads leave canonical source rows untouched" true
+          ((Mission.publication owner).source == original.source)))
 
 (* Exact parsed queries must own distinct cached responses. Exercise the real
    router and response cache, including the echoed query and retained rows. *)
@@ -4769,33 +4802,35 @@ let with_exact_query_router f =
     Server_auth.For_testing.restore_server_state previous_state;
     Masc.Keeper_tool_call_log.reset_for_testing ();
     Dashboard_cache.invalidate_all ()) (fun () ->
-    Dashboard_cache.invalidate_all ();
-    let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
-    let config = Lib.Mcp_server.workspace_config state in
-    ignore (Workspace.init config ~agent_name:None);
-    Server_auth.For_testing.restore_server_state (Some state);
-    Auth.save_auth_config config.base_path
-      { Types.default_auth_config with enabled = true; require_token = true };
-    let token = match Auth.create_token config.base_path ~agent_name:"query-reader" ~role:Types.Admin with
-      | Ok (token, _) -> token
-      | Error error -> fail (Types.masc_error_to_string error) in
-    Masc.Keeper_tool_call_log.init ~base_path:config.base_path ();
-    let store = match Masc.Keeper_tool_call_log.store () with
-      | Some store -> store | None -> fail "tool-call fixture unavailable" in
-    Fun.protect ~finally:(fun () -> Dated_jsonl.prepare_for_directory_removal store) (fun () ->
-    Dated_jsonl.append store (`Assoc [
-      "ts", `Float (Time_compat.now () -. 1.025 *. 3600.);
-      "keeper", `String "query-keeper"; "tool", `String "keeper_lane_status";
-      "record_kind", `String "tool_call"; "disposition", `String "completed";
-      "result_bytes", `Int 0; "wire_outcome", `String "ok"; "duration_ms", `Float 1. ]);
-    let router = Server_routes_http_routes_dashboard.add_routes ~sw
-      ~clock:(Eio.Stdenv.clock env) (Lib.Http_server_eio.Router.create ()) in
-    let read target =
-      let status, headers, body = tools_h1_wire_response ~router
-        ~headers:["authorization", "Bearer " ^ token; "accept-encoding", "identity"] target in
-      check int (target ^ " status") 200 status;
-      headers, Yojson.Safe.from_string body in
-    f read))
+    Masc_test_rbac_fixture.with_fixture
+      ~base_path:config.base_path
+      ~operator_keepers:[ "query-keeper" ]
+      (fun fx ->
+        Dashboard_cache.invalidate_all ();
+        let state = Lib.Mcp_server.For_testing.create_state ~base_path:config.base_path in
+        let config = Lib.Mcp_server.workspace_config state in
+        ignore (Workspace.init config ~agent_name:None);
+        Server_auth.For_testing.restore_server_state (Some state);
+        let admin_headers =
+          ("accept-encoding", "identity") :: Masc_test_rbac_fixture.admin_headers fx
+        in
+        Masc.Keeper_tool_call_log.init ~base_path:config.base_path ();
+        let store = match Masc.Keeper_tool_call_log.store () with
+          | Some store -> store | None -> fail "tool-call fixture unavailable" in
+        Fun.protect ~finally:(fun () -> Dated_jsonl.prepare_for_directory_removal store) (fun () ->
+        Dated_jsonl.append store (`Assoc [
+          "ts", `Float (Time_compat.now () -. 1.025 *. 3600.);
+          "keeper", `String "query-keeper"; "tool", `String "keeper_lane_status";
+          "record_kind", `String "tool_call"; "disposition", `String "completed";
+          "result_bytes", `Int 0; "wire_outcome", `String "ok"; "duration_ms", `Float 1. ]);
+        let router = Server_routes_http_routes_dashboard.add_routes ~sw
+          ~clock:(Eio.Stdenv.clock env) (Lib.Http_server_eio.Router.create ()) in
+        let read target =
+          let status, headers, body = tools_h1_wire_response ~router
+            ~headers:admin_headers target in
+          check int (target ^ " status") 200 status;
+          headers, Yojson.Safe.from_string body in
+        f read)))
 
 let test_keeper_cached_windows_keep_exact_query () =
   with_exact_query_router @@ fun read ->
@@ -4982,20 +5017,21 @@ let test_execution_routes_serve_prepared_http_representations () =
   Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous_state)
   @@ fun () ->
   let config = Lib.Mcp_server.workspace_config state in
+  Masc_test_rbac_fixture.with_fixture ~base_path:config.base_path @@ fun fx ->
   Server_auth.For_testing.restore_server_state (Some state);
-  Auth.save_auth_config config.base_path
-    { Types.default_auth_config with enabled = true; require_token = true };
-  let token = match Auth.create_token config.base_path ~agent_name:"execution-wire-reader"
-    ~role:Types.Worker with
-    | Ok (token, _) -> token
-    | Error error -> fail (Types.masc_error_to_string error) in
   let clock = Eio.Stdenv.clock env in
   let path = "/api/v1/dashboard/execution" in
-  let request_headers = [ "origin", "http://localhost:8935";
-    "authorization", "Bearer " ^ token; "x-masc-agent", "untrusted-hint" ] in
-  let first = execution_payload ~state ~sw ~clock
-    (request_with_headers path request_headers) in
-  check string "authenticated producer canonicalizes the actor" "execution-wire-reader"
+  let request_headers =
+    ("origin", "http://localhost:8935")
+    :: ("x-masc-agent", "untrusted-hint")
+    :: Masc_test_rbac_fixture.pat_headers fx.worker_pat
+  in
+  let first =
+    with_worker_caller fx (fun () ->
+      execution_payload ~state ~sw ~clock (request_with_headers path request_headers))
+  in
+  check string "authenticated producer canonicalizes the actor"
+    (Masc_test_rbac_fixture.worker_actor fx)
     Yojson.Safe.Util.(first.json |> member "query" |> member "actor" |> to_string);
   let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock
     (Lib.Http_server_eio.Router.create ()) in
@@ -5039,7 +5075,10 @@ let test_execution_routes_serve_prepared_http_representations () =
       check (option string) (protocol ^ " 304 omits length") None
         (List.assoc_opt "content-length" cached_headers)) [ "identity"; "gzip"; "zstd" ])
     [ "H1", tools_h1_wire_response ?body:None ~router; "H2", tools_h2_wire_response ~handler ];
-  let hit = execution_payload ~state ~sw ~clock (request_with_headers path request_headers) in
+  let hit =
+    with_worker_caller fx (fun () ->
+      execution_payload ~state ~sw ~clock (request_with_headers path request_headers))
+  in
   check bool "wire reads reuse the published encodings" true (first.encoded == hit.encoded)
 
 let test_telemetry_summary_snapshot_wire_returns_snapshot () =

@@ -112,7 +112,7 @@ let public_voice_audio_url ?base_url token =
     | Some b -> b
     | None -> Env_config_core.masc_http_base_url ()
   in
-  Masc_network_defaults.normalize_loopback_base_url base
+  Host_address.normalize_loopback_base_url base
   ^ Masc_network_defaults.voice_audio_path token
 
 (* ── Rich block builders ─────────────────────────────────────────── *)

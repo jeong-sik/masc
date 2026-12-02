@@ -771,7 +771,7 @@ let dashboard_runtime_credential_required (runtime : Runtime_instance.t) =
 let dashboard_runtime_probe_transport_kind = function
   | Runtime_schema.Cli _ -> "cli"
   | Runtime_schema.Http url
-    when Uri.of_string url |> Uri.host |> Masc_network_defaults.is_loopback_host_opt ->
+    when Uri.of_string url |> Uri.host |> Host_address.is_loopback_host_opt ->
     "local"
   | Runtime_schema.Http _ -> "http"
 ;;
@@ -1389,7 +1389,7 @@ let runtime_endpoint_url_of_transport = function
 ;;
 
 let runtime_http_transport_is_loopback url =
-  Uri.of_string url |> Uri.host |> Masc_network_defaults.is_loopback_host_opt
+  Uri.of_string url |> Uri.host |> Host_address.is_loopback_host_opt
 ;;
 
 (* Closed over the transports a runtime can have. The dashboard label is

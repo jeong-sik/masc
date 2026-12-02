@@ -62,7 +62,7 @@ let resume ~expected_imp_directory ~clock ~base_path ~port ~agent =
                (Upgrade.owner_sentence ~lease_dir ~base_path ~port Upgrade.Unowned)
                (Filename.quote base_path) port)
   | Ok (Upgrade.Server_here server) ->
-    let origin = Masc_network_defaults.masc_http_loopback_origin ~port:(Upgrade.listener_port server) in
+    let origin = Host_address.loopback_origin ~port:(Upgrade.listener_port server) in
     let timeout_sec = Masc_http_client.default_request_timeout_sec in
     (match Masc_http_client.get_sync ~clock ~timeout_sec
              ~url:(origin ^ Server_health_paths.readiness) ~headers:[] () with

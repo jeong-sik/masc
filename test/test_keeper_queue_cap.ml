@@ -115,7 +115,7 @@ provider_call_deadline_sec = %g
         ~kind:Llm_provider.Provider_config.OpenAI_compat
         ~model_id:"busy-model"
         ~base_url:
-          (Masc_network_defaults.normalize_loopback_base_url
+          (Host_address.normalize_loopback_base_url
              server.Exact_output_fixture.base_url)
         ~api_key:""
         ~max_concurrent_requests:1

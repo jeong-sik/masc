@@ -185,7 +185,7 @@ let is_loopback_http uri =
   (match Uri.scheme uri with
    | Some scheme -> String.equal (String.lowercase_ascii scheme) "http"
    | None -> false)
-  && Masc_network_defaults.is_loopback_host_opt (Uri.host uri)
+  && Host_address.is_loopback_host_opt (Uri.host uri)
   && Option.is_none (Uri.userinfo uri)
   && Option.is_none (Uri.fragment uri)
 ;;

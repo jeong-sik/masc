@@ -318,7 +318,7 @@ val lease_file_present :
     who holds the byte of a port.
 
     Only a listener that a command line on this host reaches at
-    {!Masc_network_defaults.masc_http_loopback_origin} is announced
+    {!Host_address.loopback_origin} is announced
     ({!loopback_listener}), so the process the kernel names is the one that
     command dials. A server bound elsewhere announces nothing.
 
@@ -340,7 +340,7 @@ val lease_file_present :
 
 type loopback_listener
 (** A port from 1 through 65535 bound on [127.0.0.1], the peer of
-    {!Masc_network_defaults.masc_http_loopback_origin}, or on [0.0.0.0]. While
+    {!Host_address.loopback_origin}, or on [0.0.0.0]. While
     such a listener listens, no process of another user takes [127.0.0.1] at
     its port: Linux refuses that bind beside the wildcard, and macOS refuses
     it to a process of another user that is not root. *)

@@ -186,7 +186,7 @@ let authorize_initial_with ~confirm ~version ~expected_version ~login =
 ;;
 
 let loopback_url listener path =
-  Masc_network_defaults.masc_http_loopback_origin ~port:listener.port ^ path
+  Host_address.loopback_origin ~port:listener.port ^ path
 ;;
 
 let get ~clock ~headers url =
@@ -266,7 +266,7 @@ let departed listener =
 ;;
 
 let prepare ~sw ~clock ~listener ~cookie =
-  let origin = Masc_network_defaults.masc_http_loopback_origin ~port:listener.port in
+  let origin = Host_address.loopback_origin ~port:listener.port in
   let headers =
     [ "cookie"
     , Authz_browser_request.session_cookie ^ "=" ^ Authz_browser_session.Cookie.to_value cookie

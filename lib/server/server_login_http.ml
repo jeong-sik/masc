@@ -336,7 +336,7 @@ let cookie_transport_of_authority authority =
   in
   Q.cookie_transport_status
     ~scheme
-    ~is_loopback:(Masc_network_defaults.is_loopback_host (Server_request_authority.host authority))
+    ~is_loopback:(Host_address.is_loopback_host (Server_request_authority.host authority))
 ;;
 
 let page answer_of (t : R.t) (request : Httpun.Request.t) reqd =
@@ -581,7 +581,7 @@ let local_login (t : R.t) ~base_path request reqd =
   with_authority reqd (fun request_authority ->
     let is_loopback_peer =
       Server_request_authority.current_peer_is_loopback ()
-      && Masc_network_defaults.is_loopback_host (Server_request_authority.host request_authority)
+      && Host_address.is_loopback_host (Server_request_authority.host request_authority)
     in
     if not is_loopback_peer
     then

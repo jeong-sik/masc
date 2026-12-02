@@ -1678,7 +1678,7 @@ type loopback_unreached =
 (* Decides which listeners are announced, and so which
    process a command line that dials the loopback origin may send the bearer
    of the workspace to (#51075). The origin dials
-   [Masc_network_defaults.masc_http_loopback_peer], 127.0.0.1 (the tests pin
+   [Host_address.loopback_peer], 127.0.0.1 (the tests pin
    the two together). A listener bound on 127.0.0.1 holds that address at its
    port. One bound on 0.0.0.0 holds it too: Linux refuses another bind of the
    port in IPv4 while the wildcard listens, and the BSD stack of macOS refuses
@@ -1702,7 +1702,7 @@ let loopback_unreached_to_string = function
     Printf.sprintf
       "the listener is bound on %s, and a command line on this host dials %s"
       (Ipaddr.to_string address)
-      Masc_network_defaults.masc_http_loopback_peer
+      Host_address.loopback_peer
 ;;
 
 (* Ends the announcement [id] of [lease] and leaves the

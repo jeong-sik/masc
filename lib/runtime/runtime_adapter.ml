@@ -1176,7 +1176,7 @@ let provider_config_from_declared_provider ?(person_api = false) ?binding_max_co
   in
   match provider.transport with
   | Http base_url ->
-    let base_url = Masc_network_defaults.normalize_loopback_base_url base_url in
+    let base_url = Host_address.normalize_loopback_base_url base_url in
     let open Result.Syntax in
     let* auth_scheme, credential_source =
       match provider.api_format with

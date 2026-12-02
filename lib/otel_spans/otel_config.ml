@@ -25,7 +25,7 @@ let enabled = Env_config_runtime.Otel.enabled ()
 let endpoint =
   Env_config_core.raw_value_opt "OTEL_EXPORTER_OTLP_ENDPOINT"
   |> Option.value ~default:Masc_network_defaults.otel_default_url
-  |> Masc_network_defaults.normalize_loopback_base_url
+  |> Host_address.normalize_loopback_base_url
 
 let service_name =
   Env_config_core.raw_value_opt "OTEL_SERVICE_NAME"

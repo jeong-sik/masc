@@ -8,9 +8,9 @@ let trim_opt = Env_config_core.trim_opt
 let configured_bind_host () =
   Env_config_core.masc_host ()
 
-let is_loopback_host = Masc_network_defaults.is_loopback_host
+let is_loopback_host = Host_address.is_loopback_host
 
-let is_unspecified_host = Masc_network_defaults.is_unspecified_host
+let is_unspecified_host = Host_address.is_unspecified_host
 
 let base_url_has_non_loopback_host () =
   match Env_config_core.masc_http_base_url_result () with
@@ -629,7 +629,7 @@ let serialized_origin_of_referer referer =
     with
     | Some ("http" | "https" as scheme), None, Some host, None ->
       let rendered_host =
-        Masc_network_defaults.(url_host_to_string (url_host_of_string host))
+        Host_address.(url_host_to_string (url_host_of_string host))
       in
       let rendered_port =
         Option.fold ~none:"" ~some:(Printf.sprintf ":%d") (Uri.port uri)

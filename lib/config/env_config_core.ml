@@ -177,7 +177,7 @@ let trim_opt = function
       if trimmed = "" then None else Some trimmed
   | None -> None
 
-let strip_trailing_slashes = Masc_network_defaults.trim_trailing_slashes
+let strip_trailing_slashes = Host_address.trim_trailing_slashes
 
 let strip_path_trailing_slashes value =
   let trimmed = String.trim value in
@@ -339,7 +339,7 @@ and masc_http_base_url_result () =
         (fun host ->
            Printf.sprintf
              "http://%s:%s"
-             Masc_network_defaults.(url_host_to_string (url_host_of_string host))
+             Host_address.(url_host_to_string (url_host_of_string host))
              (masc_http_port ()))
         host
 

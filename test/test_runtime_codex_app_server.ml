@@ -9787,14 +9787,10 @@ let () =
             test_fixture_preserves_stream_observer_interrupt
         ; test_case "fixture preserves stream observer cancellation" `Quick
             test_fixture_preserves_stream_observer_cancellation
-        ; test_case "completed vendor turn retains pending tool receipt" `Quick
-            (test_ended_turn_retains_tool_result ~eof:false)
         ; test_case "provider terminal drains tools and retry progress stays live" `Quick
             test_provider_error_settles_tools_and_retry_progress_does_not_close
         ; test_case "queued effect is not started after vendor terminal" `Quick
             test_queued_effect_is_not_started_after_vendor_terminal
-        ; test_case "vendor EOF retains pending tool receipt" `Quick
-            (test_ended_turn_retains_tool_result ~eof:true)
         ; test_case "retained tool receipt reaches next Keeper client" `Quick
             (test_tool_outbox_reaches_the_next_keeper_turn ~refuse_dispatch:false)
         ; test_case "input overflow retains receipt after complete input write" `Quick

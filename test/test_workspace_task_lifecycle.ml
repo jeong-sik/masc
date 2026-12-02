@@ -495,6 +495,163 @@ let test_rejection_keeps_the_focus_of_other_active_work () =
     (focus ~current_task:(Some "task-9") (held_by producer))
 ;;
 
+(* Exhaustive 6 statuses x 6 actions x 2 (same_agent) = 72-case matrix plus
+   valid_next_actions across all 12 (status, same_agent) states. *)
+let test_full_72_pair_transition_matrix () =
+  let original_start = "2026-07-12T23:45:00Z" in
+  let claimed = D.Claimed { assignee = owner; claimed_at = original_start } in
+  let started = D.InProgress { assignee = owner; started_at = original_start } in
+  let pending =
+    D.AwaitingVerification
+      { assignee = owner
+      ; started_at = original_start
+      ; submitted_at = "2026-07-12T23:50:00Z"
+      ; verification_id = "vrf-0"
+      }
+  in
+  let finished = D.Done { assignee = owner; completed_at = original_start; notes = Some "ok" } in
+  let cancelled =
+    D.Cancelled { cancelled_by = owner; cancelled_at = original_start; reason = Some "old" }
+  in
+  let outcome_tag = function
+    | Ok { L.new_status; set_current } ->
+      let st_tag =
+        match new_status with
+        | D.Todo -> "todo"
+        | D.Claimed { assignee; _ } -> "claimed:" ^ assignee
+        | D.InProgress { assignee; started_at } -> "in_progress:" ^ assignee ^ "@" ^ started_at
+        | D.AwaitingVerification { assignee; started_at; verification_id; _ } ->
+          "awaiting:" ^ assignee ^ "@" ^ started_at ^ "#" ^ verification_id
+        | D.Done { assignee; _ } -> "done:" ^ assignee
+        | D.Cancelled { cancelled_by; _ } -> "cancelled:" ^ cancelled_by
+      in
+      let cur_tag = match set_current with None -> "" | Some id -> "+cur:" ^ id in
+      "ok:" ^ st_tag ^ cur_tag
+    | Error L.Verification_submission_required -> "err:submission_required"
+    | Error L.Verification_pending_verdict -> "err:pending_verdict"
+    | Error (L.Current_owner_required { current_assignee }) -> "err:owner:" ^ current_assignee
+    | Error L.Claim_required -> "err:claim_required"
+    | Error L.Invalid_transition -> "err:invalid"
+  in
+  let matrix =
+    [
+      (* Todo *)
+      ("todo", D.Todo, D.Claim, true, "ok:claimed:alice+cur:task-1");
+      ("todo", D.Todo, D.Claim, false, "ok:claimed:alice+cur:task-1");
+      ("todo", D.Todo, D.Start, true, "err:invalid");
+      ("todo", D.Todo, D.Start, false, "err:invalid");
+      ("todo", D.Todo, D.Done_action, true, "err:invalid");
+      ("todo", D.Todo, D.Done_action, false, "err:invalid");
+      ("todo", D.Todo, D.Cancel, true, "ok:cancelled:alice");
+      ("todo", D.Todo, D.Cancel, false, "ok:cancelled:alice");
+      ("todo", D.Todo, D.Release, true, "ok:todo");
+      ("todo", D.Todo, D.Release, false, "ok:todo");
+      ("todo", D.Todo, D.Submit_for_verification, true, "err:claim_required");
+      ("todo", D.Todo, D.Submit_for_verification, false, "err:claim_required");
+      (* Claimed *)
+      ("claimed", claimed, D.Claim, true, "ok:claimed:alice");
+      ("claimed", claimed, D.Claim, false, "err:owner:alice");
+      ("claimed", claimed, D.Start, true, "ok:in_progress:alice@" ^ now ^ "+cur:task-1");
+      ("claimed", claimed, D.Start, false, "err:owner:alice");
+      ("claimed", claimed, D.Done_action, true, "err:submission_required");
+      ("claimed", claimed, D.Done_action, false, "err:owner:alice");
+      ("claimed", claimed, D.Cancel, true, "ok:cancelled:alice");
+      ("claimed", claimed, D.Cancel, false, "err:owner:alice");
+      ("claimed", claimed, D.Release, true, "ok:todo");
+      ("claimed", claimed, D.Release, false, "err:owner:alice");
+      ("claimed", claimed, D.Submit_for_verification, true, "ok:awaiting:alice@" ^ original_start ^ "#vrf-1");
+      ("claimed", claimed, D.Submit_for_verification, false, "err:owner:alice");
+      (* InProgress *)
+      ("in_progress", started, D.Claim, true, "ok:in_progress:alice@" ^ original_start);
+      ("in_progress", started, D.Claim, false, "err:owner:alice");
+      ("in_progress", started, D.Start, true, "ok:in_progress:alice@" ^ original_start);
+      ("in_progress", started, D.Start, false, "err:owner:alice");
+      ("in_progress", started, D.Done_action, true, "err:submission_required");
+      ("in_progress", started, D.Done_action, false, "err:owner:alice");
+      ("in_progress", started, D.Cancel, true, "ok:cancelled:alice");
+      ("in_progress", started, D.Cancel, false, "err:owner:alice");
+      ("in_progress", started, D.Release, true, "ok:todo");
+      ("in_progress", started, D.Release, false, "err:owner:alice");
+      ("in_progress", started, D.Submit_for_verification, true, "ok:awaiting:alice@" ^ original_start ^ "#vrf-1");
+      ("in_progress", started, D.Submit_for_verification, false, "err:owner:alice");
+      (* AwaitingVerification *)
+      ("awaiting", pending, D.Claim, true, "err:pending_verdict");
+      ("awaiting", pending, D.Claim, false, "err:pending_verdict");
+      ("awaiting", pending, D.Start, true, "err:invalid");
+      ("awaiting", pending, D.Start, false, "err:invalid");
+      ("awaiting", pending, D.Done_action, true, "err:invalid");
+      ("awaiting", pending, D.Done_action, false, "err:invalid");
+      ("awaiting", pending, D.Cancel, true, "ok:cancelled:alice");
+      ("awaiting", pending, D.Cancel, false, "err:owner:alice");
+      ("awaiting", pending, D.Release, true, "err:invalid");
+      ("awaiting", pending, D.Release, false, "err:owner:alice");
+      ("awaiting", pending, D.Submit_for_verification, true, "ok:awaiting:alice@" ^ original_start ^ "#vrf-1");
+      ("awaiting", pending, D.Submit_for_verification, false, "err:owner:alice");
+      (* Done *)
+      ("done", finished, D.Claim, true, "ok:done:alice");
+      ("done", finished, D.Claim, false, "ok:done:alice");
+      ("done", finished, D.Start, true, "ok:done:alice");
+      ("done", finished, D.Start, false, "ok:done:alice");
+      ("done", finished, D.Done_action, true, "ok:done:alice");
+      ("done", finished, D.Done_action, false, "ok:done:alice");
+      ("done", finished, D.Cancel, true, "err:invalid");
+      ("done", finished, D.Cancel, false, "err:invalid");
+      ("done", finished, D.Release, true, "err:invalid");
+      ("done", finished, D.Release, false, "err:invalid");
+      ("done", finished, D.Submit_for_verification, true, "err:invalid");
+      ("done", finished, D.Submit_for_verification, false, "err:invalid");
+      (* Cancelled *)
+      ("cancelled", cancelled, D.Claim, true, "err:invalid");
+      ("cancelled", cancelled, D.Claim, false, "err:invalid");
+      ("cancelled", cancelled, D.Start, true, "err:invalid");
+      ("cancelled", cancelled, D.Start, false, "err:invalid");
+      ("cancelled", cancelled, D.Done_action, true, "err:invalid");
+      ("cancelled", cancelled, D.Done_action, false, "err:invalid");
+      ("cancelled", cancelled, D.Cancel, true, "ok:cancelled:alice");
+      ("cancelled", cancelled, D.Cancel, false, "ok:cancelled:alice");
+      ("cancelled", cancelled, D.Release, true, "err:invalid");
+      ("cancelled", cancelled, D.Release, false, "err:invalid");
+      ("cancelled", cancelled, D.Submit_for_verification, true, "err:invalid");
+      ("cancelled", cancelled, D.Submit_for_verification, false, "err:invalid");
+    ]
+  in
+  if List.length matrix <> 72 then failwith "matrix must cover all 6x6x2 = 72 cases";
+  List.iter
+    (fun (label, task_status, action, same_agent, expected) ->
+       let actual = outcome_tag (decide ~same_agent ~task_status ~action ()) in
+       if not (String.equal actual expected)
+       then
+         failwith
+           (Printf.sprintf "matrix %s + %s (same=%b): expected %s, got %s"
+              label (D.task_action_to_string action) same_agent expected actual))
+    matrix;
+  let expect_next label ~same_agent ~task_status expected =
+    let actual =
+      List.map D.task_action_to_string (L.valid_next_actions ~same_agent ~task_status)
+    in
+    if actual <> expected
+    then
+      failwith
+        (Printf.sprintf "valid_next_actions %s (same=%b): expected [%s], got [%s]"
+           label same_agent (String.concat ";" expected) (String.concat ";" actual))
+  in
+  expect_next "todo" ~same_agent:true ~task_status:D.Todo [ "claim"; "cancel" ];
+  expect_next "todo" ~same_agent:false ~task_status:D.Todo [ "claim"; "cancel" ];
+  expect_next "claimed" ~same_agent:true ~task_status:claimed
+    [ "start"; "cancel"; "release"; "submit_for_verification" ];
+  expect_next "claimed" ~same_agent:false ~task_status:claimed [];
+  expect_next "in_progress" ~same_agent:true ~task_status:started
+    [ "cancel"; "release"; "submit_for_verification" ];
+  expect_next "in_progress" ~same_agent:false ~task_status:started [];
+  expect_next "awaiting" ~same_agent:true ~task_status:pending
+    [ "cancel"; "submit_for_verification" ];
+  expect_next "awaiting" ~same_agent:false ~task_status:pending [];
+  expect_next "done" ~same_agent:true ~task_status:finished [];
+  expect_next "done" ~same_agent:false ~task_status:finished [];
+  expect_next "cancelled" ~same_agent:true ~task_status:cancelled [];
+  expect_next "cancelled" ~same_agent:false ~task_status:cancelled []
+;;
+
 let () =
   test_done_requires_verification_submission ();
   test_claimed_done_requires_verification_submission ();
@@ -518,4 +675,5 @@ let () =
   test_cancel_cannot_undo_a_finished_task ();
   test_approval_ends_the_task_as_done ();
   test_rejection_keeps_the_focus_of_other_active_work ();
+  test_full_72_pair_transition_matrix ();
   Printf.printf "workspace_task_lifecycle: all tests passed\n%!"

@@ -15,14 +15,14 @@
 
 import { html } from 'htm/preact'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useEffect, useMemo, useState } from 'preact/hooks'
+import { useCallback, useEffect, useMemo, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import { authSession, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { isAdminLockedForSession } from '../../routes/router'
 import { markViewSynced } from '../../core/observer'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedValue, resourceCache } from '../../core/resource-cache'
-import { timeWindow, type TimeWindow } from '../../core/time-window'
+import { setTimeWindow, timeWindow, type TimeWindow } from '../../core/time-window'
 import { apiGet, apiGetV2, apiMutate } from '../../core/transport'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -41,6 +41,19 @@ import {
   type WorldMemoryEdge,
 } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
+import { indexWorldMemoryBundles } from './world-memory-bundles'
+import { WorldMemoryCategoryExplorer } from './world-memory-category-explorer'
+import { WorldMemoryChronology } from './world-memory-chronology'
+import { buildWorldMemoryChronology } from './world-memory-chronology-model'
+import { WorldMemoryKeeperComparison } from './world-memory-keeper-comparison'
+import { indexWorldMemoryParticipation } from './world-memory-participation'
+import {
+  emptyWorldMemoryScope,
+  projectWorldMemoryScope,
+  reconcileWorldMemoryScope,
+  toggleWorldMemorySelection,
+  WorldMemoryScopePanel,
+} from './world-memory-scope'
 import {
   buildMemoryFlowSeries,
   buildMemoryRecoveryPayload,
@@ -145,7 +158,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const visibleSection = world === null ? 'diff' : section
   const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
-  const [graphCategoryFilter, setGraphCategoryFilter] = useState<string | null>(null)
+  const [graphScope, setGraphScope] = useState(emptyWorldMemoryScope)
   const [focusClaimReq, setFocusClaimReq] = useState<MemoryGraphFocusRequest | null>(null)
 
   // Librarian Recovery Act panel state
@@ -165,6 +178,8 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     setActBusy(null)
     setActFeedback(null)
     setActKeeper(null)
+    setGraphScope(emptyWorldMemoryScope)
+    setFocusClaimReq(null)
   }, [epoch])
   useEffect(() => {
     setBrushRange(null)
@@ -244,15 +259,58 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       .sort((a, b) => b.count - a.count || a.category.localeCompare(b.category))
   }, [world])
 
-  const worldGraphLayout = useMemo(() => {
+  const fullWorldGraph = useMemo(() => {
     if (!world) return null
     return buildWorldSynthesisGraphLayout({
       claims: world.claims,
       edges: worldEdges,
       activeConflicts: world.activeConflicts,
-      categoryFilter: graphCategoryFilter,
     })
-  }, [world, worldEdges, graphCategoryFilter])
+  }, [world, worldEdges])
+  const worldBundles = useMemo(() => fullWorldGraph ? indexWorldMemoryBundles(fullWorldGraph) : null, [fullWorldGraph])
+  const worldParticipation = useMemo(() => world ? indexWorldMemoryParticipation(world.claims) : null, [world])
+  useEffect(() => {
+    if (!worldBundles || !worldParticipation) return
+    setGraphScope((scope) => reconcileWorldMemoryScope(scope, worldCategories, worldBundles, worldParticipation))
+  }, [worldCategories, worldBundles, worldParticipation])
+
+  const graphProjection = useMemo(
+    () => fullWorldGraph && worldBundles && worldParticipation
+      ? projectWorldMemoryScope(fullWorldGraph, graphScope, worldBundles, worldParticipation)
+      : null,
+    [fullWorldGraph, graphScope, worldBundles, worldParticipation],
+  )
+  const worldGraphLayout = useMemo(() => {
+    if (!world || !graphProjection || graphProjection.visible.size === fullWorldGraph?.stats.nodes) return fullWorldGraph
+    return buildWorldSynthesisGraphLayout({
+      claims: world.claims,
+      edges: worldEdges,
+      activeConflicts: world.activeConflicts,
+      claimIds: graphProjection.visible,
+    })
+  }, [world, worldEdges, fullWorldGraph, graphProjection])
+  const openGraphClaim = useCallback((claimId: string) => {
+    if (graphProjection && !graphProjection.visible.has(claimId)) {
+      setGraphScope((current) => ({ ...emptyWorldMemoryScope, pinned: current.pinned }))
+    }
+    setFocusClaimReq((current) => ({ rawId: claimId, seq: (current?.seq ?? 0) + 1 }))
+  }, [graphProjection])
+  const chronology = useMemo(
+    () => diffData ? buildWorldMemoryChronology(diffData, world?.claims ?? []) : null,
+    [diffData, world?.claims],
+  )
+  const chronologyStatus = diffObs.kind === 'value' ? 'ready'
+    : diffObs.kind === 'failed' ? 'failed'
+      : diffObs.kind === 'absent' || diffObs.kind === 'unreported' ? 'unavailable' : 'loading'
+  const chronologyPane = html`
+    <${WorldMemoryChronology}
+      chronology=${chronology}
+      window=${activeWin}
+      onWindowChange=${setTimeWindow}
+      status=${chronologyStatus}
+      onOpenClaim=${openGraphClaim}
+    />
+  `
 
   const claimColumns = useMemo<readonly DataTableColumn<WorldClaimRow>[]>(() => [
     {
@@ -270,11 +328,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             <button
               type="button"
               class="btn-ghost kn-btn-compact"
-              onClick=${() => {
-                const claimCat = normalizeCategory(r.category ?? 'fact')
-                setGraphCategoryFilter((cur) => (cur && normalizeCategory(cur) !== claimCat ? null : cur))
-                setFocusClaimReq((prev) => ({ rawId: r.claimId, seq: (prev?.seq ?? 0) + 1 }))
-              }}
+              onClick=${() => openGraphClaim(r.claimId)}
             >
               그래프 보기
             </button>
@@ -316,7 +370,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             </div>
           `,
     },
-  ], [])
+  ], [openGraphClaim])
 
   const writerColumns = useMemo<readonly DataTableColumn<LibrarianWriterRow>[]>(() => [
     {
@@ -478,6 +532,47 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       ${diffObs.kind === 'failed' && html`<div class="kn-notice kn-notice--err" role="alert">${activeWin} 메모리 Diff 조회 실패. ${diffObs.error.message}</div>`}
       ${(diffObs.kind === 'absent' || diffObs.kind === 'unreported') && html`<p role="status">서버에서 ${activeWin} 메모리 Diff를 확인할 수 없습니다.</p>`}
 
+      ${worldGraphLayout && worldBundles && worldParticipation && html`
+        <${MemoryGraphView}
+          primaryLayout=${worldGraphLayout}
+          chronologyPane=${chronologyPane}
+          categoryPane=${world && html`
+            <${WorldMemoryCategoryExplorer} claims=${world.claims} categories=${worldCategories} onOpenClaim=${openGraphClaim} />
+          `}
+          scopeControls=${html`
+            <${WorldMemoryScopePanel}
+              scope=${graphScope}
+              onChange=${setGraphScope}
+              categories=${worldCategories}
+              bundles=${worldBundles.bundles}
+              keepers=${worldParticipation.keepers}
+              projection=${graphProjection}
+              keeperComparison=${world && worldParticipation.keepers.length > 1 && html`
+                <${WorldMemoryKeeperComparison}
+                  key=${epoch}
+                  claims=${world.claims}
+                  edges=${worldEdges}
+                  participation=${worldParticipation}
+                  visibleClaimIds=${graphProjection?.visible}
+                  initialKeepers=${graphScope.keepers}
+                  onOpenClaim=${openGraphClaim}
+                />
+              `}
+            />
+          `}
+          highlightedClaimIds=${graphProjection?.matched}
+          worldParticipants=${worldParticipation.byClaim}
+          pinnedClaimIds=${graphScope.pinned}
+          onTogglePinnedClaim=${(id: string) => setGraphScope((current) => {
+            const pinned = toggleWorldMemorySelection(current.pinned, id)
+            return { ...current, pinned, pinnedOnly: current.pinnedOnly && pinned.size > 0 }
+          })}
+          focusRequest=${focusClaimReq}
+          testIdPrefix="world-mg"
+        />
+      `}
+      ${!worldGraphLayout && chronologyPane}
+
       ${(world || diffData) && html`
         <div class="ov-kpis">
           ${world && html`
@@ -532,17 +627,6 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           emptyLabel="선택한 기간 내 메모리 변동 틱이 없습니다."
       />`}
 
-      ${worldGraphLayout && html`
-        <${MemoryGraphView}
-          primaryLayout=${worldGraphLayout}
-          availableCategories=${worldCategories}
-          activeCategoryFilter=${graphCategoryFilter}
-          onCategoryFilterChange=${setGraphCategoryFilter}
-          focusRequest=${focusClaimReq}
-          testIdPrefix="world-mg"
-        />
-      `}
-
       ${world && html`
         <section class="kn-section" aria-label="World Briefing">
           <div class="kn-section-head">
@@ -591,6 +675,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
             data=${world.claims}
             columns=${claimColumns}
             getRowId=${(r: WorldClaimRow) => r.claimId}
+            maxHeight="min(60svh, 34rem)"
             caption="World Memory Claims 목록"
             emptyLabel="기록된 World Claim이 없습니다."
           />

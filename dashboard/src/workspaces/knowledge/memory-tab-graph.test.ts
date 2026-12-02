@@ -51,6 +51,31 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     vi.unstubAllGlobals()
   })
 
+  it('keeps the chronology period controls available when the current map and a history window fail', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
+      const win = url.searchParams.get('window')
+      if (url.pathname !== '/api/v1/memory/diff' || win === '7d') {
+        return jsonResponse({ error: 'store unavailable' }, 503)
+      }
+      return jsonResponse({
+        schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_794_700_000,
+        data: { range: { window: win }, added: [], updated: [], retracted: [] },
+      })
+    }) as typeof fetch
+
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const chronology = () => container.querySelector('[data-testid="world-memory-chronology"]')
+    const period = (label: string) => [...(chronology()?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .find((button) => button.textContent?.trim() === label)
+
+    await vi.waitFor(() => expect(chronology()?.textContent).toContain('이 기간에 기록된 변경이 없습니다'))
+    period('7일')!.click()
+    await vi.waitFor(() => expect(chronology()?.textContent).toContain('변경 기록을 불러오지 못했습니다'))
+    period('24시간')!.click()
+    await vi.waitFor(() => expect(chronology()?.textContent).toContain('이 기간에 기록된 변경이 없습니다'))
+  })
+
   it('renders World synthesis/conflict graph from additive edges and structured Before/After diff cards', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString()
@@ -138,9 +163,23 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
 
-    await vi.waitFor(() => expect(container.querySelector('[data-testid="world-mg-shell"]')).not.toBeNull())
-    expect(container.querySelectorAll('[data-testid="mg-node"]').length).toBe(2)
-    expect(container.querySelectorAll('[data-testid="mg-edge"]').length).toBe(1)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="mg-tab-chronology"]')?.getAttribute('aria-selected')).toBe('true')
+      expect(container.querySelector('[data-testid="world-memory-chronology"]')?.textContent).toContain('Use strict OKLCH tokens')
+    })
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-browse"]')!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="world-memory-categories"]')?.textContent).toContain('Use strict OKLCH tokens')
+    })
+    const openConstraint = container.querySelector<HTMLButtonElement>(
+      '[data-testid="world-memory-categories"] button[aria-label*="Use strict OKLCH tokens"]',
+    )!
+    openConstraint.click()
+    await vi.waitFor(() => {
+      expect(container.querySelectorAll('[data-testid="mg-node"]')).toHaveLength(2)
+      expect(container.querySelectorAll('[data-testid="mg-edge"]')).toHaveLength(1)
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('wf-1')
+    })
 
     // Switch to Temporal Diff -> Updated and verify structured Before/After card
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
@@ -158,6 +197,179 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(entry.textContent).toContain('Use strict OKLCH tokens across Dashboard CSS')
     expect(entry.textContent).toContain('Before')
     expect(entry.textContent).toContain('After')
+
+    const openComparison = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === '두 Keeper 비교')!
+    openComparison.click()
+    const comparison = () => container.querySelector('[aria-label="두 Keeper의 공개 기억 비교"]')
+    await vi.waitFor(() => expect(comparison()).not.toBeNull())
+    const choose = (index: number, value: string) => {
+      const select = comparison()!.querySelectorAll<HTMLSelectElement>('select')[index]!
+      select.value = value
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    choose(0, 'atlas')
+    choose(1, 'ocaml-dev')
+    await vi.waitFor(() => {
+      const shared = comparison()!.querySelector('[aria-label="두 Keeper가 함께 기여한 기억"]')
+      expect(shared?.textContent).toContain('Synthesized multi-node memory visualization contract')
+      expect(shared?.textContent).toContain('atlas')
+      expect(shared?.textContent).toContain('ocaml-dev')
+    })
+    const relations = [...comparison()!.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('기억 관계'))!
+    relations.click()
+    await vi.waitFor(() => {
+      expect(comparison()!.querySelector('[aria-label="출처에서 결과로 종합"]')).not.toBeNull()
+      expect(comparison()!.querySelector('.wk-comparison-reason')?.textContent).toContain('Derived UI spec from OKLCH policy')
+    })
+    const endpoints = comparison()!.querySelectorAll<HTMLButtonElement>('.wk-comparison-claim')
+    expect(endpoints[0]?.textContent).toContain('Use strict OKLCH tokens')
+    expect(endpoints[1]?.textContent).toContain('Synthesized multi-node')
+    endpoints[0]!.click()
+    await vi.waitFor(() => {
+      const inspector = container.querySelector('[data-testid="mg-inspector"]')
+      expect(inspector?.textContent).toContain('wf-1')
+      expect(document.activeElement).toBe(inspector?.querySelector('.mg-inspector-claim'))
+    })
+  })
+
+  it('combines public World Memory scopes while retaining related claims', async () => {
+    const claims = [
+      {
+        claim_id: 'wf-shared', claim: 'Shared integration', category: 'validated_approach',
+        supporting_keepers: ['atlas', 'beta'], facets: ['architecture'],
+        provenance: {
+          kind: 'cross_keeper_synthesized', keeper_ids: ['atlas', 'beta'],
+          source_world_fact_ids: ['wf-source'],
+        },
+      },
+      {
+        claim_id: 'wf-source', claim: 'Public foundation', category: 'world_state',
+        supporting_keepers: ['atlas'], facets: ['architecture'],
+        provenance: { kind: 'proposed_by', keeper_id: 'atlas', source_fact_ids: [] },
+      },
+      { claim_id: 'wf-atlas', claim: 'Atlas-only claim', category: 'constraint', supporting_keepers: ['atlas'], facets: ['policy'] },
+      { claim_id: 'wf-beta', claim: 'Beta-only claim', category: 'fact', supporting_keepers: ['beta'], facets: [] },
+      { claim_id: 'wf-unrelated', claim: 'Unrelated claim', category: 'lesson_learned', supporting_keepers: ['gamma'], facets: [] },
+    ].map((claim) => ({
+      ...claim,
+      stage: 'canonical',
+      scope: 'workspace',
+      revision: 1,
+      support_count: claim.supporting_keepers.length,
+      has_source_bound: false,
+    }))
+    let snapshotClaims = claims
+    const requestedPaths = new Set<string>()
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
+      const diffScope = url.searchParams.get('scope')
+      requestedPaths.add(url.pathname === '/api/v1/memory/diff' ? `${url.pathname}?scope=${diffScope}` : url.pathname)
+      const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_794_700_000 }
+      if (url.pathname === '/api/v1/memory/world') {
+        return jsonResponse({
+          ...envelope,
+          data: {
+            source: 'world_memory_db', ledger_state: 'available', claims: snapshotClaims,
+            inventory: { claims_count: snapshotClaims.length, facts_count: snapshotClaims.length },
+            edges: [{ from_fact_id: 'wf-shared', to_fact_id: 'wf-source', kind: 'synthesizes_from' }],
+            active_conflicts: [],
+          },
+        })
+      }
+      if (url.pathname === '/api/v1/memory/diff' && diffScope === 'world') {
+        return jsonResponse({ ...envelope, data: { scope: { kind: 'world' } } })
+      }
+      return jsonResponse({ error: 'unexpected memory request' }, 404)
+    }) as typeof fetch
+
+    const scopeControl = (id: string) => container.querySelector<HTMLElement>(`[data-testid="world-scope-${id}"]`)
+    const selectScope = async (panel: string, label: string) => {
+      const labelKey = (value: string) => value.toLowerCase().replace(/[\s_-]/g, '')
+      const findChoice = () => [...(scopeControl(`${panel}-choices`)?.querySelectorAll<HTMLButtonElement>('button[aria-pressed]') ?? [])]
+        .find((button) => labelKey(button.textContent ?? '').includes(labelKey(label)))
+      await vi.waitFor(() => expect(findChoice()).toBeDefined())
+      findChoice()!.click()
+      await vi.waitFor(() => expect(findChoice()?.getAttribute('aria-pressed')).toBe('true'))
+    }
+    const graphNodes = () => [...container.querySelectorAll('[data-testid="world-mg-shell"] [data-testid="mg-node"]')]
+    const checkGraph = (titles: readonly string[]) => {
+      const labels = graphNodes().map((node) => node.getAttribute('aria-label') ?? '')
+      expect(labels).toHaveLength(titles.length)
+      for (const title of titles) expect(labels.some((label) => label.includes(title))).toBe(true)
+    }
+    const matchCounts = () => scopeControl('match-count')?.textContent?.match(/\d+/g)
+
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-tab-categories"]')).not.toBeNull())
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
+    await vi.waitFor(() => expect(scopeControl('keepers')).not.toBeNull())
+    scopeControl('keepers')!.click()
+    await selectScope('keepers', 'atlas')
+    await selectScope('keepers', 'beta')
+    await vi.waitFor(() => checkGraph(['Shared integration', 'Public foundation', 'Atlas-only claim', 'Beta-only claim']))
+    scopeControl('common')!.click()
+    await vi.waitFor(() => {
+      checkGraph(['Shared integration', 'Public foundation'])
+      expect(matchCounts()).toEqual(['1', '1'])
+      expect(container.querySelectorAll('[data-testid="world-mg-shell"] [data-testid="mg-edge"]')).toHaveLength(1)
+    })
+
+    scopeControl('reset')!.click()
+    scopeControl('categories')!.click()
+    await selectScope('categories', 'constraint')
+    await selectScope('categories', 'validated approach')
+    await vi.waitFor(() => {
+      checkGraph(['Shared integration', 'Public foundation', 'Atlas-only claim'])
+      expect(matchCounts()).toEqual(['2', '1'])
+    })
+
+    scopeControl('reset')!.click()
+    scopeControl('bundles')!.click()
+    await selectScope('bundles', 'Public foundation')
+    await selectScope('bundles', 'Atlas-only claim')
+    await vi.waitFor(() => {
+      checkGraph(['Shared integration', 'Public foundation', 'Atlas-only claim'])
+      expect(matchCounts()).toEqual(['3', '0'])
+    })
+
+    const sharedNode = graphNodes().find((node) => node.getAttribute('aria-label')?.includes('Shared integration'))!
+    sharedNode.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+    await vi.waitFor(() => expect(scopeControl('pin')).not.toBeNull())
+    scopeControl('pin')!.click()
+    await vi.waitFor(() => expect(scopeControl('pins')).not.toBeNull())
+    scopeControl('pins')!.click()
+    await vi.waitFor(() => {
+      checkGraph(['Shared integration', 'Public foundation'])
+      expect(matchCounts()).toEqual(['1', '1'])
+    })
+
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-tree"]')!.click()
+    const treeRows = () => [...container.querySelectorAll('[data-testid="mg-tree-pane"] .mg-tree-item')]
+    const treeRow = (claim: string) => treeRows().find((node) => node.querySelector('p')?.textContent === claim)
+    await vi.waitFor(() => {
+      expect(treeRows()).toHaveLength(2)
+      expect(treeRow('Shared integration')?.textContent).toContain('직접 일치')
+      expect(treeRow('Public foundation')?.textContent).toContain('연결된 기억')
+    })
+
+    scopeControl('reset')!.click()
+    await selectScope('bundles', 'Atlas-only claim')
+    await vi.waitFor(() => {
+      expect(treeRows()).toHaveLength(1)
+      expect(treeRow('Atlas-only claim')).toBeDefined()
+    })
+    snapshotClaims = claims.filter((claim) => claim.claim_id !== 'wf-atlas')
+    container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!.click()
+    await vi.waitFor(() => {
+      expect(scopeControl('match-count')).toBeNull()
+      expect(treeRows()).toHaveLength(snapshotClaims.length)
+      expect(treeRow('Atlas-only claim')).toBeUndefined()
+      expect(treeRow('Unrelated claim')).toBeDefined()
+    })
+    expect([...requestedPaths].sort()).toEqual(['/api/v1/memory/diff?scope=world', '/api/v1/memory/world'])
   })
 
   it('aligns World flow chart brushing by bucket key for Temporal Diff and does NOT show filter banner on the unfiltered World graph', async () => {
@@ -236,6 +448,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
 
     await vi.waitFor(() => expect(container.querySelector('[data-testid="world-mg-shell"]')).not.toBeNull())
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
     await vi.waitFor(() => expect(container.querySelector('.u-over')).not.toBeNull())
 
     // Open Temporal Diff tab (Added subtab active by default)

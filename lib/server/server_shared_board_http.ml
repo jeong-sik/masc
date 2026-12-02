@@ -207,7 +207,7 @@ let chosen_post config ~post_id =
   | Ok _ -> Error not_found
 ;;
 
-let comments_answer ~base_path ~shared ~page_request comments : response =
+let comments_answer ~base_path ~shared ~page_request ~focused_comment comments : response =
   match
     Board.Comment_page.select
       ~comment_id_of:(fun (comment : Board.comment) ->
@@ -217,19 +217,39 @@ let comments_answer ~base_path ~shared ~page_request comments : response =
   with
   | Board.Comment_page.Page page ->
     let shown = List.filter_map (Shared_comment.of_comment ~post:shared) page.items in
+    let context =
+      Option.bind focused_comment (fun id ->
+        let wanted = Board.Comment_id.to_string id in
+        let comment =
+          List.find_opt
+            (fun (comment : Board.comment) ->
+               String.equal (Board.Comment_id.to_string comment.id) wanted)
+            comments
+        in
+        Option.bind comment (Shared_comment.of_comment ~post:shared))
+      |> Option.to_list
+    in
     let attachment_meta =
       read_attachment_meta
         ~base_path
         (Shared_post.attachment_ids shared
-         @ List.concat_map Shared_comment.attachment_ids shown)
+         @ List.concat_map Shared_comment.attachment_ids shown
+         @ List.concat_map Shared_comment.attachment_ids context)
+    in
+    let context_fields =
+      match focused_comment with
+      | None -> []
+      | Some _ ->
+        [ "comment_context", `List (List.map (Shared_comment.to_yojson ~attachment_meta) context) ]
     in
     ( `OK
     , `Assoc
-        [ "post", Shared_post.to_yojson ~attachment_meta shared
-        ; "comments", `List (List.map (Shared_comment.to_yojson ~attachment_meta) shown)
-        ; ( "comment_page"
-          , Board.Comment_page.Position.to_yojson (Board.Comment_page.Position.of_page page) )
-        ] )
+        ([ "post", Shared_post.to_yojson ~attachment_meta shared
+         ; "comments", `List (List.map (Shared_comment.to_yojson ~attachment_meta) shown)
+         ; ( "comment_page"
+           , Board.Comment_page.Position.to_yojson (Board.Comment_page.Position.of_page page) )
+         ]
+         @ context_fields) )
   | Board.Comment_page.Offset_out_of_range { requested; total } ->
     invalid_comment_page
       (Printf.sprintf
@@ -243,6 +263,10 @@ let comments_answer ~base_path ~shared ~page_request comments : response =
 let post config ~base_path request ~post_id : response =
   let* post = chosen_post config ~post_id in
   let* page_request = comment_page_request request in
+  let focused_comment =
+    Option.bind (query_param request "comment_focus") (fun raw ->
+      Result.to_option (Board.Comment_id.of_string raw))
+  in
   let* reactions_for = reactions_of [ post ] in
   let* shared =
     Option.to_result
@@ -252,7 +276,7 @@ let post config ~base_path request ~post_id : response =
   let* comments =
     Result.map_error of_read_error (Board_dispatch.read_comments ~reader ~post_id)
   in
-  comments_answer ~base_path ~shared ~page_request comments
+  comments_answer ~base_path ~shared ~page_request ~focused_comment comments
 ;;
 
 let hearths config : response =

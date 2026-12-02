@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { layoutMemoryDependencies } from './memory-dependency-layout'
 import {
   buildCategoryDistribution,
   buildKeeperCategoryGraphLayout,
@@ -113,6 +114,7 @@ describe('memory-graph-model', () => {
       categoryFilter: 'constraint',
       invalidations: [
         { memoryId: 'sha256:inv00001', claim: 'Unrelated broken fact', missingPremiseIds: ['sha256:dead0000'] },
+        { memoryId: 'sha256:inv00002', claim: 'Related broken fact', missingPremiseIds: ['sha256:0000prev'] },
       ],
     })
 
@@ -122,8 +124,9 @@ describe('memory-graph-model', () => {
     expect(premiseNode?.clusterId).toBe('cat:__external_live')
     expect(premiseNode?.status).toBe('retained')
     expect(premiseNode?.fullClaim).toBe(BASE_FACTS[0]!.claim)
-    expect(filtered.clusters.some((c) => c.id === 'cat:__prior')).toBe(false)
-    expect(filtered.clusters.some((c) => c.id === 'cat:__invalidated')).toBe(false)
+    expect(filtered.nodes.some((node) => node.rawId === 'sha256:0000prev')).toBe(true)
+    expect(filtered.nodes.filter((node) => node.status === 'invalidated').map((node) => node.rawId))
+      .toEqual(['sha256:inv00002'])
   })
 
   it('builds Keeper merge pipeline and respects chart-brushing time filter', () => {
@@ -192,8 +195,25 @@ describe('memory-graph-model', () => {
       activeConflicts: [],
     })
     expect(worldLayout.nodes).toHaveLength(2)
-    expect(worldLayout.edges).toHaveLength(1)
-    expect(worldLayout.edges[0]!.kind).toBe('synthesizes_from')
+    expect(worldLayout.edges).toMatchObject([
+      { fromId: 'wc:wf-1', toId: 'wc:wf-2', kind: 'synthesizes_from', reason: 'Combined' },
+    ])
+    const dependencyMap = layoutMemoryDependencies(worldLayout)
+    expect(dependencyMap.nodes.find((node) => node.rawId === 'wf-1')!.x)
+      .toBeLessThan(dependencyMap.nodes.find((node) => node.rawId === 'wf-2')!.x)
+
+    const claimRows = worldLayout.nodes.map((node) => ({
+        claimId: node.rawId, claim: node.fullClaim, category: node.category,
+        stage: node.badge, supportingKeepers: [], supportCount: 0, hasSourceBound: false,
+        scope: null, facets: [], revision: null,
+    }))
+    const filtered = buildWorldSynthesisGraphLayout({
+      claims: [...claimRows, { ...claimRows[1]!, claimId: 'wf-3' }, { ...claimRows[1]!, claimId: 'unrelated' }],
+      edges: [...edges, { ...edges[0]!, kind: 'refines', fromFactId: 'wf-3', toFactId: 'wf-2' }],
+      activeConflicts: [], categoryFilter: 'constraint',
+    })
+    expect(filtered.nodes.map((node) => node.rawId)).toEqual(['wf-1', 'wf-2', 'wf-3'])
+    expect(filtered.edges[1]).toMatchObject({ fromId: 'wc:wf-2', toId: 'wc:wf-3', kind: 'refines' })
 
     const diff = parseStructuredDiffEntry(
       {

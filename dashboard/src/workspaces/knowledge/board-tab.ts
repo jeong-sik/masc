@@ -41,7 +41,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { isAdminLockedForSession } from '../../routes/router'
+import { currentRoute, isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   asNonEmptyString,
@@ -285,6 +285,10 @@ export function BoardTab(props: WorkspaceViewProps) {
   const [selectedPostId, setSelectedPostId] = useState<string | null>(
     () => props.entityId ?? initialCached?.posts[0]?.id ?? null,
   )
+  const route = currentRoute.value
+  const routedCommentId = route.workspace === 'knowledge' && route.subroute === 'board' && route.entityId === selectedPostId
+    ? route.query.comment?.trim() || null
+    : null
   const [detail, setDetail] = useState<BoardDetailData | null>(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailRefreshing, setDetailRefreshing] = useState(false)
@@ -776,7 +780,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       return
     }
     const ctrl = new AbortController()
-    replyViewRef.current = { postId: selectedPostId, commentId: null, scroll: false }
+    replyViewRef.current = { postId: selectedPostId, commentId: routedCommentId, scroll: routedCommentId !== null }
     detailAbortRef.current = ctrl
     void loadPostDetail(selectedPostId, ctrl.signal, { preserveOnError: false, resetWindow: true })
     return () => {
@@ -785,7 +789,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       detailAbortRef.current?.abort()
       loadMoreAbortRef.current?.abort()
     }
-  }, [selectedPostId, isMultiAccount, loadPostDetail])
+  }, [selectedPostId, isMultiAccount, loadPostDetail, routedCommentId])
 
   const foldedFeed = useMemo<readonly FoldedBoardEntry[]>(() => {
     const q = query.trim().toLowerCase()

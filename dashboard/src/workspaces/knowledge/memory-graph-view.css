@@ -14,6 +14,7 @@
   border-radius: var(--r-md, 10px);
   padding: 0.9rem 1rem;
   min-width: 0;
+  container-type: inline-size;
 }
 
 .kp-scroll-pane > .uplot-host,
@@ -188,6 +189,35 @@
   color: var(--warn-fg);
 }
 
+.mg-content {
+  display: grid;
+  min-width: 0;
+  gap: 0.65rem;
+}
+
+.mg-content--interactive {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 1050px) {
+  .mg-content--interactive {
+    grid-template-columns: minmax(0, 1fr) clamp(16rem, 26%, 21rem);
+    align-items: start;
+  }
+
+  .mg-content--interactive > .mg-inspector {
+    grid-area: 1 / 2;
+    min-height: 0;
+    max-height: 460px;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+  }
+
+  .mg-content--interactive > .mg-legend {
+    grid-column: 1 / -1;
+  }
+}
+
 /* Interactive SVG Stage */
 .mg-stage-wrap {
   position: relative;
@@ -212,6 +242,11 @@
 
 .mg-stage-svg.is-panning {
   cursor: grabbing;
+}
+
+.mg-stage-svg:focus-visible {
+  outline: 2px solid var(--brass-1);
+  outline-offset: -2px;
 }
 
 /* SVG semantic tokens */
@@ -259,6 +294,11 @@
 .mg-node:hover .mg-node-rect {
   stroke: var(--fg-2);
   stroke-width: 1.75;
+}
+
+.mg-node:focus-visible .mg-node-rect {
+  stroke: var(--fg-1);
+  stroke-width: 2.5;
 }
 
 .mg-node.is-selected .mg-node-rect {
@@ -433,10 +473,52 @@
   word-break: break-word;
 }
 
-.mg-inspector-links {
-  display: flex;
-  flex-wrap: wrap;
+.mg-inspector--empty {
+  color: var(--fg-3);
+  font-size: 0.8rem;
+}
+
+.mg-evidence,
+.mg-relations {
+  border-top: 1px solid var(--line-1);
+  padding-top: 0.5rem;
+  font-size: 0.78rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mg-evidence h4,
+.mg-relations h4 {
+  margin: 0 0 0.4rem;
+  color: var(--fg-2);
+  font-size: 0.78rem;
+}
+
+.mg-evidence ul,
+.mg-relations ul {
+  display: grid;
   gap: 0.35rem;
+  margin: 0.35rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mg-relations .mg-relation {
+  display: grid;
+  gap: 0.15rem;
+  width: 100%;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.mg-relation-kind,
+.mg-relation-reason {
+  color: var(--fg-3);
+}
+
+.mg-relation-reason {
+  margin: 0.15rem 0.5rem 0.35rem;
+  white-space: pre-wrap;
 }
 
 .mg-link-btn {
@@ -722,4 +804,36 @@
   .mg-edge-path {
     transition: none;
   }
+}
+.mg-world-scope {
+  display: grid;
+  gap: var(--space-2, 8px);
+  margin-block: var(--space-3, 12px);
+}
+
+.mg-world-scope-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--space-2, 8px);
+  max-block-size: 12rem;
+  overflow: auto;
+  padding: 2px;
+}
+
+.mg-world-scope-options > button {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.mg-world-scope-count {
+  margin: 0;
+}
+
+.mg-node[data-scope-match='direct']:not(.is-selected) .mg-node-rect {
+  stroke: var(--info-fg);
+}
+
+.mg-node[data-scope-match='context']:not(.is-selected) {
+  opacity: 0.72;
 }

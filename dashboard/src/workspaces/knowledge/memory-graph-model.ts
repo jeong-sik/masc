@@ -14,7 +14,7 @@
 
 import type uPlot from 'uplot'
 import type { UPlotBrushRange } from '../../components/primitives/uplot-chart'
-import type { MemoryConflictRow, WorldClaimRow } from './types'
+import type { MemoryConflictRow, WorldClaimProvenance, WorldClaimRow } from './types'
 
 export type ActivityEventKind =
   | 'created'
@@ -197,10 +197,20 @@ export interface GraphNodeBox {
   readonly mergedFrom: readonly string[]
   readonly revisedFrom: readonly string[]
   readonly hasSourceBound: boolean
+  readonly evidence?:
+    | { readonly kind: 'keeper'; readonly origin: string | null; readonly basis: KeeperFactBasis }
+    | { readonly kind: 'world'; readonly provenance: WorldClaimProvenance }
   readonly x: number
   readonly y: number
   readonly w: number
   readonly h: number
+}
+
+export interface GraphBounds {
+  readonly left: number
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
 }
 
 export interface GraphEdgePath {
@@ -209,9 +219,11 @@ export interface GraphEdgePath {
   readonly toId: string
   readonly kind: GraphEdgeKind
   readonly label: string
+  readonly reason?: string
   readonly dashed: boolean
   readonly tone: GraphTone
   readonly pathD: string
+  readonly pathBounds?: GraphBounds
   readonly labelX: number
   readonly labelY: number
 }
@@ -368,6 +380,27 @@ function truncateText(text: string, maxChars: number): string {
   return `${clean.slice(0, Math.max(1, maxChars - 1))}…`
 }
 
+function connectedMemoryIds(
+  seeds: ReadonlySet<string>,
+  links: Iterable<readonly [string, string]>,
+): ReadonlySet<string> {
+  const neighbours = new Map<string, string[]>()
+  const connect = (from: string, to: string) => {
+    const existing = neighbours.get(from)
+    if (existing) existing.push(to)
+    else neighbours.set(from, [to])
+  }
+  for (const [from, to] of links) {
+    connect(from, to)
+    connect(to, from)
+  }
+  const visible = new Set(seeds)
+  for (const id of visible) {
+    for (const neighbour of neighbours.get(id) ?? []) visible.add(neighbour)
+  }
+  return visible
+}
+
 export function formatBasisLabel(basis: KeeperFactBasis): string {
   switch (basis.kind) {
     case 'observed':
@@ -383,8 +416,9 @@ export function formatBasisLabel(basis: KeeperFactBasis): string {
   }
 }
 
-function makeEdgePath(from: GraphNodeBox, to: GraphNodeBox): {
+export function makeEdgePath(from: GraphNodeBox, to: GraphNodeBox, horizontal = false): {
   readonly pathD: string
+  readonly pathBounds: GraphBounds
   readonly labelX: number
   readonly labelY: number
 } {
@@ -404,7 +438,7 @@ function makeEdgePath(from: GraphNodeBox, to: GraphNodeBox): {
   let c2x: number
   let c2y: number
 
-  if (Math.abs(dx) >= Math.abs(dy) * 0.65) {
+  if ((horizontal && dx !== 0) || Math.abs(dx) >= Math.abs(dy) * 0.65) {
     const right = dx >= 0
     x1 = right ? from.x + from.w : from.x
     y1 = fromCy
@@ -431,7 +465,14 @@ function makeEdgePath(from: GraphNodeBox, to: GraphNodeBox): {
   const labelX = 0.125 * x1 + 0.375 * c1x + 0.375 * c2x + 0.125 * x2
   const labelY = 0.125 * y1 + 0.375 * c1y + 0.375 * c2y + 0.125 * y2
   const pathD = `M ${Math.round(x1)} ${Math.round(y1)} C ${Math.round(c1x)} ${Math.round(c1y)}, ${Math.round(c2x)} ${Math.round(c2y)}, ${Math.round(x2)} ${Math.round(y2)}`
-  return { pathD, labelX: Math.round(labelX), labelY: Math.round(labelY) }
+  // A Bézier curve lies inside the hull of its endpoints and control points.
+  const pathBounds = {
+    left: Math.round(Math.min(x1, c1x, c2x, x2)),
+    top: Math.round(Math.min(y1, c1y, c2y, y2)),
+    right: Math.round(Math.max(x1, c1x, c2x, x2)),
+    bottom: Math.round(Math.max(y1, c1y, c2y, y2)),
+  }
+  return { pathD, pathBounds, labelX: Math.round(labelX), labelY: Math.round(labelY) }
 }
 
 /**
@@ -573,6 +614,7 @@ export function buildKeeperCategoryGraphLayout(input: {
     readonly toRawId: string
     readonly kind: GraphEdgeKind
     readonly label: string
+    readonly reason?: string
     readonly dashed: boolean
     readonly tone: GraphTone
   }
@@ -581,7 +623,7 @@ export function buildKeeperCategoryGraphLayout(input: {
   const seenEdge = new Set<string>()
   const addEdge = (edge: PendingEdge) => {
     if (!edge.fromRawId || !edge.toRawId || edge.fromRawId === edge.toRawId) return
-    const key = `${edge.fromRawId}|${edge.toRawId}|${edge.kind}`
+    const key = JSON.stringify([edge.fromRawId, edge.toRawId, edge.kind, edge.reason])
     if (seenEdge.has(key)) return
     seenEdge.add(key)
     rawEdges.push(edge)
@@ -589,7 +631,7 @@ export function buildKeeperCategoryGraphLayout(input: {
 
   const allLiveFactById = new Map<string, KeeperGraphFact>(input.facts.map((f) => [f.memoryId, f]))
   const knownFactIds = new Set<string>(filteredFacts.map((f) => f.memoryId))
-  for (const f of filteredFacts) {
+  for (const f of input.facts) {
     if (f.basis.kind === 'derived') {
       for (const d of f.basis.derivations) {
         for (const pid of d.premiseIds) {
@@ -597,7 +639,8 @@ export function buildKeeperCategoryGraphLayout(input: {
             fromRawId: pid,
             toRawId: f.memoryId,
             kind: 'derives',
-            label: d.ruleId ? `유도: ${d.ruleId}` : '유도',
+            label: '유도',
+            reason: d.ruleId || undefined,
             dashed: false,
             tone: 'info',
           })
@@ -626,7 +669,8 @@ export function buildKeeperCategoryGraphLayout(input: {
     }
   }
 
-  const invalidations = (input.invalidations ?? []).filter((inv) => {
+  const allInvalidations = input.invalidations ?? []
+  const matchingInvalidations = allInvalidations.filter((inv) => {
     if (catFilter && catFilter !== 'invalidated') {
       return knownFactIds.has(inv.memoryId)
     }
@@ -635,13 +679,7 @@ export function buildKeeperCategoryGraphLayout(input: {
       || inv.memoryId.toLowerCase().includes(q)
       || inv.missingPremiseIds.some((pid) => pid.toLowerCase().includes(q))
   })
-  const standaloneInvalidations: KeeperGraphInvalidation[] = []
-  const invalidIds = new Set<string>()
-  for (const inv of invalidations) {
-    if (!knownFactIds.has(inv.memoryId) && !invalidIds.has(inv.memoryId)) {
-      invalidIds.add(inv.memoryId)
-      standaloneInvalidations.push(inv)
-    }
+  for (const inv of allInvalidations) {
     for (const pid of inv.missingPremiseIds) {
       addEdge({
         fromRawId: pid,
@@ -654,13 +692,25 @@ export function buildKeeperCategoryGraphLayout(input: {
     }
   }
 
+  const visibleIds = catFilter || q ? connectedMemoryIds(
+    new Set([...knownFactIds, ...matchingInvalidations.map((inv) => inv.memoryId)]),
+    rawEdges.map(({ fromRawId, toRawId }) => [fromRawId, toRawId] as const),
+  ) : null
+  const invalidations = visibleIds ? allInvalidations.filter((inv) => visibleIds.has(inv.memoryId)) : allInvalidations
+  const standaloneInvalidations = new Map<string, KeeperGraphInvalidation>()
+  for (const inv of invalidations) {
+    if (!allLiveFactById.has(inv.memoryId) && !standaloneInvalidations.has(inv.memoryId)) {
+      standaloneInvalidations.set(inv.memoryId, inv)
+    }
+  }
+  const visibleEdges = visibleIds ? rawEdges.filter((edge) => visibleIds.has(edge.fromRawId)) : rawEdges
   const externalLiveFacts: KeeperGraphFact[] = []
   const externalLiveSeen = new Set<string>()
   const priorIds: string[] = []
   const priorSeen = new Set<string>()
-  for (const e of rawEdges) {
+  for (const e of visibleEdges) {
     for (const rawId of [e.fromRawId, e.toRawId]) {
-      if (knownFactIds.has(rawId) || invalidIds.has(rawId)) continue
+      if (knownFactIds.has(rawId) || standaloneInvalidations.has(rawId)) continue
       const liveFact = allLiveFactById.get(rawId)
       if (liveFact) {
         if (!externalLiveSeen.has(rawId)) {
@@ -717,6 +767,7 @@ export function buildKeeperCategoryGraphLayout(input: {
       mergedFrom: f.mergedFrom,
       revisedFrom: f.revisedFrom,
       hasSourceBound: false,
+      evidence: { kind: 'keeper', origin: f.origin, basis: f.basis },
     }
   }
 
@@ -781,15 +832,15 @@ export function buildKeeperCategoryGraphLayout(input: {
     })
   }
 
-  if (standaloneInvalidations.length > 0) {
+  if (standaloneInvalidations.size > 0) {
     const cid = 'cat:__invalidated'
     drafts.push({
       id: cid,
       label: '근거 상실 (Support Invalidated)',
-      subtitle: `${standaloneInvalidations.length}건`,
+      subtitle: `${standaloneInvalidations.size}건`,
       tone: 'err',
       pendingMolt: false,
-      items: standaloneInvalidations.map((inv) => ({
+      items: Array.from(standaloneInvalidations.values(), (inv) => ({
         id: `node:${inv.memoryId}`,
         rawId: inv.memoryId,
         kind: 'fact',
@@ -859,7 +910,7 @@ export function buildKeeperCategoryGraphLayout(input: {
 
   const edges: GraphEdgePath[] = []
   let mergeOrRevCount = 0
-  rawEdges.forEach((e, idx) => {
+  visibleEdges.forEach((e, idx) => {
     const from = nodeByRawId.get(e.fromRawId)
     const to = nodeByRawId.get(e.toRawId)
     if (!from || !to) return
@@ -871,6 +922,7 @@ export function buildKeeperCategoryGraphLayout(input: {
       toId: to.id,
       kind: e.kind,
       label: e.label,
+      reason: e.reason,
       dashed: e.dashed,
       tone: e.tone,
       ...geom,
@@ -1204,9 +1256,22 @@ export function buildWorldSynthesisGraphLayout(input: {
   readonly edges: readonly WorldMemoryEdge[]
   readonly activeConflicts: readonly MemoryConflictRow[]
   readonly categoryFilter?: string | null
+  readonly claimIds?: ReadonlySet<string>
 }): MemoryGraphLayout {
   const catFilter = input.categoryFilter ? normalizeCategory(input.categoryFilter) : null
-  const claims = input.claims.filter((c) => !catFilter || normalizeCategory(c.category ?? 'fact') === catFilter)
+  const claimsById = new Set(input.claims.map((claim) => claim.claimId))
+  const conflicts = input.activeConflicts.flatMap((conflict) => {
+    const [fromId, toId] = conflict.conflictId.split(':')
+    return fromId && toId ? [{ conflict, fromId, toId }] : []
+  })
+  const visibleIds = input.claimIds ?? (catFilter ? connectedMemoryIds(
+    new Set(input.claims.filter((claim) => normalizeCategory(claim.category ?? 'fact') === catFilter)
+      .map((claim) => claim.claimId)),
+    [...input.edges.map(({ fromFactId, toFactId }) => [fromFactId, toFactId] as const),
+      ...conflicts.map(({ fromId, toId }) => [fromId, toId] as const)]
+      .filter(([fromId, toId]) => claimsById.has(fromId) && claimsById.has(toId)),
+  ) : null)
+  const claims = visibleIds ? input.claims.filter((claim) => visibleIds.has(claim.claimId)) : input.claims
 
   const grouped = new Map<string, WorldClaimRow[]>()
   for (const claim of claims) {
@@ -1265,6 +1330,7 @@ export function buildWorldSynthesisGraphLayout(input: {
         mergedFrom: [],
         revisedFrom: [],
         hasSourceBound: c.hasSourceBound,
+        evidence: c.provenance ? { kind: 'world', provenance: c.provenance } : undefined,
         x: cx + CLUSTER_PAD_X,
         y: cy + CLUSTER_HEAD_H + idx * (CARD_H + CARD_GAP_Y),
         w: CARD_W,
@@ -1292,26 +1358,32 @@ export function buildWorldSynthesisGraphLayout(input: {
 
   const edges: GraphEdgePath[] = []
   const seen = new Set<string>()
+  const declaredConflicts = new Set<string>()
   let conflictsCount = 0
   let synthCount = 0
 
   for (const e of input.edges) {
-    const from = nodeByClaimId.get(e.fromFactId)
-    const to = nodeByClaimId.get(e.toFactId)
+    const isConflict = e.kind === 'contradicts'
+    // World records which fact refines, supersedes or synthesizes another.
+    // The map points from the earlier/source fact to the resulting fact.
+    const from = nodeByClaimId.get(isConflict ? e.fromFactId : e.toFactId)
+    const to = nodeByClaimId.get(isConflict ? e.toFactId : e.fromFactId)
     if (!from || !to) continue
-    const key = `${from.id}|${to.id}|${e.kind}`
+    const key = JSON.stringify([from.id, to.id, e.kind])
     if (seen.has(key)) continue
     seen.add(key)
-    const isConflict = e.kind === 'contradicts'
-    if (isConflict) conflictsCount += 1
-    else synthCount += 1
+    if (isConflict) {
+      declaredConflicts.add(JSON.stringify([from.id, to.id].sort()))
+      conflictsCount += 1
+    } else synthCount += 1
     const geom = makeEdgePath(from, to)
     edges.push({
       id: `we:${edges.length}:${e.kind}`,
       fromId: from.id,
       toId: to.id,
       kind: e.kind,
-      label: e.reason ? `${labelForWorldEdgeKind(e.kind)}: ${truncateText(e.reason, 22)}` : labelForWorldEdgeKind(e.kind),
+      label: labelForWorldEdgeKind(e.kind),
+      reason: e.reason || undefined,
       dashed: isConflict,
       tone: isConflict ? 'err' : e.kind === 'synthesizes_from' ? 'brass' : 'info',
       ...geom,
@@ -1319,15 +1391,13 @@ export function buildWorldSynthesisGraphLayout(input: {
   }
 
   // Fallback for legacy ledgers without MVCC edges: link competing claims from activeConflicts
-  for (const cf of input.activeConflicts) {
-    const [firstId, secondId] = cf.conflictId.split(':')
-    if (!firstId || !secondId) continue
-    const from = nodeByClaimId.get(firstId)
-    const to = nodeByClaimId.get(secondId)
+  for (const { conflict, fromId, toId } of conflicts) {
+    const from = nodeByClaimId.get(fromId)
+    const to = nodeByClaimId.get(toId)
     if (!from || !to) continue
-    const key = `${from.id}|${to.id}|contradicts`
-    if (seen.has(key)) continue
-    seen.add(key)
+    const key = JSON.stringify([from.id, to.id].sort())
+    if (declaredConflicts.has(key)) continue
+    declaredConflicts.add(key)
     conflictsCount += 1
     const geom = makeEdgePath(from, to)
     edges.push({
@@ -1335,7 +1405,8 @@ export function buildWorldSynthesisGraphLayout(input: {
       fromId: from.id,
       toId: to.id,
       kind: 'contradicts',
-      label: cf.description ? `충돌: ${truncateText(cf.description, 22)}` : '충돌',
+      label: '충돌',
+      reason: conflict.description || undefined,
       dashed: true,
       tone: 'err',
       ...geom,
@@ -1369,7 +1440,7 @@ function escapeMermaid(text: string): string {
   return text.replace(/[\r\n\t]+/g, ' ').replace(/"/g, "'").trim()
 }
 
-export function generateMemoryMermaid(layout: MemoryGraphLayout): string {
+export function generateMemoryMermaid(layout: MemoryGraphLayout, highlightedClaimIds?: ReadonlySet<string>): string {
   const lines: string[] = ['flowchart TD']
   if (layout.nodes.length === 0) {
     lines.push('  Empty["관측된 메모리 노드가 없습니다"]')
@@ -1395,7 +1466,8 @@ export function generateMemoryMermaid(layout: MemoryGraphLayout): string {
     lines.push(`  subgraph C${ci}["${escapeMermaid(c.label)} (${members.length})"]`)
     for (const n of members) {
       const mid = idToMermaid.get(n.id)!
-      const label = escapeMermaid(`[${n.tag} · ${n.badge}] ${truncateText(n.fullClaim, 46)}`)
+      const scopeLabel = highlightedClaimIds ? highlightedClaimIds.has(n.rawId) ? ' · 직접 일치' : ' · 연결된 기억' : ''
+      const label = escapeMermaid(`[${n.tag} · ${n.badge}${scopeLabel}] ${truncateText(n.fullClaim, 46)}`)
       lines.push(n.kind === 'event' ? `    ${mid}["${label}"]` : `    ${mid}("${label}")`)
     }
     lines.push('  end')
@@ -1405,7 +1477,7 @@ export function generateMemoryMermaid(layout: MemoryGraphLayout): string {
     const src = idToMermaid.get(e.fromId)
     const dst = idToMermaid.get(e.toId)
     if (!src || !dst) continue
-    const arrow = e.dashed ? '-.->' : '-->'
+    const arrow = e.kind === 'contradicts' ? '-.-' : e.dashed ? '-.->' : '-->'
     if (e.label) {
       lines.push(`  ${src} ${arrow}|"${escapeMermaid(e.label)}"| ${dst}`)
     } else {

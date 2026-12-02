@@ -292,18 +292,13 @@ let rec content_block_to_json block =
   | P.ToolResult { tool_use_id; content; outcome; json = _; content_blocks } ->
     (* Field order of the journal codec's ToolResult: the provider fields,
        then provenance, then [text_content] when [content] is an array. *)
-    let wire_fields =
-      Llm_provider.Api_common.tool_result_wire_fields ~tool_use_id ~content ~outcome
-    in
     let fields, text_content_fields =
       match content_blocks with
-      | None -> wire_fields, []
+      | None ->
+        Llm_provider.Api_common.tool_result_wire_fields ~tool_use_id ~content ~outcome, []
       | Some blocks ->
-        let blocks_json = `List (List.map content_block_to_json blocks) in
-        ( List.map
-            (fun (field, value) ->
-               if String.equal field "content" then field, blocks_json else field, value)
-            wire_fields
+        ( Llm_provider.Api_common.tool_result_wire_fields_of_blocks ~tool_use_id ~outcome
+            (List.map content_block_to_json blocks)
         , [ "text_content", `String content ] )
     in
     `Assoc (fields @ tool_result_provenance_fields outcome @ text_content_fields)

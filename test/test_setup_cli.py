@@ -325,18 +325,35 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertEqual(json.loads(resolved.stdout)['base_path'], str(expected))
 
     def test_scripted_setup_initializes_without_recording_the_default(self):
-        # Headless first use records the account request without changing the
-        # machine default or assigning a host Keeper to the new workspace.
+        # Headless first use refuses an uninitialized workspace without writing
+        # .masc or changing the machine default; once single-user mode is
+        # explicitly chosen, scripted `setup --no-tui` seeds config and imp
+        # without recording the machine default.
         assert BINARY is not None
         with tempfile.TemporaryDirectory(prefix='masc-scripted-setup-') as tmp:
             root = Path(tmp)
             workspace = root / 'workspace'
             env = {'PATH': '/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(root / 'config')}
-            subprocess.run([BINARY, 'setup', '--base-path', str(workspace), '--no-tui', '--port', '1'],
-                           env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-            self.assertEqual(json.loads((workspace / '.masc/auth/config.json').read_text())['account_mode'],
-                             'Multi_account')
-            self.assertFalse((workspace / '.masc/config/keepers/imp.toml').exists())
+            refused = subprocess.run(
+                [BINARY, 'setup', '--base-path', str(workspace), '--no-tui', '--port', '1'],
+                env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn('masc init --single-user --base-path', refused.stderr)
+            self.assertFalse((workspace / '.masc').exists())
+            self.assertFalse((root / 'config/masc/default-base-path').exists())
+            initialized = subprocess.run(
+                [BINARY, 'init', '--base-path', str(workspace), '--single-user',
+                 '--account-mode-only'],
+                env=env, capture_output=True, text=True, timeout=30, stdin=subprocess.DEVNULL)
+            self.assertEqual(initialized.returncode, 0, initialized.stderr)
+            self.assertEqual(initialized.stdout.strip(), 'single_user')
+            self.assertFalse((workspace / '.masc/config').exists())
+            self.assertFalse((root / 'config/masc/default-base-path').exists())
+            subprocess.run(
+                [BINARY, 'setup', '--base-path', str(workspace), '--no-tui', '--port', '1'],
+                env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+            self.assertTrue((workspace / '.masc/config').is_dir())
+            self.assertTrue((workspace / '.masc/config/keepers/imp.toml').exists())
             self.assertFalse((root / 'config/masc/default-base-path').exists())
 
     def test_scripted_setup_stops_before_initializing_a_workspace_that_asks_for_accounts(self):

@@ -9,6 +9,7 @@ open Masc_tui_protocol
 
 type get_request =
   | Get_health
+  | Get_host_identity
   | Get_auth_whoami
   | Get_auth_provider_accounts
   | Get_auth_integrations
@@ -759,6 +760,7 @@ type t =
   | Restart_tui
   | Quit of Exit_reason.t
 
+val identity_probe : Wire_common.identity_api -> get_request
 val get_request_path : get_request -> string
 val post_request_path : post_request -> string
 val post_request_body : post_request -> Yojson.Safe.t

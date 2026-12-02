@@ -360,7 +360,6 @@ let test_tools_declared_groups_roundtrip () =
     ; Task_name.to_string Task_name.Update_priority, "work", "tasks"
     ; Board_name.to_string Board_name.Board_list, "board", "board"
     ; Goal_name.to_string Goal_name.Goal_list, "work", "goals"
-    ; Operator_name.to_string Operator_name.Operator_snapshot, "system", "operator"
     ];
   let write =
     List.find (fun row -> row |> member "name" |> to_string = "Write") rows

@@ -21,7 +21,6 @@ let tool_group_fields name =
   if Option.is_some (Board_name.of_string name) then group "board" "board"
   else if Option.is_some (Task_name.of_string name) then group "work" "tasks"
   else if Option.is_some (Goal_name.of_string name) then group "work" "goals"
-  else if Option.is_some (Operator_name.of_string name) then group "system" "operator"
   else []
 ;;
 

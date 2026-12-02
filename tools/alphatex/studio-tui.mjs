@@ -8,13 +8,14 @@ import { studioCommand } from './studio-command.mjs'
 import { projectClock, playStudio, studioWorker } from './studio-tui-playback.mjs'
 import { StudioNoteAudition } from './studio-tui-audition.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
-import { fitLine, bold, cyan, dim, green } from './terminal-style.mjs'
+import { studioViewport, pitchName, noteLength, musicTime, trackList, pianoRows, studioFrame } from './studio-tui-layout.mjs'
+import { bold, cyan, dim, green, magenta, yellow } from './terminal-style.mjs'
 import { transmit, retire, place } from './terminal.mjs'
-import { barAt, barSpan, beatText, meterSegments } from './meter-bars.mjs'
+import { barSpan, meterSegments } from './meter-bars.mjs'
 
-const noteName = n => ['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][n % 12] + (Math.floor(n / 12) - 1)
 const targetPath = value => value.startsWith('~/') ? join(homedir(), value.slice(2)) : resolve(value)
 const help = [
+  't  focus track list · arrows select · Enter edit · f follows the playhead',
   'Tab/Shift-Tab  select track     v  score / tab / piano roll     n  add MIDI part',
   '← →  grid position    ↑ ↓  pitch    Enter  insert    x  delete',
   'Shift+arrows  move note    [ ]  shorten/lengthen note    –/+  velocity    g  grid',
@@ -36,6 +37,8 @@ export async function viewStudio(project, options) {
   let undo = [], redo = [], trackId = project.tracks[0]?.id ?? project.parts[0]?.id
   let tick = 0, pitch = 60, velocity = 96, grid = 4, length = Math.max(1, Math.round(project.ppq / 4))
   let mode = project.kind === 'gp' ? 'tab' : 'piano', loopStart = 0, loopEnd = null, loop = false
+  let trackFocus = false, follow = true
+  const trackPitches = new Map()
   let muted = new Set(), solo = new Set(), status = '', prompt = null, helping = false
   let scoreOwner = null, drawnScore = null, placed = '', playing = null, alive = true, queue = Promise.resolve()
   let pendingMix = null, mixRevision = 0, scoreScope = ''
@@ -101,13 +104,15 @@ export async function viewStudio(project, options) {
     if (channel === undefined) throw new Error('All melodic MIDI channels are in use')
     const part = { id: randomUUID(), name, channel, ...(kind === 'bass' ? { program: 33 } : {}), notes: [] }
     await edit({ ...draft, parts: [...draft.parts, part] })
-    trackId = part.id; mode = 'piano'
+    trackPitches.set(trackId, pitch); trackId = part.id; mode = 'piano'; trackFocus = false
+    if (kind === 'drums') pitch = 36
+    else if (kind === 'bass') pitch = 40
   }
   async function changeNote(action, fields = {}) {
     if (!track()) { await addPart('MIDI part 1') }
     const selected = note()
     if (action !== 'insert' && !selected) return
-    if (!trackIsPart() && current.kind !== 'midi') throw new Error('Choose n to add an editable part alongside the Guitar Pro score')
+    if (!trackIsPart() && !['midi','dawproject'].includes(current.kind)) throw new Error('Choose n to add an editable part alongside the Guitar Pro score')
     const value = action === 'insert' ? { tick, pitch, duration: length, velocity } : { ...selected, ...fields }
     if (action !== 'remove' && (value.tick < 0 || value.pitch < 0 || value.pitch > 127 || value.duration < 1 || value.velocity < 1 || value.velocity > 127)) return
     if (trackIsPart()) {
@@ -212,44 +217,33 @@ export async function viewStudio(project, options) {
   }
   function draw() {
     if (!alive) return
-    const columns = process.stdout.columns || 80, rows = process.stdout.rows || 24
-    const t = track(), position = playing && playing.state !== 'preparing' ? playing.position : tick
-    const measure = barAt(position, meterSegments(current.meters), current.ppq)
-    const bar = cursorBar(position)
-    const lines = [
-      [['Music › Studio', [bold, cyan]], [` · ${current.title}${dirty() ? ' *' : ''}`, [bold]]],
-      `${mode.toUpperCase()} · ${playing?.state ?? 'stopped'}${pendingMix ? ' · preparing updated backing' : playing && !loop && playing.mixRevision !== mixRevision ? ' · R apply edits to backing' : ''} · Bar ${(bar?.index + 1) || measure.bar} beat ${beatText(measure.beat)} · ${current.tempos.findLast(t => t.tick <= position)?.bpm.toFixed(1)} BPM`,
-      `${t ? `Track ${tracks().indexOf(t) + 1}/${tracks().length}  ${t.name}${isMuted(t) ? '  MUTE' : ''}${isSolo(t) ? '  SOLO' : ''}` : 'n  Add a MIDI part'} · loop ${loop ? 'on' : 'off'} [${loopStart}, ${loopEnd ?? endTick()})`,
-    ]
-    let image, slot = 5
-    if (helping) lines.push('', ...help)
-    else if (mode !== 'piano' && t && current.kind === 'gp' && !trackIsPart() && bar) {
-      const owner = scoreContent(t, bar.index, geometry ? Math.max(1, (columns - 2) * cellWidth) : null)
+    const view = studioViewport(process.stdout.columns || 80, process.stdout.rows || 24)
+    const t = track(), all = tracks(), position = playing && playing.state !== 'preparing' ? playing.position : tick
+    const time = musicTime(current), selected = note()
+    const score = mode !== 'piano' && t && current.kind === 'gp' && !trackIsPart()
+    const bar = cursorBar(playing && !follow ? tick : position)
+    const meter = current.meters.findLast(m => m.tick <= position)
+    const tempo = current.tempos.findLast(t => t.tick <= position)?.bpm
+    const section = helping ? 'Keys' : score ? mode === 'score' ? 'Score' : 'Tablature' : t?.channel === 9 ? 'Drum editor' : 'Piano roll'
+    const title = [['Music › Studio', [bold, cyan]], ['  /  ', [dim]], [current.title, [bold]], [dirty() ? '  *' : '', [yellow]]]
+    const state = playing?.state ?? 'stopped'
+    const transport = [[state === 'playing' ? '▶ PLAY' : state === 'paused' ? 'Ⅱ PAUSE' : state === 'preparing' ? '… PREPARE' : '■ STOP', state === 'playing' ? [bold, green] : [bold]],
+      ['  ' + time.label(position), [bold]], [`   ${Number.isFinite(tempo) ? Number(tempo.toFixed(2)) + ' BPM' : ''}   ${meter?.numerator ?? 4}/${meter?.denominator ?? 4}`, []],
+      [`   Loop ${loop ? time.label(loopStart) + '–' + time.label(loopEnd ?? endTick()) : 'off'}`, loop ? [yellow] : [dim]],
+      [pendingMix ? '   Preparing updated backing' : playing && !loop && playing.mixRevision !== mixRevision ? '   R apply edits' : '', [yellow]]]
+    const trackHeader = [['Tracks', trackFocus ? [bold, cyan] : [bold]], ['  ' + all.length, [dim]]]
+    const editorHeader = [[section, trackFocus ? [bold] : [bold, cyan]], [t ? '   ' + t.name : '', []], [!score && !helping ? `   1/${grid * 4} grid` : '', [dim]]]
+    let image, editor = []
+    if (helping) editor = help
+    else if (score && bar && (!trackFocus || view.sidebar)) {
+      const owner = scoreContent(t, bar.index, geometry ? Math.max(1, (view.editor - 1) * cellWidth) : null)
       if (owner.result?.png) image = owner.result
-      else if (!owner.error && !owner.result && drawnScore) {
-        image = drawnScore
-        lines.push('Reading next measure…')
-      } else lines.push('', ...(owner.result?.lines ?? [owner.error || 'Reading score…']))
-    } else {
-      const gridWidth = Math.max(1, columns - 8), span = gridWidth * step()
-      const first = Math.floor(position / span) * span
-      const height = Math.max(1, Math.min(128, rows - 8)), top = Math.max(height - 1, Math.min(127, pitch + Math.floor(height / 2)))
-      const selected = note()
-      lines.push(`Grid 1/${grid * 4} · ${noteName(pitch)} · length ${selected?.duration ?? length} ticks · velocity ${selected?.velocity ?? velocity}`)
-      const ruler = Array.from({ length: gridWidth }, (_, col) => (first + col * step()) % current.ppq === 0 ? '┬' : '─')
-      lines.push('      ' + ruler.join(''))
-      const visible = (t?.notes ?? []).filter(n => n.tick < first + span && n.tick + n.duration > first)
-      for (let row = 0; row < height; row++) {
-        const key = top - row, cells = Array(gridWidth).fill('·')
-        for (const n of visible) if (n.pitch === key) {
-          const from = Math.max(0, Math.floor((n.tick - first) / step()))
-          const until = Math.min(gridWidth, Math.ceil((n.tick + n.duration - first) / step()))
-          for (let x = from; x < until; x++) cells[x] = x === from ? '■' : '━'
-        }
-        if (playing) cells[Math.min(gridWidth - 1, Math.floor((position - first) / step()))] = '│'
-        if (key === pitch && tick >= first && tick < first + span) cells[Math.floor((tick - first) / step())] = '◆'
-        lines.push([[noteName(key).padStart(4) + '  ', [dim]], [cells.join(''), key === pitch ? [green] : []]])
-      }
+      else if (!owner.error && !owner.result && drawnScore) { image = drawnScore; editor = ['Reading next measure…'] }
+      else editor = owner.result?.lines ?? [owner.error || 'Reading score…']
+    } else if (!score && (!trackFocus || view.sidebar)) {
+      editor = pianoRows({ track: t, width: view.editor, height: view.body, pitch, tick, step: step(),
+        time, playhead: playing?.state === 'playing' || playing?.state === 'paused' ? playing.position : null,
+        follow, loop, loopStart, loopEnd: loopEnd ?? endTick() })
     }
     let graphics = ''
     if (drawnScore !== image) {
@@ -258,15 +252,25 @@ export async function viewStudio(project, options) {
       drawnScore = image; placed = ''
     }
     if (image) {
-      const w = Math.max(1, columns - 2), available = Math.max(1, rows - slot - 2)
-      const h = Math.max(1, Math.min(available, Math.ceil(image.height / image.width * w * cellWidth / cellHeight)))
+      const w = Math.max(1, view.editor - 1), h = Math.max(1, Math.min(view.body, Math.ceil(image.height / image.width * w * cellWidth / cellHeight)))
       const cols = Math.max(1, Math.min(w, Math.ceil(image.width / image.height * h * cellHeight / cellWidth)))
-      const placement = `\x1b[${slot};2H` + place({ top: 0, height: image.height, cols, rows: h }, tmux)
+      const placement = `\x1b[4;${view.sidebar ? view.sidebar + 4 : 1}H` + place({ top: 0, height: image.height, cols, rows: h }, tmux)
       if (placed !== placement) { graphics += placement; placed = placement }
     }
-    const frame = lines.slice(0, Math.max(0, rows - 2)).map(line => fitLine(line, columns))
-    frame[Math.max(0, rows - 2)] = fitLine(prompt === null ? status : ':' + prompt, columns)
-    frame[rows - 1] = fitLine('Space play/pause · Tab track · v view · arrows cursor · Enter note · s save · ? keys · q return', columns)
+    const inspector = [['◆ Edit ', [magenta]], [time.label(tick), [bold]], [`   ${pitchName(pitch)}   Length ${noteLength(selected?.duration ?? length, current.ppq)}   Velocity ${selected?.velocity ?? velocity}`, []],
+      [`   Follow ${follow ? 'on' : 'off'}`, [dim]]]
+    const feedback = prompt !== null ? ':' + prompt : status || inspector
+    const footer = trackFocus ? '↑/↓ track   Enter edit   m mute   o solo   Space play/pause'
+      : view.columns < 64 ? 'Space play   t tracks   v view   ? keys' : 'Space play/pause   t tracks   Tab next   v view   Enter note   f follow   s save   ? keys   q return'
+    const frame = studioFrame(view, { title, transport, trackHeader, editorHeader, trackFocus,
+      tracks: trackList(all, t, trackFocus, isMuted, isSolo, view.body, view.sidebar && t ? [
+        [['Inspector', [bold]]],
+        current.parts.includes(t) ? 'MIDI part' : current.kind === 'gp' ? 'Guitar Pro track' : 'MIDI source',
+        `Ch ${(t.channels ?? [t.channel]).map(ch => ch + 1).join(', ')}${t.program === undefined ? '' : '   Program ' + (t.program + 1)}`,
+        `${t.notes.length} notes`,
+        [['m Mute ', [dim]], [isMuted(t) ? 'on' : 'off', isMuted(t) ? [yellow] : []],
+          ['   o Solo ', [dim]], [isSolo(t) ? 'on' : 'off', isSolo(t) ? [green] : []]],
+      ] : null), editor, status: feedback, footer })
     screen.present(frame, graphics)
   }
   async function command(line) {
@@ -306,6 +310,20 @@ export async function viewStudio(project, options) {
       default: throw new Error('Press ? to see available Studio commands')
     }
   }
+  function chooseTrack(delta, cycle = false) {
+    audition.stop()
+    const all = tracks()
+    if (!all.length) return
+    const index = all.findIndex(t => t.id === trackId) + delta
+    const next = all[cycle ? (index + all.length) % all.length : Math.min(all.length - 1, Math.max(0, index))]
+    if (next.id === trackId) return
+    trackPitches.set(trackId, pitch)
+    trackId = next.id
+    const at = next.notes.find(n => n.tick <= tick && tick < n.tick + n.duration) ?? next.notes.find(n => n.tick >= tick) ?? next.notes[0]
+    pitch = trackPitches.get(next.id) ?? at?.pitch ?? (next.channel === 9 ? 36 : pitch)
+    if (trackIsPart()) mode = 'piano'
+    status = ''
+  }
   async function key(text, key) {
     if (key.ctrl && key.name === 'c') { await save(); finish(); return }
     if (prompt !== null) {
@@ -318,6 +336,12 @@ export async function viewStudio(project, options) {
     if (helping) { if (['q','escape','return'].includes(key.name) || text === '?') helping = false; return }
     if (text === ':') { prompt = ''; return }
     if (text === '?') { helping = true; return }
+    if (key.name === 't') { trackFocus = !trackFocus; status = ''; return }
+    if (key.name === 'f') { follow = !follow; status = ''; return }
+    if (trackFocus) {
+      if (key.name === 'up' || key.name === 'down') { chooseTrack(key.name === 'down' ? 1 : -1); return }
+      if (key.name === 'return' || key.name === 'escape') { trackFocus = false; return }
+    }
     if (text === '{') { stop(); loopStart = tick; if (loopEnd !== null && loopEnd <= tick) loopEnd = null; return }
     if (text === '}') {
       if (tick <= loopStart) throw new Error('Place the loop end after its start')
@@ -345,16 +369,7 @@ export async function viewStudio(project, options) {
       case 'g': grid = [1,2,4,8,16].find(v => v > grid && current.ppq % v === 0) ?? 1; break
       case 'n': prompt = 'part '; break
       case 'v': mode = current.kind !== 'gp' || trackIsPart() ? 'piano' : { piano: 'tab', tab: 'score', score: 'piano' }[mode]; break
-      case 'tab': {
-        audition.stop()
-        const all = tracks()
-        if (all.length) {
-          const i = all.findIndex(t => t.id === trackId)
-          trackId = all[(i + (key.shift ? -1 : 1) + all.length) % all.length].id
-          if (trackIsPart()) mode = 'piano'
-        }
-        break
-      }
+      case 'tab': chooseTrack(key.shift ? -1 : 1, true); break
       case 'm': case 'o': {
         if (!t) break
         const set = key.name === 'm' ? muted : solo, field = key.name === 'm' ? 'muted' : 'solo'
@@ -370,6 +385,8 @@ export async function viewStudio(project, options) {
         break
       case 'x': case 'delete': await changeNote('remove'); break
       case 'left': case 'right': case 'up': case 'down': {
+        if (trackFocus) break
+        status = ''; if (playing) follow = false
         const dx = key.name === 'left' ? -step() : key.name === 'right' ? step() : 0
         const dy = key.name === 'up' ? 1 : key.name === 'down' ? -1 : 0
         const selected = note()
@@ -387,6 +404,7 @@ export async function viewStudio(project, options) {
   const onResize = () => draw(), onEnd = () => finish()
   const wasRaw = process.stdin.isRaw
   adopt(project, true)
+  pitch = track()?.notes[0]?.pitch ?? (track()?.channel === 9 ? 36 : pitch)
   const last = options.studioPositions?.get(project.id)
   if (last) {
     tick = last.tick; pitch = last.pitch; grid = last.grid; mode = last.mode

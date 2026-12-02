@@ -13,7 +13,7 @@ const actions = [
   { kind: 'phrase', name: 'New phrase' },
   { kind: 'arrangement', name: 'New arrangement' },
   { kind: 'recording', name: 'Record audio / MIDI' },
-  { kind: 'choose-import', name: 'Import Guitar Pro / MIDI…' },
+  { kind: 'choose-import', name: 'Open score, MIDI or DAW project…' },
   { kind: 'choose-new', name: 'New Studio project…' },
 ]
 const identity = entry => entry ? JSON.stringify([entry.kind, entry.id ?? entry.path ?? null]) : null
@@ -43,6 +43,10 @@ export async function musicLibrary({ projectRoot, sessionRoot }, { signal } = {}
 export async function openMusicEntry(entry, options) {
   switch (entry.kind) {
     case 'studio': case 'studio-import': case 'studio-new': {
+      if (entry.kind === 'studio-import' && extname(entry.path).toLowerCase() === '.cpr') {
+        const { viewCubaseProject } = await import('./cubase-tui.mjs')
+        return viewCubaseProject(entry.path, options)
+      }
       const { viewStudio } = await import('./studio-tui.mjs')
       options.signal?.throwIfAborted()
       const request = entry.kind === 'studio' ? { op: 'open', id: entry.id }
@@ -256,7 +260,7 @@ export async function viewMusic(options = {}) {
     const fit = text => cliTruncate(safeText(text), Math.max(0, columns - 1))
     const frame = lines.slice(0, Math.max(0, rows - 2)).map(fit)
     const footer = model.search ? `/${model.query} · ↑/↓ choose · Enter open · Esc cancel · Ctrl-U clear`
-      : prompt === null ? '↑/↓ choose · Enter open · / search · r refresh · :import GP/MIDI · :new TITLE · :open PATH · :session PATH' : ':' + prompt
+      : prompt === null ? '↑/↓ choose · Enter open · / search · r refresh · :import FILE · :new TITLE · :open PATH · :session PATH' : ':' + prompt
     frame[Math.max(0, rows - 2)] = fit(footer)
     const statusKeys = model.search ? 'Ctrl-L:status'
       : model.query ? 'Ctrl-L:status · q: return · Esc: clear search' : 'Ctrl-L:status · q / Esc: return'
@@ -298,7 +302,7 @@ export async function viewMusic(options = {}) {
         if (Object.hasOwn(kinds, command) && path) {
           const expanded = path.startsWith('~/') ? join(homedir(), path.slice(2)) : resolve(path)
           model.activate({ kind: kinds[command], path: expanded, name: basename(expanded) })
-        } else model.status = 'Use :import GP_OR_MIDI_PATH, :new TITLE, :open PROJECT.json, :midi SOURCE.mid or :session TAKE_DIRECTORY'
+        } else model.status = 'Use :import FILE, :new TITLE, :open PROJECT.json, :midi SOURCE.mid or :session TAKE_DIRECTORY'
       } else if (text && !key.ctrl && !key.meta) prompt += text
     } else if (key.name === 'escape' && model.query) model.setQuery('')
     else if (['q', 'escape'].includes(key.name)) finish()

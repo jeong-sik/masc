@@ -20,7 +20,7 @@ prefix=$(CDPATH= cd -- "$prefix" && pwd)
 # native/ except the test-* harnesses that alphatex-native.yml runs. A
 # hand-kept list leaves a new module behind, as install-pele.sh did with
 # chart.mjs (#55344, #55516).
-runtime_files='package.json pnpm-lock.yaml native/Info.plist studio-web/studio.mjs studio-web/piano-roll.mjs studio-web/studio.css'
+runtime_files='package.json pnpm-lock.yaml native/Info.plist studio-web/studio.mjs studio-web/piano-roll.mjs studio-web/cubase-project.mjs studio-web/studio.css'
 for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "$repo_root"/tools/alphatex/native/*.swift; do
   name=${path#"$repo_root/tools/alphatex/"}
   case $name in
@@ -77,6 +77,14 @@ if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-native" ]; then
   else
     printf '%s\n' 'Audio/MIDI capture requires the Xcode command-line tools; score viewing remains available.' >&2
   fi
+fi
+if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-cubase" ] && xcrun --find swiftc >/dev/null 2>&1; then
+  cubase_binary=$(mktemp "$support_dir/.music-cubase.XXXXXX")
+  trap 'rm -f "$cubase_binary"' EXIT HUP INT TERM
+  xcrun swiftc -O "$support_dir/native/CubaseProject.swift" -o "$cubase_binary" -framework AppKit
+  chmod 755 "$cubase_binary"
+  mv -f "$cubase_binary" "$support_dir/music-cubase"
+  trap - EXIT HUP INT TERM
 fi
 if [ "$(uname -s)" = Darwin ] && [ ! -x "$support_dir/music-transport" ]; then
   if xcrun --find swiftc >/dev/null 2>&1; then

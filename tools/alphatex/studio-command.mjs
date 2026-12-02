@@ -43,7 +43,7 @@ async function loadMetadata(root, id) {
   if (typeof id !== 'string' || !uuid.test(id)) throw fault('invalid', 'Invalid Studio project ID')
   const folder = await directory(join(root, directoryName(id)))
   const info = JSON.parse(await readOwned(join(folder, 'info.json')))
-  if (info.id !== id || !['gp', 'midi', 'phrase'].includes(info.kind) || typeof info.title !== 'string') {
+  if (info.id !== id || !['gp', 'midi', 'phrase', 'dawproject'].includes(info.kind) || typeof info.title !== 'string') {
     throw fault('invalid', 'Invalid Studio project metadata')
   }
   return { folder, info }
@@ -78,11 +78,12 @@ async function createProject(root, request, fork = null) {
   } else {
     sourceName = nameOf(request.name)
     original = originalBytes(request.data)
-    backing = importBacking(sourceName, original)
+    backing = await importBacking(sourceName, original)
   }
   // Parse the generated performance before anything becomes visible in the library.
   const source = fork?.midi ?? importMidiSource(backing.bytes)
   const info = { id, kind: backing.kind, title: backing.title, sourceName,
+    ...(backing.warnings ? { warnings: backing.warnings } : {}),
     ...(backing.trackNames ? { trackNames: backing.trackNames, bars: backing.bars } : {}) }
   const projection = describePerformance(info, source)
   const parts = fork?.parts ?? (request.op === 'new' ? [{ id: randomUUID(), name: 'Part 1', channel: 0, notes: [] }] : [])

@@ -21,8 +21,12 @@ val serve :
 (** [serve ... reqd] answers [reqd] with the stream and returns when it ends:
     the client is gone (an HTTP/2 peer that resets the stream ends it at
     once), accepted no frame within [stalled_after_s], or let
-    [max_queued_events] notifications wait; or [reqd]'s fiber is cancelled.
-    The subscription is registered only while the stream runs and is removed
-    before [serve] returns; the response is closed by then. No notification
-    reaches the stream before its acknowledgement. [filter] is the honoured
-    one the acknowledgement reports. *)
+    [max_queued_events] notifications wait; the server ended every
+    subscription ({!Mcp_subscriptions.shut_down}); or [reqd]'s fiber is
+    cancelled. A server-ended stream writes the [notifications/cancelled] and
+    the completion result it was handed, then ends. A client that fell behind
+    gets a [notifications/cancelled] naming the reason and no completion
+    result. The subscription is registered only while the stream runs and is
+    removed before [serve] returns; the response is closed by then. No
+    notification reaches the stream before its acknowledgement. [filter] is
+    the honoured one the acknowledgement reports. *)

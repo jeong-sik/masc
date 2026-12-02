@@ -229,10 +229,12 @@ let test_in_process_pipeline_and_mcp_resources () =
               ; Mcp_server_eio_resource.world_memory_log_uri
               ]
           }
-        ~send:(fun msg ->
-          let uri = member "params" msg |> member "uri" |> Yojson.Safe.Util.to_string in
-          received_uris := uri :: !received_uris;
-          true)
+        ~send:(function
+          | Mcp_subscriptions.Notification msg ->
+            let uri = member "params" msg |> member "uri" |> Yojson.Safe.Util.to_string in
+            received_uris := uri :: !received_uris;
+            true
+          | Mcp_subscriptions.Closing _ -> true)
     in
     Fun.protect ~finally:(fun () -> Mcp_subscriptions.unregister token) (fun () ->
       let bad_server =

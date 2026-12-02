@@ -1934,7 +1934,9 @@ let test_tool_exports_bind_live_incarnations () = with_fixture (fun env sw confi
   let changes = ref [] in
   let subscription = Mcp_subscriptions.register ~subscription_id:(`String "addon-tools")
     ~filter:{ Mcp_transport_protocol.empty_subscription_filter with tools_list_changed = true }
-    ~send:(fun notification -> changes := notification :: !changes; true) in
+    ~send:(function
+      | Mcp_subscriptions.Notification notification -> changes := notification :: !changes; true
+      | Mcp_subscriptions.Closing _ -> true) in
   Eio.Switch.on_release sw (fun () -> Mcp_subscriptions.unregister subscription);
   let invoked () = request "tools/call" (`Assoc ["name",`String "masc_msx_step"; "arguments",`Assoc []]) in
   check Alcotest.int "MCP has no tool before attach" 0 (List.length (listed ()));

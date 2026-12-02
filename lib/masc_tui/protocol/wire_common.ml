@@ -639,7 +639,10 @@ let decode_host_identity json =
                 Rbac.Host_required_bearer { effective_admin = effective_admin = Some true }
               else
                 let local_access =
-                  if not enabled && effective_admin = Some true then Rbac.Local_admin
+                  (* An admitted optional bearer can carry the same Keeper decision
+                     authority as an auth-disabled host. *)
+                  if effective_admin = Some true && (not enabled || token_valid) then
+                    Rbac.Local_admin
                   else Rbac.No_local_admin
                 in
                 if token_valid then Rbac.Host_bearer local_access

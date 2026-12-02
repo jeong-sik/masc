@@ -284,7 +284,9 @@ let live_login_emails () = fixture (fun directory _ ->
   let codex address = Printf.sprintf {|{"auth_mode":"chatgpt","tokens":{"id_token":%S}}|}
       (id_token (Printf.sprintf {|{"sub":"s","email":%S}|} address)) in
   let row id state = id, Printf.sprintf {|{"integration_id":%S,%s}|} id state in
-  let read id address = row id (Printf.sprintf {|"state":"read","email":%S|} address) in
+  (* A read row carries the plan labels beside the email. No login file here
+     names a plan, so every read row carries an empty list. *)
+  let read id address = row id (Printf.sprintf {|"state":"read","email":%S,"plan":[]|} address) in
   let unavailable id = row id {|"state":"not_read","cause":"source_unavailable"|} in
   (* The environment around every read holds none of the credentials Claude
      Code uses before its /login account, unless a check names one. *)

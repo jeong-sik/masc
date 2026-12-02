@@ -4,14 +4,16 @@ open Runtime_provider_usage_types
 
 type t
 
+type apply_result = No_change | Ordering_only | Accepted of report
+
 val empty : t
 val report_shape : source -> report_shape
 
-val apply_report : observed_at:float -> report -> t -> t * report option
-(** Return the next observations and the report accepted for the durable sink.
-    [None] means no report was accepted: an empty sparse update, a report
-    behind its source's complete snapshot, or a sparse update with no newer
-    windows. Complete empty reports are accepted and retain their timestamp.
+val apply_report : observed_at:float -> report -> t -> t * apply_result
+(** [Ordering_only] retains a Claude overage retraction that removed no row
+    for in-process ordering without reporting a scope or calling the sink.
+    [Accepted] carries the report for the durable sink. Complete empty reports
+    are accepted and retain their timestamp.
     Accepted windows retain input order; the first duplicate key wins. *)
 
 val recorded_windows : t -> recorded list

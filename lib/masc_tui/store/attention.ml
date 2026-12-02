@@ -235,9 +235,9 @@ let filtered_items ~query t =
         | None -> false)
       t.items
 
-let top_fast_path ?(query = "") t =
+let top_fast_path ?(query = "") ?(eligible = fun _ -> true) t =
   List.find_opt
-    (fun (e : entry) -> not (is_in_flight ~id:e.id t))
+    (fun (e : entry) -> not (is_in_flight ~id:e.id t) && eligible e)
     (filtered_items ~query t)
 
 let selected_index_in_filtered ~query t = selected_index (filtered_items ~query t) t

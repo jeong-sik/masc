@@ -19977,7 +19977,7 @@ let test_active_turn_preview_visibility_and_queued_followup () =
 (* The TUI shows host storage from the Infra sandbox read: a host disk change
    reads it again on Infra and only marks it stale elsewhere. *)
 let test_host_disk_rereads_infra_sandboxes () =
-  let initial = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let initial = Model.initial ~auth_session:Rbac.admin_session () in
   let base, _ =
     Update.step ~now:t0 initial
       (Msg.Http_reply
@@ -20045,10 +20045,14 @@ let test_host_disk_rereads_infra_sandboxes () =
         | _ -> false)
       (Cmd.flatten cmds)
   in
-  Alcotest.(check bool) "on Infra, a host disk change reads the sandbox list" true
-    (reads_sandboxes (snd (host_disk_changed (on Nav.Infra))));
-  Alcotest.(check bool) "elsewhere it does not read the list" false
-    (reads_sandboxes (snd (host_disk_changed (on Nav.Keepers))));
+  (* The top rail draws the disk on every screen. *)
+  List.iter
+    (fun workspace ->
+      Alcotest.(check bool) "a host disk change reads the sandbox list on any screen" true
+        (reads_sandboxes (snd (host_disk_changed (on workspace)))))
+    [ Nav.Pulse; Nav.Work; Nav.Keepers; Nav.Knowledge; Nav.Runtime; Nav.Infra ];
+  Alcotest.(check bool) "a sandbox change reads the list only on Infra" false
+    (reads_sandboxes (snd (sandboxes_changed (on Nav.Work))));
   let on_alpha_sandbox =
     let m = on Nav.Keepers in
     { m with

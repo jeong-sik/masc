@@ -110,26 +110,31 @@ let reads_schedules (m : Model.t) =
       | Nav.Pulse | Nav.Work | Nav.Keepers -> true
       | Nav.Knowledge | Nav.Runtime | Nav.Infra -> false)
 
-(* The sandbox list is read again on Infra, unless its last read failed for
-   good; elsewhere it stays stale until Infra is shown. *)
+(* The sandbox list is read again unless its last read failed for good. *)
 let sandbox_list_read (m : Model.t) (infra : Infra_store.t) =
-  if Nav.equal_workspace m.nav.workspace Nav.Infra then
-    match infra.sandboxes with
-    | Observed.Failed { retryable = false; _ } -> []
-    | Observed.Failed { retryable = true; _ } | Observed.Value _
-    | Observed.Absent | Observed.Unreported | Observed.Loading _ ->
-        [ get_cmd m.epoch Cmd.Get_sandboxes ]
-  else []
+  match infra.sandboxes with
+  | Observed.Failed { retryable = false; _ } -> []
+  | Observed.Failed { retryable = true; _ } | Observed.Value _
+  | Observed.Absent | Observed.Unreported | Observed.Loading _ ->
+      [ get_cmd m.epoch Cmd.Get_sandboxes ]
 
+(* A sandbox change reads the list again on Infra. Elsewhere the list stays
+   stale until a screen that reads it (Pulse, Keepers, Infra) is shown. *)
 let apply_sandbox_invalidation ?keeper (m : Model.t) =
   let infra = Infra_store.invalidate_sandboxes ?keeper m.infra in
   let next = { m with infra } in
+  let fleet_cmds =
+    if Nav.equal_workspace m.nav.workspace Nav.Infra then sandbox_list_read m infra
+    else []
+  in
   let detail_cmds = View_fetches.sandbox_detail_fetch ?keeper next in
-  (next, sandbox_list_read m infra @ detail_cmds)
+  (next, fleet_cmds @ detail_cmds)
 
-(* The TUI shows host storage from the sandbox list, which the server answers
-   with the disk the [host_disk] announcement was made from. Keeper sandbox
-   details carry no disk, so they are not read again. *)
+(* The disk is drawn from the sandbox list on every screen: the top rail and
+   Pulse show it, not only Infra. The server answers the list with the disk
+   the [host_disk] announcement was made from, so a disk change reads the
+   list on any screen. Keeper sandbox details carry no disk and are not read
+   again. *)
 let apply_host_disk_invalidation (m : Model.t) =
   let infra = Infra_store.invalidate_sandbox_list m.infra in
   ({ m with infra }, sandbox_list_read m infra)

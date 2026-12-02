@@ -123,7 +123,13 @@ let token_of invitation =
 
 let an_activation_writes_the_bootstrap_and_one_admin_invitation () =
   with_dirs (fun dirs ->
-    ask_for_multi_account dirs;
+    (match Authz_workspace_setup.prepare ~base_path:dirs.base
+             ~config_dir:(Some dirs.config) ~single_user:false with
+     | Ok Account_installation -> ()
+     | Ok (Single_user | Existing_authorization) -> Alcotest.fail "new installation did not ask for accounts"
+     | Error reason -> Alcotest.fail reason);
+    Alcotest.(check bool) "request alone creates no authorization log" false (Sys.file_exists (log_path dirs));
+    Alcotest.(check bool) "request alone creates no external store" false (Sys.file_exists dirs.store);
     let { A.workspace_id; invitation } = activated_exn dirs in
     let token = token_of invitation in
     Alcotest.(check string)

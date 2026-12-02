@@ -818,6 +818,55 @@ let test_empty_log () =
     check_decision "an empty log" Read.Boot_single_user dirs)
 ;;
 
+let setup dirs ~single_user =
+  Authz_workspace_setup.prepare ~base_path:dirs.base ~config_dir:(Some dirs.config) ~single_user
+;;
+
+let test_first_install_choices () =
+  let open Authz_workspace_setup in
+  with_dirs (fun dirs ->
+    let expects mode = function
+      | Ok found when found = mode -> ()
+      | Ok _ -> Alcotest.fail "different workspace mode"
+      | Error reason -> Alcotest.fail reason
+    in
+    expects Authz_workspace_setup.Account_installation (setup dirs ~single_user:false);
+    let path = Auth.auth_config_file dirs.base in
+    let before = In_channel.with_open_bin path In_channel.input_all in
+    check_decision "pending first enrollment" (Read.Stop Read.Activation_requested) dirs;
+    Alcotest.(check bool) "second init cannot downgrade" true (Result.is_error (setup dirs ~single_user:true));
+    expects Account_installation (setup dirs ~single_user:false);
+    Alcotest.(check string) "request is unchanged" before (In_channel.with_open_bin path In_channel.input_all));
+  with_dirs (fun dirs ->
+    Alcotest.(check bool) "explicit single user" true (setup dirs ~single_user:true = Ok Single_user);
+    check_decision "explicit single user boots" Read.Boot_single_user dirs);
+  with_dirs (fun dirs ->
+    Fs_compat.mkdir_p (Common.masc_dir_from_base_path ~base_path:dirs.base);
+    Alcotest.(check bool) "legacy implicit single user" true (setup dirs ~single_user:false = Ok Single_user);
+    Alcotest.(check bool) "no settings invented on upgrade" false (Sys.file_exists (Auth.auth_config_file dirs.base));
+    write_config dirs "{";
+    Alcotest.(check bool) "unreadable configuration stops init" true (Result.is_error (setup dirs ~single_user:false));
+    write_config dirs {|{"account_mode":"future"}|};
+    Alcotest.(check bool) "unrecognized mode stops init" true (Result.is_error (setup dirs ~single_user:false)))
+;;
+
+let test_setup_preserves_history () =
+  let open Authz_workspace_setup in
+  with_dirs (fun dirs ->
+    bootstrap dirs;
+    turn_off dirs;
+    write_config dirs {|{"enabled":true,"require_token":true}|};
+    let path = L.path_of_base_path ~base_path:dirs.base in
+    let before = In_channel.with_open_bin path In_channel.input_all in
+    Alcotest.(check bool) "Off protects the roster" true (setup dirs ~single_user:false = Ok Existing_authorization);
+    Alcotest.(check string) "Off log unchanged" before (In_channel.with_open_bin path In_channel.input_all);
+    remove_tree (Common.masc_dir_from_base_path ~base_path:dirs.base);
+    Alcotest.(check bool) "external install record stops reinitialization" true
+      (Result.is_error (setup dirs ~single_user:false));
+    Alcotest.(check bool) "no fresh config created over a rollback" false
+      (Sys.file_exists (Auth.auth_config_file dirs.base)))
+;;
+
 let () =
   Alcotest.run
     "authz_boot_mode_read"
@@ -828,6 +877,8 @@ let () =
         ; Alcotest.test_case "file" `Quick test_config_file
         ; Alcotest.test_case "request, without the lease" `Quick test_asked_without_the_lease
         ] )
+    ; "workspace setup", [ Alcotest.test_case "first use and upgrade" `Quick test_first_install_choices
+                         ; Alcotest.test_case "Off and restore" `Quick test_setup_preserves_history ]
     ; ( "installations"
       , [ Alcotest.test_case "nothing set up" `Quick test_nothing_set_up
         ; Alcotest.test_case "bootstrapped" `Quick test_bootstrapped

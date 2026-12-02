@@ -39,6 +39,10 @@ let run_cmd cli_base_path =
         (Server_base_path_guard.format_canonicalization_error error);
       exit 1
   in
+  (match Authz_workspace_setup.before_server_start ~base_path
+           ~config_dir:(Env_config_core.masc_config_dir_opt ()) with
+   | Ok () -> ()
+   | Error reason -> Printf.eprintf "[FATAL] %s\n%!" reason; exit 1);
   Unix.putenv Env_config_core.base_path_env_key base_path;
   Workspace_utils_backend_setup.cache_resolved_base_path base_path;
   Eio_main.run @@ fun env ->

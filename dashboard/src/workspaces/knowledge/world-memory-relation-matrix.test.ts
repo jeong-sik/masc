@@ -70,3 +70,41 @@ it('counts public directed graph relations and preserves their source when openi
   expect(screen.queryByRole('table')).toBeNull()
   expect(screen.getByRole('status').textContent).toContain('이 기간')
 })
+
+it('opens a qualifying relation when unrelated categories fill the first axis page', () => {
+  const olderPairs = [
+    ['blocker', 'code_change'],
+    ['constraint', 'fact'],
+    ['goal', 'lesson'],
+  ] as const
+  const pairs = [...olderPairs, ['preference', 'validated_approach']] as const
+  const layout = buildWorldSynthesisGraphLayout({
+    claims: pairs.flatMap((pair) => pair.map((category) => claim(category, category, category))),
+    edges: pairs.map(([from, to], index) => ({
+      fromFactId: to,
+      toFactId: from,
+      kind: 'refines',
+      reason: '검증된 근거',
+      createdSeq: index + 1,
+      createdAt: null,
+      actor: null,
+    })),
+    activeConflicts: [],
+  })
+  const onSelectClaim = vi.fn()
+  render(html`
+    <${WorldMemoryRelationMatrix} layout=${layout}
+      changedClaimIds=${new Set(['preference', 'validated_approach'])}
+      selectedClaimId=${null} onSelectClaim=${onSelectClaim} />
+  `)
+
+  const cell = screen.getByRole('button', { name: 'preference에서 validated approach까지 1건' })
+  expect(screen.getByRole('columnheader', { name: 'preference' })).toBeTruthy()
+  expect(screen.queryByRole('columnheader', { name: 'blocker' })).toBeNull()
+  expect(screen.getAllByRole('cell', { name: '0' })).toHaveLength(3)
+  expect(screen.queryByRole('button', { name: /validated approach에서 preference까지/ })).toBeNull()
+  fireEvent.click(cell)
+  expect(screen.getByText('검증된 근거')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '결과 기억 · validated_approach' }))
+  expect(onSelectClaim).toHaveBeenCalledWith('validated_approach')
+})

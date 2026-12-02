@@ -588,7 +588,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               <${WorldMemoryPeriodPicker} window=${activeWin} onWindowChange=${setTimeWindow} />
             </div>
             ${changedClaimIds !== null ? html`
-              <${WorldMemoryRelationMatrix} layout=${fullWorldGraph} changedClaimIds=${changedClaimIds}
+              <${WorldMemoryRelationMatrix} key=${activeWin} layout=${fullWorldGraph} changedClaimIds=${changedClaimIds}
                 selectedClaimId=${selectedClaimId} onSelectClaim=${selectWorldClaim} />
             ` : html`<p class="wc-empty" role="status">${chronologyStatus === 'loading'
               ? '이 기간의 변경 기록을 불러오는 중입니다.' : '이 기간의 변경 기록을 확인할 수 없습니다.'}</p>`}

@@ -43,10 +43,10 @@ function projectMatrix(layout: MemoryGraphLayout, changedClaimIds: ReadonlySet<s
     const result = nodes.get(edge.toId)
     if (!source || !result) continue
 
-    categories.add(source.category)
-    categories.add(result.category)
     if (changedClaimIds && (!changedClaimIds.has(source.rawId) || !changedClaimIds.has(result.rawId))) continue
 
+    categories.add(source.category)
+    categories.add(result.category)
     const key = cellKey(source.category, result.category)
     let cell = cells.get(key)
     if (!cell) {
@@ -139,12 +139,13 @@ export function WorldMemoryRelationMatrix({ layout, changedClaimIds, selectedCla
   const [columnPage, setColumnPage] = useState<number | null>(null)
   const relatedCells = selectedClaimId ? matrix.cellsByClaimId.get(selectedClaimId) : undefined
   const chosen = (chosenKey === null ? undefined : matrix.cells.get(chosenKey)) ?? relatedCells?.values().next().value
+  const anchor = chosen ?? matrix.cells.values().next().value
   const pageContaining = (category: string | undefined) => category
     ? Math.floor(matrix.categories.indexOf(category) / AXIS_PAGE_SIZE)
     : 0
   const lastAxisPage = Math.max(0, Math.ceil(matrix.categories.length / AXIS_PAGE_SIZE) - 1)
-  const activeRow = Math.min(rowPage ?? pageContaining(chosen?.sourceCategory), lastAxisPage)
-  const activeColumn = Math.min(columnPage ?? pageContaining(chosen?.resultCategory), lastAxisPage)
+  const activeRow = Math.min(rowPage ?? pageContaining(anchor?.sourceCategory), lastAxisPage)
+  const activeColumn = Math.min(columnPage ?? pageContaining(anchor?.resultCategory), lastAxisPage)
   const axes = (page: number) => matrix.categories.slice(page * AXIS_PAGE_SIZE, (page + 1) * AXIS_PAGE_SIZE)
   const columns = axes(activeColumn)
 

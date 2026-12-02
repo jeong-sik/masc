@@ -1073,11 +1073,20 @@ let require_readable_target ~reader ~target_type ~target_id =
   let* () = prepare_reaction_target (backend ()) ~target_type ~target_id in
   readable_reaction_target ~reader ~target_type ~target_id |> Result.map ignore
 
-let require_readable_reply_target ~reader ~post_id ~parent_id =
+let require_readable_reply_target ~reader ~post_id ~parent_id ~promotes_attachments =
   let open Result.Syntax in
-  let* () = Board_write_target.prepare (backend ()) (Reply (post_id, parent_id)) in
-  readable_reaction_target ~reader ~target_type:Board.Reaction_post ~target_id:post_id
-  |> Result.map ignore
+  let store = backend () in
+  let* () = Board_write_target.prepare ~confirm_current:promotes_attachments
+      store (Reply (post_id, parent_id)) in
+  let* post = readable_reaction_target ~reader ~target_type:Board.Reaction_post ~target_id:post_id in
+  match parent_id with
+  | None -> Ok ()
+  | Some raw ->
+    let* parent = Board.Comment_id.of_string raw in
+    Board.with_persist_lock store (fun () ->
+      let* () = Board_comments_source.require_readable store in
+      Board.with_lock store (fun () ->
+        Board_comments.require_reply_parent_unlocked store post.id (Some parent)))
 
 let emit_reaction_board_signal store (toggled : Board.reaction_toggle_result) =
   match

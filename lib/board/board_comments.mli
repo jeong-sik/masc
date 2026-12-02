@@ -11,6 +11,11 @@ val compare_comments_oldest_first : comment -> comment -> int
 (** Shared ordering for standalone and atomic post/thread reads: creation
     timestamp, then canonical comment ID. Hidden by the public Core interface. *)
 
+val require_reply_parent_unlocked :
+  store -> Post_id.t -> Comment_id.t option -> (unit, board_error) result
+(** Check membership in this post's comment listing under the state lock.
+    Used both before attachment promotion and during the durable comment. *)
+
 val observe_comments_unlocked : store -> Post_id.t -> comments_observation
 (** Capture indexed rows and completeness while the caller holds persistence
     then state locks. Does not acquire locks or perform source I/O. *)

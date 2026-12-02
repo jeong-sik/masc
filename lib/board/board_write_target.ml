@@ -74,13 +74,13 @@ let check_comments store =
   | Comments_unobserved | Comments_publishing _ | Comments_refused _
   | Comments_unsettled _ | Comments_recovered _ -> unavailable
 
-let prepare store target =
+let prepare ?(confirm_current = false) store target =
   let missing () = Board_core.with_lock store (fun () -> absent store target) in
   let needs_comments = match target with Post _ -> false | Reply _ | Comment _ -> true in
-  if not (missing ()) then Ok ()
+  if not (confirm_current || missing ()) then Ok ()
   else
     let* changed = Board_core.with_persist_lock store (fun () ->
-      if not (missing ()) then Ok false
+      if not (confirm_current || missing ()) then Ok false
       else
         let* () = Board_core_persist.require_model_reload_allowed store ~path:(Board_paths.persist_path store)
           |> Result.map_error (fun _ -> Io_error "Board data is unavailable.") in

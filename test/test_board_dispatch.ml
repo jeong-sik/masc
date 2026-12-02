@@ -183,6 +183,58 @@ let test_acknowledged_foreign_targets () =
   | Error error -> Alcotest.fail (Board.show_board_error error)
   | Ok _ -> Alcotest.fail "refresh must preserve direct readership"
 
+let test_rejected_reply_keeps_ephemeral_attachment () =
+  let require = function Ok value -> value | Error error -> Alcotest.fail (Board.show_board_error error) in
+  let base_path = Env_config_core.base_path () in
+  let reader = Masc_board_handlers.Board_access.named "participant" in
+  let publish text = get_created (Board_dispatch.create_post ~author:"publisher" ~content:text
+      ~post_kind:Board.Human_post ()) |> fun post -> Board.Post_id.to_string post.id in
+  let thread = publish "a thread with an existing reply" in
+  let other = publish "another thread" in
+  let first = require (Board_dispatch.add_comment ~reader ~post_id:thread ~author:"participant"
+      ~content:"the only reply" ()) in
+  let parent = Board.Comment_id.to_string first.id in
+  let attachments = Attachment_store.create ~base_path in
+  let retention = Attachment_store.Ephemeral { keeper = "participant" } in
+  let id = match Attachment_store.put ~origin:Attachment_store.User_upload
+      ~created_by:"participant" ~retention attachments ~bytes:"GIF89a\001\000\001\000\000\000\000;" with
+    | Ok metadata -> metadata.id
+    | Error error -> Alcotest.fail (Attachment_store.put_error_to_string error) in
+  let submit post_id parent_id =
+    let args = `Assoc ["post_id", `String post_id; "parent_id", `String parent_id;
+      "author", `String "participant"; "content", `String "reply with an attachment";
+      "attachment_ids", `List [`String id]] in
+    Board_tool_dispatch.handle_tool ~reader ~result_boundary:Tool_output.Sent_to_client
+      "masc_board_comment" args in
+  let refused post_id parent_id =
+    let result = submit post_id parent_id in
+    Alcotest.(check bool) "invalid reply refused before attachment promotion" true
+      (Option.is_some (Tool_result.failure_class result));
+    match Attachment_store.get_meta attachments ~id with
+    | Ok (Some metadata) -> Alcotest.(check bool) "attachment still ephemeral" true (metadata.retention = retention)
+    | Ok None -> Alcotest.fail "ephemeral attachment disappeared"
+    | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error) in
+  refused other parent;
+  refused other (Board.Comment_id.to_string (Board.Comment_id.generate ()));
+  let foreign = Board.create_store ~base_path () in
+  require (Board.initialize_store foreign);
+  ignore (require (Board.delete_post foreign ~authorization:Board.Operator_deletion ~post_id:thread));
+  refused thread parent;
+  let fresh = Board.create_store ~base_path () in
+  require (Board.initialize_store fresh);
+  let survivor = require (Board.read_post fresh ~post_id:other |> Result.map_error Board.board_error_of_read_error) in
+  Alcotest.(check int) "no attempted reply was appended" 0 survivor.reply_count;
+  let valid = require (Board_dispatch.add_comment ~reader ~post_id:other ~author:"participant"
+      ~content:"the parent of an accepted attachment" ()) in
+  let accepted = submit other (Board.Comment_id.to_string valid.id) in
+  Alcotest.(check bool) "valid attached reply accepted" true
+    (Option.is_none (Tool_result.failure_class accepted));
+  match Attachment_store.get_meta attachments ~id with
+  | Ok (Some metadata) -> Alcotest.(check bool) "accepted attachment is durable" true
+      (metadata.retention = Attachment_store.Durable)
+  | Ok None -> Alcotest.fail "accepted attachment disappeared"
+  | Error error -> Alcotest.fail (Attachment_store.get_error_to_string error)
+
 let test_content_update_time_survives_activity_and_reload () =
   let get = function Ok value -> value | Error error -> Alcotest.fail (Board.show_board_error error) in
   let post = get_created (Board_dispatch.create_post ~author:"content-owner"
@@ -3711,6 +3763,8 @@ let () =
       Alcotest.test_case "returns jsonl" `Quick (with_eio test_backend_returns_jsonl);
       Alcotest.test_case "writes to acknowledged foreign targets" `Quick
         (with_eio test_acknowledged_foreign_targets);
+      Alcotest.test_case "rejected reply preserves ephemeral attachment" `Quick
+        (with_eio test_rejected_reply_keeps_ephemeral_attachment);
     ];
     "posts", [
       Alcotest.test_case "edit emits only changed content" `Quick (with_eio test_edit_emits_exact_signal_only_for_changed_content);

@@ -23,8 +23,12 @@ let handle_tool ?post_origin ~reader ~result_boundary name args : Tool_result.re
     | Some B.Board_comment ->
       let post_id = Tool_args.get_string args "post_id" "" in
       if Result.is_error (Board.Post_id.of_string post_id) then Ok ()
-      else Board_dispatch.require_readable_reply_target ~reader ~post_id
-        ~parent_id:(Tool_args.get_string_opt args "parent_id")
+      else
+        let promotes_attachments = match Yojson.Safe.Util.member "attachment_ids" args with
+          | `List (_ :: _) -> true
+          | _ -> false in
+        Board_dispatch.require_readable_reply_target ~reader ~post_id ~promotes_attachments
+          ~parent_id:(Tool_args.get_string_opt args "parent_id")
     | Some (B.Board_post_update | B.Board_vote
         | B.Board_delete | B.Board_close | B.Board_reopen) ->
       require_target Board.Reaction_post (Tool_args.get_string args "post_id" "")

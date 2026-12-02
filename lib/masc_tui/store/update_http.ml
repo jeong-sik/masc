@@ -2343,8 +2343,17 @@ let apply_http_reply ~now (m : Model.t) reply =
            handle_workspace_mismatch ~now ~expected:expected_keeper_observer ~observed:observer_instance_id
              ~message:"Keeper roster workspace changed" m
        | None, (Some _ | None) | Some _, (Some _ | None) ->
-           roster_updated (Fleet_store.observe_roster ~observer_instance_id
-           ~started_at ~observed_at:now roster extras m.fleet))
+           let replace_turns = Fleet_store.turns_owner_changed ~observer_instance_id m.fleet in
+           let fleet =
+             if replace_turns then Fleet_store.clear_turns_scope ~since:now m.fleet
+             else m.fleet
+           in
+           let next, cmds = roster_updated
+             (Fleet_store.observe_roster ~observer_instance_id ~started_at
+                ~observed_at:now roster extras fleet) in
+           if replace_turns then
+             next, Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keeper_turns } :: cmds
+           else next, cmds)
   | Msg.Reply_keepers_roster { result = Error err; _ } ->
       read_err_reply
         ~fail:
@@ -2385,15 +2394,20 @@ let apply_http_reply ~now (m : Model.t) reply =
   | Msg.Reply_keeper_turns { started_at; _ }
       when not (Fleet_store.current_turns_scope ~started_at m.fleet) -> (m, [])
   | Msg.Reply_keeper_turns { result = Ok (rows, observer_instance_id); _ } ->
-      (match expected_keeper_observer, observer_instance_id with
+      let expected =
+        match expected_keeper_observer with
+        | Some _ as owner -> owner
+        | None -> m.fleet.turns_observer_instance_id
+      in
+      (match expected, observer_instance_id with
        | Some previous, Some observed when not (String.equal previous observed) ->
-           handle_workspace_mismatch ~now ~expected:expected_keeper_observer ~observed:observer_instance_id
+           handle_workspace_mismatch ~now ~expected ~observed:observer_instance_id
              ~message:"Keeper turns workspace changed" m
        | None, (Some _ | None) | Some _, (Some _ | None) ->
            (* The Owner slot may be idle while this client's operation still has
               unread chunks. Its stream and journal settle the exact request. *)
            continue_turn_refresh
-             ({ m with fleet = Fleet_store.apply_turns ~observed_at:now rows m.fleet }, []))
+             ({ m with fleet = Fleet_store.apply_turns ?observer_instance_id ~observed_at:now rows m.fleet }, []))
   | Msg.Reply_keeper_turns { result = Error err; _ } ->
       read_err_reply
         ~fail:

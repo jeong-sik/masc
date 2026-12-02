@@ -166,6 +166,7 @@ type t = {
   roster_read_order : roster_read_order;
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
   turns : Wire_fleet.keeper_turn_row list Observed.t;
+  turns_observer_instance_id : string option;
   turns_scope_since : Clock.Mono.t option;
   turns_background_refresh : bool;
   turns_pending_lifecycle : String_set.t;
@@ -218,6 +219,7 @@ let empty =
     roster_read_order = empty_roster_read_order;
     unreadable_keepers = [];
     turns = Observed.unreported;
+    turns_observer_instance_id = None;
     turns_scope_since = None;
     turns_background_refresh = false;
     turns_pending_lifecycle = String_set.empty;
@@ -1242,6 +1244,7 @@ let clear_turns_scope ~since t =
   { t with
     keepers;
     turns = Observed.unreported;
+    turns_observer_instance_id = None;
     turns_scope_since = Some since;
     turns_background_refresh = false;
     turns_pending_lifecycle = String_set.empty;
@@ -1257,6 +1260,11 @@ let current_turns_scope ~started_at t =
   Option.fold ~none:true
     ~some:(fun since -> Clock.Mono.compare started_at since >= 0)
     t.turns_scope_since
+
+let turns_owner_changed ~observer_instance_id t =
+  match t.turns_observer_instance_id, observer_instance_id with
+  | Some held, Some observed -> not (String.equal held observed)
+  | None, _ | Some _, None -> false
 
 let roster_keeper_with_turn t (keeper : Wire_fleet.keeper_summary) =
   match Observed.to_option t.turns with
@@ -1587,7 +1595,7 @@ let observe_worked ~keeper ~at_unix ~elapsed_ms t =
   in
   { t with worked }
 
-let apply_turns ~observed_at rows t =
+let apply_turns ?observer_instance_id ~observed_at rows t =
   let preserve_current_preview keeper (turn : Wire_fleet.active_turn) =
     match active_turn_for ~keeper t with
     | Some previous when String.equal previous.interrupt_token turn.interrupt_token
@@ -1636,6 +1644,10 @@ let apply_turns ~observed_at rows t =
   {
     t with
     turns;
+    turns_observer_instance_id =
+      (match observer_instance_id with
+       | Some _ as owner -> owner
+       | None -> t.turns_observer_instance_id);
     turns_background_refresh = t.turns_background_refresh && stale;
     turns_pending_lifecycle =
       (if stale then t.turns_pending_lifecycle else String_set.empty);

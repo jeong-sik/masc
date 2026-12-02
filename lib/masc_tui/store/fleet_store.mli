@@ -137,6 +137,8 @@ type t = {
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
       (** Roster rows whose effective meta did not read, from the last roster. *)
   turns : Wire_fleet.keeper_turn_row list Observed.t;
+  turns_observer_instance_id : string option;
+      (** The scoped turns reply can arrive before the first roster or handshake. *)
   turns_scope_since : Clock.Mono.t option;
       (** The last Observer ownership boundary for in-flight turn reads. *)
   turns_background_refresh : bool;
@@ -370,7 +372,8 @@ val enrich_scorecard :
   (Wire_fleet.daily_scorecard -> Wire_fleet.daily_scorecard) -> t -> t
 val observe_worked : keeper:string -> at_unix:float -> elapsed_ms:int -> t -> t
 val apply_turns :
-  observed_at:Clock.Mono.t -> Wire_fleet.keeper_turn_row list -> t -> t
+  ?observer_instance_id:string -> observed_at:Clock.Mono.t ->
+  Wire_fleet.keeper_turn_row list -> t -> t
 val observe_turn_preview :
   keeper:string -> Wire_fleet.turn_preview_update -> t -> t
 (** Reconcile a preview only with the matching observed Owner slot. A preview
@@ -381,6 +384,7 @@ val clear_turn_preview_updates : t -> t
 val clear_turns_scope : since:Clock.Mono.t -> t -> t
 (** Drops current-turn data owned by the previous Observer instance. *)
 val current_turns_scope : started_at:Clock.Mono.t -> t -> bool
+val turns_owner_changed : observer_instance_id:string option -> t -> bool
 val apply_fleet_stream_event :
   observed_at:Clock.Mono.t -> Wire_fleet.fleet_stream_event -> t -> t
 val apply_heartbeat :

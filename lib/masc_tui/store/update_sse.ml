@@ -1327,8 +1327,9 @@ let apply_sse_event ~now (m : Model.t) = function
       let instance_changed =
         match hs.handshake.replay with
         | Reset Instance_changed -> true
-        | Fresh | Resumed | Resumed_after_gap _ | Reset _ ->
+        | Fresh | Resumed | Resumed_after_gap _ | Reset (Unscoped_cursor | Cursor_ahead) ->
             Option.exists (fun previous -> not (String.equal previous instance_id)) previous_owner
+            || Fleet_store.turns_owner_changed ~observer_instance_id:(Some instance_id) m.fleet
       in
       let observer_version, observer_commit =
         match hs.identity with

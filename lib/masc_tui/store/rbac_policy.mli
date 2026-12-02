@@ -16,6 +16,8 @@ val route_access_of_stream_id : Subscriptions.stream_id -> Rbac.route_access
 val route_access_of_workspace : Nav.workspace -> Rbac.route_access
 val route_access_of_work_tab : Nav.work_tab -> Rbac.route_access
 val route_access_of_knowledge_tab : Nav.knowledge_tab -> Rbac.route_access
+val route_access_of_keepers_fleet_mode :
+  Nav.keepers_fleet_mode -> Rbac.route_access
 val route_access_of_keeper_tab : Nav.keeper_tab -> Rbac.route_access
 val route_access_of_runtime_tab : Nav.runtime_tab -> Rbac.route_access
 val route_access_of_infra_tab : Nav.infra_tab -> Rbac.route_access
@@ -58,6 +60,8 @@ val decide_workspace : Rbac.auth_session -> Nav.workspace -> Rbac.access_verdict
 val decide_work_tab : Rbac.auth_session -> Nav.work_tab -> Rbac.access_verdict
 val decide_knowledge_tab :
   Rbac.auth_session -> Nav.knowledge_tab -> Rbac.access_verdict
+val decide_keepers_fleet_mode :
+  Rbac.auth_session -> Nav.keepers_fleet_mode -> Rbac.access_verdict
 val decide_keeper_tab :
   Rbac.auth_session -> Nav.keeper_tab -> Rbac.access_verdict
 val decide_runtime_tab :

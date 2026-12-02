@@ -155,8 +155,8 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 
 | ID | 요구사항과 수용 조건 | 현재 상태 |
 |---|---|---|
-| CND-SHOP-01 | 정규 Item id/slot/설정가격 여부/실효 가격을 제공한다. 미가격은 Unpriced, 명시적0은 무료로 구별한다 | 구현 |
-| CND-SHOP-02 | 구매 시 정책·가격·잔액·소유를 같은 CAS의 새 판단에서 검증하고, 차감과 소유 획득을 한 사건으로 기록한다 | 구현 |
+| CND-SHOP-01 | 정규 Item id/slot/설정가격 여부/실효 가격을 제공한다. 개별 가격이 부위 가격보다 우선하며, 둘 다 없으면 Unpriced다. 명시적 0은 무료다 | 구현 |
+| CND-SHOP-02 | 구매 시 정책·가격·잔액·소유를 같은 CAS의 새 판단에서 검증한다. 차감과 소유 획득, `equip: true`로 요청한 착용을 한 사건으로 기록한다 | 구현 |
 | CND-SHOP-03 | 잔액 부족·중복 소유·Unpriced를 차감 없이 거절한다. 무료도 중복 구매하지 않는다 | 구현 |
 | CND-SHOP-04 | expected_price_milli가 있으면 구매 시점 가격이 상한보다 큰 경우 거절한다. 동액 일치 조건으로 오해하지 않는다 | 구현 |
 | CND-SHOP-05 | 올바른 slot의 소유 Item만 착용한다. 같은 선택은 Equipped를 중복 append하지 않는다 | 구현. 필요 시 정책 행만 생길 수 있음 |
@@ -191,10 +191,10 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 |---|---|---|
 | keeper_candle_balance | 추가 인자 없음, 인증된 자기 Keeper | 잔액·감쇠·반감기·마지막 사건·소유 |
 | keeper_candle_catalog | 추가 인자 없음 | 정규 id/slot/price_status. price_milli는 priced 항목에만 존재 |
-| keeper_candle_purchase | item, 선택적 expected_price_milli 0 이상 정수 상한 | 실제 구매 금액과 구매 뒤 계정. 구매만으로 착용하지 않음 |
-| keeper_candle_equip | slot=face/neck/head/hand/base, item=id 또는 default | 현재 equipment와 changed. 소유권 구매는 하지 않음 |
+| keeper_candle_purchase | item, 선택적 expected_price_milli 0 이상 정수 상한, 선택적 equip 불리언 | 실제 구매 금액, 구매 뒤 계정, equipped. `equip: true`면 같은 사건에서 착용한다 |
+| keeper_candle_equip | slot=face/neck/head/hand/base/back, item=id 또는 default | 현재 equipment와 changed. 소유권 구매는 하지 않음 |
 | keeper_candle_gift | to + (amount_milli와 reason 또는 item); item에는 reason 불가 | 송수신자·이전 내역·양쪽 잔액. 두 이전 종류를 한 요청에 섞지 않음 |
-| GET /api/v1/keepers/{name}/items | 선택적 expected_workspace, CanReadState | ready/off/disabled 계정 또는 오류. ready는 account_revision/balance_milli/owned_items/catalog |
+| GET /api/v1/keepers/{name}/items | 선택적 expected_workspace, CanReadState | ready/off/disabled 계정 또는 오류. ready는 account_revision/balance_milli/equipment/owned_items/catalog |
 | GET /api/v1/keepers/{name}/portrait.png | size(16–512, 기본160), preview, expected_equipment와 서버 read 정책 | PNG/ETag/304 또는 refusal. Item API와 파라미터·fallback 계약이 다름 |
 | masc-candle-grant | --keeper, --amount-milli, --reason, 선택적 --base DIR | 로컬 grant와 stdout 영수증. 다른 CLI의 --base-path가 아닌 --base 사용 |
 

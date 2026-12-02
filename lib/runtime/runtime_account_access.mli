@@ -82,9 +82,6 @@ type host_client =
   | Acp_client of Runtime_acp_client.driver
   | Api_provider
       (** An Agent_core Runtime of the runtime table: see {!api_sealed}. *)
-  | Model_list
-      (** A model-list or serving-window request of a setup connection, which
-          sends with the credential its operator declared (plan D4b). *)
   | Files_api
       (** The provider Files API of the [masc_file_*] tools, called with
           [DEEPSEEK_API_KEY] (plan D4b). *)

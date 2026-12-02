@@ -28,7 +28,6 @@ let requests =
 let hosts =
   [ "Antigravity", Access.Antigravity
   ; "An API provider of the runtime table", Access.Api_provider
-  ; "A model-list request", Access.Model_list
   ; "The Files API", Access.Files_api
   ; "The replacement catalog", Access.Replacement_catalog
   ; "A web search provider", Access.Web_search

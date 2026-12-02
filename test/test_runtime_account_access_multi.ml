@@ -647,7 +647,6 @@ let test_multi_account () =
             | ( ( Access.Antigravity
                 | Access.Acp_client _
                 | Access.Api_provider
-                | Access.Model_list
                 | Access.Files_api
                 | Access.Replacement_catalog
                 | Access.Web_search
@@ -658,7 +657,6 @@ let test_multi_account () =
             | Access.Acp_client d1, Error (Access.Host_account (Access.Acp_client d2))
               when Runtime_acp_client.equal_driver d1 d2 -> ()
             | Access.Api_provider, Error (Access.Host_account Access.Api_provider)
-            | Access.Model_list, Error (Access.Host_account Access.Model_list)
             | Access.Files_api, Error (Access.Host_account Access.Files_api)
             | Access.Replacement_catalog, Error (Access.Host_account Access.Replacement_catalog)
             | Access.Web_search, Error (Access.Host_account Access.Web_search)
@@ -668,7 +666,6 @@ let test_multi_account () =
             | ( ( Access.Antigravity
                 | Access.Acp_client _
                 | Access.Api_provider
-                | Access.Model_list
                 | Access.Files_api
                 | Access.Replacement_catalog
                 | Access.Web_search
@@ -685,7 +682,6 @@ let test_multi_account () =
             ; Acp_client Runtime_acp_client.Mistral_vibe
             ; Acp_client Runtime_acp_client.Muse_code
             ; Api_provider
-            ; Model_list
             ; Files_api
             ; Replacement_catalog
             ; Web_search

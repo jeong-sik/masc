@@ -28,6 +28,7 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 - Inspect the active uncached jumped Board post and its thread comments' raster images when pressing `[M]` in Knowledge > Board instead of falling back to the feed list selection (#56398).
 - TUI config schema와 per-field group metadata를 하나의 응답(Reply_config_schema)으로 원자적 적용해, 같은 target의 두 번째 응답에서 사라진 그룹이 복원되거나 늦은 다른 target 응답이 현재 선택을 덮는 문제를 해결 (#56427, #53658).
 - The glossary Lane entry now matches `Standalone_lane.t`: the closed type has seven constructors, not six. `Workspace_memory_curator` (added by #54088) is listed, with its `None` `lane_of_standalone` mapping and the `keeps_run_records` = false note shared with `Librarian_memory` (#56453).
+- Notify TUI observers when rows age out of the 24-hour model metrics window, even when no new metrics are written (#56446).
 
 ### Added
 
@@ -37,6 +38,7 @@ This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/m
 - Expose draft export ledger history and HTTP routes `POST /api/v1/artifact-drafts/<id>/exports` and `POST /api/v1/artifact-drafts/imports` for exporting collaborative drafts and importing document attachments into new editable Markdown drafts without modifying originals (#56359).
 - Add Dashboard collaborative draft export (`DOCX`, `PPTX`, `PDF`, `XLSX`, `HWPX`) and document import UI (`artifact-drafts.ts`, `unified-doc-editor.ts`, `artifacts-tab.ts`), and gate Knowledge Artifacts check/draft/import actions on `canUseSingleUserTokenAdmin` to eliminate 404 requests on multi-account and shared-source sessions (#56364).
 - Add lazy-loaded `@rhwp/editor@0.9.1` HWP/HWPX editing modal (`0 B` initial bundle delta) and gate `DocumentPreviewCard`/`DocumentPageViewerModal` against `/rendition` 404 requests when reading shared sources (#56365).
+- Dashboard Board post detail now draws typed `attachments` entries of kind `youtube` (shared `YoutubeEmbedCard` behind the strict URL parser — nothing is requested from YouTube before play, and a URL the parser rejects stays a link card) and `video` (`<video controls playsInline>` with `preload="none"` for URL sources, stored bytes loaded on request like audio, no waveform for video), while `masc_board_post.toml`'s dashboard description names both kinds and multi-account installations keep the cannot-play note (#56380).
 
 ## [0.83.23] - 2026-12-02
 

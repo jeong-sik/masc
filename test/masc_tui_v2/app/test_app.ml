@@ -732,13 +732,8 @@ let test_cmd_executor_mappings_and_url_safety () =
     (Cmd_executor.is_safe_external_url "file:///etc/passwd");
   Alcotest.(check bool) "newline url rejected" false
     (Cmd_executor.is_safe_external_url "https://example.com/\nrm -rf /");
-  (match Cmd_executor.editor_file_path ~base_path:"/tmp/base" Cmd.Edit_runtime_toml with
-  | Some p ->
-      Alcotest.(check bool) "runtime toml path contains .masc/config/runtime.toml"
-        true
-        (contains_substring ~needle:"runtime.toml" p
-        && contains_substring ~needle:Common.masc_dirname p)
-  | None -> Alcotest.fail "expected runtime.toml path");
+  Alcotest.(check (option string)) "runtime editor has no local target" None
+    (Cmd_executor.editor_file_path ~base_path:"/tmp/base" Cmd.Edit_runtime_toml);
   Alcotest.(check (option string)) "wiki target has no local file path" None
     (Cmd_executor.editor_file_path ~base_path:"/tmp/base"
        (Cmd.Edit_wiki_page "arch"))
@@ -1754,8 +1749,7 @@ let test_remote_editor_escape_hatch_blocked () =
         (Cmd_executor.is_local_host h))
     [ "remote.example"; "10.0.0.5"; "192.168.1.20"; ""; "127.0.0.2" ];
 
-  (* 2. Remote --url session refuses Edit_runtime_toml and Edit_keeper_toml
-     without invoking terminal handoff or touching any local TOML file. *)
+  (* 2. Remote --url refuses a local Keeper file edit before terminal handoff. *)
   let tmp = make_temp_dir () in
   Fun.protect
     ~finally:(fun () -> rm_rf tmp)
@@ -1816,8 +1810,6 @@ let test_remote_editor_escape_hatch_blocked () =
             ~on_quit:(fun _ -> ()) ~on_restart:(fun () -> ()) ()
         in
         Cmd_executor.execute exec
-          (Cmd.Open_editor_escape_hatch Cmd.Edit_runtime_toml);
-        Cmd_executor.execute exec
           (Cmd.Open_editor_escape_hatch (Cmd.Edit_keeper_toml "alpha"));
         let items = Ui_bus.drain bus in
         Cmd_executor.shutdown exec;
@@ -1825,17 +1817,11 @@ let test_remote_editor_escape_hatch_blocked () =
       in
       Alcotest.(check int) "editor pause_terminal never called" 0 !pause_calls;
       Alcotest.(check int) "editor resume_terminal never called" 0 !resume_calls;
-      let runtime_path =
-        Option.get
-          (Cmd_executor.editor_file_path ~base_path:tmp Cmd.Edit_runtime_toml)
-      in
       let keeper_path =
         Option.get
           (Cmd_executor.editor_file_path ~base_path:tmp
              (Cmd.Edit_keeper_toml "alpha"))
       in
-      Alcotest.(check bool) "local runtime.toml not created" false
-        (Sys.file_exists runtime_path);
       Alcotest.(check bool) "local keeper toml not created" false
         (Sys.file_exists keeper_path);
       let blocked_msgs =
@@ -1881,7 +1867,7 @@ let test_remote_editor_escape_hatch_blocked () =
             | Ui_bus.Snapshot _ | Ui_bus.Stream_gap _ -> None)
           drained
       in
-      Alcotest.(check int) "both TOML targets emitted blocked ack" 2
+      Alcotest.(check int) "Keeper TOML target emitted blocked ack" 1
         (List.length blocked_msgs);
       List.iter
         (fun (label, detail, msg) ->

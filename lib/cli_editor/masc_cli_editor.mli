@@ -33,10 +33,13 @@ val roundtrip :
   restore:(unit -> unit) ->
   reenter:(unit -> unit) ->
   ?suffix:string ->
+  ?reference:string ->
   string ->
   (string, abort) result
 (** [roundtrip ~restore ~reenter ?suffix content] hands [content] to the editor
     and returns [Ok edited] on exit code 0. [restore] runs before the child
     (leave raw mode), [reenter] after it (raw mode back, full repaint
     requested). [suffix] defaults to [.json] so existing settings forms keep
-    editor syntax detection; Skill sources pass [.md]. *)
+    editor syntax detection; Skill sources pass [.md]. [reference] is an
+    optional second, temporary file for comparing a retained draft. Only the
+    contents of the first file are returned. *)

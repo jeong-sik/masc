@@ -10051,6 +10051,14 @@ and execute_action ~now (m : Model.t) action =
           | Nav.Help
           | Nav.System_gate _ ) ->
           (m, [])
+      | None when Nav.equal_workspace m.nav.workspace Nav.Runtime
+                  && Option.is_none (Model.active_inspector m) ->
+          (match Rbac_policy.decide_editor_target m.auth_session Cmd.Edit_runtime_toml with
+           | Rbac.Denied reason -> rbac_denied_toast ~now reason m
+           | Rbac.Allowed ->
+               ( Model.with_toast ~now ~level:Model.Toast_info
+                   (Say.make ~ko:"편집할 런타임 설정을 읽는 중…" ~en:"Loading runtime configuration for editing…") m
+               , [Cmd.Open_editor_escape_hatch Cmd.Edit_runtime_toml] ))
       | None -> (
           let wiki_slug =
             match Model.active_inspector m with

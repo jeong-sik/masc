@@ -9,6 +9,12 @@ Key-by-key reference for the provider-to-lane axis of
 binding tables `[<provider>.<model>]`, `[runtime]` lanes, exact-output lanes,
 `[runtime.assignments]`, and `[[media_readers]]` declarations.
 
+Workspace administrators can add and edit declarations in **Runtime → Config**
+in the Dashboard, or press **Ctrl+E** in the TUI Runtime workspace to open the
+connected server's source in `$EDITOR`. The server validates the TOML and
+checks the source path and revision at save time. The Dashboard offers a
+preview before saving.
+
 Related documents, so this one does not repeat them:
 
 - Reload semantics per section: [TOML-RELOAD-MATRIX.md](TOML-RELOAD-MATRIX.md)

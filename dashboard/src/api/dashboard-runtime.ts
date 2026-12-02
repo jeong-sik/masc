@@ -1237,6 +1237,8 @@ export interface RuntimeConfigPreview {
   ok: boolean
   can_save: boolean
   validation: RuntimeConfigValidation
+  runtime_validation: string | null
+  exact_output_warnings: string[]
   keeper_setting_schema?: unknown
 }
 
@@ -1325,9 +1327,10 @@ function parseRuntimeTomlEditorProtocols(raw: unknown): RuntimeTomlEditorProtoco
     ) {
       throw new Error('유효하지 않은 runtime provider protocol contract')
     }
+    // The server can give an official client an optional credential, as ACP does.
     if (
       (semantics === 'official_client'
-        && (transport !== 'command' || credentialPolicy === 'optional' || !requiresNonInteractive))
+        && (transport !== 'command' || !requiresNonInteractive))
       || (semantics === 'http_provider'
         && (transport !== 'endpoint'
           || credentialPolicy !== 'optional'
@@ -1896,11 +1899,12 @@ function normalizeRuntimeTomlConfig(raw: unknown): RuntimeTomlConfig {
   if (!sourceRevision || !/^[0-9a-f]{64}$/.test(sourceRevision)) {
     throw new Error('runtime.toml source_revision이 없습니다')
   }
+  if (typeof record.source_text !== 'string') throw new Error('runtime.toml 원문이 없습니다')
   return {
     ok: asBoolean(record.ok) ?? true,
     path: asNullableString(record.path),
     file_name: asString(record.file_name) ?? 'runtime.toml',
-    source_text: asString(record.source_text, ''),
+    source_text: record.source_text,
     source_revision: sourceRevision,
     provider_protocols: parseRuntimeTomlEditorProtocols(record.provider_protocols),
     reserved_provider_ids: parseReservedProviderIds(record.reserved_provider_ids),
@@ -2316,10 +2320,10 @@ function normalizeRuntimeKeeperSettings(raw: unknown): RuntimeKeeperSetting[] | 
 
 export type RuntimeTomlRequestOptions = { beforeDispatch?: () => void; onCommitted?: () => void }
 
-export async function fetchRuntimeTomlConfig(options: RuntimeTomlRequestOptions = {}): Promise<RuntimeTomlConfig> {
+export async function fetchRuntimeTomlConfig(options: RuntimeTomlRequestOptions & AbortableRequestOptions = {}): Promise<RuntimeTomlConfig> {
   await ensureDevToken()
   options.beforeDispatch?.()
-  return get<unknown>('/api/v1/runtime/config/raw').then(normalizeRuntimeTomlConfig)
+  return get<unknown>('/api/v1/runtime/config/raw', { signal: options.signal }).then(normalizeRuntimeTomlConfig)
 }
 
 export async function fetchOfficialClientSession(
@@ -2472,6 +2476,8 @@ export async function previewRuntimeTomlConfig(sourceText: string, options: Runt
     ok: asBoolean(raw.ok) ?? false,
     can_save: asBoolean(raw.can_save) ?? false,
     validation,
+    runtime_validation: asNullableString(raw.runtime_validation),
+    exact_output_warnings: asStringArray(raw.exact_output_warnings) ?? [],
     keeper_setting_schema: raw.keeper_setting_schema,
   }
 }

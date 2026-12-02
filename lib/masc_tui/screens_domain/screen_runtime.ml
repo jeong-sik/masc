@@ -1409,9 +1409,9 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
         Say.make ~ko:"[u] 미보고 · [e] 로그인 입력"
           ~en:"[u] Unreported · [e] Login Input"
     | Some _ | None ->
-        if Rbac.can_admin auth_session then
-          Say.make ~ko:"[u] 미보고 · [e] 설정"
-            ~en:"[u] Unreported · [e] Settings"
+        if Rbac.is_allowed auth_session Rbac.Single_user_token_admin_only then
+          Say.make ~ko:"[u] 미보고 · [Ctrl+E] 런타임 추가·편집"
+            ~en:"[u] Unreported · [Ctrl+E] Add/edit runtimes"
         else Say.make ~ko:"[u] 미보고" ~en:"[u] Unreported"
   in
   let inner =
@@ -3518,7 +3518,9 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
     in
     let keys =
       Say.resolve lang
-        (Say.make ~ko:"[a]배정 [K]키 [l]로그인" ~en:"[a]Assign [K]Key [l]Login")
+        (if Rbac.is_allowed model.auth_session Rbac.Single_user_token_admin_only then
+           Say.make ~ko:"[a]배정 [K]키 [l]로그인 [Ctrl+E]런타임 편집" ~en:"[a]Assign [K]Key [l]Login [Ctrl+E]Edit runtimes"
+         else Say.make ~ko:"[a]배정 [K]키 [l]로그인" ~en:"[a]Assign [K]Key [l]Login")
     in
     if String.equal extra "" then keys else extra ^ " · " ^ keys
   in

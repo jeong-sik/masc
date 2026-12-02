@@ -1086,6 +1086,25 @@ let can_launch_pending_wiki_editor (m : Model.t) =
           | Nav.Knowledge_memory ->
               false)
 
+let can_launch_pending_runtime_editor (m : Model.t) =
+  not (Model.is_too_small_viewport m.viewport)
+  && not (Model.equal_breakpoint m.breakpoint Model.Micro)
+  && not (Model.is_text_capture_active m)
+  && (match Rbac_policy.decide_editor_target m.auth_session Cmd.Edit_runtime_toml with
+      | Rbac.Allowed -> true
+      | Rbac.Denied _ -> false)
+  && match m.nav.overlay with
+  | None ->
+      Nav.equal_workspace m.nav.workspace Nav.Runtime
+      && Option.is_none (Model.active_inspector m)
+  | Some (Nav.Settings _) ->
+      (match m.config.target with
+       | Masc_tui_protocol.Wire_config.Target_runtime -> true
+       | Masc_tui_protocol.Wire_config.Target_keeper _
+       | Masc_tui_protocol.Wire_config.Target_keeper_create -> false)
+  | Some (Nav.Palette | Nav.Account | Nav.Incidents | Nav.Queue_context _
+         | Nav.Inline_action _ | Nav.Ask_answer | Nav.Help | Nav.System_gate _) -> false
+
 let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
   match Cli_args.check_tty () with
   | Cli_args.Non_tty { reason; exit_code } ->
@@ -1673,6 +1692,10 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                     && can_launch_pending_wiki_editor !model
                     (* Letters still arriving for a closed field would reach
                        the editor. *)
+                    && not (Typing_guard.is_holding ~now !model.typing_guard))
+                  ~can_launch_runtime:(fun () ->
+                    (not !should_quit)
+                    && can_launch_pending_runtime_editor !model
                     && not (Typing_guard.is_holding ~now !model.typing_guard))
                   executor;
 

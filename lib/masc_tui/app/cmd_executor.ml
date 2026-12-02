@@ -264,11 +264,6 @@ let is_health_body_ready body =
   | exception Yojson.Json_error _ -> false
 
 let editor_file_path ~base_path = function
-  | Cmd.Edit_runtime_toml ->
-      let config_dir =
-        Filename.concat (Common.masc_dir_from_base_path ~base_path) "config"
-      in
-      Some (Filename.concat config_dir "runtime.toml")
   | Cmd.Edit_keeper_toml keeper ->
       let keepers_dir =
         Filename.concat
@@ -276,7 +271,7 @@ let editor_file_path ~base_path = function
           "keepers"
       in
       Some (Filename.concat keepers_dir (Common.safe_filename keeper ^ ".toml"))
-  | Cmd.Edit_wiki_page _ -> None
+  | Cmd.Edit_runtime_toml | Cmd.Edit_wiki_page _ -> None
 
 type editor_handoff = {
   pause_terminal : unit -> unit;
@@ -285,6 +280,12 @@ type editor_handoff = {
 
 let noop_editor_handoff =
   { pause_terminal = (fun () -> ()); resume_terminal = (fun () -> ()) }
+
+type runtime_editor_draft = {
+  endpoint : Http_client.endpoint;
+  source : Wire_runtime.runtime_edit_source;
+  text : string;
+}
 
 type t = {
   sw : Eio.Switch.t;
@@ -310,6 +311,9 @@ type t = {
   term_program : string option;
   editor_handoff : editor_handoff;
   pending_editor : (unit -> unit) option Atomic.t;
+  pending_runtime_editor : (bool -> unit) option Atomic.t;
+  runtime_editor_busy : bool Atomic.t;
+  runtime_editor_draft : runtime_editor_draft option Atomic.t;
   pending_midi_temp_mu : Stdlib.Mutex.t;
   pending_midi_temp : string option ref;
   wiki_editor_gen : int Atomic.t;
@@ -595,6 +599,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?bearer_token ?voice_backend
   let owned_server = Atomic.make None in
   let active_memory_diagram_cancel = Atomic.make None in
   let pending_editor = Atomic.make None in
+  let pending_runtime_editor = Atomic.make None in
   let pending_midi_temp_mu = Stdlib.Mutex.create () in
   let pending_midi_temp = ref None in
   let wiki_editor_gen = Atomic.make 0 in
@@ -631,6 +636,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?bearer_token ?voice_backend
         (fun () -> Hashtbl.clear in_flight_gets);
       ignore (Atomic.fetch_and_add wiki_editor_gen 1 : int);
       ignore (Atomic.exchange pending_editor None : (unit -> unit) option);
+      Atomic.set pending_runtime_editor None;
       clear_pending_midi_temp_slot ~mu:pending_midi_temp_mu
         ~slot:pending_midi_temp;
       match Atomic.exchange active_memory_diagram_cancel None with
@@ -660,6 +666,9 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?bearer_token ?voice_backend
     term_program;
     editor_handoff;
     pending_editor;
+    pending_runtime_editor;
+    runtime_editor_busy = Atomic.make false;
+    runtime_editor_draft = Atomic.make None;
     pending_midi_temp_mu;
     pending_midi_temp;
     wiki_editor_gen;
@@ -768,14 +777,21 @@ let reset_bearer_token_to_default t =
   Fun.protect
     ~finally:(fun () -> Stdlib.Mutex.unlock t.in_flight_gets_mu)
     (fun () -> Hashtbl.clear t.in_flight_gets)
-let has_pending_editor t = Option.is_some (Atomic.get t.pending_editor)
+let has_pending_editor t =
+  Option.is_some (Atomic.get t.pending_editor)
+  || Option.is_some (Atomic.get t.pending_runtime_editor)
 
-let run_pending_editor ?(can_launch = fun () -> true) t =
-  if not (Atomic.get t.closed) then
-    match Atomic.exchange t.pending_editor None with
-    | Some fn ->
-        if (not (Atomic.get t.editor_active)) && can_launch () then fn ()
+let run_pending_editor ?(can_launch = fun () -> true)
+    ?(can_launch_runtime = fun () -> true) t =
+  if not (Atomic.get t.closed) then begin
+    (match Atomic.exchange t.pending_editor None with
+     | Some fn ->
+         if not (Atomic.get t.editor_active) && can_launch () then fn ()
+     | None -> ());
+    match Atomic.exchange t.pending_runtime_editor None with
+    | Some fn -> fn (not (Atomic.get t.editor_active) && can_launch_runtime ())
     | None -> ()
+  end
 
 let update_workspace_guard t ~instance_id ~workspace_sha256 =
   let guard : Http_client.workspace_guard =
@@ -4495,7 +4511,7 @@ let read_file_or_empty path =
         (fun () -> Ok (In_channel.input_all ic))
   | exception Sys_error _ -> Ok ""
 
-let run_editor_roundtrip t ~suffix initial =
+let run_editor_roundtrip t ~suffix ?reference initial =
   ignore (Atomic.fetch_and_add t.wiki_editor_gen 1 : int);
   Atomic.set t.editor_active true;
   Fun.protect
@@ -4507,7 +4523,7 @@ let run_editor_roundtrip t ~suffix initial =
             Masc_cli_editor.roundtrip
               ~restore:(fun () -> ())
               ~reenter:(fun () -> ())
-              ~suffix initial)
+              ~suffix ?reference initial)
       with
       | res ->
           t.editor_handoff.resume_terminal ();
@@ -4585,6 +4601,123 @@ let can_edit_local_toml t =
 let remote_editor_blocked_message =
   "Remote server attached: edit config via Settings (HTTP /api/v1/config/patch), local $EDITOR blocked"
 
+let runtime_editor_notice t ~epoch ?(ack_scope = Msg.Ack_toast_only) label result =
+  Ui_bus.publish_stream_receipt t.bus
+    (Msg.Http_reply
+       { epoch; reply = Msg.Reply_action_ack { label; ack_scope; for_modal = None; result } })
+
+let same_runtime_editor_workspace (previous : Http_client.endpoint)
+    (current : Http_client.endpoint) =
+  previous = current
+  || (String.equal previous.scheme current.scheme
+      && String.equal previous.host current.host
+      && Int.equal previous.port current.port
+      && Option.equal String.equal previous.bearer_token current.bearer_token
+      && match previous.guard.expected_workspace, current.guard.expected_workspace with
+         | Some a, Some b -> String.equal a b
+         | Some _, None | None, Some _ | None, None -> false)
+
+let execute_runtime_editor t ~epoch ~ko =
+  if not (Atomic.get t.editor_active)
+     && Atomic.compare_and_set t.runtime_editor_busy false true
+  then begin
+    let endpoint = current_endpoint t in
+    let path = Wire_runtime.runtime_config_raw_path in
+    let is_current () =
+      not (Atomic.get t.closed)
+      && Epoch.equal (Atomic.get t.stream_epoch) epoch
+      && current_endpoint t = endpoint
+    in
+    let release () = Atomic.set t.runtime_editor_busy false in
+    let notify ?ack_scope label result =
+      if is_current () then runtime_editor_notice t ~epoch ?ack_scope label result
+    in
+    let error message = Error (Msg.Transport (Health.Other_io message)) in
+    let save (source : Wire_runtime.runtime_edit_source) text =
+      Fun.protect ~finally:release (fun () ->
+        Eio.Fiber.yield ();
+        if is_current () then begin
+          let body = Wire_runtime.encode_runtime_edit source ~text |> Yojson.Safe.to_string in
+          let receipt =
+            match Http_client.post_raw ~io:t.io ~clock:t.clock ~content_type:"application/json" ~body endpoint ~path with
+            | Ok raw -> decode_raw_json t ~decode:(Wire_runtime.decode_runtime_edit_commit ~path:source.path) raw
+            | Error failure -> Error (msg_error_of_http failure)
+          in
+          (* A conflict response contains the server source. Only the recovery
+             instruction belongs in the UI incident. *)
+          let recover label =
+            notify label
+              (error (if ko then "Ctrl+E로 초안을 복구하세요." else "Press Ctrl+E to recover your draft."))
+          in
+          match receipt with
+          | Ok Wire_runtime.Durable ->
+              Atomic.set t.runtime_editor_draft None;
+              notify ~ack_scope:Msg.Ack_refresh_view
+                (Say.make ~ko:"런타임 설정을 저장했습니다" ~en:"Runtime configuration saved") (Ok ())
+          | Ok Wire_runtime.Durability_unconfirmed ->
+              notify (Say.make ~ko:"디스크 저장 미확인 · Ctrl+E로 확인" ~en:"Runtime durability unconfirmed · Check with Ctrl+E")
+                (error (if ko then "Ctrl+E로 서버 원문과 초안을 다시 확인하세요." else "Press Ctrl+E to compare the server source and your draft."))
+          | Error (Msg.Workspace_mismatch _ as failure) ->
+              notify (Say.make ~ko:"워크스페이스 재확인 후 Ctrl+E로 초안 복구" ~en:"Reconnect to the workspace, then recover with Ctrl+E")
+                (Error failure)
+          | Error (Msg.Http_error { status = 409; _ }) ->
+              recover (Say.make ~ko:"런타임 설정이 바뀌었습니다 · Ctrl+E로 초안 비교" ~en:"Runtime configuration changed · Compare draft with Ctrl+E")
+          | Error (Msg.Http_error { status = (401 | 403); _ }) ->
+              recover (Say.make ~ko:"런타임 설정 저장 권한이 없습니다" ~en:"Runtime configuration write was refused")
+          | Error (Msg.Http_error { status = 400; _ } as failure) ->
+              let detail = Msg.http_error_summary failure in
+              recover (Say.make ~ko:(Say.resolve Say.Lang_ko detail ^ " · Ctrl+E로 초안 복구")
+                ~en:(Say.resolve Say.Lang_en detail ^ " · Recover draft with Ctrl+E"))
+          | Error (Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _) ->
+              recover (Say.make ~ko:"런타임 저장 결과 미확인 · Ctrl+E로 확인" ~en:"Runtime save unconfirmed · Check with Ctrl+E")
+        end)
+    in
+    let open_source (source : Wire_runtime.runtime_edit_source) allowed =
+      let submitted = ref false in
+      Fun.protect ~finally:(fun () -> if not !submitted then release ()) (fun () ->
+        if allowed && is_current () then begin
+          let initial, reference =
+            match Atomic.get t.runtime_editor_draft with
+            | Some draft when same_runtime_editor_workspace draft.endpoint endpoint
+                              && String.equal draft.source.path source.path ->
+                if String.equal draft.source.revision source.revision
+                then draft.text, None
+                else if String.equal draft.text source.text
+                then (Atomic.set t.runtime_editor_draft None; source.text, None)
+                else source.text, Some draft.text
+            | Some _ | None -> source.text, None
+          in
+          match run_editor_roundtrip t ~suffix:".toml" ?reference initial with
+          | Error abort ->
+              notify (Say.make ~ko:"런타임 편집기 종료" ~en:"Runtime editor closed")
+                (error (Masc_cli_editor.abort_detail ~ko abort))
+          | Ok text when String.equal text source.text ->
+              if not (String.equal initial source.text) then Atomic.set t.runtime_editor_draft None;
+              notify (Say.make ~ko:"런타임 설정 변경 없음" ~en:"No runtime configuration changes") (Ok ())
+          | Ok text ->
+              Atomic.set t.runtime_editor_draft (Some { endpoint; source; text });
+              if is_current () then begin
+                fork_safe t (fun () -> save source text);
+                submitted := true
+              end
+        end)
+    in
+    fork_safe t (fun () ->
+      let handed_off = ref false in
+      Fun.protect ~finally:(fun () -> if not !handed_off then release ()) (fun () ->
+        Eio.Fiber.yield ();
+        if is_current () then
+          match fetch_and_decode_get_with_endpoint ~timeout_sec:Cmd.heavy_timeout_sec t endpoint
+                  ~path ~decode:Wire_runtime.decode_runtime_edit_source with
+          | Error failure ->
+              notify (Say.make ~ko:"런타임 원문 조회 실패" ~en:"Could not load runtime configuration") (Error failure)
+          | Ok source when is_current () ->
+              Atomic.set t.pending_runtime_editor (Some (open_source source));
+              handed_off := true;
+              t.on_editor_ready ()
+          | Ok _ -> ()))
+  end
+
 let execute_editor_escape_hatch t target =
   let epoch = Atomic.get t.stream_epoch in
   let ko = Say.equal_lang t.cli.lang Say.Lang_ko in
@@ -4599,7 +4732,8 @@ let execute_editor_escape_hatch t target =
          })
   in
   match target with
-  | Cmd.Edit_runtime_toml | Cmd.Edit_keeper_toml _ ->
+  | Cmd.Edit_runtime_toml -> execute_runtime_editor t ~epoch ~ko
+  | Cmd.Edit_keeper_toml name ->
       if Atomic.get t.editor_active then ()
       else if not (can_edit_local_toml t) then
         emit_ack
@@ -4636,14 +4770,7 @@ let execute_editor_escape_hatch t target =
                         (Say.make ~ko:"TOML 파일 저장 완료"
                            ~en:"Saved TOML file")
                       (Ok ());
-                    let schema_target =
-                      match target with
-                      | Cmd.Edit_runtime_toml -> Wire_config.Target_runtime
-                      | Cmd.Edit_keeper_toml name ->
-                          Wire_config.Target_keeper name
-                      | Cmd.Edit_wiki_page _ -> Wire_config.Target_runtime
-                    in
-                    execute_get t ~epoch (Cmd.Get_config_schema schema_target)
+                    execute_get t ~epoch (Cmd.Get_config_schema (Wire_config.Target_keeper name))
                 | Error err ->
                     emit_ack
                       ~label:(Say.make ~ko:"TOML 저장 실패" ~en:"Save TOML")

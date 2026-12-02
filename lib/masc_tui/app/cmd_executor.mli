@@ -188,8 +188,8 @@ val is_local_host : string -> bool
     after trimming). *)
 
 val editor_file_path : base_path:string -> Cmd.editor_target -> string option
-(** Local TOML path for {!Cmd.Edit_runtime_toml} / {!Cmd.Edit_keeper_toml}
-    under [<base_path>/.masc/config/], or [None] for remote wiki targets.
+(** Local TOML path for {!Cmd.Edit_keeper_toml} under
+    [<base_path>/.masc/config/], or [None] for source read from the server.
 
     {b Local-only invariant}: Direct local TOML editing via [$EDITOR] is
     strictly gated in {!execute} to local loopback hosts ({!is_local_host}) or
@@ -290,7 +290,8 @@ val has_pending_editor : t -> bool
 (** [true] when an async pre-fetch (e.g. {!Cmd.Edit_wiki_page}) has finished
     and queued an interactive [$EDITOR] handoff waiting for the UI loop. *)
 
-val run_pending_editor : ?can_launch:(unit -> bool) -> t -> unit
+val run_pending_editor :
+  ?can_launch:(unit -> bool) -> ?can_launch_runtime:(unit -> bool) -> t -> unit
 (** Run any queued interactive [$EDITOR] handoff synchronously on the UI loop
     so terminal pause/resume never races frame presentation. When [can_launch]
     returns [false], any stale queued handoff is discarded cleanly without
@@ -307,8 +308,9 @@ val execute : t -> Cmd.t -> unit
     the caller; {!Cmd.Open_editor_escape_hatch} and {!Cmd.Open_terminal_program}
     coordinate terminal handoff through {!editor_handoff}.
 
-    {b Local-only invariant}: {!Cmd.Edit_runtime_toml} and
-    {!Cmd.Edit_keeper_toml} only launch [$EDITOR] and write local TOML when
+    {!Cmd.Edit_runtime_toml} opens the connected server's TOML source and
+    saves through its revision-checked runtime config route.
+    {!Cmd.Edit_keeper_toml} only launches [$EDITOR] and writes local TOML when
     {!is_local_host} holds for [cli.host] or an owned local server is running.
     Remote [--url] sessions refuse local TOML edits and emit an error
     {!Msg.Reply_action_ack}; {!Cmd.Edit_wiki_page} always uses HTTP GET/PUT

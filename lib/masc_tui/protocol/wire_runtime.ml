@@ -4238,6 +4238,46 @@ let decode_runtime_config_raw_meta json =
   in
   Ok { source_revision; source_text; assignments }
 
+type runtime_edit_source = {
+  path : string;
+  revision : string;
+  text : string;
+}
+
+let decode_runtime_edit_source json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* ok = required_bool_field body "ok" in
+  let* path = required_nonblank_string body "path" in
+  let* revision = required_nonblank_string body "source_revision" in
+  match ok, member "source_text" body with
+  | true, `String text -> Ok { path; revision; text }
+  | _ -> Error "Expected the current runtime.toml source"
+
+let encode_runtime_edit source ~text =
+  `Assoc
+    [ "source_text", `String text
+    ; "expected_source_path", `String source.path
+    ; "expected_source_revision", `String source.revision
+    ]
+
+type runtime_edit_commit = Durable | Durability_unconfirmed
+
+let decode_runtime_edit_commit ~path json =
+  let* source = decode_runtime_edit_source json in
+  let* _, body = unwrap_v2_or_raw json in
+  let* commit = match member "commit" body with
+    | `Assoc _ as commit -> Ok commit
+    | _ -> Error "Expected a runtime configuration commit receipt"
+  in
+  let* revision = required_nonblank_string commit "source_revision" in
+  if not (String.equal path source.path && String.equal revision source.revision)
+  then Error "Runtime commit does not match the source"
+  else
+    match member "state" body, member "durability" commit with
+    | `String "committed", `String "durable" -> Ok Durable
+    | `String "committed", `String "unconfirmed" -> Ok Durability_unconfirmed
+    | _ -> Error "Expected a runtime configuration commit receipt"
+
 let encode_runtime_assignment ~keeper_name ~runtime_id ~source_revision
     ~previous_runtime_id () =
   let expected_rev =

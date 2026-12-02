@@ -1115,14 +1115,6 @@ let can_run_keymap_action session act =
   | Rbac.Allowed -> true
   | Rbac.Denied _ -> false
 
-let decide_keymap_action_in_model (m : Model.t) act =
-  Rbac.decide m.auth_session (route_access_of_keymap_action_in_model m act)
-
-let can_run_keymap_action_in_model (m : Model.t) act =
-  match decide_keymap_action_in_model m act with
-  | Rbac.Allowed -> true
-  | Rbac.Denied _ -> false
-
 let decide_get session req = Rbac.decide session (route_access_of_get_request req)
 let decide_post session req = Rbac.decide session (route_access_of_post_request req)
 let decide_put session req = Rbac.decide session (route_access_of_put_request req)
@@ -1147,6 +1139,27 @@ let decide_editor_target session = function
           Rbac.decide session Rbac.Admin_only)
   | Cmd.Edit_keeper_toml _ | Cmd.Edit_wiki_page _ ->
       Rbac.decide session Rbac.Admin_only
+
+let decide_keymap_action_in_model (m : Model.t) act =
+  let runtime_editor =
+    Keymap.equal_action act Keymap.Open_external_editor
+    && Nav.equal_workspace m.nav.workspace Nav.Runtime
+    && Option.is_none (Model.active_inspector m)
+    && (match m.nav.overlay with
+        | None | Some Nav.Palette -> true
+        | Some Nav.Help -> Option.is_none m.nav.return_overlay
+        | Some
+            ( Nav.Settings _ | Nav.Account | Nav.Incidents | Nav.Queue_context _
+            | Nav.Inline_action _ | Nav.Ask_answer | Nav.System_gate _ ) -> false)
+  in
+  if runtime_editor then decide_editor_target m.auth_session Cmd.Edit_runtime_toml
+  else Rbac.decide m.auth_session (route_access_of_keymap_action_in_model m act)
+
+let can_run_keymap_action_in_model (m : Model.t) act =
+  match decide_keymap_action_in_model m act with
+  | Rbac.Allowed -> true
+  | Rbac.Denied _ -> false
+
 let decide_stream session stream =
   Rbac.decide session (route_access_of_stream_id stream)
 

@@ -18,6 +18,7 @@ import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
+import { isSignedInAccountMember } from './keeper-access'
 import {
   deletePersonalConversationApi,
   fetchPersonalConversationApi,
@@ -106,7 +107,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   }, [])
 
   const loadConversation = useCallback(async (targetConversationId: string | null) => {
-    if (authSession.peek().kind !== 'multi_account_signed_in') return
+    if (!isSignedInAccountMember(authSession.peek())) return
     readAbortRef.current?.abort('superseded')
     const ctrl = new AbortController()
     readAbortRef.current = ctrl
@@ -120,7 +121,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
       || activeKeeperRef.current !== targetKeeper
       || !isEpochCurrent(startEpoch)
       || ctrl.signal.aborted
-      || authSession.peek().kind !== 'multi_account_signed_in'
+      || !isSignedInAccountMember(authSession.peek())
     ) {
       return
     }
@@ -184,7 +185,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   }
 
   const handleStartConversation = async () => {
-    if (mutInFlightRef.current || busy || authSession.peek().kind !== 'multi_account_signed_in') return
+    if (mutInFlightRef.current || busy || !isSignedInAccountMember(authSession.peek())) return
     if (keeper.runtime_id === null) {
       setActionError('먼저 상단에서 개인 런타임을 연결한 뒤 새 대화를 시작하세요.')
       return
@@ -205,7 +206,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
         || activeKeeperRef.current !== targetKeeper
         || !isEpochCurrent(startEpoch)
         || ctrl.signal.aborted
-        || authSession.peek().kind !== 'multi_account_signed_in'
+        || !isSignedInAccountMember(authSession.peek())
       ) {
         return
       }
@@ -233,7 +234,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   }
 
   const handleDeleteConversation = async (conversationId: string) => {
-    if (mutInFlightRef.current || busy || authSession.peek().kind !== 'multi_account_signed_in') return
+    if (mutInFlightRef.current || busy || !isSignedInAccountMember(authSession.peek())) return
     mutInFlightRef.current = true
     mutAbortRef.current?.abort('superseded')
     const ctrl = new AbortController()
@@ -249,7 +250,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
         || activeKeeperRef.current !== targetKeeper
         || !isEpochCurrent(startEpoch)
         || ctrl.signal.aborted
-        || authSession.peek().kind !== 'multi_account_signed_in'
+        || !isSignedInAccountMember(authSession.peek())
       ) {
         return
       }
@@ -302,7 +303,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
   }
 
   const handleSendTurn = async () => {
-    if (mutInFlightRef.current || busy || !canTargetCurrentConversation || authSession.peek().kind !== 'multi_account_signed_in') return
+    if (mutInFlightRef.current || busy || !canTargetCurrentConversation || !isSignedInAccountMember(authSession.peek())) return
     if (keeper.runtime_id === null) {
       setActionError('먼저 상단에서 개인 런타임을 연결하세요.')
       return
@@ -337,7 +338,7 @@ export function PersonalKeeperChatPanel(props: PersonalKeeperChatPanelProps) {
         || activeKeeperRef.current !== targetKeeper
         || !isEpochCurrent(startEpoch)
         || ctrl.signal.aborted
-        || authSession.peek().kind !== 'multi_account_signed_in'
+        || !isSignedInAccountMember(authSession.peek())
       ) {
         return
       }

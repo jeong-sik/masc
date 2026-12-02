@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { html } from 'htm/preact'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { resourceCache } from '../../core/resource-cache'
 import { FactSeen, digestHead } from './keeper-memory-fact-cells'
 import { KeeperMemoryTab } from './keeper-memory-tab'
@@ -79,7 +80,7 @@ function layOutClaims() {
 }
 
 async function openTab(section: 'Ordinary Memory Facts' | 'Source-Bound Memory Facts') {
-  const view = render(html`<${KeeperMemoryTab} keeperName=${KEEPER} />`)
+  const view = render(html`<${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
   const table = await waitFor(() => {
     const found = view.container.querySelector(`[aria-label="${section}"] table`)
     expect(found?.querySelector('tbody tr td[data-label="Claim"]')).toBeTruthy()
@@ -95,13 +96,7 @@ describe('Keeper memory fact tables', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
   })
 
   afterEach(() => {
@@ -122,7 +117,7 @@ describe('Keeper memory fact tables', () => {
 
   it.each([undefined, '0'])('reports a decode failure for an invalid observations count (%s)', async (observationsCount) => {
     serveMemory([], [], { ...currentCompaction, observations_count: observationsCount })
-    const view = render(html`<${KeeperMemoryTab} keeperName=${KEEPER} />`)
+    const view = render(html`<${KeeperMemoryTab} keeperName=${KEEPER} ownership=${{ kind: 'operator' }} />`)
 
     expect(await view.findByText(/Memory OS 내부 상태 조회 실패.*compaction\.observations_count/)).toBeTruthy()
     expect(view.queryByRole('region', { name: 'Memory OS 내부 상태' })).toBeNull()
@@ -253,7 +248,7 @@ describe('Keeper memory fact tables', () => {
     await waitFor(() => expect(table.querySelector('.kp-mem-claim[data-open="true"]')).toBeTruthy())
 
     // The other keeper holds a fact of the same content, so of the same id.
-    view.rerender(html`<${KeeperMemoryTab} keeperName="another-keeper" />`)
+    view.rerender(html`<${KeeperMemoryTab} keeperName="another-keeper" ownership=${{ kind: 'operator' }} />`)
 
     await waitFor(() => {
       const claim = view.container.querySelector('[aria-label="Ordinary Memory Facts"] .kp-mem-claim')

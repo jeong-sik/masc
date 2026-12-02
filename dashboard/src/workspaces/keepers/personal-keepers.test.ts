@@ -4,7 +4,13 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { html } from 'htm/preact'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests, type AuthSession } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import {
+  makePlayerSession,
+  makeSignedInSession,
+  makeSignedOutSession,
+  type SignedInSession,
+} from '../../test-support/auth-session'
 import { resetObserverStateForTests, startObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
@@ -45,19 +51,16 @@ function makeMaSession(
   role: 'admin' | 'worker',
   accountId = role === 'admin' ? 'acct-admin' : 'acct-worker',
   csrfToken = role === 'admin' ? 'csrf-admin-tok' : 'csrf-worker-tok',
-): Extract<AuthSession, { readonly kind: 'multi_account_signed_in' }> {
-  return {
-    kind: 'multi_account_signed_in',
-    mode: 'multi_account',
+): SignedInSession {
+  return makeSignedInSession({
     accountId,
     email: `${accountId}@example.com`,
     displayName: accountId,
     role,
     csrfToken,
     workspaceId: 'default',
-    readsSharedSource: false,
-    authMethods: { google: true, github: true, dev_token: false },
-  }
+    authMethods: { google: true, github: true },
+  })
 }
 
 const SAMPLE_PROVIDER_ACCOUNTS = {
@@ -301,29 +304,22 @@ describe('Multi-Account Personal Keepers wire decoders and validators', () => {
     expect(validatePersonalTurnMessage('안녕').ok).toBe(true)
   })
 
-  it('fails closed before calling fetch when session is not multi_account_signed_in and enforces strict assign key order + CSRF header', async () => {
+  it('fails closed before calling fetch when session is player or signed out and enforces strict assign key order + CSRF header', async () => {
     const fetchSpy = vi.fn()
     vi.stubGlobal('fetch', fetchSpy)
 
-    // Single-user session must never hit /api/v1/auth/keepers*
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      workspaceId: 'default',
-      authMethods: { google: false, github: false, dev_token: false },
+    // Player and signed-out sessions must never hit /api/v1/auth/keepers*
+    for (const denied of [makePlayerSession(), makeSignedOutSession()]) {
+      authSession.value = denied
+      expect((await fetchPersonalKeepersApi()).ok).toBe(false)
+      expect((await fetchPersonalProviderAccountsApi()).ok).toBe(false)
+      expect((await createPersonalKeeperApi('alpha')).ok).toBe(false)
+      expect((await assignPersonalKeeperRuntimeApi('alpha', 'rt-1')).ok).toBe(false)
+      expect((await fetchPersonalConversationApi('alpha')).ok).toBe(false)
+      expect((await startPersonalConversationApi('alpha')).ok).toBe(false)
+      expect((await sendPersonalKeeperTurnApi('alpha', 'hello')).ok).toBe(false)
+      expect((await deletePersonalConversationApi('c-1')).ok).toBe(false)
     }
-    expect((await fetchPersonalKeepersApi()).ok).toBe(false)
-    expect((await fetchPersonalProviderAccountsApi()).ok).toBe(false)
-    expect((await createPersonalKeeperApi('alpha')).ok).toBe(false)
-    expect((await assignPersonalKeeperRuntimeApi('alpha', 'rt-1')).ok).toBe(false)
-    expect((await fetchPersonalConversationApi('alpha')).ok).toBe(false)
-    expect((await startPersonalConversationApi('alpha')).ok).toBe(false)
-    expect((await sendPersonalKeeperTurnApi('alpha', 'hello')).ok).toBe(false)
-    expect((await deletePersonalConversationApi('c-1')).ok).toBe(false)
     expect(fetchSpy).not.toHaveBeenCalled()
 
     // Multi-account worker: verify strict JSON key order on POST /assign + CSRF header + zero Authorization header
@@ -360,7 +356,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     resetAuthStateForTests()
     resetObserverStateForTests()
     resetPortraitCacheForTests()
-    resetRouterForTests('/keepers')
+    resetRouterForTests('/keepers?scope=personal')
     resetShellStateForTests()
     resourceCache.clearAll()
   })
@@ -564,7 +560,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     fireEvent(modalRtSelect, new Event('change', { bubbles: true }))
     fireEvent.click(view.getByTestId('ma-create-keeper-submit'))
     await waitFor(() => {
-      expect(onNavigate).toHaveBeenCalledWith('/keepers/worker-bot/chat')
+      expect(onNavigate).toHaveBeenCalledWith('/keepers/worker-bot/chat?scope=personal')
     })
     expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers' && r.body === '{"keeper_id":"worker-bot"}')).toBe(true)
     expect(seenRequests.some((r) => r.method === 'POST' && r.url === '/api/v1/auth/keepers/assign' && r.body === '{"keeper_id":"worker-bot","runtime_id":"rt-claude-sonnet"}')).toBe(true)
@@ -627,7 +623,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
         html`<${KeepersWorkspace} subroute="detail" entityId="admin-keeper" entityTab=${tab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       )
       await waitFor(() => {
-        const notice = view.getByTestId('ma-keeper-su-only-tab')
+        const notice = view.getByTestId('ma-keeper-operator-only-tab')
         expect(notice.getAttribute('data-tab')).toBe(tab)
       })
       expect(seenUrls.some((u) =>
@@ -748,11 +744,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     })
 
     act(() => {
-      authSession.value = {
-        kind: 'multi_account_signed_out',
-        mode: 'multi_account',
-        authMethods: { google: true, github: true, dev_token: false },
-      }
+      authSession.value = makeSignedOutSession({ google: true, github: true })
       bumpSessionEpoch()
     })
 
@@ -847,9 +839,8 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
-      const currentAccount = authSession.peek().kind === 'multi_account_signed_in'
-        ? (authSession.peek() as Extract<AuthSession, { readonly kind: 'multi_account_signed_in' }>).accountId
-        : ''
+      const curSession = authSession.peek()
+      const currentAccount = 'accountId' in curSession ? curSession.accountId : ''
 
       if (method === 'GET' && url === '/api/v1/auth/keepers') {
         return jsonResponse({
@@ -1120,7 +1111,7 @@ describe('Multi-Account Personal Keepers UI flows (Worker & Admin)', () => {
     view.rerender(
       html`<${KeepersWorkspace} subroute="detail" entityId="alpha" entityTab="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
-    expect(view.getByTestId('ma-keeper-su-only-tab')).toBeTruthy()
+    expect(view.getByTestId('ma-keeper-operator-only-tab')).toBeTruthy()
     expect(convRequests).toEqual([])
 
     view.rerender(

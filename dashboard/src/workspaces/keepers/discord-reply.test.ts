@@ -1,13 +1,15 @@
 // @vitest-environment jsdom
 import { webcrypto } from 'node:crypto'
-import { currentSessionEpoch } from '../../core/auth'
+import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { resourceCache } from '../../core/resource-cache'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DiscordReplyPanel } from './discord-reply-panel'
 import { decodeHistoryRow } from './keepers-api'
-import { discordReplyBody, discordVoiceSource, type DiscordReplyTarget } from './discord-reply'
+import { discordReplyBody, discordVoiceSource, readDiscordOperator, type DiscordReplyTarget } from './discord-reply'
 
 const target: DiscordReplyTarget = {
   keeperName: 'keeper',
@@ -356,5 +358,32 @@ describe('Dashboard Discord reply', () => {
     await vi.waitFor(() => expect(container.querySelector('a[href$="/401"]')).not.toBeNull())
     expect(send).toHaveBeenCalledTimes(3)
     expect(send.mock.calls[2]?.[1].body).toEqual(send.mock.calls[0]?.[1].body)
+  })
+
+  it('derives Discord operator authority from Admin session accountId and shell paths without shell.auth', async () => {
+    resetAuthStateForTests()
+    resourceCache.clearAll()
+    const fetchSpy = vi.fn(async () =>
+      json({ paths: { effective_base_path: '/workspace', effective_masc_root: '/workspace/.masc' } }, 200),
+    )
+    vi.stubGlobal('fetch', fetchSpy)
+
+    // Worker and Player fail closed with 0 fetches
+    for (const denied of [makeSignedInSession({ role: 'worker' }), makePlayerSession()]) {
+      authSession.value = denied
+      expect(await readDiscordOperator()).toBeNull()
+    }
+    expect(fetchSpy).not.toHaveBeenCalled()
+
+    // Admin reads shell paths and uses session.accountId as actor
+    authSession.value = makeSignedInSession({ accountId: 'acct-admin-discord', role: 'admin' })
+    const authority = await readDiscordOperator()
+    expect(authority).toEqual({
+      actor: 'acct-admin-discord',
+      workspace: { base_path: '/workspace', masc_root: '/workspace/.masc' },
+    })
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+    resetAuthStateForTests()
+    resourceCache.clearAll()
   })
 })

@@ -59,6 +59,7 @@ const INVENTORY: SetupInventoryPayload = {
 function keeper(name: string, runtimeId: string): KeeperRosterItem {
   return {
     name,
+    ownership: { kind: 'operator' },
     status: 'running',
     phase: 'idle',
     health: 'healthy',

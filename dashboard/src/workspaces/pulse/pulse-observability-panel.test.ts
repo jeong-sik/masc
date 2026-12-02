@@ -8,6 +8,7 @@ import {
   resetAuthStateForTests,
   workspaceTargets,
 } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { PulseObservabilityPanel } from './pulse-observability-panel'
 import type { WorkspaceInspectPayload } from '../types'
 
@@ -118,18 +119,14 @@ describe('PulseObservabilityPanel', () => {
   it('routes through multi-account cookie transport and workspace baseUrl when signed in', async () => {
     workspaceTargets.value = [{ id: 'ws-alpha', label: 'Alpha', baseUrl: '/w/ws-alpha' }]
     activeWorkspaceId.value = 'ws-alpha'
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'acct-1',
       email: 'op@example.com',
       displayName: 'Operator',
       role: 'admin',
       csrfToken: 'csrf-tok',
-      authMethods: { google: true, github: false, dev_token: false },
       workspaceId: 'ws-alpha',
-      readsSharedSource: false,
-    }
+    })
 
     const fetchMock = vi.fn(makeDefaultHandler())
     vi.stubGlobal('fetch', fetchMock)

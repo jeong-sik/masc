@@ -107,6 +107,7 @@ async function waitFor(predicate: () => boolean, timeoutMs = 800, stepMs = 15): 
 function makeKeeper(name = 'code-reviewer-sister'): KeeperRosterItem {
   return {
     name,
+    ownership: { kind: 'operator' },
     status: 'running',
     phase: 'idle',
     health: 'healthy',
@@ -1560,7 +1561,7 @@ candidates = ["safe.model"]
 
     // KeeperConfigTab also exposes guided OAuth App drawer WITH copyable Callback URL
     render(null, container)
-    render(html`<${KeeperConfigTab} keeperName="sangsu" onMutated=${vi.fn()} />`, container)
+    render(html`<${KeeperConfigTab} keeperName="sangsu" ownership=${{ kind: 'operator' }} onMutated=${vi.fn()} />`, container)
     await waitFor(() => (container.textContent ?? '').includes('Slack'))
     expect(container.textContent).toContain('Slack')
     const cfgAppBtn = [...container.querySelectorAll('button')].find((b) =>

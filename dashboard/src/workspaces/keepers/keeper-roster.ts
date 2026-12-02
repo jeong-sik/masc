@@ -9,14 +9,13 @@ import { lazy, Suspense } from 'preact/compat'
 import { isWaitingUnavailable } from './turn-context'
 import { KeeperTurnElapsed } from './turn-elapsed'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { authSession } from '../../core/auth'
+import { authSession, canAccessAdmin } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, type Observed } from '../../core/resource-cache'
 import { formatTimeHmMs } from '../../lib/format-time'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { isAdminLockedForSession } from '../../routes/router'
 import {
   contextPillTone,
   filterAndSortRoster,
@@ -95,7 +94,7 @@ function healthDotTone(k: KeeperRosterItem): 'ok' | 'warn' | 'bad' | 'brass' | '
 
 export function KeeperRoster(props: KeeperRosterProps) {
   const turnsObservation = props.turnsObservation
-  const adminLocked = isAdminLockedForSession('admin', authSession.value)
+  const adminLocked = !canAccessAdmin(authSession.value)
   const [mode, setMode] = useState<RosterMode>('companies')
   const [query, setQuery] = useState('')
   const [createOpen, setCreateOpen] = useState(false)

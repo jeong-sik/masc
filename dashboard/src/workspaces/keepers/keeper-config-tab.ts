@@ -13,7 +13,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { authSession, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import {
   disconnectKeeperOAuth,
   saveKeeperOAuthClient,
@@ -30,8 +30,9 @@ import {
   type ConfigPatchResult,
   type ConfigSchemaData,
 } from '../../api/config-schema'
-import { currentRoute, isAdminLockedForSession } from '../../routes/router'
+import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
+import { canAdminOperatorKeeper, isOperatorKeeper, isPersonKeeper, keeperOwnershipKey } from './keeper-access'
 import {
   fetchKeeperOAuthAttachedToolsApi,
   mutateKeeperSecretApi,
@@ -40,10 +41,12 @@ import {
 } from './keepers-api'
 import type {
   KeeperAttachedProvider,
+  KeeperOwnership,
 } from './types'
 
 export interface KeeperConfigTabProps {
   readonly keeperName: string
+  readonly ownership?: KeeperOwnership
   readonly onMutated: () => void
 }
 
@@ -87,8 +90,42 @@ function serializeValue(val: unknown): string {
 }
 
 export function KeeperConfigTab(props: KeeperConfigTabProps) {
-  const { keeperName } = props
-  const adminLocked = isAdminLockedForSession('admin', authSession.value)
+  if (isPersonKeeper(props.ownership)) {
+    return html`
+      <div class="kp-scroll-pane" data-keeper-tab="config">
+        <section class="kp-card" data-testid="keeper-config-person-notice" role="status">
+          <div class="kp-card-head">
+            <h3>Config · ${props.keeperName}</h3>
+          </div>
+          <p class="kp-roster-sub kp-wrap-text">
+            개인 Keeper의 런타임 설정은 소유자가 <strong>My Personal Keepers</strong> 범위에서 관리합니다.
+          </p>
+        </section>
+      </div>
+    `
+  }
+  if (!isOperatorKeeper(props.ownership)) {
+    return html`
+      <div class="kp-scroll-pane" data-keeper-tab="config">
+        <section class="kp-card" data-testid="keeper-config-ownership-unknown" role="status">
+          <div class="kp-card-head">
+            <h3>Config · ${props.keeperName}</h3>
+          </div>
+          <p class="kp-roster-sub kp-wrap-text">
+            Keeper 소유권을 확인할 수 없어 설정·시크릿·OAuth 조회 및 변경이 차단되었습니다.
+          </p>
+        </section>
+      </div>
+    `
+  }
+  return html`<${OperatorKeeperConfigTab} ...${props} />`
+}
+
+function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
+  const { keeperName, ownership } = props
+  const ownershipKey = keeperOwnershipKey(ownership)
+  const session = authSession.value
+  const adminLocked = !canAdminOperatorKeeper(ownership, session)
   const [schema, setSchema] = useState<ConfigSchemaData | null>(null)
   const [activeCategoryId, setActiveCategoryId] = useState<string>('')
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -184,9 +221,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
   }, [schema, routeSection])
 
   const loadProviders = useCallback(async () => {
-    // GET /api/v1/keepers/oauth/attached-tools is Public_read in single-user mode
-    // (server_keeper_oauth_http.ml:290) and 404 in multi_account mode.
-    if (authSession.peek().kind !== 'single_user_local') return
+    if (!canAccessMemberWorkspace(authSession.peek()) || !isOperatorKeeper(ownership)) return
     providersAbortRef.current?.abort()
     const ctrl = new AbortController()
     providersAbortRef.current = ctrl
@@ -203,11 +238,11 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
     } else if (provRes.error.kind !== 'aborted' && provRes.error.kind !== 'epoch_stale') {
       setOauthError(`OAuth 연결 조회 실패: ${provRes.error.message}`)
     }
-  }, [keeperName])
+  }, [keeperName, ownershipKey])
 
-  const isSingleUser = authSession.value.kind === 'single_user_local'
-  const canMutateSecrets = isSingleUser && !adminLocked
-  const canMutateOAuth = isSingleUser && !adminLocked
+  const canReadOAuth = canAccessMemberWorkspace(session) && isOperatorKeeper(ownership)
+  const canMutateSecrets = !adminLocked
+  const canMutateOAuth = !adminLocked
 
   useEffect(() => {
     oauthFlowRef.current?.cancel()
@@ -230,13 +265,13 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
     lastAppliedSectionRef.current = undefined
     const tasks: Promise<void>[] = []
     if (!adminLocked) tasks.push(loadSchema())
-    if (isSingleUser) tasks.push(loadProviders())
+    if (canReadOAuth) tasks.push(loadProviders())
     if (tasks.length > 0) void Promise.all(tasks)
     return () => {
       schemaAbortRef.current?.abort()
       providersAbortRef.current?.abort()
     }
-  }, [loadSchema, loadProviders, adminLocked, isSingleUser])
+  }, [loadSchema, loadProviders, adminLocked, canReadOAuth])
 
   const allFields = useMemo(
     () => (schema ? schema.categories.flatMap((c) => c.fields) : []),
@@ -303,7 +338,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
 
   const handleSaveSecret = async () => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAdminOperatorKeeper(ownership, cur)) return
     const name = secretName.trim()
     if (!name || !secretValue) {
       setSecretError('환경변수 이름과 값을 입력하세요.')
@@ -322,7 +357,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
       !mountedRef.current
       || activeKeeperRef.current !== targetKeeper
       || !isEpochCurrent(startEpoch)
-      || isAdminLockedForSession('admin', authSession.peek())
+      || !canAdminOperatorKeeper(ownership, authSession.peek())
     ) return
     if (!res.ok) {
       setSecretError(`저장 실패: ${res.error.message}`)
@@ -335,7 +370,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
 
   const handleDeleteSecret = async () => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAdminOperatorKeeper(ownership, cur)) return
     const name = secretName.trim()
     if (!name) return
     const targetKeeper = keeperName
@@ -349,7 +384,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
       !mountedRef.current
       || activeKeeperRef.current !== targetKeeper
       || !isEpochCurrent(startEpoch)
-      || isAdminLockedForSession('admin', authSession.peek())
+      || !canAdminOperatorKeeper(ownership, authSession.peek())
     ) return
     if (!res.ok) {
       setSecretError(`삭제 실패: ${res.error.message}`)
@@ -523,7 +558,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
           ${!canMutateSecrets
             ? html`
                 <div class="kp-empty" data-testid="keeper-secrets-admin-locked" role="status">
-                  ${isSingleUser ? 'Keeper 시크릿 환경변수 관리는 관리자 전용입니다.' : 'Keeper 시크릿 환경변수 관리는 호스트 운영자 관리자 세션에서만 제공됩니다.'}
+                  Keeper 시크릿 환경변수 관리는 관리자 전용입니다.
                 </div>
               `
             : html`
@@ -568,10 +603,10 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
           <div class="kp-card-head">
             <h3>OAuth Identity & Attached Tools</h3>
           </div>
-          ${!isSingleUser
+          ${!canReadOAuth
             ? html`
                 <div class="kp-empty" data-testid="keeper-oauth-admin-locked" role="status">
-                  OAuth 연결 계정 및 도구 관리는 호스트 운영자 세션에서만 제공됩니다.
+                  OAuth 연결 계정 및 도구 조회는 워크스페이스 멤버 로그인 후 사용할 수 있습니다.
                 </div>
               `
             : html`
@@ -621,7 +656,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
               onSubmit=${async (ev: Event) => {
                 ev.preventDefault()
                 const cur = authSession.peek()
-                if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur) || !clientDrawer.clientId.trim()) return
+                if (!canAdminOperatorKeeper(ownership, cur) || !clientDrawer.clientId.trim()) return
                 const targetKeeper = keeperName
                 const startEpoch = currentSessionEpoch()
                 const submittedLabel = clientDrawer.providerLabel
@@ -749,7 +784,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
                               disabled=${prov.switch_problem != null}
                               onClick=${async () => {
                                 const cur = authSession.peek()
-                                if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+                                if (!canAdminOperatorKeeper(ownership, cur)) return
                                 const targetKeeper = keeperName
                                 const startEpoch = currentSessionEpoch()
                                 const next = !(prov.enabled ?? true)
@@ -771,7 +806,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
                               class="btn-ghost"
                               onClick=${async () => {
                                 const cur = authSession.peek()
-                                if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+                                if (!canAdminOperatorKeeper(ownership, cur)) return
                                 const targetKeeper = keeperName
                                 const startEpoch = currentSessionEpoch()
                                 const res = await refreshKeeperIdentityToolsApi(targetKeeper, prov.provider)
@@ -792,7 +827,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
                               class="kp-btn-danger"
                               onClick=${async () => {
                                 const cur = authSession.peek()
-                                if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+                                if (!canAdminOperatorKeeper(ownership, cur)) return
                                 const targetKeeper = keeperName
                                 const startEpoch = currentSessionEpoch()
                                 const res = await disconnectKeeperOAuth(targetKeeper, prov.provider)
@@ -815,7 +850,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
                               class="btn-primary"
                               onClick=${() => {
                                 const cur = authSession.peek()
-                                if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+                                if (!canAdminOperatorKeeper(ownership, cur)) return
                                 oauthFlowRef.current?.cancel()
                                 setOauthError(null)
                                 if (prov.provider === 'github') {

@@ -3,9 +3,9 @@ import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { confirmOperatorBroadcast, previewOperatorBroadcast } from '../../api/operator-broadcast'
 import type { BroadcastMentionRejectionReason } from '../../api/schemas/operator-action'
 import { DialogOverlay } from '../../components/common/dialog'
-import { authSession, currentSessionEpoch, sessionEpoch, type AuthSession } from '../../core/auth'
+import { authSession, canAccessAdmin, currentSessionEpoch, sessionEpoch, type AuthSession } from '../../core/auth'
 
-type BrowserSession = Extract<AuthSession, { kind: 'multi_account_signed_in' }>
+type BrowserSession = Extract<AuthSession, { readonly accountId: string }>
 type Preview = { token: string; message: string }
 type Intent = 'preview' | 'confirm' | 'deny'
 type BroadcastReceipt = { kind: 'recorded' | 'rejected' | 'unknown'; text: string }
@@ -17,7 +17,7 @@ const mentionRejectionCopy: Record<BroadcastMentionRejectionReason, string> = {
 }
 
 function canBroadcast(session: AuthSession): session is BrowserSession {
-  return session.kind === 'multi_account_signed_in' && session.role === 'admin' && !session.readsSharedSource
+  return canAccessAdmin(session) && 'accountId' in session
 }
 
 export function OperatorBroadcast() {

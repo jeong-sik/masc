@@ -6,8 +6,12 @@ import {
   authSession,
   bumpSessionEpoch,
   resetAuthStateForTests,
-  setSingleUserToken,
 } from '../core/auth'
+import {
+  makePlayerSession,
+  makeSignedInSession,
+  makeSignedOutSession,
+} from '../test-support/auth-session'
 import {
   loadAuthenticatedPortrait,
   resetPortraitCacheForTests,
@@ -85,15 +89,8 @@ describe('KeeperBadge & authenticated portrait cache', () => {
     expect(container.querySelector('.kb-label')?.textContent).toBe('code-reviewer-sister')
   })
 
-  it('fetches portrait with Authorization Bearer in single_user mode, caches blob URL, revokes on epoch bump, and falls back to sigil on error', async () => {
-    setSingleUserToken('tok-portrait-test')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+  it('fetches portrait with same-origin cookies for signed-in members, caches blob URL, revokes on epoch bump, and falls back to sigil on error', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
 
     const createObjSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:keeper-portrait-1')
     const revokeObjSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
@@ -114,7 +111,7 @@ describe('KeeperBadge & authenticated portrait cache', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok-portrait-test')
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined()
     expect(init.credentials).toBe('same-origin')
     expect(createObjSpy).toHaveBeenCalledTimes(1)
 
@@ -136,39 +133,19 @@ describe('KeeperBadge & authenticated portrait cache', () => {
     expect(revokeObjSpy).toHaveBeenCalledWith('blob:keeper-portrait-1')
   })
 
-  it('does not request portraits in multi_account mode (route is single-user only, 404 in multi_account)', async () => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acc-1',
-      email: 'ops@example.com',
-      displayName: 'Ops',
-      role: 'admin',
-      csrfToken: 'csrf-1',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
-
+  it('does not request portraits for player or signed-out sessions', async () => {
     const fetchMock = vi.fn(async () => new Response('not found', { status: 404 }))
     const url = keeperPortraitUrl('codex-mcp-client', 64)
 
-    const first = await loadAuthenticatedPortrait(url, fetchMock as unknown as typeof fetch)
-    const second = await loadAuthenticatedPortrait(url, fetchMock as unknown as typeof fetch)
-    expect(first).toBeNull()
-    expect(second).toBeNull()
+    for (const denied of [makePlayerSession(), makeSignedOutSession()]) {
+      authSession.value = denied
+      expect(await loadAuthenticatedPortrait(url, fetchMock as unknown as typeof fetch)).toBeNull()
+    }
     expect(fetchMock).toHaveBeenCalledTimes(0)
   })
 
-  it('caches 404/401 misses in single_user mode without retry spam', async () => {
-    setSingleUserToken('tok-portrait-miss')
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+  it('caches 404/401 misses for signed-in members without retry spam', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
 
     const fetchMock = vi.fn(async () => new Response('not found', { status: 404 }))
     const url = keeperPortraitUrl('codex-mcp-client', 64)
@@ -180,7 +157,7 @@ describe('KeeperBadge & authenticated portrait cache', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok-portrait-miss')
+    expect((init.headers as Record<string, string>).Authorization).toBeUndefined()
     expect(init.credentials).toBe('same-origin')
   })
 })

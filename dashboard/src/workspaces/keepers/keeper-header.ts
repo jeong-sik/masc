@@ -8,9 +8,9 @@ import { useFocusScope } from '../../../design-system/headless-preact/use-focus-
 import {
   activeWorkspaceId,
   authSession,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
   isEpochCurrent,
-  isSingleUserMember,
   sessionEpoch,
 } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect } from '../../core/observer'
@@ -19,6 +19,13 @@ import { useAuthenticatedPortrait } from '../../lib/portrait-cache'
 import { keeperPortraitUrl, kSigil } from '../../components/keeper-badge'
 import { PopoverMenu, type PopoverMenuItem } from '../../components/primitives/popover-menu'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
+import {
+  canAccessKeeperChat,
+  canAdminOperatorKeeper,
+  canShutdownKeeper,
+  isOperatorKeeper,
+  isPersonKeeper,
+} from './keeper-access'
 import {
   bootKeeperAction,
   contextPillTone,
@@ -31,11 +38,11 @@ import {
   observeRosterContextPct,
   pauseKeeperAction,
   resumeKeeperAction,
+  shutdownKeeperAction,
 } from './keepers-api'
 import {
   KEEPER_ENTITY_TAB_LABELS,
   KEEPER_ENTITY_TABS,
-  isAdminLockedForSession,
   type KeeperEntityTab,
 } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
@@ -144,16 +151,19 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   }, [deleteOpen])
 
   const session = authSession.value
-  const isSingleUser = isSingleUserMember(session)
-  // POST /api/v1/keepers/turn/interrupt uses Tool_actor CanBroadcast (Worker & loopback auth_enabled=false allowed).
-  const canInterruptTurn = isSingleUser
-  const canAdminLifecycle = isSingleUser && !isAdminLockedForSession('admin', session)
+  const isMember = canAccessMemberWorkspace(session)
+  const personOwned = isPersonKeeper(keeper.ownership)
+  const operatorOwned = isOperatorKeeper(keeper.ownership)
+  // Turn interrupt requires Owner for Person Keeper, or member for Operator Keeper (D4).
+  const canInterruptTurn = canAccessKeeperChat(keeper.ownership, session)
+  const canAdminLifecycle = canAdminOperatorKeeper(keeper.ownership, session)
+  const canEmergencyShutdown = canShutdownKeeper(keeper.ownership, session)
   const epoch = sessionEpoch.value
   const approvalModesObs = resourceCache.observe<KeeperToolApprovalModesData>('keepers:tool-approval-modes').value
   const setupInventory = readSetupInventory()
 
   useEffect(() => {
-    if (!isSingleUser) return
+    if (!isMember) return
     void loadKeeperToolApprovalModes('mount')
     const unsub = subscribeObserverFrames((frame) => {
       const topics = extractObserverTopics(frame)
@@ -168,12 +178,12 @@ export function KeeperHeader(props: KeeperHeaderProps) {
       unsub()
       unsubReconnect()
     }
-  }, [isSingleUser, epoch])
+  }, [isMember, epoch])
 
-  const approvalMode = isSingleUser && approvalModesObs.kind === 'value'
+  const approvalMode = isMember && operatorOwned && approvalModesObs.kind === 'value'
     ? (approvalModesObs.data.overrides[keeper.name] ?? approvalModesObs.data.defaultMode)
     : null
-  const approvalModeRestoreError = isSingleUser && approvalModesObs.kind === 'value'
+  const approvalModeRestoreError = isMember && operatorOwned && approvalModesObs.kind === 'value'
     ? approvalModesObs.data.restoreError
     : null
 
@@ -238,7 +248,18 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           label: 'Interrupt Turn',
           description: '유휴 상태에서도 턴 중단 신호 전송',
           disabled: busyAction !== null,
-          onSelect: () => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'member'),
+          onSelect: () => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat'),
+        }]
+      : []),
+    ...(canEmergencyShutdown && operatorOwned
+      ? [{
+          id: 'shutdown',
+          label: 'Emergency Shutdown',
+          description: 'Keeper 런타임 즉시 종료 (POST /shutdown)',
+          danger: true,
+          separatorBefore: canInterruptTurn && booted && keeper.active_turn === null,
+          disabled: busyAction !== null,
+          onSelect: () => void runLifecycle('Emergency Shutdown', () => shutdownKeeperAction(keeper.name), 'shutdown'),
         }]
       : []),
     ...(canAdminLifecycle
@@ -247,7 +268,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           label: 'Delete',
           description: 'Keeper 및 모든 아티팩트 영구 삭제',
           danger: true,
-          separatorBefore: canInterruptTurn && booted && keeper.active_turn === null,
+          separatorBefore: !canEmergencyShutdown && canInterruptTurn && booted && keeper.active_turn === null,
           disabled: busyAction !== null,
           onSelect: () => {
             setCapturedDeletePhase(keeper.phase)
@@ -260,12 +281,14 @@ export function KeeperHeader(props: KeeperHeaderProps) {
   const runLifecycle = async (
     label: string,
     fn: () => Promise<{ ok: boolean; error?: { message: string } }>,
-    tier: 'member' | 'admin' = 'admin',
+    tier: 'chat' | 'shutdown' | 'admin' = 'admin',
   ) => {
     const cur = authSession.peek()
-    if (tier === 'member') {
-      if (!isSingleUserMember(cur)) return
-    } else if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) {
+    if (tier === 'chat') {
+      if (!canAccessKeeperChat(keeper.ownership, cur)) return
+    } else if (tier === 'shutdown') {
+      if (!canShutdownKeeper(keeper.ownership, cur)) return
+    } else if (!canAdminOperatorKeeper(keeper.ownership, cur)) {
       return
     }
     const targetKeeper = keeper.name
@@ -286,7 +309,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
 
   const handleConfirmDelete = async () => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAdminOperatorKeeper(keeper.ownership, cur)) return
     const targetKeeper = keeper.name
     if (deleteConfirmName.trim() !== targetKeeper) return
     const startEpoch = currentSessionEpoch()
@@ -332,6 +355,11 @@ export function KeeperHeader(props: KeeperHeaderProps) {
           <div class="kp-hero-text">
             <h1 class="kp-hero-name">${keeper.name}</h1>
             <div class="kp-pill-row">
+              ${personOwned && html`
+                <span class="kp-pill" data-tone="info" data-testid="keeper-ownership-badge">
+                  Person Keeper
+                </span>
+              `}
               ${showHealth && html`
                 <span class="kp-pill" data-tone=${failing ? 'bad' : resting || keeper.paused ? 'warn' : 'ok'}>
                   ${failing ? `⚠ ${healthLabel}` : resting ? '⏸ 휴식 중' : keeper.paused ? 'Paused' : healthLabel}
@@ -519,7 +547,7 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                     type="button"
                     class="btn-ghost"
                     disabled=${busyAction !== null}
-                    onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'member')}
+                    onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
                   >
                     Interrupt Turn
                   </button>
@@ -535,32 +563,59 @@ export function KeeperHeader(props: KeeperHeaderProps) {
                 />
               </div>
             `
-          : html`
-              <div class="kp-lifecycle-bar" role="group" aria-label="Keeper 수명주기 제어">
-                ${canInterruptTurn && keeper.active_turn !== null && html`
-                  <button
-                    type="button"
-                    class="btn-ghost"
-                    disabled=${busyAction !== null}
-                    onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'member')}
-                  >
-                    Interrupt Turn
-                  </button>
-                `}
-                ${canInterruptTurn && overflowActionItems.length > 0 && html`
-                  <${PopoverMenu}
-                    align="right"
-                    triggerLabel="⋯"
-                    triggerClassName="btn-ghost"
-                    triggerTestId="keeper-actions-menu"
-                    popoverTestId="keeper-actions-popover"
-                    ariaLabel="Keeper 추가 작업"
-                    items=${overflowActionItems}
-                  />
-                `}
-                <span class="kp-pill" data-testid="keeper-lifecycle-admin-locked">수명주기 제어: 관리자 전용</span>
-              </div>
-            `}
+          : personOwned
+            ? html`
+                <div class="kp-lifecycle-bar" role="group" aria-label="개인 Keeper 긴급 제어">
+                  ${canInterruptTurn && keeper.active_turn !== null && html`
+                    <button
+                      type="button"
+                      class="btn-ghost"
+                      disabled=${busyAction !== null}
+                      onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
+                    >
+                      Interrupt Turn
+                    </button>
+                  `}
+                  ${canEmergencyShutdown && html`
+                    <button
+                      type="button"
+                      class="kp-btn-danger"
+                      data-testid="keeper-emergency-shutdown-btn"
+                      disabled=${busyAction !== null}
+                      onClick=${() => void runLifecycle('Emergency Shutdown', () => shutdownKeeperAction(keeper.name), 'shutdown')}
+                    >
+                      Emergency Shutdown
+                    </button>
+                  `}
+                  <span class="kp-pill" data-testid="keeper-person-privacy-pill">개인 소유 Keeper</span>
+                </div>
+              `
+            : html`
+                <div class="kp-lifecycle-bar" role="group" aria-label="Keeper 수명주기 제어">
+                  ${canInterruptTurn && keeper.active_turn !== null && html`
+                    <button
+                      type="button"
+                      class="btn-ghost"
+                      disabled=${busyAction !== null}
+                      onClick=${() => void runLifecycle('Interrupt Turn', () => interruptKeeperTurnAction(keeper.name), 'chat')}
+                    >
+                      Interrupt Turn
+                    </button>
+                  `}
+                  ${canInterruptTurn && overflowActionItems.length > 0 && html`
+                    <${PopoverMenu}
+                      align="right"
+                      triggerLabel="⋯"
+                      triggerClassName="btn-ghost"
+                      triggerTestId="keeper-actions-menu"
+                      popoverTestId="keeper-actions-popover"
+                      ariaLabel="Keeper 추가 작업"
+                      items=${overflowActionItems}
+                    />
+                  `}
+                  <span class="kp-pill" data-testid="keeper-lifecycle-admin-locked">수명주기 제어: 관리자 전용</span>
+                </div>
+              `}
       </div>
 
       ${statusMessage && html`

@@ -16,18 +16,22 @@ import type uPlot from 'uplot'
 import {
   activeWorkspaceId,
   authSession,
-  canUseSingleUserTokenRead,
   currentSessionEpoch,
   isEpochCurrent,
-  isSingleUserMember,
   sessionEpoch,
 } from '../../core/auth'
 import type { ApiError } from '../../core/transport'
-import { isAdminLockedForSession } from '../../routes/router'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
+import {
+  canAccessKeeperChat,
+  canAccessKeeperPrivateContent,
+  canAdminOperatorKeeper,
+  isPersonKeeper,
+  keeperOwnershipKey,
+} from './keeper-access'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import type { Result } from '../../lib/result'
@@ -62,6 +66,7 @@ import type {
   DebugCompanionTab,
   KeeperMemoryFactsData,
   KeeperMemoryJournalData,
+  KeeperOwnership,
   KeeperToolCallsData,
   RawTraceTurnItem,
 } from './types'
@@ -175,6 +180,7 @@ export interface DebugCompanionFocusTurn {
 
 export interface KeeperDebugCompanionProps {
   readonly keeperName: string
+  readonly ownership?: KeeperOwnership
   readonly onClose: () => void
   readonly onInspect: (payload: WorkspaceInspectPayload) => void
   readonly onMutated?: () => void
@@ -182,7 +188,43 @@ export interface KeeperDebugCompanionProps {
 }
 
 export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
-  const { keeperName } = props
+  const session = authSession.value
+  if (isPersonKeeper(props.ownership) && !canAccessKeeperPrivateContent(props.ownership, session)) {
+    return html`
+      <aside class="kp-companion" aria-label="Debug Companion (⌘.)" data-testid="keeper-debug-owner-only">
+        <div class="kp-companion-head">
+          <strong>Debug · ${props.keeperName}</strong>
+          <button type="button" class="btn-ghost" onClick=${props.onClose}>닫기</button>
+        </div>
+        <div class="kp-companion-body">
+          <div class="kp-empty" role="status">
+            개인 Keeper의 턴 기록·트레이스·프롬프트·메모리는 소유자 전용입니다.
+          </div>
+        </div>
+      </aside>
+    `
+  }
+  if (!props.ownership || props.ownership.kind === 'unknown') {
+    return html`
+      <aside class="kp-companion" aria-label="Debug Companion (⌘.)" data-testid="keeper-debug-ownership-unknown">
+        <div class="kp-companion-head">
+          <strong>Debug · ${props.keeperName}</strong>
+          <button type="button" class="btn-ghost" onClick=${props.onClose}>닫기</button>
+        </div>
+        <div class="kp-companion-body">
+          <div class="kp-empty" role="status">
+            Keeper 소유권을 확인할 수 없어 턴 기록·트레이스·프롬프트·메모리 조회가 차단되었습니다.
+          </div>
+        </div>
+      </aside>
+    `
+  }
+  return html`<${KeeperDebugCompanionView} ...${props} />`
+}
+
+function KeeperDebugCompanionView(props: KeeperDebugCompanionProps) {
+  const { keeperName, ownership } = props
+  const ownershipKey = keeperOwnershipKey(ownership)
   const epoch = sessionEpoch.value
   const [tab, setTab] = useState<DebugCompanionTab>(() => props.focusTurn?.tab ?? 'trace')
 
@@ -290,31 +332,30 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
   }, [keeperName])
 
   const session = authSession.value
-  const isSingleUser = isSingleUserMember(session)
-  const adminLocked = isAdminLockedForSession('admin', session)
-  const canAdminDebug = isSingleUser && !adminLocked
-  const canTokenReadDebug = canUseSingleUserTokenRead(session)
+  const canReadTurns = canAccessKeeperChat(ownership, session)
+  const canAdminDebug = canAccessKeeperPrivateContent(ownership, session)
+  const adminLocked = !canAdminOperatorKeeper(ownership, session)
+  const canTokenReadDebug = canReadTurns
 
   const loadTrace = useCallback(async () => {
     const cur = authSession.peek()
-    if (!isSingleUserMember(cur)) return
-    const allowTokenRead = canUseSingleUserTokenRead(cur)
-    const allowAdmin = !isAdminLockedForSession('admin', cur)
-    if (!allowTokenRead && !allowAdmin) return
+    const allowTurnRead = canAccessKeeperChat(ownership, cur)
+    const allowAdmin = canAccessKeeperPrivateContent(ownership, cur)
+    if (!allowTurnRead && !allowAdmin) return
     const seq = ++traceSeqRef.current
     const startEpoch = currentSessionEpoch()
     setTraceError(null)
-    const trPromise = allowTokenRead ? fetchKeeperTurnRecordsApi(keeperName, 60) : Promise.resolve(null)
+    const trPromise = allowTurnRead ? fetchKeeperTurnRecordsApi(keeperName, 60) : Promise.resolve(null)
     const tcPromise = allowAdmin ? fetchKeeperToolCallsApi(keeperName, 50) : Promise.resolve(null)
     const rtPromise = allowAdmin ? fetchKeeperRawTracesApi(keeperName, 12) : Promise.resolve(null)
     const [tr, tc, rt] = await Promise.all([trPromise, tcPromise, rtPromise])
     if (!mountedRef.current || seq !== traceSeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch)) return
     const errs: string[] = []
-    if (allowTokenRead && tr && canUseSingleUserTokenRead(authSession.peek())) {
+    if (allowTurnRead && tr && canAccessKeeperChat(ownership, authSession.peek())) {
       if (tr.ok) setTurns(tr.value)
       else errs.push(`턴 기록: ${tr.error.message}`)
     }
-    if (allowAdmin && !isAdminLockedForSession('admin', authSession.peek())) {
+    if (allowAdmin && canAccessKeeperPrivateContent(ownership, authSession.peek())) {
       if (tc) {
         if (tc.ok) setToolCalls(tc.value)
         else errs.push(`도구 호출: ${tc.error.message}`)
@@ -325,11 +366,11 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       }
     }
     if (errs.length > 0) setTraceError(errs.join(' · '))
-  }, [keeperName])
+  }, [keeperName, ownershipKey])
 
   const loadTurnArtifacts = useCallback(async (targetTurnRef: string, hasCapture: boolean, artifactSeq: number, startEpoch: number) => {
     const cur = authSession.peek()
-    if (!isSingleUserMember(cur) || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessKeeperPrivateContent(ownership, cur)) return
     setLastPrompt((prev) => (prev?.turnRef === targetTurnRef ? prev : null))
     setProviderInput((prev) => (prev?.turnRef === targetTurnRef ? prev : null))
     const [capRes, piRes] = await Promise.all([
@@ -341,7 +382,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       || artifactSeq !== turnArtifactSeqRef.current
       || activeKeeperRef.current !== keeperName
       || !isEpochCurrent(startEpoch)
-      || isAdminLockedForSession('admin', authSession.peek())
+      || !canAccessKeeperPrivateContent(ownership, authSession.peek())
     ) return
     const errs: string[] = []
     if (capRes === null) {
@@ -363,38 +404,37 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       errs.push(`Provider 입력: ${piRes.error.message}`)
     }
     if (errs.length > 0) setContextError((prev) => (prev ? `${prev} · ${errs.join(' · ')}` : errs.join(' · ')))
-  }, [keeperName])
+  }, [keeperName, ownershipKey])
 
   const loadExactTurn = useCallback(async (turnRef: string) => {
-    if (!canUseSingleUserTokenRead(authSession.peek())) return
+    if (!canAccessKeeperChat(ownership, authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     const seq = ++exactTurnSeqRef.current
     setExactTurn(null)
     const result = await fetchKeeperTurnRecordApi(keeperName, turnRef)
     if (!mountedRef.current || seq !== exactTurnSeqRef.current || activeKeeperRef.current !== keeperName
       || selectedTurnRefRef.current !== turnRef || !isEpochCurrent(startEpoch)
-      || !canUseSingleUserTokenRead(authSession.peek())) return
+      || !canAccessKeeperChat(ownership, authSession.peek())) return
     setExactTurn({ keeperName, turnRef, epoch: startEpoch, result })
-  }, [keeperName])
+  }, [keeperName, ownershipKey])
 
   const loadContext = useCallback(async () => {
     const cur = authSession.peek()
-    if (!isSingleUserMember(cur)) return
-    const allowTokenRead = canUseSingleUserTokenRead(cur)
-    const allowAdmin = !isAdminLockedForSession('admin', cur)
-    if (!allowTokenRead && !allowAdmin) return
+    const allowTurnRead = canAccessKeeperChat(ownership, cur)
+    const allowAdmin = canAccessKeeperPrivateContent(ownership, cur)
+    if (!allowTurnRead && !allowAdmin) return
     const seq = ++contextSeqRef.current
     const startEpoch = currentSessionEpoch()
     setContextError(null)
-    const trPromise = allowTokenRead ? fetchKeeperTurnRecordsApi(keeperName, 60) : Promise.resolve(null)
+    const trPromise = allowTurnRead ? fetchKeeperTurnRecordsApi(keeperName, 60) : Promise.resolve(null)
     const idxPromise = allowAdmin ? fetchKeeperPromptCapturesApi(keeperName, 60) : Promise.resolve(null)
     const cpPromise = allowAdmin ? fetchKeeperCheckpointsApi(keeperName) : Promise.resolve(null)
-    const osPromise = allowTokenRead ? fetchKeeperMemoryOsInternalsApi(keeperName) : Promise.resolve(null)
+    const osPromise = allowTurnRead ? fetchKeeperMemoryOsInternalsApi(keeperName) : Promise.resolve(null)
     const [tr, idx, cp, os] = await Promise.all([trPromise, idxPromise, cpPromise, osPromise])
     if (!mountedRef.current || seq !== contextSeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch)) return
     const errs: string[] = []
     let latestRecordRef: string | null = null
-    if (allowTokenRead && tr && canUseSingleUserTokenRead(authSession.peek())) {
+    if (allowTurnRead && tr && canAccessKeeperChat(ownership, authSession.peek())) {
       if (tr.ok) {
         setTurns(tr.value)
         latestRecordRef = tr.value.entries[0]?.record.turn_ref ?? null
@@ -403,7 +443,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       }
     }
     let capturedEntries: readonly PromptCaptureIndexEntry[] = []
-    if (allowAdmin && idx && !isAdminLockedForSession('admin', authSession.peek())) {
+    if (allowAdmin && idx && canAccessKeeperPrivateContent(ownership, authSession.peek())) {
       if (idx.ok) {
         capturedEntries = idx.value.entries
         setPromptIndex(capturedEntries)
@@ -412,11 +452,11 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
         errs.push(`프롬프트 히스토리: ${idx.error.message}`)
       }
     }
-    if (allowAdmin && cp && !isAdminLockedForSession('admin', authSession.peek())) {
+    if (allowAdmin && cp && canAccessKeeperPrivateContent(ownership, authSession.peek())) {
       if (cp.ok) setCheckpoints(cp.value)
       else errs.push(`체크포인트: ${cp.error.message}`)
     }
-    if (allowTokenRead && os && canUseSingleUserTokenRead(authSession.peek())) {
+    if (allowTurnRead && os && canAccessKeeperChat(ownership, authSession.peek())) {
       if (os.ok) setCompactionEpochs(os.value.compaction.epoch_count)
       else errs.push(`Memory OS: ${os.error.message}`)
     }
@@ -424,11 +464,11 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
     // The recent window may have advanced since Chat drew the selected turn's badge.
     const requestedRef = selectedTurnRefRef.current
-    if (requestedRef !== null && allowTokenRead
+    if (requestedRef !== null && allowTurnRead
       && !(tr?.ok && tr.value.entries.some(({ record }) => record.turn_ref === requestedRef))) {
       void loadExactTurn(requestedRef)
     }
-    if (allowAdmin && !isAdminLockedForSession('admin', authSession.peek())) {
+    if (allowAdmin && canAccessKeeperPrivateContent(ownership, authSession.peek())) {
       const capturedRefs = new Set(capturedEntries.map((e) => e.turn_ref))
       const targetTurnRef = requestedRef ?? capturedEntries[0]?.turn_ref ?? latestRecordRef
       const artifactSeq = ++turnArtifactSeqRef.current
@@ -443,7 +483,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       setLastPrompt(null)
       setProviderInput(null)
     }
-  }, [keeperName, loadExactTurn, loadTurnArtifacts])
+  }, [keeperName, ownershipKey, loadExactTurn, loadTurnArtifacts])
 
   const handleSelectTurn = useCallback((turnRef: string) => {
     selectedTurnRefRef.current = turnRef
@@ -485,7 +525,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
   const loadMemory = useCallback(async () => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessKeeperPrivateContent(ownership, cur)) return
     const seq = ++memorySeqRef.current
     const startEpoch = currentSessionEpoch()
     setMemError(null)
@@ -493,17 +533,17 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       fetchKeeperMemoryFactsApi(keeperName),
       fetchKeeperMemoryJournalApi(keeperName, 20),
     ])
-    if (!mountedRef.current || seq !== memorySeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch) || isAdminLockedForSession('admin', authSession.peek())) return
+    if (!mountedRef.current || seq !== memorySeqRef.current || activeKeeperRef.current !== keeperName || !isEpochCurrent(startEpoch) || !canAccessKeeperPrivateContent(ownership, authSession.peek())) return
     const errs: string[] = []
     if (mf.ok) setMemFacts(mf.value)
     else errs.push(`Memory Facts: ${mf.error.message}`)
     if (mj.ok) setMemJournal(mj.value)
     else errs.push(`Memory Journal: ${mj.error.message}`)
     if (errs.length > 0) setMemError(errs.join(' · '))
-  }, [keeperName])
+  }, [keeperName, ownershipKey])
 
   const loadConfigSchema = useCallback(async () => {
-    if (isAdminLockedForSession('admin', authSession.peek())) return
+    if (!canAdminOperatorKeeper(ownership, authSession.peek())) return
     const seq = ++cfgSeqRef.current
     const startEpoch = currentSessionEpoch()
     setCfgError(null)
@@ -513,7 +553,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       || seq !== cfgSeqRef.current
       || activeKeeperRef.current !== keeperName
       || !isEpochCurrent(startEpoch)
-      || isAdminLockedForSession('admin', authSession.peek())
+      || !canAdminOperatorKeeper(ownership, authSession.peek())
     ) return
     if (!res.ok) {
       setCfgError(res.error.message)
@@ -530,7 +570,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
           : String(firstWritable.current_value ?? ''),
       )
     }
-  }, [keeperName])
+  }, [keeperName, ownershipKey])
 
   useEffect(() => {
     if (!canTokenReadDebug && !canAdminDebug) {
@@ -564,11 +604,11 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
     }
     if (tab !== 'trace') traceSeqRef.current += 1
     if (tab !== 'context') contextSeqRef.current += 1
-    if (!isSingleUser) return
+    if (!canTokenReadDebug && !canAdminDebug) return
     if (tab === 'trace' && (canTokenReadDebug || canAdminDebug)) void loadTrace()
     else if (tab === 'context' && (canTokenReadDebug || canAdminDebug)) void loadContext()
     else if (tab === 'memory' && canAdminDebug) void loadMemory()
-  }, [tab, isSingleUser, canTokenReadDebug, canAdminDebug, loadTrace, loadContext, loadMemory])
+  }, [tab, canTokenReadDebug, canAdminDebug, loadTrace, loadContext, loadMemory])
 
   useEffect(() => {
     if (adminLocked) {
@@ -633,7 +673,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
   const handleOpenRawTrace = async (file: string) => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessKeeperPrivateContent(ownership, cur)) return
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     setTraceError(null)
@@ -656,7 +696,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
   const handleClearHistory = async () => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessKeeperPrivateContent(ownership, cur)) return
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     setContextStatus('대화 컨텍스트 초기화 중…')
@@ -675,7 +715,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
   const handleResetKeeper = async () => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessKeeperPrivateContent(ownership, cur)) return
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     setContextStatus('Keeper 리셋 중…')
@@ -694,7 +734,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
   const handleMemoryAct = async () => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessKeeperPrivateContent(ownership, cur)) return
     const targetKeeper = keeperName
     const startEpoch = currentSessionEpoch()
     setMemActStatus(null)
@@ -792,7 +832,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                 : html`<button type="button" class="btn-ghost" disabled>새로고침</button>`}
             </div>
             ${!canTokenReadDebug
-              ? html`<div class="kp-empty" data-testid="companion-turn-records-token-locked" role="status">턴 기록 조회는 운영자 토큰 인증 세션에서만 제공됩니다.</div>`
+              ? html`<div class="kp-empty" data-testid="companion-turn-records-locked" role="status">턴 기록 조회는 워크스페이스 멤버 로그인 세션 전용입니다.</div>`
               : turnRecords.length === 0
                 ? html`<div class="kp-empty">턴 기록 없음</div>`
                 : turnRecords.slice(0, 14).map((r) => {
@@ -860,6 +900,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                           <${KeeperToolCallInspector}
                             key=${`${keeperName}:${tc.execution_id ?? `${tc.ts}-${tc.tool}`}`}
                             keeperName=${keeperName}
+                            ownership=${ownership}
                             entry=${tc}
                           />
                         `,
@@ -908,8 +949,8 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                   <div class="kp-card-head">
                     <h3>60-Turn Context Fill & Prompt Cache</h3>
                   </div>
-                  <div class="kp-empty" data-testid="companion-context-token-locked" role="status">
-                    컨텍스트 채움 추이와 프롬프트 캐시 조회는 운영자 토큰 인증 세션에서만 제공됩니다.
+                  <div class="kp-empty" data-testid="companion-context-locked" role="status">
+                    컨텍스트 채움 추이와 프롬프트 캐시 조회는 워크스페이스 멤버 로그인 세션 전용입니다.
                   </div>
                 </div>
               `

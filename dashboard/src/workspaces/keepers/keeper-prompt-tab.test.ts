@@ -4,6 +4,7 @@ import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperPromptTab, KeeperPromptView } from './keeper-prompt-tab'
 import { PROMPT_CAPTURE_INDEX_SCHEMA, PROMPT_CAPTURE_SCHEMA, PROMPT_DIFF_SCHEMA } from './prompt-capture-wire'
 
@@ -370,13 +371,7 @@ describe('Keeper → Prompt Time-Machine', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resourceCache.clearAll()
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -390,7 +385,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     vi.restoreAllMocks()
   })
 
-  const mount = () => render(html`<${KeeperPromptTab} keeperName="albini" />`, container)
+  const mount = () => render(html`<${KeeperPromptTab} keeperName="albini" ownership=${{ kind: 'operator' }} />`, container)
   const click = (selector: string) => {
     const el = container.querySelector<HTMLElement>(selector)
     expect(el).not.toBeNull()
@@ -484,15 +479,7 @@ describe('Keeper → Prompt Time-Machine', () => {
   })
 
   it('sends zero requests for a session without the admin permission', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-      role: 'player',
-      canTokenAdmin: false,
-    }
+    authSession.value = makePlayerSession()
     const server = serve()
     mount()
     await flushUi()
@@ -867,7 +854,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     }) as typeof fetch
 
     // Mount KeeperPromptView directly without changing key to verify internal defensive reset
-    render(html`<${KeeperPromptView} keeperName="albini" />`, container)
+    render(html`<${KeeperPromptView} keeperName="albini" ownership=${{ kind: 'operator' }} />`, container)
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(60))
 
     click('[data-view="diff"]')
@@ -876,7 +863,7 @@ describe('Keeper → Prompt Time-Machine', () => {
     expect(reads).toContain('/api/v1/keepers/albini/turn-records?limit=180')
 
     // Switch keeperName on the same mounted KeeperPromptView instance
-    render(html`<${KeeperPromptView} keeperName="sangsu" />`, container)
+    render(html`<${KeeperPromptView} keeperName="sangsu" ownership=${{ kind: 'operator' }} />`, container)
     await vi.waitFor(() => expect(reads).toContain('/api/v1/keepers/sangsu/prompt-captures?limit=60'))
     await vi.waitFor(() => expect(reads).toContain('/api/v1/keepers/sangsu/turn-records?limit=60'))
     await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(2))
@@ -924,7 +911,7 @@ describe('Keeper → Prompt Time-Machine', () => {
       turnRecords: () => jsonResponse(canonicalTurnRecords(rows)),
     })
 
-    render(html`<${KeeperPromptTab} keeperName="albini" />`, container)
+    render(html`<${KeeperPromptTab} keeperName="albini" ownership=${{ kind: 'operator' }} />`, container)
     await vi.waitFor(() => {
       const badges = [...container.querySelectorAll('[data-testid="keeper-prompt-turn-cache-hit"]')]
       expect(badges).toHaveLength(2)

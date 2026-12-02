@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { html } from 'htm/preact'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { runFinished, runStarted } from '../../test-support/keeper-run-frames'
 import type { AttachmentRef } from '../../api/attachments'
-import { currentSessionEpoch, verifyAndApplySingleUserToken } from '../../core/auth'
+import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { dedupeHistoryToolRows, groupTranscriptEntries, parseChatMessageBlocks, shouldRenderChatEntry, DEFAULT_CHAT_BLOCK_PREFS } from './chat-blocks'
 import { KeeperChatTab } from './keeper-chat-tab'
-import * as keepersApi from './keepers-api'
 import {
   buildChatStreamRequestBody,
   decodeHistoryRow,
@@ -74,6 +74,7 @@ const ATT_GEN: AttachmentRef = {
 function makeKeeper(): KeeperRosterItem {
   return {
     name: 'vision-keeper',
+    ownership: { kind: 'operator' },
     status: 'online',
     phase: 'idle',
     health: 'healthy',
@@ -98,8 +99,14 @@ function makeKeeper(): KeeperRosterItem {
   }
 }
 
+beforeEach(() => {
+  resetAuthStateForTests()
+  authSession.value = makeSignedInSession({ role: 'admin', accountId: 'admin-1' })
+})
+
 afterEach(() => {
   cleanup()
+  resetAuthStateForTests()
   vi.unstubAllGlobals()
 })
 
@@ -352,63 +359,31 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
     expect(view.container.querySelector(`[data-attachment-id="${ATT_GEN.attachment_id}"]`)).not.toBeNull()
   })
 
-  it('blocks attachments and chat actions during local token verification', async () => {
+  it('blocks attachments and chat actions for Player and non-owner Person Keeper sessions', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
     const fetchMock = vi.fn<typeof fetch>(async () =>
       new Response(JSON.stringify({ rows: [] }), { headers: { 'Content-Type': 'application/json' } }),
     )
     vi.stubGlobal('fetch', fetchMock)
-    const view = render(html`<${KeeperChatTab} keeper=${makeKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
-    let finishVerification!: (response: Response) => void
-    const health = new Promise<Response>((resolve) => { finishVerification = resolve })
-    const text = view.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
-    fireEvent.input(text, { target: { value: '첨부와 함께 전송할 메시지' } })
-    let finishControlLookup!: (token: string) => void
-    const controlLookup = new Promise<string>((resolve) => { finishControlLookup = resolve })
-    const fetchControl = vi.spyOn(keepersApi, 'fetchKeeperControlToken')
-      .mockImplementationOnce(async () => ({ ok: true, value: await controlLookup }))
-    fireEvent.keyDown(text, { key: 'Enter', metaKey: true })
-    expect(fetchControl).toHaveBeenCalledOnce()
-    const verification = verifyAndApplySingleUserToken('candidate-token', { fetchImpl: () => health })
-    const picker = view.getByTestId('attachment-file-input') as HTMLInputElement
-    const queue = view.getByRole('button', { name: 'Queue ↵' }) as HTMLButtonElement
-    const steer = view.getByRole('button', { name: 'Steer ⌘↵' }) as HTMLButtonElement
-    try {
-      await waitFor(() => {
-        expect([text.disabled, picker.disabled, queue.disabled, steer.disabled]).toEqual([true, true, true, true])
-      })
-      const composerZone = view.getByTestId('attachment-composer')
-      const pendingFile = new File([PNG_BYTES], 'pending.png', { type: 'image/png' })
-      const dragTransfer: { types: string[]; dropEffect: string } = { types: ['Files'], dropEffect: 'copy' }
-      const dragOverEv = new Event('dragover', { bubbles: true, cancelable: true })
-      Object.defineProperty(dragOverEv, 'dataTransfer', { value: dragTransfer, configurable: true })
-      composerZone.dispatchEvent(dragOverEv)
-      expect(dragOverEv.defaultPrevented).toBe(true)
-      expect(dragTransfer.dropEffect).toBe('none')
-      expect(composerZone.getAttribute('data-drag-over')).toBe('false')
 
-      const dropEv = new Event('drop', { bubbles: true, cancelable: true })
-      Object.defineProperty(dropEv, 'dataTransfer', {
-        value: { types: ['Files'], items: [{ kind: 'file', getAsFile: () => pendingFile }], files: [pendingFile] },
-        configurable: true,
-      })
-      composerZone.dispatchEvent(dropEv)
-      expect(dropEv.defaultPrevented).toBe(true)
+    // D2: Player cannot access Keeper chat or upload attachments
+    authSession.value = makePlayerSession()
+    const playerView = render(html`<${KeeperChatTab} keeper=${makeKeeper()} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    expect(playerView.queryByTestId('attachment-composer')).toBeNull()
+    expect(playerView.queryByTestId('keeper-chat-access-denied')).not.toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
+    playerView.unmount()
 
-      fireEvent.change(picker, { target: { files: [pendingFile] } })
-      fireEvent.keyDown(text, { key: 'Enter' })
-      await act(async () => { finishControlLookup('old-session-control-token') })
-      expect(view.queryByTestId('attachment-chip')).toBeNull()
-      expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
-    } finally {
-      finishVerification(new Response(null, { status: 503 }))
-      await verification
-      fetchControl.mockRestore()
+    // D4: Admin inspecting another user's Person Keeper is denied private chat & uploads
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: 'admin-1' })
+    const otherPersonKeeper: KeeperRosterItem = {
+      ...makeKeeper(),
+      ownership: { kind: 'person', ownerAccountId: 'alice-1' },
     }
-    await waitFor(() => {
-      expect([text.disabled, picker.disabled, queue.disabled, steer.disabled]).toEqual([false, false, false, false])
-      expect(text.value).toBe('첨부와 함께 전송할 메시지')
-    })
+    const adminOnPersonView = render(html`<${KeeperChatTab} keeper=${otherPersonKeeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    expect(adminOnPersonView.queryByTestId('attachment-composer')).toBeNull()
+    expect(adminOnPersonView.queryByTestId('keeper-chat-owner-only')).not.toBeNull()
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('blocks KeeperChatTab submit when a draft attachment failed to upload and preserves the failed chip', async () => {

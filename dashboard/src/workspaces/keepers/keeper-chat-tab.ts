@@ -43,15 +43,20 @@ import {
 } from '../../api/attachments'
 import {
   authSession,
-  canUseSingleUserTokenAdmin,
-  canUseSingleUserTokenRead,
+  canAccessAdmin,
   currentSessionEpoch,
   isEpochCurrent,
-  localTokenVerificationPending,
   sessionEpoch,
 } from '../../core/auth'
 import { formatObserved, resourceCache } from '../../core/resource-cache'
 import type { TurnRecordsResponse } from '../../api/dashboard-turn-records'
+import {
+  canAccessKeeperChat,
+  canAccessKeeperPrivateContent,
+  canAdminOperatorKeeper,
+  isPersonKeeper,
+  keeperOwnershipKey,
+} from './keeper-access'
 import {
   formatTurnCacheHitChipLabel,
   formatTurnCacheHitTooltip,
@@ -493,7 +498,31 @@ function setBoundedToolResultCache(
 }
 
 export function KeeperChatTab(props: KeeperChatTabProps) {
+  const session = authSession.value
+  if (!canAccessKeeperChat(props.keeper.ownership, session)) {
+    const person = isPersonKeeper(props.keeper.ownership)
+    const unknownOwnership = !props.keeper.ownership || props.keeper.ownership.kind === 'unknown'
+    return html`
+      <div class="kp-scroll-pane" data-keeper-tab="chat">
+        <div class="kp-card" data-testid=${person ? 'keeper-chat-owner-only' : 'keeper-chat-access-denied'} role="status">
+          <h3>Chat · ${props.keeper.name}</h3>
+          <p class="kp-roster-sub">
+            ${person
+              ? '개인 Keeper의 대화·이력·승인·질문은 소유자 전용입니다.'
+              : unknownOwnership
+                ? 'Keeper 소유권을 확인할 수 없어 대화 접근이 차단되었습니다.'
+                : '워크스페이스 구성원(Admin/Worker)만 Keeper 대화에 접근할 수 있습니다.'}
+          </p>
+        </div>
+      </div>
+    `
+  }
+  return html`<${KeeperChatView} ...${props} />`
+}
+
+function KeeperChatView(props: KeeperChatTabProps) {
   const { keeper } = props
+  const ownershipKey = keeperOwnershipKey(keeper.ownership)
   const [messagesState, setMessagesState] = useState<KeeperMessagesState>(() => ({
     keeperName: keeper.name,
     entries: [],
@@ -535,8 +564,10 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     setQueueMutating(false)
     setQueueMutationError(null)
   }, [keeper.name, discordEpoch])
-  const canAdminLocalChat = canUseSingleUserTokenAdmin(discordSession)
-  const canTokenReadChat = canUseSingleUserTokenRead(discordSession)
+  const canReadPrivateContent = canAccessKeeperPrivateContent(keeper.ownership, discordSession)
+  const canRunQueuedNext = canAdminOperatorKeeper(keeper.ownership, discordSession)
+  const canTranscribeVoice = canAccessAdmin(discordSession)
+  const canTokenReadChat = canAccessKeeperChat(keeper.ownership, discordSession)
   const turnRecordsCacheKey = keeperTurnRecordsCacheKey(keeper.name, 60)
   const turnRecordsObs = resourceCache.observe<TurnRecordsResponse>(turnRecordsCacheKey).value
   const knownTurnRefs = useMemo<ReadonlySet<string>>(() => {
@@ -601,10 +632,10 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   }, [canTokenReadChat, keeper.name, discordEpoch, turnRecordsCacheKey, needsTurnCacheFetch, latestCompletedTurnRef, turnCacheRetryGen])
   const [discordAuthority, setDiscordAuthority] = useState<(DiscordReplyAuthority & { epoch: number }) | null>(null)
   const hasDiscordReplySource = scopedMessages.some(msg => msg.discordReplyOrigin)
-  const hasBearer = discordSession.kind === 'single_user_local' && canAdminLocalChat && discordSession.tokenPresent
-  const discordOperator = hasBearer && discordAuthority?.epoch === discordEpoch ? discordAuthority : null
+  const canDiscordReply = canAdminOperatorKeeper(keeper.ownership, discordSession) && 'accountId' in discordSession
+  const discordOperator = canDiscordReply && discordAuthority?.epoch === discordEpoch ? discordAuthority : null
   useEffect(() => {
-    if (!hasBearer || !hasDiscordReplySource) return
+    if (!canDiscordReply || !hasDiscordReplySource) return
     let live = true
     void readDiscordOperator().then(authority => {
       if (authority && live && isEpochCurrent(discordEpoch)) {
@@ -612,8 +643,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       }
     })
     return () => { live = false }
-  }, [discordEpoch, hasBearer, hasDiscordReplySource])
-  const composerAuthPending = localTokenVerificationPending.value
+  }, [discordEpoch, canDiscordReply, hasDiscordReplySource])
   const [composerAttachments, setComposerAttachmentsState] = useState<readonly ComposerAttachmentItem[]>([])
   const composerAttachmentsRef = useRef<readonly ComposerAttachmentItem[]>([])
   const setComposerAttachments = useCallback(
@@ -634,7 +664,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   useEffect(() => () => revokeComposerPreviews(composerAttachmentsRef.current), [])
   const [sending, setSending] = useState(false)
   const [followUpSubmitting, setFollowUpSubmitting] = useState(false)
-  const composerSubmitDisabled = composerAuthPending || followUpSubmitting
+  const composerSubmitDisabled = followUpSubmitting
     || hasUploadingAttachments(composerAttachments) || hasFailedAttachments(composerAttachments)
   const [voiceBusy, setVoiceBusy] = useState(false)
   const [controlToken, setControlToken] = useState<string | null>(keeper.chat_control_token)
@@ -960,15 +990,15 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   }, [abortAllToolFetches, invalidateEarlierReads, resetToolResultCache, resetExpandUiState])
 
   useEffect(() => {
-    if (!canAdminLocalChat) {
+    if (!canReadPrivateContent) {
       abortAllToolFetches()
       requestedExecIdsRef.current.clear()
       resetToolResultCache()
     }
-  }, [canAdminLocalChat, abortAllToolFetches, resetToolResultCache])
+  }, [canReadPrivateContent, abortAllToolFetches, resetToolResultCache])
 
   const requestToolResult = useCallback(async (executionId: string, force = false) => {
-    if (!canUseSingleUserTokenAdmin(authSession.peek())) return
+    if (!canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())) return
     const trimmed = executionId.trim()
     if (!trimmed) return
     if (!force && (requestedExecIdsRef.current.has(trimmed) || toolFetchControllersRef.current.has(trimmed))) {
@@ -990,7 +1020,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         !mountedRef.current
         || activeKeeperRef.current !== targetKeeper
         || !isEpochCurrent(startEpoch)
-        || !canUseSingleUserTokenAdmin(authSession.peek())
+        || !canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())
         || toolFetchControllersRef.current.get(trimmed) !== ctrl
         || ctrl.signal.aborted
       ) {
@@ -1015,10 +1045,10 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         toolFetchControllersRef.current.delete(trimmed)
       }
     }
-  }, [keeper.name, updateToolResultCache])
+  }, [keeper.name, ownershipKey, updateToolResultCache])
 
   const loadMoreToolResult = useCallback(async (executionId: string, maxPages: number) => {
-    if (!canUseSingleUserTokenAdmin(authSession.peek())) return
+    if (!canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())) return
     const trimmed = executionId.trim()
     if (!trimmed) return
     if (toolFetchControllersRef.current.has(trimmed)) return
@@ -1032,7 +1062,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       mountedRef.current
       && activeKeeperRef.current === targetKeeper
       && isEpochCurrent(startEpoch)
-      && canUseSingleUserTokenAdmin(authSession.peek())
+      && canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())
       && toolFetchControllersRef.current.get(trimmed) === ctrl
       && !ctrl.signal.aborted
     try {
@@ -1052,7 +1082,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         toolFetchControllersRef.current.delete(trimmed)
       }
     }
-  }, [keeper.name, updateToolResultCache])
+  }, [keeper.name, ownershipKey, updateToolResultCache])
 
   useEffect(() => {
     setControlToken(keeper.chat_control_token)
@@ -1479,7 +1509,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           toolCalls: snapshotTools,
         }), 'Streaming')
         if (
-          canUseSingleUserTokenAdmin(authSession.peek())
+          canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())
           && blockPrefsRef.current.tools !== 'hidden'
           && isCardOpen
           && !matchedBlock?.result
@@ -1833,7 +1863,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             && sendingOperationRef.current?.operationId !== id)
           await Promise.all(submissions.map(async ([operationId, candidate]) => {
             const recovered = await recoverCutReplyFromJournal(keeper.name, operationId, {
-              signal, statusFirst: true,
+              signal, statusFirst: true, ownership: keeper.ownership,
             })
             if (!current() || pendingStreamSubmissions.get(operationId) !== candidate) return
             if (!recovered.ok && (recovered.error.kind === 'epoch_stale' || recovered.error.kind === 'aborted')) {
@@ -2348,7 +2378,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       if (!pendingSubmission.inFlight) refreshChatRef.current('delivery')
       return
     }
-    if (!canUseSingleUserTokenAdmin(authSession.peek())) {
+    if (!canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())) {
       updateAssistantEntry(assistantId, (m) => ({
         ...m,
         cutStream: false,
@@ -2366,7 +2396,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       ...m,
       deliveryState: 'Confirming_delivery',
     }))
-    const recovered = await recoverCutReplyFromJournal(targetKeeper, operationId)
+    const recovered = await recoverCutReplyFromJournal(targetKeeper, operationId, { ownership: keeper.ownership })
     if (!stillActive()) return
     if (recovered.ok) {
       const { state, text, executionId, failureDetail } = recovered.value
@@ -2445,14 +2475,14 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         if (outcome.error !== 'aborted' && outcome.error !== 'session_epoch_changed') {
           setBtw((cur) => (cur.status === 'error' ? cur : { ...cur, status: 'error', error: outcome.error }))
         }
-      } else if (!canUseSingleUserTokenAdmin(authSession.peek())) {
+      } else if (!canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())) {
         setBtw((cur) => ({
           ...cur,
           status: 'error',
           error: '작업이 끝나기 전에 스트림 연결이 끊어졌어요.',
         }))
       } else {
-        const rec = await recoverCutReplyFromJournal(targetKeeper, operationId)
+        const rec = await recoverCutReplyFromJournal(targetKeeper, operationId, { ownership: keeper.ownership })
         if (!isStillActive()) return
         if (rec.ok) {
           setBtw((cur) => ({
@@ -2475,7 +2505,6 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   }
 
   const submitMessage = async (intent: 'queue' | 'steer') => {
-    if (localTokenVerificationPending.peek()) return
     if (followUpSubmittingRef.current) return
     if (hasUploadingAttachments(composerAttachmentsRef.current)) {
       setHistoryError('첨부 파일 업로드가 완료된 뒤 전송하세요.')
@@ -2544,7 +2573,6 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     let steerToken: string | null = null
     if (intent === 'steer') {
       const control = controlToken === null ? await fetchKeeperControlToken(targetKeeper) : ok(controlToken)
-      if (localTokenVerificationPending.peek()) return
       if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) {
         return
       }
@@ -2843,7 +2871,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
 
   const handleVoiceFile = async (e: Event) => {
     const input = e.currentTarget as HTMLInputElement
-    if (localTokenVerificationPending.peek() || !canUseSingleUserTokenAdmin(authSession.peek())) {
+    if (!canAccessAdmin(authSession.peek())) {
       input.value = ''
       return
     }
@@ -2853,7 +2881,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     setVoiceBusy(true)
     try {
       const buf = await file.arrayBuffer()
-      if (localTokenVerificationPending.peek() || !isEpochCurrent(startEpoch)) return
+      if (!isEpochCurrent(startEpoch)) return
       const res = await transcribeVoiceAudio(buf, file.type || 'audio/webm')
       if (isEpochCurrent(startEpoch) && res.ok && res.value.trim()) {
         setDraft((cur) => (cur.trim() ? `${cur.trim()} ${res.value.trim()}` : res.value.trim()))
@@ -2954,14 +2982,14 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
   const autoHydrateKey = autoHydrateTargets.join('\0')
 
   useEffect(() => {
-    if (!canAdminLocalChat || !autoHydrateKey) return
+    if (!canReadPrivateContent || !autoHydrateKey) return
     const targets = autoHydrateKey.split('\0').filter(Boolean)
     for (const eid of targets) {
       if (!toolResultCacheRef.current[eid] && !requestedExecIdsRef.current.has(eid)) {
         void requestToolResult(eid)
       }
     }
-  }, [canAdminLocalChat, autoHydrateKey, keeper.name, blockPrefs.tools, requestToolResult])
+  }, [canReadPrivateContent, autoHydrateKey, keeper.name, blockPrefs.tools, requestToolResult])
 
   const matchedPreview = previewForObservedTurn(turnPreviews, activeTurn, snapshot?.updatedAt, snapshot?.retiredOwners)
   const effectivePreview = matchedPreview?.preview ?? activeTurn?.preview ?? null
@@ -3064,7 +3092,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     const sourcePayload = !isFolded && !isTreeView && markdown === null ? decodeSourcePayload(text) : null
     const sourceView = sourcePayload !== null && rawSourcePreKeys[preKey] !== true ? sourcePayload : null
     const showPager = Boolean(
-      canAdminLocalChat
+      canReadPrivateContent
       && executionId
       && cachedRes?.status === 'loaded'
       && !cachedRes.eof
@@ -3198,7 +3226,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           </div>
         </div>
       `}
-      ${canAdminLocalChat && executionId && cachedRes?.status === 'loaded' && cachedRes.loadMoreError && html`
+      ${canReadPrivateContent && executionId && cachedRes?.status === 'loaded' && cachedRes.loadMoreError && html`
         <div class="kp-tool-result-error" role="alert" data-testid="tool-result-load-more-error">
           <span>${cachedRes.loadMoreError}</span>
           <div class="kp-block-subactions">
@@ -3252,7 +3280,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     ${!displayResult && cachedRes?.status === 'pending' && html`
       <div class="kp-block-status">
         도구 실행 중 — 결과 준비 대기 중…
-        ${canAdminLocalChat && tb.executionId && html`
+        ${canReadPrivateContent && tb.executionId && html`
           ${' '}
           <button
             type="button"
@@ -3270,7 +3298,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     ${!displayResult && cachedRes?.status === 'error' && html`
       <div class="kp-block-status">
         결과 조회 실패 (${cachedRes.detail ?? 'error'})
-        ${canAdminLocalChat && tb.executionId && html`
+        ${canReadPrivateContent && tb.executionId && html`
           ${' '}
           <button
             type="button"
@@ -3282,7 +3310,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         `}
       </div>
     `}
-    ${!displayResult && !cachedRes && tb.executionId && (canAdminLocalChat
+    ${!displayResult && !cachedRes && tb.executionId && (canReadPrivateContent
       ? html`
           <div class="kp-block-status">
             <button
@@ -3296,7 +3324,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         `
       : html`
           <div class="kp-block-status" data-testid="chat-tool-result-admin-locked" role="status">
-            도구 실행 상세 결과 조회는 토큰 인증 관리자 전용입니다.
+            도구 실행 상세 결과 조회는 관리자 전용입니다.
           </div>
         `)}
     ${!hasInlineSummary && !displayArgs && !displayResult && !cachedRes && !tb.executionId && html`
@@ -3343,7 +3371,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       setCardExpanded(cardKey, el.open, tb.executionId)
       if (
         el.open
-        && canUseSingleUserTokenAdmin(authSession.peek())
+        && canAccessKeeperPrivateContent(keeper.ownership, authSession.peek())
         && tb.executionId
         && !displayResult
         && (!cachedRes || cachedRes.status === 'pending' || cachedRes.status === 'error')
@@ -3781,7 +3809,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
                                 Discord 답장
                               </button>
                             `}
-                            ${canAdminLocalChat && msg.cutStream && msg.operationId && html`
+                            ${canReadPrivateContent && msg.cutStream && msg.operationId && html`
                               <button
                                 type="button"
                                 class="btn-ghost"
@@ -4002,7 +4030,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             mutating=${queueMutating}
             errorMessage=${queue?.kind === 'error' ? queue.message : undefined}
             mutationError=${queueMutationError}
-            canAdminLocalChat=${canAdminLocalChat}
+            canAdminLocalChat=${canRunQueuedNext}
             onRefresh=${() => {
               setQueueMutationError(null)
               retryQueueRef.current()
@@ -4074,7 +4102,6 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           className="kp-composer"
           items=${composerAttachments}
           onChange=${setComposerAttachments}
-          disabled=${composerAuthPending}
           showTrigger=${false}
           pickerRef=${openAttachmentPickerRef}
           onError=${(message: string) => setHistoryError(message)}
@@ -4109,14 +4136,12 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             </div>
           `}
 
-          ${composerAuthPending && html`<span role="status">토큰 확인 중…</span>`}
           <textarea
             ref=${composerRef}
             class="kp-textarea"
             rows=${3}
             placeholder=${`${keeper.name}에게 메시지 전송 (Enter: Queue · ⌘↵: Steer · 이미지 붙여넣기/드롭 · /btw <질문>)`}
             aria-label="Keeper 채팅 입력"
-            disabled=${composerAuthPending}
             value=${draft}
             onInput=${(e: Event) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
             onKeyDown=${handleComposerKeyDown}
@@ -4126,7 +4151,6 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             ref=${voiceInputRef}
             type="file"
             accept="audio/*"
-            disabled=${composerAuthPending}
             class="kp-hidden-input"
             onChange=${(e: Event) => void handleVoiceFile(e)}
           />
@@ -4153,16 +4177,15 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               <button
                 type="button"
                 class="btn-ghost"
-                disabled=${composerAuthPending}
                 onClick=${() => openAttachmentPickerRef.current?.()}
               >
                 첨부
               </button>
-              ${canAdminLocalChat && html`
+              ${canTranscribeVoice && html`
                 <button
                   type="button"
                   class="btn-ghost"
-                  disabled=${composerAuthPending || voiceBusy}
+                  disabled=${voiceBusy}
                   onClick=${() => voiceInputRef.current?.click()}
                 >
                   ${voiceBusy ? 'STT 인식 중…' : '음성 STT'}
@@ -4223,6 +4246,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           `}>
             <${LazyKeeperDebugCompanion}
               keeperName=${keeper.name}
+              ownership=${keeper.ownership}
               focusTurn=${companionFocusTurn}
               onClose=${closeCompanion}
               onInspect=${props.onInspect}

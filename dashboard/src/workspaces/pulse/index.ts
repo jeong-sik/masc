@@ -31,8 +31,7 @@ import {
   timeWindow,
   type TimeWindow,
 } from '../../core/time-window'
-import { authSession, currentSessionEpoch, sessionEpoch } from '../../core/auth'
-import { isPathHiddenForSession } from '../../routes/router'
+import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -366,25 +365,13 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
   }
   const attentionUnchecked: string[] = []
   if (bundle.approvals.kind === 'absent' || bundle.approvals.kind === 'unreported') {
-    attentionUnchecked.push(
-      bundle.approvals.kind === 'absent' && bundle.approvals.reason === 'multi_account_unbridged'
-        ? '도구 승인 (멀티 계정 미지원)'
-        : '도구 승인 (미확인)',
-    )
+    attentionUnchecked.push('도구 승인 (미확인)')
   }
   if (bundle.asks.kind === 'absent' || bundle.asks.kind === 'unreported') {
-    attentionUnchecked.push(
-      bundle.asks.kind === 'absent' && bundle.asks.reason === 'multi_account_unbridged'
-        ? 'Keeper 질문 (멀티 계정 미지원)'
-        : 'Keeper 질문 (미확인)',
-    )
+    attentionUnchecked.push('Keeper 질문 (미확인)')
   }
   if (bundle.keepers.kind === 'absent' || bundle.keepers.kind === 'unreported') {
-    attentionUnchecked.push(
-      bundle.keepers.kind === 'absent' && bundle.keepers.reason === 'multi_account_unbridged'
-        ? 'Keeper 상태 (멀티 계정 미지원)'
-        : 'Keeper 상태 (미확인)',
-    )
+    attentionUnchecked.push('Keeper 상태 (미확인)')
   }
   const attentionLoading =
     bundle.approvals.kind === 'loading' || bundle.asks.kind === 'loading' || bundle.keepers.kind === 'loading'
@@ -554,13 +541,11 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               ? html`<div class="pulse-empty">플릿 상태 불러오는 중…</div>`
               : bundle.keepers.kind === 'failed'
                 ? html`<div class="ap-error" role="alert">플릿 조회 실패: ${bundle.keepers.error.message}</div>`
-                : bundle.keepers.kind === 'absent' && bundle.keepers.reason === 'multi_account_unbridged'
-                  ? html`<div class="pulse-empty" data-testid="pulse-fleet-multi-account-unbridged" role="status">멀티 계정 모드에서는 로컬 Keeper 플릿을 조회하지 않습니다.</div>`
-                  : bundle.keepers.kind === 'absent' || bundle.keepers.kind === 'unreported'
-                    ? html`<div class="pulse-empty">${formatObserved(bundle.keepers)}</div>`
-                    : fleetGroups.length === 0
-                      ? html`<div class="pulse-empty">등록된 Keeper 없음</div>`
-                      : html`
+                : bundle.keepers.kind === 'absent' || bundle.keepers.kind === 'unreported'
+                  ? html`<div class="pulse-empty">${formatObserved(bundle.keepers)}</div>`
+                  : fleetGroups.length === 0
+                    ? html`<div class="pulse-empty">등록된 Keeper 없음</div>`
+                    : html`
                       <div class="pulse-fleet-groups">
                         ${fleetGroups.map((group) => {
                           const turnFmt = formatCompactCount(group.turnsInWindow)
@@ -912,11 +897,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
               <section class="pulse-card" aria-label="World Memory">
                 <div class="pulse-card-head">
                   <h2>World Memory</h2>
-                  ${!isPathHiddenForSession('/knowledge/memory', authSession.value) && html`
-                    <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/knowledge/memory')}>
-                      Memory →
-                    </button>
-                  `}
+                  <button type="button" class="btn-ghost" onClick=${() => props.onNavigate('/knowledge/memory')}>
+                    Memory →
+                  </button>
                 </div>
                 ${bundle.worldMemory.kind === 'failed'
                   ? html`<div class="ap-error" role="alert">World Memory 조회 실패: ${bundle.worldMemory.error.message}</div>`

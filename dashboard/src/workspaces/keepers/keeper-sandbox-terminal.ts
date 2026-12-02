@@ -2,7 +2,7 @@
  * Live Sandbox Terminal Output Viewer for Keeper `Work & Sandbox` tab.
  *
  * - Authenticated `fetch` SSE streaming against `GET /api/v1/dashboard/execute-output/:keeper`
- *   (Bearer token + credentials: same-origin + sessionEpoch + AbortController — never raw EventSource)
+ *   (session cookie via `credentials: same-origin` + `sessionEpoch` + `AbortController` — never raw EventSource)
  * - Handles `snapshot`, `no_task`, `task_opened`, `line`, `task_closed`, `gap` events
  * - Pure ANSI SGR rendering via `parseAnsiSgr` as Preact text nodes (never `dangerouslySetInnerHTML`)
  * - Capped DOM line buffer (2,000 lines) with head-drop notice
@@ -14,11 +14,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   authSession,
   currentSessionEpoch,
-  getSingleUserToken,
   isEpochCurrent,
   resolveWorkspaceUrl,
   sessionEpoch,
 } from '../../core/auth'
+import { canAccessKeeperSandbox, keeperOwnershipKey } from './keeper-access'
+import type { KeeperOwnership } from './types'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 import { apiGet } from '../../core/transport'
 import { parseAnsiSgr, stripAnsi, type AnsiSpan } from '../../lib/ansi-sgr'
@@ -435,12 +436,15 @@ function decodeSandboxLogs(raw: unknown): SandboxLogsPayload | null {
 
 export interface KeeperSandboxTerminalProps {
   readonly keeperName: string
+  readonly ownership?: KeeperOwnership
   readonly sandboxBackend?: string | null
 }
 
 export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
-  const { keeperName, sandboxBackend = null } = props
+  const { keeperName, ownership, sandboxBackend = null } = props
+  const ownershipKey = keeperOwnershipKey(ownership)
   const epoch = sessionEpoch.value
+  const canStreamSandbox = canAccessKeeperSandbox(ownership, authSession.value)
 
   const [connStatus, setConnStatus] = useState<TerminalConnectionStatus>('connecting')
   const [connDetail, setConnDetail] = useState<string | null>(null)
@@ -474,7 +478,10 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
   // Authenticated fetch SSE stream to GET /api/v1/dashboard/execute-output/:keeper
   useEffect(() => {
     const trimmed = typeof keeperName === 'string' ? keeperName.trim() : ''
-    if (!trimmed) return
+    if (!trimmed || !canStreamSandbox) {
+      setConnStatus('disconnected')
+      return
+    }
 
     const startEpoch = currentSessionEpoch()
     const controller = new AbortController()
@@ -502,11 +509,6 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
       setConnDetail(null)
 
       const headers: Record<string, string> = { Accept: 'text/event-stream' }
-      const session = authSession.peek()
-      if (session.kind === 'single_user_local') {
-        const token = getSingleUserToken()
-        if (token) headers.Authorization = `Bearer ${token}`
-      }
       const url = resolveWorkspaceUrl(`/api/v1/dashboard/execute-output/${encodeURIComponent(trimmed)}`)
 
       try {
@@ -572,7 +574,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
       unsubEpoch()
       abortStream()
     }
-  }, [keeperName, epoch, reconnectToken])
+  }, [keeperName, epoch, reconnectToken, canStreamSandbox])
 
   // Auto-scroll to bottom when enabled and lines grow.
   useEffect(() => {
@@ -637,6 +639,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
   }, [])
 
   const loadHostLogs = useCallback(async () => {
+    if (!canAccessKeeperSandbox(ownership, authSession.peek())) return
     hostLogsAbortRef.current?.abort()
     const ctrl = new AbortController()
     hostLogsAbortRef.current = ctrl
@@ -659,7 +662,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
       return
     }
     setHostLogsData(decoded)
-  }, [keeperName])
+  }, [keeperName, ownershipKey])
 
   useEffect(() => () => {
     hostLogsAbortRef.current?.abort()
@@ -667,13 +670,14 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
   }, [])
 
   const handleToggleHostLogs = useCallback((e: Event) => {
+    if (!canStreamSandbox) return
     const details = e.currentTarget as HTMLDetailsElement
     const open = details.open
     setHostLogsOpen(open)
     if (open && !hostLogsData && !hostLogsLoading) {
       void loadHostLogs()
     }
-  }, [hostLogsData, hostLogsLoading, loadHostLogs])
+  }, [canStreamSandbox, hostLogsData, hostLogsLoading, loadHostLogs])
 
   const statusMeta = useMemo(() => {
     if (connStatus === 'connecting') return { label: '연결 중', tone: 'info' as const }
@@ -901,7 +905,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
       </div>
 
       <!-- Default-collapsed Host Container / VM Logs disclosure -->
-      <details
+      ${canStreamSandbox && html`<details
         class="ap-disclosure kst-host-logs"
         data-testid="kst-host-logs-disclosure"
         open=${hostLogsOpen}
@@ -969,7 +973,7 @@ export function KeeperSandboxTerminal(props: KeeperSandboxTerminalProps) {
             </div>
           `)}
         </div>
-      </details>
+      </details>`}
     </section>
   `
 }

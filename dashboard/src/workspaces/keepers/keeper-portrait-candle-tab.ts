@@ -14,7 +14,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   authSession,
   canAccessMemberWorkspace,
-  canUseSingleUserTokenRead,
   currentSessionEpoch,
   isEpochCurrent,
 } from '../../core/auth'
@@ -55,7 +54,7 @@ const DEFAULT_SLOT_ITEM: Readonly<Record<PortraitSlot, string>> = {
 
 export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
   const { keeper } = props
-  const canReadItems = canUseSingleUserTokenRead(authSession.value)
+  const canReadItems = canAccessMemberWorkspace(authSession.value)
   const [ledger, setLedger] = useState<KeeperCandleLedgerData | null>(null)
   const [items, setItems] = useState<KeeperItemsData | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -86,7 +85,7 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
       return
     }
     setLoading(true)
-    const allowItems = canUseSingleUserTokenRead(curSession)
+    const allowItems = canAccessMemberWorkspace(curSession)
     const [ledRes, itRes] = await Promise.all([
       fetchKeeperCandleLedgerApi(targetKeeper, 100, ctrl.signal),
       allowItems ? fetchKeeperItemsApi(targetKeeper, ctrl.signal) : Promise.resolve(null),
@@ -267,7 +266,7 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
                 ? '불러오는 중'
                 : loadError
                   ? '조회 실패'
-                  : ledger?.policy_configuration ?? items?.status ?? (!canReadItems ? '토큰 필요' : 'off')}
+                  : ledger?.policy_configuration ?? items?.status ?? (!canReadItems ? '권한 필요' : 'off')}
             </span>
           </div>
           ${loadError && html`
@@ -331,8 +330,8 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
               `
             : !canReadItems
               ? html`
-                  <div class="kp-empty" data-testid="candle-catalog-token-locked" role="status">
-                    Candle 상점 카탈로그 조회는 운영자 토큰 인증 세션에서만 제공됩니다.
+                  <div class="kp-empty" data-testid="candle-catalog-member-locked" role="status">
+                    Candle 상점 카탈로그 조회는 워크스페이스 멤버 로그인 세션 전용입니다.
                   </div>
                 `
               : loading

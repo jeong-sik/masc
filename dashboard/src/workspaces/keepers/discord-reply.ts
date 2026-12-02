@@ -1,6 +1,6 @@
+import { authSession, canAccessAdmin } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { apiGet, apiRequest } from '../../core/transport'
-import { dashboardAuthAccess } from '../../lib/dashboard-auth-access'
 import type { DashboardShellResponse } from '../../types'
 
 export interface DiscordReplyOrigin {
@@ -84,14 +84,17 @@ function snowflake(raw: unknown): raw is string {
 }
 
 export async function readDiscordOperator(): Promise<DiscordReplyAuthority | null> {
+  const session = authSession.peek()
+  if (!canAccessAdmin(session) || !('accountId' in session)) return null
+  const actor = session.accountId
   const observation = await resourceCache.fetch('keepers:discord-operator', signal =>
     apiGet<DashboardShellResponse & { paths?: unknown }>('/api/v1/dashboard/shell?light=true', { signal }),
   )
   if (observation.kind !== 'value') return null
-  const { auth, paths } = observation.data
-  if (!auth?.enabled || !auth.require_token || !auth.token_valid || !dashboardAuthAccess(auth, 'admin').allowed) return null
-  const actor = auth.token_agent ?? auth.effective_agent
-  if (!actor || !record(paths)) return null
+  const live = authSession.peek()
+  if (!canAccessAdmin(live) || !('accountId' in live) || live.accountId !== actor) return null
+  const { paths } = observation.data
+  if (!record(paths)) return null
   const { effective_base_path: base, effective_masc_root: root } = paths
   if (typeof base !== 'string' || !base.startsWith('/') || typeof root !== 'string' || !root.startsWith('/')) return null
   return { actor, workspace: { base_path: base, masc_root: root } }

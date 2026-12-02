@@ -4,6 +4,7 @@ import { html } from 'htm/preact'
 import { fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperDebugCompanion } from './keeper-debug-companion'
 import { PROMPT_CAPTURE_INDEX_SCHEMA, PROMPT_CAPTURE_SCHEMA } from './prompt-capture-wire'
 
@@ -107,16 +108,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
   })
 
   afterEach(() => {
@@ -140,7 +132,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch
 
-    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(view.getByRole('tab', { name: 'Context' }))
 
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #9'))
@@ -174,7 +166,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch
 
-    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(view.getByRole('tab', { name: 'Context' }))
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #9'))
     expect(view.getByTestId('companion-provider-summary').textContent).toContain('claude-turn-9')
@@ -204,7 +196,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch
 
-    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(view.getByRole('tab', { name: 'Context' }))
     await waitFor(() => expect(view.getByTestId('companion-provider-summary').textContent).toContain('claude-turn-9'))
 
@@ -302,7 +294,7 @@ describe('KeeperDebugCompanion multi-turn prompt & provider history', () => {
       return jsonResponse({ entries: [], turns: [] })
     }) as typeof fetch
 
-    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" onClose=${vi.fn()} onInspect=${vi.fn()} />`)
+    const view = render(html`<${KeeperDebugCompanion} keeperName="albini" ownership=${{ kind: 'operator' }} onClose=${vi.fn()} onInspect=${vi.fn()} />`)
     fireEvent.click(view.getByRole('tab', { name: 'Context' }))
 
     await waitFor(() => expect(view.getByTestId('companion-prompt-summary').textContent).toContain('Turn #1'))

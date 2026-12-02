@@ -1,7 +1,8 @@
 import { html } from 'htm/preact'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, bumpSessionEpoch, resetAuthStateForTests, setSingleUserToken } from '../../core/auth'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import {
   KeeperSandboxTerminal,
@@ -39,14 +40,7 @@ describe('KeeperSandboxTerminal', () => {
   beforeEach(() => {
     resetAuthStateForTests()
     resetShellStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
-    setSingleUserToken('secret-tok-123')
+    authSession.value = makeSignedInSession({ role: 'admin' })
   })
 
   afterEach(() => {
@@ -56,7 +50,7 @@ describe('KeeperSandboxTerminal', () => {
     resetShellStateForTests()
   })
 
-  it('connects with Bearer auth header, renders SSE events + ANSI text safely, and aborts on unmount', async () => {
+  it('connects with same-origin cookies, renders SSE events + ANSI text safely, and aborts on unmount', async () => {
     const sse = sseStreamResponse([
       `data: ${JSON.stringify({
         type: 'task_opened',
@@ -99,14 +93,14 @@ describe('KeeperSandboxTerminal', () => {
       return sse.response
     }))
 
-    const view = render(html`<${KeeperSandboxTerminal} keeperName="alpha/bot" />`)
+    const view = render(html`<${KeeperSandboxTerminal} keeperName="alpha/bot" ownership=${{ kind: 'operator' }} />`)
 
     await waitFor(() => {
       expect(view.getByTestId('kst-viewport').textContent).toContain('exit 0')
     })
 
     expect(capturedUrl).toContain('/api/v1/dashboard/execute-output/alpha%2Fbot')
-    expect((capturedHeaders as Record<string, string>).Authorization).toBe('Bearer secret-tok-123')
+    expect((capturedHeaders as Record<string, string>).Authorization).toBeUndefined()
     expect((capturedHeaders as Record<string, string>).Accept).toBe('text/event-stream')
     // XSS safety: literal HTML is rendered as text, never an <img> element
     expect(view.container.querySelector('img')).toBeNull()
@@ -146,7 +140,7 @@ describe('KeeperSandboxTerminal', () => {
       return sse.response
     }))
 
-    const view = render(html`<${KeeperSandboxTerminal} keeperName="idle-keeper" />`)
+    const view = render(html`<${KeeperSandboxTerminal} keeperName="idle-keeper" ownership=${{ kind: 'operator' }} />`)
     await waitFor(() => {
       expect(view.getByTestId('kst-empty-state').textContent).toContain('서버 시작 이후')
     })
@@ -188,7 +182,7 @@ describe('KeeperSandboxTerminal', () => {
       return Response.json({}, { status: 404 })
     }))
 
-    const view = render(html`<${KeeperSandboxTerminal} keeperName="vm-k" />`)
+    const view = render(html`<${KeeperSandboxTerminal} keeperName="vm-k" ownership=${{ kind: 'operator' }} />`)
     await waitFor(() => expect(calls.some((u) => u.includes('/execute-output/'))).toBe(true))
     expect(calls.some((u) => u.includes('/keeper-sandbox-logs'))).toBe(false)
 
@@ -233,5 +227,21 @@ describe('KeeperSandboxTerminal', () => {
     expect(state.lines).toHaveLength(3)
     expect(state.headDroppedCount).toBe(3000)
     expect(state.gap.firstRetainedSeq).toBe(1)
+  })
+
+  it('hides host logs disclosure and fires zero fetches for non-owner Worker on a Person Keeper', () => {
+    authSession.value = makeSignedInSession({ accountId: 'acct-bob', role: 'worker' })
+    const fetchSpy = vi.fn<typeof fetch>()
+    vi.stubGlobal('fetch', fetchSpy)
+
+    const view = render(html`
+      <${KeeperSandboxTerminal}
+        keeperName="alice-personal"
+        ownership=${{ kind: 'person', ownerAccountId: 'acct-alice' }}
+      />
+    `)
+
+    expect(view.queryByTestId('kst-host-logs-disclosure')).toBeNull()
+    expect(fetchSpy).not.toHaveBeenCalled()
   })
 })

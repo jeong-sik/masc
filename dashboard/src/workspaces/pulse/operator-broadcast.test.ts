@@ -2,21 +2,23 @@ import '@testing-library/jest-dom/vitest'
 import { html } from 'htm/preact'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests, sessionEpoch, type AuthSession } from '../../core/auth'
+import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
+import {
+  makePlayerSession,
+  makeSignedInSession,
+  makeSignedOutSession,
+} from '../../test-support/auth-session'
 import { OperatorBroadcast } from './operator-broadcast'
 
-const admin: Extract<AuthSession, { kind: 'multi_account_signed_in' }> = {
-  kind: 'multi_account_signed_in',
-  mode: 'multi_account',
+const admin = makeSignedInSession({
   accountId: 'admin-id',
   email: null,
   displayName: 'Workspace Admin',
   role: 'admin',
   csrfToken: 'test-csrf',
-  authMethods: { google: false, github: true, dev_token: false },
+  authMethods: { google: false, github: true },
   workspaceId: 'workspace-1',
-  readsSharedSource: false,
-}
+})
 
 function openBroadcast(message: string) {
   fireEvent.click(screen.getByRole('button', { name: 'Keeper 방송' }))
@@ -44,11 +46,13 @@ describe('Operator broadcast in Fleet Pulse', () => {
     resetAuthStateForTests()
   })
 
-  it('hides workspace broadcast for members and a shared read-only source', () => {
+  it('hides workspace broadcast for non-admin workers, players, and signed-out sessions', () => {
     authSession.value = { ...admin, role: 'worker' }
     render(html`<${OperatorBroadcast} />`)
     expect(screen.queryByRole('button', { name: 'Keeper 방송' })).toBeNull()
-    act(() => { authSession.value = { ...admin, readsSharedSource: true } })
+    act(() => { authSession.value = makePlayerSession() })
+    expect(screen.queryByRole('button', { name: 'Keeper 방송' })).toBeNull()
+    act(() => { authSession.value = makeSignedOutSession() })
     expect(screen.queryByRole('button', { name: 'Keeper 방송' })).toBeNull()
   })
 

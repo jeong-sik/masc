@@ -19,8 +19,8 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { UPlotChart, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
-import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
+import { canAccessKeeperPrivateContent, isOperatorKeeper, isPersonKeeper } from './keeper-access'
 import {
   buildCategoryDistribution,
   buildKeeperCategoryGraphLayout,
@@ -53,7 +53,7 @@ import {
   postKeeperMemoryAct,
   postKeeperMemoryRetractions,
 } from './keepers-api'
-import type { SourceBoundMemoryFact } from './types'
+import type { KeeperOwnership, SourceBoundMemoryFact } from './types'
 
 const KEEPER_MERGE_VELOCITY_SERIES: readonly UPlotSeriesSpec[] = [
   { label: '생성 · 재관측', colorToken: '--ok-fg', width: 1.75, fillAlpha: 0.14 },
@@ -63,6 +63,7 @@ const KEEPER_MERGE_VELOCITY_SERIES: readonly UPlotSeriesSpec[] = [
 
 export interface KeeperMemoryTabProps {
   readonly keeperName: string
+  readonly ownership?: KeeperOwnership
 }
 
 function summarizeMemoryValue(v: unknown): string | null {
@@ -87,22 +88,36 @@ function summarizeMemoryValue(v: unknown): string | null {
 
 export function KeeperMemoryTab(props: KeeperMemoryTabProps) {
   const session = authSession.value
-  if (session.kind !== 'single_user_local') return html`
-    <section class="kp-scroll-pane" data-keeper-tab="memory" aria-label="Keeper 메모리">
-      <div class="kp-card" data-testid="keeper-memory-mode-notice" role="status">
-        <h3>Memory OS · ${props.keeperName}</h3>
-        <p>Keeper 메모리 조회와 복구는 호스트 운영자 세션에서 사용할 수 있습니다.</p>
-      </div>
-    </section>
-  `
-  if (isAdminLockedForSession('admin', session)) return html`
-    <section class="kp-scroll-pane" data-keeper-tab="memory" aria-label="Keeper 메모리">
-      <div class="kp-card" data-testid="keeper-memory-admin-locked" role="status">
-        <h3>Memory OS · ${props.keeperName}</h3>
-        <p>Keeper 메모리 Facts·Journal 조회 및 복구/철회는 관리자 전용입니다.</p>
-      </div>
-    </section>
-  `
+  if (!canAccessKeeperPrivateContent(props.ownership, session)) {
+    if (isPersonKeeper(props.ownership)) {
+      return html`
+        <section class="kp-scroll-pane" data-keeper-tab="memory" aria-label="Keeper 메모리">
+          <div class="kp-card" data-testid="keeper-memory-owner-only" role="status">
+            <h3>Memory OS · ${props.keeperName}</h3>
+            <p>개인 Keeper의 메모리 Facts·Journal 조회 및 복구/철회는 소유자 전용입니다.</p>
+          </div>
+        </section>
+      `
+    }
+    if (!isOperatorKeeper(props.ownership)) {
+      return html`
+        <section class="kp-scroll-pane" data-keeper-tab="memory" aria-label="Keeper 메모리">
+          <div class="kp-card" data-testid="keeper-memory-ownership-unknown" role="status">
+            <h3>Memory OS · ${props.keeperName}</h3>
+            <p>Keeper 소유권을 확인할 수 없어 메모리 Facts·Journal 조회 및 복구/철회가 차단되었습니다.</p>
+          </div>
+        </section>
+      `
+    }
+    return html`
+      <section class="kp-scroll-pane" data-keeper-tab="memory" aria-label="Keeper 메모리">
+        <div class="kp-card" data-testid="keeper-memory-admin-locked" role="status">
+          <h3>Memory OS · ${props.keeperName}</h3>
+          <p>Keeper 메모리 Facts·Journal 조회 및 복구/철회는 관리자 전용입니다.</p>
+        </div>
+      </section>
+    `
+  }
   return html`<${KeeperMemoryView} key=${JSON.stringify([sessionEpoch.value, props.keeperName])} ...${props} />`
 }
 
@@ -342,7 +357,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
 
   const handleRunAct = async () => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessKeeperPrivateContent(props.ownership, cur)) return
     if (actRequest.current) return
     const parsedPayload = buildMemoryRecoveryPayload({
       action: actKind,
@@ -376,7 +391,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
 
   const handleRetract = async () => {
     const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessKeeperPrivateContent(props.ownership, cur)) return
     if (retractRequest.current) return
     const id = retractId.trim()
     const reason = retractReason.trim()
@@ -678,7 +693,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps) {
       </section>
 
       <!-- Personal facts of each Discord account, read only when opened -->
-      <${KeeperPersonalMemory} keeperName=${keeperName} onRetracted=${loadAll} />
+      <${KeeperPersonalMemory} keeperName=${keeperName} ownership=${props.ownership} onRetracted=${loadAll} />
 
       <!-- Memory Recovery (memory/act) & Retraction Cleanup (memory/retractions) -->
       <details

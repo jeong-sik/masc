@@ -9,9 +9,17 @@
  (name masc_keeper_portrait)
  (public_name masc.keeper_portrait)
  (wrapped false)
- (modules keeper_portrait_look keeper_portrait_item keeper_portrait_equipment keeper_portrait_draw)
+ (modules keeper_portrait_plates keeper_portrait_style keeper_portrait_illustration keeper_portrait_look keeper_portrait_item keeper_portrait_equipment keeper_portrait_draw)
  (flags
   (:standard -w +4 -w +33))
  (preprocess
   (pps ppx_enumerate))
  (libraries  masc.agent_core.digest yojson))
+
+
+(rule
+ (target keeper_portrait_plates.ml)
+ (action
+  (with-stdout-to %{target}
+   (run python3 %{dep:embed_plates.py} %{dep:art/gothic.ppm} %{dep:art/gore.ppm}
+    %{dep:art/gothic_wax.ppm} %{dep:art/gore_wax.ppm}))))

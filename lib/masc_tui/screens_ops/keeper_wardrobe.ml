@@ -5,24 +5,27 @@ open Masc_tui_ui
 
 module Item = Keeper_portrait_item
 module Draw = Keeper_portrait_draw
+module Art = Keeper_portrait_style
 
-(* A frame needs one outfit. Resizing or refreshing a balance reuses its pixels. *)
+(* Downsampling the full thumbnail lets its flame and ink highlights share a
+   terminal cell. Resize and balance refresh reuse the same styled outfit. *)
 let last_portrait = Domain.DLS.new_key (fun () -> None)
-let image ~name equipment =
+let image ~name ~style equipment =
   match Domain.DLS.get last_portrait with
-  | Some (last_name, last_equipment, pixels)
-    when String.equal name last_name && equipment = last_equipment -> pixels
+  | Some (last_name, last_style, last_equipment, pixels)
+    when String.equal name last_name && style = last_style
+      && equipment = last_equipment -> pixels
   | Some _ | None ->
       let size = match Draw.size_of_int 48 with
         | Some size -> size
         | None -> invalid_arg "Keeper wardrobe thumbnail outside portrait size range" in
-      let rendered = Draw.render (Keeper_portrait_look.body_of_name name) equipment size in
+      let rendered = Draw.render ~style (Keeper_portrait_look.body_of_name name) equipment size in
       let pixels : Png_decode.rgba_image =
         { width = rendered.edge; height = rendered.edge; rgba = Bytes.of_string rendered.rgba } in
-      Domain.DLS.set last_portrait (Some (name, equipment, pixels));
+      Domain.DLS.set last_portrait (Some (name, style, equipment, pixels));
       pixels
 
-let draw ~name ~(theme : Theme.t) ~lang ~preview ~freshness grid ~(rect : Rect.t) account_read =
+let draw ~name ~(theme : Theme.t) ~lang ~preview ~portrait_style ~freshness grid ~(rect : Rect.t) account_read =
   if Rect.is_empty rect then 0 else begin
     let bg = Color.of_rgb theme.surface_1 in
     let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
@@ -34,11 +37,21 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~freshness grid ~(rect : Rect.t
         incr y
       end
     in
+    let style = match portrait_style with Some style -> style | None -> Art.of_name name in
+    let style_name = match style with
+      | Art.Classic -> say ~ko:"클래식" ~en:"Classic"
+      | Art.Gothic -> say ~ko:"고딕" ~en:"Gothic"
+      | Art.Gore -> say ~ko:"고어" ~en:"Gore"
+    in
+    let style_hint = "S " ^ (match portrait_style with
+      | Some _ -> style_name
+      | None -> (say ~ko:"자동" ~en:"Auto") ^ " (" ^ style_name ^ ")")
+    in
     let draw_portrait ~reserve equipment =
       let h = Rect.bottom rect - !y - reserve in
       if h > 1 then begin
         Halfblock.draw_rgba grid ~bg_rgb:theme.surface_1 ~rect:{ rect with y = !y; h }
-          (image ~name equipment);
+          (image ~name ~style equipment);
         y := !y + h
       end
     in
@@ -47,7 +60,9 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~freshness grid ~(rect : Rect.t
     let draw_closed_shop label portrait =
       line muted label;
       match portrait with
-      | Keeper_portrait_equipment.Ready equipment -> draw_portrait ~reserve:0 equipment
+      | Keeper_portrait_equipment.Ready equipment ->
+          draw_portrait ~reserve:1 equipment;
+          line muted style_hint
       | Keeper_portrait_equipment.Unavailable reason -> line normal reason
     in
     Card.draw_hairline ~pad_x:0 ~bg ~label:(say ~ko:"캔들 · 옷장" ~en:"Candle wardrobe")
@@ -92,6 +107,6 @@ let draw ~name ~(theme : Theme.t) ~lang ~preview ~freshness grid ~(rect : Rect.t
                   Item.preview entry.item account.equipment
             in
             draw_portrait ~reserve:1 equipment;
-            line muted (say ~ko:"< >  착용 미리보기" ~en:"< >  Try on ornaments"));
+            line muted (style_hint ^ say ~ko:"   < > 장신구" ~en:"   < > Items"));
     !y - rect.y
   end

@@ -1861,6 +1861,13 @@ let focus_composer_for_slash (m : Model.t) =
 let board_work_keeper (m : Model.t) =
   if Model.sidebar_has_focus m then None else active_keeper_for_tab Nav.Keeper_work_sandbox m
 
+let active_wardrobe_target (m : Model.t) =
+  if Rbac.is_allowed m.auth_session Rbac.Workspace_read then
+    Option.bind (board_work_keeper m) (fun keeper ->
+      if Board_recovery.shown ~keeper m.knowledge.board_recovery then None
+      else Model.wardrobe_target ~keeper m)
+  else None
+
 let board_recovery_keeper (m : Model.t) =
   Option.bind (board_work_keeper m) (fun keeper ->
     if Board_recovery.shown ~keeper m.knowledge.board_recovery then Some keeper else None)
@@ -7736,6 +7743,10 @@ and execute_action ~now (m : Model.t) action =
         | Some _ -> (m, [])
         | None -> (
             match m.nav.workspace with
+            | Nav.Keepers ->
+                (match active_wardrobe_target m with
+                 | Some target -> { m with work = Work_store.cycle_wardrobe_style target m.work }, []
+                 | None -> m, [])
             | Nav.Knowledge
               when Nav.equal_knowledge_tab m.knowledge.active_tab
                      Nav.Knowledge_board ->
@@ -7779,7 +7790,7 @@ and execute_action ~now (m : Model.t) action =
                 in
                 Update_nav.open_overlay { m with config }
                   (Nav.Settings Nav.Settings_sandbox_ssh)
-            | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Runtime
+            | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Runtime
             | Nav.Infra ->
                 (m, [])))
   | Keymap.Cycle_hearth_or_overrule -> (
@@ -8527,13 +8538,10 @@ and execute_action ~now (m : Model.t) action =
             | None -> (
                 match m.nav.workspace with
                 | Nav.Keepers when Nav.equal_keeper_tab m.fleet.keeper_dive_tab Nav.Keeper_work_sandbox ->
-                    let target = Option.bind (board_work_keeper m) (fun keeper ->
-                      if Board_recovery.shown ~keeper m.knowledge.board_recovery then None
-                      else Model.wardrobe_target ~keeper m) in
-                    (match target with
-                     | Some target when Rbac.is_allowed m.auth_session Rbac.Workspace_read ->
+                    (match active_wardrobe_target m with
+                     | Some target ->
                          ({ m with work = Work_store.step_wardrobe_preview target dir m.work }, [])
-                     | Some _ | None -> (m, []))
+                     | None -> (m, []))
                 | Nav.Knowledge
                   when Nav.equal_knowledge_tab m.knowledge.active_tab
                          Nav.Knowledge_board

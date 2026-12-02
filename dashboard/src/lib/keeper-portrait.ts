@@ -1,3 +1,5 @@
+export type KeeperPortraitStyle = 'classic' | 'gothic' | 'gore'
+
 export const EQUIPMENT_IDS = {
   face: ['bare_face', 'glasses', 'shades', 'eye_patch', 'plaster', 'freckles', 'beard', 'monocle'],
   neck: ['bare_neck', 'scarf', 'bow_tie', 'medal', 'pearl_collar'],

@@ -59,7 +59,7 @@ import {
   type Observed,
 } from '../../core/resource-cache'
 import { readCandleAccountRevision } from '../../lib/candle-observation'
-import { isKeeperEquipment, isPortraitItem, isPortraitSlot, readKeeperPortrait, type KeeperEquipment } from '../../lib/keeper-portrait'
+import { isKeeperEquipment, isPortraitItem, isPortraitSlot, readKeeperPortrait, type KeeperEquipment, type KeeperPortraitStyle } from '../../lib/keeper-portrait'
 import { recordedToolOutcome } from '../../lib/recorded-tool-outcome'
 
 /**
@@ -259,6 +259,7 @@ export function isKeeperPathResting(
 /**
  * Builds the portrait preview URL matching live OCaml server contract:
  * - `preview`: single bare portrait item ID (`Keeper_portrait_item.of_id`, e.g. `?size=256&preview=crown`)
+ * - `style`: an optional rendering override. Omit for the Keeper's generated style.
  * - `expected_equipment`: complete slot map (`Keeper_portrait_equipment.of_json`)
  */
 export function buildPortraitPreviewUrl(
@@ -266,12 +267,14 @@ export function buildPortraitPreviewUrl(
   size = 256,
   previewItemId?: string | null,
   expectedEquipment?: KeeperEquipment | null,
+  style?: KeeperPortraitStyle | null,
 ): string {
   const params = new URLSearchParams({ size: String(size) })
   const trimmedPreview = typeof previewItemId === 'string' ? previewItemId.trim() : ''
   if (trimmedPreview.length > 0) {
     params.set('preview', trimmedPreview)
   }
+  if (style != null) params.set('style', style)
   if (expectedEquipment) {
     params.set('expected_equipment', JSON.stringify(expectedEquipment))
   }

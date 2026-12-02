@@ -2242,13 +2242,33 @@ details[open] > .kp-sub-summary::before {
 }
 
 .kp-portrait-preview {
-  width: 192px;
-  height: 192px;
+  width: min(100%, 256px);
+  height: auto;
+  aspect-ratio: 1;
   border-radius: var(--radius-lg);
   border: 2px solid var(--brass-border);
   box-shadow: 0 0 0 6px var(--brass-soft);
   object-fit: contain;
   background: var(--bg-0);
+}
+
+.kp-portrait-styles {
+  width: min(100%, 256px);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.kp-portrait-styles legend {
+  padding: 0;
+  margin-bottom: var(--sp-1);
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+}
+
+.kp-portrait-styles .kp-modes {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .kp-outfit {

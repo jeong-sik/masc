@@ -31,7 +31,7 @@ type sent_sample =
 let multi_account_caller_active (caller : Auth_gate.authenticated) =
   Server_auth_context.multi_account_binding_active ~permission caller.Auth_gate.binding
 
-let serve ~sw ~clock ~state ~actor ~owner ~machine request reqd =
+let serve ~sw ~clock ~state ~owner ~machine reqd =
   let config = Scope.stream_config owner in
   let caller_opt = Server_auth_context.current () in
   let current () =
@@ -44,11 +44,7 @@ let serve ~sw ~clock ~state ~actor ~owner ~machine request reqd =
     match caller_opt with
     | Some { Server_auth_context.caller; state = _ } ->
       multi_account_caller_active caller && current ()
-    | None ->
-      (match Server_auth.authorize_token_bound_permission_request
-               ~base_path:config.base_path ~permission request with
-       | Ok admitted -> String.equal admitted actor && current ()
-       | Error _ -> false)
+    | None -> false
   in
   let headers = Httpun.Headers.of_list
       (Http_server_eio.Response.scoped_headers ()
@@ -114,7 +110,7 @@ let serve ~sw ~clock ~state ~actor ~owner ~machine request reqd =
 
 let add_routes ~sw ~clock router =
   router |> Server_route.get (Server_route.Token_permission permission) path
-    (fun state actor (request : Httpun.Request.t) reqd ->
+    (fun state _actor (request : Httpun.Request.t) reqd ->
       let owner =
         match Httpun.Headers.get_multi request.headers Sse_wire.instance_header with
         | [] -> Ok (Scope.capture_stream ~state)
@@ -134,4 +130,4 @@ let add_routes ~sw ~clock router =
           | Ok fields ->
               match decode_machine fields with
               | Error detail -> refuse `Bad_request detail
-              | Ok machine -> serve ~sw ~clock ~state ~actor ~owner ~machine request reqd)
+              | Ok machine -> serve ~sw ~clock ~state ~owner ~machine reqd)

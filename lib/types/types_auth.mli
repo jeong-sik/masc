@@ -118,19 +118,19 @@ val agent_credential_of_yojson :
 
 (** {1 Auth configuration} *)
 
-(** The account model an installation asks for (multi-account design 5.1).
-    The value is a request: the boot judgment ([Authz_boot_mode]) compares it
-    with the authorization log and the external store before a mode is used. *)
+(** The account model an installation runs in.
+    Every workspace runs in [Multi_account] mode; {!Authz_boot_mode} compares
+    any [account_mode] field in [config.json] with the authorization log and
+    external store before a server boots. *)
 type account_mode =
-  | Single_user
   | Multi_account
 [@@deriving show]
 
-(** The spelling on disk: [Single_user] or [Multi_account]. *)
+(** The spelling on disk: ["Multi_account"]. *)
 val account_mode_label : account_mode -> string
 
-(** Exactly the JSON string [Single_user] or [Multi_account]. Any other value,
-    [null], another case or another JSON kind, is [None]. *)
+(** Exactly the JSON string ["Multi_account"]. Any other value, [null],
+    another case, or another JSON kind is [None]. *)
 val account_mode_of_json : Yojson.Safe.t -> account_mode option
 
 (** A client that a multi-account installation registered at a login provider

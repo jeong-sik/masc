@@ -182,7 +182,7 @@ let judged installation =
       ~anonymous_mutations:false
   with
   | Ok (Read.Multi_account multi_account) -> multi_account
-  | Ok (Read.Single_user (_ : Read.single_user)) -> Alcotest.fail "the boot found a single user"
+  | Ok (Read.Needs_auto_bootstrap _) -> Alcotest.fail "the boot found an unbootstrapped workspace"
   | Error (first, rest) -> Alcotest.failf "the boot refused: %s" (String.concat "; " (first :: rest))
 ;;
 
@@ -281,8 +281,8 @@ let test_the_engine_comes_up_on_the_access_of_the_installation () =
   (match Runtime_account_access.published_access access with
    | Runtime_account_access.Multi_account { zone = _; base_path; now = _ } ->
      Alcotest.(check string) "the engine starts on the access of the installation" base base_path
-   | Runtime_account_access.Single_user (_ : Read.single_user) ->
-     Alcotest.fail "the engine started on the access of a single user");
+   | Runtime_account_access.Host_tool _ ->
+     Alcotest.fail "the engine started on Host_tool access");
   Alcotest.(check bool)
     "the engine runs memory lanes for Operator Keepers (#55931)"
     true

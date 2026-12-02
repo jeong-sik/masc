@@ -1085,8 +1085,7 @@ let add_routes ~sw ~clock router =
          in
          Server_auth_gate_wrappers.with_human_member
            reqd
-           ~on_member:(fun _ _ -> run ())
-           ~legacy:run)
+           ~on_member:(fun _ _ -> run ()))
 
   |> Server_route.get Server_route.Public_read "/api/v1/board/curation" (fun state req reqd ->
          Server_auth.with_board_access
@@ -1109,8 +1108,7 @@ let add_routes ~sw ~clock router =
          in
          Server_auth_gate_wrappers.with_human_member
            reqd
-           ~on_member:(fun _ _ -> run ())
-           ~legacy:run)
+           ~on_member:(fun _ _ -> run ()))
 
   |> Server_route.post (Server_route.Tool_actor { tool_name = Keeper_tool_name.(to_string Keeper_delegate) }) "/api/v1/board/context-inference" (fun state submitted_by request reqd ->
          Server_auth.with_board_access
@@ -1169,8 +1167,7 @@ let add_routes ~sw ~clock router =
          in
          Server_auth_gate_wrappers.with_human_member
            reqd
-           ~on_member:(fun _ _ -> run ())
-           ~legacy:run)
+           ~on_member:(fun _ _ -> run ()))
 
   |> Server_route.prefix_delete (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/board/sub-boards/" (fun state agent_name request reqd ->
          Server_auth.with_board_access
@@ -1290,8 +1287,7 @@ let add_routes ~sw ~clock router =
          in
          Server_auth_gate_wrappers.with_human_member
            reqd
-           ~on_member:(fun _ _ -> run ())
-           ~legacy:run)
+           ~on_member:(fun _ _ -> run ()))
 
   (* The four Board post/comment/vote routes below consume the auth resolver's
      actor. An ordinary bearer credential resolves to its owner; an admitted

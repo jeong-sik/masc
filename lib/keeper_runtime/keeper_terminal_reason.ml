@@ -349,8 +349,7 @@ let failure_class = function
         | Keeper_account_refusal.Key_unusable _
         | Keeper_account_refusal.Runtime_reassigned
         | Keeper_account_refusal.Unknown_keeper
-        | Keeper_account_refusal.Authorization_not_bootstrapped
-        | Keeper_account_refusal.Accounts_disabled -> Config_invalid
+        | Keeper_account_refusal.Authorization_not_bootstrapped -> Config_invalid
         | Keeper_account_refusal.Access_not_published
         | Keeper_account_refusal.Operator_turn_refused
         | Keeper_account_refusal.Authorization_zone_uncertain

@@ -395,7 +395,6 @@ let parse
   else
     match
       match Runtime_account_access.engine_keeper_admission name with
-      | Runtime_account_access.Operator_mode
       | Runtime_account_access.Registered_operator_keeper -> Ok false
       | Runtime_account_access.Active_person_keeper _ -> Ok true
       | Runtime_account_access.Owner_disabled _ ->

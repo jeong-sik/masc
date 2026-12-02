@@ -880,7 +880,6 @@ let rec start_keepalive
   else
   let account_admission =
     match Runtime_account_access.engine_keeper_admission m.name with
-    | Runtime_account_access.Operator_mode
     | Runtime_account_access.Registered_operator_keeper
     | Runtime_account_access.Active_person_keeper _ -> Ok ()
     | Runtime_account_access.Owner_disabled _ ->

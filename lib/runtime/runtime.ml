@@ -1494,7 +1494,7 @@ let runtime_id_for_keeper (keeper_name : string) : string option =
         | Some Authz_keeper_state.Operator ->
           List.assoc_opt keeper_name (runtime_state ()).keeper_assignments
         | None -> None))
-  | Some (Runtime_account_access.Single_user _) | None ->
+  | Some (Runtime_account_access.Host_tool _) | None ->
     List.assoc_opt keeper_name (runtime_state ()).keeper_assignments
 ;;
 
@@ -1804,7 +1804,7 @@ let get_runtime_by_id (id : string) : t option =
        if is_registered_person_runtime authz id
        then lookup_person_runtime_in_trusted ~base_path state trusted id
        else List.find_opt (fun (rt : t) -> String.equal rt.id id) state.runtimes)
-  | Some (Runtime_account_access.Single_user _) | None ->
+  | Some (Runtime_account_access.Host_tool _) | None ->
     List.find_opt (fun (rt : t) -> String.equal rt.id id) state.runtimes
 ;;
 
@@ -1855,7 +1855,7 @@ let resolve_assignment_in (state : loaded_state) (assigned_id : string) =
           | Some runtime -> `Lane (Runtime_lane.make ~id:runtime.id [ runtime.id ])
           | None -> `Missing)
        else resolve_host_assignment state assigned_id)
-  | Some (Runtime_account_access.Single_user _) | None ->
+  | Some (Runtime_account_access.Host_tool _) | None ->
     resolve_host_assignment state assigned_id
 ;;
 
@@ -1881,7 +1881,7 @@ let resolve_assignment_for_keeper ~keeper_name (assigned_id : string) =
           then `Missing
           else resolve_host_assignment state assigned_id
         | None -> `Missing))
-  | Some (Runtime_account_access.Single_user _) | None ->
+  | Some (Runtime_account_access.Host_tool _) | None ->
     resolve_host_assignment state assigned_id
 ;;
 
@@ -1959,7 +1959,7 @@ let keeper_dispatch_snapshot ~keeper_name =
           { route; candidates }
         | Some Authz_keeper_state.Operator -> host_keeper_dispatch_snapshot state ~keeper_name
         | None -> { route = None; candidates = [] }))
-  | Some (Runtime_account_access.Single_user _) | None ->
+  | Some (Runtime_account_access.Host_tool _) | None ->
     host_keeper_dispatch_snapshot state ~keeper_name
 ;;
 

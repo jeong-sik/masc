@@ -58,12 +58,8 @@ let declared_entries category =
 
 let auth_entries =
   [
-    entry ~sensitive:true ~default:"(none)" Env_config_core.admin_token_env_key
-      "Admin authentication token";
     entry ~default:"false" "MASC_ALLOW_ANONYMOUS_MUTATIONS"
-      "Allow anonymous mutations (local dev only)";
-    entry ~default:"false" "MASC_HTTP_AUTH_STRICT"
-      "Require auth for HTTP endpoints";
+      "Refused at boot in unified Multi_account mode";
   ]
   @ declared_entries "auth"
 

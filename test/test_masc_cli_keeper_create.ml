@@ -390,10 +390,39 @@ let test_form_without_a_network_mode_is_refused () =
     ]
 ;;
 
+let test_target_origin_enforces_loopback_only () =
+  List.iter
+    (fun (host, expected) ->
+       match C.target_origin ~host ~port:8935 with
+       | Ok origin -> check string ("accepts loopback " ^ host) expected origin
+       | Error message -> failf "expected loopback %S to be accepted, got %S" host message)
+    [ "127.0.0.1", "http://127.0.0.1:8935"
+    ; "localhost", "http://localhost:8935"
+    ; "::1", "http://[::1]:8935"
+    ];
+  List.iter
+    (fun host ->
+       match C.target_origin ~host ~port:8935 with
+       | Ok origin -> failf "expected non-loopback %S to be refused, got %S" host origin
+       | Error message ->
+         check
+           bool
+           ("non-loopback refusal for " ^ host ^ " says Nothing was created.")
+           true
+           (contains "Nothing was created." message))
+    [ "example.com"; "192.168.1.10"; "0.0.0.0" ]
+;;
+
 let () =
   run
     "masc_cli_keeper_create"
-    [ ( "network_mode"
+    [ ( "target_origin"
+      , [ test_case
+            "accepts loopback hosts and refuses non-loopback hosts"
+            `Quick
+            test_target_origin_enforces_loopback_only
+        ] )
+    ; ( "network_mode"
       , [ test_case
             "a missing network_mode is refused before any request"
             `Quick

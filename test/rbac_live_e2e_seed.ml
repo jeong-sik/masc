@@ -1,19 +1,14 @@
 (* Live RBAC E2E fixture seeder.
 
-   Creates four isolated workspaces under [--root <dir>] using the real
-   production Auth and Authz modules (no mocked auth state, no masc_test_deps):
-   1. [su_off]: single-user workspace with auth disabled.
-   2. [su_auth]: single-user workspace with auth enabled (require_token=true)
-      and real Admin, Worker, and Player tokens minted via Auth.create_token.
-   3. [su_strict]: separate single-user auth-enabled workspace for strict
-      loopback (MASC_HTTP_AUTH_STRICT=1) verification.
-   4. [ma]: multi-account installation bootstrapped via Authz_bootstrap with
-      embedded runtime.toml, two admitted Admins (admin1, admin2), one admitted
-      Worker (worker1) with a seeded personal ollama_cloud key account and
-      runtime, real browser sessions (__Host-masc_session cookies + CSRF
-      tokens), scoped PATs (admin PAT, worker full-personal PAT with
-      read_state/invoke_model/use_tool/manage_own_provider/manage_own_keeper,
-      worker read-only PAT with read_state only), and a Service credential.
+   Creates an isolated multi-account workspace under [--root <dir>] using the
+   real production Authz modules (no mocked auth state, no masc_test_deps):
+   - [ma]: multi-account installation bootstrapped via Authz_bootstrap with
+     embedded runtime.toml, two admitted Admins (admin1, admin2), one admitted
+     Worker (worker1) with a seeded personal ollama_cloud key account and
+     runtime, real browser sessions (__Host-masc_session cookies + CSRF
+     tokens), scoped PATs (admin PAT, worker full-personal PAT with
+     read_state/invoke_model/use_tool/manage_own_provider/manage_own_keeper,
+     worker read-only PAT with read_state only), and a Service credential.
 
    Writes the fixture manifest to [<root>/manifest.json] with mode 0600 and
    prints only that path on stdout so raw credentials never enter logs. *)
@@ -52,55 +47,6 @@ let place_runtime_toml ~base_path =
   | Error (Server_runtime_config_root_bootstrap.Not_published detail)
   | Error (Server_runtime_config_root_bootstrap.Not_synced detail) ->
     fail (Printf.sprintf "place runtime.toml at %s: %s" path detail)
-;;
-
-let seed_su_off ~root =
-  let base = Filename.concat root "su_off" in
-  ensure_dir base;
-  Auth.disable_auth base;
-  place_runtime_toml ~base_path:base;
-  `Assoc [ "base_path", `String base ]
-;;
-
-let seed_su_auth ~root ~dir_name =
-  let base = Filename.concat root dir_name in
-  ensure_dir base;
-  let (_workspace_secret, bootstrap_token) =
-    Auth.enable_auth base ~require_token:true ~agent_name:"su-admin"
-  in
-  let admin_token, (_ : Masc_domain.agent_credential), (_ : Auth.startup_admin_token_source) =
-    let seed_tok =
-      match bootstrap_token with
-      | Some tok -> tok
-      | None -> Auth.generate_token ()
-    in
-    ok_or_fail
-      ~ctx:"prepare startup admin token"
-      ~show:Masc_domain.masc_error_to_string
-      (Auth.prepare_startup_admin_token base ~raw_token:(Some seed_tok))
-  in
-  let worker_token, (_ : Masc_domain.agent_credential) =
-    ok_or_fail
-      ~ctx:"create su-worker token"
-      ~show:Masc_domain.masc_error_to_string
-      (Auth.create_token base ~agent_name:"su-worker" ~role:Masc_domain.Worker)
-  in
-  let player_token, (_ : Masc_domain.agent_credential) =
-    ok_or_fail
-      ~ctx:"create su-player token"
-      ~show:Masc_domain.masc_error_to_string
-      (Auth.create_token base ~agent_name:"su-player" ~role:Masc_domain.Player)
-  in
-  place_runtime_toml ~base_path:base;
-  `Assoc
-    [ "base_path", `String base
-    ; "tokens",
-      `Assoc
-        [ "admin", `String admin_token
-        ; "worker", `String worker_token
-        ; "player", `String player_token
-        ]
-    ]
 ;;
 
 let drawing values =
@@ -411,9 +357,6 @@ let () =
       `Assoc
         [ "schema", `String "masc.rbac_live_e2e_seed.v1"
         ; "root", `String root
-        ; "su_off", seed_su_off ~root
-        ; "su_auth", seed_su_auth ~root ~dir_name:"su_auth"
-        ; "su_strict", seed_su_auth ~root ~dir_name:"su_strict"
         ; "ma", seed_ma ~root
         ]
     in

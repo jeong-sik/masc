@@ -140,11 +140,14 @@ val clear_resource_subscriptions_for_session : string -> unit
     Accepts newline-delimited messages and legacy length-prefixed framing.
     Call [Eio_guard.enable ()] before entry and keep it enabled through return;
     a disabled guard at entry raises [Invalid_argument].
-    [auth_token] is the external caller's bearer, verified by the same
-    per-request authorization gate as HTTP; it is never an internal token.
+    [auth_token] is the external caller's bearer (a scoped PAT or Service
+    credential), verified per-request against [zone]; it is never an internal
+    token and never grants [Admin] over stdio.
 
+    @param zone Active multi-account authorization zone
     @param sw Eio.Switch for structured concurrency
     @param env Eio environment (for stdin/stdout)
     @param state Server state *)
 val run_stdio :
+  zone:Authz_zone.t ->
   ?auth_token:string -> sw:Eio.Switch.t -> env:Eio_unix.Stdenv.base -> server_state -> unit

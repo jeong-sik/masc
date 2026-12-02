@@ -320,8 +320,10 @@
  (modules masc_cli_keeper_create)
  (libraries
   masc
+  masc.config
   masc_core
   masc_keeper_types_profile_sandbox
+  uri
   yojson))
 
 (executable

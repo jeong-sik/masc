@@ -174,6 +174,14 @@ val preflight_operator_keepers
   :  base_path:string
   -> (Authz_types.Engine_name.t list, keeper_migration_refusal) result
 
+(** Validates that every TOML under [keepers/] is registered in [authz_state]
+    (either as a Person Keeper or an Operator Keeper) and that no interrupted
+    Keeper configuration journal remains. Shared between HTTP and stdio boots. *)
+val validate_keepers_for_boot
+  :  base_path:string
+  -> authz_state:Authz_state.t
+  -> (unit, refusal) result
+
 type operator_registration =
   | Registered of Authz_types.Engine_name.t
   | Already_registered of Authz_types.Engine_name.t

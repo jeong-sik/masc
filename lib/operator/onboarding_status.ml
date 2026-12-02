@@ -10,13 +10,12 @@ type check_id =
   | Keeper_declaration
   | Sandbox
   | Keeper_persistence
-  | Multi_account_request
   | Unknown_account_mode
   | Person_account_homes
 
 type role = Required_to_open | Advisory
 
-type opening = Open_existing_history | Needs_journey | Account_installation | Refused_by_boot
+type opening = Open_existing_history | Needs_journey | Refused_by_boot
 
 type check =
   { id : check_id
@@ -53,26 +52,11 @@ let check_id_name = function
   | Keeper_declaration -> "keeper_declaration"
   | Sandbox -> "sandbox"
   | Keeper_persistence -> "keeper_persistence"
-  | Multi_account_request -> "multi_account_request"
   | Unknown_account_mode -> "unknown_account_mode"
   | Person_account_homes -> "person_account_homes"
 
-(* Existing history opens on what every Keeper in the workspace shares: the
-   workspace, a runtime.toml the server can load, and Keeper metadata its boot
-   admits. The server boots on a runtime.toml it cannot load or cannot find,
-   but in setup-required mode with no runtime (the embedded file is written
-   only when [.masc/config] is first created), so no Keeper can take a turn
-   and the journey's model step is the repair. imp's model binding, declaration and
-   sandbox concern the Keeper the journey creates: the server skips an imp it
-   cannot load and boots every other Keeper, so a workspace whose history
-   belongs to other Keepers opens and reports them beside it. A request for
-   accounts decides which server boots at all, and an account mode the boot
-   does not know means none boots, so neither is advisory. Runtime
-   roots that persons left behind stop the turns that use a CLI's native tools,
-   not the server or its history, so they are advisory. *)
 let role = function
-  | Workspace | Runtime_configuration | Keeper_persistence | Multi_account_request
-  | Unknown_account_mode ->
+  | Workspace | Runtime_configuration | Keeper_persistence | Unknown_account_mode ->
     Required_to_open
   | Model_connection | Keeper_declaration | Sandbox | Person_account_homes -> Advisory
 
@@ -83,7 +67,6 @@ let role_name = function
 let opening_name = function
   | Open_existing_history -> "open_existing_history"
   | Needs_journey -> "needs_journey"
-  | Account_installation -> "account_installation"
   | Refused_by_boot -> "refused_by_boot"
 
 let check id condition message actions = { id; condition; message; actions }
@@ -277,7 +260,7 @@ let inspect ~run ~base_path =
           [Initialize_workspace; Choose_workspace]] }
     else
       let workspace_found = check Workspace Satisfied "Workspace found." [Choose_workspace] in
-      match Authz_boot_mode_read.asked ~base_path with
+      match Authz_boot_mode_read.check_config ~base_path with
       | Error refusal ->
         (* No boot runs on this config, so nothing a server would run on is
            read or probed. The sentence is the one the boot stops with. *)
@@ -286,19 +269,7 @@ let inspect ~run ~base_path =
                     check Unknown_account_mode Invalid
                       (Authz_boot_mode_read.refused_line ~base_path refusal ^ ".")
                       [Inspect_configuration]] }
-      | Ok Authz_boot_mode.Asks_multi_account ->
-        (* imp's model, declaration, sandbox and history are what the server
-           of a single user runs on, and no such server boots here. They are
-           not read, so no sandbox is probed either. Whether the workspace is
-           activated is in the authorization log, which only the holder of
-           the lease opens. *)
-        { base_path = Some base_path; selected_runtime = None; selected_model = None;
-          checks = [workspace_found;
-                    check Multi_account_request Needs_verification
-                      (Authz_boot_mode_read.account_installation_line ~base_path
-                       ^ ". Whether the workspace is activated is judged by a boot, not here.")
-                      []] }
-      | Ok Authz_boot_mode.Asks_single_user ->
+      | Ok () ->
       let config_path = Config_dir_resolver.runtime_toml_path_for_base_path ~base_path in
       let selected_runtime, selected_model, models = model_checks config_path in
       { base_path = Some base_path; selected_runtime; selected_model;
@@ -324,8 +295,6 @@ let opening t =
   match t.base_path with
   | None -> Needs_journey
   | Some _ when List.exists (fun c -> c.id = Unknown_account_mode) t.checks -> Refused_by_boot
-  | Some _ when List.exists (fun c -> c.id = Multi_account_request) t.checks ->
-    Account_installation
   | Some _ ->
     if satisfied Workspace && satisfied Runtime_configuration && satisfied Keeper_persistence
        && not (List.exists holds_closed t.checks)
@@ -347,7 +316,6 @@ let to_json t =
 
 let heading t =
   match opening t with
-  | Account_installation -> "MASC — a workspace that asks for accounts"
   | Refused_by_boot -> "MASC — a workspace whose account mode no boot accepts"
   | Open_existing_history | Needs_journey -> "MASC — you and imp"
 

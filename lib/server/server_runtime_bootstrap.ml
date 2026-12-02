@@ -933,13 +933,7 @@ let initialize_owner_state_blocking
   (* A multi-account installation runs the Keepers its authorization log
      names, so its boot makes no Keeper definition (RFC
      a-persons-keeper-runs-on-the-engine, S1). *)
-  let fresh_root =
-    match Runtime_account_access.published_access access with
-    | Runtime_account_access.Single_user (_ : Authz_boot_mode_read.single_user) ->
-      Server_bootstrap_maintenance.Seeded
-    | Runtime_account_access.Multi_account { zone = _; base_path = _; now = _ } ->
-      Server_bootstrap_maintenance.Refilled
-  in
+  let fresh_root = Server_bootstrap_maintenance.Refilled in
   Startup_progress.enter Startup_progress.Creating_server_state;
   let state, t1, prepared_keeper_persistence =
     match Server_bootstrap_maintenance.with_initial_configuration ~base_path ~fresh_root
@@ -1024,11 +1018,7 @@ let initialize_owner_state_blocking
   let t1 = Eio.Time.now clock in
   Log.Server.info "State created (runtime state) in %.1fs" (t1 -. t0);
   bootstrap_server_state_blocking state;
-  let export_operator_tokens =
-    match Runtime_account_access.published_access access with
-    | Runtime_account_access.Single_user (_ : Authz_boot_mode_read.single_user) -> true
-    | Runtime_account_access.Multi_account _ -> false
-  in
+  let export_operator_tokens = false in
   (match sync_admin_token_env ~export_env:export_operator_tokens state with
     | Ok () -> ()
     | Error error ->
@@ -1355,8 +1345,8 @@ let start_owner_lazy_tasks ~sw state =
 
 let runs_memory_lanes access =
   match Runtime_account_access.published_access access with
-  | Runtime_account_access.Single_user (_ : Authz_boot_mode_read.single_user)
   | Runtime_account_access.Multi_account _ -> true
+  | Runtime_account_access.Host_tool _ -> false
 ;;
 
 let claim_and_start_keeper_persistence
@@ -2053,306 +2043,14 @@ let report_port_announcement_refusal rejection =
    | Sys_error _ -> ())
 ;;
 
-let run_single_user ~sw ~runtime_sw ~env ~address ~port ~base_path ~single_user ~lease
-    ?input_base_path ?on_ready ~accept_store_quarantine ~make_routes ~make_request_handler
-    ~make_h2_request_handler ~make_h2_error_handler () =
-  let clock, mono_clock, net, domain_mgr, proc_mgr, fs =
-    init_runtime_context env
-  in
-  let configured_http_mode = Env_config.Transport.configure_h2_from_env () in
-  (* 0. Dashboard bundle against the binary's source identity. A stale bundle
-     keeps calling routes the current binary already removed (#24332
-     governance->gate: the served SPA still called DELETE'd
-     /api/v1/dashboard/governance for 3+ days because
-     scripts/build-dashboard-if-needed.sh was never re-run after the binary
-     shipped), and a binary published without its bundle did it again
-     (#56344). /health dashboard_surface carries the verdict; this is its one
-     line in the log. Synchronous file reads; not worth its own fiber. *)
-  Web_dashboard.log_bundle_freshness_warning ();
-  Rate_limit.start_global_cleanup_loop ~sw ~clock;
-  let boot_stage = boot_stage_recorder () in
-  (* 1. HTTP socket first — Railway healthcheck can reach /health immediately *)
-  let config = Server_bootstrap_http.make_http_config ~address ~port in
-  (* The certificate is loaded or generated before anything
-     binds, so a configuration the listener cannot use refuses the boot. *)
-  boot_stage "serve.https_material.begin";
-  let https =
-    match
-      Server_bootstrap_http.https_listener_of_env ~base_path ~bind_host:config.host
-    with
-    | Ok https -> https
-    | Error reason ->
-      raise (Env_config_core.Config_error ("HTTPS listener: " ^ reason))
-  in
-  boot_stage "serve.https_material.end";
-  (* The listener identity comes only from the effective CLI/bootstrap config
-     above.  A public identity is additional trust only when the operator
-     explicitly configured MASC_HTTP_BASE_URL; deriving it again from env
-     MASC_HOST/MASC_HTTP_PORT would diverge from CLI overrides and could admit
-     a host/port on which this process is not listening. *)
-  let explicit_base_url = Env_config_core.masc_http_base_url_opt () in
-  (* [https_port] is the port of the TLS listener that actually bound, so a
-     configured port that another process holds (or the cleartext port
-     itself) never becomes a trusted identity. The background projection
-     carries the public or cleartext identity and needs no TLS listener. *)
-  let request_trust_policy ~https_port =
-    match
-      Server_request_authority.make_trust_policy
-        ~bind_host:config.host
-        ~bind_port:config.port
-        ~https_port
-        ~explicit_base_url
-    with
-    | Ok policy -> policy
-    | Error error ->
-      raise
-        (Env_config_core.Config_error
-           (Server_request_authority.trust_policy_error_to_string error))
-  in
-  let background_request_authority =
-    Server_request_authority.projection_context (request_trust_policy ~https_port:None)
-  in
-  let bound_https_port https_listener =
-    Option.map
-      (fun ((listener : Server_bootstrap_http.https_listener), _socket) -> listener.https_port)
-      https_listener
-  in
-  let http_mode =
-    match configured_http_mode with
-    | Env_config.Transport.H2_only -> `H2_only
-    | Env_config.Transport.H1_only -> `H1_only
-    | Env_config.Transport.Auto -> `Auto
-  in
-  clear_server_state ();
-  Server_startup_state.reset ();
-  let listener_bound, publish_listener_bound = Eio.Promise.create () in
-
-  (* 2. Run owner initialization outside the accept loop. The state and
-     long-lived owner fibers attach to the parent switch because HTTP request
-     handlers use them after this setup fiber returns. A pre-readiness failure
-     exits immediately rather than leaving that partial owner alive; only an
-     auxiliary failure after readiness may continue as degraded serving. *)
-  Eio.Fiber.fork ~sw (fun () ->
-    Eio.Switch.run ~name:"owner-initialization" @@ fun _ ->
-    owner_initialization @@ fun () ->
-      Server_startup_state.mark_blocking ();
-      (* A CLI starts on an account only by the access the
-         process published (plan D2-3), and the boot judged this one. *)
-      let access =
-        match
-          Runtime_account_access.publish (Runtime_account_access.Single_user single_user)
-        with
-        | Ok access -> access
-        | Error Runtime_account_access.Already_published ->
-          raise (Owner_initialization_failed Account_access_already_published)
-      in
-      let initialized_owner =
-        initialize_owner_state_blocking ~sw ~runtime_sw ~env ~access ?input_base_path
-          ~accept_store_quarantine ~clock ~mono_clock ~net ~domain_mgr ~proc_mgr ~fs ()
-      in
-      let activated_owner =
-        activate_owner_state
-        ~boot_stage
-        ~sw
-        ~clock
-        ~mono_clock
-        ~net
-        ~proc_mgr
-        initialized_owner
-      in
-      let state = activated_owner.state in
-      (* Authentication wrappers treat [server_state = Some _] as the mutation
-         capability boundary. Publish only after transport-neutral activation
-         has restored Gate state and started the owner persistence lanes. *)
-      boot_stage "owner_publication.begin";
-      publish_server_state state;
-      (* Global readiness is the transport-neutral owner capability, not a
-         quorum over optional transports. Mark it before starting fallible
-         Discord/dashboard auxiliaries so one transport cannot
-         turn an already-published HTTP owner into a process-wide fatal
-         pre-readiness failure. Each auxiliary owns its typed health state. *)
-      (match mark_owner_state_ready () with
-       | Ok () -> ()
-       | Error error -> raise (Owner_initialization_failed error));
-      boot_stage "owner_publication.end";
-      run_auxiliary_startup
-        ~sw
-        ~clock
-        ~mono_clock
-        ~net
-        ~env
-        ~access
-        ~boot_stage
-        ~ready_notification:(fun () ->
-          match on_ready with
-          | None -> ()
-          | Some on_ready ->
-            boot_stage "listener_wait.begin";
-            Eio.Promise.await listener_bound;
-            on_ready ();
-            boot_stage "listener_wait.end")
-        ~startup_banner:(fun () ->
-          boot_stage "listening_banner.begin";
-          let workspace_config = Mcp_server.workspace_config state in
-          Server_bootstrap_http.print_startup_banner ~config ~https
-            ~resolved_base:workspace_config.base_path ~base_path
-            ~masc_dir:(Workspace.masc_dir workspace_config)
-            ~path_diagnostics:activated_owner.path_diagnostics;
-          boot_stage "listening_banner.end")
-        ~background_request_authority:(Some background_request_authority)
-        state);
-
-  (* 2b. The startup watchdog ([start_startup_watchdog]). *)
-  start_startup_watchdog ~sw ~clock;
-
-  (* 3. Start serving -- /health responds before init completes *)
-  let run_serving ~sw ~socket ~https_listener ~routes:_ ~request_handler
-      ~h2_request_handler ~h2_error_handler =
-    (* A command line takes the process that announces
-       this port for the server of the workspace, and decides from it which
-       process gets the bearer of the workspace (#51075). The port is
-       [config.port], the cleartext listener that [socket] bound on
-       [address]. It is announced only when a command line that dials
-       [Masc_network_defaults.masc_http_loopback_origin] reaches that socket;
-       a server bound elsewhere serves without an announcement, and commands
-       send it nothing. [sw] owns [socket], so the withdrawal registered on it
-       runs before the socket closes. Both listener branches reach here once,
-       after the bind and the route table. A refused announcement stops the
-       boot before [on_ready] runs and before the port is recorded. *)
-    boot_stage "serve.announce.begin";
-    (match Server_startup_takeover.loopback_listener ~address ~port:config.port with
-     | Error unreached ->
-       Log.Server.warn
-         "the HTTP port of this server is not announced to the host (%s): a command line on \
-          this host finds no server for this workspace and sends it no credential"
-         (Server_startup_takeover.loopback_unreached_to_string unreached);
-       boot_stage "serve.announce.unreached"
-     | Ok listener ->
-       (match
-          Server_startup_takeover.announce_single_user_server
-            lease
-            listener
-            ~withdraw_with:(Eio.Switch.on_release sw)
-        with
-        | Ok () -> boot_stage "serve.announce.ok"
-        | Error rejection ->
-          (* A refused announcement is a fatal boot error: the boot must stop
-             before [on_ready] runs and before the port is recorded, and the
-             process must exit promptly. Raising here unwinds through the
-             session-switch teardown, and its fiber cleanup can outlive the
-             error by minutes: on 2-core CI runners the unwind stalled 3 of 6
-             times (run 44946173785: the child kept booting with its port
-             held until SIGKILL), while a 61-run local reproduction never
-             stalled — the holder fiber is unidentified (bootstrap ledger
-             p-8012d5c7). Exit directly with the regulated fatal code
-             instead; the log line keeps the exact refusal wording so the
-             port-cannot-be-announced tests can match it. *)
-          report_port_announcement_refusal rejection;
-          boot_stage "serve.announce.refused";
-          exit 1));
-    Eio.Promise.resolve publish_listener_bound ();
-    (* The listener is bound. Persist only the desired connection, not readiness. *)
-    (match Workspace_connection.port config.port with
-     | Error error -> Log.Server.warn "%s" (Workspace_connection.error_message error)
-     | Ok port -> (match Workspace_connection.save ~base_path ~port with
-       | Ok () -> () | Error error -> Log.Server.warn "%s" (Workspace_connection.error_message error)));
-    let addr_label = Printf.sprintf "%s:%d" config.host config.port in
-    Option.iter
-      (fun ((https : Server_bootstrap_http.https_listener), https_socket) ->
-        Eio.Fiber.fork ~sw (fun () ->
-          Server_bootstrap_http.serve_tls ~sw ~clock ~socket:https_socket
-            ~addr_label:(Printf.sprintf "%s:%d" config.host https.https_port)
-            ~tls:https.tls ~request_handler ~h2_request_handler ~h2_error_handler))
-      https_listener;
-    match http_mode with
-    | `H2_only ->
-      Server_bootstrap_http.serve_h2 ~sw ~clock ~socket ~addr_label
-        ~h2_request_handler ~h2_error_handler
-    | `H1_only ->
-      Server_bootstrap_http.serve ~sw ~clock ~socket ~addr_label ~request_handler
-    | `Auto ->
-      Server_bootstrap_http.serve_auto ~sw ~clock ~socket ~addr_label
-        ~request_handler ~h2_request_handler ~h2_error_handler
-  in
-  if Env_config.Transport.serving_domain_enabled ()
-  then (
-    Log.Server.info
-      "HTTP serving domain isolation enabled (RFC-0204 Phase 3): accept loop isolated on dedicated domain";
-    (* A new domain starts on the runtime's 2 MB minor heap whatever the main
-       one set, and serving every request on it would undo the isolation
-       this block exists for: the domain would collect eight times as often,
-       and a minor collection stops every other domain with it. *)
-    Eio.Domain_manager.run (Minor_heap.domain_mgr minor_heap domain_mgr) (fun () ->
-      Eio.Switch.run (fun serving_sw ->
-        (* How late a ready fiber of a connection runs on this domain
-           ([scheduler.serving_lag] in /health). A daemon: the probe never
-           returns, and this switch ends when serving does. The clock comes
-           from the environment: this domain starts before the server state
-           publishes one through [Eio_context]. *)
-        Eio.Fiber.fork_daemon ~sw:serving_sw (fun () ->
-          Eio.Switch.run (fun probe_sw ->
-            Scheduler_lag.start ~sw:probe_sw ~mono_clock Scheduler_lag.serving);
-          `Stop_daemon);
-        Eio_context.with_turn_switch serving_sw (fun () ->
-          let socket =
-            Server_bootstrap_http.listen_socket ~sw:serving_sw ~net ~address config
-          in
-          let https_listener =
-            Server_bootstrap_http.listen_https_socket ~sw:serving_sw ~net ~address ~config https
-          in
-          boot_stage "serve.listeners.bound";
-          let trust_policy = request_trust_policy ~https_port:(bound_https_port https_listener) in
-          (* Handlers run on the main domain, so the table is built there,
-             with the main switch for what handlers fork. *)
-          let routes =
-            Eio_context.run_on_owner_domain (fun () ->
-              make_routes
-                ~port:config.port
-                ~host:config.host
-                ~sw
-                ~transport_sw:serving_sw
-                ~clock)
-          in
-          let request_handler = make_request_handler ~trust_policy routes in
-          let h2_request_handler = make_h2_request_handler ~trust_policy ~routes in
-          let h2_error_handler = make_h2_error_handler () in
-          boot_stage "serve.routes_built";
-          run_serving
-            ~sw:serving_sw
-            ~socket
-            ~https_listener
-            ~routes
-            ~request_handler
-            ~h2_request_handler
-            ~h2_error_handler))))
-  else (
-    let socket = Server_bootstrap_http.listen_socket ~sw ~net ~address config in
-    let https_listener = Server_bootstrap_http.listen_https_socket ~sw ~net ~address ~config https in
-    boot_stage "serve.listeners.bound";
-    let trust_policy = request_trust_policy ~https_port:(bound_https_port https_listener) in
-    let routes =
-      make_routes ~port:config.port ~host:config.host ~sw ~transport_sw:sw ~clock
-    in
-    let request_handler = make_request_handler ~trust_policy routes in
-    let h2_request_handler = make_h2_request_handler ~trust_policy ~routes in
-    let h2_error_handler = make_h2_error_handler () in
-    boot_stage "serve.routes_built";
-    run_serving
-      ~sw
-      ~socket
-      ~https_listener
-      ~routes
-      ~request_handler
-      ~h2_request_handler
-      ~h2_error_handler)
-
-(* The account mode is decided here, once per boot,
-   after the BasePath lease and before anything that belongs to one kind of
-   server runs (multi-account A2, S1a-2c): the startup sweeps of a single
-   user, the owner state, the Keepers and the listeners. *)
+(* The account mode is decided here, once per boot, after the BasePath lease
+   and before anything else runs. On a fresh workspace ([Needs_auto_bootstrap]),
+   existing Keeper TOMLs are preflighted and enrolled as [Operator] Keepers via
+   [Authz_activation.auto_bootstrap], writing [0600] [local-operator.{key,session}]
+   before re-reading [Authz_boot_mode_read.boot] to confirm [Multi_account]. *)
 type judged =
   { auth_config : Server_auth_config.t
-  ; booted : Authz_boot_mode_read.booted
+  ; booted : Authz_boot_mode_read.multi_account
   ; lease : Server_startup_takeover.base_path_lease
   }
 
@@ -2370,101 +2068,98 @@ let judge ~lease ~base_path =
   match Server_auth_config.resolve (Server_auth_config.read_env ()) with
   | Error error -> Error (Auth_config_refused error)
   | Ok auth_config ->
-    (match
-       Authz_boot_mode_read.boot
-         ~base_path
-         ~config_dir:(Env_config_core.masc_config_dir_opt ())
-         ~anonymous_mutations:(Server_auth_config.allow_anonymous_mutations auth_config)
-     with
+    let config_dir = Env_config_core.masc_config_dir_opt () in
+    let anonymous_mutations = Server_auth_config.allow_anonymous_mutations auth_config in
+    let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.0) in
+    (match Authz_boot_mode_read.boot ~base_path ~config_dir ~anonymous_mutations with
      | Error (first, rest) -> Error (Account_mode_refused (first, rest))
-     | Ok booted -> Ok { auth_config; booted; lease })
+     | Ok (Authz_boot_mode_read.Multi_account multi_account) ->
+       (match Authz_activation.resume_initial_operator ~booted:multi_account ~now_ms with
+        | Ok () -> Ok { auth_config; booted = multi_account; lease }
+        | Error detail -> Error (Account_mode_refused (detail, [])))
+     | Ok (Authz_boot_mode_read.Needs_auto_bootstrap { base_path = bp; login_clients = _ }) ->
+       (match Server_accounts.preflight_operator_keepers ~base_path:bp with
+        | Error refusal ->
+          Error
+            (Account_mode_refused (Server_accounts.keeper_migration_refusal_to_string refusal, []))
+        | Ok operator_keepers ->
+          (match
+             Authz_activation.auto_bootstrap
+               ~base_path:bp
+               ~config_dir
+               ~external_store:None
+               ~operator_keepers
+               ~anonymous_mutations
+               ~now_ms
+           with
+           | Error error ->
+             Error
+               (Account_mode_refused (Authz_activation.auto_bootstrap_error_to_string error, []))
+           | Ok bootstrapped ->
+             Log.Server.info
+               "auto-bootstrapped local operator workspace=%s enrolled_operator_keepers=%d"
+               (Authz_types.Workspace_id.to_string bootstrapped.workspace_id)
+               (List.length bootstrapped.operator_keepers);
+             (match Authz_boot_mode_read.boot ~base_path:bp ~config_dir ~anonymous_mutations with
+              | Ok (Authz_boot_mode_read.Multi_account multi_account) ->
+                Ok { auth_config; booted = multi_account; lease }
+              | Ok (Authz_boot_mode_read.Needs_auto_bootstrap _) ->
+                Error
+                  (Account_mode_refused
+                     ( "auto-bootstrap completed but workspace still reads as unbootstrapped"
+                     , [] ))
+              | Error (first, rest) -> Error (Account_mode_refused (first, rest))))))
 ;;
 
 let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
-    ~accept_store_quarantine ~make_routes ~make_request_handler ~make_h2_request_handler
-    ~make_h2_error_handler () =
+    ~accept_store_quarantine () =
   (match Server_auth.configure judged.auth_config with
    | Ok () -> ()
    | Error error ->
      raise
        (Env_config_core.Config_error
           (Server_auth.configure_error_to_string error)));
-  (* Route provider diagnostics into the structured log before any
-     provider call runs (#25148), in either kind of server. *)
   Provider_diag_log_sink.install ();
-  (* Both servers bind their listeners before the engine reaches
-     [create_server_state], and the listeners read the [transport] rows of
-     runtime.toml ([https_port], the h2 window sizes) when they bind. Applied
-     only there, the file came too late: a declared [https_port = 0] still
-     bound the default TLS port. Apply it before either server binds.
-     [create_server_state] reads the same file again for the engine and for
-     the stdio entry point, which binds nothing. *)
+  let multi_account = judged.booted in
   apply_runtime_toml
     ~base_path:
       (Env_config_core.normalize_masc_base_path_input
-         (match judged.booted with
-          | Authz_boot_mode_read.Multi_account multi_account ->
-            Authz_boot_mode_read.multi_account_base_path multi_account
-          | Authz_boot_mode_read.Single_user single_user ->
-            Authz_boot_mode_read.single_user_base_path single_user));
-  (* A multi-account installation gets the account server and its own route
-     table (plan S1a), and the engine the account server starts once it
-     published its access (RFC a-persons-keeper-runs-on-the-engine, S1). The
-     routes of the single-user server are not started for it. *)
-  match judged.booted with
-  | Authz_boot_mode_read.Multi_account multi_account ->
-    Web_dashboard.log_bundle_freshness_warning ();
-    let engine_state : Mcp_server.server_state option Atomic.t = Atomic.make None in
-    let request_authority =
-      let bind_host = Ipaddr.to_string address in
-      match
-        Server_request_authority.make_trust_policy
-          ~bind_host
-          ~bind_port:port
-          ~https_port:None
-          ~explicit_base_url:(Env_config_core.masc_http_base_url_opt ())
-      with
-      | Ok policy -> Some (Server_request_authority.projection_context policy)
-      | Error _ -> None
+         (Authz_boot_mode_read.multi_account_base_path multi_account));
+  Web_dashboard.log_bundle_freshness_warning ();
+  let engine_state : Mcp_server.server_state option Atomic.t = Atomic.make None in
+  let request_authority =
+    let bind_host = Ipaddr.to_string address in
+    match
+      Server_request_authority.make_trust_policy
+        ~bind_host
+        ~bind_port:port
+        ~https_port:None
+        ~explicit_base_url:(Env_config_core.masc_http_base_url_opt ())
+    with
+    | Ok policy -> Some (Server_request_authority.projection_context policy)
+    | Error _ -> None
+  in
+  match
+    Server_accounts.run ~sw ~env ~address ~port ~lease:judged.lease ?on_ready
+      ~dashboard_state:(fun () -> Atomic.get engine_state)
+      ~start_engine:(fun access ->
+        let state_promise =
+          start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
+            ~accept_store_quarantine access
+        in
+        let ready_promise, resolve_ready = Eio.Promise.create () in
+        Eio.Fiber.fork ~sw (fun () ->
+          let state = Eio.Promise.await state_promise in
+          Atomic.set engine_state (Some state);
+          Eio.Promise.resolve resolve_ready state);
+        ready_promise)
+      multi_account
+  with
+  | Ok () -> ()
+  | Error refusal ->
+    let message =
+      "the account server does not start: " ^ Server_accounts.refusal_to_string refusal
     in
-    (match
-       Server_accounts.run ~sw ~env ~address ~port ~lease:judged.lease ?on_ready
-         ~dashboard_state:(fun () -> Atomic.get engine_state)
-         ~start_engine:(fun access ->
-           let state_promise =
-             start_engine ~sw ~runtime_sw ~env ?input_base_path ?request_authority
-               ~accept_store_quarantine access
-           in
-           let ready_promise, resolve_ready = Eio.Promise.create () in
-           Eio.Fiber.fork ~sw (fun () ->
-             let state = Eio.Promise.await state_promise in
-             Atomic.set engine_state (Some state);
-             Eio.Promise.resolve resolve_ready state);
-           ready_promise)
-         multi_account
-     with
-     | Ok () -> ()
-     | Error refusal ->
-       let message =
-         "the account server does not start: " ^ Server_accounts.refusal_to_string refusal
-       in
-       Log.Server.error "[FATAL] %s" message;
-       raise (Env_config_core.Config_error message))
-  | Authz_boot_mode_read.Single_user single_user ->
-    run_single_user
-      ~sw
-      ~runtime_sw
-      ~env
-      ~address
-      ~port
-      ~base_path:(Authz_boot_mode_read.single_user_base_path single_user)
-      ~single_user
-      ~lease:judged.lease
-      ?input_base_path
-      ?on_ready
-      ~accept_store_quarantine
-      ~make_routes
-      ~make_request_handler
-      ~make_h2_request_handler
-      ~make_h2_error_handler
-      ()
+    Log.Server.error "[FATAL] %s" message;
+    raise (Env_config_core.Config_error message)
+;;

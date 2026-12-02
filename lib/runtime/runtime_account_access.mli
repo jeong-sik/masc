@@ -11,15 +11,14 @@
     from a {!sealed} account and the {!request} it serves, by the access the
     process {!publish}ed.
 
-    {b Published once.} A process publishes its access once. The single-user
-    server and the stdio server publish {!Single_user} after the judgment of
-    the account mode and before they open the owner state, a host tool
-    publishes it after {!Authz_boot_mode_read.tool}, and the account server
-    and the multi-account preview publish {!Multi_account} with the zone they
-    opened. Until then every request is refused.
+    {b Published once.} A process publishes its access once. The unified server,
+    the stdio server, and the multi-account preview publish {!Multi_account}
+    with the zone they opened, and a host tool publishes {!Host_tool} via
+    {!publish_host_tool}. Until then every request is refused.
 
-    {b Single user.} The one person of a single-user process owns every
-    account of it, so every request is allowed.
+    {b Host tool.} A host CLI tool acts on behalf of the local host operator
+    for non-Keeper host operations, while still enforcing person-home isolation
+    for native tools.
 
     {b Multi-account.} A CLI starts only on a home of the person the request
     is for, as {!Runtime_account_home_layout} spells it under the namespace of
@@ -115,11 +114,11 @@ type host_account
 
 (** The access of a process. *)
 type t =
-  | Single_user of Authz_boot_mode_read.single_user
-      (** The boot judged the base path a single-user boot. After the accounts
-          were turned off ({!Authz_boot_mode_read.turned_off}), their records
-          stay read-only: {!authorize} refuses a run on their Keepers, their
-          Runtimes and the homes of their persons. *)
+  | Host_tool of { base_path : string }
+      (** A host-local CLI tool validated by {!Authz_boot_mode_read.tool}
+          without opening [authz.jsonl]. Allows {!Operator_call} and host
+          accounts outside [.masc/accounts], and refuses Keeper turns and
+          person accounts. *)
   | Multi_account of
       { zone : Authz_zone.t  (** The authorization zone of [base_path]. *)
       ; base_path : string
@@ -141,16 +140,12 @@ val publish : t -> (published, publish_error) result
 (** The access that was published. *)
 val published_access : published -> t
 
-(** The base path of the published access. For {!Single_user} it is the one
-    the account mode judgment read. For {!Multi_account} it is the
-    [base_path] its publisher gave, which no type ties to that judgment. *)
+(** The base path of the published access. *)
 val published_base_path : published -> string
 
-(** Publishes the access of a host tool: {!Single_user} when
-    {!Authz_boot_mode_read.tool} judges [base_path] a single user, with
-    [config_dir] as the boot reads it. The judgment opens no file a server may
-    be writing. The error is the reasons of the judgment, or a second
-    publication. *)
+(** Publishes {!Host_tool} access for a host-local CLI tool after
+    {!Authz_boot_mode_read.tool} validates [base_path] without opening files a
+    live server may be writing. *)
 val publish_host_tool
   :  base_path:string
   -> config_dir:string option
@@ -312,28 +307,15 @@ type refusal =
           of the home, so it says nothing of an account captured from
           another home. *)
   | Host_account of host_client
-      (** A host client in a multi-account process, which shares no account
-          of its host. *)
-  | Off_keeper of Authz_types.Keeper_id.t
-      (** A turn of a person's Keeper, after the accounts were turned off. *)
-  | Off_runtime of Authz_types.Runtime_id.t
-      (** A turn on a Runtime of the log, after the accounts were turned off. *)
-  | Off_person_home
-      (** A start on a home under the runtime roots of the persons
-          ({!Runtime_account_home_layout.under_persons}), after the accounts
-          were turned off. *)
-  | Off_person_key_file
-      (** The key file is under a person's runtime root after accounts were
-          turned off. The refusal contains no path or credential. *)
-  | Off_own_account of Authz_types.User_id.t
-      (** A person's own account, after the accounts were turned off. *)
+      (** A host client requested for a person turn or person account in
+          multi-account mode, which never shares host accounts with persons. *)
 
 val refusal_to_string : refusal -> string
 
 val check_key_file_before_capture : string -> (unit, refusal) result
-(** Refuse a retained person's key location in a single-user installation
-    after accounts were turned off, before a host declaration reads the
-    file. Authorization checks the location again when the client starts. *)
+(** Refuse a person's key location under [.masc/accounts] before a host
+    declaration reads the file. Authorization checks the location again when
+    the client starts. *)
 
 (** Authorizes [sealed] for [request] by the access the process published. *)
 val authorize : request -> 'client sealed -> ('client authorized, refusal) result
@@ -384,7 +366,6 @@ val person_keeper_of_engine_name
   -> (Authz_types.User_id.t * Authz_types.Keeper_id.t, refusal) result
 
 type engine_keeper_admission =
-  | Operator_mode
   | Registered_operator_keeper
   | Active_person_keeper of
       { owner : Authz_types.User_id.t
@@ -400,11 +381,13 @@ type engine_keeper_admission =
 
 val engine_keeper_admission : string -> engine_keeper_admission
 (** Classify whether [engine_name] may boot/run keepalive/be driven by
-    [keeper_up]. In [Single_user] (or test operator) mode returns
-    [Operator_mode]. In [Multi_account] mode checks [Authz_keeper_state]:
+    [keeper_up]. In [Multi_account] mode checks [Authz_keeper_state]:
     registered [Operator] Keepers yield [Registered_operator_keeper],
     [Person] Keepers require an active unheld owner in [Authz_principal_state],
-    and unregistered names yield [Unregistered_keeper]. *)
+    and unregistered names yield [Unregistered_keeper]. Under
+    {!For_testing.publish_test_operator_access} returns
+    [Registered_operator_keeper]; unpublished and [Host_tool] processes fail
+    closed with [Unregistered_keeper]. *)
 
 val active_authz_keeper_names : unit -> string list
 (** Engine names of Keepers registered in [Authz_keeper_state] that are
@@ -417,7 +400,7 @@ type host_refusal =
   | Host_not_shared  (** The process cannot share host accounts for this caller. *)
 
 (** Request-blind check for the accounts of the host. Succeeds in a
-    single-user or test-operator process; fails closed with {!Host_not_shared}
+    host-tool or test-operator process; fails closed with {!Host_not_shared}
     in a multi-account process so context-free callers cannot spend operator
     host credentials on behalf of a person. Explicit operator callers use
     {!host_access_for}. *)
@@ -427,7 +410,7 @@ val host_access : unit -> (host_account, host_refusal) result
     [Own_account] are ALWAYS refused with {!Host_not_shared}.
     [Operator_keeper_turn] requires the keeper to be registered as [Operator]
     in [authz.jsonl] and the runtime not to belong to a person.
-    [Operator_call] succeeds in a single-user, test-operator, or trusted
+    [Operator_call] succeeds in a host-tool, test-operator, or trusted
     multi-account process. *)
 val host_access_for : request -> (host_account, host_refusal) result
 
@@ -435,10 +418,10 @@ val host_access_for : request -> (host_account, host_refusal) result
     are ALWAYS refused with {!Host_account}. [Operator_keeper_turn] requires
     the keeper to be registered as [Operator] in [authz.jsonl] and the
     runtime not to belong to a person. [Operator_call] succeeds in a
-    single-user, test-operator, or trusted multi-account process. *)
+    host-tool, test-operator, or trusted multi-account process. *)
 val authorize_host_for : request -> host_client -> (host_account, refusal) result
 
-(** Request-blind host-client authorization. Succeeds in a single-user or
+(** Request-blind host-client authorization. Succeeds in a host-tool or
     test-operator process; fails closed with {!Host_account} in a
     multi-account process so context-free callers cannot spend operator host
     credentials on behalf of a person. Explicit operator callers use

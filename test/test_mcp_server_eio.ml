@@ -1581,55 +1581,101 @@ let test_stdio_forwards_external_credential () =
     if not was_ready then Eio_guard.disable ();
     cleanup_dir base_path) (fun () ->
     let state = Mcp_eio.For_testing.create_state ~base_path () in
-    ignore (Auth.enable_auth base_path ~require_token:true ~agent_name:"test-admin");
-    let token = match Auth.create_token base_path ~agent_name:"stdio-client" ~role:Masc_domain.Worker with
-      | Ok (token, _) -> token
-      | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error) in
-    let player = match Auth.create_token base_path ~agent_name:"stdio-player" ~role:Masc_domain.Player with
-      | Ok (token, _) -> token
-      | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error) in
-    let execute ?auth_token () =
-      let input, input_writer = Eio_unix.pipe sw in
-      let output, output_writer = Eio_unix.pipe sw in
-      let stdio_env : Eio_unix.Stdenv.base = object
-        method stdin = input
-        method stdout = output_writer
-        method stderr = env#stderr
-        method net = env#net
-        method domain_mgr = env#domain_mgr
-        method process_mgr = env#process_mgr
-        method clock = env#clock
-        method mono_clock = env#mono_clock
-        method fs = env#fs
-        method cwd = env#cwd
-        method secure_random = env#secure_random
-        method debug = env#debug
-        method backend_id = env#backend_id
-      end in
-      let finished, finish = Eio.Promise.create () in
-      Eio.Fiber.fork ~sw (fun () ->
-        Fun.protect
-          ~finally:(fun () -> Eio.Flow.close output_writer; Eio.Promise.resolve finish ())
-          (fun () -> Mcp_eio.run_stdio ?auth_token ~sw ~env:stdio_env state));
-      let request = stdio_request ~id:(`Int 10) ~params:(stdio_modern_params ()) "resources/list" in
-      Eio.Flow.copy_string (Yojson.Safe.to_string request ^ "\n") input_writer;
-      Eio.Flow.close input_writer;
-      let response = Eio.Buf_read.of_flow output ~max_size:(1024 * 1024) |> Eio.Buf_read.line in
-      Eio.Promise.await finished;
-      Yojson.Safe.from_string response
-    in
-    Alcotest.(check int) "missing credential rejected" (-32001) (error_code_exn (execute ()));
-    Alcotest.(check int) "invalid credential rejected" (-32001)
-      (error_code_exn (execute ~auth_token:"invalid" ()));
-    Alcotest.(check int) "player cannot read full workspace resources" (-32001)
-      (error_code_exn (execute ~auth_token:player ()));
-    (* Stdio sends no x-masc-keeper-name, so its door refuses the internal
-       Keeper token, as the credential lookup refused it before the door. *)
-    let internal = Auth.ensure_internal_keeper_token base_path in
-    Alcotest.(check int) "the internal Keeper token is refused on stdio" (-32001)
-      (error_code_exn (execute ~auth_token:internal ()));
-    Alcotest.(check bool) "explicit caller credential admitted" true
-      (Yojson.Safe.Util.member "result" (execute ~auth_token:token ()) <> `Null))
+    Masc_test_rbac_fixture.with_fixture ~base_path ~now_ms:(fun () -> int_of_float (Eio.Time.now env#clock *. 1000.0)) (fun fx ->
+      let token = Authz_credential_token.Pat.to_string fx.worker_pat in
+      let service = Authz_credential_token.Service_credential.to_string fx.service_credential in
+      let player = Authz_credential_token.Player_credential.to_string fx.player_credential in
+      let execute ?auth_token ?request () =
+        let input, input_writer = Eio_unix.pipe sw in
+        let output, output_writer = Eio_unix.pipe sw in
+        let stdio_env : Eio_unix.Stdenv.base = object
+          method stdin = input
+          method stdout = output_writer
+          method stderr = env#stderr
+          method net = env#net
+          method domain_mgr = env#domain_mgr
+          method process_mgr = env#process_mgr
+          method clock = env#clock
+          method mono_clock = env#mono_clock
+          method fs = env#fs
+          method cwd = env#cwd
+          method secure_random = env#secure_random
+          method debug = env#debug
+          method backend_id = env#backend_id
+        end in
+        let finished, finish = Eio.Promise.create () in
+        Eio.Fiber.fork ~sw (fun () ->
+          Fun.protect
+            ~finally:(fun () -> Eio.Flow.close output_writer; Eio.Promise.resolve finish ())
+            (fun () -> Mcp_eio.run_stdio ~zone:fx.zone ?auth_token ~sw ~env:stdio_env state));
+        let request =
+          match request with
+          | Some req -> req
+          | None -> stdio_request ~id:(`Int 10) ~params:(stdio_modern_params ()) "resources/list"
+        in
+        Eio.Flow.copy_string (Yojson.Safe.to_string request ^ "\n") input_writer;
+        let response = Eio.Buf_read.of_flow output ~max_size:(1024 * 1024) |> Eio.Buf_read.line in
+        Eio.Flow.close input_writer;
+        Eio.Promise.await finished;
+        Yojson.Safe.from_string response
+      in
+      Alcotest.(check int) "missing credential rejected" (-32001) (error_code_exn (execute ()));
+      Alcotest.(check int) "invalid credential rejected" (-32001)
+        (error_code_exn (execute ~auth_token:"invalid" ()));
+      Alcotest.(check int) "player cannot read full workspace resources" (-32001)
+        (error_code_exn (execute ~auth_token:player ()));
+      (* Stdio sends no x-masc-keeper-name, so its door refuses the internal
+         Keeper token, as the credential lookup refused it before the door. *)
+      let internal = Auth.ensure_internal_keeper_token base_path in
+      Alcotest.(check int) "the internal Keeper token is refused on stdio" (-32001)
+        (error_code_exn (execute ~auth_token:internal ()));
+      Alcotest.(check bool) "explicit PAT caller credential admitted" true
+        (Yojson.Safe.Util.member "result" (execute ~auth_token:token ()) <> `Null);
+      Alcotest.(check bool) "explicit service credential admitted" true
+        (Yojson.Safe.Util.member "result" (execute ~auth_token:service ()) <> `Null);
+      (* Scoped PAT enforcement over stdio: a Read_state-only PAT (without
+         Use_tool) may read resources/list, but MUST be refused fail-closed on
+         a Worker mutation tools/call (e.g. masc_board_post). *)
+      let read_only_pat =
+        match
+          Authz_pat.issue
+            fx.zone
+            ~user_id:fx.worker_user_id
+            ~draw:(fun () -> "pat-stdio-read-only-1")
+            ~scope:
+              { Authz_types.Authorization_scope.runtimes = Authz_types.Runtime_scope.all
+              ; channels = Authz_types.Channel_scope.all
+              ; allowed_effects =
+                  Authz_types.Effect_scope.only
+                    (Authz_types.Effect.Set.singleton Authz_types.Effect.Read_state)
+              }
+            ~expires_at_ms:None
+        with
+        | Ok pat -> Authz_credential_token.Pat.to_string pat
+        | Error err -> Alcotest.fail ("issue read-only PAT failed: " ^ Authz_pat.error_to_string err)
+      in
+      Alcotest.(check bool) "Read_state-only PAT can read resources/list over stdio" true
+        (Yojson.Safe.Util.member "result" (execute ~auth_token:read_only_pat ()) <> `Null);
+      let mutation_call_params =
+        match stdio_modern_params () with
+        | `Assoc fields ->
+          `Assoc
+            (("name", `String "masc_board_post")
+             :: ("arguments", `Assoc [ "title", `String "denied"; "content", `String "no-use-tool" ])
+             :: fields)
+        | other -> other
+      in
+      let mutation_request =
+        stdio_request ~id:(`Int 11) ~params:mutation_call_params "tools/call"
+      in
+      let mutation_resp = execute ~auth_token:read_only_pat ~request:mutation_request () in
+      Alcotest.(check bool) "Read_state-only PAT mutation tools/call is rejected over stdio" true
+        Yojson.Safe.Util.(mutation_resp |> member "result" |> member "isError" |> to_bool);
+      Alcotest.(check string) "Read_state-only PAT rejection reports insufficient_role"
+        "insufficient_role"
+        Yojson.Safe.Util.(
+          mutation_resp |> member "result" |> member "structuredContent"
+          |> member "auth_error_code" |> to_string)))
 
 let test_handle_request_tools_list () =
   Eio_main.run @@ fun env ->
@@ -2189,6 +2235,7 @@ let test_handle_request_tools_call_transition_claim_guidance () =
                 ( "arguments",
                   `Assoc
                     [
+                      ("_agent_name", `String "codex");
                       ("task_id", `String "task-001");
                       ("action", `String "claim");
                     ] );
@@ -2201,7 +2248,7 @@ let test_handle_request_tools_call_transition_claim_guidance () =
   let steps = workflow_next_step_names response in
   Alcotest.(check (option string)) "claim binds current_task" (Some "task-001")
     (Masc.Task.Planning_eio.get_current_task (Mcp_server.workspace_config state)
-       ~agent_name:"codex");
+       ~agent_name:(Masc.Workspace.resolve_agent_name (Mcp_server.workspace_config state) "codex"));
   Alcotest.(check bool) "claim guidance omits plan_set_task" false
     (List.mem "masc_plan_set_task" steps);
   cleanup_dir base_path

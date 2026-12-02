@@ -248,9 +248,9 @@ let mcp_transport_http_deps_with ?verified_principal ?handle_request_override ()
 let mcp_transport_http_deps () : Server_mcp_transport_http.deps =
   mcp_transport_http_deps_with ()
 
-let with_multi_account_mcp_gate ~access request reqd ~legacy ~on_authorized =
+let with_multi_account_mcp_gate ~access request reqd ~on_authorized =
   match Runtime_account_access.current_multi_account_zone () with
-  | None -> legacy ()
+  | None -> Server_auth_gate_wrappers.respond_engine_starting reqd
   | Some (zone, now_ms) ->
     Server_auth_gate_wrappers.authorize_on_zone
       ~forbid_query_token:true
@@ -276,9 +276,6 @@ let handle_get_mcp ?(profile = Server_mcp_transport_http.Full) ?sse_kind
     ~access:(mcp_profile_access profile)
     request
     reqd
-    ~legacy:(fun () ->
-      Server_mcp_transport_http.handle_get_mcp ~deps:(mcp_transport_http_deps ())
-        ~profile ?sse_kind request reqd)
     ~on_authorized:(fun ~principal ->
       let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
       Server_mcp_transport_http.handle_get_mcp ~deps ~profile ?sse_kind request reqd)
@@ -294,9 +291,7 @@ let handle_unified_post_mcp
     | None -> Runtime_account_access.current_multi_account_zone ()
   in
   match zone_opt with
-  | None ->
-    Server_mcp_transport_http.handle_post_mcp ~deps:(mcp_transport_http_deps ())
-      ~profile request reqd
+  | None -> Server_auth_gate_wrappers.respond_engine_starting reqd
   | Some (zone, now_ms) ->
     (match Server_request_authority.current () with
      | None -> Http.Response.internal_error "the request has no admitted authority" reqd
@@ -418,9 +413,6 @@ let handle_delete_mcp ?(profile = Server_mcp_transport_http.Full) request reqd =
     ~access:(mcp_profile_access profile)
     request
     reqd
-    ~legacy:(fun () ->
-      Server_mcp_transport_http.handle_delete_mcp ~deps:(mcp_transport_http_deps ())
-        ~profile request reqd)
     ~on_authorized:(fun ~principal ->
       let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
       Server_mcp_transport_http.handle_delete_mcp ~deps ~profile request reqd)
@@ -430,9 +422,6 @@ let handle_ag_ui_events request reqd =
     ~access:Route_access.Read_auth
     request
     reqd
-    ~legacy:(fun () ->
-      Server_mcp_transport_http.handle_ag_ui_events ~deps:(mcp_transport_http_deps ())
-        request reqd)
     ~on_authorized:(fun ~principal ->
       let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
       Server_mcp_transport_http.handle_ag_ui_events ~deps request reqd)
@@ -442,9 +431,6 @@ let handle_presence_events request reqd =
     ~access:Route_access.Read_auth
     request
     reqd
-    ~legacy:(fun () ->
-      Server_mcp_transport_http.handle_presence_events
-        ~deps:(mcp_transport_http_deps ()) request reqd)
     ~on_authorized:(fun ~principal ->
       let deps = mcp_transport_http_deps_with ~verified_principal:principal () in
       Server_mcp_transport_http.handle_presence_events ~deps request reqd)

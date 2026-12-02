@@ -125,7 +125,7 @@ class Recorder:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def answer(self):
-                requests.append((self.command, self.path, self.headers.get('Authorization')))
+                requests.append((self.command, self.path, self.headers.get('Cookie')))
                 hook = before.pop(self.path, None)
                 if hook is not None:
                     hook()
@@ -260,14 +260,18 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertEqual(receipt.read_text(), str(selected))
 
     def test_setup_starts_the_official_client_to_check_the_model(self):
-        # Setup checks imp's model in its own process, so it publishes the
-        # single-user access before the check (plan D2-4). Unpublished, the
-        # check of an official client is refused before the client starts.
+        # Setup checks imp's model in its own process, so it publishes host-tool
+        # access before the check. Unpublished, the check of an official client
+        # is refused before the client starts.
         assert BINARY is not None
         with tempfile.TemporaryDirectory(prefix='masc-setup-official-') as tmp:
-            base = Path(tmp)
-            env = {'PATH': os.environ['PATH'], 'HOME': tmp,
-                   'XDG_CONFIG_HOME': str(base / 'user-config')}
+            root = Path(tmp).resolve()
+            base = root / 'workspace'
+            base.mkdir()
+            home_dir = root / 'home'
+            home_dir.mkdir()
+            env = {'PATH': os.environ['PATH'], 'HOME': str(home_dir),
+                   'XDG_CONFIG_HOME': str(root / 'user-config')}
             def run(*args):
                 return subprocess.run([BINARY, *args, '--base-path', str(base)], env=env, text=True,
                                       capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
@@ -339,23 +343,23 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             self.assertTrue((workspace / '.masc/config').is_dir())
             self.assertFalse((root / 'config/masc/default-base-path').exists())
 
-    def test_scripted_setup_stops_before_initializing_a_workspace_that_asks_for_accounts(self):
-        # A boot of this workspace runs the account server. Setup prepares imp
-        # for the server of a single user, so it stops before the
-        # initialization the case above reaches.
+    def test_scripted_setup_stops_before_initializing_a_workspace_with_legacy_single_user_mode(self):
+        # Legacy Single_user account_mode is rejected by boot. Setup stops on
+        # it too, in the words of the boot, before initialization.
         assert BINARY is not None
-        with tempfile.TemporaryDirectory(prefix='masc-setup-accounts-') as tmp:
+        with tempfile.TemporaryDirectory(prefix='masc-setup-legacy-mode-') as tmp:
             root = Path(tmp)
             workspace = root / 'workspace'
             config = workspace / '.masc/auth/config.json'
             config.parent.mkdir(parents=True)
-            asked = '{"enabled":true,"require_token":true,"account_mode":"Multi_account"}'
+            asked = '{"enabled":true,"require_token":true,"account_mode":"Single_user"}'
             config.write_text(asked)
             env = {'PATH': '/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(root / 'config')}
             result = subprocess.run([BINARY, 'setup', '--base-path', str(workspace), '--no-tui', '--port', '1'],
                                     env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn('asks for Multi_account', result.stderr)
+            self.assertIn('config.json account_mode is "Single_user"; it must be the string '
+                          '"Multi_account"', result.stderr)
             self.assertIn('No workspace files were changed and no server was started.', result.stderr)
             self.assertEqual(sorted(str(path.relative_to(workspace)) for path in workspace.rglob('*')),
                              ['.masc', '.masc/auth', '.masc/auth/config.json'])
@@ -377,7 +381,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                     env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn('config.json account_mode is "multi_account"; it must be the string '
-                          '"Single_user" or "Multi_account"', result.stderr)
+                          '"Multi_account"', result.stderr)
             self.assertIn('No workspace files were changed and no server was started.', result.stderr)
             self.assertEqual(sorted(str(path.relative_to(workspace)) for path in workspace.rglob('*')),
                              ['.masc', '.masc/auth', '.masc/auth/config.json'])
@@ -472,10 +476,10 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertIs(receipt['termination_requested'], False)
                 self.assertIn(f'pid {holder.pid}', receipt['error'])
                 self.assertIn(f'kill {holder.pid}', receipt['error'])
-                self.assertFalse((workspace / '.masc/auth/local-admin.token').exists())
+                self.assertFalse((workspace / '.masc/auth/local-operator.session').exists())
                 self.assertTrue(holder.alive())
 
-    def test_a_single_user_server_on_another_port_is_named(self):
+    def test_a_workspace_server_on_another_port_is_named(self):
         assert BINARY is not None
         with tempfile.TemporaryDirectory(prefix='masc-setup-elsewhere-') as tmp:
             root = Path(tmp)
@@ -483,7 +487,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
             workspace.mkdir()
             env = {'PATH': '/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(root / 'config')}
             announced, asked = self.unused_port(), self.unused_port()
-            with Announcement(workspace, announced, 'single-user', env) as holder:
+            with Announcement(workspace, announced, 'account', env) as holder:
                 observed = subprocess.run([BINARY, 'setup-server', '--base-path', str(workspace), '--port', asked],
                                           env=env, capture_output=True, text=True, timeout=60,
                                           stdin=subprocess.DEVNULL)
@@ -500,18 +504,20 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 receipt = json.loads(stopped.stdout)
                 self.assertIs(receipt['termination_requested'], False)
                 self.assertIn(f'--port {announced}', receipt['error'])
-                self.assertFalse((workspace / '.masc/auth/local-admin.token').exists())
+                self.assertFalse((workspace / '.masc/auth/local-operator.session').exists())
                 self.assertTrue(holder.alive())
 
     def test_runtime_resume_sends_nothing_to_an_owner_that_announces_nothing(self):
         # What answers on the port is not the server, whatever it says: the
-        # kernel names no server there, so the operator token stays home.
+        # kernel names no server there, so the operator session stays home.
         assert BINARY is not None
         with tempfile.TemporaryDirectory(prefix='masc-resume-silent-') as tmp:
             root = Path(tmp)
             workspace = root / 'workspace'
             (workspace / '.masc/auth').mkdir(parents=True)
-            (workspace / '.masc/auth/local-admin.token').write_text('operator-token')
+            session = workspace / '.masc/auth/local-operator.session'
+            session.write_text('sess-fixture.' + 'a' * 64 + '\n')
+            session.chmod(0o600)
             env = {'PATH': '/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(root / 'config')}
             with Recorder() as standin, Announcement(workspace, standin.port, 'none', env) as holder:
                 resumed = subprocess.run([BINARY, 'runtime-resume', '--base-path', str(workspace),
@@ -525,16 +531,18 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
     def test_runtime_resume_sends_nothing_to_a_server_that_withdrew_its_announcement(self):
         # A server that shuts down keeps the lease and withdraws its
         # announcement. Here it does so after it answered ready: the kernel is
-        # asked again right before the operator token would go out, and the
-        # token stays home.
+        # asked again right before the operator session would go out, and the
+        # cookie stays home.
         assert BINARY is not None
         with tempfile.TemporaryDirectory(prefix='masc-resume-withdrawn-') as tmp:
             root = Path(tmp)
             workspace = root / 'workspace'
             (workspace / '.masc/auth').mkdir(parents=True)
-            (workspace / '.masc/auth/local-admin.token').write_text('operator-token')
+            session = workspace / '.masc/auth/local-operator.session'
+            session.write_text('sess-fixture.' + 'a' * 64 + '\n')
+            session.chmod(0o600)
             env = {'PATH': '/usr/bin:/bin', 'HOME': tmp, 'XDG_CONFIG_HOME': str(root / 'config')}
-            with Recorder() as standin, Announcement(workspace, standin.port, 'single-user', env) as holder:
+            with Recorder() as standin, Announcement(workspace, standin.port, 'account', env) as holder:
                 standin.before['/health/ready'] = holder.withdraw
                 resumed = subprocess.run([BINARY, 'runtime-resume', '--base-path', str(workspace),
                                           '--port', str(standin.port)],
@@ -579,24 +587,24 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertIn('Nothing was stopped or started.', said)
                 self.assertEqual(standin.requests, [])
                 self.assertTrue(holder.alive())
-        with self.subTest('a server of a single user on another port'), \
+        with self.subTest('a workspace server on another port'), \
                 tempfile.TemporaryDirectory(prefix='masc-restart-elsewhere-') as tmp:
             workspace, env = scratch(tmp)
             announced = self.unused_port()
-            with Recorder() as standin, Announcement(workspace, announced, 'single-user', env) as holder:
+            with Recorder() as standin, Announcement(workspace, announced, 'account', env) as holder:
                 said = self.restart_refused(workspace, standin.port, env)
                 self.assertIn(f'(pid {holder.pid}) serves port {announced}', said)
                 self.assertIn(f'--port {announced}', said)
                 self.assertIn('Nothing was stopped or started.', said)
                 self.assertEqual(standin.requests, [])
                 self.assertTrue(holder.alive())
-        with self.subTest('a server of a single user that does not answer'), \
+        with self.subTest('a workspace server that does not answer'), \
                 tempfile.TemporaryDirectory(prefix='masc-restart-mute-') as tmp:
             workspace, env = scratch(tmp)
             port = self.unused_port()
-            with Announcement(workspace, port, 'single-user', env) as holder:
+            with Announcement(workspace, port, 'account', env) as holder:
                 said = self.restart_refused(workspace, port, env)
-                self.assertIn(f'(pid {holder.pid}) announces port {port} and does not answer its version',
+                self.assertIn(f'(pid {holder.pid}) announces port {port} and does not answer there',
                               said)
                 self.assertTrue(holder.alive())
         with self.subTest('a listener with no lease owner behind it'), \
@@ -718,7 +726,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertFalse((base/'.masc').exists(), 'a usage error must not seed a workspace')
 
     def scenario(self, foreign=False, missing_key=False, stale_token=False, linked_root=False, unsupported_sandbox=False, reject_resume=False, imp_without_image=False,
-                 holder_kind='single-user', withdraw_at=None, while_waiting=None, own_server=False,
+                 holder_kind='account', withdraw_at=None, while_waiting=None, own_server=False,
                  keeper_directory='workspace', stall_resume=False):
         # holder_kind: what the lease holder behind the stand-in announces.
         # withdraw_at: 'ready' or 'resume', the answer before which that
@@ -729,16 +737,20 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
         # own_server: nothing holds the workspace and the port is free, so
         # setup starts the real server and waits for the kernel to name it.
         with tempfile.TemporaryDirectory(prefix='masc-setup-') as tmp:
-            base = Path(tmp)
-            commands = base / 'commands'
+            root = Path(tmp).resolve()
+            base = root / 'workspace'
+            base.mkdir()
+            home_dir = root / 'home'
+            home_dir.mkdir()
+            commands = root / 'commands'
             commands.mkdir()
             docker = commands / 'docker'
             docker.write_text("#!/bin/sh\nif [ \"$1\" = info ]; then echo '{\"OSType\":\"linux\",\"SecurityOptions\":[]}'; fi\nexit 0\n")
             docker.chmod(0o755)
             env = {key: value for key, value in os.environ.items()
                    if key in ('PATH', 'HOME', 'LANG', 'TMPDIR')}
-            env['HOME'] = tmp
-            env['XDG_CONFIG_HOME'] = str(base / 'user-config')
+            env['HOME'] = str(home_dir)
+            env['XDG_CONFIG_HOME'] = str(root / 'user-config')
             env['PATH'] = str(commands) + os.pathsep + env['PATH']
             def run(*args, timeout=30):
                 return subprocess.run([BINARY, *args, '--base-path', str(base)],
@@ -788,10 +800,21 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                     what='the default imp sandbox profile and image lines'))
             original = manifest.read_bytes()
             expected_resume = {'expected_imp_directory': str(base.resolve() / '.masc/config/keepers')}
+            fixture_key = 'a' * 64
+            revoked_session = 'sess-revoked.' + 'c' * 64
+            fresh_session = 'sess-fresh.' + 'b' * 64
+            if not own_server:
+                auth_dir = base / '.masc/auth'
+                auth_dir.mkdir(parents=True, exist_ok=True)
+                os.chmod(auth_dir, 0o700)
+                key_file = auth_dir / 'local-operator.key'
+                key_file.write_text(fixture_key + '\n')
+                os.chmod(key_file, 0o600)
             if stale_token:
-                token = base / '.masc/auth/local-admin.token'
-                token.parent.mkdir(parents=True, exist_ok=True)
-                token.write_text('revoked-operator-token')
+                session_file = base / '.masc/auth/local-operator.session'
+                session_file.parent.mkdir(parents=True, exist_ok=True)
+                session_file.write_text(revoked_session + '\n')
+                os.chmod(session_file, 0o600)
             posted = []
             accepted_auth = []
             model_requests = []
@@ -853,15 +876,36 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                                            choices=[dict(index=0,message=message,finish_reason=finish)],
                                            usage=dict(prompt_tokens=1,completion_tokens=1,total_tokens=2)))
                         return
-                    token = base / '.masc/auth/local-admin.token'
-                    expected = token.read_text().strip() if token.exists() else ''
-                    if not expected or expected == 'revoked-operator-token' or self.headers.get('Authorization') != 'Bearer ' + expected:
+                    if self.path == '/api/v1/auth/local-login':
+                        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                        if body.get('key') != fixture_key:
+                            self.send({'error': 'invalid_key'}, status=401)
+                            return
+                        data = json.dumps({
+                            'user_id': 'usr-local',
+                            'expires_at_ms': 9999999999999,
+                            'csrf_token': 'fixture-csrf',
+                        }).encode()
+                        self.send_response(200)
+                        self.send_header('Content-Type', 'application/json')
+                        self.send_header('Set-Cookie', f'__Host-masc_session={fresh_session}; Path=/; HttpOnly; SameSite=Lax')
+                        self.send_header('Content-Length', str(len(data)))
+                        self.end_headers()
+                        self.wfile.write(data)
+                        return
+                    session_file = base / '.masc/auth/local-operator.session'
+                    expected = session_file.read_text().strip() if session_file.exists() else ''
+                    cookie_header = self.headers.get('Cookie') or ''
+                    csrf_header = self.headers.get('X-Masc-Csrf-Token') or ''
+                    if (not expected or expected == revoked_session
+                            or cookie_header != '__Host-masc_session=' + expected
+                            or not csrf_header):
                         self.send_response(401)
                         self.end_headers()
                         return
                     body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
                     posted.append((self.path, body))
-                    accepted_auth.append((self.path, self.headers.get('Authorization'), self.headers.get('x-masc-agent')))
+                    accepted_auth.append((self.path, cookie_header, csrf_header))
                     if self.path == '/api/v1/runtime/setup/resume':
                         withdraw_before('resume')
                         if stall_resume:
@@ -992,18 +1036,20 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 # server there: nothing is minted, sent or started.
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(posted, [])
-                self.assertFalse((base / '.masc/auth/local-admin.token').exists())
+                self.assertFalse((base / '.masc/auth/local-operator.session').exists())
                 self.assertIn(f"pid {held['holder'].pid} holds", result.stderr)
                 self.assertIn('No server was started or signed in to.', result.stderr)
                 self.assertIs(holder_alive, True)
             elif own_server:
                 # The kernel named the server setup started, on the port setup
                 # gave it. Only then was the operator signed in to it and the
-                # bearer sent: the real server accepted both. Nothing of this
-                # went to the model stand-in, which listens on another port.
+                # session cookie sent: the real server accepted both. Nothing
+                # of this went to the model stand-in, which listens on another
+                # port.
                 self.assertIn('Local operator credential ready.', result.stderr)
                 self.assertIn('The running workspace has loaded your saved model settings.', result.stdout)
-                self.assertTrue((base / '.masc/auth/local-admin.token').exists())
+                self.assertTrue((base / '.masc/auth/local-operator.key').exists())
+                self.assertTrue((base / '.masc/auth/local-operator.session').exists())
                 self.assertEqual(posted, [])
                 # The Keeper boot fails in this fixture: its docker stand-in
                 # answers no security options. Setup then ends with exit 1
@@ -1017,30 +1063,30 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 # that is gone.
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(posted, [])
-                self.assertFalse((base / '.masc/auth/local-admin.token').exists())
+                self.assertFalse((base / '.masc/auth/local-operator.session').exists())
                 self.assertIn('No process holds the lease of', result.stderr)
                 self.assertIn('Nothing was signed in to', result.stderr)
             elif while_waiting == 'withdraws':
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(posted, [])
-                self.assertFalse((base / '.masc/auth/local-admin.token').exists())
+                self.assertFalse((base / '.masc/auth/local-operator.session').exists())
                 self.assertIn(f"(pid {held['holder'].pid}) withdrew its announcement", result.stderr)
                 self.assertIn('Nothing was signed in to', result.stderr)
             elif withdraw_at == 'ready':
                 # The kernel is asked again before the operator is signed in.
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(posted, [])
-                self.assertFalse((base / '.masc/auth/local-admin.token').exists())
+                self.assertFalse((base / '.masc/auth/local-operator.session').exists())
                 self.assertIn(f"(pid {held['holder'].pid}) withdrew its announcement", result.stderr)
             elif withdraw_at == 'resume':
-                # And again before the bearer goes to the Keeper boot.
+                # And again before the session cookie goes to the Keeper boot.
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume)])
                 self.assertIn(f"(pid {held['holder'].pid}) withdrew its announcement", result.stderr)
             elif foreign or missing_key or unsupported_sandbox:
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(posted, [])
-                self.assertFalse((base / '.masc/auth/local-admin.token').exists())
+                self.assertFalse((base / '.masc/auth/local-operator.session').exists())
                 self.assertIn('MASC_SETUP_TEST_KEY' if missing_key else 'microsandbox cannot express' if unsupported_sandbox
                               else f'Port {server.server_port} is in use by a process that does not hold', result.stderr)
             elif keeper_directory != 'workspace':
@@ -1065,9 +1111,10 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(posted, [('/api/v1/runtime/setup/resume', expected_resume),
                                           ('/api/v1/keepers/imp/boot', {'name': 'imp'})])
-                persisted = (base / '.masc/auth/local-admin.token').read_text().strip()
-                self.assertTrue(all(auth == 'Bearer ' + persisted for _, auth, _ in accepted_auth))
-                self.assertEqual(accepted_auth[0][2], 'local-admin')
+                persisted = (base / '.masc/auth/local-operator.session').read_text().strip()
+                self.assertEqual(persisted, fresh_session)
+                self.assertTrue(all(cookie == '__Host-masc_session=' + persisted for _, cookie, _ in accepted_auth))
+                self.assertTrue(all(bool(csrf) for _, _, csrf in accepted_auth))
                 self.assertIn('Model response and harmless tool roundtrip verified.', result.stdout)
                 # setup runs init as one step: routine per-file and per-Skill
                 # lines are folded into the closing count line.
@@ -1080,7 +1127,7 @@ sys.exit(int(open(exit_code).read()) if os.path.exists(exit_code) else 0)
                 self.assertEqual(len(model_requests),4)
                 self.assertTrue(all(request['model']=='setup-fixture-owned-model' for request in model_requests))
                 self.assertTrue(any(message['role']=='tool' for message in model_requests[-1]['messages']))
-                self.assertNotIn((base / '.masc/auth/local-admin.token').read_text().strip(), result.stdout)
+                self.assertNotIn(persisted, result.stdout)
 
     def test_reused_server_must_confirm_the_wizard_keeper_directory(self):
         for directory in ('different', 'unreported'):

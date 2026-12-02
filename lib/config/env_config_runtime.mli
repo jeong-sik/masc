@@ -116,7 +116,6 @@ module Transport : sig
       key that belongs to {!tls_cert_file}. *)
 
   val serving_domain_enabled : unit -> bool
-  val http_auth_strict_env_enabled : unit -> bool
   val startup_stall_sec : unit -> float
 end
 

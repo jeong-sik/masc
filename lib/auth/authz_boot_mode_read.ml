@@ -1,13 +1,12 @@
 (* This module reads what the boot judgment of the account
-   mode decides on. Reading a file that is there as absent boots a rolled-back
-   multi-account installation as a single user. *)
+   mode decides on. Reading a file that is there as absent would boot a
+   rolled-back installation as fresh. *)
 
 module B = Authz_boot_mode
 module H = Authz_high_water
 module I = Authz_install_record
 module L = Authz_log
 module P = Authz_presence
-module R = Authz_record
 module S = Authz_external_store
 
 let member_name = "account_mode"
@@ -45,8 +44,6 @@ let login_clients_of (config : Masc_domain.auth_config) =
   { google = config.google; github = config.github }
 ;;
 
-(* What config.json holds besides the settings of the judgment: the clients of
-   the login providers. *)
 type members =
   { login_clients : login_clients
   }
@@ -91,20 +88,14 @@ let read_config ~base_path =
   requested, settings
 ;;
 
-(* What a command that holds no lease takes for the
-   account mode. It is the reading of the boot judgment ([B.asked]) and holds
-   no rule of its own. *)
-let asked ~base_path =
+let check_config ~base_path =
   let requested, (_ : B.settings) = read_config ~base_path in
-  B.asked requested
+  B.check_requested requested
 ;;
 
-(* The external store that the install record names, as the boot found it. *)
 type store_read =
   | Store_unreadable of string
   | No_store
-      (* No config directory, no record, or no store where the record points
-         (design 8.4). *)
   | Store_read of
       { path : I.Store_path.t
       ; state : S.State.t
@@ -131,9 +122,6 @@ let read_store ~config_dir ~base_path =
              Store_read { path = store; state })))
 ;;
 
-(* The log as the boot found it. Whether the log or the store is there is read
-   before the lock of its file is taken, so this needs every process that
-   creates either file to hold the BasePath lease, as the boot does. *)
 type log_read =
   | Log_not_there
   | Log_cannot_check of string
@@ -152,8 +140,6 @@ let read_log ~base_path ~state =
      | Ok (_log, replay, _recovered) -> Log_opened (Ok replay))
 ;;
 
-(* The log and the store of one boot, read once: the store first, because the
-   replay of the log starts from its state. *)
 type files =
   { store : store_read
   ; log_mode : B.log_mode
@@ -192,8 +178,6 @@ let read_log_and_store ~base_path ~config_dir =
   log_mode, high_water
 ;;
 
-(* The config is read once: the input of the judgment and its members come
-   from the same bytes. *)
 let input_and_members_of_files
       ~base_path
       ~anonymous_mutations
@@ -215,20 +199,16 @@ let input ~base_path ~config_dir ~anonymous_mutations =
 
 type stop =
   | Refuse of B.refusal * B.refusal list
-  | Activation_requested
   | Authorization_uncertain
 
 type decision =
-  | Boot_single_user
-  | Boot_after_off of Authz_state.t
+  | Boot_auto_bootstrap
   | Boot_multi_account
   | Stop of stop
 
 let decide input =
   match B.judge input with
-  | Ok B.Single_user -> Boot_single_user
-  | Ok (B.Single_user_after_off state) -> Boot_after_off state
-  | Ok B.Activation_requested -> Stop Activation_requested
+  | Ok B.Auto_bootstrap_ready -> Boot_auto_bootstrap
   | Ok B.Multi_account -> Boot_multi_account
   | Ok B.Multi_account_uncertain -> Stop Authorization_uncertain
   | Error (first, rest) -> Stop (Refuse (first, rest))
@@ -248,19 +228,6 @@ let high_water_detail = function
   | B.Judged H.Matches -> []
 ;;
 
-let turn_off_line =
-  "to boot a single user that keeps the records of the accounts read-only, stop every masc \
-   process on the workspace, run masc auth off, and take account_mode out of config.json"
-;;
-
-let account_installation_line ~base_path =
-  Printf.sprintf
-    "%s asks for Multi_account, so a boot of this workspace runs the account server or \
-     stops, and never runs the server of a single user: masc auth bootstrap activates the \
-     workspace while no server runs, and masc restart starts or replaces the account server"
-    (Auth_credential_base.auth_config_file base_path)
-;;
-
 let refused_line ~base_path refusal =
   Printf.sprintf
     "%s. No boot runs a server on this workspace until %s is corrected"
@@ -270,33 +237,11 @@ let refused_line ~base_path refusal =
 
 let messages (input : B.input) = function
   | Refuse (first, rest) -> B.refusal_to_string first, List.map B.refusal_to_string rest
-  | Activation_requested ->
-    ( "config.json asks for Multi_account and nothing is set up yet (Activation_requested)"
-    , [ "masc auth bootstrap --external-store PATH, run while no server runs, activates the \
-         workspace; a server then boots it as a multi-account installation"
-      ; "without account_mode in config.json, a boot starts a single user"
-      ] )
   | Authorization_uncertain ->
     ( "the authorization log made Multi_account and the external store does not confirm it \
        (AuthorizationUncertain); no server serves the workspace until the two agree, and this \
        build has no recovery procedure that makes them agree"
     , high_water_detail input.high_water )
-;;
-
-type single_user =
-  | Never_set_up of string
-  | Turned_off of
-      { base_path : string
-      ; state : Authz_state.t
-      }
-
-let single_user_base_path = function
-  | Never_set_up base_path | Turned_off { base_path; state = _ } -> base_path
-;;
-
-let turned_off = function
-  | Never_set_up (_ : string) -> None
-  | Turned_off { base_path = _; state } -> Some state
 ;;
 
 type multi_account =
@@ -323,8 +268,11 @@ let multi_account_login_clients
   login_clients
 ;;
 
-type booted =
-  | Single_user of single_user
+type boot_state =
+  | Needs_auto_bootstrap of
+      { base_path : string
+      ; login_clients : login_clients
+      }
   | Multi_account of multi_account
 
 let boot ~base_path ~config_dir ~anonymous_mutations =
@@ -333,10 +281,8 @@ let boot ~base_path ~config_dir ~anonymous_mutations =
     input_and_members_of_files ~base_path ~anonymous_mutations files
   in
   match decide input, files.store with
-  | Boot_single_user, (Store_unreadable _ | No_store | Store_read _) ->
-    Ok (Single_user (Never_set_up base_path))
-  | Boot_after_off state, (Store_unreadable _ | No_store | Store_read _) ->
-    Ok (Single_user (Turned_off { base_path; state }))
+  | Boot_auto_bootstrap, (Store_unreadable _ | No_store | Store_read _) ->
+    Ok (Needs_auto_bootstrap { base_path; login_clients = members.login_clients })
   | Boot_multi_account, Store_read { path; state = _ } ->
     Ok
       (Multi_account
@@ -345,9 +291,6 @@ let boot ~base_path ~config_dir ~anonymous_mutations =
          ; login_clients = members.login_clients
          })
   | Boot_multi_account, (Store_unreadable _ | No_store) ->
-    (* The table gives Multi_account only for a store that matches the log
-       ([B.Judged H.Matches]), which [read_files] makes only from a store it
-       read. A boot that got here has no store to open a zone over. *)
     Error
       ( "the account mode was judged Multi_account, and the boot read no external store to \
          serve it over"
@@ -355,42 +298,11 @@ let boot ~base_path ~config_dir ~anonymous_mutations =
   | Stop stop, (Store_unreadable _ | No_store | Store_read _) -> Error (messages input stop)
 ;;
 
-let tool_refused =
-  "a host tool runs turns only on a base path that was never set up for accounts, and does \
-   not open the authorization files a server may be writing"
-;;
-
-(* What says the base path was set up for accounts, as presence only: the log,
-   and the install record that names the external store. *)
-let traces ~base_path ~config_dir =
-  let log_path = L.path_of_base_path ~base_path in
-  let log =
-    match P.of_path log_path with
-    | P.Not_there -> []
-    | P.There -> [ "the authorization log " ^ log_path ^ " is there" ]
-    | P.Cannot_check detail -> [ "the authorization log " ^ log_path ^ ": " ^ detail ]
-  in
-  let record =
-    match I.locate ~config_dir ~base_path with
-    | Error error -> [ I.locate_error_to_string error ]
-    | Ok located ->
-      (match I.read located with
-       | Ok None -> []
-       | Ok (Some store) ->
-         [ "an install record names this base path and the external store "
-           ^ (store : I.Store_path.t :> string)
-         ]
-       | Error error -> [ I.read_error_to_string error ])
-  in
-  log @ record
-;;
-
 let tool ~base_path ~config_dir =
-  match traces ~base_path ~config_dir with
-  | _ :: _ as found -> Error (tool_refused, found)
-  | [] ->
+  match I.locate ~config_dir ~base_path with
+  | Error error -> Error (I.locate_error_to_string error, [])
+  | Ok (_ : I.located) ->
     let requested, settings = read_config ~base_path in
-    (* A tool serves no HTTP, so it has no anonymous mutations. *)
     let input =
       { B.requested
       ; log_mode = B.No_mode_event
@@ -400,10 +312,6 @@ let tool ~base_path ~config_dir =
       }
     in
     (match decide input with
-     | Boot_single_user -> Ok (Never_set_up base_path)
-     | Boot_after_off (_ : Authz_state.t) | Boot_multi_account ->
-       (* The input names no mode event, so the table reads neither an Off nor
-          an active installation. *)
-       Error (tool_refused, [])
+     | Boot_auto_bootstrap | Boot_multi_account -> Ok base_path
      | Stop stop -> Error (messages input stop))
 ;;

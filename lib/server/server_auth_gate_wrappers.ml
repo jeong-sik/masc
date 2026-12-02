@@ -90,12 +90,9 @@ let authorize_on_zone
           f allowed state))
 ;;
 
-let with_human_member reqd ~on_member ~legacy =
+let with_human_member reqd ~on_member =
   match Ctx.current () with
-  | None ->
-    (match Runtime_account_access.current_multi_account_zone () with
-     | Some _ -> respond_forbidden reqd "member access requires an active workspace member"
-     | None -> legacy ())
+  | None -> respond_forbidden reqd "member access requires an active workspace member"
   | Some { Ctx.caller; state } ->
     (match caller.Auth_gate.principal, caller.Auth_gate.role with
      | Authz_types.Principal.Human (_ : Authz_types.User_id.t), (Masc_domain.Admin | Masc_domain.Worker) ->
@@ -108,10 +105,7 @@ let with_human_member reqd ~on_member ~legacy =
 
 let with_keeper_access reqd ~scope ~keeper f =
   match Ctx.current () with
-  | None ->
-    (match Runtime_account_access.current_multi_account_zone () with
-     | Some _ -> respond_forbidden reqd "caller is not authorized for this Keeper"
-     | None -> f ())
+  | None -> respond_forbidden reqd "caller is not authorized for this Keeper"
   | Some { Ctx.caller; state } ->
     if Ctx.check_keeper_access ~state ~caller ~scope ~keeper
     then f ()
@@ -182,9 +176,9 @@ let run_private_authorized_state ~quota ~allowed ~authz_state handler request re
        refuse `Unauthorized "private operator authorization refused")
 ;;
 
-let with_multi_or_legacy ~route_access ~require_ready ~quota ~check_read_precondition ~legacy handler request reqd =
+let with_multi ~route_access ~require_ready ~quota ~check_read_precondition handler request reqd =
   match Runtime_account_access.current_multi_account_zone () with
-  | None -> legacy handler request reqd
+  | None -> respond_engine_starting reqd
   | Some (zone, now_ms) ->
     authorize_on_zone ~zone ~now_ms:(now_ms ()) route_access request reqd (fun allowed authz_state ->
       run_authorized_state
@@ -198,9 +192,9 @@ let with_multi_or_legacy ~route_access ~require_ready ~quota ~check_read_precond
         reqd)
 ;;
 
-let with_multi_actor_or_legacy ~route_access ~quota ~check_read_precondition ~legacy handler request reqd =
+let with_multi_actor ~route_access ~quota ~check_read_precondition handler request reqd =
   match Runtime_account_access.current_multi_account_zone () with
-  | None -> legacy handler request reqd
+  | None -> respond_engine_starting reqd
   | Some (zone, now_ms) ->
     authorize_on_zone ~zone ~now_ms:(now_ms ()) route_access request reqd (fun allowed authz_state ->
       match allowed with
@@ -220,59 +214,54 @@ let with_multi_actor_or_legacy ~route_access ~quota ~check_read_precondition ~le
 ;;
 
 let with_public_read handler request reqd =
-  with_multi_or_legacy
+  with_multi
     ~route_access:(Route_access.Public_read Route_access.Credential_when_strict)
     ~require_ready:true
     ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
     ~check_read_precondition:true
-    ~legacy:Server_auth.with_public_read
     handler
     request
     reqd
 ;;
 
 let with_public_read_open_when_strict handler request reqd =
-  with_multi_or_legacy
+  with_multi
     ~route_access:(Route_access.Public_read Route_access.Open_when_strict)
     ~require_ready:true
     ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
     ~check_read_precondition:true
-    ~legacy:Server_auth.with_public_read_open_when_strict
     handler
     request
     reqd
 ;;
 
 let with_read_auth handler request reqd =
-  with_multi_or_legacy
+  with_multi
     ~route_access:Route_access.Read_auth
     ~require_ready:false
     ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
     ~check_read_precondition:true
-    ~legacy:Server_auth.with_read_auth
     handler
     request
     reqd
 ;;
 
 let with_permission_auth ~permission handler request reqd =
-  with_multi_or_legacy
+  with_multi
     ~route_access:(Route_access.Permission permission)
     ~require_ready:false
     ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
     ~check_read_precondition:true
-    ~legacy:(Server_auth.with_permission_auth ~permission)
     handler
     request
     reqd
 ;;
 
 let with_token_permission_auth ~permission handler request reqd =
-  with_multi_actor_or_legacy
+  with_multi_actor
     ~route_access:(Route_access.Token_permission permission)
     ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
     ~check_read_precondition:true
-    ~legacy:(Server_auth.with_token_permission_auth ~permission)
     handler
     request
     reqd
@@ -280,7 +269,7 @@ let with_token_permission_auth ~permission handler request reqd =
 
 let with_private_token_permission_auth ~permission handler request reqd =
   match Runtime_account_access.current_multi_account_zone () with
-  | None -> Server_auth.with_private_token_permission_auth ~permission handler request reqd
+  | None -> respond_engine_starting reqd
   | Some (zone, now_ms) ->
     authorize_on_zone
       ~zone
@@ -299,35 +288,32 @@ let with_private_token_permission_auth ~permission handler request reqd =
 ;;
 
 let with_tool_auth ~tool_name handler request reqd =
-  with_multi_or_legacy
+  with_multi
     ~route_access:(Route_access.Tool { tool_name })
     ~require_ready:false
     ~quota:Server_auth.Metered_operation
     ~check_read_precondition:false
-    ~legacy:(Server_auth.with_tool_auth ~tool_name)
     handler
     request
     reqd
 ;;
 
 let with_tool_observation_auth ~tool_name handler request reqd =
-  with_multi_or_legacy
+  with_multi
     ~route_access:(Route_access.Tool_observation { tool_name })
     ~require_ready:false
     ~quota:(Server_auth.read_request_quota request.Httpun.Request.meth)
     ~check_read_precondition:false
-    ~legacy:(Server_auth.with_tool_observation_auth ~tool_name)
     handler
     request
     reqd
 ;;
 
 let with_tool_actor_auth ~tool_name handler request reqd =
-  with_multi_actor_or_legacy
+  with_multi_actor
     ~route_access:(Route_access.Tool_actor { tool_name })
     ~quota:Server_auth.Metered_operation
     ~check_read_precondition:false
-    ~legacy:(Server_auth.with_tool_actor_auth ~tool_name)
     handler
     request
     reqd
@@ -342,9 +328,9 @@ let pat_allows_keeper_mutation (caller : Auth_gate.authenticated) =
       scope.Authz_types.Authorization_scope.allowed_effects
 ;;
 
-let with_keeper_subpath_auth ~scope ~keeper ~legacy handler request reqd =
+let with_keeper_subpath_auth ~scope ~keeper handler request reqd =
   match Runtime_account_access.current_multi_account_zone () with
-  | None -> legacy handler request reqd
+  | None -> respond_engine_starting reqd
   | Some (zone, now_ms) ->
     let route_access =
       match scope with
@@ -387,9 +373,9 @@ let with_keeper_subpath_auth ~scope ~keeper ~legacy handler request reqd =
            Ctx.respond reqd (Ctx.gate_error_answer Auth_gate.Credential_required))
 ;;
 
-let with_keeper_body_mutation_auth ~legacy_tool_name handler request reqd =
+let with_keeper_body_mutation_auth handler request reqd =
   match Runtime_account_access.current_multi_account_zone () with
-  | None -> Server_auth.with_tool_actor_auth ~tool_name:legacy_tool_name handler request reqd
+  | None -> respond_engine_starting reqd
   | Some (zone, now_ms) ->
     authorize_on_zone
       ~zone

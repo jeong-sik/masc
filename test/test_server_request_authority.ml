@@ -749,11 +749,11 @@ let test_missing_origin_and_referer_names_masc_login () =
   | Error (Masc_domain.Auth (Masc_domain.Auth_error.Unauthorized { reason = Missing_token; message })) ->
     check
       bool
-      "401 message guides operator to masc login with required --client-env"
+      "401 message requires a valid session cookie or bearer token"
       true
       (String_util.contains_substring
          message
-         "masc login --base-path <dir> --client-env MASC_TOKEN")
+         "Authentication required: provide a valid session cookie or bearer token.")
   | Error error ->
     fail ("unexpected error variant: " ^ Masc_domain.masc_error_to_string error)
 ;;
@@ -1010,8 +1010,7 @@ let with_local_permission_request f =
   Unix.unlink base_path;
   Unix.mkdir base_path 0o700;
   let env =
-    [ "MASC_HTTP_AUTH_STRICT", "false"
-    ; "MASC_HTTP_BASE_URL", "http://localhost:8935"
+    [ "MASC_HTTP_BASE_URL", "http://localhost:8935"
     ; "MASC_HOST", "127.0.0.1"
     ]
   in
@@ -1094,14 +1093,19 @@ let test_anonymous_permission_mutations_require_browser_provenance () =
     [ `GET; `HEAD ]
 ;;
 
-let test_explicit_anonymous_mutation_policy_keeps_compatibility () =
+let test_explicit_anonymous_mutation_policy_is_refused () =
   with_local_permission_request @@ fun base_path ->
   with_anonymous_mutation_policy true @@ fun () ->
   List.iter
     (fun meth ->
        match permission_request base_path meth with
-       | Ok () -> ()
-       | Error error -> fail (Masc_domain.masc_error_to_string error))
+       | Error
+           (Masc_domain.Auth
+              (Masc_domain.Auth_error.Unauthorized { reason = Missing_token; _ }) as error) ->
+         check bool "anonymous mutation stays refused with HTTP 401 even when env var is set" true
+           (Server_auth.http_status_of_auth_error error = `Unauthorized)
+       | Error error -> fail (Masc_domain.masc_error_to_string error)
+       | Ok () -> fail "anonymous mutation bypass must remain disabled")
     [ `POST; `PUT; `DELETE ]
 ;;
 
@@ -1113,8 +1117,8 @@ let () =
             test_admitted_cors_headers_reject_foreign_origin
         ; test_case "anonymous mutations require provenance while reads remain open" `Quick
             test_anonymous_permission_mutations_require_browser_provenance
-        ; test_case "explicit anonymous-mutation policy admits missing provenance" `Quick
-            test_explicit_anonymous_mutation_policy_keeps_compatibility
+        ; test_case "anonymous-mutation env flag never bypasses provenance" `Quick
+            test_explicit_anonymous_mutation_policy_is_refused
         ] )
     ; ( "auth config"
       , [ test_case

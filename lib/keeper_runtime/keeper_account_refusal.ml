@@ -23,7 +23,6 @@ type t =
   | Account_home_invalid
   | Key_unusable of key_unusable_reason
   | Host_account_refused
-  | Accounts_disabled
 
 type Agent_core.Error.carrier += Account_refused of t
 
@@ -49,7 +48,6 @@ let all =
   ; Key_unusable Open_to_others
   ; Key_unusable Not_a_key
   ; Host_account_refused
-  ; Accounts_disabled
   ]
 ;;
 
@@ -81,7 +79,6 @@ let to_wire = function
   | Account_home_invalid -> "account_home_invalid"
   | Key_unusable reason -> "key_unusable:" ^ key_unusable_reason_to_wire reason
   | Host_account_refused -> "host_account_refused"
-  | Accounts_disabled -> "accounts_disabled"
 ;;
 
 let of_wire raw =
@@ -131,8 +128,6 @@ let to_string = function
   | Key_unusable reason -> key_unusable_reason_to_string reason
   | Host_account_refused ->
     "Multi-account mode does not share host provider accounts."
-  | Accounts_disabled ->
-    "Person accounts have been disabled in this workspace."
 ;;
 
 let core_error refusal =

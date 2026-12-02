@@ -30,7 +30,6 @@ type t =
   | Account_home_invalid
   | Key_unusable of key_unusable_reason
   | Host_account_refused
-  | Accounts_disabled
 
 val all : t list
 val equal : t -> t -> bool

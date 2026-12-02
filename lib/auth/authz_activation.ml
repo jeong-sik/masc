@@ -36,8 +36,6 @@ type invitation_error =
   | Commit_failed of Z.error
 
 type error =
-  | Not_asked
-  | Config_unreadable of string
   | Already_active
   | Turned_off
   | Boot_stops of string * string list
@@ -52,21 +50,12 @@ let invitation_error_to_string = function
   | Commit_failed error -> Z.error_detail error
 ;;
 
-(* Design 10.5: after Off, a boot starts a single user that keeps the records of
-   the accounts read-only, and reactivation needs the recovery procedure. *)
 let turned_off_text =
-  "the accounts of this installation were turned off, so a boot starts a single user that \
-   keeps their records read-only; turning them on again is not in this build"
+  "the accounts of this installation were turned off; single-user mode has been removed and \
+   turning them on again is not in this build"
 ;;
 
 let error_to_string = function
-  | Not_asked ->
-    "config.json does not ask for Multi_account, so a boot starts a single user and there is \
-     nothing to activate"
-  | Config_unreadable detail ->
-    "config.json cannot be read in full, so a boot starts a single user and there is nothing \
-     to activate: "
-    ^ detail
   | Already_active ->
     "the authorization log made Multi_account and the external store matches it: this \
      installation is already activated, and masc auth invite writes one more Admin invitation"
@@ -82,20 +71,17 @@ let error_to_string = function
     ^ invitation_error_to_string error
 ;;
 
-(* Design 5.1: the one row where a boot opens the host-local bootstrap. *)
 let asked ~base_path ~config_dir ~anonymous_mutations =
   let input = M.input ~base_path ~config_dir ~anonymous_mutations in
   match M.decide input with
-  | M.Stop M.Activation_requested -> Ok ()
-  | M.Boot_after_off (_ : Authz_state.t) -> Error Turned_off
-  | M.Boot_single_user ->
-    (match input.B.settings with
-     | B.Settings_read _ -> Error Not_asked
-     | B.Settings_unreadable detail -> Error (Config_unreadable detail))
+  | M.Boot_auto_bootstrap -> Ok ()
   | M.Boot_multi_account -> Error Already_active
-  | M.Stop ((M.Refuse _ | M.Authorization_uncertain) as stop) ->
-    let first, rest = M.messages input stop in
-    Error (Boot_stops (first, rest))
+  | M.Stop stop ->
+    (match input.B.log_mode with
+     | B.Made_off (_ : Authz_state.t) -> Error Turned_off
+     | B.No_mode_event | B.Made_multi_account | B.Log_unreadable _ ->
+       let first, rest = M.messages input stop in
+       Error (Boot_stops (first, rest)))
 ;;
 
 let write_invitation ~base_path ~external_store ~now_ms =
@@ -195,11 +181,13 @@ let active ~base_path ~config_dir ~anonymous_mutations =
   let input = M.input ~base_path ~config_dir ~anonymous_mutations in
   match M.decide input with
   | M.Boot_multi_account -> Ok ()
-  | M.Boot_single_user | M.Stop M.Activation_requested -> Error Not_activated
-  | M.Boot_after_off (_ : Authz_state.t) -> Error Accounts_turned_off
-  | M.Stop ((M.Refuse _ | M.Authorization_uncertain) as stop) ->
-    let first, rest = M.messages input stop in
-    Error (Not_served_as_active (first, rest))
+  | M.Boot_auto_bootstrap -> Error Not_activated
+  | M.Stop stop ->
+    (match input.B.log_mode with
+     | B.Made_off (_ : Authz_state.t) -> Error Accounts_turned_off
+     | B.No_mode_event | B.Made_multi_account | B.Log_unreadable _ ->
+       let first, rest = M.messages input stop in
+       Error (Not_served_as_active (first, rest)))
 ;;
 
 let located_store ~config_dir ~base_path =
@@ -347,8 +335,6 @@ let check_auto_bootstrap_ready ~base_path ~config_dir ~anonymous_mutations =
   in
   match input.B.requested with
   | B.Not_set | B.Requested Masc_domain.Multi_account -> Ok ()
-  | B.Requested Masc_domain.Single_user ->
-    Error (Auto_refused "config.json explicitly sets account_mode to Single_user")
   | B.Unknown_value value ->
     Error (Auto_refused (Printf.sprintf "config.json has unknown account_mode %S" value))
 ;;

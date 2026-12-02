@@ -583,10 +583,11 @@ and [Kata with containerd](https://github.com/kata-containers/kata-containers/bl
 
 Set `KATA_IMAGE_TAG` to the image reference printed by the build and promote it
 as `base` in the server workspace's catalog. Configure the server's model and
-sign in to that server as an admin. For `keeper-create`, `--base-path` locates
-the saved credential and `--host` and `--port` select the server. Replace the
-example address below if your server listens elsewhere. The server saves the
-selected backend in the Keeper TOML.
+start the local server for that workspace. For `keeper-create`, `--base-path`
+locates the workspace's local-operator Admin credential
+(`<base_path>/.masc/auth/local-operator.{session,key}`), and `--host` and
+`--port` select the local loopback server (`127.0.0.1`, `localhost`, or `::1`).
+The server saves the selected backend in the Keeper TOML.
 
 ```bash
 masc sandbox-image promote --base-path "$HOME/masc-workspace" \
@@ -594,7 +595,7 @@ masc sandbox-image promote --base-path "$HOME/masc-workspace" \
 
 masc keeper-create --base-path "$HOME/masc-workspace" \
   --host 127.0.0.1 --port 8935 \
-  --agent local-admin --name linux-worker \
+  --name linux-worker \
   --sandbox-profile microvm --microvm-backend nerdctl_kata \
   --sandbox-image base \
   --network-mode none --activation-mode manual \

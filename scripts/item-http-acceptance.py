@@ -168,6 +168,7 @@ def cleanup():
         if reservation is not None:
             reservation.close()
         shutil.rmtree(base / '.masc/auth', ignore_errors=True)
+        shutil.rmtree(root / 'xdg', ignore_errors=True)
 
 def terminated(signum, _frame):
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -186,40 +187,37 @@ def reserve_port():
         raise
 
 reservation, port = reserve_port()
-env.update(MASC_BASE_PATH=str(base), MASC_ASSETS_DIR=str(dashboard.parent),
-           MASC_HOST='127.0.0.1', MASC_HTTP_AUTH_STRICT='1', MASC_CONFIG_BOOTSTRAP='skip',
+home_dir = root / 'home'
+xdg_dir = root / 'xdg'
+home_dir.mkdir(mode=0o700, exist_ok=True)
+xdg_dir.mkdir(mode=0o700, exist_ok=True)
+env.update(HOME=str(home_dir), XDG_CONFIG_HOME=str(xdg_dir),
+           MASC_BASE_PATH=str(base), MASC_ASSETS_DIR=str(dashboard.parent),
+           MASC_HOST='127.0.0.1', MASC_CONFIG_BOOTSTRAP='skip',
            MASC_KEEPER_AUTONOMOUS_ENABLED='0',
            MASC_OTEL_ENABLED='0')
-login = subprocess.run([str(binary), 'login', '--base-path', str(base),
-    '--host', '127.0.0.1', '--port', str(port), '--agent', 'item-probe-worker',
-    '--role', 'worker', '--client-env', 'MCP_TOKEN', '--no-expiry', '--json'],
-    env=env, capture_output=True, text=True, check=True)
-token = json.loads(login.stdout)['bearer_token']
-browser_token = None
-if args.capture_browser:
-    browser_login = subprocess.run([str(binary), 'login', '--base-path', str(base),
-        '--host', '127.0.0.1', '--port', str(port), '--agent', 'item-probe-admin',
-        '--role', 'admin', '--client-env', 'ITEM_BROWSER_TOKEN', '--no-expiry', '--json'],
-        env=env, capture_output=True, text=True, check=True)
-    browser_token = json.loads(browser_login.stdout)['bearer_token']
-keeper_login = subprocess.run([str(binary), 'login', '--base-path', str(base),
-    '--host', '127.0.0.1', '--port', str(port), '--agent', 'item-runtime-probe',
-    '--role', 'worker', '--client-env', 'ITEM_PROBE_TOKEN', '--no-expiry', '--json'],
-    env=env, capture_output=True, text=True, check=True)
-keeper_token = json.loads(keeper_login.stdout)['bearer_token']
-free_keeper_token = keeper_token
-paid_login = subprocess.run([str(binary), 'login', '--base-path', str(base),
-    '--host', '127.0.0.1', '--port', str(port), '--agent', 'item-paid-probe',
-    '--role', 'worker', '--client-env', 'ITEM_PAID_PROBE_TOKEN', '--no-expiry', '--json'],
-    env=env, capture_output=True, text=True, check=True)
-paid_keeper_token = json.loads(paid_login.stdout)['bearer_token']
 
 origin = f'http://127.0.0.1:{port}'
 # These requests target only the isolated child server and carry local auth.
 # Proxy settings in the invoking shell must not route them elsewhere.
 http = urllib.request.build_opener(urllib.request.ProxyHandler({}), RejectRedirects())
 records = []
-server_generation = 1
+server_generation = 0
+
+def issue_service_credential(service_name):
+    issued = subprocess.run(
+        [str(binary), 'auth', 'service-credential', 'issue',
+         '--base-path', str(base), '--service', service_name],
+        env=env, capture_output=True, text=True, check=True)
+    lines = [line.strip() for line in issued.stdout.splitlines() if line.strip()]
+    require(len(lines) >= 2, ('unexpected service-credential output', issued.stdout))
+    return lines[-1]
+
+token = None
+browser_token = None
+keeper_token = None
+free_keeper_token = None
+paid_keeper_token = None
 def request(path, authenticated=True):
     headers = {'Authorization': 'Bearer ' + token} if authenticated else {}
     req = urllib.request.Request(origin + path, headers=headers)
@@ -373,6 +371,25 @@ def start_ready(log):
     raise RuntimeError('isolated server startup collisions exhausted readiness deadline')
 
 
+# Boot once to auto-bootstrap the unified multi-account zone and register the
+# seeded Operator Keepers, then issue service credentials while stopped.
+with (root / 'bootstrap.log').open('wb') as bootstrap_log:
+    try:
+        start_ready(bootstrap_log)
+    finally:
+        stop_server()
+
+records.clear()
+token = issue_service_credential('item-probe-worker')
+free_keeper_token = issue_service_credential('item-runtime-probe')
+keeper_token = free_keeper_token
+paid_keeper_token = issue_service_credential('item-paid-probe')
+if args.capture_browser:
+    browser_token = token
+
+server_generation = 1
+reservation, port = reserve_port()
+origin = f'http://127.0.0.1:{port}'
 with (root / 'server.log').open('wb') as log:
     try:
         start_ready(log)

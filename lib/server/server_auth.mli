@@ -29,9 +29,6 @@ val trim_opt : string option -> string option
 val is_loopback_host : string -> bool
 val is_unspecified_host : string -> bool
 
-val http_auth_strict_enabled : unit -> bool
-(** [true] when strict HTTP token auth is enabled by config. *)
-
 val http_auth_bind_is_loopback : unit -> bool
 (** [true] when [http_auth_bind_host] is loopback. *)
 
@@ -519,73 +516,6 @@ val with_read_workspace_precondition :
   (Mcp_server.server_state ->
    Httpun.Request.t -> Http_reqd.t -> unit) ->
   Httpun.Request.t -> Http_reqd.t -> unit
-
-val with_public_read :
-  (Mcp_server.server_state ->
-   Httpun.Request.t -> Http_reqd.t -> unit) ->
-  Httpun.Request.t -> Http_reqd.t -> unit
-(** Public-read combinator (no auth, looser CORS). *)
-
-val with_public_read_open_when_strict :
-  (Mcp_server.server_state ->
-   Httpun.Request.t -> Http_reqd.t -> unit) ->
-  Httpun.Request.t -> Http_reqd.t -> unit
-(** [with_public_read] that stays open when strict auth is on: 503 before the
-    server is ready, then the read workspace precondition, then the handler. *)
-
-val with_read_auth :
-  (Mcp_server.server_state ->
-   Httpun.Request.t -> Http_reqd.t -> unit) ->
-  Httpun.Request.t -> Http_reqd.t -> unit
-(** Read-tier auth combinator. *)
-
-val with_permission_auth :
-  permission:Masc_domain.permission ->
-  (Mcp_server.server_state ->
-   Httpun.Request.t -> Http_reqd.t -> unit) ->
-  Httpun.Request.t -> Http_reqd.t -> unit
-(** Permission-tier combinator. *)
-
-val with_tool_auth :
-  tool_name:string ->
-  (Mcp_server.server_state ->
-   Httpun.Request.t -> Http_reqd.t -> unit) ->
-  Httpun.Request.t -> Http_reqd.t -> unit
-(** Tool-call auth combinator for handlers that do not need caller attribution.
-    Use [with_tool_actor_auth] when a handler records or checks caller identity;
-    consume its resolved actor rather than reading identity headers. *)
-
-val with_tool_observation_auth :
-  tool_name:string ->
-  (Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> unit) ->
-  Httpun.Request.t -> Http_reqd.t -> unit
-(** The same tool authorization and origin checks. GET/HEAD use observation
-    quota; other methods remain metered operations. *)
-
-val with_tool_actor_auth :
-  tool_name:string ->
-  (Mcp_server.server_state ->
-   string -> Httpun.Request.t -> Http_reqd.t -> unit) ->
-  Httpun.Request.t -> Http_reqd.t -> unit
-(** Tool-call auth combinator that threads the principal used for authorization
-    into the handler. Identity resolution follows
-    [authorize_tool_request_with_actor], including supplied local attribution
-    for admitted token-less requests. *)
-
-val with_token_permission_auth :
-  permission:Masc_domain.permission ->
-  (Mcp_server.server_state ->
-   string -> Httpun.Request.t -> Http_reqd.t -> unit) ->
-  Httpun.Request.t -> Http_reqd.t -> unit
-(** Like [with_permission_auth] but threads the token id into the
-    handler so the handler can audit the call. *)
-val with_private_token_permission_auth :
-  permission:Masc_domain.permission ->
-  (Mcp_server.server_state -> string -> Httpun.Request.t -> Http_reqd.t -> unit) ->
-  Httpun.Request.t -> Http_reqd.t -> unit
-(** The same token-bound permission and operation quota, with fixed refusal
-    bodies, no reflected CORS and no-store on every auth/startup/quota response.
-    Handlers still own their private body/response policy. *)
 
 module For_testing : sig
   val snapshot_server_state : unit -> Mcp_server.server_state option

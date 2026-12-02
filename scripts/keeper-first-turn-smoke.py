@@ -889,7 +889,7 @@ def run(args, transition=None, expected_guest=None):
                             profile_args.extend(['--microvm-backend', 'nerdctl_kata'])
                         try:
                             creation = command([binary, 'keeper-create', '--base-path', str(base),
-                                '--host', '127.0.0.1', '--port', str(port), '--agent', 'first-turn-admin',
+                                '--host', '127.0.0.1', '--port', str(port),
                                 '--name', keeper, '--sandbox-profile', profile, *profile_args,
                                 '--no-skills', '--activation-mode', 'manual', '--instructions', manifest['instructions']], env)
                         except SmokeError:

@@ -109,7 +109,6 @@ let gate_destinations ~keeper_id ~switched_on ~off =
   then Error Keeper_excluded
   else (
     match Runtime_account_access.engine_keeper_admission keeper_id with
-    | Runtime_account_access.Operator_mode
     | Runtime_account_access.Registered_operator_keeper ->
       lane_destinations_with
         (Runtime_account_access.host_access_for

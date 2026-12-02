@@ -16,7 +16,7 @@
  (modules masc_test_host_access)
  (library_flags
   (:standard -linkall))
- (libraries eio_main masc.runtime unix))
+ (libraries eio_main masc.host_config masc.runtime unix))
 
 (library
  (name test_file_fixture)

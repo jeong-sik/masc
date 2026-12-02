@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Deterministic, repeatable Live RBAC E2E Smoke runner across real built
-# main_eio.exe servers (single-user auth_off, single-user auth_on loopback,
-# single-user auth_on strict, multi-account), real built assets/dashboard
+# Deterministic, repeatable Live RBAC E2E Smoke runner across a real built
+# unified multi-account main_eio.exe server, real built assets/dashboard
 # bundle (Playwright), and real masc_tui.exe binary (PTY).
 #
 # Usage:
@@ -162,39 +161,27 @@ print(cur)
 PY
 }
 
-allocate_free_ports() {
+allocate_free_port() {
   python3 - <<'PY'
 import socket
-socks = []
-ports = []
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 try:
-    for _ in range(4):
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.bind(("127.0.0.1", 0))
-        ports.append(s.getsockname()[1])
-        socks.append(s)
+    s.bind(("127.0.0.1", 0))
+    print(s.getsockname()[1])
 finally:
-    for s in socks:
-        s.close()
-print(" ".join(str(p) for p in ports))
+    s.close()
 PY
 }
 
-read -r SU_OFF_PORT SU_AUTH_PORT SU_STRICT_PORT MA_PORT <<<"$(allocate_free_ports)"
-SU_OFF_BASE="$(read_manifest_field su_off.base_path)"
-SU_AUTH_BASE="$(read_manifest_field su_auth.base_path)"
-SU_STRICT_BASE="$(read_manifest_field su_strict.base_path)"
+MA_PORT="$(allocate_free_port)"
 MA_BASE="$(read_manifest_field ma.base_path)"
 MA_XDG="$(read_manifest_field ma.xdg_config_home)"
 MA_HOME="$(read_manifest_field ma.home)"
 
-SU_OFF_HOME="${TMP_ROOT}/su_off_home"
-SU_AUTH_HOME="${TMP_ROOT}/su_auth_home"
-SU_STRICT_HOME="${TMP_ROOT}/su_strict_home"
-mkdir -p "${SU_OFF_HOME}/xdg" "${SU_AUTH_HOME}/xdg" "${SU_STRICT_HOME}/xdg" "${TMP_ROOT}/logs"
+mkdir -p "${TMP_ROOT}/logs"
 
 start_server() {
-  local label="$1" base_path="$2" port="$3" home_dir="$4" xdg_dir="$5" strict="$6"
+  local label="$1" base_path="$2" port="$3" home_dir="$4" xdg_dir="$5"
   local log_file="${TMP_ROOT}/logs/${label}.log"
   env -i \
     PATH="${PATH}" \
@@ -207,8 +194,6 @@ start_server() {
     MASC_HTTPS_PORT=0 \
     MASC_HTTP_BASE_URL="" \
     MASC_USE_H2=auto \
-    MASC_HTTP_AUTH_STRICT="${strict}" \
-    MASC_ALLOW_ANONYMOUS_MUTATIONS=0 \
     "${MAIN_BIN}" --base-path "${base_path}" --host 127.0.0.1 --port "${port}" \
     >"${log_file}" 2>&1 &
   local pid="$!"
@@ -237,24 +222,12 @@ wait_ready() {
   return 1
 }
 
-start_server "su_off" "${SU_OFF_BASE}" "${SU_OFF_PORT}" "${SU_OFF_HOME}" "${SU_OFF_HOME}/xdg" "0"
-SU_OFF_PID="${SERVER_PIDS[0]}"
-start_server "su_auth" "${SU_AUTH_BASE}" "${SU_AUTH_PORT}" "${SU_AUTH_HOME}" "${SU_AUTH_HOME}/xdg" "0"
-SU_AUTH_PID="${SERVER_PIDS[1]}"
-start_server "su_strict" "${SU_STRICT_BASE}" "${SU_STRICT_PORT}" "${SU_STRICT_HOME}" "${SU_STRICT_HOME}/xdg" "1"
-SU_STRICT_PID="${SERVER_PIDS[2]}"
-start_server "ma" "${MA_BASE}" "${MA_PORT}" "${MA_HOME}" "${MA_XDG}" "0"
-MA_PID="${SERVER_PIDS[3]}"
+start_server "ma" "${MA_BASE}" "${MA_PORT}" "${MA_HOME}" "${MA_XDG}"
+MA_PID="${SERVER_PIDS[0]}"
 
-wait_ready "su_off" "${SU_OFF_PORT}" "${SU_OFF_PID}"
-wait_ready "su_auth" "${SU_AUTH_PORT}" "${SU_AUTH_PID}"
-wait_ready "su_strict" "${SU_STRICT_PORT}" "${SU_STRICT_PID}"
 wait_ready "ma" "${MA_PORT}" "${MA_PID}"
 
 export RBAC_E2E_MANIFEST="${MANIFEST_PATH}"
-export RBAC_SU_OFF_URL="http://127.0.0.1:${SU_OFF_PORT}"
-export RBAC_SU_AUTH_URL="http://127.0.0.1:${SU_AUTH_PORT}"
-export RBAC_SU_STRICT_URL="http://127.0.0.1:${SU_STRICT_PORT}"
 export RBAC_MA_URL="http://127.0.0.1:${MA_PORT}"
 export RBAC_TUI_BIN="${TUI_BIN}"
 export RBAC_SCREENSHOT_DIR="${SCREENSHOT_DIR}"

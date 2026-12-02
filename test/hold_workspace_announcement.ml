@@ -5,11 +5,10 @@
    withdraw the announcement and keep the lease, as a server does once its
    listener closes, and it answers [withdrawn]. It holds the lease until its
    stdin closes. *)
-type kind = Single_user | Account | Announces_nothing
+type kind = Account | Announces_nothing
 
 let kind_of_arg = function
-  | "single-user" -> Some Single_user
-  | "account" -> Some Account
+  | "account" | "server" -> Some Account
   | "none" -> Some Announces_nothing
   | _ -> None
 
@@ -18,9 +17,9 @@ let () =
   Arg.parse
     [ "--base-path", Arg.String (fun value -> base_path := Some value), "BASE_PATH";
       "--port", Arg.Int (fun value -> port := Some value), "PORT";
-      "--kind", Arg.String (fun value -> kind := kind_of_arg value), "single-user|account|none" ]
+      "--kind", Arg.String (fun value -> kind := kind_of_arg value), "account|server|none" ]
     (fun extra -> raise (Arg.Bad ("unexpected argument " ^ extra)))
-    "hold_workspace_announcement --base-path B --port P --kind single-user|account|none";
+    "hold_workspace_announcement --base-path B --port P --kind account|server|none";
   match !base_path, !port, !kind with
   | None, _, _ | _, None, _ | _, _, None -> prerr_endline "--base-path, --port and --kind are required"; exit 2
   | Some base_path, Some port, Some kind ->
@@ -45,7 +44,6 @@ let () =
            |> Result.map_error Server_startup_takeover.base_path_lock_rejection_to_string in
        let result =
          match kind with
-         | Single_user -> announced Server_startup_takeover.announce_single_user_server
          | Account -> announced Server_startup_takeover.announce_account_server
          | Announces_nothing -> Ok () in
        (match result with

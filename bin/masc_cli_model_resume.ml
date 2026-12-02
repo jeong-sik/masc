@@ -46,6 +46,7 @@ module Upgrade = Server_upgrade_preparation
    announcer of [port], asked again right before the POST. The port is read
    without credentials only for [/health/ready]. *)
 let resume ~expected_imp_directory ~clock ~base_path ~port ~agent =
+  ignore (agent : string);
   let refused_with tail sentence = Refused (sentence ^ tail) in
   let not_sent = " The saved model settings were not sent." in
   let root = (Host_config.host ()).base_path_lease_root in
@@ -60,40 +61,62 @@ let resume ~expected_imp_directory ~clock ~base_path ~port ~agent =
                              start --base-path %s --port %d and run this again."
                (Upgrade.owner_sentence ~lease_dir ~base_path ~port Upgrade.Unowned)
                (Filename.quote base_path) port)
-  | Ok (Upgrade.Single_user_server_here server) ->
-    (* The bearer goes to the port the kernel confirmed, carried by [server]. *)
+  | Ok (Upgrade.Server_here server) ->
     let origin = Masc_network_defaults.masc_http_loopback_origin ~port:(Upgrade.listener_port server) in
     let timeout_sec = Masc_http_client.default_request_timeout_sec in
     (match Masc_http_client.get_sync ~clock ~timeout_sec
              ~url:(origin ^ Server_health_paths.readiness) ~headers:[] () with
      | Ok (200, (_ : string)) ->
-       (match Auth_login.read_persisted_http_token ~base_path ~agent_name:agent with
-        | None -> Refused "Local operator sign-in is missing. Complete sign-in before resuming setup."
-        | Some token ->
-          (match Upgrade.confirm server with
-           | Error departure ->
-             refused_with not_sent (Upgrade.departure_sentence server departure)
-           | Ok () ->
-             let headers = ["authorization", "Bearer " ^ token; "x-masc-agent", agent;
-                            "content-type", "application/json"] in
-             let body = match expected_imp_directory with
-               | None -> "{}"
-               | Some directory -> Yojson.Safe.to_string
-                   (`Assoc ["expected_imp_directory", `String directory])
-             in
-             match Masc_http_client.post_sync ~clock ~timeout_sec ~url:(origin ^ "/api/v1/runtime/setup/resume")
-                     ~headers ~body () with
-             | Error _ ->
-               Refused "The workspace server did not confirm model activation. Check its status before retrying."
-             | Ok (status, body) -> response ~expected_imp_directory ~status body))
+       (match Upgrade.confirm server with
+        | Error departure ->
+          refused_with not_sent (Upgrade.departure_sentence server departure)
+        | Ok () ->
+          (match Masc_cli_owner_upgrade.ensure_local_operator_session ~clock ~origin ~base_path with
+           | Error _ ->
+             Refused "Local operator sign-in is missing. Complete sign-in before resuming setup."
+           | Ok cookie ->
+             (match Upgrade.confirm server with
+              | Error departure ->
+                refused_with not_sent (Upgrade.departure_sentence server departure)
+              | Ok () ->
+                let body = match expected_imp_directory with
+                  | None -> "{}"
+                  | Some directory -> Yojson.Safe.to_string
+                      (`Assoc ["expected_imp_directory", `String directory])
+                in
+                let post_resume cookie =
+                  let headers = Masc_cli_owner_upgrade.session_headers ~origin cookie in
+                  Masc_http_client.post_sync ~clock ~timeout_sec
+                    ~url:(origin ^ "/api/v1/runtime/setup/resume")
+                    ~headers ~body ()
+                in
+                match post_resume cookie with
+                | Error _ ->
+                  Refused "The workspace server did not confirm model activation. Check its status before retrying."
+                | Ok (401, first_body) when Authz_local_operator.has_key ~base_path ->
+                  (match Upgrade.confirm server with
+                   | Error departure ->
+                     refused_with not_sent (Upgrade.departure_sentence server departure)
+                   | Ok () ->
+                     (match Masc_cli_owner_upgrade.refresh_local_operator_session ~clock ~origin ~base_path with
+                      | Error _ -> response ~expected_imp_directory ~status:401 first_body
+                      | Ok refreshed ->
+                        (match Upgrade.confirm server with
+                         | Error departure ->
+                           refused_with not_sent (Upgrade.departure_sentence server departure)
+                         | Ok () ->
+                           (match post_resume refreshed with
+                            | Error _ ->
+                              Refused "The workspace server did not confirm model activation. Check its status before retrying."
+                            | Ok (status, retry_body) -> response ~expected_imp_directory ~status retry_body))))
+                | Ok (status, response_body) -> response ~expected_imp_directory ~status response_body)))
      | Ok ((_ : int), (_ : string)) ->
        Refused "The workspace server is not ready. Retry when workspace preparation finishes."
      | Error (_ : string) ->
        Refused (Printf.sprintf "The server of %s (pid %d) announces port %d and does not answer \
                                 there. Retry when it is running." base_path
                   (Upgrade.listener_pid server) port))
-  | Ok ((Upgrade.Single_user_server_elsewhere _ | Upgrade.Account_server_here _
-        | Upgrade.Account_server_elsewhere _ | Upgrade.Owner_unannounced _) as owner) ->
+  | Ok ((Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as owner) ->
     refused_with not_sent (Upgrade.owner_sentence ~lease_dir ~base_path ~port owner)
 
 let run ~expected_imp_directory ~base_path ~port ~agent =

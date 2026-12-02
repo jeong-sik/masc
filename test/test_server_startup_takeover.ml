@@ -2148,126 +2148,6 @@ let test_announcement_on_a_directory_is_refused () =
         (is_directory_refusal
            (Server_startup_takeover.account_server_port_holder ~run_dir ~base_path ~port:9000)))
 
-(* The announcement of the server of a single user. *)
-
-let single_user_announcement_path = announcement_file ~suffix:".single-user-server"
-
-let check_single_user_port_holder =
-  check_port_holder_read ~read:Server_startup_takeover.single_user_server_port_holder
-
-let check_single_user_announcement =
-  check_announcement_read ~read:Server_startup_takeover.single_user_server_announcement
-
-(* Another process announces as the server of a single user. A reader of
-   that kind is answered with it, and a reader of the account server is not:
-   were the two kinds on one file, the kernel would name the owner to both. *)
-let test_a_single_user_announcement_is_not_the_account_servers () =
-  with_base_and_run "startup-takeover-single-user-apart" (fun ~base_path ~run_dir ->
-    let port = 9000 in
-    let owner_pid, release_write =
-      spawn_announcing_owner
-        ~announce:(announce_on_loopback Server_startup_takeover.announce_single_user_server)
-        ~run_dir base_path ~port
-    in
-    let released = ref false in
-    let release () =
-      if not !released
-      then (
-        released := true;
-        close_quietly release_write)
-    in
-    Fun.protect
-      ~finally:(fun () ->
-        release ();
-        stop_process owner_pid)
-      (fun () ->
-        check_single_user_port_holder "the kernel names the owner for its port"
-          (Ok (Some owner_pid)) ~run_dir base_path ~port;
-        check_single_user_announcement "and for the whole file"
-          (Ok (Some { Server_startup_takeover.pid = owner_pid; port }))
-          ~run_dir base_path;
-        check_port_holder "a reader of the account server is not answered with it" (Ok None)
-          ~run_dir base_path ~port;
-        check_announcement "nor for the whole file of the account server" (Ok None)
-          ~run_dir base_path;
-        Alcotest.(check bool) "the lock is on the file of a single user" true
-          (byte_is_held_in_the_kernel (single_user_announcement_path ~run_dir base_path) ~port);
-        release ();
-        owner_exited_on_its_own owner_pid;
-        check_single_user_port_holder "nothing once the owner is gone" (Ok None)
-          ~run_dir base_path ~port))
-
-(* The other way round: the account server announces, and a reader of a
-   single user is not answered with it. *)
-let test_an_account_server_announcement_is_not_a_single_users () =
-  with_base_and_run "startup-takeover-account-apart" (fun ~base_path ~run_dir ->
-    let port = 9000 in
-    let owner_pid, release_write =
-      spawn_announcing_owner
-        ~announce:(announce_on_loopback Server_startup_takeover.announce_account_server)
-        ~run_dir base_path ~port
-    in
-    Fun.protect
-      ~finally:(fun () ->
-        close_quietly release_write;
-        stop_process owner_pid)
-      (fun () ->
-        check_port_holder "the kernel names the account server for its port"
-          (Ok (Some owner_pid)) ~run_dir base_path ~port;
-        check_single_user_port_holder "a reader of a single user is not answered with it"
-          (Ok None) ~run_dir base_path ~port;
-        check_single_user_announcement "nor for the whole file of a single user" (Ok None)
-          ~run_dir base_path))
-
-(* The owner announces one port, once; a number that is no port is not asked
-   about. *)
-let test_a_single_user_owner_announces_one_port_once () =
-  with_base_and_run "startup-takeover-single-user-own" (fun ~base_path ~run_dir ->
-    match Server_startup_takeover.acquire_base_path_lock ~run_dir base_path with
-    | Server_startup_takeover.Base_path_already_owned _
-    | Server_startup_takeover.Base_path_rejected _ ->
-      Alcotest.fail "the lease was not acquired"
-    | Server_startup_takeover.Base_path_acquired lease ->
-      let port = 9001 in
-      let path = single_user_announcement_path ~run_dir base_path in
-      let released = ref false in
-      let release () =
-        if not !released
-        then (
-          released := true;
-          Server_startup_takeover.release_base_path_lease lease)
-      in
-      let announce port =
-        announce_on_loopback Server_startup_takeover.announce_single_user_server lease ~port
-      in
-      Fun.protect ~finally:release (fun () ->
-        (match
-           Server_startup_takeover.single_user_server_port_holder ~run_dir ~base_path ~port:0
-         with
-         | Error (Server_startup_takeover.Announcement_port_invalid { port = 0 }) -> ()
-         | answer ->
-           Alcotest.fail ("a number that is no port was asked about: " ^ port_holder_label answer));
-        check_announced "the port is announced" "announced" (announce port);
-        check_single_user_port_holder "the owner holds the byte of its port"
-          (Ok (Some (Unix.getpid ()))) ~run_dir base_path ~port;
-        check_single_user_announcement "the owner reads its own announcement"
-          (Ok (Some { Server_startup_takeover.pid = Unix.getpid (); port }))
-          ~run_dir base_path;
-        check_announced "a second announcement is refused, and names the first"
-          (Printf.sprintf "this process already announces port %d" port)
-          (announce (port + 1));
-        check_port_holder "a reader of the account server is not answered" (Ok None)
-          ~run_dir base_path ~port;
-        Alcotest.(check bool) "the reads left the lock on the file of a single user" true
-          (byte_is_held_in_the_kernel path ~port);
-        Alcotest.(check bool) "and the refusal took no lock on the second port" false
-          (byte_is_held_in_the_kernel path ~port:(port + 1));
-        release ();
-        Alcotest.(check bool) "the release of the lease withdrew it" false
-          (byte_is_held_in_the_kernel path ~port);
-        check_single_user_announcement "nothing after the release" (Ok None)
-          ~run_dir base_path))
-
 let unreached_label = function
   | Ok (_ : Server_startup_takeover.loopback_listener) -> "reached"
   | Error (Server_startup_takeover.Port_out_of_range port) -> Printf.sprintf "%d is not a port" port
@@ -2306,7 +2186,7 @@ let test_the_withdrawal_ends_the_announcement_and_keeps_the_lease () =
       Alcotest.fail "the lease was not acquired"
     | Server_startup_takeover.Base_path_acquired lease ->
       let port = 9003 in
-      let path = single_user_announcement_path ~run_dir base_path in
+      let path = announcement_path ~run_dir base_path in
       let listener =
         match Server_startup_takeover.loopback_listener ~address:loopback ~port with
         | Ok listener -> listener
@@ -2316,7 +2196,7 @@ let test_the_withdrawal_ends_the_announcement_and_keeps_the_lease () =
       let announce () =
         let taken = ref None in
         let result =
-          Server_startup_takeover.announce_single_user_server lease listener
+          Server_startup_takeover.announce_account_server lease listener
             ~withdraw_with:(fun withdraw -> taken := Some withdraw)
         in
         match result, !taken with
@@ -2333,7 +2213,7 @@ let test_the_withdrawal_ends_the_announcement_and_keeps_the_lease () =
           first ();
           Alcotest.(check bool) "the withdrawal ends the lock" false
             (byte_is_held_in_the_kernel path ~port);
-          check_single_user_port_holder "a reader finds no holder" (Ok None) ~run_dir base_path ~port;
+          check_port_holder "a reader finds no holder" (Ok None) ~run_dir base_path ~port;
           let second = announce () in
           Alcotest.(check bool) "the lease stayed active, so the port is announced again" true
             (byte_is_held_in_the_kernel path ~port);
@@ -2355,7 +2235,7 @@ let test_a_withdrawal_that_cannot_be_taken_leaves_nothing_announced () =
       Alcotest.fail "the lease was not acquired"
     | Server_startup_takeover.Base_path_acquired lease ->
       let port = 9004 in
-      let path = single_user_announcement_path ~run_dir base_path in
+      let path = announcement_path ~run_dir base_path in
       Fun.protect
         ~finally:(fun () -> Server_startup_takeover.release_base_path_lease lease)
         (fun () ->
@@ -2364,18 +2244,17 @@ let test_a_withdrawal_that_cannot_be_taken_leaves_nothing_announced () =
              Alcotest.fail (Server_startup_takeover.loopback_unreached_to_string unreached)
            | Ok listener ->
              (match
-                Server_startup_takeover.announce_single_user_server lease listener
+                Server_startup_takeover.announce_account_server lease listener
                   ~withdraw_with:(fun (_ : unit -> unit) -> invalid_arg "switch finished")
               with
               | exception Invalid_argument (_ : string) -> ()
               | Ok () | Error _ -> Alcotest.fail "the exception of the caller did not go on"));
           Alcotest.(check bool) "nothing is announced" false (byte_is_held_in_the_kernel path ~port);
           check_announced "and the lease can announce" "announced"
-            (announce_on_loopback Server_startup_takeover.announce_single_user_server lease ~port)))
+            (announce_on_loopback Server_startup_takeover.announce_account_server lease ~port)))
 
-(* A process serves one kind of server for a lease and announces one port:
-   an announcement of the other kind is a second announcement. *)
-let test_a_process_announces_one_port_per_lease_whatever_the_kind () =
+(* A process serves one server per lease and announces one port once. *)
+let test_a_process_announces_one_port_per_lease () =
   with_base_and_run "startup-takeover-one-per-lease" (fun ~base_path ~run_dir ->
     match Server_startup_takeover.acquire_base_path_lock ~run_dir base_path with
     | Server_startup_takeover.Base_path_already_owned _
@@ -2386,13 +2265,13 @@ let test_a_process_announces_one_port_per_lease_whatever_the_kind () =
       Fun.protect
         ~finally:(fun () -> Server_startup_takeover.release_base_path_lease lease)
         (fun () ->
-          check_announced "the server of a single user announces" "announced"
-            (announce_on_loopback Server_startup_takeover.announce_single_user_server lease ~port);
-          check_announced "an account server announcement is a second one"
+          check_announced "the server announces" "announced"
+            (announce_on_loopback Server_startup_takeover.announce_account_server lease ~port);
+          check_announced "a second announcement is refused"
             (Printf.sprintf "this process already announces port %d" port)
             (announce_on_loopback Server_startup_takeover.announce_account_server lease
                ~port:(port + 1));
-          Alcotest.(check bool) "the account server file holds no lock" false
+          Alcotest.(check bool) "the second port holds no lock" false
             (byte_is_held_in_the_kernel (announcement_path ~run_dir base_path) ~port:(port + 1))))
 
 (* #51285. A POSIX lock belongs to the process, and closing any descriptor of
@@ -2721,15 +2600,6 @@ let () =
           Alcotest.test_case "the owner is found under another spelling of the lease root"
             `Quick test_owner_is_found_under_another_spelling_of_the_lease_root;
         ] );
-      ( "single-user server announcement",
-        [
-          Alcotest.test_case "it is not read as the account server's" `Quick
-            test_a_single_user_announcement_is_not_the_account_servers;
-          Alcotest.test_case "the account server's is not read as it" `Quick
-            test_an_account_server_announcement_is_not_a_single_users;
-          Alcotest.test_case "the owner announces one port once" `Quick
-            test_a_single_user_owner_announces_one_port_once;
-        ] );
       ( "announced listener",
         [
           Alcotest.test_case "only a listener the loopback origin reaches" `Quick
@@ -2738,7 +2608,7 @@ let () =
             test_the_withdrawal_ends_the_announcement_and_keeps_the_lease;
           Alcotest.test_case "a withdrawal the caller cannot take" `Quick
             test_a_withdrawal_that_cannot_be_taken_leaves_nothing_announced;
-          Alcotest.test_case "one port per lease, whatever the kind" `Quick
-            test_a_process_announces_one_port_per_lease_whatever_the_kind;
+          Alcotest.test_case "one port per lease" `Quick
+            test_a_process_announces_one_port_per_lease;
         ] );
     ]

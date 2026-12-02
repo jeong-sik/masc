@@ -655,9 +655,9 @@ let authorize_host ~account_request client =
   |> Result.map_error not_authorized
 ;;
 
-(* An API provider sends with the host operator's
-   credential ([Single_user]) or a person's API key account on an authorized
-   request ([authorize_api_for]). *)
+(* An API provider sends with the host operator's credential
+   ([Host_tool] / [Operator_call]) or a person's API key account on an
+   authorized request ([authorize_api_for]). *)
 let authorize_api ~account_request sealed =
   Runtime_account_access.authorize_api_for account_request sealed |> Result.map_error not_authorized
 ;;

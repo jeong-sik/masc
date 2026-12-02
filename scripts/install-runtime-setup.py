@@ -2102,7 +2102,7 @@ def workspace_check(binary, base_path):
 # The document decides whether imp's persisted conversation opens directly,
 # and whether the workspace is one the journey prepares at all;
 # the journey never re-derives that from check condition strings.
-ONBOARDING_OPENINGS = ('open_existing_history', 'needs_journey', 'account_installation', 'refused_by_boot')
+ONBOARDING_OPENINGS = ('open_existing_history', 'needs_journey', 'refused_by_boot')
 
 
 def onboarding_status(binary, base_path=None):
@@ -2160,16 +2160,15 @@ class ServerUnread(ValueError):
 # fields and no others, so a document without one of them is not read at all.
 SERVER_OBSERVATION_TEXT = {
     'same_workspace': ('installed_version',),
-    'account_server': ('installed_version',),
 }
 
 # The statuses that name the process the kernel shows as the holder of the
 # workspace, by its pid.
 SERVER_OBSERVATION_PID = ('same_workspace', 'same_workspace_on_another_port', 'owner_unannounced')
 # The statuses that name the port a server announces.
-SERVER_OBSERVATION_PORT = ('account_server', 'same_workspace_on_another_port')
+SERVER_OBSERVATION_PORT = ('same_workspace_on_another_port',)
 # The statuses that say whether that port answered, and with which version.
-SERVER_OBSERVATION_ANSWER = ('account_server', 'same_workspace')
+SERVER_OBSERVATION_ANSWER = ('same_workspace',)
 
 
 def setup_server_observation(binary, base_path, port):
@@ -2220,84 +2219,6 @@ def owner_unannounced_line(observed):
             'port started it: stop it with kill ' + pid + ' and run masc start.')
 
 
-def account_server_line(observed):
-    """What an `account_server` observation says of the server, in one line."""
-    port = str(observed['server_port'])
-    if not observed['server_answers']:
-        # The kernel shows a process that announces the port; whether it
-        # serves is what the probe would have said.
-        return 'The account server announces port ' + port + ' and did not answer its health probe there.'
-    version = observed.get('server_version')
-    if version is None:
-        return ('The account server is running on port ' + port
-                + '. Its health answer names no version this MASC reads.')
-    if version == observed['installed_version']:
-        return ('The account server is running on port ' + port + ' (MASC ' + terminal_text(version)
-                + ', the installed version).')
-    return ('The account server is running on port ' + port + ' (MASC ' + terminal_text(version)
-            + '). The installed MASC is ' + terminal_text(observed['installed_version']) + '.')
-
-
-# The status of the journey that stopped at a workspace whose config asks for
-# accounts. It prepared nothing there, so it does not end with the 0 of a
-# journey that did: scripts/install.sh reads this status
-# (MASC_SETUP_ACCOUNT_INSTALLATION_EXIT) to say what comes next, never the
-# lines printed before it. The terminal UI and `masc setup --no-tui`, whose
-# statuses the journey passes on, do not exit 3.
-ACCOUNT_INSTALLATION_EXIT = 3
-
-
-def account_installation(binary, state, port):
-    """Say what runs in a workspace whose config asks for accounts, and stop.
-
-    No boot of such a workspace runs the server of a single user, which is
-    what the journey prepares imp for. So nothing here is asked, initialized,
-    started or stopped: the doctor's lines name the commands, and `masc
-    setup-server` says whether an account server announces itself.
-    """
-    base = state.get('base_path')
-    if not isinstance(base, str):
-        raise SetupError('MASC returned an unsupported setup observation; reinstall the complete release.')
-    print('\n' + terminal_text(base), file=sys.stderr)
-    for check in state['checks']:
-        if check['condition'] != 'satisfied':
-            print(check['id'] + ': ' + terminal_text(check['message']), file=sys.stderr)
-    port = workspace_port(binary, base, port)
-    # `masc setup-server` waits for an announced account server that does not
-    # answer its health probe (Masc_http_client.default_request_timeout_sec),
-    # so the screen says what it waits on before the read.
-    print('Checking whether an account server runs for this workspace…', file=sys.stderr)
-    try:
-        observed = setup_server_observation(binary, base, port)
-    except ServerUnread as unread:
-        raise SetupError(terminal_text(str(unread)))
-    except (TypeError, ValueError):
-        raise SetupError('The account server of this workspace could not be inspected. Nothing was started or stopped.')
-    status = observed['status']
-    unannounced = 'No account server announces itself for this workspace.'
-    if status == 'account_server':
-        print(account_server_line(observed), file=sys.stderr)
-    elif status == 'free':
-        print(unannounced, file=sys.stderr)
-    elif status == 'unknown_server':
-        print(unannounced + ' Port ' + str(port)
-              + ' is held by a process that does not hold this workspace.', file=sys.stderr)
-    elif status in ('same_workspace', 'same_workspace_on_another_port'):
-        version = answered_version(observed) if status == 'same_workspace' else None
-        print('A server that serves this workspace to a single user (pid ' + str(observed['server_pid'])
-              + ') announces port ' + str(port if status == 'same_workspace' else observed['server_port'])
-              + ('' if version is None else ' (MASC ' + terminal_text(version) + ')')
-              + '. It started before the config asked for accounts.', file=sys.stderr)
-    elif status == 'owner_unannounced':
-        print(unannounced + ' ' + owner_unannounced_line(observed), file=sys.stderr)
-    else:
-        raise SetupError('MASC returned an unknown server observation')
-    # The journey ends before its workspace screen, so the way to another
-    # workspace is said here.
-    print('To set up another workspace: masc setup --base-path DIRECTORY', file=sys.stderr)
-    return ACCOUNT_INSTALLATION_EXIT
-
-
 def refused_by_boot(state):
     """Say why no boot runs a server in this workspace, and stop.
 
@@ -2319,14 +2240,13 @@ def refused_by_boot(state):
 
 def journey_ends_at(binary, state, port):
     """The exit of the journey in a workspace it does not prepare, and None otherwise."""
-    if state['opening'] == 'account_installation':
-        return account_installation(binary, state, port)
+    del binary, port
     if state['opening'] == 'refused_by_boot':
         return refused_by_boot(state)
     return None
 
 
-def account_installation_at(binary, base, port):
+def workspace_refused_at(binary, base, port):
     """The exit of the journey when `base` is not one it prepares, and None otherwise.
 
     For a directory that no doctor document read so far described: it is read
@@ -2443,15 +2363,6 @@ def select_setup_server(binary, base_path, port, require_new_owner=False, resume
                 print('Graceful shutdown was requested. Its follow-up observation failed: '
                       + terminal_text(receipt['observation_error']) + ' Rechecking the workspace without sending another shutdown request.', file=sys.stderr)
             continue  # server or port might have changed during graceful drain
-        if state == 'account_server':
-            # The journey reads the doctor before it gets here, so this is an
-            # account server that began to hold the workspace since, or one
-            # whose config no longer asks for accounts.
-            raise SetupError(('Graceful shutdown of the previous server was requested, and this workspace is now held'
-                              if termination_requested else 'This workspace is held')
-                             + ' by its account server, which announces port ' + str(observed['server_port'])
-                             + '. Setup prepares imp for the server of a single user, so it stops here. '
-                             'masc restart replaces the account server.')
         if state != 'unknown_server':
             raise SetupError('MASC returned an unknown server observation')
         print('Another service is using port ' + str(port), file=sys.stderr)
@@ -3132,8 +3043,7 @@ def note_running_server(binary, base, port):
         status = json.loads(response.stdout).get('status')
     except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
         status = None
-    # An account server starts no Keeper, so it reads no browser setting.
-    if status in ('free', 'unknown_server', 'account_server'):
+    if status in ('free', 'unknown_server'):
         return
     print(('A workspace server is already running. It'
            if status in ('same_workspace', 'same_workspace_on_another_port')
@@ -3431,8 +3341,8 @@ def journey(binary, base_path, port, timeout, resume=False):
     if described is None:
         # The first document described no workspace, so the default the
         # journey proposes has not been read. Before the welcome: where that
-        # directory asks for accounts, no home is made in it.
-        ended = account_installation_at(binary, proposed, port)
+        # directory fails boot checks, no home is made in it.
+        ended = workspace_refused_at(binary, proposed, port)
         if ended is not None:
             return ended
     print('\nWelcome. Let’s make a home for you and imp.\n'
@@ -3458,7 +3368,7 @@ def journey(binary, base_path, port, timeout, resume=False):
             # directory the check would prepare.
             base = str(Path(ask_text('Workspace directory')).expanduser().resolve())
             # Before the check, which can move the journey to another directory.
-            ended = account_installation_at(binary, base, port)
+            ended = workspace_refused_at(binary, base, port)
             if ended is not None:
                 return ended
     base = workspace_check(binary, base)['base_path']
@@ -3496,13 +3406,7 @@ def journey(binary, base_path, port, timeout, resume=False):
 
 def sandbox_step(binary, base, port):
     """The sandbox step of a journey that began in an earlier session."""
-    # The workspace may ask for accounts since that session.
-    ended = account_installation_at(binary, base, port)
-    if ended == ACCOUNT_INSTALLATION_EXIT:
-        # The group-session handoff that runs this step reads every status
-        # but 0 as a session that has to sign in again. This one has nothing
-        # left to do, and what comes next is already on screen.
-        return 0
+    ended = workspace_refused_at(binary, base, port)
     if ended is not None:
         return ended
     return sandbox_journey(binary, base, port, refresh_owner=True)

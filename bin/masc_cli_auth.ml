@@ -76,9 +76,9 @@ let public_base_url ~base_path =
    this command needs it as well. *)
 let invite_held ~base_path ~lock_path owner =
   let shared = T.base_path_contention_message ~base_path ~lock_path owner in
-  match Authz_boot_mode_read.asked ~base_path with
-  | Ok Authz_boot_mode.Asks_single_user | Error (_ : Authz_boot_mode.refusal) -> shared
-  | Ok Authz_boot_mode.Asks_multi_account ->
+  match Authz_boot_mode_read.check_config ~base_path with
+  | Error (_ : Authz_boot_mode.refusal) -> shared
+  | Ok () ->
     let console, address_note =
       match public_base_url ~base_path with
       | Ok base -> base ^ Account_page.console_path, ""
@@ -266,13 +266,11 @@ let bootstrap ~base_path ~external_store =
     Printf.printf
       "Multi-account use is on for workspace %s.\n\
        - From now on %s.\n\
-       - %s.\n\
        - The external store is %s.\n\
        %s\
        The first Admin is invited.\n"
       (Authz_types.Workspace_id.to_string workspace_id)
       account_server_line
-      (String.capitalize_ascii Authz_boot_mode_read.turn_off_line)
       external_store
       (declaration_line declaration);
     print_link
@@ -466,28 +464,6 @@ let register_operator_keepers ~base_path ~names =
          in
          Printf.printf "%s: %s\n" (Authz_types.Engine_name.to_string name) status)
       registrations;
-    0
-;;
-
-(* The Off depends on the log and the external store alone, so neither the
-   public address nor the anonymous-mutation setting is read. *)
-let off ~base_path =
-  let turn_off base_path =
-    Eio_main.run (fun _env ->
-      Result.map_error
-        Authz_off.error_to_string
-        (Authz_off.turn_off ~base_path ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~now_ms))
-  in
-  match with_lease ~held:T.base_path_contention_message ~base_path turn_off with
-  | Error reason -> refused "off" reason
-  | Ok workspace_id ->
-    Printf.printf
-      "The accounts of workspace %s are turned off.\n\
-       Once config.json does not ask for Multi_account (take account_mode out), a server \
-       boots a single user. The records of the accounts stay read-only: no turn runs for a \
-       Keeper or on a Runtime of the log, and no client starts on a home under \
-       .masc/accounts. This build does not turn the accounts on again.\n"
-      (Authz_types.Workspace_id.to_string workspace_id);
     0
 ;;
 

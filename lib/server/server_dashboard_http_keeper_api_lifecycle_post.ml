@@ -533,7 +533,8 @@ let handle_keeper_lifecycle_post ?body_str ~sw ~clock ~(action : lifecycle_actio
                        | Error err ->
                          Error (`Service_unavailable, Authz_keeper.error_detail err))))
              | Lifecycle_up, None, (Some _ | None)
-             | Lifecycle_up, Some _, None
+             | Lifecycle_up, Some _, None ->
+               Error (`Service_unavailable, "the server is still starting")
              | (Lifecycle_boot | Lifecycle_shutdown | Lifecycle_reset | Lifecycle_clear), (Some _ | None), (Some _ | None) ->
                Ok ()
            in

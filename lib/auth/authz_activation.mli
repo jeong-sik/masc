@@ -10,12 +10,11 @@
 
     {!prepare} checks:
     + It reads what a boot reads ({!Authz_boot_mode_read.input}) and goes on
-      only on the row of design 5.1 that asks for an activation: [config.json]
-      asks for [Multi_account] with [enabled] and [require_token], anonymous
-      mutations are off, the log holds no mode event, and the external store
-      no high-water mark. Every other row is refused before anything is
-      written: a single-user boot with {!Not_asked} or {!Config_unreadable},
-      an installation that a boot reads as activated with {!Already_active},
+      only on a fresh workspace that is ready for activation: [config.json]
+      does not carry a rejected [account_mode], anonymous mutations are off,
+      the log holds no mode event, and the external store has no high-water
+      mark. Every other row is refused before anything is written: an
+      installation that a boot reads as activated with {!Already_active},
       and a boot that stops for another reason with the lines it prints
       ({!Boot_stops}).
     + It runs {!Authz_bootstrap.prepare} with a new workspace id: every check
@@ -73,26 +72,15 @@ type invitation_error =
   | Commit_failed of Authz_zone.error
 
 type error =
-  | Not_asked
-      (** [config.json] does not ask for [Multi_account], so a boot starts a
-          single user. No record was written. *)
-  | Config_unreadable of string
-      (** A boot reads [config.json] as unreadable, with the reason: it could
-          not be checked or read, it is not a regular file or not JSON, or its
-          fields do not decode (also beside an explicit [Single_user]). A boot
-          starts a single user that answers 503 to a request reading the
-          config. No record was written. *)
   | Already_active
       (** The log made [Multi_account] and the external store matches it: a
           boot reads this installation as activated. No record was written. *)
   | Turned_off
-      (** The log made [Off], the external store matches it, and the config
-          does not ask for [Multi_account]: a boot starts a single user that
-          keeps the records of the accounts read-only. No record was
-          written. *)
+      (** The log made [Off]: historical accounts were turned off and cannot be
+          re-activated without recovery. No record was written. *)
   | Boot_stops of string * string list
-      (** A boot stops on this installation for another reason than an
-          activation, with the lines it prints. No record was written. *)
+      (** A boot stops on this installation for another reason, with the lines
+          it prints. No record was written. *)
   | Workspace_id_not_built of Authz_id.error  (** No record was written. *)
   | Bootstrap_failed of Authz_bootstrap.error  (** As {!Authz_bootstrap} says. *)
   | Invitation_not_written of invitation_error

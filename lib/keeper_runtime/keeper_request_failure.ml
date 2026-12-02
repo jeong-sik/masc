@@ -639,8 +639,7 @@ let failure_kind_of_account_refusal = function
   | Keeper_account_refusal.Owner_inactive
   | Keeper_account_refusal.Provider_account_unavailable
   | Keeper_account_refusal.Authorization_not_bootstrapped
-  | Keeper_account_refusal.Host_account_refused
-  | Keeper_account_refusal.Accounts_disabled -> Failure_kind.Turn_refused
+  | Keeper_account_refusal.Host_account_refused -> Failure_kind.Turn_refused
 ;;
 
 let failure_kind_of_cause = function

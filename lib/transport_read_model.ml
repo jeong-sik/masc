@@ -33,9 +33,7 @@ let agent_card_transports_json ~host ~port =
 
 let transport_status_json ~base_url =
   let base_url = normalize_loopback_base_url base_url in
-  let streamable_auth_policy_present =
-    Env_config.Transport.http_auth_strict_env_enabled ()
-  in
+  let streamable_auth_policy_present = true in
   `Assoc
     [ ( "http"
       , `Assoc

@@ -368,10 +368,7 @@ let handle_keeper_tool_approval_mode_get _state request reqd =
             caller
             ~keeper:keeper_name)
         rows
-    | None ->
-      (match Runtime_account_access.current_multi_account_zone () with
-       | Some _ -> []
-       | None -> rows)
+    | None -> []
   in
   let restore_error = Keeper_tool_approval_mode.last_restore_error store in
   respond_json_value_with_cors ~status:`OK request reqd

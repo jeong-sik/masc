@@ -232,7 +232,6 @@ function normalizeKeeperSandboxProfile(raw: unknown): SandboxProfile | null {
 const BACKEND_PHASE_LOWERCASE_MAP = {
   offline: 'Offline',
   running: 'Running',
-  failing: 'Failing',
   draining: 'Draining',
   paused: 'Paused',
   stopped: 'Stopped',
@@ -246,7 +245,6 @@ const BACKEND_PHASE_LOWERCASE_MAP = {
 const BACKEND_PHASE_PASCAL_PASSTHROUGH = {
   Offline: 'Offline',
   Running: 'Running',
-  Failing: 'Failing',
   Draining: 'Draining',
   Paused: 'Paused',
   Stopped: 'Stopped',
@@ -290,7 +288,7 @@ export function toKeeperPhase(raw: string | null | undefined): KeeperPhase | nul
 // `toKeeperLifecycleState` (iter65, sibling cleanup PR).
 const PIPELINE_STAGES: ReadonlySet<PipelineStage> = new Set<PipelineStage>([
   'idle', 'offline',
-  'failing', 'draining', 'paused',
+  'draining', 'paused',
   'crashed', 'restarting', 'unknown',
 ])
 

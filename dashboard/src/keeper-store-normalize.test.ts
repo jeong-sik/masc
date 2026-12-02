@@ -5,7 +5,8 @@ describe('toKeeperPhase — backend lowercase to PascalCase normalization', () =
   it('maps lowercase backend phase strings to PascalCase KeeperPhase', () => {
     expect(toKeeperPhase('offline')).toBe('Offline')
     expect(toKeeperPhase('running')).toBe('Running')
-    expect(toKeeperPhase('failing')).toBe('Failing')
+    // Running 의 실패는 phase 가 아니라 health 가 말한다. 옛 값은 phase 가 아니다.
+    expect(toKeeperPhase('failing')).toBeNull()
     expect(toKeeperPhase('compacting')).toBeNull()
     expect(toKeeperPhase('draining')).toBe('Draining')
     expect(toKeeperPhase('paused')).toBe('Paused')

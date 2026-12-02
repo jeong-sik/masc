@@ -28,7 +28,6 @@
    masc.agent_core.digest
   unix
   uuidm
-  logs
   eio
   eio.unix
   cohttp

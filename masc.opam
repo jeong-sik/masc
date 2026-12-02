@@ -24,7 +24,8 @@ depends: [
   "re" {>= "1.10"}
   "ptime" {>= "1.2"}
   "zarith"
-  "qrc" {= "0.2.0"}
+  "fmt"
+  "fpath"
   "yojson" {>= "3.0" & < "4.0"}
   "otoml" {>= "1.0"}
   "yaml" {= "3.2.0"}
@@ -33,6 +34,7 @@ depends: [
   "cmdliner" {>= "1.1"}
   "base64" {>= "3.1.0"}
   "http" {>= "6.0.0"}
+  "gluten"
   "cohttp" {>= "5.0"}
   "cohttp-eio" {>= "6.0"}
   "piaf" {= "0.2.0"}
@@ -76,6 +78,9 @@ depends: [
   "h2" {>= "0.13"}
   "h2-eio" {>= "0.13"}
   "alcotest" {with-test & >= "1.6"}
+  "astring" {with-test}
+  "gluten-eio" {with-test}
+  "httpun-types" {with-test}
   "qcheck-core" {with-test & >= "0.21"}
   "qcheck-alcotest" {with-test & >= "0.21"}
   "bisect_ppx" {with-test & >= "2.8"}
@@ -93,6 +98,7 @@ depends: [
   "atdgen-runtime" {>= "4.2.0"}
   "atd" {build & >= "4.2.0"}
   "opentelemetry" {= "0.13"}
+  "ambient-context"
   "ambient-context-eio" {>= "0.2"}
   "crunch" {build & >= "4.0"}
   "odoc" {with-doc}

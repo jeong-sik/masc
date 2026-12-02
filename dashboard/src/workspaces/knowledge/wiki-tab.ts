@@ -964,7 +964,7 @@ export function WikiTab(props: WorkspaceViewProps) {
     <div class="kn-pane-col">
       <div class="kn-pane-head kn-wiki-head">
         ${readsShared ? html`<span>Pages (${pageCount})</span>` : html`
-          <select class="kn-select" aria-label="Wiki 보기" value=${shownView}
+          <select class="ap-select" aria-label="Wiki 보기" value=${shownView}
             onChange=${(event: Event) => setLeftView((event.currentTarget as HTMLSelectElement).value as WikiLeftView)}>
             <option value="pages">Pages (${pageCount})</option>
             <option value="lint">Lint (${wikiIndex?.lint.total_findings ?? (loading ? '…' : '—')})</option>
@@ -1009,7 +1009,7 @@ export function WikiTab(props: WorkspaceViewProps) {
               <div class="kn-toolbar">
                 ${!readsShared && html`
                   <select
-                    class="kn-select"
+                    class="ap-select"
                     value=${sourceFilter}
                     onChange=${(e: Event) => setSourceFilter((e.target as HTMLSelectElement).value)}
                     aria-label="출처 필터"
@@ -1018,7 +1018,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                     ${WIKI_SOURCES.map((s) => html`<option key=${s} value=${s}>${s}</option>`)}
                   </select>
                   <select
-                    class="kn-select"
+                    class="ap-select"
                     value=${sort}
                     onChange=${(e: Event) => setSort((e.target as HTMLSelectElement).value as 'updated' | 'title' | 'rank')}
                     aria-label="페이지 정렬"
@@ -1029,7 +1029,7 @@ export function WikiTab(props: WorkspaceViewProps) {
                   </select>
                 `}
                 ${(tags.length > 0 || tagFilter) && html`
-                  <select class="kn-select" aria-label="태그 필터" data-testid="wiki-tag-filter" value=${tagFilter}
+                  <select class="ap-select" aria-label="태그 필터" data-testid="wiki-tag-filter" value=${tagFilter}
                     onChange=${(event: Event) => setTagFilter((event.currentTarget as HTMLSelectElement).value)}>
                     <option value="">전체 태그 (${tags.length})</option>
                     ${tagFilter && !tags.some(t => t.tag === tagFilter) && html`<option value=${tagFilter}>#${tagFilter}</option>`}

@@ -707,7 +707,33 @@ let test_import_route_docx_pdf_and_normalization () =
   Alcotest.(check bool) "empty pdf returns 422" true (empty_pdf.status = `Code 422);
   Alcotest.(check string) "empty pdf code" "empty_document"
     (member "code" empty_pdf.json |> text);
-  let check_store_failure dirname ~code ~message =
+  (* Invalid UTF-8 and empty normalization errors stay distinct from `Unrenderable. *)
+  (match Routes.normalize_imported_markdown ~is_keeper "\xff\xfe" with
+   | Error `Invalid_utf8 -> ()
+   | Error `Empty -> Alcotest.fail "expected `Invalid_utf8, got `Empty"
+   | Error (`Unrenderable msg) ->
+     Alcotest.fail ("expected `Invalid_utf8, got `Unrenderable: " ^ msg)
+   | Ok _ -> Alcotest.fail "expected invalid UTF-8 to fail normalization");
+  (match Routes.normalize_imported_markdown ~is_keeper "   \n\t  " with
+   | Error `Empty -> ()
+   | Error `Invalid_utf8 -> Alcotest.fail "expected `Empty, got `Invalid_utf8"
+   | Error (`Unrenderable msg) ->
+     Alcotest.fail ("expected `Empty, got `Unrenderable: " ^ msg)
+   | Ok _ -> Alcotest.fail "expected whitespace-only text to fail normalization");
+  let invalid_utf8_pdf =
+    Routes.import_draft
+      ~pdf_extractor:(fun ~base_path:_ ~bytes:_ -> Ok [ "\xff\xfe" ])
+      ~is_keeper ~config ~actor:"operator"
+      ~body:(Yojson.Safe.to_string (`Assoc [ "attachment_id", `String pdf_meta.id ])) ()
+  in
+  Alcotest.(check bool) "invalid UTF-8 pdf returns 422" true
+    (invalid_utf8_pdf.status = `Code 422);
+  Alcotest.(check string) "invalid UTF-8 pdf code" "document_refused"
+    (member "code" invalid_utf8_pdf.json |> text);
+  Alcotest.(check string) "invalid UTF-8 pdf message"
+    "extracted document text is not valid UTF-8"
+    (member "error" invalid_utf8_pdf.json |> text);
+  let check_store_failure dirname ~code ~message ~expect_artifact_metadata =
     let directory = Filename.concat (Workspace.masc_dir config) dirname in
     let saved = directory ^ ".saved" in
     Unix.rename directory saved;
@@ -728,12 +754,50 @@ let test_import_route_docx_pdf_and_normalization () =
         Alcotest.(check string) "import store code" code
           (member "code" response.json |> text);
         Alcotest.(check string) "import store message" message
-          (member "error" response.json |> text))
+          (member "error" response.json |> text);
+        let has_field key =
+          match response.json with
+          | `Assoc fields -> List.mem_assoc key fields
+          | _ -> false
+        in
+        if expect_artifact_metadata then begin
+          let art_id = member "artifact_id" response.json |> text in
+          let rev_num = member "revision" response.json |> int_of in
+          let art_json = member "artifact" response.json in
+          Alcotest.(check bool) "enriched artifact_id is non-empty" true
+            (String.length art_id > 0);
+          Alcotest.(check int) "enriched revision is 1" 1 rev_num;
+          Alcotest.(check string) "enriched artifact summary id matches" art_id
+            (member "id" art_json |> text);
+          Alcotest.(check int) "enriched artifact summary revision matches" rev_num
+            (member "revision" art_json |> int_of);
+          Alcotest.(check string) "enriched artifact summary format is markdown" "markdown"
+            (member "format" art_json |> text);
+          match Published_artifact_store.read ~base_path ~id:art_id ~revision:(Some rev_num) with
+          | Ok (persisted_art, persisted_rev, _) ->
+            Alcotest.(check string) "persisted artifact id matches enriched response"
+              art_id persisted_art.Published_artifact.id;
+            Alcotest.(check int) "persisted revision matches enriched response"
+              rev_num persisted_rev.Published_artifact.revision
+          | Error err ->
+            Alcotest.fail
+              ("expected published artifact to persist when open_draft fails: "
+               ^ Published_artifact_store.error_message err)
+        end else begin
+          Alcotest.(check bool) "no artifact_id when publish fails" false
+            (has_field "artifact_id");
+          Alcotest.(check bool) "no revision when publish fails" false
+            (has_field "revision");
+          Alcotest.(check bool) "no artifact summary when publish fails" false
+            (has_field "artifact")
+        end)
   in
   check_store_failure Published_artifact_store.dirname
-    ~code:"artifact_unavailable" ~message:"artifact store unavailable";
+    ~code:"artifact_unavailable" ~message:"artifact store unavailable"
+    ~expect_artifact_metadata:false;
   check_store_failure Artifact_draft_store.dirname
-    ~code:"draft_unavailable" ~message:"Shared draft storage is unavailable.";
+    ~code:"draft_unavailable" ~message:"Shared draft storage is unavailable."
+    ~expect_artifact_metadata:true;
   let id = "artifact-" ^ String.make 32 'a' in
   let revision = 3 in
   let json, status =

@@ -232,7 +232,7 @@ val compute_cost_latency_json :
   base_path:string -> window_minutes:int -> (Yojson.Safe.t, read_error) result
 (** [compute_cost_latency_json ~base_path ~window_minutes] reads all
     raw telemetry entries once and returns [Decisions_unavailable] if the decision
-    read is incomplete, otherwise the composed O4 cost-latency payload consumed by [GET /api/v1/dashboard/cost-latency]:
+    read is incomplete, otherwise the composed O4 cost-latency metrics payload:
 
     {[
       {

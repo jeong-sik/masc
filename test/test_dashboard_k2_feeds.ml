@@ -133,7 +133,7 @@ let test_decisions_json_terminal_reason_duration_fallback () =
   let compact =
     Dash.keeper_decisions_json ~config ~keepers:[ meta ] ~limit:10 ()
   in
-  check string "compact dashboard surface" "/api/v1/dashboard/keeper-decisions"
+  check string "compact dashboard surface" "keeper_decisions"
     Json.(compact |> member "dashboard_surface" |> to_string);
   check string "compact source" "keeper_decision_log"
     Json.(compact |> member "source" |> to_string);

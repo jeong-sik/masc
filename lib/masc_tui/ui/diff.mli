@@ -46,6 +46,15 @@ val numbered_gutter_cells : int
 val numbered_gutter :
   old_line:int option -> new_line:int option -> marker:char -> string
 
+val tint : Code_lexer.token_kind -> Code_lexer.segment -> Code_lexer.segment
+(** [tint kind seg] gives plain text the diff color [kind]; a syntax token
+    keeps its own. *)
+
+val line_segments : Code_lexer.language -> row -> Code_lexer.segment list
+(** A diff row's text lexed alone in [language]. Plain text on a removed or
+    added row takes that row's diff color; syntax tokens keep their own.
+    {!draw} and the code review screen paint rows with it. *)
+
 val draw :
   Cell_grid.t ->
   rect:Rect.t ->

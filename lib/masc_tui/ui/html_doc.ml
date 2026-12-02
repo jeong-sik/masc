@@ -11,6 +11,7 @@ module Html = Markup_document
 type image_source =
   | Embedded_data of { mime : string; bytes_len : int }
   | Embedded_svg of string
+  | Workspace_media of { path : string }
   | Unavailable of string
 
 type image = {
@@ -37,11 +38,43 @@ type document = {
   images : image list;
 }
 
+type workspace_image_anchor = {
+  path : string;
+  start_line : int;
+  rows : int;
+}
+
 type rendered_line = {
   text : string;
   style : Style.t;
   is_search_match : bool;
+  image_part : Cell_grid.document_image_part option;
 }
+
+let default_workspace_image_rows = 6
+let min_workspace_image_width = 16
+let sha256_hex_len = 64
+let max_safe_query_px = 4096
+let short_path_tail_max_len = 16
+let workspace_api_prefix = "/api/v1/"
+let workspace_rel_dot_api_prefix = "./api/v1/"
+let workspace_rel_api_prefix = "api/v1/"
+let workspace_attachments_prefix = "/api/v1/attachments/"
+let workspace_media_prefix = "/api/v1/media/"
+let attachment_id_prefix = "att_"
+
+let equal_image_source a b =
+  match (a, b) with
+  | Embedded_data x, Embedded_data y ->
+      String.equal x.mime y.mime && Int.equal x.bytes_len y.bytes_len
+  | Embedded_svg x, Embedded_svg y -> String.equal x y
+  | Workspace_media x, Workspace_media y -> String.equal x.path y.path
+  | Unavailable x, Unavailable y -> String.equal x y
+  | Embedded_data _, (Embedded_svg _ | Workspace_media _ | Unavailable _)
+  | Embedded_svg _, (Embedded_data _ | Workspace_media _ | Unavailable _)
+  | Workspace_media _, (Embedded_data _ | Embedded_svg _ | Unavailable _)
+  | Unavailable _, (Embedded_data _ | Embedded_svg _ | Workspace_media _) ->
+      false
 
 type element =
   | Suppressed
@@ -158,6 +191,157 @@ let rec text = function
         | Block ->
             "\n" ^ String.concat "" (List.map text children) ^ "\n"
 
+let is_lower_hex = function '0' .. '9' | 'a' .. 'f' -> true | _ -> false
+
+let is_ascii_digit = function '0' .. '9' -> true | _ -> false
+
+let is_hex64 s ~pos ~len =
+  Int.equal len sha256_hex_len
+  && pos >= 0
+  && pos + sha256_hex_len <= String.length s
+  &&
+  let rec loop i =
+    if i = sha256_hex_len then true
+    else if is_lower_hex s.[pos + i] then loop (i + 1)
+    else false
+  in
+  loop 0
+
+let has_sub_prefix ~pos ~prefix s =
+  let plen = String.length prefix in
+  pos >= 0
+  && pos + plen <= String.length s
+  &&
+  let rec loop i =
+    if i = plen then true
+    else if Char.equal s.[pos + i] prefix.[i] then loop (i + 1)
+    else false
+  in
+  loop 0
+
+let ascii_zero = Char.code '0'
+let max_ascii_int_digits = 9
+
+let parse_positive_ascii_int ~max_val raw =
+  let len = String.length raw in
+  if len = 0 || len > max_ascii_int_digits then None
+  else if Char.equal raw.[0] '0' then None
+  else
+    let rec loop i acc =
+      if i = len then if acc > 0 && acc <= max_val then Some acc else None
+      else
+        let c = raw.[i] in
+        if not (is_ascii_digit c) then None
+        else
+          let next = (acc * 10) + (Char.code c - ascii_zero) in
+          if next > max_val then None else loop (i + 1) next
+    in
+    loop 0 0
+
+let has_unsafe_char s =
+  let len = String.length s in
+  let rec loop i =
+    if i = len then false
+    else
+      let c = s.[i] in
+      let code = Char.code c in
+      if code <= 0x20 || code = 0x7F || Char.equal c '\\' then true
+      else loop (i + 1)
+  in
+  loop 0
+
+let contains_dot_dot s =
+  let len = String.length s in
+  let rec loop i =
+    if i + 1 >= len then false
+    else if Char.equal s.[i] '.' && Char.equal s.[i + 1] '.' then true
+    else loop (i + 1)
+  in
+  loop 0
+
+let is_safe_query_flag = function
+  | "0" | "1" | "false" | "true" -> true
+  | _ -> false
+
+let validate_safe_query_param pair =
+  match String.index_opt pair '=' with
+  | None -> false
+  | Some eq_idx ->
+      let key = String.sub pair 0 eq_idx in
+      let value =
+        String.sub pair (eq_idx + 1) (String.length pair - eq_idx - 1)
+      in
+      if String.contains value '=' then false
+      else
+        match key with
+        | "max_px" ->
+            Option.is_some
+              (parse_positive_ascii_int ~max_val:max_safe_query_px value)
+        | "format" -> String.equal value "png"
+        | "download" | "poster" -> is_safe_query_flag value
+        | _ -> false
+
+let validate_safe_query query =
+  if String.equal query "" then false
+  else
+    List.for_all validate_safe_query_param (String.split_on_char '&' query)
+
+let normalize_workspace_media_src raw =
+  let trimmed = String.trim raw in
+  if
+    String.equal trimmed "" || has_unsafe_char trimmed
+    || contains_dot_dot trimmed
+  then None
+  else
+    let normalized =
+      if String.starts_with ~prefix:workspace_api_prefix trimmed then Some trimmed
+      else if String.starts_with ~prefix:workspace_rel_dot_api_prefix trimmed
+      then Some (String.sub trimmed 1 (String.length trimmed - 1))
+      else if String.starts_with ~prefix:workspace_rel_api_prefix trimmed then
+        Some ("/" ^ trimmed)
+      else None
+    in
+    match normalized with
+    | None -> None
+    | Some path_and_query ->
+        let path, query_ok =
+          match String.index_opt path_and_query '?' with
+          | None -> (path_and_query, true)
+          | Some q_idx ->
+              let p = String.sub path_and_query 0 q_idx in
+              let q =
+                String.sub path_and_query (q_idx + 1)
+                  (String.length path_and_query - q_idx - 1)
+              in
+              (p, validate_safe_query q)
+        in
+        if not query_ok then None
+        else
+          let att_plen = String.length attachment_id_prefix in
+          if String.starts_with ~prefix:workspace_attachments_prefix path then
+            let plen = String.length workspace_attachments_prefix in
+            let rest_len = String.length path - plen in
+            if
+              Int.equal rest_len (att_plen + sha256_hex_len)
+              && has_sub_prefix ~pos:plen ~prefix:attachment_id_prefix path
+              && is_hex64 path ~pos:(plen + att_plen) ~len:sha256_hex_len
+            then Some path
+            else None
+          else if String.starts_with ~prefix:workspace_media_prefix path then
+            let plen = String.length workspace_media_prefix in
+            let rest_len = String.length path - plen in
+            if
+              Int.equal rest_len sha256_hex_len
+              && is_hex64 path ~pos:plen ~len:sha256_hex_len
+            then Some path
+            else if
+              Int.equal rest_len (att_plen + sha256_hex_len)
+              && has_sub_prefix ~pos:plen ~prefix:attachment_id_prefix path
+              && is_hex64 path ~pos:(plen + att_plen) ~len:sha256_hex_len
+            then Some path
+            else None
+          else None
+
 let parse_data_uri uri =
   if not (String.starts_with ~prefix:"data:" uri) then
     Unavailable "external image source; use open in browser"
@@ -174,16 +358,28 @@ let parse_data_uri uri =
         in
         Embedded_data { mime; bytes_len = max 0 payload_len }
 
+let parse_image_source raw =
+  let trimmed = String.trim raw in
+  if String.equal trimmed "" then Unavailable "image has no source"
+  else if String.starts_with ~prefix:"data:" trimmed then
+    parse_data_uri trimmed
+  else
+    match normalize_workspace_media_src trimmed with
+    | Some path -> Workspace_media { path }
+    | None -> Unavailable "external image source; use open in browser"
+
 let image attributes =
   let label =
     match attribute "alt" attributes with
-    | Some value when not (String.equal (String.trim value) "") -> words value
-    | Some _ | None -> "Image"
+    | Some value ->
+        let cleaned = words (Grapheme.sanitize_controls value) in
+        if String.equal cleaned "" then "Image" else cleaned
+    | None -> "Image"
   in
   let source =
     match attribute "src" attributes with
     | None -> Unavailable "image has no source"
-    | Some raw -> parse_data_uri (String.trim raw)
+    | Some raw -> parse_image_source raw
   in
   { label; source }
 
@@ -493,9 +689,20 @@ let pad_cell ~width text =
   let w = Grapheme.display_width clipped in
   if w >= width then clipped else clipped ^ String.make (width - w) ' '
 
+let short_workspace_path path =
+  let tail =
+    match String.rindex_opt path '/' with
+    | Some idx when idx + 1 < String.length path ->
+        String.sub path (idx + 1) (String.length path - idx - 1)
+    | Some _ | None -> path
+  in
+  if String.length tail > short_path_tail_max_len then
+    String.sub tail 0 short_path_tail_max_len ^ "\xe2\x80\xa6"
+  else tail
+
 let html_render_cache_mu = Stdlib.Mutex.create ()
 let html_render_cache :
-    (Theme.preset * Theme.rgb * int * Say.lang * string * string, rendered_line list)
+    (Theme.preset * Theme.rgb * int * int * Say.lang * string * string, rendered_line list)
     Hashtbl.t =
   Hashtbl.create 32
 
@@ -504,8 +711,11 @@ let max_html_render_cache_entries = 64
 let max_html_render_cache_entry_bytes = 524_288
 let max_html_render_cache_total_bytes = 4 * 1024 * 1024
 
+let effective_workspace_image_rows ~width ~image_rows =
+  if width >= min_workspace_image_width then max 0 image_rows else 0
+
 let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
-    source =
+    ~eff_image_rows source =
   let width = max 4 width in
   let bg = Color.of_rgb theme.surface_1 in
   let pre_bg = Color.of_rgb theme.surface_0 in
@@ -521,13 +731,14 @@ let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
   let bullet_st = Typography.primary ~bg theme in
   let th_st = Typography.anchor ~bg theme in
   let img_st = Typography.accent ~bg theme in
+  let whisper_st = Typography.whisper ~bg theme in
   let sep_st = Style.make ~fg:(Color.of_rgb theme.border_subtle) ~bg () in
   let mk style text =
     let is_search_match =
       if String.equal (String.trim search_query) "" then false
       else contains_ci ~needle:search_query ~haystack:text
     in
-    { text; style; is_search_match }
+    { text; style; is_search_match; image_part = None }
   in
   let doc = project source in
   let render_block = function
@@ -638,10 +849,44 @@ let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
               if ko then
                 Printf.sprintf "내장 SVG (%dB)" (String.length svg)
               else Printf.sprintf "embedded SVG (%dB)" (String.length svg)
+          | Workspace_media { path } ->
+              let short = short_workspace_path path in
+              if ko then Printf.sprintf "워크스페이스 이미지 (%s)" short
+              else Printf.sprintf "workspace image (%s)" short
           | Unavailable reason -> reason
         in
-        wrap_text ~width (Printf.sprintf "\xe2\x96\xa7 %s \xc2\xb7 %s" lbl detail)
-        |> List.map (mk img_st)
+        let caption_lines =
+          wrap_text ~width (Printf.sprintf "\xe2\x96\xa7 %s \xc2\xb7 %s" lbl detail)
+          |> List.map (mk img_st)
+        in
+        (match img.source with
+        | Workspace_media { path } when eff_image_rows > 0 ->
+            let rows : Cell_grid.document_image_rows =
+              {
+                Cell_grid.source =
+                  Cell_grid.Retained_image { path; mime_type = None };
+                count = eff_image_rows;
+              }
+            in
+            let fallback_text =
+              if ko then "이미지를 불러오는 중\xe2\x80\xa6"
+              else "Loading image\xe2\x80\xa6"
+            in
+            let first_slot_text =
+              Grapheme.truncate_to_width ~max_width:width fallback_text
+            in
+            let slot_lines =
+              List.init eff_image_rows (fun index ->
+                  {
+                    text = (if index = 0 then first_slot_text else "");
+                    style = whisper_st;
+                    is_search_match = false;
+                    image_part = Some { Cell_grid.rows; index; left_inset = 0 };
+                  })
+            in
+            caption_lines @ slot_lines
+        | Workspace_media _ | Embedded_data _ | Embedded_svg _ | Unavailable _ ->
+            caption_lines)
   in
   let rendered =
     doc.blocks
@@ -658,14 +903,23 @@ let render_lines_uncached ~(theme : Theme.t) ~width ~lang ?(search_query = "")
       [ mk sep_st empty_msg ]
   | _ -> rendered
 
-let render_lines ~(theme : Theme.t) ~width ~lang ?(search_query = "") source =
+let render_lines ~(theme : Theme.t) ~width ~lang ?(search_query = "")
+    ?(image_rows = default_workspace_image_rows) source =
   let width = max 4 width in
+  let eff_image_rows = effective_workspace_image_rows ~width ~image_rows in
   let src_bytes = String.length source in
   if src_bytes > max_html_render_cache_entry_bytes then
-    render_lines_uncached ~theme ~width ~lang ~search_query source
+    render_lines_uncached ~theme ~width ~lang ~search_query ~eff_image_rows
+      source
   else
     let key =
-      (theme.Theme.preset, theme.Theme.surface_1, width, lang, search_query, source)
+      ( theme.Theme.preset
+      , theme.Theme.surface_1
+      , width
+      , eff_image_rows
+      , lang
+      , search_query
+      , source )
     in
     match
       Stdlib.Mutex.protect html_render_cache_mu (fun () ->
@@ -674,12 +928,14 @@ let render_lines ~(theme : Theme.t) ~width ~lang ?(search_query = "") source =
     | Some hit -> hit
     | None ->
         let rendered =
-          render_lines_uncached ~theme ~width ~lang ~search_query source
+          render_lines_uncached ~theme ~width ~lang ~search_query
+            ~eff_image_rows source
         in
         Stdlib.Mutex.protect html_render_cache_mu (fun () ->
             if
               Hashtbl.length html_render_cache >= max_html_render_cache_entries
-              || !html_render_cache_bytes + src_bytes > max_html_render_cache_total_bytes
+              || !html_render_cache_bytes + src_bytes
+                 > max_html_render_cache_total_bytes
             then begin
               Hashtbl.clear html_render_cache;
               html_render_cache_bytes := 0
@@ -689,8 +945,49 @@ let render_lines ~(theme : Theme.t) ~width ~lang ?(search_query = "") source =
             Hashtbl.replace html_render_cache key rendered);
         rendered
 
-let search_match_lines ~theme ~width ~lang ~query source =
-  let lines = render_lines ~theme ~width ~lang ~search_query:query source in
+let workspace_image_anchors (lines : rendered_line list) =
+  let rec loop idx acc = function
+    | [] -> List.rev acc
+    | (ln : rendered_line) :: rest -> (
+        match ln.image_part with
+        | Some
+            {
+              rows =
+                {
+                  source = Cell_grid.Retained_image { path; mime_type = _ };
+                  count;
+                };
+              index = 0;
+              left_inset = _;
+            } ->
+            loop (idx + 1)
+              ({ path; start_line = idx; rows = count } :: acc)
+              rest
+        | Some
+            {
+              rows =
+                {
+                  source =
+                    ( Cell_grid.Mermaid _
+                    | Cell_grid.Pele_scene _
+                    | Cell_grid.Embedded_png _
+                    | Cell_grid.Retained_png _
+                    | Cell_grid.Retained_image _ );
+                  count = _;
+                };
+              index = _;
+              left_inset = _;
+            }
+        | None ->
+            loop (idx + 1) acc rest)
+  in
+  loop 0 [] lines
+
+let search_match_lines ~theme ~width ~lang
+    ?(image_rows = default_workspace_image_rows) ~query source =
+  let lines =
+    render_lines ~theme ~width ~lang ~search_query:query ~image_rows source
+  in
   let out = ref [] in
   List.iteri
     (fun idx (ln : rendered_line) ->
@@ -698,16 +995,34 @@ let search_match_lines ~theme ~width ~lang ~query source =
     lines;
   List.rev !out
 
+let draw_line grid ~(rect : Rect.t) ?style_override (ln : rendered_line) =
+  if not (Rect.is_empty rect) then begin
+    let row_rect = Rect.make ~x:rect.x ~y:rect.y ~w:rect.w ~h:1 in
+    let style = Option.value style_override ~default:ln.style in
+    Cell_grid.fill_rect ~clip:row_rect grid ~rect:row_rect ~style ();
+    ignore
+      (Cell_grid.put_text ~clip:row_rect grid ~x:rect.x ~y:rect.y ~style
+         (Grapheme.truncate_to_width ~max_width:rect.w ln.text));
+    Option.iter
+      (Cell_grid.register_document_image_part grid ~rect:row_rect)
+      ln.image_part
+  end
+
 let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?(scroll = 0)
-    ?(search_query = "") ?active_match_line source =
+    ?(clamp_scroll = true) ?(search_query = "") ?active_match_line
+    ?(image_rows = default_workspace_image_rows) source =
   if Rect.is_empty rect then 0
   else
     let lines =
-      render_lines ~theme ~width:rect.w ~lang ~search_query source
+      render_lines ~theme ~width:rect.w ~lang ~search_query ~image_rows source
     in
     let total = List.length lines in
-    let max_scroll = max 0 (total - max 1 rect.h) in
-    let skip = min max_scroll (max 0 scroll) in
+    let skip =
+      if clamp_scroll then
+        let max_scroll = max 0 (total - max 1 rect.h) in
+        min max_scroll (max 0 scroll)
+      else max 0 scroll
+    in
     let arr = Array.of_list lines in
     let show = min rect.h (max 0 (total - skip)) in
     let match_bg = Color.of_rgb theme.selection_bg in
@@ -722,13 +1037,15 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang ?(scroll = 0)
         match active_match_line with
         | Some am when Int.equal am idx && ln.is_search_match ->
             Style.make ~fg:active_fg ~bg:active_bg ~attrs:Attr.bold ()
-        | _ when ln.is_search_match ->
-            { ln.style with bg = match_bg; attrs = Attr.union ln.style.attrs Attr.bold }
-        | _ -> ln.style
+        | Some _ | None ->
+            if ln.is_search_match then
+              {
+                ln.style with
+                bg = match_bg;
+                attrs = Attr.union ln.style.attrs Attr.bold;
+              }
+            else ln.style
       in
-      Cell_grid.fill_rect ~clip:row_rect grid ~rect:row_rect ~style ();
-      ignore
-        (Cell_grid.put_text ~clip:row_rect grid ~x:rect.x ~y ~style
-           (Grapheme.truncate_to_width ~max_width:rect.w ln.text))
+      draw_line grid ~rect:row_rect ~style_override:style ln
     done;
     total

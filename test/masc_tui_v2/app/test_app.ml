@@ -2397,7 +2397,8 @@ let test_machine_stream_pins_view_scope () =
   let request_count = ref 0 in
   Eio.Fiber.fork_daemon ~sw (fun () ->
     let rec accept () =
-      Eio.Net.accept_fork ~sw listener ~on_error:raise (fun flow _ ->
+      Eio.Net.accept_fork ~sw listener
+        ~on_error:(function End_of_file -> () | exn -> raise exn) (fun flow _ ->
         let reader = Eio.Buf_read.of_flow flow ~max_size:4096 in
         (match String.split_on_char ' ' (Eio.Buf_read.line reader) with
         | ["GET"; "/api/v1/machines/stream?machine=dos"; _] -> ()

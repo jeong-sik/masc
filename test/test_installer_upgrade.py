@@ -131,7 +131,7 @@ curl() {
             script += 'prepare_workspace_mode() {' + section('prepare_workspace_mode() {', '\nprint_install_summary()')
             script += '\n[ ! -d "$BASE_PATH/.masc/config" ] || CONFIG_PREEXISTING=1\nprepare_workspace_mode\n'
             script += 'maybe_run_wizard() {' + section('maybe_run_wizard() {', '\nis_tty()')
-            script += section('# --- 4. seed minimum config', '# --- 4c. keeper team preset').split('\n', 1)[1]
+            script += '\n' + section('# --- 4. seed minimum config', '# --- 4c. keeper team preset').split('\n', 1)[1]
             script += 'seed_team() {' + section('seed_team() {', '\nif [ -n "$TEAM" ]; then')
             script += '\nseed_team classic\ntest "$(command -v masc)" = "$DEST"\n'
             script += '\nif [ "$TEST_LATER_FAILURE" = 1 ]; then exit 9; fi\n'
@@ -154,7 +154,7 @@ curl() {
                 if init_failure == 'config':
                     self.assertIn('config read failed', diagnostics)
                 return
-            self.assertTrue((base / 'bundle-committed').exists())
+            self.assertTrue((base / 'bundle-committed').exists(), result.stderr)
             self.assertIn('preserved operator-edited browser-lanes', diagnostics)
             self.assertIn('recovery: masc skills-refresh browser-lanes', diagnostics)
             if init_failure:

@@ -35,7 +35,7 @@ let bound ~keeper_name ~channel_id =
   String.equal keeper_name keeper && String.equal channel_id "110"
 
 let submit_json ~sw ~root ?(binding_allows = bound) ~send json =
-  Reply.submit ~sw ~root ~attachments_base_path:root ~actor:"operator" ~resolve_origin
+  Reply.submit ~sw ~root ~base_path:root ~actor:"operator" ~resolve_origin
     ~binding_allows ~send json
 
 let submit ~sw ~root ?binding_allows ~send content =
@@ -292,6 +292,35 @@ let test_cancelled_switch_returns_503_without_stranding_sending () =
     check_status 503 (submit ~sw ~root ~send "stopped server");
     check_status 404 (Reply.status ~root ~actor:"operator" status_json))
 
+(* A settled reply is announced once, after the send returned, for the
+   workspace that admitted it, naming only its Keeper and operation. A
+   dashboard reads the receipt on it instead of asking again on a timer. *)
+let test_settlement_is_announced () =
+  with_root (fun root ->
+    let heard = ref [] in
+    let sent = ref false in
+    let unsubscribe =
+      Dashboard_observation_commit.subscribe (function
+        | Workspace { base_path; payload } when payload.topic = `Discord_reply ->
+          heard := (base_path, payload.scope, !sent) :: !heard
+        | Workspace _ | Process _ -> ())
+    in
+    Fun.protect ~finally:unsubscribe (fun () ->
+      let send ~channel_id:_ ~message_id:_ ~content:_ ~attachments:_ =
+        sent := true;
+        Ok "330"
+      in
+      Eio.Switch.run (fun sw ->
+        check string "admission" "sending" (submit ~sw ~root ~send "quiet words" |> state 202));
+      check string "settled" "delivered" (state 200 (Reply.status ~root ~actor:"operator" status_json));
+      match !heard with
+      | [ base_path, scope, after_send ] ->
+        check bool "announced after the send returned" true after_send;
+        check string "for the admitting workspace" root base_path;
+        check bool "the operation and its Keeper are named" true
+          (scope = `Operation { Sse_event.Types.keeper_name = keeper; operation_id })
+      | heard -> failf "expected one announcement, heard %d" (List.length heard)))
+
 let () =
   run "Discord operator reply"
     [ "delivery",
@@ -305,4 +334,5 @@ let () =
           test_ephemeral_file_of_another_keeper
       ; test_case "persisted external row establishes route" `Quick test_stored_origin
       ; test_case "stopped switch rejects with 503" `Quick
-          test_cancelled_switch_returns_503_without_stranding_sending ] ]
+          test_cancelled_switch_returns_503_without_stranding_sending
+      ; test_case "a settled reply is announced" `Quick test_settlement_is_announced ] ]

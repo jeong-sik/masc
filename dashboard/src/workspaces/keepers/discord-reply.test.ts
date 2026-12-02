@@ -7,9 +7,47 @@ import { html } from 'htm/preact'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ObserverFrame } from '../../core/observer'
 import { DiscordReplyPanel } from './discord-reply-panel'
 import { decodeHistoryRow } from './keepers-api'
 import { discordReplyBody, discordVoiceSource, readDiscordOperator, type DiscordReplyTarget } from './discord-reply'
+
+const frameListeners = new Set<(frame: ObserverFrame) => void>()
+const reconnectListeners = new Set<() => void>()
+
+vi.mock('../../core/observer', async () => {
+  const actual = await vi.importActual<typeof import('../../core/observer')>('../../core/observer')
+  return {
+    ...actual,
+    subscribeObserverFrames: (listener: (frame: ObserverFrame) => void) => {
+      frameListeners.add(listener)
+      return () => { frameListeners.delete(listener) }
+    },
+    subscribeObserverReconnect: (listener: () => void) => {
+      reconnectListeners.add(listener)
+      return () => { reconnectListeners.delete(listener) }
+    },
+  }
+})
+
+/** The observer frame the server sends when the receipt of [operationId] settles. */
+function settled(operationId: string, keeperName = 'keeper'): ObserverFrame {
+  const data = {
+    type: 'workspace_dataset_changed',
+    dataset: 'dashboard_observation',
+    topic: 'discord_reply',
+    scope: ['operation', { keeper_name: keeperName, operation_id: operationId }],
+  }
+  return { id: null, event: 'message', data, raw: JSON.stringify(data) }
+}
+
+async function emit(frame: ObserverFrame) {
+  await act(async () => { for (const listener of frameListeners) listener(frame) })
+}
+
+async function reconnect() {
+  await act(async () => { for (const listener of reconnectListeners) listener() })
+}
 
 const target: DiscordReplyTarget = {
   keeperName: 'keeper',
@@ -105,6 +143,7 @@ afterEach(() => {
   container.remove()
   sessionStorage.clear()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 describe('Dashboard Discord reply', () => {
@@ -177,6 +216,78 @@ describe('Dashboard Discord reply', () => {
       expected_workspace: workspace,
       operation_id: body.operation_id,
     })
+  })
+
+  it('reads a sending receipt when the server announces it settled, not on a timer', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    const statusReads = () => fetch.mock.calls.filter(([path]) => path === '/api/v1/keepers/discord/reply/status').length
+    let state = 'sending'
+    const fetch = vi.fn(async (path: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string)
+      if (path.endsWith('/status')) {
+        return json(receipt(body.operation_id, state === 'sending' ? { state } : { state, message_id: '400' }), 200)
+      }
+      return json(receipt(body.operation_id, { state: 'sending' }), 202)
+    })
+    vi.stubGlobal('fetch', fetch)
+    await mount()
+    await submitText('답장')
+    await vi.waitFor(() => expect(container.textContent).toContain('Discord 전송 중'))
+    const operationId = JSON.parse(fetch.mock.calls[0]![1].body as string).operation_id as string
+
+    await act(async () => { vi.advanceTimersByTime(60_000) })
+    expect(statusReads()).toBe(0)
+
+    await emit(settled('another-operation'))
+    await emit(settled(operationId, 'another-keeper'))
+    expect(statusReads()).toBe(0)
+
+    state = 'delivered'
+    await emit(settled(operationId))
+    await vi.waitFor(() => expect(container.querySelector('a[href$="/400"]')).not.toBeNull())
+    expect(statusReads()).toBe(1)
+  })
+
+  it('reads a sending receipt again after the observer reconnects', async () => {
+    const fetch = vi.fn(async (path: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string)
+      if (path.endsWith('/status')) return json(receipt(body.operation_id, { state: 'outcome_unknown' }), 200)
+      return json(receipt(body.operation_id, { state: 'sending' }), 202)
+    })
+    vi.stubGlobal('fetch', fetch)
+    await mount()
+    await submitText('답장')
+    await vi.waitFor(() => expect(container.textContent).toContain('Discord 전송 중'))
+
+    await reconnect()
+    await vi.waitFor(() => expect(container.textContent).toContain('Discord 전송 여부를 확인할 수 없습니다.'))
+    expect(fetch.mock.calls.map(([path]) => path)).toEqual([
+      '/api/v1/keepers/discord/reply',
+      '/api/v1/keepers/discord/reply/status',
+    ])
+  })
+
+  it('reads the receipt after the send when the settle announcement came before its answer', async () => {
+    let answerSend: (() => void) | null = null
+    const fetch = vi.fn(async (path: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string)
+      if (path.endsWith('/status')) {
+        return json(receipt(body.operation_id, { state: 'delivered', message_id: '400' }), 200)
+      }
+      return new Promise<Response>(resolve => {
+        answerSend = () => resolve(json(receipt(body.operation_id, { state: 'sending' }), 202))
+      })
+    })
+    vi.stubGlobal('fetch', fetch)
+    await mount()
+    await submitText('답장')
+    await vi.waitFor(() => expect(answerSend).not.toBeNull())
+    const operationId = JSON.parse(fetch.mock.calls[0]![1].body as string).operation_id as string
+
+    await emit(settled(operationId))
+    await act(async () => { answerSend!() })
+    await vi.waitFor(() => expect(container.querySelector('a[href$="/400"]')).not.toBeNull())
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('builds only the bodies the server takes', () => {

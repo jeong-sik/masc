@@ -4578,7 +4578,7 @@ let test_music_launch_args () =
     ]
   in
   Alcotest.(check (list string)) "workbench" ("--music" :: roots)
-    (Music_launch.args ~base_path Music_launch.Workbench);
+    (Music_launch.args ~base_path (Music_launch.Workbench None));
   Alcotest.(check (list string)) "midi import"
     ("--midi-file" :: "/tmp/a.mid" :: roots)
     (Music_launch.args ~base_path (Music_launch.Import_midi "/tmp/a.mid"));
@@ -4632,7 +4632,7 @@ let test_music_launch_score_bundle () =
               |> Yojson.Safe.Util.to_list
               |> List.map Yojson.Safe.Util.to_string);
             Ok ()
-        | Music_launch.Workbench | Music_launch.Import_midi _ ->
+        | Music_launch.Workbench _ | Music_launch.Studio_file _ | Music_launch.Import_midi _ ->
             Error "a score request resolved to another program")
   in
   Alcotest.(check (result unit string)) "the launch succeeds" (Ok ()) result;
@@ -4648,7 +4648,7 @@ let test_music_launch_score_bundle () =
       (fun launch ->
         (match launch with
          | Music_launch.Score { bundle; _ } -> kept := Some bundle
-         | Music_launch.Workbench | Music_launch.Import_midi _ -> ());
+         | Music_launch.Workbench _ | Music_launch.Studio_file _ | Music_launch.Import_midi _ -> ());
         Error "viewer failed")
   in
   Alcotest.(check (result unit string)) "the viewer's error comes back"

@@ -185,9 +185,10 @@ type browser_action =
   | Browser_command of string
 
 (** Arguments of [/music]: no argument opens the music workbench, and
-    [midi <path>] imports a MIDI file into it. *)
+    [open <path>] opens a Studio score or MIDI file; [midi <path>] imports native MIDI. *)
 type music_action =
   | Music_workbench
+  | Music_open_file of string
   | Music_import_midi of string  (** path of a Standard MIDI File *)
 
 type parsed =

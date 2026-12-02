@@ -26,6 +26,9 @@ function enableGraphics() {
 
 export function readScore(source) {
   const settings = new alphaTab.Settings()
+  if (source instanceof Uint8Array) {
+    return { score: alphaTab.importer.ScoreLoader.loadScoreFromBytes(source, settings), settings }
+  }
   const importer = new alphaTab.importer.AlphaTexImporter()
   importer.logErrors = false
   importer.initFromString(source, settings)
@@ -33,12 +36,18 @@ export function readScore(source) {
   return { score, settings }
 }
 
-export function renderScore(source, { width = 1000, scale = 1, tracks, page } = {}) {
+export function renderScore(source, { width = 1000, scale = 1, tracks, page, bar, staff } = {}) {
   enableGraphics()
   const { score, settings } = readScore(source)
   settings.core.engine = 'skia'
   settings.core.enableLazyLoading = true
   settings.display.scale = scale
+  if (bar !== undefined) {
+    settings.display.startBar = bar + 1
+    settings.display.barCount = 1
+  }
+  if (staff === 'tab') settings.display.staveProfile = alphaTab.StaveProfile.Tab
+  if (staff === 'score') settings.display.staveProfile = alphaTab.StaveProfile.Score
   const renderer = new alphaTab.rendering.ScoreRenderer(settings)
   renderer.width = width
   const parts = []

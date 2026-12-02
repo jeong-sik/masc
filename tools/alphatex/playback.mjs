@@ -96,8 +96,13 @@ export function openPlayback({ path, output, midiOutput, midiBindings, midiClipP
   let failure = null, final = null, current = null, firstDevice = null, loopBindings = null, nativeBindings = null, started = false, closed = false, stopping = false, detail = ''
   let clipPrepared = false
   let resolveReady, rejectReady, resolveDone, rejectDone
-  const epochs = new Map()
-  function rejectEpochs(error) { for (const pending of epochs.values()) pending.reject(error); epochs.clear() }
+  const epochs = new Map(), replacements = new Map()
+  function rejectPending(error) {
+    for (const requests of [epochs, replacements]) {
+      for (const pending of requests.values()) pending.reject(error)
+      requests.clear()
+    }
+  }
   const ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject })
   const completion = new Promise((resolve, reject) => { resolveDone = resolve; rejectDone = reject })
   // Callers may await either phase; keep rejection observed until they attach.
@@ -105,7 +110,7 @@ export function openPlayback({ path, output, midiOutput, midiBindings, midiClipP
   function fail(error) {
     if (failure) return
     failure = error
-    rejectEpochs(error)
+    rejectPending(error)
     rejectReady(error)
     if (!closed) child.kill('SIGTERM')
   }
@@ -189,6 +194,13 @@ export function openPlayback({ path, output, midiOutput, midiBindings, midiClipP
       if (!current && event.kind !== 'playing' && event.kind !== 'stopped') throw new Error('Playback did not begin with a playing acknowledgement')
       firstDevice ??= event.device.id
       current = event
+      if (event.loopRequest !== undefined) {
+        const pending = replacements.get(event.loopRequest)
+        if (!pending) throw new Error('Unexpected loop replacement acknowledgement')
+        replacements.delete(event.loopRequest)
+        if (event.loopError) pending.reject(new Error(event.loopError))
+        else pending.resolve()
+      }
       if (event.recordingRequest !== undefined) {
         const pending = epochs.get(event.recordingRequest)
         if (pending) {
@@ -197,7 +209,7 @@ export function openPlayback({ path, output, midiOutput, midiBindings, midiClipP
           else pending.reject(new Error('Arrangement is not playing at recording admission'))
         }
       }
-      if (event.kind === 'stopped') rejectEpochs(new Error('Playback stopped before recording admission'))
+      if (event.kind === 'stopped') rejectPending(new Error('Playback stopped before recording admission'))
       if (event.kind === 'stopped') final = event
       else if (event.kind === 'playing') { started = true; resolveReady(event) }
       onEvent(event)
@@ -212,7 +224,7 @@ export function openPlayback({ path, output, midiOutput, midiBindings, midiClipP
   signal?.addEventListener('abort', abort, { once: true })
   child.once('close', (code, exitSignal) => {
     closed = true; signal?.removeEventListener('abort', abort); lines.close()
-    rejectEpochs(failure ?? new Error('Playback closed before recording admission'))
+    rejectPending(failure ?? new Error('Playback closed before recording admission'))
     if (failure || code !== 0 || !final) {
       const error = failure ?? new Error(detail.trim() || `Playback ended without finalization: ${code ?? exitSignal}`)
       rejectReady(error); rejectDone(error)
@@ -235,6 +247,16 @@ export function openPlayback({ path, output, midiOutput, midiBindings, midiClipP
   }
   if (signal?.aborted) abort()
   return { ready, completion, stop,
+    replaceLoop(path, nextRange) {
+      if (format !== 'wave' || !loop || !frameRange || frameRange.frameCount !== nextRange.frameCount ||
+          frameRange.offsetFrames !== nextRange.offsetFrames) return null
+      const request = randomUUID()
+      return new Promise((resolve, reject) => {
+        replacements.set(request, { resolve, reject })
+        try { command('replaceLoop', { request, file: path }) }
+        catch (error) { replacements.delete(request); reject(error) }
+      })
+    },
     recordingEpoch({ signal } = {}) {
       if (format === 'wave' || clip) return Promise.reject(new Error('Recording epochs require an arrangement'))
       if (signal?.aborted) return Promise.reject(signal.reason)

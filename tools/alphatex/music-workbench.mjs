@@ -1,19 +1,22 @@
 import { TerminalScreen } from './terminal-screen.mjs'
 import { readdir, readFile } from 'node:fs/promises'
-import { join, resolve, basename } from 'node:path'
+import { join, resolve, basename, extname } from 'node:path'
 import { homedir } from 'node:os'
 import { emitKeypressEvents } from 'node:readline'
 import cliTruncate from 'cli-truncate'
 import { safeText } from './terminal.mjs'
 import { StatusReader } from './status-reader.mjs'
+import { studioList, studioCommand } from './studio-command.mjs'
 import { inspectMusicEntry } from './music-library-info.mjs'
 
 const actions = [
   { kind: 'phrase', name: 'New phrase' },
   { kind: 'arrangement', name: 'New arrangement' },
   { kind: 'recording', name: 'Record audio / MIDI' },
+  { kind: 'choose-import', name: 'Import Guitar Pro / MIDI…' },
+  { kind: 'choose-new', name: 'New Studio project…' },
 ]
-const identity = entry => entry ? JSON.stringify([entry.kind, entry.path ?? null]) : null
+const identity = entry => entry ? JSON.stringify([entry.kind, entry.id ?? entry.path ?? null]) : null
 const searchable = text => text.normalize('NFC').toLowerCase()
 
 export async function musicLibrary({ projectRoot, sessionRoot }, { signal } = {}) {
@@ -23,20 +26,33 @@ export async function musicLibrary({ projectRoot, sessionRoot }, { signal } = {}
     try { files = await readdir(root, { withFileTypes: true }) }
     catch (error) { if (error.code === 'ENOENT') return []; throw error }
     signal?.throwIfAborted()
-    return files.filter(file => kind === 'project'
+    const entries = files.filter(file => kind === 'project'
       ? file.isFile() && file.name.endsWith('.json') : file.isDirectory())
       .sort((a, b) => a.name.localeCompare(b.name))
       .map(file => ({ kind, name: file.name, path: join(root, file.name) }))
+    return entries
   }
-  const results = await Promise.allSettled([read(projectRoot, 'project'), read(sessionRoot, 'session')])
+  const results = await Promise.allSettled([read(projectRoot, 'project'), read(sessionRoot, 'session'), studioList(projectRoot).then(list =>
+    list.filter(p => p.kind !== 'native').map(p => ({ id: p.id, name: p.title, kind: 'studio' })))])
   signal?.throwIfAborted()
   return { entries: [...actions, ...results.flatMap(result => result.status === 'fulfilled' ? result.value : [])],
     errors: results.flatMap((result, index) => result.status === 'rejected'
-      ? [{ root: index === 0 ? projectRoot : sessionRoot, message: result.reason.message }] : []) }
+      ? [{ root: index === 1 ? sessionRoot : projectRoot, message: result.reason.message }] : []) }
 }
 
 export async function openMusicEntry(entry, options) {
   switch (entry.kind) {
+    case 'studio': case 'studio-import': case 'studio-new': {
+      const { viewStudio } = await import('./studio-tui.mjs')
+      options.signal?.throwIfAborted()
+      const request = entry.kind === 'studio' ? { op: 'open', id: entry.id }
+        : entry.kind === 'studio-new' ? { op: 'new', title: entry.name }
+        : { op: 'import', name: basename(entry.path), data: (await readFile(entry.path, { signal: options.signal })).toString('base64') }
+      options.signal?.throwIfAborted()
+      const project = await studioCommand(options.projectRoot, request)
+      options.signal?.throwIfAborted()
+      return viewStudio(project, options)
+    }
     case 'phrase': case 'project': case 'midi': {
       const { viewSequencer } = await import('./sequencer-tui.mjs')
       const initialDocument = entry.kind === 'midi'
@@ -184,7 +200,7 @@ export async function viewMusic(options = {}) {
   const wasRaw = process.stdin.isRaw
   let finish, prompt = null
   const done = new Promise(resolve => { finish = resolve })
-  const model = new MusicWorkbench({ ...options, changed: draw })
+  const model = new MusicWorkbench({ ...options, studioPositions: new Map(), changed: draw })
   const screen = new TerminalScreen(process.stdout)
   const statusReader = new StatusReader()
   const statusBody = () => [model.status, ...model.errors.map(error => `${error.root}: ${error.message}`),
@@ -232,7 +248,7 @@ export async function viewMusic(options = {}) {
     const lines = ['Music › Library', 'Phrase · arrangement · audio / MIDI recording',
       model.query ? `Search: ${model.query} · ${model.entries.length}/${model.inventory.length} entries` : '', '',
       ...model.entries.slice(first, first + available).map((entry, index) =>
-        `${first + index === model.cursor ? '›' : ' '} ${entry.name}${entry.kind === 'project' ? '  · project' : entry.kind === 'session' ? '  · take' : ''}`),
+        `${first + index === model.cursor ? '›' : ' '} ${entry.name}${entry.kind === 'studio' ? '  · Studio' : entry.kind === 'project' ? '  · project' : entry.kind === 'session' ? '  · take' : ''}`),
       ...(model.entries.length ? [] : ['No matching library entries']),
       ...(detail.length ? ['', ...detail] : []), '', model.loading ? 'Reading library…' : model.status,
       ...model.errors.map(error => `${error.root}: ${error.message}`),
@@ -240,12 +256,18 @@ export async function viewMusic(options = {}) {
     const fit = text => cliTruncate(safeText(text), Math.max(0, columns - 1))
     const frame = lines.slice(0, Math.max(0, rows - 2)).map(fit)
     const footer = model.search ? `/${model.query} · ↑/↓ choose · Enter open · Esc cancel · Ctrl-U clear`
-      : prompt === null ? '↑/↓ choose · Enter open · / search · r refresh · :open PATH · :midi PATH · :session PATH' : ':' + prompt
+      : prompt === null ? '↑/↓ choose · Enter open · / search · r refresh · :import GP/MIDI · :new TITLE · :open PATH · :session PATH' : ':' + prompt
     frame[Math.max(0, rows - 2)] = fit(footer)
     const statusKeys = model.search ? 'Ctrl-L:status'
       : model.query ? 'Ctrl-L:status · q: return · Esc: clear search' : 'Ctrl-L:status · q / Esc: return'
     frame[rows - 1] = fit(statusKeys)
     screen.present(frame)
+  }
+  function selectEntry() {
+    const entry = model.entries[model.cursor]
+    if (entry?.kind === 'choose-import') prompt = 'import '
+    else if (entry?.kind === 'choose-new') prompt = 'new '
+    else model.activate(entry)
   }
   function keypress(text, key = {}) {
     if (model.closed || model.child) return
@@ -257,7 +279,7 @@ export async function viewMusic(options = {}) {
     }
     if (model.search) {
       if (key.name === 'escape') model.finishSearch({ cancel: true })
-      else if (key.name === 'return') { model.finishSearch(); model.activate() }
+      else if (key.name === 'return') { model.finishSearch(); selectEntry() }
       else if (key.name === 'up') model.move(-1)
       else if (key.name === 'down') model.move(1)
       else if (key.ctrl && key.name === 'u') model.setQuery('')
@@ -271,11 +293,12 @@ export async function viewMusic(options = {}) {
         const command = split < 0 ? line : line.slice(0, split), path = split < 0 ? '' : line.slice(split + 1).trim()
         prompt = null
         if (statusReader.command(line, 'Music library status at open', statusBody())) { draw(); return }
-        const kinds = { open: 'project', midi: 'midi', session: 'session' }
+        if (command === 'new' && path) { model.activate({ kind: 'studio-new', name: path }); return }
+        const kinds = { open: extname(path).toLowerCase() === '.json' ? 'project' : 'studio-import', import: 'studio-import', midi: 'midi', session: 'session' }
         if (Object.hasOwn(kinds, command) && path) {
           const expanded = path.startsWith('~/') ? join(homedir(), path.slice(2)) : resolve(path)
           model.activate({ kind: kinds[command], path: expanded, name: basename(expanded) })
-        } else model.status = 'Use :open PROJECT.json, :midi SOURCE.mid or :session TAKE_DIRECTORY'
+        } else model.status = 'Use :import GP_OR_MIDI_PATH, :new TITLE, :open PROJECT.json, :midi SOURCE.mid or :session TAKE_DIRECTORY'
       } else if (text && !key.ctrl && !key.meta) prompt += text
     } else if (key.name === 'escape' && model.query) model.setQuery('')
     else if (['q', 'escape'].includes(key.name)) finish()
@@ -283,7 +306,7 @@ export async function viewMusic(options = {}) {
     else if (text === ':') prompt = ''
     else if (['up', 'k'].includes(key.name)) model.move(-1)
     else if (['down', 'j'].includes(key.name)) model.move(1)
-    else if (key.name === 'return') model.activate()
+    else if (key.name === 'return') selectEntry()
     else if (key.name === 'r') model.refresh()
     draw()
   }

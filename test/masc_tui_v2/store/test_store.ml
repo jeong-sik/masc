@@ -26056,6 +26056,11 @@ let test_music_command () =
    | Ok (Slash.Music (Slash.Music_import_midi path)) ->
        Alcotest.(check string) "the path keeps its spaces" "/tmp/a b.mid" path
    | Ok _ | Error _ -> Alcotest.fail "/music midi PATH imports the file");
+  (match Slash.parse "/music open /tmp/옛 곡.gp5" with
+   | Ok (Slash.Music (Slash.Music_open_file path)) ->
+       Alcotest.(check string) "Studio receives the whole path" "/tmp/옛 곡.gp5" path
+   | Ok _ | Error _ -> Alcotest.fail "/music open PATH opens the file");
+  rejected "/music open";
   rejected "/music midi";
   rejected "/music play";
   Alcotest.(check bool) "the registry lists /music" true

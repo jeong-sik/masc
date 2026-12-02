@@ -13,6 +13,7 @@ type get_request =
     }
   | Get_dashboard_shell
   | Get_keepers_roster
+  | Get_keeper_row of { keeper : string; observer_instance_id : string }
   | Get_keeper_turns
   | Get_keeper_turn_records of { keeper : string; limit : int }
   | Get_chat_history of {
@@ -755,6 +756,8 @@ let get_request_path = function
       Wire_personal_keepers.conversation_read_path ~keeper_id ?conversation_id ()
   | Get_dashboard_shell -> Wire_fleet.dashboard_shell_path
   | Get_keepers_roster -> Wire_fleet.dashboard_keepers_path
+  | Get_keeper_row { keeper; _ } ->
+      Wire_fleet.dashboard_keepers_path ^ "&name=" ^ Wire_common.percent_encode keeper
   | Get_keeper_turns -> Wire_fleet.keepers_turns_path
   | Get_keeper_turn_records { keeper; limit } ->
       Wire_fleet.keeper_turn_records_path ~keeper ~limit
@@ -1612,6 +1615,7 @@ let timeout_sec_for_get : get_request -> float = function
      memory/keeper context & history reads, probes, and published artifacts *)
   | Get_dashboard_shell
   | Get_keepers_roster
+  | Get_keeper_row _
   | Get_keeper_turn_records _
   | Get_chat_history _
   | Get_planning

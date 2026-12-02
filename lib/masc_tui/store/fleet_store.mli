@@ -127,13 +127,20 @@ val empty_model_activity : model_activity
 val current_model_content : chat_stream_buffer -> Wire_fleet.model_content_channel option
 val current_tool : chat_stream_buffer -> active_tool_call option
 
+type roster_read_order
+
 type t = {
   shell : Wire_fleet.dashboard_shell Observed.t;
   raw_shell_scorecard : Wire_fleet.daily_scorecard option;
   keepers : Wire_fleet.keeper_summary list Observed.t;
+  roster_read_order : roster_read_order;
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
       (** Roster rows whose effective meta did not read, from the last roster. *)
   turns : Wire_fleet.keeper_turn_row list Observed.t;
+  turns_observer_instance_id : string option;
+      (** The scoped turns reply can arrive before the first roster or handshake. *)
+  turns_scope_since : Clock.Mono.t option;
+      (** The last Observer ownership boundary for in-flight turn reads. *)
   turns_background_refresh : bool;
       (** The last turn snapshot remains presentable through a connected
           background refresh. Command authority still depends on [turns]. *)
@@ -331,6 +338,21 @@ val apply_roster :
 (** [apply_keepers] for the readable rows; replaces [unreadable_keepers]. *)
 val apply_roster_extras : Wire_fleet.keeper_roster_extras -> t -> t
 
+val clear_roster_read_order : t -> t
+val roster_observer_instance_id : t -> string option
+(** Owner of the current roster, absent until a scoped full reply in this epoch. *)
+val can_read_roster_member : keeper:string -> t -> bool
+(** A named read can replace a member of a fully accounted Gate roster. *)
+val require_roster_read : since:Clock.Mono.t -> t -> t
+val roster_refresh_required : t -> bool
+val current_roster_read : started_at:Clock.Mono.t -> t -> bool
+val current_keeper_row_read : keeper:string -> started_at:Clock.Mono.t -> t -> bool
+val observe_roster : observer_instance_id:string option -> started_at:Clock.Mono.t -> observed_at:Clock.Mono.t ->
+  Wire_fleet.keepers_roster -> Wire_fleet.keeper_roster_extras option -> t -> t
+val observe_keeper_row : keeper:string -> started_at:Clock.Mono.t ->
+  Wire_fleet.named_roster_row * Wire_fleet.candle_observation option -> t -> t
+(** Changes to membership or Gate projection require a new full roster. *)
+
 val diagnostics_for :
   keeper:string -> t -> Wire_fleet.keeper_diagnostics option
 
@@ -350,7 +372,8 @@ val enrich_scorecard :
   (Wire_fleet.daily_scorecard -> Wire_fleet.daily_scorecard) -> t -> t
 val observe_worked : keeper:string -> at_unix:float -> elapsed_ms:int -> t -> t
 val apply_turns :
-  observed_at:Clock.Mono.t -> Wire_fleet.keeper_turn_row list -> t -> t
+  ?observer_instance_id:string -> observed_at:Clock.Mono.t ->
+  Wire_fleet.keeper_turn_row list -> t -> t
 val observe_turn_preview :
   keeper:string -> Wire_fleet.turn_preview_update -> t -> t
 (** Reconcile a preview only with the matching observed Owner slot. A preview
@@ -358,6 +381,10 @@ val observe_turn_preview :
 val clear_turn_preview_updates : t -> t
 (** [turn_preview_updates] revisions are meaningful within one observer
     process and workspace. *)
+val clear_turns_scope : since:Clock.Mono.t -> t -> t
+(** Drops current-turn data owned by the previous Observer instance. *)
+val current_turns_scope : started_at:Clock.Mono.t -> t -> bool
+val turns_owner_changed : observer_instance_id:string option -> t -> bool
 val apply_fleet_stream_event :
   observed_at:Clock.Mono.t -> Wire_fleet.fleet_stream_event -> t -> t
 val apply_heartbeat :

@@ -417,6 +417,18 @@ type keeper_roster_extras = {
   roster_truncated : bool;
 }
 
+type keeper_row_extras = {
+  sandbox_profile : keeper_sandbox_profile option;
+  balance_milli : int option;
+  pulse : turn_pulse option;
+  diagnostics : keeper_diagnostics option;
+}
+
+type named_roster_row =
+  | Listed of keeper_summary * keeper_row_extras
+  | Unreadable of unreadable_keeper
+  | Not_listed
+
 type execution_keeper_enrichment = {
   keeper_name : string;
   sandbox_profile : keeper_sandbox_profile option;
@@ -549,6 +561,15 @@ val decode_keepers_roster_extras :
   Yojson.Safe.t -> (keeper_roster_extras, string) result
 (** Decode companion metadata ([meta.sandbox_profile], [candle_balance_milli],
     top-level [candle] summary) from [GET /api/v1/gate/keepers?detailed=true&fresh=true]. *)
+
+val roster_observer_instance_id : Yojson.Safe.t -> string option
+(** Workspace owner of the captured gate roster. [None] leaves reads fleet-wide. *)
+
+val decode_named_roster_row :
+  keeper:string -> observer_instance_id:string -> observed_at:Clock.Mono.t -> Yojson.Safe.t ->
+  (named_roster_row * candle_observation option, string) result
+(** The requested row and the workspace-wide Candle observation on the same
+    response. A missing Candle projection conveys no Gate balance access. *)
 
 val decode_execution_keeper_enrichments :
   Yojson.Safe.t ->

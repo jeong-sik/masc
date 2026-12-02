@@ -2312,27 +2312,17 @@ let test_roster_replies_survive_an_older_epoch_finishing_last () =
   read older;
   Eio.Promise.await older_read;
   read current;
-  wait_for_publications 2;
+  wait_for_publications 1;
   Eio.Promise.resolve release_older ();
-  wait_for_publications 4;
-  let messages = Ui_bus.drain bus in
-  let partial, terminal =
-    List.fold_left
-      (fun (partial, terminal) -> function
-        | Ui_bus.Snapshot (_, Msg.Http_reply
-            { epoch; reply = Msg.Reply_keepers_roster_extras { roster_total; _ } }) ->
-            (Epoch.to_int epoch, roster_total) :: partial, terminal
-        | Ui_bus.Snapshot (_, Msg.Http_reply
-            { epoch; reply = Msg.Reply_keepers_roster (Ok _); _ }) ->
-            partial, Epoch.to_int epoch :: terminal
-        | _ -> partial, terminal)
-      ([], []) messages
-  in
-  Alcotest.(check (list (pair int (option int)))) "partial replies keep their epoch"
+  wait_for_publications 2;
+  let replies = Ui_bus.drain bus |> List.filter_map (function
+    | Ui_bus.Snapshot (_, Msg.Http_reply { epoch;
+        reply = Msg.Reply_keepers_roster { result = Ok (_, Some extras, _); _ } }) ->
+        Some (Epoch.to_int epoch, extras.roster_total)
+    | _ -> None) in
+  Alcotest.(check (list (pair int (option int)))) "roster and extras keep their epoch"
     [ Epoch.to_int older, Some 1; Epoch.to_int current, Some 2 ]
-    (List.sort Stdlib.compare partial);
-  Alcotest.(check (list int)) "terminal replies keep their epoch"
-    [ Epoch.to_int older; Epoch.to_int current ] (List.sort Int.compare terminal)
+    (List.sort Stdlib.compare replies)
 
 let test_sse_disconnect_uses_the_subscription_owner () =
   Eio_main.run @@ fun env ->

@@ -6,7 +6,8 @@ let handle_workspace_mismatch ~now ~expected ~observed ~message (m : Model.t) =
     {
       m with
       infra = Infra_store.clear_sandbox_observations m.infra;
-      fleet = { m.fleet with sandbox_profiles = Fleet_store.String_map.empty };
+      fleet = Fleet_store.clear_turns_scope ~since:now
+        { m.fleet with sandbox_profiles = Fleet_store.String_map.empty };
     }
   in
   let exp_s = match expected with Some s -> s | None -> "?" in
@@ -1153,6 +1154,39 @@ let apply_http_reply ~now (m : Model.t) reply =
     if m.fleet.turns_refresh_queued && Epoch.equal next.Model.epoch m.epoch then
       (next, Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_keeper_turns } :: cmds)
     else (next, cmds)
+  in
+  let expected_keeper_observer = match m.server_identity.observer_instance_id with
+    | Some _ as owner -> owner
+    | None -> Fleet_store.roster_observer_instance_id m.fleet
+  in
+  let roster_updated (fleet : Fleet_store.t) =
+    let runtime =
+      Runtime_store.sync_keeper_companies (Fleet_store.keepers_list fleet) m.runtime
+    in
+    let drafts =
+      match m.drafts.active_keeper, fleet.selected_keeper with
+      | None, Some name -> Drafts.set_active_keeper name m.drafts
+      | Some _, _ | None, None -> m.drafts
+    in
+    let next =
+      { m with fleet; runtime; drafts }
+      |> Update_nav.sync_config_for_keeper_view
+      |> refresh_sandboxes_fallback ~now
+      |> Model.sync_effective_scorecard ~now
+    in
+    (* A roster change can mean a finished turn, which leaves the Context
+       tab's turn records stale; the drawer opens over any view. *)
+    let cmds =
+      if Fleet_store.roster_refresh_required fleet then
+        [Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keepers_roster }]
+      else if
+        Nav.equal_workspace next.nav.workspace Nav.Keepers
+        && Option.is_none next.nav.inspector
+        && Option.is_some fleet.selected_keeper
+      then View_fetches.fetches_for_current_view next
+      else View_fetches.overlay_fetches next
+    in
+    (next, cmds)
   in
   match reply with
   | Msg.Reply_discord_reply { request; workspace; result } ->
@@ -2301,34 +2335,26 @@ let apply_http_reply ~now (m : Model.t) reply =
         | Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _ ->
             (m_failed, inc_cmds)
       else (m_failed, inc_cmds)
-  | Msg.Reply_keepers_roster (Ok roster) ->
-      let fleet = Fleet_store.apply_roster ~observed_at:now roster m.fleet in
-      let runtime =
-        Runtime_store.sync_keeper_companies roster.keepers m.runtime
-      in
-      let drafts =
-        match m.drafts.active_keeper, fleet.selected_keeper with
-        | None, Some name -> Drafts.set_active_keeper name m.drafts
-        | Some _, _ | None, None -> m.drafts
-      in
-      let next =
-        { m with fleet; runtime; drafts }
-        |> Update_nav.sync_config_for_keeper_view
-        |> refresh_sandboxes_fallback ~now
-        |> Model.sync_effective_scorecard ~now
-      in
-      (* A roster change can mean a finished turn, which leaves the Context
-         tab's turn records stale; the drawer opens over any view. *)
-      let cmds =
-        if
-          Nav.equal_workspace next.nav.workspace Nav.Keepers
-          && Option.is_none next.nav.inspector
-          && Option.is_some fleet.selected_keeper
-        then View_fetches.fetches_for_current_view next
-        else View_fetches.overlay_fetches next
-      in
-      (next, cmds)
-  | Msg.Reply_keepers_roster (Error err) ->
+  | Msg.Reply_keepers_roster { started_at; _ }
+      when not (Fleet_store.current_roster_read ~started_at m.fleet) -> (m, [])
+  | Msg.Reply_keepers_roster { started_at; result = Ok (roster, extras, observer_instance_id) } ->
+      (match expected_keeper_observer, observer_instance_id with
+       | Some previous, Some observed when not (String.equal previous observed) ->
+           handle_workspace_mismatch ~now ~expected:expected_keeper_observer ~observed:observer_instance_id
+             ~message:"Keeper roster workspace changed" m
+       | None, (Some _ | None) | Some _, (Some _ | None) ->
+           let replace_turns = Fleet_store.turns_owner_changed ~observer_instance_id m.fleet in
+           let fleet =
+             if replace_turns then Fleet_store.clear_turns_scope ~since:now m.fleet
+             else m.fleet
+           in
+           let next, cmds = roster_updated
+             (Fleet_store.observe_roster ~observer_instance_id ~started_at
+                ~observed_at:now roster extras fleet) in
+           if replace_turns then
+             next, Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keeper_turns } :: cmds
+           else next, cmds)
+  | Msg.Reply_keepers_roster { result = Error err; _ } ->
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->
@@ -2336,12 +2362,23 @@ let apply_http_reply ~now (m : Model.t) reply =
                { x with keepers = settle_failed_read x.keepers })))
         ~source:Health.Source_client_http ~ko:"키퍼 목록 조회"
         ~en:"Keepers roster fetch" err
-  | Msg.Reply_keepers_roster_extras extras ->
-      let next =
-        { m with fleet = Fleet_store.apply_roster_extras extras m.fleet }
-        |> refresh_sandboxes_fallback ~now
-      in
-      (next, [])
+  | Msg.Reply_keeper_row { observer_instance_id; _ }
+      when not (Option.equal String.equal (Some observer_instance_id)
+                  (Fleet_store.roster_observer_instance_id m.fleet))
+           || Option.exists (fun current -> not (String.equal observer_instance_id current))
+                m.server_identity.observer_instance_id -> (m, [])
+  | Msg.Reply_keeper_row { keeper; started_at; _ }
+      when not (Fleet_store.current_keeper_row_read ~keeper ~started_at m.fleet) -> (m, [])
+  | Msg.Reply_keeper_row { keeper; started_at; result = Ok row; _ } ->
+      roster_updated (Fleet_store.observe_keeper_row ~keeper ~started_at row m.fleet)
+  | Msg.Reply_keeper_row { started_at; result = Error err; _ } ->
+      let next, cmds = err_reply
+        ~fail:(on_fleet (Fleet_store.require_roster_read ~since:started_at))
+        ~source:Health.Source_client_http ~ko:"키퍼 행 조회" ~en:"Keeper row fetch" err in
+      (match err with
+       | Msg.Workspace_mismatch _ -> (next, cmds)
+       | Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _ ->
+           (next, Cmd.Http_get { epoch = next.epoch; req = Cmd.Get_keepers_roster } :: cmds))
   | Msg.Reply_execution_enrichments enrichments ->
       let next =
         {
@@ -2354,12 +2391,24 @@ let apply_http_reply ~now (m : Model.t) reply =
         |> Model.sync_effective_scorecard ~now
       in
       (next, [])
-  | Msg.Reply_keeper_turns (Ok rows) ->
-      (* The Owner slot may be idle while this client's operation still has
-         unread chunks. Its stream and journal settle the exact request. *)
-      continue_turn_refresh
-        ({ m with fleet = Fleet_store.apply_turns ~observed_at:now rows m.fleet }, [])
-  | Msg.Reply_keeper_turns (Error err) ->
+  | Msg.Reply_keeper_turns { started_at; _ }
+      when not (Fleet_store.current_turns_scope ~started_at m.fleet) -> (m, [])
+  | Msg.Reply_keeper_turns { result = Ok (rows, observer_instance_id); _ } ->
+      let expected =
+        match expected_keeper_observer with
+        | Some _ as owner -> owner
+        | None -> m.fleet.turns_observer_instance_id
+      in
+      (match expected, observer_instance_id with
+       | Some previous, Some observed when not (String.equal previous observed) ->
+           handle_workspace_mismatch ~now ~expected ~observed:observer_instance_id
+             ~message:"Keeper turns workspace changed" m
+       | None, (Some _ | None) | Some _, (Some _ | None) ->
+           (* The Owner slot may be idle while this client's operation still has
+              unread chunks. Its stream and journal settle the exact request. *)
+           continue_turn_refresh
+             ({ m with fleet = Fleet_store.apply_turns ?observer_instance_id ~observed_at:now rows m.fleet }, []))
+  | Msg.Reply_keeper_turns { result = Error err; _ } ->
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->

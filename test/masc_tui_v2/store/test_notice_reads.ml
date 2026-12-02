@@ -255,6 +255,337 @@ let test_queue_notice_during_initial_schedule_read () =
   Alcotest.(check bool) "immediately schedules another read" true
     (reads_schedule_page cmds)
 
+let ok = function Ok v -> v | Error e -> Alcotest.fail e
+
+let keeper_record name runtime =
+  `Assoc ["name", `String name; "health", `String "healthy"; "paused", `Bool false;
+          "keepalive_running", `Bool true; "activation_mode", `String "autonomous";
+          "runtime_id", `String runtime; "sandbox_profile", `String "microvm"]
+
+let roster_body ?name ?(owner="roster-owner") ?(truncated=false) ~total rows =
+  `Assoc (["observer_instance_id", `String owner; "keepers", `List rows; "total", `Int total; "truncated", `Bool truncated]
+    @ match name with None -> [] | Some name -> ["name", `String name])
+
+let roster_response started_at body =
+  let roster = ok (Wire_fleet.decode_keepers_roster ~observed_at:started_at body) in
+  let extras = ok (Wire_fleet.decode_keepers_roster_extras body) in
+  Msg.Reply_keepers_roster { started_at; result = Ok (roster, Some extras, Wire_fleet.roster_observer_instance_id body) }
+
+let row_response ?(keeper="alpha") started_at body =
+  let result = Wire_fleet.decode_named_roster_row ~keeper ~observer_instance_id:"roster-owner" ~observed_at:started_at body
+      |> Result.map_error (fun detail -> Msg.Decode_error detail) in
+  Msg.Reply_keeper_row { started_at; keeper; observer_instance_id = "roster-owner"; result }
+
+let receive (m : Model.t) reply =
+  Update.step ~now:t0 m (Msg.Http_reply { epoch = m.epoch; reply })
+
+let runtime_of name (m : Model.t) =
+  Option.map (fun (k : Wire_fleet.keeper_summary) -> k.runtime_id)
+    (Fleet_store.find_keeper ~name m.fleet)
+
+let roster_requests cmds = Cmd.flatten cmds |> List.filter_map (function
+  | Cmd.Http_get { req = (Cmd.Get_keepers_roster | Cmd.Get_keeper_row _) as req; _ } ->
+      Some (Cmd.get_request_path req)
+  | _ -> None)
+
+let notify ?(at=t0) (m : Model.t) scope =
+  Update.step ~now:at m
+    (Msg.Sse_event { epoch = m.epoch; event = Msg.Sse_observer_delivery {
+      cursor = Some 1; decoded = Wire_observer.Event (Wire_observer.Observation_changed
+        {topic = `Keeper_runtime_trace; scope}) } })
+
+let test_keeper_notice_reads_one_row () =
+  let m = on_workspace Nav.Pulse in
+  let reads m scope = notify m scope |> snd |> roster_requests in
+  let full_path = Cmd.get_request_path Cmd.Get_keepers_roster in
+  Alcotest.(check (list string)) "bootstrap reads membership" [full_path] (reads m (`Keeper "alpha"));
+  let m, _ = receive m (roster_response t0 (roster_body ~total:1 [keeper_record "alpha" "old"])) in
+  Alcotest.(check (list string)) "named trace reads the matching Keeper" [full_path ^ "&name=alpha"]
+    (reads m (`Keeper "alpha"));
+  Alcotest.(check (list string)) "new name goes straight to the full roster" [full_path]
+    (reads m (`Keeper "beta"));
+  Alcotest.(check (list string)) "workspace notice reads membership" [full_path] (reads m `Workspace);
+  let incomplete, _ = receive m (roster_response t0 (roster_body ~total:2 [keeper_record "alpha" "old"])) in
+  Alcotest.(check (list string)) "a count larger than the returned names requires a full list" [full_path]
+    (reads incomplete (`Keeper "alpha"))
+
+let test_older_roster_and_newer_named_answers () =
+  let t1 = Clock.Mono.after_ms t0 1 and t2 = Clock.Mono.after_ms t0 2 in
+  let full_a_b b_runtime = roster_body ~total:2 [keeper_record "alpha" "old"; keeper_record "beta" b_runtime] in
+  let m, _ = receive (on_workspace Nav.Pulse) (roster_response t0 (full_a_b "before")) in
+  List.iter (fun (row, want_runtime, want_unread) ->
+    let m, _ = receive m (row_response t2 row) in
+    let m, _ = receive m (roster_response t1 (full_a_b "after")) in
+    Alcotest.(check (option string)) "the later named observation stands" want_runtime (runtime_of "alpha" m);
+    Alcotest.(check bool) "unread observation is retained" want_unread
+      (List.exists (fun (u : Wire_fleet.unreadable_keeper) -> u.name = "alpha") m.fleet.unreadable_keepers);
+    Alcotest.(check (option string)) "other Keeper is updated" (Some "after") (runtime_of "beta" m);
+    Alcotest.(check (option int)) "total belongs to the full read" (Some 2) m.fleet.roster_total)
+    [roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "new"], Some "new", false;
+     roster_body ~name:"alpha" ~total:1
+       [`Assoc ["name", `String "alpha"; "effective_meta_error", `Assoc ["message", `String "bad config"]]],
+       None, true];
+  let newer = roster_response t2 (roster_body ~total:1 [keeper_record "beta" "new"]) in
+  let m, _ = receive m newer in
+  let old_row = row_response t1 (roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "old"]) in
+  let m, _ = receive m old_row in
+  Alcotest.(check (option string)) "a complete newer census confirms absence" None (runtime_of "alpha" m);
+  let error m = receive m (row_response (Clock.Mono.after_ms t2 1)
+      (roster_body ~name:"alpha" ~total:1 [keeper_record "beta" "wrong"])) in
+  let m, commands = error m in
+  Alcotest.(check (option string)) "malformed answer keeps prior data" (Some "new") (runtime_of "beta" m);
+  Alcotest.(check (list string)) "malformed answer schedules recovery" [Cmd.get_request_path Cmd.Get_keepers_roster]
+    (roster_requests commands)
+
+let fields extra = function
+  | `Assoc members -> `Assoc (extra @ members)
+  | _ -> Alcotest.fail "expected a roster object"
+
+let ready n =
+  "candle", `Assoc ["status", `String "ready"; "issued_milli", `Int n;
+                    "burned_milli", `Int 0; "circulating_milli", `Int n]
+
+let balance name (m : Model.t) = Fleet_store.String_map.find_opt name m.fleet.candle_balances_milli
+
+let test_named_row_updates_extras_and_supply () =
+  let rich name = keeper_record name "old" |> fields [
+    "recent_turns", `Assoc ["known_since", `Float 1.; "slots", `List []];
+    "phase", `String "idle"; "candle_balance_milli", `Int 9] in
+  let initial supply = roster_body ~total:2 [rich "alpha"; rich "beta"] |> fields [ready supply] in
+  let t1 = Clock.Mono.after_ms t0 1 and t2 = Clock.Mono.after_ms t0 2 in
+  let m, _ = receive (on_workspace Nav.Pulse) (roster_response t0 (initial 20)) in
+  let named = roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "new"] |> fields [ready 12] in
+  let m, cmds = receive m (row_response t2 named) in
+  Alcotest.(check (list string)) "the successful row needs no second GET" [] (roster_requests cmds);
+  let m, _ = receive m (roster_response t1 (initial 17)) in
+  Alcotest.(check bool) "only the updated row loses its missing pulse" true
+    (Option.is_none (Fleet_store.turn_pulse m.fleet "alpha") && Option.is_some (Fleet_store.turn_pulse m.fleet "beta"));
+  Alcotest.(check bool) "only the updated row loses its missing diagnostic" true
+    (Option.is_none (Fleet_store.diagnostics_for ~keeper:"alpha" m.fleet)
+     && Option.is_some (Fleet_store.diagnostics_for ~keeper:"beta" m.fleet));
+  Alcotest.(check (option int)) "missing named balance clears" None (balance "alpha" m);
+  Alcotest.(check (option int)) "other supplied balance remains" (Some 9) (balance "beta" m);
+  Alcotest.(check (option string)) "newer named Gate supplies the workspace summary" (Some "12")
+    (match m.fleet.candle_summary_fallback with
+     | Some (Wire_fleet.Candle_ready s) -> Some s.circulating_milli
+     | None | Some (Candle_off | Candle_disabled _) -> None)
+
+let test_gate_candle_projection_changes () =
+  let t n = Clock.Mono.after_ms t0 n in
+  let rich who = keeper_record who "admin" |> fields ["candle_balance_milli", `Int 9] in
+  let admin = roster_body ~total:2 [rich "alpha"; rich "beta"] |> fields [ready 20] in
+  let start, _ = receive (on_workspace Nav.Pulse) (roster_response t0 admin) in
+  List.iter (fun (projection, expected) ->
+    let alpha = roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "changed"] |> fields projection in
+    let m, cmds = receive start (row_response (t 3) alpha) in
+    Alcotest.(check (list string)) "projection change rereads all members"
+      [Cmd.get_request_path Cmd.Get_keepers_roster] (roster_requests cmds);
+    let older_beta = roster_body ~name:"beta" ~total:1 [rich "beta"] |> fields [ready 20] in
+    let m, _ = receive m (row_response ~keeper:"beta" (t 2) older_beta) in
+    let m, _ = receive m (roster_response (t 1) admin) in
+    Alcotest.(check bool) "the newest global Candle observation remains" true
+      (m.fleet.candle_summary_fallback = expected);
+    Alcotest.(check bool) "older row and full cannot restore administrator balances" true
+      (Fleet_store.String_map.is_empty m.fleet.candle_balances_milli);
+    let repaired, cmds = receive m (roster_response (t 4)
+      (roster_body ~total:2 [keeper_record "alpha" "new"; keeper_record "beta" "new"] |> fields projection)) in
+    Alcotest.(check (list string)) "new full settles recovery" [] (roster_requests cmds);
+    Alcotest.(check (option string)) "new row becomes visible" (Some "new") (runtime_of "alpha" repaired);
+    Alcotest.(check (option int)) "full did not keep a missing administrator balance" None (balance "beta" repaired);
+    let restored, _ = receive repaired (roster_response (t 5) admin) in
+    Alcotest.(check (option int)) "a later full intentionally grants the balance again" (Some 9) (balance "beta" restored))
+    [[], None; ["candle", `Assoc ["status", `String "disabled"; "reason", `String "offline"]],
+     Some (Wire_fleet.Candle_disabled { reason = "offline" })]
+
+let test_unscoped_gate_uses_only_the_balances_it_supplies () =
+  let roster item = roster_body ~owner:"" ~total:1 [item] in
+  let plain = keeper_record "alpha" "old" in
+  let m, _ = receive (on_workspace Nav.Pulse)
+    (roster_response t0 (roster (plain |> fields ["candle_balance_milli", `Int 7]))) in
+  Alcotest.(check (option int)) "legacy full supplied this balance" (Some 7) (balance "alpha" m);
+  let m, _ = receive m (roster_response (Clock.Mono.after_ms t0 1) (roster plain)) in
+  Alcotest.(check (option int)) "legacy full no longer supplies that balance" None (balance "alpha" m)
+
+let test_missing_members_wait_for_full () =
+  let t n = Clock.Mono.after_ms t0 n in
+  let initial = roster_body ~total:2 [keeper_record "alpha" "old"; keeper_record "beta" "other"] in
+  let start, _ = receive (on_workspace Nav.Pulse) (roster_response t0 initial) in
+  List.iter (fun body ->
+    let waiting, cmds = receive start (row_response (t 3) body) in
+    Alcotest.(check (list string)) "missing or incomplete row schedules the census"
+      [Cmd.get_request_path Cmd.Get_keepers_roster] (roster_requests cmds);
+    let waiting, _ = receive waiting (roster_response (t 1) initial) in
+    let waiting, _ = notify ~at:(t 6) waiting (`Keeper "alpha") in
+    let repaired, _ = receive waiting (roster_response (t 5) (roster_body ~total:1 [keeper_record "beta" "new"])) in
+    Alcotest.(check (option int)) "new full supplies the actual total" (Some 1) repaired.fleet.roster_total;
+    Alcotest.(check (option string)) "another notice did not starve recovery" None (runtime_of "alpha" repaired))
+    [roster_body ~name:"alpha" ~total:0 []; roster_body ~name:"alpha" ~total:1 [];
+     roster_body ~name:"alpha" ~truncated:true ~total:2 [keeper_record "alpha" "partial"]]
+
+let test_roster_owner_changes () =
+  let m = on_workspace Nav.Pulse in
+  let t1 = Clock.Mono.after_ms t0 1 in
+  let full = roster_body ~total:1 [keeper_record "alpha" "original"] in
+  let before, _ = receive m (roster_response t0 full) in
+  let newer, _ = receive before (row_response (Clock.Mono.after_ms t0 2)
+      (roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "newer"])) in
+  let legacy = roster_body ~owner:"" ~total:1 [keeper_record "alpha" "old-admin"
+    |> fields ["candle_balance_milli", `Int 9]] |> fields [ready 20] in
+  let held, cmds = receive newer (roster_response t1 legacy) in
+  Alcotest.(check (option string)) "older unscoped full cannot replace a newer bound row"
+    (Some "newer") (runtime_of "alpha" held);
+  Alcotest.(check (option int)) "older unscoped projection cannot restore an admin balance"
+    None (balance "alpha" held);
+  Alcotest.(check (list string)) "repair the scope with a fresh roster"
+    [Cmd.get_request_path Cmd.Get_keepers_roster] (roster_requests cmds);
+  let other = roster_body ~name:"alpha" ~owner:"other" ~total:1 [keeper_record "alpha" "foreign"] in
+  let failed, cmds = receive before (row_response t1 other) in
+  Alcotest.(check (option string)) "another owner's row does not patch this roster"
+    (Some "original") (runtime_of "alpha" failed);
+  Alcotest.(check (list string)) "read back the full owner" [Cmd.get_request_path Cmd.Get_keepers_roster]
+    (roster_requests cmds);
+  let after, _ = receive failed (roster_response t1 (roster_body ~owner:"other" ~total:1
+      [keeper_record "alpha" "foreign"])) in
+  Alcotest.(check bool) "the new workspace must handshake" false (Epoch.equal before.epoch after.epoch);
+  let unbound, _ = receive m (roster_response t0 (roster_body ~owner:"" ~total:1
+      [keeper_record "alpha" "original"])) in
+  let _, cmds = Update.step ~now:t1 unbound
+      (Msg.Sse_event { epoch = unbound.epoch; event = Msg.Sse_observer_delivery {
+        cursor = Some 1; decoded = Wire_observer.Event (Wire_observer.Keeper_roster_changed (Some "alpha")) } }) in
+  Alcotest.(check (list string)) "unbound roster re-reads fleet-wide" [Cmd.get_request_path Cmd.Get_keepers_roster]
+    (roster_requests cmds)
+
+let turns_response ?owner started_at token =
+  let rows : Wire_fleet.keeper_turn_row list =
+    [{ keeper_name = "alpha"; chat_control_token = Some token;
+       state = Turn_active
+         { lane = Lane_proactive; turn_ref = None; started_at_unix = 100.0;
+           interrupt_token = token; preview_observed_through = None; preview = None } }]
+  in
+  Msg.Reply_keeper_turns { started_at; result = Ok (rows, owner) }
+
+let test_turns_stay_with_roster_owner () =
+  let t1 = Clock.Mono.after_ms t0 1 in
+  let t2 = Clock.Mono.after_ms t0 2 in
+  let turns started_at owner token =
+    turns_response ~owner started_at token
+  in
+  let active (m : Model.t) =
+    Fleet_store.active_turn_for ~keeper:"alpha" m.fleet
+    |> Option.map (fun (turn : Wire_fleet.active_turn) -> turn.interrupt_token)
+  in
+  let control (m : Model.t) = Fleet_store.chat_control_token_for ~keeper:"alpha" m.fleet in
+  let before, _ = receive (on_workspace Nav.Pulse)
+    (roster_response t0 (roster_body ~total:1 [keeper_record "alpha" "old"])) in
+  let before, _ = receive before (turns t0 "roster-owner" "old-turn") in
+  Alcotest.(check (option string)) "the old turn was visible" (Some "old-turn") (active before);
+  let event =
+    Msg.Sse_observer_handshake
+      { handshake = { instance_id = "new-owner"; replay = Fresh };
+        identity = None; needs_cold_resync = false }
+  in
+  let next, cmds = Update.step ~now:t1 before (Msg.Sse_event { epoch = before.epoch; event }) in
+  Alcotest.(check int) "the new Observer reads turns from Pulse" 1
+    (List.length (List.filter (function
+       | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true
+       | _ -> false) (Cmd.flatten cmds)));
+  Alcotest.(check (option string)) "the previous turn is gone at the boundary" None (active next);
+  Alcotest.(check (option string)) "the previous control token is gone" None (control next);
+  let before_roster, _ = receive (on_workspace Nav.Pulse) (turns t0 "roster-owner" "old-turn") in
+  let reset =
+    Msg.Sse_observer_handshake
+      { handshake = { instance_id = "new-owner"; replay = Reset Instance_changed };
+        identity = None; needs_cold_resync = true }
+  in
+  let reset, _ = Update.step ~now:t1 before_roster (Msg.Sse_event { epoch = before_roster.epoch; event = reset }) in
+  Alcotest.(check (option string)) "an explicit reset clears turns even before a roster was read" None (active reset);
+  let receive_now (m : Model.t) reply =
+    Update.step ~now:t2 m (Msg.Http_reply { epoch = m.epoch; reply })
+  in
+  let next, _ = receive_now next (turns t0 "roster-owner" "delayed-turn") in
+  Alcotest.(check bool) "the delayed reply leaves the new read pending" true
+    (Observed.is_loading next.fleet.turns);
+  let next, _ = receive_now next
+    (roster_response t2 (roster_body ~owner:"new-owner" ~total:1 [keeper_record "alpha" "new"])) in
+  Alcotest.(check (option string)) "same name in the new roster has no old turn" None (active next);
+  let fresh, _ = receive_now next (turns t2 "new-owner" "new-turn") in
+  Alcotest.(check (option string)) "the new roster gets its own turn" (Some "new-turn") (active fresh);
+  let wrong, _ = receive_now next (turns t2 "roster-owner" "foreign-turn") in
+  Alcotest.(check bool) "a mismatching current response requires a handshake" false (Epoch.equal next.epoch wrong.epoch);
+  Alcotest.(check (option string)) "the other Observer supplies no turn" None (active wrong)
+
+let test_turns_arrive_before_the_first_observer () =
+  let t1 = Clock.Mono.after_ms t0 1 and t2 = Clock.Mono.after_ms t0 2 in
+  let current = "roster-owner" in
+  let from_http ~now (m : Model.t) reply =
+    Update.step ~now m (Msg.Http_reply { epoch = m.epoch; reply }) in
+  let handshake ~now (m : Model.t) =
+    Update.step ~now m (Msg.Sse_event { epoch = m.epoch; event = Msg.Sse_observer_handshake
+      { handshake = { instance_id = current; replay = Fresh }; identity = None; needs_cold_resync = false } }) in
+  let roster ~now m = from_http ~now m (roster_response now
+    (roster_body ~owner:current ~total:1 [keeper_record "alpha" "current"])) in
+  let turn_reads cmds = Cmd.flatten cmds |> List.filter (function
+    | Cmd.Http_get { req = Cmd.Get_keeper_turns; _ } -> true | _ -> false) |> List.length in
+  let token (m : Model.t) = Fleet_store.chat_control_token_for ~keeper:"alpha" m.fleet in
+  let probing = on_workspace Nav.Keepers in
+  let probing = { probing with auth_session = Rbac.Probing_single_user { auth_methods = Rbac.default_auth_methods } } in
+  let shell = ok (Wire_fleet.decode_dashboard_shell ~observed_at:t0 (`Assoc [
+    "counts", `Assoc ["agents", `Int 0; "tasks", `Int 0; "keepers", `Int 1; "total_runtimes", `Int 0];
+    "auth", `Assoc ["enabled", `Bool false; "require_token", `Bool false; "token_present", `Bool false;
+                    "token_valid", `Bool false; "effective_role", `String "admin";
+                    "effective_admin", `Bool true; "can_keeper_msg", `Bool true]])) in
+  let initial, boot = from_http ~now:t0 probing (Msg.Reply_dashboard_shell (Ok shell)) in
+  Alcotest.(check bool) "Keepers bootstrap opens the Observer" true
+    (List.exists (function Cmd.Sync_streams { streams; _ } ->
+       List.exists (Subscriptions.equal_stream_id Subscriptions.Stream_observer) streams
+       | _ -> false) (Cmd.flatten boot));
+  Alcotest.(check int) "Keepers bootstrap requests turns" 1 (turn_reads boot);
+  List.iter (fun (first, second) ->
+    let early, _ = from_http ~now:t0 initial (turns_response ~owner:"previous" t0 "old-token") in
+    let next, cmds = first ~now:t1 early in
+    Alcotest.(check (option string)) "first authority retires the old control" None (token next);
+    Alcotest.(check bool) "old active turn is gone" true
+      (Option.is_none (Fleet_store.active_turn_for ~keeper:"alpha" next.fleet));
+    Alcotest.(check int) "one fresh turns request" 1 (turn_reads cmds);
+    let late, _ = from_http ~now:t2 next (turns_response ~owner:"previous" t0 "late-token") in
+    Alcotest.(check bool) "old reply leaves the current request pending" true (Observed.is_loading late.fleet.turns);
+    let settled, more = second ~now:t2 late in
+    Alcotest.(check int) "confirming the same authority does not refetch" 0 (turn_reads more);
+    let current_turns, _ = from_http ~now:t2 settled (turns_response ~owner:current t2 "new-token") in
+    Alcotest.(check (option string)) "new control belongs to this Observer" (Some "new-token") (token current_turns);
+    let _, notice = notify ~at:t2 current_turns (`Keeper "alpha") in
+    let gets = Cmd.flatten notice |> List.filter_map (function
+      | Cmd.Http_get { req; _ } -> Some (Cmd.get_request_path req) | _ -> None) in
+    Alcotest.(check (list string)) "stable named notice has exactly one GET"
+      [Cmd.get_request_path (Cmd.Get_keeper_row { keeper = "alpha"; observer_instance_id = current })] gets;
+    List.iter (fun owner ->
+      let early, _ = from_http ~now:t0 initial (turns_response ?owner t0 "kept-token") in
+      let kept, cmds = first ~now:t1 early in
+      Alcotest.(check (option string)) "matching and legacy turns survive bootstrap" (Some "kept-token") (token kept);
+      Alcotest.(check int) "no replacement read for compatible turns" 0 (turn_reads cmds))
+      [Some current; None])
+    [handshake, roster; roster, handshake]
+
+let test_full_roster_owns_the_displayed_page () =
+  let t n = Clock.Mono.after_ms t0 n in
+  let m, _ = receive (on_workspace Nav.Pulse)
+      (roster_response t0 (roster_body ~total:1 [keeper_record "alpha" "original"])) in
+  let row at = row_response (t at) (roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "named"]) in
+  let page at = roster_response (t at) (roster_body ~truncated:true ~total:5 [keeper_record "beta" "other"]) in
+  List.iter (fun (first, second, refresh) ->
+    let first, _ = receive m first in
+    let final, cmds = receive first second in
+    Alcotest.(check (option string)) "off-page member is never spliced into the roster" None (runtime_of "alpha" final);
+    Alcotest.(check int) "the page contains exactly the returned rows" 1 (List.length (Fleet_store.keepers_list final.fleet));
+    Alcotest.(check (option int)) "total belongs to the census" (Some 5) final.fleet.roster_total;
+    Alcotest.(check bool) "a newer row missing in an older page requires a fresh census" refresh
+      (roster_requests cmds <> []);
+    let settled, _ = receive final (page 5) in
+    let _, plans = notify ~at:(t 6) settled (`Keeper "beta") in
+    Alcotest.(check (list string)) "an incomplete page rereads the actual page"
+      [Cmd.get_request_path Cmd.Get_keepers_roster] (roster_requests plans))
+    [row 1, page 2, false; page 2, row 1, false; row 2, page 1, true; page 1, row 2, true]
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -271,6 +602,19 @@ let () =
             "start-up reads runtime/resolved on every workspace" `Quick
             test_start_up_reads_runtime_resolved_on_every_workspace;
         ] );
+      ( "Keeper row notifications",
+        [ Alcotest.test_case "read scope follows the notice and bootstrap" `Quick test_keeper_notice_reads_one_row;
+          Alcotest.test_case "crossed answers keep newer readable and unreadable rows" `Quick
+            test_older_roster_and_newer_named_answers;
+          Alcotest.test_case "rows stay with the workspace that supplied the roster" `Quick test_roster_owner_changes;
+          Alcotest.test_case "active turns follow the Observer ownership boundary" `Quick test_turns_stay_with_roster_owner;
+          Alcotest.test_case "turns start before the first Observer or roster reply" `Quick
+            test_turns_arrive_before_the_first_observer;
+          Alcotest.test_case "row extras and workspace Candle follow request order" `Quick test_named_row_updates_extras_and_supply;
+          Alcotest.test_case "older administrator answers cannot restore balances" `Quick test_gate_candle_projection_changes;
+          Alcotest.test_case "legacy full answers only retain supplied balances" `Quick test_unscoped_gate_uses_only_the_balances_it_supplies;
+          Alcotest.test_case "missing rows recover the fleet count" `Quick test_missing_members_wait_for_full;
+          Alcotest.test_case "only the full roster establishes page membership" `Quick test_full_roster_owns_the_displayed_page ] );
       ( "layer 2: model metrics and model_metrics",
         [
           Alcotest.test_case

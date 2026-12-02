@@ -579,6 +579,18 @@ type keeper_roster_extras = {
   roster_truncated : bool;
 }
 
+type keeper_row_extras = {
+  sandbox_profile : keeper_sandbox_profile option;
+  balance_milli : int option;
+  pulse : turn_pulse option;
+  diagnostics : keeper_diagnostics option;
+}
+
+type named_roster_row =
+  | Listed of keeper_summary * keeper_row_extras
+  | Unreadable of unreadable_keeper
+  | Not_listed
+
 type execution_keeper_enrichment = {
   keeper_name : string;
   sandbox_profile : keeper_sandbox_profile option;
@@ -1893,6 +1905,39 @@ let decode_keepers_roster_extras json =
       roster_total;
       roster_truncated;
     }
+
+let roster_observer_instance_id json =
+  let read = let* _, body = unwrap_v2_or_raw json in
+    optional_nonblank_string body "observer_instance_id" in
+  match read with Ok owner -> owner | Error _ -> None
+
+let decode_named_roster_row ~keeper ~observer_instance_id ~observed_at json =
+  let* _, body = unwrap_v2_or_raw json in
+  let* owner = required_nonblank_string body "observer_instance_id" in
+  let* name = required_nonblank_string body "name" in
+  let* items = required_list_field body "keepers" in
+  let* total = required_int_field body "total" in
+  let* truncated = required_bool_field body "truncated" in
+  if not (String.equal owner observer_instance_id) || not (String.equal name keeper) || truncated then
+    Error "Expected a complete roster result for the requested Keeper"
+  else
+    let* candle = decode_candle_observation_opt body in
+    let* row = match total, items with
+    | 0, [] -> Ok Not_listed
+    | 1, [item] ->
+        let* row = decode_roster_row ~observed_at item in
+        (match row with
+         | Roster_keeper k when String.equal k.name keeper ->
+             let* pulse = decode_turn_pulse item in
+             Ok (Listed (k, {
+               sandbox_profile = extract_sandbox_profile_opt item;
+               balance_milli = extract_candle_balance_opt item;
+               pulse; diagnostics = extract_keeper_diagnostics item;
+             }))
+         | Roster_unreadable u when String.equal u.name keeper -> Ok (Unreadable u)
+         | Roster_keeper _ | Roster_unreadable _ -> Error "Keeper row identity mismatch")
+    | _, _ -> Error "Expected one Keeper row or confirmed absence" in
+    Ok (row, candle)
 
 let decode_execution_keeper_enrichments json =
   let* _, body = unwrap_v2_or_raw json in

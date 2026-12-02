@@ -53,6 +53,12 @@ let sample_keeper ?(health = Wire_fleet.Keeper_healthy) name :
 
 let roster_of keepers : Wire_fleet.keepers_roster = { keepers; unreadable = [] }
 
+let roster_reply ?(started_at = t0) ?extras result =
+  Msg.Reply_keepers_roster { started_at; result = Result.map (fun roster -> roster, extras, Some "roster-owner") result }
+
+let turns_reply ?(started_at = t0) result =
+  Msg.Reply_keeper_turns { started_at; result = Result.map (fun rows -> rows, None) result }
+
 let sample_health ?(instance = "inst-2") () : Wire_common.server_health =
   {
     ok = true;
@@ -150,6 +156,7 @@ let has_get_health cmds =
               | Cmd.Get_auth_keeper_conversation _
               | Cmd.Get_dashboard_shell
               | Cmd.Get_keepers_roster
+              | Cmd.Get_keeper_row _
               | Cmd.Get_keeper_turns
               | Cmd.Get_keeper_turn_records _
               | Cmd.Get_chat_history _
@@ -353,7 +360,7 @@ let test_epoch_stale_reply_rejection () =
       (Msg.Http_reply
          {
            epoch = old_epoch;
-           reply = Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "stale-k" ]));
+           reply = roster_reply (Ok (roster_of [ sample_keeper "stale-k" ]));
          })
   in
   Alcotest.(check bool) "stale HTTP reply dropped" true
@@ -384,7 +391,7 @@ let test_epoch_stale_reply_rejection () =
       (Msg.Http_reply
          {
            epoch = new_epoch;
-           reply = Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "live-k" ]));
+           reply = roster_reply (Ok (roster_of [ sample_keeper "live-k" ]));
          })
   in
   Alcotest.(check bool) "current epoch reply applied" true
@@ -399,7 +406,7 @@ let test_three_channel_separation () =
          {
            epoch = m0.epoch;
            reply =
-             Msg.Reply_keepers_roster
+             roster_reply
                (Ok (roster_of [ sample_keeper ~health:Wire_fleet.Keeper_healthy "alpha" ]));
          })
   in
@@ -804,7 +811,7 @@ let test_compact_composer_and_drafts () =
       (Msg.Http_reply
          {
            epoch = m_nokeep2.epoch;
-           reply = Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "alpha" ]));
+           reply = roster_reply (Ok (roster_of [ sample_keeper "alpha" ]));
          })
   in
   Alcotest.(check string) "early draft migrated to alpha" "early"
@@ -1121,7 +1128,7 @@ let test_workspace_mismatch_recovery () =
           { status; body = Yojson.Safe.to_string refused_json; api_error = Some api_error }
       | Error detail -> Alcotest.fail detail
     in
-    let reply = Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Error refusal) } in
+    let reply = Msg.Http_reply { epoch = e1; reply = turns_reply (Error refusal) } in
     let refused, refused_cmds = Update.step ~now:t0 m0 reply in
     Alcotest.(check bool) "source refusal preserves the workspace epoch" true
       (Epoch.equal refused.epoch e1);
@@ -1161,7 +1168,7 @@ let test_workspace_mismatch_recovery () =
        Alcotest.fail "existing turns and their refusal must both survive");
     let recovered, _ =
       Update.step ~now:t1 retained
-        (Msg.Http_reply { epoch = e1; reply = Msg.Reply_keeper_turns (Ok []) })
+        (Msg.Http_reply { epoch = e1; reply = turns_reply (Ok []) })
     in
     Alcotest.(check bool) "a successful read replaces the refusal" true
       (match recovered.fleet.turns with
@@ -1206,7 +1213,7 @@ let test_workspace_mismatch_recovery () =
   let m2, cmds2 =
     Update.step ~now:t0 m1
       (Msg.Http_reply
-         { epoch = e1; reply = Msg.Reply_keepers_roster (Error mismatch) })
+         { epoch = e1; reply = roster_reply (Error mismatch) })
   in
   Alcotest.(check bool) "stale parallel 409 did not bump epoch" true
     (Epoch.equal m2.epoch e2);
@@ -1506,7 +1513,7 @@ let test_keymap_and_slash_commands () =
       (Msg.Http_reply
          {
            epoch = m_inc_closed.epoch;
-           reply = Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "alpha" ]));
+           reply = roster_reply (Ok (roster_of [ sample_keeper "alpha" ]));
          })
   in
   let m_k4, _ = Update.step ~now:t0 m_k (Msg.Key_event (char_key "4")) in
@@ -1675,7 +1682,7 @@ let test_cancelled_run_settles_without_an_error () =
       (Msg.Http_reply
          {
            epoch = m0.epoch;
-           reply = Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "alpha" ]));
+           reply = roster_reply (Ok (roster_of [ sample_keeper "alpha" ]));
          })
   in
   let m_hist, _ =
@@ -1901,7 +1908,7 @@ let test_verifier_regressions () =
       (Msg.Http_reply
          {
            epoch = m0.epoch;
-           reply = Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "alpha" ]));
+           reply = roster_reply (Ok (roster_of [ sample_keeper "alpha" ]));
          })
   in
   let m_hist, _ =
@@ -2620,7 +2627,7 @@ let test_round2_store_regressions () =
          {
            epoch = m_wall.epoch;
            reply =
-             Msg.Reply_keepers_roster
+             roster_reply
                (Ok (roster_of [ sample_keeper "alpha"; sample_keeper "beta" ]));
          })
   in
@@ -2913,7 +2920,7 @@ let test_round2_store_regressions () =
       (Msg.Http_reply
          {
            epoch = m_empty_kcfg.epoch;
-           reply = Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "alpha" ]));
+           reply = roster_reply (Ok (roster_of [ sample_keeper "alpha" ]));
          })
   in
   Alcotest.(check bool) "Reply_keepers_roster on Keepers+Keeper_config syncs target=alpha"
@@ -2968,7 +2975,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
   let m1, _ =
     Update.step ~now:t0 m0
       (Msg.Http_reply
-         { epoch = m0.epoch; reply = Msg.Reply_keepers_roster (Ok (roster_of [ k_masc ])) })
+         { epoch = m0.epoch; reply = roster_reply (Ok (roster_of [ k_masc ])) })
   in
   let extras : Wire_fleet.keeper_roster_extras =
     {
@@ -3026,14 +3033,14 @@ let test_v25_data_pipeline_and_settings_2pane () =
             } );
         ];
       diagnostics = [];
-      roster_total = None;
+      roster_total = Some 1;
       roster_truncated = false;
     }
   in
   let m2, _ =
     Update.step ~now:t0 m1
       (Msg.Http_reply
-         { epoch = m1.epoch; reply = Msg.Reply_keepers_roster_extras extras })
+         { epoch = m1.epoch; reply = roster_reply ~extras (Ok (roster_of [ k_masc ])) })
   in
   let ts : Wire_runtime.tool_series =
     {
@@ -3090,13 +3097,15 @@ let test_v25_data_pipeline_and_settings_2pane () =
         sb.fleet_metrics_24h.calls
   | None -> Alcotest.fail "expected fallback sandboxes snapshot");
   let stale = Model.mark_all_domains_stale m6 in
-  let ssh_extras =
-    { extras with sandbox_profiles = [ ("alpha-builder", Wire_fleet.Profile_remote_ssh) ] }
-  in
+  let ssh_extras : Wire_fleet.keeper_row_extras = {
+    sandbox_profile = Some Wire_fleet.Profile_remote_ssh; balance_milli = None;
+    pulse = None; diagnostics = None;
+  } in
   let rebuilt, _ =
     Update.step ~now:t1 stale
       (Msg.Http_reply
-         { epoch = stale.epoch; reply = Msg.Reply_keepers_roster_extras ssh_extras })
+         { epoch = stale.epoch; reply = Msg.Reply_keeper_row { keeper = k_masc.name; observer_instance_id = "roster-owner"; started_at = t1;
+             result = Ok (Wire_fleet.Listed (k_masc, ssh_extras), extras.candle_summary) } })
   in
   let check_fallback_activity (m : Model.t) expected_calls =
     let snapshot = Option.get (Observed.to_option m.infra.sandboxes) in
@@ -5462,7 +5471,7 @@ let test_nav_fix2_pulse_company_row_stepping () =
   let m1, _ =
     Update.step ~now:t0 m0
       (Msg.Http_reply
-         { epoch = m0.epoch; reply = Msg.Reply_keepers_roster (Ok (roster_of ks)) })
+         { epoch = m0.epoch; reply = roster_reply (Ok (roster_of ks)) })
   in
   (* Select 3rd keeper inside org-alpha, switch to Pulse, press Down -> must land on org-beta lead *)
   let m_pulse =
@@ -5559,7 +5568,7 @@ let test_nav_fix3_runtime_efficiency_company_grouped_display_order () =
   let m1, _ =
     Update.step ~now:t0 m0
       (Msg.Http_reply
-         { epoch = m0.epoch; reply = Msg.Reply_keepers_roster (Ok (roster_of ks)) })
+         { epoch = m0.epoch; reply = roster_reply (Ok (roster_of ks)) })
   in
   let m2, _ =
     Update.step ~now:t0 m1
@@ -7145,7 +7154,7 @@ let test_p1_pulse_collapsed_company_dive_and_scroll () =
   let m1, _ =
     Update.step ~now:t0 m0
       (Msg.Http_reply
-         { epoch = m0.epoch; reply = Msg.Reply_keepers_roster (Ok (roster_of ks)) })
+         { epoch = m0.epoch; reply = roster_reply (Ok (roster_of ks)) })
   in
   (* Collapse org-beta in Keepers, then navigate Pulse onto org-beta *)
   let m_col =
@@ -10658,7 +10667,7 @@ let test_roster_keeps_unreadable_keepers_apart () =
   let m1, _ =
     Update.step ~now:t0 m0
       (Msg.Http_reply
-         { epoch = m0.epoch; reply = Msg.Reply_keepers_roster (Ok roster) })
+         { epoch = m0.epoch; reply = roster_reply (Ok roster) })
   in
   Alcotest.(check (list string)) "readable rows become keepers" [ "alpha" ]
     (match Observed.to_option m1.fleet.keepers with
@@ -10675,7 +10684,7 @@ let test_roster_keeps_unreadable_keepers_apart () =
       (Msg.Http_reply
          {
            epoch = m1.epoch;
-           reply = Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "alpha" ]));
+           reply = roster_reply (Ok (roster_of [ sample_keeper "alpha" ]));
          })
   in
   Alcotest.(check int) "the next roster replaces the unreadable rows" 0
@@ -10688,7 +10697,7 @@ let test_context_tab_reads_turn_records_and_costs () =
       (Msg.Http_reply
          {
            epoch = m0.epoch;
-           reply = Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "alpha" ]));
+           reply = roster_reply (Ok (roster_of [ sample_keeper "alpha" ]));
          })
   in
   Alcotest.(check (option string)) "the drawer addresses the selected keeper"
@@ -10776,7 +10785,7 @@ let test_context_tab_reads_turn_records_and_costs () =
          {
            epoch = in_chat.epoch;
            reply =
-             Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "alpha" ]));
+             roster_reply (Ok (roster_of [ sample_keeper "alpha" ]));
          })
   in
   Alcotest.(check bool)
@@ -13555,7 +13564,7 @@ let test_cut_reply_reads_the_operation_journal () =
          {
            epoch = base.epoch;
            reply =
-             Msg.Reply_keepers_roster (Ok (roster_of [ sample_keeper "alpha" ]));
+             roster_reply (Ok (roster_of [ sample_keeper "alpha" ]));
          })
   in
   let split =
@@ -19843,7 +19852,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   in
   let reply_step model rows =
     Update.step ~now:t2 model
-      (Msg.Http_reply { epoch = model.epoch; reply = Msg.Reply_keeper_turns (Ok rows) })
+      (Msg.Http_reply { epoch = model.epoch; reply = turns_reply ~started_at:t2 (Ok rows) })
   in
   let reply model rows = fst (reply_step model rows) in
   let active model name = Fleet_store.active_turn_for ~keeper:name model.Model.fleet in
@@ -19984,7 +19993,7 @@ let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let fail model =
     Update.step ~now:t2 model
       (Msg.Http_reply { epoch = model.Model.epoch; reply =
-          Msg.Reply_keeper_turns (Error (Msg.Transport Health.Timeout)) })
+          turns_reply ~started_at:t2 (Error (Msg.Transport Health.Timeout)) })
   in
   let failed, _ = fail rereading in
   let retrying, retry_cmds = refresh failed in
@@ -20202,7 +20211,7 @@ let test_interrupt_reply_and_stream_completion_are_request_scoped () =
          {
            epoch = m_esc_int.epoch;
            reply =
-             Msg.Reply_keeper_turns
+             turns_reply ~started_at:t2
                (Ok
                   [
                     {
@@ -22238,7 +22247,7 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
       (Msg.Http_reply
          {
            epoch = m_keepers0.epoch;
-           reply = Msg.Reply_keepers_roster (Ok (roster_of [ k_paused; k_offline; k_live ]));
+           reply = roster_reply (Ok (roster_of [ k_paused; k_offline; k_live ]));
          })
   in
   (* [a] on paused keeper alpha emits Keeper_resume immediately *)
@@ -24455,7 +24464,7 @@ let test_keeper_lifecycle_controls_and_guards () =
            {
              epoch = base.epoch;
              reply =
-               Msg.Reply_keepers_roster
+               roster_reply
                  (Ok (roster_of [ k_paused; k_offline; k_live ]));
            })
     in
@@ -25276,7 +25285,7 @@ let test_keeper_lifecycle_controls_and_guards () =
            {
              epoch = base.epoch;
              reply =
-               Msg.Reply_keepers_roster
+               roster_reply
                  (Ok (roster_of [ k_acme_alpha; k_ops_beta; k_ops_gamma ]));
            })
     in
@@ -26306,7 +26315,7 @@ let test_slash_popup_navigation_stays_with_its_query () =
       (Update.step ~now:t0 model
          (Msg.Http_reply
             { epoch = model.epoch;
-              reply = Msg.Reply_keepers_roster (Ok (roster_of keepers)) }))
+              reply = roster_reply (Ok (roster_of keepers)) }))
   in
   let shifted = refresh_roster chosen [ sample_keeper "alpha-dev"; sample_keeper "beta" ] in
   let _, shifted_cmds = press shifted Keymap.Input.Enter in
@@ -34662,7 +34671,7 @@ let () =
                      {
                        epoch = base.epoch;
                        reply =
-                         Msg.Reply_keepers_roster
+                         roster_reply
                            (Ok (roster_of [ sample_keeper "alpha" ]));
                      })
               in

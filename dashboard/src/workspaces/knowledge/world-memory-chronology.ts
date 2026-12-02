@@ -243,6 +243,7 @@ export function WorldMemoryChronology({
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
   const filter = draft.window === window ? draft.filter : EMPTY_FILTER
   const events = chronology?.events ?? EMPTY_EVENTS
+  const hasMissingEvidence = (diff?.historyCoverage?.missingEvidenceCount ?? 0) > 0
   const choices = useMemo(() => {
     const categories = new Set<string>()
     const kinds = new Set<ChronicleKind>()
@@ -290,7 +291,9 @@ export function WorldMemoryChronology({
         <div>
           <h4 class="wc-title">기억의 연대기</h4>
           ${status === 'ready' && events.length > 0 && html`
-            <p class="wc-header-detail">최근 ${WINDOW_LABELS[window]}의 변경 기록 <strong>${NUMBER.format(events.length)}건</strong></p>
+            <p class="wc-header-detail">
+              최근 ${WINDOW_LABELS[window]}의 ${hasMissingEvidence ? '확인 가능한 변경 기록' : '변경 기록'} <strong>${NUMBER.format(events.length)}건</strong>
+            </p>
           `}
         </div>
         <${WorldMemoryPeriodPicker} window=${window} onWindowChange=${changeWindow} />
@@ -304,7 +307,9 @@ export function WorldMemoryChronology({
         <p class="wc-coverage" role="status">선택한 변경${selectedRecord.seq === null ? '' : ` (r${NUMBER.format(selectedRecord.seq)})`}이 현재 조회 결과에 없습니다.</p>
       `}
       ${status === 'ready' && (events.length === 0
-        ? html`<p class="wc-empty" role="status">이 기간에 기록된 변경이 없습니다.</p>`
+        ? html`<p class="wc-empty" role="status">${hasMissingEvidence
+          ? '이 기간에 기록된 변경의 원문 근거를 확인할 수 없습니다.'
+          : '이 기간에 기록된 변경이 없습니다.'}</p>`
         : html`
           <div class="wc-controls">
             <div class="wc-period wc-views" role="group" aria-label="연대기 보기">
@@ -354,7 +359,7 @@ export function WorldMemoryChronology({
             <p class="wc-coverage" role="status">이 조회 결과에 선택한 기억의 변경 기록이 없습니다.</p>
           `}
           ${view === 'list' && html`
-            ${days.length === 0 ? html`<p class="wc-empty">선택한 범위에 해당하는 기록이 없습니다.</p>` : html`
+            ${days.length === 0 ? html`<p class="wc-empty">선택한 범위에서 확인할 수 있는 변경 기록이 없습니다.</p>` : html`
               <div class="wc-days">
                 ${days.map(({ key, date, events: dayEvents }) => html`
                   <section class="wc-day" key=${key}>

@@ -76,6 +76,42 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await vi.waitFor(() => expect(chronology()?.textContent).toContain('이 기간에 기록된 변경이 없습니다'))
   })
 
+  it('reports recorded changes whose source evidence is unavailable', async () => {
+    const observed = {
+      seq: 53, fact_id: 'wf-53', recorded_at: '2026-11-30T07:00:00Z',
+      claim_text: 'Confirmed policy change',
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
+      if (url.pathname !== '/api/v1/memory/diff') return jsonResponse({ error: 'store unavailable' }, 503)
+      const period = url.searchParams.get('window')
+      return jsonResponse({
+        schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000,
+        data: {
+          range: { window: period },
+          history: { missing_evidence: 2 },
+          updated: period === '7d' ? [observed] : [],
+        },
+      })
+    }) as typeof fetch
+
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const chronology = () => container.querySelector('[data-testid="world-memory-chronology"]')
+
+    await vi.waitFor(() => {
+      expect(chronology()?.textContent).toContain('원문 근거가 없는 변경 2건')
+      expect(chronology()?.querySelector('.wc-empty')?.textContent).toContain('원문 근거를 확인할 수 없습니다')
+    })
+    expect(chronology()?.textContent).not.toContain('이 기간에 기록된 변경이 없습니다')
+
+    const week = [...chronology()!.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === '7일')
+    week!.click()
+    await vi.waitFor(() => expect(chronology()?.textContent).toContain(observed.claim_text))
+    expect(chronology()?.querySelector('.wc-header-detail')?.textContent).toContain('확인 가능한 변경 기록 1건')
+    expect(chronology()?.textContent).toContain('원문 근거가 없는 변경 2건')
+  })
+
   it('keeps the exact recorded revision when visiting the current map or narrowing the period', async () => {
     const older = {
       seq: 22, fact_id: 'wf-1', author_keeper: 'atlas', recorded_at: '2026-11-27T07:00:00Z',

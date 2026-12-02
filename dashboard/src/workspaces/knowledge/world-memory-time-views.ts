@@ -124,7 +124,7 @@ function ChangeList({ title, events, props }: {
   return html`
     <section class="wt-evidence" aria-label=${title}>
       <h6>${title} <span>${NUMBER.format(events.length)}건</span></h6>
-      ${events.length === 0 ? html`<p class="wt-hint">이 구간에 기록된 변경이 없습니다.</p>` : html`
+      ${events.length === 0 ? html`<p class="wt-hint">이 구간에서 확인할 수 있는 변경 기록이 없습니다.</p>` : html`
         <ul class="wt-changes" role="list">
           ${events.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE).map((event) => {
             const date = event.timestampSec === null ? null : new Date(event.timestampSec * 1000)
@@ -279,7 +279,7 @@ export function WorldMemoryKeeperLanes(props: TimeViewProps) {
           title=${`${keeperLabel(keeper.keeper)} 변경 기록`} events=${exactChanges} props=${props} />`}
       `}
       ${undated.length > 0 && html`<${ChangeList} title="시각 미상" events=${undated} props=${props} />`}
-      ${dated.length === 0 && undated.length === 0 && html`<p class="wt-hint">이 기간에 기록된 변경이 없습니다.</p>`}
+      ${dated.length === 0 && undated.length === 0 && html`<p class="wt-hint">이 보기에서 확인할 수 있는 변경 기록이 없습니다.</p>`}
     </figure>
   `
 }
@@ -450,7 +450,7 @@ export function WorldMemoryTimeSlices(props: TimeViewProps) {
         ${picked && html`<${ChangeList} key=${picked.start} title="선택한 단면의 변경" events=${picked.changes} props=${props} />`}
       `}
       ${undated.length > 0 && html`<${ChangeList} title="시각 미상" events=${undated} props=${props} />`}
-      ${dated.length === 0 && undated.length === 0 && html`<p class="wt-hint">이 기간에 기록된 변경이 없습니다.</p>`}
+      ${dated.length === 0 && undated.length === 0 && html`<p class="wt-hint">이 보기에서 확인할 수 있는 변경 기록이 없습니다.</p>`}
     </figure>
   `
 }

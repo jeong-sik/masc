@@ -828,11 +828,28 @@ val prepare_turn :
     measured wire bytes instead of tokens and dropped the oldest atoms with no
     copy kept. *)
 
+type arrived_stimuli_source =
+  | Arrived_stimuli_disabled
+      (** Do not read Keeper arrived stimuli. Used for program-owned turns such
+          as {!Keeper_request_source.Completion_review}, which run under a
+          disposable scratch root with no Keeper readership metadata or inbound
+          stimulus queue, and for prevalidation. *)
+  | Arrived_stimuli_from_workspace
+      (** Read pending queue rows through {!Keeper_arrived_stimuli_reader.read}
+          for [base_path] and [keeper_name] when [base_path] is present. *)
+  | Arrived_stimuli_reader of
+      (unit -> (Keeper_event_queue_state.pending_selection list, string) result)
+      (** Use an explicit reader instead of resolving [base_path]. *)
+
+val arrived_stimuli_of_input_source : Keeper_request_source.t -> arrived_stimuli_source
+(** Map {!Keeper_request_source.Completion_review} to
+    {!Arrived_stimuli_disabled} and {!Keeper_request_source.Keeper_history} to
+    {!Arrived_stimuli_from_workspace}. *)
+
 val dynamic_tools :
   result_scope:Eio.Switch.t option ->
   ?base_path:string ->
-  ?read_arrived:
-    (unit -> (Keeper_event_queue_state.pending_selection list, string) result) ->
+  arrived_stimuli:arrived_stimuli_source ->
   content_transport:Runtime_official_client_tool.content_transport ->
   accepts_image_input:bool ->
   tool_approval:Agent_core.Hooks.tool_approval_callback option ->
@@ -885,10 +902,18 @@ val dynamic_tools :
     [base_path] no producer or durable result is created. Prevalidation omits
     [base_path].
 
-    [read_arrived] reads the Keeper's pending queue rows; it defaults to
-    {!Keeper_arrived_stimuli_reader.read} of [base_path] and [keeper_name], the
-    reader the Agent Core post-tool round uses, so both previews withhold the
-    Board rows the Keeper cannot read now. Without either no rows are read. The
+    [arrived_stimuli] controls whether pending Keeper queue rows are projected
+    onto settled tool results. {!Arrived_stimuli_from_workspace} reads them
+    through {!Keeper_arrived_stimuli_reader.read} of [base_path] and
+    [keeper_name], the reader the Agent Core post-tool round uses, so both
+    previews withhold the Board rows the Keeper cannot read now.
+    {!Arrived_stimuli_disabled} omits arrived-row projection altogether so
+    program-owned {!Keeper_request_source.Completion_review} turns do not
+    resolve their disposable scratch root through {!Workspace.default_config}
+    or read nonexistent Keeper readership metadata. {!Arrived_stimuli_reader}
+    supplies a caller-owned reader directly. Required rather than optional so
+    every official-client lane chooses explicitly from its
+    {!Keeper_request_source.t}. The
     official client runs its own model loop and asks MASC for nothing between
     rounds, so the rows that reached the queue after this projection was built
     ({!Keeper_arrived_stimuli}) go out after the text of the next tool result,

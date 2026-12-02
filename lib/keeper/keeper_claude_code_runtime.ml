@@ -1374,6 +1374,7 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
     let* (host_dynamic_tools, _) =
       Host.dynamic_tools
         ~result_scope:None
+        ~arrived_stimuli:Host.Arrived_stimuli_disabled
         ~content_transport:Runtime_official_client_tool.Mcp
         ~accepts_image_input
         (* These lanes drive a provider CLI that has no place to show an
@@ -1464,6 +1465,7 @@ let run_without_lifecycle ~on_guidance_prepared ~input_source ~result_scope ~med
       Host.dynamic_tools
         ~result_scope:(Some result_scope)
         ~base_path
+        ~arrived_stimuli:(Host.arrived_stimuli_of_input_source input_source)
         ~content_transport:Runtime_official_client_tool.Mcp
         ~accepts_image_input
         (* These lanes drive a provider CLI that has no place to show an

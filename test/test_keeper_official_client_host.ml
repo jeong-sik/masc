@@ -136,6 +136,7 @@ let one_dynamic_tool
   let terminal_error = ref None in
   let projected =
     Host.dynamic_tools ~result_scope:None ?base_path
+        ~arrived_stimuli:Host.Arrived_stimuli_from_workspace
         ~accepts_image_input
         ~content_transport:Runtime_official_client_tool.Codex
       ~tool_approval

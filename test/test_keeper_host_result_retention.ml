@@ -22,7 +22,12 @@ let project_with_producer ?(result_scope=None) ?(hooks=Agent_core.Hooks.empty)
   let tool = Agent_core.Tool.create ~name:"CompleteEffect" ~description:"Complete an effect once"
       ~parameters:[{Agent_core.Types.name="input";description="original call data";
         param_type=String;required=false}] handler in
-  match Host.dynamic_tools ~result_scope ~base_path ?read_arrived
+  let arrived_stimuli =
+    match read_arrived with
+    | Some read -> Host.Arrived_stimuli_reader read
+    | None -> Host.Arrived_stimuli_from_workspace
+  in
+  match Host.dynamic_tools ~result_scope ~base_path ~arrived_stimuli
     ~content_transport:Runtime_official_client_tool.Mcp
     ~accepts_image_input:true ~tool_approval:None ~runtime_label:"host-result-fixture"
     ~keeper_name ~turn_count:7 ~tools:[tool] ~loading_plan
@@ -65,6 +70,7 @@ let test_screenshot_receipt_names_bytes_by_address () = with_workspace (fun base
             source=Llm_provider.Types.Base64 payload}];_meta=None}) in
   let terminal_error = ref None in
   let screenshot = match Host.dynamic_tools ~result_scope:None ~base_path
+      ~arrived_stimuli:Host.Arrived_stimuli_from_workspace
       ~content_transport:Runtime_official_client_tool.Mcp ~accepts_image_input:true
       ~tool_approval:None ~runtime_label:"host-result-fixture" ~keeper_name ~turn_count:7
       ~tools:[tool] ~loading_plan:Host.All_on_demand ~hooks:Agent_core.Hooks.empty

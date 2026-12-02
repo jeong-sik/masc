@@ -349,7 +349,7 @@ let principal_kind_rank = function Human -> 0 | Service -> 1
 let equal_principal_kind a b =
   Int.equal (principal_kind_rank a) (principal_kind_rank b)
 
-let equal_principal a b =
+let equal_principal (a : principal) (b : principal) =
   equal_principal_kind a.kind b.kind && String.equal a.id b.id
 
 let binding_kind_rank = function

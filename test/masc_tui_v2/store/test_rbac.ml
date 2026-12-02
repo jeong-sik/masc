@@ -245,7 +245,7 @@ let test_exhaustive_decision_matrix () =
   let probing_id =
     Rbac.Probing_identity { auth_methods = Rbac.default_auth_methods }
   in
-  let out_reason = Rbac.Signed_out (Some "cookie expired") in
+  let out_reason : Rbac.auth_gate_reason = Rbac.Signed_out (Some "cookie expired") in
   let signed_out =
     Rbac.Signed_out
       { auth_methods = Rbac.default_auth_methods; reason = out_reason }

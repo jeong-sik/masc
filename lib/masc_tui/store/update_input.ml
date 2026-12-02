@@ -217,7 +217,7 @@ let dispatch_settings_overlay_key ~now (m : Model.t)
             Some (Update_actions.execute_action ~now m Keymap.Quit_app)
         | Some _ | None ->
             let reason =
-              match Rbac.decide m.auth_session Rbac.Bridged_token_admin with
+              match Rbac.decide m.auth_session Rbac.Admin_only with
               | Rbac.Denied r -> r
               | Rbac.Allowed -> Rbac.Requires_admin
             in
@@ -962,7 +962,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
         else { m with account = Account_store.disarm_clear_token m.account }
       in
       let require_ma_own_provider f =
-        match Rbac.decide m.auth_session Rbac.Multi_account_own_provider with
+        match Rbac.decide m.auth_session Rbac.Manage_own_provider with
         | Rbac.Allowed -> f ()
         | Rbac.Denied reason ->
             ( Model.with_toast ~now ~level:Model.Toast_warning
@@ -992,7 +992,7 @@ let dispatch_account_overlay_key ~now (m : Model.t)
       | Keymap.Input.Char "f" when is_printable_key norm ->
           Some (Update_http.revert_runtime_token_to_default ~now m)
       | Keymap.Input.Char "p" when is_printable_key norm -> (
-          match Rbac.decide m.auth_session Rbac.Multi_account_own_keeper with
+          match Rbac.decide m.auth_session Rbac.Manage_own_keeper with
           | Rbac.Allowed ->
               let m_closed =
                 {
@@ -1565,7 +1565,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
         | Some (Nav.Skill_inspector ref_s) -> (
             match printable_char with
             | Some "R" -> (
-                match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+                match Rbac.decide m.auth_session Rbac.Admin_only with
                 | Rbac.Denied reason ->
                     (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
                 | Rbac.Allowed ->
@@ -1578,7 +1578,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                       { epoch = m.epoch; req = Cmd.Post_skills_refresh };
                   ] ))
             | Some "p" -> (
-                match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+                match Rbac.decide m.auth_session Rbac.Admin_only with
                 | Rbac.Denied reason ->
                     (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
                 | Rbac.Allowed ->
@@ -1642,7 +1642,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                   when Nav.equal_runtime_tab m.runtime.active_tab
                          Nav.Runtime_addons_browser -> (
                     if m.nav.pane_index = 1 then
-                      match Rbac.decide m.auth_session Rbac.Single_user_read with
+                      match Rbac.decide m.auth_session Rbac.Workspace_read with
                       | Rbac.Denied reason ->
                           ( Model.with_toast ~now ~level:Model.Toast_warning
                               (Rbac.deny_reason_say reason) m
@@ -1677,7 +1677,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                                 ] )
                           | Some _, None | None, (Some _ | None) -> (m, []))
                     else if not m.runtime.addon_catalog_mode then
-                      match Rbac.decide m.auth_session Rbac.Single_user_write with
+                      match Rbac.decide m.auth_session Rbac.Workspace_write with
                       | Rbac.Denied reason ->
                           ( Model.with_toast ~now ~level:Model.Toast_warning
                               (Rbac.deny_reason_say reason) m
@@ -1712,7 +1712,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                          Nav.Runtime_addons_browser
                        && (not m.runtime.addon_catalog_mode)
                        && m.nav.pane_index = 0 -> (
-                    match Rbac.decide m.auth_session Rbac.Single_user_read with
+                    match Rbac.decide m.auth_session Rbac.Workspace_read with
                     | Rbac.Denied reason ->
                         (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
                     | Rbac.Allowed ->
@@ -1739,7 +1739,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                   when Nav.equal_runtime_tab m.runtime.active_tab
                          Nav.Runtime_addons_browser
                        && m.nav.pane_index = 1 -> (
-                    match Rbac.decide m.auth_session Rbac.Single_user_read with
+                    match Rbac.decide m.auth_session Rbac.Workspace_read with
                     | Rbac.Denied reason ->
                         (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
                     | Rbac.Allowed ->
@@ -1773,7 +1773,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                        && Runtime_store.equal_tools_subview
                             m.runtime.tools_subview
                             Runtime_store.Tools_keeper_skills -> (
-                    match Rbac.decide m.auth_session Rbac.Single_user_token_admin_only with
+                    match Rbac.decide m.auth_session Rbac.Admin_only with
                     | Rbac.Denied reason ->
                         (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
                     | Rbac.Allowed ->
@@ -1849,7 +1849,7 @@ let dispatch_ma_personal_keepers_key ~now (m : Model.t)
     || Drafts.is_focused m.drafts
     || not (Nav.equal_workspace m.nav.workspace Nav.Keepers)
     || not (Model.is_personal_keepers_mode m)
-    || not (Rbac.is_allowed m.auth_session Rbac.Multi_account_own_keeper)
+    || not (Rbac.is_allowed m.auth_session Rbac.Manage_own_keeper)
   then None
   else
     let norm = Keymap.replay_ime_event raw_norm in
@@ -2503,7 +2503,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
     && (not m.nav.filter_focused)
     && Nav.equal_workspace m.nav.workspace Nav.Keepers
     && Model.is_personal_keepers_mode m
-    && Rbac.is_allowed m.auth_session Rbac.Multi_account_own_keeper
+    && Rbac.is_allowed m.auth_session Rbac.Manage_own_keeper
   in
   let is_pk_delete_confirm_key =
     on_pk_delete_surface && is_printable_key replayed_norm
@@ -3608,7 +3608,7 @@ let rec apply_key_event ~now (m : Model.t) (ev : Keymap.Input.key_event) =
                       && Nav.equal_workspace m.nav.workspace Nav.Keepers
                       && Model.is_personal_keepers_mode m
                       && Rbac.is_allowed m.auth_session
-                           Rbac.Multi_account_own_keeper
+                           Rbac.Manage_own_keeper
                     then dispatch_ma_personal_keepers_key ~now m norm
                     else if not (Drafts.is_focused m.drafts) then
                       (* Pillar 3: typing Korean while unfocused inside

@@ -11,7 +11,7 @@ let t0 = Clock.Mono.of_ns 10_000_000_000L
 
 let on_workspace ws =
   let m =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140 ~rows:40
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
       ()
   in
   { m with nav = { m.nav with workspace = ws } }

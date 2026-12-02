@@ -1017,16 +1017,17 @@ let uses_keeper_split ~width m =
 let fast_approval_entry_allowed (session : Rbac.auth_session)
     (e : Attention.entry) =
   match e.payload with
-  | Attention.Payload_tool_approval _ | Attention.Payload_ask _ ->
-      Rbac.is_allowed session Rbac.Single_user_role_admin
-  | Attention.Payload_gate _ | Attention.Payload_goal_confirmation _ ->
-      Rbac.is_allowed session Rbac.Single_user_token_admin_only
+  | Attention.Payload_tool_approval _
+  | Attention.Payload_ask _
+  | Attention.Payload_gate _
+  | Attention.Payload_goal_confirmation _ ->
+      Rbac.is_allowed session Rbac.Admin_only
 
 let fast_approval_strip_item m =
   if
     is_too_small_viewport m.viewport
     || equal_breakpoint m.breakpoint Micro
-    || not (Rbac.is_allowed m.auth_session Rbac.Single_user_role_admin)
+    || not (Rbac.is_allowed m.auth_session Rbac.Admin_only)
   then
     None
   else
@@ -5185,9 +5186,12 @@ let rest_live_view_observed_at m =
   | Nav.Infra | Nav.Work | Nav.Knowledge -> None
 
 let active_view_ssot_mode m =
+  let observer_allowed = Rbac.is_allowed m.auth_session Rbac.Observer_sse in
+  let workspace_stream_allowed =
+    Rbac.is_allowed m.auth_session Rbac.Workspace_read
+  in
   let snapshot_mode =
-    Rbac.is_authenticated m.auth_session
-    && not (Rbac.is_allowed m.auth_session Rbac.Single_user_read)
+    Rbac.is_authenticated m.auth_session && not workspace_stream_allowed
   in
   let blocked =
     m.freshness.server_offline
@@ -5210,36 +5214,50 @@ let active_view_ssot_mode m =
     | None ->
         false
   in
-  let has_view_stream =
+  let view_stream_access =
     match active_inspector m with
-    | Some _ -> false
+    | Some _ -> None
     | None -> (
         match m.nav.workspace with
         | Nav.Runtime -> (
             match m.runtime.active_tab with
-            | Nav.Runtime_efficiency_spend | Nav.Runtime_tools_usage -> true
+            | Nav.Runtime_efficiency_spend | Nav.Runtime_tools_usage ->
+                Some Rbac.Workspace_read
             | Nav.Runtime_quotas_credits
             | Nav.Runtime_failover_lanes
             | Nav.Runtime_fusion
             | Nav.Runtime_connectors
             | Nav.Runtime_addons_browser ->
-                false)
+                None)
         | Nav.Infra -> (
             match m.infra.active_tab with
-            | Nav.Infra_activity_logs -> true
+            | Nav.Infra_activity_logs -> Some Rbac.Admin_only
             | Nav.Infra_sandboxes | Nav.Infra_repos_changes | Nav.Infra_code ->
-                false)
-        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers -> false)
+                None)
+        | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers -> None)
   in
-  let planned_count = if blocked then 0 else if has_view_stream then 3 else 2 in
+  let view_stream_allowed =
+    Option.fold ~none:false ~some:(Rbac.is_allowed m.auth_session)
+      view_stream_access
+  in
+  let planned_count =
+    if blocked then 0
+    else
+      (if observer_allowed then 1 else 0)
+      + (if workspace_stream_allowed then 1 else 0)
+      + if view_stream_allowed then 1 else 0
+  in
   let live_count =
     if blocked then 0
     else
-      (if is_freshness_live m.freshness.observer then 1 else 0)
-      + (if is_freshness_live m.freshness.fleet then 1 else 0)
+      (if observer_allowed && is_freshness_live m.freshness.observer then 1
+       else 0)
+      + (if workspace_stream_allowed && is_freshness_live m.freshness.fleet then
+           1
+         else 0)
       +
       if
-        has_view_stream
+        view_stream_allowed
         && Option.fold ~none:false ~some:is_freshness_live m.freshness.view_stream
       then 1
       else 0
@@ -5627,13 +5645,17 @@ let active_view_ssot_mode m =
                       ];
                 }))
   in
-  if not snapshot_mode then base_mode
-  else
+  if snapshot_mode then
     match base_mode with
     | Live_sse _ ->
         Snapshot_only { observed_at = rest_live_view_observed_at m }
     | Synced_snapshot { observed_at; _ } -> Snapshot_only { observed_at }
     | Snapshot_only _ as mode -> mode
+  else if (not observer_allowed) && Rbac.is_authenticated m.auth_session then
+    match base_mode with
+    | Synced_snapshot { observed_at; _ } -> Snapshot_only { observed_at }
+    | (Live_sse _ | Snapshot_only _) as mode -> mode
+  else base_mode
 
 let trimmed_nonempty_opt = function
   | None -> None

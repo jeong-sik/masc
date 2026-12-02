@@ -1403,7 +1403,7 @@ let render_with_history_rows
                 (if
                    not
                      (Rbac.is_allowed model.auth_session
-                        Rbac.Single_user_token_admin_only)
+                        Rbac.Admin_only)
                  then None
                  else
                 Some
@@ -1538,7 +1538,7 @@ let render_with_history_rows
             (if
                not
                  (Rbac.is_allowed model.auth_session
-                    Rbac.Single_user_token_admin_only)
+                    Rbac.Admin_only)
              then None
              else
             Some

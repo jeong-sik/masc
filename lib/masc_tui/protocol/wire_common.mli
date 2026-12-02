@@ -142,7 +142,6 @@ type server_health = {
   binary_commit : string option;
   uptime_display : string option;
   uptime_sec : float option;
-  account_mode : Rbac.account_mode;
   auth_methods : Rbac.auth_methods;
   scope : health_scope;
   gc : server_gc_stats option;
@@ -151,9 +150,9 @@ type server_health = {
 
 val health_path : string
 val decode_server_health : Yojson.Safe.t -> (server_health, string) result
-(** Decode [GET /health] in single-user public/full form and multi-account
-    form ([account_mode = "Multi_account"]). Never fabricates missing workspace
-    paths or instance IDs. Rejects unknown or malformed [account_mode] and
+(** Decode [GET /health] in public or authenticated full form. Ignores absent
+    [account_mode] and accepts ["account_mode": "Multi_account"]. Never
+    fabricates missing workspace paths or instance IDs. Rejects malformed
     [auth_methods] payloads. *)
 
 (** {1 Multi-Account Identity Probe ([GET /api/v1/auth/whoami])} *)

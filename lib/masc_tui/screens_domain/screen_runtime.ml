@@ -1405,7 +1405,7 @@ let draw_credit_balances ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
   in
   let credit_hotkey =
     match Runtime_store.active_setup_login_id rt with
-    | Some _ when Rbac.is_allowed auth_session Rbac.Own_provider_manage ->
+    | Some _ when Rbac.is_allowed auth_session Rbac.Manage_own_provider ->
         Say.make ~ko:"[u] 미보고 · [e] 로그인 입력"
           ~en:"[u] Unreported · [e] Login Input"
     | Some _ | None ->
@@ -5093,7 +5093,7 @@ let render_tools_keeper_skills ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     )
   end;
   let skill_hotkey =
-    if Rbac.is_allowed model.auth_session Rbac.Single_user_token_admin_only then
+    if Rbac.is_allowed model.auth_session Rbac.Admin_only then
       Some
         (Say.resolve lang
            (Say.make
@@ -7845,7 +7845,7 @@ let render_inspector
           | None -> None
         in
         let tool_detail_hotkey =
-          if Rbac.is_allowed model.auth_session Rbac.Single_user_token_admin_only
+          if Rbac.is_allowed model.auth_session Rbac.Admin_only
           then
             Say.make
               ~ko:"[Space] 스키마/출력 접기 · [e] MCP 실행 · [Tab] 시계열 · [Esc] 뒤로"

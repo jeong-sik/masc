@@ -5513,13 +5513,11 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             }
         in
         let mode_str =
-          match Rbac.account_mode_of_session model.auth_session with
-          | Some Rbac.Single_user ->
-              Say.resolve lang (Say.make ~ko:"호스트 로컬" ~en:"host local")
-          | Some Rbac.Multi_account ->
-              Say.resolve lang (Say.make ~ko:"다중 계정" ~en:"multi-account")
-          | None ->
+          match model.auth_session with
+          | Rbac.Probing_health | Rbac.Probing_identity _ ->
               Say.resolve lang (Say.make ~ko:"확인 중" ~en:"probing")
+          | Rbac.Signed_in _ | Rbac.Signed_out _ | Rbac.Auth_unavailable _ ->
+              Say.resolve lang (Say.make ~ko:"다중 계정" ~en:"multi-account")
         in
         let scope_info =
           match model.server_identity.health with

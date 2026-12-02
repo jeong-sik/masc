@@ -253,7 +253,7 @@ let test_keymap_split_bindings_and_zero_collisions () =
 
 let test_effective_split_ratio_for_width_clamping () =
   let m0 =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:84 ~rows:26
+    Model.initial ~auth_session:Rbac.admin_session ~cols:84 ~rows:26
       ()
   in
   let m_max = Model.adjust_split_ratio ~delta:0.50 m0 in
@@ -309,7 +309,7 @@ let test_effective_split_ratio_for_width_clamping () =
 
 let test_split_resize_across_all_6_workspaces_and_verification_json () =
   let base =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:160 ~rows:44
+    Model.initial ~auth_session:Rbac.admin_session ~cols:160 ~rows:44
       ()
   in
   let base = { base with nav = { base.nav with sidebar_open = Some false } } in
@@ -562,7 +562,7 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
     }
   in
   let base =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:32
+    Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:32
       ()
   in
   let rt =
@@ -637,7 +637,7 @@ let test_tool_inspector_wrap_fold_and_unreadable_access () =
 
 let test_skill_and_exact_run_and_file_and_verification_inspectors () =
   let base =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:100 ~rows:30
+    Model.initial ~auth_session:Rbac.admin_session ~cols:100 ~rows:30
       ()
   in
   (* 1. Skill_inspector *)
@@ -869,7 +869,7 @@ let test_skill_and_exact_run_and_file_and_verification_inspectors () =
 
 let test_workspace_detail_wrap_and_fold () =
   let base =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:120 ~rows:32
+    Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:32
       ()
   in
   (* Knowledge > Artifacts JSON wrapping *)
@@ -1003,7 +1003,7 @@ let test_toast_never_overwrites_card_bottom_border_footer () =
   List.iter
     (fun (cols, rows) ->
       let m_plain =
-        Model.initial ~auth_session:Rbac.single_user_local_admin ~cols ~rows ()
+        Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ()
       in
       let m_toast =
         Model.with_toast ~now:t0 ~level:Model.Toast_info

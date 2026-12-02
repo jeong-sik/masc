@@ -196,7 +196,7 @@ let press m ev = step m (Msg.Key_event ev)
 (* The Keepers screen with one paused Keeper, where [W] resumes it. *)
 let keepers_screen () =
   let base =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140
       ~rows:40 ()
   in
   let base =
@@ -299,7 +299,7 @@ let test_a_key_the_app_reads_before_the_step_asks_the_same_question () =
 
 let open_modal () =
   let base =
-    Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140
+    Model.initial ~auth_session:Rbac.admin_session ~cols:140
       ~rows:40 ()
   in
   let m, _ = Update_nav.open_inline_modal base (Nav.Gate_reject "gate-1") in

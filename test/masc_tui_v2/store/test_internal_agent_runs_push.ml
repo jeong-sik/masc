@@ -46,7 +46,7 @@ let seeded (m : Model.t) =
 
 let initial () =
   seeded
-    (Model.initial ~auth_session:Rbac.single_user_local_admin ~cols:140
+    (Model.initial ~auth_session:Rbac.admin_session ~cols:140
        ~rows:40 ())
 
 let on_workspace workspace (m : Model.t) =

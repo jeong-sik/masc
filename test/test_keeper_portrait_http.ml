@@ -979,8 +979,11 @@ beanie = %d
     require_ok (Candle_ledger.update_error_to_string Fun.id)
       (Candle_ledger.update ~base_path (fun _ -> Ok (funding_rows at payment, ())));
     let starting = Keeper_portrait_look.equipment_of_name keeper in
-    let id = match starting.head with Keeper_portrait_look.Crown -> "beanie"
-      | Keeper_portrait_look.Bare_head | Keeper_portrait_look.Bow | Keeper_portrait_look.Beanie -> "crown" in
+    let id = match starting.head with
+      | Keeper_portrait_look.Crown -> "beanie"
+      | Keeper_portrait_look.Bare_head | Keeper_portrait_look.Bow
+      | Keeper_portrait_look.Beanie | Keeper_portrait_look.Beret
+      | Keeper_portrait_look.Sprout -> "crown" in
     let item = match Keeper_portrait_item.of_id id with Some item -> item | None -> fail "catalog item missing" in
     let expected = Keeper_portrait_item.preview item starting in
     let call ?(slot="head") item = Keeper_candle_tools.handle ~operation:Keeper_candle_tools.Equip

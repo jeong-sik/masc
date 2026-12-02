@@ -83,4 +83,8 @@ let equal (left : t) (right : t) =
   left == right || (Agent_core.Types.Message_value.equal left right && json_fields_equal left right)
 ;;
 
+let equal_for_replay (left : t) (right : t) =
+  left = right && json_fields_equal left right
+;;
+
 let hash = Agent_core.Types.Message_value.hash

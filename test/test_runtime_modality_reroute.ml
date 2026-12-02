@@ -598,20 +598,23 @@ let test_media_degrade_restores_canonical_replay_prefix () =
     check bool "current assistant suffix is preserved" true (List.nth restored 1 = assistant)
 
 let test_media_degrade_rejects_checkpoint_prefix_drift () =
-  let canonical_history = [ message_with_blocks [ Agent_core.Types.Text "canonical" ] ] in
-  let dispatch_history = [ message_with_blocks [ Agent_core.Types.Text "dispatch" ] ] in
-  let unrelated_checkpoint =
-    [ message_with_blocks [ Agent_core.Types.Text "unrelated" ] ]
-  in
-  match
-    Masc.Keeper_replay_prefix.restore_messages
-      (Masc.Keeper_replay_prefix.media_degraded
-         ~canonical_prefix:canonical_history
-         ~dispatch_prefix:dispatch_history)
-      unrelated_checkpoint
-  with
-  | Error _ -> ()
-  | Ok _ -> fail "expected dispatch-prefix drift to fail closed"
+  let module Replay = Masc.Keeper_replay_prefix in
+  let text body = message_with_blocks [ Agent_core.Types.Text body ] in
+  let dispatch value = { (text "dispatch") with metadata = [ "offset", `Float value ] } in
+  let admitted = dispatch 0.0 in
+  let canonical = text "canonical" in
+  let projection = Replay.media_degraded_with_current_input
+      ~canonical_prefix:[ canonical ] ~dispatch_prefix:[ admitted ]
+      ~canonical_input:canonical ~dispatch_input:admitted in
+  List.iter (fun differing ->
+    check bool "rejects a different checkpoint prefix" true
+      (Result.is_error (Replay.restore_messages projection [ differing; admitted ])))
+    [ text "unrelated"; dispatch (-0.0) ];
+  check bool "rejects a different projected current input" true
+    (Result.is_error (Replay.restore_messages projection [ admitted; dispatch (-0.0) ]));
+  let nan = dispatch Float.nan in
+  check bool "a NaN cannot match a checkpoint prefix" true
+    (Result.is_error (Replay.split ~prefix:[ nan ] [ nan ]))
 
 let test_media_degrade_preserves_already_canonical_checkpoint () =
   let canonical_history =

@@ -49,7 +49,7 @@ let rec split ~(prefix : Agent_core.Types.message list) messages =
   | [], suffix -> Ok suffix
   | _ :: _, [] -> Error Prefix_longer_than_messages
   | expected :: prefix_rest, actual :: message_rest ->
-    if expected = actual
+    if Keeper_message_wire_value.equal_for_replay expected actual
     then split ~prefix:prefix_rest message_rest
     else Error Prefix_message_mismatch
 ;;
@@ -62,7 +62,8 @@ let restore_messages projection checkpoint_messages =
       match current_input, suffix with
       | None, _ -> Ok suffix
       | Some { canonical_input; dispatch_input }, actual :: rest
-        when actual = canonical_input || actual = dispatch_input ->
+        when Keeper_message_wire_value.equal_for_replay actual canonical_input
+             || Keeper_message_wire_value.equal_for_replay actual dispatch_input ->
         Ok (canonical_input :: rest)
       | Some _, _ -> Error Projected_checkpoint_current_input_mismatch
     in

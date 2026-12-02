@@ -189,6 +189,7 @@ let mk_schedule ~id ~name ~keeper : Wire_work.schedule_row =
     payload_summary = Some ("Check health for " ^ name);
     last_wake_unix = Some 1700000000.0;
     last_disposition = Wire_work.Wake_succeeded;
+    observation = None;
   }
 
 let mk_post ~id ~title ~author ~signal : Wire_knowledge.board_post =

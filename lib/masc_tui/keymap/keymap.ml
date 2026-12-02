@@ -858,12 +858,12 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Cycle_time_window ~key_display:"w"
         ~hint_label:(Say.make ~ko:"기간 창" ~en:"Window")
-        ~help_desc:(Say.make ~ko:"기억 비교 창(24h|7d|30d) / 도구 호출 기간(24h|7d|14d)" ~en:"Memory diff window (24h|7d|30d) / Tools window (24h|7d|14d)")
+        ~help_desc:(Say.make ~ko:"일정 대상 Keeper 전환 / 기억 비교 창(24h|7d|30d) / 도구 호출 기간(24h|7d|14d)" ~en:"Scope Schedules to the selected Keeper / Memory diff window (24h|7d|30d) / Tools window (24h|7d|14d)")
         ~footer_priority:0 (bare_char 'w');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Cycle_view_mode ~key_display:"v"
         ~hint_label:(Say.make ~ko:"보기 전환" ~en:"View")
-        ~help_desc:(Say.make ~ko:"산출물·도구·컨텍스트·검증증거·기억·키퍼로그·코드 Git 하위뷰 / 기억 다이어그램 모드 전환" ~en:"Cycle sub-view (Artifacts/Tools/Context/Verification/Memory/Keeper Logs/Code Git) or Memory diagram mode")
+        ~help_desc:(Say.make ~ko:"예정 일정/원장 전환 / 산출물·도구·컨텍스트·검증증거·기억·키퍼로그·코드 Git 하위뷰 / 기억 다이어그램 모드 전환" ~en:"Switch Schedules between upcoming and ledger / Cycle sub-view (Artifacts/Tools/Context/Verification/Memory/Keeper Logs/Code Git) or Memory diagram mode")
         ~footer_priority:0 (bare_char 'v');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Context_primary_action ~key_display:"c"

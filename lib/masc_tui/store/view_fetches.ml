@@ -940,10 +940,15 @@ let fetches_for_workspace ~force (m : Model.t) =
                (needs_fetch ~force m.work.verifications)
                (verification_requests_read m.work)
       | Nav.Work_schedules ->
-          []
-          |> add_if
-               (needs_fetch ~force m.work.schedules)
-               (Cmd.Get_schedules { cursor = None })
+          if Model.is_zoomed_active m then
+            (match m.work.schedule_history with
+            | Some (query, _, view) when needs_fetch ~force view ->
+                [ Cmd.Get_schedule_history query ]
+            | Some _ | None -> [])
+          else
+            []
+            |> add_if (needs_fetch ~force m.work.schedule_page)
+                 (Cmd.Get_schedule_page m.work.schedule_query)
       | Nav.Work_inbox ->
           []
           |> add_if

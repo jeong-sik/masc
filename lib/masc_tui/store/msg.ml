@@ -331,6 +331,10 @@ type http_reply =
     }
   | Reply_schedules of
       (Wire_work.schedule_row list * string option, http_error) result
+  | Reply_schedule_page of
+      Wire_work.schedule_page_query * (Wire_work.schedule_page, http_error) result
+  | Reply_schedule_history of
+      Wire_work.schedule_history_query * (Wire_work.schedule_history, http_error) result
   | Reply_asks of (Wire_work.ask_row list, http_error) result
   | Reply_tool_approvals of
       (Wire_work.held_tool_approval list, http_error) result

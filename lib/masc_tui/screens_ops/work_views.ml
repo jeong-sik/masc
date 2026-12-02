@@ -3148,29 +3148,76 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         | [ t; b ] -> (t, b)
         | _ -> (rect, Rect.empty)
     in
-    let has_more_scheds =
-      match Observed.to_option model.work.schedules with
-      | Some (_, Some _) -> true
-      | Some (_, None) | None -> false
+    let say = Ops_common.say model in
+    let scope =
+      Option.value model.work.schedule_query.keeper
+        ~default:(say ~ko:"모든 대상" ~en:"All targets")
+    in
+    let view =
+      if model.work.schedule_query.active_only then say ~ko:"예정 일정" ~en:"Upcoming schedules"
+      else say ~ko:"예약 원장" ~en:"Schedule ledger"
+    in
+    let subtitle =
+      match Observed.to_option model.work.schedule_page with
+      | None -> None
+      | Some page ->
+          let count = Option.fold ~none:"—" ~some:string_of_int in
+          let finished, failed =
+            List.fold_left
+              (fun (finished, failed) (row : Wire_work.schedule_row) ->
+                let reaction =
+                  Option.bind row.observation (fun observation ->
+                    Option.bind observation.last_run (fun run -> run.reaction))
+                in
+                match reaction with
+                | Some r when r.stage = Wire_work.Reaction_finished || r.stage = Wire_work.Reaction_acked ->
+                    if r.outcome = Some Wire_work.Turn_completed then finished + 1, failed
+                    else if r.outcome = Some Wire_work.Turn_failed then finished, failed + 1
+                    else finished, failed
+                | Some _ | None -> finished, failed)
+              (0, 0) page.rows
+          in
+          Some
+            (Printf.sprintf "%s %s · %s %s/%s · %s %d/%d"
+               (say ~ko:"활성" ~en:"Active") (count page.active)
+               (say ~ko:"전달 성공/실패" ~en:"Dispatch OK/failed")
+               (count page.delivered) (count page.dispatch_failed)
+               (say ~ko:"이 쪽 최근 턴 완료/실패" ~en:"Latest turns on this page completed/failed")
+               finished failed)
+    in
+    let freshness_badge =
+      if Observed.is_stale model.work.schedule_page then
+        Some { Card.glyph = None;
+               text = say ~ko:"마지막 확인" ~en:"Last observed";
+               tone = Some Theme.Status_attention }
+      else None
+    in
+    let title =
+      match Observed.to_option model.work.schedule_page with
+      | Some { total = Some total; _ } ->
+          Printf.sprintf "%s · %s (%d)" view scope total
+      | Some { total = None; _ } | None -> view ^ " · " ^ scope
+    in
+    let schedule_badge status =
+      let glyph, tone, label = Ops_common.schedule_status_badge status in
+      let label =
+        match status with
+        | Wire_work.Sched_succeeded -> Say.make ~ko:"전달 성공" ~en:"Dispatch accepted"
+        | Wire_work.Sched_failed -> Say.make ~ko:"전달 실패" ~en:"Dispatch failed"
+        | Wire_work.Sched_running -> Say.make ~ko:"전달 중" ~en:"Dispatch running"
+        | Wire_work.Sched_scheduled | Wire_work.Sched_due
+        | Wire_work.Sched_cancelled | Wire_work.Sched_expired -> label
+      in
+      glyph, tone, label
     in
     let s_spec : Card.spec =
       {
-        (Card.default_spec
-           ~title:
-             (Printf.sprintf "%s (%d%s)"
-                (Ops_common.say model ~ko:"예약 일정 · 최근 기상 판정"
-                   ~en:"Schedules & Last Wake Disposition")
-                n_scheds
-                (if has_more_scheds then "+" else "")))
-        with
-        subtitle =
-          (if has_more_scheds then
-             Some (Ops_common.say model ~ko:"+더 있음" ~en:"+more")
-           else None);
-        hotkey =
-          Some
-            (Ops_common.say model ~ko:"[n] 일정 추가 · [/] 필터"
-               ~en:"[n] New Schedule · [/] Filter");
+        (Card.default_spec ~title) with
+        badge = freshness_badge;
+        subtitle;
+        hotkey = Some
+          (say ~ko:"[v] 예정/원장 · [w] Keeper · [/] 검색 · [PgUp/Dn] 페이지"
+             ~en:"[v] Upcoming/Ledger · [w] Keeper · [/] Search · [PgUp/Dn] Page");
         focused = Model.pane_focused model 0;
       }
     in
@@ -3178,7 +3225,7 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     if not (Rect.is_empty s_inner) then begin
       if filtered_scheds = [] then
         Ops_common.draw_observed_empty grid ~rect:s_inner ~theme
-          ~lang:model.lang model.work.schedules
+          ~lang:model.lang model.work.schedule_page
           ~empty_msg:
             (Say.make ~ko:"예약된 일정이 없습니다 · [n] 키로 새 일정 추가"
                ~en:"No scheduled automations · Press [n] to create one")
@@ -3205,11 +3252,11 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             };
             {
               id = "due";
-              header = Say.make ~ko:"예정" ~en:"Next Due";
-              priority = 1;
-              min_width = 9;
-              max_width = Some 13;
-              weight = 1;
+              header = Say.make ~ko:"예정 시각" ~en:"Due time";
+              priority = 0;
+              min_width = 16;
+              max_width = Some 26;
+              weight = 3;
               align = Table.Left;
             };
             {
@@ -3223,7 +3270,7 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             };
             {
               id = "wake";
-              header = Say.make ~ko:"최근 기상 결과" ~en:"Last Wake Disposition";
+              header = Say.make ~ko:"최근 회차" ~en:"Latest run";
               priority = 1;
               min_width = 14;
               max_width = Some 26;
@@ -3241,60 +3288,22 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             };
           ]
         in
-        let now_unix = model.freshness.last_wall_unix in
         let rows =
           List.map
             (fun (sc : Wire_work.schedule_row) ->
-              let sg, stok, slbl = Ops_common.schedule_status_badge sc.status in
+              let sg, stok, slbl = schedule_badge sc.status in
               let target =
                 match sc.payload_keeper_name, sc.payload_target with
-                | Some k, _ -> k
-                | None, Some t -> t
+                | Some keeper, _ -> keeper
+                | None, Some target -> target
                 | None, None -> sc.source
               in
-              let is_terminal =
-                match sc.status with
-                | Wire_work.Sched_succeeded | Wire_work.Sched_cancelled
-                | Wire_work.Sched_expired ->
-                    true
-                | Wire_work.Sched_scheduled | Wire_work.Sched_due
-                | Wire_work.Sched_running | Wire_work.Sched_failed ->
-                    false
+              let due =
+                Option.value sc.next_due_at_unix ~default:sc.due_at_unix
+                |> Schedule_view_model.time ~tz_offset_sec:model.tz_offset_sec
               in
-              let due_cell =
-                if is_terminal && Option.is_none sc.next_due_at_unix then
-                  Table.text_cell ~fg:(Color.of_rgb theme.text_muted)
-                    (Glyph.to_utf8 Glyph.Missing_absent)
-                else
-                  let due_ts =
-                    Option.value sc.next_due_at_unix ~default:sc.due_at_unix
-                  in
-                  let due_txt =
-                    Ops_common.format_due_delta ~now_unix due_ts ~lang:model.lang
-                  in
-                  if
-                    match sc.status with
-                    | Wire_work.Sched_due -> true
-                    | Wire_work.Sched_scheduled ->
-                        now_unix > 0.0 && due_ts < now_unix
-                    | Wire_work.Sched_running | Wire_work.Sched_succeeded
-                    | Wire_work.Sched_failed | Wire_work.Sched_cancelled
-                    | Wire_work.Sched_expired ->
-                        false
-                  then
-                    Table.Badge
-                      {
-                        glyph = Some Glyph.Warning_triangle;
-                        text = due_txt;
-                        tone = Theme.Status_attention;
-                      }
-                  else
-                    Table.text_cell ~fg:(Color.of_rgb theme.text_secondary) due_txt
-              in
-              let wake_txt, wake_tok =
-                Ops_common.wake_disposition_text ~lang:model.lang
-                  sc.last_disposition
-              in
+              let due_cell = Table.text_cell ~fg:(Color.of_rgb theme.text_primary) due in
+              let wake_txt, wake_tok = Schedule_view_model.last_run_label ~lang:model.lang sc in
               let summary =
                 match sc.payload_summary with
                 | Some s -> s
@@ -3331,11 +3340,11 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
              ~col_gap:(Layout.table_col_gap bp) ~columns:cols rows)
     end;
     if not (Rect.is_empty detail_rect) then begin
-      let sel_sched = Option.bind sched_sel_opt (List.nth_opt filtered_scheds) in
+      let sel_sched = Work_store.schedule_detail_row ~history:(Model.is_zoomed_active model) model.work in
       let d_badge =
         match sel_sched with
         | Some sc ->
-            let g, tok, lbl = Ops_common.schedule_status_badge sc.status in
+            let g, tok, lbl = schedule_badge sc.status in
             Some
               {
                 Card.glyph = Some g;
@@ -3347,127 +3356,45 @@ let render_schedules ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
       let d_spec : Card.spec =
         {
           (Card.default_spec
-             ~title:(Ops_common.say model ~ko:"일정 상세" ~en:"Schedule Detail"))
+             ~title:
+               (if Model.is_zoomed_active model then say ~ko:"회차 원장" ~en:"Run ledger"
+                else say ~ko:"일정 상세" ~en:"Schedule detail"))
           with
           badge = d_badge;
-          hotkey = Some (Ops_common.say model ~ko:"[↑↓] 스크롤" ~en:"[↑↓] Scroll");
-          focused = Model.detail_pane_focused ~detail_index:1 model;
+          hotkey = Some
+            (if Model.is_zoomed_active model then say ~ko:"[Esc] 일정 목록" ~en:"[Esc] Schedules"
+             else say ~ko:"[Enter] 회차 원장 · [n] 새 일정" ~en:"[Enter] Run ledger · [n] New");
+          focused = Model.pane_focused model 1;
         }
       in
       let d_inner = Card.draw ~cache grid ~rect:detail_rect ~theme d_spec in
-      if not (Rect.is_empty d_inner) then
-        let pad_x = Ops_common.pad_x_for ~model d_inner in
-        let content = Card.pad_inner ~pad_x d_inner in
-        let card_bg = Color.of_rgb theme.surface_1 in
+      if not (Rect.is_empty d_inner) then (
+        let content = Card.pad_inner ~pad_x:(Ops_common.pad_x_for ~model d_inner) d_inner in
+        let bg = Color.of_rgb theme.surface_1 in
         match sel_sched with
         | None ->
-            Ops_common.draw_observed_empty grid ~rect:d_inner ~theme
-              ~lang:model.lang model.work.schedules
+            Ops_common.draw_observed_empty grid ~rect:content ~theme
+              ~lang:model.lang model.work.schedule_page
               ~empty_msg:
-                (Say.make ~ko:"일정을 선택하거나 [n]으로 새 일정을 만드세요"
-                   ~en:"Select a schedule or press [n] to create one")
-        | Some sc ->
-            let y = ref d_inner.y in
-            let bot = Rect.bottom d_inner in
-            if d_inner.h >= 6 then begin
-              Card.draw_section_band ~pad_x grid
-                ~rect:(Rect.make ~x:d_inner.x ~y:!y ~w:d_inner.w ~h:2)
-                ~theme ~left_title:sc.schedule_id
-                ~right_meta:sc.recurrence_summary
-                ~subtitle:
-                  (match sc.payload_keeper_name with
-                  | Some k -> "@" ^ k ^ " · " ^ sc.source
-                  | None -> sc.source)
-                ();
-              y := !y + 2 + (if d_inner.h >= 10 then 1 else 0)
-            end;
-            let sg, stok, slbl = Ops_common.schedule_status_badge sc.status in
-            if !y < bot then begin
-              Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg:card_bg
-                ~label_w:12
-                ~key:(Ops_common.say model ~ko:"일정 상태" ~en:"Schedule")
-                ~value:(Glyph.to_utf8 sg ^ " " ^ Say.resolve model.lang slbl)
-                ~val_fg:(Theme.status_color theme stok) ();
-              incr y
-            end;
-            let wake_txt, wake_tok =
-              Ops_common.wake_disposition_text ~lang:model.lang
-                sc.last_disposition
+                (Say.make ~ko:"일정을 선택하거나 [n]으로 추가" ~en:"Select a schedule or press [n] to create one")
+        | Some row ->
+            let lines =
+              Schedule_view_model.lines ~lang:model.lang ~tz_offset_sec:model.tz_offset_sec
+                ~width:content.w ~show_history:(Model.is_zoomed_active model) row model.work
             in
-            if !y < bot then begin
-              Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg:card_bg
-                ~label_w:12
-                ~key:(Ops_common.say model ~ko:"최근 기상" ~en:"Last Wake")
-                ~value:wake_txt ~val_fg:(Theme.status_color theme wake_tok) ();
-              incr y
-            end;
-            if !y < bot then begin
-              let is_terminal =
-                match sc.status with
-                | Wire_work.Sched_succeeded | Wire_work.Sched_cancelled
-                | Wire_work.Sched_expired ->
-                    true
-                | Wire_work.Sched_scheduled | Wire_work.Sched_due
-                | Wire_work.Sched_running | Wire_work.Sched_failed ->
-                    false
+            let offset = min model.work.detail_scroll_offset (max 0 (List.length lines - content.h)) in
+            List.drop offset lines
+            |> List.take content.h
+            |> List.iteri (fun index (tone, text) ->
+              let style =
+                match tone with
+                | Schedule_view_model.Normal -> Style.make ~fg:(Color.of_rgb theme.text_primary) ~bg ()
+                | Schedule_view_model.Muted -> Typography.whisper ~bg theme
+                | Schedule_view_model.Heading -> Typography.anchor ~bg theme
+                | Schedule_view_model.Failure -> Typography.status ~bg theme Theme.Status_critical
               in
-              let due_str =
-                if is_terminal && Option.is_none sc.next_due_at_unix then
-                  Ops_common.format_age
-                    ~now_unix:model.freshness.last_wall_unix sc.due_at_unix
-                    ~lang:model.lang
-                else
-                  let due_ts =
-                    Option.value sc.next_due_at_unix ~default:sc.due_at_unix
-                  in
-                  Ops_common.format_due_delta
-                    ~now_unix:model.freshness.last_wall_unix due_ts
-                    ~lang:model.lang
-              in
-              Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg:card_bg
-                ~label_w:12
-                ~key:(Ops_common.say model ~ko:"예정 시각" ~en:"Due At")
-                ~value:due_str
-                ~val_fg:theme.text_muted ~val_attrs:Attr.italic ();
-              incr y
-            end;
-            (match sc.last_wake_unix with
-            | Some ts when !y < bot ->
-                Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme
-                  ~bg:card_bg ~label_w:12
-                  ~key:(Ops_common.say model ~ko:"기상 시각" ~en:"Woke At")
-                  ~value:
-                    (Ops_common.format_age
-                       ~now_unix:model.freshness.last_wall_unix ts
-                       ~lang:model.lang)
-                  ~val_fg:theme.text_muted ~val_attrs:Attr.italic ();
-                incr y
-            | Some _ | None -> ());
-            if !y < bot then begin
-              let summary_txt =
-                match sc.payload_summary with
-                | Some s when not (String.equal (String.trim s) "") -> s
-                | Some _ | None -> Glyph.to_utf8 Glyph.Missing_absent
-              in
-              if bot - !y >= 3 then begin
-                Card.draw_hairline ~pad_x:0 ~bg:card_bg
-                  ~label:(Ops_common.say model ~ko:"출력 요약" ~en:"Summary")
-                  grid ~rect:content ~y:!y ~theme;
-                incr y;
-                let md_rect =
-                  Rect.make ~x:content.x ~y:!y ~w:content.w
-                    ~h:(Int.max 0 (bot - !y))
-                in
-                ignore
-                  (Markdown.draw grid ~rect:md_rect ~theme ~osc8:true
-                     ~scroll:model.work.detail_scroll_offset summary_txt)
-              end
-              else
-                Ops_common.draw_kv_row grid ~rect:content ~y:!y ~theme ~bg:card_bg
-                  ~label_w:12
-                  ~key:(Ops_common.say model ~ko:"출력 요약" ~en:"Summary")
-                  ~value:summary_txt ()
-            end
+              ignore (Ops_common.put_line ~clip:content grid ~x:content.x ~y:(content.y + index)
+                         ~max_w:content.w ~style text)))
     end
 
 (* --- Sub-Tab 3: Inbox (Rapid-Fire Triage + Clean Empty 24h Audit & Policy) --- *)

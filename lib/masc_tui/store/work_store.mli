@@ -178,6 +178,25 @@ val apply_candle_ledger :
 val effective_task_counts : t -> Wire_work.task_backlog_counts option
 (** Aggregate task status counts from [backlog_counts] or decoded [tasks]. *)
 
+type verification_evidence_row =
+  | Required_artifact of string
+  | Submitted_reference of string
+  | Submission_issue of Wire_work.submission_gap
+  | Projection_issue of string
+
+val verification_evidence_rows : Wire_work.verification_request -> verification_evidence_row list
+(** Requirements and submitted references are display values. Neither contains
+    a per-artifact verification decision. *)
+
+val submission_gap_text : lang:Say.lang -> Wire_work.submission_gap -> string
+
+val verification_diff_text : lang:Say.lang -> Wire_work.verification_request -> string * string
+(** Expected and observed text shared by the inspector and its scroll model. *)
+
+val count_verification_outcomes : Wire_work.verification_request list -> int * int * int
+(** Counts passed, rejected and pending observations. A finished attempt without
+    a decision contributes to none of the three counts. *)
+
 val verification_pass_summary : t -> int * int * int
 (** [(passed_count, rejected_count, awaiting_count)] from loaded verifications. *)
 
@@ -291,7 +310,8 @@ val move_goal_dive_verif :
   goal_id:string -> ?viewport_rows:int -> delta:int -> t -> t
 
 val verification_for_task :
-  task_id:string -> t -> Wire_work.verification_request option
+  task:Wire_work.task -> t -> Wire_work.verification_request option
+(** A pending Task refers to exactly one submission. Older rows are retained as history. *)
 val reset_task_dive_scroll : t -> t
 val scroll_task_dive_desc : max_scroll:int -> delta:int -> t -> t
 val scroll_task_dive_verif : max_scroll:int -> delta:int -> t -> t

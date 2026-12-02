@@ -568,6 +568,52 @@ let test_wire_fleet () =
   Alcotest.(check (option string)) "page next_cursor" (Some "cur-99") page.next_cursor
 
 (* 3. Wire_work: Goal phase, Task strict priority, Verification, Schedules, Asks, Approvals, 15 Candle events *)
+let test_verification_outcome_and_evidence () =
+  let open Wire_work in
+  let request state fields =
+    let observation =
+      match state with
+      | None -> []
+      | Some state ->
+          [ "review_observation",
+            `Assoc ["state", `String state; "actor", `String "reviewer"; "detail", `String ""] ]
+    in
+    expect_ok "verification observation"
+      (decode_verification_request
+         (`Assoc (["request_id", `String "v"; "task_id", `String "t";
+                   "task_title", `String "Change tempo"; "submitted_by", `String "composer"]
+                  @ observation @ fields)))
+  in
+  let aggregate = "evidence_projection_error", `String "required artifacts unreadable" in
+  let empty = "submitted_evidence", `List [] in
+  let known = request (Some "approved") [empty; "submitted_evidence_error", `Null; aggregate] in
+  Alcotest.(check bool) "other field failed, submission still known empty" true
+    (known.submitted_evidence = Submitted []);
+  Alcotest.(check bool) "approval survives the evidence warning" true
+    (verification_outcome known = Verification_passed);
+  let legacy = request (Some "running") [empty; aggregate] in
+  Alcotest.(check bool) "aggregate-only empty list has unknown evidence" true
+    (legacy.submitted_evidence = Submission_gap (Submission_unavailable "required artifacts unreadable"));
+  Alcotest.(check bool) "a running review remains pending" true
+    (verification_outcome legacy = Verification_pending);
+  let rejected = request (Some "rejected") ["submitted_evidence_error", `String "cannot read"] in
+  Alcotest.(check bool) "explicit rejection and unreadable evidence coexist" true
+    (verification_outcome rejected = Verification_rejected
+     && rejected.submitted_evidence = Submission_gap (Submission_unavailable "cannot read"));
+  let unreported = request None [] in
+  Alcotest.(check bool) "omitted submission is not empty" true
+    (unreported.submitted_evidence = Submission_gap Submission_unreported);
+  let mixed = request (Some "approved") ["submitted_evidence", `List [`String "a"; `Int 1]] in
+  Alcotest.(check bool) "malformed list leaves the decision intact" true
+    (match mixed.submitted_evidence with
+     | Submission_gap (Submission_unavailable _) -> verification_outcome mixed = Verification_passed
+     | Submitted _ | Submission_gap Submission_unreported -> false);
+  List.iter (fun state ->
+    Alcotest.(check bool) state true
+      (verification_outcome (request (Some state) [aggregate]) = Verification_without_verdict))
+    ["failed"; "commit_failed"; "execution_repair_required"; "unavailable"; "not_reviewed";
+     "cancelled"; "superseded"]
+
 let test_wire_work () =
   let valid_goal =
     parse_json
@@ -9816,6 +9862,8 @@ let () =
           Alcotest.test_case "wire_chat_journal refusals" `Quick
             test_wire_chat_journal_refusals;
           Alcotest.test_case "wire_work" `Quick test_wire_work;
+          Alcotest.test_case "verification outcomes and evidence reads" `Quick
+            test_verification_outcome_and_evidence;
           Alcotest.test_case "wire_knowledge" `Quick test_wire_knowledge;
           Alcotest.test_case "wiki lint embed kinds and tally" `Quick
             test_wiki_lint_embed_kinds_and_tally;

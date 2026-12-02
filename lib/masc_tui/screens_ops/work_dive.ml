@@ -26,7 +26,7 @@ let json_of_verification (v : Wire_work.verification_request) : Yojson.Safe.t =
       ("submitted_by", `String v.submitted_by);
       ("completion_contract", `List (List.map (fun s -> `String s) v.completion_contract));
       ("required_artifacts", `List (List.map (fun s -> `String s) v.required_artifacts));
-      ("submitted_evidence", `List (List.map (fun s -> `String s) v.submitted_evidence));
+      ("submitted_evidence", Wire_work.submitted_evidence_json v.submitted_evidence);
       ("evidence_projection_error", opt_s v.evidence_projection_error);
       ("review_observation", obs_json);
     ]

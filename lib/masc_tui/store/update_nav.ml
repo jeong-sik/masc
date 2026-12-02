@@ -5039,7 +5039,7 @@ let enter_plan (m : Model.t) : enter_plan =
                       in
                       if on_verif_pane then
                         match
-                          Work_store.verification_for_task ~task_id:tk.id m.work
+                          Work_store.verification_for_task ~task:tk m.work
                         with
                         | Some v ->
                             Enter_open_inspector
@@ -13027,7 +13027,7 @@ let task_dive_scroll_bounds (m : Model.t) (tk : Wire_work.task) : int * int =
     let body_bot = bot - action_h in
     (* stepper + assignee + started_at + goal_link = 4 rows *)
     y := min body_bot (!y + 4);
-    let v_opt = Work_store.verification_for_task ~task_id:tk.id m.work in
+    let v_opt = Work_store.verification_for_task ~task:tk m.work in
     let rest_h = max 0 (body_bot - !y) in
     let empty_v_notice_h =
       match v_opt with
@@ -15091,7 +15091,7 @@ let apply_move (m : Model.t) dir =
                                 let has_verif =
                                   Option.is_some
                                     (Work_store.verification_for_task
-                                       ~task_id:tk.id m.work)
+                                       ~task:tk m.work)
                                 in
                                 let two_main =
                                   Model.task_dive_has_two_main_panes m tk.id

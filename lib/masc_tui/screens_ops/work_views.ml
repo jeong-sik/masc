@@ -158,54 +158,7 @@ let draw_goal_pipeline_stepper grid ~(rect : Rect.t) ~(theme : Theme.t)
 
 let build_rejection_diff_rows ~(model : Model.t)
     (v : Wire_work.verification_request) =
-  let expected_lines =
-    let c =
-      List.map
-        (fun s ->
-          Ops_common.say model ~ko:("계약: " ^ s) ~en:("Contract: " ^ s))
-        v.completion_contract
-    in
-    let a =
-      List.map
-        (fun s ->
-          Ops_common.say model ~ko:("필수 산출물: " ^ s) ~en:("Required: " ^ s))
-        v.required_artifacts
-    in
-    c @ a
-  in
-  let observed_lines =
-    let ev =
-      if v.submitted_evidence = [] then
-        [ Ops_common.say model ~ko:"제출된 증거: 없음" ~en:"Submitted evidence: none" ]
-      else
-        List.map
-          (fun s ->
-            Ops_common.say model ~ko:("증거: " ^ s) ~en:("Evidence: " ^ s))
-          v.submitted_evidence
-    in
-    let err =
-      match v.evidence_projection_error with
-      | Some e ->
-          [
-            Ops_common.say model ~ko:("증거 투영 오류: " ^ e)
-              ~en:("Evidence gap: " ^ e);
-          ]
-      | None -> []
-    in
-    let critique =
-      match v.review_observation with
-      | Some obs when not (String.equal (String.trim obs.detail) "") ->
-          [
-            Printf.sprintf "%s (%s): %s"
-              (Ops_common.say model ~ko:"검증자 판정" ~en:"Verifier")
-              obs.actor obs.detail;
-          ]
-      | Some _ | None -> []
-    in
-    ev @ err @ critique
-  in
-  let before = String.concat "\n" expected_lines in
-  let after = String.concat "\n" observed_lines in
+  let before, after = Work_store.verification_diff_text ~lang:model.lang v in
   Diff.rows ~before ~after |> Diff.number ~old_start:1 ~new_start:(Some 1)
 
 let json_of_goal (g : Wire_work.goal) : Yojson.Safe.t =
@@ -337,51 +290,12 @@ let render_opt_in_json_tree grid ~(rect : Rect.t) ~(theme : Theme.t)
          ~scroll:model.nav.json_scroll_offset lines)
   end
 
-let evidence_matches_required ~required ev =
-  let req = String.lowercase_ascii (String.trim required) in
-  let hay = String.lowercase_ascii (String.trim ev) in
-  let rlen = String.length req and hlen = String.length hay in
-  if rlen = 0 || rlen > hlen then false
-  else if String.equal hay req then true
-  else
-    let is_left_boundary = function
-      | '/' | ':' | ' ' | '\t' | '(' | '[' | '=' -> true
-      | _ -> false
-    in
-    let is_right_boundary = function
-      | '/' | ':' | ' ' | '\t' | ')' | ']' | ',' | ';' | '(' -> true
-      | _ -> false
-    in
-    let rec scan i =
-      if i + rlen > hlen then false
-      else
-        let left_ok = i = 0 || is_left_boundary hay.[i - 1] in
-        let right_ok = i + rlen = hlen || is_right_boundary hay.[i + rlen] in
-        if left_ok && right_ok && String.equal (String.sub hay i rlen) req then
-          true
-        else scan (i + 1)
-    in
-    scan 0
-
 let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
     ~(theme : Theme.t) ~(model : Model.t) (v : Wire_work.verification_request) =
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_1 in
-    let rows_acc = ref [] in
-    List.iter
-      (fun req ->
-        let present =
-          List.exists (evidence_matches_required ~required:req)
-            v.submitted_evidence
-        in
-        rows_acc := `Req (req, present) :: !rows_acc)
-      v.required_artifacts;
-    List.iter (fun ev -> rows_acc := `Ev ev :: !rows_acc) v.submitted_evidence;
-    (match v.evidence_projection_error with
-    | Some err -> rows_acc := `Err err :: !rows_acc
-    | None -> ());
-    let rows = List.rev !rows_acc in
+    let rows = Work_store.verification_evidence_rows v in
     let vis_h = Int.max 1 rect.h in
     let max_skip = Int.max 0 (List.length rows - vis_h) in
     let skip = Int.min max_skip (Int.max 0 scroll) in
@@ -389,19 +303,12 @@ let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
     let bot = Rect.bottom rect in
     List.iter
       (function
-        | `Req (req, present) ->
+        | Work_store.Required_artifact req ->
             if !y < bot then begin
-              let g, tok =
-                if present then (Glyph.Check_mark, Theme.Status_ok)
-                else (Glyph.Live_failing, Theme.Status_critical)
-              in
-              let st_g = Typography.status ~bg ~bold:true theme tok in
-              let st_txt =
-                if present then Typography.primary ~bg theme
-                else Typography.status ~bg theme Theme.Status_critical
-              in
+              let st_g = Typography.anchor ~bg theme in
+              let st_txt = Typography.primary ~bg theme in
               let tag =
-                Printf.sprintf "%s %s: " (Glyph.to_utf8 g)
+                Printf.sprintf "%s %s: " (Glyph.to_utf8 Glyph.Separator_dot)
                   (Ops_common.say model ~ko:"필수" ~en:"Required")
               in
               let adv =
@@ -414,17 +321,17 @@ let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
                    ~style:st_txt req);
               incr y
             end
-        | `Ev ev ->
+        | Work_store.Submitted_reference ev ->
             if !y < bot then begin
               let tag =
                 Printf.sprintf "%s %s: "
-                  (Glyph.to_utf8 Glyph.Check_mark)
+                  (Glyph.to_utf8 Glyph.Separator_dot)
                   (Ops_common.say model ~ko:"증거" ~en:"Evidence")
               in
               let adv =
                 Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y
                   ~max_w:rect.w
-                  ~style:(Typography.status ~bg ~bold:true theme Theme.Status_ok)
+                  ~style:(Typography.status ~bg ~bold:true theme Theme.Status_active)
                   tag
               in
               ignore
@@ -434,7 +341,14 @@ let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
                    ev);
               incr y
             end
-        | `Err err ->
+        | Work_store.Submission_issue gap ->
+            let msg = Work_store.submission_gap_text ~lang:model.lang gap in
+            if !y < bot then begin
+              ignore (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y
+                ~max_w:rect.w ~style:(Typography.status ~bg theme Theme.Status_attention) msg);
+              incr y
+            end
+        | Work_store.Projection_issue err ->
             if !y < bot then begin
               Card.draw_left_rail ~bg ~tone:Theme.Status_critical grid
                 ~x:rect.x ~y:!y ~h:1 ~theme;
@@ -565,36 +479,6 @@ let criterion_badge_text ~lang = function
             (Say.make ~ko:("심사 불가: " ^ reason) ~en:("Unavailable: " ^ reason))
       , Theme.Status_attention )
 
-let is_rejected_verification (v : Wire_work.verification_request) =
-  Option.is_some v.evidence_projection_error
-  ||
-  match v.review_observation with
-  | Some
-      {
-        state =
-          ( Wire_work.Review_rejected
-          | Wire_work.Review_failed
-          | Wire_work.Review_commit_failed
-          | Wire_work.Review_execution_repair_required );
-        _;
-      } ->
-      true
-  | Some
-      {
-        state =
-          ( Wire_work.Review_unobserved
-          | Wire_work.Review_running
-          | Wire_work.Review_approved
-          | Wire_work.Review_unavailable
-          | Wire_work.Review_not_reviewed
-          | Wire_work.Review_execution_pending
-          | Wire_work.Review_cancelled
-          | Wire_work.Review_superseded );
-        _;
-      }
-  | None ->
-      false
-
 (* --- Sub-Tab 1: Pipeline (Adaptive Goals + Linked Tasks & Verifications + Rich Goal Inspector) --- *)
 
 let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
@@ -617,37 +501,8 @@ let render_linked_tasks_card ?precomputed_linked ?precomputed_verifs grid
         model.work.planning
     in
     let verification_notice = verification_notice model in
-    let passed_v, failed_v =
-      List.fold_left
-        (fun (p, f) (v : Wire_work.verification_request) ->
-          match v.review_observation with
-          | Some { state = Wire_work.Review_approved; _ } -> (p + 1, f)
-          | Some
-              {
-                state =
-                  ( Wire_work.Review_rejected
-                  | Wire_work.Review_failed
-                  | Wire_work.Review_commit_failed
-                  | Wire_work.Review_execution_repair_required );
-                _;
-              } ->
-              (p, f + 1)
-          | Some
-              {
-                state =
-                  ( Wire_work.Review_unobserved
-                  | Wire_work.Review_running
-                  | Wire_work.Review_unavailable
-                  | Wire_work.Review_not_reviewed
-                  | Wire_work.Review_execution_pending
-                  | Wire_work.Review_cancelled
-                  | Wire_work.Review_superseded );
-                _;
-              }
-          | None ->
-              if Option.is_some v.evidence_projection_error then (p, f + 1)
-              else (p, f))
-        (0, 0) related_verifs
+    let passed_v, failed_v, _ =
+      Work_store.count_verification_outcomes related_verifs
     in
     let badge =
       if Option.is_some task_notice then None
@@ -1954,7 +1809,9 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             let linked = sel_linked in
             let related_verifs = sel_related_verifs in
             let rejected_verif =
-              List.find_opt is_rejected_verification related_verifs
+              List.find_opt
+                (fun v -> Wire_work.verification_outcome v = Verification_rejected)
+                related_verifs
             in
             let crit_txt, crit_tok =
               criterion_badge_text ~lang:model.lang g.criterion_verdict
@@ -2155,21 +2012,31 @@ let render_pipeline ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
                 | v :: _ when ev_h >= 2 && !y < body_bot ->
                     Card.draw_hairline ~pad_x:0 ~bg
                       ~label:
-                        (Ops_common.say model ~ko:"수용 증거"
-                           ~en:"Acceptance Evidence")
+                        (Ops_common.say model ~ko:"제출 증거"
+                           ~en:"Submitted Evidence")
                       grid ~rect:content ~y:!y ~theme;
                     incr y;
+                    let lines, tone, glyph =
+                      match v.submitted_evidence with
+                      | Wire_work.Submitted [] ->
+                          ([Ops_common.say model ~ko:"제출된 증거 없음" ~en:"No evidence submitted"],
+                           Theme.Status_historical, Glyph.Missing_unreported)
+                      | Submitted lines -> (lines, Theme.Status_active, Glyph.Separator_dot)
+                      | Submission_gap gap ->
+                          ([Work_store.submission_gap_text ~lang:model.lang gap],
+                           Theme.Status_attention, Glyph.Missing_unreported)
+                    in
                     List.iter
                       (fun ev ->
                         if !y < body_bot then begin
                           ignore
                             (Ops_common.put_line ~clip:content grid ~x:content.x
                                ~y:!y ~max_w:content.w
-                               ~style:(Typography.status ~bg theme Theme.Status_ok)
-                               (Glyph.to_utf8 Glyph.Check_mark ^ " " ^ ev));
+                               ~style:(Typography.status ~bg theme tone)
+                               (Glyph.to_utf8 glyph ^ " " ^ ev));
                           incr y
                         end)
-                      (List.take (Int.max 0 (body_bot - !y)) v.submitted_evidence)
+                      (List.take (Int.max 0 (body_bot - !y)) lines)
                 | _ -> ()));
             (* 8. Pinned Keycap Action Bar *)
             if action_h >= 1 then begin
@@ -2378,7 +2245,7 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
               ~value:gl_s ~val_fg:gl_fg ();
             incr y
           end;
-          let v_opt = Work_store.verification_for_task ~task_id:tk.id model.work in
+          let v_opt = Work_store.verification_for_task ~task:tk model.work in
           let has_two_panes =
             Option.is_some tk.description && Option.is_some v_opt
           in
@@ -2936,22 +2803,33 @@ let render_tasks ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               | Wire_work.Done _
               | Wire_work.Cancelled _ ->
                   ());
-              let matching_v =
-                List.find_opt
-                  (fun (v : Wire_work.verification_request) ->
-                    String.equal v.task_id tk.id)
-                  (Work_store.verifications_list model.work)
+              let matching_v = Work_store.verification_for_task ~task:tk model.work in
+              let missing_notice =
+                match verification_notice model, matching_v with
+                | None, None ->
+                    (match tk.status with
+                    | Wire_work.AwaitingVerification { verification_id; _ } ->
+                        Some (Say.make ~ko:("검증 요청 미보고 · " ^ verification_id)
+                                ~en:("Verification request not reported · " ^ verification_id))
+                    | Wire_work.Todo | Wire_work.Claimed _ | Wire_work.InProgress _
+                    | Wire_work.Done _ | Wire_work.Cancelled _ -> None)
+                | notice, _ -> notice
               in
-              (match (matching_v, verification_notice model) with
+              (match (matching_v, missing_notice) with
               | Some v, notice_opt when !y < bot ->
-                  let ev_str =
-                    if v.submitted_evidence = [] then
-                      Ops_common.say model ~ko:"증거 없음" ~en:"no evidence"
-                    else String.concat ", " v.submitted_evidence
+                  let ev_str, ev_color =
+                    match v.submitted_evidence with
+                    | Wire_work.Submitted [] ->
+                        (Ops_common.say model ~ko:"제출된 증거 없음" ~en:"No evidence submitted",
+                         theme.status_active)
+                    | Submitted lines -> (String.concat ", " lines, theme.status_active)
+                    | Submission_gap gap ->
+                        (Work_store.submission_gap_text ~lang:model.lang gap,
+                         theme.status_attention)
                   in
                   let value, color =
                     match notice_opt with
-                    | None -> (ev_str, theme.status_active)
+                    | None -> (ev_str, ev_color)
                     | Some notice ->
                         ( Say.resolve model.lang notice ^ Typography.sep_dot ^ ev_str
                         , theme.status_attention )

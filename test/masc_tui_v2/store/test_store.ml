@@ -3816,7 +3816,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       created_at_unix = None;
       completion_contract = [];
       required_artifacts = [];
-      submitted_evidence = [];
+      submitted_evidence = Wire_work.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }
@@ -6022,7 +6022,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           created_at_unix = None;
           completion_contract = [];
           required_artifacts = [];
-          submitted_evidence = [];
+          submitted_evidence = Wire_work.Submitted [];
           evidence_projection_error = None;
           review_observation = None;
         })
@@ -15826,7 +15826,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       created_at_unix = Some 1700000000.0;
       completion_contract = [];
       required_artifacts = [];
-      submitted_evidence = [];
+      submitted_evidence = Wire_work.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }
@@ -17770,7 +17770,7 @@ let test_ux_sweep_12_fixes () =
       created_at_unix = Some 1000.0;
       completion_contract = [ "check-1" ];
       required_artifacts = [ "art-1" ];
-      submitted_evidence = [ "ev-1" ];
+      submitted_evidence = Wire_work.Submitted [ "ev-1" ];
       evidence_projection_error = None;
       review_observation = obs;
     }
@@ -18506,7 +18506,19 @@ let test_ux_sweep_12_fixes () =
   let many_reqs = List.init 30 (fun i -> Printf.sprintf "required-artifact-%02d" i) in
   let v1_big = { v1 with required_artifacts = many_reqs } in
   let tk_nodesc : Wire_work.task =
-    { tk1 with id = "tk-nodesc"; description = None }
+    {
+      tk1 with
+      id = "tk-nodesc";
+      description = None;
+      status =
+        Wire_work.AwaitingVerification
+          {
+            assignee = "alpha";
+            started_at = "2026-01-01T00:00:00Z";
+            submitted_at = "2026-01-01T01:00:00Z";
+            verification_id = "ver-nodesc";
+          };
+    }
   in
   let v_nodesc = { v1_big with request_id = "ver-nodesc"; task_id = "tk-nodesc" } in
   let m_td_big =
@@ -34302,7 +34314,7 @@ let () =
                   created_at_unix = Some 1700000000.0;
                   completion_contract = [];
                   required_artifacts = [];
-                  submitted_evidence = [];
+                  submitted_evidence = Wire_work.Submitted [];
                   evidence_projection_error = None;
                   review_observation = None;
                 }

@@ -1,52 +1,11 @@
-open Masc_tui_core
 open Masc_tui_protocol
 
-let rejection_diff_row_count ~lang (v : Wire_work.verification_request) =
-  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
-  let expected_lines =
-    let c =
-      List.map (fun s -> say ~ko:("계약: " ^ s) ~en:("Contract: " ^ s))
-        v.completion_contract
-    in
-    let a =
-      List.map (fun s -> say ~ko:("필수 산출물: " ^ s) ~en:("Required: " ^ s))
-        v.required_artifacts
-    in
-    c @ a
-  in
-  let observed_lines =
-    let ev =
-      if v.submitted_evidence = [] then
-        [ say ~ko:"제출된 증거: 없음" ~en:"Submitted evidence: none" ]
-      else
-        List.map (fun s -> say ~ko:("증거: " ^ s) ~en:("Evidence: " ^ s))
-          v.submitted_evidence
-    in
-    let err =
-      match v.evidence_projection_error with
-      | Some e -> [ say ~ko:("증거 투영 오류: " ^ e) ~en:("Evidence gap: " ^ e) ]
-      | None -> []
-    in
-    let critique =
-      match v.review_observation with
-      | Some obs when not (String.equal (String.trim obs.detail) "") ->
-          [
-            Printf.sprintf "%s (%s): %s"
-              (say ~ko:"검증자 판정" ~en:"Verifier")
-              obs.actor obs.detail;
-          ]
-      | Some _ | None -> []
-    in
-    ev @ err @ critique
-  in
-  let before = String.concat "\n" expected_lines in
-  let after = String.concat "\n" observed_lines in
+let rejection_diff_row_count ~lang v =
+  let before, after = Work_store.verification_diff_text ~lang v in
   List.length (Masc_tui_ui.Diff.rows ~before ~after)
 
-let evidence_checklist_row_count (v : Wire_work.verification_request) =
-  List.length v.required_artifacts
-  + List.length v.submitted_evidence
-  + if Option.is_some v.evidence_projection_error then 1 else 0
+let evidence_checklist_row_count v =
+  List.length (Work_store.verification_evidence_rows v)
 
 let json_of_goal_store (g : Wire_work.goal) : Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in
@@ -157,7 +116,7 @@ let json_of_verification_store (v : Wire_work.verification_request) :
       ( "required_artifacts"
       , `List (List.map (fun s -> `String s) v.required_artifacts) );
       ( "submitted_evidence"
-      , `List (List.map (fun s -> `String s) v.submitted_evidence) );
+      , Wire_work.submitted_evidence_json v.submitted_evidence );
       ("evidence_projection_error", opt_s v.evidence_projection_error);
       ("review_observation", obs_json);
     ]

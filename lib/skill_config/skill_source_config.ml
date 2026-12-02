@@ -18,8 +18,13 @@ type source =
   ; access : access
   }
 
+type available_list =
+  | Names
+  | Names_and_descriptions
+
 type t =
   { resource_read_max_bytes : resource_read_max_bytes option
+  ; available_list : available_list
   ; sources : source list
   }
 
@@ -56,6 +61,8 @@ type diagnostic =
   | Toml_syntax of string
   | Missing_resource_read_policy
   | Unexpected_skill_field of string
+  | Invalid_available_list_type of value_kind
+  | Unsupported_available_list of string
   | Invalid_sources_type of value_kind
   | Invalid_source_entry_type of
       { index : int
@@ -130,6 +137,11 @@ let anchor_to_string = function
 let access_to_string = function
   | Read_only -> "read-only"
   | Read_write -> "read-write"
+;;
+
+let available_list_to_string = function
+  | Names -> "names"
+  | Names_and_descriptions -> "names-and-descriptions"
 ;;
 
 let value_kind = function
@@ -210,6 +222,16 @@ let diagnostic_to_string = function
     "[skills] must be configured before package Skill resources are exported"
   | Unexpected_skill_field field ->
     Printf.sprintf "skills has unexpected field %S" field
+  | Invalid_available_list_type actual ->
+    Printf.sprintf
+      "skills.available-list must be a string, got %s"
+      (value_kind_to_string actual)
+  | Unsupported_available_list value ->
+    Printf.sprintf
+      "skills.available-list is unsupported: %S (use %S or %S)"
+      value
+      (available_list_to_string Names)
+      (available_list_to_string Names_and_descriptions)
   | Invalid_sources_type actual ->
     Printf.sprintf
       "skills.sources must be an array of tables, got %s"
@@ -399,6 +421,25 @@ let parse_entry ~index = function
 
 let resource_read_max_bytes_key = top_level_namespace ^ ".resource-read-max-bytes"
 let sources_key = top_level_namespace ^ ".sources"
+let available_list_key = top_level_namespace ^ ".available-list"
+
+(* The one place the default lives: a [[skills]] table without the key lists
+   names only. *)
+let available_list_of_doc doc =
+  match List.assoc_opt available_list_key doc with
+  | None -> Ok Names
+  | Some (Keeper_toml_loader.Toml_string "names") -> Ok Names
+  | Some (Keeper_toml_loader.Toml_string "names-and-descriptions") ->
+    Ok Names_and_descriptions
+  | Some (Keeper_toml_loader.Toml_string value) ->
+    Error (Unsupported_available_list value)
+  | Some
+      (( Keeper_toml_loader.Toml_int _ | Toml_float _ | Toml_bool _
+       | Toml_string_array _ | Toml_array _ | Toml_table _ | Toml_inline_table _
+       | Toml_table_array _ | Toml_offset_datetime _ | Toml_local_datetime _
+       | Toml_local_date _ | Toml_local_time _ ) as value) ->
+    Error (Invalid_available_list_type (value_kind value))
+;;
 
 (* Deprecated for one version (task-1779 B): the bound is fixed, so a key
    left in an installed runtime.toml is ignored with a notice instead of
@@ -443,6 +484,7 @@ let parse_doc doc =
   let namespace_prefix = top_level_namespace ^ "." in
   let known_fields =
     [ resource_read_max_bytes_key
+    ; available_list_key
     ; sources_key
     ]
   in
@@ -466,6 +508,11 @@ let parse_doc doc =
       doc
   in
   let resource_read_max_bytes, notices = resource_read_max_bytes ~configured doc in
+  let available_list, available_list_diagnostics =
+    match available_list_of_doc doc with
+    | Ok available_list -> available_list, []
+    | Error diagnostic -> Names, [ diagnostic ]
+  in
   let entries, source_container_diagnostics =
     match source_entries doc with
     | Ok entries -> entries, []
@@ -487,6 +534,7 @@ let parse_doc doc =
   let entry_diagnostics = List.rev entry_diagnostics_rev in
   let diagnostics =
     unexpected
+    @ available_list_diagnostics
     @ source_container_diagnostics
     @ entry_diagnostics
     @ duplicate_diagnostics indexed_sources
@@ -495,6 +543,7 @@ let parse_doc doc =
   then
     Ok
       ( { resource_read_max_bytes
+        ; available_list
         ; sources = List.map snd indexed_sources
         }
       , notices )
@@ -534,6 +583,7 @@ let to_yojson config =
       , match config.resource_read_max_bytes with
         | Some value -> `Int (resource_read_max_bytes_to_int value)
         | None -> `Null )
+    ; "available_list", `String (available_list_to_string config.available_list)
     ; ( "sources"
       , `List
           (List.map

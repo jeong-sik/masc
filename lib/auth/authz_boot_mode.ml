@@ -153,9 +153,10 @@ let judge input =
   let by_table =
     match config, readable_log input.log_mode high_water with
     | Error unknown, Ok (No_event | Made_multi _ | Off_matched _) -> Error (unknown, [])
-    | Error (Account_mode_unreadable _ as unreadable), Error by_log ->
-      Error (by_log, [ unreadable ])
-    | Error unknown, Error by_log -> Error (unknown, [ by_log ])
+    | Error config_refusal, Error by_log ->
+      (match input.requested with
+       | Config_unreadable _ -> Error (by_log, [ config_refusal ])
+       | Not_set | Requested _ | Unknown_value _ -> Error (config_refusal, [ by_log ]))
     | Ok (Asks_single_user | Asks_multi_account), Error by_log -> Error (by_log, [])
     | Ok Asks_single_user, Ok log -> single_user_row log
     | Ok Asks_multi_account, Ok log -> multi_account_row log

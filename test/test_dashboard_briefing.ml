@@ -948,7 +948,7 @@ let test_enrich_leaves_a_declaration_row_without_runtime_fields () =
         Yojson.Safe.Util.(enriched |> member "declaration_only" |> to_bool))
 
 (* 2026-09-23 live: every keeper brief on /api/v1/dashboard/briefing had
-   [health = null], so a keeper in the Failing phase sat mid-list. The rows
+   [health = null], so a failing keeper sat mid-list. The rows
    above build their fixture with a [diagnostic] the operator snapshot never
    wrote. This case goes through the real producer: stored metadata, a
    registry phase, and the briefing render. *)
@@ -1030,14 +1030,6 @@ let test_briefing_ranks_a_failing_keeper_first () =
            ; "current_task_id", `String "task-1845"
            ]);
       Lib.Keeper_registry.increment_turn_failures ~base_path:config.base_path "k-failing";
-      (match
-         Lib.Keeper_registry.dispatch_event
-           ~base_path:config.base_path
-           "k-failing"
-           (Keeper_state_machine.Turn_failed { consecutive = 1 })
-       with
-       | Ok _ -> ()
-       | Error _ -> fail "the turn failure was not accepted");
       Dashboard_cache.invalidate_all ();
       Operator_control.invalidate_snapshot_cache ();
       Dashboard_projection_cache.invalidate_snapshot_json ~config;

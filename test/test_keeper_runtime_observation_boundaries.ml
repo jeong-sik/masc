@@ -441,8 +441,8 @@ let test_generic_invalid_request_is_not_empty_completion () =
 (* #31958 regression pin: a transient network failure must advance the crash
    streak; a streak that stays 0 keeps a dead transport retrying forever with
    fleet health ok. Every step here is the production chain:
-   record_failure_observation → registry count → the failed turn's
-   turn_status_event → dispatched phase. *)
+   record_failure_observation → registry count → the failure observation
+   health reads, with the phase left Running. *)
 let test_transient_network_failure_advances_crash_streak () =
   with_temp_dir "network-crash-streak" @@ fun base_path ->
   let config = Workspace.default_config base_path in
@@ -482,21 +482,19 @@ let test_transient_network_failure_advances_crash_streak () =
          ~terminal_error_origin:Keeper_unified_turn_types.Terminal_error_not_from_a_candidate;
        let count = R.get_turn_failures ~base_path meta.name in
        Alcotest.(check int) "second network failure compounds the streak" 2 count;
-       let event =
-         KHL.turn_status_event ~turn_fail_count:count KHL.Cycle_turn_failed
-       in
-       (match event with
-        | KSM.Turn_failed { consecutive } ->
-          Alcotest.(check int) "Turn_failed carries the streak" 2 consecutive
-        | _ -> Alcotest.fail "expected Turn_failed for network failure");
-       ignore (R.dispatch_event ~base_path meta.name event);
-       (match R.get_phase ~base_path meta.name with
-        | Some phase ->
+       (match R.get ~base_path meta.name with
+        | Some entry ->
+          Alcotest.(check bool)
+            "network failure is a failure observation"
+            true
+            (match R.failure_observation entry with
+             | R.Failure_observed _ -> true
+             | R.No_failure_observed -> false);
           Alcotest.(check string)
-            "network failure moves the state machine to failing"
-            "failing"
-            (KSM.phase_to_string phase)
-        | None -> Alcotest.fail "expected registered keeper phase"))
+            "network failure leaves the phase running"
+            "running"
+            (KSM.phase_to_string entry.phase)
+        | None -> Alcotest.fail "expected registered keeper"))
 
 let default_runtime_toml =
   {|

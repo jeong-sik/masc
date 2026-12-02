@@ -100,7 +100,7 @@ let test_committed_registry_failure_wakes_health () =
       check bool "current workspace has a fresh snapshot before phase change" true
         (has_snapshot && not requested);
       (match Registry.dispatch_event ~base_path:other_path meta.name
-        (Keeper_state_machine.Turn_failed { consecutive = 1 }) with
+        Keeper_state_machine.Operator_pause with
        | Ok _ -> ()
        | Error _ -> fail "other workspace lifecycle transition was rejected");
       check bool "lifecycle transition preserves global invalidation" true

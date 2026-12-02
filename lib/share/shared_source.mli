@@ -53,9 +53,9 @@ type request
     others are dropped. *)
 val board_posts : query:(string -> string option) -> request
 
-(** [GET /api/v1/shared/board/posts/<id>], with [comment_offset] and
-    [comment_limit] of [query]. [None] when [post_id] is not a post id: no
-    such post exists. *)
+(** [GET /api/v1/shared/board/posts/<id>], with [comment_offset],
+    [comment_limit], and a valid [comment_focus] id from [query]. [None]
+    when [post_id] is not a post id: no such post exists. *)
 val board_post : query:(string -> string option) -> post_id:string -> request option
 
 (** [GET /api/v1/shared/board/hearths]. *)

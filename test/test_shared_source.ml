@@ -158,6 +158,7 @@ let member_query =
   ; "q", "a&limit=999 #%+, b"
   ; "comment_offset", "2"
   ; "comment_limit", "3"
+  ; "comment_focus", "c-" ^ String.make 32 'a'
   ; "agent", "someone"
   ; "voter", "someone"
   ; "author", "someone"
@@ -214,7 +215,7 @@ let asked label = function
 let posts_names =
   [ "hearth"; "sort_by"; "limit"; "offset"; "q"; "exclude_system"; "exclude_automation"; "signal_only" ]
 ;;
-let post_names = [ "comment_offset"; "comment_limit" ]
+let post_names = [ "comment_offset"; "comment_limit"; "comment_focus" ]
 
 let test_only_listed_names_are_asked () =
   let check label request ~path ~kept =
@@ -226,6 +227,14 @@ let test_only_listed_names_are_asked () =
     (asked "post" (S.board_post ~query ~post_id:"p-0a1_B"))
     ~path:"/api/v1/shared/board/posts/p-0a1_B"
     ~kept:post_names;
+  let malformed_focus name =
+    if String.equal name "comment_focus" then Some "c-not-an-id" else query name
+  in
+  check
+    "post with invalid focus"
+    (asked "post" (S.board_post ~query:malformed_focus ~post_id:"p-0a1_B"))
+    ~path:"/api/v1/shared/board/posts/p-0a1_B"
+    ~kept:[ "comment_offset"; "comment_limit" ];
   check "hearths" S.board_hearths ~path:"/api/v1/shared/board/hearths" ~kept:[];
   check "sub-boards" S.board_sub_boards ~path:"/api/v1/shared/board/sub-boards" ~kept:[];
   check

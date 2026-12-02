@@ -26,8 +26,9 @@ val post :
   Share_config.t -> base_path:string -> Httpun.Request.t -> post_id:string -> response
 (** [GET /api/v1/shared/board/posts/<id>]: the post and one page of its
     comments, oldest first. Query: [comment_offset] (default 0) and
-    [comment_limit]. [base_path] is where the attachments of the shown post and
-    comments are read. *)
+    [comment_limit]. A valid [comment_focus] id can include a comment of this
+    post in [comment_context] without changing the page. [base_path] is where
+    the attachments of the shown post and comments are read. *)
 
 val hearths : Share_config.t -> response
 (** [GET /api/v1/shared/board/hearths]: each chosen hearth that holds a chosen

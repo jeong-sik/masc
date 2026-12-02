@@ -323,6 +323,50 @@ let test_tools_access_fields_roundtrip () =
 
 (* The server answers its warming body until the first tools compute
    finishes; that is not an empty catalog. *)
+let test_tools_declared_groups_roundtrip () =
+  let open Tool_name in
+  let inventory =
+    Masc.Tool_misc_introspection.tool_inventory_json () ~include_hidden:true
+  in
+  let open Yojson.Safe.Util in
+  let rows = inventory |> member "tools" |> to_list in
+  let entries =
+    match
+      Wire_runtime.decode_tools_dashboard ~observed_at
+        (`Assoc [ "tool_inventory", inventory ])
+    with
+    | Ok (snapshot : Wire_runtime.tools_dashboard_snapshot) -> snapshot.entries
+    | Error e -> Alcotest.fail ("tools dashboard decode failed: " ^ e)
+  in
+  let check_group (name, domain, family) =
+    let row =
+      List.find (fun row -> row |> member "name" |> to_string = name) rows
+    in
+    let entry =
+      List.find (fun (entry : Wire_runtime.tool_catalog_entry) -> entry.name = name)
+        entries
+    in
+    Alcotest.(check string) (name ^ " served domain") domain
+      (row |> member "domain" |> to_string);
+    Alcotest.(check string) (name ^ " served family") family
+      (row |> member "family" |> to_string);
+    Alcotest.(check string) (name ^ " displayed domain") domain entry.domain;
+    Alcotest.(check string) (name ^ " displayed family") family entry.family
+  in
+  List.iter check_group
+    [ Task_name.to_string Task_name.Add_task, "work", "tasks"
+    ; Task_name.to_string Task_name.Batch_add_tasks, "work", "tasks"
+    ; Task_name.to_string Task_name.Transition, "work", "tasks"
+    ; Task_name.to_string Task_name.Update_priority, "work", "tasks"
+    ; Board_name.to_string Board_name.Board_list, "board", "board"
+    ; Goal_name.to_string Goal_name.Goal_list, "work", "goals"
+    ];
+  let write =
+    List.find (fun row -> row |> member "name" |> to_string = "Write") rows
+  in
+  Alcotest.(check bool) "undeclared group remains omitted" true
+    (not (List.mem "domain" (keys write) || List.mem "family" (keys write)))
+
 let test_tools_warming_roundtrip () =
   match
     Wire_runtime.decode_tools_dashboard ~observed_at
@@ -2382,6 +2426,8 @@ let () =
           Alcotest.test_case
             "Tool inventory -> declared visibility and permission only"
             `Quick test_tools_access_fields_roundtrip;
+          Alcotest.test_case "declared inventory groups reach the TUI" `Quick
+            test_tools_declared_groups_roundtrip;
           Alcotest.test_case "lane run page -> decode_exact_lane_runs" `Quick
             test_lane_run_statuses_roundtrip;
         ] );

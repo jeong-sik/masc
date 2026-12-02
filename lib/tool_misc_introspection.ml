@@ -15,6 +15,15 @@ type tool_result = Tool_result.result
 
 module String_map = Map.Make (String)
 
+let tool_group_fields name =
+  let open Tool_name in
+  let group domain family = [ "domain", `String domain; "family", `String family ] in
+  if Option.is_some (Board_name.of_string name) then group "board" "board"
+  else if Option.is_some (Task_name.of_string name) then group "work" "tasks"
+  else if Option.is_some (Goal_name.of_string name) then group "work" "goals"
+  else []
+;;
+
 let tool_inventory_json _ctx ~include_hidden =
   (* Returns all tool schemas from catalog with metadata.
      Keeper model visibility is the complete descriptor-declared surface. *)
@@ -104,7 +113,8 @@ let tool_inventory_json _ctx ~include_hidden =
                    | Some ss -> List.map (fun s -> `String s) (List.rev ss)
                    | None -> []));
               ]
-             @ metadata_fields))
+             @ metadata_fields
+             @ tool_group_fields schema.name))
   in
   `Assoc
     [

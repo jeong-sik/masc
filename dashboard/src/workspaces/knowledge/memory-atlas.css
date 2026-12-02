@@ -21,6 +21,108 @@
 }
 
 .mg-shell--atlas .mg-heading { gap: 0.3rem; }
+
+.mg-shell--world-explorer {
+  --atlas-surface: var(--bg-1);
+  --atlas-elevated: color-mix(in oklch, var(--fg-1) 4%, var(--atlas-surface));
+  --atlas-rule: color-mix(in oklch, var(--fg-1) 22%, var(--atlas-surface));
+  gap: clamp(0.85rem, 1.45vw, 1.35rem);
+  padding: clamp(0.75rem, 2vw, 1.65rem) clamp(0rem, 1.25vw, 0.9rem) 0.75rem;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.mg-shell--world-explorer .mg-header {
+  align-items: end;
+  gap: 0.6rem 1.6rem;
+  padding-block-end: 0;
+  border-block-end: 1px solid var(--atlas-rule);
+}
+
+.mg-shell--world-explorer .mg-heading { padding-block-end: 0.65rem; }
+.mg-shell--world-explorer .mg-title {
+  font-size: clamp(2rem, 5.1cqi, 4.3rem);
+  font-weight: 695;
+  line-height: 0.99;
+  letter-spacing: -0.067em;
+}
+.mg-shell--world-explorer .mg-subtitle {
+  margin-block-start: 0.48rem;
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.78rem;
+}
+
+.mg-shell--world-explorer :is(.mg-segmented--world, .mg-world-renderers) {
+  gap: 0.25rem clamp(0.35rem, 1.55cqi, 1.4rem);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.mg-shell--world-explorer :is(.mg-segmented--world, .mg-world-renderers) .mg-seg-btn {
+  justify-content: center;
+  margin-block-end: -1px;
+  min-height: 2.75rem;
+  padding: 0.45rem 0.15rem;
+  color: var(--fg-2);
+  background: transparent;
+  border: 0;
+  border-block-end: 2px solid transparent;
+  border-radius: 0;
+  font-size: 0.88rem;
+  white-space: normal;
+  box-shadow: none;
+}
+
+.mg-shell--world-explorer :is(.mg-segmented--world, .mg-world-renderers) .mg-seg-btn:hover { color: var(--fg-1); }
+.mg-shell--world-explorer :is(.mg-segmented--world, .mg-world-renderers) .mg-seg-btn[aria-selected='true'] {
+  color: var(--atlas-blue);
+  border-block-end-color: currentColor;
+  font-weight: 720;
+}
+
+.mg-shell--world-explorer .mg-world-renderers .mg-seg-btn { min-height: 2.2rem; font-size: 0.8rem; }
+
+.mg-shell--world-explorer .mg-world-scope { border-block-start: 0; padding-block-start: 0; }
+.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-chip {
+  border: 0;
+  border-radius: 0;
+  min-height: 2rem;
+  padding-inline: 0.18rem 0.72rem;
+  background: transparent;
+}
+.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-chip:is([aria-pressed='true'], [aria-expanded='true']) {
+  color: var(--atlas-blue);
+  text-decoration: underline;
+  text-underline-offset: 0.26em;
+}
+.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-chip[aria-expanded]::after {
+  border-block-end: 1px solid currentColor;
+  border-inline-end: 1px solid currentColor;
+  width: 0.28rem;
+  height: 0.28rem;
+  margin: -0.16rem 0 0 0.2rem;
+  transform: rotate(45deg);
+  content: '';
+}
+.mg-shell--world-explorer .mg-world-scope > .mg-controls-row .mg-cat-chip[aria-expanded='true']::after {
+  transform: translateY(0.12rem) rotate(225deg);
+}
+
+.mg-shell--world-explorer .mg-atlas-index-item { border-inline-start: 0; }
+.mg-shell--world-explorer .mg-atlas-index-item:hover .mg-atlas-index-title,
+.mg-shell--world-explorer .mg-atlas-index-item:focus-visible .mg-atlas-index-title { text-decoration: underline; text-underline-offset: 0.24em; }
+
+@container (max-width: 560px) {
+  .mg-shell--world-explorer .mg-heading { padding-block-end: 0; }
+  .mg-shell--world-explorer .mg-header { gap: 0.3rem; }
+  .mg-shell--world-explorer .mg-segmented--world { gap: 0.25rem; }
+  .mg-shell--world-explorer .mg-segmented--world .mg-seg-btn { font-size: 0.82rem; }
+}
+
 .mg-shell--atlas .mg-heading .mg-subtitle { font-family: inherit; }
 .mg-shell--atlas .mg-world-renderers { justify-self: end; }
 
@@ -310,6 +412,10 @@
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
+  .mg-shell--atlas .mg-segmented--world.mg-segmented--matrix {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .mg-segmented--matrix .mg-seg-btn { white-space: normal; }
   .mg-shell--atlas .mg-zoom-bar { flex-wrap: wrap; }
   .mg-atlas-index { justify-content: flex-start; }
   .mg-atlas-index-tools { width: 100%; }

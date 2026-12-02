@@ -17,12 +17,22 @@ export interface WorldMemoryChronicleEvent {
   readonly timestampSec: number | null
   readonly factId: string | null
   readonly claimLabel: string | null
+  readonly previousClaimText: string | null
   readonly summary: string | null
   readonly authorKeeper: string | null
   readonly seq: number | null
   readonly category: string | null
   readonly currentClaimId: string | null
 }
+
+export const WORLD_MEMORY_CHANGE_LABELS = {
+  added: '추가',
+  updated: '수정',
+  retracted: '철회',
+  edge_added: '관계 추가',
+  index_upserted: '색인 갱신',
+  digest_committed: '요약 기록',
+} satisfies Record<WorldMemoryChronicleEvent['kind'], string>
 
 export interface WorldMemoryChronology {
   readonly events: readonly WorldMemoryChronicleEvent[]
@@ -102,6 +112,7 @@ function claimEvent(
   return {
     key: seq === null ? `${kind}:row:${index}` : `${kind}:seq:${seq}`,
     kind, timestampSec, factId, claimLabel, summary, authorKeeper, seq,
+    previousClaimText: kind === 'updated' && afterText !== null && beforeText !== afterText ? beforeText : null,
     category: current?.category ?? null,
     currentClaimId: current?.claimId ?? null,
   }
@@ -134,6 +145,7 @@ export function buildWorldMemoryChronology(
       timestampSec: parseRecordedTime(revision.recordedAt),
       factId,
       claimLabel: null,
+      previousClaimText: null,
       summary: null,
       authorKeeper: null,
       seq,

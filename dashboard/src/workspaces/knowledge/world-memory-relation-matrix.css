@@ -1,0 +1,271 @@
+.wm-matrix {
+  --wm-matrix-rule: var(--atlas-rule, var(--line-1));
+  --wm-matrix-paper: var(--atlas-surface, var(--bg-1));
+  --wm-matrix-accent: var(--atlas-blue, var(--info-fg));
+  min-width: 0;
+  padding: clamp(0.75rem, 2.4cqi, 1.7rem) 0;
+}
+
+.wm-matrix-heading h4 {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: clamp(1.3rem, 2.7cqi, 2rem);
+  letter-spacing: -0.04em;
+}
+
+.wm-matrix-heading p,
+.wm-matrix-key,
+.wm-matrix-conflicts {
+  margin: 0.45rem 0 0;
+  color: var(--fg-2);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.wm-matrix-body {
+  display: grid;
+  grid-template-columns: minmax(0, 2.2fr) minmax(13rem, 1fr);
+  gap: clamp(1.1rem, 3.3cqi, 2.7rem);
+  align-items: start;
+  margin-block: clamp(1.25rem, 3.2cqi, 2.25rem) 0.85rem;
+}
+
+.wm-matrix-chart,
+.wm-matrix-scroll { min-width: 0; }
+
+.wm-matrix-scroll {
+  position: relative;
+  overflow: auto;
+}
+
+.wm-matrix-scroll table {
+  width: 100%;
+  border-spacing: 0;
+  table-layout: auto;
+}
+
+.wm-matrix-scroll th {
+  padding: 0.5rem;
+  color: var(--fg-2);
+  text-align: center;
+  font-size: 0.76rem;
+  font-weight: 580;
+  overflow-wrap: anywhere;
+}
+
+.wm-matrix-scroll th:first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  min-inline-size: 6.3rem;
+  padding-inline: 0 0.6rem;
+  text-align: start;
+  background: var(--wm-matrix-paper);
+}
+
+.wm-matrix-scroll thead th {
+  padding-block: 0 0.7rem;
+  border-block-end: 1px solid var(--wm-matrix-rule);
+  vertical-align: bottom;
+}
+
+.wm-matrix-scroll tbody :is(th, td) {
+  border-block-end: 1px solid color-mix(in oklch, var(--wm-matrix-rule) 52%, transparent);
+}
+
+.wm-matrix-scroll tbody tr:last-child :is(th, td) {
+  border-block-end-color: var(--wm-matrix-rule);
+}
+
+.wm-matrix-scroll th[data-chosen='true'] {
+  color: var(--wm-matrix-accent);
+  font-weight: 720;
+}
+
+.wm-matrix-axis span {
+  display: block;
+  font-size: 0.69rem;
+  font-weight: 450;
+}
+
+.wm-matrix-tally,
+.wm-matrix-zero {
+  display: grid;
+  grid-template-columns: 46% 1fr;
+  align-items: center;
+  gap: 0.25rem;
+  min-inline-size: 4rem;
+  min-block-size: clamp(2.65rem, 5.7cqi, 3.6rem);
+}
+
+.wm-matrix-tally {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg-1);
+  cursor: pointer;
+}
+
+.wm-matrix-zero {
+  justify-items: end;
+  color: var(--fg-3, var(--fg-2));
+  font-size: 0.75rem;
+}
+
+.wm-matrix-dot {
+  justify-self: end;
+  width: max(0.36rem, 1.3rem * var(--wm-matrix-dot-scale));
+  aspect-ratio: 1;
+  margin-inline-end: 0.2rem;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: calc(0.54 + 0.32 * var(--wm-matrix-dot-scale));
+}
+
+.wm-matrix-number {
+  justify-self: start;
+  margin-inline-end: 0.3rem;
+  font: 620 clamp(0.82rem, 1.45cqi, 1.12rem) / 1 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wm-matrix-tally.contains-memory,
+.wm-matrix-tally:hover,
+.wm-matrix-tally[aria-pressed='true'] {
+  color: var(--wm-matrix-accent);
+}
+
+.wm-matrix-tally[aria-pressed='true'] .wm-matrix-dot {
+  outline: 1px solid currentColor;
+  outline-offset: 3px;
+  opacity: 1;
+}
+
+.wm-matrix-tally[aria-pressed='true'] .wm-matrix-number {
+  font-weight: 780;
+}
+
+.wm-matrix :is(button, .wm-matrix-scroll):focus-visible {
+  outline: 2px solid var(--wm-matrix-accent);
+  outline-offset: -2px;
+}
+
+.wm-matrix-pager,
+.wm-matrix-axes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.8rem;
+}
+
+.wm-matrix-axes:not(:empty) { margin-block-start: 0.55rem; }
+
+.wm-matrix-pager {
+  align-items: baseline;
+  color: var(--fg-2);
+  font-size: 0.76rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.wm-matrix-page-control {
+  min-block-size: 1.7rem;
+  padding: 0.12rem 0.2rem;
+  border: 0;
+  background: transparent;
+  color: var(--wm-matrix-accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+
+.wm-matrix-page-control[aria-disabled='true'] {
+  color: var(--fg-3, var(--fg-2));
+  text-decoration: none;
+  cursor: default;
+}
+
+.wm-matrix-evidence {
+  min-width: 0;
+  margin: 0;
+  padding-block-start: 0.7rem;
+  border-block-start: 1px solid var(--wm-matrix-rule);
+}
+
+.wm-matrix-evidence-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.15rem 0.7rem;
+  margin: 0;
+  color: var(--fg-1);
+  font-size: 0.94rem;
+  line-height: 1.35;
+  font-weight: 690;
+  overflow-wrap: anywhere;
+}
+
+.wm-matrix-evidence-title strong {
+  color: var(--fg-2);
+  font: 550 0.76rem var(--font-mono);
+  white-space: nowrap;
+}
+
+.wm-matrix-relations {
+  display: grid;
+  padding: 0;
+  margin: 0.65rem 0;
+  list-style: none;
+}
+
+.wm-matrix-relations li {
+  display: grid;
+  justify-items: start;
+  gap: 0.17rem;
+  padding-block: 0.62rem;
+}
+
+.wm-matrix-relations li + li {
+  border-block-start: 1px solid var(--wm-matrix-rule);
+}
+
+.wm-matrix-claim {
+  max-width: 100%;
+  min-block-size: 1.65rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--wm-matrix-accent);
+  font: 540 0.88rem/1.4 var(--font-sans);
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.18em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.wm-matrix-claim[aria-pressed='true'] { font-weight: 760; }
+.wm-matrix-claim:hover { color: var(--fg-1); }
+
+.wm-matrix-kind,
+.wm-matrix-reason {
+  margin: 0;
+  color: var(--fg-2);
+  line-height: 1.45;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.wm-matrix-reason { margin-block-start: 0.3rem; }
+.wm-matrix-conflicts { font-size: 0.77rem; }
+
+@container (max-width: 720px) {
+  .wm-matrix-body { grid-template-columns: minmax(0, 1fr); }
+  .wm-matrix-scroll thead th:not(:first-child) { min-inline-size: 5rem; }
+}

@@ -76,6 +76,122 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await vi.waitFor(() => expect(chronology()?.textContent).toContain('이 기간에 기록된 변경이 없습니다'))
   })
 
+  it('reports recorded changes whose source evidence is unavailable', async () => {
+    const observed = {
+      seq: 53, fact_id: 'wf-53', recorded_at: '2026-11-30T07:00:00Z',
+      claim_text: 'Confirmed policy change',
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
+      if (url.pathname !== '/api/v1/memory/diff') return jsonResponse({ error: 'store unavailable' }, 503)
+      const period = url.searchParams.get('window')
+      return jsonResponse({
+        schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000,
+        data: {
+          range: { window: period },
+          history: { missing_evidence: 2 },
+          updated: period === '7d' ? [observed] : [],
+        },
+      })
+    }) as typeof fetch
+
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const chronology = () => container.querySelector('[data-testid="world-memory-chronology"]')
+
+    await vi.waitFor(() => {
+      expect(chronology()?.textContent).toContain('원문 근거가 없는 변경 2건')
+      expect(chronology()?.querySelector('.wc-empty')?.textContent).toContain('원문 근거를 확인할 수 없습니다')
+    })
+    expect(chronology()?.textContent).not.toContain('이 기간에 기록된 변경이 없습니다')
+
+    const week = [...chronology()!.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.trim() === '7일')
+    week!.click()
+    await vi.waitFor(() => expect(chronology()?.textContent).toContain(observed.claim_text))
+    expect(chronology()?.querySelector('.wc-header-detail')?.textContent).toContain('확인 가능한 변경 기록 1건')
+    expect(chronology()?.textContent).toContain('원문 근거가 없는 변경 2건')
+  })
+
+  it('keeps the exact recorded revision when visiting the current map or narrowing the period', async () => {
+    const older = {
+      seq: 22, fact_id: 'wf-1', author_keeper: 'atlas', recorded_at: '2026-11-27T07:00:00Z',
+      before_text: 'Required a second runtime', claim_text: 'Second runtime is optional',
+    }
+    const newer = {
+      seq: 32, fact_id: 'wf-1', author_keeper: 'beta', recorded_at: '2026-12-02T07:00:00Z',
+      claim_text: 'Use the current runtime policy',
+    }
+    let unsequenced = {
+      fact_id: 'wf-1', recorded_at: '2026-11-26T07:00:00Z',
+      claim_text: 'Imported runtime note',
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
+      const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
+      if (url.pathname === '/api/v1/memory/world') {
+        return jsonResponse({ ...envelope, data: {
+          source: 'world_memory_db', ledger_state: 'available',
+          inventory: { claims_count: 1, facts_count: 1 },
+          claims: [{
+            claim_id: 'wf-1', claim: newer.claim_text, category: 'fact', stage: 'canonical',
+            support_count: 1, supporting_keepers: ['beta'], has_source_bound: false,
+            revision: 4, scope: 'workspace', facets: [],
+          }],
+          edges: [], active_conflicts: [],
+        } })
+      }
+      if (url.pathname === '/api/v1/memory/diff') {
+        const window = url.searchParams.get('window')
+        return jsonResponse({ ...envelope, data: {
+          scope: { kind: 'world' }, range: { window },
+          added: [], updated: window === '7d' ? [older, newer, unsequenced] : [newer], retracted: [],
+        } })
+      }
+      return jsonResponse({ error: 'unexpected memory request' }, 404)
+    }) as typeof fetch
+
+    render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const chronology = () => container.querySelector('[data-testid="world-memory-chronology"]')
+    const button = (text: string) => [...(chronology()?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+      .find((candidate) => candidate.textContent?.trim() === text)
+    const entry = (text: string) => [...(chronology()?.querySelectorAll('.wc-entry') ?? [])]
+      .find((row) => row.querySelector('h6')?.textContent === text)
+    const selected = () => chronology()?.querySelector('.wc-entry[aria-current="true"]')
+
+    await vi.waitFor(() => expect(entry(newer.claim_text)).toBeDefined())
+    button('7일')!.click()
+    await vi.waitFor(() => expect(entry(older.claim_text)).toBeDefined())
+    expect(entry(older.claim_text)?.querySelector('details')?.textContent).toContain(older.before_text)
+    expect(entry(newer.claim_text)?.querySelector('details')).toBeNull()
+    entry(older.claim_text)!.querySelector<HTMLButtonElement>('button')!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain(newer.claim_text)
+    })
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!.click()
+    await vi.waitFor(() => expect(selected()?.textContent).toContain('r22'))
+    expect(entry(newer.claim_text)?.getAttribute('aria-current')).toBeNull()
+
+    button('24시간')!.click()
+    await vi.waitFor(() => expect(chronology()?.textContent).toContain('선택한 변경 (r22)이 현재 조회 결과에 없습니다.'))
+    expect(entry(newer.claim_text)).toBeDefined()
+    expect(selected()).toBeNull()
+    button('7일')!.click()
+    await vi.waitFor(() => expect(selected()?.textContent).toContain('r22'))
+
+    entry(unsequenced.claim_text)!.querySelector<HTMLButtonElement>('button')!.click()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-inspector"]')).not.toBeNull())
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!.click()
+    await vi.waitFor(() => expect(selected()?.textContent).toContain(unsequenced.claim_text))
+
+    unsequenced = { ...unsequenced, claim_text: 'Different note from a fresh response' }
+    container.querySelector<HTMLButtonElement>('.wm-provenance .refresh-btn')!.click()
+    await vi.waitFor(() => {
+      expect(entry(unsequenced.claim_text)).toBeDefined()
+      expect(chronology()?.textContent).toContain('선택한 변경이 현재 조회 결과에 없습니다.')
+    })
+    expect(selected()).toBeNull()
+  })
+
   it('renders World synthesis/conflict graph from additive edges and structured Before/After diff cards', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString()
@@ -138,10 +254,14 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
           data: {
             scope: { kind: 'world' },
             range: { window: '24h', from_rev: 1, to_rev: 8, from_unix: null, to_unix: null },
-            counts: { total_claims_now: 2, added: 0, updated: 1, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
+            counts: { total_claims_now: 2, added: 1, updated: 1, retracted: 0, incomplete_batches: 0, aborted_batches: 0 },
             retrieval_heat: { status: 'complete', hot: 1, warm: 1, cold: 0, never_retrieved: 0, total_events: 2, unreadable_event_lines: 0 },
             revisions: [],
-            added: [],
+            added: [{
+              seq: 16, fact_id: 'wf-2', author_keeper: 'ocaml-dev',
+              recorded_at: '2026-12-01T07:00:00Z',
+              claim_text: 'Synthesized multi-node memory visualization contract',
+            }],
             updated: [
               {
                 seq: 17,
@@ -181,6 +301,24 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('wf-1')
     })
 
+    // Switching views keeps the selected claim, while selecting the end of a relation changes it.
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-matrix"]')!.click()
+    const matrix = () => container.querySelector('[data-testid="world-memory-relation-matrix"]')
+    await vi.waitFor(() => expect(matrix()?.querySelector('.wm-matrix-tally:not(.is-empty)')).not.toBeNull())
+    matrix()?.querySelector<HTMLButtonElement>('.wm-matrix-tally:not(.is-empty)')?.click()
+    await vi.waitFor(() => {
+      expect(matrix()?.querySelector('[aria-label^="출처 기억"]')?.getAttribute('aria-pressed')).toBe('true')
+    })
+    matrix()?.querySelector<HTMLButtonElement>('[aria-label^="결과 기억"]')?.click()
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('wf-2')
+    })
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('.wc-entry[aria-current="true"]')?.textContent).toContain('Synthesized multi-node')
+    })
+
     // Switch to Temporal Diff -> Updated and verify structured Before/After card
     const diffTab = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
       .find((b) => b.textContent?.includes('Temporal Diff'))!
@@ -198,6 +336,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(entry.textContent).toContain('Before')
     expect(entry.textContent).toContain('After')
 
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('wf-2')
+    })
     const openComparison = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((button) => button.textContent?.trim() === '두 Keeper 비교')!
     openComparison.click()

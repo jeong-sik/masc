@@ -56,8 +56,10 @@ export function AtlasTerritory({ cluster, overview, zoom, onEnter }: {
         event.stopPropagation()
         onEnter(cluster)
       } : undefined}>
-      <rect class="mg-atlas-territory-box" x=${x} y=${y} width=${w} height=${h} rx="12" />
+      <rect class="mg-atlas-territory-box" x=${x} y=${y} width=${w} height=${h} />
       ${canShowTitle && html`
+        <circle class="mg-atlas-category-mark" cx=${x + 19} cy=${y + labelY - labelUnits * 0.34}
+          r=${labelUnits * 0.15} aria-hidden="true" />
         <text class="mg-atlas-territory-title" x=${x + 32} y=${y + labelY} style=${{ fontSize: `${labelUnits}px` }}>${title}</text>
         <text class="mg-atlas-territory-count" x=${x + w - 16} y=${y + labelY} text-anchor="end"
           style=${{ fontSize: `${labelUnits * 0.76}px` }}>${subtitle}</text>

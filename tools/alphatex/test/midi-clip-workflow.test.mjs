@@ -1,8 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { EventEmitter } from 'node:events'
 import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { isDeepStrictEqual } from 'node:util'
 import JZZ from 'jzz'
 import midiFiles from 'jzz-midi-smf'
 import { importMidiDocument } from '../midi-import.mjs'
@@ -11,6 +14,7 @@ import { midiClipPerformance, midiClipNotes, midiClipClock } from '../midi-clip-
 import { exportMidiClip } from '../midi-clip-files.mjs'
 import { saveProject, loadProject, projectMidi } from '../sequencer-files.mjs'
 import { readMusicInfo } from '../music-library-info.mjs'
+import { loadSubstituted } from './helpers/substituted-module.mjs'
 midiFiles(JZZ)
 
 const fixture = () => {
@@ -24,6 +28,30 @@ const fixture = () => {
 }
 const run = (editor, line) => midiClipCommand(editor, line).editor
 const eventContent = doc => midiClipPerformance(doc).sequence.filter(row => row.words[0] !== 0).map(({ tick, words }) => ({ tick, words }))
+
+test('MIDI2 Clip help scrolls in a split terminal and the command prompt stays visible', async () => {
+  const writes = []
+  const process = {
+    stdin: Object.assign(new EventEmitter(), { isTTY: true, isRaw: false,
+      setRawMode(value) { this.isRaw = value }, resume() {} }),
+    stdout: Object.assign(new EventEmitter(), { isTTY: true, columns: 100, rows: 14,
+      write(bytes) { writes.push(bytes) } }),
+  }
+  const { viewMidiClip } = await loadSubstituted(new URL('../midi-clip-tui.mjs', import.meta.url),
+    { emitKeypressEvents() {}, join, randomUUID, isDeepStrictEqual }, { globals: { process } })
+  const initialDocument = importMidiDocument(fixture(), { name: 'Native chord' })
+  const done = viewMidiClip({ initialDocument, root: '/unused', embedded: true })
+  const key = (name, text = '', extra = {}) => process.stdin.emit('keypress', text, { name, ...extra })
+  try {
+    key(undefined, '?'); await new Promise(resolve => setImmediate(resolve))
+    key('end')
+    assert.match(writes.at(-1), /:initial-tempo 50000000/)
+    key('escape')
+    assert.match(writes.at(-1), /MIDI2 Clip · Native chord/)
+    key(undefined, ':'); key(undefined, 'notes')
+    assert.ok(writes.at(-1).includes('\x1b[14;1H:notes'))
+  } finally { key('c', '', { ctrl: true }); await done }
+})
 
 test('native Clip edit, revoice, grouped timing, Undo, save/reread and .midi2 export retain one original source', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'masc-clip-workflow-'))

@@ -169,7 +169,8 @@ describe('quota-scope-view', () => {
         quota_rest: null,
       },
     ]
-    const summary = aggregateScopeCalls(makeScope(), runtimes, decoded)
+    const registeredRuntimeIds = new Set(runtimes.map(runtime => runtime.id))
+    const summary = aggregateScopeCalls(makeScope(), runtimes, registeredRuntimeIds, decoded)
     expect(summary).not.toBeNull()
     expect(summary!.calls).toBe(40)
     expect(summary!.success).toBe(38)
@@ -818,7 +819,7 @@ describe('quota-scope-view', () => {
     expect(summarizeCreditBalancesByCurrency([byId.get('ds_rmb')!])).toEqual(['CNY 50.00'])
   })
 
-  it('joins runtimes by quota_scope label so a healthy scope never masks a blocked scope of the same provider_id', () => {
+  it('keeps runtime status and 24h metrics in their own account when a provider has two scopes', () => {
     const runtimes: RuntimeResolution[] = [
       {
         id: 'openai.gpt5_team_a',
@@ -849,6 +850,11 @@ describe('quota-scope-view', () => {
         quota_scope: 'openai:team-b',
       },
     ]
+    runtimes.push({
+      ...runtimes[1]!,
+      id: 'openai.legacy',
+      quota_scope: undefined,
+    })
 
     const scopes: ProviderUsageScope[] = [
       makeScope({
@@ -874,7 +880,7 @@ describe('quota-scope-view', () => {
         state: 'ready',
         window_minutes: 1440,
         observed_at: NOW,
-        attributed_entries: 15,
+        attributed_entries: 22,
         unattributed_entries: 0,
         runtimes: [
           {
@@ -903,6 +909,19 @@ describe('quota-scope-view', () => {
             p50_latency_ms: 400,
             p95_latency_ms: 700,
           },
+          ...['openai.retired', 'openai.legacy'].map((runtime_id, index) => ({
+            runtime_id,
+            entry_count: index + 3,
+            success_count: index + 3,
+            error_count: 0,
+            total_tool_calls: 0,
+            total_input_tokens: 100,
+            total_output_tokens: 0,
+            total_cache_read_tokens: null,
+            total_cost_usd: 0.8,
+            p50_latency_ms: null,
+            p95_latency_ms: null,
+          })),
         ],
       },
     })
@@ -923,12 +942,18 @@ describe('quota-scope-view', () => {
 
     expect(teamA.isUsable).toBe(true)
     expect(teamA.usability).toEqual({ kind: 'usable_api_unreported' })
-    expect(teamA.impact.runtimeIds).toEqual(['openai.gpt5_team_a'])
+    expect(teamA.impact.runtimeIds).toContain('openai.gpt5_team_a')
+    expect(teamA.impact.runtimeIds).not.toContain('openai.gpt5_team_b')
     expect(teamA.calls24h?.calls).toBe(12)
+    expect(teamA.calls24h?.costUsd).toBe(1.2)
+    expect(teamA.calls24h?.runtimes.map(row => row.runtime_id)).toEqual(['openai.gpt5_team_a'])
 
     expect(teamB.isUsable).toBe(false)
     expect(teamB.usability).toEqual({ kind: 'unusable', reason: 'payment_refused' })
-    expect(teamB.impact.runtimeIds).toEqual(['openai.gpt5_team_b'])
+    expect(teamB.impact.runtimeIds).toContain('openai.gpt5_team_b')
+    expect(teamB.impact.runtimeIds).not.toContain('openai.gpt5_team_a')
     expect(teamB.calls24h?.calls).toBe(3)
+    expect(teamB.calls24h?.costUsd).toBe(0)
+    expect(teamB.calls24h?.runtimes.map(row => row.runtime_id)).toEqual(['openai.gpt5_team_b'])
   })
 })

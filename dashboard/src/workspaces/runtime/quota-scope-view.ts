@@ -396,33 +396,20 @@ function runtimeMatchesQuotaScope(
 
 export function aggregateScopeCalls(
   scope: ProviderUsageScope,
-  resolvedRuntimes: readonly RuntimeResolution[],
+  scopeRuntimes: readonly RuntimeResolution[],
+  registeredRuntimeIds: ReadonlySet<string>,
   metrics: RuntimeMetrics24hSnapshot | null,
 ): ScopeCallSummary | null {
-  if (!metrics || metrics.state !== 'ready') return null
-  const providerIds = new Set(scope.providers.map((p) => p.id))
-  if (providerIds.size === 0) return null
+  if (!metrics || metrics.state !== 'ready' || scope.providers.length === 0) return null
 
-  const runtimeById = new Map<string, RuntimeResolution>()
-  for (const rt of resolvedRuntimes) {
-    runtimeById.set(rt.id, rt)
-  }
-
-  const matched: RuntimeCallMetricRow[] = []
-  for (const row of metrics.runtimes) {
-    const mappedRuntime = runtimeById.get(row.runtime_id)
-    if (mappedRuntime !== undefined) {
-      if (runtimeMatchesQuotaScope(mappedRuntime, scope, providerIds)) matched.push(row)
-      continue
-    }
-    for (const pid of providerIds) {
-      if (row.runtime_id.startsWith(`${pid}.`)) {
-        matched.push(row)
-        break
-      }
-    }
-  }
-
+  const runtimeIds = new Set(scopeRuntimes.map(runtime => runtime.id))
+  // A provider-wide label owns retained provider history. Account scopes need
+  // the current runtime-to-scope join because runtime IDs carry no account ID.
+  const provider = scope.providers.find(({ id }) => scope.scope === `provider:${id}`)
+  const providerPrefix = provider === undefined ? null : `${provider.id}.`
+  const matched = metrics.runtimes.filter(({ runtime_id }) => runtimeIds.has(runtime_id)
+    || (providerPrefix !== null && runtime_id.startsWith(providerPrefix)
+      && !registeredRuntimeIds.has(runtime_id)))
   matched.sort((a, b) => (b.entry_count - a.entry_count) || a.runtime_id.localeCompare(b.runtime_id))
   return {
     calls: matched.reduce((acc, r) => acc + r.entry_count, 0),
@@ -718,9 +705,22 @@ export function enrichQuotaScopes(params: {
     nowUnix,
   } = params
 
+  const registeredRuntimeIds = new Set(runtimes.map(runtime => runtime.id))
+  const providerScopeCounts = new Map<string, number>()
+  for (const scope of scopes) {
+    for (const providerId of new Set(scope.providers.map(provider => provider.id))) {
+      providerScopeCounts.set(providerId, (providerScopeCounts.get(providerId) ?? 0) + 1)
+    }
+  }
+
   return scopes.map((scope, idx) => {
     const providerIds = new Set(scope.providers.map((p) => p.id))
     const scopeRuntimes = runtimes.filter((rt) => runtimeMatchesQuotaScope(rt, scope, providerIds))
+    // Older runtime rows can lack a quota scope. Their provider identifies an
+    // account only when it belongs to a single scope in the complete response.
+    const metricRuntimes = scopeRuntimes.filter(
+      runtime => runtime.quota_scope?.trim() || providerScopeCounts.get(runtime.provider_id) === 1,
+    )
     const classification = classifyQuotaScope(scope, nowUnix)
     const isResting = scopeRuntimes.length > 0
       ? scopeRuntimes.some((rt) => runtimeBlockReason(rt, nowUnix) !== null)
@@ -783,7 +783,7 @@ export function enrichQuotaScopes(params: {
       soonestResetSec: soonestFutureReset(scope, nowUnix),
       classification,
       accountLines,
-      calls24h: aggregateScopeCalls(scope, runtimes, metrics24h),
+      calls24h: aggregateScopeCalls(scope, metricRuntimes, registeredRuntimeIds, metrics24h),
       windowBurns,
       primaryCutoffBurn,
       history: summarizeScopeHistory(scope, history),

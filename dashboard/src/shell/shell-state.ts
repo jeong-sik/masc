@@ -469,10 +469,12 @@ const DASHBOARD_SURFACE_STATUSES = ['ok', 'mismatched', 'unknown', 'missing', 'u
 export type DashboardSurfaceStatus = typeof DASHBOARD_SURFACE_STATUSES[number]
 
 // A source identity arrives as `Source_identity.to_string` writes it:
-// `<commit>/clean` or `<commit>/modified:<digest>`.
+// `<commit>/clean` or `<commit>/modified:<digest>`, where a commit and a
+// digest are 40 or 64 lowercase hex digits.
 const SOURCE_IDENTITY_SEPARATOR = '/'
 const SOURCE_IDENTITY_CLEAN = 'clean'
 const SOURCE_IDENTITY_MODIFIED_PREFIX = 'modified:'
+const SOURCE_IDENTITY_OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 const SOURCE_IDENTITY_COMMIT_PREVIEW_LENGTH = 10
 
 export interface BuildConnectionInfo {
@@ -519,11 +521,13 @@ function parseSourceIdentity(identity: string): { readonly commit: string; reado
   const separatorAt = identity.indexOf(SOURCE_IDENTITY_SEPARATOR)
   if (separatorAt <= 0) return null
   const commit = identity.slice(0, separatorAt)
+  if (!SOURCE_IDENTITY_OBJECT_ID.test(commit)) return null
   const state = identity.slice(separatorAt + 1)
   if (state === SOURCE_IDENTITY_CLEAN) return { commit, state: 'clean' }
-  if (!state.startsWith(SOURCE_IDENTITY_MODIFIED_PREFIX)) return null
-  if (state.length === SOURCE_IDENTITY_MODIFIED_PREFIX.length) return null
-  return { commit, state: 'modified' }
+  const digest = state.startsWith(SOURCE_IDENTITY_MODIFIED_PREFIX)
+    ? state.slice(SOURCE_IDENTITY_MODIFIED_PREFIX.length)
+    : ''
+  return SOURCE_IDENTITY_OBJECT_ID.test(digest) ? { commit, state: 'modified' } : null
 }
 
 function parseReportedSourceIdentity(raw: unknown): string | null {
@@ -1422,9 +1426,13 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       pendingGoalConfirmations.value = []
       pendingVerifications.value = []
       hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
+      // Another session's credential read what the pair was. It says nothing
+      // about what this one may read.
+      buildConnectionInfo.value = { ...UNCHECKED_BUILD_CONNECTION_INFO }
     })
     if (canAccessMemberWorkspace(authSession.peek())) {
       void refreshPendingHitl(fetchImpl)
+      void probeBuildConnectionInfo()
     }
   })
 
@@ -1439,6 +1447,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       if (!canAccessMemberWorkspace(session)) {
         pendingGoalConfirmations.value = []
         hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
+        buildConnectionInfo.value = { ...UNCHECKED_BUILD_CONNECTION_INFO }
       }
     })
   })

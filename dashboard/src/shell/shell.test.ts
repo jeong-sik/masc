@@ -42,6 +42,7 @@ import {
   currentShellOverlay,
   effectiveHitlSourceStatus,
   formatInboxBadge,
+  formatSourceIdentity,
   historicalIncidents,
   inboxPendingCount,
   installShellObservers,
@@ -1787,7 +1788,8 @@ describe('Proposal A+ Shell components', () => {
         fireEvent.click(provBtn)
       })
       await waitFor(() => expect(container.querySelector('.ap-prov-popover')).not.toBeNull())
-      // Opening the popover forces a probe; `checkedAt` is set on every way it can end.
+      // Opening the popover forces a probe. One that ends in the epoch it began
+      // sets `checkedAt`.
       await waitFor(() => expect(buildConnectionInfo.value.checkedAt).not.toBeNull())
       return provBtn
     }
@@ -1872,6 +1874,190 @@ describe('Proposal A+ Shell components', () => {
       expect(container.querySelector('.ap-prov-mismatch')).toBeNull()
     })
 
+    it('does not compare the two identities itself: an ok status lights nothing even when they differ', async () => {
+      authSession.value = {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        authMethods: AUTH_METHODS,
+        workspaceId: 'default',
+      }
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (
+        String(input) === '/health'
+          ? healthJson({
+            status: 'ok',
+            binary_source_identity: SERVER_IDENTITY,
+            dashboard_source_identity: BUNDLE_IDENTITY,
+          })
+          : hitlJson({ error: 'unexpected' }, 500)
+      )))
+
+      const provBtn = await openProvenancePopover()
+
+      // The server alone judges the pair. This client does not compare the
+      // two identities, whatever they are.
+      expect(buildConnectionInfo.value).toMatchObject({
+        serverSourceIdentity: SERVER_IDENTITY,
+        bundleSourceIdentity: BUNDLE_IDENTITY,
+        status: 'ok',
+        mismatched: false,
+      })
+      expect(provBtn.querySelector('.ap-prov-drift-dot')).toBeNull()
+      expect(container.querySelector('.ap-prov-mismatch')).toBeNull()
+    })
+
+    it('shows a build only for an identity in the declared form', () => {
+      expect(formatSourceIdentity(SERVER_IDENTITY)).toBe('d5ca3fa9b3 clean')
+      expect(formatSourceIdentity(BUNDLE_IDENTITY)).toBe('0123456789 modified')
+      expect(formatSourceIdentity(`${'A'.repeat(40)}/clean`)).toBeNull()
+      expect(formatSourceIdentity('abc/clean')).toBeNull()
+      expect(formatSourceIdentity(`${'a'.repeat(39)}/clean`)).toBeNull()
+      expect(formatSourceIdentity(`${'a'.repeat(41)}/clean`)).toBeNull()
+      expect(formatSourceIdentity(`${'a'.repeat(40)}/modified:not-hex`)).toBeNull()
+      expect(formatSourceIdentity(`${'a'.repeat(40)}/modified:`)).toBeNull()
+      expect(formatSourceIdentity(`${'a'.repeat(40)}/clean/extra`)).toBeNull()
+      expect(formatSourceIdentity(null)).toBeNull()
+    })
+
+    it('forgets what the earlier credential read when the session epoch changes', async () => {
+      authSession.value = {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        authMethods: AUTH_METHODS,
+        workspaceId: 'default',
+      }
+      let surface: Record<string, unknown> = {
+        status: 'mismatched',
+        binary_source_identity: SERVER_IDENTITY,
+        dashboard_source_identity: BUNDLE_IDENTITY,
+      }
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => (
+        String(input) === '/health' ? healthJson(surface) : hitlJson({ error: 'unexpected' }, 500)
+      )))
+      const stopObserving = installShellObservers()
+      try {
+        buildConnectionInfo.value = {
+          version: '0.83.21',
+          serverSourceIdentity: SERVER_IDENTITY,
+          bundleSourceIdentity: BUNDLE_IDENTITY,
+          status: 'mismatched',
+          mismatched: true,
+          checkedAt: 1,
+        }
+        // The next credential reads a pair the server calls ok.
+        surface = {
+          status: 'ok',
+          binary_source_identity: SERVER_IDENTITY,
+          dashboard_source_identity: SERVER_IDENTITY,
+        }
+        await act(async () => {
+          bumpSessionEpoch()
+        })
+        // The reset is immediate; the reading for the new epoch follows.
+        await waitFor(() => expect(buildConnectionInfo.value.status).toBe('ok'))
+        expect(buildConnectionInfo.value.checkedAt).not.toBe(1)
+        expect(buildConnectionInfo.value).toMatchObject({
+          serverSourceIdentity: SERVER_IDENTITY,
+          bundleSourceIdentity: SERVER_IDENTITY,
+          status: 'ok',
+          mismatched: false,
+        })
+      } finally { stopObserving() }
+    })
+
+    it('keeps nothing of the earlier reading while the read for the new epoch is pending, nor after it fails', async () => {
+      authSession.value = {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        authMethods: AUTH_METHODS,
+        workspaceId: 'default',
+      }
+      let rejectHealth: ((reason: unknown) => void) | null = null
+      let healthReads = 0
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
+        healthReads += 1
+        return new Promise<Response>((_, reject) => {
+          rejectHealth = reject
+        })
+      }))
+      const stopObserving = installShellObservers()
+      try {
+        buildConnectionInfo.value = {
+          version: '0.83.21',
+          serverSourceIdentity: SERVER_IDENTITY,
+          bundleSourceIdentity: BUNDLE_IDENTITY,
+          status: 'mismatched',
+          mismatched: true,
+          checkedAt: 1,
+        }
+        await act(async () => {
+          bumpSessionEpoch()
+        })
+        // The reset does not wait for the read of the new epoch.
+        await waitFor(() => expect(healthReads).toBe(1))
+        expect(buildConnectionInfo.value).toEqual({
+          version: null,
+          serverSourceIdentity: null,
+          bundleSourceIdentity: null,
+          status: null,
+          mismatched: false,
+          checkedAt: null,
+        })
+        await act(async () => {
+          rejectHealth?.(new TypeError('Failed to fetch'))
+        })
+        // The failed probe ends and stamps `checkedAt`; it reports nothing.
+        await waitFor(() => expect(buildConnectionInfo.value.checkedAt).not.toBeNull())
+        expect(buildConnectionInfo.value).toMatchObject({
+          version: null,
+          serverSourceIdentity: null,
+          bundleSourceIdentity: null,
+          status: null,
+          mismatched: false,
+        })
+      } finally { stopObserving() }
+    })
+
+    it('forgets the reading when the session can no longer read the server', async () => {
+      authSession.value = {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        authMethods: AUTH_METHODS,
+        workspaceId: 'default',
+      }
+      const stopObserving = installShellObservers()
+      try {
+        buildConnectionInfo.value = {
+          version: '0.83.21',
+          serverSourceIdentity: SERVER_IDENTITY,
+          bundleSourceIdentity: BUNDLE_IDENTITY,
+          status: 'mismatched',
+          mismatched: true,
+          checkedAt: 1,
+        }
+        await act(async () => {
+          authSession.value = {
+            kind: 'single_user_auth_required',
+            mode: 'single_user',
+            authMethods: AUTH_METHODS,
+            reason: 'token required',
+          }
+        })
+        expect(buildConnectionInfo.value).toEqual({
+          version: null,
+          serverSourceIdentity: null,
+          bundleSourceIdentity: null,
+          status: null,
+          mismatched: false,
+          checkedAt: null,
+        })
+      } finally { stopObserving() }
+    })
+
     it('keeps identities and status null but keeps the version when the /health read is anonymous', async () => {
       authSession.value = {
         kind: 'single_user_local',
@@ -1906,12 +2092,13 @@ describe('Proposal A+ Shell components', () => {
       expect(container.querySelector('.ap-prov-mismatch')).toBeNull()
     })
 
-    it('falls back to the bootstrap /health payload for the version when the credentialed read fails', async () => {
+    it('falls back to the bootstrap /health payload for the version when the next read fails on the network', async () => {
       let healthReads = 0
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
         if (String(input) !== '/health') return hitlJson({ error: 'unexpected' }, 500)
         healthReads += 1
-        return healthReads === 1 ? healthJson() : hitlJson({ error: 'unauthorized' }, 401)
+        if (healthReads > 1) throw new TypeError('Failed to fetch')
+        return healthJson()
       }))
 
       await act(async () => {

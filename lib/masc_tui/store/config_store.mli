@@ -183,11 +183,8 @@ val field_label : lang:Say.lang -> Wire_config.schema_field -> string
     [full_key]). *)
 
 val field_sub_group : t -> Wire_config.schema_field -> string option
-(** Sub-group identifier honoring server-supplied metadata first. A field the
-    server classified under a non-provider group (e.g. [machines.msx] with
-    [sub_group=null]) keeps [None] instead of the local binding: heuristic;
-    only fields without any server group fall back to
-    quote-aware {!Wire_config.field_sub_group}. *)
+(** A server-classified field keeps its declared sub-group, including [None].
+    Fields without server group metadata use {!Wire_config.field_sub_group}. *)
 
 val visible_fields : t -> Wire_config.schema_field list
 val keeper_visible_fields : ?lang:Say.lang -> t -> Wire_config.schema_field list

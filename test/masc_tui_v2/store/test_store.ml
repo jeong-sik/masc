@@ -28268,7 +28268,7 @@ let test_config_schema_meta_atomic_replace () =
       writable = true;
     }
   in
-  let mk_schema target : Wire_config.config_schema =
+  let mk_schema ?(field = f_msx) target : Wire_config.config_schema =
     {
       target;
       keeper = None;
@@ -28280,7 +28280,7 @@ let test_config_schema_meta_atomic_replace () =
             id = "gen";
             category = Wire_config.Cat_general_ui;
             title = "General";
-            fields = [ f_msx ];
+            fields = [ field ];
           };
         ];
     }
@@ -28303,6 +28303,19 @@ let test_config_schema_meta_atomic_replace () =
   Alcotest.(check (option string))
     "server section group wins over the local binding heuristic" None
     (Config_store.field_sub_group t1 f_msx);
+  (* An identifier can have the same spelling as a nested group. *)
+  List.iter
+    (fun (table, entity_group) ->
+      let field = { f_msx with table; full_key = table ^ ".enabled" } in
+      let meta = { Wire_config.entity_group = Some entity_group;
+                   entity_title = None; sub_group = None } in
+      let config =
+        Config_store.apply_schema ~field_meta:[field.full_key, meta] ~observed_at:t0
+          (mk_schema ~field Wire_config.Target_runtime) Config_store.empty
+      in
+      Alcotest.(check (option string)) table None (Config_store.field_sub_group config field))
+    [ "models.headers", Wire_config.Group_model "headers";
+      "providers.credentials", Wire_config.Group_provider "credentials" ];
   let t2 =
     Config_store.apply_schema ~field_meta:[] ~observed_at:t0 schema_rt t1
   in

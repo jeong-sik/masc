@@ -414,16 +414,7 @@ let field_sub_group t (f : Wire_config.schema_field) =
             Some ("binding:" ^ model_id)
         | _ -> Some sg
       else Some sg
-  | Some { sub_group = None; entity_group = Some eg; _ } -> (
-      match eg with
-      | Wire_config.Group_section _ | Wire_config.Group_custom _ ->
-          (* The server already classified this field under a non-provider
-             group (e.g. [machines.msx] -> section:machines with
-             sub_group=null): trust it and never fall back to the local
-             binding: heuristic. *)
-          None
-      | Wire_config.Group_provider _ | Wire_config.Group_model _ ->
-          Wire_config.field_sub_group f)
+  | Some { sub_group = None; entity_group = Some _; _ } -> None
   | Some { sub_group = None; _ } | None -> Wire_config.field_sub_group f
 
 let reload_rank = function

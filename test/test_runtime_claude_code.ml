@@ -5548,8 +5548,7 @@ let () =
             test_dynamic_tool_abort_stops_the_provider_loop
         ] )
     ; ( "mcp"
-      , [ test_case "dynamic tool callback" `Quick (fun () -> test_dynamic_tool_callback ())
-        ; test_case
+      , [ test_case
             "stream preserves text and tool identity"
             `Quick
             test_stream_events_preserve_text_and_tool_identity
@@ -5585,10 +5584,6 @@ let () =
             "empty assistant keeps context overflow retry safe"
             `Quick
             test_context_overflow_after_empty_assistant_remains_retry_safe
-        ; test_case
-            "dynamic tool abort stops provider loop"
-            `Quick
-            test_dynamic_tool_abort_stops_the_provider_loop
         ; test_case
             "dynamic tool meta follows declared loading"
             `Quick

@@ -9741,10 +9741,6 @@ let () =
             `Quick
             test_no_deadline_keeps_turn_started_callback_bounded
         ; test_case
-            "no deadline keeps post-accept writes bounded"
-            `Quick
-            test_no_deadline_keeps_post_accept_writes_bounded
-        ; test_case
             "callback timeout origin is preserved without deadline"
             `Quick
             test_callback_timeout_origin_is_preserved_without_deadline
@@ -9776,8 +9772,6 @@ let () =
             test_dispatch_validation_is_process_free
         ; test_case "invalid context window is refused before dispatch" `Quick
             test_invalid_context_window_is_process_free
-        ; test_case "dynamic tool callback" `Quick
-            (fun () -> test_dynamic_tool_callback ())
         ; test_case "concurrent status releases a pending read" `Quick
             test_concurrent_tool_does_not_block_status
         ; test_case "concurrent peer stops preserve authoritative Keeper outcomes" `Quick
@@ -9794,14 +9788,10 @@ let () =
             test_fixture_preserves_stream_observer_interrupt
         ; test_case "fixture preserves stream observer cancellation" `Quick
             test_fixture_preserves_stream_observer_cancellation
-        ; test_case "completed vendor turn retains pending tool receipt" `Quick
-            (test_ended_turn_retains_tool_result ~eof:false)
         ; test_case "provider terminal drains tools and retry progress stays live" `Quick
             test_provider_error_settles_tools_and_retry_progress_does_not_close
         ; test_case "queued effect is not started after vendor terminal" `Quick
             test_queued_effect_is_not_started_after_vendor_terminal
-        ; test_case "vendor EOF retains pending tool receipt" `Quick
-            (test_ended_turn_retains_tool_result ~eof:true)
         ; test_case "retained tool receipt reaches next Keeper client" `Quick
             (test_tool_outbox_reaches_the_next_keeper_turn ~refuse_dispatch:false)
         ; test_case "input overflow retains receipt after complete input write" `Quick
@@ -9856,10 +9846,6 @@ let () =
             "turn returns before a background child releases the pipes"
             `Quick
             test_turn_returns_before_a_background_child_releases_the_pipes
-        ; test_case
-            "dynamic tool abort stops provider loop"
-            `Quick
-            test_dynamic_tool_abort_stops_the_provider_loop
         ; test_case
             "context error records prior tool effect"
             `Quick

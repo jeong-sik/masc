@@ -840,9 +840,32 @@ let fleet_observation ?sw ?clock ~now ~base_path () =
        | None -> Some (Ok (build_snapshot_json ~now ~probe_state:Probe_warming ~base_path ())))
 ;;
 
+(* The disk is not kept from the last probe. It has its own short cache and
+   announces its changes as [host_disk], so a reader that follows [host_disk]
+   gets the new disk even inside this inventory's 15-second cache. *)
+let with_current_host_storage ~base_path = function
+  | `Assoc fields ->
+    `Assoc
+      (List.map
+         (function
+           | "data", `Assoc data when List.mem_assoc "host_storage" data ->
+             let masc_root = Config_dir_resolver.masc_root ~base_path in
+             ( "data"
+             , `Assoc
+                 (List.map
+                    (function
+                      | "host_storage", _ ->
+                        "host_storage", Keeper_disk_pressure.snapshot_json ~masc_root ()
+                      | field -> field)
+                    data) )
+           | field -> field)
+         fields)
+  | snapshot -> snapshot
+;;
+
 let get_fleet_json ?sw ?clock ?(now = Time_compat.now ()) ~base_path () =
   match fleet_observation ?sw ?clock ~now ~base_path () with
-  | Some (Ok snapshot) -> Ok snapshot
+  | Some (Ok snapshot) -> Ok (with_current_host_storage ~base_path snapshot)
   | Some (Error detail) -> Error (Env.error_status Env.Store_unavailable,
       Env.error_json ~code:Env.Store_unavailable detail)
   | None -> Ok (Env.ok ~now (`Assoc [ "observation", `String "pending" ]))

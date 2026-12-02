@@ -519,6 +519,42 @@ let test_first_sandbox_observation () =
     with Stop_probe -> ())
 ;;
 
+(* The inventory is cached for 15 seconds after a probe, but its disk is read
+   when it is answered: an ENOSPC recorded after the probe shows at once. *)
+let test_sandbox_disk_is_read_at_answer () =
+  Sandbox_api.clear_cache_for_testing ();
+  Keeper_disk_pressure.reset_for_tests ();
+  Fun.protect ~finally:(fun () ->
+    Keeper_disk_pressure.reset_for_tests ();
+    Sandbox_api.clear_cache_for_testing ())
+  @@ fun () ->
+  with_temp_workspace (fun config ->
+    let base_path = config.Workspace.base_path in
+    Eio_main.run @@ fun env ->
+    let clock = Eio.Stdenv.clock env in
+    Eio.Switch.run @@ fun sw ->
+    let health_status () =
+      Sandbox_api.get_fleet_json ~sw ~clock ~base_path ()
+      |> ok_or_fail "fleet"
+      |> json_member_exn "data"
+      |> fun data -> Yojson.Safe.Util.(member "host_storage" data |> member "health_status")
+    in
+    ignore (Sandbox_api.get_fleet_json ~sw ~clock ~base_path () : _ result);
+    let rec measured attempts =
+      if attempts = 0 then Alcotest.fail "the first sandbox probe did not finish"
+      else
+        match health_status () with
+        | `String _ as status -> status
+        | _ -> Eio.Time.sleep clock 0.05; measured (attempts - 1)
+    in
+    let before = measured 200 in
+    Alcotest.(check bool) "the probe saw no ENOSPC" true (before <> `String "exhausted_enospc");
+    Keeper_disk_pressure.note_exception ~site:"test"
+      (Unix.Unix_error (Unix.ENOSPC, "write", "fixture"));
+    Alcotest.(check bool) "the next answer shows it inside the inventory cache" true
+      (health_status () = `String "exhausted_enospc"))
+;;
+
 let test_infra_sandboxes_api () =
   Sandbox_api.clear_cache_for_testing ();
   with_temp_workspace (fun config ->
@@ -4255,6 +4291,7 @@ let () =
         ] )
     ; ( "infra_sandboxes"
       , [ Alcotest.test_case "pending first observation and cancellation" `Quick test_first_sandbox_observation
+        ; Alcotest.test_case "the disk is read when the inventory is answered" `Quick test_sandbox_disk_is_read_at_answer
         ; Alcotest.test_case "non-blocking fleet + 24h failures" `Quick test_infra_sandboxes_api ] )
     ; ( "memory_v2"
       , [ Alcotest.test_case "world conflicts + keeper diff + heat" `Quick test_memory_v2_world_and_diff

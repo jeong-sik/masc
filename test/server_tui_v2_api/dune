@@ -25,6 +25,7 @@
   masc.fs_compat
   masc.config
   masc.config_dir_resolver
+  masc.keeper_runtime
   masc.runtime
   masc.agent_core.llm_provider
   masc_board

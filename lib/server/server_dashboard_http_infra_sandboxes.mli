@@ -61,7 +61,8 @@ val get_fleet_json :
     the latest snapshot, or data.observation = "pending" before the first
     scheduled probe. A caller without a scheduler can read local declarations
     synchronously. With a scheduler the read triggers a
-    single-flight background refresh when [sw] and [clock] are provided. *)
+    single-flight background refresh when [sw] and [clock] are provided.
+    [data.host_storage] is the disk reading at this call, not at the probe. *)
 
 val get_keeper_json :
   ?sw:Eio.Switch.t ->

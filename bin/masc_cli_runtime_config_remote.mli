@@ -4,9 +4,9 @@
     the command writes the file itself only when nothing holds the lease. *)
 
 type server
-(** A server that {!find} named through the kernel. Only {!find} makes one,
-    and every request below asks the kernel again right before it sends the
-    bearer. *)
+(** A server that {!find} or {!find_to_ask} named through the kernel. Only
+    those two make one, and every request below asks the kernel again right
+    before it sends the bearer. *)
 
 type target =
   | Running_server of server

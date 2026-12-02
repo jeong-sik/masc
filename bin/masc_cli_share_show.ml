@@ -28,7 +28,9 @@ let ask ~base_path ~port ~agent =
 
 let run ~base_path ~port ~agent =
   match Unix.realpath base_path with
-  | exception Unix.Unix_error _ -> refuse (no_server base_path)
+  | exception Unix.Unix_error (error, _, _) ->
+    refuse
+      (Printf.sprintf "The base path %s cannot be resolved: %s." base_path (Unix.error_message error))
   | real_base_path ->
     (match Result.bind (ask ~base_path:real_base_path ~port ~agent) Share_preview.of_yojson with
      | Error message -> refuse message

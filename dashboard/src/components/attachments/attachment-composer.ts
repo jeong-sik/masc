@@ -1,10 +1,11 @@
 /**
  * Shared Upload-First `<AttachmentComposer>` used by both Keeper Chat and Board.
  *
- * - File picker (`accept="image/*,application/pdf,audio/*"`), clipboard paste (`onPaste`),
- *   and drag-and-drop (`onDrop` with visual drag-over highlight).
+ * - File picker (`ATTACHMENT_INPUT_ACCEPT`: images, 9-format PDF/HWP/Office documents,
+ *   audio/MIDI, and video), clipboard paste (`onPaste`), and drag-and-drop (`onDrop`
+ *   with visual drag-over highlight).
  * - Immediate upload to `POST /api/v1/attachments` with upload progress, retry on error,
- *   and thumbnail preview chip tray (`<img>` + dimensions + filename + size + remove `×`).
+ *   and thumbnail preview chip tray (`<img>` or format badge + dimensions + filename + size + remove `×`).
  */
 
 import { html } from 'htm/preact'
@@ -22,6 +23,7 @@ import {
   audioFormatBadge,
   classifyAttachmentKind,
   createLocalPreviewUrl,
+  documentFormatBadge,
   extractTransferFiles,
   formatAttachmentBytes,
   readImageDimensions,
@@ -345,7 +347,7 @@ export function AttachmentComposer({
     >
       ${dragOver && html`
         <div class="att-drop-overlay" role="status" data-testid="attachment-drop-overlay">
-          여기에 이미지 · 비디오 · 오디오 · MIDI · PDF 파일을 놓아 첨부하세요
+          여기에 이미지 · 비디오 · 오디오 · MIDI · 문서(PDF·HWP·Office) 파일을 놓아 첨부하세요
         </div>
       `}
 
@@ -359,8 +361,8 @@ export function AttachmentComposer({
               ? audioFormatBadge(item.mimeType, item.filename)
               : item.kind === 'video'
                 ? videoFormatBadge(item.mimeType, item.filename)
-                : item.mimeType === 'application/pdf'
-                  ? 'PDF'
+                : item.kind === 'document'
+                  ? documentFormatBadge(item.mimeType, item.filename)
                   : 'FILE'
             return html`
               <div

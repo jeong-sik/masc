@@ -543,9 +543,9 @@ let upload_attachment ~io ~clock ?(timeout_sec = 30.0) ?filename ?content_type
           if
             String.equal norm ""
             || String.equal norm "application/octet-stream"
-          then Wire_attachment.sniff_attachment ?filename bytes
+          then Wire_attachment.sniff_attachment bytes
           else Wire_attachment.Sniff_ok norm
-      | None -> Wire_attachment.sniff_attachment ?filename bytes
+      | None -> Wire_attachment.sniff_attachment bytes
     in
     match resolved with
     | Wire_attachment.Sniff_encrypted fmt_opt ->

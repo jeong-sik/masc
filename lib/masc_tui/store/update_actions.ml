@@ -2379,11 +2379,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
                         Bytes.sub_string buf 0 n)
                   with Sys_error _ | Unix.Unix_error _ -> ""
                 in
-                match
-                  Wire_attachment.sniff_mime
-                    ~filename:(Filename.basename local_path)
-                    head
-                with
+                match Wire_attachment.sniff_mime head with
                 | Some mime when Wire_attachment.is_playable_media_mime mime ->
                     Some (local_path, mime)
                 | Some _ | None -> None)

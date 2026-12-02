@@ -154,17 +154,17 @@ type sniff_result =
   | Sniff_forbidden_markup
   | Sniff_unsupported
 
-val sniff_attachment : ?filename:string -> string -> sniff_result
+val sniff_attachment : string -> sniff_result
 (** Content-based attachment detection: rejects forbidden web-active markup
     ([<svg>], [<html>], [<?xml>]), detects all 9 document formats and encrypted
-    documents strictly from byte structure via {!Media_format.detect} (never
-    falling back to filename extensions for documents or unrecognized ZIP/CFBF
-    containers), then sniffs image/audio/video magic bytes with non-document
-    extension fallback only when bytes carry no document container signature. *)
+    documents strictly from byte structure via {!Media_format.detect}, then
+    sniffs supported image, audio, MIDI, and video magic bytes. Never falls
+    back to filename extensions. *)
 
-val sniff_mime : ?filename:string -> string -> string option
+val sniff_mime : string -> string option
 (** Convenience projection of {!sniff_attachment}: returns [Some mime] on
-    [Sniff_ok mime] and [None] for encrypted, forbidden, or unsupported bytes. *)
+    [Sniff_ok mime] and [None] for encrypted, forbidden, or unsupported bytes.
+    Determined strictly from byte structure without filename fallback. *)
 
 val has_supported_media_extension : string -> bool
 (** [true] for supported image, 9-format document ({!Document_format.all}),

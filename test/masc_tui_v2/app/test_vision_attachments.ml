@@ -115,21 +115,21 @@ let test_wire_attachment_sniff_and_paths () =
   (* Distinguish video containers from audio-only containers *)
   let video_m4v = "\000\000\000\020ftypM4V \000\000\000\000isom" in
   check (option string) "sniff video/mp4 M4V brand" (Some "video/mp4")
-    (Wire_attachment.sniff_mime ~filename:"fake.m4a" video_m4v);
+    (Wire_attachment.sniff_mime video_m4v);
   let video_mp4_hdlr =
     "\000\000\000\020ftypisom\000\000\000\000mp42" ^ "hdlr\000\000\000\000\000\000\000\000vide"
   in
   check (option string) "sniff video/mp4 with hdlr vide track" (Some "video/mp4")
-    (Wire_attachment.sniff_mime ~filename:"fake.m4a" video_mp4_hdlr);
+    (Wire_attachment.sniff_mime video_mp4_hdlr);
   let video_mov = "\000\000\000\020ftypqt  \000\000\000\000qt  " in
   check (option string) "sniff video/quicktime (qt  )" (Some "video/quicktime")
     (Wire_attachment.sniff_mime video_mov);
   let video_webm_vp9 = audio_webm ^ "V_VP9\x00\x00" in
   check (option string) "sniff video/webm (V_VP9)" (Some "video/webm")
-    (Wire_attachment.sniff_mime ~filename:"fake.webm" video_webm_vp9);
+    (Wire_attachment.sniff_mime video_webm_vp9);
   let video_webm_track = audio_webm ^ "\x83\x81\x01\x00" in
   check (option string) "sniff video/webm (TrackType=video)" (Some "video/webm")
-    (Wire_attachment.sniff_mime ~filename:"fake.webm" video_webm_track);
+    (Wire_attachment.sniff_mime video_webm_track);
   (* MIME alias normalization and per-kind upload caps *)
   check string "normalize audio/x-midi" "audio/midi"
     (Wire_attachment.normalize_mime "audio/x-midi");
@@ -149,10 +149,10 @@ let test_wire_attachment_sniff_and_paths () =
     ("/api/v1/attachments/" ^ sample_att_id ^ "?format=png&max_px=240")
     (Wire_attachment.attachment_render_path ~format:"png" ~max_px:240
        ("/api/v1/attachments/" ^ sample_att_id ^ "?max_px=640&format=png"));
-  check (option string) "reject SVG extension" None
-    (Wire_attachment.sniff_mime ~filename:"evil.svg" "<svg></svg>");
-  check (option string) "reject HTML extension" None
-    (Wire_attachment.sniff_mime ~filename:"index.html" "<html></html>");
+  check (option string) "reject SVG markup" None
+    (Wire_attachment.sniff_mime "<svg></svg>");
+  check (option string) "reject HTML markup" None
+    (Wire_attachment.sniff_mime "<html></html>");
   check string "render path adds format and max_px"
     ("/api/v1/attachments/" ^ sample_att_id ^ "?format=png&max_px=160")
     (Wire_attachment.attachment_render_path ~format:"png" ~max_px:160
@@ -2219,11 +2219,11 @@ let test_9format_documents_sniff_rendition_wire_and_markdown_embed () =
       {|<odf:file-entry full-path="Contents/section0.xml"><odf:encryption-data/></odf:file-entry>|}
   in
   let plain_zip_bytes = make_test_zip [ ("readme.txt", "plain") ] in
-  (* Content-based detection wins over misleading filename extensions. *)
-  check (option string) "DOCX named fake.doc detects as DOCX"
+  (* Content-based detection strictly inspects bytes without filename fallback. *)
+  check (option string) "DOCX detects by content"
     (Some
        "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-    (Wire_attachment.sniff_mime ~filename:"fake.doc" docx_bytes);
+    (Wire_attachment.sniff_mime docx_bytes);
   check (option string) "XLSX detects by content"
     (Some "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
     (Wire_attachment.sniff_mime xlsx_bytes);
@@ -2233,12 +2233,9 @@ let test_9format_documents_sniff_rendition_wire_and_markdown_embed () =
     (Wire_attachment.sniff_mime pptx_bytes);
   check (option string) "HWPX detects by content" (Some "application/hwp+zip")
     (Wire_attachment.sniff_mime hwpx_bytes);
-  (* Encrypted documents and plain ZIPs NEVER fall back to filename extensions. *)
+  (* Encrypted documents, plain ZIPs, and non-magic bytes NEVER fall back to extensions. *)
   check bool "expected Sniff_encrypted (Some Doc_hwpx)" true
-    (match
-       Wire_attachment.sniff_attachment ~filename:"secret.hwpx"
-         encrypted_hwpx_bytes
-     with
+    (match Wire_attachment.sniff_attachment encrypted_hwpx_bytes with
     | Wire_attachment.Sniff_encrypted (Some fmt) ->
         Wire_attachment.equal_document_format fmt Wire_attachment.Doc_hwpx
     | Wire_attachment.Sniff_encrypted None
@@ -2247,30 +2244,58 @@ let test_9format_documents_sniff_rendition_wire_and_markdown_embed () =
     | Wire_attachment.Sniff_unsupported ->
         false);
   check (option string) "sniff_mime rejects encrypted HWPX" None
-    (Wire_attachment.sniff_mime ~filename:"secret.hwpx" encrypted_hwpx_bytes);
-  (match
-     Wire_attachment.sniff_attachment ~filename:"fake.docx" plain_zip_bytes
-   with
+    (Wire_attachment.sniff_mime encrypted_hwpx_bytes);
+  (match Wire_attachment.sniff_attachment plain_zip_bytes with
   | Wire_attachment.Sniff_unsupported -> ()
   | Wire_attachment.Sniff_ok _
   | Wire_attachment.Sniff_encrypted _
   | Wire_attachment.Sniff_forbidden_markup ->
-      fail "expected Sniff_unsupported for plain ZIP named fake.docx");
-  (match
-     Wire_attachment.sniff_attachment ~filename:"report.pdf"
-       "not actually a pdf"
-   with
-  | Wire_attachment.Sniff_unsupported -> ()
-  | Wire_attachment.Sniff_ok _
-  | Wire_attachment.Sniff_encrypted _
-  | Wire_attachment.Sniff_forbidden_markup ->
-      fail "expected Sniff_unsupported when non-PDF bytes use .pdf extension");
-  (* Supported extensions cover all 9 formats + extensionless DOCX resolves via content. *)
+      fail "expected Sniff_unsupported for plain ZIP");
+  List.iter
+    (fun (label, payload) ->
+      (match Wire_attachment.sniff_attachment payload with
+      | Wire_attachment.Sniff_unsupported -> ()
+      | Wire_attachment.Sniff_ok _
+      | Wire_attachment.Sniff_encrypted _
+      | Wire_attachment.Sniff_forbidden_markup ->
+          fail ("expected Sniff_unsupported for " ^ label));
+      check (option string) ("sniff_mime returns None for " ^ label) None
+        (Wire_attachment.sniff_mime payload))
+    [
+      ("non-PDF bytes", "not actually a pdf");
+      ("non-PNG bytes", "not actually a png");
+      ("non-WAV bytes", "not actually a wav");
+      ("non-MP4 bytes", "not actually an mp4");
+    ];
+  (* Supported extensions cover all 9 document formats + raster/audio/video candidate checks,
+     while rejecting web-active markup; extensionless DOCX resolves via content. *)
   List.iter
     (fun ext ->
       check bool ("supported extension " ^ ext) true
-        (Wire_attachment.has_supported_media_extension ("doc" ^ ext)))
-    [ ".pdf"; ".hwp"; ".hwpx"; ".doc"; ".docx"; ".xls"; ".xlsx"; ".ppt"; ".pptx" ];
+        (Wire_attachment.has_supported_media_extension ("media" ^ ext)))
+    [
+      ".png";
+      ".jpg";
+      ".wav";
+      ".mp3";
+      ".mid";
+      ".mp4";
+      ".webm";
+      ".pdf";
+      ".hwp";
+      ".hwpx";
+      ".doc";
+      ".docx";
+      ".xls";
+      ".xlsx";
+      ".ppt";
+      ".pptx";
+    ];
+  List.iter
+    (fun ext ->
+      check bool ("unsupported extension " ^ ext) false
+        (Wire_attachment.has_supported_media_extension ("file" ^ ext)))
+    [ ".svg"; ".html"; ".exe"; ".txt" ];
   with_temp_file ~suffix:"" ~contents:docx_bytes (fun path ->
       check (option string) "extensionless DOCX resolves via content"
         (Some path) (Wire_attachment.resolve_local_media_file path));

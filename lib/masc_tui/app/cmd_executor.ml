@@ -5652,11 +5652,7 @@ let rec execute t = function
                       read_head_bytes local_path)
                 in
                 let eff_mime =
-                  match
-                    Wire_attachment.sniff_mime
-                      ~filename:(Filename.basename local_path)
-                      head
-                  with
+                  match Wire_attachment.sniff_mime head with
                   | Some m -> m
                   | None -> (
                       match mime_type with
@@ -5678,9 +5674,7 @@ let rec execute t = function
                 | Error err -> Error (msg_error_of_http err)
                 | Ok bytes -> (
                     let eff_mime =
-                      match
-                        Wire_attachment.sniff_mime ~filename:name_hint bytes
-                      with
+                      match Wire_attachment.sniff_mime bytes with
                       | Some m -> m
                       | None -> (
                           match mime_type with

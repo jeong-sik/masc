@@ -282,6 +282,67 @@ describe('MemoryGraphView', () => {
     })
   })
 
+  it('starts on a readable surface and retains focused map and catalogue through resize', async () => {
+    const claims = Array.from({ length: 80 }, (_, index) => ({
+      claimId: `claim-${index}`, claim: `Recorded claim ${index}`, category: 'fact', supportingKeepers: ['atlas'],
+      stage: 'canonical', supportCount: 1, hasSourceBound: false, scope: 'workspace', facets: [], revision: 1,
+    }))
+    const primaryLayout = buildWorldSynthesisGraphLayout({
+      claims,
+      edges: Array.from({ length: 40 }, (_, index): WorldMemoryEdge => ({
+        fromFactId: claims[2 * index + 1]!.claimId, toFactId: claims[2 * index]!.claimId,
+        kind: 'refines', reason: '', createdAt: null, createdSeq: null, actor: null,
+      })),
+      activeConflicts: [],
+    })
+    const graph = layoutMemoryDependencies(primaryLayout)
+    const width = Math.ceil(graph.width * 0.48) + 24
+    const tall = Math.ceil(graph.height * 0.48) + 24
+    const short = Math.ceil(graph.height * 0.28) + 24
+    let height = tall
+    let measure = () => {}
+    const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width)
+    const clientHeight = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockImplementation(() => height)
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(onResize: () => void) { measure = onResize }
+      observe() {}
+      disconnect() {}
+    })
+    const canvas = () => container.querySelector<SVGSVGElement>('[data-testid="mg-svg-canvas"]')
+    const searchbox = () => container.querySelector<HTMLInputElement>('input[type="search"]')
+    const show = () => render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} />`, container)
+
+    try {
+      show()
+      await vi.waitFor(() => expect(container.querySelectorAll('.mg-atlas-territory-title')).toHaveLength(40))
+      const focusedMap = canvas()!
+      focusedMap.focus()
+      height = short
+      act(measure)
+      await vi.waitFor(() => expect(canvas()?.getAttribute('viewBox')).toBe(`0 0 ${width} ${height}`))
+      expect(document.activeElement).toBe(focusedMap)
+      expect(searchbox()).toBeNull()
+
+      render(null, container)
+      show()
+      await vi.waitFor(() => expect(searchbox()).not.toBeNull())
+      const focusedSearch = searchbox()!
+      focusedSearch.focus()
+      focusedSearch.value = 'Recorded claim 78'
+      focusedSearch.dispatchEvent(new Event('input', { bubbles: true }))
+      await vi.waitFor(() => expect(container.querySelectorAll('.mg-atlas-index-item')).toHaveLength(1))
+      height = tall
+      act(measure)
+      expect(document.activeElement).toBe(focusedSearch)
+      expect(canvas()).toBeNull()
+      expect(searchbox()?.value).toBe('Recorded claim 78')
+    } finally {
+      clientWidth.mockRestore()
+      clientHeight.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('continues a touch drag after transferring capture from a territory to the canvas', async () => {
     const primaryLayout = buildWorldSynthesisGraphLayout({
       claims: [{

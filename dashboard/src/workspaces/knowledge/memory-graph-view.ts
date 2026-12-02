@@ -19,7 +19,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { formatBrushRangeLabel, type UPlotBrushRange } from '../../components/primitives/uplot-chart'
 import { layoutMemoryDependencies } from './memory-dependency-layout'
 import { AtlasIndex } from './memory-atlas-index'
-import { AtlasTerritory, atlasOverviewPaths } from './memory-atlas-overview'
+import { AtlasTerritory, atlasOverviewPaths, atlasTerritoryLabelFits } from './memory-atlas-overview'
 import { indexMemoryGraphScene } from './memory-graph-scene'
 import {
   generateMemoryMermaid,
@@ -706,8 +706,14 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     Math.max(1, viewport.w - 24) / Math.max(1, activeGraphLayout.width),
     Math.max(1, viewport.h - 24) / Math.max(1, activeGraphLayout.height),
   )
-  const showAtlasIndex = graphVisible && isAtlas && (atlasSurface === 'index'
-    || (!props.chronologyPane && atlasSurface === 'auto' && fitScale < ATLAS_LABEL_MIN_ZOOM))
+  const needsReadableOverview = graphVisible && isAtlas && atlasSurface === 'auto'
+    && (fitScale < ATLAS_LABEL_MIN_ZOOM
+      || activeGraphLayout.clusters.some(cluster => !atlasTerritoryLabelFits(cluster, fitScale)))
+  const showAtlasIndex = graphVisible && isAtlas
+    && (atlasSurface === 'index' || (!props.chronologyPane && needsReadableOverview))
+  const keepFocusedAtlasSurface = isAtlas && atlasSurface === 'auto'
+    ? () => setAtlasSurface(showAtlasIndex ? 'index' : 'map')
+    : undefined
   const canvasVisible = graphVisible && !showAtlasIndex
   const atlasOverview = canvasVisible && isAtlas && zoom < ATLAS_DETAIL_ZOOM
   const drawOverviewPaths = atlasOverview && zoom >= ATLAS_LABEL_MIN_ZOOM
@@ -881,12 +887,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     const territory = territoryFocus.current && activeGraphLayout.clusters.find(({ id }) => id === territoryFocus.current)
     const firstTerritory = activeGraphLayout.clusters[0]
     if (isAtlas && props.chronologyPane && atlasSurface === 'auto') {
-      const stage = stageRef.current
+      const stage = stageWrapRef.current
       const shellWidth = shellRef.current?.clientWidth ?? 0
       if (stage?.clientWidth && stage.clientHeight && (stage.clientWidth !== viewport.w || stage.clientHeight !== viewport.h
         || (shellWidth > 0 && compactAtlas !== (shellWidth < ATLAS_COMPACT_WIDTH)))) return
       setAtlasSurface('map')
-      if (!selectedNode && !territory && firstTerritory && fitScale < ATLAS_LABEL_MIN_ZOOM) {
+      if (!selectedNode && !territory && firstTerritory && needsReadableOverview) {
         territoryFocus.current = firstTerritory.id
         positionTerritory(firstTerritory)
         return
@@ -1461,7 +1467,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
           </div>
           `}
 
-          <div class="mg-zoom-bar" role="group" aria-label="그래프 탐색 및 확대/축소">
+          <div class="mg-zoom-bar" role="group" aria-label="그래프 탐색 및 확대/축소" onFocusIn=${keepFocusedAtlasSurface}>
             ${isAtlas && html`
               <button type="button" class="mg-zoom-btn" ref=${indexToggleRef} onClick=${() => {
                 pendingAtlasFocus.current = 'search'
@@ -1521,6 +1527,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                 ref=${stageWrapRef}
                 role="region"
                 aria-label=${showAtlasIndex ? '기억 묶음' : '메모리 그래프 캔버스'}
+                onFocusIn=${keepFocusedAtlasSurface}
               >
                 ${showAtlasIndex ? html`
                   <div class="mg-atlas-index-wrap" onKeyDown=${(event: KeyboardEvent) => {

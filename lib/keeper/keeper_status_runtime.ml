@@ -248,32 +248,46 @@ let keepalive_running_of_phase (phase : Keeper_state_machine.phase option) =
   | Some phase -> Keeper_state_machine.can_execute_turn phase
   | None -> false
 
-(* Health is a projection of two facts the runtime already holds: the registry
-   phase and whether any turn has been recorded. No clock: a keeper in the
-   middle of a long turn is as healthy as one that just finished, and a stopped
-   one reads offline the moment its phase says so.
+(* Health is a projection of facts the runtime already holds, read from one
+   registry entry: the lifecycle phase, the turn and heartbeat failure
+   observations, and whether any turn has been recorded. Nothing is stored. No
+   clock: a keeper in the middle of a long turn is as healthy as one that just
+   finished, and a stopped one reads offline the moment its phase says so.
 
-   Failing is its own reading. Its keepalive still runs turns, so it is not
-   offline, but the state machine enters Failing only on evidence that turns or
-   heartbeats are failing. Read as healthy,
-   a keeper four failed turns deep drew "healthy" and "failing" on one TUI chat
-   header (msx-retro-mania, 2026-09-15). *)
-let keeper_health_state ~meta ~(phase : Keeper_state_machine.phase option)
+   A phase that cannot run turns wins. A phase that can is failing exactly
+   while a failure observation is present, whichever lane's turn wrote it, so
+   health and [last_failure] read the same facts. Before this, health followed
+   a phase only autonomous cycles moved: one failed autonomous turn left
+   code-reviewer "failing" for 1h38m after a chat turn succeeded and
+   [last_failure] went null (2026-12-03). *)
+let keeper_health_state ~meta
+      ~(lifecycle : Keeper_registry.Lifecycle_reading.t option)
   : keeper_health =
-  match phase with
-  | Some Keeper_state_machine.Running ->
-      if meta.runtime.usage.total_turns = 0
-         && meta.runtime.proactive_rt.count_total = 0
-      then KH_idle
-      else KH_healthy
-  | Some Keeper_state_machine.Failing -> KH_failing
+  let running_health () =
+    if meta.runtime.usage.total_turns = 0
+       && meta.runtime.proactive_rt.count_total = 0
+    then KH_idle
+    else KH_healthy
+  in
+  match lifecycle with
   | Some
-      ( Keeper_state_machine.Offline
-      | Keeper_state_machine.Draining
-      | Keeper_state_machine.Paused
-      | Keeper_state_machine.Stopped
-      | Keeper_state_machine.Crashed
-      | Keeper_state_machine.Restarting )
+      { Keeper_registry.Lifecycle_reading.phase =
+          Keeper_state_machine.Running | Keeper_state_machine.Failing
+      ; failure
+      } ->
+    (match failure with
+     | Keeper_registry.Failure_observed _ -> KH_failing
+     | Keeper_registry.No_failure_observed -> running_health ())
+  | Some
+      { Keeper_registry.Lifecycle_reading.phase =
+          ( Keeper_state_machine.Offline
+          | Keeper_state_machine.Draining
+          | Keeper_state_machine.Paused
+          | Keeper_state_machine.Stopped
+          | Keeper_state_machine.Crashed
+          | Keeper_state_machine.Restarting )
+      ; failure = _
+      }
   | None -> KH_offline
 
 let keeper_next_action_path ~(health_state : keeper_health) ~quiet_reason =
@@ -389,12 +403,17 @@ let keeper_recoverable ~(health_state : keeper_health) ~next_action_path =
 
 let keeper_diagnostic_observation
     ~(meta : keeper_meta)
-    ~(phase : Keeper_state_machine.phase option)
+    ~(lifecycle : Keeper_registry.Lifecycle_reading.t option)
     ~(history_items : Yojson.Safe.t list)
     ~(now_ts : float) : Dashboard_projection_read.observation =
-  let keepalive_running = keepalive_running_of_phase phase in
+  let keepalive_running =
+    keepalive_running_of_phase
+      (Option.map
+         (fun (reading : Keeper_registry.Lifecycle_reading.t) -> reading.phase)
+         lifecycle)
+  in
   let quiet_reason = classify_keeper_quiet_reason ~meta ~keepalive_running ~now_ts in
-  let health_state = keeper_health_state ~meta ~phase in
+  let health_state = keeper_health_state ~meta ~lifecycle in
   let next_action_path = keeper_next_action_path ~health_state ~quiet_reason in
   let last_reply_status, last_reply_at, last_reply_preview =
     keeper_reply_snapshot_of_history history_items
@@ -431,8 +450,8 @@ let keeper_diagnostic_observation
   in
   {json; next_deadline_unix; completeness = Dashboard_projection_read.Complete}
 
-let keeper_diagnostic_json ~meta ~phase ~history_items ~now_ts =
-  (keeper_diagnostic_observation ~meta ~phase ~history_items ~now_ts).json
+let keeper_diagnostic_json ~meta ~lifecycle ~history_items ~now_ts =
+  (keeper_diagnostic_observation ~meta ~lifecycle ~history_items ~now_ts).json
 
 (** Derive pipeline stage directly from the Keeper lifecycle phase. *)
 let pipeline_stage_of_phase (phase : Keeper_state_machine.phase) : string =

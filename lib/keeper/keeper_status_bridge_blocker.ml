@@ -136,15 +136,6 @@ let runtime_blocker_surface_of_failure_reason
       (reason : Keeper_registry.failure_reason)
   =
   match reason with
-  | Keeper_registry.Heartbeat_consecutive_failures count ->
-    Some
-      { blocker_class = Blocked_by_heartbeat_failures
-      ; summary = lazy (
-          Printf.sprintf
-            "Heartbeat failed %d consecutive cycle(s); supervisor recovery is required."
-            count)
-      ; signature = None
-      }
   | Keeper_registry.Turn_consecutive_failures count ->
     Some
       { blocker_class = Blocked_by_turn_failures
@@ -272,4 +263,16 @@ let runtime_blocker_surface_of_failure_reason
       ; summary = lazy ("Current turn was cancelled by explicit operator request.")
       ; signature = None
       }
+;;
+
+let runtime_blocker_surface_of_heartbeat_failure
+      (failure : Keeper_registry.heartbeat_failure)
+  =
+  { blocker_class = Blocked_by_heartbeat_failures
+  ; summary = lazy (
+      Printf.sprintf
+        "Heartbeat failed %d consecutive cycle(s); supervisor recovery is required."
+        failure.consecutive)
+  ; signature = None
+  }
 ;;

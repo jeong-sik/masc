@@ -56,3 +56,7 @@ val runtime_blocker_surface_of_failure_reason :
   latest_receipt:(unit -> Keeper_execution_receipt.latest_receipt_reading) ->
   Keeper_registry.failure_reason -> runtime_blocker_surface option
 
+(** The blocker a failing workspace heartbeat shows. *)
+val runtime_blocker_surface_of_heartbeat_failure :
+  Keeper_registry.heartbeat_failure -> runtime_blocker_surface
+

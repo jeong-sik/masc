@@ -115,6 +115,7 @@ module Code = struct
   [@@deriving enumerate]
 
   type lane_addon =
+    | Invalid_machine_stream
     | Machine_observation_unavailable
   [@@deriving enumerate]
 
@@ -455,6 +456,7 @@ module Code = struct
     | Repository_missing -> "repository_missing"
 
   let lane_addon_to_string = function
+    | Invalid_machine_stream -> "invalid_machine_stream"
     | Machine_observation_unavailable -> "machine_observation_unavailable"
 
   let ide_to_string = function
@@ -772,6 +774,7 @@ module Code = struct
     | Repository_catalog_unavailable -> `Internal_server_error
 
   let lane_addon_default_status : lane_addon -> Httpun.Status.t = function
+    | Invalid_machine_stream -> `Bad_request
     | Machine_observation_unavailable -> `Service_unavailable
 
   let ide_default_status : ide -> Httpun.Status.t = function

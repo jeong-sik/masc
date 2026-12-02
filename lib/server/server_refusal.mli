@@ -122,6 +122,7 @@ module Code : sig
     | Repository_missing
 
   type lane_addon =
+    | Invalid_machine_stream
     | Machine_observation_unavailable
 
   type ide =

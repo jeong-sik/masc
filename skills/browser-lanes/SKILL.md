@@ -88,13 +88,12 @@ TUI Browser Lane에 여러 관측 탭이 보이면 `1`–`9`로 표시된 탭을
 탭을 새로 읽는다. 숫자 위치만으로 URL이나 페이지 정체성을 추측하지 말고, 새 읽기의
 제목·URL·본문을 확인한다.
 
-현재 호출 목록의 `keeper_compose_<name>`는 실행 도구다. instruction을 읽었다고
-없는 composition이 생기지는 않는다. 중간 결과에 별도 판단이 필요 없는 이동+관측은
-사이트 동선과 도구 설명에 맞는 composition으로 묶는다. 실제로 관측한 링크·참조를
-사용하며, 다음 문서의 nodeId나 URL 경로를 이름으로 추측하지 않는다.
-`follow_link` 계열은 같은 탭 HTTP(S) href로 직접 이동하므로 클릭 핸들러가 필요한
-조작은 ordinary click을 고른다. 선택·리다이렉트·탭 활성화의 상세 계약이 필요하면
-[composition 동선](references/composition.md)을 읽는다.
+실제로 관측한 링크·참조를 사용하며, 다음 문서의 nodeId나 URL 경로를 이름으로
+추측하지 않는다. `follow_link` 계열은 같은 탭 HTTP(S) href로 직접 이동하므로
+클릭 핸들러가 필요한 조작은 ordinary click을 고른다. 선택·리다이렉트·탭 활성화의
+상세 계약이 필요하면
+[관측 영역·링크 이동·탭 활성화](references/observed-regions-link-follow-and-tab-activation.md)를
+읽는다.
 
 Ego 이외의 연결에서는 다음 판단에 필요한 읽기 하나를 고른다. 본문과 참조가 함께 필요하면 scene,
 텍스트만 필요하면 text, 추가 컨트롤 정보가 필요하면 elements를 사용한다.

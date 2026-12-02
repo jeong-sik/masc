@@ -106,7 +106,7 @@ export interface WorkspaceMediaComposerController {
   readonly reset: () => void
 }
 
-function dataTransferHasFiles(transfer: DataTransfer | null | undefined): boolean {
+export function dataTransferHasFiles(transfer: DataTransfer | null | undefined): boolean {
   if (!transfer) return false
   if (transfer.types && Array.from(transfer.types).includes('Files')) return true
   if (transfer.files && transfer.files.length > 0) return true

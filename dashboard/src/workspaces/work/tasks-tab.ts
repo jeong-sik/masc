@@ -375,6 +375,7 @@ export function TasksTab(props: WorkspaceViewProps) {
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<{ kind: 'err' | 'warn'; message: string } | null>(null)
   const mountedRef = useRef(true)
+  const pruneOwnerRef = useRef<{ readonly epoch: number } | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -391,7 +392,10 @@ export function TasksTab(props: WorkspaceViewProps) {
   })
 
   useEffect(() => {
-    setBusyAction(null)
+    if (pruneOwnerRef.current?.epoch !== epoch) {
+      pruneOwnerRef.current = null
+      setBusyAction(null)
+    }
     setFeedback(null)
   }, [epoch])
 
@@ -839,16 +843,17 @@ export function TasksTab(props: WorkspaceViewProps) {
   const handlePruneSchedules = async () => {
     const cur = authSession.peek()
     if (!canAccessTokenAdmin(cur) || isReadingSharedSource(cur)) return
-    const startEpoch = epoch
+    const startEpoch = sessionEpoch.peek()
+    if (pruneOwnerRef.current?.epoch === startEpoch) return
+    const owner = { epoch: startEpoch }
+    pruneOwnerRef.current = owner
     setBusyAction('prune-schedules')
     setFeedback(null)
+    const ownsFeedback = () =>
+      mountedRef.current && pruneOwnerRef.current === owner && isEpochCurrent(startEpoch)
     try {
       const res = await pruneSchedules()
-      if (!isEpochCurrent(startEpoch)) {
-        if (mountedRef.current) setBusyAction((prev) => (prev === 'prune-schedules' ? null : prev))
-        return
-      }
-      if (mountedRef.current) setBusyAction((prev) => (prev === 'prune-schedules' ? null : prev))
+      if (!ownsFeedback()) return
       const count = typeof res.pruned_count === 'number' && Number.isFinite(res.pruned_count)
         ? Math.max(0, Math.trunc(res.pruned_count))
         : 0
@@ -859,16 +864,15 @@ export function TasksTab(props: WorkspaceViewProps) {
       resourceCache.invalidateTopic('schedules')
       await loadSchedulesRef.current('manual')
     } catch (err) {
-      if (!isEpochCurrent(startEpoch)) {
-        if (mountedRef.current) setBusyAction((prev) => (prev === 'prune-schedules' ? null : prev))
-        return
-      }
-      if (mountedRef.current) setBusyAction((prev) => (prev === 'prune-schedules' ? null : prev))
+      if (!ownsFeedback()) return
       const msg = `완료된 일정 정리 실패: ${err instanceof Error ? err.message : String(err)}`
       setFeedback({ kind: 'err', message: msg })
       pushShellToast(msg, 'error')
     } finally {
-      if (mountedRef.current) setBusyAction((prev) => (prev === 'prune-schedules' ? null : prev))
+      if (pruneOwnerRef.current === owner) {
+        pruneOwnerRef.current = null
+        if (mountedRef.current) setBusyAction((prev) => (prev === 'prune-schedules' ? null : prev))
+      }
     }
   }
 

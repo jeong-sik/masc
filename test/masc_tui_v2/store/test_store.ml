@@ -19215,6 +19215,28 @@ let test_live_chat_activity_uses_open_content_and_tool_receipts () =
     Phase_streaming trailing_text;
   check_phase "same-response model output leaves the tool result pending"
     (Phase_tool_waiting "Read") (stop trailing_text 2);
+  (* A block that opened before the tool closed has one activity line, written
+     when it opened. Its later deltas show the output that followed the close. *)
+  check_phase "a tool closed inside open reasoning leaves its result pending"
+    (Phase_tool_waiting "Read") same_response;
+  check_phase "reasoning that continues after the tool closed ranks above the pending result"
+    Phase_thinking
+    (apply_json same_response
+       {|{"type":"REASONING_MESSAGE_CONTENT","messageId":"keeper-reasoning-run-3-2-1","delta":"more","metadata":{"masc":{"threadId":"keeper:alpha","reasoningResponse":{"content_generation":3,"stream_scope":2},"thinkingBlockIndex":1}}}|});
+  let text_open_then_tool_closed =
+    close_tool_block (start_tool (content next ~scope:2 ~block:3 "text" "observed"))
+  in
+  let text_delta delta =
+    Printf.sprintf
+      {|{"type":"TEXT_MESSAGE_CONTENT","delta":"%s","metadata":{"masc":{"textResponse":{"content_generation":3,"stream_scope":2}}}}|}
+      delta
+  in
+  check_phase "a tool closed inside an open text block leaves its result pending"
+    (Phase_tool_waiting "Read") text_open_then_tool_closed;
+  check_phase "text that continues after the tool closed ranks above the pending result"
+    Phase_streaming (apply_json text_open_then_tool_closed (text_delta "more"));
+  check_phase "an empty delta is no output after the close"
+    (Phase_tool_waiting "Read") (apply_json text_open_then_tool_closed (text_delta ""));
   check_phase "a same-scope prelude leaves the tool result pending"
     (Phase_tool_waiting "Read") (start args_ended 2);
   let next_response = start args_ended 3 in

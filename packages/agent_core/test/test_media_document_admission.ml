@@ -219,6 +219,30 @@ let test_openai_chat_document_is_a_file_part () =
            [ Types.Text "prefix"; document_block ]))
 ;;
 
+let test_responses_inline_pdf_has_a_filename () =
+  let caps =
+    { (Capabilities.capabilities_of_kind Provider_config.OpenAI_compat) with
+      supports_document_input = true }
+  in
+  let config =
+    Provider_config.make ~kind:Provider_config.OpenAI_compat ~model_id:"gpt-test"
+      ~base_url:"http://127.0.0.1:0" ~model_capabilities_override:caps ()
+  in
+  let body =
+    Backend_openai_responses.build_request ~config
+      ~messages:[ user_message [ Types.Text "read this"; document_block ] ] ()
+  in
+  let open Yojson.Safe.Util in
+  let file =
+    body |> Yojson.Safe.from_string |> member "input" |> to_list
+    |> List.concat_map (fun item -> item |> member "content" |> to_list)
+    |> List.find (fun part -> member "type" part = `String "input_file")
+  in
+  check string "inline PDF filename" "document.pdf" (member "filename" file |> to_string);
+  check string "inline PDF data" "data:application/pdf;base64,UERG"
+    (member "file_data" file |> to_string)
+;;
+
 let test_anthropic_document_is_a_source_block () =
   check
     json
@@ -621,6 +645,8 @@ let () =
             "openai chat file part"
             `Quick
             test_openai_chat_document_is_a_file_part
+        ; test_case "openai responses names inline PDF files" `Quick
+            test_responses_inline_pdf_has_a_filename
         ; test_case
             "anthropic document source block"
             `Quick

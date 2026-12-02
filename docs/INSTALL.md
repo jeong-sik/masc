@@ -645,10 +645,10 @@ image for MASC development, not part of a regular install.
 ## Initial prompts, skills, and Keepers
 
 The default installation prepares **one Keeper, `imp`, that does not start on its own** and the
-built-in skills `browser-lanes`, `browser-live-follow-read`,
+built-in skills `browser-lanes`,
 `diagram-in-chat`, `evidence-review`, `frontend-change`, `lane-addon-author`,
-`observe-act-verify`, `prior-art`, `root-cause-first`, `skill-authoring`,
-`verify-before-claiming-done`, and `work-intake`.
+`observe-act-verify`, `root-cause-first`, `skill-authoring`, and
+`verify-before-claiming-done`.
 Configure a model and a sandbox, then start the Keeper.
 
 Task and Goal verification agents can also read the instruction Skills

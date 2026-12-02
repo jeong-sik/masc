@@ -133,6 +133,13 @@ describe('workspaces/work', () => {
     resetObserverStateForTests()
   })
 
+  async function pickTasksFilter(id: string) {
+    const select = container.querySelector<HTMLSelectElement>('[data-testid="tasks-status-filter"]')!
+    select.value = id
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    await flushUi(3)
+  }
+
   it('reads the matching MCP response across SSE data lines and ignores notifications', async () => {
     globalThis.fetch = vi.fn(async (_url, init) => {
       const { id } = JSON.parse(String(init?.body))
@@ -675,22 +682,16 @@ describe('workspaces/work', () => {
       html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       container,
     )
-    const filterTrigger = () => container.querySelector<HTMLButtonElement>('[data-testid="tasks-status-filter"]')!
-    const selectTaskFilter = async (id: string) => {
-      filterTrigger().click()
-      await flushUi()
-      container.querySelector<HTMLButtonElement>(`[data-testid="tasks-filter-${id}"]`)!.click()
-      await flushUi()
-    }
+    const filterLabel = () => container.querySelector<HTMLSelectElement>('[data-testid="tasks-status-filter"]')!.selectedOptions[0]?.textContent
     await flushUi()
 
     expect(container.querySelector('[role="status"] [data-inline-spinner]')).not.toBeNull()
     expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).toContain('Observed execution task')
-    expect(filterTrigger().textContent).toContain('—')
+    expect(filterLabel()).toContain('—')
 
-    await selectTaskFilter('schedules')
+    await pickTasksFilter('schedules')
     expect(container.querySelector('[aria-label="예약 자동화 목록"]')?.textContent).toContain('Observed schedule')
-    await selectTaskFilter('all')
+    await pickTasksFilter('all')
     finishPlanning(jsonResponse({ error: { message: 'Planning offline' } }, 503))
     await flushUi()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('계획 목록 조회 불가')
@@ -702,7 +703,7 @@ describe('workspaces/work', () => {
       .find((el) => el.textContent?.trim() === '새로고침')!
     refresh.click()
     await flushUi()
-    expect(filterTrigger().textContent).toContain('(0)')
+    expect(filterLabel()).toContain('(0)')
     expect(container.textContent).toContain('조건에 맞는 태스크가 없습니다.')
     expect(container.textContent).not.toContain('계획 목록 조회 불가')
 
@@ -714,7 +715,7 @@ describe('workspaces/work', () => {
     refresh.click()
     await flushUi()
     expect(container.textContent).toContain('실행 태스크 · 마지막 조회 결과')
-    expect(filterTrigger().textContent).toContain('—')
+    expect(filterLabel()).toContain('—')
     expect(container.textContent).not.toContain('조건에 맞는 태스크가 없습니다.')
 
     execution = jsonResponse({ tasks: [], task_counts: { shown: 0, total: 7 } })
@@ -1683,13 +1684,7 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('rejected')
     expect(container.textContent).toContain('Missing regression test')
 
-    const filterTrigger = container.querySelector<HTMLButtonElement>('[data-testid="tasks-status-filter"]')!
-    filterTrigger.click()
-    await flushUi()
-    const schedItem = container.querySelector<HTMLButtonElement>('[data-testid="tasks-filter-schedules"]')!
-    expect(schedItem.getAttribute('role')).toBe('menuitemradio')
-    schedItem.click()
-    await flushUi(3)
+    await pickTasksFilter('schedules')
 
     const allHistBtn = [...container.querySelectorAll('button.wk-chip')].find((b) =>
       b.textContent?.trim() === '전체 이력',
@@ -2252,17 +2247,6 @@ describe('workspaces/work', () => {
     expect(refutedDisclosure?.textContent).toContain('Regression in p95 latency (240ms exceeded 200ms threshold)')
   })
 
-  // The status filter of Tasks is a menu: open it if it is shut, then pick.
-  const pickTasksFilter = async (id: string) => {
-    const item = () => container.querySelector<HTMLButtonElement>(`[data-testid="tasks-filter-${id}"]`)
-    if (!item()) {
-      container.querySelector<HTMLButtonElement>('[data-testid="tasks-status-filter"]')!.click()
-      await flushUi()
-    }
-    item()!.click()
-    await flushUi(3)
-  }
-
   it('Tasks pane switch: a filter keeps the list, and a row shows the detail', async () => {
     authSession.value = {
       kind: 'single_user_local',
@@ -2359,12 +2343,12 @@ describe('workspaces/work', () => {
     await pickTasksFilter('done')
     expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).toContain('Finished task')
     expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).not.toContain('Stopped task')
-    expect(container.querySelector('[data-testid="tasks-status-filter"]')?.textContent).toContain('(1)')
+    expect(container.querySelector<HTMLSelectElement>('[data-testid="tasks-status-filter"]')?.selectedOptions[0]?.textContent).toContain('(1)')
 
     await pickTasksFilter('cancelled')
     expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).toContain('Stopped task')
     expect(container.querySelector('[aria-label="태스크 목록"]')?.textContent).not.toContain('Finished task')
-    expect(container.querySelector('[data-testid="tasks-status-filter"]')?.textContent).toContain('(1)')
+    expect(container.querySelector<HTMLSelectElement>('[data-testid="tasks-status-filter"]')?.selectedOptions[0]?.textContent).toContain('(1)')
   })
 
   it('Tasks pane switch: with no schedule to select, the detail is out of reach', async () => {
@@ -2927,10 +2911,7 @@ describe('workspaces/work', () => {
       )
       await flushUi(3)
 
-      container.querySelector<HTMLButtonElement>('[data-testid="tasks-status-filter"]')!.click()
-      await flushUi(1)
-      container.querySelector<HTMLButtonElement>('[data-testid="tasks-filter-schedules"]')!.click()
-      await flushUi(3)
+      await pickTasksFilter('schedules')
 
       const pruneBtn = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')
       expect(pruneBtn).not.toBeNull()
@@ -3050,10 +3031,7 @@ describe('workspaces/work', () => {
       // Check task notices contain no "싱글유저" jargon
       expect(container.textContent).not.toContain('싱글유저')
 
-      container.querySelector<HTMLButtonElement>('[data-testid="tasks-status-filter"]')!.click()
-      await flushUi(1)
-      container.querySelector<HTMLButtonElement>('[data-testid="tasks-filter-schedules"]')!.click()
-      await flushUi(3)
+      await pickTasksFilter('schedules')
 
       expect(container.querySelector('[data-testid="prune-schedules-btn"]')).toBeNull()
       expect(pruneCalls).toBe(0)

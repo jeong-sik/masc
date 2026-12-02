@@ -47,6 +47,12 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+function selectWikiView(container: HTMLElement, view: string) {
+  const selector = container.querySelector<HTMLSelectElement>('select[aria-label="Wiki 보기"]')!
+  selector.value = view
+  selector.dispatchEvent(new Event('change', { bubbles: true }))
+}
+
 async function flushUi(rounds = 6): Promise<void> {
   for (let i = 0; i < rounds; i++) {
     await new Promise((r) => setTimeout(r, 0))
@@ -651,7 +657,7 @@ describe('workspaces/knowledge', () => {
     render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi()
     const button = (label: string) => [...container.querySelectorAll('button')].find((b) => b.textContent?.trim().startsWith(label))!
-    button('Lint').click()
+    selectWikiView(container, 'lint')
     await flushUi()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('lint denied')
     expect(container.textContent).not.toContain('Lint 보고서 불러오는 중…')
@@ -661,7 +667,7 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('[role="alert"]')).toBeNull()
     expect(container.textContent).toContain('Lint 경고가 없습니다')
 
-    button('Log').click()
+    selectWikiView(container, 'log')
     await flushUi()
     expect(container.querySelector('[role="alert"]')?.textContent).toContain('journal unavailable')
     expect(container.textContent).not.toContain('로그 불러오는 중…')
@@ -1738,12 +1744,11 @@ describe('workspaces/knowledge', () => {
     render(html`<${KnowledgeWorkspace} subroute="wiki" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(3)
 
-    // Wiki tags are inside a PopoverMenu, and Backlinks/Outgoing links default collapsed
-    const tagTrigger = container.querySelector<HTMLButtonElement>('[data-testid="wiki-tag-filter"]')!
-    expect(tagTrigger.textContent).toContain('태그 (2)')
-    tagTrigger.click()
-    await flushUi()
-    expect(container.querySelector('[data-testid="wiki-tag-ux"]')?.getAttribute('role')).toBe('menuitemradio')
+    const filters = container.querySelector<HTMLDetailsElement>('.kn-wiki-filters')!
+    expect(filters.open).toBe(false)
+    filters.querySelector('summary')!.click()
+    const tagFilter = filters.querySelector<HTMLSelectElement>('[data-testid="wiki-tag-filter"]')!
+    expect([...tagFilter.options].map(option => option.value)).toContain('ux')
     const linksDisclosure = container.querySelector<HTMLDetailsElement>('[data-testid="wiki-links-disclosure"]')
     expect(linksDisclosure).not.toBeNull()
     expect(linksDisclosure?.open).toBe(false)
@@ -2183,8 +2188,6 @@ describe('workspaces/knowledge', () => {
       await flushUi(2)
       expect(shownPane()).toBe('master')
     }
-    const view = (label: string) => [...container.querySelectorAll<HTMLButtonElement>('.md-master [role="tab"]')]
-      .find((b) => b.textContent?.trim().startsWith(label))!
     const detailText = () => container.querySelector('.md-detail')!.textContent
 
     expect(shownPane()).toBe('master')
@@ -2208,7 +2211,7 @@ describe('workspaces/knowledge', () => {
     expect(shownPane()).toBe('detail')
 
     await toList()
-    view('Lint').click()
+    selectWikiView(container, 'lint')
     await flushUi()
     container.querySelector<HTMLButtonElement>('.md-master .kn-card-row')!.click()
     await flushUi()
@@ -2216,7 +2219,7 @@ describe('workspaces/knowledge', () => {
     expect(detailText()).toContain('Body of page-a')
 
     await toList()
-    view('Log').click()
+    selectWikiView(container, 'log')
     await flushUi()
     container.querySelector<HTMLButtonElement>('.md-master .kn-card-row')!.click()
     await flushUi()
@@ -2359,18 +2362,14 @@ describe('workspaces/knowledge', () => {
     })
     expect(container.textContent).not.toContain('등록된 Wiki 페이지가 없습니다.')
 
-    const lintTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
-      .find((b) => b.textContent?.includes('Lint'))!
-    lintTab.click()
+    selectWikiView(container, 'lint')
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Lint 보고서 조회 실패')
       expect(container.textContent).toContain('findings')
     })
     expect(container.textContent).not.toContain('Lint 경고가 없습니다')
 
-    const logTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
-      .find((b) => b.textContent?.includes('Log'))!
-    logTab.click()
+    selectWikiView(container, 'log')
     await vi.waitFor(() => {
       expect(container.textContent).toContain('Wiki 로그 조회 실패')
       expect(container.textContent).toContain('entries')

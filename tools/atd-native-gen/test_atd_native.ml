@@ -196,6 +196,35 @@ let refusal_case (name, text, phrase) =
       if not (contains ~phrase message)
       then Alcotest.failf "refused for another reason: %s" message)
 
+let emit_swift text =
+  match Native_ir.of_module (load_string text) with
+  | Error message -> Alcotest.fail message
+  | Ok defs -> Swift_gen.emit ~source:"case.atd" defs
+
+let test_swift_inline_recursive_layout () =
+  let check text cycle =
+    match emit_swift text with
+    | Ok _ -> Alcotest.fail "Swift generated a recursive stored value"
+    | Error message ->
+      if not (contains ~phrase:("Swift record storage is recursive (" ^ cycle ^ ")") message)
+      then Alcotest.failf "refused for another reason: %s" message
+  in
+  check "type node = { next : node nullable }" "node -> node";
+  check
+    "type one = { next : two nullable }\ntype two = { ?prev : one option }"
+    "one -> two -> one"
+
+let test_swift_indirect_recursive_layout () =
+  let atd =
+    {|type node = { children : node list; parent : parent nullable }
+type parent = [ Value of node ] |} ^ type_field
+  in
+  match emit_swift atd with
+  | Error message -> Alcotest.fail message
+  | Ok output ->
+    Alcotest.(check bool) "tagged field breaks the cycle" true
+      (contains ~phrase:"public indirect enum Parent" output)
+
 let () =
   Alcotest.run "atd-native-gen"
     [ "wire", [ Alcotest.test_case "keeper_chat_wire.atd is taken" `Quick test_wire_is_taken ]
@@ -203,6 +232,10 @@ let () =
     ; "names", [ Alcotest.test_case "a dotted wire name is taken" `Quick test_dotted_wire_name_is_taken ]
     ; "nullable", [ Alcotest.test_case "explicit null and omission are distinct" `Quick
                       test_nullable_and_optional_are_distinct ]
+    ; "swift layout",
+      [ Alcotest.test_case "inline record cycles are refused" `Quick test_swift_inline_recursive_layout
+      ; Alcotest.test_case "indirect record cycles are written" `Quick test_swift_indirect_recursive_layout
+      ]
     ; ( "inherit"
       , [ Alcotest.test_case "inherit-only is not written" `Quick test_inherit_only_is_not_written
         ; Alcotest.test_case "inherited and referenced is written" `Quick

@@ -169,7 +169,39 @@ let tagged buffer ~name ~cases ~openness ~indirect =
   p "    }\n";
   p "}\n"
 
+(* Swift stores structs and optionals inline. Arrays have separate storage,
+   and a tagged sum referenced from a field is emitted as an indirect enum. *)
+let check_record_layout defs =
+  let records = Native_ir.records defs in
+  let rec inline_field = function
+    | Ref name when List.mem_assoc name records -> Some name
+    | Nullable item -> inline_field item
+    | Scalar _ | Ref _ | List _ -> None
+  in
+  let checked = Hashtbl.create (List.length records) in
+  let rec visit path name =
+    if Hashtbl.mem checked name then Ok ()
+    else if List.mem name path then
+      Error
+        (Printf.sprintf
+           "Swift record storage is recursive (%s). A list or tagged sum can break the cycle."
+           (String.concat " -> " (List.rev (name :: path))))
+    else
+      let fields = List.assoc name records in
+      let children = List.filter_map (fun field -> inline_field field.ty) fields in
+      let* () = visit_all (name :: path) children in
+      Hashtbl.add checked name ();
+      Ok ()
+  and visit_all path = function
+    | [] -> Ok ()
+    | name :: rest ->
+      let* () = visit path name in
+      visit_all path rest
+  in
+  visit_all [] (List.map fst records)
+
 let emit ~source defs =
+  let* () = check_record_layout defs in
   let buffer = Buffer.create 16384 in
   (* A tagged sum used in a field can appear again in one of its payloads.
      Indirect storage lets Swift represent that recursive value layout. *)
@@ -188,4 +220,4 @@ let emit ~source defs =
       | Tagged { name; cases; openness } ->
         tagged buffer ~name ~cases ~openness ~indirect:(List.mem name referenced))
     defs;
-  Buffer.contents buffer
+  Ok (Buffer.contents buffer)

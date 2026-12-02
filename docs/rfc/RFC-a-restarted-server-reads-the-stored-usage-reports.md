@@ -76,7 +76,7 @@ related: ["0433", "0370", "provider-path-rest", "exact-lane-waits-for-a-stated-r
 - **되읽은 계정을 `state` 로 구분하기.** 되읽은 계정은 `reported` 다. 창마다 원래 `observed_at` 이 실려 있고 `provider_usage_windows_since` 보다 이르므로, 화면은 그 둘로 재시작 전 값임을 안다. `state` 에 세 번째 값을 더하면 TUI·Dashboard 디코더의 닫힌 합타입이 같이 바뀌고, 옛 TUI 는 모르는 `state` 에서 디코드를 실패시켜 다시 띄울 때까지 사용량 표를 읽지 못한다. 관측 시각이 이미 말하는 사실이라 더하지 않는다(저장소 주인 결정, 2026-11-12).
 - **Claude Code·Codex 계정을 쉬게 하기.** 되읽은 사용량은 화면에 「계정 한도 소진」으로 보이지만 `quota_exhausted` 는 `false` 로 남고 후보 순서도 그대로다. 1.1 의 계정은 재시작 뒤에도 한 번 거절당한 다음에야 쉰다. 운영자가 목록에서 찬 계정을 알아보는 것까지가 이 RFC 가 그 계정에 주는 것이다.
 - **거절만 있고 보고가 없는 한도.** API provider 의 402·HardQuota 가 말한 풀리는 시각은 사용량 보고가 아니라서 저장 기록에 없다. 재시작하면 지금처럼 잊는다. 이것까지 남기려면 거절을 저장하는 새 기록이 필요하고, 이 RFC 범위 밖이다.
-- **한 번도 보고한 적 없는 계정.** 1.1 의 시각에 다섯 계정(`mistral`, `claude`, `claude_vincent`, `opencode_go`, `tinker`)은 저장 기록이 0건이었다. 사용량을 묻는 경로가 없는 provider 다.
+- **한 번도 보고한 적 없는 계정.** 1.1 의 시각에 다섯 계정(`mistral`, `claude`, `claude_b`, `opencode_go`, `tinker`)은 저장 기록이 0건이었다. 사용량을 묻는 경로가 없는 provider 다.
 - **인증 거절.** 스택 #51460 이 행에 따로 싣는다. 재시작하면 잊는다.
 - **14일 넘게 보고가 없던 창.** R1 의 범위 밖이라 올라오지 않는다. 지금 저장 기록의 창 종류는 `five_hour`, `seven_day`, provider 가 이름 붙인 창(`provider:…`) 여섯 가지, `duration_0m` 이다(`2026-10`·`2026-11` 전체를 셈). 풀리는 시각이 14일보다 먼 창이 있는지는 세지 않았다.
 - **턴 없이 Claude Code 사용량 묻기.** `runtime_provider_usage_read.mli` 는 Claude Code 가 모델 턴 중에만 보고한다고 적는다.

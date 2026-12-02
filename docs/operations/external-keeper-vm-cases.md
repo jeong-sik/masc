@@ -49,6 +49,10 @@ endpoint can accept the next connection. The harness writes each run to a new
 directory. Keep the runtime's own lifecycle output with the Keeper receipt
 when verifying a snapshot or restore.
 
+The SSH test provisions the Keeper with the server's Keeper Up API. Use
+`--startup-timeout` to give server readiness and provisioning more time, and
+`--lifecycle-timeout` to give the lifecycle script more time on a busy host.
+
 For a deliberately small disposable guest, set
 `MASC_KEEPER_SSH_PREFLIGHT_DISK_FREE_MIN_KIB` to the disk reserve needed for
 that run. The harness forwards this existing MASC setting to its isolated
@@ -84,13 +88,26 @@ restoring its disk, restarting, and reading the result.
 python3 scripts/keeper-boxlite-snapshot-smoke.py --output-dir "$PROOF_DIR"
 ```
 
-For a Keeper endpoint, [enable guest SSH and publish a loopback port](https://github.com/boxlite-ai/boxlite/blob/v0.16.0/docs/guides/ssh.md).
-Confirm the guest kernel passes the shim's preflight. BoxLite offers a local
+For the two-turn Keeper test, use the matching BoxLite v0.16.0 CLI and a
+compatible raw Linux kernel with Landlock enabled. The runner uses the CLI's
 [custom-kernel option](https://github.com/boxlite-ai/boxlite/blob/v0.16.0/docs/guides/custom-kernel.md)
-in its CLI and Rust, C, and Go SDKs. In the macOS arm64 v0.16.0 trial, the default
-guest kernel reported Landlock ABI 0 and MASC refused effectful calls.
-Use the same pinned identity for a restore of that endpoint. Enroll a
-separate identity for a clone that will run alongside it.
+and opens SSH through a loopback-only BoxLite tunnel. It reads the guest's SSH
+key through the BoxLite console. The macOS arm64 v0.16.0 bundled kernel
+reported Landlock ABI 0. The arm64 trial used the raw Linux 6.18.60 image from
+`libkrunfw` in the [smolvm 1.38.2 release](https://github.com/smol-machines/smolvm/releases/tag/v1.38.2).
+
+```sh
+python3 scripts/keeper-boxlite-workspace-smoke.py \
+  --boxlite-cli "$BOXLITE_BIN" --kernel "$LANDLOCK_KERNEL" \
+  --binary "$MASC_BIN" --ssh-bootstrap "$MASC_SSH_BOOTSTRAP" \
+  --guest-shim "$MASC_LINUX_SHIM" --output-dir "$PROOF_DIR"
+```
+
+The runner installs Python and its `packaging` module in a disposable box.
+After the Keeper's first turn, it takes a disk snapshot, overwrites the
+Keeper's proof file, and removes the module. It restores the snapshot and
+checks that the file's digest and the module version match the first turn.
+The second Keeper turn reconnects over the same pinned SSH endpoint.
 
 ## CubeSandbox for Linux/KVM workspaces
 
@@ -132,3 +149,20 @@ For a Keeper endpoint, use an SSH listener in the guest with a
 [loopback-published port](https://www.smolmachines.com/docs/introduction/concepts/isolation-networking-credentials).
 Give concurrently running branches separate endpoint identities and work
 directories.
+
+To restore the Keeper's own endpoint between turns, run the shared SSH
+harness with a lifecycle script that saves the running source and starts the
+checkpoint with the source identity. This sequence assumes that both VM names
+and the checkpoint path belong to the test.
+
+```sh
+smolvm machine checkpoint --name "$SOURCE" --output "$CHECKPOINT"
+smolvm machine stop --name "$SOURCE"
+smolvm machine create --name "$RESTORED" --from "$CHECKPOINT" --keep-identity
+SMOLVM_PUBLISH_ADDR=127.0.0.1 smolvm machine start --name "$RESTORED"
+```
+
+Before the lifecycle script exits, check the restored guest over the same SSH
+host, port, identity file, and host key from the endpoint TOML. Set the
+source, restore, and checkpoint paths inside the script so it can run with
+the harness's isolated environment.

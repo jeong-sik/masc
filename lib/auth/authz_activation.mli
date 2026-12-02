@@ -77,11 +77,7 @@ type error =
       (** [config.json] does not ask for [Multi_account], so a boot starts a
           single user. No record was written. *)
   | Config_unreadable of string
-      (** A boot reads [config.json] as unreadable, with the reason: it could
-          not be checked or read, it is not a regular file or not JSON, or its
-          fields do not decode (also beside an explicit [Single_user]). A boot
-          starts a single user that answers 503 to a request reading the
-          config. No record was written. *)
+      (** A present config cannot be read in full. No activation is made. *)
   | Already_active
       (** The log made [Multi_account] and the external store matches it: a
           boot reads this installation as activated. No record was written. *)

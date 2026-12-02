@@ -190,8 +190,7 @@ let nothing_is_written_unless_config_json_asks () =
     Alcotest.(check bool) "no config directory" false (Sys.file_exists dirs.config))
 ;;
 
-(* A config.json the decoder refuses boots a single user, and the refusal
-   says why instead of reading as a config that asks for nothing. *)
+(* A cut config refuses both activation and boot; it grants no account mode. *)
 let a_config_json_that_does_not_decode_is_named () =
   with_dirs (fun dirs ->
     write_file (Auth.auth_config_file dirs.base) "{";

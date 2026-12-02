@@ -27,7 +27,8 @@ let requested_of_json : Yojson.Safe.t -> B.requested = function
         | None -> B.Unknown_value (Yojson.Safe.to_string value))
      | _ :: _ :: _ ->
        B.Unknown_value (String.concat ", " (List.map Yojson.Safe.to_string values)))
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> B.Not_set
+  | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) ->
+    B.Config_unreadable "config.json must be a JSON object"
 ;;
 
 let settings_of (config : Masc_domain.auth_config) =
@@ -63,20 +64,20 @@ let members_of (config : Masc_domain.auth_config) =
    same bytes. *)
 let read_config_and_members ~base_path =
   let file = Auth_credential_base.auth_config_file base_path in
-  let absent detail =
-    Log.Auth.warn "%s is read as absent for the account mode: %s" file detail;
-    B.Not_set, B.Settings_unreadable detail, no_members
+  let unreadable detail =
+    Log.Auth.warn "cannot read the account mode from %s: %s" file detail;
+    B.Config_unreadable detail, B.Settings_unreadable detail, no_members
   in
   match P.of_path file with
-  | P.Cannot_check detail -> absent detail
+  | P.Cannot_check detail -> unreadable detail
   | P.Not_there ->
     B.Not_set, settings_of Masc_domain.default_auth_config, no_members
   | P.There ->
     (match Auth_credential_base.read_regular_auth_file file with
-     | Error error -> absent (Masc_domain.masc_error_to_string error)
+     | Error error -> unreadable (Masc_domain.masc_error_to_string error)
      | Ok content ->
        (match Yojson.Safe.from_string content with
-        | exception Yojson.Json_error detail -> absent ("not JSON: " ^ detail)
+        | exception Yojson.Json_error detail -> unreadable ("not JSON: " ^ detail)
         | `Assoc _ as json ->
           let settings, members =
             match Masc_domain.auth_config_of_yojson json with
@@ -84,8 +85,8 @@ let read_config_and_members ~base_path =
             | Error detail -> B.Settings_unreadable detail, no_members
           in
           requested_of_json json, settings, members
-        | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as json ->
-          absent ("not a JSON object: " ^ Yojson.Safe.to_string json)))
+        | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) ->
+          unreadable "config.json must be a JSON object"))
 ;;
 
 let read_config ~base_path =
@@ -258,9 +259,13 @@ let turn_off_line =
 let account_installation_line ~base_path =
   Printf.sprintf
     "%s asks for Multi_account, so a boot of this workspace runs the account server or \
-     stops, and never runs the server of a single user: masc auth bootstrap activates the \
-     workspace while no server runs, and masc restart starts or replaces the account server"
+     stops. Configure a GitHub or Google login client and its HTTPS callback in this file. \
+     While no server runs, masc auth bootstrap --base-path %s --external-store PATH takes \
+     a new file outside the workspace and issues the first Admin invitation. The invited \
+     person signs in to claim it. masc restart starts or replaces the activated account \
+     server (docs/guides/account-server-setup.md)"
     (Auth_credential_base.auth_config_file base_path)
+    (Filename.quote base_path)
 ;;
 
 let refused_line ~base_path refusal =

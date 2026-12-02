@@ -189,6 +189,39 @@ let test_overlapping_requests_share_one_fresh_waiting_read () =
       Alcotest.(check int) "a completed read is not cached" 3 !reads))
 ;;
 
+let test_replaced_workspace_owns_its_waiting_read () =
+  with_test_state (fun ~sw ~config ~state ->
+    let started, mark_started = Eio.Promise.create () in
+    let release, release_first = Eio.Promise.create () in
+    let reads = ref 0 in
+    let read_pending _ =
+      incr reads;
+      if !reads = 1 then (
+        Eio.Promise.resolve mark_started ();
+        Eio.Promise.await release);
+      Ok []
+    in
+    let read () =
+      turns_response ~state |> body_of |> Yojson.Safe.from_string
+      |> member "observer_instance_id"
+    in
+    with_pending_confirm_reader read_pending (fun () ->
+      let first = Eio.Fiber.fork_promise ~sw read in
+      Eio.Promise.await started;
+      let trailing = Eio.Fiber.fork_promise ~sw read in
+      (match Mcp_server.set_workspace_config state config with
+       | Ok () -> ()
+       | Error err -> Alcotest.fail (Mcp_server.workspace_switch_error_to_string err));
+      let replacement = Eio.Fiber.fork_promise ~sw read in
+      Eio.Promise.resolve release_first ();
+      let previous = Eio.Promise.await_exn first in
+      Alcotest.(check bool) "trailing read belongs to the retired scope" true
+        (previous = Eio.Promise.await_exn trailing);
+      Alcotest.(check bool) "same-path replacement has its own observer" true
+        (previous <> Eio.Promise.await_exn replacement);
+      Alcotest.(check int) "the replacement cannot join a read queued by the previous workspace" 3 !reads))
+;;
+
 let test_installed_keeper_rides_as_an_idle_row () =
   with_test_state (fun ~sw ~config ~state ->
       let keeper_name = "turns-route-keeper" in
@@ -545,6 +578,8 @@ let () =
             test_empty_workspace_answers_an_empty_fleet
         ; Alcotest.test_case "overlapping requests share one fresh waiting read" `Quick
             test_overlapping_requests_share_one_fresh_waiting_read
+        ; Alcotest.test_case "a replaced workspace owns its waiting inventory read" `Quick
+            test_replaced_workspace_owns_its_waiting_read
         ; Alcotest.test_case "an installed keeper rides as an idle row" `Quick
             test_installed_keeper_rides_as_an_idle_row
         ; Alcotest.test_case "fleet waiting read errors stay public" `Quick

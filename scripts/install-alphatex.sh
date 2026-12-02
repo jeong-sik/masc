@@ -20,7 +20,7 @@ prefix=$(CDPATH= cd -- "$prefix" && pwd)
 # native/ except the test-* harnesses that alphatex-native.yml runs. A
 # hand-kept list leaves a new module behind, as install-pele.sh did with
 # chart.mjs (#55344, #55516).
-runtime_files='package.json pnpm-lock.yaml native/Info.plist'
+runtime_files='package.json pnpm-lock.yaml native/Info.plist studio-web/studio.mjs studio-web/piano-roll.mjs studio-web/studio.css'
 for path in "$repo_root"/tools/alphatex/*.mjs "$repo_root"/tools/alphatex/*.py "$repo_root"/tools/alphatex/native/*.swift; do
   name=${path#"$repo_root/tools/alphatex/"}
   case $name in
@@ -44,7 +44,7 @@ FINGERPRINT
 support_dir="$prefix/../share/masc/alphatex/$revision"
 if [ ! -f "$support_dir/.installed" ]; then
   mkdir -p "$support_dir"
-  mkdir -p "$support_dir/native"
+  mkdir -p "$support_dir/native" "$support_dir/studio-web"
   for file in $runtime_files; do
     install -m 644 "$repo_root/tools/alphatex/$file" "$support_dir/$file"
   done
@@ -59,6 +59,7 @@ if [ ! -f "$support_dir/.installed" ]; then
     const engine = await import(pathToFileURL(resolve(process.argv[1], "engine.mjs")));
     engine.renderScore(":4 0.6", {page: 0});
   ' "$support_dir"
+  chmod 755 "$support_dir/viewer.mjs"
   touch "$support_dir/.installed"
 fi
 # Capture uses the system CoreAudio/CoreMIDI drivers. Keep its binary in the
@@ -210,16 +211,12 @@ install_vst_host() {
 if ! { [ -x "$support_dir/vst/host" ] && vst_discovers "$support_dir/vst/host" 2>/dev/null; }; then
   install_vst_host || printf '%s\n' 'The VST host was not installed; SoundFont playback remains available. Rerun this script to retry.' >&2
 fi
-# The relative layout is shared by every prefix; no checkout or workspace path
-# is embedded in the launcher and the installed viewer survives worktree removal.
-launcher=$(mktemp "$prefix/.masc-alphatex.XXXXXX")
-trap 'rm -f "$launcher"' EXIT HUP INT TERM
-cat > "$launcher" <<'LAUNCHER'
-#!/bin/sh
-set -eu
-bin_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-LAUNCHER
-printf 'exec node "$bin_dir/../share/masc/alphatex/%s/viewer.mjs" "$@"\n' "$revision" >> "$launcher"
-chmod 755 "$launcher"
-mv -f "$launcher" "$prefix/masc-alphatex"
+# Both the terminal and server resolve this one pointer to the same bundle.
+# A relative symlink also keeps installations relocatable with their prefix.
+launcher_dir=$(mktemp -d "$prefix/.masc-alphatex.XXXXXX")
+trap 'rm -rf "$launcher_dir"' EXIT HUP INT TERM
+ln -s "../share/masc/alphatex/$revision/viewer.mjs" "$launcher_dir/masc-alphatex"
+mv -f "$launcher_dir/masc-alphatex" "$prefix/masc-alphatex"
+rmdir "$launcher_dir"
+trap - EXIT HUP INT TERM
 "$prefix/masc-alphatex" --help

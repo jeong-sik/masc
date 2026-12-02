@@ -18,12 +18,15 @@ import {
   type WorkspaceViewProps,
 } from './types'
 
+const musicTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./music-tab')).MusicTab)
 const tasksTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./tasks-tab')).TasksTab)
 const inboxTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./inbox-tab')).InboxTab)
 const candleTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./candle-tab')).CandleTab)
 
 export function preloadWorkSubroute(subroute: WorkSubroute | string): Promise<void> {
   switch (normalizeWorkSubroute(subroute)) {
+    case 'music':
+      return musicTab.preload()
     case 'tasks':
       return tasksTab.preload()
     case 'inbox':
@@ -52,6 +55,7 @@ export function WorkWorkspace(props: WorkspaceViewProps) {
         ${activeTab === 'goals' && html`<${GoalsTab} key=${sessionEpoch.value} ...${props} />`}
         ${activeTab !== 'goals' && html`
           <${Suspense} fallback=${null}>
+            ${activeTab === 'music' && html`<${musicTab.Component} key=${sessionEpoch.value} ...${props} />`}
             ${activeTab === 'tasks' && html`<${tasksTab.Component} ...${props} />`}
             ${activeTab === 'inbox' && html`<${inboxTab.Component} ...${props} />`}
             ${activeTab === 'candle' && html`<${candleTab.Component} ...${props} />`}

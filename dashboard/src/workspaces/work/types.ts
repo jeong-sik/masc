@@ -43,11 +43,11 @@ export interface WorkspaceViewProps {
   onInspect: (payload: WorkspaceInspectPayload) => void
 }
 
-export type WorkSubroute = 'goals' | 'tasks' | 'inbox' | 'candle'
+export type WorkSubroute = 'goals' | 'tasks' | 'inbox' | 'candle' | 'music'
 
 export function normalizeWorkSubroute(raw: string): WorkSubroute {
   const s = raw.trim().toLowerCase()
-  if (s === 'tasks' || s === 'inbox' || s === 'candle' || s === 'goals') return s
+  if (s === 'music' || s === 'tasks' || s === 'inbox' || s === 'candle' || s === 'goals') return s
   return 'goals'
 }
 

@@ -1,0 +1,131 @@
+import '../../components/common/rich-code-preview.css'
+import { html } from 'htm/preact'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
+import { currentRoute } from '../../routes/router'
+import {
+  bindMusicCommands,
+  musicBytesToBase64,
+  musicRevision,
+  refreshMusicInstallation,
+  useMusicInstallation,
+} from '../../api/music'
+import { sanitizeHtml } from '../../lib/dompurify'
+import {
+  loadAlphaTab,
+  loadSoundFontBytes,
+  measureScoreRenderWidth,
+  parseSmfBytes,
+  renderScoreToSvgChunks,
+  resolveAlphaTabThemePalette,
+  WebAudioSynthOutput,
+  type ScoreProfileChoice,
+} from '../../components/common/alphatab-score'
+
+// Keep only the last workbench in this tab. Switching identity drops its private draft.
+let lastWorkbench: { epoch: number; snapshot: unknown } | undefined
+sessionEpoch.subscribe((epoch) => {
+  if (lastWorkbench?.epoch !== epoch) lastWorkbench = undefined
+})
+
+export function MusicTab() {
+  const available = useMusicInstallation()
+  const host = useRef<HTMLDivElement>(null)
+  const [error, setError] = useState('')
+  const project = currentRoute.value.query.project
+  const epoch = sessionEpoch.value
+  const revision = musicRevision()
+  useEffect(() => {
+    const node = host.current
+    if (available !== 'installed' || !revision || !node) return
+    const abort = new AbortController()
+    let cleanup: (() => void) | undefined
+    const style = document.createElement('link')
+    style.rel = 'stylesheet'
+    style.href = resolveWorkspaceUrl(`/api/v1/music/assets/${revision}/studio.css`)
+    document.head.append(style)
+    const asset = new URL(resolveWorkspaceUrl(`/api/v1/music/assets/${revision}/studio.mjs`), location.origin)
+    if (asset.origin !== location.origin) {
+      style.remove()
+      setError('선택한 작업공간의 Dashboard에서 Music을 여세요.')
+      return
+    }
+    const url = asset.href
+    setError('')
+    void Promise.all([import(/* @vite-ignore */ url), loadAlphaTab(), bindMusicCommands(abort.signal)])
+      .then(([module, engine, command]) => {
+        if (abort.signal.aborted || currentSessionEpoch() !== epoch) return
+        cleanup = module.mountStudio(node, {
+          project,
+          signal: abort.signal,
+          encode: musicBytesToBase64,
+          resume: lastWorkbench?.epoch === epoch ? lastWorkbench.snapshot : undefined,
+          remember: (snapshot: unknown) => {
+            if (epoch === currentSessionEpoch()) lastWorkbench = { epoch, snapshot }
+          },
+          previewMidi: (channel: number, program: number, pitch: number, velocity: number) => {
+            const file = new engine.midi.MidiFile()
+            const writer = new engine.midi.AlphaSynthMidiFileHandler(file)
+            writer.addTempo(0, 120)
+            writer.addProgramChange(0, 0, channel, program)
+            writer.addNote(0, 0, file.division / 2, pitch, velocity, channel)
+            writer.finishTrack(0, file.division / 2)
+            return file
+          },
+          command,
+          playingState: engine.synth.PlayerState.Playing,
+          score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
+          drawScore: (
+            target: HTMLElement,
+            score: ReturnType<typeof engine.importer.ScoreLoader.loadScoreFromBytes>,
+            track: number,
+            profile: ScoreProfileChoice,
+          ) => {
+            const bars = new Map<number, { x: number; y: number; w: number; h: number }>()
+            const svg = renderScoreToSvgChunks(
+              engine,
+              score,
+              measureScoreRenderWidth(target),
+              profile,
+              resolveAlphaTabThemePalette(target),
+              track,
+              (index, box) => bars.set(index, box),
+            )
+            target.innerHTML = sanitizeHtml(svg.join(''))
+            return bars
+          },
+          createSynth: () => new engine.synth.AlphaSynth(new WebAudioSynthOutput(), 320),
+          loadSoundFont: loadSoundFontBytes,
+          readSmf: (bytes: Uint8Array) => parseSmfBytes(engine, bytes).midiFile,
+        })
+      })
+      .catch((reason) => {
+        if (!abort.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason))
+      })
+    return () => {
+      abort.abort()
+      cleanup?.()
+      style.remove()
+    }
+  }, [available, project, epoch, revision])
+  return html`<div class="wk-music wk-scroll-body">
+    ${available === 'loading' && html`<p role="status">Music 설치 확인 중…</p>`}
+    ${(available === 'absent' || available === 'unavailable') &&
+    html`<p>
+      ${available === 'absent'
+        ? 'Music 애드온 설치 후 열 수 있습니다.'
+        : 'Music 애드온을 확인할 수 없습니다.'}
+      <button type="button" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
+        다시 확인
+      </button>
+    </p>`}
+    ${error &&
+    html`<p role="alert">
+      ${error}
+      <button type="button" onClick=${() => void refreshMusicInstallation(currentSessionEpoch())}>
+        설치 다시 확인
+      </button>
+    </p>`}
+    <div ref=${host}></div>
+  </div>`
+}

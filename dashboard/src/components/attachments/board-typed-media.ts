@@ -33,6 +33,7 @@ import type { BoardTypedMedia } from '../../api/board'
 import { buildAttachmentAuthHeaders } from '../../api/attachments'
 import { authSession, currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { parseYoutubeUrl } from '../../lib/keeper-media'
+import { MusicOpenButton } from '../common/music-open'
 import { MidiScorePlayer } from '../common/alphatab-score'
 import { YoutubeEmbedCard } from './attachment-cards'
 import { formatAttachmentBytes } from './validation'
@@ -294,6 +295,7 @@ function BoardTypedMediaCard({
               ${loading ? '불러오는 중…' : '불러오기'}
             </button>
           `}
+          ${kind === 'midi' && bytes && html`<${MusicOpenButton} name=${label} fallbackExtension=".mid" bytes=${() => bytes} epoch=${workspaceEpoch} />`}
           ${source.kind === 'url' && html`
             <a class="btn-ghost btn-compact" href=${source.url} target="_blank" rel="noopener noreferrer">원본 열기</a>
           `}

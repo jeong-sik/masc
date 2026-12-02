@@ -224,6 +224,22 @@ val with_pending : Keeper_event_queue.t -> t -> t
 val with_pending_at : admitted_at:float -> Keeper_event_queue.t -> t -> (t, string) result
 (** Stamp only newly inserted entries with a finite observed admission clock.
     Never invent an admission time for an already pending unknown entry. *)
+type admission_identity =
+  | By_event
+  | Unique_post_id
+
+type admission =
+  | Accounted_for
+  | Admit of (admitted_at:float -> (t, string) result)
+
+val plan_admission :
+  admission_identity -> Keeper_event_queue.stimulus -> t -> (admission, string) result
+(** Inspect pending entries and the transition outbox in this immutable snapshot.
+    [By_event] uses producer admission identity. [Unique_post_id] rejects a
+    conflicting source even when the snapshot also contains an exact replay.
+    [Admit] inserts one new entry in stable urgency order, retaining every
+    existing entry's incarnation, arrival and checkpoint evidence. *)
+
 val with_revision : int64 -> t -> t
 
 val peek_when :

@@ -103,6 +103,52 @@ let test_a_repeated_admission_is_already_present () =
     Alcotest.(check (list string)) "one pointer" [ source.post_id ] (pending_post_ids ~base_path))
 ;;
 
+let test_new_arrival_preserves_pending_selections_and_lane_order () =
+  with_temp_dir (fun base_path ->
+    let admit urgency id =
+      let stimulus = { (stimulus id) with Queue.urgency } in
+      match Persistence.enqueue_stimulus_if_absent_result ~base_path ~keeper_name stimulus
+            |> require_ok "admission" with
+      | Persistence.Enqueued -> ()
+      | Persistence.Already_present -> Alcotest.failf "%s should be new" id
+    in
+    admit Queue.Low "low";
+    admit Queue.Normal "first normal";
+    admit Queue.Immediate "immediate";
+    let prior = State.pending_selections (load ~base_path) in
+    admit Queue.Normal "next normal";
+    let current = State.pending_selections (load ~base_path) in
+    let inserted, retained = List.partition (fun (entry : State.pending_selection) ->
+      String.equal entry.source.post_id "next normal") current in
+    Alcotest.(check (list string)) "stable within each urgency"
+      ["immediate"; "first normal"; "next normal"; "low"] (pending_post_ids ~base_path);
+    Alcotest.(check bool) "all original selection evidence survives" true (prior = retained);
+    match inserted with
+    | [entry] ->
+      Alcotest.(check bool) "new arrival has a clock" true (Option.is_some entry.first_admitted_at);
+      Alcotest.(check bool) "arrival is newer than every previous lane" true
+        (List.for_all (fun (old : State.pending_selection) -> old.arrival < entry.arrival) prior)
+    | _ -> Alcotest.fail "expected exactly one new entry")
+;;
+
+let test_strict_replay_rejects_another_source_with_the_same_post_id () =
+  with_temp_dir (fun base_path ->
+    let admit source =
+      Persistence.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source
+      |> require_ok "seed"
+    in
+    ignore (admit source);
+    ignore (admit { source with urgency = Queue.Immediate });
+    let before = snapshot_bytes ~base_path in
+    let checks = ref 0 in
+    let replay = Persistence.enqueue_stimulus_once_result ~base_path ~keeper_name source
+      ~already_delivered:(fun () -> incr checks; Ok false) in
+    Alcotest.(check bool) "another source conflicts despite the exact replay" true
+      (Result.is_error replay);
+    Alcotest.(check int) "delivery ledger is unnecessary for a conflict" 0 !checks;
+    Alcotest.(check string) "published snapshot stays intact" before (snapshot_bytes ~base_path))
+;;
+
 let test_admit_after_the_lock_is_released_writes_nothing () =
   with_temp_dir (fun base_path ->
     let escaped = ref None in
@@ -214,6 +260,10 @@ let () =
             test_admission_is_durable_before_the_callers_next_write
         ; Alcotest.test_case "a repeated admission is already present" `Quick
             test_a_repeated_admission_is_already_present
+        ; Alcotest.test_case "new arrivals retain prior selections and urgency order" `Quick
+            test_new_arrival_preserves_pending_selections_and_lane_order
+        ; Alcotest.test_case "strict replay checks for a conflicting source" `Quick
+            test_strict_replay_rejects_another_source_with_the_same_post_id
         ; Alcotest.test_case "admit after release writes nothing" `Quick
             test_admit_after_the_lock_is_released_writes_nothing
         ; Alcotest.test_case "another transaction waits for the caller" `Quick

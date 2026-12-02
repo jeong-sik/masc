@@ -439,6 +439,79 @@ let accounted_stimuli state =
       state.transition_outbox
 ;;
 
+(* A wire snapshot can list different urgencies in any order. Regroup in
+   linear time, preserving the order and incarnation of every existing entry
+   within its lane. The new arrival goes last in its own lane. *)
+let insert_new_source ~first_admitted_at (source : Keeper_event_queue.stimulus) state =
+  if List.compare_length_with state.pending_entries max_pending_entries >= 0 then
+    Error (Printf.sprintf "event queue pending capacity reached (%d)" max_pending_entries)
+  else if Int64.equal state.next_arrival Int64.max_int then
+    Error "event queue arrival number exhausted"
+  else
+    let inserted =
+      { source; admitted_revision = state.revision; arrival = state.next_arrival
+      ; checkpoint_retentions = 0; first_admitted_at }
+    in
+    let ordered immediate normal low =
+      List.rev_append immediate (List.rev_append normal (List.rev low))
+    in
+    let rec collect immediate normal low = function
+      | [] ->
+        (match source.urgency with
+         | Immediate -> ordered (inserted :: immediate) normal low
+         | Normal -> ordered immediate (inserted :: normal) low
+         | Low -> ordered immediate normal (inserted :: low))
+      | (entry : pending_selection) :: rest ->
+        (match entry.source.urgency with
+         | Immediate -> collect (entry :: immediate) normal low rest
+         | Normal -> collect immediate (entry :: normal) low rest
+         | Low -> collect immediate normal (entry :: low) rest)
+    in
+    Ok
+      { state with
+        pending_entries = collect [] [] [] state.pending_entries
+      ; next_arrival = Int64.succ state.next_arrival
+      }
+;;
+
+type admission_identity =
+  | By_event
+  | Unique_post_id
+
+type admission =
+  | Accounted_for
+  | Admit of (admitted_at:float -> (t, string) result)
+
+let plan_admission identity (source : Keeper_event_queue.stimulus) state =
+  let exists predicate =
+    List.exists (fun (entry : pending_selection) -> predicate entry.source) state.pending_entries
+    || List.exists (fun (entry : outbox_entry) -> List.exists predicate entry.stimuli)
+         state.transition_outbox
+  in
+  let same_post (candidate : Keeper_event_queue.stimulus) =
+    String.equal candidate.post_id source.post_id
+  in
+  let present_or_admit present =
+    if present then Ok Accounted_for
+    else
+      Ok (Admit (fun ~admitted_at ->
+        if Float.is_finite admitted_at
+        then insert_new_source ~first_admitted_at:(Some admitted_at) source state
+        else Error "event queue admission time must be finite"))
+  in
+  match identity with
+  | By_event ->
+    present_or_admit
+      (exists (fun candidate ->
+         same_post candidate && Keeper_event_queue.admission_identity_equal candidate source))
+  | Unique_post_id ->
+    if exists (fun candidate ->
+         same_post candidate && not (Keeper_event_queue.stimulus_identity_equal candidate source))
+    then Error (Printf.sprintf "conflicting durable stimulus already exists for post_id=%s"
+                  source.post_id)
+    else present_or_admit (exists same_post)
+;;
+
 let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state =
   let same_operation (candidate : accepted_transfer) =
     String.equal candidate.operator_operation_id transfer.operator_operation_id
@@ -456,38 +529,12 @@ let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state 
     in
     (match matching with
      | [] ->
-       if List.length state.pending_entries >= max_pending_entries
-       then
-         Error
-           (Printf.sprintf
-              "event queue pending capacity reached (%d)"
-              max_pending_entries)
-       else
-         let inserted =
-           { source = transfer.source
-           ; admitted_revision = state.revision
-           ; arrival = state.next_arrival
-           ; checkpoint_retentions = 0
-           ; first_admitted_at = admitted_at
+       insert_new_source ~first_admitted_at:admitted_at transfer.source state
+       |> Result.map (fun next ->
+         ( { next with
+             accepted_transfer_projections = state.accepted_transfer_projections @ [ transfer ]
            }
-         in
-         let pending_entries =
-           List.stable_sort
-             (fun left right ->
-                Keeper_event_queue.compare_selection_urgency
-                  ~last_non_immediate_served:None
-                  left.source.urgency
-                  right.source.urgency)
-             (state.pending_entries @ [ inserted ])
-         in
-         Ok
-           ( { state with
-               next_arrival = Int64.succ state.next_arrival
-             ; pending_entries
-             ; accepted_transfer_projections =
-                 state.accepted_transfer_projections @ [ transfer ]
-             }
-           , Transfer_projected )
+         , Transfer_projected ))
      | [ existing ] when existing = transfer.source ->
        Ok
          ( { state with

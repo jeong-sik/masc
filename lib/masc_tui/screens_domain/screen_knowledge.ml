@@ -155,7 +155,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
             (format_karma_badge ~lang p)
         in
         let can_board_write =
-          Rbac.is_allowed model.auth_session Rbac.Single_user_write
+          Rbac.is_allowed model.auth_session Rbac.Workspace_write
         in
         let hotkey =
           match selected with
@@ -283,7 +283,7 @@ let draw_board_preview ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~bp
   in
   let inner =
     let can_board_write =
-      Rbac.is_allowed model.auth_session Rbac.Single_user_write
+      Rbac.is_allowed model.auth_session Rbac.Workspace_write
     in
     let img_hint_ko = if has_board_images then " · [M] 이미지" else "" in
     let img_hint_en = if has_board_images then " · [M] Image" else "" in
@@ -2853,7 +2853,7 @@ let draw_world_and_librarian ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
            (Say.resolve lang (Say.make ~ko:"충돌 0" ~en:"0 conflicts")))
   in
   let wm_hotkey =
-    if Rbac.is_allowed auth_session Rbac.Single_user_token_admin_only then
+    if Rbac.is_allowed auth_session Rbac.Admin_only then
       Some
         (Say.resolve lang
            (Say.make ~ko:"[a] 사서 복구 · [A] 상세 · [D] rev고정"

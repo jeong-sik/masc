@@ -10,7 +10,6 @@ val route_access_of_post_request : Cmd.post_request -> Rbac.route_access
 val route_access_of_put_request : Cmd.put_request -> Rbac.route_access
 val route_access_of_delete_request : Cmd.delete_request -> Rbac.route_access
 val route_access_of_stream_post_request : Cmd.stream_post_request -> Rbac.route_access
-val route_access_of_editor_target : Cmd.editor_target -> Rbac.route_access
 val route_access_of_stream_id : Subscriptions.stream_id -> Rbac.route_access
 
 val route_access_of_workspace : Nav.workspace -> Rbac.route_access
@@ -24,11 +23,15 @@ val route_access_of_infra_tab : Nav.infra_tab -> Rbac.route_access
 val route_access_of_inspector : Nav.inspector -> Rbac.route_access
 val route_access_of_inline_action : Nav.inline_action_kind -> Rbac.route_access
 val route_access_of_overlay : Nav.overlay -> Rbac.route_access
+val route_access_of_ask_modal : Model.ask_modal -> Rbac.route_access
 val route_access_of_menu_target : Nav.menu_target -> Rbac.route_access
 
 val route_access_of_slash_command_id : Slash.command_id -> Rbac.route_access
 val route_access_of_slash_parsed : Slash.parsed -> Rbac.route_access
 val route_access_of_keymap_action : Keymap.action -> Rbac.route_access
+val fast_approval_target : Model.t -> Attention.entry option * Rbac.route_access
+(** The selected approval and the permission its fast action requires. *)
+
 val route_access_of_keymap_action_in_model :
   Model.t -> Keymap.action -> Rbac.route_access
 (** Context-aware capability requirement for overloaded keymap actions such as

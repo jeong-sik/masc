@@ -1389,7 +1389,7 @@ let test_status_follows_param_set_clear_and_failed_audit () =
               (`String "mention_only"));
           false
         with
-        | Sys_error _ | Unix.Unix_error _ | Eio.Io _ -> true
+        | Sys_error _ | Unix.Unix_error _ | Eio.Io _ | Fs_compat.Append_io_error _ -> true
       in
       check bool "the post-commit audit append failed" true audit_failed;
       check_surfaces Gw.Mention_only))

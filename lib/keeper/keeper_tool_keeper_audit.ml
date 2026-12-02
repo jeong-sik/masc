@@ -49,11 +49,11 @@ let requested_names ~(config : Workspace.config) args =
     |> dedupe_sorted_strings
 
 let status ~(config : Workspace.config) (meta : keeper_meta) =
-  let phase = Keeper_status_bridge.runtime_phase config meta in
+  let lifecycle = Keeper_status_bridge.runtime_lifecycle_reading config meta in
   let now_ts = Time_compat.now () in
   let diagnostic =
     Keeper_status_runtime.keeper_diagnostic_json
-      ~meta ~phase ~history_items:[] ~now_ts
+      ~meta ~lifecycle ~history_items:[] ~now_ts
   in
   Keeper_status_runtime.keeper_surface_status ~diagnostic
 

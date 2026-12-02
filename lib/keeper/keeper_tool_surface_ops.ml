@@ -295,7 +295,6 @@ let keeper_list_error_row_json ?persisted_meta ?profile_group ~runtime_class con
      @ group_fields @ persisted_fields)
 
 let keeper_failure_cause = function
-  | Keeper_registry.Heartbeat_consecutive_failures _ -> "heartbeat"
   | Keeper_registry.Turn_consecutive_failures _ -> "turn"
   | Keeper_registry.Provider_runtime_error _ -> "provider"
   | Keeper_registry.Turn_configuration_error _ -> "configuration"
@@ -388,10 +387,11 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
          reading. The last recorded error is a different observation. *)
       let registry_entry = Keeper_registry.get ~base_path:config.base_path meta.name in
       let registry_phase = Option.map (fun entry -> entry.Keeper_registry.phase) registry_entry in
+      let lifecycle = Option.map Keeper_registry.Lifecycle_reading.of_entry registry_entry in
       let diagnostic =
         Keeper_status_runtime.keeper_diagnostic_json
           ~meta
-          ~phase:registry_phase ~history_items:[] ~now_ts
+          ~lifecycle ~history_items:[] ~now_ts
       in
       (* One keeper is described by four separate readings, and each row
          carries its own field for one of them rather than a single word that
@@ -439,21 +439,45 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
             ; ("runtime_path_rest", runtime_path_rest)
             ])
       | Detail_row ->
+      (* A turn or fiber cause leads; a failing workspace heartbeat shows
+         when there is no cause. The same order picks [runtime_blocker]. *)
       let last_failure =
         Option.bind registry_entry (fun entry ->
-          Option.map
-            (fun reason ->
-              `Assoc
+          let at_json = Option.fold ~none:`Null ~some:(fun value -> `Float value) in
+          match entry.Keeper_registry.last_failure_reason, entry.Keeper_registry.heartbeat_failure with
+          | Some reason, (Some _ | None) ->
+            Some
+              (`Assoc
                 [ ("cause", `String (keeper_failure_cause reason))
-                ; ("at_unix", Option.fold entry.Keeper_registry.last_failure_at ~none:`Null ~some:(fun value -> `Float value))
+                ; ("at_unix", at_json entry.Keeper_registry.last_failure_at)
                 ])
-            entry.Keeper_registry.last_failure_reason)
+          | None, Some heartbeat ->
+            Some
+              (`Assoc
+                [ ("cause", `String "heartbeat")
+                ; ("at_unix", at_json (Some heartbeat.Keeper_registry.last_failed_at))
+                ])
+          | None, None -> None)
       in
+      (* Shown exactly while health reads failing: a phase that can run turns
+         and a failure observation. *)
       let failing_since =
-        match registry_entry with
-        | Some { Keeper_registry.phase = Failing; failing_since = Some at; _ } -> `Float at
-        | Some { Keeper_registry.phase = Failing; failing_since = None; _ } -> `Null
-        | Some { Keeper_registry.phase = (Offline | Running | Draining | Paused | Stopped | Crashed | Restarting); _ } -> `Null
+        match lifecycle with
+        | Some
+            { Keeper_registry.Lifecycle_reading.phase = Running | Failing
+            ; failure = Keeper_registry.Failure_observed { since = Some at }
+            } -> `Float at
+        | Some
+            { Keeper_registry.Lifecycle_reading.phase = Running | Failing
+            ; failure =
+                (Keeper_registry.Failure_observed { since = None }
+                | Keeper_registry.No_failure_observed)
+            }
+        | Some
+            { Keeper_registry.Lifecycle_reading.phase =
+                Offline | Draining | Paused | Stopped | Crashed | Restarting
+            ; failure = (Keeper_registry.Failure_observed _ | Keeper_registry.No_failure_observed)
+            }
         | None -> `Null
       in
       let recent_turns =
@@ -463,10 +487,13 @@ let keeper_list_row_json_of_shape ~shape ~runtime_class config name =
       in
       let runtime_blocker =
         Option.bind registry_entry (fun entry ->
-          Option.bind entry.Keeper_registry.last_failure_reason
-            (Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
-               ~latest_receipt:(fun () ->
-                 Keeper_execution_receipt.read_latest_receipt config meta.name)))
+          Keeper_status_bridge.runtime_blocker_observation_of_entry
+            ~latest_receipt:(fun () ->
+              Keeper_execution_receipt.read_latest_receipt config meta.name)
+            entry
+          |> Option.map
+               (fun (observation : Keeper_status_bridge.runtime_blocker_observation) ->
+                  observation.surface))
       in
       let runtime_blocker_summary =
         Option.map (fun blocker -> Lazy.force blocker.Keeper_status_bridge.summary)

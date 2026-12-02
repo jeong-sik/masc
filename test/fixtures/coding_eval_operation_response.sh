@@ -5,9 +5,13 @@ repo="$1"
 proof_dir="$2"
 response="$3"
 wire_mode="${4:-text}"
-curl() { return 0; }
+curl() {
+  if [[ -f "${proof_dir}/config-response.json" ]]; then
+    cat "${proof_dir}/config-response.json"
+  fi
+}
 # shellcheck source=scripts/harness_coding_eval.sh
-source "${repo}/scripts/harness_coding_eval.sh" --models fixture:model --out "${proof_dir}/out"
+source "${repo}/scripts/harness_coding_eval.sh" --models fixture:model --out "${proof_dir}/out" --memory-mode off
 TARGET_DIR="${proof_dir}/target"
 CONFIG_DIR="${proof_dir}/config"
 export PORT=0 MCP_TOKEN=fixture-only

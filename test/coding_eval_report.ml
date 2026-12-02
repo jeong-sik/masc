@@ -50,6 +50,13 @@ let memory_mode_of_string = function
   | value -> Error (Printf.sprintf "unknown memory_mode: %S" value)
 ;;
 
+type token_counts = { input : int; output : int }
+
+type receipt_usage =
+  | Unscoped_keeper_snapshot of float option
+  | No_settled_measurement
+  | Accounted of { tokens : token_counts; cost_usd : float option }
+
 type row = {
   case_id : string;
   run_index : int;
@@ -79,9 +86,7 @@ type row = {
   duration_ms : int;
   recorded_at : float;
   tool_calls : string list;
-  input_tokens : int option;
-  output_tokens : int option;
-  cost_usd : float option;
+  usage : receipt_usage;
   error : string option;
 }
 
@@ -106,6 +111,7 @@ let row_keys =
   ; "tool_calls"
   ; "input_tokens"
   ; "output_tokens"
+  ; "usage_scope"
   ; "cost_usd"
   ; "error"
   ]
@@ -238,6 +244,21 @@ let row_of_json json =
       | Some cost when Float.is_finite cost && cost >= 0.0 -> Ok ()
       | Some _ -> Error "cost_usd must be finite and nonnegative, or null"
     in
+    let* usage =
+      match List.assoc_opt "usage_scope" fields with
+      | None -> Ok (Unscoped_keeper_snapshot cost_usd)
+      | Some `Null when input_tokens = None && output_tokens = None && cost_usd = None ->
+        Ok No_settled_measurement
+      | Some (`String "settled_keeper_turn") ->
+        let can_have_settled =
+          match status with Run_timeout -> false | Run_ok | Run_provider_error | Run_transport_error -> true
+        in
+        (match operation_id, input_tokens, output_tokens with
+         | Some _, Some input, Some output when can_have_settled && input >= 0 && output >= 0 ->
+           Ok (Accounted {tokens = {input; output}; cost_usd})
+         | _ -> Error "settled_keeper_turn needs an admitted, settled episode and both token counts")
+      | Some _ -> Error "invalid usage_scope or unscoped token or cost measurement"
+    in
     let* error = opt_str "error" in
     (* A run passes only when verify is green AND, if the case declares a
        PASS_TO_PASS regression guard, that guard stayed green too. A case with
@@ -287,9 +308,7 @@ let row_of_json json =
       ; duration_ms
       ; recorded_at
       ; tool_calls
-      ; input_tokens
-      ; output_tokens
-      ; cost_usd
+      ; usage
       ; error
       }
   | _ -> Error "run row must be a JSON object"
@@ -351,7 +370,9 @@ let eval_run_of_row (row : row) : Eval_harness.eval_run =
   ; passed = row.passed
   ; tool_calls_made = row.tool_calls
   ; total_turns = 1 (* one keeper_msg episode is one turn; tool rounds live inside it *)
-  ; total_cost_usd = row.cost_usd
+  ; total_cost_usd = (match row.usage with
+      | Accounted {cost_usd; _} -> cost_usd
+      | No_settled_measurement | Unscoped_keeper_snapshot _ -> None)
   ; duration_ms = row.duration_ms
   ; outcome
   ; error = row.error
@@ -448,8 +469,22 @@ type cohort = {
   experiment_digest : string;
 }
 
+type usage_basis = Keeper_snapshot | Settled_episode
+
+let usage_basis_of_row row = match row.usage with
+  | Unscoped_keeper_snapshot _ -> Keeper_snapshot
+  | No_settled_measurement | Accounted _ -> Settled_episode
+
+type cohort_prices =
+  | Settled_episode_prices
+  | Earlier_snapshot_prices of { reported_episodes : int; reported_usd_subtotal : float }
+
+let usage_basis_name = function
+  | Earlier_snapshot_prices _ -> "unscoped_keeper_snapshot"
+  | Settled_episode_prices -> "settled_keeper_turn"
+
 module Cohorts = Map.Make (struct
-  type t = cohort
+  type t = cohort * usage_basis
   let compare = Stdlib.compare
 end)
 
@@ -462,11 +497,20 @@ module Repeats = Set.Make (struct
   let compare = Stdlib.compare
 end)
 
+type token_summary = {
+  observed_episodes : int;
+  unreported_episodes : int;
+  solved_episodes : int;
+  known_tokens : token_counts;
+}
+
 type cohort_report = {
   cohort : cohort;
+  prices : cohort_prices;
   suite : Eval_harness.eval_suite_result;
   bucket_counts : (bucket * int) list;
   unrun_case_ids : string list;
+  tokens : token_summary;
 }
 
 type suite_report = {
@@ -514,7 +558,28 @@ let summarize_costs (runs : Eval_harness.eval_run list) =
     cost_per_solved_task_usd }
 ;;
 
-let build_cohort ~cases ~rows ~k cohort =
+let summarize_tokens rows ~solved_episodes =
+  let rec sum observed input output = function
+    | [] ->
+      Ok { observed_episodes = observed; unreported_episodes = List.length rows - observed;
+           solved_episodes; known_tokens = {input; output} }
+    | {usage = (Unscoped_keeper_snapshot _ | No_settled_measurement); _} :: rest ->
+      sum observed input output rest
+    | {usage = Accounted {tokens; _}; _} :: rest ->
+      if tokens.input > max_int - input || tokens.output > max_int - output then
+        Error "cohort token sum exceeds the supported integer range"
+      else sum (observed + 1) (input + tokens.input) (output + tokens.output) rest
+  in
+  sum 0 0 0 rows
+;;
+
+let tokens_per_solved tokens count =
+  if tokens.unreported_episodes = 0 && tokens.solved_episodes > 0 then
+    Some (float_of_int count /. float_of_int tokens.solved_episodes)
+  else None
+;;
+
+let build_cohort ~cases ~rows ~k (cohort, usage_basis) =
   let results =
     cases
     |> List.filter_map (fun (case : Coding_eval_case.t) ->
@@ -560,7 +625,21 @@ let build_cohort ~cases ~rows ~k cohort =
          bucket, List.length (List.filter (fun row -> bucket_of_row row = bucket) rows))
       all_buckets
   in
-  { cohort; suite; bucket_counts; unrun_case_ids }
+  let open Result.Syntax in
+  let* tokens = summarize_tokens rows ~solved_episodes:passed_runs in
+  let* prices = match usage_basis with
+    | Settled_episode -> Ok Settled_episode_prices
+    | Keeper_snapshot ->
+      let reported_episodes, reported_usd_subtotal =
+        List.fold_left (fun (count, subtotal) row -> match row.usage with
+        | Unscoped_keeper_snapshot (Some value) -> count + 1, subtotal +. value
+        | Unscoped_keeper_snapshot None | No_settled_measurement | Accounted _ -> count, subtotal)
+        (0, 0.) rows in
+      if Float.is_finite reported_usd_subtotal then
+        Ok (Earlier_snapshot_prices {reported_episodes; reported_usd_subtotal})
+      else Error "earlier Keeper snapshot price subtotal is not finite"
+  in
+  Ok { cohort; prices; suite; bucket_counts; unrun_case_ids; tokens }
 ;;
 
 let build_suite ~(cases : Coding_eval_case.t list) ~(rows : row list) ~k =
@@ -573,21 +652,29 @@ let build_suite ~(cases : Coding_eval_case.t list) ~(rows : row list) ~k =
          let cohort = cohort_of_row row in
          let run_id = cohort, row.run_id in
          let repeat = cohort, row.case_id, row.run_index in
-         if not (List.mem row.case_id case_ids) then
-           Error (Printf.sprintf "run references unknown case id: %s" row.case_id)
-         else if Runs.mem run_id run_ids then
+         let* () =
+           match List.find_opt (fun (case : Coding_eval_case.t) -> case.id = row.case_id) cases with
+           | None -> Error (Printf.sprintf "run references unknown case id: %s" row.case_id)
+           | Some case when row.passed && Option.is_some case.regression && row.regression_exit = None ->
+             Error (Printf.sprintf "passing run %s is missing its required regression result" row.run_id)
+           | Some _ -> Ok ()
+         in
+         if Runs.mem run_id run_ids then
            Error (Printf.sprintf "duplicate cohort run_id: %s" row.run_id)
          else if Repeats.mem repeat repeats then
            Error (Printf.sprintf "duplicate cohort repeat: %s r%d" row.case_id row.run_index)
          else
-           let prior = match Cohorts.find_opt cohort groups with Some prior -> prior | None -> [] in
-           Ok (Cohorts.add cohort (row :: prior) groups,
+           let group = cohort, usage_basis_of_row row in
+           let prior = match Cohorts.find_opt group groups with Some prior -> prior | None -> [] in
+           Ok (Cohorts.add group (row :: prior) groups,
                Runs.add run_id run_ids, Repeats.add repeat repeats))
       (Ok (Cohorts.empty, Runs.empty, Repeats.empty)) rows
   in
-  let cohorts = Cohorts.bindings groups |> List.map (fun (cohort, rows) ->
-    build_cohort ~cases ~rows:(List.rev rows) ~k cohort) in
-  Ok { cohorts; case_ids }
+  let* cohorts = Cohorts.fold (fun cohort rows acc ->
+    let* reports = acc in
+    let* report = build_cohort ~cases ~rows:(List.rev rows) ~k cohort in
+    Ok (report :: reports)) groups (Ok []) in
+  Ok { cohorts = List.rev cohorts; case_ids }
 ;;
 
 let runs_of_cohort (report : cohort_report) =
@@ -614,6 +701,13 @@ let render_report (report : suite_report) =
          (Printf.sprintf "Provider: `%s`; model: `%s`; memory: `%s`; experiment: `%s`.\n\n"
             report.cohort.provider report.cohort.model
             (memory_mode_to_string report.cohort.memory_mode) report.cohort.experiment_digest);
+       Buffer.add_string buffer (Printf.sprintf "Usage source is `%s`.\n\n" (usage_basis_name report.prices));
+       (match report.prices with
+        | Settled_episode_prices -> ()
+        | Earlier_snapshot_prices {reported_episodes; reported_usd_subtotal} ->
+         Buffer.add_string buffer (Printf.sprintf
+           "%d earlier Keeper snapshots reported USD %.6f. Their episode costs are unknown.\n\n"
+           reported_episodes reported_usd_subtotal));
        Buffer.add_string buffer (Eval_harness.report_to_string report.suite);
        let costs = summarize_costs (runs_of_cohort report) in
        Buffer.add_string buffer
@@ -621,6 +715,18 @@ let render_report (report : suite_report) =
             "\nCost coverage: %d observed / %d unreported episodes. Known subtotal: USD %.6f. Full total: %s. Cost per solved acceptance: %s.\n"
             costs.observed_runs costs.unreported_runs costs.known_cost_usd
             (cost_to_string costs.total_cost_usd) (cost_to_string costs.cost_per_solved_task_usd));
+       let tokens = report.tokens in
+       let per_solved count =
+         match tokens_per_solved tokens count with
+         | Some value -> Printf.sprintf "%.2f" value
+         | None -> "unknown"
+       in
+       Buffer.add_string buffer
+         (Printf.sprintf
+            "\nKeeper tokens from %d measured episodes (%d unreported) total %d input and %d output. Across %d solved episodes, input per solve is %s and output per solve is %s.\n"
+            tokens.observed_episodes tokens.unreported_episodes
+            tokens.known_tokens.input tokens.known_tokens.output tokens.solved_episodes
+            (per_solved tokens.known_tokens.input) (per_solved tokens.known_tokens.output));
        Buffer.add_string buffer "\n### Failure taxonomy (RFC-0396 D5)\n\n";
        List.iter (fun (bucket, count) -> Buffer.add_string buffer
          (Printf.sprintf "- %s: %d\n" (bucket_to_string bucket) count)) report.bucket_counts;
@@ -667,14 +773,32 @@ let report_json (report : suite_report) : Yojson.Safe.t =
       ]
   in
   let cohort_json (report : cohort_report) =
+    let tokens = report.tokens in
+    let per_solved count =
+      match tokens_per_solved tokens count with Some value -> `Float value | None -> `Null
+    in
     `Assoc
       [ "provider", `String report.cohort.provider
       ; "model", `String report.cohort.model
       ; "memory_mode", `String (memory_mode_to_string report.cohort.memory_mode)
       ; "experiment_digest", `String report.cohort.experiment_digest
+      ; "usage_basis", `String (usage_basis_name report.prices)
+      ; "unscoped_snapshot_prices", (match report.prices with
+          | Settled_episode_prices -> `Null
+          | Earlier_snapshot_prices {reported_episodes; reported_usd_subtotal} ->
+            `Assoc ["reported_episodes", `Int reported_episodes;
+                    "reported_usd_subtotal", `Float reported_usd_subtotal])
       ; "total_runs", `Int report.suite.total_runs
       ; "overall_pass_rate", `Float report.suite.overall_pass_rate
       ; "cost", cost_summary_json (summarize_costs (runs_of_cohort report))
+      ; "keeper_tokens", `Assoc
+          [ "observed_episodes", `Int tokens.observed_episodes
+          ; "unreported_episodes", `Int tokens.unreported_episodes
+          ; "solved_episodes", `Int tokens.solved_episodes
+          ; "known_input_tokens", `Int tokens.known_tokens.input
+          ; "known_output_tokens", `Int tokens.known_tokens.output
+          ; "input_tokens_per_solved_episode", per_solved tokens.known_tokens.input
+          ; "output_tokens_per_solved_episode", per_solved tokens.known_tokens.output ]
       ; "results", `List (List.map result_json report.suite.results)
       ; "bucket_counts", `Assoc (List.map
           (fun (bucket, count) -> bucket_to_string bucket, `Int count) report.bucket_counts)
@@ -685,6 +809,7 @@ let report_json (report : suite_report) : Yojson.Safe.t =
   `Assoc
     [ "suite_name", `String "coding-eval"
     ; "model_identity_scope", `String "configured_model"
+    ; "cost_basis", `String "settled_keeper_turn"
     ; "total_runs", `Int (List.length runs)
     ; "passed_runs", `Int (List.length (List.filter (fun (run : Eval_harness.eval_run) -> run.passed) runs))
     ; "cost", `Assoc (cost_accounting_fields (summarize_costs runs))

@@ -3195,7 +3195,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     )
     fireEvent.click(hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' }))
     await waitFor(() => {
-      expect(hdr.container.textContent).toContain('⚠ YOLO')
+      const status = hdr.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' })
+      expect(status.textContent).toContain('⚠ YOLO')
+      expect(status.title).toContain('도구 승인: YOLO')
+      expect(status.title).toContain('승인 모드 복구 오류')
       expect(hdr.container.textContent).toContain('corrupt tool-approval-modes.json line 2')
     })
     hdr.unmount()

@@ -610,6 +610,18 @@
   gap: var(--sp-2);
 }
 
+/* The narrow roster is stacked above Chat. Open its status sheet in the
+   viewport so the scrollable diagnostics stay reachable below the header. */
+@media (max-width: 767px), (max-height: 600px) {
+  .kp-hero-top .kp-meta-popover {
+    position: fixed;
+    inset: auto var(--sp-3) max(var(--sp-3), env(safe-area-inset-bottom));
+    width: auto;
+    max-width: 26rem;
+    margin-inline: auto;
+  }
+}
+
 .kp-meta-row {
   display: flex;
   align-items: baseline;
@@ -1503,6 +1515,30 @@ details[open] > .kp-sub-summary::before {
 
 .kp-queue-rows > .kp-queue-row {
   flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.kp-queue-message {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kp-queue-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--sp-1);
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
+.kp-queue-actions > button {
+  flex: none;
+  white-space: nowrap;
 }
 
 .kp-queue-row {
@@ -1572,6 +1608,11 @@ details[open] > .kp-sub-summary::before {
     position: sticky;
     bottom: 0;
     z-index: var(--z-sticky);
+  }
+
+  /* On a short chat pane the sticky composer can cover every queue action. */
+  .kp-chat-main:has(.kp-queue-rows > .kp-queue-row) > .kp-composer {
+    position: static;
   }
 }
 

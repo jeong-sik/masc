@@ -1474,14 +1474,6 @@ type enqueue_stimulus_result =
   | Enqueued
   | Already_present
 
-let state_accounts_for_stimulus ~matches state stimulus =
-  let same candidate = matches candidate stimulus in
-  List.exists same (Keeper_event_queue.to_list (State.pending state))
-  || List.exists
-       (fun (entry : outbox_entry) -> List.exists same entry.stimuli)
-       (State.transition_outbox state)
-;;
-
 let enqueue_stimulus_if_absent_result
       ?(after_commit = fun _ -> ())
       ~base_path
@@ -1489,43 +1481,26 @@ let enqueue_stimulus_if_absent_result
       stimulus
   =
   commit_transform ~base_path ~keeper_name ~after_commit (fun state ->
-    if
-      state_accounts_for_stimulus
-        ~matches:Keeper_event_queue.admission_identity_equal
-        state
-        stimulus
-    then
-      Ok (state, Already_present)
-    else
-      let pending = Keeper_event_queue.enqueue (State.pending state) stimulus in
-      State.with_pending_at ~admitted_at:(Unix.gettimeofday ()) pending state
-      |> Result.map (fun state -> state, Enqueued))
+    let open Result.Syntax in
+    let* plan = State.plan_admission By_event stimulus state in
+    match plan with
+    | Accounted_for -> Ok (state, Already_present)
+    | Admit insert ->
+      let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+      next, Enqueued)
 ;;
 
 let enqueue_once_transform ~already_delivered stimulus state =
-  let sources = Keeper_event_queue.to_list (State.pending state)
-      @ List.concat_map (fun (entry : outbox_entry) -> entry.stimuli)
-          (State.transition_outbox state) in
-  let conflicts candidate =
-    String.equal candidate.Keeper_event_queue.post_id stimulus.Keeper_event_queue.post_id
-    && not (Keeper_event_queue.stimulus_identity_equal candidate stimulus) in
-  if List.exists conflicts sources then
-    Error (Printf.sprintf "conflicting durable stimulus already exists for post_id=%s"
-             stimulus.post_id)
-  else if
-    state_accounts_for_stimulus
-      ~matches:Keeper_event_queue.stimulus_identity_equal
-      state
-      stimulus
-  then
-    Ok (state, Already_present)
-  else match already_delivered () with
-    | Error _ as error -> error
-    | Ok true -> Ok (state, Already_present)
-    | Ok false ->
-      let pending = Keeper_event_queue.enqueue (State.pending state) stimulus in
-      State.with_pending_at ~admitted_at:(Unix.gettimeofday ()) pending state
-      |> Result.map (fun state -> state, Enqueued)
+  let open Result.Syntax in
+  let* plan = State.plan_admission Unique_post_id stimulus state in
+  match plan with
+  | Accounted_for -> Ok (state, Already_present)
+  | Admit insert ->
+    let* delivered = already_delivered () in
+    if delivered then Ok (state, Already_present)
+    else
+      let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+      next, Enqueued
 ;;
 
 let enqueue_stimulus_once_with

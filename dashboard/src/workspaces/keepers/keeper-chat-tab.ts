@@ -3845,10 +3845,11 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             <div class="kp-queue-rows">
               ${queuedOps.map((op) => {
                 const queueBusy = queue?.kind !== 'ready' || queue.refreshing === true
+                const label = op.message || op.operationId
                 return html`
                   <div key=${op.operationId} class="kp-queue-row">
-                    <span class="kp-roster-name">${op.message || op.operationId}</span>
-                    <div class="kp-pill-row">
+                    <span class="kp-queue-message" title=${label}>${label}</span>
+                    <div class="kp-queue-actions">
                       ${canAdminLocalChat && html`
                         <button type="button" class="btn-ghost" disabled=${queueBusy}
                           onClick=${() => void updateQueueOperation(op.operationId, runQueuedChatOperationNext)}>

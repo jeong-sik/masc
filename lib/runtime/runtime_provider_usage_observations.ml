@@ -87,6 +87,12 @@ let same_retraction_scope source held_source =
   source = held_source || (is_codex_source source && is_codex_source held_source)
 ;;
 
+let note_retraction ~observed_at source retracted_at =
+  match Source_map.find_opt source retracted_at with
+  | Some at when Float.compare at observed_at >= 0 -> retracted_at
+  | Some _ | None -> Source_map.add source observed_at retracted_at
+;;
+
 let remember_claude_overage_order ~observed_at windows observations =
   let order =
     List.fold_left
@@ -148,15 +154,9 @@ let apply_report ~observed_at (report : report) observations =
            then true, observations
            else (
              let retracted_at =
-               if not removed_any
-               then observations.retracted_at
-               else (
-                 let next_at =
-                   match Source_map.find_opt report.source observations.retracted_at with
-                   | Some prev when Float.compare prev observed_at >= 0 -> prev
-                   | Some _ | None -> observed_at
-                 in
-                 Source_map.add report.source next_at observations.retracted_at)
+               if removed_any && not (is_codex_source report.source)
+               then note_retraction ~observed_at report.source observations.retracted_at
+               else observations.retracted_at
              in
              false, { observations with windows; retracted_at })
          | Complete_snapshot ->
@@ -198,12 +198,18 @@ let apply_report ~observed_at (report : report) observations =
              (observations.windows, [])
              reported_windows
          in
+         let accepted_windows = List.rev accepted_rev in
+         let retracted_at =
+           if is_codex_source report.source && List.exists is_retraction accepted_windows
+           then note_retraction ~observed_at report.source observations.retracted_at
+           else observations.retracted_at
+         in
          let accepted =
-           match shape, List.rev accepted_rev with
+           match shape, accepted_windows with
            | Sparse_update, [] -> No_change
            | (Complete_snapshot | Sparse_update), windows -> Accepted { report with windows }
          in
-         { observations with windows }, accepted))
+         { observations with windows; retracted_at }, accepted))
 ;;
 
 let recorded_windows observations =

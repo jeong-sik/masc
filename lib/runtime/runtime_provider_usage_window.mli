@@ -381,6 +381,8 @@ val record : scope:Runtime_quota_window.scope -> observed_at:float -> report -> 
     Claude overage retraction with no held row prevents older and equal
     overage allowances in this process without exposing a report, registering
     a new scope in {!recorded_scopes}, or writing durable history.
+    An accepted Codex credit retraction records the observation even when
+    there was no held balance.
 
     An accepted report from a source with a {!gate_coverage} also rests the
     scope in {!Runtime_quota_window} when {!scope_room} over that source's
@@ -408,7 +410,8 @@ val restore :
     still ahead of [now] rest the scope until it. A spent window without a
     stated reset rests nothing here, since that rest is measured from the
     moment of observation. Sources {!record} never rests a scope for
-    (Claude Code events, Codex) only get their windows back. *)
+    (Claude Code events, Codex) have their observation state restored without
+    resting the scope. *)
 
 val set_record_observer :
   (scope:Runtime_quota_window.scope -> observed_at:float -> report -> unit) -> unit

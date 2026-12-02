@@ -752,6 +752,9 @@ let test_codex_credit_retraction () =
 
 let test_codex_credit_retraction_across_sources () =
   let scope = Runtime_quota_window.scope_of_credential ~provider_id:"codex_credit_retraction_sources" None in
+  let replay_scope =
+    Runtime_quota_window.scope_of_credential ~provider_id:"codex_credit_retraction_replay" None
+  in
   let read json = decode_ok (Usage.decode_codex_rate_limits_read (Yojson.Safe.from_string json)) in
   let updated json = decode_ok (Usage.decode_codex_rate_limits_updated (Yojson.Safe.from_string json)) in
   let finite_read =
@@ -771,11 +774,32 @@ let test_codex_credit_retraction_across_sources () =
     | Usage.Reported_no_windows _ -> true
     | Usage.Reported _ | Usage.Not_reported_since_start -> false
   in
-  Usage.record ~scope ~observed_at:99.0 disabled_update;
-  Usage.record ~scope ~observed_at:98.0 finite_read;
-  (match Usage.state ~scope with
-   | Usage.Not_reported_since_start | Usage.Reported_no_windows _ -> ()
-   | Usage.Reported _ -> fail "an older read restored credit after the first retraction");
+  let first_report = ref [] in
+  Fun.protect
+    ~finally:(fun () -> Usage.set_record_observer (fun ~scope:_ ~observed_at:_ _ -> ()))
+    (fun () ->
+      Usage.set_record_observer (fun ~scope:reported ~observed_at accepted ->
+        if Runtime_quota_window.scope_equal scope reported
+        then first_report := (observed_at, accepted) :: !first_report);
+      Usage.record ~scope ~observed_at:99.0 disabled_update);
+  let first_absence =
+    Usage.Reported_no_windows
+      { source = Usage.Codex_account_rate_limits_updated; observed_at = 99.0 }
+  in
+  check bool "the first retraction reports no windows live" true
+    (Usage.state ~scope = first_absence);
+  check bool "the first retraction reaches the durable sink" true
+    (!first_report = [99.0, disabled_update]);
+  Usage.restore ~scope:replay_scope ~now:100.0 !first_report;
+  check bool "replay preserves the first retraction's source and timestamp" true
+    (Usage.state ~scope:replay_scope = first_absence);
+  List.iter
+    (fun scope ->
+      Usage.record ~scope ~observed_at:98.0 finite_read;
+      Usage.record ~scope ~observed_at:99.0 finite_read;
+      check bool "older and equal reads cannot restore retracted credit" true
+        (Usage.state ~scope = first_absence))
+    [scope; replay_scope];
   Usage.record ~scope ~observed_at:100.0 finite_read;
   (match Usage.state ~scope with
    | Usage.Reported _ -> ()

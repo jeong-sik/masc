@@ -1759,11 +1759,18 @@ let run_stdio ~handle_request ~sw ~env state =
         Mcp_subscriptions.honoured_filter
           (Mcp_transport_protocol.subscription_filter_of_params params)
       in
-      let send json = track_send (fun () -> write_json ~mode json; true) in
+      let send = function
+        | Mcp_subscriptions.Notification json ->
+          track_send (fun () -> write_json ~mode json; true)
+        | Mcp_subscriptions.Closing messages ->
+          track_send (fun () -> List.iter (write_json ~mode) messages; true)
+      in
       (match
          Mcp_subscriptions.register_after_ack ~subscription_id ~filter ~send
            ~acknowledge:(fun () ->
-             send (Mcp_subscriptions.acknowledgement ~subscription_id filter))
+             send
+               (Mcp_subscriptions.Notification
+                  (Mcp_subscriptions.acknowledgement ~subscription_id filter)))
        with
        | Some token -> Hashtbl.replace listen_tokens key token
        | None -> ())

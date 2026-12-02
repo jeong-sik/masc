@@ -143,9 +143,10 @@ let stream_post_sse_json ~session_id response (json : Yojson.Safe.t) =
 
 (* subscriptions/listen (2026-07-28) replaces the GET endpoint: one long-lived
    POST whose response body is the notification stream. Unlike the tools/call
-   streaming path it does not end when a result is written -- the JSON-RPC
-   response is the graceful-closure signal, sent when the server ends the
-   subscription, and a stream that just drops carries none. *)
+   streaming path it does not end when a result is written: the JSON-RPC
+   response comes only when the server ends the subscription itself
+   ({!Mcp_subscriptions.end_all}), and a stream the client closes carries
+   none. *)
 let body_is_subscriptions_listen body_str =
   match body_jsonrpc_method body_str with
   | Some ("subscriptions/listen", true) -> true

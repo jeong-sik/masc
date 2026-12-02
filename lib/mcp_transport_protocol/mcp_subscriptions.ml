@@ -9,10 +9,14 @@
     registry write to a socket would point the notification vocabulary at the
     transport. *)
 
+type delivery =
+  | Notification of Yojson.Safe.t
+  | Closing of Yojson.Safe.t list
+
 type entry =
   { filter : Mcp_transport_protocol.subscription_filter
   ; subscription_id : Yojson.Safe.t
-  ; send : Yojson.Safe.t -> bool
+  ; send : delivery -> bool
   ; send_mutex : Eio.Mutex.t
   ; active : bool Atomic.t
   }
@@ -115,7 +119,7 @@ let deliver ~wants notification =
                Mcp_transport_protocol.tag_notification_with_subscription
                  ~subscription_id:entry.subscription_id notification
              in
-             try Ok (entry.send tagged) with exn -> Error exn)
+             try Ok (entry.send (Notification tagged)) with exn -> Error exn)
        in
        match outcome with
        | Ok true -> ()
@@ -179,6 +183,67 @@ let acknowledgement ~subscription_id filter =
            [ ( "notifications"
              , Mcp_transport_protocol.subscription_filter_to_json filter )
            ]))
+;;
+
+(* The cancellation page makes a server that tears a subscription down send
+   [notifications/cancelled] naming the listen request; the subscriptions page
+   adds the completion result for an end the server chose, which tells the
+   client the stream ended on purpose rather than dropped. *)
+let cancellation ~subscription_id ~reason =
+  Mcp_transport_protocol.tag_notification_with_subscription
+    ~subscription_id
+    (Mcp_transport_protocol.jsonrpc_notification
+       "notifications/cancelled"
+       ~params:
+         (`Assoc [ "requestId", subscription_id; "reason", `String reason ]))
+;;
+
+let completion ~subscription_id =
+  Mcp_transport_protocol.make_response
+    ~id:subscription_id
+    (`Assoc
+      [ ( "_meta"
+        , `Assoc [ Mcp_transport_protocol.subscription_id_meta_key, subscription_id ] )
+      ])
+;;
+
+type ended = { closed : int; refused : int }
+
+(* Taking every entry out under the registry lock first means no publisher
+   finds them again; each closing then waits on that entry's send lock, so it
+   follows any delivery already being written and nothing follows it. *)
+let end_all ~reason =
+  let ending =
+    with_lock (fun () ->
+      let all = Hashtbl.fold (fun _ entry acc -> entry :: acc) entries [] in
+      Hashtbl.reset entries;
+      all)
+  in
+  List.fold_left
+    (fun ended entry ->
+       let outcome =
+         with_send_lock entry.send_mutex (fun () ->
+           if not (Atomic.exchange entry.active false) then Ok `Already_ended
+           else
+             let subscription_id = entry.subscription_id in
+             match
+               entry.send
+                 (Closing
+                    [ cancellation ~subscription_id ~reason
+                    ; completion ~subscription_id
+                    ])
+             with
+             | true -> Ok `Closed
+             | false -> Ok `Refused
+             | exception exn -> Error exn)
+       in
+       match outcome with
+       | Ok `Closed -> { ended with closed = ended.closed + 1 }
+       | Ok `Already_ended -> ended
+       | Error (Eio.Cancel.Cancelled _ as exn) -> raise exn
+       | Ok `Refused | Error _ -> { ended with refused = ended.refused + 1 })
+    { closed = 0; refused = 0 }
+    ending
 ;;
 
 let reset_for_test () = with_lock (fun () ->

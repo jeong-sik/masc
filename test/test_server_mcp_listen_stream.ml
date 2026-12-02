@@ -141,8 +141,9 @@ let test_a_client_that_stops_reading_holds_up_no_other_subscription () =
    sender is waiting on the queue, so the first one goes straight to it; the
    rest are one more than the queue holds. The sender sees the pile-up before
    it sends the one it took and ends, without the clock moving: it ended as
-   [Source_stopped] and not at the stall bound. Nothing is written after the
-   pile-up. *)
+   [Source_stopped] and not at the stall bound. No notification is written
+   after the pile-up; the server names the listen request in a cancellation
+   and sends no completion result, because notifications were dropped. *)
 let test_a_client_that_falls_behind_is_closed_at_once () =
   with_streams (fun ~sw ~clock ~before ->
     let client = open_stream ~sw ~clock ~id:4 in
@@ -152,9 +153,43 @@ let test_a_client_that_falls_behind_is_closed_at_once () =
       Mcp_subscriptions.notify_tools_list_changed tools_changed
     done;
     read_all client;
+    let text = Buffer.contents client.received in
     check int "the stream ended and left the subscriptions" before (Mcp_subscriptions.count ());
     check int "no notification was written" 0
-      (occurrences ~needle:"notifications/tools/list_changed" (Buffer.contents client.received)))
+      (occurrences ~needle:"notifications/tools/list_changed" text);
+    check int "the cancellation names the listen request" 1
+      (occurrences ~needle:{|"requestId":4|} text);
+    check int "a dropped stream gets no completion result" 0
+      (occurrences ~needle:{|"resultType":"complete"|} text))
+;;
+
+(* At shutdown the server ends every subscription itself. The stream writes
+   the cancellation, then the completion result of its listen request, and
+   ends; a later notification reaches nobody. *)
+let test_the_server_ending_a_subscription_cancels_then_completes () =
+  with_streams (fun ~sw ~clock ~before ->
+    let client = open_stream ~sw ~clock ~id:5 in
+    read_all client;
+    check int "subscribed while the stream runs" (before + 1) (Mcp_subscriptions.count ());
+    let ended = Mcp_subscriptions.end_all ~reason:"server shutdown" in
+    check int "the stream took its closing messages" 1 ended.Mcp_subscriptions.closed;
+    check int "no stream refused it" 0 ended.Mcp_subscriptions.refused;
+    read_all client;
+    check int "the subscription is gone" before (Mcp_subscriptions.count ());
+    Mcp_subscriptions.notify_tools_list_changed tools_changed;
+    read_all client;
+    let text = Buffer.contents client.received in
+    let acknowledged = position ~needle:"notifications/subscriptions/acknowledged" text in
+    let cancelled = position ~needle:"notifications/cancelled" text in
+    let completed = position ~needle:{|"resultType":"complete"|} text in
+    check bool "the acknowledgement, then the cancellation, then the completion" true
+      (acknowledged < cancelled && cancelled < completed);
+    check int "the cancellation names the listen request" 1
+      (occurrences ~needle:{|"requestId":5|} text);
+    check int "the completion answers the listen request" 1
+      (occurrences ~needle:{|"id":5|} text);
+    check int "nothing is written after the end" 0
+      (occurrences ~needle:"notifications/tools/list_changed" text))
 ;;
 
 let () =
@@ -167,6 +202,8 @@ let () =
             test_a_client_that_stops_reading_holds_up_no_other_subscription
         ; test_case "a client that falls behind is closed at once" `Quick
             test_a_client_that_falls_behind_is_closed_at_once
+        ; test_case "the server ending a subscription cancels then completes" `Quick
+            test_the_server_ending_a_subscription_cancels_then_completes
         ] )
     ]
 ;;

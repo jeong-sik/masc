@@ -65,9 +65,6 @@ val normalize_path_for_check : string -> string
 (** [normalize_path_for_check] with trailing slashes stripped. *)
 val normalize_path_for_check_stripped : string -> string
 
-(** [true] iff [path] resolves under [root_norm]. *)
-val is_within_root_norm : root_norm:string -> string -> bool
-
 type confined_path
 (** A path projected to one concrete allowed root. The constructor is hidden so
     callers cannot manufacture an absolute or parent-relative capability path. *)

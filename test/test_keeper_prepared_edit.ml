@@ -552,6 +552,25 @@ let test_parent_swap_and_input_or_owner_change_do_not_write () =
   check string "retained original remains untouched" "original" (read (Filename.concat retained "file"))
 ;;
 
+let test_symlink_retarget_to_another_directory_cannot_write () =
+  fixture @@ fun _env sw config meta recovery root ->
+  let first = Filename.concat root "first-source/file" in
+  let second = Filename.concat root "second-source/file" in
+  let link = Filename.concat root "links/entry" in
+  write first "before first";
+  write second "before second";
+  Fs_compat.mkdir_p (Filename.dirname link);
+  Unix.symlink "../first-source/file" link;
+  let input = args link "before" "after" in
+  let prepared = prepare sw config meta input in
+  Unix.unlink link;
+  Unix.symlink "../second-source/file" link;
+  consume config meta recovery (Some prepared) input |> failed;
+  check string "prepared source stays untouched" "before first" (read first);
+  check string "retargeted source stays untouched" "before second" (read second);
+  check string "the retargeted link is left in place" "../second-source/file" (Unix.readlink link)
+;;
+
 let test_preparation_preserves_containment_under_manual_gate () =
   fixture @@ fun _env sw config meta recovery _root ->
   Keeper_approval_queue.For_testing.reset_runtime_state ();
@@ -653,6 +672,7 @@ let () = run "prepared actual file resources"
     test_case "directory aliases retain planned order" `Quick test_directory_alias_keeps_patch_order;
     test_case "distinct entries in nested directories overlap" `Quick test_distinct_entries_under_nested_parents_overlap;
     test_case "changed owner input or parent cannot write" `Quick test_parent_swap_and_input_or_owner_change_do_not_write;
+    test_case "symlink retargeted to another directory cannot write" `Quick test_symlink_retarget_to_another_directory_cannot_write;
     test_case "Manual Gate retains the same containment and playground authority" `Quick test_preparation_preserves_containment_under_manual_gate;
     test_case "caller cancellation releases prepared Edit" `Quick test_cancelled_prepared_edit_releases_for_a_later_call;
     test_case "untransferred preparation releases without an effect" `Quick test_untransferred_preparation_releases_without_effect;

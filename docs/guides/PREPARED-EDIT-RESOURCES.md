@@ -23,8 +23,8 @@ Gate, sandbox containment, external-resource lease, publication recovery,
 patch application, snapshots and effect evidence remain on the execution path.
 A different input, Task/trace or parent cannot spend this preparation.
 
-The frozen public Keeper bundle registers resource admission for canonical Edit
-descriptors. It translates the model input through the descriptor's existing
+The frozen public Keeper bundle registers resource admission for canonical Edit and
+Write descriptors. It translates the model input through the descriptor's existing
 policy and requires the original Keeper, Task, trace and turn source. Missing
 source or unavailable preparation retains ordinary Serial execution, including
 its validation and failure observation. No tool name or provider-supplied path

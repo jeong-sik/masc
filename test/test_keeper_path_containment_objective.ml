@@ -229,12 +229,16 @@ let test_missing_parent_effect_is_complete () =
          [ "missing", 0o755; "nested", 0o755 ] missing)
 ;;
 
-let test_component_containment_rejects_sibling_prefix () =
+let test_sibling_with_root_name_prefix_is_outside_sandbox () =
   with_roots @@ fun ~base ~outside:_ ->
-  let root_norm = Keeper_alerting_path.normalize_path_for_check_stripped base in
   let sibling = base ^ "-sibling/file.txt" in
-  check bool "sibling string prefix is not containment" false
-    (Keeper_alerting_path.is_within_root_norm ~root_norm sibling)
+  match resolve_read ~base ~sandbox_roots:[] sibling with
+  | Error (Keeper_path_rejection.Outside_sandbox _) -> ()
+  | Error other ->
+    failf
+      "expected Outside_sandbox, got %s"
+      (Keeper_path_rejection.rejection_to_user_message other)
+  | Ok path -> failf "sibling with the root name as prefix unexpectedly allowed as %s" path
 ;;
 
 let test_dotdot_is_normalized_before_component_projection () =
@@ -419,9 +423,9 @@ let () =
             `Quick
             test_symlink_escape_requires_explicit_root
         ; test_case
-            "sibling prefix is not containment"
+            "sibling with the root name as prefix is outside the sandbox"
             `Quick
-            test_component_containment_rejects_sibling_prefix
+            test_sibling_with_root_name_prefix_is_outside_sandbox
         ; test_case
             "dotdot is normalized before projection"
             `Quick

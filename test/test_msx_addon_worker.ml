@@ -32,6 +32,45 @@ let rec remove_owned_tree path =
       Unix.rmdir path
   | _ -> Unix.unlink path
 
+(* The worker over an in-process stdio pipe, with an initialized client. *)
+let with_stdio_worker ~base_path f =
+  Eio_main.run (fun env ->
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
+      Eio.Switch.run (fun sw ->
+        let request_source, request_sink = Eio_unix.pipe sw in
+        let response_source, response_sink = Eio_unix.pipe sw in
+        Eio.Fiber.first
+          (fun () -> Mcp_protocol_eio.Server.run (Msx_addon_worker.create ~base_path ())
+            ~stdin:request_source ~stdout:response_sink ~clock:(Eio.Stdenv.clock env) ())
+          (fun () ->
+            let client = Client.create ~stdin:response_source ~stdout:request_sink
+              ~clock:(Eio.Stdenv.clock env) () in
+            ignore (unwrap (Client.initialize client ~client_name:"worker-fixture" ~client_version:"1"));
+            f client))))
+
+(* A machine tool called as the host calls it, for the Keeper "fixture". *)
+let call_as_fixture client name arguments =
+  let name, arguments = if String.equal name "lane_observe" then name, arguments
+    else Lane_addon_call_context.tool_name,
+      Lane_addon_call_context.to_json ~tool:name ~arguments
+        ~principal:(Lane_addon_call_context.Keeper "fixture") in
+  unwrap (Client.call_tool client ~name ~arguments ())
+
+let frame_bytes result =
+  Yojson.Safe.Util.(data result |> member "rgb_base64" |> to_string |> Base64.decode_exn)
+
+(* The spectator draws these bytes, so they are the machine's own screen. *)
+let check_frame_bytes label result =
+  match Msx_lane.frame () with
+  | Some (frame : Msx_lane.frame) ->
+      check string (label ^ " carries the machine's own bytes") frame.rgb (frame_bytes result)
+  | None -> fail "the machine disappeared"
+
+let names_player who result =
+  match Yojson.Safe.Util.member "players" (data result) with
+  | `List players -> List.exists (fun player -> Yojson.Safe.Util.member "who" player = `String who) players
+  | _ -> false
+
 let test_stdio_machine_lifecycle () =
   let base_path = Filename.temp_dir "msx-addon-worker-" "" in
   let masc = Common.masc_dir_from_base_path ~base_path in
@@ -59,18 +98,7 @@ let test_stdio_machine_lifecycle () =
     ignore (Msx_lane.eject ());
     Msx_lane.install_activity_observer None;
     remove_owned_tree base_path) (fun () ->
-    Eio_main.run (fun env ->
-      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 30. (fun () ->
-        Eio.Switch.run (fun sw ->
-          let request_source, request_sink = Eio_unix.pipe sw in
-          let response_source, response_sink = Eio_unix.pipe sw in
-          Eio.Fiber.first
-            (fun () -> Mcp_protocol_eio.Server.run (Msx_addon_worker.create ~base_path ())
-              ~stdin:request_source ~stdout:response_sink ~clock:(Eio.Stdenv.clock env) ())
-            (fun () ->
-              let client = Client.create ~stdin:response_source ~stdout:request_sink
-                ~clock:(Eio.Stdenv.clock env) () in
-              ignore (unwrap (Client.initialize client ~client_name:"worker-fixture" ~client_version:"1"));
+    with_stdio_worker ~base_path (fun client ->
               let tools = unwrap (Client.list_tools_all client) in
               check int "machine tools and private control ports" 17 (List.length tools);
               check bool "disk export is discovered through the worker protocol" true
@@ -84,12 +112,7 @@ let test_stdio_machine_lifecycle () =
                     (Some (Msx_tool.reads_only msx_tool))
                     (Option.bind listed.annotations (fun a -> a.S.read_only_hint)))
                 Msx_tool.all;
-              let call name arguments =
-                let name, arguments = if String.equal name "lane_observe" then name, arguments
-                  else Lane_addon_call_context.tool_name,
-                    Lane_addon_call_context.to_json ~tool:name ~arguments
-                      ~principal:(Lane_addon_call_context.Keeper "fixture") in
-                unwrap (Client.call_tool client ~name ~arguments ()) in
+              let call = call_as_fixture client in
               let direct = unwrap (Client.call_tool client ~name:"masc_msx_load" ~arguments:(`Assoc []) ()) in
               check bool "direct calls cannot omit caller context" true (direct.is_error = Some true);
               let observe () = call "lane_observe" (`Assoc ["binding", `Assoc []; "sources", `List []]) in
@@ -182,29 +205,107 @@ let test_stdio_machine_lifecycle () =
               check bool "superseded capture cannot serve an old cursor" true
                 (match read_history ~before:count ~max_bytes:4194304 with
                  | Error _ -> true | Ok result -> result.is_error = Some true);
-              let tick = call "masc_msx_step" (`Assoc ["frames", `Int 1;
-                "include_frame", `Bool true; "pixel_response", `String "retained"]) in
+              let frame_tick () =
+                call "masc_msx_step" (`Assoc ["frames", `Int 1; "include_frame", `Bool true]) in
+              let tick = frame_tick () in
               check bool "atomic frame tick succeeds" false (tick.is_error = Some true);
-              let pixels = Yojson.Safe.Util.member "pixels" (data tick) in
-              check bool "first tick carries inline pixels" true
-                (Yojson.Safe.Util.member "kind" pixels = `String "inline");
-              let known = `Assoc (List.map (fun name -> name, Yojson.Safe.Util.member name pixels)
-                ["revision"; "width"; "height"]) in
-              let next = call "masc_msx_step" (`Assoc ["frames", `Int 1;
-                "include_frame", `Bool true; "pixel_response", `String "retained"; "known_pixels", known]) in
+              check_frame_bytes "a frame tick" tick;
+              (match Msx_lane.current_publication () with
+               | Msx_lane.Stable (mark : Msx_lane.change_mark) ->
+                   check int "tick carries the machine change count" mark.count
+                     Yojson.Safe.Util.(data tick |> member "change_count" |> to_int);
+                   check string "tick carries the machine incarnation" mark.incarnation
+                     Yojson.Safe.Util.(data tick |> member "incarnation" |> to_string)
+               | Msx_lane.No_screen | Msx_lane.Running _ -> fail "the machine is not settled after a tick");
+              let next = frame_tick () in
               let n result = Yojson.Safe.Util.(data result |> member "number" |> to_int) in
               check int "tick advances exactly once" (n tick + 1) (n next);
-              check bool "unchanged pixels can be retained" true
-                (Yojson.Safe.Util.(data next |> member "pixels" |> member "kind") = `String "retained");
-              let invalid_pixels = call "masc_msx_step" (`Assoc ["frames", `Int 1;
-                "pixel_response", `String "retained"]) in
-              check bool "pixel options require explicit frame mode" true (invalid_pixels.is_error = Some true);
-              check int "invalid frame options cannot advance machine" (n next) (frame (call "masc_msx_screen" (`Assoc [])));
+              check bool "a frame tick names the recent presser" true (names_player "fixture" next);
               check int "worker exposes one owned screen context" 1
                 Yojson.Safe.Util.(data (observe ()) |> member "rows" |> to_list |> List.length);
               ignore (call "masc_msx_eject" (`Assoc []));
               check bool "eject removes screen context" true
-                (Yojson.Safe.Util.(live_observation (observe ()) |> member "state") = `String "no_machine"))))))
+                (Yojson.Safe.Util.(live_observation (observe ()) |> member "state") = `String "no_machine")))
+
+(* Original synthetic firmware and cartridge whose screen changes once per key
+   press. The boot ROM routes page 1 to slot 2, the cartridge, and jumps into
+   it: the pinned core does not select the cartridge slot itself. The
+   cartridge enables text display, then scans keyboard rows 0..9 (OUT (0xAA)
+   row select, IN A,(0xA9), active low) and toggles palette colour 2/3 once
+   per press, re-armed only when every row reads idle. A guest that waited on
+   the VBlank flag instead never saw it on CI and kept one screen. *)
+let write_toggle_guest base_path =
+  let roms_dir = Filename.concat base_path "pixel-bios" in
+  Unix.mkdir roms_dir 0o700;
+  let write_code bytes offset code =
+    List.iteri (fun i n -> Bytes.set bytes (offset + i) (Char.chr n)) code in
+  let bios = Bytes.make 32768 '\000' in
+  write_code bios 0 [ 0x3e; 0x08; 0xd3; 0xa8; 0xc3; 0x10; 0x40 ]; (* LD A,0x08; OUT (0xA8),A; JP 4010 *)
+  Out_channel.with_open_bin (Filename.concat roms_dir "cbios_main_msx2.rom")
+    (fun channel -> output_bytes channel bios);
+  List.iter (fun name ->
+    Out_channel.with_open_bin (Filename.concat roms_dir name)
+      (fun channel -> output_bytes channel (Bytes.make 16384 '\000')))
+    ["cbios_logo_msx2.rom"; "cbios_sub.rom"];
+  let cart = Bytes.make 16384 '\000' in
+  write_code cart 0 [ 0x41; 0x42; 0x10; 0x40 ];
+  write_code cart 0x10
+    [ 0xf3 (* DI *)
+    ; 0x06; 0x02 (* LD B,2: palette colour seed *)
+    ; 0x0e; 0x00 (* LD C,0: not yet toggled this press *)
+    ; 0x3e; 0x50; 0xd3; 0x99 (* text mode, display enabled *)
+    ; 0x3e; 0x81; 0xd3; 0x99 (* write VDP register 1 *)
+    ; 0x16; 0x00 (* LD D,0: row counter *)
+    ; 0x3e; 0x50; 0xb2; 0xd3; 0xaa (* 401F: A=0x50|D; OUT (0xAA) selects row D *)
+    ; 0xdb; 0xa9 (* IN A,(0xA9) reads the row, active low *)
+    ; 0xfe; 0xff (* CP 0xff: any key down? *)
+    ; 0x20; 0x0b (* JR NZ,4035 *)
+    ; 0x14 (* INC D *)
+    ; 0x7a; 0xfe; 0x0a (* LD A,D; CP 10 *)
+    ; 0x20; 0xef (* JR NZ,401F *)
+    ; 0x0e; 0x00 (* every row idle: re-arm C *)
+    ; 0xc3; 0x1f; 0x40 (* JP 401F *)
+    ; 0x79; 0xb7 (* 4035: LD A,C; OR A: already toggled while held? *)
+    ; 0x20; 0x0c (* JR NZ,4045 *)
+    ; 0x0e; 0x01 (* LD C,1 *)
+    ; 0x78; 0xee; 0x01; 0x47 (* toggle colour 2/3 *)
+    ; 0xd3; 0x99; 0x3e; 0x87; 0xd3; 0x99 (* write VDP register 7 *)
+    ; 0xc3; 0x1f; 0x40 (* 4045: JP 401F *)
+    ];
+  let cart_path = Filename.concat base_path "pixel-toggle.rom" in
+  Out_channel.with_open_bin cart_path (fun channel -> output_bytes channel cart);
+  roms_dir, cart_path
+
+(* The spectator steps with include_frame on every tick. When the guest
+   changes its screen, the next tick carries the new bytes. *)
+let test_frame_pixels_follow_the_guest () =
+  let base_path = Filename.temp_dir "msx-addon-worker-pixels-" "" in
+  Msx_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
+  Fun.protect ~finally:(fun () ->
+    ignore (Msx_lane.eject ());
+    Msx_lane.install_activity_observer None;
+    remove_owned_tree base_path) (fun () ->
+    let roms_dir, cart_path = write_toggle_guest base_path in
+    (match Result.bind (Msx_lane.read_bios ~dir:roms_dir) (fun triple ->
+       Msx_lane.load ~ledger_dir:(Filename.concat base_path "ledger")
+         ~bios:(Msx_lane.Present triple) ~image:(Msx_lane.Cartridge_file cart_path)) with
+     | Ok _ -> ()
+     | Error error -> fail (Msx_lane.error_to_string error));
+    with_stdio_worker ~base_path (fun client ->
+      let call = call_as_fixture client in
+      let frame_tick frames =
+        call "masc_msx_step" (`Assoc ["frames", `Int frames; "include_frame", `Bool true]) in
+      let first = frame_tick 2 in
+      check_frame_bytes "the first tick" first;
+      let idle = frame_tick 2 in
+      check bool "an idle guest keeps its screen" true (String.equal (frame_bytes first) (frame_bytes idle));
+      let pressed = call "masc_msx_press" (`Assoc ["keys", `List [`String "space"];
+        "hold_frames", `Int 1; "frames", `Int 1]) in
+      check bool "the press succeeds" false (pressed.is_error = Some true);
+      let changed = frame_tick 1 in
+      check bool "the press changes the screen" false (String.equal (frame_bytes idle) (frame_bytes changed));
+      check_frame_bytes "the tick after the press" changed;
+      check bool "the tick after the press names the presser" true (names_player "fixture" changed)))
 
 (* The exception boundary every machine call passes through. *)
 let test_exception_boundary () =
@@ -246,7 +347,8 @@ let test_exception_boundary_logs_the_raise_site () =
       fail (Printf.sprintf "expected one log line for the exception, got %d" (List.length entries))
 
 let () = run "MSX standalone Add-on worker"
-  ["stdio", [test_case "tool validation, screen and checkpoint lifecycle" `Quick test_stdio_machine_lifecycle];
+  ["stdio", [test_case "tool validation, screen and checkpoint lifecycle" `Quick test_stdio_machine_lifecycle;
+             test_case "frame pixels follow a guest whose screen changes" `Quick test_frame_pixels_follow_the_guest];
    "boundary", [test_case "an escaped exception becomes a result" `Quick test_exception_boundary;
                 test_case "an escaped exception is logged with its raise site" `Quick
                   test_exception_boundary_logs_the_raise_site]]

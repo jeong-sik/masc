@@ -706,6 +706,7 @@ let stream_name = function
   | Subscriptions.Stream_model_metrics -> "model_metrics"
   | Subscriptions.Stream_tool_metrics_series -> "tool_metrics_series"
   | Subscriptions.Stream_logs _ -> "logs"
+  | Subscriptions.Stream_machine _ -> "machine"
 
 let empty_tool_metrics_24h : Wire_infra.tool_metrics_24h =
   {

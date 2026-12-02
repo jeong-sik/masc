@@ -3328,7 +3328,6 @@ let rec execute_slash ~now (m : Model.t) cmd =
                 | Cmd.Export_attachment _
                 | Cmd.Play_media _
                 | Cmd.Stop_media_playback
-                | Cmd.Open_dos_screen _
                 | Cmd.Open_external_url _
                 | Cmd.Open_editor_escape_hatch _
                 | Cmd.Open_terminal_program _
@@ -6500,7 +6499,6 @@ and execute_action ~now (m : Model.t) action =
                   | Cmd.Export_attachment _
                   | Cmd.Play_media _
                   | Cmd.Stop_media_playback
-                  | Cmd.Open_dos_screen _
                   | Cmd.Open_external_url _
                   | Cmd.Open_editor_escape_hatch _
                   | Cmd.Open_terminal_program _

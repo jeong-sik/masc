@@ -92,6 +92,12 @@ type tool_domain_group = {
   total_calls : int;
 }
 
+type machine_view = {
+  subscription : Wire_machine_stream.subscription;
+  instance_id : string;
+  publication : Wire_machine_stream.publication option;
+}
+
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_runtime.provider_usage_windows Observed.t;
@@ -193,6 +199,8 @@ type t = {
   browser_lane : Wire_runtime.browser_lane_status Observed.t;
   browser_tabs : Wire_runtime.browser_tabs_response Observed.t String_map.t;
   lane_addons : Wire_runtime.lane_addons_snapshot Observed.t;
+  machine_view : machine_view option;
+  next_machine_view_id : int;
   lane_addon_asks : Wire_runtime.lane_addon_ask_row list Observed.t;
   addon_catalog_mode : bool;
   addon_package_catalog : Wire_runtime.addon_package_catalog Observed.t;
@@ -481,7 +489,12 @@ val connector_channel_name :
   connector_id:string -> channel_id:string -> t -> string option
 (** The channel name seen for [channel_id], from the fetched name page. *)
 val selected_addon_instance : t -> Wire_runtime.addon_instance option
-val selected_live_dos_screen : t -> bool
+val selected_live_machine : t -> (Wire_machine_stream.source * string) option
+val open_machine_view : instance_id:string -> Wire_machine_stream.source -> t -> t
+val close_machine_view : ?restore_selection:bool -> t -> t
+val apply_machine_publication :
+  subscription:Wire_machine_stream.subscription ->
+  Wire_machine_stream.publication -> t -> t
 val selected_browser_client : t -> Wire_runtime.browser_client_row option
 val selected_browser_tab : t -> Wire_runtime.browser_tab_row option
 val runtime_options : t -> Wire_runtime.runtime_option list

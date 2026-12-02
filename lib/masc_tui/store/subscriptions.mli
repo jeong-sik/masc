@@ -10,6 +10,7 @@ type stream_id =
   | Stream_model_metrics
   | Stream_tool_metrics_series
   | Stream_logs of { since_seq : int option }
+  | Stream_machine of Masc_tui_protocol.Wire_machine_stream.subscription
 
 val max_persistent_streams : int
 (** [2]. *)

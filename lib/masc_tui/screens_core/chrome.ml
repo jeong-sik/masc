@@ -1932,8 +1932,8 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               | Update_nav.Enter_hint_dive -> Some h
               | Update_nav.Enter_hint_memory_reading ->
                   Some (relabel h ~ko:"전문" ~en:"Read")
-              | Update_nav.Enter_hint_dos_screen ->
-                  Some (relabel h ~ko:"DOS 화면" ~en:"DOS screen")
+              | Update_nav.Enter_hint_machine_stream ->
+                  Some (relabel h ~ko:"실시간 관전" ~en:"Watch stream")
               | Update_nav.Enter_hint_edit_field ->
                   Some (relabel h ~ko:"편집" ~en:"Edit")
               | Update_nav.Enter_hint_confirm_field ->

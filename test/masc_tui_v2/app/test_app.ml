@@ -2581,6 +2581,51 @@ let test_bus_key_hash_and_stream_frames () =
   Alcotest.(check int) "the older workspace rejection starts no handshake" 0
     (List.length old_commands);
 
+  let module Machine = Masc_tui_protocol.Wire_machine_stream in
+  let subscription = { Machine.source = Machine.Dos; id = 1 } in
+  let stream = (Sse_hub.Stream_spec.machine subscription).kind in
+  Alcotest.(check string) "the DOS view opens the shared machine endpoint"
+    "/api/v1/machines/stream?machine=dos" (Sse_hub.Stream_spec.path stream);
+  let publish_frame count rgb =
+    let data =
+      Printf.sprintf
+        {|{"source_kind":"dos_capture","state":"changed","incarnation":"worker","change_count":%d,"screen":{"format":"rgb8","width":1,"height":1,"rgb_base64":"%s"}}|}
+        count rgb
+    in
+    Cmd_executor.decode_hub_event_msgs ~epoch:current ~observed_at:Clock.Mono.zero
+      (Sse_hub.Raw_frame
+         { stream; name = Some "machine_frame"; frame = { Sse_wire.id = None; data } })
+    |> Cmd_executor.publish_hub_messages bus
+  in
+  publish_frame 1 "/wAA";
+  publish_frame 2 "AP8A";
+  let latest_frames =
+    Ui_bus.drain bus
+    |> List.filter_map (function
+      | Ui_bus.Snapshot (_, Msg.Sse_event
+          { event = Msg.Sse_machine_publication (_, Machine.Frame frame); _ }) ->
+          Some (frame.change_count, Bytes.to_string frame.pixels.rgba)
+      | _ -> None)
+  in
+  Alcotest.(check (list (pair int string)))
+    "queued machine frames coalesce to the most recent RGBA raster"
+    [ (2, "\000\255\000\255") ] latest_frames;
+  publish_frame 3 "/wAA";
+  Cmd_executor.decode_hub_event_msgs ~epoch:current ~observed_at:Clock.Mono.zero
+    (Sse_hub.Freshness
+       { stream; freshness = Health.Reconnecting
+           { last_live_ns = None; attempt = 1; reason = Health.Http_status 403 } })
+  |> Cmd_executor.publish_hub_messages bus;
+  let pending_machine_states =
+    Ui_bus.drain bus
+    |> List.filter_map (function
+      | Ui_bus.Snapshot (_, Msg.Sse_event
+          { event = Msg.Sse_machine_publication (_, latest); _ }) -> Some latest
+      | _ -> None)
+  in
+  Alcotest.(check bool) "a reconnect refusal also clears an undrained raster" true
+    (pending_machine_states = [ Machine.Unavailable ]);
+
   (* /api/v1/dashboard/logs/stream sends newest-first batch frames
      {"reset": true, "entries": [seq=2, seq=1]}; the frame reaches the store
      whole, reset flag included. *)
@@ -2593,6 +2638,7 @@ let test_bus_key_hash_and_stream_frames () =
       (Sse_hub.Raw_frame
          {
            stream = Sse_hub.Stream_spec.Logs { since_seq = None };
+           name = None;
            frame = { Sse_wire.id = None; data = batch_json };
          })
   in
@@ -2619,7 +2665,8 @@ let test_bus_key_hash_and_stream_frames () =
                     | Msg.Sse_observer_delivery _
                     | Msg.Sse_fleet _
                     | Msg.Sse_models_metrics_snapshot _
-                    | Msg.Sse_tool_series _ );
+                    | Msg.Sse_tool_series _
+                    | Msg.Sse_machine_publication _ );
                   _;
                 }
             | Msg.Boot
@@ -2663,6 +2710,7 @@ let test_bus_key_hash_and_stream_frames () =
       (Sse_hub.Raw_frame
          {
            stream = Sse_hub.Stream_spec.Model_metrics;
+           name = None;
            frame = { Sse_wire.id = None; data = model_metrics_agg };
          })
   in
@@ -2687,6 +2735,7 @@ let test_bus_key_hash_and_stream_frames () =
       (Sse_hub.Raw_frame
          {
            stream = Sse_hub.Stream_spec.Tool_metrics_series;
+           name = None;
            frame =
              { Sse_wire.id = None; data = {|{"error":"metrics store locked"}|} };
          })
@@ -2714,6 +2763,7 @@ let test_bus_key_hash_and_stream_frames () =
       (Sse_hub.Raw_frame
          {
            stream = Sse_hub.Stream_spec.Model_metrics;
+           name = None;
            frame = { Sse_wire.id = None; data = model_metrics_bucketed };
          })
   in
@@ -2736,6 +2786,7 @@ let test_bus_key_hash_and_stream_frames () =
           | Msg.Sse_observer_delivery _
           | Msg.Sse_fleet _
           | Msg.Sse_tool_series _
+          | Msg.Sse_machine_publication _
           | Msg.Sse_log_frame _ );
         _;
       }

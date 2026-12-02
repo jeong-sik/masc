@@ -8,10 +8,17 @@ and does not take the DOS controller.
 In Dashboard, open **Runtime → Add-ons → Machine 스트림** and choose **DOS** or
 **MSX** as the output source. You can also select the existing DOS or
 MSX machine in the Add-ons list and choose **실시간 관전** from its controls.
+In the TUI, open **Runtime → Addons & Browser**, select the live DOS or MSX
+machine, and press Enter. Press Escape to return to the selected add-on.
+
+Both viewers use `GET /api/v1/machines/stream?machine=dos|msx` with a
+`CanPlayMachine` bearer. The stream sends the latest published frame when
+it opens and sends new frames as the worker publishes them. Opening or
+reconnecting a viewer leaves the machine clock and game controls alone.
+The viewers close their stream when you leave the screen.
+
 For the room conversation, open a Play invite issued by an operator.
 **게임룸** opens the room page.
-To inspect the latest DOS image in the TUI, open
-**Runtime → Addons & Browser**, select the DOS Machine, and press Enter.
 
 Operators with an administrator bearer can list and issue invitations at
 `/api/v1/play/invites`. Send the link returned by the issue request to the

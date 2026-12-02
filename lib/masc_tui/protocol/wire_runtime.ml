@@ -7933,6 +7933,3 @@ let classify_skill_surface_kind raw =
   | "composition" -> Skill_composition
   | "instruction" -> Skill_instruction
   | _ -> Skill_kind_other raw
-
-let is_dos_machine_addon (inst : addon_instance) =
-  String.equal inst.addon_id "dos-machine"

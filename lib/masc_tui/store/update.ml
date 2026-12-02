@@ -31,7 +31,6 @@ let has_explicit_sync_streams cmds =
       | Cmd.Export_attachment _
       | Cmd.Play_media _
       | Cmd.Stop_media_playback
-      | Cmd.Open_dos_screen _
       | Cmd.Open_external_url _
       | Cmd.Open_editor_escape_hatch _
       | Cmd.Open_terminal_program _
@@ -777,7 +776,7 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         else r0.mcp_call_result
       in
       {
-        r0 with
+        (Runtime_store.close_machine_view r0) with
         mcp_call_form = None;
         mcp_call_result;
         pending_addon_decl_path = None;
@@ -1153,6 +1152,12 @@ let step_unguarded ~now m msg =
   let next0, cmds = step_raw ~now m msg in
   let unchanged = next0 == m in
   let next0 = if unchanged then next0 else leave_old_epoch ~now ~before:m next0 in
+  let next0 =
+    if Option.is_some next0.runtime.machine_view
+       && Option.is_none (Model.active_machine_view next0)
+    then { next0 with runtime = Runtime_store.close_machine_view next0.runtime }
+    else next0
+  in
   let next0 =
     if Option.is_none next0.nav.overlay then
       let max_pane = Int.max 0 (Model.focusable_pane_count next0 - 1) in

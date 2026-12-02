@@ -8,6 +8,7 @@ module Stream_spec = struct
     | Model_metrics
     | Tool_metrics_series
     | Logs of { since_seq : int option }
+    | Machine of Wire_machine_stream.subscription
 
   type t = {
     kind : kind;
@@ -21,6 +22,7 @@ module Stream_spec = struct
     | Model_metrics -> "model_metrics"
     | Tool_metrics_series -> "tool_metrics_series"
     | Logs _ -> "logs"
+    | Machine _ -> "machine"
 
   let path = function
     | Observer -> Wire_observer.observer_stream_path
@@ -28,10 +30,11 @@ module Stream_spec = struct
     | Model_metrics -> Wire_runtime.models_metrics_stream_path
     | Tool_metrics_series -> "/api/v1/tool-metrics/series/stream"
     | Logs { since_seq } -> Wire_infra.system_logs_stream_path ?since_seq ()
+    | Machine subscription -> Wire_machine_stream.path subscription.source
 
   let is_persistent = function
     | Observer | Fleet -> true
-    | Model_metrics | Tool_metrics_series | Logs _ -> false
+    | Model_metrics | Tool_metrics_series | Logs _ | Machine _ -> false
 
   let equal_kind a b =
     match (a, b) with
@@ -40,7 +43,8 @@ module Stream_spec = struct
     | Model_metrics, Model_metrics -> true
     | Tool_metrics_series, Tool_metrics_series -> true
     | Logs x, Logs y -> Option.equal Int.equal x.since_seq y.since_seq
-    | (Observer | Fleet | Model_metrics | Tool_metrics_series | Logs _), _ ->
+    | Machine x, Machine y -> Wire_machine_stream.equal_subscription x y
+    | (Observer | Fleet | Model_metrics | Tool_metrics_series | Logs _ | Machine _), _ ->
         false
 
   let equal a b =
@@ -62,6 +66,9 @@ module Stream_spec = struct
 
   let logs ?since_seq () =
     { kind = Logs { since_seq }; stale_after_s = 65.0; idle_timeout_s = 90.0 }
+
+  let machine subscription =
+    { kind = Machine subscription; stale_after_s = 65.0; idle_timeout_s = 90.0 }
 end
 
 type sync_diff = {
@@ -161,7 +168,7 @@ type hub_event =
   | Observer_handshake of Wire_observer.handshake_result
   | Observer_delivery of Wire_observer.delivery
   | Fleet_event of Wire_fleet.fleet_stream_event
-  | Raw_frame of { stream : Stream_spec.kind; frame : Sse_wire.frame }
+  | Raw_frame of { stream : Stream_spec.kind; name : string option; frame : Sse_wire.frame }
 
 type active_entry = {
   generation : int;
@@ -202,7 +209,7 @@ let remove_active_generation t ~generation =
 let dispatch_frame ~emit (spec : Stream_spec.t)
     ~(revision_ref : int Atomic.t)
     ~(cursor_ref : Sse_wire.observer_cursor option Atomic.t)
-    ~(instance_id_ref : string option Atomic.t) (frame : Sse_wire.frame) =
+    ~(instance_id_ref : string option Atomic.t) (name, (frame : Sse_wire.frame)) =
   match spec.kind with
   | Stream_spec.Observer ->
       let delivery = Wire_observer.decode_frame frame in
@@ -229,12 +236,12 @@ let dispatch_frame ~emit (spec : Stream_spec.t)
               Atomic.set revision_ref rev;
               emit (Fleet_event ev)
           | Error _ ->
-              emit (Raw_frame { stream = spec.kind; frame }))
+              emit (Raw_frame { stream = spec.kind; name; frame }))
       | exception Yojson.Json_error _ ->
-          emit (Raw_frame { stream = spec.kind; frame }))
+          emit (Raw_frame { stream = spec.kind; name; frame }))
   | Stream_spec.Model_metrics | Stream_spec.Tool_metrics_series
-  | Stream_spec.Logs _ ->
-      emit (Raw_frame { stream = spec.kind; frame })
+  | Stream_spec.Logs _ | Stream_spec.Machine _ ->
+      emit (Raw_frame { stream = spec.kind; name; frame })
 
 let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~sw =
   Eio.Switch.check sw;
@@ -307,7 +314,7 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
         | Stream_spec.Observer ->
             Sse_wire.observer_cursor_headers (Atomic.get cursor_ref)
         | Stream_spec.Fleet | Stream_spec.Model_metrics
-        | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ ->
+        | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ | Stream_spec.Machine _ ->
             []
       in
       let headers =
@@ -316,6 +323,13 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
           ep
       in
       let decoder = Sse_wire.create_decoder () in
+      let waiting_for_publication =
+        ref
+          (match spec.kind with
+          | Stream_spec.Machine _ -> true
+          | Stream_spec.Observer | Stream_spec.Fleet | Stream_spec.Model_metrics
+          | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ -> false)
+      in
       let exception Stream_closed_by_server in
       let on_response ~status ~headers:resp_headers =
         if status = 204 then raise Stream_closed_by_server;
@@ -339,18 +353,21 @@ let run_stream_loop t ~generation ~cancelled ~on_event (spec : Stream_spec.t) ~s
                 ->
                   raise (Handshake_rejected bad))
           | Stream_spec.Fleet | Stream_spec.Model_metrics
-          | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ ->
+          | Stream_spec.Tool_metrics_series | Stream_spec.Logs _ | Stream_spec.Machine _ ->
               ());
-          mark_live ()
+          if not !waiting_for_publication then mark_live ()
         end
       in
       let on_chunk chunk =
-        let frames = Sse_wire.feed decoder chunk in
+        let frames = Sse_wire.feed_named decoder chunk in
         List.iter
           (dispatch_frame ~emit spec ~revision_ref ~cursor_ref
              ~instance_id_ref)
           frames;
-        mark_live ()
+        if !waiting_for_publication
+           && List.exists (fun (name, _) -> Wire_machine_stream.is_publication_event name) frames
+        then waiting_for_publication := false;
+        if not !waiting_for_publication then mark_live ()
       in
       let outcome =
         match

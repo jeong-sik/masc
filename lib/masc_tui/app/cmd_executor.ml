@@ -8,6 +8,7 @@ type bus_key =
   | Key_get of Epoch.t * string
   | Key_read of Epoch.t * string * Clock.Mono.t
   | Key_freshness of Epoch.t * Subscriptions.stream_id
+  | Key_machine of Epoch.t * Wire_machine_stream.subscription
 
 let equal_bus_key a b =
   match a, b with
@@ -16,9 +17,12 @@ let equal_bus_key a b =
       Epoch.equal ex ey && Subscriptions.equal_stream_kind x y
   | Key_read (ex, x, tx), Key_read (ey, y, ty) ->
       Epoch.equal ex ey && String.equal x y && Clock.Mono.equal tx ty
-  | Key_get _, (Key_freshness _ | Key_read _)
-  | Key_freshness _, (Key_get _ | Key_read _)
-  | Key_read _, (Key_get _ | Key_freshness _) -> false
+  | Key_machine (ex, x), Key_machine (ey, y) ->
+      Epoch.equal ex ey && Wire_machine_stream.equal_subscription x y
+  | Key_get _, (Key_freshness _ | Key_read _ | Key_machine _)
+  | Key_freshness _, (Key_get _ | Key_read _ | Key_machine _)
+  | Key_read _, (Key_get _ | Key_freshness _ | Key_machine _)
+  | Key_machine _, (Key_get _ | Key_freshness _ | Key_read _) -> false
 
 let stream_kind_tag = function
   | Subscriptions.Stream_observer -> 0
@@ -26,6 +30,7 @@ let stream_kind_tag = function
   | Subscriptions.Stream_model_metrics -> 2
   | Subscriptions.Stream_tool_metrics_series -> 3
   | Subscriptions.Stream_logs _ -> 4
+  | Subscriptions.Stream_machine _ -> 5
 
 let hash_bus_key = function
   | Key_get (epoch, path) -> Hashtbl.hash (0, Epoch.to_int epoch, path)
@@ -33,6 +38,8 @@ let hash_bus_key = function
       Hashtbl.hash (2, Epoch.to_int epoch, path, Clock.Mono.to_ns stamp)
   | Key_freshness (epoch, stream) ->
       Hashtbl.hash (1, Epoch.to_int epoch, stream_kind_tag stream)
+  | Key_machine (epoch, subscription) ->
+      Hashtbl.hash (3, Epoch.to_int epoch, subscription.id)
 
 type bus = (bus_key, Msg.t, Msg.t) Ui_bus.t
 
@@ -140,6 +147,7 @@ let stream_spec_of_id = function
       Sse_hub.Stream_spec.tool_metrics_series
   | Subscriptions.Stream_logs { since_seq } ->
       Sse_hub.Stream_spec.logs ?since_seq ()
+  | Subscriptions.Stream_machine subscription -> Sse_hub.Stream_spec.machine subscription
 
 let stream_id_of_kind = function
   | Sse_hub.Stream_spec.Observer -> Subscriptions.Stream_observer
@@ -149,6 +157,7 @@ let stream_id_of_kind = function
       Subscriptions.Stream_tool_metrics_series
   | Sse_hub.Stream_spec.Logs { since_seq } ->
       Subscriptions.Stream_logs { since_seq }
+  | Sse_hub.Stream_spec.Machine subscription -> Subscriptions.Stream_machine subscription
 
 let is_safe_external_url url =
   let trimmed = String.trim url in
@@ -374,14 +383,28 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
         | Health.Stale _ | Health.Disconnected _ ->
             Hub_snapshot (Key_freshness (epoch, sid))
       in
-      [ (delivery, Msg.Sse_freshness { epoch; stream = sid; freshness }) ]
+      let receipt = (delivery, Msg.Sse_freshness { epoch; stream = sid; freshness }) in
+      (match stream with
+      | Sse_hub.Stream_spec.Machine subscription
+        when Wire_machine_stream.is_access_refusal freshness ->
+          (* A refusal replaces even a frame already queued for the view. A
+             separate freshness slot may be drained before that stale raster. *)
+          [ receipt;
+            ( Hub_snapshot (Key_machine (epoch, subscription))
+            , Msg.Sse_event
+                { epoch; event = Msg.Sse_machine_publication
+                    (subscription, Wire_machine_stream.Unavailable) } ) ]
+      | Sse_hub.Stream_spec.Observer | Sse_hub.Stream_spec.Fleet
+      | Sse_hub.Stream_spec.Model_metrics | Sse_hub.Stream_spec.Tool_metrics_series
+      | Sse_hub.Stream_spec.Logs _ | Sse_hub.Stream_spec.Machine _ ->
+          [ receipt ])
   | Sse_hub.Observer_handshake hs ->
       [ (Hub_event, Msg.Sse_event { epoch; event = Msg.Sse_observer_handshake hs }) ]
   | Sse_hub.Observer_delivery delivery ->
       [ (Hub_event, Msg.Sse_event { epoch; event = Msg.Sse_observer_delivery delivery }) ]
   | Sse_hub.Fleet_event fleet_ev ->
       [ (Hub_event, Msg.Sse_event { epoch; event = Msg.Sse_fleet fleet_ev }) ]
-  | Sse_hub.Raw_frame { stream; frame } -> (
+  | Sse_hub.Raw_frame { stream; name; frame } -> (
       match stream with
       | Sse_hub.Stream_spec.Logs _ -> (
           match Yojson.Safe.from_string frame.data with
@@ -451,6 +474,14 @@ let decode_hub_event_msgs ~epoch ~observed_at ev =
                     (match Wire_common.optional_nonblank_string json "error" with
                     | Ok (Some detail) -> "tool series stream: " ^ detail
                     | Ok None | Error _ -> "tool series stream: " ^ reason)))
+      | Sse_hub.Stream_spec.Machine subscription ->
+          (match Wire_machine_stream.decode_event ~source:subscription.source ~name ~data:frame.data with
+          | Ok None -> []
+          | Ok (Some publication) ->
+              [ ( Hub_snapshot (Key_machine (epoch, subscription))
+                , Msg.Sse_event
+                    { epoch; event = Msg.Sse_machine_publication (subscription, publication) } ) ]
+          | Error reason -> skipped_stream_frame ~epoch ("machine stream: " ^ reason))
       | Sse_hub.Stream_spec.Observer | Sse_hub.Stream_spec.Fleet -> [])
 
 let worker_decode_threshold_bytes = 4096
@@ -4460,67 +4491,6 @@ let open_url_sync ?timeout_s ?(cancelled = fun () -> false) url =
       | exception Unix.Unix_error (err, fn, _) ->
           Error (Printf.sprintf "%s: %s" fn (Unix.error_message err)))
 
-type dos_screen_file = Empty | Live of string | Released
-
-let remove_dos_screen_file path =
-  try Sys.remove path with Sys_error _ -> ()
-
-let release_dos_screen_file file =
-  match Atomic.exchange file Released with
-  | Live path -> remove_dos_screen_file path
-  | Empty | Released -> ()
-
-let dos_screen_cancelled = "DOS screen opening cancelled"
-
-let open_dos_screen_file ~file ~cancelled png =
-  let cancelled () =
-    cancelled ()
-    || match Atomic.get file with Released -> true | Empty | Live _ -> false
-  in
-  if cancelled () then Error dos_screen_cancelled
-  else
-    try
-      let path, channel =
-        Filename.open_temp_file ~mode:[ Open_binary ] "masc-dos-" ".png"
-      in
-      let written =
-        Fun.protect ~finally:(fun () -> close_out_noerr channel) (fun () ->
-            if Atomic.compare_and_set file Empty (Live path) then begin
-              output_string channel png;
-              flush channel;
-              Ok ()
-            end else begin
-              remove_dos_screen_file path;
-              Error dos_screen_cancelled
-            end)
-      in
-      Result.bind written (fun () -> open_url_sync ~cancelled path)
-    with Sys_error detail -> Error detail
-
-let open_dos_screen ~sw ~closed ~is_current png =
-  let file = Atomic.make Empty in
-  let release () = release_dos_screen_file file in
-  (* A cancelled fiber may never receive the worker's result. *)
-  let hook = Eio.Switch.on_release_cancellable sw release in
-  let keep_file = ref false in
-  Fun.protect
-    ~finally:(fun () ->
-      if not !keep_file then begin
-        Eio.Switch.remove_hook hook;
-        release ()
-      end)
-    (fun () ->
-      match
-        run_cancellable_systhread ~closed (fun ~cancelled ->
-            let cancelled () = cancelled () || not (is_current ()) in
-            open_dos_screen_file ~file ~cancelled png)
-      with
-      | Some (Ok ()) when is_current () ->
-          keep_file := true;
-          Ok ()
-      | Some (Error detail) -> Error detail
-      | Some (Ok ()) | None -> Error dos_screen_cancelled)
-
 let read_file_or_empty path =
   match In_channel.open_bin path with
   | ic ->
@@ -5782,47 +5752,6 @@ let rec execute t = function
                        result = Ok ();
                      };
                }))
-  | Cmd.Open_dos_screen { epoch } ->
-      let is_current () =
-        not (Atomic.get t.closed)
-        && Epoch.equal (Atomic.get t.stream_epoch) epoch
-      in
-      let endpoint = current_endpoint t in
-      fork_safe t (fun () ->
-          if is_current () then begin
-            let response =
-              Http_client.get_raw ~io:t.io ~clock:t.clock endpoint
-                ~path:"/api/v1/play/screen.png"
-            in
-            if is_current () then begin
-              let result =
-                match response with
-                | Error err -> Error (msg_error_of_http err)
-                | Ok png
-                  when not (String.starts_with ~prefix:Graphics.png_signature png) ->
-                    Error (Msg.Decode_error "DOS screen response is not PNG")
-                | Ok png ->
-                    open_dos_screen ~sw:t.sw ~closed:t.closed ~is_current png
-                    |> Result.map_error (fun detail ->
-                           Msg.Transport (Health.Other_io detail))
-              in
-              if is_current () then
-                Ui_bus.publish_stream_receipt t.bus
-                  (Msg.Http_reply
-                     {
-                       epoch;
-                       reply =
-                         Msg.Reply_action_ack
-                           {
-                             label =
-                               Say.make ~ko:"DOS 화면 열기" ~en:"Open DOS screen";
-                             ack_scope = Msg.Ack_toast_only;
-                             for_modal = None;
-                             result;
-                           };
-                     })
-            end
-          end)
   | Cmd.Open_external_url url ->
       if is_safe_external_url url then
         fork_safe t (fun () ->

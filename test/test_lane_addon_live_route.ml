@@ -843,6 +843,144 @@ let test_seat_reads_the_last_dos_observation () =
                     (member "controller" (body_json (seat ())) = Some `Null));
                 detach ())))))))
 
+let test_the_machine_stream_is_passive () =
+  with_dir "machine-stream-" (fun base_path ->
+    Auth.save_auth_config base_path
+      { Masc_domain.default_auth_config with enabled = true; require_token = true };
+    let token name role =
+      match Auth.create_token base_path ~agent_name:name ~role with
+      | Ok (bearer, _) -> bearer
+      | Error err -> fail (Masc_domain.masc_error_to_string err) in
+    let player = token "viewer" Masc_domain.Player
+    and operator = token "operator" Masc_domain.Admin
+    and reader = token "reader" Masc_domain.Reader in
+    let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+    let config = Masc.Workspace.default_config base_path in
+    Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      Masc_test_deps.init_eio_clock env;
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Eio.Time.with_timeout_exn clock 30. (fun () ->
+        Eio.Switch.run (fun sw ->
+          let net = Eio.Stdenv.net env in
+          Eio_context.with_test_env ~sw ~net ~clock ~mono_clock:(Eio.Stdenv.mono_clock env)
+            (fun () ->
+              Masc.Lane_addon_runtime.For_testing.reset ();
+              let add_routes = Server_routes_http_routes_machine_stream.add_routes in
+              let target = "/api/v1/machines/stream?machine=msx" in
+              let get authorization path =
+                dispatch_get ~add_routes ~sw ~clock ~state ~authorization path
+                |> status_of_response in
+              check int "a bearer is required" 401 (get None target);
+              check int "an unrelated Reader role is refused" 403 (get (Some reader) target);
+              check int "the source cannot be ambiguous" 400
+                (get (Some operator) (target ^ "&machine=dos"));
+              check int "presence parameters are refused" 400
+                (get (Some operator) (target ^ "&client_id=observer"));
+              let router = add_routes ~sw ~clock (Masc.Http_server_eio.Router.create ()) in
+              let authority = loopback_request_authority () in
+              let socket = Eio.Net.listen ~sw ~backlog:8 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+              let port = match Eio.Net.listening_addr socket with
+                | `Tcp (_, port) -> port | `Unix _ -> fail "expected temporary TCP listener" in
+              Eio.Fiber.fork_daemon ~sw (fun () ->
+                Server_bootstrap_http.serve ~sw ~clock ~socket ~addr_label:"machine stream test"
+                  ~request_handler:(fun _ wrapped ->
+                    let request = Httpun.Reqd.request wrapped.Gluten.Reqd.reqd in
+                    Server_request_authority.with_current authority (fun () ->
+                      Masc.Http_server_eio.Router.dispatch router request
+                        (Masc.Http_reqd.of_gluten wrapped)));
+                `Stop_daemon);
+              let subscribe ~client_sw bearer =
+                let events = Eio.Stream.create max_int in
+                let head, respond = Eio.Promise.create () in
+                let decoder = Sse_wire.create_decoder () in
+                let url = Printf.sprintf "http://127.0.0.1:%d%s" port target in
+                let result = Eio.Fiber.fork_promise ~sw:client_sw (fun () ->
+                  Masc_http_client.get_stream ~clock ~idle_timeout_sec:5. ~url
+                    ~headers:["Authorization", "Bearer " ^ bearer; "Accept", "text/event-stream"]
+                    ~on_response:(fun ~status ~headers -> Eio.Promise.resolve respond (status, headers))
+                    ~on_chunk:(fun chunk ->
+                      Sse_wire.feed_named decoder chunk |> List.iter (Eio.Stream.add events)) ()) in
+                let status, headers = Eio.Promise.await head in
+                check int "a machine viewer gets the stream" 200 status;
+                let deadline_header = Server_mcp_transport_http_headers.observer_idle_timeout_header in
+                let deadline = Server_mcp_transport_http_headers.observer_idle_timeout_ms in
+                check (option string) "the idle deadline is advertised" (Some (string_of_int deadline))
+                  (Httpun.Headers.get (Httpun.Headers.of_list headers) deadline_header);
+                let next () =
+                  let name, (frame : Sse_wire.frame) = Eio.Stream.take events in
+                  name, Yojson.Safe.from_string frame.data in
+                next, result in
+              let expect_event next event_type =
+                let name, json = next () in
+                check (option string) "the expected SSE event" (Some event_type) name;
+                json in
+              let expect_eof result =
+                match Eio.Promise.await_exn result with
+                | Ok (Masc_http_client.Pool.Streamed _) -> ()
+                | Ok (Masc_http_client.Pool.Buffered _) | Error _ ->
+                    fail "the retired viewer did not complete its SSE stream" in
+              Server_lane_inventory.install ();
+              Server_auth.publish_server_state state;
+              Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
+                Eio.Switch.run (fun client_sw ->
+                  Masc_http_client.with_scoped_pool ~sw:client_sw ~env (fun () ->
+                    let player_next, player_finished = subscribe ~client_sw player in
+                    let absent = expect_event player_next "machine_frame" in
+                    check string "a missing worker has no frame" "no_machine"
+                      (string_member "state" absent);
+                    with_machine (fun ~dir:_ ~ledger_dir:_ ->
+                      Machine_worker_fixture.with_msx ~clock ~sw ~base_path (fun ~invoke:_ ~detach ->
+                        let automatic_steps = ref 0 in
+                        Server_machine_spectator.For_testing.with_step
+                          (fun ~config:_ ~machine:_ -> incr automatic_steps; Ok ())
+                          (fun () ->
+                            let operator_next, operator_finished = subscribe ~client_sw operator in
+                            let before = count () in
+                            let rec await_frame next =
+                              match next () with
+                              | Some "unavailable", _ -> await_frame next
+                              | name, json ->
+                                  check (option string) "the expected frame event"
+                                    (Some "machine_frame") name;
+                                  json in
+                            let frame_identity json =
+                              List.map (fun field -> member field json)
+                                ["source_kind"; "incarnation"; "change_count"; "screen"] in
+                            let frame = await_frame player_next in
+                            check int "attaching publishes the existing frame" before
+                              (int_member "change_count" frame);
+                            check bool "two roles see the same published frame" true
+                              (frame_identity (await_frame operator_next) = frame_identity frame);
+                            check int "opening two viewers does not advance MSX" before (count ());
+                            check int "viewers start no spectator ticker" 0 !automatic_steps;
+                            (match Masc.Machine_addon_host.call_shared ~config
+                                     ~principal:Lane_addon_call_context.Operator
+                                     ~name:"masc_msx_step"
+                                     ~arguments:(`Assoc ["frames", `Int 1]) with
+                             | Ok result -> check bool "the operator's explicit step succeeded" false
+                                 (result.Mcp_protocol.Mcp_types.is_error = Some true)
+                             | Error _ -> fail "the operator's explicit step failed");
+                            let moved = await_frame operator_next in
+                            check bool "a subsequent published frame reaches the viewer" true
+                              (int_member "change_count" moved > before);
+                            check bool "the other viewer receives the same update" true
+                              (frame_identity (await_frame player_next) = frame_identity moved);
+                            Auth.delete_credential base_path "viewer";
+                            Masc.Workspace_dataset_event.announce Masc.Workspace_dataset_event.Play_seats;
+                            ignore (expect_event player_next "unavailable" : Yojson.Safe.t);
+                            expect_eof player_finished;
+                            check int "an explicit step still starts no spectator ticker" 0 !automatic_steps;
+                            detach ();
+                            check string "detaching removes the last live frame" "no_machine"
+                              (string_member "state" (await_frame operator_next));
+                            (match Masc.Mcp_server.set_workspace_config state config with
+                             | Ok () -> ()
+                             | Error error ->
+                                 fail (Masc.Mcp_server.workspace_switch_error_to_string error));
+                            ignore (expect_event operator_next "unavailable" : Yojson.Safe.t);
+                            expect_eof operator_finished)))))))))))
+
 let () =
   run "lane addon live route"
     [ ( "change counter"
@@ -863,5 +1001,7 @@ let () =
         ; test_case "a player watches live and reads nothing else" `Quick
             test_player_watches_live_and_reads_nothing_else
         ; test_case "the play seat reads the last DOS observation" `Quick
-            test_seat_reads_the_last_dos_observation ] )
+            test_seat_reads_the_last_dos_observation
+        ; test_case "machine viewers follow publications without advancing MSX" `Quick
+            test_the_machine_stream_is_passive ] )
     ]

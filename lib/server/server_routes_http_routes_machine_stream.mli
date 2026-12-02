@@ -1,0 +1,15 @@
+(** Read-only stream of the shared machine's completed screen publications.
+    [GET /api/v1/machines/stream?machine=...] requires a [CanPlayMachine]
+    bearer and stays scoped to the admitted workspace generation. It cannot
+    advance a machine, call a worker, or join a Play room.
+
+    A connection first sends the latest available sample and follows its
+    publication changes. Each [machine_frame] event carries the live route's
+    JSON screen shape. No attached worker or loaded machine yields
+    [no_machine]. [unavailable] carries no frame and a further publication
+    can recover the stream. A retired workspace or bearer ends the stream.
+    Reconnection starts with the latest sample. *)
+
+val add_routes :
+  sw:Eio.Switch.t -> clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  Http_server_eio.Router.t -> Http_server_eio.Router.t

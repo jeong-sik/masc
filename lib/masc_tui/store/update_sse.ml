@@ -1356,6 +1356,13 @@ let apply_sse_event ~now (m : Model.t) = function
       ({ m with fleet }, [])
   | Msg.Sse_log_frame frame ->
       ({ m with infra = Infra_store.apply_log_frame frame m.infra }, [])
+  | Msg.Sse_machine_publication (subscription, publication) ->
+      let runtime =
+        if Option.is_some (Model.active_machine_view m) then
+          Runtime_store.apply_machine_publication ~subscription publication m.runtime
+        else m.runtime
+      in
+      (if runtime == m.runtime then (m, []) else ({ m with runtime }, []))
   | Msg.Sse_models_metrics_snapshot snap ->
       ( {
           m with
@@ -1385,10 +1392,23 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
         { m with freshness = { m.freshness with fleet = freshness } }
     | Subscriptions.Stream_model_metrics
     | Subscriptions.Stream_tool_metrics_series
-    | Subscriptions.Stream_logs _ ->
+    | Subscriptions.Stream_logs _
+    | Subscriptions.Stream_machine _ ->
         if Option.equal Subscriptions.equal_stream_kind
              (Subscriptions.view_scoped_stream m) (Some stream)
-        then { m with freshness = { m.freshness with view_stream = Some freshness } }
+        then
+          let runtime =
+            match stream with
+            | Subscriptions.Stream_machine subscription
+              when Wire_machine_stream.is_access_refusal freshness ->
+                Runtime_store.apply_machine_publication
+                  ~subscription Wire_machine_stream.Unavailable m.runtime
+            | Subscriptions.Stream_observer | Subscriptions.Stream_fleet
+            | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series
+            | Subscriptions.Stream_logs _ | Subscriptions.Stream_machine _ ->
+                m.runtime
+          in
+          { m with runtime; freshness = { m.freshness with view_stream = Some freshness } }
         else m
   in
   match freshness with

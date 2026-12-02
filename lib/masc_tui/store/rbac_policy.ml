@@ -1523,7 +1523,6 @@ let rec is_cmd_allowed session = function
   | Cmd.Upload_attachment_file _
   | Cmd.Paste_clipboard_image _ ->
       Rbac.is_allowed session Rbac.Single_user_write
-  | Cmd.Open_dos_screen _ -> Rbac.is_allowed session Rbac.Machine_play
   | Cmd.Voice_cmd (Cmd.Start_ptt _) ->
       Rbac.is_allowed session Rbac.Single_user_token_admin_only
   | Cmd.Voice_cmd (Cmd.Stop_ptt | Cmd.Cancel_ptt | Cmd.Probe_capabilities) ->
@@ -1567,7 +1566,6 @@ let rec filter_cmd session = function
     | Cmd.Export_attachment _
     | Cmd.Play_media _
     | Cmd.Stop_media_playback
-    | Cmd.Open_dos_screen _
     | Cmd.Voice_cmd _
     | Cmd.Set_bearer_token _
     | Cmd.Reset_bearer_token_to_default

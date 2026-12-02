@@ -752,7 +752,6 @@ type t =
       label : string;
     }
   | Stop_media_playback
-  | Open_dos_screen of { epoch : Epoch.t }
   | Open_external_url of string
   | Open_editor_escape_hatch of editor_target
   | Open_terminal_program of terminal_program

@@ -4734,7 +4734,10 @@ type enter_plan =
       params : Keeper_context_store.tool_result_fetch_params;
     }
   | Enter_dispatch of Cmd.t list
-  | Enter_open_dos_screen
+  | Enter_open_machine_stream of {
+      source : Wire_machine_stream.source;
+      instance_id : string;
+    }
   | Enter_open_inspector of Nav.inspector
   | Enter_attention of Attention.entry
   | Enter_toggle_unreported_accounts
@@ -4891,7 +4894,7 @@ let keeper_enter_action ~name ~tab (m : Model.t) =
   | Enter_pin_memory_diff _
   | Enter_expand_company _
   | Enter_dispatch _
-  | Enter_open_dos_screen
+  | Enter_open_machine_stream _
   | Enter_open_inspector _
   | Enter_attention _
   | Enter_toggle_unreported_accounts
@@ -4923,7 +4926,9 @@ let wiki_selected_link_target (k : Knowledge_store.t) =
 let enter_plan (m : Model.t) : enter_plan =
   (* Never push duplicate or cross-workspace dives when already inside a dive,
      and never hijack Enter behind an open Memory Diagram. *)
-  if Option.is_some (Memory_diagram.active_diagram m) then Enter_noop
+  if Option.is_some (Memory_diagram.active_diagram m)
+     || Option.is_some (Model.active_machine_view m)
+  then Enter_noop
   else
   match Model.active_inspector m with
   | Some _ -> Enter_noop
@@ -5264,8 +5269,10 @@ let enter_plan (m : Model.t) : enter_plan =
               | Some (Wire_runtime.Catalog_issue _) | None -> Enter_noop)
           | Nav.Runtime_addons_browser
             when Model.pane_focused m 0
-                 && Runtime_store.selected_live_dos_screen m.runtime ->
-              Enter_open_dos_screen
+                 && Rbac.is_allowed m.auth_session Rbac.Machine_play ->
+              (match Runtime_store.selected_live_machine m.runtime with
+              | Some (source, instance_id) -> Enter_open_machine_stream { source; instance_id }
+              | None -> Enter_noop)
           | Nav.Runtime_connectors | Nav.Runtime_addons_browser -> Enter_noop)
       | Nav.Infra -> (
           match m.infra.active_tab with
@@ -5518,7 +5525,8 @@ let dive_selected (m : Model.t) =
   | Enter_keeper_action cmds | Enter_dispatch cmds -> (m, cmds)
   | Enter_fetch_tool_result { keeper; execution_id; params } ->
       dispatch_tool_result_fetch ~keeper ~execution_id ~params m
-  | Enter_open_dos_screen -> (m, [ Cmd.Open_dos_screen { epoch = m.epoch } ])
+  | Enter_open_machine_stream { source; instance_id } ->
+      ({ m with runtime = Runtime_store.open_machine_view ~instance_id source m.runtime }, [])
   | Enter_open_inspector insp -> open_inspector m insp
   | Enter_attention entry -> dive_attention_entry m entry
   | Enter_toggle_unreported_accounts ->
@@ -5607,7 +5615,7 @@ let dive_selected (m : Model.t) =
 
 type enter_hint =
   | Enter_hint_hidden
-  | Enter_hint_dos_screen
+  | Enter_hint_machine_stream
   | Enter_hint_dive
   | Enter_hint_memory_reading
   | Enter_hint_edit_field
@@ -5704,7 +5712,7 @@ let enter_hint (m : Model.t) =
   else
     match enter_plan m with
     | Enter_noop -> Enter_hint_hidden
-    | Enter_open_dos_screen -> Enter_hint_dos_screen
+    | Enter_open_machine_stream _ -> Enter_hint_machine_stream
     | Enter_open_memory_reading _ -> Enter_hint_memory_reading
     | Enter_toggle_zoom
     | Enter_jump_keeper _

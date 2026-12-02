@@ -850,6 +850,20 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
 
 let active_inspector m = m.nav.inspector
 
+let active_machine_view m =
+  if
+    Nav.equal_workspace m.nav.workspace Nav.Runtime
+    && Nav.equal_runtime_tab m.runtime.active_tab Nav.Runtime_addons_browser
+    && Option.is_none m.nav.overlay
+    && Option.is_none (active_inspector m)
+    && not m.runtime.addon_catalog_mode
+    && not (equal_breakpoint m.breakpoint Micro)
+    && not m.freshness.server_offline
+    && m.server_identity.mismatch_state = Mismatch_none
+    && Rbac.is_allowed m.auth_session Rbac.Machine_play
+  then m.runtime.machine_view
+  else None
+
 let drawer_queue ~keeper m =
   let queue = Fleet_store.chat_queue_for ~keeper m.fleet in
   let server_ids =

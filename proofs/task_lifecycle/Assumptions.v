@@ -1,0 +1,17 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascTaskLifecycle Require Import TaskLifecycleLaws.
+
+Print Assumptions no_agent_action_enters_done.
+Print Assumptions done_only_via_approved_verdict.
+Print Assumptions held_by_other_refused_across_all_actions.
+Print Assumptions awaiting_unclaimable_by_anyone.
+Print Assumptions holder_cancel_always_succeeds.
+Print Assumptions done_cannot_be_cancelled.
+Print Assumptions started_at_preserved_across_submit_resubmit_and_reject.
+Print Assumptions stale_verdict_refused.
+Print Assumptions verdict_requires_identity_and_nonblank_rejection_reason.
+Print Assumptions two_boundary_completion_trace.
+Print Assumptions submit_from_todo_requires_claim.
+Print Assumptions focus_after_rejection_exact.

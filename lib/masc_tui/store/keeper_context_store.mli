@@ -613,11 +613,16 @@ val arm_oauth_read : now:Clock.Mono.t -> keeper:string -> after_s:float -> t -> 
     announcement reads it first. The server does not announce the end of the
     consent window, so its [expires_in] is waited out here. *)
 
+val clear_oauth_read_deadline : keeper:string -> t -> t
+(** Drop the Keeper's next timed read. The pending login stays, so an
+    announcement, a lossy reconnect or [L] still reads it. *)
+
 val record_oauth_read_error : now:Clock.Mono.t -> keeper:string -> t -> t
 (** Count a failed read and read again after a short wait. *)
 
 val oauth_reads_exhausted : keeper_state -> bool
-(** Five reads in a row have failed; the login is given up. *)
+(** Five reads in a row have failed; timed retries stop. A successful read
+    resets the count. *)
 
 val pending_oauth_reads : ?keeper:string -> t -> (string * string * string) list
 (** [(keeper, provider, attempt_id)] of every pending login, or of [keeper]'s:

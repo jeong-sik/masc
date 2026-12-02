@@ -22871,7 +22871,8 @@ let test_oauth_read_lifecycle () =
   let outage = Error (Msg.Http_error { status = 503; body = "unavailable"; api_error = None }) in
   let first, _ = answer ~at:now pending outage in
   let repeated, _ = answer ~at:later first (Error (Msg.Transport Health.Stream_eof)) in
-  Alcotest.(check bool) "a retryable failure reads again" true (Option.is_some (deadline repeated));
+  Alcotest.(check (option int64)) "a retryable failure reads again after the retry wait"
+    (Some (Clock.Mono.to_ns (Clock.Mono.after_s later 2.))) (deadline repeated);
   Alcotest.(check int) "one incident for the outage" 1 (Incidents.count repeated.incidents);
   Alcotest.(check bool) "repeated transport errors preserve other notifications" true (first.toast = repeated.toast);
   let recovered, _ = answer ~at:later repeated (status "awaiting_consent") in
@@ -23226,6 +23227,14 @@ let test_oauth_auto_open_input_and_event_reads () =
     (reads (snd (reconnect Resumed)));
   Alcotest.(check int) "a fresh stream may have lost the announcement" 1
     (reads (snd (reconnect Fresh)));
+  Alcotest.(check int) "a resume past a gap may have lost the announcement" 1
+    (reads (snd (reconnect (Resumed_after_gap { missed_through = 10 }))));
+  Alcotest.(check int) "a reset stream may have lost the announcement" 1
+    (reads (snd (reconnect (Reset Instance_changed))));
+  let _, all_cmds =
+    Update.step ~now:t1 m_oauth (delivery (Wire_observer.Dataset_keeper_oauth_attempts None))
+  in
+  Alcotest.(check int) "an announcement for every Keeper reads this one too" 1 (reads all_cmds);
   let m_awaiting, _ =
     attempt_reply ~at:t1 m_oauth
       (Ok { kind = "awaiting_consent"; expires_in = Some 30.0; detail = None })
@@ -23269,24 +23278,35 @@ let test_oauth_auto_open_input_and_event_reads () =
       Alcotest.(check bool) ("settled terminal kind: " ^ kind) true
         (Keeper_context_store.is_oauth_attempt_settled kind))
     [ "unavailable"; "superseded"; "credential_publication_incomplete" ];
-  (* A failed read is retried after a short wait; five in a row give up. *)
+  (* A failed read is retried after a short wait; five in a row stop the timed
+     retries but keep the login readable. *)
   let outage = Error (Msg.Http_error { status = 502; body = "bad gateway"; api_error = None }) in
   let m_retry, _ = attempt_reply ~at:t1 m_oauth outage in
   Alcotest.(check (option int64)) "a failed read sets a retry"
     (Some (Clock.Mono.to_ns (Clock.Mono.after_s t1 2.0)))
     (Keeper_context_store.next_oauth_read_deadline_ns m_retry.keeper_context);
-  let m_5xx =
-    let rec fail_n n m = if n <= 0 then m else fail_n (n - 1) (fst (attempt_reply ~at:t1 m outage)) in
-    fail_n 4 m_retry
-  in
-  Alcotest.(check (option int64)) "five failed reads in a row give the login up" None
+  let rec fail_n n m = if n <= 0 then m else fail_n (n - 1) (fst (attempt_reply ~at:t1 m outage)) in
+  let m_4xx = fail_n 3 m_retry in
+  Alcotest.(check (option int64)) "four failed reads in a row still retry"
+    (Some (Clock.Mono.to_ns (Clock.Mono.after_s t1 2.0)))
+    (Keeper_context_store.next_oauth_read_deadline_ns m_4xx.keeper_context);
+  let m_5xx = fail_n 1 m_4xx in
+  Alcotest.(check (option int64)) "five failed reads in a row stop the timed retries" None
     (Keeper_context_store.next_oauth_read_deadline_ns m_5xx.keeper_context);
   let _, after_5xx_cmds =
     Update.step ~now:t1 m_5xx
       (delivery (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-a")))
   in
-  Alcotest.(check int) "a given-up login is not read on an announcement" 0
+  Alcotest.(check int) "the login is still read when the server announces a change" 1
     (reads after_5xx_cmds);
+  let m_recovered, _ =
+    attempt_reply ~at:t1 m_5xx
+      (Ok { kind = "awaiting_consent"; expires_in = Some 30.0; detail = None })
+  in
+  let m_after_recovery, _ = attempt_reply ~at:t1 m_recovered outage in
+  Alcotest.(check (option int64)) "a successful read resets the failure count"
+    (Some (Clock.Mono.to_ns (Clock.Mono.after_s t1 2.0)))
+    (Keeper_context_store.next_oauth_read_deadline_ns m_after_recovery.keeper_context);
   let m_err404, _ =
     attempt_reply ~at:t1 m_oauth
       (Error (Msg.Http_error { status = 404; body = "not found"; api_error = None }))
@@ -29237,7 +29257,7 @@ let () =
           Alcotest.test_case "keeper lifecycle/purge & lane-addon attach/detach/action/asks"
             `Quick test_keeper_lifecycle_and_addon_crud_requests;
         ] );
-      ( "oauth_auto_open_and_tick_poll"
+      ( "oauth_auto_open_and_event_reads"
       , [
           Alcotest.test_case
             "setup login URL/input_ready, keeper OAuth auto-open & reads on change, GitHub device auto-open"

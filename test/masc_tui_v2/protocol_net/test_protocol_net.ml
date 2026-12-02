@@ -5789,7 +5789,23 @@ let test_feature_wave1_wire_decoders () =
        (parse_json {|{"type":"workspace_dataset_changed","dataset":"browser_observation"}|})
    with
   | Ok (Wire_observer.Dataset_changed Wire_observer.Dataset_lane_addons) -> ()
-  | _ -> Alcotest.fail "expected browser_observation -> Dataset_lane_addons")
+  | _ -> Alcotest.fail "expected browser_observation -> Dataset_lane_addons");
+  (* Workspace_dataset_event puts the Keeper beside the dataset name. *)
+  (match
+     Wire_observer.event_of_json
+       (parse_json
+          {|{"type":"workspace_dataset_changed","dataset":"keeper_oauth_attempts","keeper":"keeper-a"}|})
+   with
+  | Ok
+      (Wire_observer.Dataset_changed
+         (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-a"))) -> ()
+  | _ -> Alcotest.fail "expected keeper_oauth_attempts with its Keeper");
+  (match
+     Wire_observer.event_of_json
+       (parse_json {|{"type":"workspace_dataset_changed","dataset":"keeper_oauth_attempts"}|})
+   with
+  | Ok (Wire_observer.Dataset_changed (Wire_observer.Dataset_keeper_oauth_attempts None)) -> ()
+  | _ -> Alcotest.fail "expected keeper_oauth_attempts without a Keeper to name none")
 
 (* A page the TUI cannot read in full is refused, never read around: a new
    event type could carry text the rebuilt reply would silently miss. *)

@@ -8847,18 +8847,35 @@ let apply_http_reply ~now (m : Model.t) reply =
                 if retry then Keeper_context_store.record_oauth_read_error ~now ~keeper m.keeper_context
                 else m.keeper_context
               in
-              let given_up =
-                (not retry)
-                || Keeper_context_store.oauth_reads_exhausted
+              (* A refused or unknown attempt ends the login. Retryable failures
+                 stop retrying on a timer after five in a row, but the login
+                 stays pending: the server still announces its changes, and
+                 [L] reads it on demand. *)
+              let exhausted =
+                retry
+                && Keeper_context_store.oauth_reads_exhausted
                      (Keeper_context_store.get_keeper ~keeper keeper_context)
               in
-              let keeper_context = if given_up then stop keeper_context else keeper_context in
-              if (not given_up) && ks.oauth_status_read_errors > 0 then ({ m with keeper_context }, [])
+              let keeper_context =
+                if not retry then stop keeper_context
+                else if exhausted then
+                  Keeper_context_store.clear_oauth_read_deadline ~keeper keeper_context
+                else keeper_context
+              in
+              if retry && (not exhausted) && ks.oauth_status_read_errors > 0 then
+                ({ m with keeper_context }, [])
               else
                 let next, cmds = err_reply ~fail:(fun m0 -> { m0 with keeper_context })
                   ~source:Health.Source_client_http ~ko:"OAuth 로그인 상태 확인"
                   ~en:"OAuth attempt status" err in
-                (Model.with_toast ~now ~level:Model.Toast_warning (Msg.http_error_summary err) next, cmds))
+                let toast =
+                  if exhausted then
+                    Say.make
+                      ~ko:"OAuth 상태 자동 재시도를 멈췄어요. 바뀌면 다시 읽고, [L]로 바로 확인해요"
+                      ~en:"Stopped retrying the OAuth status; it is read when it changes, or press [L]"
+                  else Msg.http_error_summary err
+                in
+                (Model.with_toast ~now ~level:Model.Toast_warning toast next, cmds))
       | Some (Wire_keeper_context.Oauth_login_exchange _ | Oauth_login_direct _) | None ->
           (m, []))
   | Msg.Reply_oauth_mutation { keeper; label; result = Ok () } ->

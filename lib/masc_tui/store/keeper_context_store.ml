@@ -2530,6 +2530,9 @@ let arm_oauth_read ~now ~keeper ~after_s t =
     (fun ks -> { ks with oauth_read_deadline_ns = Some (Clock.Mono.to_ns due) })
     t
 
+let clear_oauth_read_deadline ~keeper t =
+  update_keeper ~keeper (fun ks -> { ks with oauth_read_deadline_ns = None }) t
+
 let record_oauth_read_error ~now ~keeper t =
   let t =
     update_keeper ~keeper
@@ -2566,12 +2569,7 @@ let take_due_oauth_reads ~now t =
       t.by_keeper []
     |> List.rev
   in
-  let t =
-    List.fold_left
-      (fun t (keeper, _, _) ->
-        update_keeper ~keeper (fun ks -> { ks with oauth_read_deadline_ns = None }) t)
-      t due
-  in
+  let t = List.fold_left (fun t (keeper, _, _) -> clear_oauth_read_deadline ~keeper t) t due in
   (t, due)
 
 let next_oauth_read_deadline_ns t =

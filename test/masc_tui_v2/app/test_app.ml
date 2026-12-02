@@ -3640,7 +3640,7 @@ let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   | _ -> Alcotest.fail "expected 4 output events");
   Alcotest.(check (list (option string))) "input_ready carries login_id"
     [ Some "login-042" ] inputs_ready;
-  (* App.should_emit_tick: idle stays 0 Hz; active OAuth poll deadline wakes on time *)
+  (* App.should_emit_tick: idle stays 0 Hz; a pending OAuth read deadline wakes on time *)
   let t0 = 5_000_000_000L in
   let due_idle, dl_idle =
     App.should_emit_tick ~oauth_read_deadline_ns:None ~now_ns:t0

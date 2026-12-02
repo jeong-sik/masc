@@ -12,13 +12,6 @@
     [masc.runtime] (official-client transports) and [Keeper_internal_error],
     both of which sit below the keeper library that produces it. *)
 
-(** Why the recovery proposal tool refused a proposal. *)
-type recovery_rejection =
-  | Recovery_store_failed
-  | Recovery_source_unavailable
-  | Recovery_submission_invalid
-  | Recovery_projection_rejected
-
 (** A composition failure previously recorded in a receipt or deferred lane.
     Only the wire decoder can construct its contents. *)
 type recorded_composition
@@ -47,11 +40,6 @@ type t =
       ; cause : Keeper_request_failure_core.t
             (** The observation returned an agent-core error; it is kept as the
                 typed projection, not as its rendered text. *)
-      }
-  | Recovery_proposal_rejected of
-      { model_tool_name : string
-      ; rejection : recovery_rejection
-      ; message : string
       }
   | Agent_core_terminal_effect of { detail : string }
       (** Agent-core's [TerminalTool{Effect,Durability}Failed.detail]; agent-core

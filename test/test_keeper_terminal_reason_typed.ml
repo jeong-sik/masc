@@ -2815,43 +2815,11 @@ let () =
            | Ok (D.Tool_failed _ | D.Terminal_tool_receipt_missing _
                 | D.Output_artifact_unstored _ | D.Output_over_inline_budget _
                 | D.Result_delivery_failed _ | D.Tool_result_retention_failed _
-                | D.Boundary_observation_failed _ | D.Recovery_proposal_rejected _
-                | D.Agent_core_terminal_effect _) ->
+                | D.Boundary_observation_failed _ | D.Agent_core_terminal_effect _) ->
              failwith "composition wire decoded as an active producer"
            | Error reason -> failwith reason)
         recorded_composition_details
-    @ List.map
-        (fun rejection ->
-           D.Recovery_proposal_rejected
-             { model_tool_name = "keeper_recovery_propose"
-             ; rejection
-             ; message = "atom 3 covered twice"
-             })
-        [ D.Recovery_store_failed
-        ; D.Recovery_source_unavailable
-        ; D.Recovery_submission_invalid
-        ; D.Recovery_projection_rejected
-        ]
   in
-  (* No wildcard: a new rejection is a compile error here until it has a
-     sample above. *)
-  let recovery_rejection = function
-    | D.Recovery_store_failed -> 0
-    | D.Recovery_source_unavailable -> 1
-    | D.Recovery_submission_invalid -> 2
-    | D.Recovery_projection_rejected -> 3
-  in
-  check
-    "terminal effect detail samples cover every recovery rejection"
-    (List.sort_uniq
-       Int.compare
-       (List.filter_map
-          (function
-            | D.Recovery_proposal_rejected { rejection; _ } ->
-              Some (recovery_rejection rejection)
-            | _ -> None)
-          samples)
-     = List.init 4 Fun.id);
   (* No wildcard: a new constructor is a compile error here until it has a
      sample above. *)
   let constructor = function
@@ -2861,15 +2829,14 @@ let () =
     | D.Output_over_inline_budget _ -> 3
     | D.Result_delivery_failed _ -> 4
     | D.Boundary_observation_failed _ -> 5
-    | D.Recovery_proposal_rejected _ -> 6
-    | D.Agent_core_terminal_effect _ -> 7
-    | D.Tool_result_retention_failed _ -> 8
-    | D.Recorded_composition _ -> 9
+    | D.Agent_core_terminal_effect _ -> 6
+    | D.Tool_result_retention_failed _ -> 7
+    | D.Recorded_composition _ -> 8
   in
   check
     "terminal effect detail samples cover every constructor"
     (List.sort_uniq Int.compare (List.map constructor samples)
-     = List.init 10 Fun.id);
+     = List.init 9 Fun.id);
   List.iter
     (fun detail ->
        let label = D.summary detail in
@@ -2938,14 +2905,6 @@ let () =
         [ "kind", `String "tool_failed"
         ; "internal_tool_name", `String "keeper_surface_post"
         ; "message", `Int 7
-        ]);
-  rejects
-    "terminal effect detail refuses an unknown recovery rejection"
-    (`Assoc
-        [ "kind", `String "recovery_proposal_rejected"
-        ; "model_tool_name", `String "keeper_recovery_propose"
-        ; "rejection", `String "somebody_said_no"
-        ; "message", `String "boom"
         ]);
   check
     "terminal_effect_failed with an unreadable detail does not decode"

@@ -34,12 +34,6 @@ type composition_cause =
       ; error : plan_execution_error
       }
 
-type recovery_rejection =
-  | Recovery_store_failed
-  | Recovery_source_unavailable
-  | Recovery_submission_invalid
-  | Recovery_projection_rejected
-
 type recorded_composition =
   | Composition_failed of
       { composition_tool : string
@@ -77,11 +71,6 @@ type t =
       { model_tool_name : string
       ; cause : Keeper_request_failure_core.t
       }
-  | Recovery_proposal_rejected of
-      { model_tool_name : string
-      ; rejection : recovery_rejection
-      ; message : string
-      }
   | Agent_core_terminal_effect of { detail : string }
 
 let plan_execution_error_to_string = function
@@ -111,21 +100,6 @@ let node_deferral_of_string = function
   | "unrecorded" -> Some Deferral_unrecorded
   | "generic" -> Some Generic_deferral
   | "external_effect" -> Some External_effect_deferral
-  | _ -> None
-;;
-
-let recovery_rejection_to_string = function
-  | Recovery_store_failed -> "store_failed"
-  | Recovery_source_unavailable -> "source_unavailable"
-  | Recovery_submission_invalid -> "submission_invalid"
-  | Recovery_projection_rejected -> "projection_rejected"
-;;
-
-let recovery_rejection_of_string = function
-  | "store_failed" -> Some Recovery_store_failed
-  | "source_unavailable" -> Some Recovery_source_unavailable
-  | "submission_invalid" -> Some Recovery_submission_invalid
-  | "projection_rejected" -> Some Recovery_projection_rejected
   | _ -> None
 ;;
 
@@ -212,12 +186,6 @@ let summary = function
       "%s tool boundary observation failed: %s"
       model_tool_name
       (Keeper_request_failure_core.summary cause)
-  | Recovery_proposal_rejected { model_tool_name; rejection; message } ->
-    Printf.sprintf
-      "%s rejected the recovery proposal (%s): %s"
-      model_tool_name
-      (recovery_rejection_to_string rejection)
-      (one_line message)
   | Agent_core_terminal_effect { detail } -> one_line detail
 ;;
 
@@ -314,13 +282,6 @@ let to_yojson = function
       [ "kind", `String "boundary_observation_failed"
       ; "model_tool_name", `String model_tool_name
       ; "cause", Keeper_request_failure_core.to_yojson cause
-      ]
-  | Recovery_proposal_rejected { model_tool_name; rejection; message } ->
-    `Assoc
-      [ "kind", `String "recovery_proposal_rejected"
-      ; "model_tool_name", `String model_tool_name
-      ; "rejection", `String (recovery_rejection_to_string rejection)
-      ; "message", `String message
       ]
   | Agent_core_terminal_effect { detail } ->
     `Assoc [ "kind", `String "agent_core_terminal_effect"; "detail", `String detail ]
@@ -481,14 +442,6 @@ let of_yojson json =
     let* model_tool_name = string_field ~context fields "model_tool_name" in
     let* cause = core_failure_field ~context fields "cause" in
     Ok (Boundary_observation_failed { model_tool_name; cause })
-  | "recovery_proposal_rejected" ->
-    let* fields = with_fields [ "model_tool_name"; "rejection"; "message" ] in
-    let* model_tool_name = string_field ~context fields "model_tool_name" in
-    let* rejection =
-      enum_field ~context fields "rejection" recovery_rejection_of_string
-    in
-    let* message = string_field ~context fields "message" in
-    Ok (Recovery_proposal_rejected { model_tool_name; rejection; message })
   | "agent_core_terminal_effect" ->
     let* fields = with_fields [ "detail" ] in
     let* detail = string_field ~context fields "detail" in

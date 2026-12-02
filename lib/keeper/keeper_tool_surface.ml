@@ -12,7 +12,7 @@ include Keeper_tool_surface_ops
 (* ctx-free body for keeper_dispatch_ref path.  Uses
    [Workspace.config] only (no Eio fields), letting Keeper_tool_surface register
    masc_keeper_list with [Keeper_dispatch_ref] at module load. *)
-let keeper_list_body ~(config : Workspace.config) args : tool_result =
+let keeper_list_body ?observer_instance ~(config : Workspace.config) args : tool_result =
   let fresh =
     match args with
     | `Assoc fields ->
@@ -70,7 +70,10 @@ let keeper_list_body ~(config : Workspace.config) args : tool_result =
     | true, (None | Some _) | false, Some _ -> Detail_row
   in
   let cache_key =
-    Printf.sprintf "%s:%d:%b" config.base_path limit detailed
+    let path_key = Printf.sprintf "%s:%d:%b" config.base_path limit detailed in
+    match observer_instance with
+    | None -> path_key
+    | Some instance -> instance ^ "\000" ^ path_key
   in
   let compute () =
         let registry_names =
@@ -174,6 +177,10 @@ let keeper_list_body ~(config : Workspace.config) args : tool_result =
         `Assoc (("projection_cache_bypassed", `Bool true) :: fields)
     | false, _ | true, _ -> data in
   tool_result_ok_data data
+
+let observer_list ~instance ~config args =
+  keeper_list_body ~observer_instance:instance ~config args
+  |> tool_result_with_tool_name ~tool_name:"masc_keeper_list"
 
 let handle_keeper_list ctx args : tool_result =
   keeper_list_body ~config:ctx.config args

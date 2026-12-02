@@ -245,7 +245,8 @@ let rec read_waiting_inventory ~name (config : Workspace.config) =
    badge exactly when the store is broken. *)
 let handle_keeper_turns_list state request reqd =
   let preparation_details_for = Server_utils.query_param request "preparation_details_for" in
-  let config = Mcp_server.workspace_config state in
+  let scope = Mcp_server.workspace_scope state in
+  let config = scope.config in
   match read_waiting_inventory ~name:__FUNCTION__ config with
   | Error detail ->
     respond_json_value_with_cors ~status:`Internal_server_error request reqd
@@ -322,6 +323,7 @@ let handle_keeper_turns_list state request reqd =
     respond_json_value_with_cors ~status:`OK request reqd
       (`Assoc
          [ ("schema", `String "masc.keeper_turns.v1")
+         ; ("observer_instance_id", `String (Server_observer_scope.instance_id scope))
          ; ("keepers", `List (List.map row (List.sort String.compare keeper_names)))
          ; ("waiting_errors", `List waiting_errors)
          ])

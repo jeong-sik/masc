@@ -1,3 +1,4 @@
+import { computed } from '@preact/signals'
 import { keeperGroupName } from '../../lib/keeper-group'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 /**
@@ -50,6 +51,7 @@ import { acquireViewStream } from '../../core/view-stream-slot'
 import { isAdminLockedForSession } from '../../routes/router'
 import {
   observedAbsent,
+  observedLoading,
   observedValue,
   resourceCache,
   type FetchReason,
@@ -505,18 +507,37 @@ export function sameKeeperListingScope(a: KeeperListing, b: KeeperListing): bool
 
 const rosterPath = '/api/v1/gate/keepers?detailed=true'
 
+interface KeeperTurns {
+  readonly observerInstance: string | null
+  readonly rows: ReadonlyMap<string, TurnListItem>
+}
+
 function loadKeeperTurns(reason: FetchReason) {
-  return resourceCache.fetch<ReadonlyMap<string, TurnListItem>>(
+  return resourceCache.fetch<KeeperTurns>(
     keeperRosterSources.turns,
-    (signal) => apiGet('/api/v1/keepers/turns', { signal, decode: decodeTurnsList }),
+    (signal) => apiGet('/api/v1/keepers/turns', { signal, decode: raw => ({
+      observerInstance: isRecord(raw) ? asStr(raw.observer_instance_id) : null,
+      rows: decodeTurnsList(raw),
+    }) }),
     { ttlMs: 10_000, topics: [keeperRosterSources.turns], reason },
   )
 }
 
+const listingInstance = computed(() => {
+  const listing = resourceCache.observe<KeeperListing>(keeperRosterSources.listing).value
+  return listing.kind === 'value' ? listing.data.observerInstance : undefined
+})
+const listingTurns = computed<Observed<ReadonlyMap<string, TurnListItem>>>(() => {
+  const turns = resourceCache.observe<KeeperTurns>(keeperRosterSources.turns).value
+  if (turns.kind !== 'value') return turns
+  return turns.data.observerInstance === listingInstance.value
+    ? { ...turns, data: turns.data.rows } : observedLoading()
+})
+
 export function readKeeperRosterSources() {
   return {
     roster: resourceCache.observe<KeeperListing>(keeperRosterSources.listing).value,
-    turns: resourceCache.observe<ReadonlyMap<string, TurnListItem>>(keeperRosterSources.turns).value,
+    turns: listingTurns.value,
   }
 }
 
@@ -527,17 +548,29 @@ export function keeperRowName(data: unknown): string | null {
 
 export type KeeperRosterRead = 'settled' | 'scope_changed'
 
+const listingScopeChanged: ApiError = {
+  kind: 'conflict_cas', status: null, code: 'keeper_listing_scope_changed',
+  message: 'Keeper 목록 조회 범위가 변경되었습니다.', retryable: false,
+}
+
 export async function loadKeeperRosterSource(
   source: KeeperRosterSource, reason: FetchReason, keeperName: string | null = null,
 ): Promise<KeeperRosterRead> {
+  const key = keeperRosterSources.listing
+  const epoch = currentSessionEpoch()
   if (source === 'turns') {
-    await loadKeeperTurns(reason)
+    const turns = await loadKeeperTurns(reason)
+    const listing = resourceCache.peek<KeeperListing>(key)
+    if (isEpochCurrent(epoch) && turns.kind === 'value' && turns.data.observerInstance
+      && listing?.kind === 'value' && !listing.stale && listing.data.observerInstance
+      && listing.data.observerInstance !== turns.data.observerInstance) {
+      resourceCache.clearKey(key)
+      await loadKeeperRosterSource('listing', 'sse')
+      return 'scope_changed'
+    }
     return 'settled'
   }
-  const key = keeperRosterSources.listing
   const previous = resourceCache.peek<KeeperListing>(key)
-  const epoch = currentSessionEpoch()
-  let scopeRefusal: ApiError | null = null
   const observed = await resourceCache.fetch<KeeperListing>(key, async (signal) => {
     if (keeperName && previous?.kind === 'value' && previous.data.observerInstance && !previous.refreshError) {
       const index = previous.data.rows.findIndex(row => row.name === keeperName)
@@ -549,9 +582,7 @@ export async function loadKeeperRosterSource(
           if (!sameKeeperListingScope(previous.data, next)) {
             // A retryable full-read failure must not retain another workspace
             // or an earlier operator's Candle projection.
-            scopeRefusal = { kind: 'conflict_cas', status: null, code: 'keeper_listing_scope_changed',
-              message: 'Keeper 목록 조회 범위가 변경되었습니다.', retryable: false }
-            return err(scopeRefusal)
+            return err(listingScopeChanged)
           }
           if (next.rows.length === 1 && next.rows[0]?.name === keeperName) {
             const rows = [...previous.data.rows]
@@ -564,10 +595,20 @@ export async function loadKeeperRosterSource(
     // The complete endpoint owns membership, order and truncation. A
     // disappeared or previously unlisted name must reconcile there.
     const path = reason === 'sse' || reason === 'manual' ? rosterPath + '&fresh=true' : rosterPath
-    return apiGet(path, { signal, decode: decodeKeeperListing })
+    const full = await apiGet(path, { signal, decode: decodeKeeperListing })
+    if (full.ok && previous?.kind === 'value' && !sameKeeperListingScope(previous.data, full.value)
+      && !signal.aborted && isEpochCurrent(epoch)) {
+      resourceCache.clearKey(keeperRosterSources.turns)
+      void loadKeeperTurns('sse')
+    }
+    return full
   }, { ttlMs: 10_000, topics: [key, 'keeper_row_changed'], reason, retainOnRetryableError: true })
-  return observed.kind === 'failed' && observed.error === scopeRefusal && isEpochCurrent(epoch)
-    ? 'scope_changed' : 'settled'
+  if (observed.kind !== 'failed' || observed.error !== listingScopeChanged || !isEpochCurrent(epoch)) return 'settled'
+  // Every subscriber to this flight sees the same refusal, including a view
+  // mounted while the named request was pending. The first starts recovery.
+  if (resourceCache.peek(key) === observed) resourceCache.clearKey(keeperRosterSources.turns)
+  await Promise.all([loadKeeperRosterSource('listing', 'sse'), loadKeeperTurns('sse')])
+  return 'scope_changed'
 }
 
 export async function loadKeeperRoster(reason: FetchReason = 'mount'): Promise<void> {
@@ -579,8 +620,11 @@ export async function loadKeeperRoster(reason: FetchReason = 'mount'): Promise<v
 }
 
 export async function fetchKeeperControlToken(keeperName: string): Promise<string | null> {
+  const expected = listingInstance.peek()
   const turns = await loadKeeperTurns('manual')
-  return turns.kind === 'value' ? turns.data.get(keeperName)?.chat_control_token ?? null : null
+  if (turns.kind !== 'value' || listingInstance.peek() !== expected
+    || (expected !== undefined && expected !== turns.data.observerInstance)) return null
+  return turns.data.rows.get(keeperName)?.chat_control_token ?? null
 }
 
 export function decodeToolApprovalModes(raw: unknown): KeeperToolApprovalModesData {

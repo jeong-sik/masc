@@ -88,6 +88,11 @@
   alcotest))
 
 (test
+ (name test_source_payload)
+ (modules test_source_payload)
+ (libraries masc_tui_ui yojson alcotest))
+
+(test
  (name test_file_peek)
  (modules test_file_peek)
  (libraries

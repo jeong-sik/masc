@@ -845,6 +845,10 @@ let test_seat_reads_the_last_dos_observation () =
 
 let test_the_machine_stream_is_passive () =
   with_dir "machine-stream-" (fun base_path ->
+    let previous_runtime = Runtime.For_testing.snapshot () in
+    Fun.protect ~finally:(fun () ->
+      Runtime.For_testing.restore previous_runtime;
+      Fs_compat.clear_fs ()) @@ fun () ->
     Auth.save_auth_config base_path
       { Masc_domain.default_auth_config with enabled = true; require_token = true };
     let token name role =
@@ -865,6 +869,21 @@ let test_the_machine_stream_is_passive () =
           let net = Eio.Stdenv.net env in
           Eio_context.with_test_env ~sw ~net ~clock ~mono_clock:(Eio.Stdenv.mono_clock env)
             (fun () ->
+              let runtime_path = Filename.concat base_path "runtime.toml" in
+              Out_channel.with_open_bin runtime_path (fun channel -> output_string channel {|[providers.local]
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1/v1"
+[models.sample]
+api-name = "sample"
+max-context = 1024
+[local.sample]
+[runtime]
+default = "local.sample"
+[machines.msx]
+enabled = true
+|});
+              (match Runtime.init_default ~config_path:runtime_path with
+               | Ok () -> () | Error detail -> fail detail);
               Masc.Lane_addon_runtime.For_testing.reset ();
               let add_routes = Server_routes_http_routes_machine_stream.add_routes in
               let target = "/api/v1/machines/stream?machine=msx" in
@@ -972,7 +991,11 @@ let test_the_machine_stream_is_passive () =
                                      ~arguments:(`Assoc ["frames", `Int 1]) with
                              | Ok result -> check bool "the operator's explicit step succeeded" false
                                  (result.Mcp_protocol.Mcp_types.is_error = Some true)
-                             | Error _ -> fail "the operator's explicit step failed");
+                             | Error (Unavailable detail | Outcome_unknown detail
+                                 | Host_refusal (Lane_addon_call_context.Rejected detail
+                                   | Unavailable detail | Activity_disabled detail
+                                   | Activity_unobserved detail)) ->
+                                 fail ("the operator's explicit step failed: " ^ detail));
                             let moved = await_frame operator_next in
                             check bool "a subsequent published frame reaches the viewer" true
                               (int_member "change_count" moved > before);

@@ -1920,7 +1920,9 @@ let decode_named_roster_row ~keeper ~observer_instance_id ~observed_at json =
   let* truncated = required_bool_field body "truncated" in
   if not (String.equal owner observer_instance_id) || not (String.equal name keeper) || truncated then
     Error "Expected a complete roster result for the requested Keeper"
-  else match total, items with
+  else
+    let* candle = decode_candle_observation_opt body in
+    let* row = match total, items with
     | 0, [] -> Ok Not_listed
     | 1, [item] ->
         let* row = decode_roster_row ~observed_at item in
@@ -1934,7 +1936,8 @@ let decode_named_roster_row ~keeper ~observer_instance_id ~observed_at json =
              }))
          | Roster_unreadable u when String.equal u.name keeper -> Ok (Unreadable u)
          | Roster_keeper _ | Roster_unreadable _ -> Error "Keeper row identity mismatch")
-    | _, _ -> Error "Expected one Keeper row or confirmed absence"
+    | _, _ -> Error "Expected one Keeper row or confirmed absence" in
+    Ok (row, candle)
 
 let decode_execution_keeper_enrichments json =
   let* _, body = unwrap_v2_or_raw json in

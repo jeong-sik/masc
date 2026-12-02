@@ -337,13 +337,17 @@ val apply_roster_extras : Wire_fleet.keeper_roster_extras -> t -> t
 val clear_roster_read_order : t -> t
 val roster_observer_instance_id : t -> string option
 (** Owner of the current roster, absent until a scoped full reply in this epoch. *)
+val can_read_roster_member : keeper:string -> t -> bool
+(** A named read can replace a member of a fully accounted Gate roster. *)
+val require_roster_read : since:Clock.Mono.t -> t -> t
+val roster_refresh_required : t -> bool
 val current_roster_read : started_at:Clock.Mono.t -> t -> bool
 val current_keeper_row_read : keeper:string -> started_at:Clock.Mono.t -> t -> bool
 val observe_roster : observer_instance_id:string option -> started_at:Clock.Mono.t -> observed_at:Clock.Mono.t ->
   Wire_fleet.keepers_roster -> Wire_fleet.keeper_roster_extras option -> t -> t
 val observe_keeper_row : keeper:string -> started_at:Clock.Mono.t ->
-  Wire_fleet.named_roster_row -> t -> t
-(** Patch one name without settling a read of the entire roster. *)
+  Wire_fleet.named_roster_row * Wire_fleet.candle_observation option -> t -> t
+(** Changes to membership or Gate projection require a new full roster. *)
 
 val diagnostics_for :
   keeper:string -> t -> Wire_fleet.keeper_diagnostics option

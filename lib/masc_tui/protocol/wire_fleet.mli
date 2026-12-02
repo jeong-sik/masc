@@ -566,8 +566,10 @@ val roster_observer_instance_id : Yojson.Safe.t -> string option
 (** Workspace owner of the captured gate roster. [None] leaves reads fleet-wide. *)
 
 val decode_named_roster_row :
-  keeper:string -> observer_instance_id:string -> observed_at:Clock.Mono.t -> Yojson.Safe.t -> (named_roster_row, string) result
-(** Accept only the requested name and its single row, unreadable row or confirmed absence. *)
+  keeper:string -> observer_instance_id:string -> observed_at:Clock.Mono.t -> Yojson.Safe.t ->
+  (named_roster_row * candle_observation option, string) result
+(** The requested row and the workspace-wide Candle observation on the same
+    response. A missing Candle projection conveys no Gate balance access. *)
 
 val decode_execution_keeper_enrichments :
   Yojson.Safe.t ->

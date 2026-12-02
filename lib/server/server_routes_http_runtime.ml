@@ -210,6 +210,8 @@ type cached_dashboard_surface_status = {
   ds_stamp_stat : health_file_stat option;
   ds_manifest_path : string option;
   ds_manifest_stat : health_file_stat option;
+  ds_receipt_path : string option;
+  ds_receipt_stat : health_file_stat option;
   ds_json : Yojson.Safe.t;
 }
 
@@ -221,6 +223,17 @@ let equal_opt_health_stat a b =
   | None, None -> true
   | Some x, Some y -> equal_health_file_stat x y
   | Some _, None | None, Some _ -> false
+
+let installed_receipt_path_of_surface_json (json : Yojson.Safe.t) =
+  match json with
+  | `Assoc fields ->
+    (match List.assoc_opt "installed_release" fields with
+     | Some (`Assoc release_fields) ->
+       (match List.assoc_opt "release_root" release_fields with
+        | Some (`String root) -> Some (Filename.concat root "release.json")
+        | _ -> None)
+     | _ -> None)
+  | _ -> None
 
 let cached_dashboard_surface_status_json () =
   let manifest_path = Sys.getenv_opt "MASC_INSTALLED_RELEASE_MANIFEST" in
@@ -247,6 +260,7 @@ let cached_dashboard_surface_status_json () =
       let idx_st = health_stat_regular_opt cached.ds_index_path in
       let stamp_st = stat_opt_of_path cached.ds_stamp_path in
       let manifest_st = stat_opt_of_path cached.ds_manifest_path in
+      let receipt_st = stat_opt_of_path cached.ds_receipt_path in
       (match idx_st with
        | Some st
          when equal_health_file_stat st cached.ds_index_stat
@@ -254,7 +268,9 @@ let cached_dashboard_surface_status_json () =
               && equal_opt_health_stat stamp_st cached.ds_stamp_stat
               && opt_stat_settled ~now stamp_st
               && equal_opt_health_stat manifest_st cached.ds_manifest_stat
-              && opt_stat_settled ~now manifest_st ->
+              && opt_stat_settled ~now manifest_st
+              && equal_opt_health_stat receipt_st cached.ds_receipt_stat
+              && opt_stat_settled ~now receipt_st ->
          Some cached.ds_json
        | Some _ | None -> None)
     | Some _ | None -> None
@@ -276,6 +292,8 @@ let cached_dashboard_surface_status_json () =
     let idx_st = stat_opt_of_path index_path in
     let stamp_st = stat_opt_of_path stamp_path in
     let manifest_st = stat_opt_of_path manifest_path in
+    let receipt_path = installed_receipt_path_of_surface_json json in
+    let receipt_st = stat_opt_of_path receipt_path in
     let now_after = Time_compat.now () in
     let opt_present_and_settled path st =
       match path, st with
@@ -288,7 +306,8 @@ let cached_dashboard_surface_status_json () =
        when status_is_ok
             && health_stat_is_settled ~now:now_after idx_stat
             && opt_present_and_settled stamp_path stamp_st
-            && opt_present_and_settled manifest_path manifest_st ->
+            && opt_present_and_settled manifest_path manifest_st
+            && opt_present_and_settled receipt_path receipt_st ->
        Stdlib.Mutex.protect dashboard_surface_status_cache_mu (fun () ->
          dashboard_surface_status_cache :=
            Some
@@ -299,12 +318,37 @@ let cached_dashboard_surface_status_json () =
              ; ds_stamp_stat = stamp_st
              ; ds_manifest_path = manifest_path
              ; ds_manifest_stat = manifest_st
+             ; ds_receipt_path = receipt_path
+             ; ds_receipt_stat = receipt_st
              ; ds_json = json
              })
      | Some _, Some _ | Some _, None | None, Some _ | None, None ->
        Stdlib.Mutex.protect dashboard_surface_status_cache_mu (fun () ->
          dashboard_surface_status_cache := None));
     json
+
+(* Fingerprint of the files the installed-release surface verdict reads, so a
+   health response cache entry cannot outlive a change to any of them. *)
+let surface_files_fingerprint_of_selection (installed : Installed_dashboard.selection) =
+  match installed with
+  | Installed_dashboard.Bound binding ->
+    let assets = Installed_dashboard.assets_root binding in
+    let receipt = Filename.concat (Filename.dirname assets) "release.json" in
+    [ receipt
+    ; Filename.concat assets "dashboard/index.html"
+    ; Filename.concat assets "dashboard/.build-stamp" ]
+    |> List.map (fun path ->
+      match health_stat_regular_opt path with
+      | Some st ->
+        Printf.sprintf "%s|%d|%d|%d|%.6f|%.6f"
+          path st.hf_dev st.hf_ino st.hf_size st.hf_mtime st.hf_ctime
+      | None -> path ^ "|missing")
+    |> String.concat ";"
+  | Installed_dashboard.Unavailable _ | Installed_dashboard.Not_installed ->
+    "not-installed"
+
+let dashboard_surface_files_fingerprint () =
+  surface_files_fingerprint_of_selection (Installed_dashboard.current ())
 
 let internal_mcp_auth_json ~base_path =
   let env_key = Auth.internal_keeper_token_env_key in
@@ -1776,6 +1820,7 @@ module Health_reads_key = struct
     hr_phase : Server_startup_state.phase;
     hr_log_total : int;
     hr_uptime_sec : int;
+    hr_surface : string;
   }
 
   let equal a b =
@@ -1793,6 +1838,7 @@ module Health_reads_key = struct
     && a.hr_phase = b.hr_phase
     && Int.equal a.hr_log_total b.hr_log_total
     && Int.equal a.hr_uptime_sec b.hr_uptime_sec
+    && String.equal a.hr_surface b.hr_surface
 
   let hash (k : t) =
     Hashtbl.hash
@@ -1805,7 +1851,8 @@ module Health_reads_key = struct
       , k.hr_sse_clients
       , k.hr_ready
       , k.hr_log_total
-      , k.hr_uptime_sec )
+      , k.hr_uptime_sec
+      , k.hr_surface )
 end
 
 module Health_reads_tbl = Hashtbl.Make (Health_reads_key)
@@ -2003,6 +2050,8 @@ let start_full_health_snapshot_refresh_loop ~sw ~clock ~request_authority =
     ~on_result:Fun.id
 
 module For_testing = struct
+  let surface_files_fingerprint_of_selection = surface_files_fingerprint_of_selection
+
   let make_cached_full_health_json_after_selection ~after_selection ~request_authority request =
     make_cached_full_health_json_with ~after_selection ~request_authority request
 
@@ -2248,6 +2297,7 @@ let reads_health_cache_key ~full ~listener ~request_authority =
       ; hr_phase = phase
       ; hr_log_total = log_bounds.total
       ; hr_uptime_sec = health_uptime_secs ()
+      ; hr_surface = dashboard_surface_files_fingerprint ()
       }
 ;;
 

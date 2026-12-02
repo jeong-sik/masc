@@ -395,6 +395,27 @@ let test_worker_and_raw_domain () =
     Domain_pool.submit_cpu ~name:__FUNCTION__ pool test_exact_release;
     Domain.join (Domain.spawn test_exact_release))
 
+let test_surface_fingerprint_tracks_files () =
+  with_fixture (fun _ root binary _ ->
+    let installed = Installed.Bound (bound binary) in
+    let fp =
+      Server_routes_http_runtime.For_testing.surface_files_fingerprint_of_selection
+    in
+    let before = fp installed in
+    check bool "fingerprint names the receipt" true
+      (String_util.contains_substring before (Filename.concat root "release.json"));
+    let index = Filename.concat root "assets/dashboard/index.html" in
+    write index "<p>wrong release</p>";
+    let after_corrupt = fp installed in
+    check bool "index corruption changes the fingerprint" false
+      (String.equal before after_corrupt);
+    write index "<p>exact release</p>";
+    Unix.unlink (Filename.concat root "release.json");
+    let after_receipt = fp installed in
+    check bool "receipt removal changes the fingerprint" false
+      (String.equal before after_receipt);
+    check bool "missing receipt is visible in the fingerprint" true
+      (String_util.contains_substring after_receipt "missing"))
 let () = run "Installed dashboard authority" ["distribution", List.map (fun (name, test) -> test_case name `Quick test)
   ["smoke companions accepted and unknown rejected", test_smoke_companions_accepted;
    "v2 payload contract", test_v2_payload_contract;
@@ -413,4 +434,5 @@ let () = run "Installed dashboard authority" ["distribution", List.map (fun (nam
    "binary replacement", test_binary_replaced; "embedded commit", test_wrong_commit;
    "binary digest", test_wrong_binary; "traversal", test_traversal;
    "duplicate fields", test_duplicate_fields; "receipt identity", test_receipt_identity;
+   "surface fingerprint tracks files", test_surface_fingerprint_tracks_files;
    "unmanifested request", test_unknown_asset; "developer binary", test_developer_binary]]

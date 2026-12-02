@@ -255,6 +255,9 @@ val start_full_health_snapshot_refresh_loop :
     notify mounted Health readers through the existing typed observer bus. *)
 
 module For_testing : sig
+  val surface_files_fingerprint_of_selection : Installed_dashboard.selection -> string
+  (** Fingerprint of the installed-release surface files (receipt, index, stamp);
+      changes whenever any of them changes on disk. *)
   val make_cached_full_health_json_after_selection :
     after_selection:(unit -> unit) ->
     request_authority:Server_request_authority.authority ->

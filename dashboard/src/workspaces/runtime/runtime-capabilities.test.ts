@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { parseRuntimeResolvedResponse } from '../../api/schemas/runtime-resolved'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { SettingsWorkspace } from '../settings/index'
 import {
   parseRuntimeMediaOverridesFromToml,
@@ -114,15 +115,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
   })
 
   it('renders read-only [Vision] and [Image Gen] capability chips on LanesTab, supports [runtime.media] preview, and exposes zero media_failover', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      role: 'admin',
-      tokenPresent: true,
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     bumpSessionEpoch()
 
     const rawToml = `[runtime]\ndefault = "coding"\n\n[runtime.lanes.coding]\ncandidates = ["anthropic.sonnet", "openai.gpt-4o"]\n`
@@ -267,15 +260,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
   })
 
   it('renders read-only derived Vision / Image Gen capability chips in SettingsWorkspace', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      role: 'admin',
-      tokenPresent: true,
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     bumpSessionEpoch()
 
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async () =>

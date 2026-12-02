@@ -28,6 +28,7 @@ import { RuntimeWorkspace } from './runtime/index'
 import { patchRuntimeRouting, saveRuntimeSetupCredential } from '../api/dashboard-runtime'
 import * as devToken from '../api/dev-token'
 import { shellToasts } from '../shell/shell-state'
+import { makeSignedInSession } from '../test-support/auth-session'
 import { committedRuntimeTomlConfigFixture } from '../lib/runtime-config-receipt.test-fixture'
 import { runtimeTomlSourceGeneration } from '../lib/runtime-toml-source-generation'
 import {
@@ -973,7 +974,7 @@ candidates = ["safe.model"]
     expect(container.querySelector('[data-testid="chat-autonomous-card"]')!.textContent).toContain('Patrolled open PRs')
   })
 
-  it('(C-1) Provider CLI OAuth reads SSE stream, auto-opens URL, surfaces /input, skips /verify in single-user mode, and auto-verifies in multi-account mode', async () => {
+  it('(C-1) Provider CLI OAuth reads SSE stream, auto-opens URL, surfaces /input, skips /verify on Host scope, and auto-verifies on Personal scope', async () => {
     expect(stripAnsi('\x1b[32mhttps://auth.openai.com/device\x1b[0m')).toBe('https://auth.openai.com/device')
     expect(extractOAuthUrl('Visit \x1b[4mhttps://auth.openai.com/authorize?state=123\x1b[0m to continue.')).toBe(
       'https://auth.openai.com/authorize?state=123',
@@ -1022,7 +1023,10 @@ candidates = ["safe.model"]
       if (url === '/api/v1/runtime/config/raw') {
         return jsonResponse({ source_revision: 'b'.repeat(64) })
       }
-      if (url === '/api/v1/setup/accounts/login?auth_hints=1' && init?.method === 'POST') {
+      if (
+        (url === '/api/v1/setup/host-accounts/login?auth_hints=1' || url === '/api/v1/setup/accounts/login?auth_hints=1')
+        && init?.method === 'POST'
+      ) {
         const encoder = new TextEncoder()
         const stream = new ReadableStream<Uint8Array>({
           async start(controller) {
@@ -1040,7 +1044,7 @@ candidates = ["safe.model"]
         })
         return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
-      if (url === '/api/v1/setup/accounts/login/login-77/input' && init?.method === 'POST') {
+      if (url === '/api/v1/setup/host-accounts/login/login-77/input' && init?.method === 'POST') {
         inputBodies.push(JSON.parse(String(init.body)))
         releaseStream()
         return jsonResponse({ accepted: true }, 202)
@@ -1063,14 +1067,8 @@ candidates = ["safe.model"]
       return jsonResponse({})
     }) as typeof fetch
 
-    // 1) Single-user mode: NO "검증" button & NO /api/v1/setup/accounts/verify 404 on complete
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    // 1) Host CLI OAuth (Admin): routes through /api/v1/setup/host-accounts/login* and skips /api/v1/setup/accounts/verify
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-123' })
     render(
       html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       container,
@@ -1079,12 +1077,11 @@ candidates = ["safe.model"]
     ;(container.querySelector('[data-testid="provider-inventory-toggle"]') as HTMLButtonElement).click()
     await flushUi(15)
 
-    expect([...container.querySelectorAll('button')].some((b) => b.textContent?.trim() === '검증')).toBe(false)
+    const hostSection = container.querySelector('[data-testid="host-provider-inventory-section"]')!
+    expect([...hostSection.querySelectorAll('button')].some((b) => b.textContent?.trim() === '검증')).toBe(false)
 
-    const cliOAuthBtn = [...container.querySelectorAll('button')].find((b) =>
-      b.textContent?.trim() === 'CLI OAuth',
-    ) as HTMLButtonElement
-    expect(cliOAuthBtn).toBeDefined()
+    const cliOAuthBtn = container.querySelector('[data-testid="host-cli-oauth-codex_subscription"]') as HTMLButtonElement
+    expect(cliOAuthBtn).not.toBeNull()
     cliOAuthBtn.click()
     await flushUi(50)
 
@@ -1104,22 +1101,18 @@ candidates = ["safe.model"]
     expect(verifyBodies).toEqual([])
     expect([...container.querySelectorAll('button')].some((b) => b.textContent?.trim() === '계정 검증')).toBe(false)
 
-    // 2) Multi-account mode: auto-verifies via POST /api/v1/setup/accounts/verify on complete
+    // 2) Personal CLI OAuth (Re-auth): routes through /api/v1/setup/accounts/login* and auto-verifies via POST /api/v1/setup/accounts/verify on complete
     render(null, container)
     resourceCache.clearAll()
     streamGate = Promise.resolve()
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'u1',
       email: 'op@masc.dev',
       displayName: 'Operator',
       role: 'admin',
       csrfToken: 'csrf-123',
-      authMethods: { google: true, github: true, dev_token: false },
       workspaceId: 'ws-default',
-      readsSharedSource: false,
-    }
+    })
     render(
       html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       container,
@@ -1267,7 +1260,7 @@ candidates = ["safe.model"]
           }],
         })
       }
-      if (url === '/api/v1/setup/accounts/login?auth_hints=1') {
+      if (url === '/api/v1/setup/host-accounts/login?auth_hints=1') {
         const signal = init!.signal!
         streams.push(signal)
         const receipt = {
@@ -1283,7 +1276,7 @@ candidates = ["safe.model"]
         })
         return new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } })
       }
-      if (url === '/api/v1/setup/accounts/login/login-1/cancel') {
+      if (url === '/api/v1/setup/host-accounts/login/login-1/cancel') {
         cancels()
         await pendingCancellation
         return jsonResponse({ accepted: true }, 202)
@@ -1291,13 +1284,7 @@ candidates = ["safe.model"]
       return jsonResponse({})
     }) as typeof fetch
 
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     render(
       html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       container,
@@ -1343,7 +1330,7 @@ candidates = ["safe.model"]
           }],
         })
       }
-      if (url === '/api/v1/setup/accounts/login?auth_hints=1') {
+      if (url === '/api/v1/setup/host-accounts/login?auth_hints=1') {
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
             loginStream = controller
@@ -1354,7 +1341,7 @@ candidates = ["safe.model"]
         })
         return new Response(body, { headers: { 'Content-Type': 'text/event-stream' } })
       }
-      if (url === '/api/v1/setup/accounts/login/login-ordered') {
+      if (url === '/api/v1/setup/host-accounts/login/login-ordered') {
         return new Promise<Response>((respond) => {
           reads.push({ signal: init?.signal ?? null, respond })
         })
@@ -1362,13 +1349,7 @@ candidates = ["safe.model"]
       return jsonResponse({})
     }) as typeof fetch
 
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     const panel = () => container.querySelector('[data-testid="setup-login-panel"]')
     let loginButton!: HTMLButtonElement

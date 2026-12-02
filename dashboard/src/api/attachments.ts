@@ -13,9 +13,9 @@
 
 import {
   authSession,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
   getActiveCsrfToken,
-  getSingleUserToken,
   isEpochCurrent,
   refreshMultiAccountCsrf,
   resolveWorkspaceUrl,
@@ -337,17 +337,9 @@ export function buildAttachmentAuthHeaders(
   extra?: Record<string, string>,
 ): Record<string, string> {
   const headers: Record<string, string> = { ...extra }
-  const session = authSession.peek()
-  if (session.kind === 'multi_account_signed_in') {
-    if (method === 'POST') {
-      const csrf = getActiveCsrfToken()
-      if (csrf) headers['x-masc-csrf-token'] = csrf
-    }
-  } else {
-    const token = getSingleUserToken()
-    if (token && !('Authorization' in headers)) {
-      headers.Authorization = `Bearer ${token}`
-    }
+  if (method === 'POST') {
+    const csrf = getActiveCsrfToken()
+    if (csrf) headers['x-masc-csrf-token'] = csrf
   }
   return headers
 }
@@ -510,7 +502,8 @@ export async function uploadAttachment(
     if (
       !first.ok
       && first.error.kind === 'csrf_rejected'
-      && authSession.peek().kind === 'multi_account_signed_in'
+      && canAccessMemberWorkspace(authSession.peek())
+      && 'accountId' in authSession.peek()
       && isEpochCurrent(startEpoch)
     ) {
       const refreshed = await refreshMultiAccountCsrf(fetchImpl)

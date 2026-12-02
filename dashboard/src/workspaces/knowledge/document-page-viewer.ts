@@ -38,10 +38,9 @@ import {
 import { DocumentAttachmentCopyButtons, documentAttachmentMeta } from '../../components/attachments/document-attachment-controls'
 import {
   authSession,
-  canUseSingleUserTokenAdmin,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
   isEpochCurrent,
-  isReadingSharedSource,
-  isSingleUserMember,
   sessionEpoch,
 } from '../../core/auth'
 import { navigate } from '../../routes/router'
@@ -368,14 +367,13 @@ export function DocumentPreviewCard({
 }: DocumentPreviewCardProps) {
   const importAttachmentId = attachment.attachment_id || attachment.id
   const session = authSession.value
-  const sharedReadOnly = isReadingSharedSource(session)
-  const canImportToDraft = canUseSingleUserTokenAdmin(session) && !sharedReadOnly
+  const canImportToDraft = canAccessAdmin(session)
   const docFormat = documentFormatOfMime(attachment.mime_type) ?? documentFormatOfFilename(attachment.filename)
-  const isHwpEditable = (docFormat === 'hwp' || docFormat === 'hwpx') && isSingleUserMember(session) && !sharedReadOnly
+  const isHwpEditable = (docFormat === 'hwp' || docFormat === 'hwpx') && canAccessMemberWorkspace(session)
 
   const [hostRef, inView] = useInViewOnce<HTMLElement>()
   const [state, setState] = useState<CardRenditionState>(() =>
-    !isReadingSharedSource(authSession.peek()) && inView ? { kind: 'loading' } : { kind: 'idle' },
+    inView ? { kind: 'loading' } : { kind: 'idle' },
   )
   const [thumbUrl, setThumbUrl] = useState<string | null>(null)
   const [reloadSeq, setReloadSeq] = useState(0)
@@ -426,7 +424,7 @@ export function DocumentPreviewCard({
   }, [isHwpEditable, hwpEditorOpen])
 
   useEffect(() => {
-    if (sharedReadOnly || !inView) {
+    if (!inView) {
       setState({ kind: 'idle' })
       setThumbUrl((prev) => {
         safeRevokeObjectUrl(prev)
@@ -473,16 +471,15 @@ export function DocumentPreviewCard({
       controller.abort()
       safeRevokeObjectUrl(activeThumbUrl)
     }
-  }, [attachment.attachment_id, attachment.url, inView, epoch, reloadSeq, fetchImpl, sharedReadOnly])
+  }, [attachment.attachment_id, attachment.url, inView, epoch, reloadSeq, fetchImpl])
 
   const badge = documentFormatBadge(attachment.mime_type, attachment.filename)
   const displayName = attachment.filename?.trim() || attachment.attachment_id
 
   const handleOpen = useCallback(() => {
-    if (sharedReadOnly) return
     if (onOpenViewer) onOpenViewer(attachment)
     else openDocumentPageViewer(attachment)
-  }, [attachment, onOpenViewer, sharedReadOnly])
+  }, [attachment, onOpenViewer])
 
   const handleDownloadOriginal = useCallback(() => {
     setDownloadError(null)
@@ -497,9 +494,7 @@ export function DocumentPreviewCard({
   const handleImportToDraft = useCallback(async () => {
     const canImport = () => {
       const currentSession = authSession.peek()
-      return isEpochCurrent(epoch)
-        && canUseSingleUserTokenAdmin(currentSession)
-        && !isReadingSharedSource(currentSession)
+      return isEpochCurrent(epoch) && canAccessAdmin(currentSession)
     }
     if (draftImportRef.current !== null || !canImport()) return
 
@@ -569,7 +564,7 @@ export function DocumentPreviewCard({
 
   const handleOpenHwpEditor = useCallback(() => {
     const curSession = authSession.peek()
-    if (!isSingleUserMember(curSession) || isReadingSharedSource(curSession)) return
+    if (!canAccessMemberWorkspace(curSession)) return
     const resolution = resolveSameOriginHwpStudioUrl(hwpStudioUrl)
     if (resolution.kind !== 'same_origin') {
       setHwpEditorOpen(false)
@@ -601,16 +596,16 @@ export function DocumentPreviewCard({
       })
   }, [HwpModalComp, hwpStudioUrl])
 
-  const rendered = !sharedReadOnly && state.kind === 'outcome' && state.outcome.status === 'rendered'
+  const rendered = state.kind === 'outcome' && state.outcome.status === 'rendered'
     ? state.outcome.rendition
     : null
-  const refused = !sharedReadOnly && state.kind === 'outcome' && state.outcome.status === 'refused'
+  const refused = state.kind === 'outcome' && state.outcome.status === 'refused'
     ? state.outcome.refusal
     : null
-  const unavailable = !sharedReadOnly && state.kind === 'outcome' && state.outcome.status === 'unavailable'
+  const unavailable = state.kind === 'outcome' && state.outcome.status === 'unavailable'
     ? state.outcome.unavailable
     : null
-  const canOpenViewer = !sharedReadOnly && (rendered !== null || state.kind === 'idle')
+  const canOpenViewer = rendered !== null || state.kind === 'idle'
 
   return html`
     <article
@@ -618,19 +613,18 @@ export function DocumentPreviewCard({
       class="dpv-card"
       data-testid="document-preview-card"
       data-attachment-id=${attachment.attachment_id}
-      data-shared-readonly=${sharedReadOnly ? 'true' : undefined}
     >
       <div class="dpv-card-main">
         <button
           type="button"
           class="dpv-card-thumb-btn"
-          aria-label=${sharedReadOnly ? `${displayName} 공유 소스 읽기 전용 문서` : `${displayName} 페이지 보기`}
+          aria-label=${`${displayName} 페이지 보기`}
           disabled=${!canOpenViewer}
           onClick=${handleOpen}
         >
           ${thumbUrl
             ? html`<img class="dpv-card-thumb-img" src=${thumbUrl} alt=${`${displayName} 1쪽 미리보기`} />`
-            : html`<span>${!sharedReadOnly && state.kind === 'loading' ? '…' : badge}</span>`}
+            : html`<span>${state.kind === 'loading' ? '…' : badge}</span>`}
         </button>
 
         <div class="dpv-card-body">
@@ -641,10 +635,9 @@ export function DocumentPreviewCard({
 
           <div class="dpv-card-meta">
             <span>${documentAttachmentMeta(attachment)}</span>
-            ${sharedReadOnly && html`<span data-testid="dpv-shared-readonly-note">공유 소스 · 읽기 전용</span>`}
             ${rendered && html`<span>${rendered.page_count}쪽</span>`}
-            ${!sharedReadOnly && state.kind === 'idle' && html`<span>화면에 보이면 미리보기 준비…</span>`}
-            ${!sharedReadOnly && state.kind === 'loading' && html`<span>문서 미리보기 준비 중…</span>`}
+            ${state.kind === 'idle' && html`<span>화면에 보이면 미리보기 준비…</span>`}
+            ${state.kind === 'loading' && html`<span>문서 미리보기 준비 중…</span>`}
           </div>
 
           <div class="dpv-card-actions">
@@ -684,7 +677,7 @@ export function DocumentPreviewCard({
               ${downloadingOrig ? '다운로드 중…' : '원본 다운로드'}
             </button>
             <${DocumentAttachmentCopyButtons} attachment=${attachment} buttonClass="dpv-btn" />
-            ${!sharedReadOnly && (state.kind === 'error' || (unavailable && unavailable.kind !== 'image_missing')) && html`
+            ${(state.kind === 'error' || (unavailable && unavailable.kind !== 'image_missing')) && html`
               <button
                 type="button"
                 class="dpv-btn"
@@ -719,7 +712,7 @@ export function DocumentPreviewCard({
         </div>
       `}
 
-      ${!sharedReadOnly && state.kind === 'error' && html`
+      ${state.kind === 'error' && html`
         <div class="dpv-banner dpv-banner--err" role="alert">
           <div class="dpv-banner-title">문서 변환 상태를 불러오지 못했습니다</div>
           <div class="dpv-banner-detail">${state.message}</div>
@@ -924,10 +917,7 @@ export function DocumentPageViewerModal({
   onClose,
   fetchImpl,
 }: DocumentPageViewerModalProps) {
-  const sharedReadOnly = isReadingSharedSource(authSession.value)
-  const [state, setState] = useState<CardRenditionState>(() =>
-    isReadingSharedSource(authSession.peek()) ? { kind: 'idle' } : { kind: 'loading' },
-  )
+  const [state, setState] = useState<CardRenditionState>({ kind: 'loading' })
   const [reloadSeq, setReloadSeq] = useState(0)
   const [currentPage, setCurrentPage] = useState(1)
   const [visiblePages, setVisiblePages] = useState<ReadonlySet<number>>(() => new Set([1]))
@@ -975,13 +965,6 @@ export function DocumentPageViewerModal({
   }, [onClose])
 
   useEffect(() => {
-    if (sharedReadOnly) {
-      setState({ kind: 'idle' })
-      setShowText(false)
-      setTextState({ kind: 'idle' })
-      setActionError(null)
-      return undefined
-    }
     const controller = new AbortController()
     setState({ kind: 'loading' })
     currentPageRef.current = 1
@@ -1006,7 +989,7 @@ export function DocumentPageViewerModal({
     })
 
     return () => controller.abort()
-  }, [attachment.attachment_id, attachment.url, epoch, reloadSeq, fetchImpl, sharedReadOnly])
+  }, [attachment.attachment_id, attachment.url, epoch, reloadSeq, fetchImpl])
 
   const rendered = state.kind === 'outcome' && state.outcome.status === 'rendered'
     ? state.outcome.rendition
@@ -1290,16 +1273,7 @@ export function DocumentPageViewerModal({
         `}
 
         <div class="dpv-modal-workspace">
-          ${sharedReadOnly && html`
-            <div class="dpv-empty-center">
-              <div class="dpv-banner dpv-banner--warn" role="status" data-testid="dpv-modal-shared-readonly">
-                <div class="dpv-banner-title">공유 소스 읽기 전용 모드입니다</div>
-                <div class="dpv-banner-detail">다른 설치의 문서는 페이지 미리보기를 생략합니다. 원본 다운로드 버튼으로 확인하세요.</div>
-              </div>
-            </div>
-          `}
-
-          ${!sharedReadOnly && state.kind === 'loading' && html`
+          ${state.kind === 'loading' && html`
             <div class="dpv-empty-center">
               <div class="dpv-page-placeholder">문서 페이지를 준비하는 중입니다…</div>
             </div>

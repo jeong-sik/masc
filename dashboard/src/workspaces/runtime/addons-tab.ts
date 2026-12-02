@@ -17,10 +17,10 @@ import {
   apiRequest,
   authSession,
   canAccessAdmin,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
   extractObserverTopics,
   isEpochCurrent,
-  isSingleUserMember,
   markViewSynced,
   resourceCache,
   sessionEpoch,
@@ -143,12 +143,12 @@ type BrowserLaneState =
 export function AddonsTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const canUseLocalAddons = isSingleUserMember(session)
+  const canUseAddons = canAccessMemberWorkspace(session)
   const [spectator, setSpectator] = useState<MachineStreamSource | null>(null)
   const spectatorPanel = useRef<HTMLElement>(null)
   const spectatorOpener = useRef<HTMLButtonElement | null>(null)
-  // POST /api/v1/lane-addons/ask-answer uses Tool_actor CanAdmin (succeeds on loopback auth_enabled=false).
-  const canAnswerAddonAsk = canUseLocalAddons && canAccessAdmin(session)
+  // D4: host-affecting mutations (attach, detach, ask-answer) are strictly Admin-only.
+  const canAdminAddons = canAccessAdmin(session)
 
   const addonsObs = resourceCache.observe<LaneAddonsPayload>('runtime:lane-addons').value
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
@@ -169,15 +169,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const catalogAbortRef = useRef<AbortController | null>(null)
   const previewAbortRef = useRef<AbortController | null>(null)
 
-  const hasLocalAddonAccess = (): boolean => isSingleUserMember(authSession.peek())
+  const hasAddonMemberAccess = (): boolean => canAccessMemberWorkspace(authSession.peek())
 
-  const hasAdminAddonAccess = (): boolean => {
-    const cur = authSession.peek()
-    return isSingleUserMember(cur) && canAccessAdmin(cur)
-  }
+  const hasAdminAddonAccess = (): boolean => canAccessAdmin(authSession.peek())
 
   const loadAddons = (reason: 'mount' | 'sse' | 'manual' = 'mount') => {
-    if (!hasLocalAddonAccess()) return Promise.resolve()
+    if (!hasAddonMemberAccess()) return Promise.resolve()
     const startEpoch = currentSessionEpoch()
     return Promise.all([
       resourceCache.fetch<LaneAddonsPayload>(
@@ -202,7 +199,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const loadBrowserLane = async () => {
-    if (!hasLocalAddonAccess()) return
+    if (!hasAddonMemberAccess()) return
     browserAbortRef.current?.abort()
     const ctrl = new AbortController()
     browserAbortRef.current = ctrl
@@ -232,7 +229,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const loadCatalog = async (directory?: string) => {
-    if (!hasLocalAddonAccess()) return
+    if (!hasAddonMemberAccess()) return
     catalogAbortRef.current?.abort()
     const ctrl = new AbortController()
     catalogAbortRef.current = ctrl
@@ -261,7 +258,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setBanner(null)
     setReadingClient(null)
     setBrowserState({ kind: 'loading' })
-    if (!canUseLocalAddons) {
+    if (!canUseAddons) {
       browserAbortRef.current?.abort()
       catalogAbortRef.current?.abort()
       previewAbortRef.current?.abort()
@@ -313,7 +310,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
       catalogAbortRef.current?.abort()
       previewAbortRef.current?.abort()
     }
-  }, [epoch, canUseLocalAddons])
+  }, [epoch, canUseAddons])
 
   const instances: readonly LaneAddonInstanceRow[] =
     addonsObs.kind === 'value' && Array.isArray(addonsObs.data?.instances)
@@ -322,7 +319,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const selectedInstance = instances.find((i) => i.instance_id === selectedId) ?? instances[0] ?? null
 
   const handlePreviewManifest = async (manifestPath: string) => {
-    if (!hasLocalAddonAccess()) return
+    if (!hasAddonMemberAccess()) return
     previewAbortRef.current?.abort()
     const ctrl = new AbortController()
     previewAbortRef.current = ctrl
@@ -339,7 +336,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleAttach = async (manifestPath: string) => {
-    if (!hasLocalAddonAccess()) return
+    if (!hasAdminAddonAccess()) return
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/attach', {
       manifest_path: manifestPath,
@@ -359,7 +356,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleDetach = async (instanceId: string) => {
-    if (!hasLocalAddonAccess()) return
+    if (!hasAdminAddonAccess()) return
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/detach', { instance_id: instanceId })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
@@ -373,7 +370,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleObserve = async (instanceId: string) => {
-    if (!hasLocalAddonAccess()) return
+    if (!hasAddonMemberAccess()) return
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/observe', { instance_id: instanceId })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
@@ -385,7 +382,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleInvokeAction = async (inst: LaneAddonInstanceRow) => {
-    if (!hasLocalAddonAccess()) return
+    if (!hasAddonMemberAccess()) return
     let parsedAction: Record<string, unknown>
     try {
       const val = JSON.parse(actionJson)
@@ -461,7 +458,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   }
 
   const handleReadOpenTabs = async (client: BrowserClientRow) => {
-    if (!hasLocalAddonAccess()) return
+    if (!hasAddonMemberAccess()) return
     const startEpoch = currentSessionEpoch()
     setReadingClient(client.clientId)
     const res = await apiMutate<readonly BrowserTabRow[]>('POST', '/api/v1/dashboard/browser-lane/read', {
@@ -597,7 +594,9 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 <button type="button" class="btn-ghost" onClick=${(event: MouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}
               <button type="button" class="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>
-              <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleDetach(selectedInstance.instance_id)}>Detach</button>
+              ${canAdminAddons && html`
+                <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleDetach(selectedInstance.instance_id)}>Detach</button>
+              `}
             </div>
           </div>
           <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
@@ -653,7 +652,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     <div id=${promptId}>
                       <${MarkdownContent} text=${q.prompt ?? q.text ?? q.label ?? qid} />
                     </div>
-                    ${canAnswerAddonAsk && html`
+                    ${canAdminAddons && html`
                       <input
                         type="text"
                         aria-labelledby=${promptId}
@@ -666,7 +665,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                   </div>
                 `
               })}
-              ${canAnswerAddonAsk
+              ${canAdminAddons
                 ? html`
                     <button
                       type="button"
@@ -720,16 +719,24 @@ export function AddonsTab(props: WorkspaceViewProps) {
           ${preview && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
               <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>${preview.package.title} (${preview.execution.kind})</div>
-              <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-                <input
-                  type="text"
-                  value=${attachRunId}
-                  onInput=${(e: Event) => setAttachRunId((e.target as HTMLInputElement).value)}
-                  placeholder="run_id"
-                  style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                />
-                <button type="button" class="btn-primary" onClick=${() => void handleAttach(preview.manifest_path)}>Attach</button>
-              </div>
+              ${canAdminAddons
+                ? html`
+                    <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+                      <input
+                        type="text"
+                        value=${attachRunId}
+                        onInput=${(e: Event) => setAttachRunId((e.target as HTMLInputElement).value)}
+                        placeholder="run_id"
+                        style=${{ flex: 1, minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                      />
+                      <button type="button" class="btn-primary" onClick=${() => void handleAttach(preview.manifest_path)}>Attach</button>
+                    </div>
+                  `
+                : html`
+                    <div class="dtable-absent" data-testid="addon-attach-admin-locked" role="status">
+                      애드온 Attach/Detach는 관리자 전용입니다.
+                    </div>
+                  `}
             </div>
           `}
         </div>
@@ -852,12 +859,10 @@ export function AddonsTab(props: WorkspaceViewProps) {
         </div>
       `}
 
-      ${!canUseLocalAddons
+      ${!canUseAddons
         ? html`
             <div class="wka-card" data-testid="addons-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-              ${session.kind === 'single_user_local'
-                ? 'Lane-Addons 및 Browser Lane 제어는 워크스페이스 접근 권한이 있는 세션에서만 사용할 수 있습니다.'
-                : 'Lane-Addons 및 Browser Lane(/api/v1/lane-addons, /api/v1/dashboard/browser-lane)은 호스트 운영자 세션에서만 제공됩니다.'}
+              Lane-Addons 및 Browser Lane 제어는 워크스페이스 접근 권한이 있는 구성원(Admin/Worker) 세션에서만 사용할 수 있습니다.
             </div>
           `
         : html`

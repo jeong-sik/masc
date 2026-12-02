@@ -4,8 +4,9 @@ import { html } from 'htm/preact'
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { generateUuidV7 } from '../../api/artifact-drafts'
-import { authSession, setSingleUserToken } from '../../core/auth'
+import { authSession } from '../../core/auth'
 import type { ObserverFrame } from '../../core/observer'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { ArtifactDraftEditor, SlashCommandMenu } from './unified-doc-editor'
 
 const observerListeners = new Set<(frame: ObserverFrame) => void>()
@@ -39,22 +40,11 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 beforeEach(() => {
-  setSingleUserToken('editor-token')
-  authSession.value = {
-    kind: 'single_user_local',
-    mode: 'single_user',
-    tokenPresent: true,
-    role: 'admin',
-    canTokenAdmin: true,
-    canTokenRead: true,
-    authMethods: { google: false, github: false, dev_token: false },
-    workspaceId: 'default',
-  }
+  authSession.value = makeSignedInSession({ role: 'admin' })
 })
 
 afterEach(() => {
   cleanup()
-  setSingleUserToken(null)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })

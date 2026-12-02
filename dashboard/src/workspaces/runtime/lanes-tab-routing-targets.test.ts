@@ -5,6 +5,7 @@ import { html } from 'htm/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bumpSessionEpoch, authSession } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { LanesTab, routingTargetCandidates } from './lanes-tab'
 
 afterEach(() => {
@@ -83,11 +84,7 @@ describe('routingTargetCandidates', () => {
 
 describe('LanesTab routing target candidates', () => {
   it('shows observed account slots and refreshes their sample on demand', async () => {
-    authSession.value = {
-      kind: 'single_user_local', mode: 'single_user', role: 'admin', tokenPresent: true,
-      canTokenAdmin: true, authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     bumpSessionEpoch()
     let reads = 0
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
@@ -117,15 +114,7 @@ describe('LanesTab routing target candidates', () => {
   })
 
   it('lists targets for each routing form and rejects a stale API concurrency edit', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      role: 'admin',
-      tokenPresent: true,
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     bumpSessionEpoch()
 
     const configRevision = 'a'.repeat(64)

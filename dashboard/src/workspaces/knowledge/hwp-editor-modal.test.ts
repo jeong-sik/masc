@@ -6,7 +6,8 @@ import { useState } from 'preact/hooks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DOCUMENT_FORMAT_WIRE_MIME, type AttachmentRef } from '../../api/attachments'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
-import { authSession, bumpSessionEpoch, setSingleUserToken } from '../../core/auth'
+import { authSession, bumpSessionEpoch } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   HwpEditorModal,
   buildEditedHwpCaption,
@@ -33,7 +34,6 @@ vi.mock('@rhwp/editor', () => ({
   createEditor: (...args: unknown[]) => createEditorMock(...args),
 }))
 
-const DEFAULT_AUTH_METHODS = Object.freeze({ google: false, github: false, dev_token: false })
 const ORIG_SHA = '1'.repeat(64)
 const ORIG_ID = `att_${ORIG_SHA}`
 const NEW_SHA = '2'.repeat(64)
@@ -67,17 +67,7 @@ function makeMockEditor(overrides: Partial<MockRhwpEditor> = {}): MockRhwpEditor
 
 beforeEach(() => {
   createEditorMock.mockReset()
-  setSingleUserToken('hwp-editor-token')
-  authSession.value = {
-    kind: 'single_user_local',
-    mode: 'single_user',
-    tokenPresent: true,
-    role: 'admin',
-    canTokenAdmin: true,
-    canTokenRead: true,
-    authMethods: DEFAULT_AUTH_METHODS,
-    workspaceId: 'default',
-  }
+  authSession.value = makeSignedInSession({ role: 'admin' })
 })
 
 afterEach(() => {
@@ -85,7 +75,6 @@ afterEach(() => {
   for (const el of document.head.querySelectorAll(`meta[name="${MASC_HWP_STUDIO_META_NAME}"]`)) {
     el.remove()
   }
-  setSingleUserToken(null)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })

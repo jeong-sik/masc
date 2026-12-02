@@ -5,8 +5,8 @@ import {
   authSession,
   bumpSessionEpoch,
   currentSessionEpoch,
-  setSingleUserToken,
 } from '../core/auth'
+import { makeSignedInSession } from '../test-support/auth-session'
 import {
   WORKSPACE_MEDIA_PREFIX,
   extractWorkspaceMediaSha256,
@@ -54,7 +54,6 @@ function makePngResponse(bytes: Uint8Array = PNG_1X1, contentType = 'image/png')
   })
 }
 
-const DEFAULT_AUTH_METHODS = Object.freeze({ google: false, github: false, dev_token: false })
 
 describe('keeper-media validators & unified embed parser', () => {
   it('validates canonical workspace media paths and sha256 tokens strictly', () => {
@@ -174,17 +173,7 @@ describe('workspace-media-cache', () => {
   beforeEach(() => {
     blobSeq = 0
     clearWorkspaceMediaCache()
-    setSingleUserToken(null)
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: DEFAULT_AUTH_METHODS,
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     createObjectUrlSpy = vi.fn((_obj: Blob | MediaSource) => `blob:test-media-${++blobSeq}`)
     revokeObjectUrlSpy = vi.fn((_url: string) => undefined)
     vi.stubGlobal('URL', Object.assign(URL, {
@@ -195,7 +184,6 @@ describe('workspace-media-cache', () => {
 
   afterEach(() => {
     clearWorkspaceMediaCache()
-    setSingleUserToken(null)
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   })
@@ -327,37 +315,33 @@ describe('workspace-media-cache', () => {
   })
 
   it('sends Bearer token in single-user mode and omits Authorization in multi-account mode', async () => {
-    const seenHeaders: Array<HeadersInit | undefined> = []
+    const seenInits: Array<RequestInit | undefined> = []
     const fetchMock = vi.fn<typeof globalThis.fetch>((_input, init) => {
-      seenHeaders.push(init?.headers)
+      seenInits.push(init)
       return Promise.resolve(makePngResponse())
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    setSingleUserToken('secret-local-token')
-    const rSingle = await acquireWorkspaceMediaObjectUrl(makePath('f', 1))
-    expect(rSingle.ok).toBe(true)
-    if (rSingle.ok) rSingle.value.release()
-    expect(new Headers(seenHeaders[0]).get('Authorization')).toBe('Bearer secret-local-token')
+    const rAdmin = await acquireWorkspaceMediaObjectUrl(makePath('f', 1))
+    expect(rAdmin.ok).toBe(true)
+    if (rAdmin.ok) rAdmin.value.release()
+    expect(seenInits[0]?.credentials).toBe('same-origin')
+    expect(new Headers(seenInits[0]?.headers).get('Authorization')).toBeNull()
 
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    authSession.value = makeSignedInSession({
       accountId: 'user-1',
-      email: null,
       displayName: 'user-1',
       role: 'worker',
       csrfToken: 'csrf-1',
-      authMethods: DEFAULT_AUTH_METHODS,
       workspaceId: 'ws-2',
-      readsSharedSource: false,
-    }
+    })
     bumpSessionEpoch()
 
-    const rMulti = await acquireWorkspaceMediaObjectUrl(makePath('f', 2))
-    expect(rMulti.ok).toBe(true)
-    if (rMulti.ok) rMulti.value.release()
-    expect(new Headers(seenHeaders[1]).get('Authorization')).toBeNull()
+    const rWorker = await acquireWorkspaceMediaObjectUrl(makePath('f', 2))
+    expect(rWorker.ok).toBe(true)
+    if (rWorker.ok) rWorker.value.release()
+    expect(seenInits[1]?.credentials).toBe('same-origin')
+    expect(new Headers(seenInits[1]?.headers).get('Authorization')).toBeNull()
   })
 
   it('rejects SVG responses, oversize headers, and does not cache transient 503 failures', async () => {
@@ -496,7 +480,6 @@ describe('workspace-media-cache', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
 
-    setSingleUserToken('meta-token')
     const invalid = await fetchWorkspaceAttachmentMeta('/api/v1/media/' + sha)
     expect(invalid).toEqual({ ok: false, error: { kind: 'invalid_path', path: '/api/v1/media/' + sha } })
 
@@ -505,7 +488,7 @@ describe('workspace-media-cache', () => {
     if (!okMeta.ok) return
     expect(okMeta.value.mime_type).toBe('audio/wav')
     expect(okMeta.value.filename).toBe('clip.wav')
-    expect(new Headers(seenHeaders[0]).get('Authorization')).toBe('Bearer meta-token')
+    expect(new Headers(seenHeaders[0]).get('Authorization')).toBeNull()
 
     const missing = await fetchWorkspaceAttachmentMeta(`/api/v1/attachments/att_${makeSha('8', 2)}`)
     expect(missing).toEqual({ ok: false, error: { kind: 'http_error', status: 404 } })

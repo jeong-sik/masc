@@ -28,6 +28,7 @@ import { observerConnected, resetObserverStateForTests, startObserverStream } fr
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { shellToasts } from '../../shell/shell-state'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import {
   WorkWorkspace,
   buildCandleTrendSeries,
@@ -58,21 +59,6 @@ async function flushUi(rounds = 6): Promise<void> {
   }
 }
 
-function setMultiAccountSessionForTest(): void {
-  authSession.value = {
-    kind: 'multi_account_signed_in',
-    mode: 'multi_account',
-    accountId: 'acc-1',
-    email: 'operator@example.com',
-    displayName: 'Operator',
-    role: 'admin',
-    csrfToken: 'csrf-tok-1',
-    authMethods: { google: true, github: false, dev_token: false },
-    workspaceId: 'default',
-    readsSharedSource: false,
-  }
-}
-
 describe('workspaces/work', () => {
   let container: HTMLDivElement
   const origFetch = globalThis.fetch
@@ -87,15 +73,7 @@ describe('workspaces/work', () => {
 
   beforeEach(() => {
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
     resetPortraitCacheForTests()
     resourceCache.clearAll()
@@ -633,8 +611,8 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[aria-label="목표 목록"]')?.textContent).toContain('goal-other')
   })
 
-  it('Goals tab skips /api/v1/verification/requests in multi_account_signed_in mode (0x 404)', async () => {
-    setMultiAccountSessionForTest()
+  it('Goals tab allows Worker reads & member mutations while skipping Admin-only /api/v1/goals/confirmation, and denies Player all fetches', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
     const fetchedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -644,7 +622,7 @@ describe('workspaces/work', () => {
           tree: [
             {
               id: 'goal-ma',
-              title: 'Multi-Account Goal',
+              title: 'Unified RBAC Goal',
               phase: 'Awaiting_confirmation',
               priority: 1,
               measure: { kind: 'done_when', condition: 'Zero 404s' },
@@ -655,6 +633,7 @@ describe('workspaces/work', () => {
           ],
         })
       }
+      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
@@ -664,11 +643,26 @@ describe('workspaces/work', () => {
     )
     await flushUi()
 
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/verification/requests'))).toBe(false)
+    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/verification/requests'))).toBe(true)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
+    expect(container.querySelector('[aria-label="목표 단계 전환"]')).not.toBeNull()
+    expect(container.textContent).toContain('+ 새 목표')
+    expect(container.textContent).toContain('Unified RBAC Goal')
+    expect(container.textContent).not.toContain('최종 완료 확정')
+
+    // Player cannot write or fetch admin goal confirmation
+    fetchedUrls.length = 0
+    render(null, container)
+    resourceCache.clearAll()
+    authSession.value = makePlayerSession()
+    render(
+      html`<${WorkWorkspace} subroute="goals" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi()
     expect(container.querySelector('[aria-label="목표 단계 전환"]')).toBeNull()
     expect(container.textContent).not.toContain('+ 새 목표')
-    expect(container.textContent).toContain('Multi-Account Goal')
+    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
   })
 
   it('Tasks and Schedules publish each read independently and report unobserved counts', async () => {
@@ -1454,8 +1448,8 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('Keeper 질문 불러오는 중')
   })
 
-  it('Unified Inbox skips single-user HITL endpoints in multi_account_signed_in mode (0x 404) while still loading Awaiting_confirmation goals', async () => {
-    setMultiAccountSessionForTest()
+  it('Unified Inbox lets Workers read HITL queues read-only (0x /goals/confirmation or /health?full=1) and blocks Player with zero fetches', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
     const fetchedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -1476,6 +1470,16 @@ describe('workspaces/work', () => {
           tasks: [],
         })
       }
+      if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
+      if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
+      if (url.startsWith('/api/v1/dashboard/gate')) {
+        return jsonResponse({
+          approval_queue_state: { state: 'ready' },
+          approval_queue: [],
+          recent_resolved_state: { state: 'ready' },
+          recent_resolved: [],
+        })
+      }
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
@@ -1485,13 +1489,26 @@ describe('workspaces/work', () => {
     )
     await flushUi()
 
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/keepers/tool-approvals'))).toBe(false)
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/keepers/asks'))).toBe(false)
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/gate'))).toBe(false)
+    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/keepers/tool-approvals'))).toBe(true)
+    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/keepers/asks'))).toBe(true)
+    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/gate'))).toBe(true)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
     expect(container.textContent).toContain('Awaiting Confirmation Goal')
-    expect(container.textContent).toContain('멀티 계정 모드')
+    expect(container.querySelector('[data-testid="inbox-admin-locked"]')).not.toBeNull()
+
+    // Player sees inbox-member-locked with 0 fetches
+    fetchedUrls.length = 0
+    render(null, container)
+    resourceCache.clearAll()
+    authSession.value = makePlayerSession()
+    render(
+      html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await flushUi()
+    expect(fetchedUrls).toEqual([])
+    expect(container.querySelector('[data-testid="inbox-member-locked"]')).not.toBeNull()
   })
 
   it('Candle parses decimal-string *_milli vs numeric balance_milli, distinguishes absent vs 0, uses native progress gauge, and fires Hold Release', async () => {
@@ -1568,13 +1585,7 @@ describe('workspaces/work', () => {
       expect(trend.decayedSupply[1]!).toBeLessThan(50)
     }
 
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:sangsu-candle-portrait')
 
     const releaseCalls: { url: string; body: unknown }[] = []
@@ -1660,13 +1671,7 @@ describe('workspaces/work', () => {
   })
 
   it('Tasks tab supports active_only=false schedules history toggle, truncation banner, and unlinked task verification verdicts', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const requestedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -1767,10 +1772,7 @@ describe('workspaces/work', () => {
   })
 
   it('does not use the old workspace Task selection to request the new workspace verification history', async () => {
-    authSession.value = {
-      kind: 'single_user_local', mode: 'single_user', tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: true }, workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     let workspace = 'first'
     let releasePlanning!: (response: Response) => void
     const nextPlanning = new Promise<Response>((resolve) => { releasePlanning = resolve })
@@ -2414,13 +2416,7 @@ describe('workspaces/work', () => {
   )
 
   it('Tasks pane switch: a filter keeps the list, and a row shows the detail', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/dashboard/planning')) {
@@ -2479,13 +2475,7 @@ describe('workspaces/work', () => {
   })
 
   it('Tasks menu filters Done and Cancelled separately and shows their individual counts', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/dashboard/planning')) {
@@ -2518,13 +2508,7 @@ describe('workspaces/work', () => {
   })
 
   it('Tasks pane switch: with no schedule to select, the detail is out of reach', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/dashboard/planning')) {
@@ -2573,13 +2557,7 @@ describe('workspaces/work', () => {
   })
 
   it('Tasks keeps the list for a link while its tasks are on their way, and when they cannot be read', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     // Both sources of the task list answer late, and with an error.
     let answer!: () => void
     const answered = new Promise<void>((resolve) => { answer = resolve })
@@ -2611,13 +2589,7 @@ describe('workspaces/work', () => {
   })
 
   it('Tasks opens on the detail for a link to one task', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/dashboard/planning')) {
@@ -2680,13 +2652,7 @@ describe('workspaces/work', () => {
   })
 
   it('Tasks says a linked task is not in the list, and shows no other task in its place', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/dashboard/planning')) {
@@ -2752,11 +2718,26 @@ describe('workspaces/work', () => {
     expect(container.querySelectorAll('.wk-goal-row[data-selected="true"]')).toHaveLength(0)
   })
 
-  it('prevents unbridged 404s in multi_account_signed_in (admin) and CanAdmin 403s in single_user worker across Goals, Tasks, Inbox, and Candle', async () => {
+  it('enforces unified RBAC boundaries across Goals, Tasks, Inbox, Candle, readWorkspacePrecondition (D4), and POST /mcp (D3)', async () => {
     const seenUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
+      if (url === '/api/v1/dashboard/shell?light=true') {
+        return jsonResponse({
+          paths: { effective_base_path: '/ws/worker', effective_masc_root: '/ws/worker/.masc' },
+        })
+      }
+      if (url === '/health?full=1') {
+        return jsonResponse({
+          paths: { effective_base_path: '/ws/admin', effective_masc_root: '/ws/admin/.masc' },
+          runtime_instance_id: 'rt-admin-1',
+        })
+      }
+      if (url === '/mcp' && init?.method === 'POST') {
+        const rpc = JSON.parse(String(init.body)) as { id?: unknown }
+        return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: '{"ok":true}' }] } })
+      }
       if (url.startsWith('/api/v1/dashboard/goals')) {
         return jsonResponse({
           tree: [{
@@ -2773,6 +2754,7 @@ describe('workspaces/work', () => {
           }],
         })
       }
+      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ tasks: [], goals: [] })
       if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ schedules: [] })
@@ -2820,81 +2802,57 @@ describe('workspaces/work', () => {
           },
         })
       }
-      return jsonResponse({ error: 'unexpected unbridged route' }, 404)
+      return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
-    // 1. Multi-account Admin across all 4 tabs: 0x unbridged 404 calls
-    setMultiAccountSessionForTest()
-    for (const subroute of ['goals', 'tasks', 'inbox', 'candle'] as const) {
-      render(null, container)
-      resourceCache.clearAll()
-      render(html`<${WorkWorkspace} subroute=${subroute} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-      await flushUi(10)
+    // 1. Worker readWorkspacePrecondition reads /api/v1/dashboard/shell?light=true (Workspace_read), NEVER /health?full=1 (D4 CanAdmin)
+    authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker-mcp' })
+    const workerPre = await readWorkspacePrecondition()
+    expect(workerPre.ok).toBe(true)
+    if (workerPre.ok) {
+      expect(workerPre.value.base_path).toBe('/ws/worker')
+      expect(workerPre.value.masc_root).toBe('/ws/worker/.masc')
+      expect(workerPre.value.runtime_instance_id).toBeNull()
     }
+    expect(seenUrls).toContain('/api/v1/dashboard/shell?light=true')
     expect(seenUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
-    expect(seenUrls.some((u) => u === '/mcp')).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/verification/requests'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/goals/confirmation'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/goals/candle'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/keepers/tool-approvals'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/gate'))).toBe(false)
 
-    // 2. Single-user Worker: skips CanAdmin goal confirmation & hides CanAdmin controls
+    // Worker fails closed when requireRuntimeInstanceId is requested
+    const workerReqId = await readWorkspacePrecondition(undefined, { requireRuntimeInstanceId: true })
+    expect(workerReqId.ok).toBe(false)
+
+    // Worker can call unified POST /mcp (D3)
+    const workerMcp = await callMcpToolViaCore('masc_add_task', { title: 'Test' })
+    expect(workerMcp.ok).toBe(true)
+
+    // 2. Worker on Goals & Candle skips CanAdmin endpoints and hides Admin-only controls
     seenUrls.length = 0
-    render(null, container)
-    resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'worker',
-      canTokenAdmin: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
     render(html`<${WorkWorkspace} subroute="goals" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(10)
     expect(seenUrls.some((u) => u.includes('/api/v1/goals/confirmation'))).toBe(false)
     expect(container.textContent).not.toContain('최종 완료 확정')
 
-    // 3. Single-user Worker & auth_enabled=false Admin on CandleTab with entityId: 0x GET /goals/candle or /health?full=1
-    for (const suSession of [
-      {
-        kind: 'single_user_local' as const,
-        mode: 'single_user' as const,
-        tokenPresent: true,
-        role: 'worker' as const,
-        canTokenAdmin: false,
-        canTokenRead: true,
-        authMethods: { google: false, github: false, dev_token: false },
-        workspaceId: 'default',
-      },
-      {
-        kind: 'single_user_local' as const,
-        mode: 'single_user' as const,
-        tokenPresent: false,
-        role: 'admin' as const,
-        canTokenAdmin: false,
-        canTokenRead: false,
-        authMethods: { google: false, github: false, dev_token: false },
-        workspaceId: 'default',
-      },
-    ]) {
-      seenUrls.length = 0
-      render(null, container)
-      resourceCache.clearAll()
-      authSession.value = suSession
-      render(html`<${WorkWorkspace} subroute="candle" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-      await flushUi(10)
-      expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/goals/candle'))).toBe(false)
-      expect(seenUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
-      expect(container.querySelector('[data-testid="candle-goal-admin-locked"]')).not.toBeNull()
-      expect(container.querySelector('input[aria-label="Goal Candle 조회 ID"]')).toBeNull()
-      expect(container.textContent).not.toContain('보류 확인')
-    }
+    seenUrls.length = 0
+    render(null, container)
+    resourceCache.clearAll()
+    render(html`<${WorkWorkspace} subroute="candle" entityId="goal-rbac-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(10)
+    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/goals/candle'))).toBe(false)
+    expect(seenUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
+    expect(container.querySelector('[data-testid="candle-goal-admin-locked"]')).not.toBeNull()
+    expect(container.querySelector('input[aria-label="Goal Candle 조회 ID"]')).toBeNull()
+    expect(container.textContent).not.toContain('보류 확인')
 
-    // 4. InboxTab loopback auth_enabled=false: Tool_actor CanAdmin (tool_approval, keeper_ask) enabled, Token_permission CanAdmin (channel_gate, goal_confirmation) locked
+    // 3. Player is denied readWorkspacePrecondition and POST /mcp (0 fetches)
+    seenUrls.length = 0
+    authSession.value = makePlayerSession()
+    const playerPre = await readWorkspacePrecondition()
+    expect(playerPre.ok).toBe(false)
+    const playerMcp = await callMcpToolViaCore('masc_add_task', { title: 'Denied' })
+    expect(playerMcp.ok).toBe(false)
+    expect(seenUrls).toEqual([])
+
+    // 4. Admin on InboxTab can approve tool_approval, answer keeper_ask, and approve channel_gate
     seenUrls.length = 0
     let postedApproval = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -2950,28 +2908,20 @@ describe('workspaces/work', () => {
           goals: [{ id: 'goal-local-1', title: 'Local Goal', phase: 'Awaiting_confirmation', priority: 1 }],
         })
       }
+      if (url.startsWith('/api/v1/goals/confirmation')) {
+        return jsonResponse({ goal_id: 'goal-local-1', verification: { completion: { verdict: 'pass' } } })
+      }
       return jsonResponse({})
     }) as typeof fetch
 
     render(null, container)
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      role: 'admin',
-      canTokenAdmin: false,
-      canTokenRead: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(10)
-    expect(container.querySelector('[data-testid="inbox-token-admin-partial"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="inbox-admin-locked"]')).toBeNull()
-    expect(seenUrls.some((u) => u.includes('/api/v1/goals/confirmation'))).toBe(false)
 
-    // Tool approval is enabled under loopback auth_enabled=false
+    // Tool approval is enabled for Admin
     const approveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((b) => b.textContent?.includes('승인 (Approve)'))!
     expect(approveBtn.disabled).toBe(false)
@@ -2979,7 +2929,7 @@ describe('workspaces/work', () => {
     await flushUi(5)
     expect(postedApproval).toBe(true)
 
-    // Keeper Ask is enabled under loopback auth_enabled=false
+    // Keeper Ask is enabled for Admin
     const askRow = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
       .find((b) => b.textContent?.includes('Confirm'))!
     askRow.click()
@@ -2988,28 +2938,19 @@ describe('workspaces/work', () => {
       .find((b) => b.textContent?.includes('답변 제출 (Submit Answer)'))!
     expect(submitAskBtn.disabled).toBe(false)
 
-    // Channel gate remains disabled under loopback auth_enabled=false
+    // Channel gate is enabled for Admin
     const gateRow = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
       .find((b) => b.textContent?.includes('deploy'))!
     gateRow.click()
     await flushUi(3)
     const gateApproveBtn = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((b) => b.textContent?.includes('승인 (Approve)'))!
-    expect(gateApproveBtn.disabled).toBe(true)
+    expect(gateApproveBtn.disabled).toBe(false)
   })
 
   it('readWorkspacePrecondition isolates caller AbortSignal from the shared resourceCache flight', async () => {
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     let resolveHealth!: (res: Response) => void
     let receivedSignal: AbortSignal | undefined
     globalThis.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
@@ -3040,8 +2981,7 @@ describe('workspaces/work', () => {
     }
     expect(resourceCache.observe('work:workspace-precondition').value.kind).toBe('value')
   })
-
-  it('Scheduled Automation shows prune button for Admin (single-user and multi-account), calls POST /api/v1/dashboard/schedule/prune, refreshes, and toasts', async () => {
+  it('Scheduled Automation shows prune button for Admin, calls POST /api/v1/dashboard/schedule/prune, refreshes, and toasts', async () => {
     const runAdminPruneCase = async (session: typeof authSession.value) => {
       resourceCache.clearAll()
       authSession.value = session
@@ -3098,67 +3038,13 @@ describe('workspaces/work', () => {
       await flushUi(1)
     }
 
-    await runAdminPruneCase({
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    })
-
-    await runAdminPruneCase({
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'acc-admin',
-      email: 'admin@example.com',
-      displayName: 'Admin',
-      role: 'admin',
-      csrfToken: 'csrf-admin',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    })
+    await runAdminPruneCase(makeSignedInSession({ accountId: 'acc-admin', role: 'admin', csrfToken: 'csrf-admin' }))
   })
 
-  it('Scheduled Automation hides prune button and sends 0x /schedule/prune for non-admin or shared-source sessions, and replaces single-user jargon', async () => {
+  it('Scheduled Automation hides prune button and sends 0x /schedule/prune for non-admin sessions, and renders zero single-user jargon', async () => {
     const blockedSessions: (typeof authSession.value)[] = [
-      {
-        kind: 'multi_account_signed_in',
-        mode: 'multi_account',
-        accountId: 'acc-worker',
-        email: 'worker@example.com',
-        displayName: 'Worker',
-        role: 'worker',
-        csrfToken: 'csrf-w',
-        authMethods: { google: true, github: false, dev_token: false },
-        workspaceId: 'default',
-        readsSharedSource: false,
-      },
-      {
-        kind: 'multi_account_signed_in',
-        mode: 'multi_account',
-        accountId: 'acc-admin-shared',
-        email: 'admin@example.com',
-        displayName: 'Admin Shared',
-        role: 'admin',
-        csrfToken: 'csrf-s',
-        authMethods: { google: true, github: false, dev_token: false },
-        workspaceId: 'default',
-        readsSharedSource: true,
-      },
-      {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: true,
-        role: 'player',
-        canTokenAdmin: false,
-        canTokenRead: false,
-        authMethods: { google: false, github: false, dev_token: true },
-        workspaceId: 'default',
-      },
+      makeSignedInSession({ accountId: 'acc-worker', role: 'worker', csrfToken: 'csrf-w' }),
+      makePlayerSession(),
     ]
 
     for (const session of blockedSessions) {
@@ -3210,19 +3096,9 @@ describe('workspaces/work', () => {
       await flushUi(1)
     }
   })
-
   it('keeps the current prune busy when an old epoch settles and until the current reload finishes', async () => {
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: true },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ accountId: 'acc-admin', role: 'admin' })
     const resolvePrunes: Array<(res: Response) => void> = []
     let deferReload = false
     let resolveReload!: () => void
@@ -3293,5 +3169,32 @@ describe('workspaces/work', () => {
     await flushUi(4)
     expect(pruneBtnAfter.disabled).toBe(false)
     expect(shellToasts.value.some((t) => t.message.includes('완료된 일정 3건을 정리했습니다.'))).toBe(true)
+  })
+
+  it('Player sessions issue zero speculative reads in Tasks and Inbox (including non-all manual refresh)', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({}))
+    globalThis.fetch = fetchMock as typeof fetch
+    authSession.value = makePlayerSession()
+
+    // Tasks: mount + epoch bump must issue zero reads
+    render(html`<${WorkWorkspace} subroute="tasks" entityId="t-1" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(8)
+    bumpSessionEpoch()
+    await flushUi(8)
+    expect(fetchMock).not.toHaveBeenCalled()
+
+    // Inbox: mount + filter switch to non-all + manual refresh must issue zero reads
+    render(null, container)
+    resourceCache.clearAll()
+    render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(8)
+    const approvalChip = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find((b) => b.textContent?.includes('Tool Approvals'))
+    approvalChip?.click()
+    await flushUi(4)
+    const refreshBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="새로고침"], button[title*="새로고침"]')
+    refreshBtn?.click()
+    await flushUi(8)
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 })

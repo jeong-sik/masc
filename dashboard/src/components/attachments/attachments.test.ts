@@ -10,8 +10,8 @@ import {
   uploadAttachment,
   type AttachmentRef,
 } from '../../api/attachments'
-import { clearStoredToken, setStoredToken } from '../../api/core'
-import { currentSessionEpoch } from '../../core/auth'
+import { authSession, currentSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { ok, err } from '../../lib/result'
 import { clearWorkspaceMediaCache } from '../../lib/workspace-media-cache'
 import { MarkdownContent } from '../common/markdown-renderer'
@@ -76,7 +76,7 @@ afterEach(() => {
   cleanup()
   clearWorkspaceMediaCache()
   vi.unstubAllGlobals()
-  clearStoredToken()
+  resetAuthStateForTests()
 })
 
 describe('attachment validation & boundary decoders', () => {
@@ -163,8 +163,8 @@ describe('attachment validation & boundary decoders', () => {
     expect(merged[0]).toMatchObject({ width: 1280, height: 720, filename: 'screenshot.png', bytes: 4096 })
   })
 
-  it('uploads raw binary to POST /api/v1/attachments with Content-Type, encoded X-Filename, and Bearer auth', async () => {
-    setStoredToken('secret-token-123', { source: 'dev', actor: 'dashboard', role: 'admin' })
+  it('uploads raw binary to POST /api/v1/attachments with Content-Type, encoded X-Filename, and cookie + CSRF auth', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'att-csrf-123' })
     const ref = makeAttachmentRef({ filename: '화면캡처.png' })
     const fetchMock = vi.fn<typeof fetch>(async () =>
       new Response(JSON.stringify({ ok: true, data: ref }), {
@@ -180,9 +180,11 @@ describe('attachment validation & boundary decoders', () => {
     const [url, init] = fetchMock.mock.calls[0]!
     expect(String(url)).toBe('/api/v1/attachments')
     expect(init?.method).toBe('POST')
+    expect(init?.credentials).toBe('same-origin')
     const headers = init?.headers as Record<string, string>
     expect(headers['Content-Type']).toBe('image/png')
-    expect(headers.Authorization).toBe('Bearer secret-token-123')
+    expect(headers['x-masc-csrf-token']).toBe('att-csrf-123')
+    expect(headers.Authorization).toBeUndefined()
     expect(headers['X-Filename']).toBe(encodeURIComponent('화면캡처.png'))
   })
 })
@@ -396,13 +398,12 @@ describe('<AttachmentComposer>', () => {
 describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', () => {
   it('fetches ?max_px=640 thumbnail for /api/v1/attachments/*, upgrades in lightbox, downloads ?download=1, and copies ID/URL', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
-    setStoredToken('tok-view-1', { source: 'dev', actor: 'dashboard', role: 'admin' })
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const requestedUrls: string[] = []
-    const requestedAuth: Array<string | undefined> = []
+    const requestedInits: Array<RequestInit | undefined> = []
     const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
       requestedUrls.push(String(input))
-      const hdrs = init?.headers as Record<string, string> | undefined
-      requestedAuth.push(hdrs?.Authorization)
+      requestedInits.push(init)
       return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } })
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -425,7 +426,8 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
 
     await view.findByRole('img', { name: '브라우저 캡처' })
     expect(requestedUrls[0]).toBe(`${window.location.origin}${ATT_URL_A}?max_px=640`)
-    expect(requestedAuth[0]).toBe('Bearer tok-view-1')
+    expect(requestedInits[0]?.credentials).toBe('same-origin')
+    expect(new Headers(requestedInits[0]?.headers).get('Authorization')).toBeNull()
 
     // Open lightbox modal
     fireEvent.click(view.getByRole('button', { name: '브라우저 캡처 크게 보기' }))
@@ -601,8 +603,8 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     expect(dialog?.querySelector('video')).not.toBeNull()
   })
 
-  it('hydrates same-origin /api/v1/attachments/* images inside MarkdownContent under Bearer auth', async () => {
-    setStoredToken('md-bearer-tok', { source: 'dev', actor: 'dashboard', role: 'admin' })
+  it('hydrates same-origin /api/v1/attachments/* images inside MarkdownContent under cookie auth', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const fetchMock = vi.fn<typeof fetch>(async () =>
       new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } }),
     )
@@ -620,7 +622,8 @@ describe('<WorkspaceChatImage>, <AttachmentGallery>, and Markdown hydration', ()
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const [url, init] = fetchMock.mock.calls[0]!
     expect(String(url)).toBe(`${window.location.origin}${ATT_URL_A}?max_px=640`)
-    expect((init?.headers as Record<string, string>)?.Authorization).toBe('Bearer md-bearer-tok')
+    expect(init?.credentials).toBe('same-origin')
+    expect(new Headers(init?.headers).get('Authorization')).toBeNull()
   })
 
   it('surfaces download failure errors on both lightbox and audio attachment cards', async () => {

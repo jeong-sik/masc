@@ -3,13 +3,13 @@
  *
  * - `MasterDetail` + `VirtualList` (zero eager 200-post DOM explosion).
  * - Signal-only default filter ON (matching TUI `#6`), toggleable to All.
- * - Multi-account sessions read the feed from `GET /api/v1/dashboard/board` and
- *   post detail, hearths and sub-boards from the same routes as single-user
- *   ones; write controls are hidden there.
+ * - Workspace members read the feed from `GET /api/v1/dashboard/board` and
+ *   post detail, hearths, and sub-boards from `/api/v1/board/*`.
  * - Sub-boards & Hearths filter (`/api/v1/board/hearths`, `/api/v1/board/sub-boards`).
  * - Succession Chain folding (closed posts with `successor_id` fold into head thread).
  * - Zero-count emoji reactions collapsed behind a single `[+☺]` trigger (`#29` V2!).
- * - Full CRUD in single-user mode: create post, reply/comment, upvote/downvote, react, pin, delete.
+ * - Member CRUD (Admin + Worker): create post, reply/comment, upvote/downvote, react.
+ * - Admin moderation: pin, delete.
  */
 
 import { html } from 'htm/preact'
@@ -25,7 +25,14 @@ import {
 import { BoardTypedMediaList } from '../../components/attachments/board-typed-media'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { authSession, canUseSingleUserTokenRead, currentSessionEpoch, isEpochCurrent, isReadingSharedSource } from '../../core/auth'
+import {
+  authSession,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
+  currentSessionEpoch,
+  isEpochCurrent,
+  type AuthSession,
+} from '../../core/auth'
 import {
   extractObserverTopics,
   markViewSynced,
@@ -41,7 +48,7 @@ import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { VirtualList } from '../../components/primitives/virtual-list'
-import { currentRoute, isAdminLockedForSession } from '../../routes/router'
+import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   asNonEmptyString,
@@ -240,10 +247,13 @@ const EMPTY_BOARD_BUNDLE: BoardBundle = {
   filterError: null,
 }
 
-type BoardFeedScope = 'local' | 'account' | 'shared'
+function boardActorForSession(session: AuthSession): string {
+  return 'accountId' in session && session.accountId.trim().length > 0
+    ? session.accountId
+    : 'operator'
+}
 
 function boardCacheKeyFor(
-  scope: BoardFeedScope,
   sortBy: 'recent' | 'hot' | 'trending' | 'discussed',
   signalOnly: boolean,
   selectedHearth: string,
@@ -254,21 +264,16 @@ function boardCacheKeyFor(
     params.set('exclude_system', 'true')
   }
   if (selectedHearth) params.set('hearth', selectedHearth)
-  return { params, cacheKey: `kn:board:${scope}:${params.toString()}` }
+  return { params, cacheKey: `kn:board:${params.toString()}` }
 }
 
 export function BoardTab(props: WorkspaceViewProps) {
   const session = authSession.value
-  const isSingleUser = session.kind === 'single_user_local'
-  const isMultiAccount = !isSingleUser
-  const feedScope: BoardFeedScope = isReadingSharedSource(session)
-    ? 'shared'
-    : session.kind === 'multi_account_signed_in' ? 'account' : 'local'
-  const canAdminBoard = isSingleUser && !isAdminLockedForSession('admin', session)
-  const canReactBoard = canUseSingleUserTokenRead(session)
+  const canWriteBoard = canAccessMemberWorkspace(session)
+  const canAdminBoard = canAccessAdmin(session)
   // Hydrate synchronously from ResourceCache when revisiting Board so frame 1 paints without flicker.
   const initialCached = useMemo(() => {
-    const { cacheKey } = boardCacheKeyFor(feedScope, 'recent', true, '')
+    const { cacheKey } = boardCacheKeyFor('recent', true, '')
     const peeked = resourceCache.peek<BoardBundle>(cacheKey)
     return peeked?.kind === 'value' ? peeked.data : null
   }, [])
@@ -344,38 +349,37 @@ export function BoardTab(props: WorkspaceViewProps) {
 
   const loadBoard = useCallback(async (reason: 'mount' | 'manual' | 'sse' = 'mount') => {
     const seq = ++boardSeqRef.current
+    if (!canAccessMemberWorkspace(authSession.peek())) {
+      setBundle(EMPTY_BOARD_BUNDLE)
+      setLoading(false)
+      setLoadError(null)
+      return
+    }
     if (reason !== 'sse') setLoading(true)
     setLoadError(null)
-    const { params, cacheKey } = boardCacheKeyFor(feedScope, sortBy, signalOnly, selectedHearth)
+    const { params, cacheKey } = boardCacheKeyFor(sortBy, signalOnly, selectedHearth)
 
     const obs = await resourceCache.fetch<BoardBundle>(
       cacheKey,
       async (signal) => {
-        // Members of the account server read a feed projected for them; the
-        // other board reads are the same routes in both modes.
-        const feedPath = feedScope === 'local' ? '/api/v1/board' : '/api/v1/dashboard/board'
         const [postsRes, hearthsRes, subBoardsRes] = await Promise.all([
-          apiGet<unknown>(`${feedPath}?${params.toString()}`, { signal }),
+          apiGet<unknown>(`/api/v1/dashboard/board?${params.toString()}`, { signal }),
           apiGet<unknown>('/api/v1/board/hearths', { signal }),
           apiGet<unknown>('/api/v1/board/sub-boards', { signal }),
         ])
         if (!postsRes.ok) return postsRes
 
         const rawFeed = isRecord(postsRes.value) ? postsRes.value : null
-        const unconfirmedSignalPage = signalOnly && feedScope === 'shared' && rawFeed?.signal_only !== true
         const posts: BoardPostItem[] = []
         if (rawFeed && Array.isArray(rawFeed.posts)) {
           for (const raw of rawFeed.posts) {
             const p = decodeBoardPost(raw)
-            if (p && (!unconfirmedSignalPage || p.isSignal === true)) posts.push(p)
+            if (p) posts.push(p)
           }
         }
 
         const hearths: BoardHearthItem[] = []
         const filterFailures: string[] = []
-        if (unconfirmedSignalPage) {
-          filterFailures.push('공유 원본에서 신호 필터 적용을 확인할 수 없습니다. 신호로 분류된 글만 표시합니다.')
-        }
         if (hearthsRes.ok && isRecord(hearthsRes.value) && Array.isArray(hearthsRes.value.hearths)) {
           for (const h of hearthsRes.value.hearths) {
             if (!isRecord(h)) continue
@@ -434,7 +438,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     } else if (obs.kind === 'failed') {
       setLoadError(obs.error.message)
     }
-  }, [sortBy, signalOnly, selectedHearth, props.entityId, feedScope])
+  }, [sortBy, signalOnly, selectedHearth, props.entityId, canWriteBoard])
 
   useEffect(() => {
     if (props.entityId) setSelectedPostId(props.entityId)
@@ -457,6 +461,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       signal?: AbortSignal,
       opts?: { readonly preserveOnError?: boolean; readonly resetWindow?: boolean },
     ) => {
+      if (!canAccessMemberWorkspace(authSession.peek())) return
       const preserveOnError = opts?.preserveOnError ?? false
       const resetWindow = opts?.resetWindow ?? true
       const seq = ++detailSeqRef.current
@@ -813,7 +818,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       detailAbortRef.current?.abort()
       loadMoreAbortRef.current?.abort()
     }
-  }, [selectedPostId, isMultiAccount, loadPostDetail, routedCommentId])
+  }, [selectedPostId, canWriteBoard, loadPostDetail, routedCommentId])
 
   const foldedFeed = useMemo<readonly FoldedBoardEntry[]>(() => {
     const q = query.trim().toLowerCase()
@@ -848,14 +853,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     await loadPostDetail(postId, ctrl.signal, { preserveOnError: true, resetWindow: false })
   }
 
-  // A shared source sends this screen no events, so a manual refresh is how its
-  // changes arrive: the open post and its comments are read again with the list.
-  const refreshByHand = () => Promise.all([
-    loadBoard('manual'),
-    isReadingSharedSource(authSession.peek()) && selectedPostId !== null
-      ? refreshActiveDetail(selectedPostId)
-      : undefined,
-  ])
+  const refreshByHand = () => loadBoard('manual')
 
   const handleToggleCreatePost = () => {
     if (showCreate) {
@@ -872,7 +870,8 @@ export function BoardTab(props: WorkspaceViewProps) {
 
   const handleCreatePost = async (e: Event) => {
     e.preventDefault()
-    if (authSession.peek().kind !== 'single_user_local') return
+    const cur = authSession.peek()
+    if (!canAccessMemberWorkspace(cur)) return
     if (hasUploadingAttachments(postAttachmentsRef.current)) {
       setFeedback({ kind: 'err', message: '첨부 파일 업로드가 완료된 뒤 게시하세요.' })
       return
@@ -892,7 +891,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     const body: Record<string, unknown> = {
       title: newTitle.trim(),
       content: newBody.trim(),
-      author: 'operator',
+      author: boardActorForSession(cur),
     }
     if (newHearth.trim()) body.hearth = newHearth.trim()
     if (readyAtts.length > 0) {
@@ -918,7 +917,8 @@ export function BoardTab(props: WorkspaceViewProps) {
 
   const handleReply = async (e: Event) => {
     e.preventDefault()
-    if (authSession.peek().kind !== 'single_user_local') return
+    const cur = authSession.peek()
+    if (!canAccessMemberWorkspace(cur)) return
     const view = replyViewRef.current
     if (hasUploadingAttachments(replyAttachmentsRef.current)) {
       setFeedback({ kind: 'err', message: '첨부 파일 업로드가 완료된 뒤 등록하세요.' })
@@ -939,7 +939,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     setFeedback(null)
     const body: Record<string, unknown> = {
       post_id: activePost.id,
-      author: 'operator',
+      author: boardActorForSession(cur),
       content: replyText.trim(),
     }
     if (replyParentId) body.parent_id = replyParentId
@@ -966,13 +966,14 @@ export function BoardTab(props: WorkspaceViewProps) {
   }
 
   const handleVotePost = async (postId: string, direction: 'up' | 'down') => {
-    if (authSession.peek().kind !== 'single_user_local') return
+    const cur = authSession.peek()
+    if (!canAccessMemberWorkspace(cur)) return
     const startEpoch = currentSessionEpoch()
     setBusy(true)
     const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_board_vote', {
       post_id: postId,
       direction,
-      voter: 'operator',
+      voter: boardActorForSession(cur),
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setBusy(false)
@@ -987,14 +988,15 @@ export function BoardTab(props: WorkspaceViewProps) {
   }
 
   const handleVoteComment = async (commentId: string, direction: 'up' | 'down') => {
-    if (authSession.peek().kind !== 'single_user_local') return
+    const cur = authSession.peek()
+    if (!canAccessMemberWorkspace(cur)) return
     const startEpoch = currentSessionEpoch()
     const targetPostId = selectedPostIdRef.current
     setBusy(true)
     const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_board_comment_vote', {
       comment_id: commentId,
       direction,
-      voter: 'operator',
+      voter: boardActorForSession(cur),
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setBusy(false)
@@ -1008,7 +1010,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   }
 
   const handleToggleReaction = async (targetType: 'post' | 'comment', targetId: string, emoji: string) => {
-    if (!canUseSingleUserTokenRead(authSession.peek())) return
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     const targetPostId = selectedPostIdRef.current
     setBusy(true)
@@ -1029,8 +1031,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   }
 
   const handlePinPost = async (post: BoardPostItem) => {
-    const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessAdmin(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     setBusy(true)
     const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/board/pin', {
@@ -1052,8 +1053,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   }
 
   const handleDeletePost = async (postId: string) => {
-    const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessAdmin(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     setBusy(true)
     const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/board/delete', { post_id: postId })
@@ -1134,7 +1134,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       <div class="kn-pane-head">
         <h2 class="kn-pane-title">Board <span class="kn-chip-count">(${foldedFeed.length})</span></h2>
         <div class="kn-actions">
-          ${!isMultiAccount && html`
+          ${canWriteBoard && html`
             <button type="button" class="btn-primary" onClick=${handleToggleCreatePost}>
               ${showCreate ? '닫기' : '+ 새 글'}
             </button>
@@ -1228,7 +1228,7 @@ export function BoardTab(props: WorkspaceViewProps) {
         `}
       </div>
 
-      ${showCreate && !isMultiAccount && html`
+      ${showCreate && canWriteBoard && html`
         <form class="kn-section kn-inset" onSubmit=${handleCreatePost}>
           <h3 class="kn-section-title">새 게시글 작성</h3>
           <input
@@ -1324,7 +1324,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     </div>
   `, [
     foldedFeed,
-    isMultiAccount,
+    canWriteBoard,
     showCreate,
     loadBoard,
     signalOnly,
@@ -1358,11 +1358,6 @@ export function BoardTab(props: WorkspaceViewProps) {
         <div class="kn-detail-pad">
           ${feedback && html`<div class="kn-notice kn-notice--err" role="alert">${feedback.message}</div>`}
           ${detailError && html`<div class="kn-notice kn-notice--err" role="alert">${detailError}</div>`}
-          ${isMultiAccount && html`
-            <div class="kn-notice kn-notice--info" role="note">
-              멀티-계정 대시보드 세션은 읽기 전용입니다. 글·댓글 작성, 투표, 반응, 편집은 단일-사용자 로컬 세션에서 지원됩니다.
-            </div>
-          `}
           <div class="kn-section-head">
             <div class="kn-min-w-0">
               <div class="kn-row-meta">
@@ -1378,7 +1373,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               </div>
               <h2 class="kn-heading">${activePost.title}</h2>
             </div>
-            ${!isMultiAccount && html`
+            ${canWriteBoard && html`
               <div class="kn-actions">
                 <button
                   type="button"
@@ -1472,8 +1467,8 @@ export function BoardTab(props: WorkspaceViewProps) {
           <${ReactionBar}
             reactions=${activePost.reactions}
             supportedEmojis=${activePost.supportedReactionEmojis}
-            disabled=${busy || !canReactBoard}
-            readOnly=${isMultiAccount}
+            disabled=${busy || !canWriteBoard}
+            readOnly=${!canWriteBoard}
             onToggle=${(emoji: string) => void handleToggleReaction('post', activePost.id, emoji)}
           />
 
@@ -1504,7 +1499,7 @@ export function BoardTab(props: WorkspaceViewProps) {
                     ${renderAudienceBadges(c.audience)}
                     <span>${formatRelativeTime(c.createdAt)}</span>
                   </div>
-                  ${isMultiAccount ? html`<span class="tnum">▲ ${c.votes}</span>` : html`<div class="kn-actions">
+                  ${!canWriteBoard ? html`<span class="tnum">▲ ${c.votes}</span>` : html`<div class="kn-actions">
                     <button type="button" class="btn-ghost kn-btn-compact" disabled=${busy} onClick=${() => void handleVoteComment(c.id, 'up')}>
                       ▲ ${c.votes}
                     </button>
@@ -1543,8 +1538,8 @@ export function BoardTab(props: WorkspaceViewProps) {
                 <${ReactionBar}
                   reactions=${c.reactions}
                   supportedEmojis=${activePost.supportedReactionEmojis}
-                  disabled=${busy || !canReactBoard}
-                  readOnly=${isMultiAccount}
+                  disabled=${busy || !canWriteBoard}
+                  readOnly=${!canWriteBoard}
                   onToggle=${(emoji: string) => void handleToggleReaction('comment', c.id, emoji)}
                 />
               </div>
@@ -1577,7 +1572,7 @@ export function BoardTab(props: WorkspaceViewProps) {
 
             <div ref=${commentsEndRef} />
 
-            ${!isMultiAccount && html`<form class="kn-reply-form" onSubmit=${handleReply}>
+            ${canWriteBoard && html`<form class="kn-reply-form" onSubmit=${handleReply}>
               ${replyParentId && html`
                 <div class="kn-notice kn-notice--info">
                   댓글 <span class="mono">${replyParentId}</span>에 답글 작성 중

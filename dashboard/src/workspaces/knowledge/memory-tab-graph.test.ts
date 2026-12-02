@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests } from '../../core/time-window'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { MemoryTab } from './memory-tab'
 
 vi.mock('pele/lazy', () => ({
@@ -31,16 +32,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     document.body.appendChild(container)
     resourceCache.clearAll()
     resetTimeWindowForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      canTokenRead: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'ws-default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', workspaceId: 'ws-default' })
   })
 
   afterEach(() => {

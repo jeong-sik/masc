@@ -9,6 +9,7 @@ import {
   resourceCache,
 } from '../../core'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { InfraWorkspace } from './index'
 import { REPOS_KEY } from './repos-reads'
 
@@ -131,17 +132,9 @@ describe('workspaces/infra repos tab', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
-    // The repository routes are single_user only, and sync, register and the
-    // Keeper write record are admin only.
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    // Repository reads require workspace member access; sync, register, and
+    // Keeper write activity require Admin.
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
     resetShellStateForTests()
     resourceCache.clearAll()

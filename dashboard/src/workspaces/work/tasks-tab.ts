@@ -21,13 +21,7 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { formatRelativeTime } from '../../lib/format-time'
 import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import {
-  authSession,
-  canAccessTokenAdmin,
-  isEpochCurrent,
-  isReadingSharedSource,
-  sessionEpoch,
-} from '../../core/auth'
+import { authSession, canAccessAdmin, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { pruneSchedules } from '../../api/dashboard-schedule'
 import {
   extractObserverTopics,
@@ -37,7 +31,7 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core/observer'
-import { currentRoute, isAdminLockedForSession } from '../../routes/router'
+import { currentRoute } from '../../routes/router'
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
@@ -152,6 +146,7 @@ function decodeExecutionTasks(raw: unknown): ExecutionTasks {
 }
 
 function loadTaskSources(reason: FetchReason) {
+  if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve([])
   const options = { ttlMs: 10_000, topics: taskTopics, reason }
   return Promise.all([
     resourceCache.fetch(planningKey, (signal) =>
@@ -342,11 +337,15 @@ export function TasksTab(props: WorkspaceViewProps) {
     }
   }, [])
 
+  const session = authSession.value
+  const canReadMember = canAccessMemberWorkspace(session)
+  const canAdminTask = canAccessAdmin(session)
+
   const taskDescMedia = useWorkspaceMediaComposer({
     value: newTaskDesc,
     onChange: setNewTaskDesc,
     draftKey: showCreateTask ? 'tasks:new-task' : 'tasks:new-task:closed',
-    disabled: busyAction !== null || authSession.value.kind !== 'single_user_local',
+    disabled: busyAction !== null || !canReadMember,
   })
 
   useEffect(() => {
@@ -372,22 +371,28 @@ export function TasksTab(props: WorkspaceViewProps) {
   const [historyOwner, setHistoryOwner] = useState<TaskReadOwner | null>(null)
   const historyAbortRef = useRef<AbortController | null>(null)
 
-  const loadSchedules = useCallback((reason: FetchReason) => resourceCache.fetch(
-    scheduleCacheKey,
-    (signal) => apiGet(scheduleUrl, { signal, decode: decodeSchedulesResponse }),
-    { ttlMs: 10_000, topics: scheduleReadTopics, reason },
-  ), [scheduleCacheKey, scheduleUrl])
+  const loadSchedules = useCallback((reason: FetchReason) => {
+    if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
+    return resourceCache.fetch(
+      scheduleCacheKey,
+      (signal) => apiGet(scheduleUrl, { signal, decode: decodeSchedulesResponse }),
+      { ttlMs: 10_000, topics: scheduleReadTopics, reason },
+    )
+  }, [scheduleCacheKey, scheduleUrl])
   const loadSchedulesRef = useRef(loadSchedules)
   loadSchedulesRef.current = loadSchedules
   useEffect(() => {
+    if (!canReadMember) return
     void loadTaskSources('mount')
-  }, [epoch])
+  }, [epoch, canReadMember])
   useEffect(() => {
+    if (!canReadMember) return
     void loadSchedules('mount')
-  }, [loadSchedules, epoch])
+  }, [loadSchedules, epoch, canReadMember])
   useEffect(() => {
+    if (!canReadMember) return
     if (chip === 'schedules') void loadSchedulesRef.current('route')
-  }, [chip])
+  }, [chip, canReadMember])
   useEffect(() => {
     if (chip === 'schedules' ? schedulesCurrent : tasksCurrent) markViewSynced()
   }, [chip, planningObs, executionObs, scheduleObs, tasksCurrent, schedulesCurrent])
@@ -420,6 +425,7 @@ export function TasksTab(props: WorkspaceViewProps) {
   const schedulesVisible = useRef(false)
   schedulesVisible.current = chip === 'schedules'
   const loadScheduleDetail = useCallback((reason: FetchReason) => {
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     if (detailId === null || detailInstance === null) return
     return resourceCache.fetch(
       detailCacheKey,
@@ -432,8 +438,9 @@ export function TasksTab(props: WorkspaceViewProps) {
   const scheduleDetailLoader = useRef(loadScheduleDetail)
   scheduleDetailLoader.current = loadScheduleDetail
   useEffect(() => {
+    if (!canReadMember) return
     void loadScheduleDetail('mount')
-  }, [loadScheduleDetail, epoch])
+  }, [loadScheduleDetail, epoch, canReadMember])
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
@@ -447,7 +454,7 @@ export function TasksTab(props: WorkspaceViewProps) {
       if (timer) return
       timer = setTimeout(() => {
         timer = null
-        if (!isEpochCurrent(epoch)) return
+        if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
         if (pendingTaskReload) void loadTaskSources('sse')
         if (pendingScheduleReload) {
           void loadSchedulesRef.current('sse')
@@ -527,6 +534,10 @@ export function TasksTab(props: WorkspaceViewProps) {
     append: boolean,
   ) => {
     historyAbortRef.current?.abort()
+    if (!canAccessMemberWorkspace(authSession.peek())) {
+      setHistoryLoading(false)
+      return
+    }
     const controller = new AbortController()
     historyAbortRef.current = controller
     const signal = controller.signal
@@ -562,11 +573,8 @@ export function TasksTab(props: WorkspaceViewProps) {
     setHistoryNextCursor(res.value.next_cursor ?? null)
   }, [epoch])
 
-  const session = authSession.value
-  const isSingleUser = session.kind === 'single_user_local'
-  const canPruneSchedules = canAccessTokenAdmin(session) && !isReadingSharedSource(session)
-  const canWriteSchedules = session.kind === 'single_user_local' && session.tokenPresent && !isReadingSharedSource(session)
-  const canAdminTask = isSingleUser && !isAdminLockedForSession('admin', session)
+  const canPruneSchedules = canAdminTask
+  const canWriteSchedules = canReadMember
   const isSchedulesView = chip === 'schedules'
   useEffect(() => { setScheduleDialog(null); setScheduleActionError(null) }, [epoch, isSchedulesView])
   const selectedTaskKey = selectedTask?.id ?? null
@@ -595,13 +603,13 @@ export function TasksTab(props: WorkspaceViewProps) {
   }, [selectedTaskKey, selectedSchedule?.scheduleId, chip])
 
   useEffect(() => {
-    if (isSchedulesView || !selectedTaskKey) return undefined
+    if (isSchedulesView || !selectedTaskKey || !canReadMember) return undefined
     void loadHistoryPage(selectedTaskKey, null, false)
     return () => historyAbortRef.current?.abort()
-  }, [isSchedulesView, selectedTaskKey, loadHistoryPage])
+  }, [isSchedulesView, selectedTaskKey, canReadMember, loadHistoryPage])
 
   useEffect(() => {
-    if (isSchedulesView || !selectedTaskKey || !isSingleUser) return undefined
+    if (isSchedulesView || !selectedTaskKey || !canReadMember) return undefined
     const controller = new AbortController()
     const scope = { taskId: selectedTaskKey, epoch }
     const lastReport = (read: TaskVerificationRead | null) =>
@@ -624,11 +632,11 @@ export function TasksTab(props: WorkspaceViewProps) {
     return () => {
       controller.abort()
     }
-  }, [isSchedulesView, selectedTaskKey, verifRefreshTick, isSingleUser, epoch])
+  }, [isSchedulesView, selectedTaskKey, verifRefreshTick, canReadMember, epoch])
 
   const handleCreateTask = async (e: Event) => {
     e.preventDefault()
-    if (authSession.peek().kind !== 'single_user_local') return
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     if (taskDescMedia.uploading) {
       setFeedback({ kind: 'err', message: '이미지 업로드가 끝난 뒤 태스크를 생성할 수 있습니다.' })
       return
@@ -665,7 +673,7 @@ export function TasksTab(props: WorkspaceViewProps) {
   }
 
   const handleTaskTransition = async (task: TaskItem, action: 'claim' | 'start' | 'release') => {
-    if (authSession.peek().kind !== 'single_user_local') return
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     setBusyAction(action)
     setFeedback(null)
     const res = await callMcpToolViaCore('masc_transition', { task_id: task.id, action })
@@ -682,8 +690,7 @@ export function TasksTab(props: WorkspaceViewProps) {
   }
 
   const handleLinkGoal = async (task: TaskItem) => {
-    const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessAdmin(authSession.peek())) return
     const linkable = checkTaskGoalLinkable(task)
     if (!linkable.ok) {
       setFeedback({
@@ -727,8 +734,7 @@ export function TasksTab(props: WorkspaceViewProps) {
   }
 
   const handleCancelTask = async (task: TaskItem) => {
-    const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessAdmin(authSession.peek())) return
     setBusyAction('cancel')
     setFeedback(null)
     const wsRes = await readWorkspacePrecondition()
@@ -758,8 +764,7 @@ export function TasksTab(props: WorkspaceViewProps) {
   }
 
   const handleDeleteTask = async (task: TaskItem) => {
-    const cur = authSession.peek()
-    if (cur.kind !== 'single_user_local' || isAdminLockedForSession('admin', cur)) return
+    if (!canAccessAdmin(authSession.peek())) return
     setBusyAction('delete')
     setFeedback(null)
     const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/tasks/delete', { task_id: task.id })
@@ -787,7 +792,7 @@ export function TasksTab(props: WorkspaceViewProps) {
     const row = 'row' in scheduleDialog ? scheduleDialog.row : null
     const instance = row?.scheduleInstanceId
     const removesHistory = kind === 'delete' || kind === 'prune'
-    if (removesHistory ? !canAccessTokenAdmin(cur) || isReadingSharedSource(cur) : !canWriteSchedules) return
+    if (removesHistory ? !canAccessAdmin(cur) : !canAccessMemberWorkspace(cur)) return
     if (row && !instance) return
     const startEpoch = epoch
     if (scheduleActionOwnerRef.current?.epoch === startEpoch) return
@@ -897,7 +902,7 @@ export function TasksTab(props: WorkspaceViewProps) {
           `}
           ${isSchedulesView
             ? canWriteSchedules && html`<button type="button" class="btn-primary" disabled=${busyAction !== null} onClick=${() => openScheduleDialog({ kind: 'create' })}>+ 새 예약</button>`
-            : isSingleUser && html`<button type="button" class="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 태스크'}</button>`}
+            : canReadMember && html`<button type="button" class="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 태스크'}</button>`}
           <${RefreshButton} onRefresh=${() => isSchedulesView
             ? Promise.all([loadSchedules('manual'), loadScheduleDetail('manual')])
             : loadTaskSources('manual')} />
@@ -962,7 +967,7 @@ export function TasksTab(props: WorkspaceViewProps) {
         </div>
       </div>
 
-      ${isSingleUser && showCreateTask && chip !== 'schedules' && html`
+      ${canReadMember && showCreateTask && chip !== 'schedules' && html`
         <form class="wk-form wk-inset" onSubmit=${handleCreateTask}>
           <div class="wk-section-title">새 태스크 추가 (masc_add_task)</div>
           <div class="wk-field">
@@ -1213,7 +1218,7 @@ export function TasksTab(props: WorkspaceViewProps) {
               </div>
               <${SchedulePayload} row=${scheduleViewRow} panelRef=${schedulePayloadRef} />
             </div>
-            ${!canWriteSchedules && html`<div class="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">예약 추가·수정·취소에는 인증된 호스트 운영자 세션이 필요합니다.</div>`}
+            ${!canWriteSchedules && html`<div class="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">워크스페이스 구성원(Admin/Worker)만 예약 자동화를 추가·수정·취소할 수 있습니다.</div>`}
           </div>
         `
       : null
@@ -1305,12 +1310,12 @@ export function TasksTab(props: WorkspaceViewProps) {
               <section class="wk-section" aria-label="태스크 작업 제어">
                 <h3 class="wk-section-title">Lifecycle Actions</h3>
                 <div class="wk-actions">
-                  ${isSingleUser && selectedTask.status === 'Todo' && html`
+                  ${canReadMember && selectedTask.status === 'Todo' && html`
                     <button type="button" class="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'claim')}>
                       Claim (담당 잡기)
                     </button>
                   `}
-                  ${isSingleUser && selectedTask.status === 'Claimed' && html`
+                  ${canReadMember && selectedTask.status === 'Claimed' && html`
                     <button type="button" class="btn-primary" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'start')}>
                       Start (진행 시작)
                     </button>
@@ -1318,7 +1323,7 @@ export function TasksTab(props: WorkspaceViewProps) {
                       Release (담당 해제)
                     </button>
                   `}
-                  ${isSingleUser && selectedTask.status === 'InProgress' && html`
+                  ${canReadMember && selectedTask.status === 'InProgress' && html`
                     <button type="button" class="btn-ghost" disabled=${busyAction !== null} onClick=${() => void handleTaskTransition(selectedTask, 'release')}>
                       Release
                     </button>
@@ -1364,12 +1369,12 @@ export function TasksTab(props: WorkspaceViewProps) {
                 `}
                 ${!canAdminTask && html`
                   <div class="wk-muted-sm wk-mt-1" data-testid="task-admin-locked">
-                    ${isSingleUser ? '태스크 취소·삭제 및 Goal 연결은 관리자 권한이 필요합니다.' : '태스크 생성·전환·취소·삭제는 호스트 운영자 세션에서 변경할 수 있습니다.'}
+                    태스크 취소·삭제 및 Goal 연결은 관리자 전용입니다.
                   </div>
                 `}
               </section>
 
-              ${isSingleUser && html`
+              ${canReadMember && html`
                 <section class="wk-section" aria-label="태스크 검증 판정">
                   <div class="wk-section-head">
                     <h3 class="wk-section-title">
@@ -1421,7 +1426,7 @@ export function TasksTab(props: WorkspaceViewProps) {
               <section class="wk-section" aria-label="Goal 연결">
                 <h3 class="wk-section-title">Goal 연결 (set_task_goal — goalless 태스크 전용)</h3>
                 ${!canAdminTask
-                  ? html`<div class="wk-notice" data-testid="task-link-goal-admin-locked">${isSingleUser ? 'Goal 연결은 관리자 권한이 필요합니다.' : 'Goal 연결은 호스트 운영자 세션에서 변경할 수 있습니다.'}</div>`
+                  ? html`<div class="wk-notice" data-testid="task-link-goal-admin-locked">Goal 연결은 관리자 전용입니다.</div>`
                   : linkCheck.ok
                     ? html`
                       <div class="wk-row-wrap">

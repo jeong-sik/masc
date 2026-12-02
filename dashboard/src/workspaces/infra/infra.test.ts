@@ -16,6 +16,7 @@ import { observerHeaders } from '../../../fixtures/observer/headers'
 import { startObserverStream } from '../../core/observer'
 import { OBSERVER_INSTANCE_HEADER, OBSERVER_IDLE_TIMEOUT_HEADER } from '../../lib/observer-protocol'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { InfraWorkspace, type WorkspaceInspectPayload } from './index'
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -65,15 +66,7 @@ describe('workspaces/infra', () => {
       return 0
     })
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
     resetShellStateForTests()
     releaseAllViewStreams()
@@ -177,7 +170,9 @@ describe('workspaces/infra', () => {
       html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       container,
     )
-    await flushUi(40)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="sandbox-probe-state"]')).not.toBeNull()
+    })
 
     expect(container.querySelector('[data-testid="sandbox-probe-state"]')!.textContent).toContain('fresh')
     expect(container.querySelector('[data-testid="sandbox-shim-parity"]')!.textContent).toContain('matched')
@@ -311,7 +306,9 @@ describe('workspaces/infra', () => {
       html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       container,
     )
-    await flushUi(40)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="sandbox-probe-state"]')).not.toBeNull()
+    })
 
     const text = container.textContent ?? ''
     expect(text).not.toContain('[object Object]')
@@ -626,20 +623,14 @@ describe('workspaces/infra', () => {
   it.each([
     { status: 200, label: 'SNAPSHOT' },
     { status: 403, label: 'UNAVAILABLE' },
-  ])('uses the authorized Logs read in an account session (HTTP $status)', async ({ status, label }) => {
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+  ])('uses the authorized Logs snapshot read when observer stream is not yet live (HTTP $status)', async ({ status, label }) => {
+    authSession.value = makeSignedInSession({
       accountId: 'operator-1',
       email: 'operator@example.com',
       displayName: 'Operator',
       role: 'admin',
       csrfToken: 'fixture-csrf',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
-    setObserverSseInstanceId('account-observer.1')
+    })
     const request = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url === '/api/v1/auth/whoami') {
@@ -668,13 +659,7 @@ describe('workspaces/infra', () => {
   })
 
   it('virtualizes 300+ Activity & Logs rows under <1,000 DOM nodes and holds single infra-logs view stream', async () => {
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     const entries = Array.from({ length: 300 }, (_, i) => ({
       seq: 1000 - i,
       ts: new Date(1_700_000_000_000 - i * 1000).toISOString(),
@@ -779,13 +764,7 @@ describe('workspaces/infra', () => {
     const liveLog = { seq: 11, ts: '2026-11-25T00:00:01Z', message: 'current fixture row' }
 
     function openTimeline(snapshot: Promise<Response>, idleTimeoutMs?: number) {
-      authSession.value = {
-        kind: 'single_user_local',
-        mode: 'single_user',
-        tokenPresent: false,
-        authMethods: { google: false, github: false, dev_token: false },
-        workspaceId: 'default',
-      }
+      authSession.value = makeSignedInSession({ role: 'admin' })
       setObserverSseInstanceId(TEST_LOG_INSTANCE)
       let controller!: ReadableStreamDefaultController<Uint8Array>
       const makeStream = () => new ReadableStream<Uint8Array>({ start: current => { controller = current } })
@@ -1047,37 +1026,22 @@ describe('workspaces/infra', () => {
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
 
-    // 1. Multi-account Admin on Repos: 0x 404
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'admin-infra',
-      email: 'admin@example.com',
-      displayName: 'Admin',
-      role: 'admin',
-      csrfToken: 'csrf-infra',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    // 1. Player on Repos: denied (0x fetches)
+    authSession.value = makePlayerSession()
     render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(25)
     expect(container.querySelector('[data-testid="infra-repos-mode-notice"]')).not.toBeNull()
     expect(seenUrls).toEqual([])
 
-    // 2. Single-user Worker: Repos reads the Public_read list, pull requests and git status
-    //    while locking CanAdmin activity/add/sync;
-    //    Logs (Public_read) & Sandboxes (CanReadState) remain readable while Probe/Settings stay locked;
-    //    Multi-account Worker is locked out of Logs & Sandboxes (Admin_only bridge).
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
+    // 2. Worker on Repos: reads Workspace_read list, pull requests, and git status
+    //    while locking CanAdmin activity/add/sync
+    authSession.value = makeSignedInSession({
+      accountId: 'worker-infra',
+      email: 'worker@example.com',
+      displayName: 'Worker',
       role: 'worker',
-      canTokenAdmin: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+      csrfToken: 'csrf-worker',
+    })
     render(null, container)
     resourceCache.clearAll()
     render(html`<${InfraWorkspace} subroute="repos" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
@@ -1093,31 +1057,8 @@ describe('workspaces/infra', () => {
     const actionBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
     expect(actionBtns.some((t) => t.includes('저장소 추가') || t === '동기화')).toBe(false)
 
-    // Single-user Worker can read Sandboxes inventory (CanReadState) but cannot see Probe or Settings buttons (Token_permission CanAdmin)
+    // 3. Worker makes zero Logs or Sandboxes fetches (Admin-only)
     seenUrls.length = 0
-    render(null, container)
-    resourceCache.clearAll()
-    render(html`<${InfraWorkspace} subroute="sandboxes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
-    await vi.waitFor(() => {
-      expect(seenUrls).toContain('/api/v1/infra/sandboxes')
-    })
-    expect(container.querySelector('[data-testid="sandbox-settings-btn"]')).toBeNull()
-    expect(container.querySelector('.v2-probe-btn')).toBeNull()
-
-    // Multi-account Worker makes zero Logs or Sandboxes fetches (Admin_only in MA bridge)
-    seenUrls.length = 0
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
-      accountId: 'worker-infra',
-      email: 'worker@example.com',
-      displayName: 'Worker',
-      role: 'worker',
-      csrfToken: 'csrf-worker',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
     render(null, container)
     resourceCache.clearAll()
     render(html`<${InfraWorkspace} subroute="logs" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
@@ -1134,19 +1075,14 @@ describe('workspaces/infra', () => {
     expect(container.querySelector('[data-testid="sandboxes-admin-locked"]')).not.toBeNull()
     expect(seenUrls).toEqual([])
 
-    // Multi-account Admin can manually refresh LogsTab after clearing buffer
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    // 4. Admin can manually refresh LogsTab after clearing buffer
+    authSession.value = makeSignedInSession({
       accountId: 'admin-infra',
       email: 'admin@example.com',
       displayName: 'Admin',
       role: 'admin',
       csrfToken: 'csrf-admin',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
     let logFetchCount = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)

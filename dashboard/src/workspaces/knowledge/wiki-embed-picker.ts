@@ -9,7 +9,7 @@
  *   button, so a failed read is shown and can be read again.
  * - Published artifacts lazily read `GET /api/v1/published-artifacts` via the shared
  *   `PUBLISHED_ARTIFACTS_LIST_KEY` `resourceCache` entry, gated by
- *   `canReadPublishedArtifacts(session)` (zero speculative 401/403 calls). The
+ *   `canAccessMemberWorkspace(session)` (zero speculative 401/403 calls). The
  *   list renders from that entry's state, so every outcome of a read is shown.
  */
 
@@ -17,7 +17,7 @@ import { html } from 'htm/preact'
 import { useEffect, useMemo, useState } from 'preact/hooks'
 import {
   authSession,
-  canReadPublishedArtifacts,
+  canAccessMemberWorkspace,
   sessionEpoch,
 } from '../../core/auth'
 import { resourceCache, type Observed } from '../../core/resource-cache'
@@ -109,7 +109,7 @@ export function WikiEmbedPicker({
 }: WikiEmbedPickerProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const canListArtifacts = canReadPublishedArtifacts(session)
+  const canListArtifacts = canAccessMemberWorkspace(session)
 
   const [open, setOpen] = useState(false)
   const [tab, setTab] = useState<EmbedPickerTab>('wiki')
@@ -244,7 +244,7 @@ export function WikiEmbedPicker({
     if (!canListArtifacts || artifactsObs === null) {
       return html`
         <div class="kn-notice kn-notice--info" role="status">
-          아티팩트 목록 조회는 토큰 기반 관리자 권한이 필요합니다.
+          아티팩트 목록 조회는 워크스페이스 멤버(Worker 또는 Admin) 권한이 필요합니다.
         </div>
       `
     }

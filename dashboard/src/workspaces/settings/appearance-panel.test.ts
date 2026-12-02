@@ -8,6 +8,7 @@ import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs, userPrefs }
 import { AppearancePanel } from './appearance-panel'
 import { MicrophonePrefsPanel } from './microphone-prefs-panel'
 import { ProfileSessionsTab } from '../account/profile-tab'
+import { makeSignedInSession } from '../../test-support/auth-session'
 
 describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', () => {
   let container: HTMLDivElement
@@ -161,18 +162,13 @@ describe('AppearancePanel, MicrophonePrefsPanel & Account Profile embedding', ()
     await act(async () => {
       render(
         h(ProfileSessionsTab, {
-          session: {
-            kind: 'multi_account_signed_in',
-            mode: 'multi_account',
+          session: makeSignedInSession({
             accountId: 'u-worker',
             email: 'worker@example.com',
             displayName: 'Worker User',
             role: 'worker',
             csrfToken: 'csrf-token',
-            authMethods: { google: true, github: false, dev_token: false },
-            workspaceId: 'default',
-            readsSharedSource: false,
-          },
+          }),
         }),
         container,
       )

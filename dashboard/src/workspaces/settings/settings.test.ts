@@ -6,6 +6,7 @@ import {
   resetAuthStateForTests,
   resourceCache,
 } from '../../core'
+import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { resetShellStateForTests } from '../../shell/shell-state'
 import { activeContrast, activeTheme, initUserPrefs, resetUserPrefs } from '../../lib/user-prefs'
@@ -81,15 +82,7 @@ describe('workspaces/settings', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'admin',
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin' })
     resetRouterForTests('/settings')
     resetShellStateForTests()
     resourceCache.clearAll()
@@ -416,19 +409,14 @@ describe('workspaces/settings', () => {
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
 
-    // 1. Multi-account Admin reads bridged config/schema but never sees Export World Config (SU-only)
-    authSession.value = {
-      kind: 'multi_account_signed_in',
-      mode: 'multi_account',
+    // 1. Admin reads config/schema and sees Export World Config
+    authSession.value = makeSignedInSession({
       accountId: 'admin-ma',
       email: 'admin@example.com',
       displayName: 'Admin',
       role: 'admin',
       csrfToken: 'csrf-ma',
-      authMethods: { google: true, github: false, dev_token: false },
-      workspaceId: 'default',
-      readsSharedSource: false,
-    }
+    })
     render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await vi.waitFor(() => {
       expect(container.querySelector('select[aria-label="server.log_level"]')).not.toBeNull()
@@ -436,22 +424,21 @@ describe('workspaces/settings', () => {
     const exportBtns = [...container.querySelectorAll('button')].filter((b) =>
       b.textContent?.includes('Export World Config'),
     )
-    expect(exportBtns).toHaveLength(0)
-    expect(seenUrls.some((u) => u.includes('/api/v1/world/configuration/export'))).toBe(false)
+    expect(exportBtns).toHaveLength(1)
 
-    // 2. Single-user Worker makes zero config/schema or export fetches
+    // 2. Worker makes zero config/schema or export fetches
     seenUrls.length = 0
     render(null, container)
     resourceCache.clearAll()
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      tokenPresent: true,
-      role: 'worker',
-      canTokenAdmin: false,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await flushUi(25)
+    expect(seenUrls).toEqual([])
+
+    // 3. Player makes zero config/schema or export fetches
+    render(null, container)
+    resourceCache.clearAll()
+    authSession.value = makePlayerSession()
     render(html`<${SettingsWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi(25)
     expect(seenUrls).toEqual([])

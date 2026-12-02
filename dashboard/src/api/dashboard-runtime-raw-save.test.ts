@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiRequestError } from './core'
+import { authSession, resetAuthStateForTests } from '../core/auth'
+import { makeSignedInSession } from '../test-support/auth-session'
 import { RuntimeTomlRevisionConflict, saveRuntimeTomlConfig, fetchRuntimeTomlConfig,
-  patchRuntimeRouting, patchRuntimeExactSlot, patchRuntimeAssignment, type RuntimeTomlRequestOptions } from './dashboard-runtime'
+  patchRuntimeApiConcurrency, patchRuntimeRouting, patchRuntimeExactSlot, patchRuntimeAssignment, type RuntimeTomlRequestOptions } from './dashboard-runtime'
 import { ensureDevToken } from './dev-token'
 import { committedRuntimeTomlConfigFixture } from '../lib/runtime-config-receipt.test-fixture'
 
@@ -33,7 +35,7 @@ function committedResponse(durability: 'durable' | 'unconfirmed' = 'durable') {
   return { ...value, source_revision: revision, commit: { ...value.commit, source_revision: revision } }
 }
 
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+afterEach(() => { resetAuthStateForTests(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('raw runtime.toml revision-checked write', () => {
   it.each(['durable', 'unconfirmed'] as const)('retains %s commit observation without repeating the POST', async durability => {
@@ -164,5 +166,36 @@ describe('raw runtime.toml revision-checked write', () => {
     const failure = new TypeError('connection lost')
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(failure))
     await expect(saveRuntimeTomlConfig('# draft\n', revision, saveOptions)).rejects.toBe(failure)
+  })
+
+  it('routes runtime config mutators through apiMutate with x-masc-csrf-token and same-origin credentials', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'csrf-runtime-42' })
+    vi.mocked(ensureDevToken).mockClear()
+    const committed = committedResponse('durable')
+    const seenHeaders: Record<string, string>[] = []
+    const fetchMock = vi.fn<typeof fetch>(async (_url, init) => {
+      seenHeaders.push((init?.headers ?? {}) as Record<string, string>)
+      expect(init?.credentials).toBe('same-origin')
+      return new Response(JSON.stringify(committed), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    await saveRuntimeTomlConfig('# draft\n', revision, saveOptions)
+    await patchRuntimeApiConcurrency('openai.gpt-5', 4, revision)
+    await patchRuntimeRouting('default', 'openai.gpt-5')
+    await patchRuntimeAssignment('keeper-a', 'openai.gpt-5', {
+      state: 'runtime_config_present',
+      source_revision: revision,
+      assignment: { state: 'missing' },
+    })
+
+    expect(fetchMock).toHaveBeenCalledTimes(4)
+    expect(ensureDevToken).not.toHaveBeenCalled()
+    for (const headers of seenHeaders) {
+      expect(headers['x-masc-csrf-token']).toBe('csrf-runtime-42')
+    }
   })
 })

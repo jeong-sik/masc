@@ -14,7 +14,6 @@
 import { html } from 'htm/preact'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { tCommon } from '../../lib/copy'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import {
@@ -22,6 +21,8 @@ import {
   apiGet,
   authSession,
   apiMutate,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
   disconnectKeeperOAuth,
   extractObserverTopics,
@@ -52,7 +53,6 @@ import {
 } from '../../api/schemas/gate-connectors'
 import { GateConnectorStatus } from './gate-connector-status'
 import { ConnectorBindForm, ConnectorBindingRows, bindRequestBody, canSubmitBind, connectorServersPath, emptyBindForm, serverChoicesOf, type BindForm } from './connector-bindings'
-import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   decodeToolMetricsSeriesPayload,
@@ -272,12 +272,9 @@ export function decodeToolsCatalogPayload(raw: unknown): {
 export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const win = timeWindow.value
   const session = authSession.value
-  const isSingleUser = session.kind === 'single_user_local'
-  const isMultiAccountSignedIn = session.kind === 'multi_account_signed_in'
-  const adminLocked = isAdminLockedForSession('admin', session)
-  const canAdminTools = isSingleUser && !adminLocked
-  const canBroadcastTools = isSingleUser && session.role !== 'player'
-  const sseInstanceId = isSingleUser ? observerSseInstanceId.value : null
+  const canReadMember = canAccessMemberWorkspace(session)
+  const canAdminTools = canAccessAdmin(session)
+  const sseInstanceId = canReadMember ? observerSseInstanceId.value : null
   const epoch = sessionEpoch.value
   const [section, setSection] = useState<ToolsSubSection>('catalog')
   const [search, setSearch] = useState('')
@@ -304,7 +301,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   // Connector bind form state
   const [bindTarget, setBindTarget] = useState<BindForm | null>(null)
   const serverPickerConnectorId = section === 'connectors'
-    && canBroadcastTools
+    && canAdminTools
     && bindTarget?.withTargets
     && bindTarget.targetKind === 'server'
     ? bindTarget.connectorId
@@ -386,11 +383,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   }, [canAdminTools])
 
   useEffect(() => {
-    if (!canBroadcastTools) setBindTarget(null)
-  }, [canBroadcastTools])
+    if (!canAdminTools) setBindTarget(null)
+  }, [canAdminTools])
 
   useEffect(() => {
-    if (serverPickerConnectorId === null || !isEpochCurrent(epoch) || !hasBroadcastToolsAccess()) return
+    if (serverPickerConnectorId === null || !isEpochCurrent(epoch) || !canAccessAdmin(authSession.peek())) return
     void resourceCache.fetch(
       connectorServersKey(serverPickerConnectorId),
       fetchConnectorServers(serverPickerConnectorId),
@@ -410,7 +407,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const utcOffsetMin = localUtcOffsetMin()
 
   const loadSeriesSnapshot = (reason: 'mount' | 'sse' | 'manual' = 'mount') => {
-    if (authSession.peek().kind !== 'single_user_local') return Promise.resolve(null)
+    if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(null)
     return resourceCache.fetch<ToolMetricsSeriesPayload>(
       seriesKey,
       (signal) => apiGet<ToolMetricsSeriesPayload>(
@@ -423,17 +420,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
   const loadSubSection = (targetSection: ToolsSubSection, reason: 'mount' | 'sse' | 'manual' = 'mount') => {
     const cur = authSession.peek()
-    const singleLocal = cur.kind === 'single_user_local'
-    const multiSignedIn = cur.kind === 'multi_account_signed_in'
+    if (!canAccessMemberWorkspace(cur)) return Promise.resolve(null)
     if (targetSection === 'catalog') {
-      if (!singleLocal && !multiSignedIn) return Promise.resolve(null)
       return resourceCache.fetch<unknown>(
         'runtime:dashboard-tools',
         (signal) => apiGet<unknown>('/api/v1/dashboard/tools', { signal }),
         { ttlMs: 20_000, topics: ['tools', 'tool_metrics', 'skills', 'async_requests'], reason },
       )
     }
-    if (!singleLocal) return Promise.resolve(null)
     if (targetSection === 'skills') {
       return resourceCache.fetch<SkillsApiPayload>(
         'runtime:skills',
@@ -458,12 +452,12 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     return Promise.resolve(null)
   }
 
-  // Snapshot load for tool series across 24h | 7d | 30d (single_user only)
+  // Snapshot load for tool series across 24h | 7d | 30d
   useEffect(() => {
     setLiveSeries(null)
-    if (!isSingleUser) return
+    if (!canReadMember) return
     void loadSeriesSnapshot('mount')
-  }, [win, epoch, isSingleUser])
+  }, [win, epoch, canReadMember])
 
   // Live SSE for 24h tool series once observer x-masc-sse-instance-id is populated (strict 2+1 SSE)
   useEffect(() => {
@@ -556,7 +550,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     if (section !== 'oauth') {
       void loadSubSection(section, 'mount')
     } else if (section === 'oauth') {
-      if (!isSingleUser) return
+      if (!canReadMember) return
       let cancelled = false
       void (async () => {
         let targetKeeper = selectedOAuthTarget.current?.keeper ?? ''
@@ -572,8 +566,8 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
             }
           }
 
-          // Primary canonical roster endpoint: GET /api/v1/gate/keepers (CanBroadcast)
-          if (canBroadcastTools) {
+          // Primary canonical roster endpoint: GET /api/v1/gate/keepers
+          if (canReadMember) {
             const gateRes = await apiGet<{ readonly keepers?: readonly { readonly name?: string }[] }>('/api/v1/gate/keepers')
             if (cancelled) return
             if (gateRes.ok && Array.isArray(gateRes.value.keepers)) {
@@ -606,10 +600,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       }
     }
     return undefined
-  }, [section, epoch, isSingleUser, isMultiAccountSignedIn, canBroadcastTools])
+  }, [section, epoch, canReadMember])
 
   const loadKeeperOAuth = async (keeperName: string) => {
-    if (authSession.peek().kind !== 'single_user_local') return
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     const target = selectedOAuthTarget.current
     if (!target?.keeper || target.keeper !== keeperName.trim() || !isCurrentOAuthTarget(target)) return
     oauthRead.current?.abort()
@@ -634,14 +628,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     }
   }
 
-  const activeSeries = !isSingleUser
+  const activeSeries = !canReadMember
     ? null
     : (win === '24h' && sseInstanceId && liveSeries)
       ? liveSeries
       : (seriesObs.kind === 'value' ? seriesObs.data : null)
-  const live = isSingleUser && win === '24h' && sseInstanceId !== null && streamLive
-  const snapshotError = isSingleUser && !activeSeries ? snapshotUnavailableReason(seriesObs) : null
-  const seriesSource = !isSingleUser ? tCommon('hostMetricsUnbridged')
+  const live = canReadMember && win === '24h' && sseInstanceId !== null && streamLive
+  const snapshotError = canReadMember && !activeSeries ? snapshotUnavailableReason(seriesObs) : null
+  const seriesSource = !canReadMember ? '○ MEMBER ONLY'
     : live ? '● LIVE SSE (tool-metrics)'
     : snapshotError ? '○ UNAVAILABLE'
     : seriesObs.kind === 'loading' && !activeSeries ? '◐ LOADING'
@@ -754,15 +748,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     s ? `${s.identity.source_id}:${s.identity.package_id}:${s.identity.name}` : ''
   selectedSkillKeyRef.current = skillKey(selectedSkill)
 
-  const hasAdminToolsAccess = (): boolean => {
-    const cur = authSession.peek()
-    return cur.kind === 'single_user_local' && !isAdminLockedForSession('admin', cur)
-  }
-
-  const hasBroadcastToolsAccess = (): boolean => {
-    const cur = authSession.peek()
-    return cur.kind === 'single_user_local' && cur.role !== 'player'
-  }
+  const hasAdminToolsAccess = (): boolean => canAccessAdmin(authSession.peek())
 
   const handleOpenSkill = async (skill: SkillSummaryItem) => {
     if (!hasAdminToolsAccess()) return
@@ -856,10 +842,10 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     }
   }
 
-  // Gate connector bind / unbind
+  // Gate connector bind / unbind (D4: Admin-only host-affecting mutations)
   const handleConnectorBind = async (ev: Event) => {
     ev.preventDefault()
-    if (!hasBroadcastToolsAccess() || !bindTarget || !canSubmitBind(bindTarget)) return
+    if (!hasAdminToolsAccess() || !bindTarget || !canSubmitBind(bindTarget)) return
     const startEpoch = currentSessionEpoch()
     const target = bindTarget
     const res = await apiMutate<unknown>(
@@ -888,7 +874,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     label: string,
     body: Record<string, string>,
   ) => {
-    if (!hasBroadcastToolsAccess()) return
+    if (!hasAdminToolsAccess()) return
     const startEpoch = currentSessionEpoch()
     const res = await apiMutate<unknown>(
       'POST',
@@ -1041,7 +1027,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         series=${TOOL_SERIES_SPECS}
         height=${185}
         syncCrosshair=${true}
-        emptyLabel=${!isSingleUser ? '도구 호출 시계열은 호스트 운영자 세션에서 제공됩니다.'
+        emptyLabel=${!canReadMember ? '워크스페이스 구성원(Admin/Worker)만 도구 호출 시계열을 조회할 수 있습니다.'
           : snapshotError ? `도구 호출 시계열 조회 실패: ${snapshotError}`
           : seriesObs.kind === 'loading' ? '도구 호출 시계열 불러오는 중…'
           : '도구 호출 시계열 데이터 없음'}
@@ -1113,13 +1099,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         </div>
       `}
 
-      ${section !== 'catalog' && !isSingleUser && html`
+      ${section !== 'catalog' && !canReadMember && html`
         <div class="wka-card" data-testid="tools-section-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          선택한 플러그인 탭(Skills · Gate 커넥터 · Keeper OAuth · MCP 클라이언트)은 호스트 운영자 세션에서만 제공됩니다.
+          워크스페이스 구성원(Admin/Worker)만 플러그인 탭(Skills · Gate 커넥터 · Keeper OAuth · MCP 클라이언트)을 조회할 수 있습니다.
         </div>
       `}
 
-      ${section === 'skills' && isSingleUser && html`
+      ${section === 'skills' && canReadMember && html`
         <div
           ref=${skillsSplitRef}
           class="rt-skills-split"
@@ -1209,9 +1195,9 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         </div>
       `}
 
-      ${section === 'connectors' && isSingleUser && html`
+      ${section === 'connectors' && canReadMember && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
-          ${canBroadcastTools && bindTarget && html`
+          ${canAdminTools && bindTarget && html`
             <${ConnectorBindForm}
               form=${bindTarget}
               servers=${serverChoicesOf(resourceCache.observe<GateConnectorNames>(connectorServersKey(bindTarget.connectorId)).value)}
@@ -1240,11 +1226,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                       <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
                         <${ConnectorBindingRows}
                           row=${c}
-                          canUnbind=${canBroadcastTools}
+                          canUnbind=${canAdminTools}
                           onUnbind=${(label: string, body: Record<string, string>) => void handleConnectorUnbind(c.connector_id, label, body)}
                         />
                       </div>
-                      ${canBroadcastTools && html`
+                      ${canAdminTools && html`
                         <button
                           type="button"
                           class="btn-ghost"
@@ -1261,7 +1247,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         </div>
       `}
 
-      ${section === 'oauth' && isSingleUser && html`
+      ${section === 'oauth' && canReadMember && html`
         <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
           ${!canAdminTools && html`
             <div class="dtable-absent" data-testid="tools-oauth-admin-locked" role="status">
@@ -1463,7 +1449,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         </div>
       `}
 
-      ${section === 'clients' && isSingleUser && html`
+      ${section === 'clients' && canReadMember && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}>
           ${clientsObs.kind === 'failed' && html`
             <div class="ap-error" role="alert">MCP 클라이언트 조회 실패: ${clientsObs.error.message}</div>

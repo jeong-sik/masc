@@ -20,6 +20,8 @@ import {
   apiGet,
   apiMutate,
   authSession,
+  canAccessAdmin,
+  canAccessMemberWorkspace,
   cancelSetupLogin,
   currentSessionEpoch,
   extractObserverTopics,
@@ -30,6 +32,7 @@ import {
   resourceCache,
   sendSetupLoginInput,
   sessionEpoch,
+  setupLoginBasePath,
   streamSetupAccountLogin,
   subscribeObserverFrames,
   subscribeObserverReconnect,
@@ -37,6 +40,7 @@ import {
   timeWindow,
   timeWindowProviderDays,
   type Observed,
+  type SetupLoginScope,
 } from '../../core'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { isUtilizationSpent } from '../../lib/quota-window'
@@ -44,7 +48,6 @@ import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-gener
 import { saveRuntimeSetupCredential } from '../../api/dashboard-runtime'
 import { checkDeadlineMs, checkPath, readChecked, type Checked } from '../../accounts/check'
 import { addPath, keyAddRefusalNeedsRefresh, readKeyAddAnswer, type Sent } from '../../accounts/key-add'
-import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   PopoverMenu,
@@ -183,6 +186,7 @@ export function buildUsageHistoryChartData(
 }
 
 interface LoginReceiptState {
+  readonly scope: SetupLoginScope
   readonly loginId: string
   readonly integrationId: string
   readonly status: string
@@ -198,6 +202,7 @@ interface LoginReceiptState {
 }
 
 interface CredentialFormState {
+  readonly scope: SetupLoginScope
   readonly providerId: string
   readonly secret: string
   readonly mode: 'api_key' | 'oauth'
@@ -321,17 +326,17 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const providerDays = timeWindowProviderDays(win)
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const isMultiAccountSignedIn = session.kind === 'multi_account_signed_in'
-  const isSingleUserLocal = session.kind === 'single_user_local'
-  const adminLocked = isAdminLockedForSession('admin', session)
-  const canManageProviders = isMultiAccountSignedIn || (isSingleUserLocal && !adminLocked)
+  const canManagePersonal = canAccessMemberWorkspace(session)
+  const canManageHost = canAccessAdmin(session)
+  const adminLocked = !canManageHost
+  const canManageProviders = canManagePersonal
 
   const resolvedObs = resourceCache.observe<RuntimeResolvedPayload>('runtime:resolved').value
   const historyKey = `runtime:provider-usage-history:${providerDays}`
   const historyObs = resourceCache.observe<ProviderUsageHistoryResponse>(historyKey).value
   const runtimeMetricsObs = resourceCache.observe<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
-  const inventoryKey = isMultiAccountSignedIn ? PROVIDER_ACCOUNTS_KEY : SETUP_INVENTORY_KEY
-  const inventoryObs = resourceCache.observe<SetupInventoryPayload | MultiAccountProviderAccountsResponse>(inventoryKey).value
+  const personalAccountsObs = resourceCache.observe<MultiAccountProviderAccountsResponse>(PROVIDER_ACCOUNTS_KEY).value
+  const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
   const personIntegObs = resourceCache.observe<MultiAccountIntegrationsResponse>('runtime:auth-integrations').value
 
   const [unusableExpanded, setUnusableExpanded] = useState(false)
@@ -386,9 +391,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
   const loadAll = (reason: 'mount' | 'sse' | 'manual' = 'mount') => {
     const curSession = authSession.peek()
-    const multiSignedIn = curSession.kind === 'multi_account_signed_in'
-    const singleLocal = curSession.kind === 'single_user_local'
-    if (!multiSignedIn && !singleLocal) {
+    if (!canAccessMemberWorkspace(curSession)) {
       rawConfigAbortRef.current?.abort()
       return Promise.resolve()
     }
@@ -403,31 +406,23 @@ export function QuotasTab(props: WorkspaceViewProps) {
           reason,
         },
       ),
+      resourceCache.fetch<ProviderUsageHistoryResponse>(
+        historyKey,
+        (signal) => loadProviderUsageHistory(providerDays, signal),
+        { ttlMs: 30_000, topics: ['provider_usage'], reason },
+      ),
+      loadProviderAccounts(reason),
+      resourceCache.fetch<MultiAccountIntegrationsResponse>(
+        'runtime:auth-integrations',
+        (signal) => apiGet<MultiAccountIntegrationsResponse>('/api/v1/auth/integrations', {
+          signal,
+          decode: decodeMultiAccountIntegrations,
+        }),
+        { ttlMs: 30_000, topics: ['provider_accounts', 'config'], reason },
+      ),
     ]
-    if (singleLocal) {
-      jobs.push(
-        resourceCache.fetch<ProviderUsageHistoryResponse>(
-          historyKey,
-          (signal) => loadProviderUsageHistory(providerDays, signal),
-          { ttlMs: 30_000, topics: ['provider_usage'], reason },
-        ),
-      )
-    }
 
-    if (multiSignedIn) {
-      rawConfigAbortRef.current?.abort()
-      jobs.push(
-        loadProviderAccounts(reason),
-        resourceCache.fetch<MultiAccountIntegrationsResponse>(
-          'runtime:auth-integrations',
-          (signal) => apiGet<MultiAccountIntegrationsResponse>('/api/v1/auth/integrations', {
-            signal,
-            decode: decodeMultiAccountIntegrations,
-          }),
-          { ttlMs: 30_000, topics: ['provider_accounts', 'config'], reason },
-        ),
-      )
-    } else if (singleLocal && !isAdminLockedForSession('admin', curSession)) {
+    if (canAccessAdmin(curSession)) {
       jobs.push(
         loadSetupInventory(reason),
         resourceCache.fetch<RuntimeMetrics24hSnapshot>(
@@ -458,13 +453,13 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
   useEffect(() => {
     void loadAll('mount')
-  }, [providerDays, session.kind, epoch, adminLocked])
+  }, [providerDays, session.kind, epoch, canManagePersonal, canManageHost])
 
   useEffect(() => {
     if (sourceGeneration === observedSourceGeneration.current) return
     observedSourceGeneration.current = sourceGeneration
-    if (isSingleUserLocal && !adminLocked) reloadSourceRevision()
-  }, [sourceGeneration, isSingleUserLocal, adminLocked])
+    if (canManageHost) reloadSourceRevision()
+  }, [sourceGeneration, canManageHost])
 
   useEffect(() => {
     const watchedTopics = new Set([
@@ -539,11 +534,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
   const accountEmails = useMemo(
     () => new Map<string, SetupAccountEmail>(
-      inventoryObs.kind === 'value' && 'account_emails' in inventoryObs.data && Array.isArray(inventoryObs.data.account_emails)
-        ? inventoryObs.data.account_emails.map((row) => [row.integration_id, row] as const)
+      hostInventoryObs.kind === 'value' && Array.isArray(hostInventoryObs.data.account_emails)
+        ? hostInventoryObs.data.account_emails.map((row) => [row.integration_id, row] as const)
         : [],
     ),
-    [inventoryObs],
+    [hostInventoryObs],
   )
 
   const metrics24hData: RuntimeMetrics24hSnapshot | null =
@@ -594,21 +589,21 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const hasActiveScopeControl = hasFlatScopeControl || scopeSort !== 'default'
 
   const integrations: readonly SetupIntegration[] = useMemo(
-    () => (inventoryObs.kind === 'value' && 'integrations' in inventoryObs.data && Array.isArray(inventoryObs.data.integrations)
-      ? inventoryObs.data.integrations
+    () => (hostInventoryObs.kind === 'value' && Array.isArray(hostInventoryObs.data.integrations)
+      ? hostInventoryObs.data.integrations
       : []),
-    [inventoryObs],
+    [hostInventoryObs],
   )
 
   const multiAccounts: readonly MultiAccountProviderAccount[] = useMemo(
-    () => (inventoryObs.kind === 'value'
-      ? ('provider_accounts' in inventoryObs.data && Array.isArray(inventoryObs.data.provider_accounts)
-          ? inventoryObs.data.provider_accounts
-          : 'accounts' in inventoryObs.data && Array.isArray(inventoryObs.data.accounts)
-            ? inventoryObs.data.accounts
+    () => (personalAccountsObs.kind === 'value'
+      ? (Array.isArray(personalAccountsObs.data.provider_accounts)
+          ? personalAccountsObs.data.provider_accounts
+          : Array.isArray(personalAccountsObs.data.accounts)
+            ? personalAccountsObs.data.accounts
             : [])
       : []),
-    [inventoryObs],
+    [personalAccountsObs],
   )
 
   const historyState = useMemo(():
@@ -650,7 +645,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }, [personIntegrations, multiAccounts])
   const personKeyRows = useMemo(() => keyConnectableRows(personConnect), [personConnect])
   const inventoryOpen = inventoryToggled
-    ?? (isMultiAccountSignedIn && inventoryObs.kind === 'value' && multiAccounts.length === 0)
+    ?? (canManagePersonal && !canManageHost && personalAccountsObs.kind === 'value' && multiAccounts.length === 0)
 
   const providerDisplayNames = useMemo(() => {
     const names = new Map<string, string>()
@@ -726,23 +721,22 @@ export function QuotasTab(props: WorkspaceViewProps) {
     return rt?.model ?? ''
   }
 
-  const canManageProvidersSession = (cur: typeof session): boolean =>
-    cur.kind === 'multi_account_signed_in'
-    || (cur.kind === 'single_user_local' && !isAdminLockedForSession('admin', cur))
+  const canManageScopeSession = (cur: typeof session, scope: SetupLoginScope): boolean =>
+    scope === 'host' ? canAccessAdmin(cur) : canAccessMemberWorkspace(cur)
 
   const handleSaveCredential = async (ev: Event) => {
     ev.preventDefault()
     const curSession = authSession.peek()
-    const multiSignedIn = curSession.kind === 'multi_account_signed_in'
-    if (!canManageProvidersSession(curSession)) return
     if (!credForm || !credForm.providerId.trim() || !credForm.secret.trim()) return
+    const targetScope = credForm.scope
+    if (!canManageScopeSession(curSession, targetScope)) return
     const startEpoch = currentSessionEpoch()
     const providerId = credForm.providerId.trim()
     const secret = credForm.secret.trim()
     setActionBusy('save-cred')
     setActionBanner(null)
 
-    if (multiSignedIn) {
+    if (targetScope === 'personal') {
       const result = await apiMutate<unknown>('POST', addPath, {
         integration_id: providerId,
         key: secret,
@@ -791,7 +785,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       return
     }
 
-    // Single-user CAS precondition: require real source_revision from /api/v1/runtime/config/raw (never 'latest')
+    // Host CAS precondition: require real source_revision from /api/v1/runtime/config/raw (never 'latest')
     const generation = runtimeTomlSourceGeneration.peek()
     let rev = sourceRevision?.generation === generation ? sourceRevision.revision : ''
     if (!rev) {
@@ -863,12 +857,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
     setCopiedDeviceCode(false)
     setSourceRevision(null)
     setActionBusy(null)
-  }, [epoch, session.kind, canManageProviders, cancelLoginReceiptRead])
+  }, [epoch, session.kind, canManageProviders, canManageHost, cancelLoginReceiptRead])
 
-  const handleStartOAuthLogin = async (integrationId: string) => {
+  const handleStartOAuthLogin = async (integrationId: string, scope: SetupLoginScope = 'personal') => {
     const curSession = authSession.peek()
-    const multiSignedIn = curSession.kind === 'multi_account_signed_in'
-    if (!canManageProvidersSession(curSession)) return
+    if (!canManageScopeSession(curSession, scope)) return
 
     const startEpoch = currentSessionEpoch()
     loginAbortRef.current?.abort('superseded')
@@ -885,6 +878,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       mountedRef.current && isEpochCurrent(startEpoch) && !ctrl.signal.aborted && loginAbortRef.current === ctrl
 
     setLoginReceipt({
+      scope,
       loginId: '',
       integrationId,
       status: 'starting',
@@ -900,12 +894,14 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
     await streamSetupAccountLogin({
       integrationId,
+      scope,
       signal: ctrl.signal,
       callbacks: {
         onStarted: (receipt) => {
           if (!isStreamActive()) return
           setLoginReceipt((cur) => ({
-            ...(cur ?? { loginId: receipt.loginId, integrationId }),
+            ...(cur ?? { scope, loginId: receipt.loginId, integrationId }),
+            scope,
             loginId: receipt.loginId || cur?.loginId || '',
             integrationId: receipt.integrationId || integrationId,
             status: receipt.status,
@@ -950,7 +946,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
           if (!isStreamActive()) return
           cancelLoginReceiptRead()
           setLoginReceipt((cur) => ({
-            ...(cur ?? { loginId: receipt.loginId, integrationId }),
+            ...(cur ?? { scope, loginId: receipt.loginId, integrationId }),
+            scope,
             loginId: receipt.loginId || cur?.loginId || '',
             integrationId: receipt.integrationId || integrationId,
             status: 'complete',
@@ -963,8 +960,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           pushShellToast(`${integrationId} CLI OAuth 로그인이 완료되었습니다.`, 'success')
           void loadAll('manual')
           const ref = receipt.accountRef
-          // POST /api/v1/setup/accounts/verify is only mounted in multi_account mode (server_login_http.mli:79)
-          if (multiSignedIn && ref && resolveModelForIntegration(integrationId)) {
+          if (scope === 'personal' && ref && resolveModelForIntegration(integrationId)) {
             void handleVerifyAccount(integrationId, ref)
           }
         },
@@ -998,12 +994,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
   const handleSubmitLoginInput = async (ev: Event) => {
     ev.preventDefault()
-    if (!canManageProvidersSession(authSession.peek())) return
     if (!loginReceipt?.loginId || !loginInputText.trim()) return
+    if (!canManageScopeSession(authSession.peek(), loginReceipt.scope)) return
     const startEpoch = currentSessionEpoch()
     const text = loginInputText.trim()
     setActionBusy('login-input')
-    const res = await sendSetupLoginInput(loginReceipt.loginId, { kind: 'text', text })
+    const res = await sendSetupLoginInput(loginReceipt.loginId, { kind: 'text', text }, loginReceipt.scope)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setActionBusy(null)
     if (!res.ok) {
@@ -1015,11 +1011,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }
 
   const handleSendLoginEnterKey = async () => {
-    if (!canManageProvidersSession(authSession.peek())) return
     if (!loginReceipt?.loginId) return
+    if (!canManageScopeSession(authSession.peek(), loginReceipt.scope)) return
     const startEpoch = currentSessionEpoch()
     setActionBusy('login-input')
-    const res = await sendSetupLoginInput(loginReceipt.loginId, { kind: 'key', key: 'enter' })
+    const res = await sendSetupLoginInput(loginReceipt.loginId, { kind: 'key', key: 'enter' }, loginReceipt.scope)
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     setActionBusy(null)
     if (!res.ok) {
@@ -1030,11 +1026,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }
 
   const handleCancelSetupLogin = async () => {
-    if (!canManageProvidersSession(authSession.peek())) return
+    const scope = loginReceipt?.scope ?? 'personal'
+    if (!canManageScopeSession(authSession.peek(), scope)) return
     const startEpoch = currentSessionEpoch()
     const owner = loginAbortRef.current
     if (loginReceipt?.loginId) {
-      await cancelSetupLogin(loginReceipt.loginId)
+      await cancelSetupLogin(loginReceipt.loginId, scope)
     }
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || loginAbortRef.current !== owner) return
     owner?.abort('cancelled')
@@ -1043,15 +1040,16 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }
 
   const handleRefreshLoginReceipt = async () => {
-    if (!canManageProvidersSession(authSession.peek())) return
-    const loginId = loginReceipt?.loginId?.trim()
+    if (!loginReceipt) return
+    if (!canManageScopeSession(authSession.peek(), loginReceipt.scope)) return
+    const loginId = loginReceipt.loginId.trim()
     if (!loginId) return
     const startEpoch = currentSessionEpoch()
     cancelLoginReceiptRead()
     const read = new AbortController()
     loginReceiptReadRef.current = read
     const res = await apiGet<Record<string, unknown>>(
-      `/api/v1/setup/accounts/login/${encodeURIComponent(loginId)}`,
+      `${setupLoginBasePath(loginReceipt.scope)}/${encodeURIComponent(loginId)}`,
       { signal: read.signal },
     )
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || loginReceiptReadRef.current !== read) return
@@ -1073,13 +1071,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }
 
   const handleVerifyAccount = async (providerId: string, providerAccountId?: string) => {
-    if (authSession.peek().kind !== 'multi_account_signed_in') {
-      setActionBanner({
-        kind: 'err',
-        text: '계정 검증(/api/v1/setup/accounts/verify)은 multi_account 모드에서만 지원됩니다.',
-      })
-      return
-    }
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     const acctId = (providerAccountId ?? '').trim()
     const model = resolveModelForIntegration(providerId)
     if (!acctId || !model) {
@@ -1144,7 +1136,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }
 
   const handleRemoveKey = async (id: string) => {
-    if (authSession.peek().kind !== 'multi_account_signed_in') return
+    if (!canAccessMemberWorkspace(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     setActionBusy(`remove:${id}`)
     setActionBanner(null)
@@ -1601,7 +1593,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
               <button
                 type="button"
                 class="btn-ghost"
-                onClick=${() => setCredForm({ providerId: pid, secret: '', mode: 'api_key' })}
+                onClick=${() => setCredForm({ scope: canManageHost ? 'host' : 'personal', providerId: pid, secret: '', mode: 'api_key' })}
               >
                 Re-auth
               </button>
@@ -1722,9 +1714,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
               type="button"
               class="btn-primary"
               onClick=${() => setCredForm({
-                providerId: isMultiAccountSignedIn
-                  ? (personKeyRows[0]?.integrationId ?? '')
-                  : (integrations[0]?.id ?? 'openai'),
+                scope: canManageHost ? 'host' : 'personal',
+                providerId: canManageHost
+                  ? (integrations[0]?.id ?? 'openai')
+                  : (personKeyRows[0]?.integrationId ?? ''),
                 secret: '',
                 mode: 'api_key',
               })}
@@ -1851,13 +1844,45 @@ export function QuotasTab(props: WorkspaceViewProps) {
       ${canManageProviders && credForm && html`
         <form class="wka-card" onSubmit=${handleSaveCredential} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--line-2)' }}>
           <div class="wka-h">
-            <h3>제공자 API 키 등록 / 갱신 (${isMultiAccountSignedIn ? '개인 계정' : '워크스페이스'})</h3>
-            <button type="button" class="btn-ghost" onClick=${() => setCredForm(null)}>닫기</button>
+            <h3>제공자 API 키 등록 / 갱신 (${credForm.scope === 'personal' ? '개인 계정' : '워크스페이스 / 호스트'})</h3>
+            <div style=${{ display: 'flex', gap: 'var(--sp-2)', alignItems: 'center' }}>
+              ${canManageHost && html`
+                <div class="ap-viewseg" role="group" aria-label="자격 증명 저장 범위" data-testid="cred-form-scope-switcher">
+                  <button
+                    type="button"
+                    class=${`ap-viewbtn ${credForm.scope === 'host' ? 'on' : ''}`}
+                    aria-pressed=${credForm.scope === 'host'}
+                    onClick=${() => setCredForm((prev) => (prev ? {
+                      ...prev,
+                      scope: 'host',
+                      providerId: prev.providerId || (integrations[0]?.id ?? 'openai'),
+                    } : prev))}
+                  >
+                    호스트 / 워크스페이스
+                  </button>
+                  <button
+                    type="button"
+                    class=${`ap-viewbtn ${credForm.scope === 'personal' ? 'on' : ''}`}
+                    aria-pressed=${credForm.scope === 'personal'}
+                    onClick=${() => setCredForm((prev) => (prev ? {
+                      ...prev,
+                      scope: 'personal',
+                      providerId: personKeyRows.some((r) => r.integrationId === prev.providerId)
+                        ? prev.providerId
+                        : (personKeyRows[0]?.integrationId ?? ''),
+                    } : prev))}
+                  >
+                    내 개인 계정
+                  </button>
+                </div>
+              `}
+              <button type="button" class="btn-ghost" onClick=${() => setCredForm(null)}>닫기</button>
+            </div>
           </div>
           <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--sp-2)' }}>
             <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
               <span>제공자</span>
-              ${isMultiAccountSignedIn
+              ${credForm.scope === 'personal'
                 ? html`
                     <select
                       aria-label="API 키로 연결할 제공자"
@@ -1909,7 +1934,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
             <button
               type="button"
               class="btn-ghost"
-              onClick=${() => void handleStartOAuthLogin(credForm.providerId)}
+              onClick=${() => void handleStartOAuthLogin(credForm.providerId, credForm.scope)}
               disabled=${actionBusy !== null}
             >
               CLI OAuth 로그인 시작
@@ -2032,7 +2057,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
             ${loginReceipt.loginId && html`
               <${RefreshButton} label="영수증 상태 새로고침" onRefresh=${handleRefreshLoginReceipt} />
             `}
-            ${isMultiAccountSignedIn && loginReceipt.accountRef && html`
+            ${loginReceipt.scope === 'personal' && loginReceipt.accountRef && html`
               <button
                 type="button"
                 class="btn-primary"
@@ -2229,7 +2254,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
             `}
       </section>
 
-      ${isSingleUserLocal && !adminLocked && html`
+      ${canManageHost && html`
         <section class="wka-card" data-testid="quota-runtime-metrics" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>최근 24시간 · 런타임별 호출, 토큰, 관측 비용</h4>
           ${calls24h === null
@@ -2523,7 +2548,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                               type="button"
                               class="btn-primary"
                               style=${{ padding: 'var(--sp-0) var(--sp-2)', fontSize: 'var(--fs-11)' }}
-                              onClick=${() => setCredForm({ providerId: group.provider, secret: '', mode: 'api_key' })}
+                              onClick=${() => setCredForm({ scope: canManageHost ? 'host' : 'personal', providerId: group.provider, secret: '', mode: 'api_key' })}
                             >
                               API 키 등록
                             </button>
@@ -2543,18 +2568,18 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
       <!-- Provider Usage History UPlotChart (Strictly days=1|7|14 & HTTP 200 unavailable honesty) -->
       <section aria-label="제공자 사용량 이력">
-        ${!isSingleUserLocal && html`
+        ${!canManagePersonal && html`
           <div class="wka-card dtable-absent" data-testid="provider-usage-mode-notice" role="status">
-            제공자 사용량 이력 시계열은 호스트 운영자 세션에서 제공됩니다.
+            워크스페이스 구성원(Admin/Worker)만 제공자 사용량 이력을 조회할 수 있습니다.
           </div>
         `}
-        ${isSingleUserLocal && historyState.kind === 'loading' && html`
+        ${canManagePersonal && historyState.kind === 'loading' && html`
           <div class="wka-card dtable-absent">사용량 이력 불러오는 중… (${providerDays}d)</div>
         `}
-        ${isSingleUserLocal && historyState.kind === 'failed' && html`
+        ${canManagePersonal && historyState.kind === 'failed' && html`
           <div class="ap-error" role="alert">사용량 이력 조회 실패: ${historyState.message}</div>
         `}
-        ${isSingleUserLocal && historyState.kind === 'unavailable' && html`
+        ${canManagePersonal && historyState.kind === 'unavailable' && html`
           <div
             class="wka-card"
             data-testid="provider-usage-unavailable"
@@ -2569,7 +2594,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
             </div>
           </div>
         `}
-        ${isSingleUserLocal && historyState.kind === 'ready' && html`
+        ${canManagePersonal && historyState.kind === 'ready' && html`
           <${UPlotChart}
             id="runtime-quotas-history"
             title=${`제공자 사용량 이력 & 일시 중지 추이 (${historyState.days}일 · ${historyState.pointsCount}포인트)`}
@@ -2587,7 +2612,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
         `}
       </section>
 
-      <!-- Provider Credentials & OAuth Inventory (default-collapsed via .ap-disclosure) -->
+      <!-- Dual Personal + Host Provider Credentials & OAuth Inventory (default-collapsed via .ap-disclosure) -->
       <section class="ap-disclosure" data-testid="provider-inventory-disclosure" aria-label="제공자 자격 증명 목록">
         <button
           type="button"
@@ -2597,130 +2622,140 @@ export function QuotasTab(props: WorkspaceViewProps) {
           onClick=${() => setInventoryToggled(!inventoryOpen)}
         >
           <span>
-            ${isMultiAccountSignedIn
-              ? `내 제공자 계정 (${multiAccounts.length}개 계정 · 연결할 수 있는 구독 ${personConnect.length}개)`
-              : `제공자 연동 & 자격 증명 (${integrations.length}개 제공자 · 활성 ${enabledIntegrationsCount})`}
+            ${canManageHost
+              ? `제공자 연동 & 자격 증명 (호스트 ${integrations.length}개 · 활성 ${enabledIntegrationsCount} · 내 계정 ${multiAccounts.length}개)`
+              : `내 제공자 계정 (${multiAccounts.length}개 계정 · 연결할 수 있는 구독 ${personConnect.length}개)`}
           </span>
           <span aria-hidden="true">${inventoryOpen ? '▾' : '▸'}</span>
         </button>
 
         ${inventoryOpen && html`
           <div class="ap-disclosure-body" data-testid="provider-inventory-body">
-            ${inventoryObs.kind === 'failed' && html`
-              <div class="ap-error" role="alert">제공자 자격 증명 조회 실패: ${inventoryObs.error.message}</div>
-            `}
-            ${isMultiAccountSignedIn && personIntegObs.kind === 'failed' && html`
-              <div class="ap-error" role="alert">제공자 연동 목록 조회 실패: ${personIntegObs.error.message}</div>
-            `}
-            ${isMultiAccountSignedIn && html`
-              <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                <label style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>검증용 모델 (선택 시 우선 적용):</label>
-                <input
-                  type="text"
-                  aria-label="검증할 모델 ID"
-                  placeholder="예: gpt-5-codex (비우면 통합 기본 모델)"
-                  value=${verifyModelInput}
-                  onInput=${(e: Event) => setVerifyModelInput((e.target as HTMLInputElement).value)}
-                  class="mono"
-                  style=${{ flex: '1 1 200px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
-                />
-              </div>
-            `}
-
-            ${isMultiAccountSignedIn && personIntegObs.kind === 'value' && html`
-              <${PersonConnectList}
-                rows=${personConnect}
-                busy=${actionBusy !== null}
-                onLogin=${(id: string) => void handleStartOAuthLogin(id)}
-                onKey=${(id: string) => setCredForm({ providerId: id, secret: '', mode: 'api_key' })}
-              />
-            `}
-            ${isMultiAccountSignedIn
-              ? (multiAccounts.length === 0
-                ? (inventoryObs.kind === 'failed'
-                  ? null
-                  : html`<div class="dtable-absent">${inventoryObs.kind === 'loading'
-                    ? '불러오는 중…'
-                    : personIntegObs.kind === 'value'
-                      ? '연결된 개인 제공자 계정이 없어요. 위 목록에서 구독을 연결해요.'
-                      : '연결된 개인 제공자 계정이 없어요.'}</div>`)
-                : html`
-                    <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-                      ${multiAccounts.map((acc, i) => {
-                        const pid = acc.integration_id ?? acc.provider ?? acc.provider_account_id ?? acc.id ?? `acct-${i}`
-                        const ref = acc.provider_account_id ?? acc.account_ref ?? acc.id ?? pid
-                        const statusLabel = acc.removal
-                          ? `removal:${acc.removal}`
-                          : acc.replacement
-                            ? `replacement:${acc.replacement}`
-                            : acc.key
-                              ? `${acc.kind ?? 'key'} (${acc.key})`
-                              : (acc.status ?? (acc.kind === 'login' ? 'login' : acc.verified ? 'verified' : 'active'))
-                        return html`
-                          <div key=${ref} style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', flexWrap: 'wrap' }}>
-                            <div>
-                              <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${acc.display_name ?? acc.label ?? pid}</div>
-                              <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                                ${ref} · ${statusLabel}
-                              </div>
-                            </div>
-                            <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-                              <button type="button" class="btn-ghost" onClick=${() => void handleVerifyAccount(pid, acc.provider_account_id ?? acc.account_ref)}>검증</button>
-                              <button type="button" class="btn-ghost" onClick=${() => void handleStartOAuthLogin(pid)}>Re-auth</button>
-                              ${acc.kind !== 'login' && html`
-                                <button type="button" class="btn-ghost" onClick=${() => void handleRemoveKey(ref)} style=${{ color: 'var(--err-fg)' }}>제거</button>
-                              `}
-                            </div>
-                          </div>
-                        `
-                      })}
+            ${!canManagePersonal
+              ? html`<div class="dtable-absent">워크스페이스 구성원(Admin/Worker) 세션에서만 제공자 자격 증명을 관리할 수 있습니다.</div>`
+              : html`
+                  <!-- Personal Provider Accounts (Worker + Admin) -->
+                  <div data-testid="personal-provider-accounts-section" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                    <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>내 제공자 계정 (Personal)</h3>
+                    ${personalAccountsObs.kind === 'failed' && html`
+                      <div class="ap-error" role="alert">개인 제공자 계정 조회 실패: ${personalAccountsObs.error.message}</div>
+                    `}
+                    ${personIntegObs.kind === 'failed' && html`
+                      <div class="ap-error" role="alert">제공자 연동 목록 조회 실패: ${personIntegObs.error.message}</div>
+                    `}
+                    <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                      <label style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>검증용 모델 (선택 시 우선 적용):</label>
+                      <input
+                        type="text"
+                        aria-label="검증할 모델 ID"
+                        placeholder="예: gpt-5-codex (비우면 통합 기본 모델)"
+                        value=${verifyModelInput}
+                        onInput=${(e: Event) => setVerifyModelInput((e.target as HTMLInputElement).value)}
+                        class="mono"
+                        style=${{ flex: '1 1 200px', minWidth: 0, minHeight: 'var(--btn-h, 32px)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-12)' }}
+                      />
                     </div>
-                  `)
-              : isSingleUserLocal
-                ? adminLocked
-                  ? html`<div class="dtable-absent" data-testid="provider-inventory-admin-locked" role="status">워크스페이스 제공자 자격 증명 관리는 관리자 전용입니다.</div>`
-                  : (integrations.length === 0
-                  ? (inventoryObs.kind === 'failed'
-                    ? null
-                    : html`<div class="dtable-absent">${inventoryObs.kind === 'loading' ? '불러오는 중…' : '등록된 제공자 인벤토리가 없습니다.'}</div>`)
-                  : html`
-                      <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 'var(--sp-2)' }}>
-                        ${integrations.map((integ) => html`
-                          <div key=${integ.id} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
-                            <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)' }}>
-                              <div>
-                                <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${integ.display_name}</div>
-                                <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                                  ${integ.id} · ${integ.credential_kind ?? integ.protocol ?? '없음'}
-                                </div>
-                                ${accountLine(accountEmails.get(integ.id)) !== null && html`
-                                  <div data-testid="provider-account-line" class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-                                    ${accountLine(accountEmails.get(integ.id))}
+                    ${personIntegObs.kind === 'value' && html`
+                      <${PersonConnectList}
+                        rows=${personConnect}
+                        busy=${actionBusy !== null}
+                        onLogin=${(id: string) => void handleStartOAuthLogin(id, 'personal')}
+                        onKey=${(id: string) => setCredForm({ scope: 'personal', providerId: id, secret: '', mode: 'api_key' })}
+                      />
+                    `}
+                    ${multiAccounts.length === 0
+                      ? (personalAccountsObs.kind === 'failed'
+                        ? null
+                        : html`<div class="dtable-absent">${personalAccountsObs.kind === 'loading'
+                          ? '불러오는 중…'
+                          : personIntegObs.kind === 'value'
+                            ? '연결된 개인 제공자 계정이 없어요. 위 목록에서 구독을 연결해요.'
+                            : '연결된 개인 제공자 계정이 없어요.'}</div>`)
+                      : html`
+                          <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
+                            ${multiAccounts.map((acc, i) => {
+                              const pid = acc.integration_id ?? acc.provider ?? acc.provider_account_id ?? acc.id ?? `acct-${i}`
+                              const ref = acc.provider_account_id ?? acc.account_ref ?? acc.id ?? pid
+                              const statusLabel = acc.removal
+                                ? `removal:${acc.removal}`
+                                : acc.replacement
+                                  ? `replacement:${acc.replacement}`
+                                  : acc.key
+                                    ? `${acc.kind ?? 'key'} (${acc.key})`
+                                    : (acc.status ?? (acc.kind === 'login' ? 'login' : acc.verified ? 'verified' : 'active'))
+                              return html`
+                                <div key=${ref} style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', flexWrap: 'wrap' }}>
+                                  <div>
+                                    <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${acc.display_name ?? acc.label ?? pid}</div>
+                                    <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                                      ${ref} · ${statusLabel}
+                                    </div>
                                   </div>
-                                `}
-                              </div>
-                              <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: integ.enabled === false ? 'var(--fg-3)' : 'var(--ok-fg)' }}>
-                                ${integ.enabled === false ? '비활성' : '활성'}
-                              </span>
-                            </div>
-                            <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
-                              <button type="button" class="btn-ghost" onClick=${() => setCredForm({ providerId: integ.id, secret: '', mode: 'api_key' })}>
-                                API 키
-                              </button>
-                              <button type="button" class="btn-ghost" onClick=${() => void handleStartOAuthLogin(integ.id)}>
-                                CLI OAuth
-                              </button>
-                              ${!adminLocked && html`
-                                <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(`/settings?key=providers.${encodeURIComponent(integ.id)}`)}>
-                                  Open Config Key
-                                </button>
-                              `}
-                            </div>
+                                  <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+                                    <button type="button" class="btn-ghost" onClick=${() => void handleVerifyAccount(pid, acc.provider_account_id ?? acc.account_ref)}>검증</button>
+                                    <button type="button" class="btn-ghost" onClick=${() => void handleStartOAuthLogin(pid, 'personal')}>Re-auth</button>
+                                    ${acc.kind !== 'login' && html`
+                                      <button type="button" class="btn-ghost" onClick=${() => void handleRemoveKey(ref)} style=${{ color: 'var(--err-fg)' }}>제거</button>
+                                    `}
+                                  </div>
+                                </div>
+                              `
+                            })}
                           </div>
-                        `)}
-                      </div>
-                    `)
-                : html`<div class="dtable-absent">로그인된 세션에서만 제공자 자격 증명을 관리할 수 있습니다.</div>`}
+                        `}
+                  </div>
+
+                  <!-- Workspace / Host Provider Inventory (Admin-only) -->
+                  <div data-testid="host-provider-inventory-section" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-3)', marginTop: 'var(--sp-2)' }}>
+                    <h3 style=${{ margin: 0, fontSize: 'var(--fs-13)' }}>워크스페이스 / 호스트 제공자 인벤토리 (Admin)</h3>
+                    ${adminLocked
+                      ? html`<div class="dtable-absent" data-testid="provider-inventory-admin-locked" role="status">워크스페이스 제공자 자격 증명 관리는 관리자 전용입니다.</div>`
+                      : html`
+                          ${hostInventoryObs.kind === 'failed' && html`
+                            <div class="ap-error" role="alert">제공자 자격 증명 조회 실패: ${hostInventoryObs.error.message}</div>
+                          `}
+                          ${integrations.length === 0
+                            ? (hostInventoryObs.kind === 'failed'
+                              ? null
+                              : html`<div class="dtable-absent">${hostInventoryObs.kind === 'loading' ? '불러오는 중…' : '등록된 제공자 인벤토리가 없습니다.'}</div>`)
+                            : html`
+                                <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 'var(--sp-2)' }}>
+                                  ${integrations.map((integ) => html`
+                                    <div key=${integ.id} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', padding: 'var(--sp-2)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
+                                      <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)' }}>
+                                        <div>
+                                          <div style=${{ fontWeight: 600, fontSize: 'var(--fs-13)' }}>${integ.display_name}</div>
+                                          <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                                            ${integ.id} · ${integ.credential_kind ?? integ.protocol ?? '없음'}
+                                          </div>
+                                          ${accountLine(accountEmails.get(integ.id)) !== null && html`
+                                            <div data-testid="provider-account-line" class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+                                              ${accountLine(accountEmails.get(integ.id))}
+                                            </div>
+                                          `}
+                                        </div>
+                                        <span class="mono" style=${{ fontSize: 'var(--fs-11)', color: integ.enabled === false ? 'var(--fg-3)' : 'var(--ok-fg)' }}>
+                                          ${integ.enabled === false ? '비활성' : '활성'}
+                                        </span>
+                                      </div>
+                                      <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
+                                        <button type="button" class="btn-ghost" onClick=${() => setCredForm({ scope: 'host', providerId: integ.id, secret: '', mode: 'api_key' })}>
+                                          API 키
+                                        </button>
+                                        <button type="button" class="btn-ghost" data-testid=${`host-cli-oauth-${integ.id}`} onClick=${() => void handleStartOAuthLogin(integ.id, 'host')}>
+                                          CLI OAuth
+                                        </button>
+                                        <button type="button" class="btn-ghost" onClick=${() => props.onNavigate(`/settings?key=providers.${encodeURIComponent(integ.id)}`)}>
+                                          Open Config Key
+                                        </button>
+                                      </div>
+                                    </div>
+                                  `)}
+                                </div>
+                              `}
+                        `}
+                  </div>
+                `}
           </div>
         `}
       </section>

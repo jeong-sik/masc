@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AttachmentRef } from '../../api/attachments'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { BoardTab } from './board-tab'
 import { decodeBoardComment, decodeBoardPost } from './types'
 
@@ -61,15 +62,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
 
   it('uploads attachment in Board post & comment composers, submits ONLY attachment_ids (no conflicting attachments field), and renders inline gallery in post detail', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      role: 'admin',
-      tokenPresent: true,
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: 'acct-board-att' })
     bumpSessionEpoch()
 
     let submittedPostBody: Record<string, unknown> | null = null
@@ -132,7 +125,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
           comment_page: { offset: 0, returned: 0, total: 0, next_offset: null },
         }), { headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.pathname === '/api/v1/board') {
+      if (url.pathname === '/api/v1/dashboard/board') {
         return new Response(JSON.stringify({ posts: [existingPost] }), {
           headers: { 'Content-Type': 'application/json' },
         })
@@ -237,15 +230,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
 
   it('blocks Board post & comment submit when an attachment failed to upload and cleans up aborted uploads on closing new-post form', async () => {
     vi.stubGlobal('IntersectionObserver', undefined)
-    authSession.value = {
-      kind: 'single_user_local',
-      mode: 'single_user',
-      role: 'admin',
-      tokenPresent: true,
-      canTokenAdmin: true,
-      authMethods: { google: false, github: false, dev_token: false },
-      workspaceId: 'default',
-    }
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: 'acct-board-att' })
     bumpSessionEpoch()
 
     let postSubmitCalls = 0
@@ -309,7 +294,7 @@ describe('Board attachments decode, upload-first submit, and inline gallery rend
           comment_page: { offset: 0, returned: 0, total: 0, next_offset: null },
         }), { headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.pathname === '/api/v1/board') {
+      if (url.pathname === '/api/v1/dashboard/board') {
         return new Response(JSON.stringify({ posts: [existingPost] }), { headers: { 'Content-Type': 'application/json' } })
       }
       return new Response(JSON.stringify({}), { headers: { 'Content-Type': 'application/json' } })

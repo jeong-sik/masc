@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const getMock = vi.hoisted(() => vi.fn())
-const postMock = vi.hoisted(() => vi.fn())
+const apiMutateMock = vi.hoisted(() => vi.fn())
 
 vi.mock('./core', () => ({
   ApiRequestError: class ApiRequestError extends Error {},
   get: getMock,
-  post: postMock,
+  post: vi.fn(),
+}))
+
+vi.mock('../core/transport', () => ({
+  apiMutate: apiMutateMock,
 }))
 
 import { clearRuntimeParam, setRuntimeParam, fetchRuntimeProviders } from './dashboard-runtime'
@@ -18,22 +22,22 @@ import { clearRuntimeParam, setRuntimeParam, fetchRuntimeProviders } from './das
 describe('runtime param request bodies', () => {
   afterEach(() => {
     getMock.mockReset()
-    postMock.mockReset()
+    apiMutateMock.mockReset()
   })
 
   it('setRuntimeParam sends param_key and value', async () => {
-    postMock.mockResolvedValue({})
+    apiMutateMock.mockResolvedValue({ ok: true, value: {} })
     await setRuntimeParam('keeper.hitl.thinking_blocks', 3)
-    expect(postMock).toHaveBeenCalledWith('/api/v1/runtime/params/set', {
+    expect(apiMutateMock).toHaveBeenCalledWith('POST', '/api/v1/runtime/params/set', {
       param_key: 'keeper.hitl.thinking_blocks',
       value: 3,
     })
   })
 
   it('clearRuntimeParam sends param_key', async () => {
-    postMock.mockResolvedValue({})
+    apiMutateMock.mockResolvedValue({ ok: true, value: {} })
     await clearRuntimeParam('keeper.hitl.thinking_blocks')
-    expect(postMock).toHaveBeenCalledWith('/api/v1/runtime/params/clear', {
+    expect(apiMutateMock).toHaveBeenCalledWith('POST', '/api/v1/runtime/params/clear', {
       param_key: 'keeper.hitl.thinking_blocks',
     })
   })

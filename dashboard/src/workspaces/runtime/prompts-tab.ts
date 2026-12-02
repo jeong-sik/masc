@@ -31,10 +31,9 @@
 
 import { html } from 'htm/preact'
 import { useEffect, useMemo, useState } from 'preact/hooks'
-import { apiGet, apiMutate, authSession, resourceCache, sessionEpoch, type Observed } from '../../core'
+import { apiGet, apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type Observed } from '../../core'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives'
-import { isAdminLockedForSession } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { Chip, SourceChip } from './prompt-chip'
 import { PromptDetail } from './prompt-detail'
@@ -89,8 +88,8 @@ function matchesSearch(entry: PromptEntry, needle: string): boolean {
 export function PromptsTab(_props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
-  const canReadPrompts = session.kind === 'single_user_local'
-  const canEdit = canReadPrompts && !isAdminLockedForSession('admin', session)
+  const canReadPrompts = canAccessMemberWorkspace(session)
+  const canEdit = canAccessAdmin(session)
   const catalogObs = resourceCache.observe<PromptCatalog>(PROMPT_CATALOG_CACHE_KEY).value
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('')
@@ -134,7 +133,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
 
   /** Resolves to `true` once the server applied the request and the catalog read after it ended. */
   const send = async (request: PromptOverrideRequest): Promise<boolean> => {
-    if (authSession.peek().kind !== 'single_user_local') return false
+    if (!canAccessAdmin(authSession.peek())) return false
     const { key } = request
     if (!beginPromptWrite(epoch, key)) return false
     const res = await apiMutate<OverrideApplied>('POST', '/api/v1/prompts', request, { decode: decodeOverrideApplied })
@@ -267,7 +266,7 @@ export function PromptsTab(_props: WorkspaceViewProps) {
           </div>
         </header>
         <div class="wka-card" role="status" data-testid="prompts-mode-notice" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          공유 프롬프트 및 프리셋(<span class="mono">/api/v1/prompts</span>, <span class="mono">/api/v1/presets</span>)은 <span class="mono">single_user</span> 모드 전용입니다.
+          워크스페이스 구성원(Admin/Worker)만 공유 프롬프트 및 프리셋(<span class="mono">/api/v1/prompts</span>, <span class="mono">/api/v1/presets</span>)을 조회할 수 있습니다.
         </div>
       </div>
     `

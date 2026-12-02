@@ -367,6 +367,8 @@ type server_gc_stats = {
   minor_collections : int option;
 }
 
+type identity_api = Host_shell | Account_whoami
+
 type server_health = {
   ok : bool;
   live : bool option;
@@ -377,7 +379,7 @@ type server_health = {
   binary_commit : string option;
   uptime_display : string option;
   uptime_sec : float option;
-  account_mode : Rbac.account_mode;
+  identity_api : identity_api;
   auth_methods : Rbac.auth_methods;
   scope : health_scope;
   gc : server_gc_stats option;
@@ -385,6 +387,16 @@ type server_health = {
 }
 
 let health_path = "/health"
+
+let decode_identity_api json =
+  match assoc_member_opt "account_mode" json with
+  | None | Some `Null -> Ok Host_shell
+  | Some (`String mode) -> (
+      match String.lowercase_ascii (String.trim mode) with
+      | "single_user" -> Ok Host_shell
+      | "multi_account" -> Ok Account_whoami
+      | _ -> Error (Printf.sprintf "unknown account_mode %S" mode))
+  | Some bad -> field_type_error "account_mode" "a string or null" bad
 
 let decode_auth_methods json =
   match assoc_member_opt "auth_methods" json with
@@ -402,12 +414,6 @@ let decode_auth_methods json =
           local_operator = Option.value ~default:false local_operator;
         }
   | Some bad -> field_type_error "auth_methods" "an object or null" bad
-
-let decode_account_mode json =
-  match assoc_member_opt "account_mode" json with
-  | None | Some `Null -> Ok Rbac.Single_user
-  | Some (`String raw) -> Rbac.account_mode_of_string raw
-  | Some bad -> field_type_error "account_mode" "a string or null" bad
 
 let first_nonblank_str objs keys =
   let rec loop_objs = function
@@ -431,7 +437,7 @@ let decode_server_health json =
     | `Assoc _ -> Ok ()
     | bad -> field_type_error "/health" "an object" bad
   in
-  let* account_mode = decode_account_mode json in
+  let* identity_api = decode_identity_api json in
   let* auth_methods = decode_auth_methods json in
   let* build = optional_object_field json "build" in
   let* paths = optional_object_field json "paths" in
@@ -588,7 +594,7 @@ let decode_server_health json =
       binary_commit;
       uptime_display;
       uptime_sec;
-      account_mode;
+      identity_api;
       auth_methods;
       scope;
       gc;
@@ -602,6 +608,49 @@ type auth_whoami = {
 }
 
 let auth_whoami_path = "/api/v1/auth/whoami"
+let host_identity_path = "/api/v1/dashboard/shell?light=1"
+
+let decode_host_identity json =
+  let* () =
+    match json with
+    | `Assoc _ -> Ok ()
+    | bad -> field_type_error "/api/v1/dashboard/shell" "an object" bad
+  in
+  let* auth = optional_object_field json "auth" in
+  match auth with
+  | None -> Ok None
+  | Some auth ->
+      let* enabled = required_bool_field auth "enabled" in
+      let* require_token = required_bool_field auth "require_token" in
+      let* token_present = required_bool_field auth "token_present" in
+      let* token_valid = required_bool_field auth "token_valid" in
+      let token_required = enabled && require_token in
+      if token_present <> token_valid || (token_required && not token_valid) then
+        Ok None
+      else
+        let* agent = optional_nonblank_string auth "effective_agent" in
+        let* raw_role = optional_nonblank_string auth "effective_role" in
+        let* effective_admin = optional_bool_field auth "effective_admin" in
+        match agent, raw_role with
+        | Some id, Some raw_role ->
+            let* role = Rbac.role_of_string raw_role in
+            let host_kind =
+              if token_required then
+                Rbac.Host_required_bearer { effective_admin = effective_admin = Some true }
+              else
+                let local_access =
+                  if not enabled && effective_admin = Some true then Rbac.Local_admin
+                  else Rbac.No_local_admin
+                in
+                if token_valid then Rbac.Host_bearer local_access
+                else Rbac.Host_local local_access
+            in
+            (* Key the host receipt by its admitted workspace agent. *)
+            Ok (Some
+              { principal = { Rbac.kind = Host_agent; id };
+                role;
+                binding = { Rbac.kind = Host host_kind; id } })
+        | Some _, None | None, (Some _ | None) -> Ok None
 
 let decode_auth_whoami json =
   let* () =

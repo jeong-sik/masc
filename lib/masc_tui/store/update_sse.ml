@@ -1392,7 +1392,8 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
     match stream with
     | Subscriptions.Stream_machine _ ->
         Wire_machine_stream.is_access_refusal freshness
-    | Subscriptions.Stream_observer | Subscriptions.Stream_host_observer | Subscriptions.Stream_fleet
+    | Subscriptions.Stream_observer | Subscriptions.Stream_host_observer
+    | Subscriptions.Stream_fleet
     | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series
     | Subscriptions.Stream_logs _ -> false
   in
@@ -1412,7 +1413,8 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
             | Subscriptions.Stream_machine subscription when machine_view_refused ->
                 Runtime_store.apply_machine_publication
                   ~subscription Wire_machine_stream.Unavailable m.runtime
-            | Subscriptions.Stream_observer | Subscriptions.Stream_host_observer | Subscriptions.Stream_fleet
+            | Subscriptions.Stream_observer | Subscriptions.Stream_host_observer
+            | Subscriptions.Stream_fleet
             | Subscriptions.Stream_model_metrics | Subscriptions.Stream_tool_metrics_series
             | Subscriptions.Stream_logs _ | Subscriptions.Stream_machine _ ->
                 m.runtime
@@ -1436,20 +1438,13 @@ let apply_sse_freshness ~now ~stream ~freshness (m : Model.t) =
         ~message:"SSE stream reported 409 workspace_mismatch" local
   | Health.Reconnecting { reason = Health.Http_status 401; _ }
   | Health.Disconnected { reason = Health.Http_status 401; _ } ->
+      let auth_methods = Rbac.auth_methods_of_session local.auth_session in
       let next_session =
-        let auth_methods = Rbac.auth_methods_of_session local.auth_session in
-        if Rbac.is_multi_account local.auth_session then
-          Rbac.Multi_account_signed_out
-            {
-              auth_methods;
-              reason = Rbac.Signed_out (Some "SSE stream returned HTTP 401");
-            }
-        else
-          Rbac.Single_user_auth_required
-            {
-              auth_methods;
-              reason = Rbac.Token_invalid "SSE stream returned HTTP 401";
-            }
+        Rbac.Signed_out
+          {
+            auth_methods;
+            reason = Rbac.Signed_out (Some "SSE stream returned HTTP 401");
+          }
       in
       Update_http.apply_auth_session_transition ~now ~next_session local
   | Health.Reconnecting { reason = Health.Http_status 403; _ }

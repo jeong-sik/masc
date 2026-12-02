@@ -403,6 +403,7 @@ type identity_discovery =
   | Awaiting_health
   | Host_identity of Http_client.credential
   | Account_identity of Rbac.auth_methods
+
 type t = {
   sw : Eio.Switch.t;
   closed : bool Atomic.t;
@@ -811,6 +812,12 @@ let with_account_credential_locked t ep =
 let account_endpoint t =
   Stdlib.Mutex.protect t.endpoint_mu (fun () ->
       with_account_credential_locked t (current_endpoint t))
+
+let host_endpoint t =
+  Stdlib.Mutex.protect t.endpoint_mu (fun () ->
+      match t.identity_discovery with
+      | Host_identity _ -> Some (current_endpoint t)
+      | Awaiting_health | Account_identity _ -> None)
 
 let publish_endpoints_locked t ep =
   let account_observer_endpoint = with_account_credential_locked t ep in
@@ -1279,6 +1286,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
       in
       Some base, snapshot_key
   | Cmd.Get_health
+  | Cmd.Get_host_identity
   | Cmd.Get_auth_whoami
   | Cmd.Get_auth_provider_accounts
   | Cmd.Get_auth_integrations
@@ -1483,7 +1491,7 @@ let rec execute_get t ~epoch req =
             in
             let host_credential, result =
               match initial with
-              | Ok { account_mode = Rbac.Single_user; scope; _ } ->
+              | Ok { identity_api = Wire_common.Host_shell; scope; _ } ->
                   let credential = discover_host_credential t in
                   let result =
                     match scope, credential with
@@ -1499,13 +1507,13 @@ let rec execute_get t ~epoch req =
                         initial
                   in
                   (credential, result)
-              | Ok { account_mode = Rbac.Multi_account; _ } | Error _ ->
+              | Ok { identity_api = Wire_common.Account_whoami; _ } | Error _ ->
                   (Http_client.No_credential, initial)
             in
             (match result with
-            | Ok { account_mode = Rbac.Single_user; _ } ->
+            | Ok { identity_api = Wire_common.Host_shell; _ } ->
                 ignore (apply_identity_discovery t ~epoch (Host_identity host_credential) : bool)
-            | Ok { account_mode = Rbac.Multi_account; auth_methods; _ } ->
+            | Ok { identity_api = Wire_common.Account_whoami; auth_methods; _ } ->
                 if apply_identity_discovery t ~epoch (Account_identity auth_methods)
                    && (!auth_rejected || not (Http_client.has_credential ep))
                 then
@@ -1514,6 +1522,25 @@ let rec execute_get t ~epoch req =
                       : (Http_client.credential, string) result)
             | Error _ -> ());
             Msg.Server_health_result { epoch; result }
+        | Cmd.Get_host_identity ->
+            let missing_identity =
+              Error
+                (Msg.Http_error
+                   { status = 401; body = "Host identity is absent"; api_error = None })
+            in
+            let result =
+              match host_endpoint t with
+              | None -> missing_identity
+              | Some ep -> (
+                  match
+                    fetch_and_decode_get_with_endpoint ~timeout_sec t ep ~path
+                      ~decode:Wire_common.decode_host_identity
+                  with
+                  | Ok (Some identity) -> Ok identity
+                  | Ok None -> missing_identity
+                  | Error _ as err -> err)
+            in
+            Msg.Http_reply { epoch; reply = Msg.Reply_auth_whoami result }
         | Cmd.Get_auth_whoami ->
             let whoami () =
               fetch_and_decode_get_with_endpoint ~timeout_sec t (account_endpoint t)

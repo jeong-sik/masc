@@ -1191,20 +1191,15 @@ let render_attention_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
           let action_hint =
             match e.kind with
             | Health.Held_tool_approval _ ->
-                if
-                  Rbac.is_allowed model.auth_session Rbac.Single_user_role_admin
-                then "[Y/N]"
+                if Rbac.is_allowed model.auth_session Rbac.Admin_only then
+                  "[Y/N]"
                 else ""
             | Health.Pending_ask _ ->
-                if
-                  Rbac.is_allowed model.auth_session Rbac.Single_user_role_admin
-                then Say.resolve lang (Say.make ~ko:"[Y] 답변" ~en:"[Y] Answer")
+                if Rbac.is_allowed model.auth_session Rbac.Admin_only then
+                  Say.resolve lang (Say.make ~ko:"[Y] 답변" ~en:"[Y] Answer")
                 else ""
             | Health.Goal_confirmation _ ->
-                if
-                  Rbac.is_allowed model.auth_session
-                    Rbac.Single_user_token_admin_only
-                then
+                if Rbac.is_allowed model.auth_session Rbac.Admin_only then
                   Say.resolve lang (Say.make ~ko:"[Enter] 확인" ~en:"[Enter] Confirm")
                 else ""
           in

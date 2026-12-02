@@ -312,14 +312,10 @@ val lease_file_present :
     workspace the port belongs to. The kernel names the process that holds
     a lock.
 
-    Each kind of server announces on a file of its own beside its lease,
-    and the file stays empty: the account server of a multi-account
-    installation on [<lease>.account-server], the server of a single user
-    on [<lease>.single-user-server]. A reader asks the file of the kind it
-    looks for, so the lock of one kind never answers a question about the
-    other. The server locks one byte of its file: the byte whose position
-    is the port. Another process asks the kernel with [F_GETLK] who holds
-    the byte of a port.
+    The unified workspace server announces on an empty file beside its lease,
+    [<lease>.account-server]. The server locks one byte of its file: the byte
+    whose position is the port. Another process asks the kernel with [F_GETLK]
+    who holds the byte of a port.
 
     Only a listener that a command line on this host reaches at
     {!Masc_network_defaults.masc_http_loopback_origin} is announced
@@ -368,44 +364,36 @@ val announce_account_server :
   loopback_listener ->
   withdraw_with:((unit -> unit) -> unit) ->
   (unit, base_path_lock_rejection) result
-(** Announce the port of [listener] as the port of the account server. Call it
-    once the port is bound. Once the lock is taken, [withdraw_with] gets the
-    function that withdraws it, and the caller hands that function to the
-    switch that owns the listening socket ([Eio.Switch.on_release]). The
-    switch releases in reverse order of registration, so the announcement
-    ends while the socket still holds the port, and no other process can take
-    the port while the kernel names this one. When [withdraw_with] raises,
-    the announcement is withdrawn and the exception goes on. The release of
-    the lease, an exit and an exec end it too.
+(** Announce the port of [listener] as the port of the workspace server on
+    [<lease>.account-server]. Call it once the port is bound. Once the lock is
+    taken, [withdraw_with] gets the function that withdraws it, and the caller
+    hands that function to the switch that owns the listening socket
+    ([Eio.Switch.on_release]). The switch releases in reverse order of
+    registration, so the announcement ends while the socket still holds the
+    port, and no other process can take the port while the kernel names this
+    one. When [withdraw_with] raises, the announcement is withdrawn and the
+    exception goes on. The release of the lease, an exit and an exec end it
+    too.
 
-    A process makes one announcement per lease, whatever the kind. Each
-    refusal says why, and after one nothing more is announced than before the
-    call: a handle that is not the active lease of this process
-    ([Announcement_lease_not_active]), a second announcement
-    ([Announcement_already_made], naming the first, which stays), a byte that
-    another process holds a lock on ([Announcement_port_locked]), a lease path
-    that no longer names the lease this process holds
-    ([Lease_identity_changed]), and an announcement file that is not a regular
-    file of this user with one name (the [Lease_file_*] refusals). The file
-    is made when it is missing, and is never removed. The directory is not
-    validated again as {!acquire_base_path_lock} validated it (the boundary
-    of #24344). *)
-
-val announce_single_user_server :
-  base_path_lease ->
-  loopback_listener ->
-  withdraw_with:((unit -> unit) -> unit) ->
-  (unit, base_path_lock_rejection) result
-(** {!announce_account_server} for the server of a single user, on its own
-    file. *)
+    A process makes one announcement per lease. Each refusal says why, and
+    after one nothing more is announced than before the call: a handle that is
+    not the active lease of this process ([Announcement_lease_not_active]), a
+    second announcement ([Announcement_already_made], naming the first, which
+    stays), a byte that another process holds a lock on
+    ([Announcement_port_locked]), a lease path that no longer names the lease
+    this process holds ([Lease_identity_changed]), and an announcement file
+    that is not a regular file of this user with one name (the [Lease_file_*]
+    refusals). The file is made when it is missing, and is never removed. The
+    directory is not validated again as {!acquire_base_path_lock} validated it
+    (the boundary of #24344). *)
 
 val account_server_port_holder :
   run_dir:string -> base_path:string -> port:int -> (int option, base_path_lock_rejection) result
-(** The process that holds the account server announcement lock of [port]
+(** The process that holds the workspace server announcement lock of [port]
     for [base_path], as the kernel names it now. This is the read to decide
     on: no lock on another byte of the file hides or changes its answer.
     [Ok None] when no process holds a write lock on exactly that byte: no
-    announcement file, a server on another port, or no account server. The
+    announcement file, a server on another port, or no running server. The
     pid proves nothing until the caller compares it (see above).
 
     The file is opened with the checks of the lease file, and a read makes
@@ -416,12 +404,6 @@ val account_server_port_holder :
     [Announcement_port_invalid], and a kernel that cannot be asked a
     [Lease_io_failed]. *)
 
-val single_user_server_port_holder :
-  run_dir:string -> base_path:string -> port:int -> (int option, base_path_lock_rejection) result
-(** {!account_server_port_holder} on the file of the server of a single
-    user: [Ok None] when no such server announces [port], whatever the
-    account server announces. *)
-
 type account_server_announcement =
   { pid : int  (** The holder of the lock, as the kernel names it. *)
   ; port : int
@@ -429,7 +411,7 @@ type account_server_announcement =
 
 val account_server_announcement :
   run_dir:string -> base_path:string -> (account_server_announcement option, base_path_lock_rejection) result
-(** An announcement on the account server file of [base_path], for a caller
+(** An announcement on the workspace server file of [base_path], for a caller
     that does not know the port: the kernel is asked about the whole file.
     It names one lock, and does not say which when several processes hold
     locks there, so an announcement can stay unseen behind the lock of
@@ -437,12 +419,3 @@ val account_server_announcement :
     decide with {!account_server_port_holder}. [Ok None] when the kernel
     names no lock, or one that is not the write lock of one byte at a port.
     The file is read as {!account_server_port_holder} reads it. *)
-
-type single_user_server_announcement = account_server_announcement
-
-val single_user_server_announcement :
-  run_dir:string ->
-  base_path:string ->
-  (single_user_server_announcement option, base_path_lock_rejection) result
-(** {!account_server_announcement} on the file of the server of a single
-    user; decide with {!single_user_server_port_holder}. *)

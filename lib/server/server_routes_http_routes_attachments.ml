@@ -653,24 +653,14 @@ let may_read_attachment
         keepers)
 ;;
 
-let authorize_http_read_meta ~base_path ~store ~(meta : Attachment_store.meta) request =
+let authorize_http_read_meta ~store ~(meta : Attachment_store.meta) =
   match meta.retention with
   | Attachment_store.Durable -> true
   | Attachment_store.Ephemeral _ ->
     (match Server_auth_context.current () with
      | Some { Server_auth_context.caller; state } ->
        may_read_attachment ~state ~caller store meta
-     | None ->
-       Eio_unix.run_in_systhread (fun () ->
-         let auth_cfg = Auth.load_auth_config base_path in
-         let token = Server_auth.auth_token_from_request request in
-         let internal_keeper_agent = Http.Request.header request "x-masc-keeper-name" in
-         match Auth.admit_request base_path ~auth_cfg ~token ~internal_keeper_agent with
-         | Ok Auth.Auth_off | Ok Auth.Anonymous -> true
-         | Ok (Auth.Bearer { role = Masc_domain.Admin; _ }) -> true
-         | Ok (Auth.Bearer { agent_name; role = Masc_domain.Worker | Masc_domain.Player; _ }) ->
-           Attachment_store.has_ephemeral_pin store ~keeper:agent_name ~sha256:meta.sha256
-         | Error _ -> false))
+     | None -> false)
 ;;
 
 let respond_forbidden_ephemeral delivery request reqd =
@@ -876,7 +866,7 @@ let serve_attachment_by_sha256 ~base_path ~sha256 request reqd =
        respond_json_value_with_cors ~status request reqd body;
        true
      | Ok query ->
-       let may_read store meta = authorize_http_read_meta ~base_path ~store ~meta request in
+       let may_read store meta = authorize_http_read_meta ~store ~meta in
        serve_loaded_meta
          ~delivery:Dashboard
          ~may_read
@@ -1702,9 +1692,6 @@ let handle_get_subpath state request reqd =
     ~on_member:(fun caller authz_state ->
       let may_read = may_read_attachment ~state:authz_state ~caller in
       serve_get_subpath ~may_read ~extra_headers:[ "vary", "Cookie" ] ~base_path request reqd)
-    ~legacy:(fun () ->
-      let may_read store meta = authorize_http_read_meta ~base_path ~store ~meta request in
-      serve_get_subpath ~may_read ~extra_headers:[] ~base_path request reqd)
 ;;
 
 let add_routes router =

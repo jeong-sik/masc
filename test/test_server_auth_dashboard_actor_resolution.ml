@@ -450,10 +450,8 @@ let with_env key value f =
    /mcp door admitted, the actor and the internal Keeper answer read from its
    principal equal what the identity step read from the auth store before. *)
 let test_principal_answers_match_the_reads_they_replace () =
-  (* The no-bearer and auth-off cases are local auth. A shell that exports a
-     public MASC_HTTP_BASE_URL would turn on strict auth, so the three inputs
-     of [Server_auth.http_auth_strict_enabled] are pinned. *)
-  with_env "MASC_HTTP_AUTH_STRICT" (Some "false") @@ fun () ->
+  (* Pin loopback host/base_url so local auth checks do not pick up a
+     non-loopback shell environment. *)
   with_env "MASC_HTTP_BASE_URL" None @@ fun () ->
   with_env "MASC_HOST" None @@ fun () ->
   with_temp_base_path @@ fun base_path ->

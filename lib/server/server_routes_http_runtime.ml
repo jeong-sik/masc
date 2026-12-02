@@ -439,13 +439,9 @@ let listener_of_protocol = function
 
 let default_listener = listener_of_protocol Transport_metrics.H1
 
-let single_user_dev_token_enabled () = false
-;;
-
-let single_user_auth_methods_json () =
+let default_auth_methods_json () =
   Server_health_public.auth_methods_to_json
-    (Server_health_public.single_user_auth_methods
-       ~dev_token:(single_user_dev_token_enabled ()))
+    Server_health_public.default_auth_methods
 ;;
 
 let make_health_probe_fields ?timing ?(listener = default_listener) ?full_health_url
@@ -465,7 +461,7 @@ let make_health_probe_fields ?timing ?(listener = default_listener) ?full_health
   [
       ("server", `String "masc");
       ("version", `String build.release_version);
-      (Server_health_public.auth_methods_field, single_user_auth_methods_json ());
+      (Server_health_public.auth_methods_field, default_auth_methods_json ());
       ("release_version", `String build.release_version);
       ("build", Build_identity.to_yojson build);
       ("health_detail", `String health_detail);
@@ -775,7 +771,7 @@ let make_health_fields ?(listener = default_listener) ?section_timings_ref
   let sections = [
     ("server", `String "masc");
     ("version", `String build.release_version);
-    (Server_health_public.auth_methods_field, single_user_auth_methods_json ());
+    (Server_health_public.auth_methods_field, default_auth_methods_json ());
     ("release_version", `String build.release_version);
     ("build", Build_identity.to_yojson build);
     ("health_detail", `String "full");
@@ -1778,78 +1774,11 @@ let mark_full_health_refresh_requested ~now () =
   if wake then signal_full_health_refresh_wakeup ();
   refresh
 
-module Health_reads_key = struct
-  type t = {
-    hr_full : bool;
-    hr_listener : string;
-    hr_scheme : Server_request_authority.scheme;
-    hr_host : string;
-    hr_port : int option;
-    hr_workspace_epoch : Mcp_server.Workspace_scope_epoch.t option;
-    hr_snapshot_gen : int;
-    hr_snapshot_computed_at : float option;
-    hr_sse_clients : int;
-    hr_ready : bool;
-    hr_phase : Server_startup_state.phase;
-    hr_log_total : int;
-    hr_uptime_sec : int;
-    hr_dashboard_surface : string;
-  }
-
-  let equal a b =
-    Bool.equal a.hr_full b.hr_full
-    && String.equal a.hr_listener b.hr_listener
-    && a.hr_scheme = b.hr_scheme
-    && String.equal a.hr_host b.hr_host
-    && Option.equal Int.equal a.hr_port b.hr_port
-    && Option.equal Mcp_server.Workspace_scope_epoch.equal
-         a.hr_workspace_epoch b.hr_workspace_epoch
-    && Int.equal a.hr_snapshot_gen b.hr_snapshot_gen
-    && Option.equal Float.equal a.hr_snapshot_computed_at b.hr_snapshot_computed_at
-    && Int.equal a.hr_sse_clients b.hr_sse_clients
-    && Bool.equal a.hr_ready b.hr_ready
-    && a.hr_phase = b.hr_phase
-    && Int.equal a.hr_log_total b.hr_log_total
-    && Int.equal a.hr_uptime_sec b.hr_uptime_sec
-    && String.equal a.hr_dashboard_surface b.hr_dashboard_surface
-
-  let hash (k : t) =
-    Hashtbl.hash
-      ( k.hr_full
-      , k.hr_listener
-      , k.hr_scheme
-      , k.hr_host
-      , k.hr_port
-      , k.hr_snapshot_gen
-      , k.hr_sse_clients
-      , k.hr_ready
-      , k.hr_log_total
-      , k.hr_uptime_sec
-      , k.hr_dashboard_surface )
-end
-
-module Health_reads_tbl = Hashtbl.Make (Health_reads_key)
-
-type cached_health_reads_http = {
-  prepared : Server_cached_read_http.prepared_http;
-  timing_headers : (string * string) list;
-}
-
-let reads_health_http_cache_mu = Stdlib.Mutex.create ()
-let reads_health_http_cache : cached_health_reads_http Health_reads_tbl.t =
-  Health_reads_tbl.create 8
-let reads_health_http_cache_max = 16
-
-let clear_reads_health_http_cache () =
-  Stdlib.Mutex.protect reads_health_http_cache_mu (fun () ->
-    Health_reads_tbl.clear reads_health_http_cache)
-
 let invalidate_full_health_snapshot_locked () =
   let now = Unix.gettimeofday () in
   full_health_refresh := Health_refresh.invalidate ~now !full_health_refresh;
   full_health_observation :=
-    Health_observation.invalidate ~now !full_health_observation;
-  clear_reads_health_http_cache ()
+    Health_observation.invalidate ~now !full_health_observation
 
 let invalidate_full_health_snapshot () =
   with_full_health_snapshot_lock invalidate_full_health_snapshot_locked;
@@ -2037,8 +1966,7 @@ module For_testing = struct
   let reset_full_health_snapshot () =
     with_full_health_snapshot_lock (fun () ->
         full_health_observation := Health_observation.empty;
-        full_health_refresh := Health_refresh.empty;
-        clear_reads_health_http_cache ())
+        full_health_refresh := Health_refresh.empty)
 
     (* The wakeup stream is deliberately left alone. It carries "re-check the
        flag" and nothing else, its capacity is 1, and this reset has already
@@ -2142,33 +2070,6 @@ let make_health_response_body ?listener ~request_authority request =
   in
   body, Server_timing.extra_header timing
 
-type health_requester =
-  | Reads
-  | Reads_nothing
-  | Refused of Masc_domain.masc_error
-
-(* The one decision of who gets more than the
-   public probe. It is [Server_auth.board_access_for_request] and nothing
-   else: Operator and Named read, Anonymous does not, and a credential that
-   judgment refuses is refused here, never taken for no credential. Before a
-   workspace is published nobody reads: there is no credential store to judge
-   with. The match names every reader constructor, so a new one stops the
-   build here. *)
-let health_requester request =
-  match current_server_state_opt () with
-  | None -> Reads_nothing
-  | Some state ->
-    let base_path = (Mcp_server.workspace_config state).base_path in
-    (match Server_auth.board_access_for_request ~base_path request with
-     | Ok
-         ( ( Masc_board_handlers.Board_access.Operator
-           | Masc_board_handlers.Board_access.Named _
-           | Masc_board_handlers.Board_access.Workspace_member _ )
-         , (_ : string option) ) -> Reads
-     | Ok (Masc_board_handlers.Board_access.Anonymous, (_ : string option)) -> Reads_nothing
-     | Error error -> Refused error)
-;;
-
 (* The readiness both [/health/ready] and the public body of [/health] say:
    a published state and the startup flag, read once. *)
 let public_readiness () =
@@ -2182,12 +2083,12 @@ let liveness_prepared =
 
 let public_health_prepared_cache_mu = Stdlib.Mutex.create ()
 let public_health_prepared_cache :
-    (bool * bool * Server_startup_state.phase, Server_cached_read_http.prepared_http) Hashtbl.t =
+    (bool * Server_startup_state.phase, Server_cached_read_http.prepared_http) Hashtbl.t =
   Hashtbl.create 8
 let public_health_prepared_cache_max = 32
 
-let public_health_prepared ~dev_token ~ready ~phase =
-  let key = dev_token, ready, phase in
+let public_health_prepared ~ready ~phase =
+  let key = ready, phase in
   match
     Stdlib.Mutex.protect public_health_prepared_cache_mu (fun () ->
       Hashtbl.find_opt public_health_prepared_cache key)
@@ -2196,7 +2097,7 @@ let public_health_prepared ~dev_token ~ready ~phase =
   | None ->
     let prepared =
       Server_cached_read_http.prepare_json
-        (Server_health_public.health_json ~dev_token ~ready ~phase)
+        (Server_health_public.health_json ~ready ~phase ())
     in
     Stdlib.Mutex.protect public_health_prepared_cache_mu (fun () ->
       if Hashtbl.length public_health_prepared_cache >= public_health_prepared_cache_max
@@ -2234,45 +2135,6 @@ let readiness_prepared ~ready ~phase ~step =
       then Hashtbl.clear readiness_prepared_cache;
       Hashtbl.replace readiness_prepared_cache key prepared);
     prepared
-;;
-
-let reads_health_cache_key ~full ~listener ~request_authority =
-  let now = Unix.gettimeofday () in
-  let view = full_health_snapshot_state () in
-  let snapshot = view.observation.snapshot in
-  let cacheable =
-    if not full then true
-    else
-      match snapshot with
-      | Some s ->
-        Option.is_none s.failure
-        && Option.is_none s.stale_since_ts
-        && not (snapshot_is_stale ~now s)
-      | None -> false
-  in
-  if not cacheable then None
-  else
-    let ready, phase = public_readiness () in
-    let log_bounds = Log.Ring.bounds () in
-    Some
-      { Health_reads_key.hr_full = full
-      ; hr_listener = listener
-      ; hr_scheme = Server_request_authority.scheme request_authority
-      ; hr_host = Server_request_authority.host request_authority
-      ; hr_port = Server_request_authority.port request_authority
-      ; hr_workspace_epoch = current_workspace_epoch ()
-      ; hr_snapshot_gen = view.refresh.invalidation_generation
-      ; hr_snapshot_computed_at = Option.map (fun s -> s.Health_observation.computed_at) snapshot
-      ; hr_sse_clients = Sse.client_count ()
-      ; hr_ready = ready
-      ; hr_phase = phase
-      ; hr_log_total = log_bounds.total
-      ; hr_uptime_sec = health_uptime_secs ()
-        (* A cached body must not outlive the dashboard reading it carries:
-           the route stops serving a broken bundle at once. *)
-      ; hr_dashboard_surface =
-          Yojson.Safe.to_string (cached_dashboard_surface_status_json ())
-      }
 ;;
 
 let patch_multi_account_health_json ~auth_methods_json json =
@@ -2388,69 +2250,15 @@ let multi_account_health_handler ~base_path ~(login : Login_routes.t) request re
   serve_multi_account_health ~zone:login.zone ~now_ms ~auth_methods_json request reqd
 ;;
 
-(* Only the [Reads] branch builds or reads
-   anything beyond the public probe: the query, the probe body, the operator
-   rollup, the full-health snapshot and its refresh request, and the timing
-   header. The other two branches run none of it. *)
 let health_handler request reqd =
   match Runtime_account_access.current_multi_account_zone () with
   | Some (zone, now_ms) ->
-    let auth_methods_json =
-      Server_health_public.auth_methods_to_json
-        { Server_health_public.google = false
-        ; github = false
-        ; local_operator = false
-        ; dev_token = false
-        }
-    in
+    let auth_methods_json = default_auth_methods_json () in
     serve_multi_account_health ~zone ~now_ms:(now_ms ()) ~auth_methods_json request reqd
   | None ->
-  match health_requester request with
-  | Reads ->
-    let request_authority = Server_request_authority.current_exn () in
-    let listener = listener_of_protocol (Http_reqd.protocol reqd) in
-    let full = full_health_requested request in
-    let entry =
-      match reads_health_cache_key ~full ~listener ~request_authority with
-      | Some key ->
-        (match
-           Stdlib.Mutex.protect reads_health_http_cache_mu (fun () ->
-             Health_reads_tbl.find_opt reads_health_http_cache key)
-         with
-         | Some cached -> cached
-         | None ->
-           let body, timing_headers =
-             make_health_response_body ~listener ~request_authority request
-           in
-           let built =
-             { prepared = Server_cached_read_http.prepare_json_string body
-             ; timing_headers
-             }
-           in
-           Stdlib.Mutex.protect reads_health_http_cache_mu (fun () ->
-             if Health_reads_tbl.length reads_health_http_cache >= reads_health_http_cache_max
-                && not (Health_reads_tbl.mem reads_health_http_cache key)
-             then Health_reads_tbl.clear reads_health_http_cache;
-             Health_reads_tbl.replace reads_health_http_cache key built);
-           built)
-      | None ->
-        let body, timing_headers =
-          make_health_response_body ~listener ~request_authority request
-        in
-        { prepared = Server_cached_read_http.prepare_json_string body
-        ; timing_headers
-        }
-    in
-    Server_cached_read_http.respond_prepared
-      ~extra_headers:entry.timing_headers ~request reqd entry.prepared
-  | Reads_nothing ->
     let ready, phase = public_readiness () in
-    let prepared =
-      public_health_prepared
-        ~dev_token:(single_user_dev_token_enabled ()) ~ready ~phase
-    in
+    let prepared = public_health_prepared ~ready ~phase in
     Server_cached_read_http.respond_prepared ~request reqd prepared
-  | Refused error -> Server_auth.respond_auth_error request reqd error
 ;;
 
 (* The two sibling probes answer everyone with no

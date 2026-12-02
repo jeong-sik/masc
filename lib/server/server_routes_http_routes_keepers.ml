@@ -38,7 +38,6 @@ let with_subpath_keeper_or_admin ~scope ~path ~permission handler request reqd =
     Server_auth_gate_wrappers.with_keeper_subpath_auth
       ~scope
       ~keeper
-      ~legacy:(with_token_permission_auth ~permission)
       handler
       request
       reqd
@@ -145,7 +144,6 @@ let add_routes ~sw ~clock router =
          Server_auth_gate_wrappers.with_keeper_subpath_auth
            ~scope:Server_auth_context.Private_read
            ~keeper:name
-           ~legacy:(with_private_token_permission_auth ~permission:Keeper_memory_personal.permission)
            (fun state actor req reqd ->
               (* A read bound to another workspace is refused, as on the other
                  authenticated reads. *)
@@ -160,7 +158,6 @@ let add_routes ~sw ~clock router =
          Server_auth_gate_wrappers.with_keeper_subpath_auth
            ~scope:Server_auth_context.Private_read
            ~keeper:name
-           ~legacy:(with_token_permission_auth ~permission:Keeper_items.permission)
            (fun state _actor req reqd -> Keeper_items.handle_get state req reqd name)
            request reqd
        | None ->
@@ -221,24 +218,11 @@ let add_routes ~sw ~clock router =
          let handle state _agent_name req reqd =
            Keeper_chat_operations.handle_get state req reqd route
          in
-         let legacy =
-           match route with
-           | Operation_list _ | Operation_exact _ ->
-             fun h req r ->
-               with_permission_auth
-                 ~permission:(Keeper_chat_operations.get_permission route)
-                 (fun state req reqd -> h state "" req reqd)
-                 req r
-           | Chat_events _ | Turn_events _ ->
-             with_token_permission_auth
-               ~permission:(Keeper_chat_operations.get_permission route)
-         in
          (match keeper_name_of_subpath path with
           | Some keeper ->
             Server_auth_gate_wrappers.with_keeper_subpath_auth
               ~scope:Server_auth_context.Private_read
               ~keeper
-              ~legacy
               handle
               request reqd
           | None ->
@@ -249,23 +233,9 @@ let add_routes ~sw ~clock router =
        | None ->
          (match Server_dashboard_http_keeper_get_route.of_path path with
           | Some (Server_dashboard_http_keeper_get_route.Keeper (_keeper_route, keeper)) ->
-            let legacy =
-              match
-                Keeper_api.keeper_get_permission
-                  ~include_thinking:
-                    (Server_utils.bool_query_param request "include_thinking"
-                       ~default:false)
-                  path
-              with
-              | Some permission -> with_token_permission_auth ~permission
-              | None ->
-                fun h req r ->
-                  with_public_read (fun state req reqd -> h state "" req reqd) req r
-            in
             Server_auth_gate_wrappers.with_keeper_subpath_auth
               ~scope:Server_auth_context.Private_read
               ~keeper
-              ~legacy
               (fun state _agent_name req reqd ->
                 Keeper_api.handle_keeper_get_subroutes state req request reqd)
               request reqd
@@ -300,7 +270,6 @@ let add_routes ~sw ~clock router =
 
   |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/turn/interrupt"
        (Server_auth_gate_wrappers.with_keeper_body_mutation_auth
-          ~legacy_tool_name:Keeper_tool_name.(to_string Keeper_delegate_cancel)
           (fun state actor request reqd ->
              Server_routes_http_keeper_control.handle_keeper_turn_interrupt ~actor state request reqd))
 
@@ -308,7 +277,6 @@ let add_routes ~sw ~clock router =
      (Admin DENIED); Operator Keeper Admin-only. *)
   |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/tool-approval"
        (Server_auth_gate_wrappers.with_keeper_body_mutation_auth
-          ~legacy_tool_name:"keeper_tool_approval_route"
           (fun state actor request reqd ->
              Server_routes_http_keeper_control.handle_keeper_tool_approval ~actor state request reqd))
 
@@ -320,7 +288,6 @@ let add_routes ~sw ~clock router =
      Operator Keeper Admin-only. *)
   |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/ask-answer"
        (Server_auth_gate_wrappers.with_keeper_body_mutation_auth
-          ~legacy_tool_name:"keeper_ask_answer_route"
           (fun state actor request reqd ->
              Server_routes_http_keeper_asks.handle_keeper_ask_answer ~actor state request reqd))
 
@@ -340,7 +307,6 @@ let add_routes ~sw ~clock router =
          Server_routes_http_keeper_control.handle_keeper_tool_approval_mode_get state request reqd)
   |> Server_route.post (Server_route.Self_authenticated Route_access.Subpath_dispatch) "/api/v1/keepers/tool-approval-mode"
        (Server_auth_gate_wrappers.with_keeper_body_mutation_auth
-          ~legacy_tool_name:"keeper_tool_approval_mode_route"
           (fun state agent_name request reqd ->
              Server_routes_http_keeper_control.handle_keeper_tool_approval_mode_set ~actor:agent_name state request
                reqd))
@@ -385,12 +351,6 @@ let add_routes ~sw ~clock router =
        | None ->
        match Keeper_chat_operations.mutation_route path with
        | Some route ->
-         let legacy h req r =
-           with_tool_auth
-             ~tool_name:Keeper_tool_name.(to_string Keeper_delegate)
-             (fun state req reqd -> h state "" req reqd)
-             req r
-         in
          let handle state _actor req reqd =
            Http.Request.read_body_async reqd (fun body_str ->
              Keeper_chat_operations.handle_mutation
@@ -405,7 +365,6 @@ let add_routes ~sw ~clock router =
             Server_auth_gate_wrappers.with_keeper_subpath_auth
               ~scope:Server_auth_context.Private_mutate
               ~keeper
-              ~legacy
               handle
               request reqd
           | None ->
@@ -438,7 +397,6 @@ let add_routes ~sw ~clock router =
          Server_auth_gate_wrappers.with_keeper_subpath_auth
            ~scope:Server_auth_context.Private_mutate
            ~keeper:keeper_name
-           ~legacy:(with_token_permission_auth ~permission:Server_dashboard_http_keeper_memory_act.permission)
            (fun state actor req reqd ->
              Http.Request.read_body_async reqd (fun body_str ->
                Server_dashboard_http_keeper_memory_act.handle_post
@@ -455,7 +413,6 @@ let add_routes ~sw ~clock router =
          Server_auth_gate_wrappers.with_keeper_subpath_auth
            ~scope:Server_auth_context.Operator_admin
            ~keeper:keeper_name
-           ~legacy:(with_token_permission_auth ~permission:Keeper_event_queue_operator.operator_permission)
            (fun state agent_name req reqd ->
              Http.Request.read_body_async reqd (fun body_str ->
                Keeper_event_queue_operator.handle_post
@@ -473,7 +430,6 @@ let add_routes ~sw ~clock router =
            Server_auth_gate_wrappers.with_keeper_subpath_auth
              ~scope:Server_auth_context.Operator_admin
              ~keeper:keeper_name
-             ~legacy:(with_token_permission_auth ~permission:Masc_domain.CanAdmin)
              (fun state agent_name req reqd ->
                Http.Request.read_body_async reqd (fun body_str ->
                  Keeper_api.handle_keeper_board_attention_quarantine_recovery_post
@@ -639,12 +595,6 @@ let add_routes ~sw ~clock router =
                )
              ) request reqd
        | Keeper_api.Keeper_post_fusion ->
-           let legacy h req r =
-             with_tool_auth
-               ~tool_name:"masc_fusion"
-               (fun state req reqd -> h state "" req reqd)
-               req r
-           in
            let handle state _actor req reqd =
              Http.Request.read_body_async reqd (fun body_str ->
                Keeper_api.handle_keeper_fusion_post state req reqd body_str)
@@ -654,7 +604,6 @@ let add_routes ~sw ~clock router =
               Server_auth_gate_wrappers.with_keeper_subpath_auth
                 ~scope:Server_auth_context.Private_mutate
                 ~keeper
-                ~legacy
                 handle
                 request reqd
             | None ->

@@ -84,11 +84,7 @@ let run_server ~sw ~runtime_sw ~env ~address ~port ~judged ~input_base_path ~on_
      cancelled service has finished its journal cleanup. *)
   try
     Server_runtime_bootstrap.run ~sw ~runtime_sw ~env ~address ~port ~judged
-      ~input_base_path ~on_ready ~accept_store_quarantine ~make_routes:Server_routes_http.make_routes_with_transport
-      ~make_request_handler:Server_http_ingress.http1_handler
-      ~make_h2_request_handler:Server_h2_gateway.make_request_handler
-      ~make_h2_error_handler:Server_h2_gateway.make_error_handler
-      ()
+      ~input_base_path ~on_ready ~accept_store_quarantine ()
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn
@@ -102,7 +98,7 @@ let run_server ~sw ~runtime_sw ~env ~address ~port ~judged ~input_base_path ~on_
     (* A fatal server error must still end the process. The re-raise below
        crosses [Server_session_switch.run]'s switch teardown, which waits for
        every fiber on the session switch — including the
-       owner-initialization fiber that [Server_runtime_bootstrap.run_single_user]
+       owner-initialization fiber that [Server_runtime_bootstrap.run]
        forks before serving starts. When that fiber sits in a non-cancellable
        stretch, teardown outlives the error and the [FATAL] handler in [start]
        is never reached: the process keeps booting with its port held (run
@@ -264,10 +260,8 @@ let login_role =
   let role_conv = Arg.conv (parse_login_role, role_printer) in
   Arg.(value & opt role_conv Masc_domain.Admin & info ["role"] ~docv:"ROLE" ~doc)
 
-(* One spelling of the workspace's own operator identity. [login] mints under
-   it and [keeper-create] presents what [login] wrote, so the two reading
-   different names would send a keeper-create out with no credential while
-   [masc login] reported success. *)
+(* One spelling of the workspace's own operator identity for legacy bearer
+   commands ([masc login] / [masc runtime-resume]). *)
 let default_login_agent = Auth_login.local_operator_agent
 
 let login_agent =
@@ -372,18 +366,13 @@ let acquire_base_path_lock ~previous_owner ~lease_root base_path =
       exit 1
 
 (* Pre-Keeper boot sweeps run under the held BasePath writer lease, before any
-   engine or Keeper fiber can start, in both Single_user and Multi_account
-   installations. In Multi_account, [Server_accounts] runs its Keeper
+   engine or Keeper fiber can start. [Server_accounts] runs its Keeper
    definition/journal checks later, while these 4 passes (retained checkpoints,
    checkpoint objects, original request bodies inventory, and settled archive)
-   run cleanly before any person Keeper resumes. *)
+   run cleanly before any Keeper resumes. *)
 let sweep_pre_keeper_state (judged : Server_runtime_bootstrap.judged) =
   let canonical_base_path =
-    match judged.Server_runtime_bootstrap.booted with
-    | Authz_boot_mode_read.Multi_account multi_account ->
-      Authz_boot_mode_read.multi_account_base_path multi_account
-    | Authz_boot_mode_read.Single_user single_user ->
-      Authz_boot_mode_read.single_user_base_path single_user
+    Authz_boot_mode_read.multi_account_base_path judged.Server_runtime_bootstrap.booted
   in
   (* The BasePath writer lease is held and no keeper has started, so no
      retention is between writing its file and committing the execution that
@@ -1394,8 +1383,6 @@ let auth_cmd =
       ; `P
           ("Once the command succeeds, "
            ^ Masc_cli_auth.account_server_line
-           ^ ". "
-           ^ String.capitalize_ascii Authz_boot_mode_read.turn_off_line
            ^ ".")
       ]
     in
@@ -1439,31 +1426,6 @@ let auth_cmd =
       Term.(
         const (fun base_path ->
           Masc_cli_auth.invite ~base_path:(Env_config.normalize_masc_base_path_input base_path))
-        $ base_path)
-  in
-  let off_cmd =
-    let doc = "Turn the accounts of an activated workspace off while no server runs on it." in
-    let man =
-      [ `S Manpage.s_description
-      ; `P
-          "Writes an Off mode event to the authorization log and the external \
-           store. The log must have made Multi_account, and the external store \
-           must match it; config.json may ask for anything. The command takes \
-           the workspace lease, so stop the server first."
-      ; `P
-          "Once config.json does not ask for Multi_account (take account_mode \
-           out), a server boots a single user. The records of the accounts stay \
-           read-only: no turn runs for a Keeper or on a Runtime of the log, and \
-           no client starts on a home under .masc/accounts. A config.json that \
-           asks for Multi_account again is a reactivation, which this build \
-           refuses."
-      ]
-    in
-    Cmd.v
-      (Cmd.info "off" ~doc ~man)
-      Term.(
-        const (fun base_path ->
-          Masc_cli_auth.off ~base_path:(Env_config.normalize_masc_base_path_input base_path))
         $ base_path)
   in
   let preflight_operator_keepers_cmd =
@@ -1601,7 +1563,6 @@ let auth_cmd =
     (Cmd.info "auth" ~doc)
     [ bootstrap_cmd
     ; invite_cmd
-    ; off_cmd
     ; preview_cmd
     ; service_credential_cmd
     ; preflight_operator_keepers_cmd
@@ -2844,8 +2805,10 @@ let keeper_create_activation_mode =
    now says so. *)
 let keeper_create_host =
   let doc =
-    "Host of the running masc server this declaration is sent to. Defaults to \
-     loopback. This is a request target, not a bind address."
+    "Loopback host of the running masc server this declaration is sent to \
+     (127.0.0.1, localhost, or ::1). Non-loopback hosts are refused before \
+     any socket opens because local-operator Admin credentials are strictly \
+     loopback-only."
   in
   Arg.(
     value
@@ -2985,71 +2948,85 @@ let keeper_create_declaration_from_editor () =
    step leaves a widened name grammar to show up as a malformed request line.
    The TUI's own keeper calls encode the same segment.
 
-   The bearer is only ever the one [masc login] persisted for [agent] under
-   [base_path]. A bearer taken from argv would show in [ps] and shell history,
-   and a keeper's shell commands are logged whole, so another identity is
-   presented by logging it in with [masc login --agent] instead. *)
-let keeper_lifecycle_post ~action ~base_path ~host ~port ~agent ~keeper_name
+   Authentication uses the workspace's loopback local-operator Admin session
+   under [<base_path>/.masc/auth/local-operator.{session,key}] and fails closed
+   when [--host] is non-loopback or no local-operator credential is available. *)
+let keeper_lifecycle_post ~action ~base_path ~host ~port ~keeper_name
       ~declaration =
-  let bearer = Auth_login.read_persisted_http_token ~base_path ~agent_name:agent in
-  let headers =
-    ("content-type", "application/json")
-    :: (match bearer with
-        | None -> []
-        | Some value -> [ "authorization", "Bearer " ^ value ])
-  in
-  let url =
-    Printf.sprintf
-      "http://%s:%d/api/v1/keepers/%s/%s"
-      Masc_network_defaults.(url_host_to_string (url_host_of_string host))
-      port
-      (Uri.pct_encode keeper_name)
-      (match action with `Up -> "up" | `Boot -> "boot")
-  in
-  let body = Yojson.Safe.to_string declaration in
-  let outcome =
-    Eio_main.run (fun env ->
-      Eio.Switch.run (fun sw ->
-        Eio_context.set_env env;
-        Eio_context.set_switch sw;
-        Eio_context.set_net (Eio.Stdenv.net env);
-        Eio_context.set_clock (Eio.Stdenv.clock env);
-        (* The same deadline the TUI's own create already runs under; this
-           command does not invent a second one. *)
-        Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
-        match
-          Masc_http_client.post_sync
-            ~clock:(Eio.Stdenv.clock env)
-            ~timeout_sec:Masc_http_client.default_request_timeout_sec
-            ~url
-            ~headers
-            ~body
-            ()
-        with
-        | Error message -> Masc_cli_keeper_create.Unreachable message
-        | Ok (status, response_body) ->
-          Masc_cli_keeper_create.outcome_of_response ~status ~body:response_body)))
-  in
-  let text, code =
-    match action, outcome with
-    | `Boot, (Masc_cli_keeper_create.Created _ | Masc_cli_keeper_create.Reconfigured _) -> "imp is running.", 0
-    | ( `Up
-      , ( Masc_cli_keeper_create.Created _
-        | Masc_cli_keeper_create.Reconfigured _
-        | Masc_cli_keeper_create.Revision_conflict
-        | Masc_cli_keeper_create.Unauthorized _
-        | Masc_cli_keeper_create.Refused _
-        | Masc_cli_keeper_create.Unreachable _ ) )
-    | ( `Boot
-      , ( Masc_cli_keeper_create.Revision_conflict
-        | Masc_cli_keeper_create.Unauthorized _
-        | Masc_cli_keeper_create.Refused _
-        | Masc_cli_keeper_create.Unreachable _ ) ) -> Masc_cli_keeper_create.render outcome
-  in
-  if code = 0 then print_endline text else prerr_endline text;
-  code
+  match Masc_cli_keeper_create.target_origin ~host ~port with
+  | Error message ->
+    prerr_endline message;
+    2
+  | Ok origin ->
+    let url =
+      Printf.sprintf
+        "%s/api/v1/keepers/%s/%s"
+        origin
+        (Uri.pct_encode keeper_name)
+        (match action with `Up -> "up" | `Boot -> "boot")
+    in
+    let body = Yojson.Safe.to_string declaration in
+    let outcome =
+      Eio_main.run (fun env ->
+        Eio.Switch.run (fun sw ->
+          Eio_context.set_env env;
+          Eio_context.set_switch sw;
+          Eio_context.set_net (Eio.Stdenv.net env);
+          Eio_context.set_clock (Eio.Stdenv.clock env);
+          (* The same deadline the TUI's own create already runs under; this
+             command does not invent a second one. *)
+          Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
+            let clock = Eio.Stdenv.clock env in
+            let post_with headers =
+              Masc_http_client.post_sync
+                ~clock
+                ~timeout_sec:Masc_http_client.default_request_timeout_sec
+                ~url
+                ~headers
+                ~body
+                ()
+            in
+            match
+              Masc_cli_owner_upgrade.ensure_local_operator_session ~clock ~origin ~base_path
+            with
+            | Error reason -> Masc_cli_keeper_create.Unauthorized reason
+            | Ok cookie ->
+              let response =
+                match post_with (Masc_cli_owner_upgrade.session_headers ~origin cookie) with
+                | Ok (401, first_body) when Authz_local_operator.has_key ~base_path ->
+                  (match
+                     Masc_cli_owner_upgrade.refresh_local_operator_session ~clock ~origin ~base_path
+                   with
+                   | Ok refreshed ->
+                     post_with (Masc_cli_owner_upgrade.session_headers ~origin refreshed)
+                   | Error _ -> Ok (401, first_body))
+                | Ok _ | Error _ as other -> other
+              in
+              (match response with
+               | Error message -> Masc_cli_keeper_create.Unreachable message
+               | Ok (status, response_body) ->
+                 Masc_cli_keeper_create.outcome_of_response ~status ~body:response_body))))
+    in
+    let text, code =
+      match action, outcome with
+      | `Boot, (Masc_cli_keeper_create.Created _ | Masc_cli_keeper_create.Reconfigured _) -> "imp is running.", 0
+      | ( `Up
+        , ( Masc_cli_keeper_create.Created _
+          | Masc_cli_keeper_create.Reconfigured _
+          | Masc_cli_keeper_create.Revision_conflict
+          | Masc_cli_keeper_create.Unauthorized _
+          | Masc_cli_keeper_create.Refused _
+          | Masc_cli_keeper_create.Unreachable _ ) )
+      | ( `Boot
+        , ( Masc_cli_keeper_create.Revision_conflict
+          | Masc_cli_keeper_create.Unauthorized _
+          | Masc_cli_keeper_create.Refused _
+          | Masc_cli_keeper_create.Unreachable _ ) ) -> Masc_cli_keeper_create.render outcome
+    in
+    if code = 0 then print_endline text else prerr_endline text;
+    code
 
-let keeper_create_cmd_exit base_path host port flags_result agent edit =
+let keeper_create_cmd_exit base_path host port flags_result edit =
   let declaration_result =
     match edit, flags_result with
     | true, Ok flags when not (keeper_create_flags_are_absent flags) ->
@@ -3073,7 +3050,7 @@ let keeper_create_cmd_exit base_path host port flags_result agent edit =
       prerr_endline "Nothing was created.";
       2)
     else
-      keeper_lifecycle_post ~action:`Up ~base_path ~host ~port ~agent ~keeper_name
+      keeper_lifecycle_post ~action:`Up ~base_path ~host ~port ~keeper_name
         ~declaration
 
 let keeper_create_cmd =
@@ -3091,21 +3068,24 @@ let keeper_create_cmd =
   let man =
     [ `S Manpage.s_description
     ; `P
-        "Sends one create-or-update declaration to a running server at \
+        "Sends one create-or-update declaration to a local running server at \
          --host/--port. The keeper starts immediately: the server boots it \
          inside the same call, and a create answers only once its keepalive \
          lane is running."
     ; `P
-        "--host and --port choose that server, and they are the only things \
-         that do. --base-path does not: it says where to look for the bearer \
-         token masc login persisted for --agent, and a base path with no \
-         running server of its own still sends the declaration to \
-         --host/--port. Scoping a create to a scratch workspace means \
-         pointing --host/--port at that workspace's server."
+        "--host and --port choose that server, and --host must be a loopback \
+         address (127.0.0.1, localhost, or ::1). --base-path does not choose \
+         the server: it locates the workspace's local-operator Admin \
+         credential under <base_path>/.masc/auth/local-operator.{session,key}. \
+         Scoping a create to a scratch workspace means pointing --host/--port \
+         at that workspace's loopback server and --base-path at its workspace \
+         directory."
     ; `P
-        "That persisted bearer is the only one this command presents. To \
-         send the declaration as another identity, sign it in with masc \
-         login --agent NAME and pass the same --agent here."
+        "Operator Keeper creation requires an active Admin browser session. \
+         This command authenticates strictly through the loopback \
+         local-operator session and fails closed without sending any request \
+         when --host is non-loopback or the local-operator credential is \
+         missing."
     ; `P
         "--network-mode is required, on the flags and in the --edit form \
          alike. The server's default for docker and microvm is none, which \
@@ -3141,7 +3121,6 @@ let keeper_create_cmd =
       $ keeper_create_host
       $ keeper_create_port
       $ keeper_create_flags_term
-      $ login_agent
       $ keeper_create_edit)
 
 let keeper_github_keeper_arg =
@@ -3508,13 +3487,9 @@ let setup_validate_runtime base_path =
           prerr_endline "The selected model did not pass its real response/tool check. Run masc runtime-verify for details or choose another connection in the installer.";
           code
 
-let ensure_local_operator_login ~base_path ~port ~agent =
-  match Auth_login.ensure_local_operator ~base_path ~host:"127.0.0.1" ~port
-      ~agent_name:agent ~token_env_var:Env_config_core.client_token_env_key
-      ~token_lifetime:Auth_login.With_expiry () with
-  | Ok None -> 0
-  | Ok (Some _) -> prerr_endline "Local operator credential ready."; 0
-  | Error error -> prerr_endline (Masc_domain.masc_error_to_string error); 1
+let ensure_local_operator_login ~base_path ~port =
+  Masc_cli_owner_upgrade.with_http (fun _sw clock ->
+    Masc_cli_owner_upgrade.ensure_local_operator_login ~clock ~base_path ~port)
 
 let setup_cmd_exit base_path port no_tui sandbox_profile microvm_backend network_mode =
   let base_path = Env_config.normalize_masc_base_path_input base_path in
@@ -3529,12 +3504,12 @@ let setup_cmd_exit base_path port no_tui sandbox_profile microvm_backend network
     ~prepare_image:(fun ~selection ->
       let runtime = Masc.Sandbox_readiness.microvm_backend selection.Masc.Sandbox_readiness.backend in
       Masc_cli_sandbox_image.sandbox_image_ensure_exit ~base_path runtime)
-    ~login:(fun () -> ensure_local_operator_login ~base_path ~port ~agent:default_login_agent)
+    ~login:(fun () -> ensure_local_operator_login ~base_path ~port)
     ~resume_models:(fun ~expected_imp_directory ->
       Masc_cli_model_resume.run ~expected_imp_directory ~base_path ~port ~agent:default_login_agent)
     ~start_keeper:(fun () ->
       keeper_lifecycle_post ~action:`Boot ~base_path ~host:"127.0.0.1" ~port
-        ~agent:default_login_agent ~keeper_name:"imp"
+        ~keeper_name:"imp"
         ~declaration:(`Assoc ["name", `String "imp"]))
 
 let setup_preflight_cmd =
@@ -3585,8 +3560,9 @@ let setup_server_cmd =
 
 let setup_stop_owner_cmd =
   let expected_version = Arg.(required & opt (some string) None & info ["expected-version"] ~docv:"VERSION") in
-  let stop base_path port agent expected_version = Masc_cli_owner_upgrade.stop ~base_path ~port ~agent ~expected_version
-    ~login:(fun () -> ensure_local_operator_login ~base_path ~port ~agent) in
+  let stop base_path port _agent expected_version =
+    Masc_cli_owner_upgrade.stop ~base_path ~port ~expected_version
+  in
   Cmd.v (Cmd.info "setup-stop-previous-owner" ~doc:"Gracefully stop the authenticated owner selected for workspace upgrade.")
     Term.(const stop $ base_path $ port $ login_agent $ expected_version)
 
@@ -3596,9 +3572,8 @@ let restart_cmd =
       ~doc:"Append the replacement server's output to $(docv). Defaults to a new \
             masc-start-<UTC time>.log under the workspace's .masc/logs.")
   in
-  let restart base_path port host agent log_path =
-    Masc_cli_restart.run ~base_path ~port ~host ~log_path ~agent
-      ~login:(fun () -> ensure_local_operator_login ~base_path ~port ~agent)
+  let restart base_path port host _agent log_path =
+    Masc_cli_restart.run ~base_path ~port ~host ~log_path
   in
   Cmd.v (Cmd.info "restart"
     ~doc:"Ask this workspace's running server to stop gracefully, start the installed build \

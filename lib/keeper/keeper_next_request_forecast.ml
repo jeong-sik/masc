@@ -447,7 +447,6 @@ let read_range ~config ~keeper_name ~trace_id history =
      only looks. *)
   let continuity, (_ : Keeper_turn_driver_try_provider.continuity_note option) =
     match Runtime_account_access.engine_keeper_admission keeper_name with
-    | Runtime_account_access.Operator_mode
     | Runtime_account_access.Registered_operator_keeper ->
       Keeper_turn_driver_try_provider.read_keeper_continuity
         ~config ~keeper_name ~trace_id ~messages:history

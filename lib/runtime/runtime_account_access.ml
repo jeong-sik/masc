@@ -65,9 +65,7 @@ type host_client =
   | Systemone_cloud
   | Voice_endpoint
 
-(* The proof carries nothing: a single-user process shares every account of
-   its host, so one start of a host client is as allowed as another. *)
-type host_account = Shared_by_single_user
+type host_account = Shared_by_host
 
 let host_client_name = function
   | Antigravity -> "Antigravity"
@@ -81,7 +79,7 @@ let host_client_name = function
 ;;
 
 type t =
-  | Single_user of Authz_boot_mode_read.single_user
+  | Host_tool of { base_path : string }
   | Multi_account of
       { zone : Authz_zone.t
       ; base_path : string
@@ -117,7 +115,7 @@ let publish access =
 let published_access (published : published) : t = published
 
 let published_base_path = function
-  | Single_user single_user -> Authz_boot_mode_read.single_user_base_path single_user
+  | Host_tool { base_path } -> base_path
   | Multi_account { zone = _; base_path; now = _ } -> base_path
 ;;
 
@@ -130,14 +128,14 @@ let current () =
 let is_multi_account () =
   match Atomic.get state with
   | Published (Multi_account _) -> true
-  | Unpublished | Published (Single_user _) | Test_operator _ -> false
+  | Unpublished | Published (Host_tool _) | Test_operator _ -> false
 ;;
 
 let current_multi_account_zone () =
   match Atomic.get state with
   | Published (Multi_account { zone; base_path = _; now }) ->
     Some (zone, fun () -> int_of_float (now () *. 1000.0))
-  | Unpublished | Published (Single_user _) | Test_operator _ -> None
+  | Unpublished | Published (Host_tool _) | Test_operator _ -> None
 ;;
 
 let is_person_home path =
@@ -176,8 +174,8 @@ let person_provider_account_id = function
 let publish_host_tool ~base_path ~config_dir =
   match Authz_boot_mode_read.tool ~base_path ~config_dir with
   | Error _ as refused -> refused
-  | Ok single_user ->
-    publish (Single_user single_user)
+  | Ok resolved_base_path ->
+    publish (Host_tool { base_path = resolved_base_path })
     |> Result.map (fun (_ : published) -> ())
     |> Result.map_error (fun error -> publish_error_to_string error, [])
 ;;
@@ -234,11 +232,6 @@ type refusal =
       ; reason : Authz_provider_account.unavailable
       }
   | Host_account of host_client
-  | Off_keeper of Authz_types.Keeper_id.t
-  | Off_runtime of Authz_types.Runtime_id.t
-  | Off_person_home
-  | Off_person_key_file
-  | Off_own_account of Authz_types.User_id.t
 
 let refusal_to_string = function
   | Not_published -> "this process has not published whether a CLI may start on an account"
@@ -315,26 +308,6 @@ let refusal_to_string = function
       "%s starts on an account of the host, and a multi-account process shares no \
        account of its host"
       (host_client_name client)
-  | Off_keeper keeper_id ->
-    Printf.sprintf
-      "the Keeper %s belongs to an account, and the accounts of this installation were \
-       turned off: it stays read-only and runs no turn"
-      (Authz_types.Keeper_id.to_string keeper_id)
-  | Off_runtime runtime_id ->
-    Printf.sprintf
-      "the Runtime %s belongs to an account, and the accounts of this installation were \
-       turned off: no turn runs on it"
-      (Authz_types.Runtime_id.to_string runtime_id)
-  | Off_person_home ->
-    "the home is under the runtime roots of the persons (.masc/accounts), whose accounts were \
-     turned off: no client starts on it"
-  | Off_person_key_file ->
-    "this key belongs to a person whose account was turned off"
-  | Off_own_account user_id ->
-    Printf.sprintf
-      "the accounts of this installation were turned off, so no client starts on an account \
-       of %s"
-      (Authz_types.User_id.to_string user_id)
 ;;
 
 let layout_client (type client) (client : client Runtime_official_account.client) =
@@ -465,8 +438,7 @@ let decided_turn trusted ~owner ~keeper_id ~channel ~stored_scope ~pat ~runtime_
 let admit_by_engine_name ~engine_name ~owner ~channel ~pat =
   match Atomic.get state with
   | Unpublished -> Error Not_published
-  | Published (Single_user (_ : Authz_boot_mode_read.single_user)) | Test_operator _ ->
-    Error No_operator
+  | Published (Host_tool _) | Test_operator _ -> Error No_operator
   | Published (Multi_account { zone; base_path = _; now }) ->
     on_trusted zone (fun trusted authz_state ->
       match Authz_keeper_state.find_by_engine_name authz_state.Authz_state.keepers engine_name with
@@ -491,8 +463,7 @@ let admit_by_engine_name ~engine_name ~owner ~channel ~pat =
 let person_keeper_of_engine_name engine_name =
   match Atomic.get state with
   | Unpublished -> Error Not_published
-  | Published (Single_user (_ : Authz_boot_mode_read.single_user)) | Test_operator _ ->
-    Error No_operator
+  | Published (Host_tool _) | Test_operator _ -> Error No_operator
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     on_trusted zone (fun (_ : Authz_zone.trusted) authz_state ->
       match Authz_keeper_state.find_by_engine_name authz_state.Authz_state.keepers engine_name with
@@ -501,7 +472,6 @@ let person_keeper_of_engine_name engine_name =
 ;;
 
 type engine_keeper_admission =
-  | Operator_mode
   | Registered_operator_keeper
   | Active_person_keeper of
       { owner : Authz_types.User_id.t
@@ -529,9 +499,8 @@ let principal_active_and_unheld state user_id =
 
 let engine_keeper_admission engine_name =
   match Atomic.get state with
-  | Unpublished
-  | Published (Single_user (_ : Authz_boot_mode_read.single_user))
-  | Test_operator _ -> Operator_mode
+  | Unpublished | Published (Host_tool _) -> Unregistered_keeper
+  | Test_operator _ -> Registered_operator_keeper
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     (match Authz_zone.read zone with
      | Error (_ : Authz_zone.uncertain) -> Authz_uncertain
@@ -554,9 +523,7 @@ let engine_keeper_admission engine_name =
 
 let active_authz_keeper_names () =
   match Atomic.get state with
-  | Unpublished
-  | Published (Single_user (_ : Authz_boot_mode_read.single_user))
-  | Test_operator _ -> []
+  | Unpublished | Published (Host_tool _) | Test_operator _ -> []
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     (match Authz_zone.read zone with
      | Error (_ : Authz_zone.uncertain) -> []
@@ -641,62 +608,17 @@ let multi_account ~zone ~base_path ~now request claim =
       own_key ~runtime_root state provider_account_id claim)
 ;;
 
-(* The Runtime of the log that [name] spells, if the log made one. A name
-   that is no id names no record. *)
-let off_runtime (records : Authz_state.t) name =
-  match Authz_types.Runtime_id.of_string name with
-  | Error (_ : Authz_id.error) -> None
-  | Ok runtime_id ->
-    Option.map
-      (fun (_ : Authz_runtime_state.runtime) -> Off_runtime runtime_id)
-      (Authz_runtime_state.find records.Authz_state.runtimes runtime_id)
-;;
-
-let key_file_after_off ~base_path path =
-  if Layout.under_persons ~base_path path then Error Off_person_key_file else Ok ()
-;;
-
 let check_key_file_before_capture path =
   match Atomic.get state with
   | Unpublished -> Ok ()
   | Test_operator { base_path } ->
-    if Layout.under_persons ~base_path path then Error Operator_cannot_use_person_home else Ok ()
-  | Published (Single_user single_user) ->
-    (match Authz_boot_mode_read.turned_off single_user with
-     | Some _ ->
-       key_file_after_off ~base_path:(Authz_boot_mode_read.single_user_base_path single_user) path
-     | None -> Ok ())
-  | Published (Multi_account { base_path; zone = _; now = _ }) ->
-    if Layout.under_persons ~base_path path then Error Operator_cannot_use_person_home else Ok ()
-;;
-
-(* A single user after Off keeps the records of the
-   accounts read-only and runs nothing of theirs on the authority of the
-   operator (design 5.1 row 4, 10.5): no turn of their Keepers, no turn on
-   their Runtimes, and no client on the homes of the persons, whichever request
-   it is for. A home the environment of the process chose is the operator's. *)
-let after_off ~base_path (records : Authz_state.t) request claim =
-  let by_request =
-    match request with
-    | Operator_call -> None
-    | Own_account { user_id; provider_account_id = _ } -> Some (Off_own_account user_id)
-    | Keeper_turn
-        { owner = _; keeper_id; channel = _; stored_scope = _; pat = _; runtime_id = _ } ->
-      (* A Keeper of a person, whichever record the log holds of it. *)
-      Some (Off_keeper keeper_id)
-    | Operator_keeper_turn { keeper_name = _; runtime_id } ->
-      (* A Keeper of the operator is no Keeper of the log, whatever its
-         name: a person who made a Keeper of that name took nothing of it
-         (issue #51073). What stays off is the Runtimes and the homes of the
-         persons. *)
-      off_runtime records runtime_id
-  in
-  match by_request with
-  | Some refusal -> Error refusal
-  | None ->
-    if Option.fold ~none:false ~some:(Layout.under_persons ~base_path) claim.declared_home
-    then Error Off_person_home
-    else Option.fold ~none:(Ok ()) ~some:(key_file_after_off ~base_path) claim.key_file
+    if Layout.under_persons ~base_path path
+    then Error Operator_cannot_use_person_home
+    else Ok ()
+  | Published access ->
+    if Layout.under_persons ~base_path:(published_base_path access) path
+    then Error Operator_cannot_use_person_home
+    else Ok ()
 ;;
 
 let judge request claim =
@@ -712,15 +634,14 @@ let judge request claim =
        if is_person_declared_home ~base_path claim
        then Error Operator_cannot_use_person_home
        else Ok ())
-  | Published (Single_user single_user) ->
-    (match Authz_boot_mode_read.turned_off single_user with
-     | None -> Ok ()
-     | Some records ->
-       after_off
-         ~base_path:(Authz_boot_mode_read.single_user_base_path single_user)
-         records
-         request
-         claim)
+  | Published (Host_tool { base_path }) ->
+    (match request with
+     | Keeper_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
+     | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
+     | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
+       Error (No_operator_keeper keeper_name)
+     | Operator_call ->
+       if is_person_declared_home ~base_path claim then Error No_operator else Ok ())
   | Published (Multi_account { zone; base_path; now }) ->
     multi_account ~zone ~base_path ~now request claim
 ;;
@@ -744,8 +665,14 @@ let admit request =
       | Some Authz_keeper_state.Operator -> check_not_person_runtime state runtime_id
       | Some (Authz_keeper_state.Person _) | None -> Error (No_operator_keeper keeper_name))
   | Published (Multi_account { zone = _; base_path = _; now = _ }), (Own_account _ | Operator_call)
-  | ( (Published (Single_user (_ : Authz_boot_mode_read.single_user)) | Test_operator _)
-    , (Keeper_turn _ | Operator_keeper_turn _ | Own_account _ | Operator_call) ) -> Ok ()
+  | Test_operator _, (Keeper_turn _ | Operator_keeper_turn _ | Own_account _ | Operator_call) ->
+    Ok ()
+  | Published (Host_tool _), Operator_call -> Ok ()
+  | Published (Host_tool _), Operator_keeper_turn { keeper_name; runtime_id = _ } ->
+    Error (No_operator_keeper keeper_name)
+  | Published (Host_tool _), Keeper_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)
+  | Published (Host_tool _), Own_account { user_id; provider_account_id = _ } ->
+    Error (Not_active user_id)
 ;;
 
 let official_claim sealed =
@@ -848,7 +775,7 @@ let capture_person_account
 let authorize_person request (person : _ person_sealed) =
   match Atomic.get state with
   | Unpublished -> Error Not_published
-  | Test_operator _ ->
+  | Test_operator _ | Published (Host_tool _) ->
     (match request with
      | Operator_call -> Error No_operator
      | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
@@ -862,39 +789,6 @@ let authorize_person request (person : _ person_sealed) =
          ; pat = _
          ; runtime_id = _
          } -> Error (No_membership user_id))
-  | Published (Single_user single_user) ->
-    (match Authz_boot_mode_read.turned_off single_user with
-     | Some records ->
-       let claim =
-         { client = layout_client person.person_client
-         ; declared_home = Some person.account_home
-         ; key_file = None
-         ; asked_names = []
-         }
-       in
-       (match
-          after_off
-            ~base_path:(Authz_boot_mode_read.single_user_base_path single_user)
-            records
-            request
-            claim
-        with
-        | Error refusal -> Error refusal
-        | Ok () -> Error No_operator)
-     | None ->
-       (match request with
-        | Operator_call -> Error No_operator
-        | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
-          Error (No_operator_keeper keeper_name)
-        | Own_account { user_id; provider_account_id = _ }
-        | Keeper_turn
-            { owner = user_id
-            ; keeper_id = _
-            ; channel = _
-            ; stored_scope = _
-            ; pat = _
-            ; runtime_id = _
-            } -> Error (No_membership user_id)))
   | Published (Multi_account { zone; base_path; now }) ->
     (match request with
      | Operator_call -> Error No_operator
@@ -974,24 +868,27 @@ type host_refusal =
 let host_access () =
   match Atomic.get state with
   | Unpublished -> Error Host_unpublished
-  | Published (Single_user (_ : Authz_boot_mode_read.single_user)) | Test_operator _ ->
-    Ok Shared_by_single_user
+  | Published (Host_tool _) | Test_operator _ -> Ok Shared_by_host
   | Published (Multi_account { zone = _; base_path = _; now = _ }) -> Error Host_not_shared
 ;;
 
 let host_access_for request =
   match Atomic.get state with
   | Unpublished -> Error Host_unpublished
-  | Published (Single_user (_ : Authz_boot_mode_read.single_user)) | Test_operator _ ->
+  | Published (Host_tool _) ->
+    (match request with
+     | Keeper_turn _ | Own_account _ | Operator_keeper_turn _ -> Error Host_not_shared
+     | Operator_call -> Ok Shared_by_host)
+  | Test_operator _ ->
     (match request with
      | Keeper_turn _ | Own_account _ -> Error Host_not_shared
-     | Operator_keeper_turn _ | Operator_call -> Ok Shared_by_single_user)
+     | Operator_keeper_turn _ | Operator_call -> Ok Shared_by_host)
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     (match request with
      | Keeper_turn _ | Own_account _ -> Error Host_not_shared
      | Operator_call ->
        (match Authz_zone.read zone with
-        | Ok (_ : Authz_zone.trusted) -> Ok Shared_by_single_user
+        | Ok (_ : Authz_zone.trusted) -> Ok Shared_by_host
         | Error (_ : Authz_zone.uncertain) -> Error Host_not_shared)
      | Operator_keeper_turn { keeper_name; runtime_id } ->
        (match Authz_zone.read zone with
@@ -1002,30 +899,34 @@ let host_access_for request =
            | None | Some (Authz_keeper_state.Person _) -> Error Host_not_shared
            | Some Authz_keeper_state.Operator ->
              (match check_not_person_runtime authz_state runtime_id with
-              | Ok () -> Ok Shared_by_single_user
+              | Ok () -> Ok Shared_by_host
               | Error (_ : refusal) -> Error Host_not_shared))))
 ;;
 
 let authorize_host_for request client =
   match Atomic.get state with
   | Unpublished -> Error Not_published
-  | Published (Single_user (_ : Authz_boot_mode_read.single_user)) -> Ok Shared_by_single_user
+  | Published (Host_tool _) ->
+    (match request with
+     | Keeper_turn _ | Own_account _ -> Error (Host_account client)
+     | Operator_keeper_turn { keeper_name; runtime_id = _ } ->
+       Error (No_operator_keeper keeper_name)
+     | Operator_call -> Ok Shared_by_host)
   | Test_operator _ ->
     (match request with
      | Keeper_turn _ | Own_account _ -> Error (Host_account client)
-     | Operator_keeper_turn _ | Operator_call -> Ok Shared_by_single_user)
+     | Operator_keeper_turn _ | Operator_call -> Ok Shared_by_host)
   | Published (Multi_account { zone; base_path = _; now = _ }) ->
     (match request with
      | Keeper_turn _ | Own_account _ -> Error (Host_account client)
      | Operator_call ->
-       on_trusted zone (fun (_ : Authz_zone.trusted) (_ : Authz_state.t) ->
-         Ok Shared_by_single_user)
+       on_trusted zone (fun (_ : Authz_zone.trusted) (_ : Authz_state.t) -> Ok Shared_by_host)
      | Operator_keeper_turn { keeper_name; runtime_id } ->
        on_trusted zone (fun (_ : Authz_zone.trusted) state ->
          match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper_name with
          | None | Some (Authz_keeper_state.Person _) -> Error (No_operator_keeper keeper_name)
          | Some Authz_keeper_state.Operator ->
-           Result.map (fun () -> Shared_by_single_user) (check_not_person_runtime state runtime_id)))
+           Result.map (fun () -> Shared_by_host) (check_not_person_runtime state runtime_id)))
 ;;
 
 (* Request-blind fallback: fails closed in Multi_account so context-free tool
@@ -1033,8 +934,7 @@ let authorize_host_for request client =
 let authorize_host client =
   match Atomic.get state with
   | Unpublished -> Error Not_published
-  | Published (Single_user (_ : Authz_boot_mode_read.single_user)) | Test_operator _ ->
-    Ok Shared_by_single_user
+  | Published (Host_tool _) | Test_operator _ -> Ok Shared_by_host
   | Published (Multi_account { zone = _; base_path = _; now = _ }) -> Error (Host_account client)
 ;;
 
@@ -1164,49 +1064,17 @@ let authorize_person_api ~provider_account_id request =
   | Unpublished -> Error Not_published
   | Published (Multi_account { zone; base_path; now }) ->
     authorize_person_api_multi ~zone ~base_path ~now ~provider_account_id request
-  | Test_operator _ ->
+  | Test_operator _ | Published (Host_tool _) ->
     (match request with
      | Operator_call -> Error No_operator
      | Operator_keeper_turn { keeper_name; runtime_id = _ } -> Error (No_operator_keeper keeper_name)
      | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
      | Keeper_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped))
-  | Published (Single_user single_user) ->
-    (match Authz_boot_mode_read.turned_off single_user with
-     | Some records ->
-       (match request with
-        | Own_account { user_id; provider_account_id = _ } -> Error (Off_own_account user_id)
-        | Keeper_turn { owner = _; keeper_id; channel = _; stored_scope = _; pat = _; runtime_id = _ } ->
-          Error (Off_keeper keeper_id)
-        | Operator_keeper_turn { keeper_name = _; runtime_id } ->
-          (match off_runtime records runtime_id with
-           | Some refusal -> Error refusal
-           | None ->
-             (match
-                Authz_provider_account_state.find
-                  records.Authz_state.provider_accounts
-                  provider_account_id
-              with
-              | Some { owner; kind = _ } -> Error (Off_own_account owner)
-              | None -> Error (Not_the_account_key provider_account_id)))
-        | Operator_call ->
-          (match
-             Authz_provider_account_state.find
-               records.Authz_state.provider_accounts
-               provider_account_id
-           with
-           | Some { owner; kind = _ } -> Error (Off_own_account owner)
-           | None -> Error No_operator))
-     | None ->
-       (match request with
-        | Operator_call -> Error No_operator
-        | Operator_keeper_turn { keeper_name; runtime_id = _ } -> Error (No_operator_keeper keeper_name)
-        | Own_account { user_id; provider_account_id = _ } -> Error (Not_active user_id)
-        | Keeper_turn _ -> Error (Turn_refused Authz_keeper_turn.Not_bootstrapped)))
 ;;
 
 let authorize_api_for request = function
   | Host_api config ->
-    authorize_host_for request Api_provider |> Result.map (fun Shared_by_single_user -> config)
+    authorize_host_for request Api_provider |> Result.map (fun Shared_by_host -> config)
   | Person_api { provider_account_id; template_config } ->
     authorize_person_api ~provider_account_id request
     |> Result.map (inject_person_api_key template_config)
@@ -1283,12 +1151,13 @@ let authorize_native_for request posture =
   match Atomic.get state, posture with
   | Unpublished, (Runtime_native_tools.Native_none | Native_read | Native_full) ->
     Error Native_unpublished
-  | ( (Published (Single_user _) | Published (Multi_account _) | Test_operator _)
+  | ( (Published (Host_tool _) | Published (Multi_account _) | Test_operator _)
     , Runtime_native_tools.Native_none ) -> Ok ()
-  | Published (Single_user single_user), (Runtime_native_tools.Native_read | Native_full) ->
-    authorize_native_when_no_person_homes
-      ~base_path:(Authz_boot_mode_read.single_user_base_path single_user)
-      posture
+  | Published (Host_tool { base_path }), (Runtime_native_tools.Native_read | Native_full) ->
+    (match request with
+     | Keeper_turn _ | Own_account _ | Operator_keeper_turn _ ->
+       Error (Native_tools_reach_other_homes posture)
+     | Operator_call -> authorize_native_when_no_person_homes ~base_path posture)
   | Test_operator { base_path }, (Runtime_native_tools.Native_read | Native_full) ->
     (match request with
      | Keeper_turn _ | Own_account _ -> Error (Native_tools_reach_other_homes posture)
@@ -1326,7 +1195,7 @@ let authorize_native_for_account (authorized : _ authorized) posture =
   else authorize_native_for Operator_call posture
 ;;
 
-let authorize_native_for_host Shared_by_single_user posture =
+let authorize_native_for_host Shared_by_host posture =
   authorize_native_for Operator_call posture
 ;;
 
@@ -1335,13 +1204,9 @@ let authorize_native posture =
   match Atomic.get state, posture with
   | Unpublished, (Runtime_native_tools.Native_none | Native_read | Native_full) ->
     Error Native_unpublished
-  | ( (Published (Single_user _) | Published (Multi_account _) | Test_operator _)
+  | ( (Published (Host_tool _) | Published (Multi_account _) | Test_operator _)
     , Runtime_native_tools.Native_none ) -> Ok ()
-  | Published (Single_user single_user), (Runtime_native_tools.Native_read | Native_full) ->
-    authorize_native_when_no_person_homes
-      ~base_path:(Authz_boot_mode_read.single_user_base_path single_user)
-      posture
-  | Test_operator { base_path }, (Runtime_native_tools.Native_read | Native_full) ->
+  | (Published (Host_tool { base_path }) | Test_operator { base_path }), (Runtime_native_tools.Native_read | Native_full) ->
     authorize_native_when_no_person_homes ~base_path posture
   | ( Published (Multi_account { zone = _; base_path = _; now = _ })
     , (Runtime_native_tools.Native_read | Native_full) ) ->

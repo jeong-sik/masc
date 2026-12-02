@@ -338,7 +338,7 @@ val start_engine
     that lease. *)
 type judged = private
   { auth_config : Server_auth_config.t
-  ; booted : Authz_boot_mode_read.booted
+  ; booted : Authz_boot_mode_read.multi_account
   ; lease : Server_startup_takeover.base_path_lease
   }
 
@@ -346,58 +346,31 @@ type judged = private
 type judge_refusal =
   | Auth_config_refused of Server_auth_config.resolve_error
   | Account_mode_refused of string * string list
-      (** The messages of {!Authz_boot_mode_read.boot}, the first apart. *)
+      (** The messages of {!Authz_boot_mode_read.boot} or
+          {!Authz_activation.auto_bootstrap}, the first apart. *)
 
 val judge_refusal_to_string : judge_refusal -> string
 
 (** Reads the auth settings of the environment and judges the account mode of
-    [base_path]. [lease] is the BasePath lease of [base_path], which the
-    caller took. The caller calls this once per boot, inside an Eio event
-    loop ({!Authz_boot_mode_read.boot}), before the startup work of a single
-    user and before {!run}. It starts nothing and writes nothing but what
-    opening the authorization log and the external store writes
-    ({!Authz_boot_mode_read}). *)
+    [base_path]. On a fresh workspace ([Needs_auto_bootstrap]), preflights any
+    existing Keeper TOMLs, runs {!Authz_activation.auto_bootstrap} to enroll
+    them as [Operator] Keepers and write [0600] [local-operator.{key,session}],
+    and re-reads {!Authz_boot_mode_read.boot} to confirm [Multi_account]. Fails
+    closed on any refusal or partial bootstrap. *)
 val judge
   :  lease:Server_startup_takeover.base_path_lease
   -> base_path:string
   -> (judged, judge_refusal) result
 
 (** Records a refused HTTP port announcement in the authoritative server log
-    and writes the same [[FATAL]] line directly to [stderr] with flush.
-
-    {!Console_sink.start} switches the console mirror to an asynchronous writer
-    thread before {!run} executes, and {!Console_sink} has no [at_exit] drain.
-    Writing directly to [stderr] (matching the [Out_of_memory]/[Stack_overflow]
-    convention in [bin/main_eio.ml]) guarantees that callers capturing fd 2
-    observe the refusal before an immediate [exit 1]. *)
+    and writes the same [[FATAL]] line directly to [stderr] with flush. *)
 val report_port_announcement_refusal :
   Server_startup_takeover.base_path_lock_rejection -> unit
 
-(** Runs what [judged] names. A single user gets the owner state and the
-    routes of [make_routes]. An active multi-account installation gets
-    {!Server_accounts.run} on the same [address] and [port], with its own
-    route table, and the engine the account server starts once it published
-    its access ({!start_engine}). No route of [make_routes] is started for it,
-    and the handler makers are not used. Each server announces its HTTP port to the
-    host under the lease of [judged] once its listener is bound
-    ({!Server_startup_takeover.announce_account_server},
-    {!Server_startup_takeover.announce_single_user_server}), when a command
-    line reaches the listener at the loopback origin
-    ({!Server_startup_takeover.loopback_listener}), and withdraws it before
-    the listener closes. An account server that does not start, or a server
-    of a single user whose announcement is refused, raises
-    [Env_config_core.Config_error]. Either runs on the base path that
-    [judged] was read from. [input_base_path] is that path as the operator
-    typed it, before it was made canonical: the diagnostics of the base path
-    read it when the owner state is built, the one of a single user or the
-    engine of the account server. The routes of a single user show it; the
-    account server has no route that does. Nothing opens it.
-
-    [on_ready] runs once the owner is ready and the HTTP listener is bound;
-    for the account server, once its listener is bound.
-    It is not called when initialization fails before either boundary.
-    [address] is the bind host already read by
-    {!Server_bootstrap_http.parse_bind_address}. *)
+(** Runs the unified multi-account server ({!Server_accounts.run}) and starts
+    its engine ({!start_engine}) on [address] and [port] under the lease of
+    [judged]. Announces its HTTP port under [<lease>.account-server] and raises
+    [Env_config_core.Config_error] if startup is refused. *)
 val run :
   sw:Eio.Switch.t ->
   runtime_sw:Eio.Switch.t ->
@@ -408,20 +381,5 @@ val run :
   ?input_base_path:string ->
   ?on_ready:(unit -> unit) ->
   accept_store_quarantine:bool ->
-  make_routes:(port:int -> host:string -> sw:Eio.Switch.t ->
-               transport_sw:Eio.Switch.t ->
-               clock:float Eio.Time.clock_ty Eio.Resource.t -> 'a) ->
-  make_request_handler:(trust_policy:Server_request_authority.trust_policy ->
-                        'a ->
-                        Eio.Net.Sockaddr.stream ->
-                        Httpun.Reqd.t Gluten.Reqd.t -> unit) ->
-  make_h2_request_handler:(trust_policy:Server_request_authority.trust_policy ->
-                           routes:'a ->
-                           stream_end:Http_h2_stream.Stream_end.t ->
-                           Eio.Net.Sockaddr.stream ->
-                           H2.Reqd.t -> unit) ->
-  make_h2_error_handler:(unit ->
-                         Eio.Net.Sockaddr.stream ->
-                         H2.Server_connection.error_handler) ->
   unit ->
   unit

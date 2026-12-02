@@ -37,6 +37,13 @@ val network_mode_behaviours : (string * string) list
     the variant, so a mode the owner gains has no sentence until one is
     written, and the compiler says so. *)
 
+val target_origin : host:string -> port:int -> (string, string) result
+(** Validate [--host] and [--port] before opening any socket. Accepts only a
+    loopback HTTP origin ([127.0.0.1], [localhost], or [::1]) with no userinfo,
+    path, query, or fragment because Operator Keeper creation requires an
+    active Admin session and local-operator credentials are never sent off
+    loopback. Refusals end with ["Nothing was created."]. *)
+
 val declaration_of_flags : flags -> (Yojson.Safe.t, string) result
 (** The [keeper_up] declaration these flags describe, or the one sentence the
     operator has to act on.

@@ -58,8 +58,8 @@ class Announcement:
     """The helper that holds the lease of a workspace and announces a port.
 
     The kernel then names it as the server of the workspace, the way it names
-    a booted server. `kind` is the server it announces as: single-user,
-    account, or none for an owner that announces nothing.
+    a booted server. `kind` is the server it announces as: account, or none
+    for an owner that announces nothing.
     """
 
     def __init__(self, root, base, port, kind):
@@ -101,7 +101,8 @@ def runtime_toml(base):
 REVISION = "a" * 64
 VOICE_REVISION = "b" * 64
 SERVER_PATH = "/srv/config/runtime.toml"
-TOKEN = "fixture-bearer"
+SESSION_COOKIE = "sess-fixture." + "a" * 64
+EXPECTED_COOKIE_HEADER = "__Host-masc_session=" + SESSION_COOKIE
 
 
 class StandIn:
@@ -115,7 +116,7 @@ class StandIn:
         self.before_source = before_source
         # The same for readiness and for the voice setup read, once each.
         self.before_ready = self.before_voice = None
-        self.requests, self.saves, self.save_paths, self.authorizations = [], [], [], []
+        self.requests, self.saves, self.save_paths, self.cookies, self.csrf_tokens = [], [], [], [], []
         stand_in = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -138,13 +139,13 @@ class StandIn:
                         hook()
                     self.answer(200 if stand_in.ready else 503, {"ready": stand_in.ready})
                 elif self.path == "/api/v1/runtime/config/raw":
-                    stand_in.authorizations.append(self.headers.get("authorization"))
+                    stand_in.cookies.append(self.headers.get("cookie"))
                     if stand_in.before_source is not None:
                         stand_in.before_source()
                     self.answer(200, {"ok": True, "source_text": RUNTIME_TOML,
                                       "source_revision": REVISION, "path": SERVER_PATH})
                 elif self.path == "/api/v1/voice/setup":
-                    stand_in.authorizations.append(self.headers.get("authorization"))
+                    stand_in.cookies.append(self.headers.get("cookie"))
                     hook, stand_in.before_voice = stand_in.before_voice, None
                     if hook is not None:
                         hook()
@@ -157,7 +158,8 @@ class StandIn:
             def do_POST(self):
                 length = int(self.headers.get("content-length", "0"))
                 stand_in.requests.append(("POST", self.path))
-                stand_in.authorizations.append(self.headers.get("authorization"))
+                stand_in.cookies.append(self.headers.get("cookie"))
+                stand_in.csrf_tokens.append(self.headers.get("x-masc-csrf-token"))
                 stand_in.save_paths.append(self.path)
                 stand_in.saves.append(json.loads(self.rfile.read(length)))
                 self.answer(stand_in.save_status, {"ok": stand_in.save_status == 200})
@@ -174,9 +176,9 @@ class StandIn:
 def sign_in(base):
     auth = base / ".masc/auth"
     auth.mkdir(parents=True, exist_ok=True)
-    token = auth / "local-admin.token"
-    token.write_text(TOKEN)
-    os.chmod(token, 0o600)
+    session = auth / "local-operator.session"
+    session.write_text(SESSION_COOKIE + "\n")
+    os.chmod(session, 0o600)
 
 
 def workspace(root, name="workspace"):
@@ -276,7 +278,7 @@ class ConfigSetCommand(unittest.TestCase):
 
     # A stand-in on a port, and the helper the kernel names as the server of
     # [base] on that port. With kind None nothing holds the workspace.
-    def stand_in(self, root, base, kind="single-user", **options):
+    def stand_in(self, root, base, kind="account", **options):
         server = StandIn(**options)
         self.addCleanup(server.close)
         if kind is not None:
@@ -297,7 +299,8 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertEqual(save["expected_source_revision"], REVISION)
         self.assertEqual(save["expected_source_path"], SERVER_PATH)
         self.assertIn("[autonomous]\nenabled = false", save["source_text"])
-        self.assertTrue(all(value == "Bearer " + TOKEN for value in server.authorizations))
+        self.assertTrue(all(value == EXPECTED_COOKIE_HEADER for value in server.cookies))
+        self.assertTrue(all(bool(token) for token in server.csrf_tokens))
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML,
                          "the command wrote the file under a running server")
 
@@ -318,7 +321,7 @@ class ConfigSetCommand(unittest.TestCase):
     # (starting, shutting down, announcing another port behind the lock of
     # another process, listening out of loopback reach, started by a MASC
     # that does not announce), the command neither writes the file under
-    # it nor sends the bearer to the port.
+    # it nor sends the session cookie to the port.
     def test_an_owner_that_announces_nothing_stops_the_command(self):
         root = self.scratch()
         base = workspace(root)
@@ -332,27 +335,15 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertEqual(server.requests, [])
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
 
-    def test_an_account_server_stops_the_command(self):
-        root = self.scratch()
-        base = workspace(root)
-        sign_in(base)
-        server = self.stand_in(root, base, kind="account")
-        result = masc(root, "autonomous.enabled=false", "--base-path", str(base),
-                      "--port", str(server.port))
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("account server", result.stderr)
-        self.assertEqual(server.requests, [])
-        self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
-
-    # The kernel is asked again before each send of the bearer. The server
-    # here gives the workspace up after it answered the read: the save that
-    # would follow is not sent to the port it left behind.
+    # The kernel is asked again before each send of the session cookie. The
+    # server here gives the workspace up after it answered the read: the save
+    # that would follow is not sent to the port it left behind.
     def test_a_server_that_left_after_the_read_gets_no_save(self):
         root = self.scratch()
         base = workspace(root)
         sign_in(base)
         server = self.stand_in(root, base, kind=None)
-        holder = self.announce(root, base, server.port, "single-user")
+        holder = self.announce(root, base, server.port, "account")
         server.before_source = holder.close
         result = masc(root, "autonomous.enabled=false", "--base-path", str(base),
                       "--port", str(server.port))
@@ -362,9 +353,9 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
 
     # A server that shuts down keeps the workspace and withdraws its
-    # announcement. Each request that carries the bearer asks the kernel
-    # first, so none of them reaches the port after that: not the read of
-    # runtime.toml, not the read of the voice setup, not the voice save.
+    # announcement. Each request that carries the session cookie asks the
+    # kernel first, so none of them reaches the port after that: not the read
+    # of runtime.toml, not the read of the voice setup, not the voice save.
     def test_a_server_that_withdrew_its_announcement_gets_no_read(self):
         root = self.scratch()
         base = workspace(root)
@@ -376,7 +367,7 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("(pid %d) withdrew its announcement" % server.holder.pid, result.stderr)
         self.assertEqual(server.requests, [("GET", "/health/ready")])
-        self.assertEqual(server.authorizations, [])
+        self.assertEqual(server.cookies, [])
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
 
     def test_voice_local_setup_reads_nothing_from_a_server_that_withdrew_its_announcement(self):
@@ -390,7 +381,7 @@ class ConfigSetCommand(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("(pid %d) withdrew its announcement" % server.holder.pid, result.stderr)
         self.assertEqual(server.requests, [("GET", "/health/ready")])
-        self.assertEqual(server.authorizations, [])
+        self.assertEqual(server.cookies, [])
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
 
     def test_voice_local_setup_saves_nothing_to_a_server_that_withdrew_its_announcement(self):
@@ -458,7 +449,7 @@ class ConfigSetCommand(unittest.TestCase):
         sign_in(base)
         server = self.stand_in(root, base, kind=None)
         announced = self.unused_port()
-        self.announce(root, base, announced, "single-user")
+        self.announce(root, base, announced, "account")
         result = masc(root, "autonomous.enabled=false", "--base-path", str(base),
                       "--port", str(server.port))
         self.assertEqual(result.returncode, 1, result.stdout)
@@ -485,7 +476,7 @@ class ConfigSetCommand(unittest.TestCase):
         result = masc(root, "autonomous.enabled=false", "--base-path", str(base),
                       "--port", str(server.port))
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("masc login", result.stderr)
+        self.assertIn("No local operator session is available", result.stderr)
         self.assertEqual(server.saves, [])
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML)
 
@@ -524,7 +515,8 @@ class ConfigSetCommand(unittest.TestCase):
             "change": "put_endpoint", "section": "stt",
             "endpoint": {"id": "whisper-local", "kind": "whisper_cli",
                          "enabled": True, "model": model}}])
-        self.assertTrue(all(value == "Bearer " + TOKEN for value in server.authorizations))
+        self.assertTrue(all(value == EXPECTED_COOKIE_HEADER for value in server.cookies))
+        self.assertTrue(all(bool(token) for token in server.csrf_tokens))
         self.assertEqual(runtime_toml(base).read_text(), RUNTIME_TOML,
                          "the command wrote the file under a running server")
 

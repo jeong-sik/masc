@@ -118,7 +118,7 @@
 
       <visibility note="Direct 읽기는 Board_access.reader 로 검사한다. 모든 HTTP 호출자(Admin 포함)는 Board_access.Workspace_member 를 사용하며, Admin 의 owned_keeper_ids 는 등록된 Operator Keeper 만 포함하고 타인의 Person Keeper 나 Board_access.Operator 는 사용하지 않는다.">
         Public (federation 노출) | Unlisted (피드 제외, 접근 가능)
-        | Internal (이 MASC 인스턴스만) | Direct (작성자·저장된 수신자·운영자)</visibility>
+        | Internal (이 MASC 인스턴스만) | Direct (작성자·저장된 수신자)</visibility>
       <audience>Targets of Agent_id.t list | Broadcast | Thread_participants | Discoverable</audience>
       <post_kind>Human_post | Automation_post | System_post</post_kind>
       <sub_board_access>Open | Members_only | Owner_only</sub_board_access>

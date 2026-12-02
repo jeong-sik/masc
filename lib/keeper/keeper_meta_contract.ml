@@ -372,7 +372,6 @@ let effective_meta_result ~base_path (meta : keeper_meta) : (keeper_meta, string
    loaded, for a reader that must not fail then. *)
 let is_operator_keeper_or_single_user keeper_name =
   match Runtime_account_access.engine_keeper_admission keeper_name with
-  | Runtime_account_access.Operator_mode
   | Runtime_account_access.Registered_operator_keeper -> true
   | Runtime_account_access.Active_person_keeper _
   | Runtime_account_access.Owner_disabled _

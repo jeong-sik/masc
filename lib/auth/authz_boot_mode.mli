@@ -1,19 +1,19 @@
 (* This module decides the account mode a server boots in.
-   A wrong answer boots a rolled-back multi-account installation as a single
-   user, or boots one with auth turned off. *)
+   Every workspace boots in Multi_account mode (auto-bootstrapping on a fresh
+   workspace with no mode event and an absent external store). A wrong answer
+   boots a rolled-back or disabled installation unauthenticated. *)
 
-(** The boot judgment of the account mode (multi-account design 5.1).
+(** The boot judgment of the account mode (unified Multi_account model).
 
-    The [account_mode] of [config.json] is a request. The mode is decided once
-    at boot from three things read before it: the request, the mode that the
-    last mode event of the authorization log made, and the external high-water
-    mark ({!Authz_high_water}). Every reason to refuse is returned, not only the
-    first.
+    Every workspace runs in [Multi_account] mode. The [account_mode] of
+    [config.json] may be absent or ["Multi_account"]; any other value is
+    refused. The mode is decided once at boot from three things read before it:
+    the request, the mode that the last mode event of the authorization log
+    made, and the external high-water mark ({!Authz_high_water}). Every reason
+    to refuse is returned, not only the first.
 
     It reads no file and writes none. {!Authz_boot_mode_read} reads the files,
-    builds an {!input}, and says what the boot does with the answer. In particular {!Activation_requested} is
-    an answer, not a permission: it says that a [Fresh_bootstrap] is the only
-    thing this installation may do. *)
+    builds an {!input}, and says what the boot does with the answer. *)
 
 (** The [account_mode] member of [config.json], read on its own so that a file
     whose other fields are wrong still says which mode it asks for. *)
@@ -22,8 +22,8 @@ type requested =
   | Requested of Masc_domain.account_mode
   | Unknown_value of string
       (** The member holds another value: [null], a number, an object, another
-          case, or it appears twice. The text is the JSON of the value, for the
-          message only. *)
+          case (including legacy ["Single_user"]), or it appears twice. The text
+          is the JSON of the value, for the message only. *)
 
 (** What the authorization log says about the mode. *)
 type log_mode =
@@ -35,8 +35,8 @@ type log_mode =
           event is {!Log_unreadable}: a [Fresh_bootstrap] is its first record. *)
   | Made_multi_account  (** The last mode event is [Fresh_bootstrap] or [Reactivate]. *)
   | Made_off of Authz_state.t
-      (** The last mode event is [Off]. The state is the one the log replayed
-          to: what the accounts recorded before they were turned off. *)
+      (** The last mode event is [Off]. Historical [Off] logs remain readable
+          only so the boot refuses them fail-closed. *)
 
 (** What the mode of a log that opened says. *)
 val of_state : Authz_state.t -> log_mode
@@ -55,9 +55,7 @@ type settings =
       ; require_token : bool
       }
   | Settings_unreadable of string
-      (** The full decoder refused the file. A single-user boot keeps the
-          behavior it has without this module: a request that reads the config
-          gets 503. *)
+      (** The full decoder refused the file. *)
 
 type input =
   { requested : requested
@@ -65,19 +63,15 @@ type input =
   ; high_water : high_water
   ; settings : settings
   ; anonymous_mutations : bool
-        (** [MASC_ALLOW_ANONYMOUS_MUTATIONS] is on. *)
+        (** [MASC_ALLOW_ANONYMOUS_MUTATIONS] is on. Always refused at boot. *)
   }
 
 type mode =
-  | Single_user  (** The behavior without accounts, as before this module. *)
-  | Single_user_after_off of Authz_state.t
-      (** The log made [Off], the external store matches it, and the config
-          does not ask for [Multi_account] (row 4): the behavior without
-          accounts, with the records of the accounts in this state kept
-          read-only (design 10.5). *)
-  | Activation_requested
-      (** [Multi_account] is asked for and nothing was set up yet. Only the
-          host-local [Fresh_bootstrap] may run. *)
+  | Auto_bootstrap_ready
+      (** Fresh workspace ([No_mode_event] + [Authz_high_water.Absent]) with
+          valid auth settings and anonymous mutations off. Ready for
+          {!Authz_activation.auto_bootstrap} or host-local
+          [masc auth bootstrap]. *)
   | Multi_account
   | Multi_account_uncertain
       (** [Multi_account] with a high-water mark that is absent, does not match,
@@ -89,38 +83,21 @@ type refusal =
   | Rewound_before_bootstrap
       (** No mode event, while the external store says that one was answered:
           a restore took the log back to before the bootstrap. *)
-  | Downgraded_from_multi_account
-      (** The log made [Multi_account] and the config does not ask for it. *)
-  | Reactivation_not_ready
-      (** The log made [Off] and the config asks for [Multi_account]: a
-          reactivation, which needs the recovery procedure of design 10.5. *)
-  | Rewound_after_off
-      (** The log made [Off] and the external store does not match it: the base
-          path may have been restored to before a later reactivation. *)
+  | Accounts_turned_off
+      (** The last mode event of the authorization log is [Off]. Single-user
+          mode has been removed, so the workspace stays closed until recovered. *)
   | External_store_unreadable of string
-      (** The install record or the external store cannot be read, where the
-          table needs to know whether the store holds an installation: with no
-          mode event (rows 2 and 6) and after [Off] (row 10). *)
+      (** The install record or the external store cannot be read where the
+          table needs to know whether the store holds an installation. *)
   | Auth_disabled_in_multi_account
   | Token_not_required_in_multi_account
   | Anonymous_mutations_in_multi_account
   | Auth_settings_unreadable_in_multi_account of string
 
-(** What a request asks a boot to run. No member and [Single_user] are one
-    answer: the config column of the table (design 5.1). *)
-type asked =
-  | Asks_single_user
-  | Asks_multi_account
-
-(* The one reading of the request. *)
-
-(** The request as {!judge} reads it, for a caller that has the request and
-    neither the log nor the store. {!Unknown_value} is
-    [Error (Unknown_account_mode _)], the refusal {!judge} gives for it, so no
-    caller reads such a config as one that asks for a single user. [Ok] says
-    what is asked and nothing of what a boot answers: the log and the store
-    decide that. *)
-val asked : requested -> (asked, refusal) result
+(** Checks the [account_mode] field of [config.json] for callers that hold no
+    lease. [Not_set] and [Requested Multi_account] are [Ok ()]; any other value
+    is [Error (Unknown_account_mode _)]. *)
+val check_requested : requested -> (unit, refusal) result
 
 val judge : input -> (mode, refusal * refusal list) result
 val mode_to_string : mode -> string

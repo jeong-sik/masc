@@ -266,7 +266,7 @@ exception Served
 let multi_account_of ~base ~config =
   match Read.boot ~base_path:base ~config_dir:(Some config) ~anonymous_mutations:false with
   | Ok (Read.Multi_account multi_account) -> multi_account
-  | Ok (Read.Single_user (_ : Read.single_user)) -> Alcotest.fail "the boot found a single user"
+  | Ok (Read.Needs_auto_bootstrap _) -> Alcotest.fail "the boot found an unbootstrapped workspace"
   | Error (first, rest) -> Alcotest.failf "the boot refused: %s" (String.concat "; " (first :: rest))
 ;;
 
@@ -516,12 +516,38 @@ let test_stops_when_the_store_was_emptied () =
    the zone opens leaves a zone that can be trusted and that serves no
    account. *)
 let test_stops_when_the_accounts_were_turned_off () =
-  with_installation (fun env { base; config; store = _; multi_account } ->
+  with_installation (fun env { base; config = _; store; multi_account } ->
+    let zone =
+      match
+        Authz_zone.open_at_start
+          ~now_ms:(fun () -> at_ms + 1)
+          ~log_path:(Authz_log.path_of_base_path ~base_path:base)
+          ~store_path:store
+      with
+      | Ok zone -> zone
+      | Error error -> Alcotest.failf "zone not opened: %s" (Authz_zone.open_error_to_string error)
+    in
+    let workspace_id =
+      match ((Authz_zone.snapshot zone).Authz_zone.state).Authz_state.mode with
+      | Authz_mode_state.Multi_account id -> id
+      | Authz_mode_state.Not_bootstrapped | Authz_mode_state.Off _ ->
+        Alcotest.fail "expected Multi_account zone"
+    in
+    let body =
+      match Authz_mode_event.to_body { Authz_mode_event.event = Authz_mode_event.Off; workspace_id } with
+      | Ok body -> body
+      | Error err -> Alcotest.failf "off body: %s" (Authz_body.error_to_string err)
+    in
     (match
-       Authz_off.turn_off ~base_path:base ~config_dir:(Some config) ~now_ms:(fun () -> at_ms + 1)
+       Authz_zone.commit
+         zone
+         { Authz_zone.author = Authz_records.Author.Local_operator
+         ; kind = Authz_record.Kind.Mode_event
+         ; body
+         }
      with
-     | Ok (_ : Authz_types.Workspace_id.t) -> ()
-     | Error error -> Alcotest.failf "the Off was refused: %s" (Authz_off.error_to_string error));
+     | Ok (_ : Authz_zone.committed) -> ()
+     | Error error -> Alcotest.failf "the Off commit failed: %s" (Authz_zone.error_detail error));
     Alcotest.(check string)
       "the boot over a log that was turned off"
       "zone not multi-account: off"
@@ -1325,8 +1351,8 @@ let test_serves_its_table_alone () =
            "the engine starts on the access of the installation"
            (Read.multi_account_base_path multi_account)
            base_path
-       | [ Runtime_account_access.Single_user (_ : Read.single_user) ] ->
-         Alcotest.fail "the engine started on the access of a single user"
+       | [ Runtime_account_access.Host_tool _ ] ->
+         Alcotest.fail "the engine started on Host_tool access"
        | [] -> Alcotest.fail "the engine was not started before the server was ready"
        | _ :: _ :: _ -> Alcotest.fail "the engine was started more than once");
       (match !person_keeper_routes_on with

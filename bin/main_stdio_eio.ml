@@ -82,27 +82,97 @@ let run_cmd cli_base_path =
      same account mode judgment as the HTTP boot, right after the BasePath
      lease. MASC_ALLOW_ANONYMOUS_MUTATIONS configures the HTTP surface only;
      the stdio runtime never reads it, so it reports none. *)
-  let single_user =
-    match
-      Authz_boot_mode_read.boot
-        ~base_path
-        ~config_dir:(Env_config_core.masc_config_dir_opt ())
-        ~anonymous_mutations:false
-    with
-    | Ok (Authz_boot_mode_read.Single_user single_user) -> single_user
-    | Ok (Authz_boot_mode_read.Multi_account (_ : Authz_boot_mode_read.multi_account)) ->
-      (* The stdio runtime is the owner state of a single user. The account
-         server of the HTTP boot serves a multi-account installation. *)
-      Log.Server.error
-        "[FATAL] the account mode refuses this stdio boot: the workspace is an active \
-         multi-account installation, which the stdio runtime does not serve";
-      exit 1
+  let config_dir = Env_config_core.masc_config_dir_opt () in
+  let now_ms () = int_of_float (Eio.Time.now clock *. 1000.0) in
+  let multi_account =
+    match Authz_boot_mode_read.boot ~base_path ~config_dir ~anonymous_mutations:false with
+    | Ok (Authz_boot_mode_read.Multi_account multi_account) ->
+      (match Authz_activation.resume_initial_operator ~booted:multi_account ~now_ms with
+       | Ok () -> multi_account
+       | Error detail -> Log.Server.error "[FATAL] initial operator setup: %s" detail; exit 1)
+    | Ok (Authz_boot_mode_read.Needs_auto_bootstrap _) ->
+      let operator_keepers =
+        match Server_accounts.preflight_operator_keepers ~base_path with
+        | Ok names -> names
+        | Error refusal ->
+          Log.Server.error
+            "[FATAL] the account mode refuses this stdio boot: %s"
+            (Server_accounts.keeper_migration_refusal_to_string refusal);
+          exit 1
+      in
+      (match
+         Authz_activation.auto_bootstrap
+           ~base_path
+           ~config_dir
+           ~external_store:None
+           ~operator_keepers
+           ~anonymous_mutations:false
+           ~now_ms
+       with
+       | Error error ->
+         Log.Server.error
+           "[FATAL] the account mode refuses this stdio boot: %s"
+           (Authz_activation.auto_bootstrap_error_to_string error);
+         exit 1
+       | Ok bootstrapped ->
+         Log.Server.info
+           "stdio auto-bootstrapped local operator workspace=%s enrolled_operator_keepers=%d"
+           (Authz_types.Workspace_id.to_string bootstrapped.workspace_id)
+           (List.length bootstrapped.operator_keepers);
+         (match Authz_boot_mode_read.boot ~base_path ~config_dir ~anonymous_mutations:false with
+          | Ok (Authz_boot_mode_read.Multi_account multi_account) -> multi_account
+          | Ok (Authz_boot_mode_read.Needs_auto_bootstrap _) ->
+            Log.Server.error
+              "[FATAL] the account mode refuses this stdio boot: auto-bootstrap completed but workspace still reads as unbootstrapped";
+            exit 1
+          | Error (first, rest) ->
+            Log.Server.error
+              "[FATAL] the account mode refuses this stdio boot: %s"
+              (String.concat "; " (first :: rest));
+            exit 1))
     | Error (first, rest) ->
       Log.Server.error
         "[FATAL] the account mode refuses this stdio boot: %s"
         (String.concat "; " (first :: rest));
       exit 1
   in
+  let zone =
+    match
+      Authz_zone.open_at_start
+        ~now_ms
+        ~log_path:(Authz_log.path_of_base_path ~base_path)
+        ~store_path:(Authz_boot_mode_read.multi_account_external_store multi_account)
+    with
+    | Ok zone -> zone
+    | Error error ->
+      Log.Server.error
+        "[FATAL] stdio authorization zone could not be opened: %s"
+        (Authz_zone.open_error_to_string error);
+      exit 1
+  in
+  let authz_state =
+    match Authz_zone.read zone with
+    | Error uncertain ->
+      Log.Server.error
+        "[FATAL] stdio authorization zone cannot be trusted: %s"
+        (Authz_zone.uncertain_to_string uncertain);
+      exit 1
+    | Ok trusted ->
+      let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+      (match state.Authz_state.mode with
+       | Authz_mode_state.Multi_account (_ : Authz_types.Workspace_id.t) -> state
+       | Authz_mode_state.Not_bootstrapped | Authz_mode_state.Off (_ : Authz_types.Workspace_id.t) ->
+         Log.Server.error
+           "[FATAL] stdio authorization zone is not in Multi_account mode";
+         exit 1)
+  in
+  (match Server_accounts.validate_keepers_for_boot ~base_path ~authz_state with
+   | Ok () -> ()
+   | Error refusal ->
+     Log.Server.error
+       "[FATAL] stdio keeper boot validation failed: %s"
+       (Server_accounts.refusal_to_string refusal);
+     exit 1);
   (* Complete the system-thread inventory before cancellation can release the
      process lease or owner initialization can start original writers. *)
   let original_inventory_started = Unix.gettimeofday () in
@@ -127,7 +197,11 @@ let run_cmd cli_base_path =
   (* A CLI starts on an account only by the access the
      process published, and the boot above judged this one. *)
   let access =
-    match Runtime_account_access.publish (Runtime_account_access.Single_user single_user) with
+    match
+      Runtime_account_access.publish
+        (Runtime_account_access.Multi_account
+           { zone; base_path; now = (fun () -> Eio.Time.now clock) })
+    with
     | Ok access -> access
     | Error error ->
       Log.Server.error
@@ -225,7 +299,7 @@ let run_cmd cli_base_path =
            Log.Misc.warn
              "shutdown: hooks failed: %s"
              (Printexc.to_string exn))))
-    (fun () -> Mcp_eio.run_stdio ?auth_token:stdio_auth_token ~sw ~env state)
+    (fun () -> Mcp_eio.run_stdio ~zone ?auth_token:stdio_auth_token ~sw ~env state)
 
 let cmd =
   let doc = "MASC MCP Server (stdio, Eio)" in

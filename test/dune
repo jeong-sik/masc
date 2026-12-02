@@ -2207,7 +2207,9 @@
  (modules test_server_runtime_bootstrap server_full_health_refresh_state)
  (libraries
   masc_test_deps
+  masc_test_rbac_fixture
   masc_test_runtime
+  masc.auth
   masc.embedded_config
   ; a boot whose port is not announced records no port
   masc.workspace_connection
@@ -3292,7 +3294,6 @@
 
 (include stanzas/test_workspace_memory_narrowing.inc)
 
-(include stanzas/test_http_auth_strict_flag.inc)
 
 (include stanzas/test_serving_domain_isolation_flag.inc)
 
@@ -4851,20 +4852,20 @@
 (test
  (name test_server_upgrade_preparation)
  (modules test_server_upgrade_preparation)
- (libraries alcotest unix yojson eio eio.unix eio_main ipaddr masc masc.runtime masc.server masc.host_config
+ (libraries alcotest unix yojson eio eio.unix eio_main ipaddr masc masc.auth masc.runtime masc.server masc.host_config
   masc.fs_compat masc.http_client masc.masc_eio_context masc.owner_process_identity))
 
 (test
  (name test_upgrade_bearer_destination)
  (modules test_upgrade_bearer_destination)
- (libraries alcotest unix yojson eio eio_main ipaddr masc.server masc.fs_compat
+ (libraries alcotest unix yojson eio eio_main ipaddr masc.auth masc.server masc.fs_compat
   masc.http_client masc.masc_eio_context))
 
 ; The lease owner test_onboarding_journey.py runs the setup stop against (#36877).
 (executable
  (name setup_stop_owner_fixture)
  (modules setup_stop_owner_fixture)
- (libraries unix yojson ipaddr masc.server))
+ (libraries unix yojson ipaddr masc.auth masc.server))
 
 (include stanzas/test_docker_desktop_install.inc)
 (include stanzas/test_docker_account_access.inc)
@@ -5548,7 +5549,6 @@
 (include stanzas/test_runtime_account_access_multi.inc)
 (include stanzas/test_runtime_person_side_table.inc)
 (include stanzas/test_keeper_person_turn_seams.inc)
-(include stanzas/test_runtime_account_access_off.inc)
 (include stanzas/test_runtime_account_call.inc)
 (include stanzas/test_runtime_acp_client.inc)
 (include stanzas/test_runtime_kimi_session_log.inc)
@@ -5575,7 +5575,6 @@
 (include stanzas/test_authz_bootstrap.inc)
 
 (include stanzas/test_authz_activation.inc)
-(include stanzas/test_authz_off.inc)
 
 (include stanzas/test_authz_service_credential_host.inc)
 

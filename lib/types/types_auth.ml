@@ -177,16 +177,13 @@ let agent_credential_of_yojson json =
     }
 
 type account_mode =
-  | Single_user
   | Multi_account
 [@@deriving show]
 
 let account_mode_label = function
-  | Single_user -> "Single_user"
   | Multi_account -> "Multi_account"
 
 let account_mode_of_json = function
-  | `String "Single_user" -> Some Single_user
   | `String "Multi_account" -> Some Multi_account
   | _ -> None
 
@@ -408,7 +405,7 @@ let auth_config_of_yojson json =
        | Some mode -> Ok (Some mode)
        | None ->
          Error
-           "auth_config_of_yojson: field \"account_mode\" must be the string \"Single_user\" or \"Multi_account\"")
+           "auth_config_of_yojson: field \"account_mode\" must be the string \"Multi_account\"")
   in
   let login_client_member member =
     match List.assoc_opt member fields with

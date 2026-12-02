@@ -112,7 +112,7 @@ let test_initial_login_waits_for_the_kernel_and_the_version () =
    | Error
        ( Invalid_health | Server_starting | Admin_check_unanswered | Owner_unavailable
        | Incumbent_changed
-       | Not_confirmed { listener = (_ : Upgrade.single_user_listener); departure = (_ : Upgrade.departure) }
+       | Not_confirmed { listener = (_ : Upgrade.server_listener); departure = (_ : Upgrade.departure) }
        | Already_requested | Closed | Port_unavailable ) ->
      Alcotest.fail "a failed local login was not a sign-in failure")
 let test_termination_request_survives_observation_failure () =
@@ -162,7 +162,7 @@ let test_starting_server_is_not_a_refused_login () =
       | Error Admin_required -> "refused: the server refused the credential"
       | Error Admin_check_unanswered -> "no verdict on the credential"
       | Error (Invalid_health | Sign_in_failed | Owner_unavailable | Incumbent_changed
-              | Not_confirmed { listener = (_ : Upgrade.single_user_listener);
+              | Not_confirmed { listener = (_ : Upgrade.server_listener);
                                 departure = (_ : Upgrade.departure) }
               | Already_requested | Closed | Port_unavailable) -> "another refusal" in
     let bearers = ref 0 in
@@ -314,8 +314,8 @@ let test_account_server_stop_needs_its_announced_port () =
     with_owner ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap ->
       let pid =
         match Upgrade.owner ~run_dir ~base_path ~port with
-        | Ok (Account_server_here { pid }) -> pid
-        | _ -> Alcotest.fail "the account server was not seen"
+        | Ok (Server_here listener) -> Upgrade.listener_pid listener
+        | _ -> Alcotest.fail "the server was not seen"
       in
       (match stop ~expected_pid:(Unix.getpid ()) port with
        | Error Incumbent_changed -> ()
@@ -363,12 +363,9 @@ let with_byte_locker ?(suffix = ".account-server") ~run_dir ~base_path ~byte f =
       Alcotest.(check string) "the other process locked its byte" "r" (Bytes.to_string ready);
       f child)
 let kernel_owner_label ~here = function
-  | Ok (Upgrade.Single_user_server_here server) -> here server
-  | Ok (Single_user_server_elsewhere { pid; port }) ->
+  | Ok (Upgrade.Server_here server) -> here server
+  | Ok (Server_elsewhere { pid; port }) ->
     Printf.sprintf "pid %d serves port %d elsewhere" pid port
-  | Ok (Account_server_here { pid }) -> Printf.sprintf "account server pid %d serves the port" pid
-  | Ok (Account_server_elsewhere { pid; port }) ->
-    Printf.sprintf "account server pid %d serves port %d elsewhere" pid port
   | Ok (Owner_unannounced { pid }) -> Printf.sprintf "pid %d announces nothing" pid
   | Ok Unowned -> "nobody holds the workspace"
   | Error unread -> "unread: " ^ Server_startup_takeover.owner_capture_error_to_string unread
@@ -408,10 +405,10 @@ let test_a_lock_without_the_lease_is_no_account_server () =
       with_owner ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap ->
         let pid =
           match owner port with
-          | Ok (Upgrade.Account_server_here { pid }) -> pid
-          | other -> Alcotest.failf "the account server was not seen: %s" (owner_label other) in
+          | Ok (Upgrade.Server_here listener) -> Upgrade.listener_pid listener
+          | other -> Alcotest.failf "the server was not seen: %s" (owner_label other) in
         (match owner (port + 1) with
-         | Ok (Upgrade.Account_server_elsewhere { pid = named; port = announced }) ->
+         | Ok (Upgrade.Server_elsewhere { pid = named; port = announced }) ->
            Alcotest.(check int) "the owner is named" pid named;
            Alcotest.(check int) "with the port it announces" port announced
          | Ok (Upgrade.Owner_unannounced { pid = named }) ->
@@ -462,45 +459,26 @@ let with_workspace prefix f =
     let base_path = Filename.concat root "workspace" and run_dir = Filename.concat root "run" in
     Unix.mkdir base_path 0o700; Unix.mkdir run_dir 0o700;
     f ~root ~base_path ~run_dir)
-let single_user = Server_startup_takeover.announce_single_user_server
 let here_pid ~run_dir ~base_path ~port =
   match Upgrade.owner ~run_dir ~base_path ~port with
-  | Ok (Upgrade.Single_user_server_here server) -> server
-  | other -> Alcotest.failf "the server of a single user was not seen: %s" (owner_label other)
-let test_owner_names_a_single_user_server_on_its_port () =
-  with_workspace "masc-upgrade-single-" (fun ~root:_ ~base_path ~run_dir ->
+  | Ok (Upgrade.Server_here server) -> server
+  | other -> Alcotest.failf "the workspace server was not seen: %s" (owner_label other)
+let test_owner_names_a_server_on_its_port () =
+  with_workspace "masc-upgrade-server-" (fun ~root:_ ~base_path ~run_dir ->
     let port = 9000 in
-    with_owner ~announce:single_user ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap:_ ->
+    with_owner ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap:_ ->
       let server = here_pid ~run_dir ~base_path ~port in
       Alcotest.(check int) "the port it announces" port (Upgrade.listener_port server);
       Alcotest.(check string) "the workspace it holds" base_path (Upgrade.listener_base_path server);
       Alcotest.(check bool) "the read sent it nothing" true (still_runs ())))
-let test_owner_names_the_port_a_single_user_server_announces () =
-  with_workspace "masc-upgrade-single-" (fun ~root:_ ~base_path ~run_dir ->
-    let port = 9000 in
-    with_owner ~announce:single_user ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap:_ ->
-      let pid = Upgrade.listener_pid (here_pid ~run_dir ~base_path ~port) in
-      Alcotest.(check string) "asked about another port"
-        (owner_label (Ok (Single_user_server_elsewhere { pid; port })))
-        (owner_label (Upgrade.owner ~run_dir ~base_path ~port:(port + 1)));
-      Alcotest.(check bool) "the reads sent it nothing" true (still_runs ())))
-let test_owner_tells_an_account_server_from_a_single_user_server () =
-  with_workspace "masc-upgrade-kind-" (fun ~root:_ ~base_path ~run_dir ->
+let test_owner_names_the_port_a_server_announces () =
+  with_workspace "masc-upgrade-server-" (fun ~root:_ ~base_path ~run_dir ->
     let port = 9000 in
     with_owner ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap:_ ->
-      let pid = match Upgrade.owner ~run_dir ~base_path ~port with
-        | Ok (Upgrade.Account_server_here { pid }) -> pid
-        | other -> Alcotest.failf "the account server was not seen: %s" (owner_label other) in
-      Alcotest.(check string) "the account server, asked about another port"
-        (owner_label (Ok (Account_server_elsewhere { pid; port })))
+      let pid = Upgrade.listener_pid (here_pid ~run_dir ~base_path ~port) in
+      Alcotest.(check string) "asked about another port"
+        (owner_label (Ok (Server_elsewhere { pid; port })))
         (owner_label (Upgrade.owner ~run_dir ~base_path ~port:(port + 1)));
-      Alcotest.(check bool) "the reads sent it nothing" true (still_runs ()));
-    with_owner ~announce:single_user ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap:_ ->
-      (match Upgrade.owner ~run_dir ~base_path ~port with
-       | Ok (Upgrade.Single_user_server_here (_ : Upgrade.single_user_listener)) -> ()
-       | other ->
-         Alcotest.failf "the server of a single user was not told from an account server: %s"
-           (owner_label other));
       Alcotest.(check bool) "the reads sent it nothing" true (still_runs ())))
 let test_an_owner_that_announces_nothing_is_named_by_pid () =
   with_workspace "masc-upgrade-silent-" (fun ~root:_ ~base_path ~run_dir ->
@@ -511,17 +489,6 @@ let test_an_owner_that_announces_nothing_is_named_by_pid () =
          Alcotest.(check bool) "a pid of a live process is named" true (pid > 0)
        | other -> Alcotest.failf "an owner that announces nothing was read as %s" (owner_label other));
       Alcotest.(check bool) "the read sent it nothing" true (still_runs ())))
-let test_a_lock_without_the_lease_is_no_single_user_server () =
-  with_workspace "masc-upgrade-squat-" (fun ~root:_ ~base_path ~run_dir ->
-    let port = 9000 in
-    with_byte_locker ~suffix:".single-user-server" ~run_dir ~base_path ~byte:port (fun (_ : int) ->
-      Alcotest.(check string) "a lock on the port, and no owner"
-        (owner_label (Ok Unowned)) (owner_label (Upgrade.owner ~run_dir ~base_path ~port));
-      with_owner ~run_dir ~base_path ~announces:None (fun ~still_runs ~reap:_ ->
-        (match Upgrade.owner ~run_dir ~base_path ~port with
-         | Ok (Upgrade.Owner_unannounced { pid = (_ : int) }) -> ()
-         | other -> Alcotest.failf "the lock of another process named the owner: %s" (owner_label other));
-        Alcotest.(check bool) "it was sent nothing" true (still_runs ()))))
 let test_owner_without_making_makes_nothing () =
   with_workspace "masc-upgrade-unmade-" (fun ~root ~base_path ~run_dir ->
     let port = 9000 in
@@ -532,8 +499,6 @@ let test_owner_without_making_makes_nothing () =
     Alcotest.(check string) "with the lease root beside the workspace" (owner_label (Ok Unowned))
       (read Host_config.Beside_base_path);
     Alcotest.(check (array string)) "no lease root was made" [||] (Sys.readdir base_path);
-    (* Once a lease file is there the owner is read through it, and the kind
-       of server it announces with it. *)
     let read_made port = Upgrade.owner_without_making (Host_config.Lease_dir_override run_dir) ~base_path ~port in
     with_owner ~run_dir ~base_path ~announces:None (fun ~still_runs ~reap:_ ->
       (match read_made port with
@@ -544,10 +509,10 @@ let test_owner_without_making_makes_nothing () =
       (owner_label (read_made port));
     with_owner ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap:_ ->
       let pid = match read_made port with
-        | Ok (Upgrade.Account_server_here { pid }) -> pid
-        | other -> Alcotest.failf "the account server was not seen: %s" (owner_label other) in
+        | Ok (Upgrade.Server_here listener) -> Upgrade.listener_pid listener
+        | other -> Alcotest.failf "the server was not seen: %s" (owner_label other) in
       Alcotest.(check string) "asked about another port"
-        (owner_label (Ok (Account_server_elsewhere { pid; port })))
+        (owner_label (Ok (Server_elsewhere { pid; port })))
         (owner_label (read_made (port + 1)));
       Alcotest.(check bool) "the reads sent it nothing" true (still_runs ()));
     let file = Filename.concat root "file" in
@@ -555,25 +520,19 @@ let test_owner_without_making_makes_nothing () =
     match Upgrade.owner_without_making (Host_config.Lease_dir_override file) ~base_path ~port with
     | Error (Server_startup_takeover.Owner_lease_rejected _) -> ()
     | other -> Alcotest.failf "a lease root that is a file was read: %s" (owner_label other))
-(* The lease is read before the announcements. When no announcement names
-   the owner, the lease is read once more, so an owner that left meanwhile or
-   a successor is not reported as the first pid announcing nothing. The reads
-   are the test's, so the answer names the bare pid and makes no
-   [single_user_listener]. *)
 let test_the_lease_is_read_again_before_an_owner_is_called_unannounced () =
   let first = 4242 and port = 9000 in
   let label = kernel_owner_label ~here:(Printf.sprintf "pid %d holds the byte of the port") in
-  let read ~lease_owner ~single_holder =
-    Upgrade.For_testing.owner ~lease_owner ~port ~single_holder
-      ~account_holder:(fun () -> Ok None)
-      ~single_seen:(fun () -> Ok None) ~account_seen:(fun () -> Ok None) in
+  let read ~lease_owner ~account_holder =
+    Upgrade.For_testing.owner ~lease_owner ~port ~account_holder
+      ~account_seen:(fun () -> Ok None) in
   Alcotest.(check string) "the owner holds the byte of the port"
     (Printf.sprintf "pid %d holds the byte of the port" first)
-    (label (read ~lease_owner:(fun () -> Ok first) ~single_holder:(fun () -> Ok (Some first))));
+    (label (read ~lease_owner:(fun () -> Ok first) ~account_holder:(fun () -> Ok (Some first))));
   let read_with second =
     let captures = ref 0 in
     let lease_owner () = incr captures; if !captures = 1 then Ok first else second in
-    let answer = read ~lease_owner ~single_holder:(fun () -> Ok None) in
+    let answer = read ~lease_owner ~account_holder:(fun () -> Ok None) in
     Alcotest.(check int) "the lease was read twice" 2 !captures;
     label answer in
   Alcotest.(check string) "the same owner still holds the lease"
@@ -593,7 +552,7 @@ let departure_label = function
 let test_confirm_follows_the_kernel () =
   with_workspace "masc-upgrade-confirm-" (fun ~root:_ ~base_path ~run_dir ->
     let port = 9000 in
-    with_owner ~announce:single_user ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs:_ ~reap ->
+    with_owner ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs:_ ~reap ->
       let server = here_pid ~run_dir ~base_path ~port in
       Alcotest.(check string) "the same server" "confirmed" (departure_label (Upgrade.confirm server));
       Unix.kill (Upgrade.listener_pid server) Sys.sigterm;
@@ -601,15 +560,15 @@ let test_confirm_follows_the_kernel () =
         (reap () = Unix.WSIGNALED Sys.sigterm);
       Alcotest.(check string) "the server is gone" ("now " ^ owner_label (Ok Unowned))
         (departure_label (Upgrade.confirm server));
-      with_owner ~announce:single_user ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs:_ ~reap:_ ->
+      with_owner ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs:_ ~reap:_ ->
         let successor = here_pid ~run_dir ~base_path ~port in
         Alcotest.(check bool) "another process" true
           (Upgrade.listener_pid successor <> Upgrade.listener_pid server);
         Alcotest.(check string) "another process announces the port"
-          ("now " ^ owner_label (Ok (Single_user_server_here successor)))
+          ("now " ^ owner_label (Ok (Server_here successor)))
           (departure_label (Upgrade.confirm server)))))
 (* A loopback listener that answers 200 to every request and records the
-   authorization header of each, for as long as [f] runs. *)
+   cookie header of each, for as long as [f] runs. *)
 let with_recording_listener listening f =
   Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
     Eio_context.set_env env; Eio_context.set_switch sw;
@@ -623,7 +582,7 @@ let with_recording_listener listening f =
         | "" -> acc
         | line ->
           (match String.index_opt line ':' with
-           | Some colon when String.lowercase_ascii (String.sub line 0 colon) = "authorization" ->
+           | Some colon when String.lowercase_ascii (String.sub line 0 colon) = "cookie" ->
              headers (Some (String.trim (String.sub line (colon + 1) (String.length line - colon - 1))))
            | Some _ | None -> headers acc) in
       let (_ : string) = Eio.Buf_read.line reader in
@@ -634,7 +593,6 @@ let with_recording_listener listening f =
       serve () in
     Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
       Eio.Fiber.first serve (fun () -> f ~sw ~clock:(Eio.Stdenv.clock env) ~seen))))
-(* A socket that listens on a loopback port the system picked. *)
 let with_loopback_port f =
   let listening = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
   Fun.protect ~finally:(fun () -> Unix.close listening) (fun () ->
@@ -644,12 +602,13 @@ let with_loopback_port f =
     match Unix.getsockname listening with
     | Unix.ADDR_INET (_, port) -> f listening port
     | Unix.ADDR_UNIX _ -> Alcotest.fail "loopback fixture port")
-(* Not a credential of anything: the listener only notes that a bearer came. *)
-let token = "fixture-bearer"
-let agent = "operator"
-let bearers seen = List.filter Option.is_some seen
-(* What a refusal of the stop tells the operator: the pid that was checked,
-   and what the kernel names now. *)
+let fixture_cookie =
+  match Authz_browser_session.Cookie.of_value ("sess-fixture." ^ String.make 64 'a') with
+  | Some c -> c
+  | None -> failwith "invalid fixture session cookie"
+let expected_cookie_header =
+  Authz_browser_request.session_cookie ^ "=" ^ Authz_browser_session.Cookie.to_value fixture_cookie
+let credentials seen = List.filter Option.is_some seen
 let refusal_label = function
   | Ok (_ : Upgrade.t) -> "prepared"
   | Error (Upgrade.Not_confirmed { listener; departure }) ->
@@ -660,23 +619,11 @@ let refusal_label = function
       | Admin_check_unanswered | Owner_unavailable | Incumbent_changed | Already_requested
       | Closed | Port_unavailable ) ->
     "another refusal"
-(* The server the kernel named left before the stop was prepared, and the
-   port goes on answering: the capture of the lease owner finds nobody, and
-   nothing is sent to the port. A successor that took the lease and announces
-   the same port is captured, and it is not the process the kernel named: the
-   handle the SIGTERM would go through is released, and nothing is sent. Both
-   refusals name the pid that was checked and what holds the workspace now.
-   The successor is refused twice over: by the check that the handle is the
-   pid confirmed, which keeps even the readiness request without credentials
-   from it, and by the kernel check before the bearer, which would refuse it
-   without the first. This case shows that nothing reaches the successor,
-   not which of the two refused it. The server that announces the port
-   getting the bearer is [test_upgrade_bearer_destination]. *)
 let test_a_server_gone_before_prepare_is_sent_nothing () =
   with_workspace "masc-upgrade-bearer-" (fun ~root:_ ~base_path ~run_dir ->
     with_loopback_port (fun listening port ->
       let gone =
-        with_owner ~announce:single_user ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs:_ ~reap ->
+        with_owner ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs:_ ~reap ->
           let server = here_pid ~run_dir ~base_path ~port in
           Unix.kill (Upgrade.listener_pid server) Sys.sigterm;
           ignore (reap ());
@@ -686,41 +633,34 @@ let test_a_server_gone_before_prepare_is_sent_nothing () =
       with_recording_listener listening (fun ~sw ~clock ~seen ->
         Alcotest.(check string) "a server that is gone is named with what holds the workspace now"
           (refused_for Unowned)
-          (refusal_label (Upgrade.prepare ~sw ~clock ~listener:gone ~token ~agent));
+          (refusal_label (Upgrade.prepare ~sw ~clock ~listener:gone ~cookie:fixture_cookie));
         Alcotest.(check int) "nothing was sent to the port" 0 (List.length !seen));
-      with_owner ~announce:single_user ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap:_ ->
+      with_owner ~run_dir ~base_path ~announces:(Some port) (fun ~still_runs ~reap:_ ->
         let successor = here_pid ~run_dir ~base_path ~port in
         Alcotest.(check bool) "another process" true
           (Upgrade.listener_pid successor <> Upgrade.listener_pid gone);
         with_recording_listener listening (fun ~sw ~clock ~seen ->
           Alcotest.(check string) "the successor of a server that is gone is named"
-            (refused_for (Single_user_server_here successor))
-            (refusal_label (Upgrade.prepare ~sw ~clock ~listener:gone ~token ~agent));
+            (refused_for (Server_here successor))
+            (refusal_label (Upgrade.prepare ~sw ~clock ~listener:gone ~cookie:fixture_cookie));
           Alcotest.(check int) "nothing was sent to the successor" 0 (List.length !seen));
         Alcotest.(check bool) "the successor was not asked to stop" true (still_runs ()))))
-(* A server that shuts down keeps the lease and withdraws its announcement.
-   The capture of the lease owner still names the same process, so only the
-   kernel check right before each send keeps the bearer, the stop and the
-   sign-in from it. The readiness request without credentials still goes out
-   before that check; the bearer does not. *)
 let test_a_server_that_withdrew_its_announcement_is_sent_nothing_more () =
   with_workspace "masc-upgrade-withdrawn-" (fun ~root:_ ~base_path ~run_dir ->
     with_loopback_port (fun listening port ->
-      with_owner_that_withdraws ~announce:single_user ~run_dir ~base_path ~announces:(Some port)
+      with_owner_that_withdraws ~run_dir ~base_path ~announces:(Some port)
         (fun ~still_runs ~reap:_ ~withdraw ->
           let server = here_pid ~run_dir ~base_path ~port in
           with_recording_listener listening (fun ~sw ~clock ~seen ->
-            let owner = match Upgrade.prepare ~sw ~clock ~listener:server ~token ~agent with
+            let owner = match Upgrade.prepare ~sw ~clock ~listener:server ~cookie:fixture_cookie with
               | Ok owner -> owner
               | Error _ -> Alcotest.fail "the server the kernel names was not prepared" in
-            Alcotest.(check (list (option string))) "the bearer went to the port once"
-              [Some "Bearer fixture-bearer"] (bearers !seen);
+            Alcotest.(check (list (option string))) "the session cookie went to the port once"
+              [Some expected_cookie_header] (credentials !seen);
             withdraw ();
             Alcotest.(check string) "the kernel names the same process without a port"
               (Printf.sprintf "pid %d withdrew its announcement" (Upgrade.listener_pid server))
               (departure_label (Upgrade.confirm server));
-            (* Each refusal carries the pid that withdrew, which is what
-               restart and setup tell the operator. *)
             let withdrawn step = function
               | Error (Upgrade.Not_confirmed { listener = refused; departure = Announcement_withdrawn { pid } }) ->
                 Alcotest.(check int) (step ^ ": the pid that withdrew is carried")
@@ -729,32 +669,28 @@ let test_a_server_that_withdrew_its_announcement_is_sent_nothing_more () =
                   (Upgrade.listener_pid server) (Upgrade.listener_pid refused)
               | Ok () | Error _ -> Alcotest.failf "%s: a server that withdrew its announcement went on" step in
             withdrawn "the stop" (Upgrade.request_termination owner);
-            withdrawn "the first bearer"
+            withdrawn "the first credential"
               (Result.map (fun (_ : Upgrade.t) -> ())
-                 (Upgrade.prepare ~sw ~clock ~listener:server ~token ~agent));
+                 (Upgrade.prepare ~sw ~clock ~listener:server ~cookie:fixture_cookie));
             withdrawn "the sign-in"
               (Upgrade.authorize_initial ~clock server ~expected_version:"0.0.0"
                  ~login:(fun () -> Alcotest.fail "a server that withdrew its announcement was signed in to"));
-            Alcotest.(check (list (option string))) "no bearer went to the port after the withdrawal"
-              [Some "Bearer fixture-bearer"] (bearers !seen);
+            Alcotest.(check (list (option string))) "no credential went to the port after the withdrawal"
+              [Some expected_cookie_header] (credentials !seen);
             Upgrade.close owner);
           Alcotest.(check bool) "it was not asked to stop" true (still_runs ()))))
-(* The public probe is what a server answers a command line that sends no
-   credential under strict auth, and what every requester gets before the
-   workspace is published. The command line reads its version from it, and
-   the reader of an account server's answer does not take it for one. *)
 let test_the_public_probe_is_a_version_the_command_line_reads () =
   let body =
     Yojson.Safe.to_string
       (Server_health_public.health_json
-         ~dev_token:false
          ~ready:false
-         ~phase:Masc.Server_startup_state.Blocking)
+         ~phase:Masc.Server_startup_state.Blocking
+         ())
   in
   Alcotest.(check (option string)) "the command line reads the release version"
     (Some Build_version.current) (Upgrade.compact_health_version body);
-  Alcotest.(check (option string)) "it is not an account server's answer" None
-    (Server_accounts.health_version body)
+  Alcotest.(check (option string)) "Server_accounts reads the same Multi_account version"
+    (Some Build_version.current) (Server_accounts.health_version body)
 let () = Alcotest.run "upgrade preparation"
   ["owner checks",[Alcotest.test_case "initial login waits for the kernel and the version" `Quick
       test_initial_login_waits_for_the_kernel_and_the_version;
@@ -770,16 +706,12 @@ let () = Alcotest.run "upgrade preparation"
     Alcotest.test_case "compact health version" `Quick test_compact_health_version_reads_one_version;
     Alcotest.test_case "the public probe is a version the command line reads" `Quick
       test_the_public_probe_is_a_version_the_command_line_reads];
-   "single-user server",[Alcotest.test_case "the owner names a single-user server on its port" `Quick
-      test_owner_names_a_single_user_server_on_its_port;
-    Alcotest.test_case "the owner names the port a single-user server announces" `Quick
-      test_owner_names_the_port_a_single_user_server_announces;
-    Alcotest.test_case "the owner tells an account server from a single-user server" `Quick
-      test_owner_tells_an_account_server_from_a_single_user_server;
+   "workspace server",[Alcotest.test_case "the owner names a server on its port" `Quick
+      test_owner_names_a_server_on_its_port;
+    Alcotest.test_case "the owner names the port a server announces" `Quick
+      test_owner_names_the_port_a_server_announces;
     Alcotest.test_case "an owner that announces nothing is named by pid" `Quick
       test_an_owner_that_announces_nothing_is_named_by_pid;
-    Alcotest.test_case "a lock without the lease is no single-user server" `Quick
-      test_a_lock_without_the_lease_is_no_single_user_server;
     Alcotest.test_case "the owner is read without making anything" `Quick
       test_owner_without_making_makes_nothing;
     Alcotest.test_case "the lease is read again before an owner is called unannounced" `Quick

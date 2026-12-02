@@ -1,56 +1,73 @@
-# Setting up the account server
+# Setting up the unified multi-account server
 
-A workspace activated for multi-account use boots as the account server.
-This guide takes an operator from a workspace to a first Admin who has
-signed in. Two other guides go on from there:
+Every MASC workspace boots the unified multi-account RBAC engine. This guide
+covers both local loopback auto-bootstrap (zero-config for a local operator)
+and explicit OAuth activation for remote multi-user installations. Two other
+guides go on from here:
 [Invitations on the account server](account-server-invitations.md) and
 [The MCP endpoint of a person](account-server-mcp.md).
 
-## What the account server is
+## What the unified server is
 
 - It answers the health probes (`GET /health`, `/health/live`,
-  `/health/ready`), the login routes of the login clients in `config.json`,
-  the sign-in page at `/`, the dashboard at `/dashboard`, the routes of
-  invitations, of the allowlist and of members, and the MCP endpoint of a
-  person (`POST /mcp`). `/accounts/console` sends a browser to
-  `/dashboard#account`.
-- It serves only routes that are public or that check a browser session or
-  a personal access token themselves. No route of the single-user server is
-  there, and it starts none of the operator's Keepers. The dashboard shows a
-  signed-in person what the account server's own routes answer.
+  `/health/ready`), loopback local-operator sign-in (`POST /api/v1/auth/local-login`),
+  the login routes of any OAuth login clients in `config.json`, the sign-in
+  page at `/`, the dashboard at `/dashboard`, the routes of invitations, the
+  allowlist and members, the unified workspace routes behind `Auth_gate`, and
+  the unified MCP endpoint (`POST /mcp`). `/accounts/console` sends a browser
+  to `/dashboard#account`.
+- Every protected route requires a verified browser session cookie, personal
+  access token (PAT), or service credential evaluated by `Auth_gate`. Admin
+  operations require an Admin browser session (PATs never hold Admin
+  permissions).
+- Operator Keepers (from `<base>/.masc/config/keepers/*.toml`) and personal
+  Keepers created by signed-in members run concurrently in the same engine.
+  A person's private Keeper memory, addons, and SSE streams remain strictly
+  owner-only.
 - Every signed-in member reads what the workspace shares: Board posts with
   their comments, hearths and sub-boards, wiki pages, published artifacts
   and durable attachments. A `Direct` post opens only to the member who
-  wrote it, a member it addresses and the owner of a Keeper it addresses;
-  being an Admin does not open it. A durable attachment, though, opens to
-  every member who has its id, one that a `Direct` post carries too. A
-  service credential reads no post detail, hearth, sub-board, artifact or
-  attachment there. The account server takes no Board write; an Admin edits
-  wiki pages.
-- With a `shared_source` in `config.json`, members read what another
-  installation chose to share instead, read only (step 8).
-- The dashboard there previews an HTML artifact without its `<style>`
-  blocks, which the page's `style-src 'self'` refuses; `style` attributes
-  and attachment images show. An older `/api/v1/media/` link, in an
-  artifact, a comment or a wiki page, does not load there.
-- A workspace that is activated no longer boots as a single user. Turning
-  the accounts off and taking `account_mode` out of `config.json` brings
-  back a single-user boot (see [Turn the accounts off](#turn-the-accounts-off)),
-  and this build does not activate a workspace a second time. Activate a
-  base path that you keep for the accounts, not the one your single-user
-  server runs on.
+  wrote it, a member it addresses, and the owner of a Keeper it addresses;
+  being an Admin does not open another person's `Direct` post. A durable
+  attachment opens to every member who has its id. A service credential reads
+  no post detail, hearth, sub-board, artifact or attachment.
+- The dashboard previews an HTML artifact without its `<style>` blocks, which
+  the page's `style-src 'self'` refuses; `style` attributes and attachment
+  images show. An older `/api/v1/media/` link, in an artifact, a comment or a
+  wiki page, does not load there.
 
-## Before you start
+## Local zero-config boot (auto-bootstrap)
+
+When starting `masc start --base-path <base>` on a fresh workspace with no
+prior authorization log or external high-water store:
+
+- MASC automatically initializes the multi-account authorization zone with an
+  external high-water store outside `<base>` (under
+  `$XDG_CONFIG_HOME/masc/authz-stores/` or `~/.config/masc/authz-stores/`),
+  failing closed if `<base>` contains that store (for example `$HOME`).
+- MASC provisions a `Local_operator` Admin principal, enrolls any existing
+  `<base>/.masc/config/keepers/*.toml` manifests as `Operator` Keepers, and
+  writes mode `0600` credentials under `<base>/.masc/auth/`:
+  - `local-operator.key` — exchanged on loopback via
+    `POST /api/v1/auth/local-login` (which issues an `HttpOnly`
+    `__Host-masc_session` cookie via `Set-Cookie` and never echoes the cookie
+    in the JSON response body).
+  - `local-operator.session` — active loopback Admin session cookie used by
+    local CLI commands and `masc-tui`.
+
+## Explicit OAuth setup (remote multi-user installations)
+
+### Before you start
 
 - An https address that people open, in front of the server's port. The
-  login clients take only an https redirect.
+  OAuth login clients take only an https redirect.
 - A login client at GitHub, at Google, or at both:
   - GitHub: an OAuth App whose callback URL is
     `https://<host>/auth/github/callback`.
   - Google: an OAuth client whose redirect URI is
     `https://<host>/auth/oidc/callback`.
-- `MASC_ALLOW_ANONYMOUS_MUTATIONS` off in the shell that runs the commands
-  below and the server.
+- `MASC_ALLOW_ANONYMOUS_MUTATIONS` unset in the shell that runs the commands
+  below and the server (boot fails closed whenever it is set).
 - One user and one home for every command below and the server.
   `masc auth bootstrap` writes an install record under
   `$XDG_CONFIG_HOME/masc/`, or `~/.config/masc/` when that is not set, and
@@ -61,7 +78,7 @@ signed in. Two other guides go on from there:
   log stops (`AuthorizationUncertain`), and this build has no procedure
   that makes the two agree again.
 
-## 1. Ask for multi-account use in config.json
+## 1. Configure OAuth login clients in config.json
 
 Write `<base>/.masc/auth/config.json`, or add the members to the file that is
 there:
@@ -79,6 +96,8 @@ there:
 }
 ```
 
+- `account_mode` defaults to `"Multi_account"` when omitted; setting any other
+  value (including legacy `"Single_user"`) stops the boot.
 - `client_secret_env` names the environment variable that holds the client
   secret. The secret is not written in the file: the server rewrites the
   file, and backups copy it.
@@ -163,10 +182,10 @@ masc start --base-path <base> --port <port>
   http(s) origin with a host and no user, path, query or fragment. An empty
   value is refused too: remove the key to use the address the server binds.
 - `MASC_HTTP_BASE_URL` in the environment comes before the file. A shell
-  that exports it for another workspace on the same host, such as a
-  single-user server, hands the account server that address. The boot then
-  stops with `redirect_uri_origin_mismatch`. Move such an export out of the
-  shell's startup file and give each workspace its own `http_base_url`.
+  that exports it for another workspace on the same host hands the server
+  that address. The boot then stops with `redirect_uri_origin_mismatch`.
+  Move such an export out of the shell's startup file and give each
+  workspace its own `http_base_url`.
 
 - Export the secret variable of every login client in `config.json`. A
   `google` client names its own.
@@ -176,9 +195,6 @@ masc start --base-path <base> --port <port>
   `Setup login was not prepared: PATH holds no true utility`. Correct `PATH`
   in the shell that runs `masc restart`, restart the server, then retry the
   connection.
-- The log says that the account server listens on the port and serves the
-  routes of its own table, and no route that reads the credentials of a
-  single user.
 - `GET /health/ready` answers `{"ready":true}` once the engine is ready. It
   answers 503 while the engine starts, and the login routes answer then.
   After that it answers 503, as the signed-in routes of a person do, once
@@ -192,7 +208,7 @@ masc start --base-path <base> --port <port>
   binary. The working directory is not searched. Both installs put the bundle
   beside the binary: the release install (`scripts/install.sh`), and
   `scripts/install-local-build.sh` after `make build`, which copies it to
-  `<prefix>/assets/dashboard`. So the account server reads the bundle of the
+  `<prefix>/assets/dashboard`. So the server reads the bundle of the
   same install as every other workspace of that binary, and needs no setting.
   An install that predates this left the bundle in the base path of one
   workspace only; that copy is no longer read, so install again. With no
@@ -200,11 +216,11 @@ masc start --base-path <base> --port <port>
 - The server binds the TLS listener of `[transport] https_port` in
   `<base>/.masc/config/runtime.toml` (8938 when the file sets none, `0`
   turns it off). `MASC_HTTPS_PORT` in the environment comes before the file.
-  On a host that also runs a single-user server on 8938, give the account
-  server another port or `0`.
-- `masc restart` replaces it as it replaces a single-user server. The new
-  server takes the environment of the shell that runs `masc restart`, so
-  export the client secrets there too.
+  On a host that runs multiple workspaces, give each workspace its own HTTPS
+  port or `0`.
+- `masc restart` replaces the running server. The new server takes the
+  environment of the shell that runs `masc restart`, so export the client
+  secrets there too.
 
 ## 4. Sign in as the first Admin
 
@@ -259,11 +275,9 @@ signed in: its panels 초대 링크 (invitations), 허용 목록 (the allowlist)
   rename the command stops with the reason the operating system gives:
   copy `config/runtime.toml` of the repository at this release to the path
   and run the command again.
-- Edit the file to change what people connect. The account server reads it
-  at each request, so an edit needs no restart, and the
+- Edit the file to change what people connect. The server reads it at each
+  request, so an edit needs no restart, and the
   [runtime.toml reference](../RUNTIME-TOML-REFERENCE.md) lists its rows.
-  The account server never writes the file, and `masc setup` refuses a
-  workspace whose `config.json` asks for Multi_account.
 - Without the file, `GET /api/v1/auth/integrations` answers 503 and every
   connection is refused with 400. A workspace that an earlier build
   activated has the file only if someone wrote it: `config/runtime.toml` of
@@ -347,122 +361,6 @@ signed in: its panels 초대 링크 (invitations), 허용 목록 (the allowlist)
 - Once a key was replaced, 0.73.1 and earlier builds do not read the
   records.
 
-## 8. Show the records of another installation
-
-The account server can show its members what another installation chose to
-share: Board posts and their comments, wiki pages, published artifacts and
-attachments, read only. That installation, the source below, can be your
-single-user server. Both run on one machine, and the source runs a release
-that has the shared routes. With a source, the account server shows no Board,
-wiki page, artifact or attachment of its own base path.
-
-On the source:
-
-- Name what to share in `<source base>/.masc/config/runtime.toml`. Nothing
-  is shared until a list names it.
-
-  ```toml
-  [share]
-  board_hearths = []   # a sub-board's slug is a hearth too
-  wiki_pages = []      # slug
-  artifacts = []       # artifact id
-  ```
-
-- Every post of a chosen hearth is shared with its comments, the later ones
-  too. A `Direct` post is never shared. Of a chosen artifact the current
-  revision is shared.
-- Whoever can post or comment in a chosen hearth, or edit a chosen wiki page,
-  can show the members any durable attachment whose digest they know: the
-  server does not check where an attached digest came from.
-- The server reads the table at the first shared request and keeps it, so
-  restart it after an edit. An unknown key, a value that is not a list of
-  strings, an empty entry, a wiki slug no page can have (`search` is one) or
-  an id that is not an artifact id makes every shared route answer 503
-  `share_config_invalid`, and the log of the source names the cause.
-- Before the restart, see what the table would show:
-
-  ```sh
-  masc share show --base-path <source base>
-  ```
-
-  The running source reads `runtime.toml` as it is now and prints, for each
-  hearth, the posts it would show (public, unlisted and internal), their
-  comments and attachments, and how many `Direct` posts stay unshown. A wiki
-  page or an artifact that is not there, or does not read, is named. The
-  output says when the running server still holds another table. The command
-  exits with 1 when a hearth shows nothing (a misspelled name does), a page or
-  an artifact is missing, the table does not read, or no server holds the
-  workspace. It needs the sign-in that `masc login` keeps.
-- Issue the credential the account server reads with:
-
-  ```sh
-  masc token shared-reader --base-path <source base>
-  ```
-
-  It prints the path of the file that holds the token,
-  `<source base>/.masc/auth/shared-reader.token`, readable by this user
-  only. Its role, `Reader`, has one permission, to read the shared routes.
-  The token does not expire. Running the command again replaces it, and
-  `masc token revoke shared-reader --base-path <source base>` closes it from
-  the next request. No other role's token is written to that file, so
-  `masc login --agent shared-reader` is refused.
-
-On the account server:
-
-- Add `shared_source` to `<base>/.masc/auth/config.json`:
-
-  ```json
-  "shared_source": {
-    "url": "http://127.0.0.1:<source port>",
-    "token_file": "<source base>/.masc/auth/shared-reader.token"
-  }
-  ```
-
-- `url` is an `http` origin on loopback (`localhost`, `127.0.0.0/8` or `::1`)
-  with its port, and with no user, path, query or fragment. `token_file` is
-  an absolute path that the user of the account server can read. The server
-  reads it at each request, so a new token needs no restart.
-- Restart the account server. A `url` or a `token_file` that breaks these
-  rules stops the boot, and the message names what to correct. The boot reads
-  no token and connects to nothing, so it starts while the source is down.
-  Its log says that it shows the shared records of the source.
-- The two servers run on one machine. `Reader` limits what the account
-  server reads through the source's routes. It does not keep an account
-  server that runs as the same user away from the source's files.
-
-What members see:
-
-- The Board, wiki pages and artifacts of the source that the lists name. The
-  dashboard says in the Knowledge view that it reads another installation
-  read only, and hides wiki editing, the lint and log views, the source
-  filter, the sort and this server's Memory. The source sends a wiki page's
-  title, tags, revision and body, its summary in the list, and no author,
-  dates, backlinks or link list. Wiki writes, the wiki log and lint answer
-  404 `not_shared`.
-- The source sends the account server no events, so an open screen does not
-  change by itself. The refresh button of the Board, wiki or artifact view
-  reads the list and the open item again. When the open item cannot be read
-  again, it stays on the screen with the error above it.
-- A durable attachment opens when a shared post, comment or wiki page
-  carries it, from `/api/v1/media/<sha256>` links too. A picture that only a
-  shared artifact points at does not load, and neither does a file of the
-  older media store.
-- A record the source does not share is a 404 `not_found`. When the source
-  is down or fails otherwise, a member reads 502
-  `shared_source_unavailable`, and so does a list on a source whose release
-  has no shared routes. When the source refuses the token, or the token file
-  cannot be read, a member reads 502 `shared_source_unauthorized`. The log
-  of the account server says why.
-- The source limits requests per client address (`MASC_RATE_LIMIT` per
-  second, bursts of `MASC_RATE_BURST`; 100 and 150 unless set), and every
-  request of the account server comes from one loopback address. The members
-  share that limit with the other clients of the source at that address.
-  Over it they read 502 `shared_source_unavailable`.
-
-To close the share, revoke the token on the source. To show the account
-server's own records again, take `shared_source` out of `config.json` and
-restart the account server.
-
 ## Try it on this machine first
 
 `masc auth preview` serves the login routes, the sign-in page at `/` and
@@ -489,22 +387,13 @@ masc auth preview --base-path <scratch base> --github-client-id <client ID>
   endpoint of a person, and no Board route. It holds the workspace lease
   until Ctrl-C.
 - The console comes from the dashboard bundle of the binary, as on the
-  account server. When the preview cannot read it, its output says so at
-  the start and the console answers 503.
-
-## Turn the accounts off
-
-Stop every masc process on the workspace, run
-`masc auth off --base-path <base>`, and take `account_mode` out of
-`config.json`. A server then boots a single user. No turn runs for a Keeper
-or on a Runtime of the accounts, and this build does not turn the accounts
-on again. While the homes of people remain under `.masc/accounts`, a
-single-user turn that gives a client its native tools is refused on that
-base path.
+  server. When the preview cannot read it, its output says so at the start
+  and the console answers 503.
 
 ## What is not there yet
 
 - `masc auth invite` writes Admin invitations only, and no command revokes
   one.
-- A workspace whose accounts were turned off is not activated again.
+- A workspace whose authorization log records a historical `Off` mode event
+  refuses to start (`Accounts_turned_off`) and is not re-activated in place.
 - The API key of a person is not encrypted on disk.

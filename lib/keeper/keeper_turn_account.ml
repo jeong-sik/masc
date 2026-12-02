@@ -75,12 +75,6 @@ let account_refusal_to_typed = function
     Keeper_account_refusal.Provider_account_unavailable
   | Runtime_account_access.Host_account _ ->
     Keeper_account_refusal.Host_account_refused
-  | Runtime_account_access.Off_keeper _
-  | Runtime_account_access.Off_runtime _
-  | Runtime_account_access.Off_person_home
-  | Runtime_account_access.Off_person_key_file
-  | Runtime_account_access.Off_own_account _ ->
-    Keeper_account_refusal.Accounts_disabled
 ;;
 
 let account_refused refusal =
@@ -130,8 +124,8 @@ let authorize_host request client =
   |> Result.map_error account_refused
 ;;
 
-(* An Agent_core candidate authorizes either the host
-   operator key (Single_user) or the person's API key account via
+(* An Agent_core candidate authorizes either the host operator key
+   (Operator / Host_tool) or the person's API key account via
    [authorize_api_for]. *)
 let authorize_api request sealed =
   Runtime_account_access.authorize_api_for request sealed

@@ -29,17 +29,19 @@ type auth_methods =
 val auth_methods_to_json : auth_methods -> Yojson.Safe.t
 (** [{"google": bool, "github": bool, "local_operator": bool, "dev_token": bool}]. *)
 
-val single_user_auth_methods : dev_token:bool -> auth_methods
-(** Public authentication discovery for a single-user server: browser OAuth
-    providers are always [false], and [dev_token] reflects whether the loopback
-    dev-token route is enabled. *)
+val default_auth_methods : auth_methods
+(** Default public authentication discovery ([google = false; github = false;
+    local_operator = false; dev_token = false]). *)
 
 val health_json :
-  dev_token:bool -> ready:bool -> phase:Server_startup_state.phase -> Yojson.Safe.t
-(** [{server; version; live; auth_methods; ready; phase}], six keys and no other.
-    [version] is [Build_version.current]; [live] is
-    [Server_startup_state.is_live ()]. The body never says the account mode,
-    which is what tells an account server's answer from this one. *)
+  ?auth_methods:auth_methods
+  -> ready:bool
+  -> phase:Server_startup_state.phase
+  -> unit
+  -> Yojson.Safe.t
+(** [{server; version; account_mode; live; auth_methods; ready; phase}], seven
+    keys and no other. [account_mode] is always ["Multi_account"]; [version] is
+    [Build_version.current]; [live] is [Server_startup_state.is_live ()]. *)
 
 val liveness_json : Yojson.Safe.t
 (** [{live}]. *)

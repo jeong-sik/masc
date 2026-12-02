@@ -9,9 +9,9 @@
 module Upgrade = Server_upgrade_preparation
 
 type server =
-  { owner : Upgrade.single_user_listener
+  { owner : Upgrade.server_listener
   ; origin : string
-  ; headers : (string * string) list
+  ; mutable headers : (string * string) list
   }
 
 type target =
@@ -25,14 +25,15 @@ type saved =
 let raw_path = "/api/v1/runtime/config/raw"
 let voice_setup_path = "/api/v1/voice/setup"
 
-(* Which process gets the operator bearer, and whether
+(* Which process gets the local-operator session cookie, and whether
    the command may write runtime.toml itself, is what the kernel says of the
-   lease of [base_path]. Only the server of a single user that the kernel
+   lease of [base_path]. Only the workspace server that the kernel
    names as lease owner and announcer of [port] gets a [Running_server]. The
    file is written locally only when nothing holds the lease; any other owner
    stops the command. The port is read without credentials only for
    [/health/ready]. *)
 let find ~clock ~base_path ~port ~agent =
+  ignore (agent : string);
   let root = (Host_config.host ()).base_path_lease_root in
   match Upgrade.owner_without_making root ~base_path ~port with
   | Ok Upgrade.Unowned -> Ok No_server
@@ -40,28 +41,38 @@ let find ~clock ~base_path ~port ~agent =
     Error
       (Printf.sprintf "The owner of %s could not be checked (%s). Nothing was saved." base_path
          (Server_startup_takeover.owner_capture_error_to_string unread))
-  | Ok (Upgrade.Single_user_server_here owner) ->
-    (* The bearer goes to the port the kernel confirmed, carried by [owner]. *)
+  | Ok (Upgrade.Server_here owner) ->
     let origin = Masc_network_defaults.masc_http_loopback_origin ~port:(Upgrade.listener_port owner) in
     (match
        Masc_http_client.get_sync ~clock ~timeout_sec:Masc_http_client.default_request_timeout_sec
          ~url:(origin ^ Server_health_paths.readiness) ~headers:[] ()
      with
      | Ok (200, (_ : string)) ->
-       (match Auth_login.read_persisted_http_token ~base_path ~agent_name:agent with
-        | None ->
-          Error "The workspace server is running, and this command saves through it. Sign in first (masc login)."
-        | Some token ->
+       (match Authz_local_operator.read_session ~base_path with
+        | Ok cookie ->
           Ok
             (Running_server
                { owner
                ; origin
-               ; headers =
-                   [ "authorization", "Bearer " ^ token
-                   ; "x-masc-agent", agent
-                   ; "content-type", "application/json"
-                   ]
-               }))
+               ; headers = Masc_cli_owner_upgrade.session_headers ~origin cookie
+               })
+        | Error _ ->
+          (match Upgrade.confirm owner with
+           | Error departure ->
+             Error
+               (Upgrade.departure_sentence owner departure ^ " Nothing was saved.")
+           | Ok () ->
+             (match Masc_cli_owner_upgrade.ensure_local_operator_session ~clock ~origin ~base_path with
+              | Ok cookie ->
+                Ok
+                  (Running_server
+                     { owner
+                     ; origin
+                     ; headers = Masc_cli_owner_upgrade.session_headers ~origin cookie
+                     })
+              | Error _ ->
+                Error
+                  "The workspace server is running, and this command saves through it. No local operator session is available for this workspace.")))
      | Ok ((_ : int), (_ : string)) -> Error "The workspace server is starting. Run this again when it is ready."
      | Error (_ : string) ->
        Error
@@ -69,9 +80,7 @@ let find ~clock ~base_path ~port ~agent =
             "The server of %s (pid %d) announces port %d and does not answer there. Run this again \
              when it does. Nothing was saved."
             base_path (Upgrade.listener_pid owner) port))
-  | Ok
-      (( Upgrade.Single_user_server_elsewhere _ | Upgrade.Owner_unannounced _
-       | Upgrade.Account_server_here _ | Upgrade.Account_server_elsewhere _ ) as owner) ->
+  | Ok ((Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as owner) ->
     Error
       (Upgrade.owner_sentence ~lease_dir:(Upgrade.lease_directory root ~base_path) ~base_path ~port
          owner
@@ -106,14 +115,34 @@ let error_of_body ~status body =
    it at. *)
 type source = { text : string; revision : string; path : string }
 
-let fetch ~clock server =
+let get_with_session_refresh ~clock ~url server =
   let open Result.Syntax in
   checked server ~refused:Result.error @@ fun () ->
   let* status, body =
     Result.map_error
-      (fun detail -> "The workspace server did not answer runtime.toml: " ^ detail)
-      (Masc_http_client.get_sync ~clock ~url:(server.origin ^ raw_path) ~headers:server.headers ())
+      (fun detail -> "The workspace server did not answer: " ^ detail)
+      (Masc_http_client.get_sync ~clock ~url ~headers:server.headers ())
   in
+  let base_path = Upgrade.listener_base_path server.owner in
+  if status = 401 && Authz_local_operator.has_key ~base_path
+  then
+    checked server ~refused:Result.error @@ fun () ->
+    match
+      Masc_cli_owner_upgrade.refresh_local_operator_session
+        ~clock ~origin:server.origin ~base_path
+    with
+    | Error _ -> Ok (status, body)
+    | Ok cookie ->
+      server.headers <- Masc_cli_owner_upgrade.session_headers ~origin:server.origin cookie;
+      checked server ~refused:Result.error @@ fun () ->
+      Result.map_error
+        (fun detail -> "The workspace server did not answer: " ^ detail)
+        (Masc_http_client.get_sync ~clock ~url ~headers:server.headers ())
+  else Ok (status, body)
+
+let fetch ~clock server =
+  let open Result.Syntax in
+  let* status, body = get_with_session_refresh ~clock ~url:(server.origin ^ raw_path) server in
   let* json =
     if status = 200 then
       match Yojson.Safe.from_string body with
@@ -231,11 +260,8 @@ let voice_speaking json =
    would (MASC_CONFIG_DIR), and the changes are applied to the server's. *)
 let fetch_voice_ground ~clock server =
   let open Result.Syntax in
-  checked server ~refused:Result.error @@ fun () ->
   let* status, body =
-    Result.map_error
-      (fun detail -> "The workspace server did not answer its voice setup: " ^ detail)
-      (Masc_http_client.get_sync ~clock ~url:(server.origin ^ voice_setup_path) ~headers:server.headers ())
+    get_with_session_refresh ~clock ~url:(server.origin ^ voice_setup_path) server
   in
   let* json =
     if status = 200 then

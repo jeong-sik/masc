@@ -1860,17 +1860,17 @@ let test_single_user_decoded_person_caller_is_refused () =
        decoded.person_caller);
   match
     Keeper_agent_run.resolve_turn_walk_owner
-      ~keeper_name:"single-user-keeper"
+      ~keeper_name:"operator-keeper"
       ~turn_kind:Turn_record.Direct
       ~wake_reason:None
       ~person_caller:decoded.person_caller
   with
-  | Ok _ -> Alcotest.fail "Single_user process must refuse decoded person_caller"
+  | Ok _ -> Alcotest.fail "Operator keeper must refuse decoded person_caller"
   | Error err ->
     Alcotest.(check bool)
-      "Single_user routes decoded person_caller to Off_person_home"
+      "Operator keeper refuses decoded person_caller via No_operator_keeper"
       true
-      (err = Keeper_turn_driver.account_refused Runtime_account_access.Off_person_home)
+      (err = Keeper_turn_driver.account_refused (Runtime_account_access.No_operator_keeper "operator-keeper"))
 
 let test_55931_rbac_fixture_coexistence () =
   let open Masc in

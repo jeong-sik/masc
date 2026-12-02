@@ -53,49 +53,6 @@ let workspace_precondition ~config json =
 let refuse ?status ?fields code message =
   Server_refusal.to_status_and_json (Server_refusal.make ?status ?fields code message)
 
-let issue_response ~config ~body =
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error detail ->
-    refuse Server_refusal.Code.Invalid_request detail
-  | json -> match workspace_precondition ~config json with
-  | Error refusal -> refusal
-  | Ok args -> match decode_issue (Yojson.Safe.to_string args) with
-  | Error message -> refuse Server_refusal.Code.Invalid_request message
-  | Ok (name, hours) ->
-    (match
-       Play_invite.issue ~base_path:config.Workspace.base_path
-         ~public_base_url:(Env_config_core.masc_http_base_url_opt ())
-         ~keeper_names:(Play_seat.keeper_names config) ~name ~hours
-     with
-     | Ok { Play_invite.name; expires_at; link } ->
-       ( `Created
-       , `Assoc
-           [ ("name", `String (Play_invite.Name.to_string name))
-           ; ("expires_at", `String expires_at)
-           ; ("link", `String link)
-           ] )
-     | Error (Play_invite.Not_ready gaps) ->
-       refuse ~status:`Conflict
-         ~fields:
-           [ ( "missing"
-             , `List (List.map (fun gap -> `String (Play_invite.readiness_gap_to_string gap)) gaps) )
-           ]
-         Server_refusal.Code.Not_ready
-         "an invite needs auth enabled with require_token, and MASC_HTTP_BASE_URL set to an http(s) base URL"
-     | Error (Play_invite.Name_taken by) ->
-       refuse
-         ~fields:[ ("taken_by", `String (Play_invite.taken_by_to_string by)) ]
-         Server_refusal.Code.(Play Name_taken)
-         "another participant already has this name"
-     | Error (Play_invite.Keeper_names_unreadable detail) ->
-       refuse Server_refusal.Code.(Play Keepers_unreadable) detail
-     | Error (Play_invite.Hours_out_of_range hours) ->
-       refuse Server_refusal.Code.Invalid_request
-         (Printf.sprintf "hours must be between %d and %d, got %d"
-            Masc_domain.min_token_expiry_hours Masc_domain.max_token_expiry_hours hours)
-     | Error (Play_invite.Credential_not_saved err) ->
-       refuse Server_refusal.Code.(Play Not_saved) (Masc_domain.masc_error_to_string err))
-
 (* Listing and revoking name the workspace in query fields: both or neither. *)
 let query_workspace_precondition ~config request =
   let fields = Uri.query (Uri.of_string request.Httpun.Request.target) in
@@ -146,32 +103,6 @@ let controller_json = function
   | Free -> `Assoc [ ("state", `String "free") ]
   | No_machine -> `Assoc [ ("state", `String "no_machine") ]
   | Unobserved reason -> `Assoc [ ("state", `String "unobserved"); ("reason", `String reason) ]
-
-let list_json ~config =
-  match Play_invite.list ~base_path:config.Workspace.base_path ~now:(Time_compat.now ()) with
-  | Error (Play_invite.Credentials_unavailable error) ->
-    refuse Server_refusal.Code.(Play Credentials_unreadable) (Masc_domain.masc_error_to_string error)
-  | Error (Play_invite.Invalid_expiry (Masc_domain.Credential_expiry.Invalid_timestamp stamp)) ->
-    refuse Server_refusal.Code.(Play Invalid_credential_expiry) ("invalid credential expiry: " ^ stamp)
-  | Ok invites ->
-    let controller = current_controller ~config in
-    (match controller with
-     | Unobserved reason ->
-       Log.DosLog.warn "play invites listed without a controller observation: %s" reason
-     | Held_by _ | Free | No_machine -> ());
-    `OK, `Assoc
-    [ ( "invites"
-      , `List
-          (List.map
-             (fun { Play_invite.invite_name; expires_at; expired } ->
-               `Assoc
-                 [ ("name", `String invite_name)
-                 ; ("expires_at", Json_util.string_opt_to_json expires_at)
-                 ; ("expired", `Bool expired)
-                 ])
-             invites) )
-    ; ("controller", controller_json controller)
-    ]
 
 type release =
   | Released
@@ -490,6 +421,9 @@ let revoke_multi_account ~zone ~author ~config ~by ~raw_name =
 ;;
 
 let add_routes router =
+  let server_starting =
+    refuse Server_refusal.Code.(Workspace Server_booting) "the server is still starting"
+  in
   router
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin) invites_path (fun state _by request reqd ->
            let config = Mcp_server.workspace_config state in
@@ -505,7 +439,7 @@ let add_routes router =
                      ~config
                      ~request
                      ~body
-                 | None, (Some _ | None) | Some _, None -> issue_response ~config ~body)
+                 | None, (Some _ | None) | Some _, None -> server_starting)
              in
              respond_json_value_with_cors ~status request reqd json))
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) invites_path (fun state _by request reqd ->
@@ -515,7 +449,7 @@ let add_routes router =
              | Ok _ ->
                (match Runtime_account_access.current_multi_account_zone () with
                 | Some (zone, now_ms) -> list_multi_account ~zone ~now_ms ~config
-                | None -> list_json ~config) in
+                | None -> server_starting) in
            respond_json_value_with_cors ~status request reqd json)
   |> Server_route.prefix_delete (Server_route.Token_permission Masc_domain.CanAdmin) invite_prefix (fun state by request reqd ->
            let status, json =
@@ -535,7 +469,6 @@ let add_routes router =
                         ~config
                         ~by
                         ~raw_name
-                    | None, (Some _ | None) | Some _, None ->
-                      revoke_response ~config ~by ~raw_name))
+                    | None, (Some _ | None) | Some _, None -> server_starting))
            in
            respond_json_value_with_cors ~status request reqd json)

@@ -2,8 +2,7 @@
    multi-account installation and prints the one link that lets the first
    Admin in. *)
 
-(** [masc auth bootstrap], [masc auth invite], [masc auth off] and
-    [masc auth preview]. *)
+(** [masc auth bootstrap], [masc auth invite], and [masc auth preview]. *)
 
 (** [masc auth bootstrap]: activates a multi-account installation on a base
     path where no server runs (design 5.1-1, 8.4, plan B3d-1).
@@ -62,14 +61,6 @@ val preflight_operator_keepers : base_path:string -> int
 (** [masc auth register-operator-keepers]: records ownership of the selected
     existing Keeper definitions under the workspace lease. *)
 val register_operator_keepers : base_path:string -> names:string list -> int
-
-(** [masc auth off]: turns the accounts of an activated workspace off with
-    {!Authz_off.turn_off}, under the lease of {!bootstrap}, and prints the
-    workspace (design 10.5, plan F3a-2). It reads neither the base URL
-    nor the anonymous-mutation setting: the Off depends on the log and the
-    external store alone. Returns [0] once the Off is committed, [1] otherwise,
-    with the reason on standard error. *)
-val off : base_path:string -> int
 
 (** What a server does with an activated workspace, as a clause that follows
     "From now on" or "Once the command succeeds,": the success of {!bootstrap}

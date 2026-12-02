@@ -20,9 +20,8 @@ let base_url_has_non_loopback_host () =
       | None -> true  (* fail-closed: unparseable host → treat as non-local *)
       | Some host -> not (is_loopback_host host))
 
-let http_auth_strict_enabled () =
-  Env_config.Transport.http_auth_strict_env_enabled ()
-  || not (is_loopback_host (configured_bind_host ()))
+let non_loopback_endpoint () =
+  not (is_loopback_host (configured_bind_host ()))
   || base_url_has_non_loopback_host ()
 
 let http_auth_bind_is_loopback () =
@@ -35,7 +34,7 @@ let strict_http_auth_error endpoint =
     endpoint
 
 let ensure_strict_http_token_auth ~endpoint auth_config =
-  if not (http_auth_strict_enabled ()) then
+  if not (non_loopback_endpoint ()) then
     Ok auth_config
   else if not auth_config.Masc_domain.enabled then
     Error (strict_http_auth_error endpoint)
@@ -666,16 +665,10 @@ let ensure_same_origin_browser_request ~request_authority request :
        when referer_matches_request_authority ~request_authority referer ->
        Ok ()
      | [] | [ _ ] | _ :: _ :: _ ->
-       if
-         Server_auth_config.allow_anonymous_mutations (current_resolved_config ())
-       then Ok ()
-       else
-         Error (Masc_domain.Auth (Masc_domain.Auth_error.Unauthorized
-           { reason = Missing_token
-           ; message = "Authentication required: provide a bearer token (run `masc login --base-path <dir> --client-env MASC_TOKEN`) \
-                        or a same-origin Origin header. Set MASC_ALLOW_ANONYMOUS_MUTATIONS=true only when \
-                        workspace token auth is disabled."
-           })))
+       Error (Masc_domain.Auth (Masc_domain.Auth_error.Unauthorized
+         { reason = Missing_token
+         ; message = "Authentication required: provide a valid session cookie or bearer token."
+         })))
   | Single_origin
       { admission = (Same_origin | Allowed_dev_origin); _ } ->
     Ok ()
@@ -1275,11 +1268,7 @@ let board_access_for_request ~base_path request =
   let named = Masc_board_handlers.Board_access.named in
   match token_of_request_auth_credential credential with
   | None ->
-      let reader =
-        if http_auth_strict_enabled () then Masc_board_handlers.Board_access.Anonymous
-        else Masc_board_handlers.Board_access.Operator
-      in
-      Ok (reader, None)
+      Ok (Masc_board_handlers.Board_access.Anonymous, None)
   | Some token when Auth.verify_internal_keeper_token base_path ~token ->
       (match internal_keeper_agent_from_request request with
        | Some name -> Ok (named name, Some name)
@@ -1329,11 +1318,6 @@ let not_initialized_response path =
     {|{"status":"initializing","message":"Server is warming up"}|}
   else
     {|{"error":"not initialized"}|}
-
-let respond_not_initialized request reqd =
-  Http_server_eio.Response.json ~status:not_initialized_status
-    ~extra_headers:not_initialized_headers
-    (not_initialized_response (Http_server_eio.Request.path request)) reqd
 
 type read_workspace_precondition = Workspace_read_unbound | Workspace_read_matched
 
@@ -1386,144 +1370,6 @@ let with_read_workspace_precondition state handler request reqd =
     Http_server_eio.Response.bytes ~status
       ~headers:(public_read_cors_headers request @ encoding_headers)
       ~content_type:"application/json; charset=utf-8" body reqd
-
-(* Opens a route without a credential when strict auth is on. *)
-let with_public_read_open_when_strict handler request reqd =
-  match ready_server_state () with
-  | None -> respond_not_initialized request reqd
-  | Some state -> with_read_workspace_precondition state handler request reqd
-
-let rec with_public_read handler request reqd =
-  match ready_server_state () with
-  | None -> respond_not_initialized request reqd
-  | Some state ->
-      if http_auth_strict_enabled () then
-        with_read_auth handler request reqd
-      else
-        with_read_workspace_precondition state handler request reqd
-
-and with_read_auth handler request reqd =
-  match current_server_state () with
-  | None -> respond_not_initialized request reqd
-  | Some state ->
-      let base_path = (Mcp_server.workspace_config state).base_path in
-      (match authorize_read_request ~base_path request with
-      | Ok () ->
-          (match check_agent_rate_limit
-                   ~quota:(read_request_quota request.Httpun.Request.meth)
-                   request reqd with
-          | Ok () -> with_read_workspace_precondition state handler request reqd
-          | Error () -> ())
-      | Error err -> respond_auth_error request reqd err)
-
-and with_permission_auth ~permission handler request reqd =
-  match current_server_state () with
-  | None -> respond_not_initialized request reqd
-  | Some state ->
-      let base_path = (Mcp_server.workspace_config state).base_path in
-      (match authorize_permission_request ~base_path ~permission request with
-      | Ok () ->
-          (* A permission-gated GET is still an observation. The dashboard reads
-             /api/v1/dashboard/runtime-probe the way it reads anything else, and
-             metering it as an operation made watching the runtime cost an agent
-             the same tokens as changing it. Same rule [with_read_auth] applies. *)
-          (match check_agent_rate_limit
-                   ~quota:(read_request_quota request.Httpun.Request.meth)
-                   request reqd with
-          | Ok () -> with_read_workspace_precondition state handler request reqd
-          | Error () -> ())
-      | Error err -> respond_auth_error request reqd err)
-
-and with_tool_auth ~tool_name handler request reqd =
-  with_tool_quota_auth ~tool_name ~quota:Metered_operation handler request reqd
-
-and with_tool_observation_auth ~tool_name handler request reqd =
-  with_tool_quota_auth ~tool_name ~quota:(read_request_quota request.Httpun.Request.meth)
-    handler request reqd
-
-and with_tool_quota_auth ~tool_name ~quota handler request reqd =
-  match current_server_state () with
-  | None -> respond_not_initialized request reqd
-  | Some state ->
-      let base_path = (Mcp_server.workspace_config state).base_path in
-      let request_authority = Server_request_authority.current_exn () in
-      (match
-         authorize_tool_request
-           ~base_path
-           ~tool_name
-           ~request_authority
-           request
-       with
-      | Ok () ->
-          (match check_agent_rate_limit ~quota request reqd with
-          | Ok () -> handler state request reqd
-          | Error () -> ())
-      | Error err -> respond_auth_error request reqd err)
-
-and with_tool_actor_auth ~tool_name handler request reqd =
-  match current_server_state () with
-  | None -> respond_not_initialized request reqd
-  | Some state ->
-    let base_path = (Mcp_server.workspace_config state).base_path in
-    let request_authority = Server_request_authority.current_exn () in
-    (match
-       authorize_tool_request_with_actor
-         ~base_path
-         ~tool_name
-         ~request_authority
-         request
-     with
-     | Ok agent_name ->
-       (* Metered for the same reason as [with_tool_auth]. *)
-       (match check_agent_rate_limit ~quota:Metered_operation request reqd with
-        | Ok () -> handler state agent_name request reqd
-        | Error () -> ())
-     | Error err -> respond_auth_error request reqd err)
-
-and with_token_permission_auth ~permission handler request reqd =
-  match current_server_state () with
-  | None -> respond_not_initialized request reqd
-  | Some state ->
-      let base_path = (Mcp_server.workspace_config state).base_path in
-      (match authorize_token_bound_permission_request ~base_path ~permission request with
-      | Ok agent_name ->
-          (* The third wrapper that serves both halves, and the one the other
-             two hid: /api/v1/dashboard/standalone-lanes is a GET on it.
-             Classified in the other two alone, a dashboard read of this route
-             kept spending the operation bucket. The tool wrappers above stay
-             metered whatever the method -- a tool invocation is an operation
-             because of what it does, not because of how it was addressed. *)
-          (match check_agent_rate_limit
-                   ~quota:(read_request_quota request.Httpun.Request.meth)
-                   request reqd with
-          | Ok () -> with_read_workspace_precondition state
-              (fun state request reqd -> handler state agent_name request reqd) request reqd
-          | Error () -> ())
-      | Error err -> respond_auth_error request reqd err)
-
-let with_private_token_permission_auth ~permission handler request reqd =
-  let refuse status message =
-    Http_server_eio.Response.with_scoped_headers
-      ["cache-control","no-store";"referrer-policy","no-referrer";"x-content-type-options","nosniff"]
-      (fun () -> Http_server_eio.Response.json_value ~status ~compress:false ~request
-        (`Assoc ["error",`String message]) reqd) in
-  match current_server_state () with
-  | None -> refuse `Service_unavailable "private operator service unavailable"
-  | Some state ->
-      let base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-      match authorize_token_bound_permission_request ~base_path ~permission request with
-      | Error error ->
-          let status = http_status_of_auth_error error in
-          log_auth_refusal
-            ~protocol:(Transport_metrics.http_protocol_to_string (Http_reqd.protocol reqd))
-            ~path:(Http_server_eio.Request.path request)
-            ~status:(Httpun.Status.to_code (status :> Httpun.Status.t));
-          refuse (status :> Httpun.Status.t) "private operator authorization refused"
-      | Ok actor ->
-          match agent_rl_key_of_request request with
-          | Some key when not (Rate_limit.check_agent_global ~key) ->
-              refuse `Too_many_requests "private operator quota unavailable"
-          | Some _ | None -> handler state actor request reqd
 
 module For_testing = struct
   let snapshot_server_state = current_server_state

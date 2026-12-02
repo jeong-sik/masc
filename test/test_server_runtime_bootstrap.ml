@@ -467,9 +467,6 @@ let merge_env_overrides overrides =
   let injected = List.map (fun (k, v) -> k ^ "=" ^ v) overrides in
   Array.of_list (base @ injected)
 
-let main_eio_test_admin_token = "main-eio-test-admin-token"
-let main_eio_auth_header = "Authorization: Bearer " ^ main_eio_test_admin_token
-
 (* A spawned main_eio does not know it is inside a test, so the library-side
    refusal (which keys on the executable being a test binary) does not reach
    it. Without a config home of its own, `masc init` records the sandbox
@@ -486,10 +483,8 @@ let spawned_config_home =
 
 let main_eio_env_overrides overrides =
   let defaults =
-    [ ("MASC_ADMIN_TOKEN", main_eio_test_admin_token)
-    ; ("MASC_INTERNAL_MCP_TOKEN", "")
+    [ ("MASC_INTERNAL_MCP_TOKEN", "")
     ; ("MASC_HTTP_BASE_URL", "")
-    ; ("MASC_HTTP_AUTH_STRICT", "false")
     ; ("MASC_HOST", "127.0.0.1")
     ; ("XDG_CONFIG_HOME", Lazy.force spawned_config_home)
     ]
@@ -522,15 +517,19 @@ let curl_health_status ~port =
   | Unix.WEXITED 0 -> int_of_string_opt output
   | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> None
 
-let curl_health_json ~port =
-  let url = Printf.sprintf "http://127.0.0.1:%d/health" port in
-  let args = [| "curl"; "-sS"; "--http1.1"; "--max-time"; "2"; url |] in
+let curl_ready_ok ~port =
+  let url = Printf.sprintf "http://127.0.0.1:%d/health/ready" port in
+  let args = [| "curl"; "-fsS"; "--http1.1"; "--max-time"; "2"; url |] in
   let ic = Unix.open_process_args_in "curl" args in
   let output = read_all ic |> String.trim in
   match Unix.close_process_in ic with
-  | Unix.WEXITED 0 -> (
-      try Some (Yojson.Safe.from_string output) with _ -> None)
-  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> None
+  | Unix.WEXITED 0 ->
+    (try
+       match Yojson.Safe.from_string output |> Yojson.Safe.Util.member "ready" with
+       | `Bool true -> true
+       | _ -> false
+     with _ -> false)
+  | Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _ -> false
 
 let http_status_from_headers path =
   let lines = String.split_on_char '\n' (read_file path) in
@@ -724,17 +723,73 @@ let wait_for_process_exit ~pid ~timeout_s =
   in
   loop ()
 
-let wait_for_startup_phase ~pid ~port ~timeout_s expected_phase =
-  wait_for_server ~pid ~timeout_s ~interval_s:0.2 (fun () ->
-    match curl_health_json ~port with
-    | None -> false
-    | Some json -> (
-        match Yojson.Safe.Util.member "startup" json with
-        | `Assoc _ as startup -> (
-            match Yojson.Safe.Util.(startup |> member "phase" |> to_string_option) with
-            | Some phase -> String.equal phase expected_phase
-            | None -> false)
-        | _ -> false))
+let wait_for_startup_ready ~pid ~port ~timeout_s =
+  wait_for_server ~pid ~timeout_s ~interval_s:0.2 (fun () -> curl_ready_ok ~port)
+
+let cookie_value_from_set_cookie_headers headers_path =
+  let prefix = Authz_browser_request.session_cookie ^ "=" in
+  let prefix_len = String.length prefix in
+  String.split_on_char '\n' (read_file headers_path)
+  |> List.find_map (fun line ->
+    let trimmed = String.trim line in
+    match String.index_opt trimmed ':' with
+    | None -> None
+    | Some colon ->
+      let name = String.lowercase_ascii (String.trim (String.sub trimmed 0 colon)) in
+      if not (String.equal name "set-cookie")
+      then None
+      else (
+        let rest =
+          String.trim (String.sub trimmed (colon + 1) (String.length trimmed - colon - 1))
+        in
+        let pair =
+          match String.index_opt rest ';' with
+          | Some semi -> String.sub rest 0 semi
+          | None -> rest
+        in
+        if String.starts_with ~prefix pair
+        then Some (String.sub pair prefix_len (String.length pair - prefix_len))
+        else None))
+
+let curl_local_operator_session_headers ~output_dir ~base_path ~port =
+  let key =
+    match Authz_local_operator.read_key ~base_path with
+    | Ok k -> k
+    | Error err ->
+      Alcotest.failf
+        "local-operator.key missing after auto-bootstrap: %s"
+        (Authz_local_operator.verify_error_to_string err)
+  in
+  let origin = Printf.sprintf "http://127.0.0.1:%d" port in
+  let headers_path, body_path =
+    curl_request_capture
+      ~output_dir
+      ~name:"local-login"
+      ~method_:"POST"
+      ~url:(origin ^ Login_routes.local_login_path)
+      ~headers:[ "Content-Type: application/json"; "Origin: " ^ origin ]
+      ~payload:(Yojson.Safe.to_string (`Assoc [ "key", `String key ]))
+      ()
+  in
+  Alcotest.(check int)
+    "local-login responds 200"
+    200
+    (require_http_status_from_headers headers_path);
+  let cookie =
+    match cookie_value_from_set_cookie_headers headers_path with
+    | Some c -> c
+    | None ->
+      Alcotest.failf
+        "local-login response omitted %s cookie:\n%s"
+        Authz_browser_request.session_cookie
+        (read_file headers_path)
+  in
+  let json = parse_json_response_file body_path in
+  let csrf = Yojson.Safe.Util.(json |> member "csrf_token" |> to_string) in
+  [ Printf.sprintf "Cookie: %s=%s" Authz_browser_request.session_cookie cookie
+  ; "Origin: " ^ origin
+  ; Printf.sprintf "%s: %s" Authz_browser_request.csrf_header csrf
+  ]
 
 (* These fixtures reach runtime catalog admission, rather than failing the
    TOML parser or exercising retired profile/route syntax. The optional model
@@ -5205,11 +5260,8 @@ let startup_http_response ?(meth = "GET") ?(headers = []) router path =
   drain ();
   Buffer.contents output
 
-(* Whether the server asks every reader for a credential follows three
-   settings; a test of the health routes pins all three so the shell it runs
-   in decides nothing. *)
-let with_health_posture ~strict f =
-  with_env "MASC_HTTP_AUTH_STRICT" (Some (if strict then "true" else "false")) @@ fun () ->
+(* Pin host/base_url so the shell the test runs in decides nothing. *)
+let with_health_posture f =
   with_env "MASC_HOST" (Some "127.0.0.1") @@ fun () ->
   with_env "MASC_HTTP_BASE_URL" (Some "http://127.0.0.1:8935") f
 
@@ -5218,7 +5270,7 @@ let with_health_posture ~strict f =
    document it serves is dialled back over https; the cleartext listener keeps
    http (#50025). *)
 let test_openapi_servers_url_follows_the_admitted_authority () =
-  with_health_posture ~strict:false @@ fun () ->
+  with_health_posture @@ fun () ->
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   let previous_startup = Server_startup_state.snapshot () in
   Fun.protect
@@ -5226,12 +5278,14 @@ let test_openapi_servers_url_follows_the_admitted_authority () =
       Server_auth.For_testing.restore_server_state previous_state;
       Server_startup_state.For_testing.restore previous_startup)
     (fun () ->
+       Eio_main.run @@ fun _env ->
+       Masc_test_rbac_fixture.with_fixture @@ fun rbac ->
        Server_startup_state.reset ();
        Server_startup_state.mark_blocking ();
        Server_auth.For_testing.restore_server_state @@
          Some
            (Mcp_server.For_testing.create_state
-              ~base_path:(Filename.get_temp_dir_name ()));
+              ~base_path:rbac.Masc_test_rbac_fixture.base_path);
        Server_startup_state.mark_state_ready () |> Result.get_ok;
        let cleartext_authority =
          match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
@@ -5260,13 +5314,13 @@ let test_openapi_servers_url_follows_the_admitted_authority () =
          | Server_request_authority.Malformed | Server_request_authority.Untrusted ->
            Alcotest.fail "a port-less host on the TLS listener must be admitted"
        in
-       Eio_main.run @@ fun _env ->
        let router =
          Server_routes_http_routes_frontend.add_routes (Http_server_eio.Router.create ())
        in
+       let headers = Masc_test_rbac_fixture.admin_headers rbac in
        let document authority =
          Server_request_authority.with_current authority @@ fun () ->
-         startup_http_response router "/api/v1/openapi.json"
+         startup_http_response ~headers router "/api/v1/openapi.json"
        in
        let cleartext = document cleartext_authority in
        Alcotest.(check bool) "the cleartext document is served" true
@@ -5297,9 +5351,7 @@ let test_openapi_and_main_eio_env_ignore_shell_public_http_base_url () =
     (List.mem "MASC_HTTP_BASE_URL=https://explicit.example" explicit_env)
 
 let test_mcp_transport_requires_explicit_readiness () =
-  (* The body read below is the one a server that asks for no credential
-     gives a request without one, published and before readiness. *)
-  with_health_posture ~strict:false @@ fun () ->
+  with_health_posture @@ fun () ->
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   let previous_startup = Server_startup_state.snapshot () in
   Fun.protect
@@ -5307,12 +5359,14 @@ let test_mcp_transport_requires_explicit_readiness () =
       Server_auth.For_testing.restore_server_state previous_state;
       Server_startup_state.For_testing.restore previous_startup)
     (fun () ->
+       Eio_main.run @@ fun _env ->
+       Masc_test_rbac_fixture.with_fixture @@ fun rbac ->
        Server_startup_state.reset ();
        Server_startup_state.mark_blocking ();
        Server_auth.For_testing.restore_server_state @@
          Some
            (Mcp_server.For_testing.create_state
-              ~base_path:(Filename.get_temp_dir_name ()));
+              ~base_path:rbac.Masc_test_rbac_fixture.base_path);
        let deps = Server_routes_http_common.mcp_transport_http_deps () in
        Alcotest.(check bool)
          "state publication alone does not admit MCP"
@@ -5330,7 +5384,6 @@ let test_mcp_transport_requires_explicit_readiness () =
          "unready response is not HTTP 200"
          true
          (Server_auth.not_initialized_status = `Service_unavailable);
-       Eio_main.run @@ fun _env ->
        let authority =
          match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
          | Ok authority -> authority
@@ -5344,16 +5397,18 @@ let test_mcp_transport_requires_explicit_readiness () =
        let health = startup_http_response router "/health" in
        Alcotest.(check bool) "/health is live before readiness" true
          (String.starts_with ~prefix:"HTTP/1.1 200" health);
-       Alcotest.(check bool) "/health reports ok before readiness" true
-         (String_util.contains_substring health "\"status\":\"ok\"");
+       Alcotest.(check bool) "/health reports Multi_account 4-key public probe before readiness" true
+         (String_util.contains_substring health "\"account_mode\":\"Multi_account\""
+          && String_util.contains_substring health "\"server\":\"masc\"");
        let readiness = startup_http_response router "/health/ready" in
        Alcotest.(check bool) "/health/ready rejects delayed owner" true
-         (String.starts_with ~prefix:"HTTP/1.1 503" readiness);
+         (String.starts_with ~prefix:"HTTP/1.1 503" readiness
+          && String_util.contains_substring readiness "\"ready\":false");
        let dashboard = startup_http_response router "/dashboard" in
        Alcotest.(check bool) "dashboard rejects delayed owner" true
          (String.starts_with ~prefix:"HTTP/1.1 503" dashboard);
        Alcotest.(check bool) "dashboard error body is explicit" true
-         (String_util.contains_substring dashboard "not initialized");
+         (String_util.contains_substring dashboard "engine_starting");
        Alcotest.(check bool) "dashboard gives retry hint" true
          (String_util.contains_substring (String.lowercase_ascii dashboard) "retry-after: 1");
        Server_startup_state.mark_state_ready ()
@@ -5424,28 +5479,26 @@ let json_keys = function
   | json -> Alcotest.failf "expected a JSON object, got %s" (Yojson.Safe.to_string json)
 ;;
 
-let public_health_keys = [ "auth_methods"; "live"; "phase"; "ready"; "server"; "version" ]
+let public_health_keys =
+  [ "account_mode"; "auth_methods"; "server"; "version" ]
 let bearer token = [ "Authorization", "Bearer " ^ token ]
 let server_timing_header = "server-timing"
 
 type health_routes =
   { health_base_path : string
   ; health_router : Http_server_eio.Router.t
-  ; admin_token : string
-  ; worker_token : string
-  ; player_token : string
+  ; rbac : Masc_test_rbac_fixture.t
   }
 
-let health_admin_name = "health-admin"
-
-(* A published, ready workspace with one stored credential of each role, and
-   the production table of the health routes. *)
-let with_health_routes ~strict f =
-  with_temp_dir "health-requester" @@ fun dir ->
+(* A published, ready Multi_account workspace with Admin, Worker, and Player
+   credentials and the production table of the health routes. *)
+let with_health_routes f =
+  Masc_test_rbac_fixture.with_fixture_eio @@ fun rbac ->
+  let dir = rbac.Masc_test_rbac_fixture.base_path in
   let config_root = make_config_root dir in
   with_env "MASC_CONFIG_DIR" (Some config_root) @@ fun () ->
   with_config_input "MASC_BASE_PATH" (Some dir) @@ fun () ->
-  with_health_posture ~strict @@ fun () ->
+  with_health_posture @@ fun () ->
   let previous_state = Server_auth.For_testing.snapshot_server_state () in
   let previous_startup = Server_startup_state.snapshot () in
   Config_dir_resolver.reset ();
@@ -5459,16 +5512,6 @@ let with_health_routes ~strict f =
     (fun () ->
        let state = Mcp_server.For_testing.create_state ~base_path:dir in
        ignore (Workspace.init (Mcp_server.workspace_config state) ~agent_name:None);
-       Auth.save_auth_config dir
-         { Masc_domain.default_auth_config with enabled = true; require_token = true };
-       let token agent_name role =
-         match Auth.create_token dir ~agent_name ~role with
-         | Ok (token, (_ : Masc_domain.agent_credential)) -> token
-         | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error)
-       in
-       let admin_token = token health_admin_name Masc_domain.Admin in
-       let worker_token = token "health-worker" Masc_domain.Worker in
-       let player_token = token "health-player" Masc_domain.Player in
        Server_startup_state.reset ();
        Server_startup_state.mark_blocking ();
        Server_auth.For_testing.restore_server_state (Some state);
@@ -5483,16 +5526,11 @@ let with_health_routes ~strict f =
          { health_base_path = dir
          ; health_router =
              Server_routes_http_routes_frontend.add_routes (Http_server_eio.Router.create ())
-         ; admin_token
-         ; worker_token
-         ; player_token
+         ; rbac
          })
 ;;
 
-let both_postures f = List.iter (fun strict -> f ~strict) [ true; false ]
-let posture_name ~strict = if strict then "strict" else "not strict"
-
-let check_public_health ~name ~ready ~phase (status, headers, body) =
+let check_public_health ~name (status, headers, body) =
   let open Yojson.Safe.Util in
   let json = health_json name body in
   Alcotest.(check int) (name ^ ": status") 200 status;
@@ -5501,127 +5539,115 @@ let check_public_health ~name ~ready ~phase (status, headers, body) =
   Alcotest.(check string) (name ^ ": server") "masc" (json |> member "server" |> to_string);
   Alcotest.(check string) (name ^ ": version") Build_version.current
     (json |> member "version" |> to_string);
-  Alcotest.(check bool) (name ^ ": live") true (json |> member "live" |> to_bool);
-  Alcotest.(check bool) (name ^ ": ready") ready (json |> member "ready" |> to_bool);
-  Alcotest.(check string) (name ^ ": phase") phase (json |> member "phase" |> to_string);
+  Alcotest.(check string) (name ^ ": account_mode") "Multi_account"
+    (json |> member "account_mode" |> to_string);
+  (match json |> member "auth_methods" with
+   | `Assoc _ -> ()
+   | other -> Alcotest.failf "%s: auth_methods is %s" name (Yojson.Safe.to_string other));
   Alcotest.(check bool) (name ^ ": no timing header") false
     (List.mem_assoc server_timing_header headers)
 ;;
 
 let test_health_says_only_the_public_probe_without_a_credential_under_strict_auth () =
-  with_health_routes ~strict:true @@ fun routes ->
-  List.iter
-    (fun path ->
-       check_public_health ~name:path ~ready:true ~phase:"ready"
-         (health_answer routes.health_router path))
-    [ Server_health_paths.health; Server_health_paths.full ]
+  with_health_routes @@ fun routes ->
+  check_public_health ~name:Server_health_paths.health
+    (health_answer routes.health_router Server_health_paths.health);
+  let full_status, (_ : (string * string) list), (_ : string) =
+    health_answer routes.health_router Server_health_paths.full
+  in
+  Alcotest.(check int) "/health?full=1 without credential requires Admin (401)" 401 full_status
 ;;
 
 let test_health_answers_a_reader_in_full () =
   let open Yojson.Safe.Util in
-  both_postures @@ fun ~strict ->
-  with_health_routes ~strict @@ fun routes ->
+  with_health_routes @@ fun routes ->
   let readers =
-    [ "an admin bearer", bearer routes.admin_token
-    ; "a worker bearer", bearer routes.worker_token
+    [ "an admin browser session", Masc_test_rbac_fixture.admin_headers routes.rbac, true
+    ; "a worker browser session", Masc_test_rbac_fixture.worker_headers routes.rbac, false
+    ; "a worker PAT", Masc_test_rbac_fixture.pat_headers routes.rbac.worker_pat, false
+    ; "an admin PAT", Masc_test_rbac_fixture.pat_headers routes.rbac.admin_pat, false
     ]
-    @ if strict then [] else [ "no credential", [] ]
   in
   List.iter
-    (fun (who, headers) ->
-       let name = Printf.sprintf "%s, %s" (posture_name ~strict) who in
+    (fun (who, headers, is_admin_session) ->
        let status, response_headers, body =
          health_answer ~headers routes.health_router Server_health_paths.health
        in
-       let json = health_json name body in
-       Alcotest.(check int) (name ^ ": status") 200 status;
-       Alcotest.(check string) (name ^ ": names the served workspace")
+       let json = health_json who body in
+       Alcotest.(check int) (who ^ ": status") 200 status;
+       Alcotest.(check string) (who ^ ": names the served workspace")
          (Unix.realpath routes.health_base_path)
          (Unix.realpath (json |> member "paths" |> member "effective_base_path" |> to_string));
-       Alcotest.(check bool) (name ^ ": startup section") true
+       Alcotest.(check bool) (who ^ ": startup section") true
          (json |> member "startup" |> member "state_ready" |> to_bool);
-       Alcotest.(check string) (name ^ ": status field") "ok"
+       Alcotest.(check string) (who ^ ": status field") "ok"
          (json |> member "status" |> to_string);
-       Alcotest.(check bool) (name ^ ": timing header") true
+       Alcotest.(check bool) (who ^ ": timing header") true
          (List.mem_assoc server_timing_header response_headers);
-       Alcotest.(check (option string)) (name ^ ": the command line reads its version")
+       Alcotest.(check (option string)) (who ^ ": the command line reads its version")
          (Some Build_version.current)
          (Server_upgrade_preparation.compact_health_version body);
        let full_status, (_ : (string * string) list), full_body =
          health_answer ~headers routes.health_router Server_health_paths.full
        in
-       let full = health_json name full_body in
-       Alcotest.(check int) (name ^ ": full status") 200 full_status;
-       Alcotest.(check string) (name ^ ": full detail") "full"
-         (full |> member "health_detail" |> to_string);
-       (match full |> member "full_health_snapshot" with
-        | `Assoc _ -> ()
-        | json ->
-          Alcotest.failf "%s: full_health_snapshot is %s" name (Yojson.Safe.to_string json)))
+       if is_admin_session
+       then (
+         let full = health_json who full_body in
+         Alcotest.(check int) (who ^ ": full status") 200 full_status;
+         Alcotest.(check string) (who ^ ": full detail") "full"
+           (full |> member "health_detail" |> to_string);
+         match full |> member "full_health_snapshot" with
+         | `Assoc _ -> ()
+         | json ->
+           Alcotest.failf "%s: full_health_snapshot is %s" who (Yojson.Safe.to_string json))
+       else
+         Alcotest.(check int) (who ^ ": /health?full=1 requires Admin session (403)") 403 full_status)
     readers
 ;;
 
 let test_health_refuses_a_credential_it_cannot_accept () =
-  both_postures @@ fun ~strict ->
-  with_health_routes ~strict @@ fun routes ->
-  let workspace_secret = Auth.init_workspace_secret routes.health_base_path in
+  with_health_routes @@ fun routes ->
   let refused ~who ~expected headers =
-    let name = Printf.sprintf "%s, %s" (posture_name ~strict) who in
     let status, (_ : (string * string) list), body =
       health_answer ~headers routes.health_router Server_health_paths.health
     in
-    Alcotest.(check int) (name ^ ": status") expected status;
-    (match health_json name body with
+    Alcotest.(check int) (who ^ ": status") expected status;
+    (match health_json who body with
      | `Assoc fields ->
        List.iter
          (fun key ->
-            Alcotest.(check bool) (name ^ ": no " ^ key) false (List.mem_assoc key fields))
+            Alcotest.(check bool) (who ^ ": no " ^ key) false (List.mem_assoc key fields))
          ("paths" :: "build" :: "startup" :: public_health_keys)
-     | json -> Alcotest.failf "%s: the refusal is %s" name (Yojson.Safe.to_string json));
-    Alcotest.(check bool) (name ^ ": does not name the workspace") false
+     | json -> Alcotest.failf "%s: the refusal is %s" who (Yojson.Safe.to_string json));
+    Alcotest.(check bool) (who ^ ": does not name the workspace") false
       (String_util.contains_substring body routes.health_base_path)
   in
   refused ~who:"a header that is not a bearer" ~expected:401 [ "Authorization", "Basic x" ];
   refused ~who:"an unknown bearer" ~expected:401 (bearer "no-such-token");
-  refused ~who:"the workspace secret as a bearer" ~expected:401 (bearer workspace_secret);
-  refused ~who:"a credential that may not read state" ~expected:403
-    (bearer routes.player_token);
-  (* A credential the store cannot read is the server's failure. A mode-0
-     file stands in for the failed open; root opens it, so there is nothing
-     to make unreadable. *)
-  if Unix.geteuid () <> 0
-  then (
-    let credential_file = Auth.credential_file routes.health_base_path health_admin_name in
-    Unix.chmod credential_file 0o000;
-    Fun.protect
-      ~finally:(fun () ->
-        try Unix.chmod credential_file 0o600 with
-        | Unix.Unix_error _ -> ())
-      (fun () ->
-         refused ~who:"a credential the store cannot read" ~expected:503
-           (bearer routes.admin_token)))
+  refused ~who:"a player session that may not read state" ~expected:403
+    (Masc_test_rbac_fixture.player_session_headers routes.rbac);
+  refused ~who:"a player credential that may not read state" ~expected:403
+    (Masc_test_rbac_fixture.player_credential_headers routes.rbac.player_credential)
 ;;
 
 let test_the_sibling_probes_say_the_same_to_everyone () =
-  both_postures @@ fun ~strict ->
-  with_health_routes ~strict @@ fun routes ->
+  with_health_routes @@ fun routes ->
   List.iter
     (fun (who, headers) ->
-       let name = Printf.sprintf "%s, %s" (posture_name ~strict) who in
        let live_status, (_ : (string * string) list), live_body =
          health_answer ~headers routes.health_router Server_health_paths.liveness
        in
-       Alcotest.(check int) (name ^ ": liveness status") 200 live_status;
-       Alcotest.(check (list string)) (name ^ ": liveness keys") [ "live" ]
-         (json_keys (health_json name live_body));
+       Alcotest.(check int) (who ^ ": liveness status") 200 live_status;
+       Alcotest.(check (list string)) (who ^ ": liveness keys") [ "live" ]
+         (json_keys (health_json who live_body));
        let ready_status, (_ : (string * string) list), ready_body =
          health_answer ~headers routes.health_router Server_health_paths.readiness
        in
-       Alcotest.(check int) (name ^ ": readiness status") 200 ready_status;
-       Alcotest.(check (list string)) (name ^ ": readiness keys") [ "phase"; "ready" ]
-         (json_keys (health_json name ready_body)))
+       Alcotest.(check int) (who ^ ": readiness status") 200 ready_status;
+       Alcotest.(check (list string)) (who ^ ": readiness keys") [ "phase"; "ready" ]
+         (json_keys (health_json who ready_body)))
     [ "no credential", []
-    ; "an admin bearer", bearer routes.admin_token
+    ; "an admin browser session", Masc_test_rbac_fixture.admin_headers routes.rbac
     ; "an unknown bearer", bearer "no-such-token"
     ]
 ;;
@@ -5630,13 +5656,12 @@ let test_the_sibling_probes_say_the_same_to_everyone () =
    answered with the status of GET and no content, so it carries neither the
    public probe nor the reader's body, nor the body of a refusal. *)
 let test_head_on_a_health_route_carries_no_body () =
-  both_postures @@ fun ~strict ->
-  with_health_routes ~strict @@ fun routes ->
+  with_health_routes @@ fun routes ->
   List.iter
     (fun path ->
        List.iter
          (fun (who, headers) ->
-            let name = Printf.sprintf "%s, %s, HEAD %s" (posture_name ~strict) who path in
+            let name = Printf.sprintf "%s, HEAD %s" who path in
             let get_status, (_ : (string * string) list), (_ : string) =
               health_answer ~headers routes.health_router path
             in
@@ -5646,7 +5671,7 @@ let test_head_on_a_health_route_carries_no_body () =
             Alcotest.(check int) (name ^ ": the status of GET") get_status status;
             Alcotest.(check string) (name ^ ": no body") "" body)
          [ "no credential", []
-         ; "an admin bearer", bearer routes.admin_token
+         ; "an admin browser session", Masc_test_rbac_fixture.admin_headers routes.rbac
          ; "an unknown bearer", bearer "no-such-token"
          ])
     [ Server_health_paths.health; Server_health_paths.liveness; Server_health_paths.readiness ]
@@ -5654,55 +5679,63 @@ let test_head_on_a_health_route_carries_no_body () =
 
 let test_health_before_the_workspace_is_published_is_the_public_probe () =
   let open Yojson.Safe.Util in
-  both_postures @@ fun ~strict ->
-  with_health_routes ~strict @@ fun routes ->
+  with_health_routes @@ fun routes ->
   Server_startup_state.reset ();
   Server_startup_state.mark_blocking ();
   Server_auth.For_testing.restore_server_state None;
   List.iter
     (fun (who, headers) ->
-       let name = Printf.sprintf "%s, %s" (posture_name ~strict) who in
-       check_public_health ~name ~ready:false ~phase:"blocking"
+       check_public_health ~name:who
          (health_answer ~headers routes.health_router Server_health_paths.health);
        let status, (_ : (string * string) list), body =
          health_answer ~headers routes.health_router Server_health_paths.readiness
        in
-       let json = health_json name body in
-       Alcotest.(check int) (name ^ ": readiness status") 503 status;
-       Alcotest.(check (list string)) (name ^ ": readiness keys")
+       let json = health_json who body in
+       Alcotest.(check int) (who ^ ": readiness status") 503 status;
+       Alcotest.(check (list string)) (who ^ ": readiness keys")
          [ "phase"; "ready"; "step" ] (json_keys json);
-       Alcotest.(check string) (name ^ ": the boot step is one fixed word")
+       Alcotest.(check string) (who ^ ": the boot step is one fixed word")
          "initializing" (json |> member "step" |> to_string);
-       Alcotest.(check bool) (name ^ ": not ready") false (json |> member "ready" |> to_bool))
+       Alcotest.(check bool) (who ^ ": not ready") false (json |> member "ready" |> to_bool))
     [ "no credential", []
-    ; "an admin bearer", bearer routes.admin_token
-    ; "an unknown bearer", bearer "no-such-token"
+    ; "an admin browser session", Masc_test_rbac_fixture.admin_headers routes.rbac
     ]
 ;;
 
 let test_public_ready_follows_the_readiness_probe () =
-  with_health_routes ~strict:true @@ fun routes ->
+  let open Yojson.Safe.Util in
+  with_health_routes @@ fun routes ->
   let state = Server_auth.For_testing.snapshot_server_state () in
   Server_startup_state.reset ();
   Server_startup_state.mark_blocking ();
   Server_auth.For_testing.restore_server_state state;
-  let readiness_status () =
-    let status, (_ : (string * string) list), (_ : string) =
+  let readiness_probe () =
+    let status, (_ : (string * string) list), body =
       health_answer routes.health_router Server_health_paths.readiness
     in
-    status
+    status, health_json "readiness" body
   in
-  check_public_health ~name:"published, before readiness" ~ready:false ~phase:"blocking"
+  check_public_health ~name:"published, before readiness"
     (health_answer routes.health_router Server_health_paths.health);
-  Alcotest.(check int) "readiness refuses before the startup flag" 503 (readiness_status ());
+  let before_status, before_json = readiness_probe () in
+  Alcotest.(check int) "readiness refuses before the startup flag" 503 before_status;
+  Alcotest.(check bool) "readiness reports ready=false before startup flag" false
+    (before_json |> member "ready" |> to_bool);
+  Alcotest.(check string) "readiness reports blocking phase before startup flag" "blocking"
+    (before_json |> member "phase" |> to_string);
   Server_startup_state.mark_state_ready () |> Result.get_ok;
-  check_public_health ~name:"published and ready" ~ready:true ~phase:"ready"
+  check_public_health ~name:"published and ready"
     (health_answer routes.health_router Server_health_paths.health);
-  Alcotest.(check int) "readiness admits after the startup flag" 200 (readiness_status ())
+  let after_status, after_json = readiness_probe () in
+  Alcotest.(check int) "readiness admits after the startup flag" 200 after_status;
+  Alcotest.(check bool) "readiness reports ready=true after startup flag" true
+    (after_json |> member "ready" |> to_bool);
+  Alcotest.(check string) "readiness reports ready phase after startup flag" "ready"
+    (after_json |> member "phase" |> to_string)
 ;;
 
 let test_only_a_reader_gets_the_rollup_and_asks_for_a_refresh () =
-  with_health_routes ~strict:true @@ fun routes ->
+  with_health_routes @@ fun routes ->
   let module Refresh = Server_routes_http_runtime.For_testing in
   let refresh_requested () =
     let (_ : int), (_ : int), (_ : bool), (_ : int), (_ : bool), requested =
@@ -5711,25 +5744,27 @@ let test_only_a_reader_gets_the_rollup_and_asks_for_a_refresh () =
     requested
   in
   let get ?headers path = health_answer ?headers routes.health_router path in
-  let admin = bearer routes.admin_token in
+  let admin = Masc_test_rbac_fixture.admin_headers routes.rbac in
   Refresh.refresh_full_health_snapshot_now (Httpun.Request.create `GET Server_health_paths.full);
   let (_ : int), (_ : (string * string) list), reader_body =
     get ~headers:admin Server_health_paths.health
   in
   Alcotest.(check bool) "a reader's probe carries the rollup" true
     (List.mem "overall_status" (json_keys (health_json "reader" reader_body)));
-  check_public_health ~name:"no credential, with a snapshot held" ~ready:true ~phase:"ready"
+  check_public_health ~name:"no credential, with a snapshot held"
     (get Server_health_paths.health);
   Refresh.reset_full_health_snapshot ();
-  check_public_health ~name:"no credential asking for the full body" ~ready:true ~phase:"ready"
-    (get Server_health_paths.full);
-  Alcotest.(check bool) "a request without a read asks for no refresh" false
+  let unauth_full_status, (_ : (string * string) list), (_ : string) =
+    get Server_health_paths.full
+  in
+  Alcotest.(check int) "no credential asking for full body is 401" 401 unauth_full_status;
+  Alcotest.(check bool) "a request without admin access asks for no refresh" false
     (refresh_requested ());
   let status, (_ : (string * string) list), (_ : string) =
     get ~headers:admin Server_health_paths.full
   in
-  Alcotest.(check int) "a reader's full body" 200 status;
-  Alcotest.(check bool) "a reader asks for the refresh" true (refresh_requested ())
+  Alcotest.(check int) "an admin's full body" 200 status;
+  Alcotest.(check bool) "an admin asks for the refresh" true (refresh_requested ())
 ;;
 
 let test_startup_state_lazy_inventory_does_not_publish_readiness () =
@@ -6263,9 +6298,13 @@ let test_main_eio_fresh_bootstrap_and_mcp_handshake () =
         (fun () ->
           require_server_reached ~what:"main_eio fresh boot startup.phase=ready"
             ~timeout_s:10.0 ~log_file
-            (fun ~timeout_s -> wait_for_startup_phase ~pid ~port ~timeout_s "ready");
+            (fun ~timeout_s -> wait_for_startup_ready ~pid ~port ~timeout_s);
+          let session_headers =
+            curl_local_operator_session_headers ~output_dir:dir ~base_path:dir ~port
+          in
           let health_headers, health_body =
             curl_request_capture ~output_dir:dir ~name:"health" ~method_:"GET"
+              ~headers:session_headers
               ~url:(Printf.sprintf "http://127.0.0.1:%d/health" port) ()
           in
           check_health_request_timing (require_header_value health_headers "Server-Timing");
@@ -6303,7 +6342,7 @@ let test_main_eio_fresh_bootstrap_and_mcp_handshake () =
             curl_request_capture
               ~output_dir:dir ~name:"initialize" ~method_:"POST"
               ~url:(Printf.sprintf "http://127.0.0.1:%d/mcp" port)
-              ~headers:[ "Content-Type: application/json"; main_eio_auth_header ]
+              ~headers:("Content-Type: application/json" :: session_headers)
               ~payload:
                 {|{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fresh-boot-test","version":"1.0"}}}|}
               ()
@@ -6325,13 +6364,12 @@ let test_main_eio_fresh_bootstrap_and_mcp_handshake () =
               ~output_dir:dir ~name:"initialized" ~method_:"POST"
               ~url:(Printf.sprintf "http://127.0.0.1:%d/mcp" port)
               ~headers:
-                [
-                  "Content-Type: application/json";
-                  "Accept: application/json, text/event-stream";
-                  main_eio_auth_header;
-                  "Mcp-Session-Id: " ^ session_id;
-                  "Mcp-Protocol-Version: " ^ protocol_version;
-                ]
+                ([ "Content-Type: application/json"
+                 ; "Accept: application/json, text/event-stream"
+                 ; "Mcp-Session-Id: " ^ session_id
+                 ; "Mcp-Protocol-Version: " ^ protocol_version
+                 ]
+                 @ session_headers)
               ~payload:
                 {|{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}|}
               ()
@@ -6346,13 +6384,12 @@ let test_main_eio_fresh_bootstrap_and_mcp_handshake () =
               ~output_dir:dir ~name:"tools-list" ~method_:"POST"
               ~url:(Printf.sprintf "http://127.0.0.1:%d/mcp" port)
               ~headers:
-                [
-                  "Content-Type: application/json";
-                  "Accept: application/json, text/event-stream";
-                  main_eio_auth_header;
-                  "Mcp-Session-Id: " ^ session_id;
-                  "Mcp-Protocol-Version: " ^ protocol_version;
-                ]
+                ([ "Content-Type: application/json"
+                 ; "Accept: application/json, text/event-stream"
+                 ; "Mcp-Session-Id: " ^ session_id
+                 ; "Mcp-Protocol-Version: " ^ protocol_version
+                 ]
+                 @ session_headers)
               ~payload:
                 {|{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}|}
               ()
@@ -6442,7 +6479,7 @@ let test_main_eio_preserves_cli_agent_mcp_token_file () =
         (fun () ->
           require_server_reached ~what:"main_eio codex token preserve startup.phase=ready"
             ~timeout_s:10.0 ~log_file
-            (fun ~timeout_s -> wait_for_startup_phase ~pid ~port ~timeout_s "ready");
+            (fun ~timeout_s -> wait_for_startup_ready ~pid ~port ~timeout_s);
           let preserved_raw = String.trim (read_file token_path) in
           let preserved_mode = (Unix.stat token_path).Unix.st_perm land 0o777 in
           Alcotest.(check string) "startup preserves unmanaged client token file"
@@ -6922,10 +6959,6 @@ let test_main_eio_rejects_same_base_path_on_second_server () =
           Alcotest.(check (option int)) "the kernel names the primary for its port"
             (Some primary_pid)
             (holder
-               (Server_startup_takeover.single_user_server_port_holder
-                  ~run_dir ~base_path:canonical_base_path ~port:primary_port));
-          Alcotest.(check (option int)) "and no account server is announced" None
-            (holder
                (Server_startup_takeover.account_server_port_holder
                   ~run_dir ~base_path:canonical_base_path ~port:primary_port))))
 
@@ -6964,7 +6997,7 @@ let main_eio_stops_when_its_port_cannot_be_announced ~serving_domain () =
          Alcotest.fail "the lease directory was not made");
       let announcement =
         Server_startup_takeover.For_testing.lease_path ~run_dir ~canonical_base_path
-        ^ ".single-user-server"
+        ^ ".account-server"
       in
       (* This process takes the byte of the port, as any process of the user
          can. *)
@@ -7016,8 +7049,7 @@ let main_eio_stops_when_its_port_cannot_be_announced ~serving_domain () =
           if not
                (String_util.contains_substring log
                   (Printf.sprintf
-                     "the HTTP port of this server is not announced to the host: port \
-                      announcement refused: the byte of port %d is locked by pid %d"
+                     "port announcement refused: the byte of port %d is locked by pid %d"
                      port (Unix.getpid ())))
           then Alcotest.failf "the boot did not stop on the held byte\nlog:\n%s" log;
           Alcotest.(check bool) "no port is recorded" true
@@ -7079,11 +7111,12 @@ let test_port_announcement_refusal_reaches_stderr_when_console_mirror_stalled ()
 
 let require_startup_ready ~pid ~port ~log_file =
   require_server_reached ~what:"main_eio startup.phase=ready" ~timeout_s:10.0 ~log_file
-    (fun ~timeout_s -> wait_for_startup_phase ~pid ~port ~timeout_s "ready")
+    (fun ~timeout_s -> wait_for_startup_ready ~pid ~port ~timeout_s)
 
-let read_startup_health ~output_dir ~port =
+let read_startup_health ~output_dir ~port ~session_headers =
   let headers, body =
-    curl_request_capture ~output_dir ~name:"catalog-health" ~method_:"GET"
+    curl_request_capture ~headers:session_headers ~output_dir
+      ~name:"catalog-health" ~method_:"GET"
       ~url:(Printf.sprintf "http://127.0.0.1:%d/health" port) ()
   in
   Alcotest.(check int) "health responds" 200
@@ -7096,9 +7129,9 @@ let read_startup_health ~output_dir ~port =
     Yojson.Safe.Util.(startup |> member "state_ready" |> to_bool);
   json, Yojson.Safe.Util.member "model_runtime" startup
 
-let read_dashboard_runtime_defaults ~output_dir ~port =
+let read_dashboard_runtime_defaults ~output_dir ~port ~session_headers =
   let headers, body =
-    curl_request_capture ~headers:[main_eio_auth_header] ~output_dir
+    curl_request_capture ~headers:session_headers ~output_dir
       ~name:"catalog-dashboard" ~method_:"GET"
       ~url:(Printf.sprintf
         "http://127.0.0.1:%d/api/v1/dashboard/runtime-defaults" port) ()
@@ -7157,10 +7190,13 @@ let test_main_eio_uncatalogued_runtime_serves_setup_without_fallback () =
         ~finally:(fun () -> stop_process pid)
         (fun () ->
           require_startup_ready ~pid ~port ~log_file;
-          let _, model_runtime = read_startup_health ~output_dir:dir ~port in
+          let session_headers =
+            curl_local_operator_session_headers ~output_dir:dir ~base_path:dir ~port
+          in
+          let _, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
           check_model_setup_required model_runtime
             ~diagnostic:"all configured runtime models are absent";
-          let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port in
+          let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
           check_no_dashboard_runtime_fallback dashboard))
 
 let test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime () =
@@ -7203,7 +7239,10 @@ let test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime () =
         ~finally:(fun () -> stop_process pid; stop_process mock_pid)
         (fun () ->
           require_startup_ready ~pid ~port ~log_file;
-          let health, model_runtime = read_startup_health ~output_dir:dir ~port in
+          let session_headers =
+            curl_local_operator_session_headers ~output_dir:dir ~base_path:dir ~port
+          in
+          let health, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
           Alcotest.(check string) "catalogued default remains available" "available"
             Yojson.Safe.Util.(model_runtime |> member "status" |> to_string);
           let degradation = Yojson.Safe.Util.member "runtime_startup_degradation" health in
@@ -7213,7 +7252,7 @@ let test_main_eio_partial_catalog_excludes_uncatalogued_optional_runtime () =
             ["custom.uncatalogued"]
             Yojson.Safe.Util.(degradation |> member "disabled_runtime_ids"
               |> to_list |> List.map to_string);
-          let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port in
+          let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
           Alcotest.(check string) "dashboard retains configured default" "custom.stable"
             Yojson.Safe.Util.(dashboard |> member "default_runtime_id" |> to_string);
           Alcotest.(check (list string)) "dashboard lists only admitted runtime"
@@ -7261,14 +7300,17 @@ let test_main_eio_uncatalogued_default_never_selects_catalogued_alternative () =
         ~finally:(fun () -> stop_process pid; stop_process mock_pid)
         (fun () ->
           require_startup_ready ~pid ~port ~log_file;
-          let _, model_runtime = read_startup_health ~output_dir:dir ~port in
+          let session_headers =
+            curl_local_operator_session_headers ~output_dir:dir ~base_path:dir ~port
+          in
+          let _, model_runtime = read_startup_health ~output_dir:dir ~port ~session_headers in
           check_model_setup_required model_runtime
             ~diagnostic:"will not select a different default runtime";
           Alcotest.(check bool) "diagnostic names the configured rejected default" true
             (String_util.contains_substring
                Yojson.Safe.Util.(model_runtime |> member "message" |> to_string)
                "custom.uncatalogued");
-          let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port in
+          let dashboard = read_dashboard_runtime_defaults ~output_dir:dir ~port ~session_headers in
           check_no_dashboard_runtime_fallback dashboard))
 
 let test_main_eio_start_does_not_record_default_without_flag () =

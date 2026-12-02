@@ -71,7 +71,13 @@ def wait_for_log(path, expected, process):
 
 
 with tempfile.TemporaryDirectory(prefix="masc-orphan-startup-") as tmp:
-    base = Path(tmp)
+    root = Path(tmp).resolve()
+    base = root / "workspace"
+    home_dir = root / "home"
+    xdg_dir = root / "xdg"
+    base.mkdir(mode=0o700)
+    home_dir.mkdir(mode=0o700)
+    xdg_dir.mkdir(mode=0o700)
     cfg = base / ".masc/config"
     cfg.mkdir(parents=True)
     (cfg / "keepers").mkdir()
@@ -80,21 +86,18 @@ with tempfile.TemporaryDirectory(prefix="masc-orphan-startup-") as tmp:
         '[providers.ollama]\nprotocol="ollama-http"\nendpoint="http://127.0.0.1:9"\n'
         '[models.fixture]\napi-name="hf.co/unsloth/gemma-4-E2B-it-qat-GGUF:UD-Q4_K_XL"\n'
         'max-context=1024\n[ollama.fixture]\n[runtime]\ndefault="ollama.fixture"\n')
-    auth = base / ".masc/auth"
-    auth.mkdir()
-    (auth / "config.json").write_text(json.dumps({"enabled": False, "workspace_secret_hash": None,
-        "require_token": False, "token_expiry_hours": 24}))
-    leases = base / "leases"
+    leases = root / "leases"
     leases.mkdir(mode=0o700)
-    env = {"PATH": os.environ["PATH"], "HOME": tmp, "DUNE_SOURCEROOT": str(repo),
+    env = {"PATH": os.environ["PATH"], "HOME": str(home_dir),
+           "XDG_CONFIG_HOME": str(xdg_dir), "DUNE_SOURCEROOT": str(repo),
            "MASC_BASE_PATH_LEASE_DIR": str(leases), "MASC_CONFIG_BOOTSTRAP": "skip",
            "MASC_KEEPER_AUTONOMOUS_ENABLED": "false"}
 
     first = orphan(base, "before-stdio")
     first_bytes = first.read_bytes()
-    stdio_log = base / "stdio.log"
+    stdio_log = root / "stdio.log"
     with stdio_log.open("wb") as log:
-        process = subprocess.Popen([str(stdio_binary), "--base-path", tmp],
+        process = subprocess.Popen([str(stdio_binary), "--base-path", str(base)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, env=env, cwd=repo)
         try:
             initialize(process, stdio_log)
@@ -103,7 +106,7 @@ with tempfile.TemporaryDirectory(prefix="masc-orphan-startup-") as tmp:
             assert expected in stdio_log.read_text(), "stdio did not report its inventory"
             second = orphan(base, "while-stdio-owns-base")
             second_bytes = second.read_bytes()
-            contender = subprocess.run([str(stdio_binary), "--base-path", tmp],
+            contender = subprocess.run([str(stdio_binary), "--base-path", str(base)],
                 stdin=subprocess.DEVNULL, capture_output=True, env=env, cwd=repo, timeout=30)
             assert contender.returncode != 0, "another stdio owner acquired the same lease"
             assert b"stdio runtime cannot start" in contender.stdout + contender.stderr, contender.stderr
@@ -115,9 +118,9 @@ with tempfile.TemporaryDirectory(prefix="masc-orphan-startup-") as tmp:
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         port = listener.getsockname()[1]
-    server_log = base / "http.log"
+    server_log = root / "http.log"
     with server_log.open("wb") as log:
-        server = subprocess.Popen([str(http_binary), "start", "--base-path", tmp,
+        server = subprocess.Popen([str(http_binary), "start", "--base-path", str(base),
             "--host", "127.0.0.1", "--port", str(port)], env=env, cwd=repo,
             stdout=log, stderr=log, start_new_session=True)
         try:
@@ -127,12 +130,12 @@ with tempfile.TemporaryDirectory(prefix="masc-orphan-startup-") as tmp:
                 try:
                     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
                     try:
-                        connection.request("GET", "/health?full=1")
+                        connection.request("GET", "/health/ready")
                         response = connection.getresponse()
-                        health = json.loads(response.read()) if response.status == 200 else {}
+                        readiness = json.loads(response.read()) if response.status == 200 else {}
                     finally:
                         connection.close()
-                    if health.get("startup", {}).get("state_ready"):
+                    if readiness.get("ready") is True:
                         break
                 except (http.client.HTTPException, TimeoutError, OSError):
                     pass

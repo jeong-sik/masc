@@ -1,13 +1,11 @@
 (** Unified {!Auth_gate.decide} HTTP route wrappers for {!Server_route}.
 
-    When the process has published {!Runtime_account_access.Multi_account}
-    access, every wrapped route judges the request once against a trusted
-    snapshot of {!Authz_zone.t} via {!Auth_gate.decide}, enforces readiness
+    Every wrapped route judges the request once against a trusted snapshot of
+    the published {!Authz_zone.t} via {!Auth_gate.decide}, enforces readiness
     after authentication, strips single-user credential headers, and binds the
-    verified principal on the request fiber via {!Server_auth_context}.
-
-    While single-user compatibility remains during test migration, unpublished
-    or [Single_user] processes delegate to the legacy {!Server_auth} wrappers. *)
+    verified principal on the request fiber via {!Server_auth_context}. If no
+    multi-account authorization zone is published, every wrapper fails closed
+    with HTTP 503. *)
 
 val gate_request
   :  ?forbid_query_token:bool
@@ -35,19 +33,15 @@ val respond_engine_starting : Http_reqd.t -> unit
 (** Respond with 403 [{"error": message}] and [cache-control: no-store]. *)
 val respond_forbidden : Http_reqd.t -> string -> unit
 
-(** Guard a route that requires a human member (refuses [Service] and [Player]
-    principals with 403 in multi-account mode). Runs [legacy ()] when no
-    multi-account caller context is bound. *)
+(** Guard a route that requires a human member (refuses [Service], [Player],
+    and unbound caller contexts with 403). *)
 val with_human_member
   :  Http_reqd.t
   -> on_member:(Auth_gate.authenticated -> Authz_state.t -> unit)
-  -> legacy:(unit -> unit)
   -> unit
 
-(** Guard a Keeper-scoped handler in multi-account mode using
-    {!Server_auth_context.check_keeper_access}. Runs [allowed ()] when
-    authorized (or when running outside multi-account mode), and answers 403
-    otherwise. *)
+(** Guard a Keeper-scoped handler using {!Server_auth_context.check_keeper_access}.
+    Runs [allowed ()] when authorized, and answers 403 otherwise. *)
 val with_keeper_access
   :  Http_reqd.t
   -> scope:Server_auth_context.keeper_access_scope
@@ -56,17 +50,15 @@ val with_keeper_access
   -> unit
 
 (** Multi-account Keeper subpath wrapper: authenticates via {!Auth_gate.decide}
-    with {!Route_access.Read_auth} (enforcing CSRF on unsafe methods and
-    refusing [Player] with 403), checks
-    {!Server_auth_context.check_keeper_access} for [keeper] (and when
-    [require_admin_session] is [true] requires an active Admin session), checks
-    engine readiness and rate limit, binds {!Server_auth_context}, and runs the
-    handler with the canonical verified actor id. Outside multi-account mode,
-    delegates to [legacy]. *)
+    with {!Route_access.Read_auth} (or [CanAdmin] for [Operator_admin]), checks
+    {!Server_auth_context.check_keeper_access} for [keeper], enforces PAT
+    [Manage_own_keeper] on unsafe methods, checks that server state is
+    initialized and enforces rate limit, binds {!Server_auth_context}, and runs
+    the handler with the canonical verified actor id. Fails closed with 503 if
+    no zone is published. *)
 val with_keeper_subpath_auth
   :  scope:Server_auth_context.keeper_access_scope
   -> keeper:string
-  -> legacy:((Mcp_server.server_state -> string -> Httpun.Request.t -> Http_reqd.t -> unit) -> Httpun.Request.t -> Http_reqd.t -> unit)
   -> (Mcp_server.server_state -> string -> Httpun.Request.t -> Http_reqd.t -> unit)
   -> Httpun.Request.t
   -> Http_reqd.t
@@ -78,11 +70,9 @@ val with_keeper_subpath_auth
     {!Auth_gate.decide} with {!Route_access.Read_auth} (enforcing CSRF on
     sessions, refusing [Player], and requiring [Manage_own_keeper] on PATs)
     before reading the body; the handler then checks {!with_keeper_access} once
-    the Keeper name is parsed. Outside multi-account mode, delegates to
-    {!Server_auth.with_tool_actor_auth}. *)
+    the Keeper name is parsed. Fails closed with 503 if no zone is published. *)
 val with_keeper_body_mutation_auth
-  :  legacy_tool_name:string
-  -> (Mcp_server.server_state -> string -> Httpun.Request.t -> Http_reqd.t -> unit)
+  :  (Mcp_server.server_state -> string -> Httpun.Request.t -> Http_reqd.t -> unit)
   -> Httpun.Request.t
   -> Http_reqd.t
   -> unit

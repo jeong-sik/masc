@@ -50,13 +50,13 @@ let test_published_once () =
         let home = Filename.concat root "claude-home" in
         Unix.mkdir base_path 0o700;
         Unix.mkdir home 0o700;
-        let single_user =
+        let host_base =
           match
             Authz_boot_mode_read.tool
               ~base_path
               ~config_dir:(Some (Filename.concat root "config"))
           with
-          | Ok single_user -> single_user
+          | Ok base -> base
           | Error (first, _) -> Alcotest.failf "the tool judgment refused: %s" first
         in
         let captured =
@@ -109,30 +109,38 @@ let test_published_once () =
                 "a turn with native %s tools was allowed before the publication"
                 (Runtime_native_tools.to_string posture))
           postures;
-        (match Access.publish (Access.Single_user single_user) with
+        (match Access.publish (Access.Host_tool { base_path = host_base }) with
          | Ok published ->
            Alcotest.(check string)
              "the published access is of the base path the judgment gave"
-             (Authz_boot_mode_read.single_user_base_path single_user)
+             host_base
              (Access.published_base_path published);
            (match Access.published_access published with
-            | Access.Single_user (_ : Authz_boot_mode_read.single_user) -> ()
+            | Access.Host_tool { base_path = (_ : string) } -> ()
             | Access.Multi_account _ ->
-              Alcotest.fail "the published access is not the single user that was published")
+              Alcotest.fail "the published access is not the host tool that was published")
          | Error error -> Alcotest.fail (Access.publish_error_to_string error));
         let allowed_but_native () =
-          List.iter
-            (fun (label, request) ->
-              match Access.authorize request sealed with
-              | Ok authorized ->
-                Alcotest.(check bool)
-                  (label ^ " starts on the sealed account")
-                  true
-                  (Account.same (Access.account authorized) captured)
-              | Error refusal ->
-                Alcotest.failf "a %s was refused: %s" label (Access.refusal_to_string refusal))
-            requests;
-          (* A single user shares the accounts of the host (plan D3b). *)
+          (match Access.authorize Access.Operator_call sealed with
+           | Ok authorized ->
+             Alcotest.(check bool)
+               "operator call starts on the sealed account"
+               true
+               (Account.same (Access.account authorized) captured)
+           | Error refusal ->
+             Alcotest.failf "operator call was refused: %s" (Access.refusal_to_string refusal));
+          (match
+             Access.authorize
+               (Access.Operator_keeper_turn { keeper_name = "keeper-1"; runtime_id = "runtime-1" })
+               sealed
+           with
+           | Error (Access.No_operator_keeper "keeper-1") -> ()
+           | Ok (_ : Account.claude_code Access.authorized) ->
+             Alcotest.fail "Host_tool allowed an unregistered Operator_keeper_turn"
+           | Error refusal ->
+             Alcotest.failf
+               "Host_tool refused Operator_keeper_turn with unexpected error: %s"
+               (Access.refusal_to_string refusal));
           List.iter
             (fun (label, client) ->
               match Access.authorize_host client with
@@ -143,13 +151,10 @@ let test_published_once () =
           (match Access.host_access () with
            | Ok (_ : Access.host_account) -> ()
            | Error (Access.Host_unpublished | Access.Host_not_shared) ->
-             Alcotest.fail "a single user does not share the accounts of the host")
+             Alcotest.fail "Host_tool does not share the accounts of the host")
         in
         let allowed () =
           allowed_but_native ();
-          (* The one person of a single-user process owns every home its
-             native tools can read (plan D3c), while no person left a runtime
-             root under the workspace. *)
           List.iter
             (fun posture ->
               match Access.authorize_native posture with
@@ -162,7 +167,7 @@ let test_published_once () =
             postures
         in
         allowed ();
-        (match Access.publish (Access.Single_user single_user) with
+        (match Access.publish (Access.Host_tool { base_path = host_base }) with
          | Error Access.Already_published -> ()
          | Ok (_ : Access.published) -> Alcotest.fail "a second publication was taken");
         allowed ();

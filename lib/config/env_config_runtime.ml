@@ -343,17 +343,6 @@ module Transport = struct
       h2_env_name
       h2_description
 
-  (** Force strict auth for all HTTP endpoints. Default: false.
-
-      Single reader for both the operator-facing listing and the enforcement.
-      A second reader using Sys.getenv_opt directly with its own case-sensitive
-      spelling set once made MASC_HTTP_AUTH_STRICT=TRUE and any boot override
-      turn the listing on while the enforcement stayed off. A malformed
-      explicit value is rejected because falling back to [false] would disable
-      the requested security policy. *)
-  let http_auth_strict_env_enabled () =
-    get_bool ~default:false "MASC_HTTP_AUTH_STRICT"
-
   (** Seconds the startup watchdog waits without boot progress before it ends
       the process, clamped to [30, 600]. Default: 240.
       Re-readable within the process, but operationally a boot-time input. *)

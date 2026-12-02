@@ -156,18 +156,9 @@ let require_compatible_workspace base_path =
       "Workspace state needs attention: %s. No workspace files were changed and no server was started. Choose an unused directory with masc setup --base-path NEW_WORKSPACE, or return without changes and review these files before retrying. Existing logs: %s"
       paths (Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.logs_dirname))
 
-(* Setup prepares imp for the server of a single user: it initializes the
-   workspace, calls the model as the operator of the host, and starts a server
-   that it expects to name its workspace. Where the config asks for accounts
-   no boot runs that server, and where it holds an account mode the boot does
-   not know no boot runs any, so setup stops before the first of them. *)
-let require_single_user_workspace base_path =
-  match Authz_boot_mode_read.asked ~base_path with
-  | Ok Authz_boot_mode.Asks_single_user -> ()
-  | Ok Authz_boot_mode.Asks_multi_account ->
-    fail (Authz_boot_mode_read.account_installation_line ~base_path
-      ^ ". Setup prepares imp for the server of a single user, so it does not run here. \
-         No workspace files were changed and no server was started.")
+let require_valid_workspace_config base_path =
+  match Authz_boot_mode_read.check_config ~base_path with
+  | Ok () -> ()
   | Error refusal ->
     fail (Authz_boot_mode_read.refused_line ~base_path refusal
       ^ ". No workspace files were changed and no server was started.")
@@ -222,10 +213,10 @@ let owner_unread_message ~base_path unread =
    has its lease and its announcement already, so losing either means it
    left. One that setup started is still on its way to both. *)
 type awaited =
-  | Reused of Upgrade.single_user_listener
+  | Reused of Upgrade.server_listener
   | Started of { pid : int }
 
-(* Setup signs a local operator in and sends its bearer
+(* Setup signs a local operator in and sends its session cookie
    only to the server this returns, which the kernel named as lease owner of
    [base_path] and announcer of [port]: the one that held it already, or the
    one setup started. What answers on the port decides none of it; the port
@@ -248,7 +239,7 @@ let prepare_server ~base_path ~port ~owned =
         in
         let awaited =
           match read_owner ~unread:(owner_unread_message ~base_path) with
-          | Upgrade.Single_user_server_here server -> Reused server
+          | Upgrade.Server_here server -> Reused server
           | Upgrade.Unowned ->
             let run_dir =
               match Server_startup_takeover.lease_run_dir root ~base_path with
@@ -278,13 +269,12 @@ let prepare_server ~base_path ~port ~owned =
              | Error (Upgrade.Owner_unavailable | Upgrade.Port_unavailable | Upgrade.Invalid_health
                      | Upgrade.Sign_in_failed | Upgrade.Admin_required | Upgrade.Server_starting
                      | Upgrade.Admin_check_unanswered | Upgrade.Incumbent_changed
-                     | Upgrade.Not_confirmed { listener = (_ : Upgrade.single_user_listener);
+                     | Upgrade.Not_confirmed { listener = (_ : Upgrade.server_listener);
                                                departure = (_ : Upgrade.departure) }
                      | Upgrade.Already_requested | Upgrade.Closed) ->
                fail (Printf.sprintf "The owner of %s and port %d could not be checked. No server \
                                      was started or signed in to." base_path port))
-          | (Upgrade.Single_user_server_elsewhere _ | Upgrade.Account_server_here _
-            | Upgrade.Account_server_elsewhere _ | Upgrade.Owner_unannounced _) as owner ->
+          | (Upgrade.Server_elsewhere _ | Upgrade.Owner_unannounced _) as owner ->
             fail (Upgrade.owner_sentence ~lease_dir ~base_path ~port owner
                   ^ " No server was started or signed in to.")
         in
@@ -296,7 +286,7 @@ let prepare_server ~base_path ~port ~owned =
         let not_signed_in = " Nothing was signed in to; run setup again." in
         let unread_while_waiting unread =
           match awaited with
-          | Reused (_ : Upgrade.single_user_listener) -> owner_unread_message ~base_path unread
+          | Reused (_ : Upgrade.server_listener) -> owner_unread_message ~base_path unread
           | Started { pid } ->
             Printf.sprintf "The owner of %s could not be checked (%s) after setup started its \
                             server (pid %d). Nothing was signed in to."
@@ -326,7 +316,7 @@ let prepare_server ~base_path ~port ~owned =
                  | None -> ());
                 let again () = Eio.Time.sleep clock 0.2; wait () in
                 match read_owner ~unread:unread_while_waiting with
-                | Upgrade.Single_user_server_here server
+                | Upgrade.Server_here server
                   when Upgrade.listener_pid server = expected ->
                   (match Masc_http_client.get_sync ~clock
                            ~timeout_sec:Masc_http_client.default_request_timeout_sec ~headers:[]
@@ -348,11 +338,10 @@ let prepare_server ~base_path ~port ~owned =
                    | Reused server ->
                      fail (Upgrade.departure_sentence server (Upgrade.Announcement_withdrawn { pid })
                            ^ not_signed_in))
-                | Upgrade.Single_user_server_here server ->
+                | Upgrade.Server_here server ->
                   fail (another_holds (Upgrade.listener_pid server))
                 | Upgrade.Owner_unannounced { pid } -> fail (another_holds pid)
-                | (Upgrade.Single_user_server_elsewhere _ | Upgrade.Account_server_here _
-                  | Upgrade.Account_server_elsewhere _) as owner ->
+                | Upgrade.Server_elsewhere _ as owner ->
                   fail (Upgrade.owner_sentence ~lease_dir ~base_path ~port owner ^ not_signed_in)
               in wait ())
         with
@@ -394,7 +383,7 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
       try
         if not (Unix.isatty Unix.stdin) && open_tui then
           fail "Interactive setup needs a terminal. Use --no-tui to prepare imp without opening the terminal UI.";
-        require_single_user_workspace base_path;
+        require_valid_workspace_config base_path;
         require_compatible_workspace base_path;
         require_ok "Workspace initialization" initialize;
         let base_path = Unix.realpath base_path in

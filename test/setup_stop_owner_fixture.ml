@@ -60,13 +60,21 @@ let () =
         | Error (_ : Server_startup_takeover.loopback_unreached) -> failwith "no loopback listener"
         | Ok listener ->
           (match
-             Server_startup_takeover.announce_single_user_server lease listener ~withdraw_with:ignore
+             Server_startup_takeover.announce_account_server lease listener ~withdraw_with:ignore
            with
            | Ok () -> held := Some lease
            | Error (_ : Server_startup_takeover.base_path_lock_rejection) ->
              failwith "the port was not announced"))
      | Server_startup_takeover.Base_path_already_owned _
      | Server_startup_takeover.Base_path_rejected _ -> failwith "the lease was not acquired");
+    let cookie =
+      match Authz_browser_session.Cookie.of_value ("sess-fixture." ^ String.make 64 'a') with
+      | Some c -> c
+      | None -> failwith "invalid fixture session cookie"
+    in
+    (match Authz_local_operator.write_session ~base_path cookie with
+     | Ok (_ : string) -> ()
+     | Error err -> failwith (Authz_local_operator.write_error_to_string err));
     let health =
       Yojson.Safe.to_string (`Assoc [ Server_health_public.version_field, `String version ]) in
     Printf.printf "%d %d\n%!" port (Unix.getpid ());

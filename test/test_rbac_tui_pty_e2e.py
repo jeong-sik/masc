@@ -2,7 +2,7 @@
 """Live PTY RBAC E2E smoke suite for masc_tui.exe.
 
 Spawns the real compiled masc_tui.exe binary inside a real macOS/Linux PTY
-(140x48) against live single-user and multi-account main_eio.exe servers and
+(140x48) against a live unified multi-account main_eio.exe server and
 asserts real role badges, Auth_gate modals, and locked admin/player screens.
 """
 
@@ -327,120 +327,25 @@ def run_case(name: str, fn) -> None:
 def main() -> int:
     tui_bin = os.environ["RBAC_TUI_BIN"]
     manifest_path = os.environ["RBAC_E2E_MANIFEST"]
-    su_off_url = os.environ["RBAC_SU_OFF_URL"]
-    su_auth_url = os.environ["RBAC_SU_AUTH_URL"]
-    su_strict_url = os.environ["RBAC_SU_STRICT_URL"]
     ma_url = os.environ["RBAC_MA_URL"]
 
     with open(manifest_path, "r", encoding="utf-8") as fh:
         manifest = json.load(fh)
 
-    su_off_base = manifest["su_off"]["base_path"]
-    su_tokens = manifest["su_auth"]["tokens"]
-    su_strict_tokens = manifest["su_strict"]["tokens"]
     ma_pats = manifest["ma"]["pats"]
     ma_svc = manifest["ma"]["service_token"]
     iso_home = os.path.join(manifest["root"], "tui_home")
-    # Use a client-side base-path with no server .masc/auth/*.token files so
+    # Use a client-side base-path with no server .masc/auth/* files so
     # every TUI case proves authentic over-the-wire token/gate behavior.
     client_base = os.path.join(manifest["root"], "tui_client_ws")
     os.makedirs(iso_home, exist_ok=True)
     os.makedirs(client_base, exist_ok=True)
     iso_env = {"HOME": iso_home, "XDG_CONFIG_HOME": os.path.join(iso_home, "xdg")}
-    su_auth_base = client_base
     ma_base = client_base
 
     print("\n=== Phase 3: Live TUI PTY RBAC E2E ===", flush=True)
 
-    # 1. Single-user auth_off
-    def case_su_off() -> None:
-        s = TuiPtySession(tui_bin, su_off_base, su_off_url, token=None, extra_env=iso_env)
-        try:
-            screen = s.wait_for_any(["LOCAL ADMIN", "NO-TOK"])
-            assert "LOCAL ADMIN" in screen, f"su_off missing LOCAL ADMIN badge:\n{screen}"
-            assert_not_present(screen, ["Host Operator Authentication Required"], "su_off")
-            # Pressing ',' opens Settings overlay -> locked because token auth is disabled.
-            s.send(b",")
-            locked = s.wait_for_any(
-                ["Requires workspace token auth enabled", "token auth"], timeout=STEP_TIMEOUT_SEC
-            )
-            assert "token auth" in locked.lower(), f"su_off settings should note token auth requirement:\n{locked}"
-        finally:
-            s.close_cleanly()
-
-    # 2. Single-user Admin token
-    def case_su_admin() -> None:
-        s = TuiPtySession(tui_bin, su_auth_base, su_auth_url, token=su_tokens["admin"], extra_env=iso_env)
-        try:
-            screen = s.wait_for_any(["LOCAL ADMIN"])
-            assert "NO-TOK" not in screen, f"su_admin should not show NO-TOK:\n{screen}"
-            assert_not_present(screen, ["Host Operator Authentication Required", su_tokens["admin"]], "su_admin")
-            s.send(b",")
-            settings = s.wait_for_any(["Settings · Configuration"], timeout=STEP_TIMEOUT_SEC)
-            assert_not_present(settings, ["Admin role is required", "Requires workspace token auth enabled"], "su_admin settings")
-        finally:
-            s.close_cleanly()
-
-    # 3. Single-user Worker token
-    def case_su_worker() -> None:
-        s = TuiPtySession(tui_bin, su_auth_base, su_auth_url, token=su_tokens["worker"], extra_env=iso_env)
-        try:
-            screen = s.wait_for_any(["LOCAL WORKER"])
-            assert_not_present(screen, ["Host Operator Authentication Required", su_tokens["worker"]], "su_worker")
-            s.send(b",")
-            locked = s.wait_for_any(["Admin role is required"], timeout=STEP_TIMEOUT_SEC)
-            assert "Admin role is required" in locked
-        finally:
-            s.close_cleanly()
-
-    # 4. Single-user Player token
-    def case_su_player() -> None:
-        s = TuiPtySession(tui_bin, su_auth_base, su_auth_url, token=su_tokens["player"], extra_env=iso_env)
-        try:
-            screen = s.wait_for_any(["LOCAL PLAYER", "Player role cannot access"])
-            assert "LOCAL PLAYER" in screen or "Player role cannot access" in screen
-            assert_not_present(screen, [su_tokens["player"]], "su_player")
-            if "Player role cannot access" not in screen:
-                s.wait_for_any(["Player role cannot access"], timeout=STEP_TIMEOUT_SEC)
-        finally:
-            s.close_cleanly()
-
-    # 5. Single-user missing token on strict loopback -> Auth_gate
-    def case_su_missing_token() -> None:
-        s = TuiPtySession(tui_bin, su_auth_base, su_strict_url, token=None, extra_env=iso_env)
-        try:
-            screen = s.wait_for_any(["Host Operator Authentication Required"])
-            assert "Token required" in screen or "Bearer token required" in screen, (
-                f"missing token gate detail unexpected:\n{screen}"
-            )
-        finally:
-            s.close_cleanly()
-
-    # 6. Single-user bad token on strict loopback -> Auth_gate
-    def case_su_bad_token() -> None:
-        bad_tok = "invalid-tui-token-smoke-9999"
-        s = TuiPtySession(tui_bin, su_auth_base, su_strict_url, token=bad_tok, extra_env=iso_env)
-        try:
-            screen = s.wait_for_any(["Host Operator Authentication Required"])
-            assert_not_present(screen, [bad_tok], "su_bad_token must not leak token")
-            low = screen.lower()
-            assert "rejected" in low or "401" in low or "invalid" in low, (
-                f"su_bad_token gate missing rejection detail:\n{screen}"
-            )
-        finally:
-            s.close_cleanly()
-
-    # 6b. Single-user Player token on strict loopback -> Auth_gate (403 on /shell)
-    def case_su_strict_player() -> None:
-        tok = su_strict_tokens["player"]
-        s = TuiPtySession(tui_bin, su_auth_base, su_strict_url, token=tok, extra_env=iso_env)
-        try:
-            screen = s.wait_for_any(["Host Operator Authentication Required"])
-            assert_not_present(screen, [tok], "su_strict_player must not leak token")
-        finally:
-            s.close_cleanly()
-
-    # 7. Multi-account signed_out -> Auth_gate
+    # 1. Multi-account signed_out -> Auth_gate
     def case_ma_signed_out() -> None:
         s = TuiPtySession(tui_bin, ma_base, ma_url, token=None, extra_env=iso_env)
         try:
@@ -449,7 +354,7 @@ def main() -> int:
         finally:
             s.close_cleanly()
 
-    # 8. Multi-account Worker PAT -> MA WORKER·PAT badge + locked Infra & Settings
+    # 2. Multi-account Worker PAT -> MA WORKER·PAT badge + locked Infra & Settings
     def case_ma_worker_pat() -> None:
         pat = ma_pats["worker_provider"]
         s = TuiPtySession(tui_bin, ma_base, ma_url, token=pat, extra_env=iso_env)
@@ -469,7 +374,7 @@ def main() -> int:
         finally:
             s.close_cleanly()
 
-    # 9. Multi-account Admin PAT -> MA ADMIN·PAT badge + CANNOT admin (Pat_cannot_admin)
+    # 3. Multi-account Admin PAT -> MA ADMIN·PAT badge + CANNOT admin (Pat_cannot_admin)
     def case_ma_admin_pat() -> None:
         pat = ma_pats["admin1"]
         s = TuiPtySession(tui_bin, ma_base, ma_url, token=pat, extra_env=iso_env)
@@ -486,7 +391,7 @@ def main() -> int:
         finally:
             s.close_cleanly()
 
-    # 10. Multi-account Service credential -> MA WORKER·SVC badge + locked Infra & Personal Keepers
+    # 4. Multi-account Service credential -> MA WORKER·SVC badge + locked Infra & Personal Keepers
     def case_ma_service() -> None:
         s = TuiPtySession(tui_bin, ma_base, ma_url, token=ma_svc, extra_env=iso_env)
         try:
@@ -501,61 +406,7 @@ def main() -> int:
         finally:
             s.close_cleanly()
 
-    # 11. Single-user Auth_gate live token entry (masked input -> swap -> 2-step [c] clear)
-    def case_su_auth_gate_live_token_entry() -> None:
-        admin_tok = su_strict_tokens["admin"]
-        worker_tok = su_strict_tokens["worker"]
-        s = TuiPtySession(tui_bin, su_auth_base, su_strict_url, token=None, extra_env=iso_env)
-        try:
-            s.wait_for_any(["Host Operator Authentication Required"])
-            # Enter Admin token directly inside Auth_gate via [t] -> masked input -> [Enter].
-            s.send(b"t")
-            editor = s.wait_for_any(["Bearer / PAT (masked):"], timeout=STEP_TIMEOUT_SEC)
-            assert "Bearer / PAT (masked):" in editor
-            s.send(admin_tok.encode("ascii"))
-            # Wait for masked bullet echo and verify raw secret never renders in plaintext.
-            masked_screen = s.wait_for_any(["•"], timeout=STEP_TIMEOUT_SEC)
-            assert_not_present(masked_screen, [admin_tok], "su_auth_gate_masked_editor")
-            s.send(b"\r")
-            unlocked = s.wait_for_any(["LOCAL ADMIN"], timeout=BOOT_TIMEOUT_SEC)
-            assert_not_present(unlocked, [admin_tok, "Host Operator Authentication Required"], "su_auth_gate_unlocked")
-
-            # Open Account & Session overlay via Alt+A, swap to Worker token, verify immediate demotion.
-            s.send(b"\x1ba")
-            acct = s.wait_for_any(["runtime override (masked)"], timeout=STEP_TIMEOUT_SEC)
-            assert "Single_user" in acct and "Principal:" in acct
-            s.send(b"t")
-            s.wait_for_any(["Apply"], timeout=STEP_TIMEOUT_SEC)
-            s.send(worker_tok.encode("ascii") + b"\r")
-            swapped = s.wait_for_any(["LOCAL WORKER"], timeout=BOOT_TIMEOUT_SEC)
-            assert_not_present(swapped, [worker_tok], "su_account_swap_worker")
-
-            # Close Account overlay and confirm Settings (,) is now locked for Worker.
-            s.send(b"\x1b")
-            s.wait_for_absent("Principal:", timeout=STEP_TIMEOUT_SEC)
-            s.send(b",")
-            locked = s.wait_for_any(["Admin role is required"], timeout=STEP_TIMEOUT_SEC)
-            assert "Admin role is required" in locked
-
-            # Reopen Account overlay and verify 2-step [c] Clear Token confirmation.
-            s.send(b"\x1ba")
-            s.wait_for_any(["Principal:"], timeout=STEP_TIMEOUT_SEC)
-            s.send(b"c")
-            armed = s.wait_for_any(["Press [c] again to clear token"], timeout=STEP_TIMEOUT_SEC)
-            assert_not_present(armed, ["Host Operator Authentication Required"], "su_clear_first_c_must_not_logout")
-            s.send(b"\x1b")
-            cancelled = s.wait_for_absent("Press [c] again to clear token", timeout=STEP_TIMEOUT_SEC)
-            assert "Principal:" in cancelled and "LOCAL WORKER" in cancelled
-            assert_not_present(cancelled, ["Host Operator Authentication Required"], "su_clear_esc_must_keep_session")
-            s.send(b"c")
-            s.wait_for_any(["Press [c] again to clear token"], timeout=STEP_TIMEOUT_SEC)
-            s.send(b"c")
-            cleared = s.wait_for_any(["Host Operator Authentication Required"], timeout=BOOT_TIMEOUT_SEC)
-            assert "Host Operator Authentication Required" in cleared
-        finally:
-            s.close_cleanly()
-
-    # 12. Multi-account Auth_gate PAT entry -> MA WORKER·PAT -> /account own-provider view
+    # 5. Multi-account Auth_gate PAT entry -> MA WORKER·PAT -> /account own-provider view
     def case_ma_account_overlay_pat_and_providers() -> None:
         pat = ma_pats["worker_provider"]
         worker_pa = manifest["ma"]["worker_provider_account_id"]
@@ -585,7 +436,7 @@ def main() -> int:
         finally:
             s.close_cleanly()
 
-    # 13. Multi-account read-only PAT (no manage_own_provider) -> explicit HTTP 403 banner without dropping session
+    # 6. Multi-account read-only PAT (no manage_own_provider) -> explicit HTTP 403 banner without dropping session
     def case_ma_readonly_pat_403_banner() -> None:
         pat = ma_pats["worker_readonly"]
         s = TuiPtySession(tui_bin, ma_base, ma_url, token=pat, extra_env=iso_env)
@@ -601,70 +452,7 @@ def main() -> int:
         finally:
             s.close_cleanly()
 
-    # 14. Single-user file-backed admin.token: swap to Worker -> [f] revert restores Admin -> 2-step [c] clear -> [f] recovers
-    def case_su_file_token_revert_and_confirm_clear() -> None:
-        admin_tok = su_strict_tokens["admin"]
-        worker_tok = su_strict_tokens["worker"]
-        file_tok_base = os.path.join(manifest["root"], "tui_file_tok_ws")
-        auth_dir = os.path.join(file_tok_base, ".masc", "auth")
-        os.makedirs(auth_dir, exist_ok=True)
-        admin_tok_file = os.path.join(auth_dir, "admin.token")
-        with open(admin_tok_file, "w", encoding="utf-8") as fh:
-            fh.write(admin_tok + "\n")
-        os.chmod(admin_tok_file, 0o600)
-
-        s = TuiPtySession(tui_bin, file_tok_base, su_strict_url, token=None, extra_env=iso_env)
-        try:
-            booted = s.wait_for_any(["LOCAL ADMIN"])
-            assert_not_present(booted, [admin_tok, "Host Operator Authentication Required"], "su_file_tok_boot")
-
-            # Open Account & Session -> confirm file-backed startup default source -> swap to Worker token.
-            s.send(b"\x1ba")
-            acct = s.wait_for_any(["startup default ($MASC_TOKEN / admin.token)"], timeout=STEP_TIMEOUT_SEC)
-            assert "Account & Session" in acct
-            s.send(b"t")
-            s.wait_for_any(["Bearer / PAT (masked):"], timeout=STEP_TIMEOUT_SEC)
-            s.send(worker_tok.encode("ascii") + b"\r")
-            swapped = s.wait_for_any(["LOCAL WORKER"], timeout=BOOT_TIMEOUT_SEC)
-            assert "runtime override (masked)" in swapped
-            assert_not_present(swapped, [worker_tok, admin_tok], "su_file_tok_swapped_worker")
-
-            # Press [f] to revert to file-backed admin.token -> restores LOCAL ADMIN cleanly.
-            s.send(b"f")
-            reverted = s.wait_for_any(["LOCAL ADMIN"], timeout=BOOT_TIMEOUT_SEC)
-            assert "startup default ($MASC_TOKEN / admin.token)" in reverted
-            assert_not_present(reverted, [admin_tok, worker_tok], "su_file_tok_reverted_admin")
-
-            # Close Account overlay and verify Settings unlocks again under restored Admin session.
-            s.send(b"\x1b")
-            s.wait_for_absent("Principal:", timeout=STEP_TIMEOUT_SEC)
-            s.send(b",")
-            settings = s.wait_for_any(["Settings · Configuration"], timeout=STEP_TIMEOUT_SEC)
-            assert_not_present(settings, ["Admin role is required"], "su_file_tok_settings_unlocked")
-            s.send(b"\x1b")
-            s.wait_for_absent("Settings · Configuration", timeout=STEP_TIMEOUT_SEC)
-
-            # Reopen Account -> verify 2-step [c] clear -> Auth_gate -> [f] restores file-backed Admin again.
-            s.send(b"\x1ba")
-            s.wait_for_any(["Principal:"], timeout=STEP_TIMEOUT_SEC)
-            s.send(b"c")
-            armed = s.wait_for_any(["Press [c] again to clear token"], timeout=STEP_TIMEOUT_SEC)
-            assert_not_present(armed, ["Host Operator Authentication Required"], "su_file_tok_first_c")
-            s.send(b"\x1b")
-            cancelled = s.wait_for_absent("Press [c] again to clear token", timeout=STEP_TIMEOUT_SEC)
-            assert "Principal:" in cancelled and "LOCAL ADMIN" in cancelled
-            s.send(b"c")
-            s.wait_for_any(["Press [c] again to clear token"], timeout=STEP_TIMEOUT_SEC)
-            s.send(b"c")
-            cleared = s.wait_for_any(["Host Operator Authentication Required"], timeout=BOOT_TIMEOUT_SEC)
-            assert "Host Operator Authentication Required" in cleared
-            s.send(b"f")
-            recovered = s.wait_for_any(["LOCAL ADMIN"], timeout=BOOT_TIMEOUT_SEC)
-            assert_not_present(recovered, [admin_tok, "Host Operator Authentication Required"], "su_file_tok_auth_gate_revert")
-        finally:
-            s.close_cleanly()
-
-    # 15. Multi-account Worker PAT (manage_own_keeper): Personal Keepers list -> create -> assign -> conv -> 2-step delete
+    # 7. Multi-account Worker PAT (manage_own_keeper): Personal Keepers list -> create -> assign -> conv -> 2-step delete
     def case_ma_personal_keepers_lifecycle() -> None:
         pat = ma_pats["worker_provider"]
         worker_rt = manifest["ma"]["worker_runtime_id"]
@@ -675,7 +463,7 @@ def main() -> int:
             assert "PAT" in booted
             assert_not_present(booted, [pat, "Multi-account Sign-in Required"], "ma_pk_boot")
 
-            # Open Keepers workspace (4) -> MA Personal Keepers screen loads owned runtimes with zero SU 404s.
+            # Open Keepers workspace (4) -> MA Personal Keepers screen loads owned runtimes with zero 404s.
             s.send(b"4")
             pk_screen = s.wait_for_any(["Personal Keepers"], timeout=STEP_TIMEOUT_SEC)
             assert "Personal Conversation" in pk_screen
@@ -729,7 +517,7 @@ def main() -> int:
         finally:
             s.close_cleanly()
 
-    # 16. Multi-account read-only PAT (no manage_own_keeper): Personal Keepers shows explicit HTTP 403 non-logout banner
+    # 8. Multi-account read-only PAT (no manage_own_keeper): Personal Keepers shows explicit HTTP 403 non-logout banner
     def case_ma_personal_keepers_readonly_403() -> None:
         pat = ma_pats["worker_readonly"]
         s = TuiPtySession(tui_bin, ma_base, ma_url, token=pat, extra_env=iso_env)
@@ -751,25 +539,16 @@ def main() -> int:
         finally:
             s.close_cleanly()
 
-    run_case("tui.su_off", case_su_off)
-    run_case("tui.su_admin", case_su_admin)
-    run_case("tui.su_worker", case_su_worker)
-    run_case("tui.su_player", case_su_player)
-    run_case("tui.su_missing_token_gate", case_su_missing_token)
-    run_case("tui.su_bad_token_gate", case_su_bad_token)
-    run_case("tui.su_strict_player_gate", case_su_strict_player)
     run_case("tui.ma_signed_out_gate", case_ma_signed_out)
     run_case("tui.ma_worker_pat", case_ma_worker_pat)
     run_case("tui.ma_admin_pat_no_elevation", case_ma_admin_pat)
     run_case("tui.ma_service_cred", case_ma_service)
-    run_case("tui.su_auth_gate_live_token_entry_and_swap", case_su_auth_gate_live_token_entry)
     run_case("tui.ma_account_overlay_pat_and_providers", case_ma_account_overlay_pat_and_providers)
     run_case("tui.ma_readonly_pat_403_banner", case_ma_readonly_pat_403_banner)
-    run_case("tui.su_file_token_revert_and_confirm_clear", case_su_file_token_revert_and_confirm_clear)
     run_case("tui.ma_personal_keepers_lifecycle", case_ma_personal_keepers_lifecycle)
     run_case("tui.ma_personal_keepers_readonly_403", case_ma_personal_keepers_readonly_403)
 
-    print("[tui-pty-e2e] ALL 17 LIVE PTY CASES PASSED", flush=True)
+    print("[tui-pty-e2e] ALL 8 LIVE PTY CASES PASSED", flush=True)
     return 0
 
 

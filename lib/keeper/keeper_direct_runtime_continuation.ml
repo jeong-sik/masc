@@ -33,7 +33,6 @@ let current_assignment keeper_name =
   | Some assignment -> assignment
   | None ->
     (match Runtime_account_access.engine_keeper_admission keeper_name with
-     | Runtime_account_access.Operator_mode
      | Runtime_account_access.Registered_operator_keeper -> Runtime.get_default_route ()
      | Runtime_account_access.Active_person_keeper _
      | Runtime_account_access.Owner_disabled _

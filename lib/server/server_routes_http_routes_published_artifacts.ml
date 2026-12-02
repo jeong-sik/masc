@@ -113,17 +113,7 @@ let capability_read handler state request reqd =
           Server_auth_gate_wrappers.respond_forbidden
             reqd
             "service and player credentials do not read member artifacts"))
-  | None ->
-    let base_path = (Mcp_server.workspace_config state).base_path in
-    match authorize_optional_token_bound_permission_request
-            ~base_path ~permission:Masc_domain.CanAdmin request with
-    | Error err -> respond_auth_error request reqd err
-    | Ok actor ->
-        match check_agent_rate_limit
-                ~quota:(read_request_quota request.Httpun.Request.meth)
-                request reqd with
-        | Ok () -> handler state ~host_detail:Shown actor request reqd
-        | Error () -> ()
+  | None -> Server_auth_gate_wrappers.respond_engine_starting reqd
 
 let parse_revision = function
   | None -> Ok None
@@ -312,9 +302,7 @@ let add_routes router =
         let host_detail =
           if Server_auth_context.is_admin_session caller then Shown else Withheld
         in
-        respond_operation request reqd (list ~host_detail ~base_path))
-      ~legacy:(fun () ->
-        respond_operation request reqd (list ~host_detail:Shown ~base_path)))
+        respond_operation request reqd (list ~host_detail ~base_path)))
   (* A capability-addressed link: the 128-bit random artifact-<32hex> id is the
      capability, so the read stays open under strict auth and [capability_read]
      takes an optional credential. A private artifact still answers 401 for

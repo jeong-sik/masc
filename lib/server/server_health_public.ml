@@ -22,8 +22,8 @@ let auth_methods_to_json { google; github; local_operator; dev_token } =
     ]
 ;;
 
-let single_user_auth_methods ~dev_token =
-  { google = false; github = false; local_operator = false; dev_token }
+let default_auth_methods =
+  { google = false; github = false; local_operator = false; dev_token = false }
 ;;
 
 let readiness_fields ~ready ~phase =
@@ -32,18 +32,13 @@ let readiness_fields ~ready ~phase =
   ]
 ;;
 
-(* This is the whole answer to a requester the
-   server gives no read. A key added here is said to every requester on every
-   listener, one that asks for a credential on its other routes included. It
-   never carries the account mode: [Server_accounts.health_version] and
-   masc-tui ([Tui_decode.decode_server_reading]) read that key to know an
-   account server, and would take this server for one or refuse it. *)
-let health_json ~dev_token ~ready ~phase =
+let health_json ?(auth_methods = default_auth_methods) ~ready ~phase () =
   `Assoc
     ([ server_field, `String server_name
      ; version_field, `String Build_version.current
+     ; "account_mode", `String (Masc_domain.account_mode_label Masc_domain.Multi_account)
      ; live_field, `Bool (Server_startup_state.is_live ())
-     ; auth_methods_field, auth_methods_to_json (single_user_auth_methods ~dev_token)
+     ; auth_methods_field, auth_methods_to_json auth_methods
      ]
      @ readiness_fields ~ready ~phase)
 ;;

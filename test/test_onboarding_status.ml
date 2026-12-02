@@ -247,8 +247,7 @@ let only_shared_checks_hold_history_closed () =
   (* Exhaustive, so a new check id does not compile here until its role is
      decided in this test too. *)
   let expected : Onboarding_status.check_id -> Onboarding_status.role = function
-    | Workspace | Runtime_configuration | Keeper_persistence | Multi_account_request
-    | Unknown_account_mode ->
+    | Workspace | Runtime_configuration | Keeper_persistence | Unknown_account_mode ->
       Required_to_open
     | Model_connection | Keeper_declaration | Sandbox | Person_account_homes -> Advisory
   in
@@ -257,7 +256,7 @@ let only_shared_checks_hold_history_closed () =
         (Onboarding_status.role id = expected id))
     Onboarding_status.[ Workspace; Runtime_configuration; Keeper_persistence;
                         Model_connection; Keeper_declaration; Sandbox;
-                        Multi_account_request; Unknown_account_mode; Person_account_homes ];
+                        Unknown_account_mode; Person_account_homes ];
   check bool "no workspace never opens history" true
     (Onboarding_status.opening (inspect ~base_path:None)
      = Onboarding_status.Needs_journey)
@@ -294,8 +293,8 @@ let a_workspace_that_asks_for_accounts_is_an_account_installation () =
   let config = Filename.concat auth "config.json" in
   let single_user = {|{"enabled":true,"require_token":true,"account_mode":"Single_user"}|} in
   let multi_account = {|{"enabled":true,"require_token":true,"account_mode":"Multi_account"}|} in
-  write config single_user;
-  check bool "a request for a single user changes nothing" true
+  write config multi_account;
+  check bool "Multi_account config opens existing history" true
     (Onboarding_status.opening (inspect ()) = Onboarding_status.Open_existing_history);
   (* Runtime roots that persons left behind are reported, with the turns the
      server refuses while they are there; the history still opens. *)
@@ -317,25 +316,17 @@ let a_workspace_that_asks_for_accounts_is_an_account_installation () =
   check bool "and the history still opens" true
     (Onboarding_status.opening with_roots = Onboarding_status.Open_existing_history);
   Unix.rmdir left_behind;
-  write config multi_account;
+  write config single_user;
   let asked = List.length (calls ()) in
   let observed = inspect () in
-  check bool "a request for accounts is an account installation" true
-    (Onboarding_status.opening observed = Onboarding_status.Account_installation);
-  check (list string) "the workspace and the request are its checks"
-    [ "workspace"; "multi_account_request" ]
+  check bool "legacy Single_user account_mode is refused by boot" true
+    (Onboarding_status.opening observed = Onboarding_status.Refused_by_boot);
+  check (list string) "the workspace and the refusal are its checks"
+    [ "workspace"; "unknown_account_mode" ]
     (List.map (fun (c : Onboarding_status.check) -> Onboarding_status.check_id_name c.id)
        observed.Onboarding_status.checks);
-  check bool "the request is not verified here" true
-    (condition Onboarding_status.Multi_account_request observed
-     = Onboarding_status.Needs_verification);
   check int "no command is issued for it" asked (List.length (calls ()));
-  (match Onboarding_status.to_json observed with
-   | `Assoc fields ->
-     check bool "the document names the opening" true
-       (List.assoc_opt "opening" fields = Some (`String "account_installation"))
-   | _ -> fail "the document is an object");
-  check string "the config is left as it was" multi_account (read config);
+  check string "the config is left as it was" single_user (read config);
   (* An account mode the boot does not know: the boot of this workspace stops,
      so the doctor says so in the words of the boot and offers no journey. *)
   let unknown = {|{"enabled":true,"require_token":true,"account_mode":"multi_account"}|} in

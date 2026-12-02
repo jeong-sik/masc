@@ -255,15 +255,8 @@ let base_path_leases : (lease_file_identity, retained_base_path_fd) Hashtbl.t =
    the one in a lease file does ([Owner_recorded]). *)
 type announcing_server =
   | Account_server
-  | Single_user_server
 
-(* Each kind of server announces on a file of its own, so the lock of one
-   kind never answers a reader that asks about the other. *)
-let announcement_path server lease_path =
-  match server with
-  | Account_server -> lease_path ^ ".account-server"
-  | Single_user_server -> lease_path ^ ".single-user-server"
-;;
+let announcement_path Account_server lease_path = lease_path ^ ".account-server"
 
 (* The announcement this process holds for one lease. POSIX record locks
    belong to the process, and closing any descriptor of the file drops them.
@@ -1614,8 +1607,6 @@ type account_server_announcement =
   ; port : int
   }
 
-type single_user_server_announcement = account_server_announcement
-
 let announcement_failed ~operation ~path reason =
   Error (Lease_io_failed { operation; path; reason })
 ;;
@@ -1802,7 +1793,6 @@ let announce server (lease : base_path_lease) ({ port } : loopback_listener) ~wi
 ;;
 
 let announce_account_server = announce Account_server
-let announce_single_user_server = announce Single_user_server
 
 (* How this process may ask the kernel about an announcement file. *)
 type announcement_reader =
@@ -1876,7 +1866,6 @@ let port_holder server ~run_dir ~base_path ~port =
 ;;
 
 let account_server_port_holder = port_holder Account_server
-let single_user_server_port_holder = port_holder Single_user_server
 
 let whole_file_announcement server ~run_dir ~base_path =
   read_announcement
@@ -1903,4 +1892,3 @@ let whole_file_announcement server ~run_dir ~base_path =
 ;;
 
 let account_server_announcement = whole_file_announcement Account_server
-let single_user_server_announcement = whole_file_announcement Single_user_server

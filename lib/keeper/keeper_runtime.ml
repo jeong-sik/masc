@@ -182,7 +182,6 @@ let autoboot_exclusion_reason ?profile_snapshot config name =
   | Runtime_account_access.Unregistered_keeper
   | Runtime_account_access.Authz_uncertain ->
     Some Autoboot_disabled
-  | Runtime_account_access.Operator_mode
   | Runtime_account_access.Registered_operator_keeper
   | Runtime_account_access.Active_person_keeper _ ->
   match
@@ -543,7 +542,6 @@ let ensure_keeper_meta_with_cause config name =
    it, and so does this. *)
 let multi_account_keeper_error ~keeper_name (defaults : keeper_profile_defaults) =
   match Runtime_account_access.engine_keeper_admission keeper_name with
-  | Runtime_account_access.Operator_mode
   | Runtime_account_access.Registered_operator_keeper -> Ok ()
   | Runtime_account_access.Owner_disabled _ ->
     Error
@@ -831,7 +829,6 @@ let start_supervisor_sweep ctx =
             Keeper_registry.all ~base_path ()
             |> List.iter (fun (entry : Keeper_registry.registry_entry) ->
               match Runtime_account_access.engine_keeper_admission entry.name with
-              | Runtime_account_access.Operator_mode
               | Runtime_account_access.Registered_operator_keeper
               | Runtime_account_access.Active_person_keeper _ -> ()
               | Runtime_account_access.Owner_disabled _
@@ -860,7 +857,6 @@ let start_supervisor_sweep ctx =
             |> List.iter (fun (entry : Keeper_registry.registry_entry) ->
               let active_admission =
                 match Runtime_account_access.engine_keeper_admission entry.name with
-                | Runtime_account_access.Operator_mode
                 | Runtime_account_access.Registered_operator_keeper
                 | Runtime_account_access.Active_person_keeper _ -> true
                 | Runtime_account_access.Owner_disabled _

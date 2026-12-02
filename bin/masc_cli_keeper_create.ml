@@ -93,6 +93,34 @@ let missing_sandbox_profile_message =
 
 let string_list_json values = `List (List.map (fun value -> `String value) values)
 
+let target_origin ~host ~port =
+  let origin =
+    Printf.sprintf
+      "http://%s:%d"
+      Masc_network_defaults.(url_host_to_string (url_host_of_string host))
+      port
+  in
+  let uri = Uri.of_string origin in
+  let is_loopback_origin =
+    Option.equal String.equal (Uri.scheme uri) (Some "http")
+    && Option.is_none (Uri.userinfo uri)
+    && Masc_network_defaults.is_loopback_host_opt (Uri.host uri)
+    && (let path = Uri.path uri in String.equal path "" || String.equal path "/")
+    && Uri.query uri = []
+    && Option.is_none (Uri.fragment uri)
+  in
+  if port > 0 && port <= 65535 && Masc_network_defaults.is_loopback_host host && is_loopback_origin
+  then Ok origin
+  else
+    Error
+      (Printf.sprintf
+         "masc keeper-create: --host %S is not a loopback address. \
+          Operator Keeper creation requires an active Admin session, and \
+          local-operator credentials are only sent to loopback (127.0.0.1, \
+          localhost, or ::1). Nothing was created."
+         host)
+;;
+
 let declaration_of_flags (flags : flags) : (Yojson.Safe.t, string) result =
   match trimmed_nonempty flags.name with
   | None -> Error missing_name_message
@@ -374,7 +402,9 @@ let render = function
     ( String.concat
         "\n"
         [ Printf.sprintf "the server refused this command's credential: %s" message
-        ; "Run masc login for this workspace with the same --base-path and --agent."
+        ; "Ensure the workspace's local-operator credential exists under \
+           <base_path>/.masc/auth/ (bootstrap or start the local server with \
+           the same --base-path)."
         ]
     , 1 )
   | Refused message ->

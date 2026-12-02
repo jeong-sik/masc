@@ -1,4 +1,4 @@
-"""Exercise the actual start command in private workspaces, without credentials."""
+"""Exercise the actual start command in private workspaces, without legacy static tokens."""
 import argparse
 import contextlib
 import errno
@@ -43,35 +43,72 @@ def start_token(pid):
     return 'ps:' + started
 
 
+def local_operator_login(port, base):
+    key = (base / '.masc/auth/local-operator.key').read_text().strip()
+    origin = f'http://127.0.0.1:{port}'
+    connection = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
+    try:
+        connection.request(
+            'POST',
+            '/api/v1/auth/local-login',
+            body=json.dumps({'key': key}).encode(),
+            headers={'Content-Type': 'application/json', 'Origin': origin},
+        )
+        response = connection.getresponse()
+        body = response.read()
+        if response.status != 200:
+            raise AssertionError(f'local-login failed ({response.status}): {body!r}')
+        cookie_val = None
+        for header_name, header_val in response.getheaders():
+            if header_name.lower() == 'set-cookie':
+                pair = header_val.split(';', 1)[0].strip()
+                if pair.startswith('__Host-masc_session='):
+                    cookie_val = pair.split('=', 1)[1]
+                    if 'httponly' not in header_val.lower():
+                        raise AssertionError('local-login Set-Cookie missing HttpOnly')
+                    break
+        if not cookie_val:
+            raise AssertionError('local-login did not emit __Host-masc_session Set-Cookie')
+        if cookie_val.encode() in body:
+            raise AssertionError('local-login leaked session cookie into JSON body')
+        return cookie_val, json.loads(body)['csrf_token']
+    finally:
+        connection.close()
+
+
 class StartupListenerAuthority(unittest.TestCase):
     @contextlib.contextmanager
     def workspace(self):
         with tempfile.TemporaryDirectory(prefix='masc-listener-authority-') as directory:
-            base = Path(directory).resolve()
+            root = Path(directory).resolve()
+            base = root / 'workspace'
+            home = root / 'home'
+            xdg = root / 'xdg'
+            base.mkdir(mode=0o700)
+            home.mkdir(mode=0o700)
+            xdg.mkdir(mode=0o700)
             config = base / '.masc/config'
             config.mkdir(parents=True)
             fixture = Path(__file__).resolve().parent.parent / 'scripts/fixtures/release-evidence/runtime.toml'
             shutil.copyfile(fixture, config / 'runtime.toml')
-            assets = base / 'assets/dashboard/assets'
+            assets = root / 'assets/dashboard/assets'
             assets.mkdir(parents=True)
             (assets / 'fixture.js').write_text('/* isolated startup fixture */\n')
-            run = base / 'host-run'
+            run = root / 'host-run'
             run.mkdir(mode=0o700)
-            lease = base / 'host-leases'
+            lease = root / 'host-leases'
             lease.mkdir(mode=0o700)
-            token = secrets.token_hex(32)
             env = {k: v for k, v in os.environ.items()
                    if k in ('PATH', 'LANG', 'LC_ALL', 'USER', 'SHELL', 'CAML_LD_LIBRARY_PATH')}
-            env.update(HOME=str(base), XDG_CONFIG_HOME=str(base / 'xdg'), TMPDIR=str(run),
+            env.update(HOME=str(home), XDG_CONFIG_HOME=str(xdg), TMPDIR=str(run),
                        MASC_BASE_PATH=str(base), MASC_BASE_PATH_LEASE_DIR=str(lease),
-                       MASC_ADMIN_TOKEN=token, MASC_ASSETS_DIR=str(base / 'assets'),
-                       MASC_HTTP_AUTH_STRICT='true',
+                       MASC_ASSETS_DIR=str(root / 'assets'),
                        MASC_KEEPER_AUTONOMOUS_ENABLED='false')
-            yield base, run, env, token
+            yield root, base, run, env
 
     @contextlib.contextmanager
-    def server(self, base, env, port):
-        log_path = base / 'server.log'
+    def server(self, root, base, env, port):
+        log_path = root / 'server.log'
         with log_path.open('wb') as log:
             process = subprocess.Popen([str(BINARY), 'start', '--base-path', str(base),
                                         '--host', '127.0.0.1', '--port', str(port)],
@@ -95,15 +132,15 @@ class StartupListenerAuthority(unittest.TestCase):
             stop_owned_process(owner)
             owner.stdout.close()
 
-    def wait_ready(self, process, log, port, token, sentinel):
-        deadline = time.monotonic() + 60  # Contain an owned fixture that cannot finish startup.
+    def wait_ready(self, process, log, port, sentinel):
+        deadline = time.monotonic() + 60
         while True:
             self.assertEqual(sentinel.read_text(), 'outside fixture remains intact\n',
                              'startup mutated the file behind the PID observation')
             self.assertIsNone(process.poll(), log.read_text()[-4000:])
             connection = http.client.HTTPConnection('127.0.0.1', port, timeout=0.2)
             try:
-                connection.request('GET', '/health/ready', headers={'Authorization': 'Bearer ' + token})
+                connection.request('GET', '/health/ready')
                 response = connection.getresponse()
                 body = response.read()
                 if response.status == 200 and json.loads(body).get('ready') is True:
@@ -116,11 +153,11 @@ class StartupListenerAuthority(unittest.TestCase):
             time.sleep(0.02)
 
     def leftover_observation(self, kind):
-        with self.workspace() as (base, run, env, token):
+        with self.workspace() as (root, base, run, env):
             with socket.socket() as probe:
                 probe.bind(('127.0.0.1', 0))
                 port = probe.getsockname()[1]
-            sentinel = base / 'outside-observation'
+            sentinel = root / 'outside-observation'
             sentinel.write_text('outside fixture remains intact\n')
             observation = run / f'masc-{port}.pid'
             if kind == 'symlink':
@@ -128,8 +165,8 @@ class StartupListenerAuthority(unittest.TestCase):
             else:
                 os.link(sentinel, observation)
             identity = observation.lstat()
-            with self.server(base, env, port) as (process, log):
-                self.wait_ready(process, log, port, token, sentinel)
+            with self.server(root, base, env, port) as (process, log):
+                self.wait_ready(process, log, port, sentinel)
                 self.assertEqual(sentinel.read_text(), 'outside fixture remains intact\n')
                 self.assertEqual((observation.lstat().st_dev, observation.lstat().st_ino),
                                  (identity.st_dev, identity.st_ino))
@@ -153,26 +190,38 @@ class StartupListenerAuthority(unittest.TestCase):
             connection.close()
 
     def test_a_strict_server_says_only_the_public_probe_without_a_credential(self):
-        # A booted server under strict auth: a requester without a credential
-        # learns the public probe and nothing of the workspace, a verified
-        # reader gets the workspace, and a credential the server cannot accept
-        # is refused instead of being treated as none.
-        with self.workspace() as (base, run, env, token):
+        # A booted unified server: a requester without a credential learns only
+        # the public probe and nothing of the workspace, a local-operator Admin
+        # session gets the workspace, /health?full=1 requires Admin, and an
+        # invalid credential is refused instead of being treated as none.
+        with self.workspace() as (root, base, run, env):
             with socket.socket() as probe:
                 probe.bind(('127.0.0.1', 0))
                 port = probe.getsockname()[1]
-            sentinel = base / 'outside-observation'
+            sentinel = root / 'outside-observation'
             sentinel.write_text('outside fixture remains intact\n')
-            with self.server(base, env, port) as (process, log):
-                self.wait_ready(process, log, port, token, sentinel)
-                public = ['live', 'phase', 'ready', 'server', 'version']
-                for path, keys in (('/health', public), ('/health?full=1', public),
-                                   ('/health/live', ['live']), ('/health/ready', ['phase', 'ready'])):
+            with self.server(root, base, env, port) as (process, log):
+                self.wait_ready(process, log, port, sentinel)
+                public = ['account_mode', 'auth_methods', 'server', 'version']
+                for path, keys in (('/health', public), ('/health/live', ['live']), ('/health/ready', ['ready'])):
                     status, body = self.get(port, path)
                     self.assertEqual(status, 200, path)
-                    self.assertEqual(sorted(json.loads(body)), keys, path)
+                    decoded = json.loads(body)
+                    self.assertEqual(sorted(decoded), keys, path)
                     self.assertNotIn(str(base).encode(), body, path)
-                status, body = self.get(port, '/health', {'Authorization': 'Bearer ' + token})
+                    if path == '/health':
+                        self.assertEqual(decoded['account_mode'], 'Multi_account')
+                        self.assertIs(decoded['auth_methods']['local_operator'], True)
+                        self.assertIs(decoded['auth_methods']['dev_token'], False)
+                status, body = self.get(port, '/health?full=1')
+                self.assertEqual(status, 401, '/health?full=1 requires Admin')
+                self.assertNotIn(str(base).encode(), body)
+                cookie_val, _csrf = local_operator_login(port, base)
+                session_headers = {
+                    'Cookie': f'__Host-masc_session={cookie_val}',
+                    'Origin': f'http://127.0.0.1:{port}',
+                }
+                status, body = self.get(port, '/health', session_headers)
                 self.assertEqual(status, 200)
                 self.assertEqual(json.loads(body)['paths']['effective_base_path'], str(base.resolve()))
                 status, body = self.get(port, '/health', {'Authorization': 'Bearer ' + secrets.token_hex(32)})
@@ -180,13 +229,13 @@ class StartupListenerAuthority(unittest.TestCase):
                 self.assertNotIn(str(base).encode(), body)
 
     def occupied_port(self, recorded):
-        with self.workspace() as (base, run, env, _token), self.unrelated_listener() as (owner, port):
+        with self.workspace() as (root, base, run, env), self.unrelated_listener() as (owner, port):
             observation = run / f'masc-{port}.pid'
             original = None
             if recorded:
                 original = f'{owner.pid}\n{start_token(owner.pid)}\n'
                 observation.write_text(original)
-            with self.server(base, env, port) as (process, log):
+            with self.server(root, base, env, port) as (process, log):
                 deadline = time.monotonic() + 15
                 while process.poll() is None:
                     self.assertIsNone(owner.poll(), 'startup terminated the unrelated listener')

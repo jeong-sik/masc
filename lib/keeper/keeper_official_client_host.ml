@@ -2667,7 +2667,6 @@ let resolve_native_posture ~posture_source ~base_path ~keeper_name ~client_label
   | Ok posture ->
     let native_decision =
       match Runtime_account_access.engine_keeper_admission keeper_name with
-      | Runtime_account_access.Operator_mode
       | Runtime_account_access.Registered_operator_keeper ->
         Runtime_account_access.authorize_native_for
           (Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = "" })

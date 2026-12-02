@@ -271,6 +271,11 @@ let keeper_migration_refusal_to_string = function
   | Invalid_definition { path; detail } -> Printf.sprintf "%s: %s" path detail
 ;;
 
+let validate_keepers_for_boot ~base_path ~(authz_state : Authz_state.t) =
+  let* () = no_keeper_definition ~base_path ~authz_state in
+  no_keeper_configuration_change ~base_path
+;;
+
 let preflight_operator_keepers ~base_path =
   let boot_check result = Result.map_error (fun refusal -> Boot_check_refused refusal) result in
   let* () = boot_check (no_keeper_configuration_change ~base_path) in

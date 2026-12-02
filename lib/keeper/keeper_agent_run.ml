@@ -474,11 +474,6 @@ let resolve_turn_walk_owner
   : (Keeper_turn_driver.walk_owner, Agent_core.Error.t) result
   =
   match Runtime_account_access.engine_keeper_admission keeper_name with
-  | Runtime_account_access.Operator_mode ->
-    (match person_caller with
-     | Some _ ->
-       Error (Keeper_turn_driver.account_refused Runtime_account_access.Off_person_home)
-     | None -> Ok (Keeper_turn_driver.Fleet_keeper_turn { keeper_name }))
   | Runtime_account_access.Registered_operator_keeper ->
     (match person_caller with
      | Some _ ->

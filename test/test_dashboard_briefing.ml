@@ -1029,6 +1029,7 @@ let test_briefing_ranks_a_failing_keeper_first () =
            ; "paused", `Bool true
            ; "current_task_id", `String "task-1845"
            ]);
+      Lib.Keeper_registry.increment_turn_failures ~base_path:config.base_path "k-failing";
       (match
          Lib.Keeper_registry.dispatch_event
            ~base_path:config.base_path

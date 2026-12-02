@@ -338,14 +338,17 @@ let base_observation : WO.world_observation =
 
 (** Simulate the Keeper_fiber_crash catch branch in
     launch_supervised_fiber.  Failure reason is pre-stored in registry,
-    exception carries no payload.
+    exception carries no payload.  The heartbeat observation recorded before
+    the crash is a separate field and survives it.
     Verifies: state = Crashed, failure_reason stored, done_p resolved. *)
 let test_crash_heartbeat_failure () =
   R.For_testing.clear ();
   let meta = make_meta "hb-crash" in
   let reg = R.For_testing.register ~base_path:bp "hb-crash" meta in
+  check bool "heartbeat failure recorded" true
+    (R.record_heartbeat_failure_exact reg ~consecutive:5);
   (* Simulate what launch_supervised_fiber does on Keeper_fiber_crash *)
-  let reason = R.Heartbeat_consecutive_failures 5 in
+  let reason = R.Exception "fatal environment error: heartbeat" in
   let reason_str = R.failure_reason_to_string reason in
   R.set_failure_reason ~base_path:bp "hb-crash" (Some reason);
   ignore (R.dispatch_event ~base_path:bp "hb-crash"
@@ -359,9 +362,12 @@ let test_crash_heartbeat_failure () =
    | Some e ->
      check string "state" "crashed" (KSM.phase_to_string e.phase);
      (match e.last_failure_reason with
-      | Some (R.Heartbeat_consecutive_failures n) ->
-        check int "failure count preserved" 5 n
-      | _ -> fail "expected Heartbeat_consecutive_failures");
+      | Some (R.Exception detail) ->
+        check string "crash reason preserved" "fatal environment error: heartbeat" detail
+      | _ -> fail "expected the pre-stored crash reason");
+     (match e.heartbeat_failure with
+      | Some failure -> check int "heartbeat count preserved" 5 failure.consecutive
+      | None -> fail "the crash cleared the heartbeat observation");
      check bool "has error" true (Option.is_some e.last_error);
      check int "crash log has 1 entry" 1 (List.length e.crash_log));
   (* Assert: promise resolved *)
@@ -625,14 +631,12 @@ let test_fresh_presence_clears_only_the_heartbeat_failure_reason () =
         }
       in
       let recover registry_entry meta failures =
-        R.set_failure_reason
-          ~base_path
-          meta.Keeper_meta_contract.name
-          (Some (R.Heartbeat_consecutive_failures failures));
+        check bool "heartbeat failure recorded" true
+          (R.record_heartbeat_failure_exact registry_entry ~consecutive:failures);
         ignore
           (R.dispatch_event
              ~base_path
-             meta.name
+             meta.Keeper_meta_contract.name
              (KSM.Heartbeat_failed { consecutive = failures }));
         ignore
           (Masc.Keeper_heartbeat_loop.sync_keeper_presence
@@ -646,12 +650,13 @@ let test_fresh_presence_clears_only_the_heartbeat_failure_reason () =
         R.For_testing.register ~base_path heartbeat_only.name heartbeat_only
       in
       recover heartbeat_only_entry heartbeat_only 2;
-      let heartbeat_only_reason =
-        Option.bind (R.get ~base_path heartbeat_only.name) (fun entry ->
-          entry.R.last_failure_reason)
-      in
-      check bool "healthy heartbeat clears its stale reason" true
-        (Option.is_none heartbeat_only_reason);
+      (match R.get ~base_path heartbeat_only.name with
+       | Some entry ->
+         check bool "healthy heartbeat clears its observation" true
+           (Option.is_none entry.R.heartbeat_failure);
+         check bool "no failure observation is left" true
+           (R.failure_observation entry = R.No_failure_observed)
+       | None -> fail "expected heartbeat-only keeper");
       let with_turn_debt = make_meta "heartbeat-with-turn-debt" in
       let with_turn_debt_entry =
         R.For_testing.register ~base_path with_turn_debt.name with_turn_debt
@@ -660,55 +665,41 @@ let test_fresh_presence_clears_only_the_heartbeat_failure_reason () =
         (Masc.Keeper_turn_failure_streak.increment
            ~base_path
            ~keeper_name:with_turn_debt.name);
+      R.set_failure_reason ~base_path with_turn_debt.name
+        (Some (R.Turn_consecutive_failures 1));
       recover with_turn_debt_entry with_turn_debt 3;
-      Masc.Keeper_heartbeat_loop.refresh_failure_reason_after_turn
-        ~registry_entry:with_turn_debt_entry
-        ~turn_fail_count:(R.get_turn_failures ~base_path with_turn_debt.name);
-      (match
-         Option.bind (R.get ~base_path with_turn_debt.name) (fun entry ->
-           entry.R.last_failure_reason)
-       with
-       | Some (R.Turn_consecutive_failures 1 as reason) ->
+      (match R.get ~base_path with_turn_debt.name with
+       | Some ({ R.last_failure_reason = Some (R.Turn_consecutive_failures 1 as reason)
+               ; heartbeat_failure = None
+               ; turn_failure_streak = Some { count = 1; since = Some _ }
+               ; _
+               } as entry) ->
+         check bool "the turn streak keeps health failing" true
+           (match R.failure_observation entry with
+            | R.Failure_observed _ -> true
+            | R.No_failure_observed -> false);
          (match (Masc.Keeper_status_bridge.runtime_blocker_surface_of_failure_reason
              ~latest_receipt:(fun () -> Masc.Keeper_execution_receipt.No_receipt)) reason with
           | Some surface -> check string "public blocker follows remaining turn debt"
               "turn_failures"
               (Masc.Keeper_status_bridge.runtime_blocker_class_to_string surface.blocker_class)
           | None -> fail "remaining turn debt has no public blocker")
-       | Some reason ->
-         failf "heartbeat recovery left the wrong reason: %s"
-           (R.failure_reason_to_string reason)
-      | None -> fail "heartbeat recovery cleared remaining turn debt");
+       | Some entry ->
+         failf "heartbeat recovery left the wrong turn record: %s"
+           (Option.fold ~none:"none" ~some:R.failure_reason_to_string entry.R.last_failure_reason)
+       | None -> fail "expected keeper with turn debt");
       let raced = make_meta "heartbeat-recovery-race" in
       let raced_entry = R.For_testing.register ~base_path raced.name raced in
-      R.set_failure_reason ~base_path raced.name (Some (R.Heartbeat_consecutive_failures 2));
-      check bool "heartbeat observation is replaced" true
-        (R.replace_heartbeat_failure_reason
-           raced_entry
-           (Some (R.Turn_consecutive_failures 1)));
-      R.set_failure_reason ~base_path raced.name (Some (R.Exception "newer failure"));
-      check bool "newer cause rejects stale heartbeat recovery" false
-        (R.replace_heartbeat_failure_reason raced_entry None);
-      (match Option.bind (R.get ~base_path raced.name) (fun entry -> entry.R.last_failure_reason) with
-      | Some (R.Exception "newer failure") -> ()
-      | Some reason ->
-        failf "heartbeat recovery overwrote the newer reason: %s"
-          (R.failure_reason_to_string reason)
-      | None -> fail "heartbeat recovery cleared the newer reason");
       R.For_testing.unregister ~base_path raced.name;
-      let _replacement_entry = R.For_testing.register ~base_path raced.name raced in
-      R.set_failure_reason
-        ~base_path
-        raced.name
-        (Some (R.Heartbeat_consecutive_failures 7));
+      let replacement_entry = R.For_testing.register ~base_path raced.name raced in
+      check bool "replacement lane records its heartbeat failure" true
+        (R.record_heartbeat_failure_exact replacement_entry ~consecutive:7);
       check bool "old lane cannot clear replacement heartbeat" false
-        (R.replace_heartbeat_failure_reason raced_entry None);
-      (match Option.bind (R.get ~base_path raced.name) (fun entry -> entry.R.last_failure_reason) with
-      | Some (R.Heartbeat_consecutive_failures 7) -> ()
-      | Some reason ->
-        failf "old lane changed replacement reason: %s"
-          (R.failure_reason_to_string reason)
-      | None -> fail "old lane cleared replacement heartbeat reason");
+        (R.clear_heartbeat_failure_exact raced_entry);
+      (match Option.bind (R.get ~base_path raced.name) (fun entry -> entry.R.heartbeat_failure) with
+      | Some { consecutive = 7; _ } -> ()
+      | Some failure -> failf "old lane changed replacement heartbeat: %d" failure.consecutive
+      | None -> fail "old lane cleared replacement heartbeat failure");
       let stale_turn = make_meta "post-turn-reason-race" in
       let stale_turn_entry =
         R.For_testing.register ~base_path stale_turn.name stale_turn

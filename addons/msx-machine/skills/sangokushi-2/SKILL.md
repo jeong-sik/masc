@@ -1,6 +1,6 @@
 ---
 name: sangokushi-2
-description: "Sangokushi II (Koei 1990, Japanese, 3-disk set) on the shared MSX: media set and checkpoint compatibility, starting a new game, the province command menu, going to war, placing units (digits move, 0 places), battle commands and retreat, in-game save flow, media-change pitfalls, an all-AI run to the game's end, and one-call macros for the two verified key sequences. Apply a fact only when the visible prompt matches it."
+description: "Sangokushi II (Koei 1990, Japanese, 3-disk set) on the shared MSX: media set and checkpoint compatibility, starting a new game, the province command menu, going to war, placing units (digits move, 0 places), battle commands and retreat, in-game save flow, media-change pitfalls, an all-AI run to the game's end, and the two verified key sequences. Apply a fact only when the visible prompt matches it."
 ---
 
 # Sangokushi II
@@ -222,10 +222,16 @@ established.
 
 ## Repeated sequences
 
-- Ending the current province's commands (`0`, Return, `y` at the province
-  `(0-19)?` prompt) is one call: the `sangokushi-2-end-command` composition
-  Skill presses the verified sequence, waits for the settled screen and
-  returns the observation. This is the verified province 10 to 18 transition.
+- Ending the current province's commands: at the province `(0-19)?` prompt,
+  press `0`, Return, `y` in one `masc_msx_press` call with `sequence=true`,
+  then `masc_msx_step_until_change` and read the screen. Check `stable` before
+  treating it as settled; `stable=false` means the frame budget ran out, so
+  continue with `masc_msx_step_until_change` or `masc_msx_step`. Neither
+  `stable=true` nor the PNG proves province completion or month progression:
+  verify the visible game state, and do not press the sequence again to
+  continue a transition. Press it only at the command prompt of the province
+  you are finishing; on any other screen these are just keys. This is the
+  verified province 10 to 18 transition.
 - The save-flow entry is `1`, `9`, Return, `5`, Return at the province
   prompt: one `masc_msx_press` call with `sequence=true`. The disk prompts
   that follow are interactive: read the screen and swap media per the visible

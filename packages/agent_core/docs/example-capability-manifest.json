@@ -3,10 +3,11 @@
   "schema_version": 2,
   "models": [
     {
-      "_comment": "Kimi K2.7-code — Moonshot AI. Latest K2 code model. Thinking is provider-controlled, no request-time thinking parameter, historical reasoning_content must be preserved. https://platform.kimi.ai/docs/guide/use-kimi-k2-thinking-model",
-      "model_id": "kimi-k2.7-code",
+      "_comment": "kimi-for-coding — Moonshot AI coding alias. Thinking is provider-controlled, no request-time thinking parameter, historical reasoning_content must be preserved. https://www.kimi.com/code/docs/en/kimi-code/models.html",
+      "model_id": "kimi-for-coding",
       "base": "kimi",
-      "max_context_tokens": 256000,
+      "max_context_tokens": 1048576,
+      "max_output_tokens": 131072,
       "supports_tools": true,
       "supports_tool_choice": true,
       "supports_reasoning": true,

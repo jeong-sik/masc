@@ -121,7 +121,7 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
                 <option value="">Keeper 선택</option>
                 ${participation.keepers.map(({ id, claimCount }) => html`
                   <option key=${id} value=${id} disabled=${id === (index === 0 ? secondAvailable : firstAvailable)}>
-                    ${id} · ${claimCount.toLocaleString()}건
+                    ${id} · 전체 ${claimCount.toLocaleString()}건
                   </option>`)}
               </select>
             </label>

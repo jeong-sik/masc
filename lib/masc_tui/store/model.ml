@@ -1603,7 +1603,7 @@ let task_dive_has_two_main_panes m task_id =
   with
   | Some tk ->
       Option.is_some tk.description
-      && Option.is_some (Work_store.verification_for_task ~task_id m.work)
+      && Option.is_some (Work_store.verification_for_task ~task:tk m.work)
   | None -> false
 
 let dive_work_json_pane_index m =

@@ -4,12 +4,8 @@ let rejection_diff_row_count ~lang v =
   let before, after = Work_store.verification_diff_text ~lang v in
   List.length (Masc_tui_ui.Diff.rows ~before ~after)
 
-let evidence_checklist_row_count (v : Wire_work.verification_request) =
-  List.length v.required_artifacts
-  + (match v.submitted_evidence with
-     | Wire_work.Submitted lines -> List.length lines
-     | Submission_gap _ -> 1)
-  + if Option.is_some (Wire_work.other_evidence_error v) then 1 else 0
+let evidence_checklist_row_count v =
+  List.length (Work_store.verification_evidence_rows v)
 
 let json_of_goal_store (g : Wire_work.goal) : Yojson.Safe.t =
   let opt_s = function Some s -> `String s | None -> `Null in

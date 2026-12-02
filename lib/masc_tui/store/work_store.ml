@@ -360,6 +360,23 @@ let effective_task_counts t =
               cancelled = !cancelled;
             })
 
+type verification_evidence_row =
+  | Required_artifact of string
+  | Submitted_reference of string
+  | Submission_issue of Wire_work.submission_gap
+  | Projection_issue of string
+
+let verification_evidence_rows (request : Wire_work.verification_request) =
+  let required = List.map (fun name -> Required_artifact name) request.required_artifacts in
+  let submitted =
+    match request.submitted_evidence with
+    | Wire_work.Submitted refs -> List.map (fun ref_ -> Submitted_reference ref_) refs
+    | Submission_gap gap -> [ Submission_issue gap ]
+  in
+  required @ submitted @
+    (Wire_work.other_evidence_error request
+     |> Option.map (fun error -> Projection_issue error) |> Option.to_list)
+
 let submission_gap_text ~lang gap =
   let message =
     match gap with
@@ -1535,9 +1552,14 @@ let move_goal_dive_verif ~goal_id ?viewport_rows ~delta t =
     in
     { t with goal_dive_verif_index; goal_dive_verif_scroll }
 
-let verification_for_task ~task_id t =
+let verification_for_task ~(task : Wire_work.task) t =
   List.find_opt
-    (fun (v : Wire_work.verification_request) -> String.equal v.task_id task_id)
+    (fun (v : Wire_work.verification_request) ->
+      String.equal v.task_id task.id
+      && match task.status with
+         | AwaitingVerification { verification_id; _ } ->
+             String.equal v.request_id verification_id
+         | Todo | Claimed _ | InProgress _ | Done _ | Cancelled _ -> true)
     (verifications_list t)
 
 let reset_task_dive_scroll t =

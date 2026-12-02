@@ -290,56 +290,12 @@ let render_opt_in_json_tree grid ~(rect : Rect.t) ~(theme : Theme.t)
          ~scroll:model.nav.json_scroll_offset lines)
   end
 
-let evidence_matches_required ~required ev =
-  let req = String.lowercase_ascii (String.trim required) in
-  let hay = String.lowercase_ascii (String.trim ev) in
-  let rlen = String.length req and hlen = String.length hay in
-  if rlen = 0 || rlen > hlen then false
-  else if String.equal hay req then true
-  else
-    let is_left_boundary = function
-      | '/' | ':' | ' ' | '\t' | '(' | '[' | '=' -> true
-      | _ -> false
-    in
-    let is_right_boundary = function
-      | '/' | ':' | ' ' | '\t' | ')' | ']' | ',' | ';' | '(' -> true
-      | _ -> false
-    in
-    let rec scan i =
-      if i + rlen > hlen then false
-      else
-        let left_ok = i = 0 || is_left_boundary hay.[i - 1] in
-        let right_ok = i + rlen = hlen || is_right_boundary hay.[i + rlen] in
-        if left_ok && right_ok && String.equal (String.sub hay i rlen) req then
-          true
-        else scan (i + 1)
-    in
-    scan 0
-
 let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
     ~(theme : Theme.t) ~(model : Model.t) (v : Wire_work.verification_request) =
   if Rect.is_empty rect then ()
   else
     let bg = Color.of_rgb theme.surface_1 in
-    let rows_acc = ref [] in
-    List.iter
-      (fun req ->
-        let present =
-          match v.submitted_evidence with
-          | Wire_work.Submitted lines ->
-              Some (List.exists (evidence_matches_required ~required:req) lines)
-          | Submission_gap _ -> None
-        in
-        rows_acc := `Req (req, present) :: !rows_acc)
-      v.required_artifacts;
-    (match v.submitted_evidence with
-    | Wire_work.Submitted lines ->
-        List.iter (fun ev -> rows_acc := `Ev ev :: !rows_acc) lines
-    | Submission_gap gap ->
-        rows_acc := `Notice (Work_store.submission_gap_text ~lang:model.lang gap) :: !rows_acc);
-    Option.iter (fun err -> rows_acc := `Err err :: !rows_acc)
-      (Wire_work.other_evidence_error v);
-    let rows = List.rev !rows_acc in
+    let rows = Work_store.verification_evidence_rows v in
     let vis_h = Int.max 1 rect.h in
     let max_skip = Int.max 0 (List.length rows - vis_h) in
     let skip = Int.min max_skip (Int.max 0 scroll) in
@@ -347,20 +303,12 @@ let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
     let bot = Rect.bottom rect in
     List.iter
       (function
-        | `Req (req, present) ->
+        | Work_store.Required_artifact req ->
             if !y < bot then begin
-              let g, tok =
-                match present with
-                | Some true -> (Glyph.Check_mark, Theme.Status_ok)
-                | Some false -> (Glyph.Live_failing, Theme.Status_critical)
-                | None -> (Glyph.Missing_unreported, Theme.Status_attention)
-              in
-              let st_g = Typography.status ~bg ~bold:true theme tok in
-              let st_txt =
-                Typography.status ~bg theme tok
-              in
+              let st_g = Typography.anchor ~bg theme in
+              let st_txt = Typography.primary ~bg theme in
               let tag =
-                Printf.sprintf "%s %s: " (Glyph.to_utf8 g)
+                Printf.sprintf "%s %s: " (Glyph.to_utf8 Glyph.Separator_dot)
                   (Ops_common.say model ~ko:"필수" ~en:"Required")
               in
               let adv =
@@ -373,17 +321,17 @@ let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
                    ~style:st_txt req);
               incr y
             end
-        | `Ev ev ->
+        | Work_store.Submitted_reference ev ->
             if !y < bot then begin
               let tag =
                 Printf.sprintf "%s %s: "
-                  (Glyph.to_utf8 Glyph.Check_mark)
+                  (Glyph.to_utf8 Glyph.Separator_dot)
                   (Ops_common.say model ~ko:"증거" ~en:"Evidence")
               in
               let adv =
                 Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y
                   ~max_w:rect.w
-                  ~style:(Typography.status ~bg ~bold:true theme Theme.Status_ok)
+                  ~style:(Typography.status ~bg ~bold:true theme Theme.Status_active)
                   tag
               in
               ignore
@@ -393,13 +341,14 @@ let draw_evidence_checklist ?(scroll = 0) grid ~(rect : Rect.t)
                    ev);
               incr y
             end
-        | `Notice msg ->
+        | Work_store.Submission_issue gap ->
+            let msg = Work_store.submission_gap_text ~lang:model.lang gap in
             if !y < bot then begin
               ignore (Ops_common.put_line ~clip:rect grid ~x:rect.x ~y:!y
                 ~max_w:rect.w ~style:(Typography.status ~bg theme Theme.Status_attention) msg);
               incr y
             end
-        | `Err err ->
+        | Work_store.Projection_issue err ->
             if !y < bot then begin
               Card.draw_left_rail ~bg ~tone:Theme.Status_critical grid
                 ~x:rect.x ~y:!y ~h:1 ~theme;
@@ -2296,7 +2245,7 @@ let render_task_zoomed ~sel_task ~(model : Model.t) ~cache ~(rect : Rect.t)
               ~value:gl_s ~val_fg:gl_fg ();
             incr y
           end;
-          let v_opt = Work_store.verification_for_task ~task_id:tk.id model.work in
+          let v_opt = Work_store.verification_for_task ~task:tk model.work in
           let has_two_panes =
             Option.is_some tk.description && Option.is_some v_opt
           in
@@ -2854,13 +2803,15 @@ let render_tasks ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
               | Wire_work.Done _
               | Wire_work.Cancelled _ ->
                   ());
-              let matching_v =
-                List.find_opt
-                  (fun (v : Wire_work.verification_request) ->
-                    String.equal v.task_id tk.id)
-                  (Work_store.verifications_list model.work)
+              let matching_v = Work_store.verification_for_task ~task:tk model.work in
+              let missing_notice =
+                match verification_notice model, matching_v, tk.status with
+                | None, None, Wire_work.AwaitingVerification { verification_id; _ } ->
+                    Some (Say.make ~ko:("검증 요청 미보고 · " ^ verification_id)
+                            ~en:("Verification request not reported · " ^ verification_id))
+                | notice, _, _ -> notice
               in
-              (match (matching_v, verification_notice model) with
+              (match (matching_v, missing_notice) with
               | Some v, notice_opt when !y < bot ->
                   let ev_str, ev_color =
                     match v.submitted_evidence with

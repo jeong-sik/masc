@@ -357,35 +357,35 @@ let dive_split_cases =
   ; Alcotest.test_case "88 columns decide the split" `Quick
       eighty_eight_columns_decide_the_split ]
 
-(* --- Evidence-to-required matching --- *)
+(* --- Verification submissions --- *)
 
 let evidence_cases =
-  [ Alcotest.test_case "boundary decisions" `Quick (fun () ->
-        let check name ~required ev expected =
-          Alcotest.(check bool) name expected
-            (Work_views.evidence_matches_required ~required ev)
+  let submitted = [ "artifact:report.txt (unreadable: missing)"; "note: expected artifact:report.txt" ] in
+  let req = { request with required_artifacts = [ "artifact:report.txt" ];
+                           submitted_evidence = Wire_work.Submitted submitted } in
+  [ Alcotest.test_case "references never imply a verified artifact" `Quick (fun () ->
+        let open Work_store in
+        Alcotest.(check bool) "required name and both references retain their roles" true
+          (verification_evidence_rows req =
+             Required_artifact "artifact:report.txt" ::
+             List.map (fun text -> Submitted_reference text) submitted))
+  ; Alcotest.test_case "a newer pending request cannot reuse its previous submission" `Quick (fun () ->
+        let status = Wire_work.AwaitingVerification
+          { assignee = "composer"; started_at = ""; submitted_at = ""; verification_id = "second" } in
+        let task = task ~status () in
+        let early = { req with task_id = task.id; request_id = "first" } in
+        let current = { early with request_id = "second" } in
+        let foreign = { current with task_id = "different-task" } in
+        let lookup rows =
+          Work_store.apply_verifications ~observed_at:(Clock.Mono.of_ns 1L) rows Work_store.empty
+          |> Work_store.verification_for_task ~task
+          |> Option.map (fun (r : Wire_work.verification_request) -> r.request_id)
         in
-        check "an exact required artifact matches"
-          ~required:"artifact:patch" "artifact:patch" true;
-        check "a required path matches at line boundaries"
-          ~required:"run-40354101649-jobs.json"
-          "artifact:task-2727-evidence/run-40354101649-jobs.json" true;
-        check "the start of the line is a boundary"
-          ~required:"artifact:patch" "artifact:patch (f832c6b0)" true;
-        check "a match does not continue into a longer name"
-          ~required:"artifact:patch" "artifact:patch-and-more" false;
-        check "a fragment inside a dashed word does not match"
-          ~required:"evidence" "kettledrum-evidence-harbor" false;
-        check "a fragment inside snake_case does not match"
-          ~required:"tasks" "task_ids" false;
-        check "case and padding do not matter"
-          ~required:"ARTIFACT:PATCH" "  artifact:patch (f832c6b0)" true;
-        check "an equals sign is a left boundary"
-          ~required:"artifact:patch" "required=artifact:patch" true;
-        check "an empty requirement matches nothing"
-          ~required:"" "artifact:patch" false;
-        check "a requirement longer than the evidence fails"
-          ~required:"artifact:patch-and-more" "artifact:patch" false) ]
+        Alcotest.(check (option string)) "old and foreign submissions excluded" None
+          (lookup [early; foreign]);
+        Alcotest.(check (option string)) "current identity selected regardless of list order"
+          (Some "second") (lookup [early; current])) ]
+
 
 (* --- JSON projections --- *)
 
@@ -479,5 +479,5 @@ let () =
     [ ("goal pipeline stepper", goal_pipeline_cases)
     ; ("rejection diff rows", rejection_cases)
     ; ("dive json split", dive_split_cases)
-    ; ("evidence matches required", evidence_cases)
+    ; ("verification references", evidence_cases)
     ; ("json projections", json_cases) ]

@@ -99,14 +99,6 @@ val render_harness :
   Cell_grid.t ->
   unit
 
-val evidence_matches_required : required:string -> string -> bool
-(** Decide whether one submitted evidence line [ev] names the required
-    artifact token [required]: either an exact match or a boundary-delimited
-    occurrence after lowercasing and trimming both sides. Left boundaries are
-    '/', ':', space, tab, '(', '[' and '='; right boundaries are '/', ':', space,
-    tab, ')', ']', ',', ';' and '('. An empty or over-long requirement never
-    matches. Exported for the [test_work_views_pure] deterministic suite. *)
-
 val json_of_goal : Wire_work.goal -> Yojson.Safe.t
 (** Project a [Wire_work.goal] onto the raw JSON card: id, title, phase,
     priority, due_date, measure, procedure, criterion_revision,

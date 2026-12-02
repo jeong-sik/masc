@@ -502,6 +502,7 @@ type workspace_scope_lifetime =
   { replaced : unit Eio.Promise.t
   ; resolve_replaced : unit Eio.Promise.u
   ; model_metrics_24h_deadlines : model_metrics_24h_deadlines Atomic.t
+  ; model_metrics_24h_deadline_changed : Eio.Condition.t
   }
 
 let make_workspace_scope_lifetime () =
@@ -509,6 +510,7 @@ let make_workspace_scope_lifetime () =
   { replaced; resolve_replaced
   ; model_metrics_24h_deadlines =
       Atomic.make { pending_rest = None; last_warmer_sample_at = None }
+  ; model_metrics_24h_deadline_changed = Eio.Condition.create ()
   }
 ;;
 
@@ -557,22 +559,39 @@ let workspace_scope state = Atomic.get state.workspace_runtime.scope
 let workspace_config state = (workspace_scope state).config
 let workspace_scope_replaced scope = scope.lifetime.replaced
 
-let remember_model_metrics_24h_deadline scope ~at =
-  let cell = scope.lifetime.model_metrics_24h_deadlines in
+let remember_model_metrics_24h_deadline scope ~at ~admitted_at =
+  let lifetime = scope.lifetime in
+  let cell = lifetime.model_metrics_24h_deadlines in
   let rec remember () =
     let previous = Atomic.get cell in
-    if Option.exists (fun sampled_at -> at <= sampled_at) previous.last_warmer_sample_at
-    then Warmer_sampled_past_expiry
-    else if Option.exists (fun pending -> pending <= at) previous.pending_rest
-            || Atomic.compare_and_set cell previous { previous with pending_rest = Some at }
+    if Option.exists (fun pending -> pending <= at) previous.pending_rest
     then Awaiting_warmer
+    else if at <= admitted_at
+            && Option.exists (fun sampled_at -> at <= sampled_at) previous.last_warmer_sample_at
+    then Warmer_sampled_past_expiry
+    else if Atomic.compare_and_set cell previous { previous with pending_rest = Some at }
+    then (
+      Eio.Condition.broadcast lifetime.model_metrics_24h_deadline_changed;
+      Awaiting_warmer)
     else remember ()
   in
   remember ()
 ;;
 
+let observe_model_metrics_24h_deadline scope =
+  let lifetime = scope.lifetime in
+  let pending () = (Atomic.get lifetime.model_metrics_24h_deadlines).pending_rest in
+  let deadline = pending () in
+  let await_change () =
+    Eio.Condition.loop_no_mutex lifetime.model_metrics_24h_deadline_changed (fun () ->
+      if Option.equal Float.equal deadline (pending ()) then None else Some ())
+  in
+  deadline, await_change
+;;
+
 let settle_model_metrics_24h_deadlines scope ~now ~previous_warmer_deadline =
-  let cell = scope.lifetime.model_metrics_24h_deadlines in
+  let lifetime = scope.lifetime in
+  let cell = lifetime.model_metrics_24h_deadlines in
   let due = Option.exists (fun deadline -> deadline <= now) in
   let rec settle () =
     let previous = Atomic.get cell in
@@ -583,7 +602,9 @@ let settle_model_metrics_24h_deadlines scope ~now ~previous_warmer_deadline =
       }
     in
     if Atomic.compare_and_set cell previous next
-    then rest_due || due previous_warmer_deadline
+    then (
+      if rest_due then Eio.Condition.broadcast lifetime.model_metrics_24h_deadline_changed;
+      rest_due || due previous_warmer_deadline)
     else settle ()
   in
   settle ()

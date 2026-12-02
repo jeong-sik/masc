@@ -217,11 +217,11 @@ let respond_workspace_rest_snapshot ~state ~now ~respond snapshot =
   in
   match respond snapshot.response_json, snapshot.expiry_24h with
   | Http_reqd.Accepted_by_writer, Some (scope, at) when is_current scope ->
-    (match Mcp_server.remember_model_metrics_24h_deadline scope ~at with
+    let admitted_at = now () in
+    (match Mcp_server.remember_model_metrics_24h_deadline scope ~at ~admitted_at with
      | Awaiting_warmer -> ()
      | Warmer_sampled_past_expiry ->
-       (* A clock correction can put this edge in the future again. *)
-       if at <= now () && is_current scope then
+       if is_current scope then
          Workspace_dataset_event.announce_dashboard_observation ~scope:`Workspace `Model_metrics)
   | Accepted_by_writer, (None | Some _) | Rejected_by_writer, (None | Some _) -> ()
 ;;

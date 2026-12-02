@@ -209,10 +209,16 @@ val workspace_scope_replaced : workspace_scope -> unit Eio.Promise.t
 type model_metrics_24h_rest_expiry = Awaiting_warmer | Warmer_sampled_past_expiry
 
 val remember_model_metrics_24h_deadline :
-  workspace_scope -> at:float -> model_metrics_24h_rest_expiry
+  workspace_scope -> at:float -> admitted_at:float -> model_metrics_24h_rest_expiry
 (** Carry an admitted REST window's next expiry for this epoch, independently
     of metric cursor caching and bucket size. [Warmer_sampled_past_expiry]
-    identifies an edge the warmer has already sampled through. *)
+    identifies an edge elapsed at [admitted_at] that the warmer has already
+    sampled through. *)
+
+val observe_model_metrics_24h_deadline :
+  workspace_scope -> float option * (unit -> unit)
+(** The pending deadline from an admitted REST response, and a cancellable
+    wait for that value to change. [None] means there is no pending REST expiry. *)
 
 val settle_model_metrics_24h_deadlines :
   workspace_scope -> now:float -> previous_warmer_deadline:float option -> bool

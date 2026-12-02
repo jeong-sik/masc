@@ -88,6 +88,21 @@ test('native phrases retain stored sound and edit through the common revisioned 
   await assert.rejects(run({ op: 'open', id: 'native-' + Buffer.from('../other.json').toString('base64url') }))
 })
 
+test('native phrase save and reopen preserve accepted IDs in the part namespace', async t => {
+  const { root, run } = await setup(t)
+  await writeFile(join(root, 'phrase.json'), JSON.stringify(newProject()))
+  const { projects: [{ id }] } = await run({ op: 'list' })
+  const opened = await run({ op: 'open', id })
+  const added = ['part:keys', 'part:track-extra', 'part:part:track-extra']
+    .map((id, index) => ({ id, name: id, channel: 8 + index, notes: [] }))
+  const parts = [...opened.parts, ...added]
+  const saved = await run({ op: 'save', id, revision: opened.revision, parts })
+  const reopened = await run({ op: 'open', id })
+  assert.equal(reopened.revision, saved.revision)
+  assert.deepEqual(saved.parts.map(part => part.id), parts.map(part => part.id))
+  assert.deepEqual(reopened.parts, saved.parts)
+})
+
 test('one concurrent editor wins and added notes cannot invalidate MIDI channel/key ownership', async t => {
   const { run } = await setup(t)
   const work = await run({ op: 'import', name: 'test.mid', data: source().toString('base64') })

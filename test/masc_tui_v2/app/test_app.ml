@@ -612,42 +612,75 @@ let rec rm_rf path =
       Unix.unlink path
   | exception Unix.Unix_error _ -> ()
 
+let credential_testable : Http_client.credential Alcotest.testable =
+  let pp fmt = function
+    | Http_client.No_credential -> Format.pp_print_string fmt "No_credential"
+    | Http_client.Bearer_token s -> Format.fprintf fmt "Bearer_token(%S)" s
+    | Http_client.Session_cookie { raw_value; csrf_token } ->
+        Format.fprintf fmt "Session_cookie(%S, csrf=%S)" raw_value csrf_token
+  in
+  Alcotest.testable pp Http_client.equal_credential
+
+let make_test_cookie_raw ~id ~fill =
+  id ^ "." ^ String.make 64 fill
+
 let test_cmd_executor_auth_and_headers () =
   let tmp = make_temp_dir () in
   Fun.protect
     ~finally:(fun () -> rm_rf tmp)
     (fun () ->
-      let token_path = Cmd_executor.admin_token_path ~base_path:tmp in
-      Alcotest.(check bool) "uses Common.masc_dirname" true
-        (contains_substring ~needle:Common.masc_dirname token_path);
-      Alcotest.(check (option string)) "missing token returns None" None
-        (Cmd_executor.load_bearer_token ~getenv:empty_env ~base_path:tmp ());
-      Fs_compat.mkdir_p (Filename.dirname token_path);
-      let oc = Out_channel.open_text token_path in
-      Fun.protect
-        ~finally:(fun () -> Out_channel.close_noerr oc)
-        (fun () -> Out_channel.output_string oc "  secret-admin-tok-42 \n");
-      Alcotest.(check (option string)) "loads admin.token"
-        (Some "secret-admin-tok-42")
-        (Cmd_executor.load_bearer_token ~getenv:empty_env ~base_path:tmp ());
+      let session_path = Cmd_executor.local_operator_session_path ~base_path:tmp in
+      let pat_path = Cmd_executor.local_operator_pat_path ~base_path:tmp in
+      Alcotest.(check bool) "session path uses Common.masc_dirname" true
+        (contains_substring ~needle:Common.masc_dirname session_path);
+      Alcotest.(check credential_testable) "missing files return No_credential"
+        Http_client.No_credential
+        (Cmd_executor.load_local_credential ~getenv:empty_env ~base_path:tmp ());
+      Fs_compat.mkdir_p (Filename.dirname session_path);
+      (* Fallback local-operator.pat loads as Bearer_token when session is absent *)
+      Out_channel.with_open_text pat_path (fun oc ->
+          Out_channel.output_string oc "  local-pat-fallback-1 \n");
+      Alcotest.(check credential_testable) "loads local-operator.pat fallback"
+        (Http_client.Bearer_token "local-pat-fallback-1")
+        (Cmd_executor.load_local_credential ~getenv:empty_env ~base_path:tmp ());
+      (* Valid local-operator.session takes precedence over local-operator.pat *)
+      let raw_cookie = make_test_cookie_raw ~id:"sess-local-1" ~fill:'a' in
+      let expected_csrf =
+        match Http_client.csrf_token_of_session_cookie raw_cookie with
+        | Some c -> c
+        | None -> Alcotest.fail "expected valid CSRF token for test cookie"
+      in
+      let expected_session =
+        Http_client.Session_cookie
+          { raw_value = raw_cookie; csrf_token = expected_csrf }
+      in
+      Out_channel.with_open_text session_path (fun oc ->
+          Out_channel.output_string oc ("  " ^ raw_cookie ^ " \n"));
+      Alcotest.(check credential_testable) "loads local-operator.session"
+        expected_session
+        (Cmd_executor.load_local_credential ~getenv:empty_env ~base_path:tmp ());
+      (* $MASC_TOKEN overrides disk session *)
       let env_override = function
         | "MASC_TOKEN" -> Some "env-override-tok"
         | _ -> None
       in
-      Alcotest.(check (option string)) "MASC_TOKEN overrides file"
-        (Some "env-override-tok")
-        (Cmd_executor.load_bearer_token ~getenv:env_override ~base_path:tmp ());
+      Alcotest.(check credential_testable) "MASC_TOKEN overrides local session"
+        (Http_client.Bearer_token "env-override-tok")
+        (Cmd_executor.load_local_credential ~getenv:env_override ~base_path:tmp ());
+      (* --token overrides $MASC_TOKEN and disk session, emits Bearer without Cookie *)
       (match
-         Cli_args.parse ~env:empty_env [ "--token"; "masc_pat_abc123" ]
+         Cli_args.parse ~env:empty_env [ "--token"; "cli-pat-token-123" ]
        with
       | Cli_args.Run cfg ->
           Alcotest.(check (option string)) "--token parsed into config"
-            (Some "masc_pat_abc123") cfg.token;
+            (Some "cli-pat-token-123") cfg.token;
           let ep_tok = Cmd_executor.endpoint_of_cli cfg in
           let hdrs_tok = Http_client.build_headers ep_tok in
           Alcotest.(check (option string)) "--token injects Bearer header"
-            (Some "Bearer masc_pat_abc123")
-            (List.assoc_opt "Authorization" hdrs_tok)
+            (Some "Bearer cli-pat-token-123")
+            (List.assoc_opt "Authorization" hdrs_tok);
+          Alcotest.(check (option string)) "--token omits Cookie header" None
+            (List.assoc_opt "Cookie" hdrs_tok)
       | Cli_args.Info _ ->
           Alcotest.fail "expected Run for --token"
       | Cli_args.Parse_error msg ->
@@ -684,7 +717,7 @@ let test_cmd_executor_auth_and_headers () =
         }
       in
       let ep =
-        Cmd_executor.endpoint_of_cli cli
+        Cmd_executor.endpoint_of_cli ~getenv:empty_env cli
         |> fun e ->
         Http_client.with_guard e
           {
@@ -692,17 +725,116 @@ let test_cmd_executor_auth_and_headers () =
             expected_workspace = Some "sha-abc";
           }
       in
-      let headers = Http_client.build_headers ep in
-      let find_h k = List.assoc_opt k headers in
-      Alcotest.(check (option string)) "Bearer header injected"
-        (Some "Bearer secret-admin-tok-42")
-        (find_h "Authorization");
+      let safe_headers = Http_client.build_headers ep in
+      let find_safe k = List.assoc_opt k safe_headers in
+      Alcotest.(check (option string)) "Session_cookie GET injects Cookie header"
+        (Some (Http_client.session_cookie_name ^ "=" ^ raw_cookie))
+        (find_safe "Cookie");
+      Alcotest.(check (option string)) "Session_cookie GET injects Origin header"
+        (Some "http://127.0.0.1:8935")
+        (find_safe "Origin");
+      Alcotest.(check (option string)) "Session_cookie GET omits Authorization" None
+        (find_safe "Authorization");
+      Alcotest.(check (option string)) "Session_cookie GET omits CSRF header" None
+        (find_safe Http_client.csrf_header_name);
       Alcotest.(check (option string)) "Instance guard header"
         (Some "inst-99")
-        (find_h Http_client.expected_instance_header);
+        (find_safe Http_client.expected_instance_header);
       Alcotest.(check (option string)) "Workspace guard header"
         (Some "sha-abc")
-        (find_h Http_client.expected_workspace_header);
+        (find_safe Http_client.expected_workspace_header);
+      let unsafe_headers = Http_client.build_headers ~unsafe:true ep in
+      Alcotest.(check (option string)) "Session_cookie POST injects Cookie"
+        (Some (Http_client.session_cookie_name ^ "=" ^ raw_cookie))
+        (List.assoc_opt "Cookie" unsafe_headers);
+      Alcotest.(check (option string)) "Session_cookie POST injects Origin"
+        (Some "http://127.0.0.1:8935")
+        (List.assoc_opt "Origin" unsafe_headers);
+      Alcotest.(check (option string)) "Session_cookie POST injects CSRF header"
+        (Some expected_csrf)
+        (List.assoc_opt Http_client.csrf_header_name unsafe_headers);
+      Alcotest.(check (option string)) "Session_cookie POST never injects Authorization"
+        None
+        (List.assoc_opt "Authorization" unsafe_headers);
+      (* Defense-in-depth: never emit Cookie + Authorization together *)
+      let conflict_headers =
+        Http_client.build_headers
+          ~extra:[ ("Authorization", "Bearer external-tok") ]
+          ~unsafe:true ep
+      in
+      Alcotest.(check (option string)) "no Cookie added when Authorization present"
+        None
+        (List.assoc_opt "Cookie" conflict_headers);
+      (* Set-Cookie extraction *)
+      let fresh_cookie = make_test_cookie_raw ~id:"sess-local-2" ~fill:'c' in
+      let parsed_cookie =
+        Http_client.parse_set_session_cookie
+          [
+            ("Set-Cookie", "other=val; Path=/");
+            ( "set-cookie"
+            , Printf.sprintf
+                "%s=%s; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800"
+                Http_client.session_cookie_name fresh_cookie );
+          ]
+      in
+      Alcotest.(check (option string)) "parses __Host-masc_session from Set-Cookie"
+        (Some fresh_cookie) parsed_cookie;
+      Alcotest.(check (option string)) "clearing Set-Cookie returns None" None
+        (Http_client.parse_set_session_cookie
+           [
+             ( "Set-Cookie"
+             , Http_client.session_cookie_name ^ "=" ^ fresh_cookie ^ "; Path=/" );
+             ( "Set-Cookie"
+             , Http_client.session_cookie_name ^ "=; Path=/; Max-Age=0" );
+           ]);
+      Alcotest.(check (option string)) "negative Max-Age Set-Cookie clears cookie"
+        None
+        (Http_client.parse_set_session_cookie
+           [
+             ( "Set-Cookie"
+             , Http_client.session_cookie_name ^ "=" ^ fresh_cookie ^ "; Path=/" );
+             ( "Set-Cookie"
+             , Http_client.session_cookie_name ^ "=" ^ fresh_cookie
+               ^ "; Path=/; Max-Age=-1" );
+           ]);
+      (* Relative base_path resolves local-operator.session cleanly *)
+      let saved_cwd = Sys.getcwd () in
+      Fun.protect
+        ~finally:(fun () -> Sys.chdir saved_cwd)
+        (fun () ->
+          Sys.chdir (Filename.dirname tmp);
+          let rel_base = Filename.basename tmp in
+          Alcotest.(check credential_testable)
+            "relative base_path loads local-operator.session"
+            expected_session
+            (Cmd_executor.load_local_credential ~getenv:empty_env
+               ~base_path:rel_base ());
+          Sys.chdir tmp;
+          Alcotest.(check credential_testable)
+            "'.' base_path loads local-operator.session"
+            expected_session
+            (Cmd_executor.load_local_credential ~getenv:empty_env
+               ~base_path:"." ()));
+      (* Hard-linked local-operator.session (st_nlink > 1) is rejected *)
+      let hardlink_path = Filename.concat tmp "session-hardlink" in
+      Unix.link session_path hardlink_path;
+      Fun.protect
+        ~finally:(fun () ->
+          try Unix.unlink hardlink_path with Unix.Unix_error _ -> ())
+        (fun () ->
+          Alcotest.(check credential_testable)
+            "hard-linked local-operator.session falls back past rejected session"
+            (Http_client.Bearer_token "local-pat-fallback-1")
+            (Cmd_executor.load_local_credential ~getenv:empty_env ~base_path:tmp ()));
+      Alcotest.(check string) "observer_stream_path is /api/v1/auth/events"
+        "/api/v1/auth/events"
+        Masc_tui_protocol.Wire_observer.observer_stream_path;
+      Alcotest.(check string) "Sse_hub Observer path is /api/v1/auth/events"
+        "/api/v1/auth/events"
+        (Sse_hub.Stream_spec.path Sse_hub.Stream_spec.Observer);
+      Alcotest.(check string) "Sse_hub host observer uses MCP"
+        "/mcp?sse_kind=observer"
+        (Sse_hub.Stream_spec.path Sse_hub.Stream_spec.Host_observer);
       Alcotest.(check string) "endpoint URL"
         "http://127.0.0.1:8935/health"
         (Http_client.build_url ep ~path:"/health"))
@@ -711,6 +843,7 @@ let test_cmd_executor_mappings_and_url_safety () =
   let ids =
     [
       Subscriptions.Stream_observer;
+      Subscriptions.Stream_host_observer;
       Subscriptions.Stream_fleet;
       Subscriptions.Stream_model_metrics;
       Subscriptions.Stream_tool_metrics_series;
@@ -724,6 +857,11 @@ let test_cmd_executor_mappings_and_url_safety () =
       Alcotest.(check bool) "stream id roundtrip" true
         (Subscriptions.equal_stream_id id roundtrip))
     ids;
+  Alcotest.(check bool) "account and host observers are mutually exclusive"
+    true
+    (Result.is_error
+       (Sse_hub.validate_desired
+          [ Sse_hub.Stream_spec.default_observer; Sse_hub.Stream_spec.host_observer ]));
   Alcotest.(check bool) "https url allowed" true
     (Cmd_executor.is_safe_external_url "https://github.com/jeong-sik/masc");
   Alcotest.(check bool) "http url allowed" true
@@ -812,13 +950,13 @@ let test_cmd_executor_dispatch_and_cancellation () =
            (Some "ws-1") ep.guard.expected_workspace;
          (* Runtime Set_bearer_token updates endpoint synchronously and clears cleanly *)
          Cmd_executor.execute exec (Cmd.Set_bearer_token (Some "  pat-runtime-42  "));
-         Alcotest.(check (option string)) "Set_bearer_token updates bearer_token"
-           (Some "pat-runtime-42")
-           (Cmd_executor.current_endpoint exec).bearer_token;
+         Alcotest.(check credential_testable) "Set_bearer_token updates credential"
+           (Http_client.Bearer_token "pat-runtime-42")
+           (Cmd_executor.current_endpoint exec).credential;
          Cmd_executor.execute exec (Cmd.Set_bearer_token None);
-         Alcotest.(check (option string)) "Set_bearer_token None clears bearer_token"
-           None
-           (Cmd_executor.current_endpoint exec).bearer_token;
+         Alcotest.(check credential_testable) "Set_bearer_token None clears credential"
+           Http_client.No_credential
+           (Cmd_executor.current_endpoint exec).credential;
          Alcotest.(check bool) "restart callback fired" true !restart_seen;
          (match !quit_seen with
          | Some Exit_reason.Quit_key -> ()
@@ -903,7 +1041,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
       scheme = "http";
       host = "127.0.0.1";
       port = 8935;
-      bearer_token = Some "tok-initial";
+      credential = Http_client.Bearer_token "tok-initial";
       guard = Http_client.no_guard;
     }
   in
@@ -938,29 +1076,46 @@ let test_health_anon_fallback_and_explicit_token_override () =
           };
     }
   in
-  (* 1. Pure fetch_health_with_anon_fallback: 401 & 403 with token retry ONCE anonymously *)
+  (* 1. Pure fetch_health_with_anon_fallback: 401 & 403 with credential retry ONCE anonymously *)
+  let session_cred =
+    match
+      Http_client.session_cookie_of_raw_value
+        (make_test_cookie_raw ~id:"sess-fallback" ~fill:'d')
+    with
+    | Some c -> c
+    | None -> Alcotest.fail "expected test session cookie"
+  in
   List.iter
-    (fun status ->
-      let seen_tokens = ref [] in
-      let res =
-        Cmd_executor.fetch_health_with_anon_fallback base_ep ~fetch:(fun ep ->
-            seen_tokens := ep.bearer_token :: !seen_tokens;
-            match ep.bearer_token with
-            | Some _ ->
-                Error
-                  (Msg.Http_error { status; body = "denied"; api_error = None })
-            | None -> Ok public_health)
-      in
-      let lbl = Printf.sprintf "HTTP %d with token" status in
-      Alcotest.(check (list (option string)))
-        (lbl ^ " retries once anonymously")
-        [ Some "tok-initial"; None ]
-        (List.rev !seen_tokens);
-      Alcotest.(check bool) (lbl ^ " resolves Ok Public_health") true
-        (match res with
-        | Ok { scope = W.Public_health; _ } -> true
-        | Ok { scope = W.Full_health _; _ } | Error _ -> false))
-    [ 401; 403 ];
+    (fun (cred_lbl, cred) ->
+      let ep_with_cred = Http_client.with_credential base_ep cred in
+      List.iter
+        (fun status ->
+          let seen_creds = ref [] in
+          let res =
+            Cmd_executor.fetch_health_with_anon_fallback ep_with_cred
+              ~fetch:(fun ep ->
+                seen_creds := ep.credential :: !seen_creds;
+                match ep.credential with
+                | Http_client.Bearer_token _ | Http_client.Session_cookie _ ->
+                    Error
+                      (Msg.Http_error
+                         { status; body = "denied"; api_error = None })
+                | Http_client.No_credential -> Ok public_health)
+          in
+          let lbl = Printf.sprintf "HTTP %d with %s" status cred_lbl in
+          Alcotest.(check (list credential_testable))
+            (lbl ^ " retries once anonymously")
+            [ cred; Http_client.No_credential ]
+            (List.rev !seen_creds);
+          Alcotest.(check bool) (lbl ^ " resolves Ok Public_health") true
+            (match res with
+            | Ok { scope = W.Public_health; _ } -> true
+            | Ok { scope = W.Full_health _; _ } | Error _ -> false))
+        [ 401; 403 ])
+    [
+      ("Bearer_token", Http_client.Bearer_token "tok-initial");
+      ("Session_cookie", session_cred);
+    ];
   (* 2. Valid token returning Full_health does NOT retry anonymously *)
   let valid_calls = ref 0 in
   let res_full =
@@ -973,11 +1128,11 @@ let test_health_anon_fallback_and_explicit_token_override () =
     (match res_full with
     | Ok { scope = W.Full_health _; _ } -> true
     | Ok { scope = W.Public_health; _ } | Error _ -> false);
-  (* 3. 401/403 with bearer_token = None does NOT retry *)
+  (* 3. 401/403 with No_credential does NOT retry *)
   let anon_calls = ref 0 in
   let res_anon_401 =
     Cmd_executor.fetch_health_with_anon_fallback
-      { base_ep with bearer_token = None }
+      (Http_client.with_credential base_ep Http_client.No_credential)
       ~fetch:(fun _ ->
         incr anon_calls;
         Error (Msg.Http_error { status = 401; body = "unauth"; api_error = None }))
@@ -999,20 +1154,29 @@ let test_health_anon_fallback_and_explicit_token_override () =
   Alcotest.(check int) "Transport error calls fetch once" 1 !transport_calls;
 
   (* 5. Live loopback Cmd_executor:
-     - 403 on authenticated GET /health falls back anonymously WITHOUT mutating stored token
-     - Explicit Set_bearer_token None prevents Get_health from reloading disk admin.token *)
+     - 403 on authenticated GET /health falls back anonymously WITHOUT mutating stored credential
+     - Explicit Set_bearer_token None prevents Get_health from reloading disk local-operator.session
+     - Reset_bearer_token_to_default reloads local-operator.session and sends Cookie (no Authorization) *)
   let tmp = make_temp_dir () in
   Fun.protect
     ~finally:(fun () -> rm_rf tmp)
     (fun () ->
-      let token_path = Cmd_executor.admin_token_path ~base_path:tmp in
-      ensure_dir (Filename.dirname token_path);
-      Out_channel.with_open_bin token_path (fun oc ->
-          Out_channel.output_string oc "disk-admin-token-99\n");
+      let disk_raw_cookie = make_test_cookie_raw ~id:"sess-disk-99" ~fill:'e' in
+      let disk_cred =
+        match Http_client.session_cookie_of_raw_value disk_raw_cookie with
+        | Some c -> c
+        | None -> Alcotest.fail "expected valid disk session cookie"
+      in
+      let session_path =
+        Cmd_executor.local_operator_session_path ~base_path:tmp
+      in
+      ensure_dir (Filename.dirname session_path);
+      Out_channel.with_open_bin session_path (fun oc ->
+          Out_channel.output_string oc (disk_raw_cookie ^ "\n"));
       Eio_main.run @@ fun env ->
       Eio.Time.with_timeout_exn env#clock 5. @@ fun () ->
       Eio.Switch.run @@ fun sw ->
-      let seen_auth_headers = ref [] in
+      let seen_headers = ref [] in
       let listener =
         Eio.Net.listen ~sw ~backlog:4 env#net
           (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
@@ -1034,7 +1198,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
                   |> Seq.take_while (fun s -> s <> "")
                   |> List.of_seq
                 in
-                let auth_hdr =
+                let find_hdr target =
                   List.find_map
                     (fun h ->
                       match String.index_opt h ':' with
@@ -1044,7 +1208,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
                             String.lowercase_ascii
                               (String.trim (String.sub h 0 idx))
                           in
-                          if String.equal k "authorization" then
+                          if String.equal k target then
                             Some
                               (String.trim
                                  (String.sub h (idx + 1)
@@ -1052,15 +1216,17 @@ let test_health_anon_fallback_and_explicit_token_override () =
                           else None)
                     headers
                 in
-                seen_auth_headers := auth_hdr :: !seen_auth_headers;
+                let auth_hdr = find_hdr "authorization" in
+                let cookie_hdr = find_hdr "cookie" in
+                seen_headers := (auth_hdr, cookie_hdr) :: !seen_headers;
                 let status, raw =
-                  match auth_hdr with
-                  | Some _ ->
+                  match auth_hdr, cookie_hdr with
+                  | Some _, _ | _, Some _ ->
                       ( 403
-                      , {|{"error":"player token lacks CanReadState"}|} )
-                  | None ->
+                      , {|{"error":"credential lacks CanReadState"}|} )
+                  | None, None ->
                       ( 200
-                      , {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"single_user","auth_methods":{"google":false,"github":false,"dev_token":true}}|}
+                      , {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"Multi_account","auth_methods":{"google":false,"github":false,"dev_token":false}}|}
                       )
                 in
                 Eio.Flow.copy_string
@@ -1124,51 +1290,54 @@ let test_health_anon_fallback_and_explicit_token_override () =
           Alcotest.(check bool) "live 403 /health settles to Ok Public_health"
             true
             (match res1 with
-            | Ok { scope = W.Public_health; account_mode = Rbac.Single_user; _ } ->
-                true
-            | Ok _ | Error _ -> false);
-          Alcotest.(check (option string))
-            "anon /health fallback does NOT clear stored bearer_token"
-            (Some "su-player-tok")
-            (Cmd_executor.current_endpoint exec).bearer_token;
-          Alcotest.(check (list (option string)))
+            | Ok { scope = W.Public_health; _ } -> true
+            | Ok { scope = W.Full_health _; _ } | Error _ -> false);
+          Alcotest.(check credential_testable)
+            "anon /health fallback does NOT clear stored credential"
+            (Http_client.Bearer_token "su-player-tok")
+            (Cmd_executor.current_endpoint exec).credential;
+          Alcotest.(check (list (pair (option string) (option string))))
             "server saw Bearer then anonymous retry"
-            [ Some "Bearer su-player-tok"; None ]
-            (List.rev !seen_auth_headers);
-          (* Second: Set_bearer_token None + Get_health must NOT reload disk admin.token *)
-          seen_auth_headers := [];
+            [ (Some "Bearer su-player-tok", None); (None, None) ]
+            (List.rev !seen_headers);
+          (* Second: Set_bearer_token None + Get_health must NOT reload disk local-operator.session *)
+          seen_headers := [];
           Cmd_executor.execute exec (Cmd.Set_bearer_token None);
           Cmd_executor.execute exec
             (Cmd.Http_get { epoch = Epoch.next Epoch.initial; req = Cmd.Get_health });
           let res2 = await_health () in
           Alcotest.(check bool) "cleared token Get_health succeeds anonymously"
             true (Result.is_ok res2);
-          Alcotest.(check (option string))
-            "Set_bearer_token None not clobbered by disk admin.token on Get_health"
-            None
-            (Cmd_executor.current_endpoint exec).bearer_token;
-          Alcotest.(check (list (option string)))
-            "cleared token sends single anonymous /health request" [ None ]
-            (List.rev !seen_auth_headers);
-          (* Third (#55063 P3-1): Reset_bearer_token_to_default clears override & reloads disk admin.token *)
-          seen_auth_headers := [];
+          Alcotest.(check credential_testable)
+            "Set_bearer_token None not clobbered by disk session on Get_health"
+            Http_client.No_credential
+            (Cmd_executor.current_endpoint exec).credential;
+          Alcotest.(check (list (pair (option string) (option string))))
+            "cleared token sends single anonymous /health request" [ (None, None) ]
+            (List.rev !seen_headers);
+          (* Third: Reset_bearer_token_to_default clears override & reloads disk local-operator.session *)
+          seen_headers := [];
           Cmd_executor.execute exec Cmd.Reset_bearer_token_to_default;
-          Alcotest.(check (option string))
-            "Reset_bearer_token_to_default reloads disk admin.token"
-            (Some "disk-admin-token-99")
-            (Cmd_executor.current_endpoint exec).bearer_token;
+          Alcotest.(check credential_testable)
+            "Reset_bearer_token_to_default reloads disk local-operator.session"
+            disk_cred
+            (Cmd_executor.current_endpoint exec).credential;
           Cmd_executor.execute exec
             (Cmd.Http_get
                { epoch = Epoch.next (Epoch.next Epoch.initial); req = Cmd.Get_health });
           let res3 = await_health () in
-          Alcotest.(check bool) "reverted Get_health settles via anon fallback after sending disk token"
+          Alcotest.(check bool) "reverted Get_health settles via anon fallback after sending disk cookie"
             true (Result.is_ok res3);
-          Alcotest.(check (list (option string)))
-            "server saw Bearer disk-admin-token-99 after Reset_bearer_token_to_default"
-            [ Some "Bearer disk-admin-token-99"; None ]
-            (List.rev !seen_auth_headers)))
+          Alcotest.(check (list (pair (option string) (option string))))
+            "server saw Cookie (no Authorization) then anonymous retry after Reset_bearer_token_to_default"
+            [
+              (None, Some (Http_client.session_cookie_name ^ "=" ^ disk_raw_cookie));
+              (None, None);
+            ]
+            (List.rev !seen_headers)))
 
-let test_local_admin_token_not_sent_to_foreign_url_or_multi_account () =
+let test_account_and_host_credentials () =
+  let module Machine = Masc_tui_protocol.Wire_machine_stream in
   let tmp = make_temp_dir () in
   Fun.protect
     ~finally:(fun () -> rm_rf tmp)
@@ -1176,34 +1345,58 @@ let test_local_admin_token_not_sent_to_foreign_url_or_multi_account () =
       let rec mkdir_p p =
         if not (Sys.file_exists p) then (
           mkdir_p (Filename.dirname p);
-          Unix.mkdir p 0o755)
+          Unix.mkdir p 0o700)
       in
-      let token_path = Cmd_executor.admin_token_path ~base_path:tmp in
-      mkdir_p (Filename.dirname token_path);
-      Out_channel.with_open_bin token_path (fun oc ->
-          Out_channel.output_string oc "local-su-admin-secret-77\n");
+      let expired_raw_cookie = make_test_cookie_raw ~id:"sess-expired" ~fill:'1' in
+      let fresh_raw_cookie = make_test_cookie_raw ~id:"sess-fresh" ~fill:'2' in
+      let local_key = String.make 64 'f' in
+      let host_token = "host-admin-fixture" in
+      let host_bearer = "Bearer " ^ host_token in
+      let fresh_cred =
+        match Http_client.session_cookie_of_raw_value fresh_raw_cookie with
+        | Some c -> c
+        | None -> Alcotest.fail "expected valid fresh session cookie"
+      in
+      let fresh_csrf =
+        match Http_client.csrf_token_of_session_cookie fresh_raw_cookie with
+        | Some c -> c
+        | None -> Alcotest.fail "expected valid fresh CSRF token"
+      in
+      let session_path =
+        Cmd_executor.local_operator_session_path ~base_path:tmp
+      in
+      let key_path = Cmd_executor.local_operator_key_path ~base_path:tmp in
+      mkdir_p (Filename.dirname session_path);
+      Out_channel.with_open_bin session_path (fun oc ->
+          Out_channel.output_string oc (expired_raw_cookie ^ "\n"));
+      Out_channel.with_open_bin key_path (fun oc ->
+          Out_channel.output_string oc (local_key ^ "\n"));
+      let host_token_path = Filename.concat (Filename.dirname key_path) "admin.token" in
+      Out_channel.with_open_bin host_token_path (fun oc ->
+          Out_channel.output_string oc (host_token ^ "\n"));
+      Unix.chmod host_token_path 0o600;
       let parse_ok argv =
         match Cli_args.parse ~env:empty_env ~cwd:tmp argv with
         | Cli_args.Run cfg -> cfg
         | Cli_args.Info _ | Cli_args.Parse_error _ ->
             Alcotest.fail "expected valid Cli_args.Run"
       in
-      (* 1. Foreign --url without --base-path must NOT auto-load local admin.token *)
+      (* 1. Foreign --url without --base-path must NOT auto-load local-operator.session *)
       let foreign_loopback =
         parse_ok [ "--url"; "http://127.0.0.1:43935"; "--no-auto-start" ]
       in
       Alcotest.(check bool) "foreign loopback --url sets url_explicit=true, base_path_explicit=false"
         true
         (foreign_loopback.url_explicit && not foreign_loopback.base_path_explicit);
-      Alcotest.(check bool) "foreign loopback --url disallows admin.token discovery"
+      Alcotest.(check bool) "foreign loopback --url disallows local credential discovery"
         false
-        (Cmd_executor.allow_local_admin_token_discovery foreign_loopback);
-      Alcotest.(check (option string))
-        "foreign loopback --url endpoint has NO auto-loaded admin.token"
-        None
-        (Cmd_executor.endpoint_of_cli ~getenv:empty_env foreign_loopback).bearer_token;
+        (Cmd_executor.allow_local_credential_discovery foreign_loopback);
+      Alcotest.(check credential_testable)
+        "foreign loopback --url endpoint has NO auto-loaded local session"
+        Http_client.No_credential
+        (Cmd_executor.endpoint_of_cli ~getenv:empty_env foreign_loopback).credential;
 
-      (* 2. Remote --url (even with --base-path) and non-loopback --host must NEVER load local admin.token *)
+      (* 2. Remote --url (even with --base-path) and non-loopback --host must NEVER load local session *)
       let remote_url =
         parse_ok
           [ "--url"; "https://remote.example:8935"; "--base-path"; tmp; "--no-auto-start" ]
@@ -1211,40 +1404,47 @@ let test_local_admin_token_not_sent_to_foreign_url_or_multi_account () =
       let remote_host =
         parse_ok [ "--host"; "10.0.0.5"; "--port"; "8935"; "--base-path"; tmp ]
       in
-      Alcotest.(check bool) "remote --url disallows admin.token discovery" false
-        (Cmd_executor.allow_local_admin_token_discovery remote_url);
-      Alcotest.(check (option string)) "remote --url has NO auto-loaded admin.token"
-        None
-        (Cmd_executor.endpoint_of_cli ~getenv:empty_env remote_url).bearer_token;
-      Alcotest.(check bool) "non-loopback --host disallows admin.token discovery" false
-        (Cmd_executor.allow_local_admin_token_discovery remote_host);
-      Alcotest.(check (option string)) "non-loopback --host has NO auto-loaded admin.token"
-        None
-        (Cmd_executor.endpoint_of_cli ~getenv:empty_env remote_host).bearer_token;
+      Alcotest.(check bool) "remote --url disallows local credential discovery" false
+        (Cmd_executor.allow_local_credential_discovery remote_url);
+      Alcotest.(check credential_testable) "remote --url has NO auto-loaded local session"
+        Http_client.No_credential
+        (Cmd_executor.endpoint_of_cli ~getenv:empty_env remote_url).credential;
+      Alcotest.(check bool) "non-loopback --host disallows local credential discovery" false
+        (Cmd_executor.allow_local_credential_discovery remote_host);
+      Alcotest.(check credential_testable) "non-loopback --host has NO auto-loaded local session"
+        Http_client.No_credential
+        (Cmd_executor.endpoint_of_cli ~getenv:empty_env remote_host).credential;
 
       (* 3. Explicit --token and $MASC_TOKEN ARE still sent on foreign/remote --url *)
       let foreign_with_pat =
         parse_ok
-          [ "--url"; "http://127.0.0.1:43935"; "--token"; "masc_pat_explicit_1" ]
+          [ "--url"; "http://127.0.0.1:43935"; "--token"; "explicit-pat-1" ]
       in
-      Alcotest.(check (option string)) "explicit --token still attached to foreign --url"
-        (Some "masc_pat_explicit_1")
-        (Cmd_executor.endpoint_of_cli ~getenv:empty_env foreign_with_pat).bearer_token;
-      let env_with_pat = function "MASC_TOKEN" -> Some "masc_pat_env_2" | _ -> None in
-      Alcotest.(check (option string)) "explicit MASC_TOKEN still attached to remote --url"
-        (Some "masc_pat_env_2")
-        (Cmd_executor.endpoint_of_cli ~getenv:env_with_pat remote_url).bearer_token;
+      Alcotest.(check credential_testable) "explicit --token still attached to foreign --url"
+        (Http_client.Bearer_token "explicit-pat-1")
+        (Cmd_executor.endpoint_of_cli ~getenv:empty_env foreign_with_pat).credential;
+      let env_with_pat = function "MASC_TOKEN" -> Some "env-pat-2" | _ -> None in
+      Alcotest.(check credential_testable) "explicit MASC_TOKEN still attached to remote --url"
+        (Http_client.Bearer_token "env-pat-2")
+        (Cmd_executor.endpoint_of_cli ~getenv:env_with_pat remote_url).credential;
 
-      (* 4. Live loopback Multi-Account server:
-         - Foreign --url sends ZERO Authorization on /health AND /api/v1/auth/whoami
-         - Local --port + --base-path strips discovered admin.token immediately on Multi_account /health
-           so /api/v1/auth/whoami receives ZERO legacy bearer and Reset_bearer_token_to_default
-           never reloads admin.token
-         - Explicit runtime Set_bearer_token (PAT) IS preserved across Multi_account /health *)
+      (* 4. Live loopback server:
+         - Foreign --url sends ZERO Cookie/Authorization and never calls local-login
+         - Local --port + --base-path refreshes expired local-operator.session via
+           POST /api/v1/auth/local-login (parsing HttpOnly Set-Cookie, persisting 0600 file),
+           then authenticates /api/v1/auth/whoami and GET /api/v1/auth/events with Cookie+Origin
+           and validates Sse_wire observer response headers
+         - Explicit runtime Set_bearer_token (PAT) is preserved across /health (no Cookie) *)
       Eio_main.run @@ fun env ->
       Eio.Time.with_timeout_exn env#clock 5. @@ fun () ->
       Eio.Switch.run @@ fun sw ->
       let seen_requests = ref [] in
+      let observer_stream_seen = ref None in
+      let machine_stream_seen = ref None in
+      let machine_available = ref true in
+      let host_shell_guard = ref None in
+      let host_mode = ref false in
+      let local_operator_advertised = ref false in
       let listener =
         Eio.Net.listen ~sw ~backlog:8 env#net
           (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
@@ -1254,24 +1454,31 @@ let test_local_admin_token_not_sent_to_foreign_url_or_multi_account () =
         | `Tcp (_, p) -> p
         | `Unix _ -> Alcotest.fail "expected TCP listener"
       in
+      let expected_origin = Printf.sprintf "http://127.0.0.1:%d" port in
+      let expected_fresh_cookie_hdr =
+        Http_client.session_cookie_name ^ "=" ^ fresh_raw_cookie
+      in
+      let expected_expired_cookie_hdr =
+        Http_client.session_cookie_name ^ "=" ^ expired_raw_cookie
+      in
       Eio.Fiber.fork_daemon ~sw (fun () ->
           let rec accept () =
             Eio.Net.accept_fork ~sw listener
               ~on_error:(function End_of_file -> () | exn -> raise exn)
               (fun flow _ ->
-                let reader = Eio.Buf_read.of_flow flow ~max_size:4096 in
+                let reader = Eio.Buf_read.of_flow flow ~max_size:8192 in
                 let req_line = Eio.Buf_read.line reader in
-                let path =
+                let meth, path =
                   match String.split_on_char ' ' req_line with
-                  | _ :: p :: _ -> p
-                  | _ -> req_line
+                  | m :: p :: _ -> (m, p)
+                  | _ -> ("GET", req_line)
                 in
                 let headers =
                   Eio.Buf_read.lines reader
                   |> Seq.take_while (fun s -> s <> "")
                   |> List.of_seq
                 in
-                let auth_hdr =
+                let find_hdr target =
                   List.find_map
                     (fun h ->
                       match String.index_opt h ':' with
@@ -1281,7 +1488,7 @@ let test_local_admin_token_not_sent_to_foreign_url_or_multi_account () =
                             String.lowercase_ascii
                               (String.trim (String.sub h 0 idx))
                           in
-                          if String.equal k "authorization" then
+                          if String.equal k target then
                             Some
                               (String.trim
                                  (String.sub h (idx + 1)
@@ -1289,39 +1496,145 @@ let test_local_admin_token_not_sent_to_foreign_url_or_multi_account () =
                           else None)
                     headers
                 in
-                seen_requests := (path, auth_hdr) :: !seen_requests;
-                let status, raw =
-                  if String.equal path "/health" then
-                    match auth_hdr with
-                    | Some "Bearer local-su-admin-secret-77" ->
-                        (401, {|{"error":"multi-account mode refuses a legacy bearer"}|})
-                    | Some _ | None ->
-                        ( 200
-                        , {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"multi_account","auth_methods":{"google":false,"github":false,"dev_token":true}}|}
-                        )
-                  else if String.equal path "/api/v1/auth/whoami" then
-                    match auth_hdr with
-                    | Some "Bearer masc_pat_real_99" ->
-                        ( 200
-                        , {|{"principal":{"kind":"human","id":"member-bob"},"role":"worker","binding":{"kind":"pat","id":"pat-99"}}|}
-                        )
-                    | Some _ ->
-                        (401, {|{"error":"multi-account mode refuses a legacy bearer"}|})
-                    | None -> (401, {|{"error":"sign in required"}|})
-                  else (404, {|{"error":"not found"}|})
+                let content_len =
+                  match Option.bind (find_hdr "content-length") int_of_string_opt with
+                  | Some n when n > 0 -> n
+                  | Some _ | None -> 0
                 in
-                Eio.Flow.copy_string
-                  (Printf.sprintf
-                     "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
-                     status
-                     (if status = 200 then "OK" else "Unauthorized")
-                     (String.length raw) raw)
-                  flow);
+                let body =
+                  if content_len > 0 then Eio.Buf_read.take content_len reader
+                  else ""
+                in
+                let auth_hdr = find_hdr "authorization" in
+                let cookie_hdr = find_hdr "cookie" in
+                let origin_hdr = find_hdr "origin" in
+                seen_requests := (meth, path, auth_hdr, cookie_hdr) :: !seen_requests;
+                let host_observer = String.equal path "/mcp?sse_kind=observer" in
+                let machine = String.equal path (Machine.path Machine.Dos) in
+                if String.equal path "/api/v1/auth/events" || host_observer || machine then begin
+                  if machine then machine_stream_seen := Some (auth_hdr, cookie_hdr)
+                  else observer_stream_seen := Some (auth_hdr, cookie_hdr, origin_hdr);
+                  let sse_hdrs =
+                    Sse_wire.observer_response_headers
+                      { instance_id =
+                          (if host_observer || machine || !host_mode then "host-inst-1" else "obs-inst-1");
+                        replay = Sse_wire.Fresh }
+                    |> List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v)
+                    |> String.concat ""
+                  in
+                  let frame =
+                    if not machine then
+                      Sse_wire.format_event ~id:1 {|{"type":"board_changed"}|}
+                    else if !machine_available then
+                      Sse_wire.format_event ~event_type:"machine_frame"
+                        {|{"source_kind":"dos_capture","state":"no_machine"}|}
+                    else Sse_wire.format_event ~event_type:"unavailable" "{}"
+                  in
+                  Eio.Flow.copy_string
+                    (Printf.sprintf
+                       "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n%sConnection: close\r\n\r\n%s"
+                       sse_hdrs frame)
+                    flow
+                end
+                else
+                  let status, extra_hdrs, raw =
+                    if String.equal path "/health" && !host_mode then
+                      match auth_hdr, cookie_hdr with
+                      | Some token, None when String.equal token host_bearer ->
+                          (200, "", {|{"ok":true,"server":"masc","version":"0.99.0","ready":true,"build":{"runtime_instance_id":"host-inst-1"},"paths":{"base_path":"/fixture","masc_root":"/fixture/.masc","workspace_sha256":"host-ws-1"}}|})
+                      | _, Some _ -> (401, "", {|{"error":"account cookie is not valid here"}|})
+                      | _, None -> (200, "", {|{"server":"masc","version":"0.99.0","live":true,"ready":true}|})
+                    else if String.equal path "/health" then
+                      match cookie_hdr with
+                      | Some c when String.equal c expected_expired_cookie_hdr ->
+                          (401, "", {|{"error":"session expired"}|})
+                      | Some _ | None ->
+                          ( 200
+                          , ""
+                          , Printf.sprintf
+                              {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"Multi_account","auth_methods":{"local_operator":%b}}|}
+                              !local_operator_advertised
+                          )
+                    else if String.equal path "/api/v1/dashboard/shell" && !host_mode then (
+                      host_shell_guard :=
+                        find_hdr (String.lowercase_ascii Http_client.expected_instance_header);
+                      match auth_hdr, cookie_hdr with
+                      | Some token, None when String.equal token host_bearer ->
+                          (200, "", {|{"counts":{"agents":0,"tasks":0,"keepers":0,"total_runtimes":0},"auth":{"enabled":true,"require_token":true,"can_keeper_msg":false,"token_present":true,"token_valid":true,"effective_agent":"local-host-admin","effective_role":"admin","effective_admin":true}}|})
+                      | _ -> (200, "", {|{"counts":{"agents":0,"tasks":0,"keepers":0,"total_runtimes":0},"auth":{"enabled":true,"require_token":true,"can_keeper_msg":false,"token_present":false,"token_valid":false}}|}))
+                    else if String.equal meth "POST" && String.equal path "/api/v1/auth/local-login" then
+                      let key_ok =
+                        match Yojson.Safe.from_string body with
+                        | `Assoc fields -> (
+                            match List.assoc_opt "key" fields with
+                            | Some (`String k) -> String.equal k local_key
+                            | Some _ | None -> false)
+                        | _ -> false
+                        | exception Yojson.Json_error _ -> false
+                      in
+                      let guard_inst_hdr =
+                        find_hdr
+                          (String.lowercase_ascii
+                             Http_client.expected_instance_header)
+                      in
+                      let guard_ws_hdr =
+                        find_hdr
+                          (String.lowercase_ascii
+                             Http_client.expected_workspace_header)
+                      in
+                      if
+                        key_ok
+                        && Option.is_none auth_hdr
+                        && Option.is_none cookie_hdr
+                        && Option.is_none guard_inst_hdr
+                        && Option.is_none guard_ws_hdr
+                        && Option.equal String.equal origin_hdr (Some expected_origin)
+                      then
+                        ( 200
+                        , Printf.sprintf
+                            "Set-Cookie: %s=%s; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800\r\n"
+                            Http_client.session_cookie_name fresh_raw_cookie
+                        , Printf.sprintf
+                            {|{"user_id":"local-op","expires_at_ms":9999999999,"csrf_token":%S}|}
+                            fresh_csrf )
+                      else (401, "", {|{"error":"invalid local-login request"}|})
+                    else if String.equal path "/api/v1/auth/whoami" && not !host_mode then
+                      match auth_hdr, cookie_hdr with
+                      | Some _, Some _ ->
+                          (401, "", {|{"error":"both session cookie and bearer sent"}|})
+                      | None, Some c when String.equal c expected_fresh_cookie_hdr ->
+                          ( 200
+                          , ""
+                          , {|{"principal":{"kind":"human","id":"local-op"},"role":"admin","binding":{"kind":"session","id":"sess-fresh"}}|}
+                          )
+                      | Some "Bearer pat-real-99", None ->
+                          ( 200
+                          , ""
+                          , {|{"principal":{"kind":"human","id":"member-bob"},"role":"worker","binding":{"kind":"pat","id":"pat-99"}}|}
+                          )
+                      | _, _ -> (401, "", {|{"error":"sign in required"}|})
+                    else (404, "", {|{"error":"not found"}|})
+                  in
+                  Eio.Flow.copy_string
+                    (Printf.sprintf
+                       "HTTP/1.1 %d %s\r\nContent-Type: application/json\r\n%sContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+                       status
+                       (if status = 200 then "OK" else "Unauthorized")
+                       extra_hdrs (String.length raw) raw)
+                    flow);
             accept ()
           in
           accept ());
       let io = Io_domain.start ~sw ~env in
       let worker = Worker_pool.create ~sw env#domain_mgr in
+      (* try_local_login_refresh refuses non-loopback endpoints *)
+      let remote_ep =
+        Http_client.make_endpoint ~scheme:"https" ~host:"remote.example" ~port:443 ()
+      in
+      Alcotest.(check bool) "try_local_login_refresh refuses non-loopback host" true
+        (Result.is_error
+           (Cmd_executor.try_local_login_refresh ~io ~clock:env#clock
+              ~base_path:tmp remote_ep));
       let await_msg bus pred =
         let rec loop () =
           match Ui_bus.drain bus |> List.find_map pred with
@@ -1342,6 +1655,11 @@ let test_local_admin_token_not_sent_to_foreign_url_or_multi_account () =
         | Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_auth_whoami r; _ })
         | Ui_bus.Stream_event (Msg.Http_reply { reply = Msg.Reply_auth_whoami r; _ }) ->
             Some r
+        | _ -> None
+      in
+      let shell_pred = function
+        | Ui_bus.Snapshot (_, Msg.Http_reply { reply = Msg.Reply_dashboard_shell r; _ })
+        | Ui_bus.Stream_event (Msg.Http_reply { reply = Msg.Reply_dashboard_shell r; _ }) -> Some r
         | _ -> None
       in
       (* 4a. Foreign --url http://127.0.0.1:<port> without --base-path sends ZERO auth headers *)
@@ -1366,64 +1684,249 @@ let test_local_admin_token_not_sent_to_foreign_url_or_multi_account () =
           Cmd_executor.execute exec_a
             (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_auth_whoami });
           let _ = await_msg bus_a whoami_pred in
-          Alcotest.(check (list (pair string (option string))))
-            "foreign --url sent zero Authorization headers on /health & /whoami"
-            [ ("/health", None); ("/api/v1/auth/whoami", None) ]
-            (List.rev !seen_requests));
+          Alcotest.(check bool) "foreign --url sent zero Cookie/Authorization and never called local-login"
+            true
+            (List.for_all
+               (fun (_, p, a, c) ->
+                 (not (String.equal p "/api/v1/auth/local-login"))
+                 && Option.is_none a && Option.is_none c)
+               !seen_requests);
+          host_mode := true;
+          seen_requests := [];
+          Cmd_executor.execute exec_a
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_health });
+          let _ = await_msg bus_a health_pred in
+          Cmd_executor.execute exec_a
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_dashboard_shell });
+          Alcotest.(check bool) "foreign loopback stays unauthenticated on the host API"
+            true
+            (match await_msg bus_a shell_pred with
+             | Ok { auth = Some { token_valid = false; _ }; _ } -> true
+             | Ok _ | Error _ -> false);
+          Alcotest.(check (list (triple string (option string) (option string))))
+            "foreign loopback never sends discovered admin.token"
+            [ ("/health", None, None); ("/api/v1/dashboard/shell", None, None) ]
+            (List.rev_map (fun (_, p, a, c) -> (p, a, c)) !seen_requests);
+          host_mode := false);
 
-      (* 4b. Local --port + --base-path strips discovered admin.token on Multi_account /health *)
-      let cli_local_ma =
+      (* 4b. Local --port + --base-path refreshes expired session via POST /api/v1/auth/local-login *)
+      let cli_local =
         parse_ok
           [ "--port"; string_of_int port; "--base-path"; tmp; "--no-auto-start" ]
       in
       let bus_b = Cmd_executor.create_bus () in
       let exec_b =
-        Cmd_executor.create ~sw ~io ~worker ~clock:env#clock ~cli:cli_local_ma
+        Cmd_executor.create ~sw ~io ~worker ~clock:env#clock ~cli:cli_local
           ~bus:bus_b ~on_quit:ignore ~on_restart:ignore ()
       in
       Fun.protect
         ~finally:(fun () -> Cmd_executor.shutdown exec_b)
         (fun () ->
+          (* A local key can outlive the server configuration that enabled it. *)
+          seen_requests := [];
+          Cmd_executor.execute exec_b
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_health });
+          let unavailable_health = await_msg bus_b health_pred in
+          Alcotest.(check bool) "read account health without local-login" true
+            (Result.is_ok unavailable_health);
+          Cmd_executor.execute exec_b
+            (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_auth_whoami });
+          let signed_out = await_msg bus_b whoami_pred in
+          Alcotest.(check bool) "expired account stays signed out" true
+            (match signed_out with
+             | Error (Msg.Http_error { status = 401; _ }) -> true
+             | Ok _ | Error _ -> false);
+          Alcotest.(check bool) "neither probe exchanges the local key" false
+            (List.exists (fun (_, path, _, _) -> path = "/api/v1/auth/local-login") !seen_requests);
+          local_operator_advertised := true;
+          (* Seed a stale workspace guard to verify POST /api/v1/auth/local-login omits guard headers *)
+          Cmd_executor.update_workspace_guard exec_b
+            ~instance_id:(Some "stale-inst-old")
+            ~workspace_sha256:(Some "stale-ws-old");
           seen_requests := [];
           Cmd_executor.execute exec_b
             (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_health });
           let h_res = await_msg bus_b health_pred in
-          Alcotest.(check bool) "local MA /health succeeds" true
+          Alcotest.(check bool) "local /health succeeds after anon fallback" true
             (Result.is_ok h_res);
-          Alcotest.(check (option string))
-            "Multi_account /health stripped auto-discovered local admin.token"
-            None
-            (Cmd_executor.current_endpoint exec_b).bearer_token;
-          seen_requests := [];
+          Alcotest.(check credential_testable)
+            "expired local session refreshed via POST /api/v1/auth/local-login"
+            fresh_cred
+            (Cmd_executor.current_endpoint exec_b).credential;
+          (* Persisted local-operator.session has 0600 permissions and fresh cookie *)
+          let st = Unix.lstat session_path in
+          Alcotest.(check int) "persisted local-operator.session mode is 0600"
+            0o600 (st.Unix.st_perm land 0o777);
+          Alcotest.(check credential_testable)
+            "persisted local-operator.session reloads as fresh Session_cookie"
+            fresh_cred
+            (Cmd_executor.load_local_credential ~getenv:empty_env ~base_path:tmp ());
+          (* /whoami now authenticates via fresh Cookie without Authorization *)
           Cmd_executor.execute exec_b
             (Cmd.Http_get { epoch = Epoch.initial; req = Cmd.Get_auth_whoami });
-          let _ = await_msg bus_b whoami_pred in
-          Alcotest.(check (list (pair string (option string))))
-            "/whoami after Multi_account /health sends zero legacy admin.token"
-            [ ("/api/v1/auth/whoami", None) ]
-            (List.rev !seen_requests);
-          (* Reset_bearer_token_to_default on Multi_account must NOT reload local admin.token *)
-          Cmd_executor.execute exec_b Cmd.Reset_bearer_token_to_default;
-          Alcotest.(check (option string))
-            "Reset_bearer_token_to_default stays None on observed Multi_account"
-            None
-            (Cmd_executor.current_endpoint exec_b).bearer_token;
-          (* Explicit runtime PAT is preserved across subsequent Multi_account /health *)
-          Cmd_executor.execute exec_b (Cmd.Set_bearer_token (Some "masc_pat_real_99"));
+          let w_res = await_msg bus_b whoami_pred in
+          Alcotest.(check bool) "whoami succeeds as Admin with refreshed session cookie"
+            true (Result.is_ok w_res);
+          (* Observer SSE stream connects to /api/v1/auth/events with Cookie + Origin and validates Sse_wire *)
+          let hub =
+            Sse_hub.create ~io ~clock:env#clock
+              ~endpoint:(Cmd_executor.current_endpoint exec_b)
+          in
+          let handshake_ok = ref false in
+          Fun.protect
+            ~finally:(fun () -> Sse_hub.shutdown hub)
+            (fun () ->
+              ignore
+                (Sse_hub.sync_streams hub
+                   ~on_event:(function
+                     | Sse_hub.Observer_handshake res
+                       when String.equal res.handshake.instance_id "obs-inst-1" ->
+                         handshake_ok := true
+                     | Sse_hub.Observer_handshake _
+                     | Sse_hub.Freshness _
+                     | Sse_hub.Observer_delivery _
+                     | Sse_hub.Fleet_event _
+                     | Sse_hub.Raw_frame _ ->
+                         ())
+                   [ Sse_hub.Stream_spec.default_observer ]
+                  : (Sse_hub.sync_diff, string) result);
+              let rec wait_hs attempts =
+                if !handshake_ok || attempts <= 0 then ()
+                else (
+                  Eio.Time.sleep env#clock 0.01;
+                  wait_hs (attempts - 1))
+              in
+              wait_hs 100);
+          Alcotest.(check bool) "Sse_hub Observer handshake validated on /api/v1/auth/events"
+            true !handshake_ok;
+          Alcotest.(check (option (triple (option string) (option string) (option string))))
+            "Observer SSE sent Cookie + Origin and zero Authorization"
+            (Some (None, Some expected_fresh_cookie_hdr, Some expected_origin))
+            !observer_stream_seen;
+          (* Explicit runtime PAT is preserved across subsequent /health without Cookie *)
+          Cmd_executor.execute exec_b (Cmd.Set_bearer_token (Some "pat-real-99"));
           Cmd_executor.execute exec_b
             (Cmd.Http_get
                { epoch = Epoch.next Epoch.initial; req = Cmd.Get_health });
           let _ = await_msg bus_b health_pred in
-          Alcotest.(check (option string))
-            "explicit PAT preserved across Multi_account /health"
-            (Some "masc_pat_real_99")
-            (Cmd_executor.current_endpoint exec_b).bearer_token;
+          Alcotest.(check credential_testable)
+            "explicit PAT preserved across /health"
+            (Http_client.Bearer_token "pat-real-99")
+            (Cmd_executor.current_endpoint exec_b).credential;
           Cmd_executor.execute exec_b
             (Cmd.Http_get
                { epoch = Epoch.next Epoch.initial; req = Cmd.Get_auth_whoami });
-          let w_res = await_msg bus_b whoami_pred in
+          let w_pat_res = await_msg bus_b whoami_pred in
           Alcotest.(check bool) "whoami succeeds with preserved PAT" true
-            (Result.is_ok w_res)))
+            (Result.is_ok w_pat_res);
+
+          let epoch = Epoch.next (Epoch.next Epoch.initial) in
+          let get req = Cmd_executor.execute exec_b (Cmd.Http_get { epoch; req }) in
+          let subscribe stream instance =
+            observer_stream_seen := None;
+            Cmd_executor.execute exec_b (Cmd.Sync_streams { epoch; streams = [stream] });
+            await_msg bus_b (function
+              | Ui_bus.Stream_event
+                  (Msg.Sse_event { event = Msg.Sse_observer_handshake hs; _ })
+                when String.equal hs.handshake.instance_id instance -> Some ()
+              | _ -> None)
+          in
+          host_mode := true;
+          Cmd_executor.execute exec_b Cmd.Reset_bearer_token_to_default;
+          seen_requests := [];
+          get Cmd.Get_health;
+          Alcotest.(check (option string)) "authenticated host health names its instance"
+            (Some "host-inst-1")
+            (match await_msg bus_b health_pred with
+             | Ok { account_mode = Rbac.Single_user;
+                    scope = Masc_tui_protocol.Wire_common.Full_health workspace; _ } ->
+                 workspace.instance_id
+             | Ok _ | Error _ -> None);
+          Alcotest.(check (list (triple string (option string) (option string))))
+            "host health checks public identity before sending admin.token"
+            [ ("/health", None, Some expected_fresh_cookie_hdr);
+              ("/health", None, None);
+              ("/health", Some host_bearer, None) ]
+            (List.rev_map (fun (_, p, a, c) -> (p, a, c)) !seen_requests);
+          Cmd_executor.update_workspace_guard exec_b ~instance_id:(Some "host-inst-1")
+            ~workspace_sha256:(Some "host-ws-1");
+          get Cmd.Get_dashboard_shell;
+          Alcotest.(check (option string)) "host shell supplies the admitted identity"
+            (Some "local-host-admin")
+            (match await_msg bus_b shell_pred with
+             | Ok shell -> Option.bind shell.auth (fun auth -> auth.effective_agent)
+             | Error _ -> None);
+          Alcotest.(check (option string)) "host identity request carries its guard"
+            (Some "host-inst-1") !host_shell_guard;
+
+          get Cmd.Get_auth_whoami;
+          Alcotest.(check bool) "an account probe stays failed on the host API" true
+            (match await_msg bus_b whoami_pred with
+             | Error (Msg.Http_error { status = 404; _ }) -> true
+             | Ok _ | Error _ -> false);
+          Alcotest.(check (option (pair (option string) (option string))))
+            "account whoami receives only the account credential"
+            (Some (None, Some expected_fresh_cookie_hdr))
+            (List.find_map
+               (fun (_, p, a, c) ->
+                 if String.equal p "/api/v1/auth/whoami" then Some (a, c) else None)
+               !seen_requests);
+          subscribe Subscriptions.Stream_host_observer "host-inst-1";
+          Alcotest.(check (option (triple (option string) (option string) (option string))))
+            "MCP observer receives only the host bearer"
+            (Some (Some host_bearer, None, None)) !observer_stream_seen;
+          subscribe Subscriptions.Stream_observer "host-inst-1";
+          Alcotest.(check (option (triple (option string) (option string) (option string))))
+            "account observer keeps its cookie while the host bearer is active"
+            (Some (None, Some expected_fresh_cookie_hdr, Some expected_origin))
+            !observer_stream_seen;
+
+          let machine = { Machine.source = Machine.Dos; id = 1 } in
+          let await_machine matches =
+            await_msg bus_b (function
+              | Ui_bus.Snapshot
+                  (_, Msg.Sse_event { event = Msg.Sse_machine_publication (source, state); _ })
+                when Machine.equal_subscription machine source && matches state -> Some ()
+              | _ -> None)
+          in
+          let check_machine_header label expected =
+            Alcotest.(check (option (pair (option string) (option string))))
+              label (Some (expected, None)) !machine_stream_seen
+          in
+          Cmd_executor.execute exec_b
+            (Cmd.Sync_streams { epoch; streams = [Subscriptions.Stream_machine machine] });
+          await_machine (function
+            | Machine.No_machine -> true
+            | Machine.Frame _ | Machine.Unavailable -> false);
+          check_machine_header "machine stream receives the host bearer" (Some host_bearer);
+
+          Cmd_executor.execute exec_b (Cmd.Set_bearer_token (Some "explicit-host-token"));
+          get Cmd.Get_dashboard_shell;
+          let _ = await_msg bus_b shell_pred in
+          Alcotest.(check (option (pair (option string) (option string))))
+            "explicit bearer takes precedence on the host identity API"
+            (Some (Some "Bearer explicit-host-token", None))
+            (List.find_map
+               (fun (_, p, a, c) ->
+                 if String.equal p "/api/v1/dashboard/shell" then Some (a, c)
+                 else None)
+               !seen_requests);
+          host_mode := false;
+          Cmd_executor.execute exec_b Cmd.Reset_bearer_token_to_default;
+          get Cmd.Get_health;
+          let _ = await_msg bus_b health_pred in
+          Alcotest.(check credential_testable) "return to account health restores its cookie"
+            fresh_cred (Cmd_executor.current_endpoint exec_b).credential;
+          (* The same subscription reconnects after account credentials are active. *)
+          machine_available := false;
+          await_machine (function
+            | Machine.Unavailable -> true
+            | Machine.Frame _ | Machine.No_machine -> false);
+          check_machine_header "machine reconnect cannot obtain the account cookie" None;
+          subscribe Subscriptions.Stream_host_observer "host-inst-1";
+          Alcotest.(check (option (triple (option string) (option string) (option string))))
+            "a stale host observer cannot obtain the account cookie"
+            (Some (None, None, None)) !observer_stream_seen))
 
 let test_ma_personal_keepers_loopback_http () =
   (* Loopback HTTP roundtrip for all 7 /api/v1/auth/keepers routes via Cmd_executor *)
@@ -2323,6 +2826,77 @@ let test_roster_replies_survive_an_older_epoch_finishing_last () =
   Alcotest.(check (list (pair int (option int)))) "roster and extras keep their epoch"
     [ Epoch.to_int older, Some 1; Epoch.to_int current, Some 2 ]
     (List.sort Stdlib.compare replies)
+
+let test_observer_reconnect_after_session_change () =
+  Eio_main.run @@ fun env ->
+  Eio.Time.with_timeout_exn env#clock 10. @@ fun () ->
+  Eio.Switch.run @@ fun sw ->
+  let listener = Eio.Net.listen ~sw ~backlog:2 env#net
+      (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  let port = match Eio.Net.listening_addr listener with
+    | `Tcp (_, p) -> p | `Unix _ -> Alcotest.fail "expected TCP" in
+  let endpoint label =
+    let raw_value = label ^ "." ^ String.make 64 'a' in
+    let credential = Http_client.Session_cookie { raw_value; csrf_token = "fixture" } in
+    Http_client.make_endpoint ~host:"127.0.0.1" ~port ~credential ()
+  in
+  let first = endpoint "first" and second = endpoint "second" in
+  let io = Io_domain.start ~sw ~env in
+  let hub = Sse_hub.create ~io ~clock:env#clock ~endpoint:first in
+  let cold, on_cold = Eio.Promise.create () in
+  let delivered = function
+    | Sse_hub.Observer_handshake { needs_cold_resync = true; _ } ->
+        if not (Eio.Promise.is_resolved cold) then Eio.Promise.resolve on_cold ()
+    | Sse_hub.Observer_handshake _ | Sse_hub.Observer_delivery _ | Sse_hub.Freshness _
+    | Sse_hub.Fleet_event _ | Sse_hub.Raw_frame _ -> ()
+  in
+  Fun.protect ~finally:(fun () -> Sse_hub.shutdown hub) (fun () ->
+    (match Sse_hub.sync_streams hub ~on_event:delivered [ Sse_hub.Stream_spec.default_observer ] with
+    | Ok _ -> () | Error reason -> Alcotest.fail reason);
+    let rec accept_http_request () =
+      let flow, _ = Eio.Net.accept ~sw listener in
+      let reader = Eio.Buf_read.of_flow flow ~max_size:8192 in
+      match Eio.Buf_read.peek_char reader with
+      | None ->
+          Eio.Flow.close flow;
+          accept_http_request ()
+      | Some _ -> flow, reader
+    in
+    let serve ~cookie ~cursor ~event_id ~rotate =
+      let flow, reader = accept_http_request () in
+      Fun.protect ~finally:(fun () -> Eio.Flow.close flow) (fun () ->
+        let request = Eio.Buf_read.line reader in
+        Alcotest.(check bool) "account Observer route" true
+          (String.starts_with ~prefix:"GET /api/v1/auth/events " request);
+        let headers = Eio.Buf_read.lines reader |> Seq.take_while (fun s -> s <> "")
+          |> Seq.filter_map (fun line ->
+            Option.map (fun i ->
+              String.lowercase_ascii (String.sub line 0 i),
+              String.trim (String.sub line (i + 1) (String.length line - i - 1)))
+              (String.index_opt line ':'))
+          |> List.of_seq in
+        Alcotest.(check (option string)) "effective session" (Some cookie)
+          (List.assoc_opt "cookie" headers);
+        Alcotest.(check (option string)) "event ID belongs to the session"
+          (Option.map string_of_int cursor) (List.assoc_opt "last-event-id" headers);
+        Alcotest.(check (option string)) "instance always travels with its cursor"
+          (Option.map (fun _ -> "workspace") cursor)
+          (List.assoc_opt "x-masc-sse-instance-id" headers);
+        if rotate then Sse_hub.update_endpoint hub second;
+        let handshake, _ = Sse_wire.negotiate_observer ~instance_id:"workspace"
+            ~current_event_id:event_id ~headers ~last_event_id:cursor in
+        let response_headers = Sse_wire.observer_response_headers handshake
+          |> List.map (fun (k,v) -> k ^ ": " ^ v ^ "\r\n") |> String.concat "" in
+        let frame = Sse_wire.format_event ~id:event_id {|{"type":"board_changed"}|} in
+        Eio.Flow.copy_string
+          ("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+           ^ response_headers ^ "Connection: close\r\n\r\n" ^ frame) flow)
+    in
+    let cookie label = Http_client.session_cookie_name ^ "=" ^ label ^ "." ^ String.make 64 'a' in
+    serve ~cookie:(cookie "first") ~cursor:None ~event_id:7 ~rotate:false;
+    serve ~cookie:(cookie "first") ~cursor:(Some 7) ~event_id:8 ~rotate:true;
+    serve ~cookie:(cookie "second") ~cursor:None ~event_id:9 ~rotate:false;
+    Eio.Promise.await cold)
 
 let test_sse_disconnect_uses_the_subscription_owner () =
   Eio_main.run @@ fun env ->
@@ -4733,18 +5307,18 @@ let () =
         ] );
       ( "cmd_executor"
       , [
-          Alcotest.test_case "admin.token loading, endpoint & guard headers"
+          Alcotest.test_case "local-operator session loading, Cookie/CSRF headers & SSE path"
             `Quick test_cmd_executor_auth_and_headers;
           Alcotest.test_case "stream mappings, URL safety & editor paths" `Quick
             test_cmd_executor_mappings_and_url_safety;
           Alcotest.test_case "async dispatch, Ui_bus replies & cancellation"
             `Quick test_cmd_executor_dispatch_and_cancellation;
           Alcotest.test_case
-            "GET /health 401/403 anonymous fallback & explicit bearer token override"
+            "GET /health 401/403 anonymous fallback & explicit credential override"
             `Quick test_health_anon_fallback_and_explicit_token_override;
           Alcotest.test_case
-            "local admin.token suppressed on foreign/remote --url and stripped on Multi_account /health"
-            `Quick test_local_admin_token_not_sent_to_foreign_url_or_multi_account;
+            "account local-login and host admin.token keep identity and SSE credentials isolated"
+            `Quick test_account_and_host_credentials;
           Alcotest.test_case
             "MA personal keepers 7-endpoint loopback HTTP roundtrip & strict assign key order"
             `Quick test_ma_personal_keepers_loopback_http;
@@ -4769,6 +5343,8 @@ let () =
             `Quick test_queue_drawer_walks_all_http_pages;
           Alcotest.test_case "roster replies survive an older generation finishing last"
             `Quick test_roster_replies_survive_an_older_epoch_finishing_last;
+          Alcotest.test_case "Observer resumes only within the same session"
+            `Quick test_observer_reconnect_after_session_change;
           Alcotest.test_case "SSE subscriptions disconnect through their own callbacks"
             `Quick test_sse_disconnect_uses_the_subscription_owner;
           Alcotest.test_case "machine streams pin the view scope through reconnect"

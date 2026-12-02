@@ -669,11 +669,15 @@ val get_sub_board_uncounted :
 (** {!get_sub_board} without a reader and without the count: [post_count] is 0
     and no post is read. {!get_sub_board} counts the posts a reader can read
     over the whole Board, so a caller that counts a chosen subset of the posts
-    itself, as the shared routes do, takes this one and counts once. *)
+    itself, as the shared routes do, takes this one and counts once. The row
+    is as stored, with its owner, members and access: no reader filters a
+    sub-board here, and {!get_sub_board} did not filter one either. *)
 
 val list_sub_boards_uncounted : unit -> (Board.sub_board list, Board.board_error) result
 (** {!list_sub_boards} without a reader and without the count, in the same
-    order: [post_count] is 0 and no post is read. *)
+    order: [post_count] is 0 and no post is read. The rows are as stored, with
+    their owners, members and access; no reader filters them, and
+    {!list_sub_boards} did not either. *)
 
 val delete_sub_board :
   authorization:Board.sub_board_deletion_authorization ->

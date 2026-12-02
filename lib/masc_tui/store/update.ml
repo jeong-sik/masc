@@ -831,7 +831,8 @@ let leave_old_epoch ~now ~(before : Model.t) (after : Model.t) =
         fleet =
           Fleet_store.detach_chat_streams
             { after.fleet with worked = Fleet_store.String_map.empty }
-          |> Fleet_store.clear_turn_preview_updates;
+          |> Fleet_store.clear_turn_preview_updates
+          |> Fleet_store.clear_roster_read_order;
         drafts = Drafts.detach_streams ~now after.drafts;
         attention = Attention.clear_all_in_flight after.attention;
         work = clear_work_reads after.work |> Work_store.detach_harness;

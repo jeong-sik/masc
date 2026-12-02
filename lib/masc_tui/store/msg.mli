@@ -112,8 +112,16 @@ type http_reply =
       result : (Wire_personal_keepers.deleted_conversation, http_error) result;
     }
   | Reply_dashboard_shell of (Wire_fleet.dashboard_shell, http_error) result
-  | Reply_keepers_roster of (Wire_fleet.keepers_roster, http_error) result
-  | Reply_keepers_roster_extras of Wire_fleet.keeper_roster_extras
+  | Reply_keepers_roster of {
+      started_at : Clock.Mono.t;
+      result : (Wire_fleet.keepers_roster * Wire_fleet.keeper_roster_extras option * string option, http_error) result;
+    }
+  | Reply_keeper_row of {
+      keeper : string;
+      observer_instance_id : string;
+      started_at : Clock.Mono.t;
+      result : (Wire_fleet.named_roster_row, http_error) result;
+    }
   | Reply_execution_enrichments of
       (Wire_fleet.execution_keeper_enrichment list
       * Wire_fleet.candle_observation option)

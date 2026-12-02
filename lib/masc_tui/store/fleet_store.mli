@@ -127,10 +127,13 @@ val empty_model_activity : model_activity
 val current_model_content : chat_stream_buffer -> Wire_fleet.model_content_channel option
 val current_tool : chat_stream_buffer -> active_tool_call option
 
+type roster_read_order
+
 type t = {
   shell : Wire_fleet.dashboard_shell Observed.t;
   raw_shell_scorecard : Wire_fleet.daily_scorecard option;
   keepers : Wire_fleet.keeper_summary list Observed.t;
+  roster_read_order : roster_read_order;
   unreadable_keepers : Wire_fleet.unreadable_keeper list;
       (** Roster rows whose effective meta did not read, from the last roster. *)
   turns : Wire_fleet.keeper_turn_row list Observed.t;
@@ -330,6 +333,17 @@ val apply_roster :
   observed_at:Clock.Mono.t -> Wire_fleet.keepers_roster -> t -> t
 (** [apply_keepers] for the readable rows; replaces [unreadable_keepers]. *)
 val apply_roster_extras : Wire_fleet.keeper_roster_extras -> t -> t
+
+val clear_roster_read_order : t -> t
+val roster_observer_instance_id : t -> string option
+(** Owner of the current roster, absent until a scoped full reply in this epoch. *)
+val current_roster_read : started_at:Clock.Mono.t -> t -> bool
+val current_keeper_row_read : keeper:string -> started_at:Clock.Mono.t -> t -> bool
+val observe_roster : observer_instance_id:string option -> started_at:Clock.Mono.t -> observed_at:Clock.Mono.t ->
+  Wire_fleet.keepers_roster -> Wire_fleet.keeper_roster_extras option -> t -> t
+val observe_keeper_row : keeper:string -> started_at:Clock.Mono.t ->
+  Wire_fleet.named_roster_row -> t -> t
+(** Patch one name without settling a read of the entire roster. *)
 
 val diagnostics_for :
   keeper:string -> t -> Wire_fleet.keeper_diagnostics option

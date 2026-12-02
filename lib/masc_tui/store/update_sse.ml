@@ -495,6 +495,23 @@ let invalidate_efficiency_and_runtime_metrics (rt : Runtime_store.t) =
     runtime_metrics = Observed.invalidate rt.runtime_metrics;
   }
 
+(* Row notifications do not supersede the observation of the whole roster.
+   Bootstrap and reconnect still need its membership and aggregate fields. *)
+let keeper_row_changed ~keeper ~may_end_turn (m : Model.t) =
+  let turn_records = Fleet_store.String_map.update keeper (Option.map Observed.invalidate)
+      m.fleet.turn_records in
+  let fleet = { m.fleet with turn_records } in
+  let fleet = if may_end_turn then
+      { fleet with turns = Observed.invalidate fleet.turns; turns_background_refresh = false }
+    else fleet in
+  let req = match Fleet_store.roster_observer_instance_id fleet with
+    | Some observer_instance_id when
+        Option.fold ~none:true ~some:(String.equal observer_instance_id)
+          m.server_identity.observer_instance_id ->
+        Cmd.Get_keeper_row { keeper; observer_instance_id }
+    | Some _ | None -> Cmd.Get_keepers_roster in
+  ({ m with fleet }, [get_cmd m.epoch req])
+
 let apply_observation_changed (m : Model.t)
     (payload : Sse_event.Types.dashboard_observation_changed_payload) =
   let e = m.epoch in
@@ -545,8 +562,11 @@ let apply_observation_changed (m : Model.t)
       in
       ({ m with runtime }, cmds)
   | `Keeper_composite | `Keeper_runtime_trace ->
-      let fleet = Fleet_store.mark_keeper_details_stale m.fleet in
-      ({ m with fleet }, [ get_cmd e Cmd.Get_keepers_roster ])
+      (match payload.scope with
+       | `Keeper keeper -> keeper_row_changed ~keeper ~may_end_turn:false m
+       | `Workspace | `Operation _ | `Artifact _ ->
+           let fleet = Fleet_store.mark_keeper_details_stale m.fleet in
+           ({ m with fleet }, [ get_cmd e Cmd.Get_keepers_roster ]))
   | `Keeper_turns ->
       let wants_turns =
         match Model.active_inspector m with
@@ -1151,7 +1171,9 @@ let apply_observer_event (m : Model.t) = function
         | Wire_fleet.Chunk_reply_details _
         | Wire_fleet.Chunk_ignored ->
             (next, []))
-  | Wire_observer.Keeper_roster_changed _ ->
+  | Wire_observer.Keeper_roster_changed (Some keeper) ->
+      keeper_row_changed ~keeper ~may_end_turn:true m
+  | Wire_observer.Keeper_roster_changed None ->
       let fleet = Fleet_store.mark_keepers_stale m.fleet in
       ({ m with fleet }, [ get_cmd m.epoch Cmd.Get_keepers_roster ])
   | Wire_observer.Keeper_turn_preview { keeper; update } ->
@@ -1293,10 +1315,11 @@ let apply_observer_event (m : Model.t) = function
 let apply_sse_event ~now (m : Model.t) = function
   | Msg.Sse_observer_handshake hs ->
       let instance_id = hs.handshake.instance_id in
+      let previous_owner = match m.server_identity.observer_instance_id with
+        | Some _ as owner -> owner
+        | None -> Fleet_store.roster_observer_instance_id m.fleet in
       let instance_changed =
-        Option.fold ~none:false ~some:(fun previous -> not (String.equal previous instance_id))
-          m.server_identity.observer_instance_id
-      in
+        Option.exists (fun previous -> not (String.equal previous instance_id)) previous_owner in
       let observer_version, observer_commit =
         match hs.identity with
         | Some id -> (Some id.version, id.binary_commit)
@@ -1316,6 +1339,7 @@ let apply_sse_event ~now (m : Model.t) = function
       let next = { m with server_identity } in
       if hs.needs_cold_resync || instance_changed then
         let fleet = Fleet_store.clear_turn_preview_updates next.fleet in
+        let fleet = if instance_changed then Fleet_store.clear_roster_read_order fleet else fleet in
         let next =
           { next with fleet; infra = Infra_store.forget_log_cursor next.infra }
           |> Model.mark_all_domains_stale

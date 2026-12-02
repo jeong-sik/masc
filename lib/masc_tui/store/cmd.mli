@@ -19,6 +19,7 @@ type get_request =
     }
   | Get_dashboard_shell
   | Get_keepers_roster
+  | Get_keeper_row of { keeper : string; observer_instance_id : string }
   | Get_keeper_turns
   | Get_keeper_turn_records of { keeper : string; limit : int }
   | Get_chat_history of {

@@ -146,14 +146,21 @@ type request = {
   match Native_ir.of_module atd with
   | Error message -> Alcotest.fail message
   | Ok defs ->
-    (match find_def "request" defs with
-     | Some (Record { fields =
-         [ { json_name = "targetId"; ty = Nullable (Scalar String); optional = false; _ }
-         ; { name = "hint"; ty = Scalar String; optional = true; _ }
-         ; { name = "intents"; ty = List (Nullable (Ref "intent")); optional = false; _ }
-         ; { name = "body"; ty = Nullable (Ref "base"); optional = false; _ }
-         ]; _ }) -> ()
-     | _ -> Alcotest.fail "nullable values and optional fields lost their wire distinction");
+    let fields =
+      match find_def "request" defs with
+      | Some (Record { fields; _ }) ->
+        List.map (fun (field : Native_ir.field) -> field.json_name, field.ty, field.optional) fields
+      | Some (Enum _ | Tagged _) | None -> Alcotest.fail "request is not a record"
+    in
+    let expected : (string * Native_ir.ty * bool) list =
+      [ "targetId", Nullable (Scalar String), false
+      ; "hint", Scalar String, true
+      ; "intents", List (Nullable (Ref "intent")), false
+      ; "body", Nullable (Ref "base"), false
+      ]
+    in
+    Alcotest.(check bool) "nullable values and optional fields keep their wire distinction" true
+      (fields = expected);
     Alcotest.(check (list string)) "base is still referenced through nullable"
       [ "base"; "payload"; "intent"; "request" ] (names defs)
 

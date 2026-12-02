@@ -193,7 +193,7 @@ function KeeperWorkSandboxView(props: KeeperWorkSandboxTabProps) {
 
       ${authSession.value.kind === 'single_user_local'
         ? html`<${KeeperLocalWork} keeperName=${keeperName} sandboxBackend=${sandbox && sandbox !== 'pending' ? sandbox.backend : null} onInspect=${props.onInspect} />`
-        : html`<p class="kp-card">운영자 노트와 도구 호출 통계·내역은 단일 계정 모드에서 사용할 수 있습니다.</p>`}
+        : html`<p class="kp-card">운영자 노트와 도구 호출 통계·내역은 호스트 운영자 세션에서 사용할 수 있습니다.</p>`}
     </div>
   `
 }

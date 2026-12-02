@@ -16,6 +16,7 @@
 import { html } from 'htm/preact'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
+import { tCommon } from '../../lib/copy'
 import {
   acquireViewStream,
   apiGet,
@@ -317,7 +318,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
     ? (streamError ?? (!effectiveModels ? snapshotUnavailableReason(modelsObs) : null))
     : null
   const modelsWindowLabel = win === '30d' ? '7d 상한' : win
-  const seriesSource = !isSingleUser ? '○ SINGLE-USER ONLY'
+  const seriesSource = !isSingleUser ? tCommon('hostMetricsUnbridged')
     : live ? '● LIVE SSE (models/metrics/stream)'
     : streamError ? `○ STREAM ERROR (${streamError})`
     : snapshotError ? '○ UNAVAILABLE'
@@ -569,7 +570,7 @@ export function EfficiencyTab(props: WorkspaceViewProps) {
 
       ${isMultiAccountSignedIn && html`
         <div class="wka-card" data-testid="efficiency-mode-notice" role="status" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
-          멀티 계정 모드에서는 API 캐시 통계와 Exact-Output 지표(관리자 전용)만 브리지됩니다. 모델·도구·Keeper 비용 시계열은 single_user 모드에서 제공됩니다.
+          계정 서버에서는 API 캐시 통계와 Exact-Output 지표(관리자 전용)만 브리지됩니다. 모델·도구·Keeper 비용 시계열은 호스트 운영자 세션에서 제공됩니다.
         </div>
       `}
 

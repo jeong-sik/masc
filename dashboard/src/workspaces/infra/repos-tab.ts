@@ -200,7 +200,7 @@ export function ReposTab(props: WorkspaceViewProps) {
       <div class="ov" data-testid="infra-repos-tab">
         <header class="ov-head">${title}</header>
         <div class="rp-empty" data-testid="infra-repos-mode-notice" role="status">
-          저장소 목록과 Keeper 파일 기록(<span class="mono">/api/v1/repositories</span>, <span class="mono">/api/v1/ide/repository-activity</span>)은 single_user 모드 전용입니다.
+          저장소 목록과 Keeper 파일 기록(<span class="mono">/api/v1/repositories</span>, <span class="mono">/api/v1/ide/repository-activity</span>)은 호스트 운영자 세션에서만 제공됩니다.
         </div>
       </div>
     `

@@ -34,10 +34,11 @@ import {
 import {
   ROUTE_MANIFEST,
   isAdminLockedForSession,
-  isHiddenForSession,
+  isNavHiddenForSession,
   isSingleUserOnlyLockedForSession,
   navigate,
 } from '../routes/router'
+import { tCommon } from '../lib/copy'
 import { ShellIcon } from './icons'
 import {
   cycleDensityPref,
@@ -76,7 +77,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
 
   // 1. All A+ routes (excluding Account routes duplicated under explicit Account: namespace)
   for (const entry of ROUTE_MANIFEST) {
-    if (entry.workspace === 'account' || isHiddenForSession(entry, session)) continue
+    if (entry.workspace === 'account' || isNavHiddenForSession(entry, session)) continue
     const adminLockedEntry = isAdminLockedForSession(entry.access, session)
     const singleUserLockedEntry = isSingleUserOnlyLockedForSession(entry.access, session)
     const locked = adminLockedEntry || singleUserLockedEntry
@@ -87,7 +88,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
       keywords: [...entry.keywords, entry.path],
       group: 'Route',
       subtitle: singleUserLockedEntry
-        ? `${entry.path} · Single-user only`
+        ? `${entry.path} · ${tCommon('hostRuntimeOnlyTitle')}`
         : adminLockedEntry
           ? `${entry.path} · Admin only`
           : entry.path,
@@ -461,7 +462,7 @@ export function buildPaletteCommands(session: AuthSession): readonly PaletteComm
           subtitle: 'Fetch /api/v1/keepers/tool-approvals & /asks',
           run: async () => {
             if (!isSingleUserMember(authSession.peek())) {
-              pushShellToast('승인 대기열 새로고침은 싱글유저 세션 전용입니다.', 'info')
+              pushShellToast(`승인 대기열 새로고침은 ${tCommon('hostRuntimeOnlyTitle')} 기능입니다.`, 'info')
               return
             }
             await refreshPendingHitl()

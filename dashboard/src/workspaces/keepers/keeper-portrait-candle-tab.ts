@@ -332,7 +332,7 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
             : !canReadItems
               ? html`
                   <div class="kp-empty" data-testid="candle-catalog-token-locked" role="status">
-                    Candle 상점 카탈로그 조회는 토큰 인증 싱글유저 세션 전용입니다.
+                    Candle 상점 카탈로그 조회는 운영자 토큰 인증 세션에서만 제공됩니다.
                   </div>
                 `
               : loading

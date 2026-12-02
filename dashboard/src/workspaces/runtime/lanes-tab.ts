@@ -1393,7 +1393,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                 <div class="dtable-absent" data-testid="lane-config-admin-locked" role="status">
                   ${isSingleUser
                     ? '라우팅 및 레인 설정 편집은 관리자 전용입니다.'
-                    : '라우팅 및 runtime.toml 편집은 single_user 모드 전용입니다.'}
+                    : '라우팅 및 runtime.toml 편집은 호스트 운영자 세션에서만 제공됩니다.'}
                 </div>
               </div>
             `}
@@ -2033,7 +2033,7 @@ export function LanesTab(props: WorkspaceViewProps) {
                 getItemKey=${(r: ProbePartitionRow) => `${r.scopeBand}:${r.runtime_id}`}
                 empty=${html`
                   ${!isSingleUser
-                    ? html`<div class="dtable-absent" data-testid="failover-probes-mode-notice" style=${{ padding: 'var(--sp-4)' }}>런타임 프로브(/api/v1/dashboard/runtime-probe)는 single_user 모드에서 제공됩니다.</div>`
+                    ? html`<div class="dtable-absent" data-testid="failover-probes-mode-notice" style=${{ padding: 'var(--sp-4)' }}>런타임 프로브(/api/v1/dashboard/runtime-probe)는 호스트 운영자 세션에서 제공됩니다.</div>`
                     : probeObs.kind === 'failed'
                     ? html`<div class="ap-error" role="alert" style=${{ margin: 'var(--sp-3)' }}>런타임 프로브 조회 실패: ${probeObs.error.message}</div>`
                     : html`
@@ -2203,7 +2203,7 @@ export function LanesTab(props: WorkspaceViewProps) {
 
       ${mode === 'fusion' && !isSingleUser && html`
         <div class="wka-card" data-testid="fusion-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          Fusion 실행 이력 및 실행 요청(<span class="mono">/api/v1/dashboard/fusion-runs</span>)은 single_user 모드 전용입니다.
+          Fusion 실행 이력 및 실행 요청(<span class="mono">/api/v1/dashboard/fusion-runs</span>)은 호스트 운영자 세션에서만 제공됩니다.
         </div>
       `}
 

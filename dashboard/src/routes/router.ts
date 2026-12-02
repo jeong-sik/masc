@@ -86,6 +86,12 @@ export const KEEPER_ENTITY_TABS = [
 
 export type KeeperEntityTab = (typeof KEEPER_ENTITY_TABS)[number]
 
+/** Live Keeper entity tabs served in Multi-Account mode (omits host-only tabs). */
+export const MULTI_ACCOUNT_KEEPER_ENTITY_TABS: readonly KeeperEntityTab[] = Object.freeze([
+  'chat',
+  'config',
+])
+
 export const KEEPER_ENTITY_TAB_LABELS: Readonly<Record<KeeperEntityTab, string>> = Object.freeze({
   chat: 'Chat',
   memory: 'Memory',
@@ -565,6 +571,20 @@ export function isHiddenForSession(
   session: AuthSession,
 ): boolean {
   return entry.ownRecordsOnly === true && isReadingSharedSource(session)
+}
+
+/**
+ * Whether navigation (top-bar subtabs & command palette) should omit [entry]:
+ * omits both `ownRecordsOnly` pages on shared-source sessions ({@link isHiddenForSession})
+ * and unbridged host-runtime-only (`access === 'single_user_only'`) routes in
+ * `multi_account_signed_in`, while keeping direct hash URLs handled by `evaluateRouteAccess`.
+ */
+export function isNavHiddenForSession(
+  entry: { readonly ownRecordsOnly?: true; readonly access?: RouteAccess },
+  session: AuthSession,
+): boolean {
+  if (isHiddenForSession(entry, session)) return true
+  return entry.access === 'single_user_only' && session.kind === 'multi_account_signed_in'
 }
 
 /** {@link isHiddenForSession} for the page at [path]: a button or a control

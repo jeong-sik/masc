@@ -523,7 +523,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
           ${!canMutateSecrets
             ? html`
                 <div class="kp-empty" data-testid="keeper-secrets-admin-locked" role="status">
-                  ${isSingleUser ? 'Keeper 시크릿 환경변수 관리는 관리자 전용입니다.' : 'Keeper 시크릿 환경변수 관리는 싱글유저 로컬 관리자 세션 전용입니다.'}
+                  ${isSingleUser ? 'Keeper 시크릿 환경변수 관리는 관리자 전용입니다.' : 'Keeper 시크릿 환경변수 관리는 호스트 운영자 관리자 세션에서만 제공됩니다.'}
                 </div>
               `
             : html`
@@ -571,7 +571,7 @@ export function KeeperConfigTab(props: KeeperConfigTabProps) {
           ${!isSingleUser
             ? html`
                 <div class="kp-empty" data-testid="keeper-oauth-admin-locked" role="status">
-                  OAuth 연결 계정 및 도구 관리는 싱글유저 로컬 세션 전용입니다.
+                  OAuth 연결 계정 및 도구 관리는 호스트 운영자 세션에서만 제공됩니다.
                 </div>
               `
             : html`

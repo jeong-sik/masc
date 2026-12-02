@@ -1598,7 +1598,7 @@ export async function recoverCutReplyFromJournal(
       status: null,
       code: curSession.kind !== 'single_user_local' ? 'single_user_only' : 'admin_only',
       message: curSession.kind !== 'single_user_local'
-        ? '대화 저널 복구는 싱글유저 모드 전용입니다.'
+        ? '대화 저널 복구는 호스트 운영자 세션에서만 제공됩니다.'
         : '대화 저널 복구(/chat/events)는 토큰 인증 관리자 전용입니다.',
       retryable: false,
     })
@@ -2461,7 +2461,7 @@ export async function transcribeVoiceAudio(
       status: null,
       code: curSession.kind !== 'single_user_local' ? 'single_user_only' : 'admin_only',
       message: curSession.kind !== 'single_user_local'
-        ? '음성 전사(/api/v1/voice/transcribe)는 싱글유저 로컬 세션 전용입니다.'
+        ? '음성 전사(/api/v1/voice/transcribe)는 호스트 운영자 세션에서만 제공됩니다.'
         : '음성 전사(/api/v1/voice/transcribe)는 관리자 전용입니다.',
       retryable: false,
     })

@@ -2633,10 +2633,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const memory = render(html`<${KeeperMemoryTab} keeperName="hermes" />`)
     await work.findByText('조회된 담당 작업 없음')
     await work.findByText('현재 조회에서 샌드박스 텔레메트리 행을 찾지 못했습니다.')
-    expect(work.container.textContent).toContain('단일 계정 모드')
+    expect(work.container.textContent).toContain('호스트 운영자 세션')
     expect(work.queryByRole('textbox', { name: '운영자 노트 입력' })).toBeNull()
     expect(work.queryByRole('button', { name: '운영자 노트 저장' })).toBeNull()
-    expect(memory.container.textContent).toContain('단일 계정 모드')
+    expect(memory.container.textContent).toContain('호스트 운영자 세션')
     expect(paths.sort()).toEqual(['/api/v1/dashboard/execution?light=true', '/api/v1/infra/sandboxes/hermes'])
   })
 

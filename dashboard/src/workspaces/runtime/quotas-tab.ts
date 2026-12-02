@@ -1217,7 +1217,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           <section class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
             <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>최근 24시간 호출 · 토큰 통계</h4>
             ${calls24h === null
-              ? html`<div class="dtable-absent">24시간 런타임 호출 통계를 읽지 못했습니다 (단일 사용자 관리자 세션에서 제공).</div>`
+              ? html`<div class="dtable-absent">24시간 런타임 호출 통계를 읽지 못했습니다 (호스트 운영자 관리자 세션에서 제공).</div>`
               : html`
                   <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 'var(--sp-2)' }}>
                     <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
@@ -1982,7 +1982,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       <section aria-label="제공자 사용량 이력">
         ${!isSingleUserLocal && html`
           <div class="wka-card dtable-absent" data-testid="provider-usage-mode-notice" role="status">
-            제공자 사용량 이력 시계열은 single_user 모드에서 제공됩니다.
+            제공자 사용량 이력 시계열은 호스트 운영자 세션에서 제공됩니다.
           </div>
         `}
         ${isSingleUserLocal && historyState.kind === 'loading' && html`

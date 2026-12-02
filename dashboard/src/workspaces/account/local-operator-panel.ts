@@ -21,6 +21,7 @@ import {
   type AuthSession,
 } from '../../core/auth'
 import { startObserverStream } from '../../core/observer'
+import { tCommon } from '../../lib/copy'
 import { pushShellToast } from '../../shell/shell-state'
 
 type SingleUserSession = Extract<
@@ -136,7 +137,7 @@ export function LocalOperatorPanel({
           <div>
             <h2 class="ap-card-title">Local Operator & Bearer Access</h2>
             <p class="ap-card-sub">
-              Single-user server mode. Accepts <code>?token=</code> from <code>masc login</code> (stripped from URL history) and keeps the bearer in tab-scoped sessionStorage (never localStorage).
+              ${tCommon('localOperatorAuthDesc')}
             </p>
           </div>
           <span class=${`ap-badge ap-badge--${session.kind === 'single_user_local' ? 'ok' : 'warn'}`}>

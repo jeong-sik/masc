@@ -23,6 +23,7 @@ import {
 import { startObserverStream, stopObserverStream } from './core/observer'
 import { releaseAllViewStreams } from './core/view-stream-slot'
 import { isEditableTarget, isImeComposing } from './lib/keyboard'
+import { tCommon } from './lib/copy'
 import {
   TRUNK_NAV,
   currentRoute,
@@ -331,11 +332,10 @@ function WorkspaceHost(): VNode {
       return html`
         <section class="ap-gate" role="status" data-testid="route-gate-single-user-only">
           <div class="ap-card">
-            <span class="ap-eyebrow">MODE · SINGLE-USER ONLY</span>
-            <h1 class="ap-card-title">단일 사용자 모드 전용 경로입니다</h1>
+            <span class="ap-eyebrow">HOST RUNTIME</span>
+            <h1 class="ap-card-title">${tCommon('hostRuntimeOnlyTitle')}</h1>
             <p class="ap-muted">
-              <code class="mono">${route.path}</code> 경로는 Multi-Account 서버에 브리지되지 않은
-              <code class="mono">single_user</code> 전용 기능입니다. 지원되지 않는 API 요청은 전송하지 않습니다.
+              <code class="mono">${route.path}</code> · ${tCommon('hostRuntimeOnlyDetail')}
             </p>
             <div class="ap-placeholder-actions">
               <button type="button" class="btn-primary" onClick=${() => navigate('/runtime/quotas')}>

@@ -132,7 +132,7 @@ export async function readWorkspacePrecondition(
       kind: 'forbidden',
       status: null,
       code: 'single_user_only',
-      message: '작업 공간 경로 조회(/health?full=1)는 싱글유저 로컬 세션 전용입니다.',
+      message: '작업 공간 경로 조회(/health?full=1)는 호스트 운영자 세션에서만 제공됩니다.',
       retryable: false,
     })
   }
@@ -221,7 +221,7 @@ export async function callMcpToolViaCore(
       kind: 'forbidden',
       status: null,
       code: 'single_user_only',
-      message: '워크스페이스 MCP 도구 호출은 싱글유저 로컬 세션 전용입니다.',
+      message: '워크스페이스 MCP 도구 호출은 호스트 운영자 세션에서만 제공됩니다.',
       retryable: false,
     })
   }

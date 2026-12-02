@@ -14,6 +14,7 @@
 import { html } from 'htm/preact'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
+import { tCommon } from '../../lib/copy'
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type uPlot from 'uplot'
 import {
@@ -616,7 +617,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
       : (seriesObs.kind === 'value' ? seriesObs.data : null)
   const live = isSingleUser && win === '24h' && sseInstanceId !== null && streamLive
   const snapshotError = isSingleUser && !activeSeries ? snapshotUnavailableReason(seriesObs) : null
-  const seriesSource = !isSingleUser ? '○ SINGLE-USER ONLY'
+  const seriesSource = !isSingleUser ? tCommon('hostMetricsUnbridged')
     : live ? '● LIVE SSE (tool-metrics)'
     : snapshotError ? '○ UNAVAILABLE'
     : seriesObs.kind === 'loading' && !activeSeries ? '◐ LOADING'
@@ -1016,7 +1017,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
         series=${TOOL_SERIES_SPECS}
         height=${185}
         syncCrosshair=${true}
-        emptyLabel=${!isSingleUser ? '도구 호출 시계열은 single_user 모드에서 제공됩니다.'
+        emptyLabel=${!isSingleUser ? '도구 호출 시계열은 호스트 운영자 세션에서 제공됩니다.'
           : snapshotError ? `도구 호출 시계열 조회 실패: ${snapshotError}`
           : seriesObs.kind === 'loading' ? '도구 호출 시계열 불러오는 중…'
           : '도구 호출 시계열 데이터 없음'}
@@ -1090,7 +1091,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
       ${section !== 'catalog' && !isSingleUser && html`
         <div class="wka-card" data-testid="tools-section-mode-notice" role="status" style=${{ fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
-          선택한 플러그인 탭(Skills · Gate 커넥터 · Keeper OAuth · MCP 클라이언트)은 single_user 모드 전용입니다.
+          선택한 플러그인 탭(Skills · Gate 커넥터 · Keeper OAuth · MCP 클라이언트)은 호스트 운영자 세션에서만 제공됩니다.
         </div>
       `}
 

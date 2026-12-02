@@ -11,6 +11,7 @@ import {
   evaluateRouteAccess,
   isAdminLockedForSession,
   isHiddenForSession,
+  isNavHiddenForSession,
   isPathHiddenForSession,
   isSingleUserOnlyLockedForSession,
   navigate,
@@ -222,5 +223,23 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
     expect(offered(member)).toContain('route:knowledge-memory')
     expect(offered(shared)).not.toContain('route:knowledge-memory')
     expect(offered(shared)).toContain('route:knowledge-wiki')
+
+    // Host-runtime-only routes (e.g. /runtime/prompts) are omitted from navigation & palette in multi_account_signed_in
+    const promptsTab = WORKSPACE_NAV_BY_ID.runtime.subtabs.find((tab) => tab.id === 'prompts')!
+    expect(isHiddenForSession(promptsTab, member)).toBe(false)
+    expect(isNavHiddenForSession(promptsTab, member)).toBe(true)
+    expect(offered(member)).not.toContain('route:runtime-prompts')
+    const singleLocal: AuthSession = {
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'admin',
+      canTokenRead: true,
+      canTokenAdmin: true,
+      authMethods: AUTH_METHODS,
+      workspaceId: 'default',
+    }
+    expect(isNavHiddenForSession(promptsTab, singleLocal)).toBe(false)
+    expect(offered(singleLocal)).toContain('route:runtime-prompts')
   })
 })

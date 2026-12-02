@@ -34,11 +34,12 @@ import {
 } from '../../core/observer'
 import {
   KEEPER_ENTITY_TAB_LABELS,
-  KEEPER_ENTITY_TABS,
+  MULTI_ACCOUNT_KEEPER_ENTITY_TABS,
   isPathHiddenForSession,
   parseKeeperEntityTab,
   type KeeperEntityTab,
 } from '../../routes/router'
+import { tCommon } from '../../lib/copy'
 import { pushShellToast } from '../../shell/shell-state'
 import type { WorkspaceViewProps } from '../types'
 import { PersonalKeeperChatPanel } from './personal-keeper-chat'
@@ -599,7 +600,7 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                 `}
 
                 <nav class="kp-tabs" role="tablist" aria-label="Keeper 상세 탭" data-mobile-only="true">
-                  ${KEEPER_ENTITY_TABS.map((tab) => html`
+                  ${MULTI_ACCOUNT_KEEPER_ENTITY_TABS.map((tab) => html`
                     <button
                       key=${tab}
                       type="button"
@@ -652,12 +653,12 @@ export function PersonalKeepersWorkspace(props: PersonalKeepersWorkspaceProps) {
                       role="status"
                     >
                       <div class="kp-card-head">
-                        <h3>TOML Config, Secrets & OAuth Tools (싱글유저 로컬 전용)</h3>
+                        <h3>TOML Config, Secrets & OAuth Tools (${tCommon('hostRuntimeOnlyTitle')})</h3>
                       </div>
                       <p class="kp-roster-sub kp-wrap-text">
                         Keeper TOML 설정 스키마 CAS, 쓰기 전용 시크릿 환경변수(<code>/api/v1/keepers/:k/secrets</code>),
-                        OAuth 연결 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 싱글유저 로컬 세션 전용이며
-                        멀티 계정 서버에 마운트되어 있지 않습니다. 개인 모델 자격 증명은 <strong>Runtime → Quotas</strong>에서 관리하세요.
+                        OAuth 연결 도구(<code>/api/v1/keepers/oauth/attached-tools</code>)는 호스트 운영자 세션에서만 제공되며
+                        계정 서버에는 마운트되어 있지 않습니다. 개인 모델 자격 증명은 <strong>Runtime → Quotas</strong>에서 관리하세요.
                       </p>
                       <div class="kp-lifecycle-bar">
                         <button
@@ -700,28 +701,28 @@ function singleUserOnlyTabDetails(tab: 'memory' | 'portrait-candle' | 'work-sand
       return {
         title: `Memory OS · ${keeperId}`,
         description:
-          'Keeper Memory OS Facts·Journal·Internals 조회 및 복구/철회(/api/v1/keepers/:k/memory-*)는 싱글유저 로컬 세션 전용입니다. 멀티 계정 서버에서는 마운트되지 않아 요청을 전송하지 않습니다.',
+          'Keeper Memory OS Facts·Journal·Internals 조회 및 복구/철회(/api/v1/keepers/:k/memory-*)는 호스트 런타임 서버에 직접 연결된 운영자 세션에서만 제공됩니다. 계정 서버에서는 미지원 요청을 전송하지 않습니다.',
         secondary: { label: 'World Memory →', path: '/knowledge/memory' },
       }
     case 'portrait-candle':
       return {
         title: `Portrait & Candle · ${keeperId}`,
         description:
-          'Keeper 초상화 렌더링(/api/v1/keepers/:k/portrait.png)과 장신구 상점(/api/v1/keepers/:k/items)은 싱글유저 로컬 세션 전용입니다. 워크스페이스 전체 Candle 원장은 Work → Candle에서 볼 수 있습니다.',
+          'Keeper 초상화 렌더링(/api/v1/keepers/:k/portrait.png)과 장신구 상점(/api/v1/keepers/:k/items)은 호스트 운영자 세션에서만 제공됩니다. 워크스페이스 전체 Candle 원장은 Work → Candle에서 볼 수 있습니다.',
         secondary: { label: 'Work → Candle →', path: '/work/candle' },
       }
     case 'work-sandbox':
       return {
         title: `Work & Sandbox · ${keeperId}`,
         description:
-          'Keeper 운영자 노트(/operator-note), 도구 호출 통계/상세(/tool-stats, /tool-calls), 원시 트레이스, 개별 샌드박스 텔레메트리는 싱글유저 로컬 세션 전용입니다. 워크스페이스 작업은 Work → Tasks에서 확인할 수 있습니다.',
+          'Keeper 운영자 노트(/operator-note), 도구 호출 통계/상세(/tool-stats, /tool-calls), 원시 트레이스, 개별 샌드박스 텔레메트리는 호스트 운영자 세션에서만 제공됩니다. 워크스페이스 작업은 Work → Tasks에서 확인할 수 있습니다.',
         secondary: { label: 'Work → Tasks →', path: '/work/tasks' },
       }
     case 'prompt':
       return {
         title: `Prompt · ${keeperId}`,
         description:
-          'Keeper 의 턴별 프롬프트 히스토리(/prompt-captures, /prompt-capture, /prompt-diff)와 Provider 요청(/provider-input)은 싱글유저 로컬 세션 전용입니다.',
+          'Keeper 의 턴별 프롬프트 히스토리(/prompt-captures, /prompt-capture, /prompt-diff)와 Provider 요청(/provider-input)은 호스트 운영자 세션에서만 제공됩니다.',
         secondary: null,
       }
   }
@@ -749,7 +750,7 @@ function SingleUserOnlyTabNotice(props: {
       >
         <div class="kp-card-head">
           <h3>${details.title}</h3>
-          <span class="kp-pill" data-tone="info">싱글유저 로컬 전용</span>
+          <span class="kp-pill" data-tone="info">${tCommon('hostRuntimeOnlyTitle')}</span>
         </div>
         <p class="kp-roster-sub kp-wrap-text">${details.description}</p>
         <div class="kp-lifecycle-bar">

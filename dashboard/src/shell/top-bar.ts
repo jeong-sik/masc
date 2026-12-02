@@ -36,13 +36,15 @@ import {
 } from '../core/observer'
 import { TIME_WINDOWS, setTimeWindow, timeWindow } from '../core/time-window'
 import { apiMutate } from '../core/transport'
+import { tCommon } from '../lib/copy'
 import {
   KEEPER_ENTITY_TAB_LABELS,
   KEEPER_ENTITY_TABS,
+  MULTI_ACCOUNT_KEEPER_ENTITY_TABS,
   WORKSPACE_NAV_BY_ID,
   currentRoute,
   isAdminLockedForSession,
-  isHiddenForSession,
+  isNavHiddenForSession,
   isPathHiddenForSession,
   isSingleUserOnlyLockedForSession,
   navigate,
@@ -533,8 +535,11 @@ export function TopBar(): VNode {
   // L1 sub-tabs: workspace subtabs OR Keeper entity tabs when on `/keepers/:name/*`.
   // Account subtabs (Profile / PATs / Members / Invites / Allowlist) only apply when
   // signed into a multi-account session; other auth states ignore subroutes in AccountWorkspace.
+  const visibleKeeperTabs = session.kind === 'multi_account_signed_in'
+    ? MULTI_ACCOUNT_KEEPER_ENTITY_TABS
+    : KEEPER_ENTITY_TABS
   const subtabs = route.workspace === 'keepers' && route.entityId
-    ? KEEPER_ENTITY_TABS.map((tab) => ({
+    ? visibleKeeperTabs.map((tab) => ({
         id: tab,
         label: KEEPER_ENTITY_TAB_LABELS[tab],
         path: `/keepers/${encodeURIComponent(route.entityId!)}/${tab}`,
@@ -545,7 +550,7 @@ export function TopBar(): VNode {
     : route.workspace === 'account' && session.kind !== 'multi_account_signed_in'
       ? []
       : navDef.subtabs
-        .filter((tab) => !isHiddenForSession(tab, session))
+        .filter((tab) => !isNavHiddenForSession(tab, session))
         .map((tab) => {
           const adminLocked = isAdminLockedForSession(tab.access, session)
           const singleUserLocked = isSingleUserOnlyLockedForSession(tab.access, session)
@@ -564,7 +569,7 @@ export function TopBar(): VNode {
       ? formattedBadge
       : null
     const subtabLabel = tab.singleUserLocked
-      ? `${tab.label} (단일 사용자 모드 전용)`
+      ? `${tab.label} (${tCommon('hostRuntimeOnlyTitle')})`
       : tab.locked
         ? `${tab.label} (관리자 전용)`
         : subtabBadge !== null

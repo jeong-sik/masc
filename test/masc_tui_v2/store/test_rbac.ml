@@ -5076,6 +5076,39 @@ let test_ma_personal_keepers_wire_and_lifecycle () =
             | _ -> false)
           (Cmd.flatten cmds_back));
 
+  let compact, _ =
+    Update.step ~now:t1 m_k2_loaded (Msg.Resize { cols = 84; rows = 30 })
+  in
+  let fetches_conversation conversation_id cmds =
+    List.exists (function
+      | Cmd.Http_get { req = Cmd.Get_auth_keeper_conversation req; _ } ->
+          String.equal req.keeper_id "k2" && Option.equal String.equal req.conversation_id conversation_id
+      | _ -> false) (Cmd.flatten cmds)
+  in
+  Alcotest.(check int) "compact Keepers has one focusable pane" 1
+    (Model.focusable_pane_count compact);
+  let history, history_cmds =
+    Update.step ~now:t1 compact (Msg.Key_event (char_key "]"))
+  in
+  Alcotest.(check (option string)) "compact ] selects the older conversation"
+    (Some "conv-k2-old") history.personal_keepers.requested_conversation_id;
+  Alcotest.(check bool) "compact ] requests the selected conversation" true
+    (fetches_conversation (Some "conv-k2-old") history_cmds);
+  let current, current_cmds =
+    Update.step ~now:t1 history (Msg.Key_event (char_key "["))
+  in
+  Alcotest.(check (option string)) "compact [ selects the current conversation"
+    None current.personal_keepers.requested_conversation_id;
+  Alcotest.(check bool) "compact [ requests the current conversation" true
+    (fetches_conversation None current_cmds);
+  let fleet, fleet_cmds = Update.step ~now:t1 current (Msg.Key_event (char_key "F")) in
+  Alcotest.(check bool) "compact F opens Fleet" true
+    (Nav.equal_keepers_fleet_mode fleet.fleet.fleet_mode Nav.Fleet_companies);
+  Alcotest.(check bool) "compact F keeps the single-user roster behind its auth boundary" false
+    (List.exists (function
+       | Cmd.Http_get { req = Cmd.Get_keepers_roster; _ } -> true
+       | _ -> false) (Cmd.flatten fleet_cmds));
+
   (* P2-5: transient refresh error on loaded keepers and same-keeper conversation retains stale Value *)
   let m_pk_stale_k, _ =
     Update.step ~now:t1 m_k2_loaded

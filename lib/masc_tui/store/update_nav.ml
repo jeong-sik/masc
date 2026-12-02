@@ -3328,9 +3328,20 @@ let skip_all_ask_questions ~now (ask : Wire_work.ask_row) (m : Model.t) =
       (next, [ cmd ])
 
 let submit_ask_modal ~now (m : Model.t) =
-  match m.ask_modal with
+  let modal_access =
+    Option.map
+      (fun modal ->
+        let access = Rbac_policy.route_access_of_ask_modal modal in
+        (Rbac.decide m.auth_session access, modal))
+      m.ask_modal
+  in
+  match modal_access with
   | None -> (m, [])
-  | Some modal -> (
+  | Some (Rbac.Denied reason, _) ->
+      ( Model.with_toast ~now ~level:Model.Toast_warning
+          (Rbac.deny_reason_say reason) m
+      , [] )
+  | Some (Rbac.Allowed, modal) -> (
       match Model.ask_live_status m modal.ask.ask_id with
       | Model.Ask_live_closed ->
           ( Model.with_toast ~now ~level:Model.Toast_warning

@@ -415,6 +415,11 @@ let route_access_of_overlay : Nav.overlay -> Rbac.route_access = function
   | Nav.Queue_context _ -> Rbac.Workspace_read
   | Nav.Inline_action kind -> route_access_of_inline_action kind
 
+let route_access_of_ask_modal (modal : Model.ask_modal) =
+  match modal.lane_addon_declaration_id with
+  | None -> Rbac.Keeper_operator_decision
+  | Some _ -> Rbac.Admin_only
+
 let route_access_of_menu_target : Nav.menu_target -> Rbac.route_access =
   function
   | Nav.Menu_pulse | Nav.Menu_keepers | Nav.Menu_queue_context ->

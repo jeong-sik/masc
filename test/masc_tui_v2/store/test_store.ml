@@ -22601,6 +22601,43 @@ let test_keeper_lifecycle_and_addon_crud_requests () =
              true
          | _ -> false)
        (Cmd.flatten ask_cmds));
+  let local_identity : Wire_common.auth_whoami =
+    {
+      principal = { kind = Host_agent; id = "operator" };
+      role = Admin;
+      binding = { kind = Host (Host_local Local_admin); id = "operator" };
+    }
+  in
+  let host_session binding =
+    Rbac.Signed_in
+      {
+        principal = local_identity.principal;
+        role = local_identity.role;
+        binding;
+        auth_methods = Rbac.default_auth_methods;
+      }
+  in
+  let required_session =
+    host_session
+      { local_identity.binding with kind = Host (Host_required_bearer { effective_admin = true }) }
+  in
+  let revalidated, _ =
+    Update.step ~now:t1 { m_ask_sel with auth_session = required_session }
+      (Msg.Http_reply
+         { epoch = m_ask_sel.epoch; reply = Msg.Reply_auth_whoami (Ok local_identity) })
+  in
+  Alcotest.(check bool) "a local Admin recheck dismisses a Lane Add-on Ask" true
+    ( Rbac.is_allowed revalidated.auth_session Rbac.Keeper_operator_decision
+    && Option.is_none revalidated.ask_modal
+    && Option.is_none revalidated.nav.overlay );
+  let blocked, blocked_cmds =
+    Update_nav.submit_ask_modal ~now:t1
+      { m_ask_sel with auth_session = host_session local_identity.binding }
+  in
+  Alcotest.(check bool) "a stale Lane Add-on Ask cannot enter submitting after recheck" true
+    (blocked_cmds = []
+     && Option.fold ~none:false ~some:(fun (modal : Model.ask_modal) -> not modal.submitting)
+          blocked.ask_modal);
   let m_other_ask, _ =
     Update.step ~now:t1 m_ask_sub
       (Msg.Http_reply

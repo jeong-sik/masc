@@ -129,14 +129,24 @@ let auth_recheck_cooldown_s = 5.0
 
 let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     Model.t =
+  let can_answer_ask =
+    match m.ask_modal with
+    | Some modal ->
+        Rbac.is_allowed session (Rbac_policy.route_access_of_ask_modal modal)
+    | None -> Rbac_policy.can_access_overlay session Nav.Ask_answer
+  in
+  let can_access_overlay overlay =
+    if Nav.equal_overlay overlay Nav.Ask_answer then can_answer_ask
+    else Rbac_policy.can_access_overlay session overlay
+  in
   let overlay =
     match m.nav.overlay with
-    | Some ov when not (Rbac_policy.can_access_overlay session ov) -> None
+    | Some ov when not (can_access_overlay ov) -> None
     | Some _ | None -> m.nav.overlay
   in
   let return_overlay =
     match m.nav.return_overlay with
-    | Some ov when not (Rbac_policy.can_access_overlay session ov) -> None
+    | Some ov when not (can_access_overlay ov) -> None
     | Some _ | None -> m.nav.return_overlay
   in
   let inspector, inspector_return =
@@ -165,10 +175,7 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
         None
     | Some _ | None -> m.inline_modal
   in
-  let ask_modal =
-    if Rbac_policy.can_access_overlay session Nav.Ask_answer then m.ask_modal
-    else None
-  in
+  let ask_modal = if can_answer_ask then m.ask_modal else None in
   let config =
     let preferences =
       if Rbac.is_allowed session Rbac.Workspace_read then

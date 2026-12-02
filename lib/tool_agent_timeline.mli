@@ -1,8 +1,7 @@
 
 (** Tool_agent_timeline — Per-agent activity timeline + summary.
 
-    Implements the [masc_agent_timeline] MCP tool plus the
-    [/api/dashboard/agent/<name>/timeline] HTTP route.  Aggregates
+    Implements the [masc_agent_timeline] MCP tool.  Aggregates
     5 event sources for a single agent ([agent_events],
     [task_events], [message_events], [tool_call_events],
     [turn_completed_events]), filters by

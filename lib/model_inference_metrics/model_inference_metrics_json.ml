@@ -1,5 +1,5 @@
 (** Model_inference_metrics_json — JSON serialization, keeper prompt
-    feedback rendering, and the composed cost-latency endpoint payload
+    feedback rendering, and the composed cost-latency metrics payload
     for {!Model_inference_metrics}.
 
     Provider/model identities are projected to redacted public runtime
@@ -244,8 +244,7 @@ let render_keeper_prompt_feedback (agg : aggregate) =
 (* ── Provider stats JSON ────────────────────────────────── *)
 
 (* ── Cost & Latency aggregator ─────────────────────────────
-   Composes the O4 cost-latency payload consumed by the
-   /api/v1/dashboard/cost-latency endpoint.  All raw entries
+   Composes the O4 cost-latency metrics payload.  All raw entries
    are read once; per-agent stats, the provider-by-model cost
    matrix, the latency histogram, and the global p50/p95 are
    derived from that single pass. *)

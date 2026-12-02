@@ -1,4 +1,4 @@
-(** Query parameters on /api/v1/agent-activity and /api/v1/agent-timeline. *)
+(** Query parameters for agent activity APIs. *)
 
 open Alcotest
 

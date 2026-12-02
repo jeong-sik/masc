@@ -290,8 +290,8 @@ let dashboard_gate_tool_events_http_json request ~base_path : Yojson.Safe.t =
 
    The route was offloaded but uncached, so every dashboard read re-ran the
    schedule scan every time: measured 272 ms cold and 204 ms warm for a 96 KB
-   response, the second pass no cheaper than the first. Its siblings
-   (briefing/sections, tool-quality) already pair the offload with the cache;
+   response, the second pass no cheaper than the first. Its sibling
+   (tool-quality) already pairs the offload with the cache;
    this one only ever had half the pair.
 
    [live_cache_ttl_s] is the 30 s tier documented for "frequently-changing data

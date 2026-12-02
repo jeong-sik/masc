@@ -78,7 +78,7 @@ val import_draft :
 val normalize_imported_markdown :
   is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
   string ->
-  (string, [ `Empty | `Invalid_utf8 ]) result
+  (string, [ `Empty | `Invalid_utf8 | `Unrenderable of string ]) result
 (** Normalize extracted document text into valid {!Draft_block_markdown}
     without dropping content: preserves valid headings/lists/tables directly,
     clamps [####+] headings to [H3], escapes raw HTML hazards, and falls back

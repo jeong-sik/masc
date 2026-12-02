@@ -135,7 +135,7 @@ val append_entry : config -> audit_entry -> unit
 
 val audit_event_json : audit_entry -> Yojson.Safe.t
 (** Project an audit entry into the global audit ledger event shape used by
-    [/api/v1/audit] and live SSE audit events. *)
+    audit queries and live SSE audit events. *)
 
 val audit_events_response_json :
   ?actor:string ->

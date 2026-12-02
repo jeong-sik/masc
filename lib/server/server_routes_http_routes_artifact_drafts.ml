@@ -807,8 +807,18 @@ let normalize_imported_markdown ~is_keeper raw =
           | Ok (_ :: _) -> Ok stage3
           | Ok [] | Error _ ->
             (match Draft_block.code cleaned with
-             | Ok code_body -> Ok (Draft_block_markdown.render_body code_body)
-             | Error _ -> Error `Invalid_utf8)))
+             | Ok code_body ->
+               let stage4 = Draft_block_markdown.render_body code_body in
+               (match Draft_block_markdown.parse ~is_keeper stage4 with
+                | Ok (_ :: _) -> Ok stage4
+                | Ok [] ->
+                  Error (`Unrenderable "code block fallback produced no blocks")
+                | Error err ->
+                  Error
+                    (`Unrenderable
+                       (Draft_block_markdown.parse_error_to_string err)))
+             | Error err ->
+               Error (`Unrenderable (Draft_block.body_error_to_string err)))))
 
 let default_import_title ~filename ~format =
   let fallback =
@@ -977,6 +987,9 @@ let import_draft
                  | Error `Invalid_utf8 ->
                    json_error ~status:(`Code 422) ~code:"document_refused"
                      "extracted document text is not valid UTF-8"
+                 | Error (`Unrenderable msg) ->
+                   json_error ~status:(`Code 422) ~code:"document_refused"
+                     ("extracted document text cannot be represented as a markdown draft: " ^ msg)
                  | Ok normalized_md ->
                    let title =
                      match title_opt with
@@ -1023,7 +1036,27 @@ let import_draft
                                Store.open_draft ~is_keeper ~base_path ~actor
                                  ~artifact_id:art.id ~revision:pub_rev.revision ()
                              with
-                             | Error err -> Error (transfer_open_error_response err)
+                             | Error err ->
+                               let base_resp = transfer_open_error_response err in
+                               let extra =
+                                 [ "artifact_id", `String art.id
+                                 ; "revision", `Int pub_rev.revision
+                                 ; "artifact",
+                                   Published_artifact.summary_to_json ~id:art.id pub_rev
+                                 ]
+                               in
+                               let json =
+                                 match base_resp.json with
+                                 | `Assoc fields ->
+                                   let kept =
+                                     List.filter
+                                       (fun (k, _) -> not (List.mem_assoc k extra))
+                                       fields
+                                   in
+                                   `Assoc (kept @ extra)
+                                 | other -> other
+                               in
+                               Error { base_resp with json }
                              | Ok view -> Ok (art, pub_rev, view)))
                       in
                       (match created with

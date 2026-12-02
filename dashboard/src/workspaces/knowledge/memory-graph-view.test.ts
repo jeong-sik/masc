@@ -13,7 +13,7 @@ import { MemoryGraphView } from './memory-graph-view'
 
 vi.mock('pele/lazy', () => ({
   renderAsync: vi.fn(async (src: string) => ({
-    svg: `<svg xmlns="http://www.w3.org/2000/svg" data-src-len="${src.length}"><text>ok</text></svg>`,
+    svg: `<svg xmlns="http://www.w3.org/2000/svg" style="background:transparent" data-src-len="${src.length}"><text>ok</text></svg>`,
     type: 'flowchart',
   })),
 }))
@@ -113,6 +113,12 @@ describe('MemoryGraphView', () => {
     // Switch to Pele / Mermaid tab
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-mermaid"]')!.click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-mermaid-pane"] img')).not.toBeNull())
+    const img = container.querySelector<HTMLImageElement>('[data-testid="mg-mermaid-pane"] img')!
+    const svg = decodeURIComponent(img.src.slice(img.src.indexOf(',') + 1))
+    const root = new DOMParser().parseFromString(svg, 'image/svg+xml').documentElement
+    expect(root.localName).toBe('svg')
+    expect(root.getAttribute('style')).toContain('background:transparent')
+    expect(root.getAttribute('style')).toContain('--pele-fg:')
 
     // Switch to Formation Tree tab
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-tree"]')!.click()

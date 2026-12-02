@@ -85,13 +85,13 @@ export function layoutMemoryDependencies(layout: MemoryGraphLayout): MemoryGraph
     height = Math.max(height, bottom)
   }
 
-  columns.forEach((items, i) => placeColumn(items, i, PADDING, i === 0 ? '선행 기억' : ''))
+  columns.forEach((items, i) => placeColumn(items, i, PADDING, i === 0 && columns.length > 1 ? '기억 관계' : ''))
   const unlinkedTop = height > 0 ? height + ROW_GAP : PADDING
   const isolatedColumnCount = Math.max(3, Math.ceil(Math.sqrt(disconnected.length / 3)))
   const perColumn = Math.ceil(disconnected.length / isolatedColumnCount)
   for (let offset = 0; offset < disconnected.length; offset += perColumn) {
     placeColumn(disconnected.slice(offset, offset + perColumn), offset / perColumn, unlinkedTop,
-      offset === 0 ? '연결이 기록되지 않은 기억' : '')
+      offset === 0 ? '표시할 연결이 없는 기억' : '')
   }
 
   const nodeById = new Map(nodes.map((node) => [node.id, node]))

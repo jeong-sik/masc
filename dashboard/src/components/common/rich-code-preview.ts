@@ -154,11 +154,15 @@ export function resolvePeleThemeVars(host: HTMLElement | null): Record<string, s
   return vars
 }
 
-function injectPeleThemeIntoSvg(svg: string, vars: Record<string, string>): string {
+export function injectPeleThemeIntoSvg(svg: string, vars: Record<string, string>): string | null {
+  const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+  const root = doc.documentElement
+  if (root.localName !== 'svg' || root.namespaceURI !== 'http://www.w3.org/2000/svg') return null
   const styleDecl = Object.entries(vars)
     .map(([k, v]) => `${k}:${v}`)
     .join(';')
-  return svg.replace('<svg', `<svg style="${styleDecl}"`)
+  root.setAttribute('style', [root.getAttribute('style'), styleDecl].filter(Boolean).join(';'))
+  return new XMLSerializer().serializeToString(root)
 }
 
 function triggerSvgDownload(svgText: string, filename: string): void {
@@ -210,13 +214,11 @@ function PeleDiagramView({
         if (!active) return
         const res = await pele.renderAsync(source)
         if (!active) return
-        const rawSvg = res?.svg?.trim() ?? ''
-        if (!rawSvg.startsWith('<svg')) {
+        const styledSvg = injectPeleThemeIntoSvg(res?.svg ?? '', resolvePeleThemeVars(hostRef.current))
+        if (!styledSvg) {
           setRenderError('다이어그램 SVG를 생성하지 못했습니다.')
           return
         }
-        const themeVars = resolvePeleThemeVars(hostRef.current)
-        const styledSvg = injectPeleThemeIntoSvg(rawSvg, themeVars)
         setSvgMarkup(styledSvg)
         setDiagramType(res.type ?? lang ?? 'diagram')
         setRenderError(null)

@@ -408,13 +408,18 @@ let apply_dataset_invalidation (m : Model.t) ds =
       ({ m with work }, cmds)
   | Wire_observer.Dataset_scheduled_automation ->
       let work =
-        { m.work with schedules = Observed.invalidate m.work.schedules }
+        Work_store.invalidate_schedule_observations
+          { m.work with schedules = Observed.invalidate m.work.schedules }
       in
+      let next = { m with work } in
       let cmds =
-        if reads_schedules m then [ get_cmd e (Cmd.Get_schedules { cursor = None }) ]
+        if Nav.equal_workspace m.nav.workspace Nav.Work
+           && Nav.equal_work_tab work.active_tab Nav.Work_schedules
+        then View_fetches.fetches_for_current_view next
+        else if reads_schedules m then [ get_cmd e (Cmd.Get_schedules { cursor = None }) ]
         else []
       in
-      ({ m with work }, cmds)
+      (next, cmds)
   | Wire_observer.Dataset_wiki ->
       let knowledge =
         {
@@ -1262,6 +1267,15 @@ let apply_observer_event (m : Model.t) = function
         | Nav.Pulse | Nav.Work | Nav.Knowledge | Nav.Keepers | Nav.Infra -> []
       in
       ({ m with runtime }, cmds)
+  | Wire_observer.Keeper_event_queue_changed _ ->
+      (* A retained run can belong to a Keeper that is no longer the
+         schedule's target. Keep the observation stale even off-screen. *)
+      let work = Work_store.invalidate_schedule_observations m.work in
+      let next = { m with work } in
+      if Nav.equal_workspace m.nav.workspace Nav.Work
+         && Nav.equal_work_tab work.active_tab Nav.Work_schedules
+      then (next, View_fetches.fetches_for_current_view next)
+      else (next, [])
   | Wire_observer.Schedule_store_changed ->
       apply_dataset_invalidation m Wire_observer.Dataset_scheduled_automation
   | Wire_observer.Pending_confirms_changed

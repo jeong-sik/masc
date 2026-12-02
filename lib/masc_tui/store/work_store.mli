@@ -86,6 +86,11 @@ type t = {
   verification_tlc_results : Wire_work.verification_tlc_results Observed.t;
   verification_dive_tab : verification_dive_tab;
   schedules : (Wire_work.schedule_row list * string option) Observed.t;
+  schedule_query : Wire_work.schedule_page_query;
+  schedule_previous : string option list;
+  schedule_page : Wire_work.schedule_page Observed.t;
+  schedule_history_generation : int;
+  schedule_history : (Wire_work.schedule_history_query * Wire_work.schedule_row * Wire_work.schedule_history Observed.t) option;
   asks : Wire_work.ask_row list Observed.t;
   tool_approvals : Wire_work.held_tool_approval list Observed.t;
   gate_pending : Wire_work.gate_pending list Observed.t;
@@ -202,6 +207,15 @@ val verification_read_notices : t -> Say.t list
 val verification_notice_rows : max_rows:int -> t -> int
 val filtered_verifications : t -> Wire_work.verification_request list
 val schedules_list : t -> Wire_work.schedule_row list
+val schedule_rows : t -> Wire_work.schedule_row list
+val update_schedule_scope : active_only:bool -> keeper:string option -> t -> t
+val step_schedule_page : [ `Next | `Previous ] -> t -> t option
+val start_schedule_history :
+  read:(Wire_work.schedule_history_query -> Observed.read) ->
+  Wire_work.schedule_row -> t -> t
+val schedule_history_for :
+  Wire_work.schedule_row -> t -> Wire_work.schedule_history Observed.t option
+val invalidate_schedule_observations : t -> t
 val filtered_schedules : t -> Wire_work.schedule_row list
 val filtered_candle_balances : t -> Wire_work.candle_balance_row list
 val pulse_active_goals : t -> Wire_work.goal list
@@ -222,6 +236,7 @@ val selected_goal : t -> Wire_work.goal option
 val selected_task : t -> Wire_work.task option
 val selected_verification : t -> Wire_work.verification_request option
 val selected_schedule : t -> Wire_work.schedule_row option
+val schedule_detail_row : history:bool -> t -> Wire_work.schedule_row option
 val selected_open_ask : t -> Wire_work.ask_row option
 
 val move_selection :

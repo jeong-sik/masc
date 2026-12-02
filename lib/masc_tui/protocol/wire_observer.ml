@@ -138,6 +138,7 @@ type event =
       at_unix : float;
     }
   | Keeper_chat_queue_changed of string
+  | Keeper_event_queue_changed of string
   | Keeper_waiting_inventory_changed of { keeper : string; queue_kind : string }
   | Keeper_chat_stream_frame of {
       keeper : string;
@@ -336,6 +337,9 @@ let decode_typed_event type_name json =
         else
           let* keeper = optional_nonblank_string json "keeper" in
           Ok (Dataset_changed (dataset_of_wire ~keeper dataset_name))
+    | "keeper_event_queue_changed" ->
+        let* keeper = required_nonblank_string json "keeper" in
+        Ok (Keeper_event_queue_changed keeper)
     | "keeper_heartbeat" ->
         let* keeper = required_nonblank_string json "name" in
         let* at_unix = required_finite_float json "ts_unix" in

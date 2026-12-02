@@ -1001,26 +1001,6 @@ export interface TaskHistoryPageData {
   readonly next_cursor: string | null
 }
 
-export interface ScheduleRow {
-  readonly scheduleId: string
-  readonly scheduleInstanceId: string
-  readonly status: string
-  readonly source: string
-  readonly dueAt: string | null
-  readonly nextDueAt: string | null
-  readonly recurrenceKind: string
-  readonly recurrenceSummary: string
-  readonly keeperName: string | null
-  readonly summary: string | null
-  readonly message: string | null
-  readonly lastWakeStatus: string | null
-  readonly lastWakeError: string | null
-}
-
-export type ScheduleProjection =
-  | { readonly state: 'available'; readonly rows: readonly ScheduleRow[]; readonly totalCount: number; readonly truncated: boolean }
-  | { readonly state: 'unavailable'; readonly reason: string }
-
 // ── 3. Unified HITL Inbox Types ───────────────────────────────────────────
 
 export interface ToolApprovalWait {

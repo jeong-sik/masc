@@ -3,11 +3,14 @@
 import { html } from 'htm/preact'
 import { render } from 'preact'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { layoutMemoryDependencies } from './memory-dependency-layout'
 import {
   buildKeeperCategoryGraphLayout,
   buildKeeperMergePipelineLayout,
+  buildWorldSynthesisGraphLayout,
   type KeeperGraphEvent,
   type KeeperGraphFact,
+  type WorldMemoryEdge,
 } from './memory-graph-model'
 import { MemoryGraphView } from './memory-graph-view'
 
@@ -174,6 +177,57 @@ describe('MemoryGraphView', () => {
       container,
     )
     await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain('sha256:2222bbbb'))
+  })
+
+  it('keeps a selected memory centered when filtering moves it within unchanged graph bounds', async () => {
+    const rootId = 'wf-root'
+    const conflictIds = Array.from({ length: 20 }, (_, index) => `wf-conflict-${index}`)
+    const successorIds = Array.from({ length: 30 }, (_, index) => `wf-successor-${index}`)
+    const claimIds = [rootId, ...successorIds]
+    const edge = (fromFactId: string, toFactId: string, kind: WorldMemoryEdge['kind']): WorldMemoryEdge => ({
+      fromFactId, toFactId, kind, reason: '', createdAt: null, createdSeq: null, actor: null,
+    })
+    const input = {
+      claims: [...conflictIds, ...claimIds].map((claimId) => ({
+        claimId, claim: claimId === rootId ? 'Shared foundation' : claimId, category: 'fact',
+        supportingKeepers: ['atlas'], stage: 'canonical', supportCount: 1, hasSourceBound: false,
+        scope: 'workspace', facets: [], revision: 1,
+      })),
+      edges: [
+        ...conflictIds.slice(1).map((id, index) => edge(conflictIds[index]!, id, 'contradicts')),
+        ...successorIds.map((id) => edge(id, rootId, 'refines')),
+      ],
+      activeConflicts: [],
+    }
+    const initialLayout = buildWorldSynthesisGraphLayout(input)
+    const filteredLayout = buildWorldSynthesisGraphLayout({ ...input, claimIds: new Set(claimIds) })
+    const before = layoutMemoryDependencies(initialLayout)
+    const after = layoutMemoryDependencies(filteredLayout)
+    expect([after.width, after.height]).toEqual([before.width, before.height])
+    const beforeRoot = before.nodes.find((node) => node.rawId === rootId)!
+    const afterRoot = after.nodes.find((node) => node.rawId === rootId)!
+    expect(afterRoot.y).toBeLessThan(beforeRoot.y)
+
+    const focusRequest = { rawId: rootId, seq: 1 }
+    const selectedNode = () => container.querySelector<SVGGElement>('[data-testid="mg-node"][aria-pressed="true"]')
+    const screenY = (graphY: number) => {
+      const transform = selectedNode()?.parentElement?.getAttribute('transform') ?? ''
+      const camera = /^translate\([^,]+, ([^)]+)\) scale\(([^)]+)\)$/.exec(transform)
+      return Number(camera?.[1]) + graphY * Number(camera?.[2])
+    }
+    render(html`<${MemoryGraphView} primaryLayout=${initialLayout} focusRequest=${focusRequest} />`, container)
+    const viewBox = container.querySelector('[data-testid="mg-svg-canvas"]')?.getAttribute('viewBox')
+    const viewportCenterY = Number(viewBox?.split(' ').at(-1)) / 2
+    await vi.waitFor(() => {
+      expect(selectedNode()?.getAttribute('aria-label')).toContain('Shared foundation')
+      expect(screenY(beforeRoot.y + beforeRoot.h / 2)).toBeCloseTo(viewportCenterY)
+    })
+
+    render(html`<${MemoryGraphView} primaryLayout=${filteredLayout} focusRequest=${focusRequest} />`, container)
+    await vi.waitFor(() => {
+      expect(selectedNode()?.getAttribute('aria-label')).toContain('Shared foundation')
+      expect(screenY(afterRoot.y + afterRoot.h / 2)).toBeCloseTo(viewportCenterY)
+    })
   })
 
   it('shows the brush filter banner ONLY when the active graph source is filtered and hides retract button on consumed facts', async () => {

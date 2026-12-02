@@ -805,3 +805,35 @@
     transition: none;
   }
 }
+.mg-world-scope {
+  display: grid;
+  gap: var(--space-2, 8px);
+  margin-block: var(--space-3, 12px);
+}
+
+.mg-world-scope-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--space-2, 8px);
+  max-block-size: 12rem;
+  overflow: auto;
+  padding: 2px;
+}
+
+.mg-world-scope-options > button {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.mg-world-scope-count {
+  margin: 0;
+}
+
+.mg-node[data-scope-match='direct']:not(.is-selected) .mg-node-rect {
+  stroke: var(--info-fg);
+}
+
+.mg-node[data-scope-match='context']:not(.is-selected) {
+  opacity: 0.72;
+}

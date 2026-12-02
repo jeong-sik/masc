@@ -498,11 +498,50 @@ let test_transient_network_failure_advances_crash_streak () =
             (KSM.phase_to_string phase)
         | None -> Alcotest.fail "expected registered keeper phase"))
 
+let default_runtime_toml =
+  {|
+[runtime]
+default = "test_provider.test_model"
+
+[providers.test_provider]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+
+[models.test_model]
+api-name = "test-model"
+max-context = 8192
+tools-support = true
+streaming = true
+
+[test_provider.test_model]
+is-default = true
+max-concurrent = 1
+|}
+;;
+
+(* A failed turn asks the Keeper's runtime route which assignment it ran on,
+   as production does after startup initialized the default runtime. *)
+let with_default_runtime f =
+  let path = Filename.temp_file "observation_boundaries_runtime_" ".toml" in
+  Out_channel.with_open_text path (fun oc -> output_string oc default_runtime_toml);
+  let saved = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime.For_testing.restore saved;
+      Sys.remove path)
+    (fun () ->
+      match Runtime.init_default ~config_path:path with
+      | Ok () -> f ()
+      | Error detail -> Alcotest.failf "Runtime.init_default failed: %s" detail)
+;;
+
 (* The chat lane records its failed turn on the same streak the autonomous lane
    advances. Before, its failure branch recorded nothing, so a chat failure
    could clear a failure observation but never make one. *)
 let test_failed_chat_turn_counts_one_turn_failure () =
   with_temp_dir "chat-turn-failure" @@ fun base_path ->
+  with_default_runtime @@ fun () ->
   let config = Workspace.default_config base_path in
   let meta = make_meta "chat-turn-failure" in
   Fun.protect

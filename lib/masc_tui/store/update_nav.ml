@@ -9577,7 +9577,7 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
         (Printf.sprintf "OAuth Login Pending (%s · attempt=%s)"
            ex.provider_label ex.attempt_id);
       push_all (wrap_lines ~width:w ("  URL: " ^ ex.authorize_url));
-      push "  Press [y] to copy URL · [L] to poll attempt status"
+      push "  Press [y] to copy URL · [L] to check attempt status"
   | Some (Wire_keeper_context.Oauth_login_direct d) ->
       push
         (Printf.sprintf "  OAuth direct (%s): %d tools · %s" d.provider_label

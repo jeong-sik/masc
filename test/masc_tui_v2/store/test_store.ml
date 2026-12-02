@@ -23278,9 +23278,12 @@ let test_oauth_auto_open_input_and_event_reads () =
       Alcotest.(check bool) ("settled terminal kind: " ^ kind) true
         (Keeper_context_store.is_oauth_attempt_settled kind))
     [ "unavailable"; "superseded"; "credential_publication_incomplete" ];
-  (* A failed read is retried after a short wait; five in a row stop the timed
-     retries but keep the login readable. *)
-  let outage = Error (Msg.Http_error { status = 502; body = "bad gateway"; api_error = None }) in
+  (* A failed read is retried after a short wait; five in a row stop the
+     retries but keep the login and its window's end. *)
+  let outage_error = Msg.Http_error { status = 502; body = "bad gateway"; api_error = None } in
+  let outage = Error outage_error in
+  let toast_en (m : Model.t) =
+    Option.map (fun (toast : Model.toast) -> Say.resolve Say.Lang_en toast.message) m.toast in
   let m_retry, _ = attempt_reply ~at:t1 m_oauth outage in
   Alcotest.(check (option int64)) "a failed read sets a retry"
     (Some (Clock.Mono.to_ns (Clock.Mono.after_s t1 2.0)))
@@ -23291,8 +23294,22 @@ let test_oauth_auto_open_input_and_event_reads () =
     (Some (Clock.Mono.to_ns (Clock.Mono.after_s t1 2.0)))
     (Keeper_context_store.next_oauth_read_deadline_ns m_4xx.keeper_context);
   let m_5xx = fail_n 1 m_4xx in
-  Alcotest.(check (option int64)) "five failed reads in a row stop the timed retries" None
+  Alcotest.(check (option int64)) "five failed reads stop the retries, not the window's end"
+    (Some (Clock.Mono.to_ns (Clock.Mono.after_s t0 600.0)))
     (Keeper_context_store.next_oauth_read_deadline_ns m_5xx.keeper_context);
+  Alcotest.(check (option string)) "the fifth failure says the retries stopped"
+    (Some "Stopped retrying the OAuth status; it is read on the next announcement or when the consent window ends, or press [L]")
+    (toast_en m_5xx);
+  let m_6xx = fail_n 1 m_5xx in
+  Alcotest.(check (option string)) "a later failure shows its own error"
+    (Some (Say.resolve Say.Lang_en (Msg.http_error_summary outage_error)))
+    (toast_en m_6xx);
+  let at_window_end = Clock.Mono.after_s t0 600.0 in
+  let _, window_end_cmds =
+    Update.step ~now:at_window_end m_6xx (Msg.Tick { wall_unix = 700.0 })
+  in
+  Alcotest.(check int) "the window's end still reads a login whose retries stopped" 1
+    (reads window_end_cmds);
   let _, after_5xx_cmds =
     Update.step ~now:t1 m_5xx
       (delivery (Wire_observer.Dataset_keeper_oauth_attempts (Some "keeper-a")))

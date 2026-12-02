@@ -147,9 +147,11 @@ type keeper_state = {
   oauth_auth_denied : bool;
   oauth_pending_login : Wire_keeper_context.oauth_login_result option;
   oauth_attempt_status : Wire_keeper_context.oauth_attempt_status option;
-  oauth_read_deadline_ns : int64 option;
-      (** When to read a pending login without an announcement: the end of
-          the consent window, or a retry after a failed read. *)
+  oauth_window_end_ns : int64 option;
+      (** The end of the consent window the server named. The server does not
+          announce it, so a pending login is read then. *)
+  oauth_retry_at_ns : int64 option;
+      (** A retry after a failed read. *)
   oauth_status_read_errors : int;
   github_identity : Wire_keeper_context.github_identity_observation Observed.t;
   github_auth_denied : bool;
@@ -608,20 +610,17 @@ val set_oauth_pending_login :
 val set_oauth_attempt_status :
   keeper:string -> Wire_keeper_context.oauth_attempt_status option -> t -> t
 val is_oauth_attempt_settled : string -> bool
-val arm_oauth_read : now:Clock.Mono.t -> keeper:string -> after_s:float -> t -> t
-(** Read the Keeper's pending login [after_s] seconds from [now] unless an
-    announcement reads it first. The server does not announce the end of the
-    consent window, so its [expires_in] is waited out here. *)
-
-val clear_oauth_read_deadline : keeper:string -> t -> t
-(** Drop the Keeper's next timed read. The pending login stays, so an
-    announcement, a lossy reconnect or [L] still reads it. *)
+val arm_oauth_window_end : now:Clock.Mono.t -> keeper:string -> after_s:float -> t -> t
+(** The consent window ends [after_s] seconds from [now]; the pending login is
+    read then unless an announcement reads it first. *)
 
 val record_oauth_read_error : now:Clock.Mono.t -> keeper:string -> t -> t
-(** Count a failed read and read again after a short wait. *)
+(** Count a failed read and retry after a short wait. The fifth failure in a
+    row sets no retry; the window's end and the pending login stay, so the
+    window's end, an announcement, a lossy reconnect or [L] still reads it. *)
 
 val oauth_reads_exhausted : keeper_state -> bool
-(** Five reads in a row have failed; timed retries stop. A successful read
+(** Five reads in a row have failed, so no retry is set. A successful read
     resets the count. *)
 
 val pending_oauth_reads : ?keeper:string -> t -> (string * string * string) list
@@ -630,12 +629,12 @@ val pending_oauth_reads : ?keeper:string -> t -> (string * string * string) list
 
 val take_due_oauth_reads :
   now:Clock.Mono.t -> t -> t * (string * string * string) list
-(** The pending logins whose read deadline has passed, with those deadlines
+(** The pending logins whose window end or retry has passed, with what passed
     cleared. *)
 
 val next_oauth_read_deadline_ns : t -> int64 option
-(** The earliest read deadline of a pending login, or [None]. No deadline
-    means no wakeup. *)
+(** The earliest window end or retry of a pending login, or [None]. No
+    deadline means no wakeup. *)
 
 val apply_github_identity :
   observed_at:Clock.Mono.t ->

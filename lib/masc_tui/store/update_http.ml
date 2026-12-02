@@ -8808,7 +8808,8 @@ let apply_http_reply ~now (m : Model.t) reply =
                 else
                   match status.expires_in with
                   | Some after_s ->
-                      Keeper_context_store.arm_oauth_read ~now ~keeper ~after_s keeper_context
+                      Keeper_context_store.arm_oauth_window_end ~now ~keeper ~after_s
+                        keeper_context
                   | None -> keeper_context
               in
               let next = { m with keeper_context } in
@@ -8842,26 +8843,23 @@ let apply_http_reply ~now (m : Model.t) reply =
               , [] )
           | Error ((Msg.Http_error _ | Msg.Transport _ | Msg.Workspace_mismatch _
                   | Msg.Decode_error _) as err) ->
+              (* A refused or unknown attempt ends the login. A retryable
+                 failure is retried until five in a row; the login stays
+                 pending either way. *)
               let retry = Msg.http_error_retryable err in
               let keeper_context =
                 if retry then Keeper_context_store.record_oauth_read_error ~now ~keeper m.keeper_context
-                else m.keeper_context
+                else stop m.keeper_context
               in
-              (* A refused or unknown attempt ends the login. Retryable failures
-                 stop retrying on a timer after five in a row, but the login
-                 stays pending: the server still announces its changes, and
-                 [L] reads it on demand. *)
               let exhausted =
                 retry
                 && Keeper_context_store.oauth_reads_exhausted
                      (Keeper_context_store.get_keeper ~keeper keeper_context)
               in
-              let keeper_context =
-                if not retry then stop keeper_context
-                else if exhausted then
-                  Keeper_context_store.clear_oauth_read_deadline ~keeper keeper_context
-                else keeper_context
-              in
+              (* Retries two to four stay quiet; the first failure and the one
+                 that stops the retries say so, and a failure after that shows
+                 its own error. *)
+              let stopped_now = exhausted && not (Keeper_context_store.oauth_reads_exhausted ks) in
               if retry && (not exhausted) && ks.oauth_status_read_errors > 0 then
                 ({ m with keeper_context }, [])
               else
@@ -8869,10 +8867,10 @@ let apply_http_reply ~now (m : Model.t) reply =
                   ~source:Health.Source_client_http ~ko:"OAuth 로그인 상태 확인"
                   ~en:"OAuth attempt status" err in
                 let toast =
-                  if exhausted then
+                  if stopped_now then
                     Say.make
-                      ~ko:"OAuth 상태 자동 재시도를 멈췄어요. 바뀌면 다시 읽고, [L]로 바로 확인해요"
-                      ~en:"Stopped retrying the OAuth status; it is read when it changes, or press [L]"
+                      ~ko:"OAuth 상태 재시도를 멈췄어요. 서버가 알리거나 동의 창이 끝나면 다시 읽고, [L]로 바로 확인해요"
+                      ~en:"Stopped retrying the OAuth status; it is read on the next announcement or when the consent window ends, or press [L]"
                   else Msg.http_error_summary err
                 in
                 (Model.with_toast ~now ~level:Model.Toast_warning toast next, cmds))
@@ -8913,7 +8911,7 @@ let apply_http_reply ~now (m : Model.t) reply =
       let keeper_context =
         match res with
         | Wire_keeper_context.Oauth_login_exchange { expires_in = Some after_s; _ } ->
-            Keeper_context_store.arm_oauth_read ~now ~keeper ~after_s keeper_context
+            Keeper_context_store.arm_oauth_window_end ~now ~keeper ~after_s keeper_context
         | Wire_keeper_context.Oauth_login_exchange { expires_in = None; _ }
         | Wire_keeper_context.Oauth_login_direct _ -> keeper_context
       in

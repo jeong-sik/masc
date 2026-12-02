@@ -12,7 +12,7 @@
 
 import { html } from 'htm/preact'
 import type { ComponentType, RefObject } from 'preact'
-import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import './document-page-viewer.css'
 import type { DraftImportResult } from '../../api/artifact-drafts'
 import {
@@ -39,6 +39,7 @@ import { DocumentAttachmentCopyButtons, documentAttachmentMeta } from '../../com
 import {
   authSession,
   canUseSingleUserTokenAdmin,
+  isEpochCurrent,
   isReadingSharedSource,
   isSingleUserMember,
   sessionEpoch,
@@ -364,6 +365,7 @@ export function DocumentPreviewCard({
   hwpStudioUrl,
   fetchImpl,
 }: DocumentPreviewCardProps) {
+  const importAttachmentId = attachment.attachment_id || attachment.id
   const session = authSession.value
   const sharedReadOnly = isReadingSharedSource(session)
   const canImportToDraft = canUseSingleUserTokenAdmin(session) && !sharedReadOnly
@@ -388,6 +390,7 @@ export function DocumentPreviewCard({
   const [HwpModalComp, setHwpModalComp] = useState<ComponentType<HwpEditorModalProps> | null>(null)
   const [epoch, setEpoch] = useState(() => sessionEpoch.peek())
   const mountedRef = useRef(true)
+  const draftImportRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     mountedRef.current = true
@@ -396,7 +399,24 @@ export function DocumentPreviewCard({
     }
   }, [])
 
-  useEffect(() => sessionEpoch.subscribe((next) => setEpoch(next)), [])
+  // Retire the previous attachment's import as soon as the card is replaced.
+  useLayoutEffect(() => {
+    const retireImport = () => {
+      const activeImport = draftImportRef.current
+      draftImportRef.current = null
+      activeImport?.abort()
+    }
+    const unsubscribe = sessionEpoch.subscribe((next) => {
+      retireImport()
+      setEpoch(next)
+      setImportingDraft(false)
+      setImportNotice(null)
+    })
+    return () => {
+      unsubscribe()
+      retireImport()
+    }
+  }, [importAttachmentId])
 
   useEffect(() => {
     if (!isHwpEditable && hwpEditorOpen) {
@@ -474,22 +494,30 @@ export function DocumentPreviewCard({
   }, [attachment, fetchImpl])
 
   const handleImportToDraft = useCallback(async () => {
-    const curSession = authSession.peek()
-    if (!canUseSingleUserTokenAdmin(curSession) || isReadingSharedSource(curSession) || importingDraft) {
-      return
+    const canImport = () => {
+      const currentSession = authSession.peek()
+      return isEpochCurrent(epoch)
+        && canUseSingleUserTokenAdmin(currentSession)
+        && !isReadingSharedSource(currentSession)
     }
+    if (draftImportRef.current !== null || !canImport()) return
+
+    const controller = new AbortController()
+    draftImportRef.current = controller
+    const ownsImport = () => draftImportRef.current === controller && canImport()
     setImportingDraft(true)
     setImportNotice(null)
     try {
       const { importDocumentToArtifactDraft } = await import('../../api/artifact-drafts')
+      if (!ownsImport()) return
       const res = await importDocumentToArtifactDraft(
         {
-          attachment_id: attachment.attachment_id || attachment.id,
+          attachment_id: importAttachmentId,
           title: defaultImportTitleForAttachment(attachment),
         },
-        { fetchImpl },
+        { fetchImpl, signal: controller.signal },
       )
-      if (!mountedRef.current) return
+      if (!ownsImport()) return
       if (!res.ok) {
         setImportNotice({ kind: 'error', message: res.error.message })
         pushShellToast(res.error.message, 'error')
@@ -523,14 +551,17 @@ export function DocumentPreviewCard({
           break
       }
     } catch (err) {
-      if (!mountedRef.current) return
+      if (!ownsImport()) return
       const message = err instanceof Error && err.message ? err.message : '초안 가져오기에 실패했습니다.'
       setImportNotice({ kind: 'error', message })
       pushShellToast(message, 'error')
     } finally {
-      if (mountedRef.current) setImportingDraft(false)
+      if (draftImportRef.current === controller) {
+        draftImportRef.current = null
+        if (isEpochCurrent(epoch)) setImportingDraft(false)
+      }
     }
-  }, [attachment, fetchImpl, importingDraft, onImportedDraft])
+  }, [attachment, epoch, fetchImpl, importAttachmentId, onImportedDraft])
 
   const handleOpenHwpEditor = useCallback(() => {
     const curSession = authSession.peek()

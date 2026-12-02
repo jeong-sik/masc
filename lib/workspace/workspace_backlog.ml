@@ -316,6 +316,16 @@ let install_committed_observer observer = Atomic.set committed_observer observer
 let announce_committed (config : Workspace_utils_backend_setup.config) =
   (Atomic.get committed_observer) ~base_path:config.base_path
 
+let encode_backlog backlog =
+  let json = backlog_to_yojson backlog in
+  match encode_json_compact_with_value json with
+  | Ok (encoded, _) -> encoded
+  | Error _nonfinite_float ->
+    (* An unreadable handoff retains its original Yojson value, including
+       NaN and infinities from older files. The original writer and the
+       backlog reader support these spellings; the compact writer does not. *)
+    encode_json_pretty json
+
 let write_backlog_result ?after_commit config backlog =
   if backlog.version = max_int then
     Error
@@ -331,9 +341,8 @@ let write_backlog_result ?after_commit config backlog =
      when the job was queued. *)
   let encoded =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      encode_json_pretty
-        (backlog_to_yojson
-           { backlog with version = committed_revision; last_updated = now_iso () }))
+      encode_backlog
+        { backlog with version = committed_revision; last_updated = now_iso () })
   in
   (* The recovery copy is written inside the same fence as the primary. A
      recovery write made after the fence is released could land after a
@@ -457,7 +466,7 @@ let repair_backlog_copies_result config backlog =
   let recovery_path = backlog_recovery_path config in
   let encoded =
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
-      encode_json_pretty (backlog_to_yojson backlog))
+      encode_backlog backlog)
   in
   let write path = match write_encoded_json_commit_result config path encoded with
     | Error message -> Error message

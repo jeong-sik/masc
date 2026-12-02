@@ -109,7 +109,10 @@ val write_backlog_result :
     [last_updated] becomes the commit time. A [max_int] input revision is
     rejected before either primary or recovery is written. Failures after a
     primary commit are returned in the corresponding [Ok] fields and logged
-    explicitly. The pure JSON projection and encoding use the shared CPU pool
+    explicitly. Both copies share one UTF-8-repaired encoding. Ordinary
+    snapshots use compact JSON. Retained Yojson values containing NaN or
+    infinity use the original writer so their values survive a rewrite.
+    The pure JSON projection and encoding use the shared CPU pool
     when available; storage, mutation observers and [after_commit] remain on
     the caller. [last_updated] is stamped inside that job, after any wait for
     a worker. The primary write and the recovery copy write run as the

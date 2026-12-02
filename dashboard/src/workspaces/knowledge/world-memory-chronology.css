@@ -280,6 +280,10 @@
 
 .wc-entry .wc-entry-id { font-family: var(--font-mono); font-size: 0.74rem; }
 
+.wc-entry-before { margin-block-start: 0.42rem; }
+.wc-entry-before summary { width: fit-content; color: var(--info-fg); cursor: pointer; font-size: 0.79rem; }
+.wc-entry-before summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
 .wc-link {
   display: inline-flex;
   gap: 0.28rem;

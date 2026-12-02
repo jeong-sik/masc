@@ -17,7 +17,7 @@ function change(
 ): WorldMemoryChronicleEvent {
   return {
     key, kind: 'updated', timestampSec, authorKeeper, currentClaimId,
-    claimLabel: title, summary: null, seq: null, factId: null, category: null,
+    claimLabel: title, previousClaimText: null, summary: null, seq: null, factId: null, category: null,
   }
 }
 

@@ -1,5 +1,7 @@
-(** The standalone worker's SDK stdio path, using an empty synthetic machine.
-    No MASC server, Docker daemon, BIOS image or copyrighted media is needed. *)
+(** The standalone worker's SDK stdio path, on synthetic machines: an empty
+    one, and an original guest that changes its screen on a key press, booted
+    from a synthetic ROM. No MASC server, Docker daemon, real BIOS image or
+    copyrighted media is needed. *)
 open Alcotest
 module Client = Mcp_protocol_eio.Client
 module S = Mcp_protocol.Mcp_types
@@ -59,7 +61,8 @@ let call_as_fixture client name arguments =
 let frame_bytes result =
   Yojson.Safe.Util.(data result |> member "rgb_base64" |> to_string |> Base64.decode_exn)
 
-(* The spectator draws these bytes, so they are the machine's own screen. *)
+(* A Keeper that steps with include_frame reads these bytes as the screen,
+   so they must be the machine's own. *)
 let check_frame_bytes label result =
   match Msx_lane.frame () with
   | Some (frame : Msx_lane.frame) ->
@@ -276,8 +279,8 @@ let write_toggle_guest base_path =
   Out_channel.with_open_bin cart_path (fun channel -> output_bytes channel cart);
   roms_dir, cart_path
 
-(* The spectator steps with include_frame on every tick. When the guest
-   changes its screen, the next tick carries the new bytes. *)
+(* A Keeper steps with include_frame to see the screen. When the guest
+   changes its screen, the next step carries the new bytes. *)
 let test_frame_pixels_follow_the_guest () =
   let base_path = Filename.temp_dir "msx-addon-worker-pixels-" "" in
   Msx_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));

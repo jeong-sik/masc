@@ -195,8 +195,20 @@ let schedule_keeper_receipt_identity (wake : Schedule_domain.wake_record option)
           Some (keeper_name, stimulus_id)))
 ;;
 
-let schedule_evidence_snapshot ?(additional_reaction_wakes = []) ~config wakes =
-  let collect_stimulus_ids initial wakes =
+let schedule_reaction_owner disposition_by_occurrence ~keeper_name ~stimulus_id =
+  match Occurrence_map.find_opt (keeper_name, stimulus_id) disposition_by_occurrence with
+  | Some
+      (Ok
+        ( Server_schedule_consumers.Pending_at (owner, _)
+        | Server_schedule_consumers.Transfer_projecting_at (owner, _, _)
+        | Server_schedule_consumers.Terminal_completed_at (owner, _, _)
+        | Server_schedule_consumers.Terminal_cancelled_at (owner, _, _, _) )) ->
+    owner
+  | None | Some (Error _ | Ok (Server_schedule_consumers.Absent_at _)) -> keeper_name
+;;
+
+let schedule_evidence_snapshot ~config wakes =
+  let requested_stimulus_ids =
     List.fold_left
       (fun acc wake ->
          match schedule_keeper_receipt_identity wake with
@@ -213,9 +225,8 @@ let schedule_evidence_snapshot ?(additional_reaction_wakes = []) ~config wakes =
              | Some stimulus_id -> String_set.add stimulus_id existing
            in
            String_map.add keeper_name requested acc)
-      initial wakes
+      String_map.empty wakes
   in
-  let requested_stimulus_ids = collect_stimulus_ids String_map.empty wakes in
   let queue_by_keeper = ref String_map.empty in
   (* Resolve queue authority before ledger projection. Every callback reads
      fresh bytes, so an owner enters the resolver cache at the same instant as
@@ -249,6 +260,17 @@ let schedule_evidence_snapshot ?(additional_reaction_wakes = []) ~config wakes =
       if not (String_map.mem keeper_name !queue_by_keeper) then
         ignore (read_state ~base_path:config.Workspace_utils.base_path keeper_name))
     requested_stimulus_ids;
+  (* Transfers preserve the occurrence ID. Read the ledger of the durable
+     owner, including any transfers of the retained history rows. *)
+  let reaction_stimulus_ids =
+    Occurrence_map.fold
+      (fun (keeper_name, stimulus_id) _ acc ->
+         let owner = schedule_reaction_owner disposition_by_occurrence ~keeper_name ~stimulus_id in
+         String_map.update owner (fun ids ->
+           Some (String_set.add stimulus_id (Option.value ~default:String_set.empty ids))) acc)
+      disposition_by_occurrence
+      String_map.empty
+  in
   let reaction_by_keeper =
     String_map.fold
       (fun keeper_name stimulus_ids acc ->
@@ -267,7 +289,7 @@ let schedule_evidence_snapshot ?(additional_reaction_wakes = []) ~config wakes =
                   pairs)
          in
          String_map.add keeper_name batch acc)
-      (collect_stimulus_ids requested_stimulus_ids additional_reaction_wakes)
+      reaction_stimulus_ids
       String_map.empty
   in
   { queue_by_keeper = !queue_by_keeper; disposition_by_occurrence; reaction_by_keeper }
@@ -636,6 +658,13 @@ let schedule_keeper_reaction_evidence_dashboard_json
               ; occurrence_status = _
               ; activation_outcome = _
               }) ->
+          let keeper_name =
+            match stimulus_id with
+            | None -> keeper_name
+            | Some stimulus_id ->
+              schedule_reaction_owner
+                evidence_snapshot.disposition_by_occurrence ~keeper_name ~stimulus_id
+          in
           let status_field status =
             ( "projection_status"
             , `String (Schedule_contract_values.reaction_projection_status_to_string status) )
@@ -905,6 +934,19 @@ let schedule_request_dashboard_json
     ; "scheduled_by", Schedule_domain.actor_to_yojson request.scheduled_by
     ; "requested_at", `Float request.requested_at
     ; "requested_at_iso", unix_iso_json request.requested_at
+    ; "created_at", (match request.created_at with None -> `Null | Some ts -> `Float ts)
+    ; "created_at_iso", unix_iso_option_json request.created_at
+    ; "edited_at", (match request.edited_at with None -> `Null | Some ts -> `Float ts)
+    ; "edited_at_iso", unix_iso_option_json request.edited_at
+    ; "cancelled_at_iso", unix_iso_option_json request.cancelled_at
+    ; ( "cancellation"
+      , match request.cancellation with
+        | None -> `Null
+        | Some cancellation ->
+          `Assoc
+            [ "cancelled_by", Schedule_domain.actor_to_yojson cancellation.cancelled_by
+            ; "reason", `String cancellation.reason
+            ] )
     ; "due_at", `Float request.due_at
     ; "due_at_iso", unix_iso_json request.due_at
     ; ( "next_due_at"
@@ -1576,9 +1618,18 @@ let scheduled_automation_exact_lookup_json config ~now ~schedule_id:raw_schedule
               ~schedule_id:request.schedule_id
           in
           let last_wake = List.nth_opt wakes 0 in
+          let prior_wakes =
+            List.concat_map
+              (fun schedule_instance_id ->
+                 Schedule_store.wakes_for_schedule_instance state ~schedule_instance_id ~schedule_id)
+              request.prior_instance_ids
+            |> List.stable_sort
+                 (fun (a : Schedule_domain.wake_record) (b : Schedule_domain.wake_record) ->
+                    Float.compare b.started_at a.started_at)
+          in
           let evidence_snapshot =
             schedule_evidence_snapshot ~config
-              ~additional_reaction_wakes:(List.map Option.some wakes) [ last_wake ]
+              (List.map Option.some (wakes @ prior_wakes))
           in
           let request_json =
             schedule_request_dashboard_json
@@ -1604,6 +1655,7 @@ let scheduled_automation_exact_lookup_json config ~now ~schedule_id:raw_schedule
             Found
             [ "request", request_json
             ; "wakes", `List (List.map wake_json wakes)
+            ; "prior_wakes", `List (List.map wake_json prior_wakes)
             ; "wake_count", `Int (List.length wakes)
             ; ( "wake_retention_per_schedule"
               , `Int Schedule_store.terminal_wakes_retained_per_schedule )

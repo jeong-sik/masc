@@ -697,17 +697,40 @@ let test_wire_work () =
                   "next_due_at": 1795260000.0,
                   "recurrence_kind": "cron",
                   "recurrence_summary": "0 9 * * *",
-                  "payload_kind": "keeper_wake",
+                  "payload_kind": "masc.keeper_wake",
                   "payload_support": "supported",
                   "payload_target": "wkbl-growth",
                   "payload_keeper_name": "wkbl-growth",
                   "payload_summary": "Daily standup",
+                  "payload": { "body": { "message": "Run the daily standup" } },
                   "last_wake": { "status": "succeeded", "started_at": 1795173600.0, "finished_at": 1795173605.0 }
+                },
+                {
+                  "schedule_instance_id": "si-2",
+                  "schedule_id": "sched-no-preview",
+                  "status": "scheduled",
+                  "source": "operator",
+                  "due_at": 1795260000.0,
+                  "recurrence_kind": "one_shot",
+                  "recurrence_summary": "once",
+                  "payload_kind": "masc.keeper_wake",
+                  "payload_support": "supported",
+                  "payload": { "body": { "message": 42 } }
                 }
               ]
             }|}))
   in
-  Alcotest.(check int) "1 schedule" 1 (List.length scheds);
+  Alcotest.(check (list string)) "both schedule identities survive a malformed preview"
+    [ "sched-daily"; "sched-no-preview" ]
+    (List.map (fun (row : Wire_work.schedule_row) -> row.schedule_id) scheds);
+  let previews =
+    List.map
+      (fun (row : Wire_work.schedule_row) ->
+        Option.bind row.observation (fun observation -> observation.payload_text))
+      scheds
+  in
+  Alcotest.(check bool) "only string Keeper messages have a prompt preview" true
+    (previews = [ Some (Wire_work.Schedule_prompt "Run the daily standup"); None ]);
   Alcotest.(check (option string)) "next cursor" (Some "cur-2") next_cur;
   (* Server_dashboard_schedule_projection answers an unreadable store with
      200 and an empty list; that is a failed read, not "no schedules". *)

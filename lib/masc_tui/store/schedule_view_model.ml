@@ -80,6 +80,7 @@ let lines ~lang ~tz_offset_sec ~width ~show_history row work =
         (match row.payload_keeper_name with Some _ as keeper -> keeper | None -> row.payload_target)
     in
     let observation = row.observation in
+    let created_at = Option.bind observation (fun o -> o.created_at) in
     let scheduled_by = Option.bind observation (fun o -> o.scheduled_by) in
     let request_label =
       say ~ko:"예약 요청" ~en:"Requested"
@@ -88,7 +89,13 @@ let lines ~lang ~tz_offset_sec ~width ~show_history row work =
     [ Heading, row.schedule_id;
       Muted, target ^ "  ·  " ^ row.recurrence_summary;
       setting due_label (Some (Option.value row.next_due_at_unix ~default:row.due_at_unix));
-      setting request_label (Option.bind observation (fun o -> o.requested_at)) ]
+      setting (say ~ko:"최초 등록" ~en:"Created") created_at ]
+    @ (match created_at with
+       | Some _ -> []
+       | None -> [ setting request_label (Option.bind observation (fun o -> o.requested_at)) ])
+    @ Option.fold ~none:[] ~some:(fun at ->
+        [ setting (say ~ko:"마지막 수정" ~en:"Last edited") (Some at) ])
+        (Option.bind observation (fun o -> o.edited_at))
     @ Option.fold ~none:[] ~some:(fun reason ->
         let label =
           match reason with
@@ -136,8 +143,13 @@ let lines ~lang ~tz_offset_sec ~width ~show_history row work =
               Printf.sprintf " · %s %d" (say ~ko:"종료 회차 보존 상한" ~en:"Terminal retention limit") count
           | None -> ""
         in
-        (Heading, Printf.sprintf "%s (%d)%s" (say ~ko:"회차 원장" ~en:"Run ledger") (List.length h.runs) bound)
-        :: List.concat_map (fun run -> (Muted, "") :: timeline run) h.runs
+        let run_rows runs = List.concat_map (fun run -> (Muted, "") :: timeline run) runs in
+        let count = List.length h.runs + List.length h.prior_runs in
+        [ Heading, Printf.sprintf "%s (%d)%s" (say ~ko:"회차 원장" ~en:"Run ledger") count bound ]
+        @ run_rows h.runs
+        @ (match h.prior_runs with
+           | [] -> []
+           | runs -> (Heading, say ~ko:"이전 설정의 회차" ~en:"Runs from earlier definitions") :: run_rows runs)
     | None ->
         [ Heading, say ~ko:"최근 회차" ~en:"Latest run" ]
         @ Option.fold ~none:[ Muted, dispatch_label say Wake_never ] ~some:timeline latest

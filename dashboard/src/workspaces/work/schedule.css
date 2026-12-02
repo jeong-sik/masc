@@ -95,6 +95,7 @@
 .wk-schedule-split [data-tone="info"] { --schedule-tone: var(--info-fg); }
 .wk-schedule-split [data-tone="ok"] { --schedule-tone: var(--ok-fg); }
 .wk-schedule-split [data-tone="err"] { --schedule-tone: var(--err-fg); }
+.wk-schedule-split [data-tone="idle"] { --schedule-tone: var(--fg-3); }
 
 .wk-schedule-metrics dt,
 .wk-schedule-coverage,
@@ -259,6 +260,30 @@
   overflow-wrap: anywhere;
 }
 
+.wk-schedule-detail-controls,
+.wk-schedule-history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.wk-schedule-detail-controls {
+  justify-content: end;
+  flex-shrink: 0;
+  max-width: 50%;
+}
+
+.wk-schedule-history-head { justify-content: space-between; }
+.wk-schedule-actions { justify-content: end; }
+
+.btn-ghost.wk-schedule-destructive { color: var(--err-fg); }
+
+.wk-schedule-split .wk-badge .ap-icon {
+  flex: none;
+  stroke-width: 2.4;
+}
+
 .wk-schedule-hero {
   position: relative;
   display: grid;
@@ -404,6 +429,51 @@
 .wk-schedule-meta > div { min-width: 0; }
 .wk-schedule-meta dt { color: var(--fg-3); font-size: var(--fs-12); overflow-wrap: anywhere; }
 .wk-schedule-meta dd { margin: var(--sp-1) 0 0; color: var(--fg-1); font-size: var(--fs-13); overflow-wrap: anywhere; }
+.wk-schedule-meta a { color: var(--info-fg); }
+
+.wk-schedule-results {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--sp-3);
+}
+
+.wk-schedule-result {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  min-width: 0;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
+  border: 1px solid var(--line-1);
+  border-radius: var(--schedule-radius);
+  background: var(--bg-2);
+}
+
+.wk-schedule-result[data-tone="err"] {
+  border-color: var(--err-border);
+  background: linear-gradient(135deg, var(--err-soft), transparent 75%), var(--bg-2);
+}
+
+.wk-schedule-result h3,
+.wk-schedule-run-group h4 {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-13);
+  font-weight: 650;
+}
+
+.wk-schedule-result p,
+.wk-schedule-result small,
+.wk-schedule-result time,
+.wk-schedule-result-note {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.wk-schedule-result small { color: var(--fg-3); }
+.wk-schedule-run-group + .wk-schedule-run-group { margin-top: var(--sp-4); }
 
 .wk-schedule-content,
 .wk-schedule-history-region,
@@ -477,6 +547,8 @@
 
 .wk-schedule-run[open] { border-color: var(--schedule-edge); }
 
+.wk-schedule-run[open][data-tone="err"] { border-color: var(--err-border); }
+
 .wk-schedule-run summary {
   padding: var(--sp-3);
   border-radius: var(--radius-lg);
@@ -538,6 +610,8 @@
 
 @container schedule-detail (max-width: 450px) {
   .wk-schedule-timeline li { display: grid; justify-content: stretch; }
+  .wk-schedule-detail-head { flex-wrap: wrap; }
+  .wk-schedule-detail-controls { max-width: 100%; justify-content: start; }
 }
 
 @container schedule-detail (max-width: 360px) {
@@ -560,4 +634,58 @@
   .wk-schedule-hero:hover .wk-schedule-calendar-plane {
     transform: translateY(8px) perspective(34rem) rotateX(49deg) rotateZ(-23deg);
   }
+}
+
+.wk-schedule-overlay {
+  position: fixed;
+  z-index: var(--z-modal);
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-4);
+  background: var(--dialog-overlay-bg);
+}
+
+.wk-schedule-dialog {
+  width: min(100%, 40rem);
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--dialog-panel-border);
+  border-radius: var(--radius-lg);
+  background: var(--dialog-panel-bg);
+  box-shadow: var(--shadow-3);
+}
+
+.wk-schedule-form {
+  display: grid;
+  min-width: 0;
+  gap: var(--sp-4);
+  padding: clamp(var(--sp-4), 4vw, var(--sp-6));
+}
+
+.wk-schedule-form h2 {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-20);
+}
+
+.wk-schedule-form p,
+.wk-schedule-form small {
+  margin: 0;
+  color: var(--fg-2);
+  font-size: var(--fs-13);
+  overflow-wrap: anywhere;
+}
+
+.wk-schedule-form header p { margin-top: var(--sp-1); }
+.wk-schedule-form .wk-notice--err { color: var(--err-fg); }
+.wk-schedule-form .wk-input { width: 100%; min-width: 0; }
+.wk-schedule-form .wk-actions { justify-content: end; }
+
+.wk-schedule-timing-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-13);
 }

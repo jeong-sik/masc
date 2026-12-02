@@ -428,6 +428,8 @@ type schedule_run = {
 
 type schedule_observation = {
   requested_at : float option;
+  created_at : float option;
+  edited_at : float option;
   scheduled_by : string option;
   payload_text : schedule_payload_text option;
   last_run : schedule_run option;
@@ -480,6 +482,7 @@ type schedule_page = {
 type schedule_history = {
   request : schedule_row;
   runs : schedule_run list;
+  prior_runs : schedule_run list;
   retention : int option;
 }
 

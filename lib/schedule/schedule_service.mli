@@ -72,6 +72,7 @@ val update :
     not that instance. *)
 
 val cancel :
+  ?expected_instance_id:string ->
   Workspace_utils.config ->
   authority:Schedule_store.mutation_authority ->
   schedule_id:string ->
@@ -90,6 +91,7 @@ val cancel :
     current row before any queued wake is withdrawn. *)
 
 val prune :
+  ?selection:(string * string) ->
   Workspace_utils.config ->
   (Schedule_store.state * int, service_error) result
 (** Deletes all terminal schedules and returns the new state and the number of pruned items. *)

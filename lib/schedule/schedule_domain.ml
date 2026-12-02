@@ -59,6 +59,9 @@ type schedule_request =
   ; requested_by : actor
   ; scheduled_by : actor
   ; requested_at : float
+  ; created_at : float option
+  ; edited_at : float option
+  ; prior_instance_ids : string list
   ; due_at : float
   ; expires_at : float option
   ; payload : payload
@@ -947,6 +950,9 @@ let schedule_request_to_yojson (request : schedule_request) =
     ; "requested_by", actor_to_yojson request.requested_by
     ; "scheduled_by", actor_to_yojson request.scheduled_by
     ; "requested_at", float_to_yojson request.requested_at
+    ; "created_at", option_to_yojson float_to_yojson request.created_at
+    ; "edited_at", option_to_yojson float_to_yojson request.edited_at
+    ; "prior_instance_ids", `List (List.map (fun id -> `String id) request.prior_instance_ids)
     ; "due_at", float_to_yojson request.due_at
     ; "expires_at", option_to_yojson float_to_yojson request.expires_at
     ; "payload", payload_to_yojson request.payload
@@ -969,6 +975,27 @@ let schedule_request_of_yojson = function
     let* scheduled_by_json = assoc_field "scheduled_by" fields in
     let* scheduled_by = actor_of_yojson scheduled_by_json in
     let* requested_at = float_field "requested_at" fields in
+    let observed_time key =
+      match List.assoc_opt key fields with
+      | None | Some `Null -> Ok None
+      | Some value ->
+        let* stamp = float_of_yojson value in
+        Result.map Option.some (valid_unix_seconds key stamp)
+    in
+    let* created_at = observed_time "created_at" in
+    let* edited_at = observed_time "edited_at" in
+    let* prior_instance_ids =
+      match List.assoc_opt "prior_instance_ids" fields with
+      | None -> Ok []
+      | Some (`List ids) ->
+        let rec read acc = function
+          | [] -> Ok (List.rev acc)
+          | `String id :: rest when id <> "" -> read (id :: acc) rest
+          | _ -> Error "prior_instance_ids must contain non-empty strings"
+        in
+        read [] ids
+      | Some _ -> Error "prior_instance_ids must be a list"
+    in
     let* due_at = float_field "due_at" fields in
     let* expires_at =
       match List.assoc_opt "expires_at" fields with
@@ -1010,6 +1037,9 @@ let schedule_request_of_yojson = function
       ; requested_by
       ; scheduled_by
       ; requested_at
+      ; created_at
+      ; edited_at
+      ; prior_instance_ids
       ; due_at
       ; expires_at
       ; payload
@@ -1052,6 +1082,9 @@ let create_request
     ; requested_by
     ; scheduled_by
     ; requested_at
+    ; created_at = None
+    ; edited_at = None
+    ; prior_instance_ids = []
     ; due_at
     ; expires_at
     ; payload

@@ -21,6 +21,12 @@
     },
     "requested_at": 100.0,
     "requested_at_iso": "1970-01-01T00:01:40Z",
+    "created_at": 101.0,
+    "created_at_iso": "1970-01-01T00:01:41Z",
+    "edited_at": null,
+    "edited_at_iso": null,
+    "cancelled_at_iso": null,
+    "cancellation": null,
     "due_at": 260.0,
     "due_at_iso": "1970-01-01T00:04:20Z",
     "next_due_at": 260.0,
@@ -85,6 +91,7 @@
       "keeper_reaction_evidence": null
     }
   ],
+  "prior_wakes": [],
   "wake_count": 1,
   "wake_retention_per_schedule": 32
 }

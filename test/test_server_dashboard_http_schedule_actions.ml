@@ -113,11 +113,47 @@ let test_prune_requires_authenticated_operator () =
       message
 ;;
 
+let test_prune_selected_terminal_instance_only () =
+  with_workspace
+  @@ fun config ->
+  let first = create_schedule config "dashboard-prune-selected" in
+  let second = create_schedule config "dashboard-prune-other" in
+  let withdraw_calls = ref 0 in
+  let cancel ?expected_instance_id (request : Schedule_domain.schedule_request) =
+    Schedule_service.cancel ?expected_instance_id config
+      ~authority:Schedule_store.Operator_authority ~schedule_id:request.schedule_id
+      ~cancelled_by:(actor "operator") ~reason:"prune fixture"
+      ~withdraw_queued_wakes:(fun _ _ -> incr withdraw_calls; Ok ())
+  in
+  (match cancel ~expected_instance_id:"stale-instance" first with
+   | Error (Schedule_service.Store_error (Schedule_store.Stale_instance _)) -> ()
+   | _ -> fail "a cancellation from a different instance must be refused");
+  check int "stale cancel cannot withdraw any queue entry" 0 !withdraw_calls;
+  List.iter
+    (fun request ->
+       match cancel request with
+       | Ok _ -> ()
+       | Error error -> fail (Schedule_service.service_error_to_string error))
+    [ first; second ];
+  let prune instance =
+    Schedule_store.prune_completed ~selection:(first.schedule_id, instance) config
+    |> function
+    | Ok (_, count) -> count
+    | Error error -> fail (Schedule_store.store_error_to_string error)
+  in
+  check int "stale selected delete is a no-op" 0 (prune "stale-instance");
+  check int "selected delete removes one terminal definition" 1 (prune first.schedule_instance_id);
+  check bool "unrelated terminal history remains" true
+    (Option.is_some (Schedule_store.get_schedule config ~schedule_id:second.schedule_id))
+;;
+
 let () =
   run
     "Server_dashboard_http_schedule_actions"
     [ ( "prune"
       , [ test_case "removes terminal schedules" `Quick test_prune_removes_terminal_schedule
+        ; test_case "checks the selected instance before cancelling or pruning" `Quick
+            test_prune_selected_terminal_instance_only
         ; test_case
             "requires authenticated operator"
             `Quick

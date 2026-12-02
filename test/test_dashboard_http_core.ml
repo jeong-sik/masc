@@ -2260,9 +2260,24 @@ let test_schedule_page_counts_retained_wakes () =
     | Ok request -> request
     | Error msg -> fail msg
   in
+  let exact () =
+    Server_dashboard_schedule_projection.scheduled_automation_exact_lookup_json
+      config ~now:203.0 ~schedule_id:replacement.schedule_id
+  in
+  let original_creation = exact () |> member "request" |> member "created_at" in
+  check bool "creation is stamped when inserted" true (original_creation <> `Null);
   store_ok "retarget alpha's schedule"
     (Schedule_store.update_request config ~authority:Schedule_store.Operator_authority
        ~now:203.0 ~runner_tick_sec replacement);
+  let edited = exact () in
+  let definition = edited |> member "request" in
+  check bool "editing preserves the committed creation instant" true
+    (member "created_at" definition = original_creation);
+  check bool "editing records its own instant" true (member "edited_at" definition <> `Null);
+  check int "the replacement has no run of its own" 0 (edited |> member "wakes" |> to_list |> List.length);
+  check (list string) "the previous definition's failed run remains reachable"
+    [ "failed" ]
+    (edited |> member "prior_wakes" |> to_list |> List.map (fun run -> run |> member "status" |> to_string));
   let retargeted =
     Server_dashboard_schedule_projection.scheduled_automation_dashboard_json
       ~payload_target:"keeper:beta" config

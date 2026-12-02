@@ -1904,9 +1904,37 @@ let test_dashboard_drain_committed_before_projection transition () =
     Fun.protect ~finally:(fun () -> write_file path bytes) (fun () ->
         write_file path "{";
         assert_page ~stage:"unreadable_receipt" ~status:"read_error" (page_row ())));
-  if transition = Transferred then
+  if transition = Transferred then (
+    let target = "drain-target" in
     check string "projection follows the actual target owner" "drain-target"
-      (projected |> member "keeper_queue_evidence" |> member "resolved_owner" |> to_string)
+      (projected |> member "keeper_queue_evidence" |> member "resolved_owner" |> to_string);
+    let target_selection = pending_selection_exn ~base_path ~keeper_name:target in
+    Keeper_reaction_ledger.record_event_queue_turn_started
+      ~base_path ~keeper_name:target target_selection.source;
+    Keeper_reaction_ledger.record_event_queue_turn_finished
+      ~base_path ~keeper_name:target
+      ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed
+      target_selection.source;
+    let assert_target_reaction row =
+      let evidence = member "keeper_reaction_evidence" row in
+      check string "evidence names the Keeper that ran the wake" target
+        (evidence |> member "keeper_name" |> to_string);
+      check string "the transfer preserves the exact ledger identity" occurrence_id
+        (evidence |> member "stimulus_id" |> to_string);
+      check string "the target's turn is visible" "matched_turn_finished"
+        (evidence |> member "projection_status" |> to_string);
+      check string "the target's failure is visible" "failed"
+        (evidence |> member "turn_finished_disposition" |> to_string)
+    in
+    assert_target_reaction (page_row ());
+    let exact =
+      Server_dashboard_schedule_projection.scheduled_automation_exact_lookup_json
+        config ~now:203.0 ~schedule_id:request.schedule_id
+    in
+    assert_target_reaction (member "request" exact);
+    match member "wakes" exact |> to_list with
+    | [ wake ] -> assert_target_reaction wake
+    | _ -> fail "expected one retained transferred wake")
 ;;
 
 let test_dashboard_resolver_refreshes_target_observed_before_transfer () =

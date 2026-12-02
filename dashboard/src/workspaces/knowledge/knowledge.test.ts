@@ -1169,13 +1169,13 @@ describe('workspaces/knowledge', () => {
     })
   })
 
-  it('keeps the submitted reply visible after a paginated refresh and its Board observer echo', async () => {
+  it('keeps the submitted reply and its ancestors visible after a paginated refresh and its Board observer echo', async () => {
     const post = { id: 'p-thread', title: 'Paged thread', body: 'Thread body', author: 'keeper', post_kind: 'direct' }
     const comments = Array.from({ length: 40 }, (_, i) => ({
-      id: `c-${i + 1}`, post_id: post.id, parent_id: null as string | null,
+      id: `c-${i + 1}`, post_id: post.id, parent_id: i === 39 ? 'c-1' : null,
       author: 'keeper', content: `existing row ${i + 1}`, created_at: '2026-11-25T01:00:00Z',
     }))
-    const newest = { ...comments[0]!, id: 'c-new', parent_id: 'c-1', content: 'New nested reply' }
+    const newest = { ...comments[0]!, id: 'c-new', parent_id: 'c-40', content: 'New nested reply' }
     const reads: URLSearchParams[] = []
     const scrolled: HTMLElement[] = []
     vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
@@ -1216,7 +1216,8 @@ describe('workspaces/knowledge', () => {
     render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     await flushUi()
     expect(container.querySelectorAll('.kn-comment')).toHaveLength(40)
-    const replyButton = [...container.querySelectorAll<HTMLButtonElement>('.kn-comment button')].find((button) => button.textContent?.trim() === '답글')
+    const parentRow = [...container.querySelectorAll('.kn-comment')].find((row) => row.textContent?.includes('existing row 40'))
+    const replyButton = [...parentRow!.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === '답글')
     replyButton!.click()
     await flushUi()
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea.kn-textarea--reply')!
@@ -1238,7 +1239,14 @@ describe('workspaces/knowledge', () => {
     more!.click()
     await flushUi()
     expect(reads.at(-1)?.get('comment_offset')).toBe('40')
-    expect(visibleReply()).toHaveLength(1)
+    const rows = [...container.querySelectorAll('.kn-comment')]
+    const ancestorsAndReply = rows.filter((row) => {
+      const body = row.querySelector('.kn-body-md')?.textContent?.trim()
+      return body === 'existing row 1' || body === 'existing row 40' || body === newest.content
+    })
+    expect(ancestorsAndReply.map((row) => row.querySelector('.kn-body-md')?.textContent?.trim()))
+      .toEqual(['existing row 1', 'existing row 40', newest.content])
+    expect(container.querySelector('.kn-comment[aria-current="location"]')).toBe(visibleReply()[0])
   })
 
   it('BoardTab renders @audience targets, feed truncation/filtered notice, and comment_page load-more pagination', async () => {

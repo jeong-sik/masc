@@ -9,7 +9,6 @@ const TARGET_FILES = [
   'src/accounts/main.ts',
   'src/accounts/wire.ts',
   'src/api/dashboard-runtime.ts',
-  'src/api/dashboard.ts',
   'src/api/effect-http.ts',
   'src/api/gate.ts',
   'src/api/goal-loop.ts',

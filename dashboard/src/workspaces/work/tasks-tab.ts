@@ -9,8 +9,9 @@
  *   Cancel (`POST /api/v1/dashboard/tasks/cancel`), Delete (`POST /api/v1/dashboard/tasks/delete`).
  * - Cursor-paginated Task History Timeline (`GET /api/v1/dashboard/tasks/history/page?task_id=&limit=20[&cursor=]`,
  *   with per-effect `AbortController` race guard and explicit `409 task_history_source_changed` handling).
- * - Scheduled Automation view & create (`GET /api/v1/dashboard/scheduled-automation?active_only=true`,
- *   `POST /api/v1/tools/masc_schedule_create`, `POST /api/v1/tools/masc_schedule_cancel`).
+ * - Scheduled Automation view, create & prune (`GET /api/v1/dashboard/scheduled-automation?active_only=true`,
+ *   `POST /api/v1/tools/masc_schedule_create`, `POST /api/v1/tools/masc_schedule_cancel`,
+ *   `POST /api/v1/dashboard/schedule/prune`).
  */
 
 import { html } from 'htm/preact'
@@ -19,7 +20,14 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { formatRelativeTime, formatScheduledTime } from '../../lib/format-time'
 import { WORKSPACE_MEDIA_ACCEPT, useWorkspaceMediaComposer } from '../../lib/use-workspace-media-composer'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { authSession, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import {
+  authSession,
+  canAccessTokenAdmin,
+  isEpochCurrent,
+  isReadingSharedSource,
+  sessionEpoch,
+} from '../../core/auth'
+import { pruneSchedules } from '../../api/dashboard-schedule'
 import {
   extractObserverTopics,
   markViewSynced,
@@ -558,6 +566,7 @@ export function TasksTab(props: WorkspaceViewProps) {
 
   const session = authSession.value
   const isSingleUser = session.kind === 'single_user_local'
+  const canPruneSchedules = canAccessTokenAdmin(session) && !isReadingSharedSource(session)
   const canAdminTask = isSingleUser && !isAdminLockedForSession('admin', session)
   const isSchedulesView = chip === 'schedules'
   const selectedTaskKey = selectedTask?.id ?? null
@@ -819,6 +828,33 @@ export function TasksTab(props: WorkspaceViewProps) {
     await loadSchedulesRef.current('manual')
   }
 
+  const handlePruneSchedules = async () => {
+    const cur = authSession.peek()
+    if (!canAccessTokenAdmin(cur) || isReadingSharedSource(cur)) return
+    setBusyAction('prune-schedules')
+    setFeedback(null)
+    try {
+      const res = await pruneSchedules()
+      if (!isEpochCurrent(epoch)) return
+      setBusyAction(null)
+      const count = typeof res.pruned_count === 'number' && Number.isFinite(res.pruned_count)
+        ? Math.max(0, Math.trunc(res.pruned_count))
+        : 0
+      pushShellToast(
+        count > 0 ? `완료된 일정 ${count}건을 정리했습니다.` : '정리할 완료된 일정이 없습니다.',
+        'success',
+      )
+      resourceCache.invalidateTopic('schedules')
+      await loadSchedulesRef.current('manual')
+    } catch (err) {
+      if (!isEpochCurrent(epoch)) return
+      setBusyAction(null)
+      const msg = `완료된 일정 정리 실패: ${err instanceof Error ? err.message : String(err)}`
+      setFeedback({ kind: 'err', message: msg })
+      pushShellToast(msg, 'error')
+    }
+  }
+
   const taskCountLabel = (count: number) => tasksCurrent ? String(count) : '—'
   const scheduleCountLabel = schedulesCurrent && schedules?.state === 'available'
     ? String(schedules.totalCount)
@@ -855,6 +891,17 @@ export function TasksTab(props: WorkspaceViewProps) {
           ${tasksSyncPill}
         </div>
         <div class="wk-actions">
+          ${chip === 'schedules' && canPruneSchedules && html`
+            <button
+              type="button"
+              class="btn-ghost"
+              data-testid="prune-schedules-btn"
+              disabled=${busyAction !== null}
+              onClick=${() => void handlePruneSchedules()}
+            >
+              완료된 일정 정리
+            </button>
+          `}
           ${isSingleUser && (chip === 'schedules'
             ? html`<button type="button" class="btn-primary" onClick=${() => setShowCreateSchedule((v) => !v)}>${showCreateSchedule ? '닫기' : '+ 새 예약'}</button>`
             : html`<button type="button" class="btn-primary" onClick=${() => setShowCreateTask((v) => !v)}>${showCreateTask ? '닫기' : '+ 새 태스크'}</button>`)}
@@ -1059,6 +1106,7 @@ export function TasksTab(props: WorkspaceViewProps) {
 
       ${isSchedulesView
         ? html`
+            ${feedback && !selectedSchedule && html`<div class=${`wk-notice wk-notice--${feedback.kind} wk-inset`} role="alert">${feedback.message}</div>`}
             ${sourceAlert('예약 목록', scheduleObs)}
             ${schedules?.state === 'unavailable' && html`
               <div class="wk-notice wk-notice--warn wk-inset" role="alert">예약 저장소 조회 불가 · ${schedules.reason}</div>
@@ -1189,7 +1237,7 @@ export function TasksTab(props: WorkspaceViewProps) {
                     </button>
                   </div>
                 `
-              : html`<div class="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">예약 자동화 생성·취소는 싱글유저 로컬 세션 전용입니다.</div>`}
+              : html`<div class="wk-notice wk-notice--info" data-testid="schedule-mode-notice" role="status">예약 자동화 생성·취소는 호스트 운영자 세션에서 변경할 수 있습니다.</div>`}
           </div>
         `
       : null
@@ -1340,7 +1388,7 @@ export function TasksTab(props: WorkspaceViewProps) {
                 `}
                 ${!canAdminTask && html`
                   <div class="wk-muted-sm wk-mt-1" data-testid="task-admin-locked">
-                    ${isSingleUser ? '태스크 취소·삭제 및 Goal 연결은 관리자 전용입니다.' : '태스크 생성·전환·취소·삭제는 싱글유저 로컬 세션 전용입니다.'}
+                    ${isSingleUser ? '태스크 취소·삭제 및 Goal 연결은 관리자 권한이 필요합니다.' : '태스크 생성·전환·취소·삭제는 호스트 운영자 세션에서 변경할 수 있습니다.'}
                   </div>
                 `}
               </section>
@@ -1396,7 +1444,7 @@ export function TasksTab(props: WorkspaceViewProps) {
               <section class="wk-section" aria-label="Goal 연결">
                 <h3 class="wk-section-title">Goal 연결 (set_task_goal — goalless 태스크 전용)</h3>
                 ${!canAdminTask
-                  ? html`<div class="wk-notice" data-testid="task-link-goal-admin-locked">${isSingleUser ? 'Goal 연결은 관리자 전용입니다.' : 'Goal 연결은 싱글유저 로컬 관리자 세션 전용입니다.'}</div>`
+                  ? html`<div class="wk-notice" data-testid="task-link-goal-admin-locked">${isSingleUser ? 'Goal 연결은 관리자 권한이 필요합니다.' : 'Goal 연결은 호스트 운영자 세션에서 변경할 수 있습니다.'}</div>`
                   : linkCheck.ok
                     ? html`
                       <div class="wk-row-wrap">

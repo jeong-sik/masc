@@ -27,6 +27,7 @@ import { READ_LATE_AFTER_MS } from '../../core/late-read'
 import { observerConnected, resetObserverStateForTests, startObserverStream } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
+import { shellToasts } from '../../shell/shell-state'
 import {
   WorkWorkspace,
   buildCandleTrendSeries,
@@ -2888,5 +2889,178 @@ describe('workspaces/work', () => {
       expect(r2.value.masc_root).toBe('/ws/a/.masc')
     }
     expect(resourceCache.observe('work:workspace-precondition').value.kind).toBe('value')
+  })
+
+  it('Scheduled Automation shows prune button for Admin (single-user and multi-account), calls POST /api/v1/dashboard/schedule/prune, refreshes, and toasts', async () => {
+    const runAdminPruneCase = async (session: typeof authSession.value) => {
+      resourceCache.clearAll()
+      authSession.value = session
+      let scheduleFetches = 0
+      let pruneCalls = 0
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        if (url.startsWith('/api/v1/dashboard/planning')) return jsonResponse({ goals: [], tasks: [] })
+        if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+        if (url.includes('/api/v1/dashboard/scheduled-automation')) {
+          scheduleFetches += 1
+          return jsonResponse({
+            status: 'ok',
+            schedule_store_known: true,
+            schedule_store_read_error: null,
+            request_count: scheduleFetches === 1 ? 1 : 0,
+            truncated: false,
+            requests: scheduleFetches === 1
+              ? [{ schedule_id: 'sched-done-1', status: 'completed', payload_keeper_name: 'sangsu', payload_summary: 'Done run' }]
+              : [],
+          })
+        }
+        if (url.includes('/api/v1/dashboard/schedule/prune') && init?.method === 'POST') {
+          pruneCalls += 1
+          return jsonResponse({ ok: true, pruned_count: 3 })
+        }
+        return jsonResponse({})
+      }) as typeof fetch
+
+      render(
+        html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        container,
+      )
+      await flushUi(3)
+
+      container.querySelector<HTMLButtonElement>('[data-testid="tasks-status-filter"]')!.click()
+      await flushUi(1)
+      container.querySelector<HTMLButtonElement>('[data-testid="tasks-filter-schedules"]')!.click()
+      await flushUi(3)
+
+      const pruneBtn = container.querySelector<HTMLButtonElement>('[data-testid="prune-schedules-btn"]')
+      expect(pruneBtn).not.toBeNull()
+      expect(pruneBtn?.textContent?.trim()).toBe('완료된 일정 정리')
+
+      const beforeScheduleFetches = scheduleFetches
+      pruneBtn!.click()
+      await flushUi(4)
+
+      expect(pruneCalls).toBe(1)
+      expect(scheduleFetches).toBeGreaterThan(beforeScheduleFetches)
+      expect(shellToasts.value.some((t) => t.message.includes('완료된 일정 3건을 정리했습니다.'))).toBe(true)
+
+      render(null, container)
+      await flushUi(1)
+    }
+
+    await runAdminPruneCase({
+      kind: 'single_user_local',
+      mode: 'single_user',
+      tokenPresent: true,
+      role: 'admin',
+      canTokenAdmin: true,
+      canTokenRead: true,
+      authMethods: { google: false, github: false, dev_token: true },
+      workspaceId: 'default',
+    })
+
+    await runAdminPruneCase({
+      kind: 'multi_account_signed_in',
+      mode: 'multi_account',
+      accountId: 'acc-admin',
+      email: 'admin@example.com',
+      displayName: 'Admin',
+      role: 'admin',
+      csrfToken: 'csrf-admin',
+      authMethods: { google: true, github: false, dev_token: false },
+      workspaceId: 'default',
+      readsSharedSource: false,
+    })
+  })
+
+  it('Scheduled Automation hides prune button and sends 0x /schedule/prune for non-admin or shared-source sessions, and replaces single-user jargon', async () => {
+    const blockedSessions: (typeof authSession.value)[] = [
+      {
+        kind: 'multi_account_signed_in',
+        mode: 'multi_account',
+        accountId: 'acc-worker',
+        email: 'worker@example.com',
+        displayName: 'Worker',
+        role: 'worker',
+        csrfToken: 'csrf-w',
+        authMethods: { google: true, github: false, dev_token: false },
+        workspaceId: 'default',
+        readsSharedSource: false,
+      },
+      {
+        kind: 'multi_account_signed_in',
+        mode: 'multi_account',
+        accountId: 'acc-admin-shared',
+        email: 'admin@example.com',
+        displayName: 'Admin Shared',
+        role: 'admin',
+        csrfToken: 'csrf-s',
+        authMethods: { google: true, github: false, dev_token: false },
+        workspaceId: 'default',
+        readsSharedSource: true,
+      },
+      {
+        kind: 'single_user_local',
+        mode: 'single_user',
+        tokenPresent: true,
+        role: 'player',
+        canTokenAdmin: false,
+        canTokenRead: false,
+        authMethods: { google: false, github: false, dev_token: true },
+        workspaceId: 'default',
+      },
+    ]
+
+    for (const session of blockedSessions) {
+      resourceCache.clearAll()
+      authSession.value = session
+      let pruneCalls = 0
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url.includes('/api/v1/dashboard/schedule/prune')) {
+          pruneCalls += 1
+          return jsonResponse({ error: 'forbidden' }, 403)
+        }
+        if (url.startsWith('/api/v1/dashboard/planning')) {
+          return jsonResponse({
+            goals: [],
+            tasks: [{ id: 'task-1', title: 'Sample task', status: 'todo', priority: 2, goal_id: null }],
+          })
+        }
+        if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
+        if (url.includes('/api/v1/dashboard/scheduled-automation')) {
+          return jsonResponse({
+            status: 'ok',
+            schedule_store_known: true,
+            schedule_store_read_error: null,
+            request_count: 1,
+            truncated: false,
+            requests: [{ schedule_id: 'sched-1', status: 'scheduled', payload_keeper_name: 'sangsu', payload_summary: 'Active run' }],
+          })
+        }
+        return jsonResponse({})
+      }) as typeof fetch
+
+      render(
+        html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+        container,
+      )
+      await flushUi(3)
+
+      // Check task notices contain no "싱글유저" jargon
+      expect(container.textContent).not.toContain('싱글유저')
+
+      container.querySelector<HTMLButtonElement>('[data-testid="tasks-status-filter"]')!.click()
+      await flushUi(1)
+      container.querySelector<HTMLButtonElement>('[data-testid="tasks-filter-schedules"]')!.click()
+      await flushUi(3)
+
+      expect(container.querySelector('[data-testid="prune-schedules-btn"]')).toBeNull()
+      expect(pruneCalls).toBe(0)
+      expect(container.textContent).not.toContain('싱글유저')
+
+      render(null, container)
+      await flushUi(1)
+    }
   })
 })

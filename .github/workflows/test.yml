@@ -103,7 +103,13 @@ jobs:
           TARGET_SUITES: ${{ inputs.suite }}
         run: |
           set -euo pipefail
-          needs_sandbox="$(python3 scripts/ci/targeted_suites.py needs-sandbox --repo-root . --suites "${TARGET_SUITES}")"
+          # Leader CI can test a candidate older than this workflow. Run the
+          # workflow's detector against the candidate's suite declarations.
+          if ! git cat-file -e "${GITHUB_WORKFLOW_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags --depth=1 origin "${GITHUB_WORKFLOW_SHA}"
+          fi
+          needs_sandbox="$(git show "${GITHUB_WORKFLOW_SHA}:scripts/ci/targeted_suites.py" \
+            | python3 - needs-sandbox --repo-root . --suites="${TARGET_SUITES}")"
           echo "needs_sandbox=${needs_sandbox}" >> "${GITHUB_OUTPUT}"
           echo "[minimal] needs_sandbox=${needs_sandbox}"
 

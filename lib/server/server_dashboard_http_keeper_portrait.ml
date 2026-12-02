@@ -1,6 +1,7 @@
 module Http = Http_server_eio
 module Look = Keeper_portrait_look
 module Draw = Keeper_portrait_draw
+module Style = Keeper_portrait_style
 
 let prefix = Server_dashboard_http_keeper_api_types.keeper_api_prefix
 let file_name = "portrait.png"
@@ -39,7 +40,7 @@ let current_build () =
   | None -> Unscoped
 
 module Cache = struct
-  type key = string * int * string
+  type key = string * int * Style.t * string
 
   type t =
     { byte_budget : int
@@ -86,6 +87,7 @@ let process_cache = Cache.create ~byte_budget:cache_byte_budget
 type answer =
   | Invalid_name
   | Invalid_size of string
+  | Invalid_style of string
   | Invalid_preview of string
   | Invalid_equipment of string
   | Equipment_changed
@@ -115,31 +117,37 @@ let size_of_request = function
   | None -> Ok default_draw_size
   | Some raw -> Option.to_result ~none:raw (parse_size raw)
 
-let draw ~name ~equipment size =
-  let image = Draw.render (Look.body_of_name name) equipment size in
+let draw ~style ~name ~equipment size =
+  let image = Draw.render ~style (Look.body_of_name name) equipment size in
   Rgb_png.encode_rgba ~width:image.edge ~height:image.edge ~rgba:image.rgba
 
 (* The cached bytes, or a drawing that is then kept. *)
-let png_of cache ~name ~equipment size =
+let png_of cache ~name ~style ~equipment size =
   let edge = Draw.int_of_size size in
-  let key = name, edge, Keeper_portrait_equipment.key equipment in
+  let key = name, edge, style, Keeper_portrait_equipment.key equipment in
   match Cache.find cache key with
   | Some png -> Ok png
   | None ->
-    match Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> draw ~name ~equipment size) with
+    match Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () -> draw ~style ~name ~equipment size) with
     | Ok png -> Cache.add cache key png; Ok png
     | Error _ as refused -> refused
 
-let build_tag digest ~name ~equipment size =
+let build_tag digest ~name ~style ~equipment size =
   Http.Response.etag_of_body
-    (String.concat "\000" [ digest; name; string_of_int (Draw.int_of_size size); Keeper_portrait_equipment.key equipment ])
+    (String.concat "\000" [ digest; name; Style.to_string style; string_of_int (Draw.int_of_size size); Keeper_portrait_equipment.key equipment ])
 
-let answer ~cache ~build ~name ~size ~preview ~expected_equipment ~keeper_present ~equipment ~holds_tag =
+let answer ~cache ~build ~name ~size ~style ~preview ~expected_equipment ~keeper_present ~equipment ~holds_tag =
   if not (Keeper_config.validate_name name) then Invalid_name
   else
     match size_of_request size with
     | Error raw -> Invalid_size raw
     | Ok size ->
+      let style = match style with
+        | None -> Ok (Style.of_name name)
+        | Some raw -> Option.to_result ~none:raw (Style.of_string raw) in
+      match style with
+      | Error raw -> Invalid_style raw
+      | Ok style ->
       let preview = match preview with
         | None -> Ok None
         | Some id -> Option.to_result ~none:id
@@ -165,14 +173,14 @@ let answer ~cache ~build ~name ~size ~preview ~expected_equipment ~keeper_presen
           | Some item -> Keeper_portrait_item.preview item equipment in
         match build with
         | Executable digest ->
-          let etag = build_tag digest ~name ~equipment size in
+          let etag = build_tag digest ~name ~style ~equipment size in
           if holds_tag etag then Not_modified etag
           else (
-            match png_of cache ~name ~equipment size with
+            match png_of cache ~name ~style ~equipment size with
             | Ok png -> Png { etag; png }
             | Error message -> Encode_failed message)
         | Unscoped ->
-          match png_of cache ~name ~equipment size with
+          match png_of cache ~name ~style ~equipment size with
           | Error message -> Encode_failed message
           | Ok png ->
             let etag = Http.Response.etag_of_body png in
@@ -213,6 +221,7 @@ let handle_get state request reqd name =
     answer ~expected_equipment ~cache:process_cache ~build:(current_build ()) ~name
       ~size:(Server_utils.query_param request "size")
       ~preview:(Server_utils.query_param request "preview")
+      ~style:(Server_utils.query_param request "style")
       ~keeper_present:(keeper_present config name)
       ~equipment:(fun () -> Candle_equipment.read_persisted ~now:Time_compat.now ~base_path:config.Workspace.base_path ~keeper:name)
       ~holds_tag:(fun etag -> Http.Response.request_holds_tag ~etag request)
@@ -225,6 +234,7 @@ let handle_get state request reqd name =
   | Invalid_equipment detail -> refuse `Bad_request ("invalid expected equipment: " ^ detail)
   | Equipment_changed -> refuse `Conflict "Keeper equipment changed; refresh the Keeper observation before reading its portrait"
   | Unknown_keeper -> refuse `Not_found (Printf.sprintf "keeper %S not found" name)
+  | Invalid_style raw -> refuse `Bad_request (Printf.sprintf "unknown portrait style: %S" raw)
   | Invalid_preview id -> refuse `Bad_request (Printf.sprintf "unknown portrait item: %s" id)
   | Lookup_failed message -> refuse `Service_unavailable message
   | Encode_failed message -> refuse `Internal_server_error message

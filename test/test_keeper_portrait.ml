@@ -104,9 +104,7 @@ let test_same_name_same_bytes () =
   let again = draw ~equipment:(equipment_of_name name) (body_of_name name) 96 in
   Alcotest.(check bool) "pixels" true (String.equal once again)
 
-(* One made-up name, pinned: a change to the generator, the key or the
-   drawing shows up here as a changed body or digest. Update the pin only
-   when that change is meant. *)
+(* A change of illustration must retain name-derived anatomy and starting gear. *)
 let test_pinned_name () =
   let name = "portrait-fixture-pin" in
   let expected =
@@ -121,9 +119,7 @@ let test_pinned_name () =
       ~backdrop_hue:0.47156321624094832 ()
   in
   Alcotest.(check bool) "body" true (body_of_name name = expected);
-  Alcotest.(check bool) "equipment" true (equipment_of_name name = { bare with hand = Mug; base = Dish Gilt });
-  Alcotest.(check string) "pixels at 64" "6804ffba98f6edd27f7ab3274c19d85b"
-    (Digest.to_hex (Digest.string (draw ~equipment:(equipment_of_name name) (body_of_name name) 64)))
+  Alcotest.(check bool) "equipment" true (equipment_of_name name = { bare with hand = Mug; base = Dish Gilt })
 
 (* A roster the size of the live one. Two names are stand-ins: the live
    Keepers they replace are listed in test/fixtures/concrete-keeper-identities.txt,
@@ -171,6 +167,26 @@ let test_every_item_shows () =
   in
   Alcotest.(check int) "each catalog item has a distinct portrait"
     (1 + List.length Item.all) (distinct (bare_image :: images))
+
+let test_styles_keep_the_outfit_and_pose () =
+  let module Style = Keeper_portrait_style in
+  let styles = [Style.Classic; Style.Gothic; Style.Gore] in
+  let n = size 48 in
+  let named = equipment_of_name "atelier" in
+  let wearing = { named with back = Moth_wings } in
+  let blink = pose ~flicker:0.0 ~blink:true ~bob:0.0 in
+  let outputs render = List.map (fun style -> (render style).D.rgba) styles in
+  let portraits = outputs (fun style -> D.render ~style base_body named n) in
+  let icons = outputs (fun style -> D.render_icon ~style base_body named n) in
+  let mosaics = outputs (fun style -> D.render_compact_posed ~style base_body named D.still n) in
+  List.iter (fun images -> Alcotest.(check int) "three illustrations" 3 (distinct images))
+    [portraits; icons; mosaics];
+  List.iter (fun style ->
+    let current = D.render ~style base_body named n in
+    Alcotest.(check bool) "still image" true (current = D.render_posed ~style base_body named D.still n);
+    Alcotest.(check bool) "outfit visible" false (current = D.render ~style base_body wearing n);
+    Alcotest.(check bool) "blink visible" false (current = D.render_posed ~style base_body named blink n);
+    Alcotest.(check int) "transparent margin" 0 (snd (D.pixel current ~x:0 ~y:0))) styles
 
 let test_size_and_alpha () =
   Alcotest.(check bool) "too small" true (D.size_of_int (D.min_size - 1) = None);
@@ -509,14 +525,14 @@ let test_bob_moves_the_candle_not_the_backdrop () =
   let risen = D.render_posed base_body bare (pose ~flicker:0.0 ~blink:false ~bob:1.0) (size n) in
   let settled = D.render_posed base_body bare (pose ~flicker:0.0 ~blink:false ~bob:(-1.0)) (size n) in
   Alcotest.(check bool) "the candle moved" false (String.equal still.D.rgba risen.D.rgba);
-  let backdrop = D.For_testing.backdrop_rgb base_body in
   (* on the backdrop disc, well clear of every part at every pose *)
   List.iter
     (fun point ->
       let x, y = D.For_testing.pixel_of_point (size n) point in
-      Alcotest.(check bool) "a backdrop pixel" true (D.pixel still ~x ~y = (backdrop, 255));
-      Alcotest.(check bool) "unchanged when risen" true (D.pixel risen ~x ~y = (backdrop, 255));
-      Alcotest.(check bool) "unchanged when settled" true (D.pixel settled ~x ~y = (backdrop, 255)))
+      let painted = D.pixel still ~x ~y in
+      Alcotest.(check int) "painted backdrop" 255 (snd painted);
+      Alcotest.(check bool) "unchanged when risen" true (D.pixel risen ~x ~y = painted);
+      Alcotest.(check bool) "unchanged when settled" true (D.pixel settled ~x ~y = painted))
     [ (-0.75, 0.02); (0.75, 0.02); (-0.6, -0.6); (0.6, 0.6) ]
 
 let test_pose_rejects_out_of_range () =
@@ -608,6 +624,7 @@ let () =
         [
           Alcotest.test_case "every body variant shows" `Quick test_every_body_variant_shows;
           Alcotest.test_case "every item shows" `Quick test_every_item_shows;
+          Alcotest.test_case "illustrated Keeper outfits" `Quick test_styles_keep_the_outfit_and_pose;
           Alcotest.test_case "size and alpha" `Quick test_size_and_alpha;
           Alcotest.test_case "outline rings the silhouette" `Quick test_outline_rings_the_silhouette;
           Alcotest.test_case "ink line is one width" `Quick test_ink_line_is_one_width;

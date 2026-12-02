@@ -11,8 +11,8 @@ import {
 } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { formatObserved } from '../../core/resource-cache'
-import { EQUIPMENT_IDS, PORTRAIT_SLOTS, isPortraitSlot, type KeeperEquipment } from '../../lib/keeper-portrait'
-import { useAuthenticatedPortrait } from '../../lib/portrait-cache'
+import { EQUIPMENT_IDS, PORTRAIT_SLOTS, isPortraitSlot, type KeeperEquipment, type KeeperPortraitStyle } from '../../lib/keeper-portrait'
+import { canFetchPortraitForSession, useAuthenticatedPortrait } from '../../lib/portrait-cache'
 import { kSigil } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -34,6 +34,13 @@ export interface KeeperPortraitCandleTabProps {
   readonly keeper: KeeperRosterItem
   readonly onMutated: () => void
 }
+
+const PORTRAIT_STYLES = [
+  { style: null, label: '자동' },
+  { style: 'classic', label: '클래식' },
+  { style: 'gothic', label: '고딕' },
+  { style: 'gore', label: '고어' },
+] as const satisfies readonly { style: KeeperPortraitStyle | null; label: string }[]
 
 const SLOT_NAMES: Record<PortraitSlot, string> = {
   face: '얼굴', neck: '목', head: '머리', hand: '손', base: '받침', back: '등',
@@ -61,6 +68,7 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
   const [ledger, setLedger] = useState<KeeperCandleLedgerData | null>(null)
   const [items, setItems] = useState<KeeperItemsData | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [portraitStyle, setPortraitStyle] = useState<KeeperPortraitStyle | null>(null)
   const [previewItemId, setPreviewItemId] = useState<KeeperEquipment[PortraitSlot] | null>(null)
   const [loading, setLoading] = useState(true)
   const mountedRef = useRef(true)
@@ -161,7 +169,7 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
     return `${preview.id} 장신구를 최대 ${preview.price_milli} milli-Candle에 구매하고 착용해 줘.`
   }
   const requestText = chatRequest()
-  const portraitUrl = buildPortraitPreviewUrl(keeper.name, 256, previewItemId, equipped)
+  const portraitUrl = buildPortraitPreviewUrl(keeper.name, 256, previewItemId, equipped, portraitStyle)
   const authenticatedPortraitSrc = useAuthenticatedPortrait(equipped === null ? null : portraitUrl)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
 
@@ -211,6 +219,19 @@ function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
                     ${kSigil(keeper.name)}
                   </div>
                 `}
+            ${equipped && canFetchPortraitForSession(authSession.value) && html`
+              <fieldset class="kp-portrait-styles">
+                <legend>화풍 미리보기</legend>
+                <div class="kp-modes">
+                  ${PORTRAIT_STYLES.map(({ style, label }) => html`
+                    <button key=${label} type="button" class="kp-mode-btn"
+                      aria-pressed=${portraitStyle === style} onClick=${() => setPortraitStyle(style)}>
+                      ${label}
+                    </button>
+                  `)}
+                </div>
+              </fieldset>
+            `}
             <div class="kp-pill-row">
               <span class="kp-pill" data-tone="brass">
                 잔액 ${balanceDisplay} C

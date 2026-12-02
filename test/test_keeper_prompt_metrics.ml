@@ -887,8 +887,9 @@ let test_provider_content_of_transmitted_handles_outside_context_carriers () =
 (* End-to-end projection attribution through [Keeper_run_prompt.assemble_request_context]
    -> [Keeper_context_assembly.split_outside_context] -> [Agent_core.Agent_turn.prepare_messages]
    -> [Keeper_context_assembly.split_request_context_presence] -> [provider_content_of_transmitted]
-   -> [build_ctx_segments]: verifies the exact live post-tool Outside_context-only
-   round, pre-tool dual-carrier round, and empty/whitespace-only round. *)
+   -> [build_ctx_segments]: verifies a post-tool Outside_context-only round built
+   from caller-supplied Outside_text blocks, a pre-tool dual-carrier round, and an
+   empty/whitespace-only round. *)
 let test_split_outside_context_end_to_end_attribution () =
   let system =
     Masc.Keeper_turn_system.resend
@@ -930,7 +931,7 @@ let test_split_outside_context_end_to_end_attribution () =
       ~prompt_context_present:presence.system_context_present
       ~messages:prepared
   in
-  (* 1. Post-tool round with only Outside_text blocks (Active_goals + Arrived_stimuli). *)
+  (* 1. Post-tool round with only caller-supplied Outside_text blocks (Active_goals + Arrived_stimuli). *)
   let goal_text = "## Active goals\n- goal-outside-only" in
   let stimuli_text = "## Arrived stimuli\n- ping" in
   let post_tool_assembly =
@@ -986,7 +987,7 @@ let test_split_outside_context_end_to_end_attribution () =
        (bytes (Turn_record.Prompt_block Prompt_block_id.Arrived_stimuli));
      check (option int) "Outside_context is not double-counted in Message_system"
        None (bytes Turn_record.Message_system));
-  (* 2. Pre-tool round with both Host_state (Temporal_summary) and Outside_text (Active_goals). *)
+  (* 2. Pre-tool round with both Host_state (Temporal_summary) and caller-supplied Outside_text (Active_goals). *)
   let dual_assembly =
     KRP.assemble_request_context
       ~checkpoint_owner:Runtime_execution.Masc_agent_core

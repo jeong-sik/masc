@@ -265,20 +265,24 @@ let test_partition_by_author_and_volatile_tail () =
       ~existing_extra_system_context:None
       ~blocks:[ Prompt_block_id.Dynamic_context, L.text rendered ]
   in
-  check (option string) "Agent Core keeps Active_goals and Goals_awaiting_proof out of system_prompt_override"
-    None
-    (Masc.Keeper_context_assembly.system_prompt_override ~previous:None assembly);
-  let host_ctx, outside_ctx = Masc.Keeper_context_assembly.split_outside_context assembly in
-  check bool "host_ctx carries host-owned state" true
-    (match host_ctx with
-     | Some s -> Astring.String.is_infix ~affix:"[Namespace] open=2" s
+  check bool "Agent Core issues Active_goals and Goals_awaiting_proof in the System" true
+    (match Masc.Keeper_context_assembly.system_prompt_override ~previous:None assembly with
+     | Some s -> Astring.String.is_infix ~affix:"[Goal] ship stack A" s
                  && Astring.String.is_infix ~affix:"[Proof] goal-1" s
+                 && not (Astring.String.is_infix ~affix:"[Namespace] open=2" s)
                  && not (Astring.String.is_infix ~affix:"[Board] untrusted post" s)
      | None -> false);
-  check bool "outside_ctx carries outside-authored text" true
+  let host_ctx, outside_ctx = Masc.Keeper_context_assembly.split_outside_context assembly in
+  check bool "host_ctx carries the host-owned end context and no proof state" true
+    (match host_ctx with
+     | Some s -> Astring.String.is_infix ~affix:"[Namespace] open=2" s
+                 && not (Astring.String.is_infix ~affix:"[Proof] goal-1" s)
+                 && not (Astring.String.is_infix ~affix:"[Board] untrusted post" s)
+     | None -> false);
+  check bool "outside_ctx carries outside-authored text and no Goal snapshot" true
     (match outside_ctx with
      | Some s -> Astring.String.is_infix ~affix:"[Board] untrusted post" s
-                 && Astring.String.is_infix ~affix:"[Goal] ship stack A" s
+                 && not (Astring.String.is_infix ~affix:"[Goal] ship stack A" s)
                  && not (Astring.String.is_infix ~affix:"[Namespace] open=2" s)
      | None -> false)
 ;;
@@ -320,7 +324,7 @@ let () =
     [
       ( "L5/L6 privilege separation and volatile tail",
         [
-          test_case "partition_by_author and split_outside_context keep goals/proofs out of system_prompt_override" `Quick
+          test_case "Agent Core issues goals/proofs in the System; split_outside_context divides the rest by author" `Quick
             test_partition_by_author_and_volatile_tail;
           test_case "private connector section is removed from captures" `Quick
             test_private_connector_section_can_be_removed_from_capture;

@@ -860,7 +860,7 @@ let test_the_request_that_opens_a_turn_says_what_it_builds_on () =
 
 (* Regression for #54350 live bug: ephemeral [Outside_context] appended at the
    request tail is absent from durable history on the next round, AND carries
-   [Active_goals] on every post-tool round. Because [Runtime_model_input_tail_window]
+   [Completion_authority] on every post-tool round. Because [Runtime_model_input_tail_window]
    pins [Outside_context] via [is_outside_context] without setting [is_extra_context]:
    (1) [Outside_context] is excluded from durable atoms so [Ledger.holds] succeeds
    across consecutive rounds without dropping the working ledger, and
@@ -875,13 +875,13 @@ let test_ephemeral_outside_context_does_not_drop_working_ledger () =
   in
   let user_0 = msg Types.User "check open PRs" in
   let sys_r0 = msg ~origin:Types.System_context Types.User "[system context] [Temporal]" in
-  let outside_r0 = msg ~origin:Types.Outside_context Types.User "## Active goals\n- round 0" in
+  let outside_r0 = msg ~origin:Types.Outside_context Types.User "## Completion authority\n- round 0" in
   let assistant_1 = msg Types.Assistant "calling list_prs" in
   let tool_1 = msg Types.Tool "pr list result" in
-  let outside_r1 = msg ~origin:Types.Outside_context Types.User "## Active goals\n- round 1" in
+  let outside_r1 = msg ~origin:Types.Outside_context Types.User "## Completion authority\n- round 1" in
   let assistant_2 = msg Types.Assistant "calling inspect_pr" in
   let tool_2 = msg Types.Tool "pr diff result" in
-  let outside_r2 = msg ~origin:Types.Outside_context Types.User "## Active goals\n- round 2" in
+  let outside_r2 = msg ~origin:Types.Outside_context Types.User "## Completion authority\n- round 2" in
   let build_request messages =
     let atom_count, digest_at = Window.atom_opening_index messages in
     let turn_context = List.exists Window.is_extra_context messages in
@@ -908,7 +908,7 @@ let test_ephemeral_outside_context_does_not_drop_working_ledger () =
   check string "round 0 starts ledger" "started" (Ledger.event_to_string o0.event);
   check (option int) "round 0 turn-context request does not set total_tokens sample"
     None o0.ledger.total_tokens;
-  (* Round 1: post-tool round carrying only Outside_context (Active_goals).
+  (* Round 1: post-tool round carrying only Outside_context (Completion_authority).
      sys_r0 and outside_r0 are gone from durable history; assistant_1 + tool_1 took their place. *)
   let round1_msgs = [ user_0; assistant_1; tool_1; outside_r1 ] in
   let digest_r1, req_r1 = build_request round1_msgs in

@@ -62,9 +62,9 @@ val is_extra_context : Agent_core.Types.message -> bool
     counted as a durable history atom), and a request carrying it opens a turn
     and is not a sample of the carried history's size. Ephemeral
     [Outside_context] carriers use {!is_outside_context} instead, so post-tool
-    rounds carrying [Active_goals] on [Outside_context] remain ledger samples
-    and do not reopen a turn mid-flight. The Librarian working state is not
-    this context; see {!is_working_state}. *)
+    rounds carrying [Completion_authority] on [Outside_context] remain ledger
+    samples and do not reopen a turn mid-flight. The Librarian working state
+    is not this context; see {!is_working_state}. *)
 
 val is_outside_context : Agent_core.Types.message -> bool
 (** Whether the message is an ephemeral per-request [Outside_context] carrier.

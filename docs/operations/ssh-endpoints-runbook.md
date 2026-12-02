@@ -528,6 +528,9 @@ MASC source revision, shim probe/version, retryability, and observed recovery.
 
 ## Appendix: a local microVM as the endpoint
 
+See [Run Keeper tools in an external microVM](external-keeper-vm-cases.md) for
+workspace and lifecycle examples using BoxLite, CubeSandbox, Gondolin, and smolvm.
+
 The lane does not care whether the remote host is another machine. A local
 hypervisor guest that answers SSH is an endpoint like any other, and that is one
 way to get microVM isolation from a runtime MASC has no backend for.

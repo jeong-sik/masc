@@ -40,10 +40,11 @@ python3 scripts/keeper-first-turn-smoke.py \
 
 The harness starts a temporary MASC server with a scripted loopback model. The
 first turn writes, reads, edits, and executes a Python file in the guest.
-The second turn reads and executes the edited file. The receipt records the
-guest path, boot ID, observed execution receipt, both chat durations, and the
-conversation checkpoint. Use `--between-turns /absolute/path/to/transition`
-to run a lifecycle transition after MASC checkpoints the first turn. The
+The second turn reads and executes the edited file. The receipt records each
+turn's guest path, boot ID, observed SSH route, endpoint, Execute tool-use ID,
+shim receipts, chat duration, and conversation checkpoint. Use
+`--between-turns /absolute/path/to/transition` to run a lifecycle transition
+after MASC checkpoints the first turn. The
 program receives the test Keeper name and must return only after the pinned
 endpoint can accept the next connection. The harness writes each run to a new
 directory. Keep the runtime's own lifecycle output with the Keeper receipt

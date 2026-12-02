@@ -524,8 +524,10 @@ def stop_server(server):
 
 def require_sandbox_receipts(base, keeper, tool_use_id, *, remote_endpoint=None):
     evidence = ledger_execution_evidence(base, keeper, tool_use_id)
+    route = {'via': evidence.get('via'), 'remote_endpoint': evidence.get('remote_endpoint'),
+             'tool_use_id': tool_use_id}
     if remote_endpoint is not None and (
-            evidence.get('via'), evidence.get('remote_endpoint')) != ('remote_ssh', remote_endpoint):
+            route['via'], route['remote_endpoint']) != ('remote_ssh', remote_endpoint):
         raise SmokeError(f'Execute ledger did not record the declared SSH endpoint {remote_endpoint}')
     shim = evidence.get('shim_execution_evidence') or {}
     receipts = shim.get('receipts', []) if shim.get('status') == 'recorded' else []
@@ -535,7 +537,7 @@ def require_sandbox_receipts(base, keeper, tool_use_id, *, remote_endpoint=None)
                and entry.get('outcome') == {'exit': 0, 'signal': None, 'timed_out': False, 'shim_error': False}
                for entry in receipts):
         raise SmokeError('Execute has no successful shim sandbox receipt in the ledger')
-    return receipts
+    return receipts, route
 
 
 def strict_proof_path(value: str) -> PurePosixPath:
@@ -611,7 +613,7 @@ def kata_proof(args, fixture, base, output, runtime_env, server):
         raise SmokeError('guest release shim mount is not read-only')
     if Path(shim_mount['source']).resolve() != base / '.masc/microvm/shim':
         raise SmokeError('guest did not mount this workspace release shim')
-    receipts = require_sandbox_receipts(base, args.keeper, fixture.call_id)
+    receipts, _ = require_sandbox_receipts(base, args.keeper, fixture.call_id)
     (output / 'shim-execution-receipts.json').write_text(json.dumps(receipts, indent=2))
     projection = kata_path_projection(base, args.keeper, work_mount['destination'])
     proof_path = str(projection.guest_cwd(fixture.proof['cwd']) / fixture.filename)
@@ -710,11 +712,12 @@ def prove_remote_workspace(args, fixture, base, output, server, url, token, endp
             raise SmokeError('Execute reported a different guest boot ID than the lifecycle API')
         if (Path(str(host_root)) / fixture.filename).exists():
             raise SmokeError('a remote workspace write also created the file in the host playground')
-        receipts = require_sandbox_receipts(base, keeper, fixture.call_id, remote_endpoint=endpoint_name)
+        receipts, route = require_sandbox_receipts(
+            base, keeper, fixture.call_id, remote_endpoint=endpoint_name)
         _, inspection = wait_until(f'canonical checkpoint after {turn}',
                                    lambda remaining: checkpoint_proof(base, fixture, remaining), server)
         (output / f'{turn}-checkpoint-inspection.json').write_text(json.dumps(inspection, indent=2))
-        proof_turns[turn] = {'chat_ms': elapsed_ms, 'guest': fixture.proof,
+        proof_turns[turn] = {'chat_ms': elapsed_ms, 'guest': fixture.proof, 'execution_route': route,
                              'shim_receipts': receipts, 'checkpoint': inspection['reference']}
         if first_evidence is None:
             first_evidence = fixture.checkpoint_evidence()

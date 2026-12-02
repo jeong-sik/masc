@@ -23,7 +23,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import masc.wire.generated.CustomName
 import masc.wire.generated.Frame
-import masc.wire.generated.FrameDeserializer
 import masc.wire.generated.InteractiveOutcome
 import masc.wire.generated.OperationState
 import masc.wire.generated.ReasoningRole
@@ -32,7 +31,7 @@ import masc.wire.generated.RunOutcomeKind
 import masc.wire.generated.WireJson
 
 private class FixtureCase(val name: String, val raw: JsonElement) {
-    val frame: Frame = WireJson.decodeFromJsonElement(FrameDeserializer, raw)
+    val frame: Frame = WireJson.decodeFromJsonElement(Frame.serializer(), raw)
 }
 
 private fun fixture(): List<FixtureCase> {
@@ -69,9 +68,16 @@ private fun kind(frame: Frame): String? = when (frame) {
 private fun List<FixtureCase>.frame(name: String): Frame =
     firstOrNull { it.name == name }?.frame ?: fail("no fixture case $name")
 
-private fun frame(json: String): Frame = WireJson.decodeFromString(FrameDeserializer, json)
+private fun frame(json: String): Frame = WireJson.decodeFromString(Frame.serializer(), json)
 
 class FrameDecodeTest {
+    @Test
+    fun everyServerFrameWritesItsFlatWireObject() {
+        for (item in fixture()) {
+            assertEquals(item.raw, WireJson.encodeToJsonElement(Frame.serializer(), item.frame), item.name)
+        }
+    }
+
     @Test
     fun everyServerFrameDecodesAsItsOwnKind() {
         val cases = fixture()
@@ -163,8 +169,12 @@ class FrameDecodeTest {
 
     @Test
     fun anUnknownKindKeepsItsNameAndFrame() {
-        val json = """{"type":"FUTURE_KIND","threadId":"t","timestamp":1}"""
-        assertEquals(Frame.Unrecognized("FUTURE_KIND", WireJson.parseToJsonElement(json)), frame(json))
+        val json = """{"type":"FUTURE_KIND","extra":[null,1E+300,1000000000000000000000000000000000000001,0.123456789012345678901,9007199254740993]}"""
+        val raw = WireJson.parseToJsonElement(json)
+        val decoded = frame(json)
+        assertEquals(Frame.Unrecognized("FUTURE_KIND", raw), decoded)
+        assertEquals(raw, WireJson.encodeToJsonElement(Frame.serializer(), decoded))
+        assertEquals(raw, WireJson.parseToJsonElement(WireJson.encodeToString(Frame.serializer(), decoded)))
     }
 
     @Test

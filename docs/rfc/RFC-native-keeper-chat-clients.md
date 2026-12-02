@@ -146,13 +146,10 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
 
 `tools/atd-native-gen/` 은 OCaml `atd` 라이브러리로 `.atd` AST 를 읽어 Swift·Kotlin 을 낸다.
 
-- 다루는 범위: record, option, list, enum, `<json name>`, type-field variant.
-  - Swift 는 associated value 를 가진 `enum` 과 JSON 문서에서 각 ATD 타입을 읽는 코드를 생성한다. SSE 의 JSON payload 는 `Frame.decode(Data)` 로 읽는다. 열린 JSON 값은 숫자 원문과 객체 멤버 순서를 보존한다.
-  - Kotlin 은 `sealed interface` 와, `"type"` 을 먼저 읽고 그 종류의 `@Serializable` record 로 읽는 `DeserializationStrategy` 다. 열린 variant 의 `Unrecognized(name, raw)` 도 이 함수가 만든다.
-  - 단계 1 의 생성물은 읽기만 한다. 앱이 보내는 요청 본문은 단계 2 에서 두 언어의 쓰기와 `nullable` 을 더한다.
-    - Swift: 같은 ATD 에서 쓰기 경로를 추가한다.
-    - Swift: 생성 decoder(`init(wire:)`)와 `WireValue` 는 지금 package 안에서만 보인다(`apps/apple/MascWire/Sources/JSONValue.swift:172`). 그래서 앱은 `CUSTOM` 의 `value` 를 생성 타입으로 읽지 못한다. 단계 2 에서 public 으로 연다.
-    - Kotlin: record 와 enum 은 이미 쓸 수 있다. tagged sum 은 `DeserializationStrategy` 라 읽기만 하므로, 요청 본문에 들어가면 `KSerializer` 로 넓힌다.
+- 다루는 범위: record, option, nullable, list, enum, `<json name>`, type-field variant.
+  - `x : t nullable` 은 키를 유지하고 값 또는 JSON `null` 을 쓴다. `?x : t option` 은 값이 없으면 키를 생략한다. 리스트 요소도 `nullable` 일 수 있다.
+  - Swift 는 SSE payload 를 `Frame.decode(Data)` 로 읽는다. 앱은 공개 `WireValue` 의 `init(wire:)` 로 `CUSTOM` 의 `value` 를 생성 타입으로 읽고, 생성 record 의 초기화 함수와 `encode()` 로 JSON 요청을 만든다. 열린 JSON 값은 숫자 원문과 객체 멤버 순서를 보존한다.
+  - Kotlin 은 tagged sum 을 `sealed interface` 로 만들고 `KSerializer` 로 읽고 쓴다. 알려진 경우에는 `"type"` 과 `@Serializable` record 의 필드를 한 JSON 객체에 쓴다. 열린 variant 의 `Unrecognized(name, raw)` 는 받은 JSON 값을 그대로 쓴다.
   - Linux 앱은 이 생성기를 쓰지 않는다. 서버와 같은 atdgen OCaml 타입으로 읽고 쓴다.
 - 열린 variant: 앱은 서버보다 늦게 업데이트되므로, 모르는 이름을 받아도 decode 가 실패하면 안 된다.
   - type-field variant 에 생성기 전용 annotation `<native open>` 을 붙이면, 생성기가 `unrecognized(name, raw)` 경우를 더한다. 앱은 이 경우를 기본값으로 바꾸지 않고 「이 앱이 모르는 이벤트」로 보인다.

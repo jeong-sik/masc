@@ -3,77 +3,180 @@
 
 import Foundation
 
-public enum Role: String, Equatable, Sendable, WireValue {
+public enum Role: String, Equatable, Sendable, WireValue, WireWritable {
     case developer = "developer"
     case system = "system"
     case assistant = "assistant"
     case user = "user"
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         let name = try String(wire: wire)
         guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {
             throw .unknownName(name)
         }
         self = value
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.string(rawValue)
+    }
 }
 
-public struct ResponseIdentity: Equatable, Sendable, WireValue {
+public struct ResponseIdentity: Equatable, Sendable, WireValue, WireWritable {
     public let contentGeneration: Int
     public let streamScope: Int
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        contentGeneration: Int,
+        streamScope: Int
+    ) {
+        self.contentGeneration = contentGeneration
+        self.streamScope = streamScope
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.contentGeneration = try wire.required("content_generation")
         self.streamScope = try wire.required("stream_scope")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("content_generation", .some(self.contentGeneration)),
+            ("stream_scope", .some(self.streamScope)),
+        ])
+    }
 }
 
-public struct MascFrame: Equatable, Sendable, WireValue {
+public struct MascFrame: Equatable, Sendable, WireValue, WireWritable {
     public let threadId: String
     public let runId: String?
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        threadId: String,
+        runId: String? = nil
+    ) {
+        self.threadId = threadId
+        self.runId = runId
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.threadId = try wire.required("threadId")
         self.runId = try wire.optional("runId")
     }
-}
 
-public struct FrameMetadata: Equatable, Sendable, WireValue {
-    public let masc: MascFrame
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
 
-    init(wire: JSONValue) throws(WireDecodingError) {
-        try wire.requireObject()
-        self.masc = try wire.required("masc")
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("threadId", .some(self.threadId)),
+            ("runId", self.runId),
+        ])
     }
 }
 
-public struct MascTextContent: Equatable, Sendable, WireValue {
+public struct FrameMetadata: Equatable, Sendable, WireValue, WireWritable {
+    public let masc: MascFrame
+
+    public init(
+        masc: MascFrame
+    ) {
+        self.masc = masc
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.masc = try wire.required("masc")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("masc", .some(self.masc)),
+        ])
+    }
+}
+
+public struct MascTextContent: Equatable, Sendable, WireValue, WireWritable {
     public let threadId: String
     public let runId: String?
     public let textStreamScope: Int?
     public let textResponse: ResponseIdentity?
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        threadId: String,
+        runId: String? = nil,
+        textStreamScope: Int? = nil,
+        textResponse: ResponseIdentity? = nil
+    ) {
+        self.threadId = threadId
+        self.runId = runId
+        self.textStreamScope = textStreamScope
+        self.textResponse = textResponse
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.threadId = try wire.required("threadId")
         self.runId = try wire.optional("runId")
         self.textStreamScope = try wire.optional("textStreamScope")
         self.textResponse = try wire.optional("textResponse")
     }
-}
 
-public struct TextContentMetadata: Equatable, Sendable, WireValue {
-    public let masc: MascTextContent
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
 
-    init(wire: JSONValue) throws(WireDecodingError) {
-        try wire.requireObject()
-        self.masc = try wire.required("masc")
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("threadId", .some(self.threadId)),
+            ("runId", self.runId),
+            ("textStreamScope", self.textStreamScope),
+            ("textResponse", self.textResponse),
+        ])
     }
 }
 
-public struct MascToolOccurrence: Equatable, Sendable, WireValue {
+public struct TextContentMetadata: Equatable, Sendable, WireValue, WireWritable {
+    public let masc: MascTextContent
+
+    public init(
+        masc: MascTextContent
+    ) {
+        self.masc = masc
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.masc = try wire.required("masc")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("masc", .some(self.masc)),
+        ])
+    }
+}
+
+public struct MascToolOccurrence: Equatable, Sendable, WireValue, WireWritable {
     public let threadId: String
     public let runId: String?
     public let toolStreamScope: Int
@@ -81,7 +184,23 @@ public struct MascToolOccurrence: Equatable, Sendable, WireValue {
     public let providerToolCallId: String?
     public let toolCallBlockIndex: Int
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        threadId: String,
+        runId: String? = nil,
+        toolStreamScope: Int,
+        providerMessageId: String? = nil,
+        providerToolCallId: String? = nil,
+        toolCallBlockIndex: Int
+    ) {
+        self.threadId = threadId
+        self.runId = runId
+        self.toolStreamScope = toolStreamScope
+        self.providerMessageId = providerMessageId
+        self.providerToolCallId = providerToolCallId
+        self.toolCallBlockIndex = toolCallBlockIndex
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.threadId = try wire.required("threadId")
         self.runId = try wire.optional("runId")
@@ -90,69 +209,152 @@ public struct MascToolOccurrence: Equatable, Sendable, WireValue {
         self.providerToolCallId = try wire.optional("providerToolCallId")
         self.toolCallBlockIndex = try wire.required("toolCallBlockIndex")
     }
-}
 
-public struct ToolMetadata: Equatable, Sendable, WireValue {
-    public let masc: MascToolOccurrence
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
 
-    init(wire: JSONValue) throws(WireDecodingError) {
-        try wire.requireObject()
-        self.masc = try wire.required("masc")
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("threadId", .some(self.threadId)),
+            ("runId", self.runId),
+            ("toolStreamScope", .some(self.toolStreamScope)),
+            ("providerMessageId", self.providerMessageId),
+            ("providerToolCallId", self.providerToolCallId),
+            ("toolCallBlockIndex", .some(self.toolCallBlockIndex)),
+        ])
     }
 }
 
-public enum OperationState: String, Equatable, Sendable, WireValue {
+public struct ToolMetadata: Equatable, Sendable, WireValue, WireWritable {
+    public let masc: MascToolOccurrence
+
+    public init(
+        masc: MascToolOccurrence
+    ) {
+        self.masc = masc
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.masc = try wire.required("masc")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("masc", .some(self.masc)),
+        ])
+    }
+}
+
+public enum OperationState: String, Equatable, Sendable, WireValue, WireWritable {
     case queued = "Queued"
     case running = "Running"
     case succeeded = "Succeeded"
     case failed = "Failed"
     case cancelled = "Cancelled"
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         let name = try String(wire: wire)
         guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {
             throw .unknownName(name)
         }
         self = value
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.string(rawValue)
+    }
 }
 
-public enum InteractiveOutcome: String, Equatable, Sendable, WireValue {
+public enum InteractiveOutcome: String, Equatable, Sendable, WireValue, WireWritable {
     case applied = "applied"
     case staleControl = "stale_control"
     case paused = "paused"
     case replayed = "replayed"
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         let name = try String(wire: wire)
         guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {
             throw .unknownName(name)
         }
         self = value
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.string(rawValue)
+    }
 }
 
-public struct InterruptError: Equatable, Sendable, WireValue {
+public struct InterruptError: Equatable, Sendable, WireValue, WireWritable {
     public let message: String
     public let code: String
     public let incidentId: String
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        message: String,
+        code: String,
+        incidentId: String
+    ) {
+        self.message = message
+        self.code = code
+        self.incidentId = incidentId
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.message = try wire.required("message")
         self.code = try wire.required("code")
         self.incidentId = try wire.required("incidentId")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("message", .some(self.message)),
+            ("code", .some(self.code)),
+            ("incidentId", .some(self.incidentId)),
+        ])
+    }
 }
 
-public struct InteractiveReceipt: Equatable, Sendable, WireValue {
+public struct InteractiveReceipt: Equatable, Sendable, WireValue, WireWritable {
     public let outcome: InteractiveOutcome
     public let chatControlToken: String
     public let signalled: Bool
     public let resumed: Bool
     public let interruptError: InterruptError?
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        outcome: InteractiveOutcome,
+        chatControlToken: String,
+        signalled: Bool,
+        resumed: Bool,
+        interruptError: InterruptError? = nil
+    ) {
+        self.outcome = outcome
+        self.chatControlToken = chatControlToken
+        self.signalled = signalled
+        self.resumed = resumed
+        self.interruptError = interruptError
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.outcome = try wire.required("outcome")
         self.chatControlToken = try wire.required("chatControlToken")
@@ -160,40 +362,109 @@ public struct InteractiveReceipt: Equatable, Sendable, WireValue {
         self.resumed = try wire.required("resumed")
         self.interruptError = try wire.optional("interruptError")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("outcome", .some(self.outcome)),
+            ("chatControlToken", .some(self.chatControlToken)),
+            ("signalled", .some(self.signalled)),
+            ("resumed", .some(self.resumed)),
+            ("interruptError", self.interruptError),
+        ])
+    }
 }
 
-public struct MascRunStarted: Equatable, Sendable, WireValue {
+public struct MascRunStarted: Equatable, Sendable, WireValue, WireWritable {
     public let operationId: String
     public let state: OperationState
     public let queuedCount: Int
     public let interactive: InteractiveReceipt?
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        operationId: String,
+        state: OperationState,
+        queuedCount: Int,
+        interactive: InteractiveReceipt? = nil
+    ) {
+        self.operationId = operationId
+        self.state = state
+        self.queuedCount = queuedCount
+        self.interactive = interactive
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.operationId = try wire.required("operationId")
         self.state = try wire.required("state")
         self.queuedCount = try wire.required("queuedCount")
         self.interactive = try wire.optional("interactive")
     }
-}
 
-public struct RunStartedMetadata: Equatable, Sendable, WireValue {
-    public let masc: MascRunStarted
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
 
-    init(wire: JSONValue) throws(WireDecodingError) {
-        try wire.requireObject()
-        self.masc = try wire.required("masc")
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("operationId", .some(self.operationId)),
+            ("state", .some(self.state)),
+            ("queuedCount", .some(self.queuedCount)),
+            ("interactive", self.interactive),
+        ])
     }
 }
 
-public struct RunStarted: Equatable, Sendable, WireValue {
+public struct RunStartedMetadata: Equatable, Sendable, WireValue, WireWritable {
+    public let masc: MascRunStarted
+
+    public init(
+        masc: MascRunStarted
+    ) {
+        self.masc = masc
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.masc = try wire.required("masc")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("masc", .some(self.masc)),
+        ])
+    }
+}
+
+public struct RunStarted: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let threadId: String
     public let runId: String
     public let protocolVersion: String
     public let metadata: RunStartedMetadata?
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        threadId: String,
+        runId: String,
+        protocolVersion: String,
+        metadata: RunStartedMetadata? = nil
+    ) {
+        self.timestamp = timestamp
+        self.threadId = threadId
+        self.runId = runId
+        self.protocolVersion = protocolVersion
+        self.metadata = metadata
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.threadId = try wire.required("threadId")
@@ -201,211 +472,539 @@ public struct RunStarted: Equatable, Sendable, WireValue {
         self.protocolVersion = try wire.required("protocolVersion")
         self.metadata = try wire.optional("metadata")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("threadId", .some(self.threadId)),
+            ("runId", .some(self.runId)),
+            ("protocolVersion", .some(self.protocolVersion)),
+            ("metadata", self.metadata),
+        ])
+    }
 }
 
-public enum RunOutcomeKind: String, Equatable, Sendable, WireValue {
+public enum RunOutcomeKind: String, Equatable, Sendable, WireValue, WireWritable {
     case runSucceeded = "success"
     case runCancelled = "cancelled"
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         let name = try String(wire: wire)
         guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {
             throw .unknownName(name)
         }
         self = value
     }
-}
 
-public struct RunOutcome: Equatable, Sendable, WireValue {
-    public let kind: RunOutcomeKind
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
 
-    init(wire: JSONValue) throws(WireDecodingError) {
-        try wire.requireObject()
-        self.kind = try wire.required("type")
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.string(rawValue)
     }
 }
 
-public struct RunFinished: Equatable, Sendable, WireValue {
+public struct RunOutcome: Equatable, Sendable, WireValue, WireWritable {
+    public let kind: RunOutcomeKind
+
+    public init(
+        kind: RunOutcomeKind
+    ) {
+        self.kind = kind
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.kind = try wire.required("type")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("type", .some(self.kind)),
+        ])
+    }
+}
+
+public struct RunFinished: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let threadId: String
     public let runId: String
     public let outcome: RunOutcome
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        threadId: String,
+        runId: String,
+        outcome: RunOutcome
+    ) {
+        self.timestamp = timestamp
+        self.threadId = threadId
+        self.runId = runId
+        self.outcome = outcome
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.threadId = try wire.required("threadId")
         self.runId = try wire.required("runId")
         self.outcome = try wire.required("outcome")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("threadId", .some(self.threadId)),
+            ("runId", .some(self.runId)),
+            ("outcome", .some(self.outcome)),
+        ])
+    }
 }
 
-public struct RunError: Equatable, Sendable, WireValue {
+public struct RunError: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let message: String
     public let code: String?
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        message: String,
+        code: String? = nil
+    ) {
+        self.timestamp = timestamp
+        self.message = message
+        self.code = code
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.message = try wire.required("message")
         self.code = try wire.optional("code")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("message", .some(self.message)),
+            ("code", self.code),
+        ])
+    }
 }
 
-public struct TextMessageStart: Equatable, Sendable, WireValue {
+public struct TextMessageStart: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let messageId: String
     public let role: Role
     public let metadata: FrameMetadata
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        messageId: String,
+        role: Role,
+        metadata: FrameMetadata
+    ) {
+        self.timestamp = timestamp
+        self.messageId = messageId
+        self.role = role
+        self.metadata = metadata
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.messageId = try wire.required("messageId")
         self.role = try wire.required("role")
         self.metadata = try wire.required("metadata")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("messageId", .some(self.messageId)),
+            ("role", .some(self.role)),
+            ("metadata", .some(self.metadata)),
+        ])
+    }
 }
 
-public struct TextMessageContent: Equatable, Sendable, WireValue {
+public struct TextMessageContent: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let messageId: String
     public let delta: String
     public let metadata: TextContentMetadata
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        messageId: String,
+        delta: String,
+        metadata: TextContentMetadata
+    ) {
+        self.timestamp = timestamp
+        self.messageId = messageId
+        self.delta = delta
+        self.metadata = metadata
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.messageId = try wire.required("messageId")
         self.delta = try wire.required("delta")
         self.metadata = try wire.required("metadata")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("messageId", .some(self.messageId)),
+            ("delta", .some(self.delta)),
+            ("metadata", .some(self.metadata)),
+        ])
+    }
 }
 
-public struct TextMessageEnd: Equatable, Sendable, WireValue {
+public struct TextMessageEnd: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let messageId: String
     public let metadata: FrameMetadata
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        messageId: String,
+        metadata: FrameMetadata
+    ) {
+        self.timestamp = timestamp
+        self.messageId = messageId
+        self.metadata = metadata
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.messageId = try wire.required("messageId")
         self.metadata = try wire.required("metadata")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("messageId", .some(self.messageId)),
+            ("metadata", .some(self.metadata)),
+        ])
+    }
 }
 
-public struct MascReasoning: Equatable, Sendable, WireValue {
+public struct MascReasoning: Equatable, Sendable, WireValue, WireWritable {
     public let threadId: String
     public let runId: String?
     public let reasoningResponse: ResponseIdentity
     public let thinkingBlockIndex: Int
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        threadId: String,
+        runId: String? = nil,
+        reasoningResponse: ResponseIdentity,
+        thinkingBlockIndex: Int
+    ) {
+        self.threadId = threadId
+        self.runId = runId
+        self.reasoningResponse = reasoningResponse
+        self.thinkingBlockIndex = thinkingBlockIndex
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.threadId = try wire.required("threadId")
         self.runId = try wire.optional("runId")
         self.reasoningResponse = try wire.required("reasoningResponse")
         self.thinkingBlockIndex = try wire.required("thinkingBlockIndex")
     }
-}
 
-public struct ReasoningMetadata: Equatable, Sendable, WireValue {
-    public let masc: MascReasoning
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
 
-    init(wire: JSONValue) throws(WireDecodingError) {
-        try wire.requireObject()
-        self.masc = try wire.required("masc")
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("threadId", .some(self.threadId)),
+            ("runId", self.runId),
+            ("reasoningResponse", .some(self.reasoningResponse)),
+            ("thinkingBlockIndex", .some(self.thinkingBlockIndex)),
+        ])
     }
 }
 
-public enum ReasoningRole: String, Equatable, Sendable, WireValue {
+public struct ReasoningMetadata: Equatable, Sendable, WireValue, WireWritable {
+    public let masc: MascReasoning
+
+    public init(
+        masc: MascReasoning
+    ) {
+        self.masc = masc
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.masc = try wire.required("masc")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("masc", .some(self.masc)),
+        ])
+    }
+}
+
+public enum ReasoningRole: String, Equatable, Sendable, WireValue, WireWritable {
     case reasoning = "reasoning"
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         let name = try String(wire: wire)
         guard let value = Self(rawValue: name), value.rawValue.utf8.elementsEqual(name.utf8) else {
             throw .unknownName(name)
         }
         self = value
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.string(rawValue)
+    }
 }
 
-public struct ReasoningBoundary: Equatable, Sendable, WireValue {
+public struct ReasoningBoundary: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let messageId: String
     public let metadata: ReasoningMetadata
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        messageId: String,
+        metadata: ReasoningMetadata
+    ) {
+        self.timestamp = timestamp
+        self.messageId = messageId
+        self.metadata = metadata
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.messageId = try wire.required("messageId")
         self.metadata = try wire.required("metadata")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("messageId", .some(self.messageId)),
+            ("metadata", .some(self.metadata)),
+        ])
+    }
 }
 
-public struct ReasoningMessageStart: Equatable, Sendable, WireValue {
+public struct ReasoningMessageStart: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let messageId: String
     public let role: ReasoningRole
     public let metadata: ReasoningMetadata
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        messageId: String,
+        role: ReasoningRole,
+        metadata: ReasoningMetadata
+    ) {
+        self.timestamp = timestamp
+        self.messageId = messageId
+        self.role = role
+        self.metadata = metadata
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.messageId = try wire.required("messageId")
         self.role = try wire.required("role")
         self.metadata = try wire.required("metadata")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("messageId", .some(self.messageId)),
+            ("role", .some(self.role)),
+            ("metadata", .some(self.metadata)),
+        ])
+    }
 }
 
-public struct ReasoningMessageContent: Equatable, Sendable, WireValue {
+public struct ReasoningMessageContent: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let messageId: String
     public let delta: String
     public let metadata: ReasoningMetadata
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        messageId: String,
+        delta: String,
+        metadata: ReasoningMetadata
+    ) {
+        self.timestamp = timestamp
+        self.messageId = messageId
+        self.delta = delta
+        self.metadata = metadata
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.messageId = try wire.required("messageId")
         self.delta = try wire.required("delta")
         self.metadata = try wire.required("metadata")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("messageId", .some(self.messageId)),
+            ("delta", .some(self.delta)),
+            ("metadata", .some(self.metadata)),
+        ])
+    }
 }
 
-public struct ToolCallStart: Equatable, Sendable, WireValue {
+public struct ToolCallStart: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let toolCallId: String
     public let toolCallName: String
     public let metadata: ToolMetadata
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        toolCallId: String,
+        toolCallName: String,
+        metadata: ToolMetadata
+    ) {
+        self.timestamp = timestamp
+        self.toolCallId = toolCallId
+        self.toolCallName = toolCallName
+        self.metadata = metadata
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.toolCallId = try wire.required("toolCallId")
         self.toolCallName = try wire.required("toolCallName")
         self.metadata = try wire.required("metadata")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("toolCallId", .some(self.toolCallId)),
+            ("toolCallName", .some(self.toolCallName)),
+            ("metadata", .some(self.metadata)),
+        ])
+    }
 }
 
-public struct ToolCallArgs: Equatable, Sendable, WireValue {
+public struct ToolCallArgs: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let toolCallId: String
     public let delta: String
     public let metadata: ToolMetadata
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        toolCallId: String,
+        delta: String,
+        metadata: ToolMetadata
+    ) {
+        self.timestamp = timestamp
+        self.toolCallId = toolCallId
+        self.delta = delta
+        self.metadata = metadata
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.toolCallId = try wire.required("toolCallId")
         self.delta = try wire.required("delta")
         self.metadata = try wire.required("metadata")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("toolCallId", .some(self.toolCallId)),
+            ("delta", .some(self.delta)),
+            ("metadata", .some(self.metadata)),
+        ])
+    }
 }
 
-public struct ToolCallArgsReplaced: Equatable, Sendable, WireValue {
+public struct ToolCallArgsReplaced: Equatable, Sendable, WireValue, WireWritable {
     public let threadId: String
     public let runId: String?
     public let toolStreamScope: Int
@@ -415,7 +1014,27 @@ public struct ToolCallArgsReplaced: Equatable, Sendable, WireValue {
     public let toolCallId: String
     public let snapshot: String
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        threadId: String,
+        runId: String? = nil,
+        toolStreamScope: Int,
+        providerMessageId: String? = nil,
+        providerToolCallId: String? = nil,
+        toolCallBlockIndex: Int,
+        toolCallId: String,
+        snapshot: String
+    ) {
+        self.threadId = threadId
+        self.runId = runId
+        self.toolStreamScope = toolStreamScope
+        self.providerMessageId = providerMessageId
+        self.providerToolCallId = providerToolCallId
+        self.toolCallBlockIndex = toolCallBlockIndex
+        self.toolCallId = toolCallId
+        self.snapshot = snapshot
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.threadId = try wire.required("threadId")
         self.runId = try wire.optional("runId")
@@ -426,57 +1045,156 @@ public struct ToolCallArgsReplaced: Equatable, Sendable, WireValue {
         self.toolCallId = try wire.required("toolCallId")
         self.snapshot = try wire.required("snapshot")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("threadId", .some(self.threadId)),
+            ("runId", self.runId),
+            ("toolStreamScope", .some(self.toolStreamScope)),
+            ("providerMessageId", self.providerMessageId),
+            ("providerToolCallId", self.providerToolCallId),
+            ("toolCallBlockIndex", .some(self.toolCallBlockIndex)),
+            ("toolCallId", .some(self.toolCallId)),
+            ("snapshot", .some(self.snapshot)),
+        ])
+    }
 }
 
-public struct ToolCallEnd: Equatable, Sendable, WireValue {
+public struct ToolCallEnd: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let toolCallId: String
     public let metadata: ToolMetadata
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        toolCallId: String,
+        metadata: ToolMetadata
+    ) {
+        self.timestamp = timestamp
+        self.toolCallId = toolCallId
+        self.metadata = metadata
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.toolCallId = try wire.required("toolCallId")
         self.metadata = try wire.required("metadata")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("toolCallId", .some(self.toolCallId)),
+            ("metadata", .some(self.metadata)),
+        ])
+    }
 }
 
-public struct SkippedInputPart: Equatable, Sendable, WireValue {
+public struct SkippedInputPart: Equatable, Sendable, WireValue, WireWritable {
     public let index: Int
     public let partType: String
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        index: Int,
+        partType: String
+    ) {
+        self.index = index
+        self.partType = partType
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.index = try wire.required("index")
         self.partType = try wire.required("type")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("index", .some(self.index)),
+            ("type", .some(self.partType)),
+        ])
+    }
 }
 
-public struct InputPartSkipped: Equatable, Sendable, WireValue {
+public struct InputPartSkipped: Equatable, Sendable, WireValue, WireWritable {
     public let messageId: String
     public let parts: [SkippedInputPart]
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        messageId: String,
+        parts: [SkippedInputPart]
+    ) {
+        self.messageId = messageId
+        self.parts = parts
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.messageId = try wire.required("messageId")
         self.parts = try wire.required("parts")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("messageId", .some(self.messageId)),
+            ("parts", .some(self.parts)),
+        ])
+    }
 }
 
-public struct RestoreFailed: Equatable, Sendable, WireValue {
+public struct RestoreFailed: Equatable, Sendable, WireValue, WireWritable {
     public let message: String
     public let code: String
     public let incidentId: String
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        message: String,
+        code: String,
+        incidentId: String
+    ) {
+        self.message = message
+        self.code = code
+        self.incidentId = incidentId
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.message = try wire.required("message")
         self.code = try wire.required("code")
         self.incidentId = try wire.required("incidentId")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("message", .some(self.message)),
+            ("code", .some(self.code)),
+            ("incidentId", .some(self.incidentId)),
+        ])
+    }
 }
 
-public enum CustomName: Equatable, Sendable, WireValue {
+public enum CustomName: Equatable, Sendable, WireValue, WireWritable {
     case keeperTurnStarted
     case keeperTurnFinished
     case keeperTurnFailed
@@ -513,7 +1231,7 @@ public enum CustomName: Equatable, Sendable, WireValue {
     case mascEvent
     case unrecognized(String)
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         let name = try String(wire: wire)
         switch name {
         case _ where name.utf8.elementsEqual("masc.KEEPER_TURN_STARTED".utf8): self = .keeperTurnStarted
@@ -553,35 +1271,123 @@ public enum CustomName: Equatable, Sendable, WireValue {
         default: self = .unrecognized(name)
         }
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        switch self {
+        case .keeperTurnStarted: try writer.string("masc.KEEPER_TURN_STARTED")
+        case .keeperTurnFinished: try writer.string("masc.KEEPER_TURN_FINISHED")
+        case .keeperTurnFailed: try writer.string("masc.KEEPER_TURN_FAILED")
+        case .keeperConnected: try writer.string("masc.KEEPER_CONNECTED")
+        case .keeperRuntimeAttemptStarted: try writer.string("masc.KEEPER_RUNTIME_ATTEMPT_STARTED")
+        case .keeperProviderRetry: try writer.string("masc.KEEPER_PROVIDER_RETRY")
+        case .keeperStreamMessageStart: try writer.string("masc.KEEPER_STREAM_MESSAGE_START")
+        case .keeperStreamMessageDelta: try writer.string("masc.KEEPER_STREAM_MESSAGE_DELTA")
+        case .keeperStreamMessageStop: try writer.string("masc.KEEPER_STREAM_MESSAGE_STOP")
+        case .keeperStreamPing: try writer.string("masc.KEEPER_STREAM_PING")
+        case .keeperContentBlockStart: try writer.string("masc.KEEPER_CONTENT_BLOCK_START")
+        case .keeperContentBlockStop: try writer.string("masc.KEEPER_CONTENT_BLOCK_STOP")
+        case .keeperModelContentActivity: try writer.string("masc.KEEPER_MODEL_CONTENT_ACTIVITY")
+        case .keeperThinkingSnapshot: try writer.string("masc.KEEPER_THINKING_SNAPSHOT")
+        case .keeperThinkingSignatureDelta: try writer.string("masc.KEEPER_THINKING_SIGNATURE_DELTA")
+        case .keeperMediaDelta: try writer.string("masc.KEEPER_MEDIA_DELTA")
+        case .keeperAttachment: try writer.string("masc.KEEPER_ATTACHMENT")
+        case .keeperStreamProtocolError: try writer.string("masc.KEEPER_STREAM_PROTOCOL_ERROR")
+        case .keeperChatBatchBound: try writer.string("masc.KEEPER_CHAT_BATCH_BOUND")
+        case .keeperContinuationCheckpoint: try writer.string("masc.KEEPER_CONTINUATION_CHECKPOINT")
+        case .keeperExternalEffectCompleted: try writer.string("masc.KEEPER_EXTERNAL_EFFECT_COMPLETED")
+        case .keeperReplyDetails: try writer.string("masc.KEEPER_REPLY_DETAILS")
+        case .keeperToolApprovalRequested: try writer.string("masc.KEEPER_TOOL_APPROVAL_REQUESTED")
+        case .keeperToolApprovalSettled: try writer.string("masc.KEEPER_TOOL_APPROVAL_SETTLED")
+        case .keeperToolCallAdmitted: try writer.string("masc.KEEPER_TOOL_CALL_ADMITTED")
+        case .keeperToolCallArgsReplaced: try writer.string("masc.KEEPER_TOOL_CALL_ARGS_REPLACED")
+        case .keeperToolResultReady: try writer.string("masc.KEEPER_TOOL_RESULT_READY")
+        case .keeperToolTranscriptCommitted: try writer.string("masc.KEEPER_TOOL_TRANSCRIPT_COMMITTED")
+        case .keeperNativeToolStart: try writer.string("masc.KEEPER_NATIVE_TOOL_START")
+        case .keeperNativeToolEnd: try writer.string("masc.KEEPER_NATIVE_TOOL_END")
+        case .keeperNativeToolProgress: try writer.string("masc.KEEPER_NATIVE_TOOL_PROGRESS")
+        case .keeperInputPartSkipped: try writer.string("masc.KEEPER_INPUT_PART_SKIPPED")
+        case .keeperRestoreFailed: try writer.string("masc.KEEPER_RESTORE_FAILED")
+        case .mascEvent: try writer.string("masc.MASC_EVENT")
+        case .unrecognized(let name): try writer.string(name)
+        }
+    }
 }
 
-public struct Custom: Equatable, Sendable, WireValue {
+public struct Custom: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let name: CustomName
     public let value: JSONValue
     public let metadata: FrameMetadata
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        name: CustomName,
+        value: JSONValue,
+        metadata: FrameMetadata
+    ) {
+        self.timestamp = timestamp
+        self.name = name
+        self.value = value
+        self.metadata = metadata
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.name = try wire.required("name")
         self.value = try wire.required("value")
         self.metadata = try wire.required("metadata")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("name", .some(self.name)),
+            ("value", .some(self.value)),
+            ("metadata", .some(self.metadata)),
+        ])
+    }
 }
 
-public struct MessagesSnapshot: Equatable, Sendable, WireValue {
+public struct MessagesSnapshot: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let messages: [JSONValue]
 
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(
+        timestamp: Int,
+        messages: [JSONValue]
+    ) {
+        self.timestamp = timestamp
+        self.messages = messages
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
         try wire.requireObject()
         self.timestamp = try wire.required("timestamp")
         self.messages = try wire.required("messages")
     }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("timestamp", .some(self.timestamp)),
+            ("messages", .some(self.messages)),
+        ])
+    }
 }
 
-public enum Frame: Equatable, Sendable, WireValue {
+public enum Frame: Equatable, Sendable, WireValue, WireWritable {
     case runStarted(RunStarted)
     case runFinished(RunFinished)
     case runError(RunError)
@@ -598,15 +1404,10 @@ public enum Frame: Equatable, Sendable, WireValue {
     case toolCallEnd(ToolCallEnd)
     case messagesSnapshot(MessagesSnapshot)
     case custom(Custom)
-    /// A kind this client does not know yet, with the whole frame.
+    /// A kind this client does not know yet. Encoding writes its original frame.
     case unrecognized(name: String, raw: JSONValue)
 
-    /// Decode one JSON frame from the transport payload.
-    public static func decode(_ data: Data) throws(WireDecodingError) -> Self {
-        try Self(wire: JSONValue.parse(data))
-    }
-
-    init(wire: JSONValue) throws(WireDecodingError) {
+    public init(wire: JSONValue) throws(WireDecodingError) {
         let tag: String = try wire.required("type")
         switch tag {
         case _ where tag.utf8.elementsEqual("RUN_STARTED".utf8): self = .runStarted(try RunStarted(wire: wire))
@@ -626,6 +1427,48 @@ public enum Frame: Equatable, Sendable, WireValue {
         case _ where tag.utf8.elementsEqual("MESSAGES_SNAPSHOT".utf8): self = .messagesSnapshot(try MessagesSnapshot(wire: wire))
         case _ where tag.utf8.elementsEqual("CUSTOM".utf8): self = .custom(try Custom(wire: wire))
         default: self = .unrecognized(name: tag, raw: wire)
+        }
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        switch self {
+        case .runStarted(let payload):
+            try writer.tagged("RUN_STARTED", key: "type", payload: payload.writeWire(to: writer))
+        case .runFinished(let payload):
+            try writer.tagged("RUN_FINISHED", key: "type", payload: payload.writeWire(to: writer))
+        case .runError(let payload):
+            try writer.tagged("RUN_ERROR", key: "type", payload: payload.writeWire(to: writer))
+        case .textMessageStart(let payload):
+            try writer.tagged("TEXT_MESSAGE_START", key: "type", payload: payload.writeWire(to: writer))
+        case .textMessageContent(let payload):
+            try writer.tagged("TEXT_MESSAGE_CONTENT", key: "type", payload: payload.writeWire(to: writer))
+        case .textMessageEnd(let payload):
+            try writer.tagged("TEXT_MESSAGE_END", key: "type", payload: payload.writeWire(to: writer))
+        case .reasoningStart(let payload):
+            try writer.tagged("REASONING_START", key: "type", payload: payload.writeWire(to: writer))
+        case .reasoningMessageStart(let payload):
+            try writer.tagged("REASONING_MESSAGE_START", key: "type", payload: payload.writeWire(to: writer))
+        case .reasoningMessageContent(let payload):
+            try writer.tagged("REASONING_MESSAGE_CONTENT", key: "type", payload: payload.writeWire(to: writer))
+        case .reasoningMessageEnd(let payload):
+            try writer.tagged("REASONING_MESSAGE_END", key: "type", payload: payload.writeWire(to: writer))
+        case .reasoningEnd(let payload):
+            try writer.tagged("REASONING_END", key: "type", payload: payload.writeWire(to: writer))
+        case .toolCallStart(let payload):
+            try writer.tagged("TOOL_CALL_START", key: "type", payload: payload.writeWire(to: writer))
+        case .toolCallArgs(let payload):
+            try writer.tagged("TOOL_CALL_ARGS", key: "type", payload: payload.writeWire(to: writer))
+        case .toolCallEnd(let payload):
+            try writer.tagged("TOOL_CALL_END", key: "type", payload: payload.writeWire(to: writer))
+        case .messagesSnapshot(let payload):
+            try writer.tagged("MESSAGES_SNAPSHOT", key: "type", payload: payload.writeWire(to: writer))
+        case .custom(let payload):
+            try writer.tagged("CUSTOM", key: "type", payload: payload.writeWire(to: writer))
+        case .unrecognized(_, let raw): try writer.raw(raw)
         }
     }
 }

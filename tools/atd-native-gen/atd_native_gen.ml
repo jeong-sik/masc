@@ -16,9 +16,10 @@ let load path =
   | exception Atd.Ast.Atd_error message -> Error message
 
 let generate path emit =
-  match load path with
-  | Ok defs ->
-    print_string (emit ~source:(Filename.basename path) defs);
+  let result = Result.bind (load path) (emit ~source:(Filename.basename path)) in
+  match result with
+  | Ok generated ->
+    print_string generated;
     0
   | Error message ->
     prerr_endline message;
@@ -29,7 +30,10 @@ let () =
   | [| _; "swift"; path |] -> exit (generate path Atd_native.Swift_gen.emit)
   | [| _; "kotlin"; package; path |] ->
     if Atd_native.Kotlin_gen.valid_package package
-    then exit (generate path (Atd_native.Kotlin_gen.emit ~package))
+    then
+      exit
+        (generate path (fun ~source defs ->
+           Ok (Atd_native.Kotlin_gen.emit ~package ~source defs)))
     else (
       prerr_endline ("not a Kotlin package name: " ^ package);
       exit 1)

@@ -322,12 +322,24 @@ let make_tool_bundle_for_descriptors_with_policy
   let instruction_skills =
     Keeper_instruction_skill.instruction_skills_of_catalog skill_catalog
   in
+  (* How the Available list prints a row comes from the turn's frozen Skill
+     snapshot. Skills without that setting are an error, never a default. *)
+  let* listed_instruction_skills =
+    match
+      ( instruction_skills
+      , Option.bind capability_surface Keeper_capability_surface.skill_available_list )
+    with
+    | [], (Some _ | None) -> Ok None
+    | (_ :: _ as skills), Some available_list -> Ok (Some (available_list, skills))
+    | _ :: _, None -> Error Keeper_instruction_skill.available_list_missing
+  in
   let* () =
-    match instruction_skills with
-    | [] -> Ok ()
-    | skills ->
+    match listed_instruction_skills with
+    | None -> Ok ()
+    | Some (available_list, skills) ->
       let+ _ =
         Keeper_instruction_skill.instruction_skill_schema_tool
+          ~available_list
           ~instruction_skills:skills
       in
       ()
@@ -725,13 +737,14 @@ let make_tool_bundle_for_descriptors_with_policy
     if not masc_tools_enabled
     then Ok []
     else
-      match instruction_skills with
-      | [] -> Ok []
-      | skills ->
+      match listed_instruction_skills with
+      | None -> Ok []
+      | Some (available_list, skills) ->
         let+ tool =
           Keeper_instruction_skill.make_instruction_skill_tool
             ~config
             ~keeper_name:meta.name
+            ~available_list
             ~instruction_skills:skills
             ()
         in

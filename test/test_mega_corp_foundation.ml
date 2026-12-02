@@ -1,9 +1,10 @@
 (* Unit suite for Phase-N Mega-Corporation Decision Farm foundations:
    1. GADT compile-time lock hierarchy (L1 -> L2 -> L3 -> L4)
    2. 5-lane salience coalescing (61 duplicate board_attention signals -> 1
-      lossless digest envelope) + Paused_quarantine isolation
-   3. Zarith double-entry Candle Corporate Exchange (incorporation, CDA stock
-      matching with price-improvement refund, exact largest-remainder dividends,
+      lossless digest envelope with per-item retention & per-ID consumption) +
+      Paused_quarantine -> Requeue_requested -> Active_owner recovery
+   3. Zarith double-entry Corporate Exchange (incorporation, CDA stock matching
+      with price-improvement refund, exact largest-remainder dividends,
       shareholder governance quorum)
    4. Zero-default externalized TOML charter loading *)
 
@@ -98,6 +99,17 @@ let test_salience_coalesces_61_duplicate_board_signals () =
       push (i + 1) next_q)
   in
   let q = push 1 q in
+  (* Verify individual item inspection & single-ID consumption inside coalesced digest. *)
+  Alcotest.check
+    Alcotest.bool
+    "individual coalesced item post-030 remains inspectable"
+    true
+    (Option.is_some (Queue.find_stimulus_by_id ~evidence_id:"post-030" q));
+  let consumed_one, q_after_one =
+    Queue.consume_stimulus_by_id ~evidence_id:"post-061" q
+  in
+  Alcotest.check Alcotest.bool "consumed post-061 individually" true (Option.is_some consumed_one);
+  Alcotest.check Alcotest.int "60 stimuli remain in digest" 60 (Queue.total_coalesced_stimuli q_after_one);
   let sla_stim : Queue.stimulus =
     { lane = Queue.Q1_contract_sla
     ; topic_key = "contract:corp-kernel-foundry#42"
@@ -134,7 +146,7 @@ let test_salience_coalesces_61_duplicate_board_signals () =
   | [ first; second ] ->
     Alcotest.check Alcotest.string "Q1 SLA leads turn" "q1_contract_sla" (Queue.lane_to_string first.lane);
     Alcotest.check Alcotest.int "61 board notices preserved in one digest" 61 second.occurrence_count;
-    Alcotest.check Alcotest.int "all 61 evidence refs retained" 61 (List.length second.evidence_ids)
+    Alcotest.check Alcotest.int "all 61 full stimulus items retained" 61 (List.length second.retained_items)
   | _ -> Alcotest.fail "expected exactly two admitted envelopes"
 ;;
 
@@ -160,19 +172,22 @@ let test_paused_keeper_quarantine_preserves_evidence () =
     "paused Keeper reports zero actionable wake pressure"
     0
     (Queue.actionable_wake_count ~current_tick:100 ~boundary_reached:true q);
-  let slice, q_still_paused =
+  (* Direct completion without Requeue_requested is rejected. *)
+  Alcotest.check
+    Alcotest.bool
+    "cannot skip Requeue_requested step"
+    true
+    (Result.is_error (Queue.complete_quarantine_requeue q));
+  let q_req =
     unwrap_ok
       Queue.error_to_string
-      (Queue.plan_turn_slice
-         ~policy:default_policy
-         ~slot_budget:4
-         ~include_carry:true
-         ~boundary_reached:true
-         q)
+      (Queue.request_quarantine_requeue ~operator_id:"operator:root" q)
   in
-  Alcotest.check Alcotest.bool "marked quarantined" true slice.quarantined;
-  Alcotest.check Alcotest.int "nothing drained while paused" 1 slice.deferred_count;
-  let resumed = Queue.set_posture Queue.Active_owner q_still_paused in
+  let resumed =
+    unwrap_ok
+      Queue.error_to_string
+      (Queue.complete_quarantine_requeue q_req)
+  in
   Alcotest.check
     Alcotest.string
     "keeper_id preserved"
@@ -180,7 +195,7 @@ let test_paused_keeper_quarantine_preserves_evidence () =
     (Queue.keeper_id resumed);
   Alcotest.check
     Alcotest.int
-    "resuming immediately exposes held interrupt"
+    "resuming through Requeue_requested exposes held Q0 interrupt"
     1
     (Queue.actionable_wake_count ~current_tick:101 ~boundary_reached:false resumed)
 ;;
@@ -296,7 +311,7 @@ let test_candle_exchange_cda_dividend_and_trial_balance () =
   in
   Alcotest.check
     Alcotest.string
-    "every single milli-candle distributed cleanly"
+    "every single milli-credit distributed cleanly"
     "1001"
     (Z.to_string dividend_sum);
   let div_json =
@@ -376,11 +391,11 @@ let () =
         ] )
     ; ( "salience_queue"
       , [ Alcotest.test_case
-            "61 duplicate board signals coalesce losslessly"
+            "61 duplicate board signals coalesce losslessly with per-ID consume"
             `Quick
             test_salience_coalesces_61_duplicate_board_signals
         ; Alcotest.test_case
-            "paused owner quarantine preserves evidence with zero wake"
+            "paused owner quarantine recovers via Requeue_requested"
             `Quick
             test_paused_keeper_quarantine_preserves_evidence
         ] )

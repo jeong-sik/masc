@@ -1,11 +1,6 @@
 (** Multi-operator RemoteSSH tenancy, workspace-scoped MicroVM volume naming,
     and strict sandbox tier priority (`Remote_ssh -> Microvm_firecracker ->
-    Docker_legacy`).
-
-    Designed so multiple human operators or independent agent corporations can
-    share a single external SSH host in unprivileged user space (`0600` config,
-    zero `root`/`sudo` requirement) while preserving the legacy host-global
-    layout when `--tenant` is omitted. *)
+    Docker_legacy`) with explicit isolation floors and degradation receipts. *)
 
 type scope =
   | Host_global
@@ -40,6 +35,11 @@ type tier =
   | Tier_microvm_firecracker
   | Tier_docker_legacy
 
+type isolation_floor =
+  | Floor_remote_ssh_only
+  | Floor_vm_or_remote
+  | Floor_allow_legacy_container
+
 type tier_availability = {
   ssh_endpoints_ready : int;
   kvm_or_hvf_available : bool;
@@ -50,7 +50,13 @@ type tier_availability = {
 type tier_selection =
   | Selected_tier of {
       tier : tier;
+      degraded_from : tier list;
+      isolation_floor : isolation_floor;
       rationale : string;
+    }
+  | Isolation_floor_unsatisfied of {
+      floor : isolation_floor;
+      rejected_reasons : string list;
     }
   | No_sandbox_available of {
       rejected_reasons : string list;
@@ -85,11 +91,13 @@ val default_priority_order : tier list
 
 val select_sandbox_tier :
   ?preferred_order:tier list ->
+  ?isolation_floor:isolation_floor ->
   availability:tier_availability ->
   unit ->
   tier_selection
 
 val tier_to_string : tier -> string
+val isolation_floor_to_string : isolation_floor -> string
 val scope_to_yojson : scope -> Yojson.Safe.t
 val install_layout_to_yojson : install_layout -> Yojson.Safe.t
 val microvm_volume_plan_to_yojson : microvm_volume_plan -> Yojson.Safe.t

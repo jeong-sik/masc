@@ -212,6 +212,7 @@
   masc.pool_metrics
   masc.candle_exchange
   masc.candle_exchange_mcp
+  masc.checkpoint_header
   masc.rbac_projection
   masc.world_pack)
  (preprocess

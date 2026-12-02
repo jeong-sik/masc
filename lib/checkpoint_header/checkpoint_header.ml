@@ -1,6 +1,26 @@
 let max_wire_bytes = 4096
 let current_schema_version = 1
 
+type wire_error =
+  | Wire_exceeds_max_bytes of {
+      actual_bytes : int;
+      max_bytes : int;
+    }
+  | Malformed_wire_json of string
+  | Unsupported_schema_version of int
+  | Invalid_summary_field of string
+
+let wire_error_to_string = function
+  | Wire_exceeds_max_bytes { actual_bytes; max_bytes } ->
+      Printf.sprintf
+        "turn_head_summary wire size %d exceeds max_wire_bytes %d"
+        actual_bytes
+        max_bytes
+  | Malformed_wire_json detail -> "malformed wire JSON: " ^ detail
+  | Unsupported_schema_version v ->
+      Printf.sprintf "unsupported turn_head_summary schema_version %d" v
+  | Invalid_summary_field detail -> detail
+
 (* Pure RFC 6234 SHA-256 so this leaf library carries zero C/OpenSSL link deps. *)
 let sha256_k : int32 array =
   [|
@@ -167,6 +187,31 @@ type turn_head_summary = {
   tail_preview : string;
 }
 
+type body_reconciliation =
+  | Header_verified_against_body
+  | Header_body_mismatch_rescan_required of {
+      expected_sha256 : string;
+      actual_sha256 : string;
+      expected_bytes : int;
+      actual_bytes : int;
+    }
+
+let reconcile_head_with_body (h : turn_head_summary) ~body_blob =
+  let actual_bytes = String.length body_blob in
+  let actual_sha256 = sha256_hex body_blob in
+  if
+    actual_bytes = h.checkpoint_bytes
+    && String.equal actual_sha256 h.checkpoint_sha256
+  then Header_verified_against_body
+  else
+    Header_body_mismatch_rescan_required
+      {
+        expected_sha256 = h.checkpoint_sha256;
+        actual_sha256;
+        expected_bytes = h.checkpoint_bytes;
+        actual_bytes;
+      }
+
 type pressure_source =
   | Tool_schema_pressure
   | Memory_recall_pressure
@@ -185,7 +230,6 @@ let utf8_safe_prefix s max_bytes =
   if len <= max_bytes then s
   else if max_bytes <= 0 then ""
   else
-    (* Step back over UTF-8 continuation bytes 10xxxxxx (0x80..0xBF). *)
     let rec back i =
       if i <= 0 then 0
       else
@@ -226,15 +270,12 @@ let turn_head_summary_to_yojson (h : turn_head_summary) : Yojson.Safe.t =
       ("tail_preview", `String h.tail_preview);
     ]
 
-let encode_head_summary_wire (h : turn_head_summary) : (string, string) result =
+let encode_head_summary_wire (h : turn_head_summary) :
+    (string, wire_error) result =
   let wire = Yojson.Safe.to_string (turn_head_summary_to_yojson h) in
-  let bytes = String.length wire in
-  if bytes > max_wire_bytes then
-    Error
-      (Printf.sprintf
-         "turn_head_summary wire size %d exceeds max_wire_bytes %d"
-         bytes
-         max_wire_bytes)
+  let actual_bytes = String.length wire in
+  if actual_bytes > max_wire_bytes then
+    Error (Wire_exceeds_max_bytes { actual_bytes; max_bytes = max_wire_bytes })
   else Ok wire
 
 let build_head_summary ~keeper_id ~corporation_id ~turn_seq ~checkpoint_sha256
@@ -243,18 +284,21 @@ let build_head_summary ~keeper_id ~corporation_id ~turn_seq ~checkpoint_sha256
     ~resolved_model_id ~raw_tail_preview =
   let keeper_id = String.trim keeper_id in
   let resolved_model_id = String.trim resolved_model_id in
-  if String.length keeper_id = 0 then Error "keeper_id must not be empty"
+  if String.length keeper_id = 0 then
+    Error (Invalid_summary_field "keeper_id must not be empty")
   else if String.length resolved_model_id = 0 then
-    Error "resolved_model_id must not be empty"
+    Error (Invalid_summary_field "resolved_model_id must not be empty")
   else if turn_seq < 0 || checkpoint_bytes < 0 || carried_message_count < 0 then
-    Error "turn_seq, checkpoint_bytes and carried_message_count must be >= 0"
+    Error
+      (Invalid_summary_field
+         "turn_seq, checkpoint_bytes and carried_message_count must be >= 0")
   else if context_window_tokens <= 0 then
-    Error "context_window_tokens must be > 0"
+    Error (Invalid_summary_field "context_window_tokens must be > 0")
   else if
     estimated_prompt_tokens < 0
     || tool_schema_bytes < 0
     || memory_recall_bytes < 0
-  then Error "token and byte metrics must be >= 0"
+  then Error (Invalid_summary_field "token and byte metrics must be >= 0")
   else
     let rec fit preview_cap =
       let preview = utf8_safe_prefix raw_tail_preview preview_cap in
@@ -285,38 +329,42 @@ let build_head_summary ~keeper_id ~corporation_id ~turn_seq ~checkpoint_sha256
 let find_field fields key =
   match List.assoc_opt key fields with
   | Some v -> Ok v
-  | None -> Error (Printf.sprintf "missing field %S" key)
+  | None -> Error (Malformed_wire_json (Printf.sprintf "missing field %S" key))
 
 let decode_string fields key =
   match find_field fields key with
   | Error _ as err -> err
   | Ok (`String s) -> Ok s
-  | Ok _ -> Error (Printf.sprintf "field %S must be a string" key)
+  | Ok _ ->
+      Error
+        (Malformed_wire_json (Printf.sprintf "field %S must be a string" key))
 
 let decode_opt_string fields key =
   match find_field fields key with
   | Error _ as err -> err
   | Ok `Null -> Ok None
   | Ok (`String s) -> Ok (Some s)
-  | Ok _ -> Error (Printf.sprintf "field %S must be string or null" key)
+  | Ok _ ->
+      Error
+        (Malformed_wire_json
+           (Printf.sprintf "field %S must be string or null" key))
 
 let decode_int fields key =
   match find_field fields key with
   | Error _ as err -> err
   | Ok (`Int n) -> Ok n
-  | Ok _ -> Error (Printf.sprintf "field %S must be an integer" key)
+  | Ok _ ->
+      Error
+        (Malformed_wire_json (Printf.sprintf "field %S must be an integer" key))
 
 let decode_head_summary_wire (wire : string) :
-    (turn_head_summary, string) result =
-  if String.length wire > max_wire_bytes then
-    Error
-      (Printf.sprintf
-         "refusing oversized head summary (%d > %d bytes)"
-         (String.length wire)
-         max_wire_bytes)
+    (turn_head_summary, wire_error) result =
+  let actual_bytes = String.length wire in
+  if actual_bytes > max_wire_bytes then
+    Error (Wire_exceeds_max_bytes { actual_bytes; max_bytes = max_wire_bytes })
   else
     match Yojson.Safe.from_string wire with
-    | exception Yojson.Json_error msg -> Error ("invalid JSON: " ^ msg)
+    | exception Yojson.Json_error msg -> Error (Malformed_wire_json msg)
     | `Assoc fields ->
         let ( let* ) = Result.bind in
         let* schema_version = decode_int fields "schema_version" in
@@ -337,10 +385,7 @@ let decode_head_summary_wire (wire : string) :
         let* resolved_model_id = decode_string fields "resolved_model_id" in
         let* tail_preview = decode_string fields "tail_preview" in
         if schema_version <> current_schema_version then
-          Error
-            (Printf.sprintf
-               "unsupported turn_head_summary schema_version %d"
-               schema_version)
+          Error (Unsupported_schema_version schema_version)
         else
           Ok
             {
@@ -358,7 +403,7 @@ let decode_head_summary_wire (wire : string) :
               resolved_model_id;
               tail_preview;
             }
-    | _ -> Error "turn_head_summary wire must be a JSON object"
+    | _ -> Error (Malformed_wire_json "wire payload must be a JSON object")
 
 let pressure_source_to_string = function
   | Tool_schema_pressure -> "tool_schema_pressure"
@@ -521,67 +566,110 @@ let slice_resume_delta ~session_id ~cursor ~history =
               wire_bytes_saved;
             }
 
+type source_delivery_state =
+  | Settled
+  | Pending_retry of { failed_reason : string }
+
 type gate_entry = {
   source_id : string;
   last_sha256 : string;
   observed_seq : int;
   skipped_unchanged_count : int;
+  delivery_state : source_delivery_state;
 }
 
-type gate_decision =
-  | Changed_admit of {
+type pending_source_wake = {
+  source_id : string;
+  candidate_sha256 : string;
+  observed_seq : int;
+  prior_skipped_count : int;
+}
+
+type probe_decision =
+  | Probe_wake_changed of {
       previous_sha256 : string option;
-      current_sha256 : string;
-      updated_entry : gate_entry;
+      pending : pending_source_wake;
     }
-  | Unchanged_skip of {
+  | Probe_wake_retry_failed_delivery of {
+      failed_reason : string;
+      pending : pending_source_wake;
+    }
+  | Probe_skip_unchanged_settled of {
       current_sha256 : string;
       updated_entry : gate_entry;
     }
 
-let evaluate_source_payload ~entry ~source_id ~observed_seq ~payload =
+let probe_source_payload ~entry ~source_id ~observed_seq ~payload =
   let current_sha256 = sha256_hex payload in
   match entry with
   | None ->
-      let updated_entry =
-        {
-          source_id;
-          last_sha256 = current_sha256;
-          observed_seq;
-          skipped_unchanged_count = 0;
-        }
-      in
-      Changed_admit
+      Probe_wake_changed
         {
           previous_sha256 = None;
-          current_sha256;
-          updated_entry;
+          pending =
+            {
+              source_id;
+              candidate_sha256 = current_sha256;
+              observed_seq;
+              prior_skipped_count = 0;
+            };
         }
   | Some prev ->
-      if String.equal prev.last_sha256 current_sha256 then
-        let updated_entry =
-          {
-            prev with
-            observed_seq;
-            skipped_unchanged_count = prev.skipped_unchanged_count + 1;
-          }
-        in
-        Unchanged_skip { current_sha256; updated_entry }
-      else
-        let updated_entry =
-          {
-            source_id;
-            last_sha256 = current_sha256;
-            observed_seq;
-            skipped_unchanged_count = prev.skipped_unchanged_count;
-          }
-        in
-        Changed_admit
+      if not (String.equal prev.last_sha256 current_sha256) then
+        Probe_wake_changed
           {
             previous_sha256 = Some prev.last_sha256;
-            current_sha256;
-            updated_entry;
+            pending =
+              {
+                source_id;
+                candidate_sha256 = current_sha256;
+                observed_seq;
+                prior_skipped_count = prev.skipped_unchanged_count;
+              };
           }
+      else
+        (match prev.delivery_state with
+         | Pending_retry { failed_reason } ->
+             Probe_wake_retry_failed_delivery
+               {
+                 failed_reason;
+                 pending =
+                   {
+                     source_id;
+                     candidate_sha256 = current_sha256;
+                     observed_seq;
+                     prior_skipped_count = prev.skipped_unchanged_count;
+                   };
+               }
+         | Settled ->
+             let updated_entry =
+               {
+                 prev with
+                 observed_seq;
+                 skipped_unchanged_count = prev.skipped_unchanged_count + 1;
+               }
+             in
+             Probe_skip_unchanged_settled
+               { current_sha256; updated_entry })
+
+let commit_source_wake (pending : pending_source_wake) : gate_entry =
+  {
+    source_id = pending.source_id;
+    last_sha256 = pending.candidate_sha256;
+    observed_seq = pending.observed_seq;
+    skipped_unchanged_count = pending.prior_skipped_count;
+    delivery_state = Settled;
+  }
+
+let record_source_delivery_failure (pending : pending_source_wake)
+    ~failed_reason : gate_entry =
+  {
+    source_id = pending.source_id;
+    last_sha256 = pending.candidate_sha256;
+    observed_seq = pending.observed_seq;
+    skipped_unchanged_count = pending.prior_skipped_count;
+    delivery_state = Pending_retry { failed_reason };
+  }
 
 let turn_frame_to_yojson (f : turn_frame) : Yojson.Safe.t =
   `Assoc
@@ -614,7 +702,7 @@ let delta_slice_to_yojson = function
         [
           ("kind", `String "incremental_append");
           ("from_seq_exclusive", `Int from_seq_exclusive);
-          ("to_seq_inclusive", `Int to_seq_inclusive);
+          ("to_seq_inclusive", `Int from_seq_inclusive);
           ("frames", `List (List.map turn_frame_to_yojson frames));
           ("new_cursor", delta_cursor_to_yojson new_cursor);
           ("wire_bytes_saved", `Int wire_bytes_saved);
@@ -628,6 +716,15 @@ let delta_slice_to_yojson = function
           ("reset_cursor", delta_cursor_to_yojson reset_cursor);
         ]
 
+let delivery_state_to_yojson = function
+  | Settled -> `Assoc [ ("status", `String "settled") ]
+  | Pending_retry { failed_reason } ->
+      `Assoc
+        [
+          ("status", `String "pending_retry");
+          ("failed_reason", `String failed_reason);
+        ]
+
 let gate_entry_to_yojson (e : gate_entry) : Yojson.Safe.t =
   `Assoc
     [
@@ -635,26 +732,5 @@ let gate_entry_to_yojson (e : gate_entry) : Yojson.Safe.t =
       ("last_sha256", `String e.last_sha256);
       ("observed_seq", `Int e.observed_seq);
       ("skipped_unchanged_count", `Int e.skipped_unchanged_count);
+      ("delivery_state", delivery_state_to_yojson e.delivery_state);
     ]
-
-let gate_decision_to_yojson = function
-  | Changed_admit { previous_sha256; current_sha256; updated_entry } ->
-      let prev_json =
-        match previous_sha256 with
-        | None -> `Null
-        | Some s -> `String s
-      in
-      `Assoc
-        [
-          ("decision", `String "changed_admit");
-          ("previous_sha256", prev_json);
-          ("current_sha256", `String current_sha256);
-          ("entry", gate_entry_to_yojson updated_entry);
-        ]
-  | Unchanged_skip { current_sha256; updated_entry } ->
-      `Assoc
-        [
-          ("decision", `String "unchanged_skip");
-          ("current_sha256", `String current_sha256);
-          ("entry", gate_entry_to_yojson updated_entry);
-        ]

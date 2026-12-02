@@ -31,6 +31,11 @@ type tier =
   | Tier_microvm_firecracker
   | Tier_docker_legacy
 
+type isolation_floor =
+  | Floor_remote_ssh_only
+  | Floor_vm_or_remote
+  | Floor_allow_legacy_container
+
 type tier_availability = {
   ssh_endpoints_ready : int;
   kvm_or_hvf_available : bool;
@@ -41,7 +46,13 @@ type tier_availability = {
 type tier_selection =
   | Selected_tier of {
       tier : tier;
+      degraded_from : tier list;
+      isolation_floor : isolation_floor;
       rationale : string;
+    }
+  | Isolation_floor_unsatisfied of {
+      floor : isolation_floor;
+      rejected_reasons : string list;
     }
   | No_sandbox_available of {
       rejected_reasons : string list;
@@ -224,8 +235,6 @@ let cid_of_digest_hex hex12 ~base_cid_offset =
     | None -> 0
   in
   let offset = if base_cid_offset < 0 then 0 else base_cid_offset in
-  (* Firecracker reserves CIDs 0, 1, 2 (hypervisor, loopback, host). Guest CIDs
-     start at 3 and stay inside a deterministic 16-bit guest window. *)
   3 + ((raw + offset) mod 60000)
 
 let plan_microvm_volume ~workspace_path ~corporation_id ~keeper_id ~socket_dir
@@ -293,6 +302,22 @@ let tier_to_string = function
   | Tier_microvm_firecracker -> "microvm_firecracker"
   | Tier_docker_legacy -> "docker_legacy"
 
+let isolation_floor_to_string = function
+  | Floor_remote_ssh_only -> "remote_ssh_only"
+  | Floor_vm_or_remote -> "vm_or_remote"
+  | Floor_allow_legacy_container -> "allow_legacy_container"
+
+let tier_satisfies_floor (floor : isolation_floor) (t : tier) =
+  match (floor, t) with
+  | Floor_remote_ssh_only, Tier_remote_ssh -> true
+  | Floor_remote_ssh_only, (Tier_microvm_firecracker | Tier_docker_legacy) ->
+      false
+  | Floor_vm_or_remote, (Tier_remote_ssh | Tier_microvm_firecracker) -> true
+  | Floor_vm_or_remote, Tier_docker_legacy -> false
+  | Floor_allow_legacy_container,
+    (Tier_remote_ssh | Tier_microvm_firecracker | Tier_docker_legacy) ->
+      true
+
 let evaluate_tier (availability : tier_availability) = function
   | Tier_remote_ssh ->
       if availability.ssh_endpoints_ready > 0 then
@@ -313,15 +338,39 @@ let evaluate_tier (availability : tier_availability) = function
       else Error "docker_legacy: daemon unreachable"
 
 let select_sandbox_tier ?(preferred_order = default_priority_order)
-    ~availability () =
-  let rec loop acc_errors = function
-    | [] -> No_sandbox_available { rejected_reasons = List.rev acc_errors }
+    ?(isolation_floor = Floor_allow_legacy_container) ~availability () =
+  let floor_blocked = ref false in
+  let rec loop acc_degraded acc_errors = function
+    | [] ->
+        let reasons = List.rev acc_errors in
+        if !floor_blocked then
+          Isolation_floor_unsatisfied
+            { floor = isolation_floor; rejected_reasons = reasons }
+        else No_sandbox_available { rejected_reasons = reasons }
     | tier :: rest ->
-        (match evaluate_tier availability tier with
-         | Ok rationale -> Selected_tier { tier; rationale }
-         | Error reason -> loop (reason :: acc_errors) rest)
+        if not (tier_satisfies_floor isolation_floor tier) then (
+          floor_blocked := true;
+          let msg =
+            Printf.sprintf
+              "%s: blocked by isolation_floor=%s"
+              (tier_to_string tier)
+              (isolation_floor_to_string isolation_floor)
+          in
+          loop acc_degraded (msg :: acc_errors) rest)
+        else
+          (match evaluate_tier availability tier with
+           | Ok rationale ->
+               Selected_tier
+                 {
+                   tier;
+                   degraded_from = List.rev acc_degraded;
+                   isolation_floor;
+                   rationale;
+                 }
+           | Error reason ->
+               loop (tier :: acc_degraded) (reason :: acc_errors) rest)
   in
-  loop [] preferred_order
+  loop [] [] preferred_order
 
 let scope_to_yojson = function
   | Host_global -> `Assoc [ ("kind", `String "host_global") ]
@@ -368,12 +417,23 @@ let tier_availability_to_yojson (avail : tier_availability) : Yojson.Safe.t =
     ]
 
 let tier_selection_to_yojson = function
-  | Selected_tier { tier; rationale } ->
+  | Selected_tier { tier; degraded_from; isolation_floor; rationale } ->
       `Assoc
         [
           ("status", `String "selected");
           ("tier", `String (tier_to_string tier));
+          ( "degraded_from",
+            `List (List.map (fun t -> `String (tier_to_string t)) degraded_from) );
+          ("isolation_floor", `String (isolation_floor_to_string isolation_floor));
           ("rationale", `String rationale);
+        ]
+  | Isolation_floor_unsatisfied { floor; rejected_reasons } ->
+      `Assoc
+        [
+          ("status", `String "isolation_floor_unsatisfied");
+          ("floor", `String (isolation_floor_to_string floor));
+          ( "rejected_reasons",
+            `List (List.map (fun s -> `String s) rejected_reasons) );
         ]
   | No_sandbox_available { rejected_reasons } ->
       `Assoc

@@ -1,6 +1,14 @@
 (** Core-Abstracted Unified Signal Protocol, System-1 / System-2 Cognitive
     Router, Pluggable Add-on Lane Contract, 3-Stage Judgment Pipeline, and
-    External Multimodal Perception Delegation. *)
+    External Multimodal Perception Delegation.
+
+    Conforms strictly to [forbidden#magic_number] and
+    [closed_sum_over_string] in [docs/constitution.xml]:
+    - Model IDs are parsed once at the wire boundary into a closed
+      [model_release] variant (no ["runtime"]/["default"] placeholder exists).
+    - Slot routing, System-1 -> System-2 escalation, and Hook -> Exact -> Fusion
+      judgments branch strictly on closed sum types, never numeric thresholds
+      or failure-count cutoffs. *)
 
 type provider_family =
   | Anthropic
@@ -17,15 +25,43 @@ type transport_protocol =
   | Mcp_jsonrpc
   | Cli_oneshot
 
+type model_release =
+  | Jev_classifier_v2
+  | Claude_sonnet_4_5
+  | Claude_opus_4_6
+  | Gemini_2_5_flash
+  | Gemini_2_5_pro
+  | Gpt_5_4
+  | Glm_5_3_flash
+  | Grok_4_7
+  | Named_release of {
+      vendor_slug : string;
+      version_slug : string;
+    }
+
+type model_identity_error =
+  | Empty_model_wire_tag
+  | Opaque_placeholder_tag
+  | Empty_slot_id
+
+val model_identity_error_to_string : model_identity_error -> string
+val model_release_to_string : model_release -> string
+
 type resolved_model_identity = {
   provider_family : provider_family;
+  release : model_release;
   canonical_model_id : string;
   transport : transport_protocol;
   slot_id : string;
 }
 
-(** Rejects placeholder model IDs such as ["runtime"], ["default"], ["auto"],
-    or ["unknown"] so cost/telemetry ledgers never record opaque attribution. *)
+val parse_model_identity :
+  provider_family:provider_family ->
+  wire_model_tag:string ->
+  transport:transport_protocol ->
+  slot_id:string ->
+  (resolved_model_identity, model_identity_error) result
+
 val validate_model_identity :
   provider_family:provider_family ->
   canonical_model_id:string ->
@@ -54,7 +90,6 @@ type media_observation = {
   modality : modality_kind;
   interpreter_tool : string;
   structured_summary : Yojson.Safe.t;
-  confidence_bps : int;
 }
 
 type stop_disposition =
@@ -79,7 +114,6 @@ type signal_payload =
   | Exact_structured_output of {
       schema_id : string;
       payload : Yojson.Safe.t;
-      confidence_bps : int;
     }
   | Usage_settlement of {
       input_tokens : int;
@@ -104,22 +138,35 @@ val route_multimodal_input :
   question:string ->
   [ `Admit_native | `Delegate_external of media_perception_ticket ]
 
+type slot_posture =
+  | Slot_serving
+  | Slot_resting_until of {
+      release_epoch_s : int;
+      reason : string;
+    }
+  | Slot_unavailable of string
+
 type system1_slot = {
   slot_id : string;
   identity : resolved_model_identity;
-  consecutive_failures : int;
-  max_failures_before_trip : int;
-  healthy : bool;
+  posture : slot_posture;
 }
 
+type decision_stakes =
+  | Routine_triage
+  | Structural_or_capital_commitment
+
+type prior_system1_disposition =
+  | No_prior_system1
+  | System1_grounded
+  | System1_needs_deliberation of string
+  | System1_contradiction_flagged of string
+
 type escalation_reason =
-  | All_system1_slots_tripped
+  | All_system1_slots_unavailable
   | High_stakes_capital_or_constitution
-  | Low_system1_confidence of {
-      observed_bps : int;
-      threshold_bps : int;
-    }
-  | Ambiguous_contradiction_detected
+  | System1_requested_deliberation of string
+  | Ambiguous_contradiction_detected of string
 
 type cognitive_route =
   | Route_system1_fast of {
@@ -134,17 +181,15 @@ type cognitive_route =
       reason : string;
     }
 
-val record_slot_outcome :
-  succeeded:bool ->
+val transition_slot_posture :
+  posture:slot_posture ->
   system1_slot ->
   system1_slot
 
 val select_cognitive_route :
   slots:system1_slot list ->
-  high_stakes:bool ->
-  contradiction_detected:bool ->
-  prior_system1_confidence_bps:int option ->
-  confidence_threshold_bps:int ->
+  stakes:decision_stakes ->
+  prior_system1:prior_system1_disposition ->
   system2_available:bool ->
   panel_size:int ->
   cognitive_route
@@ -158,14 +203,12 @@ type hook_outcome =
   | Hook_require_exact
 
 type exact_outcome =
-  | Exact_accepted of {
+  | Exact_grounded of {
       schema_id : string;
-      confidence_bps : int;
       value : Yojson.Safe.t;
     }
-  | Exact_uncertain of {
+  | Exact_ambiguous of {
       schema_id : string;
-      confidence_bps : int;
       reason : string;
     }
   | Exact_schema_violation of string
@@ -194,7 +237,6 @@ type judgment_verdict =
     }
 
 val evaluate_judgment_pipeline :
-  min_exact_confidence_bps:int ->
   hook:hook_outcome ->
   exact:exact_outcome option ->
   fusion:fusion_outcome option ->

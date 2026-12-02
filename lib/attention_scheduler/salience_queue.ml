@@ -57,6 +57,7 @@ let stronger_wake_mode a b =
 type owner_posture =
   | Active_owner
   | Paused_quarantine
+  | Requeue_requested of { operator_id : string }
 
 type policy = {
   q0_weight_bps : int;
@@ -88,19 +89,23 @@ type digest_envelope = {
   max_base_salience_bps : int;
   latest_summary : string;
   evidence_ids : string list;
+  retained_items : stimulus list;
 }
 
 type error =
   | Empty_keeper_id
+  | Empty_operator_id
   | Empty_topic_key
   | Empty_evidence_id
   | Invalid_salience_bps of int
   | Negative_tick of int
   | Invalid_slot_budget of int
   | Invalid_policy_bps of string * int
+  | Invalid_recovery_transition of string
 
 let error_to_string = function
   | Empty_keeper_id -> "keeper_id must not be empty"
+  | Empty_operator_id -> "operator_id must not be empty"
   | Empty_topic_key -> "topic_key must not be empty"
   | Empty_evidence_id -> "evidence_id must not be empty"
   | Invalid_salience_bps bps ->
@@ -110,6 +115,7 @@ let error_to_string = function
     Printf.sprintf "slot_budget %d must be positive" slots
   | Invalid_policy_bps (field, value) ->
     Printf.sprintf "policy field %s=%d must lie in 0..100000" field value
+  | Invalid_recovery_transition detail -> detail
 ;;
 
 type t = {
@@ -151,24 +157,91 @@ let keeper_id queue = queue.keeper_id
 let posture queue = queue.posture
 let set_posture posture queue = { queue with posture }
 
+let request_quarantine_requeue ~operator_id queue =
+  let op = String.trim operator_id in
+  if String.equal op ""
+  then Error Empty_operator_id
+  else (
+    match queue.posture with
+    | Paused_quarantine | Requeue_requested _ ->
+      Ok { queue with posture = Requeue_requested { operator_id = op } }
+    | Active_owner ->
+      Error
+        (Invalid_recovery_transition
+           "queue is already Active_owner; cannot request quarantine requeue"))
+;;
+
+let complete_quarantine_requeue queue =
+  match queue.posture with
+  | Requeue_requested { operator_id = _ } ->
+    Ok { queue with posture = Active_owner }
+  | Paused_quarantine ->
+    Error
+      (Invalid_recovery_transition
+         "Paused_quarantine must pass through Requeue_requested before Active_owner")
+  | Active_owner -> Ok queue
+;;
+
 let same_lane a b = Int.equal (lane_rank a) (lane_rank b)
 
+let rebuild_envelope_from_items ~lane ~topic_key (items : stimulus list) =
+  match items with
+  | [] -> None
+  | first :: rest ->
+    let wake_mode, first_tick, last_tick, max_salience, latest_summary =
+      List.fold_left
+        (fun (wm, f_t, l_t, max_s, _sum) (s : stimulus) ->
+           ( stronger_wake_mode wm s.wake_mode
+           , Int.min f_t s.observed_tick
+           , Int.max l_t s.observed_tick
+           , Int.max max_s s.base_salience_bps
+           , s.summary ))
+        ( first.wake_mode
+        , first.observed_tick
+        , first.observed_tick
+        , first.base_salience_bps
+        , first.summary )
+        rest
+    in
+    let evidence_ids = List.map (fun (s : stimulus) -> s.evidence_id) items in
+    Some
+      { lane
+      ; topic_key
+      ; wake_mode
+      ; occurrence_count = List.length items
+      ; first_observed_tick = first_tick
+      ; last_observed_tick = last_tick
+      ; max_base_salience_bps = max_salience
+      ; latest_summary
+      ; evidence_ids
+      ; retained_items = items
+      }
+;;
+
 let merge_stimulus (stim : stimulus) (env : digest_envelope) =
+  let already_present =
+    List.exists
+      (fun (existing : stimulus) ->
+         String.equal existing.evidence_id stim.evidence_id)
+      env.retained_items
+  in
+  let items =
+    if already_present then env.retained_items else env.retained_items @ [ stim ]
+  in
   let evidence_ids =
-    if List.exists (String.equal stim.evidence_id) env.evidence_ids
-    then env.evidence_ids
-    else env.evidence_ids @ [ stim.evidence_id ]
+    if already_present then env.evidence_ids else env.evidence_ids @ [ stim.evidence_id ]
   in
   { lane = env.lane
   ; topic_key = env.topic_key
   ; wake_mode = stronger_wake_mode env.wake_mode stim.wake_mode
-  ; occurrence_count = env.occurrence_count + 1
+  ; occurrence_count = List.length items
   ; first_observed_tick = Int.min env.first_observed_tick stim.observed_tick
   ; last_observed_tick = Int.max env.last_observed_tick stim.observed_tick
   ; max_base_salience_bps =
       Int.max env.max_base_salience_bps stim.base_salience_bps
   ; latest_summary = stim.summary
   ; evidence_ids
+  ; retained_items = items
   }
 ;;
 
@@ -183,6 +256,7 @@ let rec upsert_envelope (stim : stimulus) = function
       ; max_base_salience_bps = stim.base_salience_bps
       ; latest_summary = stim.summary
       ; evidence_ids = [ stim.evidence_id ]
+      ; retained_items = [ stim ]
       }
     ]
   | env :: rest ->
@@ -201,6 +275,47 @@ let enqueue (stim : stimulus) queue =
   else if stim.observed_tick < 0
   then Error (Negative_tick stim.observed_tick)
   else Ok { queue with envelopes = upsert_envelope stim queue.envelopes }
+;;
+
+let find_stimulus_by_id ~evidence_id queue =
+  let rec loop = function
+    | [] -> None
+    | (env : digest_envelope) :: rest ->
+      (match
+         List.find_opt
+           (fun (s : stimulus) -> String.equal s.evidence_id evidence_id)
+           env.retained_items
+       with
+       | Some found -> Some found
+       | None -> loop rest)
+  in
+  loop queue.envelopes
+;;
+
+let consume_stimulus_by_id ~evidence_id queue =
+  let matched = ref None in
+  let envelopes =
+    List.filter_map
+      (fun (env : digest_envelope) ->
+         if Option.is_some !matched
+         then Some env
+         else (
+           let found, remaining =
+             List.partition
+               (fun (s : stimulus) -> String.equal s.evidence_id evidence_id)
+               env.retained_items
+           in
+           match found with
+           | [] -> Some env
+           | item :: _ ->
+             matched := Some item;
+             rebuild_envelope_from_items
+               ~lane:env.lane
+               ~topic_key:env.topic_key
+               remaining))
+      queue.envelopes
+  in
+  !matched, { queue with envelopes }
 ;;
 
 let pending_envelope_count queue = List.length queue.envelopes
@@ -236,7 +351,7 @@ let demands_wake ~current_tick ~boundary_reached (env : digest_envelope) =
 
 let actionable_wake_count ~current_tick ~boundary_reached queue =
   match queue.posture with
-  | Paused_quarantine -> 0
+  | Paused_quarantine | Requeue_requested _ -> 0
   | Active_owner ->
     List.fold_left
       (fun count env ->
@@ -288,7 +403,7 @@ let plan_turn_slice ~policy ~slot_budget ~include_carry ~boundary_reached queue 
   then Error (Invalid_slot_budget slot_budget)
   else (
     match queue.posture with
-    | Paused_quarantine ->
+    | Paused_quarantine | Requeue_requested _ ->
       let slice =
         { admitted = []
         ; deferred_count = List.length queue.envelopes
@@ -314,6 +429,18 @@ let plan_turn_slice ~policy ~slot_budget ~include_carry ~boundary_reached queue 
       Ok (slice, { queue with envelopes = remaining }))
 ;;
 
+let stimulus_to_yojson (s : stimulus) =
+  `Assoc
+    [ "lane", `String (lane_to_string s.lane)
+    ; "topic_key", `String s.topic_key
+    ; "evidence_id", `String s.evidence_id
+    ; "wake_mode", `String (wake_mode_to_string s.wake_mode)
+    ; "base_salience_bps", `Int s.base_salience_bps
+    ; "observed_tick", `Int s.observed_tick
+    ; "summary", `String s.summary
+    ]
+;;
+
 let envelope_to_yojson (env : digest_envelope) =
   `Assoc
     [ "lane", `String (lane_to_string env.lane)
@@ -325,6 +452,7 @@ let envelope_to_yojson (env : digest_envelope) =
     ; "max_base_salience_bps", `Int env.max_base_salience_bps
     ; "latest_summary", `String env.latest_summary
     ; "evidence_ids", `List (List.map (fun id -> `String id) env.evidence_ids)
+    ; "retained_items", `List (List.map stimulus_to_yojson env.retained_items)
     ]
 ;;
 

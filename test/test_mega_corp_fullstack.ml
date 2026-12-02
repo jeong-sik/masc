@@ -8,6 +8,11 @@ let unwrap_ok label = function
   | Ok v -> v
   | Error msg -> Alcotest.failf "%s failed: %s" label msg
 
+let unwrap_wire label = function
+  | Ok v -> v
+  | Error err ->
+      Alcotest.failf "%s failed: %s" label (Checkpoint_header.wire_error_to_string err)
+
 let test_sandbox_tenancy_and_tier_priority () =
   let host_layout =
     unwrap_ok
@@ -93,9 +98,9 @@ let test_sandbox_tenancy_and_tier_priority () =
     "Firecracker guest CID >= 3"
     true
     (vm_ws1.vsock_cid >= 3);
-  (* Tier priority: RemoteSSH 1st -> MicroVM 2nd -> Docker dead last. *)
   let pick_ssh =
     Sandbox_tenancy.select_sandbox_tier
+      ~isolation_floor:Sandbox_tenancy.Floor_vm_or_remote
       ~availability:
         {
           ssh_endpoints_ready = 2;
@@ -106,10 +111,11 @@ let test_sandbox_tenancy_and_tier_priority () =
       ()
   in
   (match pick_ssh with
-   | Sandbox_tenancy.Selected_tier { tier = Tier_remote_ssh; _ } -> ()
-   | _ -> Alcotest.fail "expected Tier_remote_ssh first");
+   | Sandbox_tenancy.Selected_tier { tier = Tier_remote_ssh; degraded_from = []; _ } -> ()
+   | _ -> Alcotest.fail "expected Tier_remote_ssh with empty degraded_from");
   let pick_vm =
     Sandbox_tenancy.select_sandbox_tier
+      ~isolation_floor:Sandbox_tenancy.Floor_vm_or_remote
       ~availability:
         {
           ssh_endpoints_ready = 0;
@@ -120,25 +126,27 @@ let test_sandbox_tenancy_and_tier_priority () =
       ()
   in
   (match pick_vm with
-   | Sandbox_tenancy.Selected_tier { tier = Tier_microvm_firecracker; _ } -> ()
-   | _ -> Alcotest.fail "expected Tier_microvm_firecracker second");
-  let refuse_docker =
+   | Sandbox_tenancy.Selected_tier
+       { tier = Tier_microvm_firecracker; degraded_from = [ Tier_remote_ssh ]; _ } -> ()
+   | _ -> Alcotest.fail "expected Tier_microvm_firecracker recording degraded_from=[Tier_remote_ssh]");
+  (* Strong isolation floor refuses silent downgrade to Docker even when Docker is ready. *)
+  let block_docker_by_floor =
     Sandbox_tenancy.select_sandbox_tier
+      ~isolation_floor:Sandbox_tenancy.Floor_vm_or_remote
       ~availability:
         {
           ssh_endpoints_ready = 0;
           kvm_or_hvf_available = false;
           docker_daemon_ready = true;
-          allow_docker_fallback = false;
+          allow_docker_fallback = true;
         }
       ()
   in
-  match refuse_docker with
-  | Sandbox_tenancy.No_sandbox_available _ -> ()
-  | _ -> Alcotest.fail "expected Docker fallback refusal when disabled"
+  match block_docker_by_floor with
+  | Sandbox_tenancy.Isolation_floor_unsatisfied { floor = Floor_vm_or_remote; _ } -> ()
+  | _ -> Alcotest.fail "expected Isolation_floor_unsatisfied when VM/SSH unavailable"
 
 let test_checkpoint_header_and_io_gates () =
-  (* Verify NIST FIPS 180-4 SHA-256 test vectors. *)
   Alcotest.(check string)
     "SHA-256 empty string"
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -147,27 +155,27 @@ let test_checkpoint_header_and_io_gates () =
     "SHA-256 'abc'"
     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     (Checkpoint_header.sha256_hex "abc");
-  (* O(1) <= 4 KB head summary even when checkpoint_bytes = 83 MB. *)
+  let body_blob = "83mb-body-simulated" in
   let huge_tail = String.make 8000 'K' in
   let head =
-    unwrap_ok
+    unwrap_wire
       "build_head_summary"
       (Checkpoint_header.build_head_summary
          ~keeper_id:"sangsu"
          ~corporation_id:(Some "corp-infra")
          ~turn_seq:42
-         ~checkpoint_sha256:(Checkpoint_header.sha256_hex "83mb-body")
-         ~checkpoint_bytes:87_031_808
+         ~checkpoint_sha256:(Checkpoint_header.sha256_hex body_blob)
+         ~checkpoint_bytes:(String.length body_blob)
          ~carried_message_count:310
          ~estimated_prompt_tokens:172_000
          ~context_window_tokens:200_000
          ~tool_schema_bytes:66_271
          ~memory_recall_bytes:40_761
-         ~resolved_model_id:"claude-sonnet-4-5-20250929"
+         ~resolved_model_id:"claude-sonnet-4-5"
          ~raw_tail_preview:huge_tail)
   in
   let wire =
-    unwrap_ok
+    unwrap_wire
       "encode_head_summary_wire"
       (Checkpoint_header.encode_head_summary_wire head)
   in
@@ -175,12 +183,23 @@ let test_checkpoint_header_and_io_gates () =
     "head wire stays strictly <= 4096 bytes"
     true
     (String.length wire <= Checkpoint_header.max_wire_bytes);
+  (* Oversized raw wire payload returns typed Wire_exceeds_max_bytes error. *)
+  (match Checkpoint_header.decode_head_summary_wire (String.make 5000 'x') with
+   | Error (Checkpoint_header.Wire_exceeds_max_bytes _) -> ()
+   | _ -> Alcotest.fail "expected typed Wire_exceeds_max_bytes");
   let decoded =
-    unwrap_ok
+    unwrap_wire
       "decode_head_summary_wire"
       (Checkpoint_header.decode_head_summary_wire wire)
   in
   Alcotest.(check int) "turn_seq roundtrip" 42 decoded.turn_seq;
+  (* Crash-recovery body reconciliation check. *)
+  (match Checkpoint_header.reconcile_head_with_body decoded ~body_blob with
+   | Checkpoint_header.Header_verified_against_body -> ()
+   | _ -> Alcotest.fail "expected Header_verified_against_body");
+  (match Checkpoint_header.reconcile_head_with_body decoded ~body_blob:"torn-body" with
+   | Checkpoint_header.Header_body_mismatch_rescan_required _ -> ()
+   | _ -> Alcotest.fail "expected Header_body_mismatch_rescan_required on torn write");
   let forecast =
     Checkpoint_header.forecast_next_request
       ~compaction_threshold_bps:8000
@@ -190,7 +209,6 @@ let test_checkpoint_header_and_io_gates () =
     "86% context utilization triggers pre-turn compaction"
     true
     forecast.should_compact_before_turn;
-  (* Incremental delta sync cursor prevents 23.9 GB/day full resends. *)
   let f1 =
     Checkpoint_header.make_turn_frame
       ~seq:1
@@ -231,47 +249,60 @@ let test_checkpoint_header_and_io_gates () =
          100_000
          wire_bytes_saved
    | _ -> Alcotest.fail "expected incremental slice for f3");
-  (* SHA-256 content-digest gate eliminates 28,029 unchanged refreshes. *)
-  let g1 =
-    Checkpoint_header.evaluate_source_payload
-      ~entry:None
+  (* Two-phase SHA-256 source digest gate: failed delivery wakes again without source edit! *)
+  let p1 =
+    match
+      Checkpoint_header.probe_source_payload
+        ~entry:None
+        ~source_id:"wkbl-pbp"
+        ~observed_seq:1
+        ~payload:"score:64-61"
+    with
+    | Checkpoint_header.Probe_wake_changed { pending; _ } -> pending
+    | _ -> Alcotest.fail "first probe must wake"
+  in
+  let failed_entry =
+    Checkpoint_header.record_source_delivery_failure
+      p1
+      ~failed_reason:"rate_limited"
+  in
+  let p2_retry =
+    match
+      Checkpoint_header.probe_source_payload
+        ~entry:(Some failed_entry)
+        ~source_id:"wkbl-pbp"
+        ~observed_seq:2
+        ~payload:"score:64-61"
+    with
+    | Checkpoint_header.Probe_wake_retry_failed_delivery { pending; _ } -> pending
+    | _ -> Alcotest.fail "failed delivery must re-wake even when payload SHA-256 is unchanged"
+  in
+  let settled_entry = Checkpoint_header.commit_source_wake p2_retry in
+  match
+    Checkpoint_header.probe_source_payload
+      ~entry:(Some settled_entry)
       ~source_id:"wkbl-pbp"
-      ~observed_seq:1
+      ~observed_seq:3
       ~payload:"score:64-61"
-  in
-  let entry1 =
-    match g1 with
-    | Checkpoint_header.Changed_admit { updated_entry; _ } -> updated_entry
-    | _ -> Alcotest.fail "first observation must admit"
-  in
-  let g2 =
-    Checkpoint_header.evaluate_source_payload
-      ~entry:(Some entry1)
-      ~source_id:"wkbl-pbp"
-      ~observed_seq:2
-      ~payload:"score:64-61"
-  in
-  match g2 with
-  | Checkpoint_header.Unchanged_skip { updated_entry; _ } ->
+  with
+  | Checkpoint_header.Probe_skip_unchanged_settled { updated_entry; _ } ->
       Alcotest.(check int)
-        "increments skipped_unchanged_count"
+        "increments skipped_unchanged_count only after settled commit"
         1
         updated_entry.skipped_unchanged_count
-  | _ -> Alcotest.fail "identical payload must skip wake"
+  | _ -> Alcotest.fail "settled identical payload must skip wake"
 
 let test_core_signal_system12_and_multimodal () =
-  (* Forbid placeholder model_id = "runtime" (task-1656). *)
-  let bad_id =
-    Core_signal.validate_model_identity
-      ~provider_family:Core_signal.Official_cli_seat
-      ~canonical_model_id:"runtime"
-      ~transport:Core_signal.Acp_stdio
-      ~slot_id:"slot-0"
-  in
-  Alcotest.(check bool)
-    "placeholder model_id 'runtime' is rejected"
-    true
-    (Result.is_error bad_id);
+  (* Boundary decode rejects opaque placeholder "runtime" into typed Opaque_placeholder_tag. *)
+  (match
+     Core_signal.parse_model_identity
+       ~provider_family:Core_signal.Official_cli_seat
+       ~wire_model_tag:"runtime"
+       ~transport:Core_signal.Acp_stdio
+       ~slot_id:"slot-0"
+   with
+   | Error Core_signal.Opaque_placeholder_tag -> ()
+   | _ -> Alcotest.fail "expected Opaque_placeholder_tag for 'runtime'");
   let id_primary =
     unwrap_ok
       "primary system1 id"
@@ -294,33 +325,28 @@ let test_core_signal_system12_and_multimodal () =
     {
       Core_signal.slot_id = "sys1-jev";
       identity = id_primary;
-      consecutive_failures = 0;
-      max_failures_before_trip = 2;
-      healthy = true;
+      posture = Core_signal.Slot_serving;
     }
   in
   let s1 =
     {
       Core_signal.slot_id = "sys1-flash-backup";
       identity = id_backup;
-      consecutive_failures = 0;
-      max_failures_before_trip = 2;
-      healthy = true;
+      posture = Core_signal.Slot_serving;
     }
   in
-  let s0_tripped =
-    s0
-    |> Core_signal.record_slot_outcome ~succeeded:false
-    |> Core_signal.record_slot_outcome ~succeeded:false
+  let s0_resting =
+    Core_signal.transition_slot_posture
+      ~posture:
+        (Core_signal.Slot_resting_until
+           { release_epoch_s = 1796115000; reason = "provider_503" })
+      s0
   in
-  Alcotest.(check bool) "primary slot tripped" false s0_tripped.healthy;
   let route_failover =
     Core_signal.select_cognitive_route
-      ~slots:[ s0_tripped; s1 ]
-      ~high_stakes:false
-      ~contradiction_detected:false
-      ~prior_system1_confidence_bps:None
-      ~confidence_threshold_bps:7000
+      ~slots:[ s0_resting; s1 ]
+      ~stakes:Core_signal.Routine_triage
+      ~prior_system1:Core_signal.No_prior_system1
       ~system2_available:true
       ~panel_size:3
   in
@@ -332,22 +358,18 @@ let test_core_signal_system12_and_multimodal () =
          chosen_slot.slot_id;
        Alcotest.(check int) "fallback depth = 1" 1 fallback_depth
    | _ -> Alcotest.fail "expected System-1 failover to backup slot");
-  (* Low System-1 confidence escalates to System-2 deliberation. *)
   let route_sys2 =
     Core_signal.select_cognitive_route
       ~slots:[ s1 ]
-      ~high_stakes:false
-      ~contradiction_detected:false
-      ~prior_system1_confidence_bps:(Some 4200)
-      ~confidence_threshold_bps:7000
+      ~stakes:Core_signal.Routine_triage
+      ~prior_system1:(Core_signal.System1_needs_deliberation "multi-corp dispute")
       ~system2_available:true
       ~panel_size:5
   in
   (match route_sys2 with
    | Core_signal.Escalate_system2_deliberation { panel_size; _ } ->
        Alcotest.(check int) "System-2 panel size" 5 panel_size
-   | _ -> Alcotest.fail "expected System-2 escalation on low confidence");
-  (* Multimodal delegation for text-only runtime. *)
+   | _ -> Alcotest.fail "expected System-2 escalation on typed System1_needs_deliberation");
   let mm =
     Core_signal.route_multimodal_input
       ~native_modalities:[]
@@ -363,17 +385,14 @@ let test_core_signal_system12_and_multimodal () =
          "alphatex_score_inspector"
          ticket.delegated_tool
    | `Admit_native -> Alcotest.fail "expected external perception delegation");
-  (* 3-stage judgment pipeline: Hook -> Exact -> Fusion. *)
   let verdict =
     Core_signal.evaluate_judgment_pipeline
-      ~min_exact_confidence_bps:8500
       ~hook:Core_signal.Hook_require_exact
       ~exact:
         (Some
-           (Core_signal.Exact_uncertain
+           (Core_signal.Exact_ambiguous
               {
                 schema_id = "capital.ipo.v1";
-                confidence_bps = 6100;
                 reason = "valuation spread wide";
               }))
       ~fusion:
@@ -457,7 +476,6 @@ let test_bitemporal_graph_and_tool_morphisms () =
          ~replacement:e_v2
          ~superseded_at:210L)
   in
-  (* Historical point-in-time query at valid=150, observed=150 sees v1 ("1500"). *)
   let past_edges =
     Temporal_graph.query_active_as_of g ~valid_at:150L ~observed_at:150L
   in
@@ -466,7 +484,6 @@ let test_bitemporal_graph_and_tool_morphisms () =
     "historical margin was 1500 bps"
     "1500"
     (List.hd past_edges).claim_value;
-  (* Present query at valid=250, observed=250 sees only v2 ("2500"). *)
   let current_edges =
     Temporal_graph.query_active_as_of g ~valid_at:250L ~observed_at:250L
   in
@@ -475,7 +492,6 @@ let test_bitemporal_graph_and_tool_morphisms () =
     "current margin is 2500 bps"
     "2500"
     (List.hd current_edges).claim_value;
-  (* Memory-as-a-Tool + Keeper/Batch/Async morphisms. *)
   let mem_desc =
     unwrap_ok
       "memory_as_tool descriptor"
@@ -529,7 +545,6 @@ let test_bitemporal_graph_and_tool_morphisms () =
 
 let test_tui_studio_sequencer_midi_and_alphatex () =
   let st = Tui_studio.init_default ~bpm:128 () in
-  (* Switch focus from Sequencer -> Guitar Tab, enter PERFORM mode, punch notes. *)
   let st, _ = Tui_studio.step_key st Tui_studio.Key_tab in
   let st, _ = Tui_studio.step_key st (Tui_studio.Key_char 'i') in
   let st, eff1 = Tui_studio.step_key st (Tui_studio.Key_char '5') in
@@ -537,7 +552,6 @@ let test_tui_studio_sequencer_midi_and_alphatex () =
   Alcotest.(check int) "live MIDI note trigger on fret 5" 1 (List.length eff1);
   Alcotest.(check int) "live MIDI note trigger on fret 7" 1 (List.length eff2);
   let st, _ = Tui_studio.step_key st Tui_studio.Key_esc in
-  (* Commit take via modal :commit command. *)
   let st, _ = Tui_studio.step_key st (Tui_studio.Key_char ':') in
   let cmd_chars = [ 'c'; 'o'; 'm'; 'm'; 'i'; 't'; ' '; 't'; 'a'; 'k'; 'e'; '1' ] in
   let st =
@@ -564,7 +578,6 @@ let test_tui_studio_sequencer_midi_and_alphatex () =
   Alcotest.(check bool) "emitted Eff_commit_take with alphaTex" true has_commit_eff;
   let ascii_lines = Tui_studio.render_ascii_tab st.tab_notes in
   Alcotest.(check int) "6 guitar tab strings rendered" 6 (List.length ascii_lines);
-  (* Start playback and advance 1 tick to trigger Kick + Guitar fret 5. *)
   let st, _ = Tui_studio.step_key st Tui_studio.Key_space in
   let _st, tick_effs = Tui_studio.advance_clock_tick st in
   Alcotest.(check bool)
@@ -661,7 +674,6 @@ let test_exchange_mcp_rbac_and_world_pack () =
           | Some (`Int n) -> Some n
           | _ -> None)
    | _ -> Alcotest.fail "expected order receipt");
-  (* RBAC Dashboard projection strips SSH endpoints & private balances for Public_spectator. *)
   let corp_view : Rbac_projection.corp_runtime_view =
     {
       corporation_id = "corp-mascx";
@@ -684,11 +696,9 @@ let test_exchange_mcp_rbac_and_world_pack () =
     "Public_spectator JSON contains zero SSH URIs"
     false
     (String.contains pub_str '@');
-  (* Legacy cluttered route purge check. *)
   (match Rbac_projection.classify_dashboard_route "/api/v1/raw-checkpoint-dump" with
    | Rbac_projection.Purged_messy_surface _ -> ()
    | _ -> Alcotest.fail "expected legacy raw-checkpoint-dump route to be purged");
-  (* Token-efficiency self-improvement directives. *)
   let eff_report =
     Candle_exchange_mcp.evaluate_token_efficiency
       {
@@ -708,7 +718,6 @@ let test_exchange_mcp_rbac_and_world_pack () =
     "detects all 4 empirical inefficiency bottlenecks"
     true
     (List.length eff_report.directives >= 4);
-  (* Worldview Export/Import + Externalized Dry-Wit TOML + <base-path> sync plan. *)
   let charter_toml =
     read_file "../docs/examples/corporation-farm/corporation_farm.toml"
   in
@@ -781,21 +790,21 @@ let () =
       ( "sandbox_tenancy",
         [
           Alcotest.test_case
-            "multi-tenant SSH, MicroVM volume digest, tier priority"
+            "multi-tenant SSH, MicroVM volume digest, isolation floor & degradation"
             `Quick
             test_sandbox_tenancy_and_tier_priority;
         ] );
       ( "checkpoint_header",
         [
           Alcotest.test_case
-            "O(1) <=4KB forecast, delta sync cursor, SHA-256 refresh gate"
+            "O(1) <=4KB forecast, torn-body check, delta cursor, 2-phase digest gate"
             `Quick
             test_checkpoint_header_and_io_gates;
         ] );
       ( "core_signal",
         [
           Alcotest.test_case
-            "model identity guard, System 1->2 routing, multimodal & 3-stage verdict"
+            "closed model decode, typed slot failover, System 1->2 & 3-stage verdict"
             `Quick
             test_core_signal_system12_and_multimodal;
         ] );

@@ -13,38 +13,114 @@ type transport_protocol =
   | Mcp_jsonrpc
   | Cli_oneshot
 
+type model_release =
+  | Jev_classifier_v2
+  | Claude_sonnet_4_5
+  | Claude_opus_4_6
+  | Gemini_2_5_flash
+  | Gemini_2_5_pro
+  | Gpt_5_4
+  | Glm_5_3_flash
+  | Grok_4_7
+  | Named_release of {
+      vendor_slug : string;
+      version_slug : string;
+    }
+
+type model_identity_error =
+  | Empty_model_wire_tag
+  | Opaque_placeholder_tag
+  | Empty_slot_id
+
+let model_identity_error_to_string = function
+  | Empty_model_wire_tag -> "wire_model_tag must not be empty"
+  | Opaque_placeholder_tag ->
+      "opaque sentinel wire tag rejected at decode boundary; bind a concrete model release"
+  | Empty_slot_id -> "slot_id must not be empty"
+
+let model_release_to_string = function
+  | Jev_classifier_v2 -> "jev-classifier-v2"
+  | Claude_sonnet_4_5 -> "claude-sonnet-4-5"
+  | Claude_opus_4_6 -> "claude-opus-4-6"
+  | Gemini_2_5_flash -> "gemini-2.5-flash"
+  | Gemini_2_5_pro -> "gemini-2.5-pro"
+  | Gpt_5_4 -> "gpt-5.4"
+  | Glm_5_3_flash -> "glm-5.3-flash"
+  | Grok_4_7 -> "grok-4.7"
+  | Named_release { vendor_slug; version_slug } ->
+      vendor_slug ^ "-" ^ version_slug
+
 type resolved_model_identity = {
   provider_family : provider_family;
+  release : model_release;
   canonical_model_id : string;
   transport : transport_protocol;
   slot_id : string;
 }
 
-let forbidden_model_placeholders =
-  [ "runtime"; "default"; "auto"; "unknown"; "unspecified"; "none" ]
+(* Boundary wire parser: converts external wire text into a closed [model_release]
+   variant. Single-word generic placeholders ("runtime", "default", "auto",
+   "unknown", "none", "unspecified") fail to decode into any [model_release]
+   constructor because concrete releases either match a known family constructor
+   or carry a hyphen/slash-qualified [vendor_slug + version_slug] pair. *)
+let decode_model_release_boundary raw :
+    (model_release, model_identity_error) result =
+  let trimmed = String.trim raw in
+  if String.length trimmed = 0 then Error Empty_model_wire_tag
+  else
+    match String.lowercase_ascii trimmed with
+    | "jev-classifier-v2" -> Ok Jev_classifier_v2
+    | "claude-sonnet-4-5" | "claude-sonnet-4-5-20250929" -> Ok Claude_sonnet_4_5
+    | "claude-opus-4-6" -> Ok Claude_opus_4_6
+    | "gemini-2.5-flash" -> Ok Gemini_2_5_flash
+    | "gemini-2.5-pro" -> Ok Gemini_2_5_pro
+    | "gpt-5.4" -> Ok Gpt_5_4
+    | "glm-5.3-flash" -> Ok Glm_5_3_flash
+    | "grok-4.7" | "acp-grok-4-7" -> Ok Grok_4_7
+    | "runtime" | "default" | "auto" | "unknown" | "unspecified" | "none" ->
+        Error Opaque_placeholder_tag
+    | other ->
+        let sep_opt =
+          match String.index_opt other '-' with
+          | Some idx -> Some idx
+          | None -> String.index_opt other '/'
+        in
+        (match sep_opt with
+         | None -> Error Opaque_placeholder_tag
+         | Some idx ->
+             let vendor_slug = String.sub other 0 idx in
+             let version_slug =
+               String.sub other (idx + 1) (String.length other - idx - 1)
+             in
+             if String.length vendor_slug = 0 || String.length version_slug = 0
+             then Error Opaque_placeholder_tag
+             else Ok (Named_release { vendor_slug; version_slug }))
+
+let parse_model_identity ~provider_family ~wire_model_tag ~transport ~slot_id =
+  let slot_trimmed = String.trim slot_id in
+  if String.length slot_trimmed = 0 then Error Empty_slot_id
+  else
+    match decode_model_release_boundary wire_model_tag with
+    | Error _ as err -> err
+    | Ok release ->
+        Ok
+          {
+            provider_family;
+            release;
+            canonical_model_id = model_release_to_string release;
+            transport;
+            slot_id = slot_trimmed;
+          }
 
 let validate_model_identity ~provider_family ~canonical_model_id ~transport
     ~slot_id =
-  let model_trimmed = String.trim canonical_model_id in
-  let slot_trimmed = String.trim slot_id in
-  let lower = String.lowercase_ascii model_trimmed in
-  if String.length model_trimmed = 0 then
-    Error "canonical_model_id must not be empty"
-  else if List.exists (String.equal lower) forbidden_model_placeholders then
-    Error
-      (Printf.sprintf
-         "opaque placeholder model_id %S is forbidden; bind the concrete model release ID"
-         model_trimmed)
-  else if String.length slot_trimmed = 0 then
-    Error "slot_id must not be empty"
-  else
-    Ok
-      {
-        provider_family;
-        canonical_model_id = model_trimmed;
-        transport;
-        slot_id = slot_trimmed;
-      }
+  Result.map_error
+    model_identity_error_to_string
+    (parse_model_identity
+       ~provider_family
+       ~wire_model_tag:canonical_model_id
+       ~transport
+       ~slot_id)
 
 type modality_kind =
   | Modality_image
@@ -67,7 +143,6 @@ type media_observation = {
   modality : modality_kind;
   interpreter_tool : string;
   structured_summary : Yojson.Safe.t;
-  confidence_bps : int;
 }
 
 type stop_disposition =
@@ -92,7 +167,6 @@ type signal_payload =
   | Exact_structured_output of {
       schema_id : string;
       payload : Yojson.Safe.t;
-      confidence_bps : int;
     }
   | Usage_settlement of {
       input_tokens : int;
@@ -142,22 +216,35 @@ let route_multimodal_input ~native_modalities ~ticket_id ~artifact_sha256
         question;
       }
 
+type slot_posture =
+  | Slot_serving
+  | Slot_resting_until of {
+      release_epoch_s : int;
+      reason : string;
+    }
+  | Slot_unavailable of string
+
 type system1_slot = {
   slot_id : string;
   identity : resolved_model_identity;
-  consecutive_failures : int;
-  max_failures_before_trip : int;
-  healthy : bool;
+  posture : slot_posture;
 }
 
+type decision_stakes =
+  | Routine_triage
+  | Structural_or_capital_commitment
+
+type prior_system1_disposition =
+  | No_prior_system1
+  | System1_grounded
+  | System1_needs_deliberation of string
+  | System1_contradiction_flagged of string
+
 type escalation_reason =
-  | All_system1_slots_tripped
+  | All_system1_slots_unavailable
   | High_stakes_capital_or_constitution
-  | Low_system1_confidence of {
-      observed_bps : int;
-      threshold_bps : int;
-    }
-  | Ambiguous_contradiction_detected
+  | System1_requested_deliberation of string
+  | Ambiguous_contradiction_detected of string
 
 type cognitive_route =
   | Route_system1_fast of {
@@ -172,18 +259,19 @@ type cognitive_route =
       reason : string;
     }
 
-let record_slot_outcome ~succeeded (slot : system1_slot) : system1_slot =
-  if succeeded then { slot with consecutive_failures = 0; healthy = true }
-  else
-    let failures = slot.consecutive_failures + 1 in
-    let tripped = failures >= max 1 slot.max_failures_before_trip in
-    { slot with consecutive_failures = failures; healthy = not tripped }
+let transition_slot_posture ~posture (slot : system1_slot) : system1_slot =
+  { slot with posture }
 
-let find_first_healthy_slot slots =
+let slot_is_serving (slot : system1_slot) =
+  match slot.posture with
+  | Slot_serving -> true
+  | Slot_resting_until _ | Slot_unavailable _ -> false
+
+let find_first_serving_slot slots =
   let rec loop idx = function
     | [] -> None
     | (slot : system1_slot) :: rest ->
-        if slot.healthy then Some (slot, idx) else loop (idx + 1) rest
+        if slot_is_serving slot then Some (slot, idx) else loop (idx + 1) rest
   in
   loop 0 slots
 
@@ -193,40 +281,39 @@ let escalate_or_degrade ~system2_available ~panel_size reason reason_text =
       { reason; panel_size = max 2 panel_size }
   else Degraded_deterministic_heuristic { reason = reason_text }
 
-let select_cognitive_route ~slots ~high_stakes ~contradiction_detected
-    ~prior_system1_confidence_bps ~confidence_threshold_bps ~system2_available
+let select_cognitive_route ~slots ~stakes ~prior_system1 ~system2_available
     ~panel_size =
-  if high_stakes then
-    escalate_or_degrade
-      ~system2_available
-      ~panel_size
-      High_stakes_capital_or_constitution
-      "high-stakes decision with System-2 unavailable"
-  else if contradiction_detected then
-    escalate_or_degrade
-      ~system2_available
-      ~panel_size
-      Ambiguous_contradiction_detected
-      "contradictory claims detected with System-2 unavailable"
-  else
-    match prior_system1_confidence_bps with
-    | Some observed when observed < confidence_threshold_bps ->
-        escalate_or_degrade
-          ~system2_available
-          ~panel_size
-          (Low_system1_confidence
-             { observed_bps = observed; threshold_bps = confidence_threshold_bps })
-          "System-1 confidence below threshold and System-2 unavailable"
-    | Some _ | None ->
-        (match find_first_healthy_slot slots with
-         | Some (chosen_slot, fallback_depth) ->
-             Route_system1_fast { chosen_slot; fallback_depth }
-         | None ->
-             escalate_or_degrade
-               ~system2_available
-               ~panel_size
-               All_system1_slots_tripped
-               "all System-1 slots tripped and System-2 unavailable")
+  match stakes with
+  | Structural_or_capital_commitment ->
+      escalate_or_degrade
+        ~system2_available
+        ~panel_size
+        High_stakes_capital_or_constitution
+        "structural commitment requires System-2 deliberation, which is unavailable"
+  | Routine_triage ->
+      (match prior_system1 with
+       | System1_contradiction_flagged detail ->
+           escalate_or_degrade
+             ~system2_available
+             ~panel_size
+             (Ambiguous_contradiction_detected detail)
+             ("contradiction flagged (" ^ detail ^ ") with System-2 unavailable")
+       | System1_needs_deliberation detail ->
+           escalate_or_degrade
+             ~system2_available
+             ~panel_size
+             (System1_requested_deliberation detail)
+             ("System-1 requested deliberation (" ^ detail ^ ") with System-2 unavailable")
+       | No_prior_system1 | System1_grounded ->
+           (match find_first_serving_slot slots with
+            | Some (chosen_slot, fallback_depth) ->
+                Route_system1_fast { chosen_slot; fallback_depth }
+            | None ->
+                escalate_or_degrade
+                  ~system2_available
+                  ~panel_size
+                  All_system1_slots_unavailable
+                  "all System-1 slots resting/unavailable and System-2 unavailable"))
 
 type hook_outcome =
   | Hook_pass
@@ -237,14 +324,12 @@ type hook_outcome =
   | Hook_require_exact
 
 type exact_outcome =
-  | Exact_accepted of {
+  | Exact_grounded of {
       schema_id : string;
-      confidence_bps : int;
       value : Yojson.Safe.t;
     }
-  | Exact_uncertain of {
+  | Exact_ambiguous of {
       schema_id : string;
-      confidence_bps : int;
       reason : string;
     }
   | Exact_schema_violation of string
@@ -272,7 +357,7 @@ type judgment_verdict =
       reason : string;
     }
 
-let resolve_fusion_stage = function
+let resolve_fusion_stage ~ambiguous_reason = function
   | Some (Fusion_consensus { yes_votes; total_votes; synthesis }) ->
       Verdict_approved
         {
@@ -290,9 +375,9 @@ let resolve_fusion_stage = function
         { stage_reached = "stage_c_fusion"; reason = dissent_summary }
   | None ->
       Verdict_escalate_system2
-        { reason = "stage_b_exact uncertain; awaiting stage_c_fusion panel" }
+        { reason = ambiguous_reason }
 
-let evaluate_judgment_pipeline ~min_exact_confidence_bps ~hook ~exact ~fusion =
+let evaluate_judgment_pipeline ~hook ~exact ~fusion =
   match hook with
   | Hook_reject { rule_id; detail } ->
       Verdict_rejected
@@ -308,23 +393,21 @@ let evaluate_judgment_pipeline ~min_exact_confidence_bps ~hook ~exact ~fusion =
                stage_reached = "stage_a_hook";
                evidence = `Assoc [ ("hook", `String "pass") ];
              }
-       | Some (Exact_accepted { schema_id; confidence_bps; value }) ->
-           if confidence_bps >= min_exact_confidence_bps then
-             Verdict_approved
-               {
-                 stage_reached = "stage_b_exact";
-                 evidence =
-                   `Assoc
-                     [
-                       ("schema_id", `String schema_id);
-                       ("confidence_bps", `Int confidence_bps);
-                       ("value", value);
-                     ];
-               }
-           else resolve_fusion_stage fusion
-       | Some (Exact_uncertain { schema_id = _; confidence_bps = _; reason = _ })
-         ->
-           resolve_fusion_stage fusion
+       | Some (Exact_grounded { schema_id; value }) ->
+           Verdict_approved
+             {
+               stage_reached = "stage_b_exact";
+               evidence =
+                 `Assoc
+                   [
+                     ("schema_id", `String schema_id);
+                     ("value", value);
+                   ];
+             }
+       | Some (Exact_ambiguous { schema_id; reason }) ->
+           resolve_fusion_stage
+             ~ambiguous_reason:(schema_id ^ ": " ^ reason)
+             fusion
        | Some (Exact_schema_violation msg) ->
            Verdict_rejected
              { stage_reached = "stage_b_exact"; reason = msg })
@@ -336,23 +419,21 @@ let evaluate_judgment_pipeline ~min_exact_confidence_bps ~hook ~exact ~fusion =
                stage_reached = "stage_b_exact";
                reason = "hook mandated Exact Lane output, but none was supplied";
              }
-       | Some (Exact_accepted { schema_id; confidence_bps; value }) ->
-           if confidence_bps >= min_exact_confidence_bps then
-             Verdict_approved
-               {
-                 stage_reached = "stage_b_exact";
-                 evidence =
-                   `Assoc
-                     [
-                       ("schema_id", `String schema_id);
-                       ("confidence_bps", `Int confidence_bps);
-                       ("value", value);
-                     ];
-               }
-           else resolve_fusion_stage fusion
-       | Some (Exact_uncertain { schema_id = _; confidence_bps = _; reason = _ })
-         ->
-           resolve_fusion_stage fusion
+       | Some (Exact_grounded { schema_id; value }) ->
+           Verdict_approved
+             {
+               stage_reached = "stage_b_exact";
+               evidence =
+                 `Assoc
+                   [
+                     ("schema_id", `String schema_id);
+                     ("value", value);
+                   ];
+             }
+       | Some (Exact_ambiguous { schema_id; reason }) ->
+           resolve_fusion_stage
+             ~ambiguous_reason:(schema_id ^ ": " ^ reason)
+             fusion
        | Some (Exact_schema_violation msg) ->
            Verdict_rejected
              { stage_reached = "stage_b_exact"; reason = msg })
@@ -420,6 +501,7 @@ let resolved_model_identity_to_yojson (id : resolved_model_identity) :
   `Assoc
     [
       ("provider_family", `String (provider_family_to_string id.provider_family));
+      ("release", `String (model_release_to_string id.release));
       ("canonical_model_id", `String id.canonical_model_id);
       ("transport", `String (transport_to_string id.transport));
       ("slot_id", `String id.slot_id);
@@ -443,7 +525,6 @@ let observation_to_yojson (o : media_observation) : Yojson.Safe.t =
       ("modality", `String (modality_to_string o.modality));
       ("interpreter_tool", `String o.interpreter_tool);
       ("structured_summary", o.structured_summary);
-      ("confidence_bps", `Int o.confidence_bps);
     ]
 
 let stop_to_yojson = function
@@ -488,12 +569,11 @@ let payload_to_yojson = function
           ("kind", `String "media_perception_resolved");
           ("observation", observation_to_yojson obs);
         ]
-  | Exact_structured_output { schema_id; payload; confidence_bps } ->
+  | Exact_structured_output { schema_id; payload } ->
       `Assoc
         [
           ("kind", `String "exact_structured_output");
           ("schema_id", `String schema_id);
-          ("confidence_bps", `Int confidence_bps);
           ("payload", payload);
         ]
   | Usage_settlement
@@ -523,27 +603,41 @@ let envelope_to_yojson (env : envelope) : Yojson.Safe.t =
     ]
 
 let escalation_reason_to_yojson = function
-  | All_system1_slots_tripped -> `String "all_system1_slots_tripped"
+  | All_system1_slots_unavailable -> `String "all_system1_slots_unavailable"
   | High_stakes_capital_or_constitution ->
       `String "high_stakes_capital_or_constitution"
-  | Low_system1_confidence { observed_bps; threshold_bps } ->
+  | System1_requested_deliberation detail ->
       `Assoc
         [
-          ("kind", `String "low_system1_confidence");
-          ("observed_bps", `Int observed_bps);
-          ("threshold_bps", `Int threshold_bps);
+          ("kind", `String "system1_requested_deliberation");
+          ("detail", `String detail);
         ]
-  | Ambiguous_contradiction_detected ->
-      `String "ambiguous_contradiction_detected"
+  | Ambiguous_contradiction_detected detail ->
+      `Assoc
+        [
+          ("kind", `String "ambiguous_contradiction_detected");
+          ("detail", `String detail);
+        ]
+
+let posture_to_yojson = function
+  | Slot_serving -> `Assoc [ ("state", `String "serving") ]
+  | Slot_resting_until { release_epoch_s; reason } ->
+      `Assoc
+        [
+          ("state", `String "resting");
+          ("release_epoch_s", `Int release_epoch_s);
+          ("reason", `String reason);
+        ]
+  | Slot_unavailable detail ->
+      `Assoc
+        [ ("state", `String "unavailable"); ("detail", `String detail) ]
 
 let slot_to_yojson (s : system1_slot) : Yojson.Safe.t =
   `Assoc
     [
       ("slot_id", `String s.slot_id);
       ("identity", resolved_model_identity_to_yojson s.identity);
-      ("consecutive_failures", `Int s.consecutive_failures);
-      ("max_failures_before_trip", `Int s.max_failures_before_trip);
-      ("healthy", `Bool s.healthy);
+      ("posture", posture_to_yojson s.posture);
     ]
 
 let cognitive_route_to_yojson = function

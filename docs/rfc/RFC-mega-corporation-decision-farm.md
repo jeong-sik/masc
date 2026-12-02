@@ -120,13 +120,16 @@ related: ["goal-candle-ledger", "keeper-reaction-and-queue"]
 | **Horizon N+3 (자본 시장 & 세계관 이식 — 본 브랜치 구현 완료)** | 메가 코퍼레이션 지주사 + 자회사 생태계 (100+ Keepers) | 주문집행·배당 결제 전용 MCP 디스패처 + 크로스-법인 청산 | `P3` 시장 신호(주가·배당·토큰 효율 통계) 기반 자율 사업 재편 | `masc.candle_exchange_mcp`(법인 거래소 MCP 7종 도구 + 토큰 통계 분석기), `masc.rbac_projection`(5단계 권한 프로젝션 + 레거시 라우트 숙청), `masc.world_pack`(세계관 번들 Export/Import + 비밀 제외 `<base-path>` 증분 동기화 + 외부 위트 카탈로그) 구현 완료. |
 | **Horizon N+M (자기 진화형 OxCaml Farm)** | 다중 클러스터 연합 에이전트 경제 (1,000+ Keepers, Firecracker 플릿) | [OxCaml](https://oxcaml.org/) `local`/`unique` 제로-할당 락프리 멀티코어 도메인 큐 | `P_M` 토큰/수익률 통계 기반 자율 R&D(스킬 합성·분사·합병 제안) | OxCaml 모드 어노테이션 전면 활성화, MicroVM 스냅샷 라이브 마이그레이션, 인간 운영자는 헌법 개정과 주주총회 거부권(Veto)만 행사하는 자율 의사결정 Farm 완성. |
 
-## 5. 헌법(`docs/constitution.xml`) 개정 문안
+## 5. 헌법(`docs/constitution.xml`) 정합성 및 리뷰어 불변식 강화 (`p-9f9f16638b31202e360f4e5989975aee` 반영)
 
-현행 헌법의 핵심 안전장치(`no_wall_clock_death`, `forbidden#budget_gate`, `strict_parse_no_default`, `closed_sum_over_string`)는 그대로 수호하면서, `candle` 도메인 규칙을 이중 원장 및 법인 지분 경제에 맞게 개정한다.
+내부 규약 개정 절차(`a-24301bb07`)를 존중해 본 피처 스택에서는 `docs/constitution.xml` 본문을 일방 수정하지 않고 `main` 정본을 그대로 유지하며, 적대적 리뷰(`ocaml-dev`, `context-reviewer`, `code-reviewer`, `e-masc-the-leader`)에서 제기된 6대 경계 조건을 코드 타입으로 강제한다.
 
-- **이중 원장 분리 (`two_ledger_separation`)**: 물리적 추론 비용(토큰·USD) 관측 원장과 Candle 자본 원장을 엄격히 분리한다. Candle 잔고나 주가는 Keeper 의 기본 생존 턴과 안전 도구 호출을 하드 게이트하지 않는다(`budget_gate` 준수).
-- **복식부기 보존 (`double_entry_conservation`)**: 모든 Candle 발행, 법인 출자, 지정가 주문 에스크로, 주식 체결, 배당, 장신구 구매는 정수(`Zarith`) 복식부기 차변·대변 일치 불변식을 만족해야 한다.
-- **화폐 감쇠 예외 (`demurrage_exception`)**: 화폐 반감기 감쇠를 켤 경우 이는 화폐 단위의 평가식이므로 Task·Goal·큐 항목의 상태를 시계로 만료시키지 않는다(`no_wall_clock_death` 준수).
+- **원장 완전 분리 (`candle-ledger.jsonl` 불침해)**: 현행 헌법의 `Candle`(`candle-ledger.jsonl`, 초상화 장신구 전용·반감기 감쇠)과 법인 시뮬레이션 자본 스크립트(`corporation-exchange-events.jsonl`, `milli_credit`)를 물리적·논리적으로 완전히 분리한다. 법인 정족수 의결은 시뮬레이션 내부 배당·정관 안건에만 적용되며 MASC 운영자 권한을 구매하지 못한다.
+- **`forbidden#magic_number` & `closed_sum_over_string` 엄수 (`Core_signal`)**: 모델 ID는 경계 디코드 함수 `parse_model_identity` 에서 닫힌 합타입 `model_release` 로 변환되어 `"runtime"`/`"default"` 상수가 생성자 수준에서 배제된다. System-1 슬롯 전환(`slot_posture`), System-2 에스컬레이션(`prior_system1_disposition`), `Hook -> Exact -> Fusion` 판정(`exact_outcome`) 모두 정수 임계치나 실패 횟수 카운터 없이 닫힌 합타입으로만 분기한다.
+- **2단계 해시 커서 커밋 및 찢어진 쓰기 감지 (`Checkpoint_header`)**: `probe_source_payload` 는 소비자 전달이 성공해 `commit_source_wake` 가 호출되기 전까지 커서를 `Settled` 로 전진시키지 않으며, `record_source_delivery_failure` 상태에서는 소스 SHA-256 이 동일해도 다음 펄스에 재깨움(`Probe_wake_retry_failed_delivery`)을 보장한다(`failure_keeps_evidence` 준수). 또한 `reconcile_head_with_body` 로 헤더·본문 불일치 시 전체 재스캔 경로를 강제하고 `4096B` 초과 시 닫힌 `wire_error` 를 반환한다.
+- **개별 자극 보존·단건 소비 및 운영자 복구 전이 (`Salience_queue`)**: 다이제스트 응집 후에도 `retained_items` 에 원본 `stimulus` 전체를 보존해 `find_stimulus_by_id`·`consume_stimulus_by_id` 단건 처리가 가능하며, `Paused_quarantine -> Requeue_requested -> Active_owner` 전이를 강제한다.
+- **격리 하한선 및 강등 영수증 (`Sandbox_tenancy`)**: `isolation_floor`(`Floor_remote_ssh_only | Floor_vm_or_remote | Floor_allow_legacy_container`)를 강제해 강한 격리 요청이 Docker 로 조용히 내려가지 않고 `Isolation_floor_unsatisfied` 를 반환하며, 허용된 강등도 `degraded_from` 에 기록한다.
+- **거래 RPC 멱등성·무결성·영수증 조회 (`Server_routes_http_routes_corp_farm` & `Screen_studio`)**: 변경 RPC 는 `request_id` 와 `row_sha256` 봉투를 강제해 동일 요청 재전송 시 1회만 적용(`idempotent_replay = true`)하고 다른 페이로드 재사용은 `409 Conflict` 로 거절하며, `GET /api/v2/corporation-farm/receipts` 로 불확실 상태를 조회한다. `Tui_studio` 는 `lib/masc_tui/screens_domain/screen_studio.{mli,ml}` 에 직접 마운트된다.
 
 ## 6. 전 스택(Horizons N ~ N+3) 구현 수록 모듈 일람
 

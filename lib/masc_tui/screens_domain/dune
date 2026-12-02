@@ -11,4 +11,5 @@
   masc_tui_protocol
   masc_tui_store
   masc_tui_screens_core
+  masc.tui_studio
   yojson))

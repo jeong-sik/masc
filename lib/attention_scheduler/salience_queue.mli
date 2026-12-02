@@ -4,12 +4,14 @@
     or [failure_keeps_evidence]:
     1. Duplicate-stimulus prompt flooding (e.g. 61 [board_attention] rows on one
        Keeper): stimuli sharing [(lane, topic_key)] fold into a single
-       [digest_envelope] whose [evidence_ids] list retains every causal ID in
-       arrival order.
+       [digest_envelope] whose [retained_items] list preserves every individual
+       [stimulus] record so callers can still inspect or CAS-consume individual
+       items by [evidence_id].
     2. Paused-Keeper queue rot (e.g. 62.5-day waiting rows on paused Keepers):
-       a Keeper in [Paused_quarantine] keeps every queued envelope intact while
-       reporting zero actionable wake pressure until explicitly resumed or
-       transferred. *)
+       a Keeper in [Paused_quarantine] keeps every queued envelope and its
+       original [lane] intact while reporting zero actionable wake pressure,
+       exiting quarantine through explicit operator recovery
+       ([Paused_quarantine -> Requeue_requested -> Active_owner]). *)
 
 type lane =
   | Q0_interrupt
@@ -31,6 +33,7 @@ val wake_mode_to_string : wake_mode -> string
 type owner_posture =
   | Active_owner
   | Paused_quarantine
+  | Requeue_requested of { operator_id : string }
 
 type policy = {
   q0_weight_bps : int;
@@ -62,16 +65,19 @@ type digest_envelope = {
   max_base_salience_bps : int;
   latest_summary : string;
   evidence_ids : string list;
+  retained_items : stimulus list;
 }
 
 type error =
   | Empty_keeper_id
+  | Empty_operator_id
   | Empty_topic_key
   | Empty_evidence_id
   | Invalid_salience_bps of int
   | Negative_tick of int
   | Invalid_slot_budget of int
   | Invalid_policy_bps of string * int
+  | Invalid_recovery_transition of string
 
 val error_to_string : error -> string
 
@@ -83,19 +89,18 @@ val keeper_id : t -> string
 val posture : t -> owner_posture
 val set_posture : owner_posture -> t -> t
 
+val request_quarantine_requeue : operator_id:string -> t -> (t, error) result
+val complete_quarantine_requeue : t -> (t, error) result
+
 val enqueue : stimulus -> t -> (t, error) result
-(** Losslessly coalesces [stimulus] into an existing [(lane, topic_key)]
-    envelope if one is pending, upgrading [wake_mode] monotonically
-    ([Carry_only < Wake_at_tick < Wake_now]) and appending [evidence_id]. *)
+
+val find_stimulus_by_id : evidence_id:string -> t -> stimulus option
+val consume_stimulus_by_id : evidence_id:string -> t -> stimulus option * t
 
 val pending_envelope_count : t -> int
 val total_coalesced_stimuli : t -> int
 
 val actionable_wake_count : current_tick:int -> boundary_reached:bool -> t -> int
-(** Counts envelopes that demand opening a turn now: zero when the owner is in
-    [Paused_quarantine]; otherwise counts [Wake_now] envelopes plus
-    [Wake_at_tick] envelopes when [boundary_reached] is true. *)
-
 val effective_score_bps : policy:policy -> digest_envelope -> int
 
 type turn_slice = {
@@ -111,10 +116,6 @@ val plan_turn_slice :
   boundary_reached:bool ->
   t ->
   (turn_slice * t, error) result
-(** Selects up to [slot_budget] ready envelopes ordered by lane priority and
-    effective salience score while preserving unchosen or unready envelopes in
-    the returned queue. When [posture t = Paused_quarantine], admits nothing and
-    marks [quarantined = true]. *)
 
 val envelope_to_yojson : digest_envelope -> Yojson.Safe.t
 val turn_slice_to_yojson : turn_slice -> Yojson.Safe.t

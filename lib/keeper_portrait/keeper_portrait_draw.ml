@@ -1196,8 +1196,8 @@ let paint_colour (b : body) = function
   | Pearl -> rgb 232 240 220
   | Amber_glass -> rgb 237 153 68
 
-(* The ink and enamel are mixed once per surface, separately from the
-   coordinate-dependent glasswork, wax, engraved cuts and metal reflections. *)
+(* Base pigments of the named parts. The material sampler adds wax relief
+   and metal reflections using coordinates on the posed body. *)
 let illustrated_colour style b part =
   let base = paint_colour b part in
   match style with

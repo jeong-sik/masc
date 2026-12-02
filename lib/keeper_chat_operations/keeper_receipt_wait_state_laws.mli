@@ -1,0 +1,56 @@
+
+type obligation_state =
+| Obs_pending
+| Obs_in_outbox
+| Obs_source_lost
+
+type awaiting =
+| Aw_no_receipts
+| Aw_receipt_pending
+| Aw_receipts_arrived
+
+type op_row_state =
+| Op_queued
+| Op_running
+| Op_succeeded
+| Op_failed
+| Op_cancelled
+
+type task_state =
+| Tk_queued
+| Tk_waiting
+| Tk_ready
+| Tk_running
+| Tk_succeeded
+| Tk_failed
+| Tk_cancelled
+
+type receipt_presence =
+| Rp_written
+| Rp_not_written
+
+type wait_event =
+| Ev_claim
+| Ev_wait of receipt_presence
+| Ev_resolve
+| Ev_complete
+| Ev_fail
+| Ev_cancel
+| Ev_restart
+
+type step_outcome =
+| Out_moves_to of task_state
+| Out_stays
+| Out_rejected
+
+val all_tasks : task_state list
+
+val all_events : wait_event list
+
+val has_pending_obligation : obligation_state list -> bool
+
+val derive_awaiting : obligation_state list -> awaiting
+
+val derive_task : op_row_state -> awaiting -> task_state
+
+val step : task_state -> wait_event -> step_outcome

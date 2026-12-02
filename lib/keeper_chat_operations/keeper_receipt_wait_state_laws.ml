@@ -1,0 +1,193 @@
+
+type obligation_state =
+| Obs_pending
+| Obs_in_outbox
+| Obs_source_lost
+
+type awaiting =
+| Aw_no_receipts
+| Aw_receipt_pending
+| Aw_receipts_arrived
+
+type op_row_state =
+| Op_queued
+| Op_running
+| Op_succeeded
+| Op_failed
+| Op_cancelled
+
+type task_state =
+| Tk_queued
+| Tk_waiting
+| Tk_ready
+| Tk_running
+| Tk_succeeded
+| Tk_failed
+| Tk_cancelled
+
+type receipt_presence =
+| Rp_written
+| Rp_not_written
+
+type wait_event =
+| Ev_claim
+| Ev_wait of receipt_presence
+| Ev_resolve
+| Ev_complete
+| Ev_fail
+| Ev_cancel
+| Ev_restart
+
+type step_outcome =
+| Out_moves_to of task_state
+| Out_stays
+| Out_rejected
+
+(** val all_tasks : task_state list **)
+
+let all_tasks =
+  Tk_queued :: (Tk_waiting :: (Tk_ready :: (Tk_running :: (Tk_succeeded :: (Tk_failed :: (Tk_cancelled :: []))))))
+
+(** val all_events : wait_event list **)
+
+let all_events =
+  Ev_claim :: ((Ev_wait Rp_written) :: ((Ev_wait
+    Rp_not_written) :: (Ev_resolve :: (Ev_complete :: (Ev_fail :: (Ev_cancel :: (Ev_restart :: [])))))))
+
+(** val has_pending_obligation : obligation_state list -> bool **)
+
+let rec has_pending_obligation = function
+| [] -> false
+| ob :: rest ->
+  (match ob with
+   | Obs_pending -> true
+   | Obs_in_outbox -> has_pending_obligation rest
+   | Obs_source_lost -> has_pending_obligation rest)
+
+(** val derive_awaiting : obligation_state list -> awaiting **)
+
+let derive_awaiting obs = match obs with
+| [] -> Aw_no_receipts
+| _ :: _ ->
+  if has_pending_obligation obs
+  then Aw_receipt_pending
+  else Aw_receipts_arrived
+
+(** val derive_task : op_row_state -> awaiting -> task_state **)
+
+let derive_task op aw =
+  match op with
+  | Op_queued ->
+    (match aw with
+     | Aw_no_receipts -> Tk_queued
+     | Aw_receipt_pending -> Tk_waiting
+     | Aw_receipts_arrived -> Tk_ready)
+  | Op_running ->
+    (match aw with
+     | Aw_no_receipts -> Tk_running
+     | Aw_receipt_pending -> Tk_running
+     | Aw_receipts_arrived -> Tk_running)
+  | Op_succeeded ->
+    (match aw with
+     | Aw_no_receipts -> Tk_succeeded
+     | Aw_receipt_pending -> Tk_succeeded
+     | Aw_receipts_arrived -> Tk_succeeded)
+  | Op_failed ->
+    (match aw with
+     | Aw_no_receipts -> Tk_failed
+     | Aw_receipt_pending -> Tk_failed
+     | Aw_receipts_arrived -> Tk_failed)
+  | Op_cancelled ->
+    (match aw with
+     | Aw_no_receipts -> Tk_cancelled
+     | Aw_receipt_pending -> Tk_cancelled
+     | Aw_receipts_arrived -> Tk_cancelled)
+
+(** val step : task_state -> wait_event -> step_outcome **)
+
+let step t ev =
+  match t with
+  | Tk_queued ->
+    (match ev with
+     | Ev_claim -> Out_moves_to Tk_running
+     | Ev_wait rp ->
+       (match rp with
+        | Rp_written -> Out_rejected
+        | Rp_not_written -> Out_rejected)
+     | Ev_resolve -> Out_stays
+     | Ev_complete -> Out_rejected
+     | Ev_fail -> Out_rejected
+     | Ev_cancel -> Out_moves_to Tk_cancelled
+     | Ev_restart -> Out_stays)
+  | Tk_waiting ->
+    (match ev with
+     | Ev_claim -> Out_rejected
+     | Ev_wait rp ->
+       (match rp with
+        | Rp_written -> Out_rejected
+        | Rp_not_written -> Out_rejected)
+     | Ev_resolve -> Out_moves_to Tk_ready
+     | Ev_complete -> Out_rejected
+     | Ev_fail -> Out_rejected
+     | Ev_cancel -> Out_moves_to Tk_cancelled
+     | Ev_restart -> Out_stays)
+  | Tk_ready ->
+    (match ev with
+     | Ev_claim -> Out_moves_to Tk_running
+     | Ev_wait rp ->
+       (match rp with
+        | Rp_written -> Out_rejected
+        | Rp_not_written -> Out_rejected)
+     | Ev_resolve -> Out_stays
+     | Ev_complete -> Out_rejected
+     | Ev_fail -> Out_rejected
+     | Ev_cancel -> Out_moves_to Tk_cancelled
+     | Ev_restart -> Out_stays)
+  | Tk_running ->
+    (match ev with
+     | Ev_claim -> Out_rejected
+     | Ev_wait rp ->
+       (match rp with
+        | Rp_written -> Out_moves_to Tk_ready
+        | Rp_not_written -> Out_moves_to Tk_waiting)
+     | Ev_resolve -> Out_stays
+     | Ev_complete -> Out_moves_to Tk_succeeded
+     | Ev_fail -> Out_moves_to Tk_failed
+     | Ev_cancel -> Out_rejected
+     | Ev_restart -> Out_moves_to Tk_failed)
+  | Tk_succeeded ->
+    (match ev with
+     | Ev_claim -> Out_rejected
+     | Ev_wait rp ->
+       (match rp with
+        | Rp_written -> Out_rejected
+        | Rp_not_written -> Out_rejected)
+     | Ev_resolve -> Out_stays
+     | Ev_complete -> Out_rejected
+     | Ev_fail -> Out_rejected
+     | Ev_cancel -> Out_rejected
+     | Ev_restart -> Out_stays)
+  | Tk_failed ->
+    (match ev with
+     | Ev_claim -> Out_rejected
+     | Ev_wait rp ->
+       (match rp with
+        | Rp_written -> Out_rejected
+        | Rp_not_written -> Out_rejected)
+     | Ev_resolve -> Out_stays
+     | Ev_complete -> Out_rejected
+     | Ev_fail -> Out_rejected
+     | Ev_cancel -> Out_rejected
+     | Ev_restart -> Out_stays)
+  | Tk_cancelled ->
+    (match ev with
+     | Ev_claim -> Out_rejected
+     | Ev_wait rp ->
+       (match rp with
+        | Rp_written -> Out_rejected
+        | Rp_not_written -> Out_rejected)
+     | Ev_resolve -> Out_stays
+     | Ev_complete -> Out_rejected
+     | Ev_fail -> Out_rejected
+     | Ev_cancel -> Out_rejected
+     | Ev_restart -> Out_stays)

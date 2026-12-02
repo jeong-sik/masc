@@ -1,0 +1,20 @@
+(** The proof verification script counts one "Closed under the global context"
+    line per theorem below: none of them may depend on any axiom. *)
+
+From MascReceiptWaitState Require Import ReceiptWaitStateLaws.
+
+Print Assumptions all_enumerations_complete_and_nodup.
+Print Assumptions derive_awaiting_characterization_iff.
+Print Assumptions derive_task_characterization_iff.
+Print Assumptions moves_to_irreflexive_and_apply_step_sound.
+Print Assumptions queued_strictly_initial_no_reentry.
+Print Assumptions claim_iff_claimable_queued_or_ready.
+Print Assumptions wait_iff_running_and_presence_dispatch.
+Print Assumptions resolve_iff_waiting_to_ready_else_stays.
+Print Assumptions complete_fail_and_restart_iff_running.
+Print Assumptions cancel_iff_queued_row_not_running_or_terminal.
+Print Assumptions terminal_states_absorbing_and_exact_row.
+Print Assumptions stays_and_rejected_complete_characterization_iff.
+Print Assumptions store_projection_commutes_with_step.
+Print Assumptions tla_composite_slot_ownership_safety_and_bug_models.
+Print Assumptions universal_bounded_completion_and_wait_resume_reachability.

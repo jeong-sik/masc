@@ -18,7 +18,6 @@ import {
   fetchDashboardGoalsTree,
   goalSourceUnavailable,
 } from './dashboard-goals'
-import { fetchDashboardPlanning } from './dashboard-mission'
 import { goalStoreReasonLabel, goalStoreResetStepLabel } from '../lib/goal-store-unavailable-labels'
 import {
   GOAL_STORE_MIRROR_STATUSES,
@@ -587,7 +586,6 @@ const schemaRejectedUnion = {
 
 describe('Goal source unavailable across HTTP projections', () => {
   it.each([
-    ['planning', () => fetchDashboardPlanning()],
     ['tree', () => fetchDashboardGoalsTree()],
     ['detail', () => fetchDashboardGoalDetail('goal-1')],
   ] as const)('%s throws the parsed Goal store union', async (_name, fetch) => {
@@ -600,7 +598,6 @@ describe('Goal source unavailable across HTTP projections', () => {
   })
 
   it.each([
-    ['planning', () => fetchDashboardPlanning()],
     ['tree', () => fetchDashboardGoalsTree()],
     ['detail', () => fetchDashboardGoalDetail('goal-1')],
   ] as const)('%s preserves an older server’s empty member name', async (_name, fetch) => {
@@ -612,7 +609,6 @@ describe('Goal source unavailable across HTTP projections', () => {
   })
 
   it.each([
-    ['planning', () => fetchDashboardPlanning()],
     ['tree', () => fetchDashboardGoalsTree()],
     ['detail', () => fetchDashboardGoalDetail('goal-1')],
   ] as const)('%s refuses an envelope with an unknown reason instead of defaulting', async (_name, fetch) => {

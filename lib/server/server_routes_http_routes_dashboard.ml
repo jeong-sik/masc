@@ -17,7 +17,6 @@ module Keeper_api_types = Server_dashboard_http_keeper_api_types
 
 let config_cache_ttl_s = Server_dashboard_http_core_cache.config_cache_ttl_s
 let standard_cache_ttl_s = Server_dashboard_http_core_cache.standard_cache_ttl_s
-let live_cache_ttl_s = Server_dashboard_http_core_cache.live_cache_ttl_s
 let exact_lane_run_permission = Masc_domain.CanAdmin
 let runtime_probe_read_permission = Masc_domain.CanReadState
 
@@ -27,12 +26,6 @@ let runtime_probe_read_permission = Masc_domain.CanReadState
 let exact_lane_run_page_default = 50
 let exact_lane_run_page_max = 200
 let exact_lane_run_detail_prefix = "/api/v1/dashboard/exact-lane-runs/"
-
-let dashboard_actor_cache_segment state req =
-  dashboard_actor_for_request
-    ~base_path:(Mcp_server.workspace_config state).base_path
-    req
-;;
 
 let respond_goal_tree_workspace_refusal req reqd error =
   let json, status = Server_auth.read_workspace_precondition_error_response error in
@@ -645,31 +638,6 @@ let add_routes ~sw ~clock router =
            in
            Http.Response.json_value ~compress:true ~request:req json reqd
        )
-  |> Server_route.post (Server_route.Tool_actor { tool_name = "masc_broadcast" }) "/api/v1/dashboard/logs/tool-host-failures" (fun state reported_by req reqd ->
-         let request = req in Http.Request.read_body_async reqd (fun body_str ->
-           let fallback_agent =
-             dashboard_actor_for_request
-               ~base_path:(Mcp_server.workspace_config state).base_path request
-           in
-           let report_result =
-             try
-               let json = Yojson.Safe.from_string body_str in
-               Dashboard_tool_host_events.report_of_yojson ?fallback_agent json
-             with Yojson.Json_error err ->
-               Error ("invalid json: " ^ err)
-           in
-           match report_result with
-           | Ok report ->
-               Dashboard_tool_host_events.record ?fs:state.Mcp_server.fs
-                 (Mcp_server.workspace_config state)
-                 ~reported_by
-                 report;
-               respond_dashboard_ok ~request:req reqd
-           | Error message ->
-               Http.Response.json_value ~status:`Bad_request ~request:req
-                 (`Assoc [ ("ok", `Bool false); ("error", `String message) ])
-                 reqd)
-       )
   (* surface/section open counters. Aggregate Otel_metric_store
      counters only; the request body is discarded after increment. *)
   |> Server_route.post Server_route.Public_read "/api/v1/dashboard/nav-event" (fun _state req reqd ->
@@ -1131,22 +1099,6 @@ let add_routes ~sw ~clock router =
            Server_cached_read_http.respond ~request:req reqd payload
          | Server_dashboard_http.Scheduled_automation_json json ->
            Http.Response.json_value ~compress:true ~request:req json reqd
-       )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/briefing/sections" (fun state req reqd ->
-         if Server_utils.bool_query_param req "force" ~default:false then
-           Http.Response.json_value ~compress:true ~request:req
-             (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                dashboard_briefing_sections_http_json ~state ~sw ~clock req))
-             reqd
-         else
-           let cache_key =
-             Server_dashboard_http_core_cache.dashboard_query_cache_key
-               (Mcp_server.workspace_config state)
-               "mission_briefing"
-               [ ("actor", dashboard_actor_cache_segment state req) ]
-           in
-           respond_cached_read ~request:req ~reqd ~cache_key ~ttl:live_cache_ttl_s
-             (Pool_work.cpu ~name:__FUNCTION__ (fun () -> dashboard_briefing_sections_http_json ~state ~sw ~clock req))
        )
   |> Server_route.get Server_route.Public_read "/api/v1/dashboard/tool-quality" (fun state req reqd ->
          let n =

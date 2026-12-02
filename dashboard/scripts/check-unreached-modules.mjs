@@ -33,15 +33,6 @@ const PENDING = new Map([
   ['src/api/keeper-lifecycle.ts', 'https://github.com/jeong-sik/masc/issues/55575 decides it'],
   ['src/api/schemas/keeper-composite.ts', 'https://github.com/jeong-sik/masc/issues/55575 decides it'],
   ['src/api/schemas/keeper-chat-history.ts', 'https://github.com/jeong-sik/masc/issues/55575 decides it'],
-  ['src/api/dashboard-agent.ts', 'https://github.com/jeong-sik/masc/issues/56181 decides it'],
-  ['src/api/dashboard-execution.ts', 'https://github.com/jeong-sik/masc/issues/56181 decides it'],
-  ['src/api/dashboard-hot.ts', 'https://github.com/jeong-sik/masc/issues/56181 decides it'],
-  ['src/api/dashboard-keeper-cost.ts', 'https://github.com/jeong-sik/masc/issues/56181 decides it'],
-  ['src/api/dashboard-misc.ts', 'https://github.com/jeong-sik/masc/issues/56181 decides it'],
-  ['src/api/dashboard-mission.ts', 'https://github.com/jeong-sik/masc/issues/56181 decides it'],
-  ['src/api/dashboard-telemetry.ts', 'https://github.com/jeong-sik/masc/issues/56181 decides it'],
-  ['src/api/schemas/agent-timeline.ts', 'https://github.com/jeong-sik/masc/issues/56181 decides it'],
-  ['src/api/tool-host-failure.ts', 'https://github.com/jeong-sik/masc/issues/56181 decides it'],
 ])
 
 const fromDashboard = path => relative(dashboard, resolve(path)).split(sep).join('/')

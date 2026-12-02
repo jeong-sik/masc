@@ -274,8 +274,7 @@ let pat_effect : Masc_domain.permission -> Effect.t option = function
   | Masc_domain.CanPlayMachine -> Some Effect.Use_tool
   | Masc_domain.CanInit
   | Masc_domain.CanReset
-  | Masc_domain.CanAdmin
-  | Masc_domain.CanReadShared -> None
+  | Masc_domain.CanAdmin -> None
 ;;
 
 let holds (who : authenticated) permission =
@@ -302,13 +301,13 @@ let owns ~effect_ ~service_refused ~player_refused ~scope_lacks (who : authentic
     , Masc_domain.Player
     , (Pat_binding.Not_pat | Pat_binding.Pat _) ) -> Error player_refused
   | ( Principal.Service service_id
-    , (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Reader)
+    , (Masc_domain.Admin | Masc_domain.Worker)
     , (Pat_binding.Not_pat | Pat_binding.Pat _) ) -> Error (service_refused service_id)
   | ( Principal.Human _
-    , (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Reader)
+    , (Masc_domain.Admin | Masc_domain.Worker)
     , Pat_binding.Not_pat ) -> Ok (Authenticated who)
   | ( Principal.Human _
-    , (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Reader)
+    , (Masc_domain.Admin | Masc_domain.Worker)
     , Pat_binding.Pat { Pat_scope.scope; expires_at = _ } ) ->
     if Effect_scope.mem effect_ scope.Authorization_scope.allowed_effects
     then Ok (Authenticated who)

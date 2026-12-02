@@ -215,7 +215,7 @@ let test_surviving_data ~role transition = with_workspace @@ fun base_path state
   let alias = Auth.credential_file base_path "short-guest" in
   let alias_before = read alias in
   check_routes ~base_path ~state ~fx ~names:[ "guest"; operator_name ]
-    ~invites:(match role with D.Player -> [ "guest" ] | D.Admin | D.Worker | D.Reader -> []);
+    ~invites:(match role with D.Player -> [ "guest" ] | D.Admin | D.Worker -> []);
   let pass headers target = dispatch ~state ~headers ~meth:"POST" ~target:"/api/v1/dos/pass"
       ~body:(Yojson.Safe.to_string (`Assoc [ "to", `String target ])) in
   check int "a healthy current guest receives the controller" 200 (status (pass (admin_post fx) "guest"));

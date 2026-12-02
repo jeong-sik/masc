@@ -378,9 +378,9 @@ let handle_unified_post_mcp
                      (match caller.Auth_gate.principal, caller.Auth_gate.role with
                       | Authz_types.Principal.Human _, (Masc_domain.Admin | Masc_domain.Worker) ->
                         merge_person_tools_in_list_response response
-                      | Authz_types.Principal.Human _, (Masc_domain.Player | Masc_domain.Reader)
+                      | Authz_types.Principal.Human _, Masc_domain.Player
                       | Authz_types.Principal.Service _,
-                        (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader) ->
+                        (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player) ->
                         response)
                    | Some _ | None ->
                      default body_str)
@@ -392,7 +392,23 @@ let handle_unified_post_mcp
                    ()
                in
                Server_auth_context.with_caller ~caller ~state:authz_state (fun () ->
-                 Server_mcp_transport_http.handle_post_mcp ~deps ~profile request reqd)))))
+                 (* Bearer tokens are metered once at HTTP ingress
+                    ([Server_http_ingress.try_rate_limit_block]). Browser
+                    sessions have no bearer header at ingress, so meter them
+                    here once verified. *)
+                 let rate_limit_ok =
+                   match Server_auth.auth_token_from_request request with
+                   | Some _ -> Ok ()
+                   | None ->
+                     Server_auth.check_agent_rate_limit
+                       ~quota:Server_auth.Metered_operation
+                       request
+                       reqd
+                 in
+                 match rate_limit_ok with
+                 | Error () -> ()
+                 | Ok () ->
+                   Server_mcp_transport_http.handle_post_mcp ~deps ~profile request reqd)))))
 
 let handle_post_mcp ?(profile = Server_mcp_transport_http.Full) request reqd =
   handle_unified_post_mcp ~profile request reqd

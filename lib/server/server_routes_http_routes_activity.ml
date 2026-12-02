@@ -155,10 +155,10 @@ let schedule_caller ~state ~agent_name request
   | Server_auth.Operator_credential -> Ok (Tool_schedule.Operator_caller agent_name)
   | Server_auth.Agent_credential -> Ok (Tool_schedule.Named_caller agent_name)
   (* The schedule tools need CanReadState or CanBroadcast, which a Player
-     or a Reader does not hold, so [with_tool_actor_auth] refuses it before
+     does not hold, so [with_tool_actor_auth] refuses it before
      this runs. Were one admitted, it is a named caller who is not the
      operator. *)
-  | Server_auth.Player_credential | Server_auth.Reader_credential ->
+  | Server_auth.Player_credential ->
     Ok (Tool_schedule.Named_caller agent_name)
   | Server_auth.No_credential -> Ok Tool_schedule.Unnamed_caller
   (* The request passed admission on an earlier read, so the role lookup

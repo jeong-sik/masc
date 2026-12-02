@@ -26,7 +26,6 @@ type refusal =
       ; detail : string
       }
   | Login_client_refused of Server_account_login.refusal
-  | Shared_source_refused of Shared_source.refusal
   | Route_of_another_kind of Table.refusal
   | Https_listener_refused of string
   | Listener_not_bound of
@@ -71,7 +70,6 @@ let refusal_to_string = function
   | Keeper_configuration_journal_not_read { journal; detail } ->
     Printf.sprintf "the Keeper configuration journal %s cannot be read: %s" journal detail
   | Login_client_refused refusal -> Server_account_login.refusal_to_string refusal
-  | Shared_source_refused refusal -> Shared_source.refusal_to_string refusal
   | Route_of_another_kind refusal -> Table.refusal_to_string refusal
   | Https_listener_refused reason -> "HTTPS listener: " ^ reason
   | Listener_not_bound { host; port; reason } ->
@@ -147,7 +145,7 @@ let readiness ~engine zone (_ : Httpun.Request.t) reqd =
     | Error (_ : Authz_zone.uncertain) -> not_ready ())
 ;;
 
-let add_routes_of_people ~shared_source:_ login ~env ~base_path router =
+let add_routes_of_people login ~env ~base_path router =
   router
   |> Server_login_http.add_routes ~reads_shared_source:false login
   |> Server_login_http.add_person_routes login ~env ~base_path
@@ -176,7 +174,7 @@ let register
          Server_route.Always_public
          Server_health_paths.readiness
          (readiness ~engine zone)
-    |> add_routes_of_people ~shared_source:None login ~env ~base_path
+    |> add_routes_of_people login ~env ~base_path
     |> Server_account_dashboard_bridge.add_routes
          ~sw
          ~clock
@@ -500,14 +498,6 @@ let run
     | Error refusal ->
       log_login_refusal refusal;
       Error (Login_client_refused refusal)
-  in
-  let* (_shared_source : Shared_source.t option) =
-    match M.multi_account_shared_source multi_account with
-    | None -> Ok None
-    | Some declared ->
-      (match Shared_source.of_config declared with
-       | Ok source -> Ok (Some source)
-       | Error refusal -> Error (Shared_source_refused refusal))
   in
   let login = Server_account_login.routes ~clock ~zone login_clients in
   (* Said once, here: the page that stands in for the console names no reason

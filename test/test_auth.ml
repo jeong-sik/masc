@@ -1556,6 +1556,71 @@ let test_enable_disable_auth () =
   check bool "auth enabled after enable" true enabled;
   check bool "auth disabled after disable" true disabled_again
 
+let test_auth_config_ignores_deprecated_shared_source () =
+  let json =
+    `Assoc
+      [ "enabled", `Bool true
+      ; "require_token", `Bool true
+      ; "token_expiry_hours", `Int 24
+      ; "shared_source", `Assoc [ "url", `String "http://legacy.local"; "token", `String "old" ]
+      ]
+  in
+  let parsed =
+    match Masc_domain.auth_config_of_yojson json with
+    | Ok cfg -> cfg
+    | Error msg -> fail ("legacy shared_source config must decode cleanly: " ^ msg)
+  in
+  check bool "enabled preserved" true parsed.enabled;
+  check bool "require_token preserved" true parsed.require_token;
+  let reencoded = Masc_domain.auth_config_to_yojson parsed in
+  check bool "re-serialized config omits deprecated shared_source" true
+    (match reencoded with
+     | `Assoc fields -> Option.is_none (List.assoc_opt "shared_source" fields)
+     | _ -> false);
+  let dir = setup_test_workspace () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_test_workspace dir)
+    (fun () ->
+      Auth.save_auth_config dir Masc_domain.default_auth_config;
+      write_file (Auth.auth_config_file dir) (Yojson.Safe.to_string json);
+      let loaded = Auth.load_auth_config dir in
+      check bool "load_auth_config loads legacy shared_source file" true loaded.enabled)
+;;
+
+let test_retired_legacy_reader_credential_ignored_in_listing_and_rejected () =
+  let dir = setup_test_workspace () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_test_workspace dir)
+    (fun () ->
+      let _live_token, live_cred =
+        match Auth.create_token dir ~agent_name:"live-worker" ~role:Masc_domain.Worker with
+        | Ok pair -> pair
+        | Error err -> fail (Masc_domain.masc_error_to_string err)
+      in
+      let legacy_raw = Auth.generate_token () in
+      let legacy_json =
+        Yojson.Safe.to_string
+          (`Assoc
+             [ "agent_name", `String "legacy-reader"
+             ; "token", `String (Auth.sha256_hash legacy_raw)
+             ; "role", `String "reader"
+             ; "created_at", `String "2026-01-01T00:00:00Z"
+             ; "expires_at", `Null
+             ])
+      in
+      Auth.save_private_text_file (Auth.credential_file dir "legacy-reader") legacy_json;
+      let listed = Auth.list_credential_results dir in
+      check int "retired reader file does not poison list_credential_results" 1 (List.length listed);
+      (match listed with
+       | [ Ok cred ] ->
+         check string "only live worker credential is listed" live_cred.agent_name cred.agent_name
+       | _ -> fail "expected only the live worker credential in list_credential_results");
+      check bool "load_credential returns None for retired reader" true
+        (Option.is_none (Auth.load_credential dir "legacy-reader"));
+      check bool "verify_token rejects retired reader credential" true
+        (Result.is_error (Auth.verify_token dir ~agent_name:"legacy-reader" ~token:legacy_raw)))
+;;
+
 (* ============================================ *)
 (* Test suite                                   *)
 (* ============================================ *)
@@ -1575,6 +1640,8 @@ let () =
     "config", [
       test_case "default config" `Quick test_default_auth_config;
       test_case "save/load config" `Quick test_save_load_auth_config;
+      test_case "legacy shared_source key is ignored and omitted on re-encode" `Quick
+        test_auth_config_ignores_deprecated_shared_source;
       test_case "reload rejects same-metadata rewrite" `Quick
         test_auth_config_reloads_same_metadata_rewrite;
       test_case "atomic save rejects invalid values" `Quick
@@ -1608,6 +1675,8 @@ let () =
         test_verify_token_keeper_prefixed_name_signs_in_by_exact_or_stored_alias;
       test_case "resolve agent from token" `Quick test_resolve_agent_from_token;
       test_case "list credentials" `Quick test_list_credentials;
+      test_case "retired legacy reader credential is skipped in listing and rejected on verify" `Quick
+        test_retired_legacy_reader_credential_ignored_in_listing_and_rejected;
       test_case "delete credential" `Quick test_delete_credential;
       test_case "ordinary credential replacement corruption and deletion remain visible" `Quick
         test_ordinary_credential_changes_remain_visible;

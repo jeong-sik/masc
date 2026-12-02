@@ -176,7 +176,6 @@ let issue_expiring_holder_headers (fx : Masc_test_rbac_fixture.t) ~role ~name ~e
     Authz_records.Author.Authenticated (Authz_types.Principal.Human fx.admin_user_id)
   in
   match role with
-  | Masc_domain.Reader -> failwith "a Reader is no seat and has no fixture here"
   | Masc_domain.Player ->
     let player_name =
       match Authz_types.Player_name.of_string name with
@@ -194,7 +193,7 @@ let issue_expiring_holder_headers (fx : Masc_test_rbac_fixture.t) ~role ~name ~e
       match role with
       | Masc_domain.Admin -> Authz_invite_event.Admin
       | Masc_domain.Worker -> Authz_invite_event.Member
-      | Masc_domain.Player | Masc_domain.Reader -> assert false
+      | Masc_domain.Player -> assert false
     in
     let invite_id =
       match Authz_types.Invite_id.of_string ("invite-dos-" ^ name) with
@@ -404,7 +403,6 @@ let test_expired_credential_releases_controller_on_next_move role () =
            | Masc_domain.Admin | Masc_domain.Player ->
              check int "the operator passes to a valid credential holder" 200
                (status_of (post ~headers:operator "/api/v1/dos/pass" {|{"to":"minsu"}|}))
-           | Masc_domain.Reader -> failwith "a Reader is no seat and has no fixture here"
            | Masc_domain.Worker ->
              check bool "a live Worker is not a handoff target" false
                (List.mem "minsu" (seats ~base_path));

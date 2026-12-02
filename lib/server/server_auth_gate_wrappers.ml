@@ -100,9 +100,9 @@ let with_human_member reqd ~on_member ~legacy =
     (match caller.Auth_gate.principal, caller.Auth_gate.role with
      | Authz_types.Principal.Human (_ : Authz_types.User_id.t), (Masc_domain.Admin | Masc_domain.Worker) ->
        on_member caller state
-     | Authz_types.Principal.Human (_ : Authz_types.User_id.t), (Masc_domain.Player | Masc_domain.Reader)
+     | Authz_types.Principal.Human (_ : Authz_types.User_id.t), Masc_domain.Player
      | Authz_types.Principal.Service (_ : Authz_types.Service_id.t),
-       (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader) ->
+       (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player) ->
        respond_forbidden reqd "member access requires an active workspace member")
 ;;
 
@@ -136,23 +136,20 @@ let run_authorized_state
   match state_opt with
   | None -> respond_engine_starting reqd
   | Some state ->
-    (match Server_auth.check_agent_rate_limit ~quota request reqd with
-     | Error () -> ()
-     | Ok () ->
-       let clean_request = Ctx.strip_single_user_auth_headers request in
-       let run_with_caller () =
-         let invoke s req r =
-           match allowed with
-           | Auth_gate.Authenticated caller ->
-             Ctx.with_caller ~caller ~state:authz_state (fun () -> handler s (Some caller) req r)
-           | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
-             handler s None req r
-         in
-         if check_read_precondition
-         then Server_auth.with_read_workspace_precondition state invoke clean_request reqd
-         else invoke state clean_request reqd
-       in
-       run_with_caller ())
+    let run_checked caller_opt =
+      match Server_auth.check_agent_rate_limit ~quota request reqd with
+      | Error () -> ()
+      | Ok () ->
+        let clean_request = Ctx.strip_single_user_auth_headers request in
+        let invoke s req r = handler s caller_opt req r in
+        if check_read_precondition
+        then Server_auth.with_read_workspace_precondition state invoke clean_request reqd
+        else invoke state clean_request reqd
+    in
+    (match allowed with
+     | Auth_gate.Authenticated caller ->
+       Ctx.with_caller ~caller ~state:authz_state (fun () -> run_checked (Some caller))
+     | Auth_gate.Anonymous | Auth_gate.Judged_by_route -> run_checked None)
 ;;
 
 let run_private_authorized_state ~quota ~allowed ~authz_state handler request reqd =
@@ -173,16 +170,16 @@ let run_private_authorized_state ~quota ~allowed ~authz_state handler request re
   match Server_auth.current_server_state () with
   | None -> refuse `Service_unavailable "private operator service unavailable"
   | Some state ->
-    (match Server_auth.check_agent_rate_limit ~quota request reqd with
-     | Error () -> ()
-     | Ok () ->
-       let clean_request = Ctx.strip_single_user_auth_headers request in
-       (match allowed with
-        | Auth_gate.Authenticated caller ->
-          Ctx.with_caller ~caller ~state:authz_state (fun () ->
-            handler state (Ctx.actor_of_principal caller.Auth_gate.principal) clean_request reqd)
-        | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
-          refuse `Unauthorized "private operator authorization refused"))
+    (match allowed with
+     | Auth_gate.Authenticated caller ->
+       Ctx.with_caller ~caller ~state:authz_state (fun () ->
+         match Server_auth.check_agent_rate_limit ~quota request reqd with
+         | Error () -> ()
+         | Ok () ->
+           let clean_request = Ctx.strip_single_user_auth_headers request in
+           handler state (Ctx.actor_of_principal caller.Auth_gate.principal) clean_request reqd)
+     | Auth_gate.Anonymous | Auth_gate.Judged_by_route ->
+       refuse `Unauthorized "private operator authorization refused")
 ;;
 
 let with_multi_or_legacy ~route_access ~require_ready ~quota ~check_read_precondition ~legacy handler request reqd =

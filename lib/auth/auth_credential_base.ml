@@ -452,34 +452,6 @@ let raw_token_file config agent_name =
   Filename.concat (auth_dir config) (Common.safe_filename agent_name ^ ".token")
 ;;
 
-(* The account server of a shared view reads this name's token file at each
-   request (RFC accounts-read-a-running-installation 3.5). A token of another
-   role in it would give that server the role's reach over the installation. *)
-let shared_reader_name = "shared-reader"
-
-(* Judged by the file the name writes, as [raw_token_file] spells it:
-   [Shared-Reader] writes the same file. *)
-let takes_shared_reader_file agent_name =
-  String.equal (Common.safe_filename agent_name) shared_reader_name
-;;
-
-let shared_reader_file_admits ~agent_name ~(role : agent_role) =
-  match role with
-  | Reader -> Ok ()
-  | Admin | Worker | Player ->
-    if takes_shared_reader_file agent_name
-    then
-      Error
-        (Auth
-           (Auth_error.Forbidden
-              { agent = agent_name
-              ; action =
-                  "put a token of another role in the shared reader's token file; \
-                   issue it with `masc token shared-reader`"
-              }))
-    else Ok ()
-;;
-
 (* Decode an already-read JSON value and retain credential parse diagnostics. *)
 let credential_of_json agent_name json : agent_credential option =
   match agent_credential_of_yojson json with
@@ -1121,7 +1093,6 @@ let compare_agent_role (a : agent_role) (b : agent_role) =
     | Worker -> 0
     | Admin -> 1
     | Player -> 2
-    | Reader -> 3
   in
   Int.compare (rank a) (rank b)
 ;;
@@ -1167,15 +1138,45 @@ let compare_credential_result =
   Result.compare ~ok:compare_agent_credential ~error:compare_credential_listing_error
 ;;
 
+let is_retired_legacy_reader_credential fields =
+  match List.assoc_opt "role" fields with
+  | Some (`String "reader") ->
+    let probe =
+      `Assoc
+        (List.map
+           (fun (key, value) ->
+             if String.equal key "role" then key, `String "worker" else key, value)
+           fields)
+    in
+    (match agent_credential_of_yojson probe with
+     | Ok _ -> true
+     | Error _ ->
+       let without_expiry =
+         `Assoc
+           (List.map
+              (fun (key, value) ->
+                if String.equal key "role"
+                then key, `String "worker"
+                else if String.equal key "expires_at"
+                then key, `Null
+                else key, value)
+              fields)
+       in
+       Result.is_ok (agent_credential_of_yojson without_expiry))
+  | Some _ | None -> false
+;;
+
 let list_credential_results config =
   let unreadable path reason = Error (Unreadable_credential { path; reason }) in
   let decode path json =
     match agent_credential_of_yojson json with
-    | Ok credential -> Ok credential
+    | Ok credential -> Ok (Some credential)
     | Error reason ->
-      (* Parse the remaining fields only to identify the rejected record for
-         diagnostics. The placeholder never escapes as a valid credential. *)
+      (* Retired pre-removal "reader" credentials are ignored during listing so
+         upgrading workspaces are not poisoned by [Unreadable_credential] while
+         direct lookup/verification still fails closed on them. *)
       (match json with
+       | `Assoc fields when is_retired_legacy_reader_credential fields -> Ok None
        | `Assoc fields ->
          (match List.assoc_opt "expires_at" fields with
           | Some (`String timestamp) ->
@@ -1228,14 +1229,17 @@ let list_credential_results config =
         |> List.filter (fun file -> Filename.check_suffix file ".json")
         |> List.sort String.compare
         |> List.filter_map (fun file ->
-          let result = read (Filename.concat dir file) in
-          let owner = match result with
-            | Ok credential -> Some credential.agent_name
-            | Error (Invalid_credential_expiry { agent_name; _ }) -> Some agent_name
-            | Error (Unreadable_credential _) -> None in
-          match owner with
-          | Some name when not (String.equal file (Common.safe_filename name ^ ".json")) -> None
-          | Some _ | None -> Some result)
+          match read (Filename.concat dir file) with
+          | Ok None -> None
+          | Ok (Some credential) ->
+            if String.equal file (Common.safe_filename credential.agent_name ^ ".json")
+            then Some (Ok credential)
+            else None
+          | Error (Invalid_credential_expiry { agent_name; _ } as err) ->
+            if String.equal file (Common.safe_filename agent_name ^ ".json")
+            then Some (Error err)
+            else None
+          | Error (Unreadable_credential _ as err) -> Some (Error err))
     with
     | Sys_error reason -> [ unreadable dir reason ]
     | Unix.Unix_error (error, operation, argument) ->
@@ -1484,11 +1488,6 @@ let publish_file_backed_credential_in_transaction
   let open Result.Syntax in
   (* Every writer of a token file comes through here: login, MCP config,
      Keeper and startup credentials, and rotation. *)
-  let* () =
-    shared_reader_file_admits ~agent_name:credential.agent_name ~role:credential.role
-    |> Result.map_error (fun error ->
-      { error; raw_token = Not_published; credential = Not_published })
-  in
   let saved_bytes path =
     let* present = credential_path_exists path in
     if present then read_regular_credential_file path |> Result.map Option.some

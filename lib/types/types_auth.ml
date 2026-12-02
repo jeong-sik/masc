@@ -27,25 +27,22 @@ type agent_role =
   | Worker    (* Can claim tasks, lock files, broadcast *)
   | Admin     (* Full access: init, reset, manage agents *)
   | Player    (* An invited outsider: plays the shared machine, nothing else *)
-  | Reader    (* A same-host reader of what the operator chose to share, nothing else *)
 [@@deriving show { with_path = false }]
 
 let agent_role_to_string = function
   | Worker -> "worker"
   | Admin -> "admin"
   | Player -> "player"
-  | Reader -> "reader"
 
 let agent_role_of_string = function
   | "worker" -> Ok Worker
   | "admin" -> Ok Admin
   | "player" -> Ok Player
-  | "reader" -> Ok Reader
   | s -> Error ("Unknown agent role: " ^ s)
 
 let agent_role_to_yojson role = `String (agent_role_to_string role)
 
-let all_agent_roles = [ Worker; Admin; Player; Reader ]
+let all_agent_roles = [ Worker; Admin; Player ]
 let valid_agent_role_strings = List.map agent_role_to_string all_agent_roles
 
 let agent_role_of_yojson = function
@@ -202,14 +199,6 @@ type login_client = {
   client_secret_env: string;
 } [@@deriving show]
 
-(* The installation a multi-account server reads its members' shared records
-   from. The token is not here: the file is rewritten by [save_auth_config] and
-   copied by backups, so it names the file that holds the token. *)
-type shared_source = {
-  url: string;
-  token_file: string;
-} [@@deriving show]
-
 (** Auth configuration *)
 type auth_config = {
   enabled: bool;
@@ -219,7 +208,6 @@ type auth_config = {
   account_mode: account_mode option; [@default None]
   google: login_client option; [@default None]
   github: login_client option; [@default None]
-  shared_source: shared_source option; [@default None]
 } [@@deriving show]
 
 let default_auth_config = {
@@ -230,7 +218,6 @@ let default_auth_config = {
   account_mode = None;
   google = None;
   github = None;
-  shared_source = None;
 }
 
 let login_client_member name = function
@@ -255,23 +242,23 @@ let auth_config_to_yojson c =
      | None -> []
      | Some mode -> [ ("account_mode", `String (account_mode_label mode)) ])
   @ login_client_member "google" c.google
-  @ login_client_member "github" c.github
-  @ (match c.shared_source with
-     | None -> []
-     | Some source ->
-       [ ( "shared_source"
-         , `Assoc
-             [ ("url", `String source.url)
-             ; ("token_file", `String source.token_file)
-             ] )
-       ]))
+  @ login_client_member "github" c.github)
 
+(* "shared_source" is accepted as a deprecated upgrade-compatibility key from
+   pre-unification config.json files; it is ignored on decode and omitted by
+   [auth_config_to_yojson] so it disappears cleanly on the next save. *)
 let auth_config_field_names =
-  [ "enabled"; "workspace_secret_hash"; "require_token"; "token_expiry_hours"; "account_mode"; "google"; "github"; "shared_source" ]
+  [ "enabled"
+  ; "workspace_secret_hash"
+  ; "require_token"
+  ; "token_expiry_hours"
+  ; "account_mode"
+  ; "google"
+  ; "github"
+  ; "shared_source"
+  ]
 
 let login_client_field_names = [ "client_id"; "redirect_uri"; "client_secret_env" ]
-
-let shared_source_field_names = [ "url"; "token_file" ]
 
 let validate_object_fields ~context ~names = function
   | `Assoc fields ->
@@ -404,14 +391,6 @@ let login_client_of_json ~member json =
           digits and underscores, not beginning with a digit"
          context)
 
-let shared_source_of_json json =
-  let open Result.Syntax in
-  let context = member_context "shared_source" in
-  let* fields = validate_object_fields ~context ~names:shared_source_field_names json in
-  let* url = login_client_string ~context fields "url" in
-  let* token_file = login_client_string ~context fields "token_file" in
-  Ok { url; token_file }
-
 let auth_config_of_yojson json =
   let open Result.Syntax in
   let* fields = validate_auth_config_fields json in
@@ -438,11 +417,6 @@ let auth_config_of_yojson json =
   in
   let* google = login_client_member "google" in
   let* github = login_client_member "github" in
-  let* shared_source =
-    match List.assoc_opt "shared_source" fields with
-    | None -> Ok None
-    | Some json -> Result.map Option.some (shared_source_of_json json)
-  in
   Ok
     { enabled
     ; workspace_secret_hash
@@ -451,7 +425,6 @@ let auth_config_of_yojson json =
     ; account_mode
     ; google
     ; github
-    ; shared_source
     }
 
 (** Permission matrix - what each role can do *)
@@ -468,9 +441,6 @@ type permission =
   | CanPlayMachine
       (* Watch the shared machine and take a hotseat turn on it. Which
          turn is the controller's; this only says who may sit down. *)
-  | CanReadShared
-      (* Read the Board hearths, wiki pages and artifacts the operator chose
-         to share, through the [/api/v1/shared] routes. *)
 [@@deriving show { with_path = false }, enumerate]
 
 (** Stable wire format for [permission].  Returns the same string as
@@ -491,7 +461,6 @@ let permission_to_string = function
   | CanVote -> "CanVote"
   | CanAdmin -> "CanAdmin"
   | CanPlayMachine -> "CanPlayMachine"
-  | CanReadShared -> "CanReadShared"
 
 (* Searches the derived constructor list, so a new constructor parses as
    soon as [permission_to_string] spells it. *)
@@ -516,10 +485,8 @@ let permissions_for_role = function
       CanBroadcast;
       CanVote; CanAdmin;
       CanPlayMachine;
-      CanReadShared;
     ]
   | Player -> [ CanPlayMachine ]
-  | Reader -> [ CanReadShared ]
 
 (* Direct (role, permission) variant match — O(1), no per-call list
    allocation.  Hot path: [Auth.check_permission] runs this on every
@@ -535,15 +502,12 @@ let permissions_for_role = function
 let has_permission role permission =
   match role, permission with
   | Admin, _ -> true
-  | Worker, (CanInit | CanReset | CanAdmin | CanReadShared) -> false
+  | Worker, (CanInit | CanReset | CanAdmin) -> false
   | Worker, ( CanReadState | CanAddTask | CanClaimTask | CanCompleteTask | CanBroadcast
             | CanVote | CanPlayMachine ) -> true
   | Player, CanPlayMachine -> true
   | Player, ( CanInit | CanReset | CanReadState | CanAddTask | CanClaimTask
-            | CanCompleteTask | CanBroadcast | CanVote | CanAdmin | CanReadShared ) -> false
-  | Reader, CanReadShared -> true
-  | Reader, ( CanInit | CanReset | CanReadState | CanAddTask | CanClaimTask
-            | CanCompleteTask | CanBroadcast | CanVote | CanAdmin | CanPlayMachine ) -> false
+            | CanCompleteTask | CanBroadcast | CanVote | CanAdmin ) -> false
 
 (* ============================================ *)
 (* Rate limit role integration                  *)
@@ -555,9 +519,8 @@ let multiplier_for_role config = function
   | Admin -> config.admin_multiplier
   (* A Player holds none of the permissions whose tools are rate limited
      today (only masc_broadcast is), so it takes the worker's share rather
-     than a config knob no call would read. A Reader holds none of them
-     either. *)
-  | Player | Reader -> config.worker_multiplier
+     than a config knob no call would read. *)
+  | Player -> config.worker_multiplier
 
 (** Compute effective limit for role and category *)
 let effective_limit config ~role ~category =

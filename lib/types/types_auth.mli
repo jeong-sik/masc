@@ -5,7 +5,7 @@
     error type / serialisation surface flows through into
     {!Types}.  Adds:
 
-    - {!agent_role} (Worker / Admin / Player / Reader) + serialisers.
+    - {!agent_role} (Worker / Admin / Player) + serialisers.
     - {!agent_credential} record + JSON round-trip.
     - {!auth_config} record + JSON round-trip + default value.
     - {!permission} variant + role->permissions table.
@@ -48,14 +48,10 @@ type agent_role =
   | Player
       (** An invited outsider. Holds [CanPlayMachine] and nothing else, so
           it watches and plays the shared machine but reads no other state. *)
-  | Reader
-      (** A same-host reader of what the operator chose to share. Holds
-          [CanReadShared] and nothing else, so it reads the
-          [/api/v1/shared] routes and no other state. *)
 [@@deriving show { with_path = false }]
 
 val agent_role_to_string : agent_role -> string
-(** ["worker"] / ["admin"] / ["player"] / ["reader"]. *)
+(** ["worker"] / ["admin"] / ["player"]. *)
 
 val agent_role_of_string : string -> (agent_role, string) result
 (** Inverse of {!agent_role_to_string}; returns
@@ -152,21 +148,6 @@ type login_client = {
 }
 [@@deriving show]
 
-(** The installation whose shared records a multi-account server shows its
-    members (RFC accounts-read-a-running-installation 3.5). Only the account
-    server reads it.
-
-    The token is not in the file. [token_file] names the file that holds it, and
-    the server reads that file for each request, so a new token works without a
-    restart. *)
-type shared_source = {
-  url : string;  (** Where the installation listens, as this server dials it. *)
-  token_file : string;
-      (** The file that holds the bearer of the installation's [shared-reader]
-          credential. *)
-}
-[@@deriving show]
-
 type auth_config = {
   enabled : bool;
   workspace_secret_hash : string option;  [@default None]
@@ -182,11 +163,6 @@ type auth_config = {
   github : login_client option;  [@default None]
       (** The GitHub client, read and written as [google] is, under the member
           [github]. *)
-  shared_source : shared_source option;  [@default None]
-      (** [None] when the file has no [shared_source] member, which the encoder
-          also writes only for [Some]. A member is an object with exactly the
-          two fields, each a non-empty string. Whether [url] is loopback is not
-          judged here: the boot of the account server judges it. *)
 }
 [@@deriving show]
 
@@ -200,7 +176,7 @@ val max_token_expiry_hours : int
 val default_auth_config : auth_config
 (** [enabled = true; workspace_secret_hash = None; require_token = true;
        token_expiry_hours = 24; account_mode = None; google = None;
-       github = None; shared_source = None]. Decoding accepts a workspace hash only as 64
+       github = None]. Decoding accepts a workspace hash only as 64
     lowercase hexadecimal characters and an expiry only in [1..8760]. *)
 
 val auth_config_to_yojson : auth_config -> Yojson.Safe.t
@@ -227,9 +203,6 @@ type permission =
       (** Watch the shared machine and take a hotseat turn on it. The
           machine's controller decides whose turn it is; this decides who
           may sit down. *)
-  | CanReadShared
-      (** Read the Board hearths, wiki pages and artifacts the operator chose
-          to share, through the [/api/v1/shared] routes. *)
 [@@deriving show { with_path = false }, enumerate]
 
 val permission_to_string : permission -> string
@@ -246,9 +219,8 @@ val permission_of_string : string -> permission option
 
 val permissions_for_role : agent_role -> permission list
 (** [Worker] permissions exclude [CanInit] / [CanReset] / [CanAdmin].
-    [Admin] adds those three to the [Worker] set and [CanReadShared]. Both
-    hold [CanPlayMachine]. [Player] holds only [CanPlayMachine]. [Reader]
-    holds only [CanReadShared]. *)
+    [Admin] adds those three to the [Worker] set. Both
+    hold [CanPlayMachine]. [Player] holds only [CanPlayMachine]. *)
 
 val has_permission : agent_role -> permission -> bool
 (** [has_permission role p] is [List.mem p (permissions_for_role role)]. *)
@@ -257,7 +229,7 @@ val has_permission : agent_role -> permission -> bool
 
 val multiplier_for_role : rate_limit_config -> agent_role -> float
 (** [multiplier_for_role cfg role] returns
-    [cfg.worker_multiplier] for [Worker], [Player] and [Reader] and
+    [cfg.worker_multiplier] for [Worker] and [Player] and
     [cfg.admin_multiplier] for [Admin]. *)
 
 val effective_limit :

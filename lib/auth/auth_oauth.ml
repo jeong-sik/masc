@@ -121,9 +121,8 @@ let effective_role ~bootstrap_role scopes =
   | (Admin | Worker), false -> Ok Worker
   (* A Player credential is an invite to the shared machine and carries no
      MCP scope. Letting it approve a grant would hand the invitee a Worker
-     token, so it approves none. A Reader reads the shared routes only and
-     approves none either. *)
-  | (Player | Reader), (true | false) -> Error Access_denied
+     token, so it approves none. *)
+  | Player, (true | false) -> Error Access_denied
 ;;
 
 let validate_loopback_redirect_uri value =
@@ -745,11 +744,10 @@ let live_role_allows ~granted_role live_role =
   match granted_role, live_role with
   | Worker, (Worker | Admin) | Admin, Admin -> true
   | Admin, Worker -> false
-  (* No grant is ever Player or Reader ([effective_role] refuses both
-     bootstraps), and a bootstrap credential that is now one of them backs no
-     grant. *)
-  | (Worker | Admin), (Player | Reader)
-  | (Player | Reader), (Worker | Admin | Player | Reader) -> false
+  (* No grant is ever Player ([effective_role] refuses it), and a bootstrap
+     credential that is now Player backs no grant. *)
+  | (Worker | Admin), Player
+  | Player, (Worker | Admin | Player) -> false
 ;;
 
 let live_bootstrap_allows

@@ -20,7 +20,7 @@ let is_admin_session (caller : Auth_gate.authenticated) =
   match caller.Auth_gate.role, caller.Auth_gate.pat_binding with
   | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat -> true
   | Masc_domain.Admin, Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t)
-  | (Masc_domain.Worker | Masc_domain.Player | Masc_domain.Reader),
+  | (Masc_domain.Worker | Masc_domain.Player),
     (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat (_ : Authz_types.Pat_scope.t)) ->
     false
 ;;
@@ -34,8 +34,6 @@ let effective_tool_role (caller : Auth_gate.authenticated) =
     Masc_domain.Worker
   | Masc_domain.Player, (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ->
     Masc_domain.Player
-  | Masc_domain.Reader, (Authz_types.Pat_binding.Not_pat | Authz_types.Pat_binding.Pat _) ->
-    Masc_domain.Reader
 ;;
 
 let actor_of_principal = function

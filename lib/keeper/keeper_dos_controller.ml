@@ -25,7 +25,7 @@ let commit_seat_participation ~config ~who ~role ~events ~transaction participat
   (* Only a seat has a play session. A Worker departure would release its
      Keeper's controller while Play_participation.current never reads it. *)
   let* () = match role with
-    | Masc_domain.Worker | Masc_domain.Reader -> Error Not_a_seat
+    | Masc_domain.Worker -> Error Not_a_seat
     | Masc_domain.Admin | Masc_domain.Player -> Ok () in
   (* Do not overwrite an unreadable state with an apparently fresh session. *)
   let* _ = Play_participation.read_for_seat ~transaction ~base_path:config.Workspace.base_path ~name:who

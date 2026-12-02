@@ -638,7 +638,8 @@ let test_creation_tools_store_the_requested_priority () =
     let expected = ["default", 3; "many", 2; "one", 2] in
     check (list (pair string int)) "single and batch store the same integer" expected (priorities ());
     let refused = batch [item "valid first" (`Int 1); item "fractional" (`Float 2.5)] in
-    check bool "batch reports failure" false (Tool_result.is_success refused);
+    check bool "batch rejects invalid input" true
+      (Tool_result.failure_class refused = Some Tool_result.Workflow_rejection);
     check (list (pair string int)) "no partial batch write" expected (priorities ()))
 ;;
 

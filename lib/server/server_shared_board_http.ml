@@ -226,11 +226,22 @@ let comment_page_request request =
         invalid_comment_page (Board.Comment_page.request_error_to_string error))))
 ;;
 
-let chosen_post config ~post_id =
-  match Board_dispatch.read_post ~reader ~post_id with
+(* The post and its comments are observed together, so the comments are those
+   of the post that was read and not of a later one. A post that was not chosen
+   answers 404 before anything about its comments is looked at, whether they
+   read whole or not. *)
+let chosen_thread config ~post_id =
+  match Board_dispatch.observe_post_and_comments ~reader ~post_id with
   | Error error -> Error (of_read_error error)
-  | Ok post when Shared_post.selected config post -> Ok post
-  | Ok _ -> Error not_found
+  | Ok (post, observation) ->
+    if Shared_post.selected config post then Ok (post, observation) else Error not_found
+;;
+
+(* The comments of an observation whose comments source loaded whole. *)
+let whole_comments (observation : Board.comments_observation) =
+  match observation.Board.completeness with
+  | Board.Source_complete -> Ok observation.Board.comments
+  | Board.Source_incomplete _ -> Error unavailable
 ;;
 
 let comments_answer ~base_path ~shared ~page_request ~focused_comment comments : response =
@@ -287,7 +298,7 @@ let comments_answer ~base_path ~shared ~page_request ~focused_comment comments :
 ;;
 
 let post config ~base_path request ~post_id : response =
-  let* post = chosen_post config ~post_id in
+  let* post, observation = chosen_thread config ~post_id in
   let* page_request = comment_page_request request in
   let focused_comment =
     Option.bind (query_param request "comment_focus") (fun raw ->
@@ -299,9 +310,7 @@ let post config ~base_path request ~post_id : response =
       ~none:not_found
       (Shared_post.of_post config ~reactions:(reactions_for post) post)
   in
-  let* comments =
-    Result.map_error of_read_error (Board_dispatch.read_comments ~reader ~post_id)
-  in
+  let* comments = whole_comments observation in
   comments_answer ~base_path ~shared ~page_request ~focused_comment comments
 ;;
 

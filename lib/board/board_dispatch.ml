@@ -860,6 +860,14 @@ let get_post_and_comments ~reader ~post_id =
         Error (Board.board_error_of_read_error (Board.Read_source_unavailable error)))
   | Error _ as error -> error
 
+let observe_post_and_comments ~reader ~post_id =
+  let store = backend () in
+  match Board.observe_post_and_comments store ~post_id with
+  | Ok (post, _) when not (Board_access.can_read ~reader post) ->
+    Error (Board.Read_post_not_found post_id)
+  | Ok _ as observed -> observed
+  | Error _ as error -> error
+
 (* One owner for board-operation failure lines. A re-vote is a routine
    re-click at debug, a missing target is an ordinary race at info, and
    only malformed input, IO, auth, duplicate-create and recipient-lookup problems warn. *)

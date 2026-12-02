@@ -37,7 +37,13 @@ val post :
     comments, oldest first. Query: [comment_offset] (default 0) and
     [comment_limit]. A valid [comment_focus] id can include a comment of this
     post in [comment_context] without changing the page. [base_path] is where
-    the attachments of the shown post and comments are read. *)
+    the attachments of the shown post and comments are read.
+
+    The post and its comments are read in one observation, so the comments are
+    those of the post that was read. A post that was not chosen answers 404
+    before its comments are looked at, whether or not they loaded whole; a
+    chosen post whose comments did not load whole answers 503. A posts source
+    that did not load whole answers 503 for every id. *)
 
 val hearths : Share_config.t -> response
 (** [GET /api/v1/shared/board/hearths]: each chosen hearth that holds a chosen
@@ -45,12 +51,14 @@ val hearths : Share_config.t -> response
 
 val sub_boards : Share_config.t -> response
 (** [GET /api/v1/shared/board/sub-boards]: the sub-boards whose slug is a
-    chosen hearth, each with the number of chosen posts in it. The Board's own
-    sub-board listing counts the readable posts of the whole Board, on the
-    request domain, before that number is counted on a worker. *)
+    chosen hearth, each with the number of chosen posts in it. The rows are
+    read without the Board's own count of posts, which would walk the whole
+    Board, and the chosen posts are counted once, on a worker, and only when a
+    chosen sub-board is there to show the number. *)
 
 val sub_board : Share_config.t -> sub_board_id:string -> response
-(** [GET /api/v1/shared/board/sub-boards/<id>], read the same way as
-    {!sub_boards}. *)
+(** [GET /api/v1/shared/board/sub-boards/<id>], an id or a slug, read the same
+    way as {!sub_boards}. A sub-board that was not chosen answers 404 before
+    any post is counted. *)
 
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

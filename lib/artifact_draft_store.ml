@@ -418,9 +418,9 @@ let build_full_view ?blocks (draft : Draft.t) =
   in
   Ok { draft; blocks = selected; content; threads }
 
-let check_body_size content =
-  if String.length content > Tool_blob_store.max_served_bytes then
-    Error "draft exceeds artifact body limit"
+let check_body_size ?(max_bytes = Tool_blob_store.max_served_bytes) content =
+  if String.length content > max_bytes then
+    Error (Draft.save_unavailable_message Draft.Body_too_large)
   else Ok ()
 
 let open_draft ?is_keeper ~base_path ~actor ~artifact_id ~revision () =
@@ -638,32 +638,33 @@ let ensure_attachments_durable ~base_path ~actor ~actor_is_keeper attachments =
     in
     loop attachments
 
-let save ?(actor_is_keeper = false) ~base_path ~actor (save : Draft.save) =
+let save_impl ~max_bytes ?(actor_is_keeper = false) ~base_path ~actor (save : Draft.save) =
+  let unavailable diagnostic = Draft.Unavailable (Draft.Storage_failure diagnostic) in
   match valid_actor actor with
-  | Error msg -> Draft.Unavailable msg
+  | Error _ -> Draft.Unavailable Draft.Invalid_actor
   | Ok () ->
     if not (Published_artifact.valid_id save.target.artifact_id) then
-      Draft.Unavailable "invalid artifact id"
+      Draft.Unavailable Draft.Invalid_artifact_id
     else
       let run () =
         match directory ~base_path with
-        | Error msg -> Draft.Unavailable msg
-        | Ok None -> Draft.Unavailable "shared draft not found"
+        | Error msg -> unavailable msg
+        | Ok None -> Draft.Unavailable Draft.Draft_missing
         | Ok (Some _) ->
           let rec attempt () =
             match load_history ~base_path save.target.artifact_id with
-            | Error msg -> Draft.Unavailable msg
-            | Ok (_, None) -> Draft.Unavailable "shared draft not found"
+            | Error msg -> unavailable msg
+            | Ok (_, None) -> Draft.Unavailable Draft.Draft_missing
             | Ok (snapshot, Some history) ->
               let at = Types_core.now_iso () in
               (match Draft.apply_save history ~actor ~at save with
                | `Return res -> res
                | `Commit (entry, next_history, res) ->
                  (match Draft.render_markdown (Draft.current next_history) with
-                  | Error msg -> Draft.Unavailable msg
+                  | Error msg -> unavailable msg
                   | Ok rendered ->
-                    (match check_body_size rendered with
-                     | Error msg -> Draft.Unavailable msg
+                    (match check_body_size ~max_bytes rendered with
+                     | Error _ -> Draft.Unavailable Draft.Body_too_large
                      | Ok () ->
                        let atts = Draft.attachments_of_save save in
                        (match
@@ -671,7 +672,7 @@ let save ?(actor_is_keeper = false) ~base_path ~actor (save : Draft.save) =
                             ~base_path ~actor ~actor_is_keeper atts
                         with
                         | Error (`Invalid inv) -> Draft.Invalid inv
-                        | Error (`Unavailable msg) -> Draft.Unavailable msg
+                        | Error (`Unavailable msg) -> unavailable msg
                         | Ok () ->
                           (match
                              append_entry ~base_path
@@ -681,15 +682,17 @@ let save ?(actor_is_keeper = false) ~base_path ~actor (save : Draft.save) =
                            | Appended -> res
                            | Retry -> attempt ()
                            | Uncertain -> Draft.Commit_uncertain
-                           | Failed msg -> Draft.Unavailable msg)))))
+                           | Failed msg -> unavailable msg)))))
           in
           attempt ()
       in
       (try run () with
        | Eio.Cancel.Cancelled _ as exn -> raise exn
-       | Sys_error msg -> Draft.Unavailable msg
+       | Sys_error msg -> unavailable msg
        | Unix.Unix_error (err, op, _) ->
-         Draft.Unavailable (op ^ ": " ^ Unix.error_message err))
+         unavailable (op ^ ": " ^ Unix.error_message err))
+
+let save = save_impl ~max_bytes:Tool_blob_store.max_served_bytes
 
 let mint_mentions command =
   Discussion.mentions_of_command command
@@ -1737,6 +1740,8 @@ let validate_all_files ~base_path =
             json_names))
 
 module For_testing = struct
+  let save_with_body_limit ~max_bytes = save_impl ~max_bytes ~actor_is_keeper:false
+
   let publish_with_draft_append_hook
       ~after_publish
       ~base_path

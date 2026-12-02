@@ -389,7 +389,8 @@ let handle ?is_keeper ~base_path ~keeper ~args () =
             (Draft.save_result_to_json res)
         | Draft.Invalid reason ->
           fail Tool_result.Policy_rejection (Draft.invalid_to_string reason)
-        | Draft.Unavailable _ -> fail Tool_result.Runtime_failure Draft.storage_unavailable_message
+        | Draft.Unavailable reason ->
+          fail Tool_result.Runtime_failure (Draft.save_unavailable_message reason)
         | Draft.Commit_uncertain ->
           fail_data
             ~class_:Tool_result.Runtime_failure

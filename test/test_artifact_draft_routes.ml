@@ -845,12 +845,106 @@ let test_stale_open_conflict_and_uninitialized_mention_isolation () =
   let deliveries = member "mention_deliveries" disc_resp.json |> list_of in
   Alcotest.(check int) "1 mention delivery outcome recorded" 1 (List.length deliveries);
   let d0 = List.hd deliveries in
+  let delivery = member "delivery" d0 in
   Alcotest.(check string) "delivery status degrades to lookup_unavailable"
-    "lookup_unavailable" (member "delivery" d0 |> member "kind" |> text)
+    "lookup_unavailable" (member "kind" delivery |> text);
+  Alcotest.(check string) "mention failure has public recovery text"
+    "Mention delivery status is unavailable." (member "reason" delivery |> text)
+
+let test_public_storage_failure_responses () =
+  let internal = "internal storage diagnostic" in
+  let saved =
+    Artifact_draft.save_result_to_json
+      (Artifact_draft.Unavailable (Artifact_draft.Storage_failure internal))
+  in
+  Alcotest.(check string) "save outcome" "unavailable" (member "status" saved |> text);
+  Alcotest.(check string) "save message" "Shared draft storage is unavailable."
+    (member "message" saved |> text);
+  let response, status =
+    Server_routes_http_routes_published_artifacts.public_error_response
+      (Published_artifact_store.Commit_uncertain
+         { id = "report"; revision = 7; message = internal })
+  in
+  Alcotest.(check bool) "uncertain status" true (status = `Service_unavailable);
+  Alcotest.(check string) "uncertain message"
+    "artifact store unavailable"
+    (member "error" response |> text);
+  Alcotest.(check string) "uncertain code" "artifact_commit_uncertain"
+    (member "code" response |> text);
+  Alcotest.(check string) "recovery artifact" "report" (member "id" response |> text);
+  Alcotest.(check bool) "recovery revision" true (member "revision" response = `Int 7)
+
+let test_public_save_domain_refusals () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let module Store = Artifact_draft_store in
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:(Some "operator") : string);
+  let artifact, rev = publish_markdown ~base_path "Initial paragraph\n" in
+  let make_save target =
+    `Assoc
+      [ "target", Artifact_draft.target_to_json target
+      ; "expected", `Int 0
+      ; "request", `String (Random_id.uuid_v7 ())
+      ; "ops",
+        `List
+          [ `Assoc
+              [ "op", `String "insert"
+              ; "id", `String Draft_block.Block_id.(to_string (fresh ()))
+              ; "at", `Assoc [ "parent", `Null; "after", `Null ]
+              ; "body", `Assoc [ "kind", `String "paragraph"; "text", `String "New text" ]
+              ]
+          ]
+      ]
+  in
+  let missing_target : Artifact_draft.target =
+    { artifact_id = artifact.id; generation = Random_id.uuid_v7 () }
+  in
+  let missing =
+    Routes.save ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:(Yojson.Safe.to_string (make_save missing_target)) ()
+  in
+  Alcotest.(check bool) "missing draft still returns 503" true
+    (missing.status = `Service_unavailable);
+  Alcotest.(check string) "missing draft outcome" "unavailable"
+    (member "status" missing.json |> text);
+  Alcotest.(check string) "missing draft message" "shared draft not found"
+    (member "message" missing.json |> text);
+  let opened =
+    match Store.open_draft ~base_path ~actor:"operator" ~artifact_id:artifact.id
+            ~revision:rev.revision () with
+    | Ok view -> view
+    | Error err -> Alcotest.fail (Store.open_error_message err)
+  in
+  let save =
+    make_save opened.draft.target
+    |> Artifact_draft.save_of_author_json ~is_keeper:(fun _ -> false)
+    |> require
+  in
+  let oversized =
+    Store.For_testing.save_with_body_limit
+      ~max_bytes:(String.length opened.content) ~base_path ~actor:"operator" save
+  in
+  (match oversized with
+   | Artifact_draft.Unavailable Artifact_draft.Body_too_large -> ()
+   | _ -> Alcotest.fail "expected the draft store to reject the rendered size");
+  let body = Artifact_draft.save_result_to_json oversized in
+  Alcotest.(check string) "oversized draft outcome" "unavailable"
+    (member "status" body |> text);
+  Alcotest.(check string) "oversized draft message" "draft exceeds artifact body limit"
+    (member "message" body |> text)
+
 
 let () =
   Alcotest.run "artifact_draft_routes"
-    [ "delta_and_sse",
+    [ "storage",
+      [ Alcotest.test_case "public storage failure responses" `Quick
+          test_public_storage_failure_responses
+      ; Alcotest.test_case "save preserves missing draft and size refusals" `Quick
+          test_public_save_domain_refusals
+      ]
+    ; "delta_and_sse",
       [ Alcotest.test_case "since delta sibling insert, no-op move & SSE" `Quick
           test_delta_sibling_insert_noop_move_and_sse
       ]

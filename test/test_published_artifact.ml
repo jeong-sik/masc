@@ -778,7 +778,21 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
       check "same sharing operation can be reconciled" 200 (post ~body:share_body (Some admin) "/api/v1/published-artifact-shares");
       check "explicitly shared document is anonymously readable" 200 (status None doc);
       check "Player token does not bypass its permission even for a shared document" 403 (status (Some player) doc);
-      check "invalid token does not become an anonymous shared read" 401 (status (Some "invalid") doc))))
+      check "invalid token does not become an anonymous shared read" 401 (status (Some "invalid") doc);
+      Fs_compat.save_file (metadata_path base_path artifact.id) "{corrupt";
+      let diagnostic = match S.read ~base_path ~id:artifact.id ~revision:None with
+        | Error (S.Unavailable message) -> Yojson.Safe.to_string (`String message)
+        | Error _ | Ok _ -> Alcotest.fail "expected an unavailable metadata fixture" in
+      let anonymous_status, anonymous_body = request None doc in
+      let admin_status, admin_body = request (Some admin) doc in
+      check "anonymous shared read reports storage failure" 503 anonymous_status;
+      check "admin shared read reports storage failure" 503 admin_status;
+      Alcotest.(check bool) "anonymous reader receives the public message" true
+        (String_util.contains_substring anonymous_body "artifact store unavailable");
+      Alcotest.(check bool) "anonymous reader receives no storage diagnostic" false
+        (String_util.contains_substring anonymous_body diagnostic);
+      Alcotest.(check bool) "authorized admin receives the diagnostic" true
+        (String_util.contains_substring admin_body diagnostic))))
 
 let test_publication_and_sharing_notify () = with_base (fun base_path ->
   with_publication_changes (fun changes ->

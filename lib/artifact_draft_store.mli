@@ -246,6 +246,11 @@ val validate_all_files :
     production v3 decoder and verifies filename-to-artifact-id identity. *)
 
 module For_testing : sig
+  val save_with_body_limit :
+    max_bytes:int -> base_path:string -> actor:string -> Artifact_draft.save ->
+    Artifact_draft.save_result
+  (** Exercise the normal save path with a small rendered-body limit. *)
+
   val publish_with_draft_append_hook :
     after_publish:(unit -> (unit, string) result) ->
     base_path:string ->

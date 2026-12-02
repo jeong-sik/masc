@@ -594,13 +594,20 @@ let finalize_media_block ~response ~max_wire_bytes ~redact_text ~base_dir ~index
           (media_persist_error_kind err)
       ]
 
+(* [Content_observed] is the transition from unseen to active: it fires on the
+   first non-empty delta of a block and says nothing more for the later deltas
+   of that block, which carry the same fact. A block that has ended stays
+   silent as well. Every journal line costs a locked, durable append, so a
+   block of N deltas writes one activity line instead of N. A reader that needs
+   to know output kept arriving reads the deltas, which are in the journal: a
+   thinking delta names its block, a text delta only its response. *)
 let observe_model_content bridge_state ~stream_scope ~index ~channel text events =
   if text = "" then {bridge_state; chat_events=events}
   else match List.find_opt (fun (i,_,_) -> i=index) bridge_state.model_content with
-  | Some (_,_,false) -> {bridge_state; chat_events=events}
-  | Some (_,_,true) | None ->
+  | Some (_,_,false) | Some (_,_,true) -> {bridge_state; chat_events=events}
+  | None ->
     let bridge_state = {bridge_state with model_content =
-      (index,channel,true) :: List.filter (fun (i,_,_) -> i<>index) bridge_state.model_content} in
+      (index,channel,true) :: bridge_state.model_content} in
     {bridge_state; chat_events=events @
       [model_content_event bridge_state ~stream_scope ~index ~channel Content_observed]}
 ;;

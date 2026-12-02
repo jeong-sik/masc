@@ -1928,6 +1928,15 @@ let rec note_tools_during_model_output ~stream_scope = function
       let next_rest = note_tools_during_model_output ~stream_scope rest in
       if next == tool && next_rest == rest then tools else next :: next_rest
 
+(* The bytes of a delta are the evidence that output followed a closed tool.
+   The bridge writes one activity line per content block, so a block that was
+   already open when the tool closed has no second line to say it kept going. *)
+let note_tools_during_delta ~delta (owner : Wire_chat_journal.response_owner option) tools =
+  match owner with
+  | Some owner when not (String.equal delta "") ->
+      note_tools_during_model_output ~stream_scope:owner.stream_scope tools
+  | Some _ | None -> tools
+
 let fresh_stream_buffer ~from_observer ~operation_id ~request_id =
   {
     request_id;
@@ -2115,6 +2124,7 @@ let apply_thinking b ~operation_id ~owner ~thought ~update =
         thinking = update b.thinking thought;
         text_ownership;
         model_activity = note_unscoped_delta b.model_activity Content_thinking thought;
+        tools = note_tools_during_delta ~delta:thought owner b.tools;
         retry_notice = None;
         active = true }
 
@@ -2457,6 +2467,11 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
             | Wire_fleet.Chunk_text_delta { operation_id; delta; owner } -> (
                 match admit_model_bytes prev owner with
                 | Cut_reply.Append text_ownership ->
+                    let response_owner =
+                      match owner with
+                      | Wire_chat_journal.Observed_response response -> Some response
+                      | Wire_chat_journal.Unobserved_scope _ -> None
+                    in
                     {
                       prev with
                       operation_id = merge_opt_op prev.operation_id operation_id;
@@ -2465,6 +2480,7 @@ let apply_chat_stream_chunk_core ~from_observer ~allow_takeover ~keeper
                       text_ownership;
                       model_activity =
                         note_unscoped_delta prev.model_activity Content_text delta;
+                      tools = note_tools_during_delta ~delta response_owner prev.tools;
                       retry_notice = None;
                       active = true;
                     }

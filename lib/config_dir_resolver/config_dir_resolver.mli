@@ -77,8 +77,15 @@ val resolve_with : inputs -> resolution
 (** Uncached resolution from explicit inputs. *)
 
 val reset : unit -> unit
-(** Clear cached resolution, forcing re-evaluation on next [resolve] call.
-    The {!pin_working_dir} pin stays. *)
+(** Clear the cached resolution. A read already in progress must observe the
+    new generation before it can publish its result. The {!pin_working_dir}
+    pin stays. *)
+
+module For_testing : sig
+  val resolve_from : (unit -> inputs) -> resolution
+  (** Use the same cache as {!resolve}, with a caller-supplied input reader so
+      a test can reset the cache while a cold read is in progress. *)
+end
 
 (** {1 Path accessors}
 

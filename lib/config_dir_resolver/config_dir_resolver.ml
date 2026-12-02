@@ -347,21 +347,32 @@ let resolve_with inputs =
     keepers;
   }
 
-let cached_resolution : resolution option Atomic.t = Atomic.make None
+type cache_state = { generation : int; resolution : resolution option }
 
-let rec resolve () =
-  match Atomic.get cached_resolution with
+let cached_resolution = Atomic.make { generation = 0; resolution = None }
+
+let rec resolve_from read_inputs =
+  let observed = Atomic.get cached_resolution in
+  match observed.resolution with
   | Some r -> r
   | None ->
-      let r = resolve_with (inputs_from_env ()) in
-      if Atomic.compare_and_set cached_resolution None (Some r)
+      let r = resolve_with (read_inputs ()) in
+      if Atomic.compare_and_set cached_resolution observed { observed with resolution = Some r }
       then r
-      else resolve ()
+      else resolve_from read_inputs
+
+let resolve () = resolve_from inputs_from_env
 
 (* The pinned working directory is a fact about the process (the server's
    chdir), not a cached reading of the environment, so it survives [reset].
    Server startup pins before its config bootstrap resets the resolution. *)
-let reset () = Atomic.set cached_resolution None
+let reset () =
+  Atomic_util.update cached_resolution (fun previous ->
+    { generation = previous.generation + 1; resolution = None })
+
+module For_testing = struct
+  let resolve_from = resolve_from
+end
 
 let prompts_dir () =
   (resolve ()).prompts.path

@@ -1609,6 +1609,11 @@ details[open] > .kp-sub-summary::before {
     bottom: 0;
     z-index: var(--z-sticky);
   }
+
+  /* On a short chat pane the sticky composer can cover every queue action. */
+  .kp-chat-main:has(.kp-queue-rows > .kp-queue-row) > .kp-composer {
+    position: static;
+  }
 }
 
 .kp-ctx-ring {

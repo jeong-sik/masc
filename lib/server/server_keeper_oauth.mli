@@ -83,7 +83,9 @@ val start :
     its authorization lives, uses the operator's app or registers a fresh client
     for this login's callback, and returns the URL to open along with a
     non-secret [attempt_id] for authenticated completion observation. Callback
-    state is kept inside the browser URL only.
+    state is kept inside the browser URL only. The consent window is given as
+    [expires_at] on this server's clock and as [expires_in], the seconds left,
+    which a reader on another clock waits out instead.
 
     Nothing is written here yet -- an operator who closes the browser leaves no
     trace on this side. A client registered for that login stays registered at
@@ -177,7 +179,10 @@ val finish :
     the Keeper rather than through a screen. *)
 
 val attempt_status_json : base_path:string -> now:float -> keeper:string -> provider_id:string -> attempt_id:string -> Yojson.Safe.t
-(** Authenticated exact-scope read of non-secret login completion facts. *)
+(** Authenticated exact-scope read of non-secret login completion facts. An
+    attempt still awaiting consent carries [expires_at] and [expires_in], the
+    seconds left at [now]. Its expiry is not announced: a reader that waits
+    for it reads again once [expires_in] has passed. *)
 
 val reject_callback : base_path:string -> state:string -> now:float -> unit
 (** Only a still-awaiting consent is rejected. Replay cannot fail an admitted callback. *)

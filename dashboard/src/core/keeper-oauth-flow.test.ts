@@ -1,0 +1,191 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ObserverFrame } from './observer'
+import {
+  startKeeperOAuthPopupFlow,
+  type ActiveKeeperOAuthFlow,
+  type KeeperOAuthFlowHandle,
+} from './keeper-oauth-flow'
+
+const frameListeners = new Set<(frame: ObserverFrame) => void>()
+const reconnectListeners = new Set<() => void>()
+
+vi.mock('./observer', async () => {
+  const actual = await vi.importActual<typeof import('./observer')>('./observer')
+  return {
+    ...actual,
+    subscribeObserverFrames: (listener: (frame: ObserverFrame) => void) => {
+      frameListeners.add(listener)
+      return () => { frameListeners.delete(listener) }
+    },
+    subscribeObserverReconnect: (listener: () => void) => {
+      reconnectListeners.add(listener)
+      return () => { reconnectListeners.delete(listener) }
+    },
+  }
+})
+
+type Answer = { ok: true, value: unknown } | { ok: false, error: { kind: string, status?: number, message: string } }
+
+const transport = vi.hoisted(() => ({
+  start: { authorize_url: 'https://auth.example.com/authorize?state=s', attempt_id: 'att-1', expires_in: 600 } as Record<string, unknown>,
+  status: [] as Array<() => Promise<Answer>>,
+  statusReads: 0,
+}))
+
+vi.mock('./transport', async () => {
+  const actual = await vi.importActual<typeof import('./transport')>('./transport')
+  return {
+    ...actual,
+    apiMutate: async () => ({ ok: true, value: transport.start }),
+    apiGet: async (path: string) => {
+      if (!path.startsWith('/api/v1/keepers/oauth/attempt-status?')) throw new Error(`unexpected read ${path}`)
+      transport.statusReads++
+      const next = transport.status.shift()
+      if (!next) throw new Error('a status read nobody expected')
+      return next()
+    },
+  }
+})
+
+const answer = (value: Record<string, unknown>) => () => Promise.resolve<Answer>({ ok: true, value })
+
+function changed(keeper: string): ObserverFrame {
+  const data = { type: 'workspace_dataset_changed', dataset: 'keeper_oauth_attempts', keeper, ts_unix: 1 }
+  return { id: null, event: 'message', data, raw: JSON.stringify(data) }
+}
+
+const emit = (frame: ObserverFrame) => { for (const listener of frameListeners) listener(frame) }
+const reconnect = () => { for (const listener of reconnectListeners) listener() }
+
+let states: ActiveKeeperOAuthFlow[]
+let settled: boolean | null
+let handle: KeeperOAuthFlowHandle | null
+
+async function start() {
+  handle = startKeeperOAuthPopupFlow({
+    keeper: 'sangsu',
+    provider: 'slack',
+    providerLabel: 'Slack',
+    onUpdate: state => { states.push(state) },
+    onSettled: ok => { settled = ok },
+  })
+  await vi.advanceTimersByTimeAsync(0)
+  expect(states.at(-1)).toMatchObject({ phase: 'awaiting_user', attemptId: 'att-1' })
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+  const popup = { closed: false, close: vi.fn(), location: { href: '' } }
+  vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  transport.start = { authorize_url: 'https://auth.example.com/authorize?state=s', attempt_id: 'att-1', expires_in: 600 }
+  transport.status = []
+  transport.statusReads = 0
+  states = []
+  settled = null
+  handle = null
+})
+
+afterEach(() => {
+  handle?.cancel()
+  frameListeners.clear()
+  reconnectListeners.clear()
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
+
+describe('Keeper OAuth popup flow', () => {
+  it('reads the attempt when the server announces a change for its Keeper, not on a timer', async () => {
+    await start()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(transport.statusReads).toBe(0)
+
+    emit(changed('another-keeper'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.statusReads).toBe(0)
+
+    transport.status.push(answer({ kind: 'completed', tool_discovery: { kind: 'discovered', count: 2 } }))
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.statusReads).toBe(1)
+    expect(settled).toBe(true)
+    expect(states.at(-1)?.message).toBe('Slack 연결 완료 (도구 2개 발견).')
+    expect(frameListeners.size).toBe(0)
+  })
+
+  it('reads once when the consent window the server gave has passed', async () => {
+    transport.start = { ...transport.start, expires_in: 90 }
+    await start()
+    await vi.advanceTimersByTimeAsync(89_999)
+    expect(transport.statusReads).toBe(0)
+
+    transport.status.push(answer({ kind: 'expired' }))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(transport.statusReads).toBe(1)
+    expect(settled).toBe(false)
+    expect(states.at(-1)?.message).toBe('Slack OAuth 인증 시간이 초과되었습니다. 다시 시도하세요.')
+  })
+
+  it('waits out the seconds the latest awaiting answer gives', async () => {
+    transport.start = { ...transport.start, expires_in: 90 }
+    await start()
+    transport.status.push(answer({ kind: 'awaiting_consent', expires_in: 120 }))
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.statusReads).toBe(1)
+
+    // The start's deadline at 90 s gave way to the answer's at 120 s.
+    await vi.advanceTimersByTimeAsync(119_999)
+    expect(transport.statusReads).toBe(1)
+
+    transport.status.push(answer({ kind: 'expired' }))
+    await vi.advanceTimersByTimeAsync(1)
+    expect(transport.statusReads).toBe(2)
+    expect(settled).toBe(false)
+  })
+
+  it('reads the attempt after the observer reconnects', async () => {
+    await start()
+    transport.status.push(answer({ kind: 'failed' }))
+    reconnect()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.statusReads).toBe(1)
+    expect(settled).toBe(false)
+    expect(states.at(-1)?.message).toBe('Slack OAuth 실패 (failed).')
+  })
+
+  it('reads a change that arrives during a read after that read', async () => {
+    await start()
+    let admit: (() => void) | null = null
+    transport.status.push(() => new Promise<Answer>(resolve => {
+      admit = () => resolve({ ok: true, value: { kind: 'callback_admitted' } })
+    }))
+    transport.status.push(answer({ kind: 'completed', tool_discovery: { kind: 'discovered', count: 1 } }))
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.statusReads).toBe(1)
+
+    admit!()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.statusReads).toBe(2)
+    expect(states.some(state => state.phase === 'completing')).toBe(true)
+    expect(settled).toBe(true)
+  })
+
+  it('reads again after a failed read, and gives up after five in a row', async () => {
+    await start()
+    const unavailable = () => Promise.resolve<Answer>({ ok: false, error: { kind: 'server', status: 503, message: 'down' } })
+    transport.status.push(unavailable, unavailable, unavailable, unavailable, unavailable)
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.statusReads).toBe(1)
+    await vi.advanceTimersByTimeAsync(1_500 * 4)
+    expect(transport.statusReads).toBe(5)
+    expect(settled).toBe(false)
+    expect(states.at(-1)?.message).toBe('Slack OAuth 상태 확인 실패: down')
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(transport.statusReads).toBe(5)
+  })
+})

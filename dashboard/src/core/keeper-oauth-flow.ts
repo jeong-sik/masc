@@ -3,8 +3,10 @@
  *
  * Shared by BOTH `5 Runtime > Tools (Keeper OAuth)` and `4 Keepers > Config`:
  * 1. Open the popup on click and navigate to the validated `authorize_url`.
- *    The same-origin popup message wakes an immediate status read for the
- *    current attempt. Poll that attempt until the server reports its outcome.
+ *    The current attempt's status is read when the popup reports back, when
+ *    the server announces a change to the Keeper's attempts, when the
+ *    observer reconnects, and once the consent window the server gave has
+ *    passed: the server does not announce an expiry.
  * 2. GitHub CLI SSE device-flow stream (`POST /api/v1/keepers/:k/github-login`)
  *    with automatic ANSI stripping, URL extraction + auto-open, and copyable
  *    one-time device code (`XXXX-XXXX`).
@@ -20,6 +22,7 @@ import {
   resolveWorkspaceUrl,
   sessionEpoch,
 } from './auth'
+import { subscribeObserverFrames, subscribeObserverReconnect, type ObserverFrame } from './observer'
 import { apiGet, apiMutate, type ApiError } from './transport'
 import { extractDeviceCode, extractOAuthUrl, stripAnsi } from './setup-login-stream'
 import type { Result } from '../lib/result'
@@ -38,6 +41,8 @@ export type OAuthAttemptKind =
 
 export interface OAuthAttemptStatus {
   readonly kind: OAuthAttemptKind
+  /** Seconds left to consent, counted by the server when it answered. */
+  readonly expiresIn?: number
   readonly toolCount?: number
   readonly discoveryFailed?: boolean
   readonly raw?: Record<string, unknown>
@@ -99,8 +104,26 @@ export function decodeOAuthAttemptStatus(raw: unknown): OAuthAttemptStatus {
   const td = isRecord(raw.tool_discovery) ? raw.tool_discovery : null
   const toolCount = td && typeof td.count === 'number' ? td.count : undefined
   const discoveryFailed = td ? td.kind === 'failed' : undefined
-  return { kind, toolCount, discoveryFailed, raw }
+  const expiresIn = secondsLeft(raw.expires_in) ?? undefined
+  return { kind, expiresIn, toolCount, discoveryFailed, raw }
 }
+
+function secondsLeft(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 ? raw : null
+}
+
+/** The server's word that some OAuth attempt of [keeper] changed. */
+export function isKeeperOAuthAttemptsChange(frame: ObserverFrame, keeper: string): boolean {
+  if (!isRecord(frame.data)) return false
+  const payload = isRecord(frame.data.payload) ? frame.data.payload : frame.data
+  return payload.type === 'workspace_dataset_changed'
+    && payload.dataset === 'keeper_oauth_attempts'
+    && payload.keeper === keeper
+}
+
+/** A failed status read is read again after this long. */
+const STATUS_RETRY_MS = 1500
+const MAX_CONSECUTIVE_STATUS_ERRORS = 5
 
 export function isTerminalOAuthAttemptKind(kind: OAuthAttemptKind): boolean {
   return TERMINAL_ATTEMPT_KINDS.has(kind)
@@ -110,14 +133,15 @@ export function startKeeperOAuthPopupFlow(params: {
   readonly keeper: string
   readonly provider: string
   readonly providerLabel: string
-  readonly pollIntervalMs?: number
   readonly onUpdate: (state: ActiveKeeperOAuthFlow) => void
   readonly onSettled: (succeeded: boolean) => void
 }): KeeperOAuthFlowHandle {
   const startEpoch = currentSessionEpoch()
   let disposed = false
-  let pollTimer: ReturnType<typeof setInterval> | null = null
-  let pollAttemptStatus: (() => Promise<void>) | undefined
+  let deadlineTimer: ReturnType<typeof setTimeout> | null = null
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let stopObserving: (() => void) | null = null
+  let readAttemptStatus: (() => Promise<void>) | undefined
   let popup: Window | null = null
 
   // Open popup synchronously inside user click event so popup blockers allow it!
@@ -150,16 +174,18 @@ export function startKeeperOAuthPopupFlow(params: {
     params.onUpdate(state)
   }
 
-  let pollAbort: AbortController | null = null
+  let statusAbort: AbortController | null = null
   const cleanup = () => {
     if (disposed) return
     disposed = true
-    pollAbort?.abort()
-    pollAbort = null
-    if (pollTimer !== null) {
-      clearInterval(pollTimer)
-      pollTimer = null
-    }
+    statusAbort?.abort()
+    statusAbort = null
+    if (deadlineTimer !== null) clearTimeout(deadlineTimer)
+    if (retryTimer !== null) clearTimeout(retryTimer)
+    deadlineTimer = null
+    retryTimer = null
+    stopObserving?.()
+    stopObserving = null
     if (typeof window !== 'undefined') {
       window.removeEventListener('message', onPostMessage)
     }
@@ -184,7 +210,7 @@ export function startKeeperOAuthPopupFlow(params: {
     if (ev.origin !== window.location.origin) return
     if (!isRecord(ev.data) || ev.data.type !== 'masc:oauth-complete' || typeof ev.data.ok !== 'boolean') return
     if (ev.data.keeper !== params.keeper || ev.data.provider !== params.provider) return
-    void pollAttemptStatus?.()
+    void readAttemptStatus?.()
   }
 
   const unsubEpoch = sessionEpoch.subscribe((ep) => {
@@ -226,6 +252,7 @@ export function startKeeperOAuthPopupFlow(params: {
     const attemptId = typeof res.value.attempt_id === 'string' && res.value.attempt_id.trim()
       ? res.value.attempt_id.trim()
       : null
+    const expiresIn = secondsLeft(res.value.expires_in)
 
     if (!safeUrl) {
       settle(false, {
@@ -261,24 +288,36 @@ export function startKeeperOAuthPopupFlow(params: {
     }
     if (disposed) return
 
-    const MAX_CONSECUTIVE_POLL_ERRORS = 5
-    const MAX_POLL_DURATION_MS = 10 * 60 * 1000
-    const startedAt = Date.now()
-    let pollInFlight = false
+    let reading = false
+    let readAgain = false
     let consecutiveErrors = 0
 
-    const pollOnce = async () => {
-      if (disposed || pollInFlight || !isEpochCurrent(startEpoch)) return
-      if (Date.now() - startedAt > MAX_POLL_DURATION_MS) {
-        settle(false, {
-          phase: 'failed',
-          message: `${params.providerLabel} OAuth 인증 시간이 초과되었습니다. 다시 시도하세요.`,
-        })
+    // The server does not announce an expiry, so the attempt is read once
+    // the seconds it gave have passed. They count from the answer, which
+    // keeps this clock and the server's clock out of the comparison.
+    const armDeadline = (seconds: number | null) => {
+      if (deadlineTimer !== null) clearTimeout(deadlineTimer)
+      deadlineTimer = seconds === null ? null : setTimeout(() => {
+        deadlineTimer = null
+        void readStatus()
+      }, seconds * 1000)
+    }
+
+    const readStatus = async (): Promise<void> => {
+      if (disposed || !isEpochCurrent(startEpoch)) return
+      // A change that arrives during a read is read after it.
+      if (reading) {
+        readAgain = true
         return
       }
-      pollInFlight = true
+      reading = true
+      readAgain = false
+      if (retryTimer !== null) {
+        clearTimeout(retryTimer)
+        retryTimer = null
+      }
       const ctrl = new AbortController()
-      pollAbort = ctrl
+      statusAbort = ctrl
       try {
         const qs = new URLSearchParams({
           keeper: params.keeper,
@@ -296,16 +335,25 @@ export function startKeeperOAuthPopupFlow(params: {
           const terminalHttp = statusRes.error.kind === 'unauthorized'
             || statusRes.error.kind === 'forbidden'
             || statusRes.error.status === 404
-          if (terminalHttp || consecutiveErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+          if (terminalHttp || consecutiveErrors >= MAX_CONSECUTIVE_STATUS_ERRORS) {
             settle(false, {
               phase: 'failed',
               message: `${params.providerLabel} OAuth 상태 확인 실패: ${statusRes.error.message}`,
             })
+            return
           }
+          retryTimer = setTimeout(() => {
+            retryTimer = null
+            void readStatus()
+          }, STATUS_RETRY_MS)
           return
         }
         consecutiveErrors = 0
         const parsed = decodeOAuthAttemptStatus(statusRes.value)
+        if (parsed.kind === 'awaiting_consent') {
+          armDeadline(parsed.expiresIn ?? null)
+          return
+        }
         if (parsed.kind === 'callback_admitted') {
           emit({ phase: 'completing', message: `${params.providerLabel} 콜백 확인 중 — 도구 목록을 동기화하고 있습니다…` })
           return
@@ -322,6 +370,11 @@ export function startKeeperOAuthPopupFlow(params: {
             phase: 'completed',
             message: `${params.providerLabel} 연결 완료${suffix}.`,
           })
+        } else if (parsed.kind === 'expired') {
+          settle(false, {
+            phase: 'failed',
+            message: `${params.providerLabel} OAuth 인증 시간이 초과되었습니다. 다시 시도하세요.`,
+          })
         } else {
           settle(false, {
             phase: 'failed',
@@ -329,15 +382,23 @@ export function startKeeperOAuthPopupFlow(params: {
           })
         }
       } finally {
-        if (pollAbort === ctrl) pollAbort = null
-        pollInFlight = false
+        if (statusAbort === ctrl) statusAbort = null
+        reading = false
+        if (readAgain && !disposed) void readStatus()
       }
     }
 
-    pollAttemptStatus = pollOnce
-    pollTimer = setInterval(() => {
-      void pollOnce()
-    }, params.pollIntervalMs ?? 1500)
+    readAttemptStatus = readStatus
+    const stopFrames = subscribeObserverFrames(frame => {
+      if (isKeeperOAuthAttemptsChange(frame, params.keeper)) void readStatus()
+    })
+    // A reconnect may have dropped an announcement.
+    const stopReconnect = subscribeObserverReconnect(() => { void readStatus() })
+    stopObserving = () => {
+      stopFrames()
+      stopReconnect()
+    }
+    armDeadline(expiresIn)
   })()
 
   return { cancel: cleanup }

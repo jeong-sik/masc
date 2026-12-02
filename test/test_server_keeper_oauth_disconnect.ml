@@ -677,6 +677,67 @@ let test_a_login_names_the_callback_its_provider_accepts () =
     [ loopback; public ] (List.rev !registered_for)
 ;;
 
+(* The consent window is also given as the seconds left, so a reader on
+   another clock waits it out without comparing clocks; once it has passed,
+   the attempt reads as expired. *)
+let test_a_login_gives_the_seconds_left_to_consent () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router:_ ~token:_ ->
+  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  let register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
+    Ok
+      { Keeper_oauth_registration.client_id = "client-for-test"
+      ; client_secret = None
+      ; secret_expires_at = None
+      ; issued_at = 0.
+      }
+  in
+  let transports =
+    { Masc.Keeper_identity_tools.mcp_post =
+        { Mcp_client.deadline_s = 60.
+        ; send =
+            (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ ->
+              Alcotest.fail "a login start reached the MCP server")
+        }
+    ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "a login start redeemed a token")
+    ; discover = Fake_provider.discover
+    }
+  in
+  let started_at = 1_000. in
+  let answer =
+    match
+      Server_keeper_oauth.start ~transports ~register ~clock ~config:(workspace_config ())
+        ~keeper ~provider_id:"linear" ~now:started_at ()
+    with
+    | Ok answer -> answer
+    | Error message -> Alcotest.failf "start failed: %s" message
+  in
+  let number json key =
+    match member json key with
+    | Some (`Float value) -> value
+    | _ -> Alcotest.failf "the answer has no number %s" key
+  in
+  let attempt_id =
+    match member answer "attempt_id" with
+    | Some (`String id) -> id
+    | _ -> Alcotest.fail "the answer has no attempt_id"
+  in
+  let window = number answer "expires_in" in
+  check bool "the window is open" true (window > 0.);
+  check (float 0.) "it ends where expires_at says"
+    (number answer "expires_at") (started_at +. window);
+  let status now =
+    Server_keeper_oauth.attempt_status_json ~base_path ~now ~keeper ~provider_id:"linear" ~attempt_id
+  in
+  let waiting = status (started_at +. 10.) in
+  check bool "it still awaits consent" true
+    (member waiting "kind" = Some (`String "awaiting_consent"));
+  check (float 0.) "with the seconds left counted from the read" (window -. 10.)
+    (number waiting "expires_in");
+  check bool "and once they have passed it has expired" true
+    (member (status (started_at +. window)) "kind" = Some (`String "expired"))
+;;
+
 let () =
   Alcotest.run "server_keeper_oauth_disconnect"
     [ ( "detaching a Keeper from a provider",
@@ -695,5 +756,7 @@ let () =
             `Quick test_logins_survive_a_moved_callback_and_each_keeper_renews;
           Alcotest.test_case "a login names the callback its provider accepts" `Quick
             test_a_login_names_the_callback_its_provider_accepts;
+          Alcotest.test_case "a login gives the seconds left to consent" `Quick
+            test_a_login_gives_the_seconds_left_to_consent;
         ] );
     ]

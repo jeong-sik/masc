@@ -1673,7 +1673,6 @@ candidates = ["safe.model"]
       keeper: 'sangsu',
       provider: 'slack',
       providerLabel: 'Slack',
-      pollIntervalMs: 60_000,
       onUpdate: (st) => popupStates.push(st),
       onSettled: (ok) => { popupSettled = ok },
     })

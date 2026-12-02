@@ -244,14 +244,97 @@ const DIFF_6_7 = '/api/v1/keepers/albini/prompt-diff?from=trace-one%236&to=trace
 const PROVIDER_7 = '/api/v1/keepers/albini/provider-input?turn_ref=trace-one%237'
 const PART_ZERO = '/api/v1/keepers/albini/provider-input/part?turn_ref=trace-one%237&index=0'
 
+function makeTurnRecordRow(opts: {
+  readonly turn: number
+  readonly traceId?: string
+  readonly ts: number
+  readonly blocks?: readonly { readonly block: string; readonly bytes: number; readonly digest: string }[]
+  readonly diffVsPrev?: {
+    readonly added: readonly { readonly block: string; readonly bytes: number; readonly digest: string }[]
+    readonly removed: readonly { readonly block: string; readonly bytes: number; readonly digest: string }[]
+    readonly changed: readonly {
+      readonly prev: { readonly block: string; readonly bytes: number; readonly digest: string }
+      readonly next: { readonly block: string; readonly bytes: number; readonly digest: string }
+    }[]
+  } | null
+}) {
+  const traceId = opts.traceId ?? 'trace-one'
+  return {
+    record: {
+      keeper: 'albini',
+      agent_name: 'keeper-albini-agent',
+      turn_kind: 'autonomous',
+      request_observations: [],
+      raw_trace_run_ref: null,
+      trace_id: traceId,
+      absolute_turn: opts.turn,
+      turn_ref: `${traceId}#${opts.turn}`,
+      ts: opts.ts,
+      runtime_profile: 'local',
+      selected_model: 'model-past',
+      finish_reason: 'completed',
+      execution_ids: [`exec-${opts.turn}`],
+      blocks: opts.blocks ?? [],
+      input_components: [],
+      request_runtime_profile: null,
+      request_body_bytes: null,
+      usage_scope: 'per_request',
+      response_observed_model_input: null,
+      transmitted_atoms: null,
+      total_atoms: null,
+      model_input_measurement: null,
+      model_input_front: null,
+      input_tokens: 1200,
+      output_tokens: 240,
+      context_window: 10_000,
+      request_latency_ms: 420,
+    },
+    diff_vs_prev: opts.diffVsPrev ?? null,
+  }
+}
+
+function canonicalTurnRecords(entries: readonly ReturnType<typeof makeTurnRecordRow>[]) {
+  const latestTs = entries[0]?.record.ts ?? null
+  return {
+    keeper: 'albini',
+    count: entries.length,
+    skipped_rows: 0,
+    source: 'turn_record',
+    producer: 'keeper_agent_run.run_turn|keeper_turn_record_writer',
+    durable_store: '.masc/keepers/albini/turn-records',
+    dashboard_surface: '/api/v1/keepers/:name/turn-records',
+    freshness_slo_s: 300,
+    live_turn_in_progress: false,
+    live_turn_started_at_unix: null,
+    live_turn_last_progress_at_unix: null,
+    latest_ts_unix: latestTs,
+    latest_ts_iso: latestTs !== null ? new Date(Math.floor(latestTs) * 1000).toISOString().replace('.000Z', 'Z') : null,
+    latest_age_s: latestTs !== null ? 10 : null,
+    health: 'ok',
+    stale_reason: null,
+    memory_os: {
+      keeper: 'albini',
+      snapshot_store: '.masc/keepers/albini.memory-current.json',
+      recall_enabled: true,
+      revision: 0,
+      updated_at: null,
+      update_source: null,
+      read_errors: [],
+      facts: { shown: 0, current: 0, items: [] },
+      change: { added: [], removed: [], retained: 0, invalidated: [] },
+    },
+    entries,
+  }
+}
+
 interface Answers {
-  readonly index?: () => Response
+  readonly index?: (url: string) => Response | Promise<Response>
   readonly capture7?: () => Response
   readonly capture6?: () => Response
   readonly diff?: () => Response
-  readonly providerInput?: () => Response
-  readonly partZero?: () => Response
-  readonly turnRecords?: () => Response
+  readonly providerInput?: (url: string) => Response
+  readonly partZero?: (url: string) => Response
+  readonly turnRecords?: (url: string) => Response | Promise<Response>
 }
 
 function serve(answers: Answers = {}) {
@@ -262,19 +345,19 @@ function serve(answers: Answers = {}) {
     diff = () => jsonResponse(diff6To7),
     providerInput = () => jsonResponse(manifest7),
     partZero = () => jsonResponse(partZeroAnswer),
-    turnRecords = () => jsonResponse({ keeper: 'albini', count: 0, skipped_rows: 0, entries: [] }),
+    turnRecords = () => jsonResponse(canonicalTurnRecords([])),
   } = answers
   const reads: string[] = []
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     reads.push(url)
-    if (url === CAPTURES_INDEX) return index()
+    if (url.startsWith('/api/v1/keepers/albini/prompt-captures?')) return index(url)
     if (url === CAPTURE_7) return cap7()
     if (url === CAPTURE_6) return cap6()
     if (url === DIFF_6_7) return diff()
-    if (url.startsWith('/api/v1/keepers/albini/provider-input?')) return providerInput()
-    if (url === PART_ZERO) return partZero()
-    if (url.startsWith('/api/v1/keepers/albini/turn-records')) return turnRecords()
+    if (url.startsWith('/api/v1/keepers/albini/provider-input?')) return providerInput(url)
+    if (url.startsWith('/api/v1/keepers/albini/provider-input/part?')) return partZero(url)
+    if (url.startsWith('/api/v1/keepers/albini/turn-records')) return turnRecords(url)
     return jsonResponse({ error: 'not served' }, 404)
   }) as typeof fetch
   return { reads, count: (url: string) => reads.filter((r) => r === url).length }
@@ -415,5 +498,265 @@ describe('Keeper → Prompt Time-Machine', () => {
     await flushUi()
     expect(container.querySelector('[data-testid="keeper-prompt-admin-locked"]')).not.toBeNull()
     expect(server.reads).toEqual([])
+  })
+
+  it('renders turn-records timeline with diff chips when /prompt-captures returns 404 or empty without flashing not-captured', async () => {
+    const pastRow5 = makeTurnRecordRow({
+      turn: 5,
+      ts: 1_788_219_500,
+      blocks: [
+        { block: 'keeper_instructions', bytes: 200, digest: '1'.repeat(64) },
+        { block: 'memory_os_recall', bytes: 64, digest: '2'.repeat(64) },
+        { block: 'dynamic_context', bytes: 90, digest: '3'.repeat(64) },
+      ],
+      diffVsPrev: {
+        added: [{ block: 'memory_os_recall', bytes: 64, digest: '2'.repeat(64) }],
+        removed: [{ block: 'operator_note', bytes: 18, digest: '4'.repeat(64) }],
+        changed: [
+          {
+            prev: { block: 'dynamic_context', bytes: 80, digest: '5'.repeat(64) },
+            next: { block: 'dynamic_context', bytes: 90, digest: '3'.repeat(64) },
+          },
+        ],
+      },
+    })
+    const pastRow4 = makeTurnRecordRow({
+      turn: 4,
+      ts: 1_788_219_400,
+      blocks: [
+        { block: 'keeper_instructions', bytes: 200, digest: '1'.repeat(64) },
+        { block: 'dynamic_context', bytes: 80, digest: '5'.repeat(64) },
+      ],
+      diffVsPrev: { added: [], removed: [], changed: [] },
+    })
+
+    // Case A: 404 not found from older server while /turn-records resolves asynchronously
+    let releaseTurns!: () => void
+    const turnsGate = new Promise<void>((resolve) => { releaseTurns = resolve })
+    const server = serve({
+      index: () => jsonResponse({ error: 'not found' }, 404),
+      turnRecords: async () => {
+        await turnsGate
+        return jsonResponse(canonicalTurnRecords([pastRow5, pastRow4]))
+      },
+      providerInput: () => jsonResponse({ error: 'not found' }, 404),
+    })
+    mount()
+    await vi.waitFor(() => expect(server.reads).toContain(CAPTURES_INDEX))
+    // While /turn-records is still loading, must NOT prematurely show not-captured
+    expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).toBeNull()
+
+    releaseTurns()
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(2))
+    expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).toBeNull()
+
+    const chips = container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')
+    expect(chips[0]?.textContent).toContain('+1')
+    expect(chips[0]?.textContent).toContain('-1')
+    expect(chips[0]?.textContent).toContain('~1')
+    expect(chips[1]?.textContent).toContain('동일')
+    expect(textOf('keeper-prompt-context-strip')).toContain('1개 · 64 B')
+    expect(container.querySelector('[data-testid="keeper-prompt-composition"]')).not.toBeNull()
+
+    // Manual refresh must NOT send stray /prompt-capture calls for uncaptured turns
+    const refreshBtn = container.querySelector<HTMLButtonElement>('.kp-card-head button')
+    expect(refreshBtn).not.toBeNull()
+    refreshBtn!.click()
+    await flushUi(40)
+    expect(server.reads.some((u) => u.includes('/prompt-capture?'))).toBe(false)
+
+    // Case B: 200 empty entries from /prompt-captures + populated /turn-records
+    render(null, container)
+    resourceCache.clearAll()
+    serve({
+      index: () => jsonResponse({ schema: PROMPT_CAPTURE_INDEX_SCHEMA, keeper: 'albini', count: 0, skipped_rows: 0, entries: [] }),
+      turnRecords: () => jsonResponse(canonicalTurnRecords([pastRow5])),
+      providerInput: () => jsonResponse({ error: 'not found' }, 404),
+    })
+    mount()
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(1))
+    expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).toBeNull()
+  })
+
+  it('supports pre-capture past turn blocks, filter coercion, complete diff fallback, system prompt restoration, and assembled jump', async () => {
+    const pastRow5 = makeTurnRecordRow({
+      turn: 5,
+      ts: 1_788_219_500,
+      blocks: [
+        { block: 'keeper_instructions', bytes: 200, digest: '111111111111' + 'a'.repeat(52) },
+        { block: 'memory_os_recall', bytes: 64, digest: '222222222222' + 'b'.repeat(52) },
+        { block: 'dynamic_context', bytes: 90, digest: '333333333333' + 'c'.repeat(52) },
+      ],
+      diffVsPrev: {
+        added: [{ block: 'memory_os_recall', bytes: 64, digest: '222222222222' + 'b'.repeat(52) }],
+        removed: [{ block: 'operator_note', bytes: 18, digest: '444444444444' + 'd'.repeat(52) }],
+        changed: [
+          {
+            prev: { block: 'dynamic_context', bytes: 80, digest: '555555555555' + 'e'.repeat(52) },
+            next: { block: 'dynamic_context', bytes: 90, digest: '333333333333' + 'c'.repeat(52) },
+          },
+        ],
+      },
+    })
+    const pastRow4 = makeTurnRecordRow({
+      turn: 4,
+      ts: 1_788_219_400,
+      blocks: [{ block: 'keeper_instructions', bytes: 200, digest: '111111111111' + 'a'.repeat(52) }],
+      diffVsPrev: { added: [], removed: [], changed: [] },
+    })
+
+    const SYSTEM_5 = 'Restored system prompt from provider input part #0.'
+    const manifest5 = {
+      ...manifest7,
+      absolute_turn: 5,
+      turn_ref: 'trace-one#5',
+      captured_at: 1_788_219_500,
+      parts: [
+        { index: 0, kind: 'system_prompt', bytes: SYSTEM_5.length, sha256: '9'.repeat(64) },
+        { index: 1, kind: 'message', role: 'user', bytes: 32, sha256: '8'.repeat(64) },
+      ],
+    }
+    const part5Url = '/api/v1/keepers/albini/provider-input/part?turn_ref=trace-one%235&index=0'
+    let failPart5 = true
+
+    const server = serve({
+      turnRecords: () => jsonResponse(canonicalTurnRecords([pastRow5, pastRow4])),
+      providerInput: (url) => {
+        if (url.includes('turn_ref=trace-one%235')) return jsonResponse(manifest5)
+        if (url.includes('turn_ref=trace-one%234')) return jsonResponse({ error: 'no provider input' }, 404)
+        return jsonResponse(manifest7)
+      },
+      partZero: (url) => {
+        if (url === part5Url) {
+          return failPart5
+            ? jsonResponse({ error: 'part store busy' }, 503)
+            : jsonResponse({
+                dashboard_surface: '/api/v1/keepers/:name/provider-input/part',
+                schema: 'masc.provider-input-part.v1',
+                keeper: 'albini',
+                turn_ref: 'trace-one#5',
+                part: manifest5.parts[0],
+                text: SYSTEM_5,
+              })
+        }
+        return jsonResponse(partZeroAnswer)
+      },
+    })
+
+    mount()
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(4))
+
+    // Select 'system' filter on captured turn #7, then scrub to uncaptured turn #5:
+    // TurnRecordBlocks must coerce unsupported 'system' filter back to 'all'.
+    const systemFilterBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.kpt-filter-pill')).find(
+      (btn) => btn.textContent?.trim() === 'System prompt',
+    )
+    expect(systemFilterBtn).not.toBeUndefined()
+    systemFilterBtn!.click()
+    await flushUi()
+    expect(container.querySelectorAll('[data-testid="keeper-prompt-block"]')).toHaveLength(2)
+
+    click('[data-turn-ref="trace-one#5"]')
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-record-block"]')).toHaveLength(3))
+    expect(textOf('keeper-prompt-record-blocks')).toContain('111111111111')
+    expect(textOf('keeper-prompt-record-blocks')).toContain('추가됨 +64 B')
+    expect(textOf('keeper-prompt-record-blocks')).toContain('변경됨 +10 B')
+
+    // Memory filter & changed filter on TurnRecordBlocks
+    click('[data-testid="keeper-prompt-filter-memory"]')
+    await flushUi()
+    expect(container.querySelectorAll('[data-testid="keeper-prompt-record-block"]')).toHaveLength(1)
+    click('[data-testid="keeper-prompt-filter-changed"]')
+    await flushUi()
+    expect(container.querySelectorAll('[data-testid="keeper-prompt-record-block"]')).toHaveLength(2)
+
+    // Diff fallback renders added, removed, and changed cards
+    click('[data-view="diff"]')
+    await flushUi()
+    const fallbackCards = container.querySelectorAll('[data-testid="keeper-prompt-diff-fallback-block"]')
+    expect(Array.from(fallbackCards).map((el) => el.getAttribute('data-status'))).toEqual(['added', 'removed', 'changed'])
+    expect(textOf('keeper-prompt-diff-fallback')).toContain('추가됨 +64 B')
+    expect(textOf('keeper-prompt-diff-fallback')).toContain('제거됨 -18 B')
+    expect(textOf('keeper-prompt-diff-fallback')).toContain('변경됨 80 B → 90 B (+10 B)')
+
+    // Equal fallback message on turn #4 (all 3 arrays empty)
+    click('[data-turn-ref="trace-one#4"]')
+    await flushUi()
+    expect(textOf('keeper-prompt-diff-fallback')).toContain('직전 턴과 모든 프롬프트 블록 다이제스트가 동일해요.')
+
+    // System prompt restoration via /provider-input/part with failure + retry + cache hit
+    click('[data-turn-ref="trace-one#5"]')
+    click('[data-view="system"]')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-system-fallback-retry"]')).not.toBeNull())
+    expect(server.count(part5Url)).toBe(1)
+
+    failPart5 = false
+    click('[data-testid="keeper-prompt-system-fallback-retry"]')
+    await vi.waitFor(() => expect(textOf('keeper-prompt-system-fallback')).toBe(SYSTEM_5))
+    expect(server.count(part5Url)).toBe(2)
+
+    // Switching to #4 and back to #5 hits the local cache without re-fetching part #0
+    click('[data-turn-ref="trace-one#4"]')
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-system-fallback-absent"]')).not.toBeNull())
+    click('[data-turn-ref="trace-one#5"]')
+    await vi.waitFor(() => expect(textOf('keeper-prompt-system-fallback')).toBe(SYSTEM_5))
+    expect(server.count(part5Url)).toBe(2)
+
+    // Assembled tab shows uncaptured explanation and quick jump to Provider 요청
+    click('[data-view="assembled"]')
+    await flushUi()
+    expect(container.querySelector('[data-testid="keeper-prompt-assembled-uncaptured"]')).not.toBeNull()
+    click('[data-testid="keeper-prompt-open-provider"]')
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-part"]')).toHaveLength(2))
+  })
+
+  it('expands past turn window across 60 -> 180 -> 500 via load-more button and hides at 500', async () => {
+    const makeRows = (count: number) =>
+      Array.from({ length: count }, (_, idx) =>
+        makeTurnRecordRow({
+          turn: 500 - idx,
+          ts: 1_788_220_000 - idx * 10,
+          blocks: [{ block: 'keeper_instructions', bytes: 100, digest: 'a'.repeat(64) }],
+        }),
+      )
+
+    const server = serve({
+      index: () => jsonResponse({ error: 'not found' }, 404),
+      turnRecords: (url) => {
+        const match = url.match(/limit=(\d+)/)
+        const lim = match ? Number(match[1]) : 60
+        return jsonResponse(canonicalTurnRecords(makeRows(lim)))
+      },
+      providerInput: () => jsonResponse({ error: 'not found' }, 404),
+    })
+
+    mount()
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(60))
+    expect(textOf('keeper-prompt-load-more')).toContain('180턴')
+    expect(server.reads).toContain('/api/v1/keepers/albini/turn-records?limit=60')
+
+    click('[data-testid="keeper-prompt-load-more"]')
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(180))
+    expect(textOf('keeper-prompt-load-more')).toContain('500턴')
+    expect(server.reads).toContain('/api/v1/keepers/albini/prompt-captures?limit=180')
+    expect(server.reads).toContain('/api/v1/keepers/albini/turn-records?limit=180')
+
+    click('[data-testid="keeper-prompt-load-more"]')
+    await vi.waitFor(() => expect(container.querySelectorAll('[data-testid="keeper-prompt-turn-chip"]')).toHaveLength(500))
+    expect(server.reads).toContain('/api/v1/keepers/albini/prompt-captures?limit=500')
+    expect(server.reads).toContain('/api/v1/keepers/albini/turn-records?limit=500')
+    expect(container.querySelector('[data-testid="keeper-prompt-load-more"]')).toBeNull()
+  })
+
+  it('shows clear server-build diagnostic instead of ": not found" when both /prompt-captures 404s and turn-records are empty', async () => {
+    serve({
+      index: () => jsonResponse({ error: 'not found' }, 404),
+      turnRecords: () => jsonResponse(canonicalTurnRecords([])),
+    })
+    mount()
+    await vi.waitFor(() => expect(container.querySelector('[data-testid="keeper-prompt-not-captured"]')).not.toBeNull())
+    const text = textOf('keeper-prompt-not-captured').trim()
+    expect(text).toBe('아직 조립한 턴이 없거나 실행 중인 서버 빌드가 /prompt-captures 경로를 지원하지 않아요.')
+    expect(text).not.toContain(': not found')
   })
 })

@@ -446,6 +446,10 @@
   border-color: var(--line-2);
 }
 
+.kpt-block-summary--static {
+  cursor: default;
+}
+
 .kpt-block-dot {
   width: 8px;
   height: 8px;

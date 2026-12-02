@@ -520,16 +520,16 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
   const ctxChart = useMemo(() => buildContextFillSeries(turnRecords), [turnRecords])
   const selectableTurns = useMemo(() => {
-    const map = new Map<string, { readonly turnRef: string; readonly absoluteTurn: number; readonly hasCapture: boolean }>()
+    const map = new Map<string, { readonly turnRef: string; readonly absoluteTurn: number; readonly ts: number; readonly hasCapture: boolean }>()
     for (const e of promptIndex) {
-      map.set(e.turn_ref, { turnRef: e.turn_ref, absoluteTurn: e.absolute_turn, hasCapture: true })
+      map.set(e.turn_ref, { turnRef: e.turn_ref, absoluteTurn: e.absolute_turn, ts: e.captured_at, hasCapture: true })
     }
     for (const r of turnRecords) {
       if (!map.has(r.turn_ref)) {
-        map.set(r.turn_ref, { turnRef: r.turn_ref, absoluteTurn: r.absolute_turn, hasCapture: false })
+        map.set(r.turn_ref, { turnRef: r.turn_ref, absoluteTurn: r.absolute_turn, ts: r.ts, hasCapture: false })
       }
     }
-    return [...map.values()].sort((a, b) => b.absoluteTurn - a.absoluteTurn)
+    return [...map.values()].sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.absoluteTurn - a.absoluteTurn))
   }, [promptIndex, turnRecords])
   const effectiveTurnRef = useMemo(() => {
     if (selectedTurnRef !== null && selectableTurns.some((t) => t.turnRef === selectedTurnRef)) {

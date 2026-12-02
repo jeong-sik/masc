@@ -35,51 +35,57 @@ let contains ~needle haystack =
   at 0
 ;;
 
+let loopback_request_authority () =
+  match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+  | Ok authority -> authority
+  | Error `Malformed -> fail "failed to construct loopback request authority"
+;;
+
 (* One bodiless request through an HTTP/1 server connection: status and the
    whole answer. *)
 let exchange ~handler raw_request =
-  let output = Buffer.create 1024 in
-  let connection = Httpun.Server_connection.create handler in
-  let input =
-    Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
-  in
-  ignore
-    (Httpun.Server_connection.read_eof connection input ~off:0
-       ~len:(Bigstringaf.length input)
-      : int);
-  let rec drain () =
-    match Httpun.Server_connection.next_write_operation connection with
-    | `Write iovecs ->
-      let written =
-        List.fold_left
-          (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
-             Buffer.add_string output
-               (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-             total + iov.len)
-          0 iovecs
-      in
-      Httpun.Server_connection.report_write_result connection (`Ok written);
-      drain ()
-    | `Yield | `Close _ -> ()
-  in
-  drain ();
-  let raw = Buffer.contents output in
-  let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
-  status, raw
+  Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
+    let output = Buffer.create 1024 in
+    let connection = Httpun.Server_connection.create handler in
+    let input =
+      Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
+    in
+    ignore
+      (Httpun.Server_connection.read_eof connection input ~off:0
+         ~len:(Bigstringaf.length input)
+        : int);
+    let rec drain () =
+      match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+        let written =
+          List.fold_left
+            (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+               Buffer.add_string output
+                 (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+               total + iov.len)
+            0 iovecs
+        in
+        Httpun.Server_connection.report_write_result connection (`Ok written);
+        drain ()
+      | `Yield | `Close _ -> ()
+    in
+    drain ();
+    let raw = Buffer.contents output in
+    let status = int_of_string (List.nth (String.split_on_char ' ' raw) 1) in
+    status, raw)
 ;;
 
 (* One GET through the router. *)
-let get ~router ?token path =
-  let authorization =
-    match token with
-    | None -> ""
-    | Some token -> "Authorization: Bearer " ^ token ^ "\r\n"
+let get ~router ?(headers = []) path =
+  let extra_headers =
+    List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
+    |> String.concat ""
   in
   exchange
     ~handler:(fun reqd ->
       Http.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
-    (Printf.sprintf "GET %s HTTP/1.1\r\nHost: x\r\n%sContent-Length: 0\r\n\r\n" path
-       authorization)
+    (Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: 0\r\n\r\n"
+       path extra_headers)
 ;;
 
 let body_text raw =
@@ -154,55 +160,57 @@ let with_fixture f =
       Fs_compat.remove_tree base_path)
     (fun () ->
        Eio_main.run @@ fun env ->
-       Eio.Switch.run @@ fun sw ->
        Fs_compat.set_fs (Eio.Stdenv.fs env);
+       Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper_name ] @@ fun fx ->
+       Eio.Switch.run @@ fun sw ->
        let state = Mcp_server.For_testing.create_state ~base_path in
        let config = Mcp_server.workspace_config state in
        ignore (Workspace.init config ~agent_name:None : string);
        Server_auth.For_testing.restore_server_state (Some state);
-       Auth.save_auth_config base_path
-         { Masc_domain.default_auth_config with enabled = true; require_token = true };
-       let token agent_name role =
-         fst
-           (require_ok Masc_domain.masc_error_to_string
-              (Auth.create_token base_path ~agent_name ~role))
-       in
-       let admin = token "memory-admin" Masc_domain.Admin in
-       let worker = token "memory-worker" Masc_domain.Worker in
+       let admin = Masc_test_rbac_fixture.admin_headers fx in
+       let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
        Masc_test_deps.ensure_memory_writer ~sw ~config keeper_name;
        seed config;
        let router =
          Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
            (Http.Router.create ())
        in
-       f ~base_path:config.base_path ~router ~admin ~worker)
+       f ~base_path:config.base_path ~router ~fx ~admin ~worker)
 ;;
 
 let test_only_an_admin_token_reads () =
-  with_fixture @@ fun ~base_path:_ ~router ~admin:_ ~worker ->
+  with_fixture @@ fun ~base_path:_ ~router ~fx ~admin:_ ~worker ->
   List.iter
-    (fun (label, token, expected) ->
-       let status, raw = get ~router ?token personal_path in
+    (fun (label, headers, expected) ->
+       let status, raw = get ~router ~headers personal_path in
        check int label expected status;
        check bool (label ^ " carries no claim") false
          (contains ~needle:personal_claim raw))
-    [ "no token", None, 401
-    ; "unknown token", Some "invalid", 401
-    ; "worker token", Some worker, 403
+    [ "no credential", [], 401
+    ; "unknown bearer", [ "authorization", "Bearer invalid" ], 401
+    ; "worker PAT", worker, 403
+    ; "admin PAT", Masc_test_rbac_fixture.pat_headers fx.admin_pat, 403
+    ; "player credential", Masc_test_rbac_fixture.player_credential_headers fx.player_credential, 403
     ]
 ;;
 
-(* The private wrapper refuses when auth is off or tokens are not required, so
-   an unprotected workspace never serves these rows. *)
+(* Multi-account RBAC ignores legacy auth_config.json toggles so an unprotected
+   legacy config never serves personal rows to anonymous or non-session callers. *)
 let test_an_unprotected_workspace_reads_nothing () =
-  with_fixture @@ fun ~base_path ~router ~admin ~worker:_ ->
+  with_fixture @@ fun ~base_path ~router ~fx ~admin:_ ~worker ->
   List.iter
     (fun (label, config) ->
        Auth.save_auth_config base_path config;
-       let status, raw = get ~router ~token:admin personal_path in
-       check int label 401 status;
-       check bool (label ^ " carries no claim") false
-         (contains ~needle:personal_claim raw))
+       List.iter
+         (fun (who, headers, expected) ->
+            let status, raw = get ~router ~headers personal_path in
+            check int (label ^ ": " ^ who) expected status;
+            check bool (label ^ ": " ^ who ^ " carries no claim") false
+              (contains ~needle:personal_claim raw))
+         [ "anonymous", [], 401
+         ; "worker PAT", worker, 403
+         ; "admin PAT", Masc_test_rbac_fixture.pat_headers fx.admin_pat, 403
+         ])
     [ "auth disabled", { Masc_domain.default_auth_config with enabled = false }
     ; ( "token not required"
       , { Masc_domain.default_auth_config with enabled = true; require_token = false } )
@@ -210,9 +218,9 @@ let test_an_unprotected_workspace_reads_nothing () =
 ;;
 
 let test_another_workspace_is_refused () =
-  with_fixture @@ fun ~base_path:_ ~router ~admin ~worker:_ ->
+  with_fixture @@ fun ~base_path:_ ~router ~fx:_ ~admin ~worker:_ ->
   let status, raw =
-    get ~router ~token:admin
+    get ~router ~headers:admin
       (personal_path ^ "?expected_base_path=%2Felsewhere&expected_masc_root=%2Felsewhere")
   in
   check int "bound to another workspace" 409 status;
@@ -232,7 +240,7 @@ let occurrences ~needle haystack =
 ;;
 
 let test_the_row_carries_account_destination_and_evidence () =
-  with_fixture @@ fun ~base_path ~router ~admin ~worker:_ ->
+  with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker:_ ->
   Keeper_connector_names.remember
     ~base_dir:base_path
     ~connector:Channel_gate_discord_state.channel
@@ -240,7 +248,7 @@ let test_the_row_carries_account_destination_and_evidence () =
     ~id:account_id
     ~name:"person one"
     ();
-  let status, raw = get ~router ~token:admin personal_path in
+  let status, raw = get ~router ~headers:admin personal_path in
   check int "admin reads" 200 status;
   let headers = String.lowercase_ascii raw in
   check int "one cache policy" 1 (occurrences ~needle:"cache-control:" headers);
@@ -275,8 +283,8 @@ let test_the_row_carries_account_destination_and_evidence () =
 ;;
 
 let test_the_ordinary_read_does_not_carry_it () =
-  with_fixture @@ fun ~base_path:_ ~router ~admin ~worker:_ ->
-  let status, raw = get ~router ~token:admin facts_path in
+  with_fixture @@ fun ~base_path:_ ~router ~fx:_ ~admin ~worker:_ ->
+  let status, raw = get ~router ~headers:admin facts_path in
   check int "admin reads ordinary facts" 200 status;
   check bool "the ordinary claim is there" true (contains ~needle:ordinary_claim raw);
   check bool "the personal claim is not" false (contains ~needle:personal_claim raw);
@@ -284,7 +292,7 @@ let test_the_ordinary_read_does_not_carry_it () =
 ;;
 
 let test_folded_retraction_on_facts_route () =
-  with_fixture @@ fun ~base_path ~router ~admin ~worker:_ ->
+  with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker:_ ->
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
   let archive_path = Librarian_log_store.archive_path_of_log_path log_path in
@@ -300,7 +308,7 @@ let test_folded_retraction_on_facts_route () =
   let read () = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history log_path) in
   let write h = require_ok Fun.id (Librarian_archive.write_history ~archive_path h) in
   let check_receipt label expected =
-    let status, raw = get ~router ~token:admin facts_path in
+    let status, raw = get ~router ~headers:admin facts_path in
     check int label 200 status;
     let open Yojson.Safe.Util in
     let body = json_body raw in
@@ -332,7 +340,7 @@ let test_folded_retraction_on_facts_route () =
   in
   let open Yojson.Safe.Util in
   let check_lower_bound label =
-    let status, raw = get ~router ~token:admin facts_path in
+    let status, raw = get ~router ~headers:admin facts_path in
     check int (label ^ " status") 200 status;
     check (option string) (label ^ " error") expected_partial_error
       (json_body raw |> member "events_read_error" |> to_string_option)
@@ -374,7 +382,7 @@ let test_folded_retraction_on_facts_route () =
 
 (* The retraction route's handler, given the body the terminal client builds.
    The handler takes the body as read, so the request line carries none. *)
-let post_retraction ~state (request : Tui_wire.retraction_request) =
+let post_retraction ~state ~actor (request : Tui_wire.retraction_request) =
   let path = Tui_wire.retraction_path ~keeper:request.keeper in
   let target =
     match Cleanup.route path with
@@ -384,10 +392,10 @@ let post_retraction ~state (request : Tui_wire.retraction_request) =
   let status, raw =
     exchange
       ~handler:(fun reqd ->
-        Cleanup.handle_post state ~actor:"memory-admin" (Httpun.Reqd.request reqd)
+        Cleanup.handle_post state ~actor (Httpun.Reqd.request reqd)
           (Http_reqd.of_httpun reqd) target
           (Yojson.Safe.to_string (Tui_wire.retraction_body request)))
-      (Printf.sprintf "POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n" path)
+      (Printf.sprintf "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nContent-Length: 0\r\n\r\n" path)
   in
   Tui_wire.retraction_of_response request ~status ~body:(body_text raw)
 ;;
@@ -395,14 +403,15 @@ let post_retraction ~state (request : Tui_wire.retraction_request) =
 (* The terminal client reads through one route and retracts through the other.
    Its codec is held to what they really answer. *)
 let test_the_terminal_client_reads_and_retracts () =
-  with_fixture @@ fun ~base_path:_ ~router ~admin ~worker ->
+  with_fixture @@ fun ~base_path:_ ~router ~fx ~admin ~worker ->
+  let actor = Masc_test_rbac_fixture.admin_actor fx in
   let state =
     match Server_auth.For_testing.snapshot_server_state () with
     | Some state -> state
     | None -> fail "the fixture has no server state"
   in
-  let read token =
-    let status, raw = get ~router ~token (Tui_wire.path ~keeper:keeper_name) in
+  let read headers =
+    let status, raw = get ~router ~headers (Tui_wire.path ~keeper:keeper_name) in
     Tui_wire.read_of_response ~keeper:keeper_name ~status ~body:(body_text raw)
   in
   let fact =
@@ -428,7 +437,7 @@ let test_the_terminal_client_reads_and_retracts () =
     ; reason
     }
   in
-  (match post_retraction ~state request with
+  (match post_retraction ~state ~actor request with
    | Tui_wire.Retracted { removed_memory_ids; _ } ->
      check bool "the fact left Memory" true (List.mem fact.memory_id removed_memory_ids)
    | Tui_wire.Not_current | Tui_wire.Rejected _ | Tui_wire.Not_taken _
@@ -436,7 +445,7 @@ let test_the_terminal_client_reads_and_retracts () =
   (match read admin with
    | Ok (Tui_wire.Snapshot { facts = []; revision = _ }) -> ()
    | Ok _ | Error _ -> fail "the retracted fact is still listed");
-  match post_retraction ~state request with
+  match post_retraction ~state ~actor request with
   | Tui_wire.Not_current -> ()
   | Tui_wire.Retracted _ | Tui_wire.Rejected _ | Tui_wire.Not_taken _
   | Tui_wire.Unconfirmed _ -> fail "sending it again does not read as not current"
@@ -445,7 +454,8 @@ let test_the_terminal_client_reads_and_retracts () =
 (* The client says nothing was written only for the codes it names. This holds
    one of them to what the route really answers. *)
 let test_the_terminal_client_reads_a_write_no_writer_got () =
-  with_fixture @@ fun ~base_path:_ ~router ~admin ~worker:_ ->
+  with_fixture @@ fun ~base_path:_ ~router ~fx ~admin ~worker:_ ->
+  let actor = Masc_test_rbac_fixture.admin_actor fx in
   let state =
     match Server_auth.For_testing.snapshot_server_state () with
     | Some state -> state
@@ -453,7 +463,7 @@ let test_the_terminal_client_reads_a_write_no_writer_got () =
   in
   (* The route checks the id's shape, so the request names a real one. *)
   let memory_id =
-    let status, raw = get ~router ~token:admin (Tui_wire.path ~keeper:keeper_name) in
+    let status, raw = get ~router ~headers:admin (Tui_wire.path ~keeper:keeper_name) in
     match Tui_wire.read_of_response ~keeper:keeper_name ~status ~body:(body_text raw) with
     | Ok (Tui_wire.Snapshot { facts = [ fact ]; revision = _ }) -> fact.memory_id
     | Ok _ | Error _ -> fail "the client did not read the one personal fact"
@@ -468,7 +478,7 @@ let test_the_terminal_client_reads_a_write_no_writer_got () =
     ; memory_id; reason
     }
   in
-  match post_retraction ~state request with
+  match post_retraction ~state ~actor request with
   | Tui_wire.Not_taken Tui_wire.Keeper_not_registered -> ()
   | Tui_wire.Not_taken Tui_wire.No_writer_in_process
   | Tui_wire.Retracted _ | Tui_wire.Not_current | Tui_wire.Rejected _

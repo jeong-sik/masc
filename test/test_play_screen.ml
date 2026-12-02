@@ -46,15 +46,16 @@ default = "local.sample"
             (match Runtime.init_default ~config_path:runtime_path with
              | Ok () -> () | Error detail -> fail detail);
             Masc.Lane_addon_runtime.For_testing.reset ();
-            Machine_worker_fixture.with_dos ~clock:(Eio.Stdenv.clock env) ~sw ~base_path
-              (fun ~invoke:_ ~detach -> f ~detach))))))
+            Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+              Machine_worker_fixture.with_dos ~clock:(Eio.Stdenv.clock env) ~sw ~base_path
+                (fun ~invoke:_ ~detach -> f ~fx ~detach)))))))
 
 let loopback_request_authority () =
   match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
   | Ok authority -> authority
   | Error `Malformed -> fail "failed to construct loopback request authority"
 
-let dispatch_get ~state ~token =
+let dispatch_get ~state ~headers =
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
     let router = Screen.add_routes (Masc.Http_server_eio.Router.create ()) in
     Server_auth.publish_server_state state;
@@ -63,10 +64,12 @@ let dispatch_get ~state ~token =
       Httpun.Server_connection.create (fun reqd ->
         Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
     in
+    let extra_headers =
+      List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers |> String.concat ""
+    in
     let request_str =
-      Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: http://127.0.0.1:8935\r\n%s\r\n"
-        Screen.screen_path
-        (match token with Some token -> Printf.sprintf "Authorization: Bearer %s\r\n" token | None -> "")
+      Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%s\r\n"
+        Screen.screen_path extra_headers
     in
     let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str in
     ignore (Httpun.Server_connection.read_eof conn bytes ~off:0 ~len:(Bigstringaf.length bytes));
@@ -114,11 +117,6 @@ let header name head =
     then Some (String.trim (String.sub line (String.length prefix) (String.length line - String.length prefix)))
     else None)
 
-let token_for base_path ~agent_name ~role =
-  match Auth.create_token base_path ~agent_name ~role with
-  | Ok (token, _) -> token
-  | Error err -> failf "create_token failed: %s" (Masc_domain.masc_error_to_string err)
-
 let hello_com = "\xb4\x09\xba\x11\x01\xcd\x21\xb4\x00\xcd\x16\x09\xc0\x74\xf8\xcd\x20HI$"
 
 let png_signature = "\x89PNG\r\n\x1a\n"
@@ -139,16 +137,14 @@ let change_count () =
 
 let test_the_screen_png () =
   with_dir "play-screen-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let player = token_for base_path ~agent_name:"minsu" ~role:Masc_domain.Player in
-    let worker = token_for base_path ~agent_name:"codex" ~role:Masc_domain.Worker in
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-    with_worker ~base_path (fun ~detach ->
-      let get token = dispatch_get ~state ~token in
+    with_worker ~base_path (fun ~fx ~detach ->
+      let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+      let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+      let get headers = dispatch_get ~state ~headers in
       (match Dos_lane.eject ~who:"operator" ~announce:ignore () with Ok () | Error _ -> ());
-      check int "the screen needs a bearer" 401 (status_of (get None));
-      check int "no program loaded is a conflict" 409 (status_of (get (Some player)));
+      check int "the screen needs a bearer" 401 (status_of (get []));
+      check int "no program loaded is a conflict" 409 (status_of (get player));
       let dir = Filename.temp_dir "play-screen-dos-" "" in
       Fun.protect
         ~finally:(fun () ->
@@ -170,7 +166,7 @@ let test_the_screen_png () =
             | Error e -> fail ("capture: " ^ Dos_lane.error_to_string e)
           in
           let before = change_count () in
-          let response = get (Some player) in
+          let response = get player in
           check int "an invite reads the screen" 200 (status_of response);
           let head, png = split_response response in
           check (option string) "as a PNG" (Some "image/png") (header "content-type" head);
@@ -178,9 +174,9 @@ let test_the_screen_png () =
           check string "with the PNG signature" png_signature (String.sub png 0 (String.length png_signature));
           check (pair int int) "at the frame's size" (frame_width, frame_height) (ihdr_size png);
           check int "reading it did not move the machine" before (change_count ());
-          check int "a worker reads it too" 200 (status_of (get (Some worker)));
+          check int "a worker reads it too" 200 (status_of (get worker));
           detach ();
-          let unavailable = get (Some player) in
+          let unavailable = get player in
           check int "detached screen is unavailable" 503 (status_of unavailable);
           let head, _ = split_response unavailable in
           check bool "detached route cannot replay the previous PNG" false

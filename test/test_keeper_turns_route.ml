@@ -100,6 +100,32 @@ let with_pending_confirm_read_result value =
   with_pending_confirm_reader (fun _ -> value)
 ;;
 
+let with_admin_caller (fx : Masc_test_rbac_fixture.t) f =
+  let trusted =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> snapshot
+    | Error _ -> Alcotest.fail "fixture zone uncertain"
+  in
+  let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+  let gate_req : Auth_gate.request =
+    { credentials =
+        { authorization = []
+        ; internal_token = []
+        ; session_cookies = [ Authz_browser_session.Cookie.to_value fx.admin_session ]
+        ; query_credential = false
+        }
+    ; method_ = Authz_browser_request.Safe
+    ; origin = Authz_browser_request.No_origin
+    ; csrf = None
+    }
+  in
+  match Auth_gate.decide trusted ~now_ms:(fx.now_ms ()) Route_access.Read_auth gate_req with
+  | Ok (Auth_gate.Authenticated caller) ->
+    Server_auth_context.with_caller ~caller ~state:authz_state f
+  | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) | Error _ ->
+    Alcotest.fail "fixture admin session refused by Auth_gate"
+;;
+
 let with_test_state f =
   let dir = Filename.temp_file "keeper-turns" ".dir" in
   Sys.remove dir;
@@ -122,9 +148,20 @@ let with_test_state f =
         | Error `Malformed -> Alcotest.fail "test authority must be valid"
       in
       Server_request_authority.with_current request_authority (fun () ->
-          ignore (Workspace.init config ~agent_name:None);
-          let state = Mcp_server_eio.For_testing.create_state ~base_path:dir () in
-          with_pending_confirm_read_result (Ok []) (fun () -> f ~sw ~config ~state)))
+        Masc_test_rbac_fixture.with_fixture
+          ~base_path:dir
+          ~operator_keepers:
+            [ "turns-route-keeper"
+            ; "turns-waiting-read-error"
+            ; "workspace-bound-turn"
+            ; "priority-route"
+            ; "alpha"
+            ]
+          (fun fx ->
+            with_admin_caller fx (fun () ->
+              ignore (Workspace.init config ~agent_name:None);
+              let state = Mcp_server_eio.For_testing.create_state ~base_path:dir () in
+              with_pending_confirm_read_result (Ok []) (fun () -> f ~sw ~config ~state)))))
 ;;
 
 let member key json =

@@ -325,6 +325,7 @@ let with_router ?(install_owners = false)
       remove_tree base_path)
     (fun () -> Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper ] @@ fun fx ->
       Eio.Switch.run @@ fun sw ->
       let state = Mcp_server.For_testing.create_state ~base_path in
       let config = Mcp_server.workspace_config state in
@@ -345,11 +346,11 @@ let with_router ?(install_owners = false)
         ~clock:(Eio.Stdenv.clock env) (Http.Router.create ())
         |> add_gate_routes ~sw
           ~clock:(Eio.Stdenv.clock env) in
-      f ~config router)
+      f ~config ~fx router)
 
 type reply = { status : int; headers : (string * string) list; body : string }
 
-let request ~router ?if_none_match ?token ~meth ~body path =
+let request ~router ?if_none_match ?(headers = []) ~meth ~body path =
   let output = Buffer.create 4096 in
   let trust_policy = require_ok Server_request_authority.trust_policy_error_to_string
     (Server_request_authority.make_trust_policy
@@ -365,10 +366,14 @@ let request ~router ?if_none_match ?token ~meth ~body path =
     | Server_request_authority.Malformed | Server_request_authority.Untrusted ->
       fail "fixture request did not pass HTTP authority admission") in
   let optional name = Option.fold ~none:"" ~some:(fun value -> name ^ ": " ^ value ^ "\r\n") in
+  let extra_headers =
+    List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
+    |> String.concat ""
+  in
   let raw_request =
     Printf.sprintf "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%s%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s" meth path
       (optional "If-None-Match" if_none_match)
-      (optional "Authorization" (Option.map (fun token -> "Bearer " ^ token) token))
+      extra_headers
       (String.length body) body in
   let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
   ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
@@ -397,11 +402,11 @@ let request ~router ?if_none_match ?token ~meth ~body path =
     (List.tl lines) in
   { status; headers; body = String.sub raw (stop + 4) (String.length raw - stop - 4) }
 
-let get ~router ?if_none_match ?token path =
-  request ~router ?if_none_match ?token ~meth:"GET" ~body:"" path
+let get ~router ?if_none_match ?headers path =
+  request ~router ?if_none_match ?headers ~meth:"GET" ~body:"" path
 
-let post ~router ~token path body =
-  request ~router ~token ~meth:"POST" ~body:(Yojson.Safe.to_string body) path
+let post ~router ~headers path body =
+  request ~router ~headers ~meth:"POST" ~body:(Yojson.Safe.to_string body) path
 
 let header reply name =
   match List.assoc_opt name reply.headers with
@@ -426,8 +431,9 @@ let item_account reply =
   json
 
 let test_router_preview_is_read_only () =
-  with_router (fun ~config router ->
-    let current = get ~router (path ~size:"72" keeper) in
+  with_router (fun ~config ~fx router ->
+    let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let current = get ~router ~headers (path ~size:"72" keeper) in
     let equipment () = require_ok Fun.id
       (Candle_equipment.reader ~now:Time_compat.now ~base_path:config.Workspace.base_path () ~keeper) in
     let before = equipment () in
@@ -435,7 +441,7 @@ let test_router_preview_is_read_only () =
       | Keeper_portrait_look.Glasses -> "shades"
       | _ -> "glasses" in
     let preview_path = path ~size:"72" keeper ^ "&preview=" ^ preview_id in
-    let preview = get ~router preview_path in
+    let preview = get ~router ~headers preview_path in
     check int "preview served" 200 preview.status;
     let item = match Keeper_portrait_item.of_id preview_id with
       | Some item -> item | None -> fail "preview item missing from catalog" in
@@ -446,16 +452,17 @@ let test_router_preview_is_read_only () =
     check string "equipment unchanged" (Keeper_portrait_equipment.key before)
       (Keeper_portrait_equipment.key (equipment ()));
     check int "unknown item rejected" 400
-      (get ~router (path ~size:"72" keeper ^ "&preview=unknown-item")).status;
-    let cached = get ~router ~if_none_match:(header preview "etag") preview_path in
+      (get ~router ~headers (path ~size:"72" keeper ^ "&preview=unknown-item")).status;
+    let cached = get ~router ~headers ~if_none_match:(header preview "etag") preview_path in
     check int "preview revalidates" 304 cached.status;
     check string "current picture preserved" current.body
-      (get ~router (path ~size:"72" keeper)).body)
+      (get ~router ~headers (path ~size:"72" keeper)).body)
 
 let test_router_serves_png_with_a_strong_tag () =
-  with_router (fun ~config:_ router ->
-    let first = get ~router (path ~size:"72" keeper) in
-    check int "200 without a token" 200 first.status;
+  with_router (fun ~config:_ ~fx router ->
+    let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let first = get ~router ~headers (path ~size:"72" keeper) in
+    check int "200 with read credential" 200 first.status;
     check string "content type" "image/png" (header first "content-type");
     check string "revalidate" "no-cache" (header first "cache-control");
     let tag = header first "etag" in
@@ -463,37 +470,33 @@ let test_router_serves_png_with_a_strong_tag () =
     let width, height, _, _ = ihdr first.body in
     check int "width" 72 width;
     check int "height" 72 height;
-    let again = get ~router (path ~size:"72" keeper) in
+    let again = get ~router ~headers (path ~size:"72" keeper) in
     check string "same bytes" first.body again.body;
     check string "same tag" tag (header again "etag");
-    let cached = get ~router ~if_none_match:tag (path ~size:"72" keeper) in
+    let cached = get ~router ~headers ~if_none_match:tag (path ~size:"72" keeper) in
     check int "304 on the tag" 304 cached.status;
     check string "no body on 304" "" cached.body;
     check string "304 repeats the tag" tag (header cached "etag");
-    let listed = get ~router ~if_none_match:("\"stale\", " ^ tag) (path ~size:"72" keeper) in
+    let listed = get ~router ~headers ~if_none_match:("\"stale\", " ^ tag) (path ~size:"72" keeper) in
     check int "304 when the tag is in a list" 304 listed.status;
-    let weak = get ~router ~if_none_match:("W/" ^ tag) (path ~size:"72" keeper) in
+    let weak = get ~router ~headers ~if_none_match:("W/" ^ tag) (path ~size:"72" keeper) in
     check int "304 on the weak form of the tag" 304 weak.status;
-    check int "304 on any tag" 304 (get ~router ~if_none_match:"*" (path ~size:"72" keeper)).status;
-    let other_size = get ~router ~if_none_match:tag (path ~size:"96" keeper) in
+    check int "304 on any tag" 304 (get ~router ~headers ~if_none_match:"*" (path ~size:"72" keeper)).status;
+    let other_size = get ~router ~headers ~if_none_match:tag (path ~size:"96" keeper) in
     check int "a different size is a different image" 200 other_size.status)
 
 let test_router_refusals () =
-  with_router (fun ~config:_ router ->
-    check int "unknown keeper" 404 (get ~router (path "portrait-http-nobody")).status;
-    check int "size out of range" 400 (get ~router (path ~size:"4096" keeper)).status;
-    check int "size not a number" 400 (get ~router (path ~size:"big" keeper)).status;
-    check int "malformed name" 400 (get ~router (path "Not_A_Keeper!")).status;
+  with_router (fun ~config:_ ~fx router ->
+    let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    check int "unknown keeper" 404 (get ~router ~headers (path "portrait-http-nobody")).status;
+    check int "size out of range" 400 (get ~router ~headers (path ~size:"4096" keeper)).status;
+    check int "size not a number" 400 (get ~router ~headers (path ~size:"big" keeper)).status;
+    check int "malformed name" 400 (get ~router ~headers (path "Not_A_Keeper!")).status;
     List.iter (fun raw ->
       check int "malformed expected equipment is not an unbound read" 400
-        (get ~router (path ~expected_equipment:raw keeper)).status)
+        (get ~router ~headers (path ~expected_equipment:raw keeper)).status)
       ["{partial"; "null"; {|{"head":"crown"}|};
        {|{"face":"bare_face","neck":"bare_neck","head":"crown","hand":"empty_hand","base":"no_dish","extra":true}|}])
-
-let token_for config ~agent_name role =
-  match Auth.create_token config.Workspace.base_path ~agent_name ~role with
-  | Ok (token, _) -> token
-  | Error error -> fail (Masc_domain.masc_error_to_string error)
 
 let test_gate_uses_one_candle_observation_per_admin_response () =
   Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
@@ -509,11 +512,9 @@ let test_gate_uses_one_candle_observation_per_admin_response () =
   let add_gate_routes =
     Server_routes_http_routes_channel_gate.Gate_roster_for_testing.add_route ~read_candle
   in
-  with_router ~add_gate_routes (fun ~config router ->
-    Auth.save_auth_config config.Workspace.base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let operator = token_for config ~agent_name:"gate-operator" Masc_domain.Admin in
-    let worker = token_for config ~agent_name:"gate-worker" Masc_domain.Worker in
+  with_router ~add_gate_routes (fun ~config ~fx router ->
+    let operator = Masc_test_rbac_fixture.admin_headers fx in
+    let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     let url = "/api/v1/gate/keepers?detailed=true&fresh=true" in
     let check_observation response ~status ~portrait =
       check int "discovery returned the roster" 200 response.status;
@@ -524,13 +525,13 @@ let test_gate_uses_one_candle_observation_per_admin_response () =
       check string "portrait uses the same observation" portrait
         (row |> member "portrait" |> member "state" |> to_string)
     in
-    let first = get ~router ~token:operator url in
+    let first = get ~router ~headers:operator url in
     check_observation first ~status:"off" ~portrait:"ready";
     check int "one capture despite the policy edit" 1 (Atomic.get reads);
-    let second = get ~router ~token:operator ~if_none_match:(header first "etag") url in
+    let second = get ~router ~headers:operator ~if_none_match:(header first "etag") url in
     check_observation second ~status:"disabled" ~portrait:"unavailable";
     check int "next request reads the changed policy once" 2 (Atomic.get reads);
-    let unchanged = get ~router ~token:operator ~if_none_match:(header second "etag") url in
+    let unchanged = get ~router ~headers:operator ~if_none_match:(header second "etag") url in
     check int "same fresh observation keeps its ETag" 304 unchanged.status;
     let read_metadata_cache () =
       let candle = lazy (Candle_observe.read ~now:Time_compat.now ~base_path:config.base_path) in
@@ -542,22 +543,18 @@ let test_gate_uses_one_candle_observation_per_admin_response () =
     in
     read_metadata_cache ();
     read_metadata_cache ();
-    let shared = get ~router ~token:worker url in
+    let shared = get ~router ~headers:worker url in
     check int "worker can read the shared roster" 200 shared.status;
     check bool "worker does not receive account data" true
       (Json_util.assoc_member_opt "candle" (Yojson.Safe.from_string shared.body) = None);
     check int "worker never opens an admin observation" 3 (Atomic.get reads);
-    let rejected = get ~router ~token:operator "/api/v1/gate/keepers?fresh=invalid" in
+    let rejected = get ~router ~headers:operator "/api/v1/gate/keepers?fresh=invalid" in
     check int "invalid request is rejected" 400 rejected.status;
     check int "refusal never opens an observation" 3 (Atomic.get reads))
-
 let test_gate_fresh_roster_bypasses_cache_with_auth_and_workspace () =
   Masc_test_deps.with_process_env "MASC_KEEPER_LIST_CACHE_TTL_S" (Some "3600") @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" (Some "1") @@ fun () ->
-  with_router (fun ~config router ->
-    Auth.save_auth_config config.Workspace.base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let worker = token_for config ~agent_name:"fresh-roster-reader" Masc_domain.Worker in
+  with_router (fun ~config ~fx router ->
+    let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
     Fun.protect ~finally:Keeper_tool_surface.For_testing.reset_keeper_list_cache (fun () ->
       let identity = Server_base_path_diagnostics.detect
@@ -567,7 +564,7 @@ let test_gate_fresh_roster_bypasses_cache_with_auth_and_workspace () =
         ^ "&expected_workspace=" ^ Uri.pct_encode ~component:`Query_value base
         ^ "&expected_masc_root=" ^ Uri.pct_encode ~component:`Query_value identity.effective_masc_root in
       let read ~fresh =
-        let response = get ~router ~token:worker (url ~fresh ~base:identity.effective_base_path) in
+        let response = get ~router ~headers:worker (url ~fresh ~base:identity.effective_base_path) in
         check int "authorized roster succeeds" 200 response.status;
         Yojson.Safe.from_string response.body in
       let total json = Yojson.Safe.Util.(json |> member "total" |> to_int) in
@@ -592,22 +589,19 @@ let test_gate_fresh_roster_bypasses_cache_with_auth_and_workspace () =
       check int "fresh roster still requires a read token" 401
         (get ~router (url ~fresh:true ~base:identity.effective_base_path)).status;
       check int "fresh roster still refuses another workspace" 409
-        (get ~router ~token:worker (url ~fresh:true ~base:(identity.effective_base_path ^ "/other"))).status;
+        (get ~router ~headers:worker (url ~fresh:true ~base:(identity.effective_base_path ^ "/other"))).status;
       List.iter (fun suffix ->
         check int "malformed fresh request cannot silently use cached data" 400
-          (get ~router ~token:worker ("/api/v1/gate/keepers?" ^ suffix)).status)
+          (get ~router ~headers:worker ("/api/v1/gate/keepers?" ^ suffix)).status)
         [ "fresh=tru"; "fresh="; "fresh=true&fresh=false"; "fresh" ]))
 
 (* [name] narrows the Gate roster to one Keeper through the
    same route, so its authentication and Candle projection stay the roster's. *)
 let test_gate_named_roster_reads_one_keeper_with_auth () =
   Masc_test_deps.with_process_env "MASC_KEEPER_LIST_CACHE_TTL_S" (Some "3600") @@ fun () ->
-  Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" (Some "1") @@ fun () ->
-  with_router (fun ~config router ->
-    Auth.save_auth_config config.Workspace.base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let operator = token_for config ~agent_name:"named-roster-operator" Masc_domain.Admin in
-    let worker = token_for config ~agent_name:"named-roster-worker" Masc_domain.Worker in
+  with_router (fun ~config ~fx router ->
+    let operator = Masc_test_rbac_fixture.admin_headers fx in
+    let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
     Fun.protect ~finally:Keeper_tool_surface.For_testing.reset_keeper_list_cache (fun () ->
       let url name =
@@ -615,12 +609,12 @@ let test_gate_named_roster_reads_one_keeper_with_auth () =
         ^ Uri.pct_encode ~component:`Query_value name in
       let scope response =
         Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "observer_instance_id" |> to_string) in
-      let whole () = get ~router ~token:worker "/api/v1/gate/keepers?detailed=true" in
+      let whole () = get ~router ~headers:worker "/api/v1/gate/keepers?detailed=true" in
       let current = whole () in
       check int "the whole roster is read and cached" 200 current.status;
       let instance = scope current in
-      let one_row ~token name =
-        let response = get ~router ~token (url name) in
+      let one_row ~headers name =
+        let response = get ~router ~headers (url name) in
         check string "a named row belongs to the scope of the listing" instance (scope response);
         check int "authorized named read succeeds" 200 response.status;
         match Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "keepers" |> to_list) with
@@ -634,23 +628,23 @@ let test_gate_named_roster_reads_one_keeper_with_auth () =
       Fs_compat.mkdir_p keepers_dir;
       Out_channel.with_open_bin (Filename.concat keepers_dir (added ^ ".toml")) (fun oc ->
         output_string oc "[keeper]\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n");
-      let shared = one_row ~token:worker added in
+      let shared = one_row ~headers:worker added in
       check string "the named read answers the Keeper the cached roster predates" added
         Yojson.Safe.Util.(shared |> member "name" |> to_string);
       check bool "a shared named read carries no account revision" true
         (Json_util.assoc_member_opt "candle_account_revision" shared = None);
       check bool "an operator named read carries the account revision" true
-        (Json_util.assoc_member_opt "candle_account_revision" (one_row ~token:operator added) <> None);
+        (Json_util.assoc_member_opt "candle_account_revision" (one_row ~headers:operator added) <> None);
       check int "a named read still requires a read token" 401 (get ~router (url added)).status;
       let state = Option.get (Server_auth.For_testing.snapshot_server_state ()) in
       require_ok Mcp_server.workspace_switch_error_to_string (Mcp_server.set_workspace_config state config);
-      let operator_list = get ~router ~token:operator "/api/v1/gate/keepers?detailed=true" in
+      let operator_list = get ~router ~headers:operator "/api/v1/gate/keepers?detailed=true" in
       check bool "the replacement operator's full listing carries Candle" true
         (Json_util.assoc_member_opt "candle" (Yojson.Safe.from_string operator_list.body) <> None);
       let new_roster = whole () in
       let replacement = scope new_roster in
       check string "turns and roster belong to the same replacement" replacement
-        (scope (get ~router ~token:worker "/api/v1/keepers/turns"));
+        (scope (get ~router ~headers:worker "/api/v1/keepers/turns"));
       check bool "replacing the workspace at the same path retires the cached roster" false (String.equal instance replacement);
       let json = Yojson.Safe.from_string new_roster.body in
       let row = Yojson.Safe.Util.(json |> member "keepers" |> to_list)
@@ -658,30 +652,27 @@ let test_gate_named_roster_reads_one_keeper_with_auth () =
       let row = match row with Some row -> row | None -> fail "replacement returned the old cached rows" in
       check bool "the replacement worker listing retains read-only authority" true
         (Json_util.assoc_member_opt "candle" json = None && Json_util.assoc_member_opt "candle_account_revision" row = None);
-      check string "new named rows belong to the new listing" replacement (scope (get ~router ~token:worker (url added)));
+      check string "new named rows belong to the new listing" replacement (scope (get ~router ~headers:worker (url added)));
       List.iter (fun suffix ->
         check int ("a malformed name is refused: " ^ suffix) 400
-          (get ~router ~token:worker ("/api/v1/gate/keepers?" ^ suffix)).status)
+          (get ~router ~headers:worker ("/api/v1/gate/keepers?" ^ suffix)).status)
         [ "name="; "name"; "name=%20"; "name=a&name=b"; "name=a,b"; "name=a%2Fb"; "name=.." ]))
 
-(* Once HTTP auth is strict the portrait is a read like any other: no token is
-   a 401, a token that may read state is a 200, a token that may only play a
-   shared machine is refused. *)
+(* Under unified multi-account RBAC, portrait reads require CanReadState while
+   operator Gate observations and Operator Keeper Item accounts require an Admin session. *)
 let test_gate_account_revision_uses_current_candle_reading () =
-  with_router (fun ~config router ->
-    Auth.save_auth_config config.Workspace.base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let operator = token_for config ~agent_name:"gate-operator" Masc_domain.Admin in
-    let worker = token_for config ~agent_name:"gate-worker" Masc_domain.Worker in
-    let read ?(token=operator) ?(fresh=false) () =
-      let response = get ~router ~token
+  with_router (fun ~config ~fx router ->
+    let operator = Masc_test_rbac_fixture.admin_headers fx in
+    let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let read ?(headers=operator) ?(fresh=false) () =
+      let response = get ~router ~headers
         ("/api/v1/gate/keepers?detailed=true&fresh=" ^ string_of_bool fresh) in
       check int "authorized Gate discovery succeeds" 200 response.status;
       Yojson.Safe.from_string response.body in
-    let compact = get ~router ~token:operator "/api/v1/gate/keepers?detailed=false" in
+    let compact = get ~router ~headers:operator "/api/v1/gate/keepers?detailed=false" in
     check int "operator compact roster succeeds" 200 compact.status;
     let compact = Yojson.Safe.from_string compact.body in
-    let compact_fresh = get ~router ~token:operator "/api/v1/gate/keepers?detailed=false&fresh=true" in
+    let compact_fresh = get ~router ~headers:operator "/api/v1/gate/keepers?detailed=false&fresh=true" in
     check int "operator fresh compact roster succeeds" 200 compact_fresh.status;
     check bool "operator compact projection retains cache-bypass proof" true
       (Json_util.assoc_member_opt "projection_cache_bypassed"
@@ -729,13 +720,13 @@ let test_gate_account_revision_uses_current_candle_reading () =
     let rows = assert_revision disabled in
     check bool "directory-error row retains operator account revision" true
       (List.exists (fun row -> Yojson.Safe.Util.member "status" row = `String "error") rows);
-    let item = get ~router ~token:operator (item_path keeper) in
+    let item = get ~router ~headers:operator (item_path keeper) in
     check int "disabled Item response succeeds" 200 item.status;
     let item_revision = Yojson.Safe.Util.member "account_revision" (Yojson.Safe.from_string item.body) in
     let keeper_row = List.find (fun row -> Yojson.Safe.Util.member "name" row = `String keeper) rows in
     check bool "disabled Item and roster share account authority" true
       (item_revision = Yojson.Safe.Util.member "candle_account_revision" keeper_row);
-    let shared = read ~token:worker ~fresh:true () in
+    let shared = read ~headers:worker ~fresh:true () in
     check bool "Worker discovery omits currency" true (Json_util.assoc_member_opt "candle" shared = None);
     List.iter (fun row ->
       check bool "Worker discovery omits balance" true (Json_util.assoc_member_opt "candle_balance_milli" row = None);
@@ -745,23 +736,23 @@ let test_gate_account_revision_uses_current_candle_reading () =
     ignore (assert_revision (read ())))
 
 let test_router_strict_auth_needs_a_read_token () =
-  with_router (fun ~config router ->
-    Auth.save_auth_config config.Workspace.base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let reader = token_for config ~agent_name:"portrait-http-reader" Masc_domain.Worker in
-    let player = token_for config ~agent_name:"portrait-http-player" Masc_domain.Player in
-    Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" (Some "1") @@ fun () ->
+  with_router (fun ~config ~fx router ->
+    let operator = Masc_test_rbac_fixture.admin_headers fx in
+    let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
     let url = path ~size:"64" keeper in
     let anonymous = get ~router url in
     check int "no token" 401 anonymous.status;
     check bool "no picture without a token" false (String.starts_with ~prefix:png_signature anonymous.body);
-    let read = get ~router ~token:reader url in
+    let read = get ~router ~headers:reader url in
     check int "a reader's token" 200 read.status;
     check string "a PNG" "image/png" (header read "content-type");
-    check int "a player's token" 403 (get ~router ~token:player url).status;
+    check int "a player's token" 403 (get ~router ~headers:player url).status;
     let items = item_path keeper in
     check int "Item account rejects anonymous" 401 (get ~router items).status;
-    let off = get ~router ~token:reader items in
+    check int "Item account rejects worker on Operator Keeper (D4)" 403
+      (get ~router ~headers:reader items).status;
+    let off = get ~router ~headers:operator items in
     let expected_workspace = Server_base_path_diagnostics.detect
       ~effective_base_path:config.Workspace.base_path ~effective_masc_root:(Workspace.masc_dir config) () in
     let roster_bound base root = "/api/v1/gate/keepers?detailed=true&expected_workspace="
@@ -770,42 +761,45 @@ let test_router_strict_auth_needs_a_read_token () =
     let base = expected_workspace.effective_base_path
     and root = expected_workspace.effective_masc_root in
     check int "roster admits both matching paths" 200
-      (get ~router ~token:reader (roster_bound base root)).status;
+      (get ~router ~headers:reader (roster_bound base root)).status;
     check int "roster refuses changed base before dispatch" 409
-      (get ~router ~token:reader (roster_bound (base ^ "/other") root)).status;
+      (get ~router ~headers:reader (roster_bound (base ^ "/other") root)).status;
     check int "same base with a different MASC root is refused" 409
-      (get ~router ~token:reader (roster_bound base (root ^ "/other-store"))).status;
+      (get ~router ~headers:reader (roster_bound base (root ^ "/other-store"))).status;
     check int "roster refuses blank workspace authority" 400
-      (get ~router ~token:reader (roster_bound " " root)).status;
+      (get ~router ~headers:reader (roster_bound " " root)).status;
     check int "roster refuses incomplete workspace identity" 400
-      (get ~router ~token:reader ("/api/v1/gate/keepers?expected_workspace="
+      (get ~router ~headers:reader ("/api/v1/gate/keepers?expected_workspace="
         ^ Uri.pct_encode ~component:`Query_value base)).status;
     check int "roster refuses duplicate identity components" 400
-      (get ~router ~token:reader (roster_bound base root ^ "&expected_masc_root="
+      (get ~router ~headers:reader (roster_bound base root ^ "&expected_masc_root="
         ^ Uri.pct_encode ~component:`Query_value root)).status;
     let bound suffix = items ^ "?expected_workspace=" ^ Uri.pct_encode ~component:`Query_value suffix in
     check int "matching health workspace binding admits the current account" 200
-      (get ~router ~token:reader (bound expected_workspace.effective_base_path)).status;
+      (get ~router ~headers:operator (bound expected_workspace.effective_base_path)).status;
     check int "a different served workspace is refused before its account is read" 409
-      (get ~router ~token:reader (bound (expected_workspace.effective_base_path ^ "/another-workspace"))).status;
+      (get ~router ~headers:operator (bound (expected_workspace.effective_base_path ^ "/another-workspace"))).status;
     check int "blank workspace binding is malformed" 400
-      (get ~router ~token:reader (bound " ")).status;
-    check string "reader sees explicit Candle off" "off"
+      (get ~router ~headers:operator (bound " ")).status;
+    check string "operator sees explicit Candle off" "off"
       Yojson.Safe.Util.(item_account off |> member "status" |> to_string);
     check bool "Off has explicit null revision" true
       (Yojson.Safe.Util.member "account_revision" (Yojson.Safe.from_string off.body) = `Null);
     check int "Item account rejects player" 403
-      (get ~router ~token:player items).status;
-    check int "Item account refuses an unknown Keeper" 404
-      (get ~router ~token:reader (item_path "portrait-http-nobody")).status;
-    check int "Item account refuses a malformed Keeper" 400
-      (get ~router ~token:reader (item_path "Not_A_Keeper!")).status;
+      (get ~router ~headers:player items).status;
+    check int "Item account denies unregistered Keeper (D4)" 403
+      (get ~router ~headers:operator (item_path "portrait-http-nobody")).status;
+    Masc_test_rbac_fixture.register_operator_keeper fx "portrait-http-absent";
+    check int "Item account refuses an absent registered Keeper" 404
+      (get ~router ~headers:operator (item_path "portrait-http-absent")).status;
+    check int "Item account denies malformed Keeper name" 403
+      (get ~router ~headers:operator (item_path "Not_A_Keeper!")).status;
     let candle_path =
       Config_dir_resolver.candle_toml_path_for_base_path
         ~base_path:config.Workspace.base_path in
     Fs_compat.mkdir_p (Filename.dirname candle_path);
     Fs_compat.save_file candle_path "[shop]\nprices_milli = \"bad\"\n";
-    let disabled = get ~router ~token:reader items in
+    let disabled = get ~router ~headers:operator items in
     let observed_revision = Candle_observe.account_revision
       (Candle_observe.read ~now:Time_compat.now ~base_path:config.Workspace.base_path) ~keeper in
     let disabled_json = item_account disabled in
@@ -824,26 +818,26 @@ let file_state file =
    metadata file as it was, and a file that does not even decode still counts
    as a Keeper rather than being repaired or quarantined. *)
 let test_router_leaves_keeper_metadata_untouched () =
-  with_router (fun ~config router ->
+  with_router (fun ~config ~fx router ->
+    let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     let meta = Keeper_types_profile.keeper_meta_path config keeper in
     let before = file_state meta in
-    check int "drawn" 200 (get ~router (path ~size:"64" keeper)).status;
-    check int "drawn again" 200 (get ~router (path ~size:"80" keeper)).status;
+    check int "drawn" 200 (get ~router ~headers (path ~size:"64" keeper)).status;
+    check int "drawn again" 200 (get ~router ~headers (path ~size:"80" keeper)).status;
     check bool "metadata bytes, time and inode unchanged" true (before = file_state meta);
     let unreadable = "portrait-http-garbled" in
     let garbled = Keeper_types_profile.keeper_meta_path config unreadable in
     Out_channel.with_open_bin garbled (fun channel -> Out_channel.output_string channel "{ not json");
     let garbled_before = file_state garbled in
     check int "a file that does not decode is still present" 200
-      (get ~router (path ~size:"64" unreadable)).status;
+      (get ~router ~headers (path ~size:"64" unreadable)).status;
     check bool "and is not rewritten" true (garbled_before = file_state garbled))
 
 let test_directives_bind_full_workspace_before_effects () =
-  with_router ~install_owners:true (fun ~config router ->
-    Auth.save_auth_config config.Workspace.base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let token = token_for config ~agent_name:"directive-operator" Masc_domain.Admin in
-    Masc_test_deps.with_process_env "MASC_HTTP_AUTH_STRICT" (Some "1") @@ fun () ->
+  with_router ~install_owners:true (fun ~config ~fx router ->
+    let headers =
+      Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+    in
     let foreign_base = Filename.temp_dir "aaa-foreign-directive-workspace" "" in
     let foreign_meta = require_ok Fun.id
       (Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String keeper])) in
@@ -871,10 +865,10 @@ let test_directives_bind_full_workspace_before_effects () =
     let before_files = Sys.readdir (Filename.dirname meta_path) |> Array.to_list |> List.sort String.compare in
     List.iter (fun (url, is_bulk) ->
       check int "non-object directive request refused" 400
-        (post ~router ~token url (`List [])).status;
+        (post ~router ~headers url (`List [])).status;
       List.iter (fun action ->
         List.iter (fun (label, status, fields) ->
-          let response = post ~router ~token url (body ~bulk:is_bulk action fields) in
+          let response = post ~router ~headers url (body ~bulk:is_bulk action fields) in
           check int (label ^ " " ^ url ^ " " ^ action) status response.status;
           check bool "workspace refusal leaves metadata unchanged" true
             (before = file_state meta_path))
@@ -892,7 +886,7 @@ let test_directives_bind_full_workspace_before_effects () =
     (* The matching pair still reaches the existing pause/resume owner path. *)
     let matching = ["expected_workspace", expected base root] in
     check int "matching pause applies" 200
-      (post ~router ~token single (body ~bulk:false "pause" matching)).status;
+      (post ~router ~headers single (body ~bulk:false "pause" matching)).status;
     let paused () =
       match require_ok Fun.id (Keeper_meta_store.read_meta config keeper) with
       | Some meta -> meta.paused
@@ -902,7 +896,7 @@ let test_directives_bind_full_workspace_before_effects () =
       | Some entry -> entry.meta.paused | None -> fail "foreign Keeper disappeared" in
     check bool "same-name foreign lane was not paused" false foreign_paused;
     check int "matching bulk resume applies" 200
-      (post ~router ~token bulk (body ~bulk:true "resume" matching)).status;
+      (post ~router ~headers bulk (body ~bulk:true "resume" matching)).status;
     check bool "owner resumed" false (paused ());
     let local = match Keeper_registry.get ~base_path:config.base_path keeper with
       | Some entry -> entry | None -> fail "local Keeper registry entry disappeared" in
@@ -910,7 +904,7 @@ let test_directives_bind_full_workspace_before_effects () =
       Atomic.set local.fiber_wakeup false;
       Atomic.set foreign.fiber_wakeup false;
       check int "matching wakeup applies" 200
-        (post ~router ~token url (body ~bulk:is_bulk "wakeup" matching)).status;
+        (post ~router ~headers url (body ~bulk:is_bulk "wakeup" matching)).status;
       check bool "wake signal reaches the requested workspace" true
         (Atomic.get local.fiber_wakeup);
       check bool "same-name foreign lane is never signalled" false
@@ -918,7 +912,9 @@ let test_directives_bind_full_workspace_before_effects () =
       [single, false; bulk, true]))
 
 let test_purchase_equip_and_remote_portrait () =
-  with_router (fun ~config router ->
+  with_router (fun ~config ~fx router ->
+    let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let operator = Masc_test_rbac_fixture.admin_headers fx in
     let base_path = config.Workspace.base_path in
     let runtime_path = Filename.concat base_path "portrait-test-runtime.toml" in
     Fs_compat.save_file runtime_path {|[runtime]
@@ -1022,15 +1018,14 @@ beanie = %d
       | Some result -> Yojson.Safe.from_string (Tool_result.message result)
       | None -> fail "public Keeper roster not registered" in
     check int "expected equipment does not authorize an unowned outfit" 409
-      (get ~router (bound_path ~size:"96" expected keeper)).status;
+      (get ~router ~headers:reader (bound_path ~size:"96" expected keeper)).status;
     check string "bound refusal does not equip or append" initial (ledger_bytes ());
-    let before = get ~router (path ~size:"160" keeper) in
+    let before = get ~router ~headers:reader (path ~size:"160" keeper) in
     check int "starting portrait" 200 before.status;
-    let before96 = get ~router (path ~size:"96" keeper) in
+    let before96 = get ~router ~headers:reader (path ~size:"96" keeper) in
     check int "starting 96px portrait" 200 before96.status;
     let before_roster = read_roster () in
-    let reader = token_for config ~agent_name:"portrait-item-reader" Masc_domain.Worker in
-    let credited = get ~router ~token:reader (item_path keeper) in
+    let credited = get ~router ~headers:operator (item_path keeper) in
     let credited_json = Yojson.Safe.from_string credited.body in
     check (option string) "ready HTTP account is bound to its authoritative Candle revision"
       (Candle_observe.account_revision (Candle_observe.read ~now:Time_compat.now ~base_path) ~keeper)
@@ -1039,7 +1034,7 @@ beanie = %d
       Yojson.Safe.Util.(credited_json |> member "balance_milli" |> to_string);
     let original_revision = Yojson.Safe.Util.(credited_json |> member "account_revision" |> to_string) in
     Fs_compat.save_file policy_path (policy_text 400);
-    let changed_json = Yojson.Safe.from_string (get ~router ~token:reader (item_path keeper)).body in
+    let changed_json = Yojson.Safe.from_string (get ~router ~headers:operator (item_path keeper)).body in
     let changed_revision = Yojson.Safe.Util.(changed_json |> member "account_revision" |> to_string) in
     check bool "price B changes actual response revision" false (original_revision = changed_revision);
     check (option string) "price B response uses the same current Candle view identity"
@@ -1050,7 +1045,7 @@ beanie = %d
     check string "price B body is not mislabeled A" "400"
       Yojson.Safe.Util.(changed_price |> member "price_milli" |> to_string);
     Fs_compat.save_file policy_path (policy_text 200);
-    let restored_json = Yojson.Safe.from_string (get ~router ~token:reader (item_path keeper)).body in
+    let restored_json = Yojson.Safe.from_string (get ~router ~headers:operator (item_path keeper)).body in
     check string "price A after B restores only A revision" original_revision
       Yojson.Safe.Util.(restored_json |> member "account_revision" |> to_string);
     let catalog_json = Yojson.Safe.Util.(credited_json |> member "catalog" |> to_list) in
@@ -1082,8 +1077,8 @@ beanie = %d
       (dashboard_portrait () = Keeper_portrait_equipment.Ready starting);
     ignore (require_ok Candle_shop.error_to_string
       (Candle_shop.purchase ~now:(fun () -> 1790640000.) ~base_path ~keeper:owner ~item));
-    check string "purchase alone does not equip" before.body (get ~router (path ~size:"160" keeper)).body;
-    (let purchased_json = item_account (get ~router ~token:reader (item_path keeper)) in
+    check string "purchase alone does not equip" before.body (get ~router ~headers:reader (path ~size:"160" keeper)).body;
+    (let purchased_json = item_account (get ~router ~headers:operator (item_path keeper)) in
      let open Yojson.Safe.Util in
      check string "purchased account status is ready" "ready"
        (purchased_json |> member "status" |> to_string);
@@ -1091,7 +1086,7 @@ beanie = %d
        (purchased_json |> member "balance_milli" |> to_string);
      check bool "Item view reads purchase" true
        (List.mem id (purchased_json |> member "owned_items" |> to_list |> List.map to_string)));
-    check string "purchase alone does not equip" before96.body (get ~router (path ~size:"96" keeper)).body;
+    check string "purchase alone does not equip" before96.body (get ~router ~headers:reader (path ~size:"96" keeper)).body;
     let purchased = ledger_bytes () in
     refused "equipment_refused" (call ~slot:"face" id);
     (match equip_directly Keeper_portrait_item.Face with
@@ -1104,31 +1099,27 @@ beanie = %d
     check bool "cached operator metadata exposes fresh equipped portrait" true
       (dashboard_portrait () = Keeper_portrait_equipment.Ready expected);
     check int "equipment refresh did not recompute metadata" 1 !snapshot_computations;
-    let after = get ~router ~if_none_match:(header before "etag") (path ~size:"160" keeper) in
+    let after = get ~router ~headers:reader ~if_none_match:(header before "etag") (path ~size:"160" keeper) in
     check int "old tag does not conceal equipped item" 200 after.status;
     check bool "actual HTTP PNG changed" false (before.body = after.body);
-    let refused = get ~router ~if_none_match:"*" (bound_path ~size:"96" starting keeper) in
+    let refused = get ~router ~headers:reader ~if_none_match:"*" (bound_path ~size:"96" starting keeper) in
     check int "pending A read refuses current B even with a held tag" 409 refused.status;
     check bool "mismatch publishes no PNG" false (String.starts_with ~prefix:png_signature refused.body);
-    let bound = get ~router (bound_path ~size:"96" expected keeper) in
+    let bound = get ~router ~headers:reader (bound_path ~size:"96" expected keeper) in
     check int "matching equipment publishes current B" 200 bound.status;
     check string "bound and unbound B share actual PNG"
-      (get ~router (path ~size:"96" keeper)).body bound.body;
+      (get ~router ~headers:reader (path ~size:"96" keeper)).body bound.body;
     check int "matching equipment preserves 304" 304
-      (get ~router ~if_none_match:(header bound "etag") (bound_path ~size:"96" expected keeper)).status;
+      (get ~router ~headers:reader ~if_none_match:(header bound "etag") (bound_path ~size:"96" expected keeper)).status;
     let stable = ledger_bytes () in
     let same = accepted (call id) in
     check bool "same choice is a no-op" false Yojson.Safe.Util.(same |> member "changed" |> to_bool);
     check string "same choice does not append" stable (ledger_bytes ());
     Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
-    let operator = token_for config ~agent_name:"portrait-roster-operator" Masc_domain.Admin in
     let public_roster () =
-      let auth = Auth.load_auth_config base_path in
-      Fun.protect ~finally:(fun () -> Auth.save_auth_config base_path auth) (fun () ->
-        Auth.save_auth_config base_path {auth with enabled=true; require_token=true};
-        let response = get ~router ~token:operator "/api/v1/gate/keepers?detailed=true" in
-        check int "operator roster succeeds" 200 response.status;
-        Yojson.Safe.from_string response.body) in
+      let response = get ~router ~headers:operator "/api/v1/gate/keepers?detailed=true" in
+      check int "operator roster succeeds" 200 response.status;
+      Yojson.Safe.from_string response.body in
     let roster = public_roster () in
     let runtime_rows = Yojson.Safe.Util.(roster |> member "keepers" |> to_list) in
     check bool "public roster has no metadata error rows" true
@@ -1161,8 +1152,8 @@ beanie = %d
     check bool "restart-style replay preserves current equipment" true
       (require_ok Fun.id (Candle_equipment.reader ~now:Time_compat.now ~base_path () ~keeper) = expected);
     ignore (accepted (call "default"));
-    check string "Default restores exact starting PNG" before.body (get ~router (path ~size:"160" keeper)).body;
-    let restored = get ~router (bound_path ~size:"96" starting keeper) in
+    check string "Default restores exact starting PNG" before.body (get ~router ~headers:reader (path ~size:"160" keeper)).body;
+    let restored = get ~router ~headers:reader (bound_path ~size:"96" starting keeper) in
     check int "A after B after A accepts only matching A" 200 restored.status;
     check string "restored bound A is never the B PNG" before96.body restored.body;
     let account = require_ok Candle_shop.error_to_string (Candle_shop.account ~now:Time_compat.now ~base_path ~keeper:owner) in
@@ -1170,12 +1161,12 @@ beanie = %d
     check bool "reset preserves purchase ownership" true (List.mem item account.owned_items);
     Test_file_fixture.append_bytes (Candle_ledger.path ~base_path) "{partial";
     let corrupt = ledger_bytes () in
-    check int "unreadable ledger refuses a cached portrait" 503 (get ~router (path ~size:"160" keeper)).status;
-    check int "unreadable ledger refuses a cached portrait" 503 (get ~router (path ~size:"96" keeper)).status;
+    check int "unreadable ledger refuses a cached portrait" 503 (get ~router ~headers:reader (path ~size:"160" keeper)).status;
+    check int "unreadable ledger refuses a cached portrait" 503 (get ~router ~headers:reader (path ~size:"96" keeper)).status;
     check int "unreadable authority refuses a bound cached portrait" 503
-      (get ~router (bound_path ~size:"96" starting keeper)).status;
+      (get ~router ~headers:reader (bound_path ~size:"96" starting keeper)).status;
     check int "unreadable ledger refuses an Item account" 503
-      (get ~router ~token:reader (item_path keeper)).status;
+      (get ~router ~headers:operator (item_path keeper)).status;
     (match dashboard_portrait () with
      | Keeper_portrait_equipment.Unavailable _ -> ()
      | Keeper_portrait_equipment.Ready _ -> fail "dashboard hid unreadable authority with cached gear");

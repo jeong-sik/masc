@@ -179,6 +179,7 @@ let with_server ?(queue_runner = No_runner) f =
       remove_tree base_path)
     (fun () -> Eio_main.run @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper_name ] @@ fun fx ->
       Eio.Switch.run @@ fun sw ->
       let state = Mcp_server.For_testing.create_state ~base_path in
       let config = Mcp_server.workspace_config state in
@@ -204,15 +205,14 @@ let with_server ?(queue_runner = No_runner) f =
       ignore (require_ok Keeper_owner_registry.install_error_to_string
         (Keeper_owner_registry.install_from_store ~sw ~operation_runner config));
       Server_auth.For_testing.restore_server_state (Some state);
-      Auth.save_auth_config base_path
-        { Masc_domain.default_auth_config with enabled = true; require_token = true };
-      let token = fst (require_ok Masc_domain.masc_error_to_string
-        (Auth.create_token base_path ~agent_name:"keepalive-operator" ~role:Masc_domain.Admin)) in
+      let headers =
+        Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+      in
       let router =
         Server_routes_http_routes_dashboard.add_routes ~sw ~clock:stream_clock
           (Http.Router.create ())
       in
-      f ~real_clock:(Eio.Stdenv.clock env) ~sw ~base_path ~clock ~router ~token)
+      f ~real_clock:(Eio.Stdenv.clock env) ~sw ~base_path ~clock ~router ~headers)
 ;;
 
 (* Waits in wall time until [ready], woken by each write, close and sleep. *)
@@ -230,7 +230,7 @@ let await_on ~real_clock clock what ready =
 
 (* Posts the chat request on a fresh connection and waits for the response
    head, which must accept the operation queued. *)
-let open_queued_stream ~real_clock ~sw ~clock ~router ~token =
+let open_queued_stream ~real_clock ~sw ~clock ~router ~headers =
   let wire = { bytes = Buffer.create 1024; ended = false; sleeps_at_last_write = 0 } in
   let connection =
     Httpun.Server_connection.create (fun reqd ->
@@ -242,17 +242,21 @@ let open_queued_stream ~real_clock ~sw ~clock ~router ~token =
       (`Assoc [ "request_id", `String request_id; "name", `String keeper_name
               ; "message", `String "hello" ])
   in
+  let extra_headers =
+    List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers
+    |> String.concat ""
+  in
   let raw_request =
     Printf.sprintf
       "POST /api/v1/keepers/chat/stream HTTP/1.1\r\n\
        Host: 127.0.0.1:8935\r\n\
-       Authorization: Bearer %s\r\n\
+       %s\
        Accept: text/event-stream\r\n\
        Content-Type: application/json\r\n\
        Content-Length: %d\r\n\
        \r\n\
        %s"
-      token (String.length body) body
+      extra_headers (String.length body) body
   in
   let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request in
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
@@ -293,9 +297,9 @@ let check_cancelled_run_end run_end =
 ;;
 
 let test_a_queued_stream_keeps_alive_and_ends_when_the_operation_settles () =
-  with_server (fun ~real_clock ~sw ~base_path ~clock ~router ~token ->
+  with_server (fun ~real_clock ~sw ~base_path ~clock ~router ~headers ->
     let await = await_on ~real_clock clock in
-    let wire = open_queued_stream ~real_clock ~sw ~clock ~router ~token in
+    let wire = open_queued_stream ~real_clock ~sw ~clock ~router ~headers in
     (* Waits until the keepalive, after the last frame went out, waits again. *)
     let await_stream_waiting () =
       let written = wire.sleeps_at_last_write in
@@ -380,8 +384,8 @@ let test_a_queued_stream_keeps_alive_and_ends_when_the_operation_settles () =
    any quiet interval comes due: the mock clock never moves. *)
 let test_a_queue_cancel_ends_the_open_stream_at_once () =
   with_server ~queue_runner:Unready_server_runner
-    (fun ~real_clock ~sw ~base_path ~clock ~router ~token ->
-       let wire = open_queued_stream ~real_clock ~sw ~clock ~router ~token in
+    (fun ~real_clock ~sw ~base_path ~clock ~router ~headers ->
+       let wire = open_queued_stream ~real_clock ~sw ~clock ~router ~headers in
        let before_cancel = List.length (frames wire) in
        cancel_queued ~base_path;
        await_on ~real_clock clock "the end of the response" (fun () -> wire.ended);

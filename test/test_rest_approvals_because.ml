@@ -4,16 +4,25 @@ open Masc
    Server_connection and collect the response bytes it writes. The write
    result is reported for the full iovec length, not 0 bytes — reporting
    zero would stall the connection's writer and hang the test. *)
-let approvals_response ~state =
+let approvals_response ~headers =
   let output = Buffer.create 512 in
   let connection =
     Httpun.Server_connection.create (fun reqd ->
-        Server_routes_http_keeper_control.handle_keeper_tool_approvals_list
-          state
+        Server_auth_gate_wrappers.with_read_auth
+          (fun state req reqd ->
+             Server_routes_http_keeper_control.handle_keeper_tool_approvals_list
+               state req reqd)
           (Httpun.Reqd.request reqd)
           (Http_reqd.of_httpun reqd))
   in
-  let request = "GET /api/v1/keepers/tool-approvals HTTP/1.1\r\nHost: x\r\n\r\n" in
+  let extra_headers =
+    List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers |> String.concat ""
+  in
+  let request =
+    "GET /api/v1/keepers/tool-approvals HTTP/1.1\r\nHost: localhost:8935\r\n"
+    ^ extra_headers
+    ^ "\r\n"
+  in
   let input = Bigstringaf.of_string ~off:0 ~len:(String.length request) request in
   ignore
     (Httpun.Server_connection.read_eof connection input ~off:0
@@ -68,67 +77,75 @@ let test_rest_listing_serializes_because () =
             | Error `Malformed -> Alcotest.fail "test authority must be valid"
           in
           Server_request_authority.with_current request_authority (fun () ->
-            ignore (Workspace.init config ~agent_name:None);
-            let state = Mcp_server_eio.For_testing.create_state ~base_path:dir () in
-            let registry = Masc.Keeper_tool_approval_registry.shared () in
-            let clock = Eio.Stdenv.clock env in
-            Eio.Fiber.both
-              (fun () ->
-                 ignore
-                   (Masc.Keeper_tool_approval_registry.await registry ~clock ~on_registered:Fun.id
-                      ~approval_id:(Random_id.uuid_v7 ())
-                      ~tool_name:"Execute" ~args:"{}"
-                      ~question:"Run Execute on git status?"
-                      ~because:"fs tools change something outside this turn"
-                      ~keeper_name:"keeper.one" ~tool_call_id:"call-because"
-                      ~timeout_sec:5.0
-                    : Masc.Keeper_tool_approval_registry.outcome))
-              (fun () ->
-                 let rec wait attempts =
-                   if
-                     Masc.Keeper_tool_approval_registry.pending registry = []
-                     && attempts > 0
-                   then begin
-                     Eio.Time.sleep clock 0.005;
-                     wait (attempts - 1)
-                   end
-                 in
-                 wait 200;
-                 let response = approvals_response ~state in
-                 let body = body_of response in
-                 let json =
-                   match Yojson.Safe.from_string body with
-                   | json -> json
-                   | exception _ ->
-                     Alcotest.failf "listing body is not JSON: %S" body
-                 in
-                 let open Yojson.Safe.Util in
-                 let rows = json |> member "pending" |> to_list in
-                 Alcotest.(check int) "one held call is listed" 1 (List.length rows);
-                 let row =
-                   match rows with
-                   | [ row ] -> row
-                   | _ -> Alcotest.fail "expected exactly one row"
-                 in
-                 Alcotest.(check string)
-                   "the row carries its question"
-                   "Run Execute on git status?"
-                   (row |> member "question" |> to_string);
-                 Alcotest.(check string)
-                   "the row carries because — the only place an operator sees why"
-                   "fs tools change something outside this turn"
-                   (row |> member "because" |> to_string);
-                 let approval_id = row |> member "approval_id" |> to_string in
-                 Alcotest.(check bool) "the listing carries the actual pending identity" true
-                   (List.exists (fun (pending : Masc.Keeper_tool_approval_registry.pending) ->
-                      pending.tool_call_id = "call-because" && pending.approval_id = approval_id)
-                      (Masc.Keeper_tool_approval_registry.pending registry));
-                 ignore
-                   (Masc.Keeper_tool_approval_registry.settle registry
-                      ~keeper_name:"keeper.one" ~tool_call_id:"call-because"
-                      ~approval_id
-                      Masc.Keeper_tool_approval_registry.Approve
-                    : bool)))))
+            Masc_test_rbac_fixture.with_fixture ~base_path:dir ~operator_keepers:[ "keeper.one" ]
+              (fun fx ->
+                let previous_state = Server_auth.For_testing.snapshot_server_state () in
+                Fun.protect
+                  ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous_state)
+                  (fun () ->
+                    ignore (Workspace.init config ~agent_name:None);
+                    let state = Mcp_server_eio.For_testing.create_state ~base_path:dir () in
+                    Server_auth.For_testing.restore_server_state (Some state);
+                    let admin_headers = Masc_test_rbac_fixture.admin_headers fx in
+                    let registry = Masc.Keeper_tool_approval_registry.shared () in
+                    let clock = Eio.Stdenv.clock env in
+                    Eio.Fiber.both
+                      (fun () ->
+                         ignore
+                           (Masc.Keeper_tool_approval_registry.await registry ~clock ~on_registered:Fun.id
+                              ~approval_id:(Random_id.uuid_v7 ())
+                              ~tool_name:"Execute" ~args:"{}"
+                              ~question:"Run Execute on git status?"
+                              ~because:"fs tools change something outside this turn"
+                              ~keeper_name:"keeper.one" ~tool_call_id:"call-because"
+                              ~timeout_sec:5.0
+                            : Masc.Keeper_tool_approval_registry.outcome))
+                      (fun () ->
+                         let rec wait attempts =
+                           if
+                             Masc.Keeper_tool_approval_registry.pending registry = []
+                             && attempts > 0
+                           then begin
+                             Eio.Time.sleep clock 0.005;
+                             wait (attempts - 1)
+                           end
+                         in
+                         wait 200;
+                         let response = approvals_response ~headers:admin_headers in
+                         let body = body_of response in
+                         let json =
+                           match Yojson.Safe.from_string body with
+                           | json -> json
+                           | exception _ ->
+                             Alcotest.failf "listing body is not JSON: %S" body
+                         in
+                         let open Yojson.Safe.Util in
+                         let rows = json |> member "pending" |> to_list in
+                         Alcotest.(check int) "one held call is listed" 1 (List.length rows);
+                         let row =
+                           match rows with
+                           | [ row ] -> row
+                           | _ -> Alcotest.fail "expected exactly one row"
+                         in
+                         Alcotest.(check string)
+                           "the row carries its question"
+                           "Run Execute on git status?"
+                           (row |> member "question" |> to_string);
+                         Alcotest.(check string)
+                           "the row carries because — the only place an operator sees why"
+                           "fs tools change something outside this turn"
+                           (row |> member "because" |> to_string);
+                         let approval_id = row |> member "approval_id" |> to_string in
+                         Alcotest.(check bool) "the listing carries the actual pending identity" true
+                           (List.exists (fun (pending : Masc.Keeper_tool_approval_registry.pending) ->
+                              pending.tool_call_id = "call-because" && pending.approval_id = approval_id)
+                              (Masc.Keeper_tool_approval_registry.pending registry));
+                         ignore
+                           (Masc.Keeper_tool_approval_registry.settle registry
+                              ~keeper_name:"keeper.one" ~tool_call_id:"call-because"
+                              ~approval_id
+                              Masc.Keeper_tool_approval_registry.Approve
+                            : bool)))))))
 ;;
 
 let () =

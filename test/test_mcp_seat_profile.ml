@@ -439,51 +439,78 @@ let loopback_request_authority () =
   | Ok authority -> authority
   | Error `Malformed -> fail "failed to construct loopback request authority"
 
-let http_request ?token ?(meth = `POST) target =
-  let headers =
-    ("host", "127.0.0.1:8935")
-    :: (match token with
-        | Some token -> [ "authorization", "Bearer " ^ token ]
-        | None -> [])
-  in
-  Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) meth target
+let http_request ?(meth = `POST) target =
+  Httpun.Request.create
+    ~headers:(Httpun.Headers.of_list [ "host", "127.0.0.1:8935" ])
+    meth target
 
 let passes = function
   | Ok _ -> true
   | Error _ -> false
 
+let dispatch_post ~router ~headers target =
+  let response_buf = Buffer.create 512 in
+  let conn =
+    Httpun.Server_connection.create (fun reqd ->
+      Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
+  in
+  let extra_headers =
+    List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers |> String.concat ""
+  in
+  let request_str =
+    Printf.sprintf "POST %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Length: 0\r\n\r\n"
+      target extra_headers
+  in
+  let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str in
+  ignore (Httpun.Server_connection.read_eof conn bytes ~off:0 ~len:(Bigstringaf.length bytes));
+  let rec flush () =
+    match Httpun.Server_connection.next_write_operation conn with
+    | `Write iovecs ->
+      let written =
+        List.fold_left
+          (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+            Buffer.add_string response_buf
+              (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+            total + iov.len)
+          0 iovecs
+      in
+      Httpun.Server_connection.report_write_result conn (`Ok written);
+      flush ()
+    | `Yield | `Close _ -> ()
+  in
+  flush ();
+  let response = Buffer.contents response_buf in
+  match String.split_on_char ' ' response with
+  | _ :: status :: _ -> int_of_string status
+  | _ -> failf "could not parse response status: %S" response
+
 let test_the_seat_door_admits_an_invite_and_the_full_door_does_not () =
   with_dir "mcp-seat-auth-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    Eio_main.run (fun env ->
-      Masc_test_deps.init_eio_clock env;
-      Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
-        let player = invite_token base_path in
-        let worker =
-          match Auth.create_token base_path ~agent_name:"worker1" ~role:Masc_domain.Worker with
-          | Ok (token, _) -> token
-          | Error err -> fail (Masc_domain.masc_error_to_string err)
-        in
-        (* The verifiers the transport is handed, not the Server_auth
-           functions: a door bound to the wrong verifier fails here. *)
-        let deps = Server_routes_http_common.mcp_transport_http_deps () in
-        let seat ?token () =
-          passes
-            (deps.Server_mcp_transport_http.verify_seat_mcp_auth ~base_path
-               (http_request ?token "/mcp/play"))
-        in
-        let full ?token () =
-          passes
-            (deps.Server_mcp_transport_http.verify_mcp_auth ~base_path
-               (http_request ?token "/mcp"))
-        in
-        check bool "an invite opens the seat door" true (seat ~token:player ());
-        check bool "an invite does not open /mcp" false (full ~token:player ());
-        check bool "a worker opens the seat door" true (seat ~token:worker ());
-        check bool "a worker opens /mcp" true (full ~token:worker ());
-        check bool "no bearer opens neither" false (seat () || full ());
-        check bool "a made-up bearer does not open the seat" false (seat ~token:"nope" ()))))
+    let previous_state = Server_auth.For_testing.snapshot_server_state () in
+    Fun.protect
+      ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous_state)
+      (fun () ->
+        Server_auth.clear_server_state ();
+        Eio_main.run (fun env ->
+          Masc_test_deps.init_eio_clock env;
+          Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+            Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
+              let router = Server_routes_http_routes_frontend.add_routes (Router.create ()) in
+              let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+              let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+              let seat headers = dispatch_post ~router ~headers "/mcp/play" in
+              let full headers = dispatch_post ~router ~headers "/mcp" in
+              (* Without a published engine state, admitted callers pass the
+                 auth gate and reach 503 engine_starting, while unauthenticated
+                 and forbidden callers stop at 401/403. *)
+              check int "an invite opens the seat door" 503 (seat player);
+              check int "an invite does not open /mcp" 403 (full player);
+              check int "a worker opens the seat door" 503 (seat worker);
+              check int "a worker opens /mcp" 503 (full worker);
+              check int "no bearer does not open the seat" 401 (seat []);
+              check int "no bearer does not open /mcp" 401 (full []);
+              check int "a made-up bearer does not open the seat" 401
+                (seat [ "authorization", "Bearer nope" ]))))))
 
 let test_the_seat_opens_no_stream () =
   let listen = request "subscriptions/listen" in

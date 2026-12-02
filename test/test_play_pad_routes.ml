@@ -53,15 +53,16 @@ default = "local.sample"
             (match Runtime.init_default ~config_path:runtime_path with
              | Ok () -> () | Error detail -> fail detail);
             Masc.Lane_addon_runtime.For_testing.reset ();
-            Machine_worker_fixture.with_dos ~clock:(Eio.Stdenv.clock env) ~sw ~base_path
-              (fun ~invoke:_ ~detach -> f ~detach))))))
+            Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+              Machine_worker_fixture.with_dos ~clock:(Eio.Stdenv.clock env) ~sw ~base_path
+                (fun ~invoke:_ ~detach -> f ~fx ~detach)))))))
 
 let loopback_request_authority () =
   match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
   | Ok authority -> authority
   | Error `Malformed -> fail "failed to construct loopback request authority"
 
-let dispatch ~state ~meth ~token ~body =
+let dispatch ~state ~meth ~headers ~body =
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
     let router = Routes.add_routes (Masc.Http_server_eio.Router.create ()) in
     Server_auth.publish_server_state state;
@@ -70,11 +71,13 @@ let dispatch ~state ~meth ~token ~body =
       Httpun.Server_connection.create (fun reqd ->
         Masc.Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
     in
+    let extra_headers =
+      List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers |> String.concat ""
+    in
     let request_str =
       Printf.sprintf
-        "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nOrigin: http://127.0.0.1:8935\r\n\
-         Authorization: Bearer %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
-        meth Routes.pad_path token (String.length body) body
+        "%s %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n%sContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
+        meth Routes.pad_path extra_headers (String.length body) body
     in
     let bytes = Bigstringaf.of_string ~off:0 ~len:(String.length request_str) request_str in
     ignore (Httpun.Server_connection.read_eof conn bytes ~off:0 ~len:(Bigstringaf.length bytes));
@@ -116,11 +119,6 @@ let member name = function
   | `Assoc fields -> List.assoc_opt name fields
   | _ -> None
 
-let token_for base_path ~agent_name ~role =
-  match Auth.create_token base_path ~agent_name ~role with
-  | Ok (token, _) -> token
-  | Error err -> failf "create_token failed: %s" (Masc_domain.masc_error_to_string err)
-
 (* Waits for a key, then exits: a press runs until it is ready again. *)
 let hello_com = "\xb4\x09\xba\x11\x01\xcd\x21\xb4\x00\xcd\x16\x09\xc0\x74\xf8\xcd\x20HI$"
 
@@ -128,23 +126,23 @@ let dos_ok what = function
   | Ok _ -> ()
   | Error e -> fail (what ^ ": " ^ Dos_lane.error_to_string e)
 
-let eject_quietly () =
+let eject_quietly ~operator_actor () =
   List.iter
     (fun who -> match Dos_lane.eject ~who ~announce:ignore () with Ok () | Error _ -> ())
-    [ "operator"; "minsu" ]
+    [ operator_actor; "minsu" ]
 
 (* A machine whose saves live under [saves_name], as masc_dos_load names
    them after the inventory entry. *)
-let with_machine ~saves_name f =
+let with_machine ~who ~saves_name f =
   let dir = Filename.temp_dir "play-pad-dos-" "" in
   Fun.protect
     ~finally:(fun () ->
       Dos_lane.install_activity_observer None;
-      eject_quietly (); remove_tree dir)
+      eject_quietly ~operator_actor:who (); remove_tree dir)
     (fun () ->
       Dos_lane.install_activity_observer (Some (fun () -> Machine_configuration.Enabled));
       dos_ok "load"
-        (Dos_lane.load ~who:"operator" ~ledger_dir:(Filename.concat dir "ledger")
+        (Dos_lane.load ~who ~ledger_dir:(Filename.concat dir "ledger")
            ~saves_dir:(Filename.concat (Filename.concat dir "saves") saves_name)
            ~checkpoint_dir:(Filename.concat dir "checkpoints") ~previous_autosave:Dos_lane.Keep_previous_autosave ~program_name:"KOEI.COM"
            ~program_bytes:hello_com ~files:[] ~announce:ignore);
@@ -162,20 +160,25 @@ let newest_activity () =
 
 let test_the_pad () =
   with_dir "play-pad-routes-" (fun base_path ->
-    Auth.save_auth_config base_path
-      { Masc_domain.default_auth_config with enabled = true; require_token = true };
-    let operator = token_for base_path ~agent_name:"operator" ~role:Masc_domain.Admin in
-    let player = token_for base_path ~agent_name:"minsu" ~role:Masc_domain.Player in
     let state = Masc.Mcp_server.For_testing.create_state ~base_path in
-    with_worker ~base_path (fun ~detach ->
-      let call ?(body = "") ~token meth = dispatch ~state ~meth ~token ~body in
-      let press ?(saves_name = "samguk3") ~token button =
-        call ~token "POST" ~body:(Printf.sprintf {|{"button":%S,"saves_name":%S}|} button saves_name)
+    with_worker ~base_path (fun ~fx ~detach ->
+      let operator_actor = Masc_test_rbac_fixture.admin_actor fx in
+      let admin_get = Masc_test_rbac_fixture.admin_headers fx in
+      let admin_post =
+        Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
       in
-      eject_quietly ();
-      check int "no program loaded is a conflict" 409 (status_of (call ~token:player "GET"));
-      with_machine ~saves_name:"samguk3" (fun () ->
-        let layout = call ~token:player "GET" in
+      let player =
+        Masc_test_rbac_fixture.issue_player_credential fx ~player_name:"minsu"
+        |> Masc_test_rbac_fixture.player_credential_headers
+      in
+      let call ?(body = "") ~headers meth = dispatch ~state ~meth ~headers ~body in
+      let press ?(saves_name = "samguk3") ~headers button =
+        call ~headers "POST" ~body:(Printf.sprintf {|{"button":%S,"saves_name":%S}|} button saves_name)
+      in
+      eject_quietly ~operator_actor ();
+      check int "no program loaded is a conflict" 409 (status_of (call ~headers:player "GET"));
+      with_machine ~who:operator_actor ~saves_name:"samguk3" (fun () ->
+        let layout = call ~headers:player "GET" in
         check int "a player reads the layout" 200 (status_of layout);
         let layout = body_of layout in
         check bool "for the program's saves name" true (member "saves_name" layout = Some (`String "samguk3"));
@@ -184,12 +187,12 @@ let test_the_pad () =
          | Some (`List buttons) -> check int "every button" 12 (List.length buttons)
          | _ -> fail "no buttons");
         let before = change_count () in
-        let early = press ~token:player "BTN_SOUTH" in
+        let early = press ~headers:player "BTN_SOUTH" in
         check int "a button out of turn is refused" 400 (status_of early);
         check int "and the machine did not move" before (change_count ());
-        dos_ok "pass" (Dos_lane.pass ~who:"operator" ~to_:(Some "minsu") ~announce:ignore);
+        dos_ok "pass" (Dos_lane.pass ~who:operator_actor ~to_:(Some "minsu") ~announce:ignore);
         List.iter
-          (fun (body, what) -> check int what 400 (status_of (call ~token:player "POST" ~body)))
+          (fun (body, what) -> check int what 400 (status_of (call ~headers:player "POST" ~body)))
           [ {|{"button":"BTN_Z","saves_name":"samguk3"}|}, "an unknown button is a 400"
           ; {|{"button":"BTN_SOUTH","saves_name":"samguk3","keys":["x"]}|}, "an unknown field is a 400"
           ; {|{"button":"BTN_SOUTH"}|}, "no saves name is a 400"
@@ -199,7 +202,7 @@ let test_the_pad () =
           ];
         (* A pad read for another program: the server answers for the
            program loaded now instead of pressing that one's keys. *)
-        let stale = press ~saves_name:"zzt" ~token:player "BTN_SOUTH" in
+        let stale = press ~saves_name:"zzt" ~headers:player "BTN_SOUTH" in
         check int "a pad read for another program is a conflict" 409 (status_of stale);
         check bool "naming the program loaded now" true
           (member "saves_name" (body_of stale) = Some (`String "samguk3"));
@@ -232,7 +235,7 @@ let test_the_pad () =
                 (status_of response);
               check bool (what ^ " " ^ meth ^ " names the layout failure") true
                 (member "code" (body_of response) = Some (`String "layout_invalid")))
-              ["GET",call ~token:player "GET"; "POST",press ~token:player "BTN_SOUTH"];
+              ["GET",call ~headers:player "GET"; "POST",press ~headers:player "BTN_SOUTH"];
             check int (what ^ " never presses builtin keys") before (change_count ());
             check bool (what ^ " preserves machine activity") true (newest_activity () = activity))
         in
@@ -252,7 +255,7 @@ let test_the_pad () =
           output_string oc "[BTN_SOUTH]\nkeys = [\"space\"]\nlabel = \"override\"\n");
         Unix.symlink target override;
         Fun.protect ~finally:(fun () -> Unix.unlink override) (fun () ->
-          let layout = call ~token:player "GET" in
+          let layout = call ~headers:player "GET" in
           check int "a regular symlink is a readable workspace override" 200 (status_of layout);
           let layout = body_of layout in
           check bool "symlink content keeps workspace authority" true
@@ -262,8 +265,8 @@ let test_the_pad () =
               (member "keys" button = Some (`List [`String "space"]))
           | _ -> fail "symlink override did not supply its single button");
         check int "true absence restores the readable builtin" 200
-          (status_of (call ~token:player "GET"));
-        let pressed = press ~token:player "BTN_SOUTH" in
+          (status_of (call ~headers:player "GET"));
+        let pressed = press ~headers:player "BTN_SOUTH" in
         check int "the holder presses a bound button" 200 (status_of pressed);
         let who, action = newest_activity () in
         check string "credited to the invite" "minsu" who;
@@ -276,14 +279,14 @@ let test_the_pad () =
         Out_channel.with_open_bin (Filename.concat pads "samguk3.toml") (fun oc ->
           output_string oc "[BTN_SOUTH]\nkeys = [\"return\"]\nlabel = \"결정\"\n");
         let moved = change_count () in
-        check int "an unbound button is a 400" 400 (status_of (press ~token:player "BTN_TL"));
+        check int "an unbound button is a 400" 400 (status_of (press ~headers:player "BTN_TL"));
         check int "and the machine did not move" moved (change_count ()));
-      with_machine ~saves_name:"zzt" (fun () ->
-        let none = call ~token:operator "GET" in
+      with_machine ~who:operator_actor ~saves_name:"zzt" (fun () ->
+        let none = call ~headers:admin_get "GET" in
         check int "a program with no layout is a 404" 404 (status_of none);
         check bool "naming the program" true (member "saves_name" (body_of none) = Some (`String "zzt")));
-      with_machine ~saves_name:"hello.com" (fun () ->
-        let none = call ~token:player "GET" in
+      with_machine ~who:operator_actor ~saves_name:"hello.com" (fun () ->
+        let none = call ~headers:player "GET" in
         check int "a standalone DOS program without a layout is a 404" 404 (status_of none);
         check bool "the absence names the inventory file" true
           (member "saves_name" (body_of none) = Some (`String "hello.com"));
@@ -291,17 +294,17 @@ let test_the_pad () =
         mkdir_p pads;
         Out_channel.with_open_bin (Filename.concat pads "hello.com.toml") (fun oc ->
           output_string oc "[BTN_SOUTH]\nkeys = [\"return\"]\nlabel = \"continue\"\n");
-        let layout = call ~token:player "GET" in
+        let layout = call ~headers:player "GET" in
         check int "a standalone program can have a workspace layout" 200 (status_of layout);
         check bool "the layout retains the full inventory name" true
           (member "saves_name" (body_of layout) = Some (`String "hello.com"));
-        let pressed = press ~saves_name:"hello.com" ~token:operator "BTN_SOUTH" in
+        let pressed = press ~saves_name:"hello.com" ~headers:admin_post "BTN_SOUTH" in
         check int "the holder uses the standalone program's layout" 200 (status_of pressed);
         check (pair string string) "the layout presses the actual machine key"
-          ("operator", "press return") (newest_activity ()));
+          (operator_actor, "press return") (newest_activity ()));
       detach ();
       check int "detached worker layout is unavailable" 503
-        (status_of (call ~token:player "GET"))))
+        (status_of (call ~headers:player "GET"))))
 
 let () =
   run "play-pad-routes"

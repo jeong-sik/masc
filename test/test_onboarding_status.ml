@@ -52,7 +52,7 @@ let apple_settings ~rosetta ~kernel =
 (* The sandbox check of a workspace the other tests build, answered by a host
    with a healthy Docker engine, which is the default imp declaration. *)
 let inspect = Onboarding_status.inspect
-  ~sandbox:(Onboarding_status.Probe_with (fst (fixture_runner healthy_docker)))
+  ~run:(fst (fixture_runner healthy_docker))
 
 (* Drops a TOML table and its body, so a fixture can lose one declaration while
    the binding that names it stays. *)
@@ -285,7 +285,7 @@ let a_workspace_that_asks_for_accounts_is_an_account_installation () =
     (Yojson.Safe.to_string (Masc_test_deps.current_meta_json_fixture ~name:"geek-scout" ()));
   let run, calls = fixture_runner healthy_docker in
   let inspect () =
-    Onboarding_status.inspect ~sandbox:(Onboarding_status.Probe_with run) ~base_path:(Some base) in
+    Onboarding_status.inspect ~run ~base_path:(Some base) in
   check bool "without a request, the history opens" true
     (Onboarding_status.opening (inspect ()) = Onboarding_status.Open_existing_history);
   check bool "and imp's sandbox was probed" true (calls () <> []);
@@ -330,9 +330,6 @@ let a_workspace_that_asks_for_accounts_is_an_account_installation () =
     (condition Onboarding_status.Multi_account_request observed
      = Onboarding_status.Needs_verification);
   check int "no command is issued for it" asked (List.length (calls ()));
-  check bool "the inspection of a server answers the same" true
-    (Onboarding_status.opening (Onboarding_status.inspect_loaded ~base_path:(Some base))
-     = Onboarding_status.Account_installation);
   (match Onboarding_status.to_json observed with
    | `Assoc fields ->
      check bool "the document names the opening" true
@@ -361,9 +358,6 @@ let a_workspace_that_asks_for_accounts_is_an_account_installation () =
     (String.starts_with ~prefix:boot_sentence
        (message Onboarding_status.Unknown_account_mode observed));
   check int "no command is issued for it" asked (List.length (calls ()));
-  check bool "the inspection of a server answers the same" true
-    (Onboarding_status.opening (Onboarding_status.inspect_loaded ~base_path:(Some base))
-     = Onboarding_status.Refused_by_boot);
   (match Onboarding_status.to_json observed with
    | `Assoc fields ->
      check bool "the document names the opening" true
@@ -390,7 +384,7 @@ let sandbox_check_of observed =
 let doctor_sandbox ~keeper_toml responses = with_workspace @@ fun base ->
   imp_workspace base keeper_toml;
   let run, calls = fixture_runner responses in
-  let observed = Onboarding_status.inspect ~sandbox:(Onboarding_status.Probe_with run) ~base_path:(Some base) in
+  let observed = Onboarding_status.inspect ~run ~base_path:(Some base) in
   sandbox_check_of observed, calls ()
 
 (* What the probe itself answers for Apple Container on the same fixture. *)
@@ -525,7 +519,7 @@ let a_declaration_that_names_no_backend_is_read_as_boot_reads_it () = with_works
   let healthy = macos26_arm64_host
     @ [ apple_inventory, Ok "[]"; rosetta_installed; apple_settings ~rosetta:true ~kernel:true ] in
   let run, calls = fixture_runner healthy in
-  let observed = Onboarding_status.inspect ~sandbox:(Onboarding_status.Probe_with run) ~base_path:(Some base) in
+  let observed = Onboarding_status.inspect ~run ~base_path:(Some base) in
   let sandbox = sandbox_check_of observed in
   check bool "the Keeper declaration itself loads" true
     (condition Onboarding_status.Keeper_declaration observed = Onboarding_status.Satisfied);
@@ -552,7 +546,7 @@ let a_declaration_that_names_no_backend_is_read_as_boot_reads_it () = with_works
 let a_named_backend_is_not_replaced_by_the_host_default () = with_workspace @@ fun base ->
   imp_workspace base (microvm_imp "nerdctl_kata");
   let run, calls = fixture_runner macos26_arm64_host in
-  let observed = Onboarding_status.inspect ~sandbox:(Onboarding_status.Probe_with run) ~base_path:(Some base) in
+  let observed = Onboarding_status.inspect ~run ~base_path:(Some base) in
   check bool "nerdctl_kata is read from the file" true
     (sandbox_check_of observed
      = Onboarding_status.sandbox_check_of_entry
@@ -577,10 +571,8 @@ let setup_reads_imp_from_the_active_config () = with_workspace @@ fun base ->
     ~finally:(fun () ->
       Unix.putenv "MASC_CONFIG_DIR" (Option.value previous ~default:""))
     (fun () ->
-      let inspect () =
-        Onboarding_status.inspect
-          ~sandbox:Onboarding_status.Not_probed ~base_path:(Some base)
-      in
+      let run, _ = fixture_runner healthy_docker in
+      let inspect () = Onboarding_status.inspect ~run ~base_path:(Some base) in
       let observed = inspect () in
       check bool "setup observes the declaration" true
         (condition Onboarding_status.Keeper_declaration observed = Onboarding_status.Satisfied);
@@ -590,41 +582,25 @@ let setup_reads_imp_from_the_active_config () = with_workspace @@ fun base ->
       check bool "the default copy is optional with an active declaration" true
         (condition Onboarding_status.Keeper_declaration (inspect ()) = Onboarding_status.Satisfied))
 
+(* The declaration is a file and is read before any command: a backend it
+   cannot name is setup, and nothing is probed for it. *)
+let an_invalid_declaration_is_setup_and_probes_nothing () = with_workspace @@ fun base ->
+  imp_workspace base "[keeper]\nsandbox_profile = \"microvm\"\nmicrovm_backend = \"no_such_backend\"\n";
+  let run, calls = fixture_runner linux_host in
+  let observed = sandbox_check_of (Onboarding_status.inspect ~run ~base_path:(Some base)) in
+  check bool "an invalid declaration is not called unverified" true
+    (observed.condition = Onboarding_status.Needs_setup);
+  check int "nothing is probed for it" 0 (List.length (calls ()))
+
 (* A selected remote SSH backend cannot be observed from here: the probe says
    Needs_configuration whatever the declaration holds. The doctor reaches the
    probe only after the declaration named an endpoint, so it does not tell the
    operator to choose one again. *)
-(* A server answering requests reads no backend state: its inspection is
-   [Not_probed], so a stopped service stays unverified there while the CLI
-   probe reads the same declaration as needing setup. *)
-let a_server_inspection_does_not_probe_the_backend () = with_workspace @@ fun base ->
-  imp_workspace base (microvm_imp "apple_container");
-  let stopped = macos26_arm64_host @ [ apple_inventory, Error Readiness.Command_failed ] in
-  let run, _ = fixture_runner stopped in
-  let probed = sandbox_check_of
-      (Onboarding_status.inspect ~sandbox:(Onboarding_status.Probe_with run) ~base_path:(Some base)) in
-  let served = sandbox_check_of
-      (Onboarding_status.inspect_loaded ~base_path:(Some base)) in
-  check bool "the CLI probe reads a stopped service as needing setup" true
-    (probed.condition = Onboarding_status.Needs_setup);
-  check bool "the server answer is unverified, not setup" true
-    (served.condition = Onboarding_status.Needs_verification);
-  check bool "its actions are the unverified ones" true
-    (served.actions = [Onboarding_status.Configure_sandbox; Onboarding_status.Start_imp])
-
-(* [Not_probed] still reads the declaration, which is a file and no command. *)
-let an_unreadable_declaration_is_setup_even_when_not_probed () = with_workspace @@ fun base ->
-  imp_workspace base "[keeper]\nsandbox_profile = \"microvm\"\nmicrovm_backend = \"no_such_backend\"\n";
-  let served = sandbox_check_of
-      (Onboarding_status.inspect ~sandbox:Onboarding_status.Not_probed ~base_path:(Some base)) in
-  check bool "an invalid declaration is not called unverified" true
-    (served.condition = Onboarding_status.Needs_setup)
-
 let a_declared_remote_ssh_backend_is_unverified_not_unconfigured () = with_workspace @@ fun base ->
   imp_workspace base
     "[keeper]\nactivation_mode = \"manual\"\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = \"builder\"\nnetwork_mode = \"inherit\"\ninstructions = \"Respond to the operator.\"\n";
   let run, _ = fixture_runner linux_host in
-  let observed = Onboarding_status.inspect ~sandbox:(Onboarding_status.Probe_with run) ~base_path:(Some base) in
+  let observed = Onboarding_status.inspect ~run ~base_path:(Some base) in
   match Readiness.declaration ~base_path:base with
   | Ok (Some { Readiness.backend = Readiness.Remote_ssh; _ }) ->
     let sandbox = sandbox_check_of observed in
@@ -670,7 +646,5 @@ let () = run "Onboarding observations"
                        setup_reads_imp_from_the_active_config;
                      test_case "a declared remote SSH backend is unverified, not unconfigured" `Quick
                        a_declared_remote_ssh_backend_is_unverified_not_unconfigured;
-                     test_case "a server inspection does not probe the backend" `Quick
-                       a_server_inspection_does_not_probe_the_backend;
-                     test_case "an unreadable declaration is setup even when not probed" `Quick
-                       an_unreadable_declaration_is_setup_even_when_not_probed]]
+                     test_case "an invalid declaration is setup and probes nothing" `Quick
+                       an_invalid_declaration_is_setup_and_probes_nothing]]

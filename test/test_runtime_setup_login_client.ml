@@ -213,11 +213,11 @@ let antigravity_reauthentication_starts_without_a_login () = fixture (fun root e
   let (_ : Runtime_account_access.host_account) =
     Masc_test_deps.host_account Runtime_account_access.Antigravity in
   let contents = Masc_test_deps.antigravity_oauth_fixture "selected-account" in
-  let reference, _ = Accounts.create ~workspace:root ~integration_id:"antigravity" ~cli_path:"agy"
+  let reference = Accounts.create ~workspace:root ~integration_id:"antigravity" ~cli_path:"agy"
     ~import:(fun ~base_path ->
       let credential_file = Filename.concat base_path "selected-oauth" in
       Auth.save_private_text_file credential_file contents;
-      Ok { Accounts.credential_file; timeout_s = 123.; catalog = `Null })
+      Ok { Accounts.credential_file; timeout_s = 123. })
     |> account_ok in
   let existing = Accounts.resolve ~workspace:root ~integration_id:"antigravity" ~cli_path:"agy" reference
     |> account_ok in

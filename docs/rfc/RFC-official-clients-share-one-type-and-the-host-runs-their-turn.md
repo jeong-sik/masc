@@ -93,7 +93,6 @@ host 의 모듈 주석은 어댑터가 도구 기록을 wire 로 옮기기만 �
 - 공식 클라이언트를 더 큰 합이나 부분 집합으로 다시 적은 type 이 여덟이다. `Runtime_execution.t`, `Runtime_schema.api_format`, `Runtime_setup_spec.choice`, `Sandbox_prerequisites.dependency`, `Keeper_exact_walk_failure.native_family`, `Fusion_official_client.failure`, `Model_catalog.suggested_client`, `bin/masc_cli_model_catalog.ml` 의 `wizard_model_client` 다.
 - 서로 옮기는 함수를 손으로 쓴다. `Server_runtime_setup_actions` 와 `bin/main_eio.ml` 이 `Runtime_setup_login_client` 의 값을 `Runtime_official_cli_install.client` 로 옮기는 `match` 를 따로 둔다.
 - protocol 글자(`"claude-code"` 등)는 `lib`·`bin` 의 OCaml 파일 열세 곳에 따로 있다(§3 S2 의 `rg`).
-- `Server_runtime_setup_actions.import_account` 는 JSON 글자 `"antigravity-cli"` 를 비교해 흐름을 정한다.
 
 ### 1.5 Fusion
 
@@ -146,7 +145,7 @@ host 의 모듈 주석은 어댑터가 도구 기록을 wire 로 옮기기만 �
 | # | 묶음 | 확인 |
 |---|---|---|
 | S1 | `Official_client.t` 와 codec. §1.4 의 열거 다섯을 지운다 | `rg -n '^type (official_client_kind\|client_kind)\b' lib` 가 비었다. §1.4 의 `client` 네 모듈에 `type client` 가 없다. codec 은 `Official_client.all` 전부에서 왕복한다. CI type-check |
-| S2 | protocol 글자를 쓰는 곳이 codec 을 읽는다. `Server_runtime_setup_actions.import_account` 의 글자 비교를 지운다 | `rg -l '"codex-app-server"\|"claude-code"\|"antigravity-cli"' lib bin --type ocaml` 에 codec 파일과 `antigravity-cli` 폴더 이름을 쓰는 파일(`runtime_antigravity_home.ml`, `runtime_antigravity_policy.ml`, `runtime_acp_client.ml`)만 남는다 |
+| S2 | protocol 글자를 쓰는 곳이 codec 을 읽는다 | `rg -l '"codex-app-server"\|"claude-code"\|"antigravity-cli"' lib bin --type ocaml` 에 codec 파일과 `antigravity-cli` 폴더 이름을 쓰는 파일(`runtime_antigravity_home.ml`, `runtime_antigravity_policy.ml`, `runtime_acp_client.ml`)만 남는다 |
 | S4a | session claim 을 host 함수 하나로 옮긴다. 결과는 typed `claimed_session` 이다 | `rg -n 'load_reconciled_for_runtime\|plan_claim' lib/keeper/keeper_{codex,claude_code,antigravity,acp}_runtime.ml` 이 비었다. 가짜 클라이언트로 continuation 불일치가 dispatch 전에 거절되는지 본다 |
 | S4b | Start·Resume prompt 와 context 종류를 host 로 옮긴다 | 어댑터에 `start_prompt`·`resume_prompt`·`framed_prompt_for_turn`·`reconcile_context` 호출이 없다. 보낸 prompt 를 가짜 클라이언트가 받은 그대로 비교한다 |
 | S4c | 끝맺음(settle, recovery, release, host stop)을 host 로 옮긴다 | 어댑터에 `Session_store.settle` 계열 호출이 없다. 실패 종류마다 저장한 session 상태를 본다 |

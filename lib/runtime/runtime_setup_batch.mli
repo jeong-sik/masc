@@ -76,13 +76,10 @@ val observe_inventory : base_path:string -> (revision * Runtime.config_observati
 (** One file observation supplies both the private runtime text and its
     setup revision, so a menu cannot join stale rows to a newer revision. *)
 (** Must run inside an Eio scope, like the server and native setup CLI. *)
-val configure : ?pending_credentials:Runtime_setup_credentials.pending list -> ?default_lane_id:string -> binary:string -> base_path:string -> expected_revision:revision ->
+val configure : binary:string -> base_path:string -> expected_revision:revision ->
   specs:Runtime_setup_spec.t list -> runtime_ids:string list ->
   default_runtime_id:string -> verify:bool -> unit -> (receipt,error) result
-(** The selected concrete default is placed first. [default_lane_id] preserves
-    the current declared default lane, replacing only its ordered candidates;
-    unrelated lanes and Keeper assignments remain unchanged. The receipt names
-    that lane as [runtime_id], with concrete candidates in [runtime_ids].
+(** The selected concrete default is placed first.
     Specs resolve against enabled configured providers before rendering. Callers
     naming the same provider must select the same connection and account;
     conflicting credential references are refused before staging or inference.
@@ -99,9 +96,8 @@ val configure : ?pending_credentials:Runtime_setup_credentials.pending list -> ?
     runtime commit path. Before-rename failure preserves the prior file and
     registry. After-rename durability uncertainty keeps the visible file and
     published registry and is carried by [commit] in the receipt. A save is not
-    owner activation or sandbox readiness. Pending credentials are retained
-    after visible publication in the same cancellation-protected phase. *)
-val configure_text : ?default_lane_id:string -> binary:string -> original_text:string ->
+    owner activation or sandbox readiness. *)
+val configure_text : binary:string -> original_text:string ->
   expected_revision:revision -> specs:Runtime_setup_spec.t list -> runtime_ids:string list ->
   default_runtime_id:string -> verify:bool ->
   commit:(string -> (Runtime.Config_commit_wire.t,error) result) ->
@@ -112,8 +108,7 @@ val configure_text : ?default_lane_id:string -> binary:string -> original_text:s
     {!observe} computes it; it is staged and verified here like {!configure};
     and [commit] publishes the validated text and answers what it stored. No
     local lock is held, so [commit] must refuse a text that moved since
-    [original_text] with [Changed_configuration]. Takes no pending
-    credentials: only the server's own setup route passes those. *)
+    [original_text] with [Changed_configuration]. *)
 
 val commit_of_answer : string -> (Runtime.Config_commit_wire.t, string) result
 (** The commit in the running server's answer to a runtime.toml text save: the
@@ -129,7 +124,6 @@ module For_testing : sig
   val configure :
     ?release_failure:File_lock_eio.durable_lock_error ->
     replace_file:(string -> int -> string -> (unit,Fs_compat.atomic_replace_failure) result) ->
-    ?pending_credentials:Runtime_setup_credentials.pending list -> ?default_lane_id:string ->
     binary:string -> base_path:string -> expected_revision:revision ->
     specs:Runtime_setup_spec.t list -> runtime_ids:string list ->
     default_runtime_id:string -> verify:bool -> unit -> (receipt,error) result

@@ -6,7 +6,7 @@ type error = Invalid_reference | Private_storage_unavailable | Import_failed | S
 val error_message : error -> string
 val reference_to_string : reference -> string
 val reference_of_string : string -> (reference,error) result
-type imported = { credential_file:string; timeout_s:float; catalog:Yojson.Safe.t }
+type imported = { credential_file:string; timeout_s:float }
 type binding = private
   | Antigravity_account of { credential_file:string; timeout_s:float }
   | Native_home of { account_home:string }
@@ -19,7 +19,7 @@ val register_home : workspace:string -> integration_id:string -> cli_path:string
     tab or a lost-response retry. Browser input cannot supply the account path. *)
 val create : workspace:string -> integration_id:string -> cli_path:string ->
   import:(base_path:string -> (imported,error) result) ->
-  (reference * Yojson.Safe.t,error) result
+  (reference,error) result
 (** Runs inside Eio. [import] is a trusted native callback and receives a fresh
     private user-global directory. Imported credentials must stay inside it.
     Successful account import persists across owner restart; model save and

@@ -8,7 +8,7 @@ let error_message = function
 open Result.Syntax
 let reference_to_string (Reference value) = value
 let reference_of_string value = if Auth.is_generated_token_shape value then Ok (Reference value) else Error Invalid_reference
-type imported = { credential_file:string; timeout_s:float; catalog:Yojson.Safe.t }
+type imported = { credential_file:string; timeout_s:float }
 type binding =
   | Antigravity_account of { credential_file:string; timeout_s:float }
   | Native_home of { account_home:string }
@@ -73,7 +73,7 @@ let create ~workspace ~integration_id ~cli_path ~import = filesystem (fun () ->
       "credential_file",`String credential_file;"timeout_s",`Float imported.timeout_s] in
     Auth.save_private_text_file (manifest directory_path) (Yojson.Safe.to_string data);
     retained:=true;
-    Ok (reference,imported.catalog)))
+    Ok reference))
 let validate_native_home account_home =
   let* account_home = Runtime_account_home.of_string account_home
     |> Result.map_error (fun _ -> Invalid_reference) in

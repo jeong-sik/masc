@@ -303,6 +303,6 @@ let publish ~workspace ~integration_id ~cli_path t = match t.login with
           |> Result.map_error (fun _ -> Runtime_setup_accounts.Import_failed) in
         match credential with
         | Runtime_schema.File credential_file ->
-          Ok {Runtime_setup_accounts.credential_file; timeout_s; catalog=`Null}
+          Ok {Runtime_setup_accounts.credential_file; timeout_s}
         | Runtime_schema.Env _ | Runtime_schema.Inline _ -> Error Runtime_setup_accounts.Import_failed)
-    |> Result.map fst |> Result.map_error Runtime_setup_accounts.error_message
+    |> Result.map_error Runtime_setup_accounts.error_message

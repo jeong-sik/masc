@@ -71,35 +71,21 @@ type t =
   ; selected_model : string option
   }
 
-(** Whether an inspection reads the declared sandbox backend's state. A server
-    answering requests chooses [Not_probed]: probing spawns commands, and a
-    stopped daemon would then hold every answer for its timeout. *)
-type sandbox_observation =
-  | Probe_with of Sandbox_readiness.runner
-  (** Probe with this runner: the host's {!Sandbox_readiness.system_runner} in
-      the CLI, a fixture in tests. *)
-  | Not_probed
-  (** Issue no command. A declared backend is [Needs_verification]. *)
-
 (** [keeper_persistence] is Satisfied when the workspace holds Keeper
     metadata, whichever Keepers they are, and every file passes the check the
     server's boot reconcile applies. No metadata is Needs_setup; any file that
     fails it is Invalid, because the server refuses to boot on it. Persistence
     does not establish model, sandbox or running health.
 
-    With [Probe_with] the declared sandbox backend is probed through that
-    runner. The probe issues read-only commands only (host detection, then the
+    The declared sandbox backend is probed through [run]: the host's
+    {!Sandbox_readiness.system_runner} in the CLI, a fixture in tests. The
+    probe issues read-only commands only (host detection, then the
     backend's inventory and, for Apple Container, Rosetta and kernel settings),
     at most seven per inspection. A workspace with no readable imp declaration
     issues none, and neither does one that asks for accounts
     ([Multi_account_request]) or holds an account mode the boot does not know
     ([Unknown_account_mode]). *)
-val inspect : sandbox:sandbox_observation -> base_path:string option -> t
-
-(** {!inspect} for a running server. It never probes the sandbox
-    ([Not_probed]): the server answers requests, and [masc doctor] is where
-    the backend's state is read. *)
-val inspect_loaded : base_path:string option -> t
+val inspect : run:Sandbox_readiness.runner -> base_path:string option -> t
 
 (** How the doctor reports one probed sandbox backend. [Service_ready] is
     [Needs_verification]: the service answered and no guest was booted.

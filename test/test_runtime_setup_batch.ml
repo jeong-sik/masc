@@ -264,57 +264,6 @@ wizard-default = true
      "dotted binding", "", "[operator_account]\n# retain this binding's operator settings\nold.max-context = 8192\n", Some "old", Some 8192;
      "implicit model set", "model-set = \"single\"\n", "# retain this binding's operator settings\n[model_sets.single]\nmodels = [\"old\"]\n", Some "old", None]
 
-let test_named_default_lane () = fixture (fun base runtime binary spec original ->
-  let first = (Runtime_setup_spec.render (spec "old-model")).runtime_id in
-  let second = Runtime_setup_spec.render ~include_provider:false ~wizard_default:false (spec "old-fallback") in
-  let added = spec "new-account-model" in
-  let added_id = (Runtime_setup_spec.render added).runtime_id in
-  let lane_id = "conversation.priority" in
-  let table lane candidates content = Toml_line_editor.edit_table_multiline_array content
-    ~path:("runtime.lanes." ^ Toml_line_editor.render_key lane) ~key:"candidates" ~values:candidates
-    |> Result.get_ok in
-  let configured = Toml_line_editor.edit_table_scalar (original ^ second.runtime_toml)
-    ~path:"runtime" ~key:"default" ~value:(Some lane_id)
-    |> Result.get_ok
-    |> table lane_id [second.runtime_id; first]
-    |> table "other-lane" [first] in
-  let configured = Toml_line_editor.edit_table_scalar configured
-    ~path:"runtime.assignments" ~key:"imp" ~value:(Some "other-lane") |> Result.get_ok in
-  (* A cli slot's binding declares its seats, or the file does not load. *)
-  let configured = Toml_line_editor.edit_table_int configured
-    ~path:first ~key:"max-concurrent" ~value:2 |> Result.get_ok in
-  let configured = Toml_line_editor.edit_table_multiline_array configured
-    ~path:"runtime.exact_output_lanes.hitl_auto_judge" ~key:"cli_slots" ~values:[first]
-    |> Result.get_ok in
-  save runtime configured;
-  let parsed () = match Runtime_toml.parse_file runtime with
-    | Ok config -> config | Error _ -> Alcotest.fail "named route fixture must parse" in
-  let before = parsed () in
-  let selected = [second.runtime_id; first; added_id] in
-  let revision = get (Batch.observe ~base_path:base) in
-  fake base binary "assert len(a)==4, 'named route must not reset setup lanes or imp'";
-  let receipt = Batch.configure ~default_lane_id:lane_id ~binary ~base_path:base
-    ~expected_revision:revision ~specs:[added] ~runtime_ids:selected
-    ~default_runtime_id:second.runtime_id ~verify:true () |> get in
-  Alcotest.check Alcotest.string "receipt retains named default" lane_id receipt.runtime_id;
-  Alcotest.check (Alcotest.list Alcotest.string) "receipt reports concrete candidate order" selected receipt.runtime_ids;
-  let after = parsed () in
-  Alcotest.check (Alcotest.option Alcotest.string) "default route is not flattened" (Some lane_id) after.default_runtime_id;
-  let candidates id = List.find (fun (lane:Runtime_schema.lane_decl) -> lane.id=id) after.lane_decls in
-  Alcotest.check (Alcotest.list Alcotest.string) "existing candidates keep order before appended account"
-    selected (candidates lane_id).candidate_ids;
-  Alcotest.check (Alcotest.list Alcotest.string) "unrelated lane untouched" [first] (candidates "other-lane").candidate_ids;
-  Alcotest.check Alcotest.bool "all keeper assignments retained" true (before.keeper_assignments=after.keeper_assignments);
-  Alcotest.check Alcotest.bool "exact-output lanes retained" true (before.exact_output_lane_decls=after.exact_output_lane_decls);
-  let probes = text (Filename.concat base "verified.jsonl") |> String.split_on_char '\n'
-    |> List.filter (fun line -> line<>"") |> List.map (fun line -> Yojson.Safe.from_string line |> Yojson.Safe.Util.to_string) in
-  Alcotest.check (Alcotest.list Alcotest.string) "verification probes only the added candidate, never route ID or an existing one" [added_id] probes;
-  let saved = text runtime in
-  let revision = get (Batch.observe ~base_path:base) in
-  Alcotest.check Alcotest.bool "preserve cannot silently switch to an unrelated lane" true
-    (Batch.configure ~default_lane_id:"other-lane" ~binary ~base_path:base ~expected_revision:revision
-      ~specs:[] ~runtime_ids:selected ~default_runtime_id:second.runtime_id ~verify:false () = Error Batch.Invalid_selection);
-  Alcotest.check Alcotest.string "refused lane switch leaves bytes unchanged" saved (text runtime))
 (* Verification calls what the save adds, plus the runtime that becomes the
    first call. A runtime already bound stays unprobed when the chain merely
    contains it, so one exhausted old account cannot block adding another. *)
@@ -546,34 +495,6 @@ let test_final_validation_refusal () = fixture (fun base runtime binary spec ori
     (match apply base binary [added] [id] revision false with
      | Error (Batch.Commit_refused _) -> true | Ok _ | Error _ -> false);
   Alcotest.check Alcotest.string "refusal retains original bytes" original (text runtime))
-let test_credential_commit_join () = fixture (fun base _runtime binary _spec _original ->
-  Eio.Switch.run (fun sw ->
-    let previous = Sys.getenv_opt "XDG_CONFIG_HOME" in
-    Unix.putenv "XDG_CONFIG_HOME" base;
-    Eio.Switch.on_release sw (fun () -> Unix.putenv "XDG_CONFIG_HOME" (Option.value previous ~default:""));
-    let pending = match Runtime_setup_credentials.save ~secret:"fixture-private-api-key" () with
-      | Ok pending -> pending | Error e -> Alcotest.fail (Runtime_setup_credentials.error_message e) in
-    Eio.Switch.on_release sw (fun () -> Runtime_setup_credentials.remove_uncommitted pending);
-    let path = Runtime_setup_credentials.reference_path pending in
-    let spec = match Runtime_setup_spec.of_json (`Assoc [
-      "choice",`String "openai_compatible";"model",`String "selected-model";
-      "max_context",`Int 1024;"tools",`Bool true;"streaming",`Bool true;
-      "endpoint",`String "https://fixture.invalid/v1";"credential_file",`String path]) with
-      | Ok spec -> spec | Error e -> Alcotest.fail (Runtime_setup_spec.error_message e) in
-    let id = (Runtime_setup_spec.render spec).runtime_id in
-    let revision=get (Batch.observe ~base_path:base) in
-    fake base binary "pass";
-    ignore (get (Batch.configure ~pending_credentials:[pending] ~binary ~base_path:base
-      ~expected_revision:revision ~specs:[spec] ~runtime_ids:[id] ~default_runtime_id:id ~verify:false ()));
-    Runtime_setup_credentials.remove_uncommitted pending;
-    Alcotest.check Alcotest.bool "committed key survives caller cleanup" true (Sys.file_exists path);
-    let rejected = match Runtime_setup_credentials.save ~secret:"unused-fixture-key" () with
-      | Ok pending -> pending | Error e -> Alcotest.fail (Runtime_setup_credentials.error_message e) in
-    let rejected_path=Runtime_setup_credentials.reference_path rejected in
-    ignore (Batch.configure ~pending_credentials:[rejected] ~binary ~base_path:base
-      ~expected_revision:revision ~specs:[] ~runtime_ids:[id] ~default_runtime_id:id ~verify:false ());
-    Runtime_setup_credentials.remove_uncommitted rejected;
-    Alcotest.check Alcotest.bool "stale transaction does not retain unused key" false (Sys.file_exists rejected_path)))
 (* 2026-09-15, a MacBook without this repository: the verification child died
    by SIGKILL before its first Claude turn. The summary read "(signal -7; ...)"
    followed by the child's log, and the setup screen dropped the whole sentence
@@ -698,7 +619,6 @@ let () = Alcotest.run "runtime setup batch" ["workspace",[
   Alcotest.test_case "a save through the running server publishes by its commit" `Quick test_configure_text_publishes_through_commit;
   Alcotest.test_case "the saved account is live in the registry without a restart" `Quick test_save_publishes_the_registry;
   Alcotest.test_case "account model variants survive save and inventory" `Quick test_account_model_variants;
-  Alcotest.test_case "preserve named default lane and candidate order" `Quick test_named_default_lane;
   Alcotest.test_case "runtime compare-and-swap" `Quick test_cas;
   Alcotest.test_case "native refusal publishes nothing" `Quick test_refusal;
   Alcotest.test_case "verification report is read back typed" `Quick test_verification_report;
@@ -707,5 +627,4 @@ let () = Alcotest.run "runtime setup batch" ["workspace",[
   Alcotest.test_case "atomic commit failure preserves visibility and durability" `Quick test_commit_failures;
   Alcotest.test_case "observed lock release warning reaches safe setup receipt" `Quick test_lock_release_warning_reaches_receipt;
   Alcotest.test_case "the server's save answer is read with its commit codec" `Quick test_commit_of_answer;
-  Alcotest.test_case "final validation remains a typed refusal" `Quick test_final_validation_refusal;
-  Alcotest.test_case "credential lifetime joins commit" `Quick test_credential_commit_join]]
+  Alcotest.test_case "final validation remains a typed refusal" `Quick test_final_validation_refusal]]

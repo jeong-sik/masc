@@ -634,7 +634,7 @@ Keeper 쪽 task_id 없는 claim 을 없앨지는 D2 로 둔다. 이 RFC 의 스�
 | | 좋은 점 | 대가 |
 |---|---|---|
 | D2 를 하지 않음 (이 RFC 기본) | claim 동작이 바뀌지 않는다. 외부 에이전트와 Keeper 가 같은 규칙을 쓴다 | Keeper 가 읽는 첫 행과 task_id 없는 claim 이 잡는 행이 다르다. 문장 하나로 알릴 뿐이다 |
-| D2 를 함 (Keeper 의 `keeper_task_claim` 에 task_id 필수) | Keeper 는 늘 자기가 읽은 행을 골라 잡는다. [사실] 48시간 동안 스스로 다음 일을 집은 `task_claim_next` 는 2번이었고 둘 다 몇 분 안에 반납됐다. task-593 은 이 경로로 여러 Keeper 사이를 돌았다 | 도구 스키마와 `config/prompts/keeper.md:43`, `work-intake` 합성 문구를 같이 바꾼다. 오래된 todo 를 순서대로 치우는 경로가 Keeper 쪽에서 사라진다 |
+| D2 를 함 (Keeper 의 `keeper_task_claim` 에 task_id 필수) | Keeper 는 늘 자기가 읽은 행을 골라 잡는다. [사실] 48시간 동안 스스로 다음 일을 집은 `task_claim_next` 는 2번이었고 둘 다 몇 분 안에 반납됐다. task-593 은 이 경로로 여러 Keeper 사이를 돌았다 | 도구 스키마와 `config/prompts/keeper.md` 의 `keeper_task_claim` 문장을 같이 바꾼다. 오래된 todo 를 순서대로 치우는 경로가 Keeper 쪽에서 사라진다 |
 
 ### 6.4 Goal 은 모두에게
 

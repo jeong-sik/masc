@@ -541,7 +541,8 @@ let test_sandbox_disk_is_read_at_answer () =
     in
     ignore (Sandbox_api.get_fleet_json ~sw ~clock ~base_path () : _ result);
     let rec measured attempts =
-      if attempts = 0 then Alcotest.fail "the first sandbox probe did not finish"
+      if attempts = 0 then
+        Alcotest.fail "no answer carried host_storage.health_status within 10 seconds"
       else
         match health_status () with
         | Some (`String _ as status) -> status

@@ -325,25 +325,34 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     expect(reconnectListeners.size).toBe(0)
   })
 
-  /** Holds failed-read retries instead of starting them, and notes which were cancelled. */
+  /**
+   * Holds failed-read retries and read deadlines instead of starting them,
+   * and notes which were cancelled.
+   */
   function holdRetries() {
     const realSetTimeout = globalThis.setTimeout
     const realClearTimeout = globalThis.clearTimeout
-    const owed: Array<{ id: number, run: () => void, ms: number, cancelled: boolean }> = []
+    type Held = { id: number, run: () => void, ms: number, cancelled: boolean }
+    const owed: Held[] = []
+    const deadlines: Held[] = []
+    let nextId = 1_000_000
+    const hold = (into: Held[], run: () => void, ms: number) => {
+      const id = nextId
+      nextId += 1
+      into.push({ id, run, ms, cancelled: false })
+      return id as unknown as ReturnType<typeof setTimeout>
+    }
     const timeouts = vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) => {
-      if (ms !== undefined && ms >= RETRY_DELAY_BASE_MS) {
-        const id = 1_000_000 + owed.length
-        owed.push({ id, run, ms, cancelled: false })
-        return id as unknown as ReturnType<typeof setTimeout>
-      }
+      if (ms !== undefined && ms >= RETRY_DELAY_BASE_MS) return hold(owed, run, ms)
+      if (ms === DEFAULT_GET_TIMEOUT_MS) return hold(deadlines, run, ms)
       return realSetTimeout(run, ms)
     }) as typeof setTimeout)
     const clears = vi.spyOn(globalThis, 'clearTimeout').mockImplementation(((id?: ReturnType<typeof setTimeout>) => {
-      const entry = owed.find(o => (o.id as unknown) === id)
+      const entry = [...owed, ...deadlines].find(o => (o.id as unknown) === id)
       if (entry) entry.cancelled = true
       else realClearTimeout(id)
     }) as typeof clearTimeout)
-    return { owed, restore: () => { timeouts.mockRestore(); clears.mockRestore() } }
+    return { owed, deadlines, restore: () => { timeouts.mockRestore(); clears.mockRestore() } }
   }
 
   const diskShell = (capacity_percent: number) =>
@@ -408,6 +417,33 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
       await waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(2))
       await new Promise(resolve => setTimeout(resolve, 0))
       expect(owed).toHaveLength(0)
+    } finally {
+      stop()
+      restore()
+    }
+  })
+
+  it('retries a read that passes its deadline', async () => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(diskShell(40))
+      .mockImplementationOnce(() => new Promise<Response>(() => {}))
+      .mockResolvedValueOnce(diskShell(95))
+    const { owed, deadlines, restore } = holdRetries()
+    const stop = installHostDiskObservation(fetchImpl)
+    const open = () => deadlines.filter(d => !d.cancelled)
+    try {
+      await waitFor(() => expect(diskPressureSummary.value.label).toBe('디스크 40%'))
+      announce()
+      await waitFor(() => expect(open()).toHaveLength(1))
+      expect(owed).toHaveLength(0)
+
+      open()[0]!.run()
+      await waitFor(() => expect(owed).toHaveLength(1))
+      owed[0]!.run()
+      await waitFor(() => expect(diskPressureSummary.value.level).toBe('critical'))
+      expect(fetchImpl).toHaveBeenCalledTimes(3)
     } finally {
       stop()
       restore()

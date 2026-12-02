@@ -62,9 +62,9 @@ val get_fleet_json :
     scheduled probe. A caller without a scheduler can read local declarations
     synchronously. With a scheduler the read triggers a
     single-flight background refresh when [sw] and [clock] are provided.
-    [data.host_storage] is added to every answer from the disk observation's
-    own cache, the one [host_disk] is announced from; it is not kept with the
-    probe. *)
+    [data.host_storage] is added to every answer that carries a snapshot,
+    from the disk observation's own cache, the one [host_disk] is announced
+    from; it is not kept with the probe. The pending answer has no disk. *)
 
 val get_keeper_json :
   ?sw:Eio.Switch.t ->

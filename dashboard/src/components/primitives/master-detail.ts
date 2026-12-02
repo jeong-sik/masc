@@ -16,7 +16,8 @@
  *   for as long as the screen keeps the item it was showing. What a screen
  *   selects in place of the linked item is not opened for it. The reader's
  *   first click or key in a pane ends the wait, and so does an address that
- *   stops naming an item: the pane shown then is not taken from them.
+ *   stops naming an item. The screen can opt to show the list at its base
+ *   address. Otherwise the reader keeps the pane they were using.
  *
  * The focus stays with the pane it was in: it moves to the pane shown when
  * its own is hidden, and to its own pane when the control that had it goes
@@ -47,6 +48,10 @@ export interface MasterDetailProps {
   readonly selectionKey?: string | number | null
   /** The item a link to this screen names, `null` for a link to the screen. */
   readonly linkedKey?: string | number | null
+  /** Show the list on narrow screens when the address stops naming an item. */
+  readonly showMasterOnUnlink?: boolean
+  readonly onReturnToList?: () => void
+  readonly onDetailVisibilityChange?: (visible: boolean) => void
   readonly masterLabel?: string
   readonly detailLabel?: string
   readonly className?: string
@@ -69,8 +74,8 @@ const OPENER_SELECTOR = '[role="listitem"], [data-opens-detail]'
 /** In the detail pane: a control that says it goes back to the list. */
 const CLOSER_SELECTOR = '[data-opens-master]'
 
-/** Whether a click passed through an element matching `selector` inside the pane that hears it. */
-function clickedIn(event: MouseEvent, selector: string): boolean {
+/** Whether an event passed through a matching element inside the pane that hears it. */
+function eventIn(event: Event, selector: string): boolean {
   for (const node of event.composedPath()) {
     if (node === event.currentTarget) return false
     if (node instanceof Element && node.matches(selector)) return true
@@ -141,9 +146,7 @@ export function MasterDetail(props: MasterDetailProps) {
     setLinkedBefore(linked)
     setAwaited(linked)
     if (linked === null) {
-      // It names no item any more: nothing is waited for, and the pane that
-      // is shown stays.
-      setAsked(shownPane)
+      setAsked(props.showMasterOnUnlink ? 'master' : shownPane)
     } else {
       // It names another item: that one is waited for as the item of a link
       // the screen opened on is. The pane asked for before is not asked for
@@ -167,6 +170,7 @@ export function MasterDetail(props: MasterDetailProps) {
   const take = (pane: Pane) => {
     setAsked(pane)
     setAwaited(null)
+    if (pane === 'master') props.onReturnToList?.()
   }
 
   useEffect(() => {
@@ -180,15 +184,23 @@ export function MasterDetail(props: MasterDetailProps) {
   // on the way: it is read up to the pane and no further. A click that picks
   // nothing ends the wait for a link and keeps the pane it showed: in a wide
   // container the list is used beside the detail of the linked item.
-  const onMasterClick = (event: MouseEvent) => {
-    if (!followsSelection) return
-    if (clickedIn(event, OPENER_SELECTOR)) take('detail')
-    else if (awaited !== null) take(shownPane)
+  const useMasterWhileLinked = () => {
+    if (!followsSelection || awaited === null) return
+    take(shownPane)
+    // A previous detail can still be shown while the linked row is loading.
+    if (shownPane === 'detail' && !awaitedIsThere) props.onReturnToList?.()
   }
 
-  // A key pressed in a pane is the reader using it, as a click in it is.
-  const onMasterKeyDown = () => {
-    if (followsSelection && awaited !== null) take(shownPane)
+  const onMasterClick = (event: MouseEvent) => {
+    if (!followsSelection) return
+    if (eventIn(event, OPENER_SELECTOR)) take('detail')
+    else useMasterWhileLinked()
+  }
+
+  const onMasterKeyDown = (event: KeyboardEvent) => {
+    // Let the row's native activation pick its target before releasing a link.
+    if ((event.key === 'Enter' || event.key === ' ') && eventIn(event, OPENER_SELECTOR)) return
+    useMasterWhileLinked()
   }
 
   const onDetailKeyDown = () => {
@@ -200,7 +212,7 @@ export function MasterDetail(props: MasterDetailProps) {
   // and the list is not shown for the render in between.
   const onDetailClick = (event: MouseEvent) => {
     if (!followsSelection) return
-    if (clickedIn(event, CLOSER_SELECTOR)) take('master')
+    if (eventIn(event, CLOSER_SELECTOR)) take('master')
     else if (awaited !== null) take('detail')
   }
 
@@ -258,11 +270,18 @@ export function MasterDetail(props: MasterDetailProps) {
     if (getComputedStyle(hidden).visibility === 'hidden') shown.focus({ preventScroll: true })
   }
 
+  const observePanes = () => {
+    followFocus(shownPane)
+    if (props.onDetailVisibilityChange && detailRef.current) {
+      props.onDetailVisibilityChange(getComputedStyle(detailRef.current).visibility !== 'hidden')
+    }
+  }
+
   // A pane gets hidden when the other one is shown in its place: in the render
   // that does it, before the browser takes the focus off a hidden element.
   useLayoutEffect(() => {
-    followFocus(shownPane)
-  }, [shownPane])
+    observePanes()
+  }, [shownPane, props.onDetailVisibilityChange])
 
   // A control that goes away while it has the focus, in a pane that stays
   // shown: a control of the detail that selects another item was drawn for the
@@ -287,10 +306,10 @@ export function MasterDetail(props: MasterDetailProps) {
   useEffect(() => {
     const container = containerRef.current
     if (!container || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => followFocus(shownPane))
+    const observer = new ResizeObserver(observePanes)
     observer.observe(container)
     return () => observer.disconnect()
-  }, [shownPane])
+  }, [shownPane, props.onDetailVisibilityChange])
 
   return html`
     <div class="md-container" ref=${containerRef}>

@@ -12,7 +12,7 @@
 import { html } from 'htm/preact'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   activeWorkspaceId,
   authSession,
@@ -34,7 +34,7 @@ import {
 import { useLateRead } from '../../core/late-read'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
-import { refreshPendingHitl } from '../../shell/shell-state'
+import { refreshPendingHitl, visibleInboxAsk } from '../../shell/shell-state'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
 import {
   decodeGateQueueStrict,
@@ -50,7 +50,7 @@ import { formatDuration, formatRelativeTime } from '../../lib/format-time'
 import type { ApprovalQueuePhase, GateJudgeLane } from '../../types/gate'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
-import { MasterDetail } from '../../components/primitives/master-detail'
+import { LinkedItemAbsent, MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { ApprovalInputPreview, readApprovalPayloads } from './approval-input-preview'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
@@ -423,9 +423,15 @@ export function InboxTab(props: WorkspaceViewProps) {
     audit: !multiAccount && isCurrent(gateObs, gate?.auditError),
   }
   const [requestedFilter, setFilter] = useState<InboxFilter>('all')
-  const filter = multiAccount && requestedFilter !== 'goal_confirmation' ? 'all' : requestedFilter
+  const linkedAskId = isSingleUser ? props.entityId : undefined
+  const linkedKey = linkedAskId ? `ask:${linkedAskId}` : null
+  const filter = linkedKey ? 'keeper_ask'
+    : multiAccount && requestedFilter !== 'goal_confirmation' ? 'all' : requestedFilter
   const filterCurrent = filter === 'all' ? availableSources.every((source) => current[source]) : current[filter]
-  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [listSelection, setSelectedKey] = useState<string | null>(null)
+  const selectedKey = linkedKey ?? listSelection
+  const [detailVisible, setDetailVisible] = useState(false)
+  const leaveLinkedAsk = () => { if (linkedKey) props.onNavigate('/work/inbox') }
 
   const [liveRevisionByKey, setLiveRevisionByKey] = useState<Record<string, string | number>>({})
   const liveRevisionRef = useRef(liveRevisionByKey)
@@ -569,18 +575,60 @@ export function InboxTab(props: WorkspaceViewProps) {
   }, [entries, filter])
 
   useEffect(() => {
-    if (filter !== 'audit') {
+    // The linked Ask supplies its own selection until the reader returns to the list.
+    if (linkedKey === null && filter !== 'audit') {
       setSelectedKey((prev) => {
         if (prev && filteredEntries.some((e) => e.key === prev)) return prev
         return filteredEntries[0]?.key ?? null
       })
     }
-  }, [filter, filteredEntries])
+  }, [filter, filteredEntries, linkedKey])
 
   const selectedEntry = useMemo(
     () => filteredEntries.find((e) => e.key === selectedKey) ?? null,
     [filteredEntries, selectedKey],
   )
+  const askOnScreen = detailVisible && selectedEntry?.kind === 'keeper_ask' ? selectedEntry.item.askId : null
+  useEffect(() => {
+    if (askOnScreen === null) return
+    const owner = { askId: askOnScreen, epoch }
+    visibleInboxAsk.value = owner
+    return () => { if (visibleInboxAsk.peek() === owner) visibleInboxAsk.value = null }
+  }, [askOnScreen, epoch])
+  const linkedAskAbsent = Boolean(linkedAskId && current.keeper_ask && !selectedEntry)
+  const askHeading = useRef<HTMLHeadingElement>(null)
+  const pendingFocus = useRef<{ askId: string; from: Element | null } | null>(null)
+
+  // Only a new address asks for focus. While its row is loading, the reader
+  // can keep using the rest of the dashboard without being pulled back.
+  useLayoutEffect(() => {
+    if (!linkedAskId) return
+    pendingFocus.current = { askId: linkedAskId, from: document.activeElement }
+    const cancel = () => { pendingFocus.current = null }
+    document.addEventListener('pointerdown', cancel, true)
+    document.addEventListener('keydown', cancel, true)
+    return () => {
+      cancel()
+      document.removeEventListener('pointerdown', cancel, true)
+      document.removeEventListener('keydown', cancel, true)
+    }
+  }, [linkedAskId, epoch])
+
+  useLayoutEffect(() => {
+    const request = pendingFocus.current
+    if (!request || request.askId !== linkedAskId) return
+    if (linkedAskAbsent) {
+      pendingFocus.current = null
+      return
+    }
+    const heading = askHeading.current
+    if (!heading || askOnScreen !== linkedAskId) return
+    pendingFocus.current = null
+    const active = document.activeElement
+    if (active === request.from || active === document.body || active === heading.closest('.md-detail')) {
+      heading.focus({ preventScroll: true })
+    }
+  }, [linkedAskId, askOnScreen, linkedAskAbsent, epoch])
   const isToolApprovalSelected = selectedEntry?.kind === 'tool_approval'
   const [countdownNowMs, setCountdownNowMs] = useState(() => Date.now())
   useEffect(() => {
@@ -945,7 +993,7 @@ export function InboxTab(props: WorkspaceViewProps) {
     <div class="wk-toolbar">
       <div class="wk-chips" role="group" aria-label="인박스 필터">
         ${chips.map((chip) => html`
-          <button key=${chip.id} type="button" class="wk-chip" aria-pressed=${filter === chip.id} onClick=${() => setFilter(chip.id)}>
+          <button key=${chip.id} type="button" class="wk-chip" aria-pressed=${filter === chip.id} onClick=${() => { leaveLinkedAsk(); setFilter(chip.id) }}>
             ${chip.label} <span class="wk-chip-count">${chip.ready ? chip.count : '—'}</span>
           </button>
         `)}
@@ -1054,7 +1102,13 @@ export function InboxTab(props: WorkspaceViewProps) {
               type="button"
               class="wk-row-btn"
               data-selected=${selectedKey === entry.key ? 'true' : 'false'}
-              onClick=${() => setSelectedKey(entry.key)}
+              onClick=${() => {
+                if (linkedKey && entry.kind === 'keeper_ask') {
+                  props.onNavigate(`/work/inbox/${encodeURIComponent(entry.item.askId)}`)
+                } else {
+                  setSelectedKey(entry.key)
+                }
+              }}
             >
               <div class="wk-row-top">
                 <span class="wk-row-title">${title}</span>
@@ -1126,7 +1180,7 @@ export function InboxTab(props: WorkspaceViewProps) {
             <div class="wk-section-head">
               <div class="wk-min-w-0">
                 <span class="wk-badge wk-badge--info">Keeper Ask</span>
-                <h2 class="wk-heading">${selectedEntry.item.askId}</h2>
+                <h2 ref=${askHeading} tabIndex=${-1} class="wk-heading">${selectedEntry.item.askId}</h2>
               </div>
               <${KeeperBadge} id=${selectedEntry.item.keeper} portrait=${true} />
             </div>
@@ -1395,9 +1449,13 @@ export function InboxTab(props: WorkspaceViewProps) {
         <${MasterDetail}
           splitId="work-inbox"
           master=${masterPane}
-          detail=${detailPane}
-          hasSelection=${selectedEntry !== null}
+          detail=${linkedAskAbsent ? html`<${LinkedItemAbsent} kind="Keeper 질문" id=${linkedAskId!} class="wk-notice wk-notice--warn wk-inset" />` : detailPane}
+          hasSelection=${selectedEntry !== null || linkedAskAbsent}
           selectionKey=${selectedKey}
+          linkedKey=${linkedKey}
+          showMasterOnUnlink=${true}
+          onReturnToList=${leaveLinkedAsk}
+          onDetailVisibilityChange=${setDetailVisible}
           masterLabel="HITL 대기열"
           detailLabel="HITL 승인 상세"
           emptyDetail=${html`<div class="wk-detail-pad">${decisionErrorNotice}<span class="dtable-absent">승인할 항목을 선택하세요. 모든 결정은 TargetLockedAction으로 보호됩니다.</span></div>`}

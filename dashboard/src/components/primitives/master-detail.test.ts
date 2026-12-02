@@ -17,6 +17,7 @@ interface ScreenProps {
   readonly initial?: string | null
   /** The item a link to the screen names. */
   readonly linked?: string | null
+  readonly showMasterOnUnlink?: boolean
   /** The detail is there only once it is loaded. */
   readonly loads?: boolean
   /** The screen does not say what is selected: its panes are two views. */
@@ -75,6 +76,7 @@ function Screen(props: ScreenProps) {
       hasSelection=${selected !== null && loaded}
       selectionKey=${props.twoViews === true ? undefined : selected}
       linkedKey=${props.linked}
+      showMasterOnUnlink=${props.showMasterOnUnlink}
       masterLabel="Rows"
       detailLabel="Row"
     />
@@ -354,6 +356,19 @@ describe('MasterDetail pane switch', () => {
     await mount({})
     expect(shownPane()).toBe('detail')
     expect(button('detail').textContent).toBe('Detail of b')
+  })
+
+  it('can restore the list pane on an unlinked address while keeping its selection', async () => {
+    await mount({ linked: 'b', showMasterOnUnlink: true })
+    expect(shownPane()).toBe('detail')
+    await click('related')
+
+    await mount({ showMasterOnUnlink: true })
+    expect(shownPane()).toBe('master')
+    expect(button('detail').textContent).toBe('Detail of a')
+
+    await click('row-a')
+    expect(shownPane()).toBe('detail')
   })
 
   it('goes back to the list from a linked item by the switch, and to the item again by its row', async () => {

@@ -985,6 +985,51 @@ describe('workspaces/work', () => {
     expect(retained?.value).toBe(terminal ? '' : 'Keep this answer')
   })
 
+  it('restores the selected Channel Gate approval when returning from a linked Inbox Ask', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/dashboard/gate')) {
+        return jsonResponse({
+          approval_queue: [
+            { id: 'gate-a', keeper_name: 'reviewer', tool_name: 'Approve release A', sequence: 1, waiting_s: 120 },
+            { id: 'gate-b', keeper_name: 'reviewer', tool_name: 'Approve release B', sequence: 2, waiting_s: 30 },
+          ],
+          recent_resolved: [],
+        })
+      }
+      if (url.startsWith('/api/v1/keepers/asks')) {
+        return jsonResponse({ asks: [{
+          ask_id: 'release-question', keeper: 'reviewer',
+          questions: [{ question_id: 'scope', prompt: 'Which release?', mode: 'single', choices: [] }],
+        }] })
+      }
+      if (url.startsWith('/api/v1/keepers/tool-approvals')) return jsonResponse({ pending: [] })
+      return jsonResponse({ goals: [] })
+    })
+    const openInbox = async (entityId?: string) => {
+      render(html`<${WorkWorkspace} subroute="inbox" entityId=${entityId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+      await flushUi()
+    }
+    const target = () => container.querySelector('.md-detail .tla')?.getAttribute('data-request-id')
+    await openInbox()
+    const gateFilter = [...container.querySelectorAll<HTMLButtonElement>('.wk-chip')]
+      .find((button) => button.textContent?.includes('Channel Gate'))!
+    gateFilter.click()
+    await flushUi()
+    expect(target()).toBe('gate-a')
+    const gateB = [...container.querySelectorAll<HTMLButtonElement>('.wk-row-btn')]
+      .find((button) => button.textContent?.includes('Approve release B'))!
+    gateB.click()
+    await flushUi()
+    expect(target()).toBe('gate-b')
+
+    await openInbox('release-question')
+    expect(target()).toBe('release-question')
+    await openInbox()
+    expect(gateFilter.getAttribute('aria-pressed')).toBe('true')
+    expect(target()).toBe('gate-b')
+  })
+
   it('Inbox shows ready sources during a slow Gate read and preserves audit availability independently', async () => {
     let finishGate!: (response: Response) => void
     let gateRead = new Promise<Response>((resolve) => {

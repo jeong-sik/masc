@@ -156,6 +156,22 @@ let require_compatible_workspace base_path =
       "Workspace state needs attention: %s. No workspace files were changed and no server was started. Choose an unused directory with masc setup --base-path NEW_WORKSPACE, or return without changes and review these files before retrying. Existing logs: %s"
       paths (Filename.concat (Common.masc_dir_from_base_path ~base_path) Common.logs_dirname))
 
+(* Setup prepares imp for the server of a single user: it initializes the
+   workspace, calls the model as the operator of the host, and starts a server
+   that it expects to name its workspace. Where the config asks for accounts
+   no boot runs that server, and where it holds an account mode the boot does
+   not know no boot runs any, so setup stops before the first of them. *)
+let require_single_user_workspace base_path =
+  match Authz_boot_mode_read.asked ~base_path with
+  | Ok Authz_boot_mode.Asks_single_user -> ()
+  | Ok Authz_boot_mode.Asks_multi_account ->
+    fail (Authz_boot_mode_read.account_installation_line ~base_path
+      ^ ". Setup prepares imp for the server of a single user, so it does not run here. \
+         No workspace files were changed and no server was started.")
+  | Error refusal ->
+    fail (Authz_boot_mode_read.refused_line ~base_path refusal
+      ^ ". No workspace files were changed and no server was started.")
+
 (* Waiting belongs to the PID already spawned. EINTR only interrupts the
    syscall: it must not rerun the command or turn a successful build into a
    setup failure. Both direct setup children and image-builder callbacks use
@@ -378,6 +394,7 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
       try
         if not (Unix.isatty Unix.stdin) && open_tui then
           fail "Interactive setup needs a terminal. Use --no-tui to prepare imp without opening the terminal UI.";
+        require_single_user_workspace base_path;
         require_compatible_workspace base_path;
         (match Authz_workspace_setup.prepare ~base_path
                  ~config_dir:(Env_config_core.masc_config_dir_opt ()) ~single_user:false with

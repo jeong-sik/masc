@@ -586,7 +586,7 @@ def run(args):
             env.update(HOME=str(home), MASC_BASE_PATH=str(base), MASC_KEEPER_AUTONOMOUS_ENABLED='true')
             fixture.checkpoint_env = env
             require_checkpoint_inspector(fixture)
-            command([binary, 'init', '--base-path', str(base)], env)
+            command([binary, 'init', '--single-user', '--base-path', str(base)], env)
             # A Keeper names a catalog image; this host's catalog makes the
             # image under test the build `base` starts from.
             store = 'docker' if args.backend == 'docker' else 'nerdctl_kata'

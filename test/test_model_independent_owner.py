@@ -42,7 +42,7 @@ class OwnerWithoutModel(unittest.TestCase):
                 base = Path(tmp)
                 env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': tmp,
                        'MASC_CONFIG_BOOTSTRAP': 'skip', 'MASC_KEEPER_AUTONOMOUS_ENABLED': 'false'}
-                subprocess.run([BINARY, 'init', '--base-path', tmp], env=env, check=True,
+                subprocess.run([BINARY, 'init', '--single-user', '--base-path', tmp], env=env, check=True,
                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
                 runtime = base/'.masc/config/runtime.toml'
                 seed_without_lanes = runtime_without_exact_output_lanes(runtime.read_text())
@@ -168,7 +168,7 @@ class OwnerWithoutModel(unittest.TestCase):
             base = Path(tmp)
             env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': tmp,
                    'MASC_CONFIG_BOOTSTRAP': 'skip', 'MASC_KEEPER_AUTONOMOUS_ENABLED': 'false'}
-            subprocess.run([BINARY, 'init', '--base-path', tmp], env=env, check=True,
+            subprocess.run([BINARY, 'init', '--single-user', '--base-path', tmp], env=env, check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
             runtime = base/'.masc/config/runtime.toml'
             runtime.write_text(runtime_without_exact_output_lanes(runtime.read_text()))

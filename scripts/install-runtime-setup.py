@@ -3398,6 +3398,11 @@ def show_imp_tools(binary, base):
               + '\n      ' + terminal_text(row.command), file=sys.stderr)
 
 
+def needs_initialization(state):
+    return any('initialize_workspace' in check.get('actions', [])
+               for check in state['checks'] if check['id'] == 'workspace')
+
+
 def journey(binary, base_path, port, timeout, resume=False):
     state = onboarding_status(binary, base_path)
     ended = journey_ends_at(binary, state, port)
@@ -3433,8 +3438,7 @@ def journey(binary, base_path, port, timeout, resume=False):
         ended = journey_ends_at(binary, proposed_state, port)
         if ended is not None:
             return ended
-    if any('initialize_workspace' in check.get('actions', [])
-           for check in proposed_state['checks'] if check['id'] == 'workspace'):
+    if needs_initialization(proposed_state):
         choice = pick('Your workspace', ['Set up accounts in ' + proposed,
                       'Set up for a single user in ' + proposed,
                       'Choose another directory', 'Finish later'])[0]
@@ -3444,8 +3448,8 @@ def journey(binary, base_path, port, timeout, resume=False):
             chosen = str(Path(ask_text('Workspace directory')).expanduser().resolve())
             return journey(binary, chosen, port, timeout)
         base = workspace_check(binary, proposed)['base_path']
-        # Preflight may have moved the operator to an existing workspace.
-        # init owns the no-replacement decision for both choices.
+        if base != proposed:
+            return journey(binary, base, port, timeout)
         argv = [str(binary), 'init', '--base-path', base, '--record-default']
         if choice == 1:
             argv.append('--single-user')
@@ -3475,10 +3479,15 @@ def journey(binary, base_path, port, timeout, resume=False):
             # directory the check would prepare.
             base = str(Path(ask_text('Workspace directory')).expanduser().resolve())
             # Before the check, which can move the journey to another directory.
-            ended = account_installation_at(binary, base, port)
+            selected = onboarding_status(binary, base)
+            if needs_initialization(selected):
+                return journey(binary, base, port, timeout)
+            ended = journey_ends_at(binary, selected, port)
             if ended is not None:
                 return ended
-    base = workspace_check(binary, base)['base_path']
+    chosen = workspace_check(binary, base)['base_path']
+    if chosen != base:
+        return journey(binary, chosen, port, timeout)
     port = workspace_port(binary, base, port)
     port = select_setup_server(binary, base, port)
     if port is None:

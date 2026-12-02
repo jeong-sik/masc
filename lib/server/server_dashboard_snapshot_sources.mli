@@ -9,8 +9,10 @@ val install :
 (** Subscribe before the initial reads. Each component has independent bounded
     read debt and failure retry; telemetry tracks its freshness transitions and
     the 24h cost warmer keeps the shared 1440-minute model-metrics cursor warm
-    outside the Shell timeout budget. The captured epoch owns every subscription,
-    worker and publisher. Raw commit, Goal and trajectory owners are resolved
+    outside the Shell timeout budget. Once a successful read crosses a known
+    24h expiry, the warmer announces workspace [Model_metrics]. The captured
+    epoch owns every subscription, worker and publisher. Raw commit, Goal and
+    trajectory owners are resolved
     outside their writers; trajectory roots retain their original trace owner.
     Completion is announced after the immutable value is installed and never
     reclassified as source input. [on_shell_published] installs both successful

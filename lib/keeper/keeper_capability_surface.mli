@@ -152,6 +152,9 @@ val skill_capabilities : t -> skill_capability list
     invalid catalog item. An invalid configured Skill is reported once as
     [Invalid_definition], never again as [Missing_configured_skill]. *)
 val skill_snapshot_revision : t -> Skill_catalog_snapshot.snapshot_revision
+val skill_available_list : t -> Skill_source_config.available_list option
+(** The [[skills] available-list] choice of the Skill snapshot this surface
+    froze. [None] when that snapshot has no accepted [[skills]] table. *)
 val candidates : t -> candidate list
 val digest_material_to_yojson : t -> Yojson.Safe.t
 (** Private canonical digest projection exposed for focused verification.

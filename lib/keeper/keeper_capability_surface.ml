@@ -388,6 +388,11 @@ let ordinary_tool_reference_to_yojson reference =
 
 let skill_capabilities surface = surface.skill_capabilities
 let skill_snapshot_revision surface = surface.skill_snapshot_revision
+
+let skill_available_list surface =
+  Keeper_skill_inventory.available_list surface.skill_inventory
+;;
+
 let candidates surface =
   List.map (fun capability -> Ordinary_tool capability) surface.tool_capabilities
   @ List.map (fun capability -> Skill capability) surface.skill_capabilities

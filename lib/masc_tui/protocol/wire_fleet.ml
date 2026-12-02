@@ -4029,27 +4029,8 @@ let decode_tool_start ~stream_fields ~reference json =
 
 let decode_chat_stream_chunk json =
   let* kind = required_nonblank_string json "type" in
-  let outer_op_id =
-    match optional_nonblank_string json "operation_id" with
-    | Ok (Some _ as v) -> v
-    | Ok None | Error _ -> None
-  in
   match kind with
   | "CUSTOM" -> decode_custom_chat_chunk json
-  | "masc.KEEPER_ATTACHMENT" ->
-      let value =
-        match optional_object_field json "value" with
-        | Ok (Some obj) -> obj
-        | Ok None | Error _ -> json
-      in
-      decode_keeper_attachment_payload ~outer_op_id value
-  | "masc.KEEPER_MEDIA_DELTA" ->
-      let value =
-        match optional_object_field json "value" with
-        | Ok (Some obj) -> obj
-        | Ok None | Error _ -> json
-      in
-      decode_keeper_media_delta_payload ~outer_op_id value
   | "accepted" ->
       let* operation_id = required_nonblank_string json "operation_id" in
       let* queued_count = required_nonnegative_int_field json "queued_count" in

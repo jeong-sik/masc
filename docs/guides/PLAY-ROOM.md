@@ -5,8 +5,8 @@ conversation per workspace. Each message names MSX or DOS, and both machines
 share the same history. Sending a room message never advances either machine
 and does not take the DOS controller.
 
-In Dashboard, open **Runtime → Add-ons → 머신 관전** and choose **DOS** or
-**MSX** to watch the shared machine. You can also select the existing DOS or
+In Dashboard, open **Runtime → Add-ons → Machine 스트림** and choose **DOS** or
+**MSX** as the output source. You can also select the existing DOS or
 MSX machine in the Add-ons list and choose **실시간 관전** from its controls.
 For the room conversation, open a Play invite issued by an operator.
 **게임룸** opens the room page.

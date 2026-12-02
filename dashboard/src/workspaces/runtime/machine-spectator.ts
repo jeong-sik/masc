@@ -6,7 +6,12 @@ import { readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import { isJsonRecord } from '../../lib/wire-decode'
 
-export type SpectatorMachine = 'dos' | 'msx'
+export const machineStreamSources = [
+  { id: 'dos', label: 'DOS', addonId: 'dos-machine', captureKind: 'dos_capture' },
+  { id: 'msx', label: 'MSX', addonId: 'msx-machine', captureKind: 'msx_capture' },
+] as const
+
+export type MachineStreamSource = typeof machineStreamSources[number]
 
 interface Cursor {
   readonly count: number
@@ -50,7 +55,7 @@ function drawFrame(canvas: HTMLCanvasElement, frame: Extract<Frame, { kind: 'cha
   context.putImageData(image, 0, 0)
 }
 
-export function MachineSpectator({ machine, epoch }: { machine: SpectatorMachine; epoch: number }) {
+export function MachineSpectator({ source, epoch }: { source: MachineStreamSource; epoch: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [status, setStatus] = useState('화면 연결 중…')
   const [hasFrame, setHasFrame] = useState(false)
@@ -77,13 +82,14 @@ export function MachineSpectator({ machine, epoch }: { machine: SpectatorMachine
       try {
         while (current() && pending) {
           pending = false
-          const query = new URLSearchParams({ source_kind: machine + '_capture' })
+          const query = new URLSearchParams({ source_kind: source.captureKind })
           if (cursor) {
             query.set('since', String(cursor.count))
             query.set('incarnation', cursor.incarnation)
           }
           const result = await apiGet('/api/v1/lane-addons/live?' + query, { signal, cache: 'no-store', decode: decodeFrame })
           if (!current()) return
+          if (!streamReady) continue
           if (!result.ok) {
             setStatus('화면 갱신에 실패했습니다. 최근 화면을 표시합니다.')
             continue
@@ -103,7 +109,7 @@ export function MachineSpectator({ machine, epoch }: { machine: SpectatorMachine
           }
         }
       } catch {
-        if (current()) setStatus('화면을 읽지 못했습니다. 최근 화면을 표시합니다.')
+        if (current() && streamReady) setStatus('화면을 읽지 못했습니다. 최근 화면을 표시합니다.')
       } finally {
         reading = false
       }
@@ -113,7 +119,7 @@ export function MachineSpectator({ machine, epoch }: { machine: SpectatorMachine
       if (!current()) return
       let retryAttempt = attempt + 1
       try {
-        const response = await fetch(resolveWorkspaceUrl('/api/v1/play/events?machine=' + machine), {
+        const response = await fetch(resolveWorkspaceUrl('/api/v1/play/events?machine=' + source.id), {
           signal, credentials: 'same-origin', cache: 'no-store',
           headers: { Accept: 'text/event-stream', Authorization: 'Bearer ' + token },
         })
@@ -146,7 +152,7 @@ export function MachineSpectator({ machine, epoch }: { machine: SpectatorMachine
 
     void connect(0)
     return () => { worker.abort(); retry?.() }
-  }, [machine, epoch])
+  }, [source, epoch])
 
   return html`
     <div>
@@ -161,7 +167,7 @@ export function MachineSpectator({ machine, epoch }: { machine: SpectatorMachine
         `}
       </div>
       <canvas ref=${canvas} hidden=${!hasFrame}
-        aria-label=${machine.toUpperCase() + ' 실시간 화면'}
+        aria-label=${source.label + ' 실시간 화면'}
         style=${{ width: '100%', height: 'auto', objectFit: 'contain', imageRendering: 'pixelated', background: 'black' }} />
     </div>
   `

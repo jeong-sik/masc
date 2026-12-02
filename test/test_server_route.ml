@@ -2,13 +2,13 @@
     it does to the handler.
 
     The first group reads the route table. The second dispatches requests
-    through the router. While the server has no state a wrapper of [Server_auth]
-    answers 503 and never calls the handler, so the kinds that wrap must not run
-    their handler and the two that wrap nothing must. With authentication on, each
-    kind is dispatched with no credential, a Worker token and an Admin token and
-    its whole response is compared with the same wrapper applied by hand. This runs
-    twice, with strict HTTP auth on and off, because [with_public_read] is the one
-    wrapper whose answer depends on it. *)
+    through the router. While the server has no state an authenticated wrapper
+    of [Server_auth_gate_wrappers] answers 503 and never calls the handler, so
+    the kinds that wrap must not run their handler and the two that wrap
+    nothing must. With a published multi-account RBAC fixture, each kind is
+    dispatched with no credential, a Player credential, a Worker PAT and an
+    Admin session and its whole response is compared with the same wrapper
+    applied by hand. *)
 
 open Alcotest
 open Masc
@@ -236,20 +236,28 @@ let parse_response raw =
 type origin = Same_origin | No_origin | Origin of string
 
 let dispatch ?(host = "127.0.0.1") ?(method_ = "GET") ?(origin = Same_origin)
-    ?token router path =
+    ?(headers = []) router path =
   Server_request_authority.with_current (authority_of host) (fun () ->
     let output = Buffer.create 256 in
     let connection =
       Httpun.Server_connection.create (fun reqd ->
         Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd))
     in
-    let authorization =
-      Option.fold ~none:"" ~some:(fun token -> "Authorization: Bearer " ^ token ^ "\r\n") token
+    let has_origin =
+      List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) "origin") headers
     in
-    let origin = match origin with
-      | Same_origin -> "Origin: http://" ^ host ^ ":8935\r\n"
-      | No_origin -> ""
-      | Origin value -> "Origin: " ^ value ^ "\r\n" in
+    let origin =
+      if has_origin
+      then ""
+      else
+        match origin with
+        | Same_origin -> "Origin: http://" ^ host ^ ":8935\r\n"
+        | No_origin -> ""
+        | Origin value -> "Origin: " ^ value ^ "\r\n"
+    in
+    let extra_headers =
+      List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers |> String.concat ""
+    in
     let raw_request =
       Printf.sprintf
         "%s %s HTTP/1.1\r\nHost: %s:8935\r\n%s%s\r\n"
@@ -257,7 +265,7 @@ let dispatch ?(host = "127.0.0.1") ?(method_ = "GET") ?(origin = Same_origin)
         path
         host
         origin
-        authorization
+        extra_headers
     in
     let input =
       Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
@@ -333,7 +341,7 @@ let dispatch_kinds =
         Server_route.get
           Server_route.Always_public
           "/public_read"
-          (Server_auth.with_public_read (on_state "public_read"))
+          (Server_auth_gate_wrappers.with_public_read (on_state "public_read"))
           r )
   ; ( "public_read_open_when_strict"
     , (fun r ->
@@ -346,7 +354,7 @@ let dispatch_kinds =
         Server_route.get
           Server_route.Always_public
           "/public_read_open_when_strict"
-          (Server_auth.with_public_read_open_when_strict
+          (Server_auth_gate_wrappers.with_public_read_open_when_strict
              (on_state "public_read_open_when_strict"))
           r )
   ; ( "public_read_on_canonical_host"
@@ -365,7 +373,7 @@ let dispatch_kinds =
           (fun request reqd ->
              Server_canonical_host.with_canonical_loopback_host
                (fun req reqd ->
-                  Server_auth.with_public_read
+                  Server_auth_gate_wrappers.with_public_read
                     (on_state "public_read_on_canonical_host")
                     req
                     reqd)
@@ -386,7 +394,7 @@ let dispatch_kinds =
           "/public_read_on_canonical_host_open_when_strict"
           (fun request reqd ->
              Server_canonical_host.with_canonical_loopback_host
-               (Server_auth.with_public_read_open_when_strict
+               (Server_auth_gate_wrappers.with_public_read_open_when_strict
                   (on_state "public_read_on_canonical_host_open_when_strict"))
                request
                reqd)
@@ -397,7 +405,7 @@ let dispatch_kinds =
         Server_route.get
           Server_route.Always_public
           "/read_auth"
-          (Server_auth.with_read_auth (on_state "read_auth"))
+          (Server_auth_gate_wrappers.with_read_auth (on_state "read_auth"))
           r )
   ; ( "permission"
     , (fun r ->
@@ -406,7 +414,7 @@ let dispatch_kinds =
         Server_route.get
           Server_route.Always_public
           "/permission"
-          (Server_auth.with_permission_auth ~permission:admin (on_state "permission"))
+          (Server_auth_gate_wrappers.with_permission_auth ~permission:admin (on_state "permission"))
           r )
   ; ( "token_permission"
     , (fun r ->
@@ -419,7 +427,9 @@ let dispatch_kinds =
         Server_route.get
           Server_route.Always_public
           "/token_permission"
-          (Server_auth.with_token_permission_auth ~permission:admin (on_string "token_permission"))
+          (Server_auth_gate_wrappers.with_token_permission_auth
+             ~permission:admin
+             (on_string "token_permission"))
           r )
   ; ( "private_token_permission"
     , (fun r ->
@@ -432,7 +442,7 @@ let dispatch_kinds =
         Server_route.get
           Server_route.Always_public
           "/private_token_permission"
-          (Server_auth.with_private_token_permission_auth
+          (Server_auth_gate_wrappers.with_private_token_permission_auth
              ~permission:admin
              (on_string "private_token_permission"))
           r )
@@ -447,7 +457,7 @@ let dispatch_kinds =
         Server_route.get
           Server_route.Always_public
           "/tool"
-          (Server_auth.with_tool_auth ~tool_name:"masc_status" (on_state "tool"))
+          (Server_auth_gate_wrappers.with_tool_auth ~tool_name:"masc_status" (on_state "tool"))
           r )
   ; ( "tool_observation"
     , (fun r ->
@@ -456,7 +466,7 @@ let dispatch_kinds =
           "/tool_observation" (on_state "tool_observation") r)
     , fun r ->
         Server_route.get Server_route.Always_public "/tool_observation"
-          (Server_auth.with_tool_observation_auth ~tool_name:"masc_status"
+          (Server_auth_gate_wrappers.with_tool_observation_auth ~tool_name:"masc_status"
              (on_state "tool_observation")) r )
   ; ( "tool_actor"
     , (fun r ->
@@ -469,7 +479,9 @@ let dispatch_kinds =
         Server_route.get
           Server_route.Always_public
           "/tool_actor"
-          (Server_auth.with_tool_actor_auth ~tool_name:"masc_status" (on_string "tool_actor"))
+          (Server_auth_gate_wrappers.with_tool_actor_auth
+             ~tool_name:"masc_status"
+             (on_string "tool_actor"))
           r )
   ]
 ;;
@@ -477,24 +489,28 @@ let dispatch_kinds =
 let test_wrappers_gate_the_handler () =
   (* [Server_request_authority.with_current] binds a fiber-local value. *)
   Eio_main.run @@ fun _env ->
-  Server_auth.clear_server_state ();
-  let router =
-    List.fold_left (fun r (_, typed, _) -> typed r) (Router.create ()) dispatch_kinds
-  in
-  let unavailable =
-    Httpun.Status.to_code (Server_auth.not_initialized_status :> Httpun.Status.t)
-  in
-  List.iter
-    (fun (name, _, _) ->
-       let response = dispatch router (path_of name) in
-       let runs_handler = List.mem name [ "always_public"; "self_authenticated" ] in
-       check int (name ^ " status") (if runs_handler then 200 else unavailable) response.status;
-       check
-         bool
-         (name ^ " ran its handler")
-         runs_handler
-         (String.starts_with ~prefix:"ran " response.body))
-    dispatch_kinds
+  Masc_test_rbac_fixture.with_fixture (fun fx ->
+    let previous_state = Server_auth.For_testing.snapshot_server_state () in
+    Fun.protect
+      ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous_state)
+      (fun () ->
+        Server_auth.clear_server_state ();
+        let router =
+          List.fold_left (fun r (_, typed, _) -> typed r) (Router.create ()) dispatch_kinds
+        in
+        let headers = Masc_test_rbac_fixture.admin_headers fx in
+        let unavailable = Httpun.Status.to_code `Service_unavailable in
+        List.iter
+          (fun (name, _, _) ->
+             let response = dispatch ~headers router (path_of name) in
+             let runs_handler = List.mem name [ "always_public"; "self_authenticated" ] in
+             check int (name ^ " status") (if runs_handler then 200 else unavailable) response.status;
+             check
+               bool
+               (name ^ " ran its handler")
+               runs_handler
+               (String.starts_with ~prefix:"ran " response.body))
+          dispatch_kinds))
 ;;
 
 let remove_tree path =
@@ -509,14 +525,9 @@ let remove_tree path =
   go path
 ;;
 
-(* [Server_auth.http_auth_strict_enabled] reads these variables, and a shell that
-   exports a public [MASC_HTTP_BASE_URL] turns strict auth on by itself. The test
-   pins all three. A variable that was unset cannot be unset again, so it is left
-   empty, which every reader treats as unset. *)
-let with_http_environment ~strict f =
+let with_http_environment f =
   let bindings =
-    [ "MASC_HTTP_AUTH_STRICT", string_of_bool strict
-    ; "MASC_HOST", "127.0.0.1"
+    [ "MASC_HOST", "127.0.0.1"
     ; "MASC_HTTP_BASE_URL", "http://127.0.0.1:8935"
     ]
   in
@@ -525,14 +536,17 @@ let with_http_environment ~strict f =
   Fun.protect
     ~finally:(fun () ->
       List.iter
-        (fun (name, old) -> Unix.putenv name (Option.value old ~default:""))
+        (fun (name, old) ->
+           match old with
+           | Some value -> Unix.putenv name value
+           | None -> Unix.unsetenv name)
         previous)
     f
 ;;
 
-(* A server state with authentication on, and one token per role. *)
-let with_authentication ~strict f =
-  with_http_environment ~strict @@ fun () ->
+(* A server state backed by a multi-account RBAC fixture with Operator Keeper "alpha". *)
+let with_authentication f =
+  with_http_environment @@ fun () ->
   let base_path =
     Filename.concat
       (Filename.get_temp_dir_name ())
@@ -552,6 +566,8 @@ let with_authentication ~strict f =
        Fs_compat.set_fs (Eio.Stdenv.fs env);
        Fun.protect ~finally:Fs_compat.clear_fs
        @@ fun () ->
+       Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ "alpha" ]
+       @@ fun fx ->
        let state = Mcp_server.For_testing.create_state ~base_path in
        ignore (Workspace.init (Mcp_server.workspace_config state) ~agent_name:(Some "test"));
        Server_auth.For_testing.restore_server_state (Some state);
@@ -559,18 +575,7 @@ let with_authentication ~strict f =
        (match Server_startup_state.mark_state_ready () with
         | Ok () -> ()
         | Error error -> fail (Server_startup_state.state_ready_error_to_string error));
-       Auth.save_auth_config
-         base_path
-         { Masc_domain.default_auth_config with enabled = true; require_token = true };
-       let token role =
-         match Auth.create_token base_path ~agent_name:("route-" ^ role) ~role:(
-             if String.equal role "worker" then Masc_domain.Worker else Masc_domain.Admin)
-         with
-         | Ok (token, _) -> token
-         | Error error -> fail (Masc_domain.masc_error_to_string error)
-       in
-       f ~base_path ~worker:(token "worker") ~admin:(token "admin")
-         ~clock:(Eio.Stdenv.clock env))
+       f ~base_path ~fx ~clock:(Eio.Stdenv.clock env))
 ;;
 
 let with_memprof_fixture f =
@@ -629,7 +634,10 @@ let test_memprof_query_identity_refusals () =
 ;;
 
 let test_memprof_numeric_routes_preserve_operator_read_authority () =
-  with_authentication ~strict:true @@ fun ~base_path ~worker ~admin ~clock:_ ->
+  with_authentication @@ fun ~base_path ~fx ~clock:_ ->
+  let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  let bad = [ "authorization", "Bearer invalid-diagnostic-token" ] in
   let module P = Alloc_profile in
   P.For_testing.reset ();
   Fun.protect ~finally:P.For_testing.reset (fun () ->
@@ -646,28 +654,28 @@ let test_memprof_numeric_routes_preserve_operator_read_authority () =
     let router=Server_diagnostics_memprof.register_counter_routes (Router.create ()) in
     List.iter (fun path ->
       check int "no token" 401 (dispatch router path).status;
-      check int "bad token" 401 (dispatch ~token:"invalid-diagnostic-token" router path).status;
-      check int "worker lacks CanAdmin" 403 (dispatch ~token:worker router path).status;
-      let response=dispatch ~token:admin router path in
+      check int "bad token" 401 (dispatch ~headers:bad router path).status;
+      check int "worker lacks CanAdmin" 403 (dispatch ~headers:worker router path).status;
+      let response=dispatch ~headers:admin router path in
       check int "admin observation" 200 response.status;
       check bool "uncached private response" true (List.mem ("cache-control","no-store") response.headers);
       let uri=Uri.of_string path in
       let guarded base root=Uri.to_string (Uri.with_query uri (Uri.query uri @
         ["expected_base_path",[base];"expected_masc_root",[root]])) in
-      let matching=dispatch ~token:admin router (guarded base_path (Filename.concat base_path Common.masc_dirname)) in
+      let matching=dispatch ~headers:admin router (guarded base_path (Filename.concat base_path Common.masc_dirname)) in
       check int "matching workspace precondition is accepted" 200 matching.status;
       check bool "workspace admission header survives no-store scope" true
         (List.mem Workspace.read_precondition_admission_header matching.headers);
-      let invalid=dispatch ~token:admin router
+      let invalid=dispatch ~headers:admin router
         (Uri.to_string (Uri.with_query uri (Uri.query uri @ ["unsupported",["value"]]))) in
       check int "diagnostic query error" 400 invalid.status;
       check bool "diagnostic errors are also uncached" true
         (List.mem ("cache-control","no-store") invalid.headers);
-      let mismatch=dispatch ~token:admin router (guarded "/other" "/other/.masc") in
+      let mismatch=dispatch ~headers:admin router (guarded "/other" "/other/.masc") in
       check int "workspace precondition is still enforced" 409 mismatch.status) paths)
 ;;
 
-let test_world_export_authority_and_documents ~strict () =
+let test_world_export_authority_and_documents () =
   let keys = ["MASC_CONFIG_DIR"; "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE"] in
   let previous = List.map (fun key -> key, Sys.getenv_opt key) keys in
   Fun.protect ~finally:(fun () ->
@@ -676,7 +684,10 @@ let test_world_export_authority_and_documents ~strict () =
   @@ fun () ->
   Unix.unsetenv "MASC_CONFIG_DIR";
   Unix.putenv "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" "true";
-  with_authentication ~strict @@ fun ~base_path ~worker ~admin ~clock:_ ->
+  with_authentication @@ fun ~base_path ~fx ~clock:_ ->
+  let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
+  let bad = [ "authorization", "Bearer invalid-world-token" ] in
   let config_root = Config_dir_resolver.base_path_config_root ~cwd:base_path base_path in
   let keepers = Filename.concat config_root Common.keepers_runtime_dirname in
   Fs_compat.mkdir_p keepers;
@@ -688,12 +699,12 @@ let test_world_export_authority_and_documents ~strict () =
   let router = Server_routes_http_routes_world_configuration.add_routes (Router.create ()) in
   let export_path = "/api/v1/world/configuration/export" in
   check int "no credential" 401 (dispatch router export_path).status;
-  check int "invalid credential" 401 (dispatch ~token:"invalid-world-token" router export_path).status;
-  check int "Worker cannot read confidential documents" 403 (dispatch ~token:worker router export_path).status;
+  check int "invalid credential" 401 (dispatch ~headers:bad router export_path).status;
+  check int "Worker cannot read confidential documents" 403 (dispatch ~headers:worker router export_path).status;
   let guarded base = Uri.to_string (Uri.make ~path:export_path ~query:
     ["expected_base_path", [base];
      "expected_masc_root", [Filename.concat base Common.masc_dirname]] ()) in
-  let response = dispatch ~token:admin router (guarded base_path) in
+  let response = dispatch ~headers:admin router (guarded base_path) in
   check int "Admin export" 200 response.status;
   check bool "confidential response is uncached" true
     (List.mem ("cache-control", "no-store") response.headers);
@@ -711,40 +722,40 @@ let test_world_export_authority_and_documents ~strict () =
     (List.map (fun (keeper : World_configuration_bundle.keeper) ->
       keeper.name, keeper.declaration.content) bundle.keepers);
   check int "another workspace is refused" 409
-    (dispatch ~token:admin router (guarded "/other-world")).status;
+    (dispatch ~headers:admin router (guarded "/other-world")).status;
   write "broken.toml" "[keeper]\ninstructions = [\n";
-  let failed = dispatch ~token:admin router export_path in
+  let failed = dispatch ~headers:admin router export_path in
   check int "a broken declaration is not omitted" 422 failed.status;
   check bool "capture errors are uncached" true
     (List.mem ("cache-control", "no-store") failed.headers)
 ;;
 
-(* The status each kind answers with no credential, with a Worker token and with
-   an Admin token. Both routers must agree, and these are what they agree on.
-   Only a public read that asks for a credential under strict auth changes with
-   strict auth: strict makes it ask for a read credential, as [Read_auth] does.
-   The kinds that stay open when strict answer
-   200 either way. *)
-let expected_status ~strict =
-  [ "always_public", (200, 200, 200)
-  ; "self_authenticated", (200, 200, 200)
-  ; "public_read", if strict then 401, 200, 200 else 200, 200, 200
-  ; "public_read_on_canonical_host", if strict then 401, 200, 200 else 200, 200, 200
-  ; "public_read_open_when_strict", (200, 200, 200)
-  ; "public_read_on_canonical_host_open_when_strict", (200, 200, 200)
-  ; "read_auth", (401, 200, 200)
-  ; "permission", (401, 403, 200)
-  ; "token_permission", (401, 403, 200)
-  ; "private_token_permission", (401, 403, 200)
-  ; "tool", (401, 200, 200)
-  ; "tool_observation", (401, 200, 200)
-  ; "tool_actor", (401, 200, 200)
+(* The status each kind answers with no credential, a Player credential, a
+   Worker PAT, and an Admin session. Both routers must agree, and these are
+   what they agree on under unified Multi_account RBAC. *)
+let expected_status =
+  [ "always_public", (200, 200, 200, 200)
+  ; "self_authenticated", (200, 200, 200, 200)
+  ; "public_read", (401, 403, 200, 200)
+  ; "public_read_on_canonical_host", (401, 403, 200, 200)
+  ; "public_read_open_when_strict", (200, 200, 200, 200)
+  ; "public_read_on_canonical_host_open_when_strict", (200, 200, 200, 200)
+  ; "read_auth", (401, 403, 200, 200)
+  ; "permission", (401, 403, 403, 200)
+  ; "token_permission", (401, 403, 403, 200)
+  ; "private_token_permission", (401, 403, 403, 200)
+  ; "tool", (401, 403, 200, 200)
+  ; "tool_observation", (401, 403, 200, 200)
+  ; "tool_actor", (401, 403, 200, 200)
   ]
 ;;
 
-let test_typed_routes_answer_like_the_wrapper_by_hand ~strict () =
-  with_authentication ~strict
-  @@ fun ~base_path:_ ~worker ~admin ~clock:_ ->
+let test_typed_routes_answer_like_the_wrapper_by_hand () =
+  with_authentication
+  @@ fun ~base_path:_ ~fx ~clock:_ ->
+  let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+  let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let admin = Masc_test_rbac_fixture.admin_headers fx in
   let typed =
     List.fold_left (fun r (_, typed, _) -> typed r) (Router.create ()) dispatch_kinds
   in
@@ -753,25 +764,30 @@ let test_typed_routes_answer_like_the_wrapper_by_hand ~strict () =
   in
   List.iter
     (fun (name, _, _) ->
-       let none_status, worker_status, admin_status =
-         List.assoc name (expected_status ~strict)
+       let none_status, player_status, worker_status, admin_status =
+         List.assoc name expected_status
        in
        List.iter
-         (fun (who, token, status) ->
+         (fun (who, headers, status) ->
             let label = name ^ " with " ^ who in
-            let answered = dispatch ?token typed (path_of name) in
-            let expected = dispatch ?token by_hand (path_of name) in
+            let answered = dispatch ~headers typed (path_of name) in
+            let expected = dispatch ~headers by_hand (path_of name) in
             check string label (show_response expected) (show_response answered);
             check int (label ^ " status") status answered.status)
-         [ "no credential", None, none_status
-         ; "a worker token", Some worker, worker_status
-         ; "an admin token", Some admin, admin_status
+         [ "no credential", [], none_status
+         ; "a player credential", player, player_status
+         ; "a worker PAT", worker, worker_status
+         ; "an admin session", admin, admin_status
          ])
     dispatch_kinds
 ;;
 
 let test_tool_observation_does_not_consume_operation_quota () =
-  with_authentication ~strict:false @@ fun ~base_path:_ ~worker ~admin ~clock:_ ->
+  with_authentication @@ fun ~base_path:_ ~fx ~clock:_ ->
+  let worker_token = Authz_credential_token.Pat.to_string fx.worker_pat in
+  let admin_token = Authz_credential_token.Pat.to_string fx.admin_pat in
+  let worker_hdrs = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let admin_pat_hdrs = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
   let routes = Router.create ()
     |> Server_route.get (Server_route.Tool_observation {tool_name = "masc_status"})
          "/observation" (on_state "observation")
@@ -779,110 +795,88 @@ let test_tool_observation_does_not_consume_operation_quota () =
          "/observation" (on_state "observation")
     |> Server_route.get (Server_route.Tool {tool_name = "masc_status"})
          "/operation" (on_state "operation") in
-  let key = match Rate_limit.agent_key_of_token_or_name ~token:worker () with
+  let key = match Rate_limit.agent_key_of_token_or_name ~token:worker_token () with
     | Some key -> key | None -> fail "worker has no quota key" in
   let before = Rate_limit.remaining_agent_global ~key in
-  check int "first observation authorized" 200 (dispatch ~token:worker routes "/observation").status;
-  check int "second observation authorized" 200 (dispatch ~token:worker routes "/observation").status;
+  check int "first observation authorized" 200 (dispatch ~headers:worker_hdrs routes "/observation").status;
+  check int "second observation authorized" 200 (dispatch ~headers:worker_hdrs routes "/observation").status;
   check int "observations leave the operation bucket alone" before (Rate_limit.remaining_agent_global ~key);
-  check int "operation authorized" 200 (dispatch ~token:worker routes "/operation").status;
+  check int "operation authorized" 200 (dispatch ~headers:worker_hdrs routes "/operation").status;
   check int "ordinary tool still consumes an operation" (before - 1) (Rate_limit.remaining_agent_global ~key);
-  let admin_key = match Rate_limit.agent_key_of_token_or_name ~token:admin () with
-    | Some key -> key | None -> fail "admin has no quota key" in
+  let admin_key = match Rate_limit.agent_key_of_token_or_name ~token:admin_token () with
+    | Some key -> key | None -> fail "admin PAT has no quota key" in
   let admin_before = Rate_limit.remaining_agent_global ~key:admin_key in
   check int "non-read method authorized" 200
-    (dispatch ~method_:"POST" ~token:admin routes "/observation").status;
+    (dispatch ~method_:"POST" ~headers:admin_pat_hdrs routes "/observation").status;
   check int "non-read method remains metered" (admin_before - 1)
     (Rate_limit.remaining_agent_global ~key:admin_key)
-;;
-
-let test_tool_observation_preserves_anonymous_tool_authorization () =
-  with_authentication ~strict:false @@ fun ~base_path ~worker:_ ~admin:_ ~clock:_ ->
-  Auth.save_auth_config base_path
-    { Masc_domain.default_auth_config with enabled = false; require_token = false };
-  Server_auth.For_testing.restore_auth_config (Some Server_auth_config.fail_closed);
-  Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_auth_config None) (fun () ->
-    let routes = Router.create ()
-      |> Server_route.get (Server_route.Tool {tool_name = "masc_status"})
-           "/operation" (on_state "operation")
-      |> Server_route.get (Server_route.Tool_observation {tool_name = "masc_status"})
-           "/observation" (on_state "observation") in
-    List.iter (fun (origin, expected) ->
-      let operation = dispatch ~origin routes "/operation" in
-      let observation = dispatch ~origin routes "/observation" in
-      check int "observation and ordinary tool enforce the same origin policy"
-        operation.status observation.status;
-      check bool "same-origin admits; missing or foreign origin refuses"
-        expected (observation.status = 200))
-      [Same_origin, true; No_origin, false; Origin "http://elsewhere.invalid:8935", false])
 ;;
 
 (* Exercise the production subpath dispatcher. Invalid cursors/identities stop
    at input validation (400), proving admission without dispatching a turn or
    modifying an operation. Checking only a permission value missed #26364. *)
-let keeper_operation_reads =
-  [ "/api/v1/keepers/alpha/chat/operations?state=queued&after_sequence=-1"
-  ; "/api/v1/keepers/alpha/chat/operations/%21"
+let keeper_operation_reads keeper =
+  [ Printf.sprintf "/api/v1/keepers/%s/chat/operations?state=queued&after_sequence=-1" keeper
+  ; Printf.sprintf "/api/v1/keepers/%s/chat/operations/%%21" keeper
   ]
 ;;
 
-let keeper_operation_writes =
+let keeper_operation_writes keeper =
   List.map
-    (fun action -> "/api/v1/keepers/alpha/chat/operations/%21/" ^ action)
+    (fun action -> Printf.sprintf "/api/v1/keepers/%s/chat/operations/%%21/%s" keeper action)
     [ "edit"; "move-to-end"; "cancel"; "retry-preparation" ]
 ;;
 
-let keeper_reasoning_reads =
-  [ "/api/v1/keepers/alpha/chat/events?operation_id=%21"
-  ; "/api/v1/keepers/alpha/chat/operations/%21/native-calls"
-  ; "/api/v1/keepers/alpha/chat/operations/%21/native-calls/call/events"
+let keeper_reasoning_reads keeper =
+  [ Printf.sprintf "/api/v1/keepers/%s/chat/events?operation_id=%%21" keeper
+  ; Printf.sprintf "/api/v1/keepers/%s/chat/operations/%%21/native-calls" keeper
+  ; Printf.sprintf "/api/v1/keepers/%s/chat/operations/%%21/native-calls/call/events" keeper
   ]
 ;;
 
-let test_keeper_queue_controls_follow_submit_auth_without_required_tokens () =
-  with_authentication ~strict:false
-  @@ fun ~base_path ~worker:_ ~admin:_ ~clock ->
-  Eio.Switch.run @@ fun sw ->
-  let routes = Server_routes_http_routes_keepers.add_routes ~sw ~clock (Router.create ()) in
-  Server_auth.For_testing.restore_auth_config (Some Server_auth_config.fail_closed);
-  Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_auth_config None) (fun () ->
-    List.iter (fun enabled ->
-      Auth.save_auth_config base_path
-        { Masc_domain.default_auth_config with enabled; require_token = false };
-      List.iter (fun path ->
-        check int "anonymous operation read reaches input validation" 400
-          (dispatch routes path).status) keeper_operation_reads;
-      List.iter (fun (origin, expected) ->
-        check int "submit uses the expected origin policy" expected
-          (dispatch ~method_:"POST" ~origin routes "/api/v1/keepers/chat/stream").status;
-        List.iter (fun path ->
-          check int "queue control uses the same origin policy" expected
-            (dispatch ~method_:"POST" ~origin routes path).status)
-          keeper_operation_writes)
-        [ Same_origin, 400; No_origin, 401; Origin "http://elsewhere.invalid:8935", 403 ];
-      List.iter (fun path ->
-        check int "anonymous reasoning remains token-bound" 401
-          (dispatch routes path).status) keeper_reasoning_reads)
-      [ false; true ])
-;;
-
 let test_keeper_queue_controls_preserve_token_and_reasoning_authority () =
-  with_authentication ~strict:true
-  @@ fun ~base_path:_ ~worker ~admin ~clock ->
+  with_authentication
+  @@ fun ~base_path:_ ~fx ~clock ->
+  Masc_test_rbac_fixture.create_person_keeper
+    fx
+    ~owner:fx.worker_user_id
+    ~keeper_id:"beta"
+    ~engine_name:"beta";
+  let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+  let admin_get = Masc_test_rbac_fixture.admin_headers fx in
+  let admin_post =
+    Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
+  in
+  let bad = [ "authorization", "Bearer invalid-token" ] in
   Eio.Switch.run @@ fun sw ->
   let routes = Server_routes_http_routes_keepers.add_routes ~sw ~clock (Router.create ()) in
-  List.iter (fun (token, expected) ->
+  (* Operator Keeper "alpha": Admin reaches input validation (400); Worker is denied (403). *)
+  List.iter (fun (headers_get, headers_post, expected) ->
     List.iter (fun path ->
-      check int "operation read enforces required credentials" expected
-        (dispatch ?token routes path).status) keeper_operation_reads;
+      check int "operator keeper operation read enforces RBAC" expected
+        (dispatch ~headers:headers_get routes path).status) (keeper_operation_reads "alpha");
     List.iter (fun path ->
-      check int "queue control enforces required credentials" expected
-        (dispatch ~method_:"POST" ?token routes path).status) keeper_operation_writes)
-    [ None, 401; Some "invalid-token", 401; Some worker, 400; Some admin, 400 ];
+      check int "operator keeper queue control enforces RBAC" expected
+        (dispatch ~method_:"POST" ~headers:headers_post routes path).status)
+      (keeper_operation_writes "alpha"))
+    [ [], [], 401; bad, bad, 401; worker, worker, 403; admin_get, admin_post, 400 ];
   List.iter (fun path ->
-    check int "worker cannot read reasoning" 403 (dispatch ~token:worker routes path).status;
+    check int "worker cannot read operator keeper reasoning" 403
+      (dispatch ~headers:worker routes path).status;
     check int "admin reasoning read reaches input validation" 400
-      (dispatch ~token:admin routes path).status) keeper_reasoning_reads
+      (dispatch ~headers:admin_get routes path).status) (keeper_reasoning_reads "alpha");
+  (* Person Keeper "beta" owned by Worker: Owner reaches input validation (400); Admin is denied (403, D4). *)
+  List.iter (fun path ->
+    check int "owner reads own person keeper operations" 400
+      (dispatch ~headers:worker routes path).status;
+    check int "admin denied person keeper operations (D4)" 403
+      (dispatch ~headers:admin_get routes path).status) (keeper_operation_reads "beta");
+  List.iter (fun path ->
+    check int "owner mutates own person keeper queue" 400
+      (dispatch ~method_:"POST" ~headers:worker routes path).status;
+    check int "admin denied person keeper queue mutation (D4)" 403
+      (dispatch ~method_:"POST" ~headers:admin_post routes path).status)
+    (keeper_operation_writes "beta")
 ;;
 
 (* ---- the canonical-host redirect runs before the public read ---- *)
@@ -913,25 +907,33 @@ let check_redirected label response ~target =
    [Public_read] alone is not that: it answers 503 until the server is ready. *)
 let test_alias_host_is_redirected_while_the_server_is_not_ready () =
   Eio_main.run @@ fun _env ->
-  Server_auth.clear_server_state ();
-  let routes = page_routes () in
-  check_redirected "alias host" (dispatch ~host:"localhost" routes "/page") ~target:"/page";
-  check int "canonical host" 503 (dispatch routes "/page").status;
-  check_redirected
-    "open when strict, alias host"
-    (dispatch ~host:"localhost" routes "/open_page")
-    ~target:"/open_page";
-  check int "open when strict, canonical host" 503 (dispatch routes "/open_page").status;
-  check int "Public_read alone, alias host" 503 (dispatch ~host:"localhost" routes "/plain").status
+  Masc_test_rbac_fixture.with_fixture (fun fx ->
+    let previous_state = Server_auth.For_testing.snapshot_server_state () in
+    Fun.protect
+      ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous_state)
+      (fun () ->
+        Server_auth.clear_server_state ();
+        let routes = page_routes () in
+        let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+        check_redirected "alias host" (dispatch ~host:"localhost" routes "/page") ~target:"/page";
+        check int "canonical host" 503 (dispatch ~headers:reader routes "/page").status;
+        check_redirected
+          "open when strict, alias host"
+          (dispatch ~host:"localhost" routes "/open_page")
+          ~target:"/open_page";
+        check int "open when strict, canonical host" 503 (dispatch routes "/open_page").status;
+        check int "Public_read alone, alias host" 503
+          (dispatch ~host:"localhost" ~headers:reader routes "/plain").status))
 ;;
 
 (* The same for the workspace precondition of a read: with one of its two
    parameters, or with values that do not match, an alias host is redirected and
    the canonical host gets the answer of the public read. *)
 let test_alias_host_is_redirected_before_the_workspace_precondition () =
-  with_authentication ~strict:false
-  @@ fun ~base_path:_ ~worker:_ ~admin:_ ~clock:_ ->
+  with_authentication
+  @@ fun ~base_path:_ ~fx ~clock:_ ->
   let routes = page_routes () in
+  let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
   let one_parameter = "?expected_base_path=/x" in
   let mismatch = "?expected_base_path=/nowhere&expected_masc_root=/nowhere/.masc" in
   List.iter
@@ -940,12 +942,13 @@ let test_alias_host_is_redirected_before_the_workspace_precondition () =
          (label ^ ", alias host")
          (dispatch ~host:"localhost" routes ("/page" ^ query))
          ~target:("/page" ^ query);
-       check int (label ^ ", canonical host") canonical_status (dispatch routes ("/page" ^ query)).status;
+       check int (label ^ ", canonical host") canonical_status
+         (dispatch ~headers:reader routes ("/page" ^ query)).status;
        check
          int
          (label ^ ", Public_read alone, alias host")
          canonical_status
-         (dispatch ~host:"localhost" routes ("/plain" ^ query)).status)
+         (dispatch ~host:"localhost" ~headers:reader routes ("/plain" ^ query)).status)
     [ "one parameter", one_parameter, 400; "values that do not match", mismatch, 409 ]
 ;;
 
@@ -1097,28 +1100,18 @@ let () =
             test_wrappers_gate_the_handler
         ; test_case "tool observations preserve operation quota" `Quick
             test_tool_observation_does_not_consume_operation_quota
-        ; test_case "tool observations preserve anonymous origin authorization" `Quick
-            test_tool_observation_preserves_anonymous_tool_authorization
-        ; test_case "Keeper queue controls work without required tokens" `Quick
-            test_keeper_queue_controls_follow_submit_auth_without_required_tokens
-        ; test_case "Keeper queue controls preserve token and reasoning authority" `Quick
+        ; test_case "Keeper queue controls preserve RBAC and reasoning authority" `Quick
             test_keeper_queue_controls_preserve_token_and_reasoning_authority
         ; test_case
-            "strict auth: each kind answers like its wrapper by hand"
+            "multi-account RBAC: each kind answers like its wrapper by hand"
             `Quick
-            (test_typed_routes_answer_like_the_wrapper_by_hand ~strict:true)
-        ; test_case
-            "loopback: each kind answers like its wrapper by hand"
-            `Quick
-            (test_typed_routes_answer_like_the_wrapper_by_hand ~strict:false)
+            test_typed_routes_answer_like_the_wrapper_by_hand
         ; test_case "numeric memprof routes preserve operator read authority" `Quick
             test_memprof_numeric_routes_preserve_operator_read_authority
         ; test_case "numeric memprof wire and selective stacks" `Quick test_memprof_counter_wire_and_selective_stacks
         ; test_case "numeric memprof query and identity refusals" `Quick test_memprof_query_identity_refusals
-        ; test_case "world export requires Admin and preserves full documents under strict auth" `Quick
-            (test_world_export_authority_and_documents ~strict:true)
-        ; test_case "world export requires Admin even with strict auth off" `Quick
-            (test_world_export_authority_and_documents ~strict:false)
+        ; test_case "world export requires Admin and preserves full documents" `Quick
+            test_world_export_authority_and_documents
         ] )
     ; ( "canonical host"
       , [ test_case

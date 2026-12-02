@@ -40,7 +40,7 @@ let loopback_request_authority () =
   | Error `Malformed -> fail "failed to construct loopback request authority"
 ;;
 
-let dispatch_response ?(meth = "POST") ?token ~router ~path ~body () =
+let dispatch_response ?(meth = "POST") ?(headers = []) ~router ~path ~body () =
   Server_request_authority.with_current
     (loopback_request_authority ())
     (fun () ->
@@ -49,23 +49,24 @@ let dispatch_response ?(meth = "POST") ?token ~router ~path ~body () =
         Httpun.Server_connection.create (fun reqd ->
           Http.Router.dispatch router (Httpun.Reqd.request reqd) (Masc.Http_reqd.of_httpun reqd))
       in
-      let authorization =
-        Option.fold
-          ~none:""
-          ~some:(fun token -> "Authorization: Bearer " ^ token ^ "\r\n")
-          token
+      let has_origin =
+        List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) "origin") headers
+      in
+      let origin_line = if has_origin then "" else "Origin: http://127.0.0.1:8935\r\n" in
+      let extra_headers =
+        List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers |> String.concat ""
       in
       let raw_request =
         Printf.sprintf
           "%s %s HTTP/1.1\r\n\
            Host: 127.0.0.1:8935\r\n\
-           Origin: http://127.0.0.1:8935\r\n\
+           %s\
            %s\
            Content-Type: application/json\r\n\
            Content-Length: %d\r\n\
            \r\n\
            %s"
-          meth path authorization (String.length body) body
+          meth path origin_line extra_headers (String.length body) body
       in
       let input =
         Bigstringaf.of_string ~off:0 ~len:(String.length raw_request) raw_request
@@ -100,8 +101,8 @@ let dispatch_response ?(meth = "POST") ?token ~router ~path ~body () =
       status, String.sub raw offset (String.length raw - offset))
 ;;
 
-let dispatch_json ?meth ?token ~router ~path ~body () =
-  let status, body = dispatch_response ?meth ?token ~router ~path ~body () in
+let dispatch_json ?meth ?headers ~router ~path ~body () =
+  let status, body = dispatch_response ?meth ?headers ~router ~path ~body () in
   status, Yojson.Safe.from_string body
 ;;
 
@@ -132,27 +133,22 @@ let with_disconnect_router f =
       Eio_main.run
       @@ fun env ->
       Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper ]
+      @@ fun fx ->
       Eio.Switch.run
-      @@ fun sw ->
+      @@ fun _sw ->
       let state = Masc.Mcp_server.For_testing.create_state ~base_path in
       let config = Masc.Mcp_server.workspace_config state in
       ignore (Masc.Workspace.init config ~agent_name:(Some "test"));
       Server_auth.For_testing.restore_server_state (Some state);
-      Auth.save_auth_config base_path
-        { Masc_domain.default_auth_config with enabled = true; require_token = true };
-      let token =
-        match
-          Auth.create_token base_path ~agent_name:"disconnect-owner"
-            ~role:Masc_domain.Admin
-        with
-        | Ok (token, _) -> token
-        | Error error -> fail (Masc_domain.masc_error_to_string error)
+      let headers =
+        Masc_test_rbac_fixture.admin_headers ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
       in
       let clock = Eio.Stdenv.clock env in
       let router =
         Server_keeper_oauth_http.add_routes ~clock (Http.Router.create ())
       in
-      f ~base_path ~clock ~router ~token)
+      f ~base_path ~clock ~router ~headers)
 ;;
 
 (* Put a Keeper in the state the login route would have left it in: a refresh
@@ -195,11 +191,11 @@ let seed_attachment base_path provider =
 
 let test_the_route_removes_the_token_the_catalog_and_writes_a_receipt () =
   with_disconnect_router
-  @@ fun ~base_path ~clock:_ ~router ~token ->
+  @@ fun ~base_path ~clock:_ ~router ~headers ->
   let provider = provider_or_fail "slack" in
   seed_attachment base_path provider;
   let status, answer =
-    dispatch_json ~router ~token
+    dispatch_json ~router ~headers
       ~path:"/api/v1/keepers/oauth/disconnect"
       ~body:
         (Yojson.Safe.to_string
@@ -255,9 +251,9 @@ let test_the_route_removes_the_token_the_catalog_and_writes_a_receipt () =
 
 let test_an_unknown_keeper_or_provider_is_refused () =
   with_disconnect_router
-  @@ fun ~base_path:_ ~clock:_ ~router ~token ->
+  @@ fun ~base_path:_ ~clock:_ ~router ~headers ->
   let status, answer =
-    dispatch_json ~router ~token
+    dispatch_json ~router ~headers
       ~path:"/api/v1/keepers/oauth/disconnect"
       ~body:
         (Yojson.Safe.to_string
@@ -289,7 +285,7 @@ let workspace_config () =
    client that redeemed this code. *)
 let test_a_finished_login_records_the_client_that_redeemed_it () =
   with_disconnect_router
-  @@ fun ~base_path ~clock:_ ~router:_ ~token:_ ->
+  @@ fun ~base_path ~clock:_ ~router:_ ~headers:_ ->
   let provider = provider_or_fail "slack" in
   (match Store.save_binding ~path:(binding_path base_path provider)
            (Store.Bound_to_registered (registered "previous-login"))
@@ -327,7 +323,7 @@ let test_a_finished_login_records_the_client_that_redeemed_it () =
    app, and the record goes with the token. *)
 let test_disconnect_revokes_with_the_logins_client_and_forgets_it () =
   with_disconnect_router
-  @@ fun ~base_path ~clock ~router:_ ~token:_ ->
+  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
   let provider = provider_or_fail "slack" in
   seed_attachment base_path provider;
   let identity_dir = Masc.Keeper_identity_tools.identity_dir ~base_path in
@@ -392,7 +388,7 @@ let test_disconnect_revokes_with_the_logins_client_and_forgets_it () =
 let test_disconnect_sends_no_revoke_without_the_logins_client () =
   let disconnect_with binding =
     with_disconnect_router
-    @@ fun ~base_path ~clock ~router:_ ~token:_ ->
+    @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
     let provider = provider_or_fail "slack" in
     seed_attachment base_path provider;
     let path = binding_path base_path provider in
@@ -553,7 +549,7 @@ end
    second at the token endpoint. *)
 let test_logins_survive_a_moved_callback_and_each_keeper_renews () =
   with_disconnect_router
-  @@ fun ~base_path ~clock:_ ~router:_ ~token:_ ->
+  @@ fun ~base_path ~clock:_ ~router:_ ~headers:_ ->
   let provider = provider_or_fail "linear" in
   let provider_id = provider.Keeper_oauth_provider.id in
   let fake = Fake_provider.create () in
@@ -634,7 +630,7 @@ let with_env name value f =
    URL. Putting the base URL back at that call site fails here. *)
 let test_a_login_names_the_callback_its_provider_accepts () =
   with_disconnect_router
-  @@ fun ~base_path:_ ~clock ~router:_ ~token:_ ->
+  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
   with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
   with_env "MASC_HOST" "127.0.0.1" @@ fun () ->
   with_env "MASC_HTTP_PORT" "55137" @@ fun () ->

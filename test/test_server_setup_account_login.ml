@@ -1,25 +1,33 @@
 open Alcotest
 open Masc
 
-let request router ~token ~method_ ~path ~body =
-  let output = Buffer.create 512 in
-  let connection = Httpun.Server_connection.create (fun reqd ->
-    Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
-  let authorization = match token with None -> "" | Some token -> "Authorization: Bearer " ^ token ^ "\r\n" in
-  let wire = Printf.sprintf "%s %s HTTP/1.1\r\nHost: localhost\r\n%sContent-Length: %d\r\n\r\n%s"
-    method_ path authorization (String.length body) body in
-  let input = Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
-  ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
-  let rec drain () = match Httpun.Server_connection.next_write_operation connection with
-    | `Write iovecs ->
-      let bytes = List.fold_left (fun total (iov:Bigstringaf.t Httpun.IOVec.t) ->
-        Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
-        total+iov.len) 0 iovecs in
-      Httpun.Server_connection.report_write_result connection (`Ok bytes); drain ()
-    | `Yield | `Close _ -> () in
-  drain ();
-  match String.split_on_char ' ' (Buffer.contents output) with
-  | _ :: code :: _ -> code | _ -> fail "missing HTTP status"
+let request router ~headers ~method_ ~path ~body =
+  let authority =
+    match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
+    | Ok authority -> authority
+    | Error `Malformed -> fail "invalid fixture authority"
+  in
+  Server_request_authority.with_current authority (fun () ->
+    let output = Buffer.create 512 in
+    let connection = Httpun.Server_connection.create (fun reqd ->
+      Http_server_eio.Router.dispatch router (Httpun.Reqd.request reqd) (Http_reqd.of_httpun reqd)) in
+    let extra_headers =
+      List.map (fun (k, v) -> Printf.sprintf "%s: %s\r\n" k v) headers |> String.concat ""
+    in
+    let wire = Printf.sprintf "%s %s HTTP/1.1\r\nHost: localhost:8935\r\n%sContent-Length: %d\r\n\r\n%s"
+      method_ path extra_headers (String.length body) body in
+    let input = Bigstringaf.of_string ~off:0 ~len:(String.length wire) wire in
+    ignore (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+    let rec drain () = match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+        let bytes = List.fold_left (fun total (iov:Bigstringaf.t Httpun.IOVec.t) ->
+          Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+          total+iov.len) 0 iovecs in
+        Httpun.Server_connection.report_write_result connection (`Ok bytes); drain ()
+      | `Yield | `Close _ -> () in
+    drain ();
+    match String.split_on_char ' ' (Buffer.contents output) with
+    | _ :: code :: _ -> code | _ -> fail "missing HTTP status")
 
 (* A workspace that declares Claude Code and no other client. *)
 let declared_toml = {|[runtime]
@@ -43,69 +51,76 @@ streaming = true
 let boundaries () = Eio_main.run (fun env ->
   let base = Filename.temp_dir "masc-login-routes-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base) (fun () ->
-    Eio.Switch.run (fun sw ->
-      let state = Mcp_server.For_testing.create_state ~base_path:base in
-      Auth.save_auth_config base {Masc_domain.default_auth_config with enabled=true;require_token=true};
-      let token name role = match Auth.create_token base ~agent_name:name ~role with
-        | Ok (token,_) -> token | Error _ -> fail "fixture token creation" in
-      let admin = token "login-admin" Masc_domain.Admin in
-      let worker = token "login-worker" Masc_domain.Worker in
-      let previous = Server_auth.For_testing.snapshot_server_state () in
-      Eio.Switch.on_release sw (fun () -> Server_auth.For_testing.restore_server_state previous);
-      Server_auth.publish_server_state state;
-      let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
-        (Http_server_eio.Router.create ()) in
-      let paths = ["POST","/api/v1/setup/host-accounts/login";
-        "POST","/api/v1/setup/host-accounts/login?auth_hints=1";
-        "POST","/api/v1/setup/host-accounts/login/invalid/input";
-        "POST","/api/v1/setup/host-accounts/login/invalid/cancel";
-        "GET","/api/v1/setup/host-accounts/login/invalid"] in
-      List.iter (fun (method_,path) ->
-        check string "anonymous denied" "401" (request router ~token:None ~method_ ~path ~body:"{}");
-        check string "worker denied" "403" (request router ~token:(Some worker) ~method_ ~path ~body:"{}")) paths;
-      List.iter (fun body -> check string "admin malformed login refused" "400"
-        (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login" ~body))
-        ["{"; {|{"integration_id":"codex","home":"/tmp/other"}|};
-         {|{"integration_id":"codex","cli-path":"arbitrary"}|};
-         {|{"integration_id":"codex","integration_id":"claude"}|};
-         {|{"integration_id":"codex","account_ref":"bad"}|};
-         {|{"integration_id":"antigravity","terminal_size":{"rows":0,"columns":120}}|};
-         {|{"integration_id":"antigravity","terminal_size":{"rows":40,"columns":65536}}|};
-         {|{"integration_id":"antigravity","terminal_size":{"rows":300,"columns":300}}|};
-         {|{"integration_id":"antigravity","terminal_size":{"rows":132,"columns":500}}|};
-         {|{"integration_id":"antigravity","terminal_size":{"rows":40,"rows":41}}|}];
-      check string "invalid recovery reference refused" "404"
-        (request router ~token:(Some admin) ~method_:"GET" ~path:"/api/v1/setup/host-accounts/login/invalid" ~body:"");
-      (* An operator logs in to a client the workspace has not declared yet,
-         and to Antigravity. The login gets past the choice of client and
-         stops where it would start one: this process has no environment to
-         start it in, the one reason a start answers 503. A person's login of
-         either is refused before that, with 400. *)
-      let config = Filename.concat (Common.masc_dir_from_base_path ~base_path:base) "config" in
-      Fs_compat.mkdir_p config;
-      Out_channel.with_open_bin (Filename.concat config Config_dir_resolver.runtime_toml_filename)
-        (fun out -> output_string out declared_toml);
-      check bool "no environment to start a client in" true (Option.is_none (Eio_context.get_env_opt ()));
-      List.iter (fun integration ->
-        check string ("an operator's login of " ^ integration) "503"
-          (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
-             ~body:(Printf.sprintf {|{"integration_id":%S}|} integration)))
-        ["codex"; "antigravity"];
-      check string "valid terminal size reaches the operator login start" "503"
-        (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
-           ~body:{|{"integration_id":"antigravity","terminal_size":{"columns":120,"rows":40}}|});
-      List.iter (fun (rows, columns) ->
-        let tui_body =
-          Masc_tui_protocol.Wire_runtime.encode_setup_account_login_start
-            ~integration_id:"antigravity" ~terminal_size:(rows, columns) ()
-          |> Yojson.Safe.to_string
+    Masc_test_rbac_fixture.with_fixture ~base_path:base (fun fx ->
+      Eio.Switch.run (fun sw ->
+        let state = Mcp_server.For_testing.create_state ~base_path:base in
+        let admin_get = Masc_test_rbac_fixture.admin_headers fx in
+        let admin_post =
+          Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost:8935" ~unsafe:true fx
         in
-        check string
-          (Printf.sprintf "TUI-encoded %dx%d viewport accepted by server parser" columns rows)
-          "503"
-          (request router ~token:(Some admin) ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
-             ~body:tui_body))
-        [ (132, 500); (500, 132); (65535, 65535); (100000, 100000); (0, 120) ])))
+        let admin_pat = Masc_test_rbac_fixture.pat_headers fx.admin_pat in
+        let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+        let player = Masc_test_rbac_fixture.player_credential_headers fx.player_credential in
+        let previous = Server_auth.For_testing.snapshot_server_state () in
+        Eio.Switch.on_release sw (fun () -> Server_auth.For_testing.restore_server_state previous);
+        Server_auth.publish_server_state state;
+        let router = Server_routes_http_routes_dashboard.add_routes ~sw ~clock:(Eio.Stdenv.clock env)
+          (Http_server_eio.Router.create ()) in
+        let paths = ["POST","/api/v1/setup/host-accounts/login";
+          "POST","/api/v1/setup/host-accounts/login?auth_hints=1";
+          "POST","/api/v1/setup/host-accounts/login/invalid/input";
+          "POST","/api/v1/setup/host-accounts/login/invalid/cancel";
+          "GET","/api/v1/setup/host-accounts/login/invalid"] in
+        List.iter (fun (method_,path) ->
+          check string "anonymous denied" "401" (request router ~headers:[] ~method_ ~path ~body:"{}");
+          check string "worker denied" "403" (request router ~headers:worker ~method_ ~path ~body:"{}");
+          check string "admin PAT denied CanAdmin" "403"
+            (request router ~headers:admin_pat ~method_ ~path ~body:"{}");
+          check string "player denied" "403"
+            (request router ~headers:player ~method_ ~path ~body:"{}")) paths;
+        List.iter (fun body -> check string "admin malformed login refused" "400"
+          (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login" ~body))
+          ["{"; {|{"integration_id":"codex","home":"/tmp/other"}|};
+           {|{"integration_id":"codex","cli-path":"arbitrary"}|};
+           {|{"integration_id":"codex","integration_id":"claude"}|};
+           {|{"integration_id":"codex","account_ref":"bad"}|};
+           {|{"integration_id":"antigravity","terminal_size":{"rows":0,"columns":120}}|};
+           {|{"integration_id":"antigravity","terminal_size":{"rows":40,"columns":65536}}|};
+           {|{"integration_id":"antigravity","terminal_size":{"rows":300,"columns":300}}|};
+           {|{"integration_id":"antigravity","terminal_size":{"rows":132,"columns":500}}|};
+           {|{"integration_id":"antigravity","terminal_size":{"rows":40,"rows":41}}|}];
+        check string "invalid recovery reference refused" "404"
+          (request router ~headers:admin_get ~method_:"GET" ~path:"/api/v1/setup/host-accounts/login/invalid" ~body:"");
+        (* An operator logs in to a client the workspace has not declared yet,
+           and to Antigravity. The login gets past the choice of client and
+           stops where it would start one: this process has no environment to
+           start it in, the one reason a start answers 503. A person's login of
+           either is refused before that, with 400. *)
+        let config = Filename.concat (Common.masc_dir_from_base_path ~base_path:base) "config" in
+        Fs_compat.mkdir_p config;
+        Out_channel.with_open_bin (Filename.concat config Config_dir_resolver.runtime_toml_filename)
+          (fun out -> output_string out declared_toml);
+        check bool "no environment to start a client in" true (Option.is_none (Eio_context.get_env_opt ()));
+        List.iter (fun integration ->
+          check string ("an operator's login of " ^ integration) "503"
+            (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
+               ~body:(Printf.sprintf {|{"integration_id":%S}|} integration)))
+          ["codex"; "antigravity"];
+        check string "valid terminal size reaches the operator login start" "503"
+          (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
+             ~body:{|{"integration_id":"antigravity","terminal_size":{"columns":120,"rows":40}}|});
+        List.iter (fun (rows, columns) ->
+          let tui_body =
+            Masc_tui_protocol.Wire_runtime.encode_setup_account_login_start
+              ~integration_id:"antigravity" ~terminal_size:(rows, columns) ()
+            |> Yojson.Safe.to_string
+          in
+          check string
+            (Printf.sprintf "TUI-encoded %dx%d viewport accepted by server parser" columns rows)
+            "503"
+            (request router ~headers:admin_post ~method_:"POST" ~path:"/api/v1/setup/host-accounts/login"
+               ~body:tui_body))
+          [ (132, 500); (500, 132); (65535, 65535); (100000, 100000); (0, 120) ]))))
 
 let acp_person_refusals () =
   let cfg_toml = {|[runtime]

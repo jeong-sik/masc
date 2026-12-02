@@ -58,15 +58,13 @@ let with_listener mode ~capacity make_handler run =
       ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw (fun () ->
       Masc.Board.reset_global_for_test ();
       Masc.Board_dispatch.reset_for_test ();
+      Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
       let state=Masc.Mcp_server_eio.create_state_eio ~sw
           ~proc_mgr:(Eio.Stdenv.process_mgr env) ~fs:(Eio.Stdenv.fs env)
           ~clock:(Eio.Stdenv.clock env) ~mono_clock:(Eio.Stdenv.mono_clock env)
           ~net:(Eio.Stdenv.net env) ~base_path in
       ignore (Masc.Workspace.init (Masc.Mcp_server.workspace_config state) ~agent_name:None);
-      Auth.save_auth_config base_path
-        {Masc_domain.default_auth_config with enabled=true;require_token=true};
-      let token=match Auth.create_token base_path ~agent_name:"resource-fixture" ~role:Masc_domain.Admin with
-        | Ok (token,_) -> token | Error _ -> fail "fixture authentication could not be created" in
+      let token = Authz_credential_token.Pat.to_string fx.worker_pat in
       Server_auth.For_testing.restore_server_state (Some state);
       (* The shared ingress answers 503 until the server is marked ready. *)
       Masc.Server_startup_state.mark_state_ready () |> Result.get_ok;
@@ -107,7 +105,7 @@ let with_listener mode ~capacity make_handler run =
       (* A streamed POST reply leaves its keepalive fiber asleep on the runtime
          switch, so the switch is failed once the client is done, as
          test_mcp_post_sse_stream does on HTTP/1.1. *)
-      Eio.Switch.fail sw Test_finished))
+      Eio.Switch.fail sw Test_finished)))
     with
     | () -> fail "the failed fixture switch returned normally"
     | exception Test_finished -> ())

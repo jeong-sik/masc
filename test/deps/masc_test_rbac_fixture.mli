@@ -18,6 +18,7 @@ type t =
   ; workspace_id : Authz_types.Workspace_id.t
   ; admin_user_id : Authz_types.User_id.t
   ; admin_session : Authz_browser_session.Cookie.t
+  ; admin_pat : Authz_credential_token.Pat.t
   ; worker_user_id : Authz_types.User_id.t
   ; worker_session : Authz_browser_session.Cookie.t
   ; player_user_id : Authz_types.User_id.t
@@ -32,10 +33,13 @@ type t =
 val default_now_ms : int
 
 (** Runs [f] with a freshly bootstrapped RBAC installation published into
-    {!Runtime_account_access.For_testing.with_published}. Must be called inside
-    an Eio loop. Cleans up [root] in [Fun.protect ~finally]. *)
+    {!Runtime_account_access.For_testing.with_published}. When [base_path] is
+    supplied, the external store and config directory are placed in a sibling
+    temporary directory strictly outside [base_path] and only that sibling
+    directory is removed on exit. Must be called inside an Eio loop. *)
 val with_fixture
-  :  ?now_ms:(unit -> int)
+  :  ?base_path:string
+  -> ?now_ms:(unit -> int)
   -> ?operator_keepers:string list
   -> (t -> 'a)
   -> 'a
@@ -44,14 +48,17 @@ val with_fixture
     loop (restoring [Sys.sigchld] afterwards so blocking subprocess tests stay
     unaffected). *)
 val with_fixture_eio
-  :  ?now_ms:(unit -> int)
+  :  ?base_path:string
+  -> ?now_ms:(unit -> int)
   -> ?operator_keepers:string list
   -> (t -> 'a)
   -> 'a
 
-(** Builds HTTP request headers for a browser session cookie ([Cookie] +
-    [Origin], plus [X-Masc-Csrf-Token] when [unsafe = true]). Never combines
-    [Cookie] and [Authorization]. *)
+(** Builds HTTP request headers for a browser session cookie. Sends [Origin]
+    when [origin] is given or [unsafe = true] (omitted on safe requests when
+    [origin] is not given so GET requests work on any bound host:port), and
+    adds [X-Masc-Csrf-Token] when [unsafe = true]. Never combines [Cookie] and
+    [Authorization]. *)
 val session_headers
   :  ?origin:string
   -> ?unsafe:bool
@@ -65,6 +72,15 @@ val player_session_headers : ?origin:string -> ?unsafe:bool -> t -> (string * st
 val pat_headers : Authz_credential_token.Pat.t -> (string * string) list
 val service_headers : Authz_credential_token.Service_credential.t -> (string * string) list
 val player_credential_headers : Authz_credential_token.Player_credential.t -> (string * string) list
+
+val admin_actor : t -> string
+val worker_actor : t -> string
+
+(** Issues an additional guest [Player] credential for [player_name] in [t.zone]. *)
+val issue_player_credential
+  :  t
+  -> player_name:string
+  -> Authz_credential_token.Player_credential.t
 
 (** Registers [engine_name] as an [Operator] Keeper in [t.zone]. *)
 val register_operator_keeper : t -> string -> unit

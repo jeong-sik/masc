@@ -8,10 +8,8 @@
 
 open Alcotest
 
-module Auth = Auth
 module Http = Masc.Http_server_eio
 module Json = Yojson.Safe.Util
-module Sse = Masc.Sse
 module Workspace = Masc.Workspace
 
 let () = Masc.Server_startup_state.mark_state_ready () |> Result.get_ok
@@ -50,25 +48,6 @@ let with_temp_workspace f =
   Fun.protect ~finally:(fun () -> rm_rf path) (fun () -> f path)
 ;;
 
-let save_auth_config base_path =
-  let cfg = { Masc_domain.default_auth_config with enabled = true; require_token = true } in
-  Auth.save_auth_config base_path cfg
-;;
-
-let create_worker_token base_path agent_name =
-  match Auth.create_token base_path ~agent_name ~role:Masc_domain.Worker with
-  | Ok (raw_token, _cred) -> raw_token
-  | Error e ->
-    failf "create_token failed for %s: %s" agent_name (Masc_domain.masc_error_to_string e)
-;;
-
-let create_admin_token base_path agent_name =
-  match Auth.create_token base_path ~agent_name ~role:Masc_domain.Admin with
-  | Ok (raw_token, _cred) -> raw_token
-  | Error e ->
-    failf "create_token failed for %s: %s" agent_name (Masc_domain.masc_error_to_string e)
-;;
-
 let repository_fixture ~id ~url ~local_path : Repo_manager_types.repository =
   { id
   ; name = id
@@ -96,25 +75,29 @@ let git_fixture path arguments =
     failf "local Git fixture failed: %s" detail
 ;;
 
-let http_request ~meth ~path ?(body = "") ?(token = None) () =
-  let headers =
-    [ "host", "localhost"
+let http_request ~meth ~path ?(body = "") ?(headers = []) () =
+  let base_headers =
+    [ "host", "localhost:8935"
     ; "content-length", string_of_int (String.length body)
     ]
   in
-  let headers =
-    match token with
-    | Some t -> ("authorization", "Bearer " ^ t) :: headers
-    | None -> headers
-  in
   let request =
-    Httpun.Request.create ~headers:(Httpun.Headers.of_list headers) meth path
+    Httpun.Request.create
+      ~headers:(Httpun.Headers.of_list (headers @ base_headers))
+      meth
+      path
   in
   request, body
 ;;
 
+let localhost_authority () =
+  match Server_request_authority.of_host_port ~host:"localhost" ~port:8935 with
+  | Ok authority -> authority
+  | Error `Malformed -> fail "invalid fixture authority"
+;;
+
 let dispatch router (request, body) =
-  Eio_main.run (fun _env ->
+  Server_request_authority.with_current (localhost_authority ()) (fun () ->
     let response_buf = Buffer.create 1024 in
     let conn =
       Httpun.Server_connection.create (fun reqd ->
@@ -233,7 +216,6 @@ let error_code_of_response response =
 ;;
 
 let setup_state base_path =
-  save_auth_config base_path;
   let state = Masc.Mcp_server.For_testing.create_state ~base_path in
   Server_auth.For_testing.restore_server_state @@ Some state;
   state
@@ -241,13 +223,20 @@ let setup_state base_path =
 
 let with_ide_server f =
   with_temp_workspace (fun base_path ->
-    let saved_state = Server_auth.For_testing.snapshot_server_state () in
-    Fun.protect
-      ~finally:(fun () -> Server_auth.For_testing.restore_server_state @@ saved_state)
-      (fun () ->
-         let state = setup_state base_path in
-         let router = Server_ide_http.add_routes (Http.Router.create ()) in
-         f ~base_path ~state ~router))
+    Eio_main.run (fun env ->
+      Process_eio.init
+        ~cwd_default:(Eio.Stdenv.cwd env)
+        ~proc_mgr:(Eio.Stdenv.process_mgr env)
+        ~clock:(Eio.Stdenv.clock env);
+      Fun.protect ~finally:Process_eio.reset_for_testing (fun () ->
+        Masc_test_rbac_fixture.with_fixture ~base_path (fun fx ->
+          let saved_state = Server_auth.For_testing.snapshot_server_state () in
+          Fun.protect
+            ~finally:(fun () -> Server_auth.For_testing.restore_server_state @@ saved_state)
+            (fun () ->
+               let state = setup_state base_path in
+               let router = Server_ide_http.add_routes (Http.Router.create ()) in
+               f ~base_path ~state ~router ~fx)))))
 ;;
 
 let presence_agent ?keeper_name ?last_seen ~status name : Masc_domain.agent =
@@ -277,7 +266,8 @@ let presence_agent ?keeper_name ?last_seen ~status name : Masc_domain.agent =
 ;;
 
 let test_presence_projects_only_canonical_keeper_identity () =
-  with_ide_server (fun ~base_path:_ ~state ~router ->
+  with_ide_server (fun ~base_path:_ ~state ~router ~fx ->
+    let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     let config = Masc.Mcp_server.workspace_config state in
     ignore (Workspace.init config ~agent_name:None);
     let write_agent (agent : Masc_domain.agent) =
@@ -304,7 +294,7 @@ let test_presence_projects_only_canonical_keeper_identity () =
           "runtime-inactive"
       ];
     let response =
-      dispatch router (http_request ~meth:`GET ~path:"/api/v1/ide/presence" ())
+      dispatch router (http_request ~meth:`GET ~path:"/api/v1/ide/presence" ~headers:reader ())
     in
     check_status "GET presence succeeds" 200 response;
     let entries =
@@ -359,7 +349,7 @@ let test_presence_last_seen_ms_shared_projection () =
 (* The rows carry keeper-written file text, the same content
    [/api/v1/keepers/:name/file-changes] keeps behind CanAdmin. *)
 let test_file_activity_requires_auth () =
-  with_ide_server (fun ~base_path:_ ~state:_ ~router ->
+  with_ide_server (fun ~base_path:_ ~state:_ ~router ~fx:_ ->
     let request =
       http_request ~meth:`GET ~path:"/api/v1/ide/file-activity?file_path=lib/a.ml" ()
     in
@@ -368,19 +358,22 @@ let test_file_activity_requires_auth () =
 ;;
 
 let test_read_events_accepts_unknown_codebase_as_empty () =
-  with_ide_server (fun ~base_path:_ ~state:_ ~router ->
+  with_ide_server (fun ~base_path:_ ~state:_ ~router ~fx ->
+    let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     (* The scope universe is store-measured, not the
        catalog — an unknown slug is a legitimate empty store, not a
        registry miss. *)
     let request =
-      http_request ~meth:`GET ~path:"/api/v1/ide/events?codebase=github.com_x_missing" ()
+      http_request ~meth:`GET ~path:"/api/v1/ide/events?codebase=github.com_x_missing"
+        ~headers:reader ()
     in
     let response = dispatch router request in
     check_status "GET events with an unknown codebase returns 200" 200 response)
 ;;
 
 let test_events_read_committed_canonical_fact_after_reopen () =
-  with_ide_server (fun ~base_path ~state:_ ~router ->
+  with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
+    let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     Masc.Keeper_tool_call_log.reset_for_testing ();
     Fun.protect ~finally:Masc.Keeper_tool_call_log.reset_for_testing (fun () ->
       Masc.Keeper_tool_call_log.init ~base_path ();
@@ -419,7 +412,7 @@ let test_events_read_committed_canonical_fact_after_reopen () =
            (reason = Agent_observation.Unattributed.Unregistered_origin)
        | Addressed _ -> fail "changed origin must change a fresh Git observation");
       let read () =
-        let response = dispatch router (http_request ~meth:`GET
+        let response = dispatch router (http_request ~meth:`GET ~headers:reader
             ~path:"/api/v1/ide/events?codebase=github.com_actual_repo&limit=1" ()) in
         check_status "canonical event HTTP query succeeds" 200 response;
         response_body response |> Yojson.Safe.from_string |> Json.member "data"
@@ -435,7 +428,8 @@ let test_events_read_committed_canonical_fact_after_reopen () =
 ;;
 
 let test_events_invalid_observation_is_explicit_and_private () =
-  with_ide_server (fun ~base_path ~state:_ ~router ->
+  with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
+    let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     Masc.Keeper_tool_call_log.reset_for_testing ();
     Fun.protect ~finally:Masc.Keeper_tool_call_log.reset_for_testing (fun () ->
       Masc.Keeper_tool_call_log.init ~base_path ();
@@ -444,7 +438,7 @@ let test_events_invalid_observation_is_explicit_and_private () =
         ["keeper",`String "corrupt-keeper";"tool",`String "Edit";
          "ts",`Float (Unix.gettimeofday ());"execution_id",`String "corrupt-execution";
          "tool_observation",`Assoc ["private_raw_error",`String "secret-fixture-value"]]);
-      let response = dispatch router (http_request ~meth:`GET
+      let response = dispatch router (http_request ~meth:`GET ~headers:reader
           ~path:"/api/v1/ide/events?codebase=github.com_actual_repo" ()) in
       check_status "invalid source does not become empty successful activity" 503 response;
       check string "stable failure class" "tool_activity_unavailable" (error_code_of_response response);
@@ -453,9 +447,10 @@ let test_events_invalid_observation_is_explicit_and_private () =
 ;;
 
 let test_get_events_rejects_invalid_canonical_scope () =
-  with_ide_server (fun ~base_path:_ ~state:_ ~router ->
+  with_ide_server (fun ~base_path:_ ~state:_ ~router ~fx ->
+    let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
     let request =
-      http_request ~meth:`GET ~path:"/api/v1/ide/events?codebase=Not%%20A%%20Slug" ()
+      http_request ~meth:`GET ~headers:reader ~path:"/api/v1/ide/events?codebase=Not%%20A%%20Slug" ()
     in
     let response = dispatch router request in
     check_status "GET events with an invalid codebase returns 400" 400 response;
@@ -467,16 +462,18 @@ let test_get_events_rejects_invalid_canonical_scope () =
 ;;
 
 let test_get_events_rejects_invalid_limit () =
-  with_ide_server (fun ~base_path:_ ~state:_ ~router ->
-    let request = http_request ~meth:`GET ~path:"/api/v1/ide/events?limit=not-an-int" () in
+  with_ide_server (fun ~base_path:_ ~state:_ ~router ~fx ->
+    let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let request = http_request ~meth:`GET ~headers:reader ~path:"/api/v1/ide/events?limit=not-an-int" () in
     let response = dispatch router request in
     check_status "GET events invalid limit returns 400" 400 response;
     check string "typed limit error" "limit must be an integer" (error_message_of_response response))
 ;;
 
 let test_get_events_rejects_negative_offset () =
-  with_ide_server (fun ~base_path:_ ~state:_ ~router ->
-    let request = http_request ~meth:`GET ~path:"/api/v1/ide/events?offset=-1" () in
+  with_ide_server (fun ~base_path:_ ~state:_ ~router ~fx ->
+    let reader = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let request = http_request ~meth:`GET ~headers:reader ~path:"/api/v1/ide/events?offset=-1" () in
     let response = dispatch router request in
     check_status "GET events invalid offset returns 400" 400 response;
     check
@@ -487,10 +484,10 @@ let test_get_events_rejects_negative_offset () =
 ;;
 
 let test_get_file_activity_requires_a_file_path () =
-  with_ide_server (fun ~base_path ~state:_ ~router ->
-    let token = create_admin_token base_path "operator" in
+  with_ide_server (fun ~base_path:_ ~state:_ ~router ~fx ->
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
     let request =
-      http_request ~meth:`GET ~path:"/api/v1/ide/file-activity" ~token:(Some token) ()
+      http_request ~meth:`GET ~path:"/api/v1/ide/file-activity" ~headers:admin ()
     in
     let response = dispatch router request in
     check_status "GET file activity without file path returns 400" 400 response;
@@ -499,13 +496,13 @@ let test_get_file_activity_requires_a_file_path () =
 ;;
 
 let test_get_file_activity_rejects_invalid_window () =
-  with_ide_server (fun ~base_path ~state:_ ~router ->
-    let token = create_admin_token base_path "operator" in
+  with_ide_server (fun ~base_path:_ ~state:_ ~router ~fx ->
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
     let request =
       http_request ~meth:`GET
         ~path:
           "/api/v1/ide/file-activity?repo_id=masc&file_path=bin/x.ml&window_hours=0"
-        ~token:(Some token) ()
+        ~headers:admin ()
     in
     let response = dispatch router request in
     check_status "GET file activity invalid window returns 400" 400 response;
@@ -515,7 +512,7 @@ let test_get_file_activity_rejects_invalid_window () =
 ;;
 
 let test_get_file_activity_resolves_the_project_checkout_exactly () =
-  with_ide_server (fun ~base_path ~state:_ ~router ->
+  with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
     let repository =
       repository_fixture ~id:"project-masc" ~url:masc_remote
         ~local_path:base_path
@@ -523,11 +520,11 @@ let test_get_file_activity_resolves_the_project_checkout_exactly () =
     (match Repo_store.save_all ~base_path [ repository ] with
      | Ok () -> ()
      | Error detail -> fail detail);
-    let token = create_admin_token base_path "operator" in
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
     let request =
       http_request ~meth:`GET
         ~path:"/api/v1/ide/file-activity?file_path=bin/masc_tui.ml"
-        ~token:(Some token) ()
+        ~headers:admin ()
     in
     let response = dispatch router request in
     check_status "GET project file activity returns 200" 200 response;
@@ -540,15 +537,15 @@ let test_get_file_activity_resolves_the_project_checkout_exactly () =
 ;;
 
 let test_file_activity_cached_windows_keep_exact_query () =
-  with_ide_server (fun ~base_path ~state:_ ~router ->
+  with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
     Fun.protect ~finally:Dashboard_cache.invalidate_all (fun () ->
     Dashboard_cache.invalidate_all ();
     let repository = repository_fixture ~id:"query-masc" ~url:masc_remote ~local_path:base_path in
     (match Repo_store.save_all ~base_path [repository] with
      | Ok () -> () | Error detail -> fail detail);
-    let token = create_admin_token base_path "operator" in
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
     List.iter (fun window ->
-      let response = dispatch router (http_request ~meth:`GET ~token:(Some token)
+      let response = dispatch router (http_request ~meth:`GET ~headers:admin
         ~path:("/api/v1/ide/file-activity?repo_id=query-masc&file_path=bin/x.ml&window_hours=" ^ window) ()) in
       check_status "file activity query succeeds" 200 response;
       let data = response |> response_body |> Yojson.Safe.from_string |> Json.member "data" in
@@ -558,7 +555,7 @@ let test_file_activity_cached_windows_keep_exact_query () =
 ;;
 
 let test_repository_activity_covers_all_writers () =
-  with_ide_server (fun ~base_path ~state:_ ~router ->
+  with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
     let repository = repository_fixture ~id:"masc" ~url:masc_remote ~local_path:base_path in
     (match Repo_store.save_all ~base_path [repository] with Ok () -> () | Error e -> fail e);
     Masc.Keeper_tool_call_log.init ~base_path ();
@@ -583,10 +580,10 @@ let test_repository_activity_covers_all_writers () =
       "keeper", `String "unknown-address";
       "route_evidence", `Assoc ["descriptor_id", `String "agent.edit_file"];
       "disposition", `String "completed"; "input", `Assoc []]);
-    let token = create_admin_token base_path "operator" in
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
     let path = "/api/v1/ide/repository-activity?repo_id=masc&window_hours=24" in
     let read () =
-      let response = dispatch router (http_request ~meth:`GET ~path ~token:(Some token) ()) in
+      let response = dispatch router (http_request ~meth:`GET ~path ~headers:admin ()) in
       check_status "one fleet request" 200 response;
       response |> response_body |> Yojson.Safe.from_string |> Json.member "data" in
     let snapshot = read () in
@@ -607,7 +604,7 @@ let test_repository_activity_covers_all_writers () =
 ;;
 
 let test_repository_activity_needs_no_canonical_remote () =
-  with_ide_server (fun ~base_path ~state:_ ~router ->
+  with_ide_server (fun ~base_path ~state:_ ~router ~fx ->
     let local_remote = "/srv/git/local-masc" in
     check bool "precondition: a filesystem remote has no canonical codebase" true
       (Option.is_none (Agent_observation.canonical_url_of_remote local_remote));
@@ -626,8 +623,8 @@ let test_repository_activity_needs_no_canonical_remote () =
         "disposition", `String "completed";
         "input", `Assoc ["file_path", `String "a.ml"; "old_string", `String "old";
                          "new_string", `String "new"]]);
-    let token = create_admin_token base_path "operator" in
-    let get path = dispatch router (http_request ~meth:`GET ~path ~token:(Some token) ()) in
+    let admin = Masc_test_rbac_fixture.admin_headers fx in
+    let get path = dispatch router (http_request ~meth:`GET ~path ~headers:admin ()) in
     let response = get "/api/v1/ide/repository-activity?repo_id=local&window_hours=24" in
     check_status "repository activity needs only the registered id" 200 response;
     let data = response |> response_body |> Yojson.Safe.from_string |> Json.member "data" in
@@ -654,14 +651,18 @@ let ask_body ?(question = "why does this retry?") ?file_path ?line ?context ?pri
   |> Yojson.Safe.to_string
 ;;
 
-let post_ask ~router ~token body =
+let post_ask ~router ~headers body =
   let request =
-    http_request ~meth:`POST ~path:"/api/v1/ide/asks" ~body ~token:(Some token) ()
+    http_request ~meth:`POST ~path:"/api/v1/ide/asks" ~body ~headers ()
   in
   dispatch router request
 ;;
 
-let init_workspace_for_asks ~base_path ~state =
+let admin_post_headers fx =
+  Masc_test_rbac_fixture.admin_headers ~origin:"http://localhost:8935" ~unsafe:true fx
+;;
+
+let init_workspace_for_asks ~base_path:_ ~state =
   let config = Masc.Mcp_server.workspace_config state in
   ignore (Masc.Workspace.init config ~agent_name:(Some "ide-asks-test"))
 ;;
@@ -673,7 +674,7 @@ let test_post_asks_is_registered () =
 ;;
 
 let test_post_asks_requires_auth () =
-  with_ide_server (fun ~base_path:_ ~state:_ ~router ->
+  with_ide_server (fun ~base_path:_ ~state:_ ~router ~fx:_ ->
     let request =
       http_request ~meth:`POST ~path:"/api/v1/ide/asks" ~body:(ask_body ()) ()
     in
@@ -682,21 +683,21 @@ let test_post_asks_requires_auth () =
 ;;
 
 let test_post_asks_requires_admin () =
-  with_ide_server (fun ~base_path ~state ~router ->
+  with_ide_server (fun ~base_path ~state ~router ~fx ->
     init_workspace_for_asks ~base_path ~state;
-    let token = create_worker_token base_path "ide-agent" in
-    let response = post_ask ~router ~token (ask_body ()) in
+    let headers = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
+    let response = post_ask ~router ~headers (ask_body ()) in
     check int "POST asks with worker token returns 403" 403 (status_of_response response))
 ;;
 
 let test_post_asks_files_a_todo_task () =
-  with_ide_server (fun ~base_path ~state ~router ->
+  with_ide_server (fun ~base_path ~state ~router ~fx ->
     init_workspace_for_asks ~base_path ~state;
-    let token = create_admin_token base_path "operator" in
+    let headers = admin_post_headers fx in
     let body =
       ask_body ~file_path:"lib/a.ml" ~line:12 ~context:"third retry this week" ()
     in
-    let response = post_ask ~router ~token body in
+    let response = post_ask ~router ~headers body in
     check_status "POST asks returns 202" 202 response;
     let data = response |> response_body |> Yojson.Safe.from_string |> Json.member "data" in
     let ask_id = json_string_member "ask response" "ask_id" data in
@@ -730,61 +731,61 @@ let test_post_asks_files_a_todo_task () =
 ;;
 
 let test_post_asks_refuses_a_blank_question () =
-  with_ide_server (fun ~base_path ~state ~router ->
+  with_ide_server (fun ~base_path ~state ~router ~fx ->
     init_workspace_for_asks ~base_path ~state;
-    let token = create_admin_token base_path "operator" in
-    let response = post_ask ~router ~token (ask_body ~question:"   " ()) in
+    let headers = admin_post_headers fx in
+    let response = post_ask ~router ~headers (ask_body ~question:"   " ()) in
     check_status "blank question returns 400" 400 response;
     check string "invalid ask code" "invalid_ask" (error_code_of_response response))
 ;;
 
 let test_post_asks_refuses_a_bad_priority () =
-  with_ide_server (fun ~base_path ~state ~router ->
+  with_ide_server (fun ~base_path ~state ~router ~fx ->
     init_workspace_for_asks ~base_path ~state;
-    let token = create_admin_token base_path "operator" in
-    let response = post_ask ~router ~token (ask_body ~priority:9 ()) in
+    let headers = admin_post_headers fx in
+    let response = post_ask ~router ~headers (ask_body ~priority:9 ()) in
     check_status "priority 9 returns 400" 400 response;
     check string "invalid ask code" "invalid_ask" (error_code_of_response response))
 ;;
 
 let test_post_asks_refuses_a_mistyped_line () =
-  with_ide_server (fun ~base_path ~state ~router ->
+  with_ide_server (fun ~base_path ~state ~router ~fx ->
     init_workspace_for_asks ~base_path ~state;
-    let token = create_admin_token base_path "operator" in
+    let headers = admin_post_headers fx in
     let body =
       `Assoc [ "question", `String "why?"; "line", `String "twelve" ]
       |> Yojson.Safe.to_string
     in
-    let response = post_ask ~router ~token body in
+    let response = post_ask ~router ~headers body in
     check_status "string line returns 400" 400 response)
 ;;
 
 let test_post_asks_refuses_a_line_without_a_file () =
-  with_ide_server (fun ~base_path ~state ~router ->
+  with_ide_server (fun ~base_path ~state ~router ~fx ->
     init_workspace_for_asks ~base_path ~state;
-    let token = create_admin_token base_path "operator" in
+    let headers = admin_post_headers fx in
     let body =
       `Assoc [ "question", `String "why?"; "line", `Int 12 ]
       |> Yojson.Safe.to_string
     in
-    let response = post_ask ~router ~token body in
+    let response = post_ask ~router ~headers body in
     check_status "line without file returns 400" 400 response;
     check string "invalid ask code" "invalid_ask" (error_code_of_response response))
 ;;
 
 let test_post_asks_refuses_non_json () =
-  with_ide_server (fun ~base_path ~state ~router ->
+  with_ide_server (fun ~base_path ~state ~router ~fx ->
     init_workspace_for_asks ~base_path ~state;
-    let token = create_admin_token base_path "operator" in
-    let response = post_ask ~router ~token "not json{" in
+    let headers = admin_post_headers fx in
+    let response = post_ask ~router ~headers "not json{" in
     check_status "non-JSON body returns 400" 400 response)
 ;;
 
 let test_post_asks_needs_an_initialized_workspace () =
   (* No init: the backlog the ask would land in does not exist. *)
-  with_ide_server (fun ~base_path ~state:_ ~router ->
-    let token = create_admin_token base_path "operator" in
-    let response = post_ask ~router ~token (ask_body ()) in
+  with_ide_server (fun ~base_path:_ ~state:_ ~router ~fx ->
+    let headers = admin_post_headers fx in
+    let response = post_ask ~router ~headers (ask_body ()) in
     check_status "uninitialized workspace returns 500" 500 response;
     check string "store unavailable code" "ask_store_unavailable"
       (error_code_of_response response);

@@ -1265,6 +1265,51 @@ let test_keeper_stream_bridge_projects_reasoning_details_delta () =
                 | _ -> "other")
               events))
 
+(* The activity line is the unseen-to-active transition of a content block, so
+   the later deltas of that block add none. An empty first delta does not
+   start the block, and a stop ends it once. *)
+let test_keeper_stream_bridge_observes_a_content_block_once () =
+  let open Agent_core.Types in
+  let events =
+    translate_agent_core_stream_events
+      [ ContentBlockDelta { index = 0; delta = ThinkingDelta "think A" }
+      ; ContentBlockDelta { index = 0; delta = ThinkingDelta "think B" }
+      ; ContentBlockDelta { index = 0; delta = ThinkingDelta "think C" }
+      ; ContentBlockStop { index = 0 }
+      ; ContentBlockDelta { index = 1; delta = TextDelta "" }
+      ; ContentBlockDelta { index = 1; delta = TextDelta "text A" }
+      ; ContentBlockDelta { index = 1; delta = TextDelta "text B" }
+      ]
+  in
+  let activity =
+    List.filter_map
+      (function
+        | Keeper_chat_events.Model_content_activity { content_index; channel; state; _ } ->
+          Some
+            (Printf.sprintf "%d:%s:%s" content_index
+               (match channel with
+                | Keeper_chat_events.Model_text -> "text"
+                | Keeper_chat_events.Model_thinking -> "thinking")
+               (match state with
+                | Keeper_chat_events.Content_observed -> "observed"
+                | Keeper_chat_events.Content_ended -> "ended"))
+        | _ -> None)
+      events
+  in
+  check (list string) "one observed per block, one ended per stop"
+    [ "0:thinking:observed"; "0:thinking:ended"; "1:text:observed" ]
+    activity;
+  check (list string) "every text delta is still forwarded"
+    [ ""; "text A"; "text B" ]
+    (List.filter_map
+       (function Keeper_chat_events.Text_delta { text; _ } -> Some text | _ -> None)
+       events);
+  check int "every thinking delta is still forwarded" 3
+    (List.length
+       (List.filter
+          (function Keeper_chat_events.Agent_core_thinking_delta _ -> true | _ -> false)
+          events))
+
 let test_keeper_stream_bridge_preserves_tool_args_snapshot () =
   let open Agent_core.Types in
   let events =
@@ -4496,6 +4541,8 @@ let () =
             test_keeper_stream_bridge_preserves_interleaved_thinking_and_tool;
           test_case "stream bridge projects reasoning details delta" `Quick
             test_keeper_stream_bridge_projects_reasoning_details_delta;
+          test_case "stream bridge observes a content block once" `Quick
+            test_keeper_stream_bridge_observes_a_content_block_once;
           test_case "stream bridge preserves tool args snapshots" `Quick
             test_keeper_stream_bridge_preserves_tool_args_snapshot;
           test_case "AGENT_CORE tool-call projection preserves adjacent reasoning" `Quick

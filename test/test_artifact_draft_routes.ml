@@ -936,6 +936,170 @@ let test_public_save_domain_refusals () =
     (member "message" body |> text)
 
 
+let test_typed_decode_and_refusal_contract () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let config = Workspace.default_config base_path in
+  let artifact, _rev = publish_markdown ~base_path "Body paragraph\n" in
+  (* Malformed JSON syntax -> 400 invalid_json *)
+  let bad_json =
+    Routes.open_draft ~config ~actor:"operator" ~body:"{not-json" ()
+  in
+  Alcotest.(check bool) "bad JSON returns 400" true (bad_json.status = `Bad_request);
+  Alcotest.(check string) "bad JSON code" "invalid_json"
+    (member "code" bad_json.json |> text);
+  Alcotest.(check string) "bad JSON keeps the public error sentence"
+    "invalid JSON body" (member "error" bad_json.json |> text);
+  (* Unknown field on open -> 400 invalid_draft_open with fields diagnostics *)
+  let unknown_field =
+    Routes.open_draft ~config ~actor:"operator"
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+              [ "artifact_id", `String artifact.id
+              ; "revision", `Int 1
+              ; "extra", `Bool true
+              ]))
+      ()
+  in
+  Alcotest.(check bool) "unknown field returns 400" true
+    (unknown_field.status = `Bad_request);
+  Alcotest.(check string) "unknown field code" "invalid_draft_open"
+    (member "code" unknown_field.json |> text);
+  Alcotest.(check (list string)) "unknown field names reported"
+    [ "extra" ]
+    (member "fields" unknown_field.json |> list_of |> List.map text);
+  (* Out-of-range revision on open -> 400 invalid_draft_open with field=revision *)
+  let bad_rev =
+    Routes.open_draft ~config ~actor:"operator"
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+              [ "artifact_id", `String artifact.id
+              ; "revision", `Int 0
+              ]))
+      ()
+  in
+  Alcotest.(check bool) "revision 0 returns 400" true (bad_rev.status = `Bad_request);
+  Alcotest.(check string) "revision 0 code" "invalid_draft_open"
+    (member "code" bad_rev.json |> text);
+  Alcotest.(check string) "revision 0 names field" "revision"
+    (member "field" bad_rev.json |> text);
+  (* Blank title on publish -> 400 invalid_draft_publish with field=title *)
+  let blank_title =
+    Routes.publish ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+              [ "target",
+                `Assoc
+                  [ "artifact_id", `String artifact.id
+                  ; "generation", `String (Random_id.uuid_v7 ())
+                  ]
+              ; "draft_revision", `Int 0
+              ; "title", `String "   "
+              ]))
+  in
+  Alcotest.(check bool) "blank title returns 400" true
+    (blank_title.status = `Bad_request);
+  Alcotest.(check string) "blank title code" "invalid_draft_publish"
+    (member "code" blank_title.json |> text);
+  Alcotest.(check string) "blank title names field" "title"
+    (member "field" blank_title.json |> text);
+  (* Non-string task_id on publish -> 400 invalid_draft_publish with field=task_id *)
+  let bad_task_id =
+    Routes.publish ~config ~actor:"operator" ~artifact_id:artifact.id
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+              [ "target",
+                `Assoc
+                  [ "artifact_id", `String artifact.id
+                  ; "generation", `String (Random_id.uuid_v7 ())
+                  ]
+              ; "draft_revision", `Int 0
+              ; "task_id", `Int 42
+              ]))
+  in
+  Alcotest.(check bool) "bad task_id returns 400" true
+    (bad_task_id.status = `Bad_request);
+  Alcotest.(check string) "bad task_id code" "invalid_draft_publish"
+    (member "code" bad_task_id.json |> text);
+  Alcotest.(check string) "bad task_id names field" "task_id"
+    (member "field" bad_task_id.json |> text)
+
+let test_public_journal_admission_error () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  with_temp_dir @@ fun base_path ->
+  let module Store = Artifact_draft_store in
+  let config = Workspace.default_config base_path in
+  ignore (Workspace.init config ~agent_name:(Some "operator") : string);
+  let artifact, publication = publish_markdown ~base_path "Draft journal fixture\n" in
+  let drafts_dir = Filename.concat (Workspace.masc_dir config) Store.dirname in
+  Fs_compat.mkdir_p drafts_dir;
+  let journal = Filename.concat drafts_dir (artifact.id ^ ".json") in
+  Unix.mkdir journal 0o700;
+  let cause =
+    match Store.read ~base_path ~artifact_id:artifact.id () with
+    | Error (Store.Read_unavailable cause) -> cause
+    | Error (Store.Read_invalid _ | Store.Read_missing | Store.Read_generation_changed _)
+    | Ok _ -> Alcotest.fail "expected the draft store to be unavailable"
+  in
+  (match cause with
+   | Store.Journal_admission { role; error } ->
+     Alcotest.(check bool) "internal cause records the data role" true
+       (role = Fs_compat.Owned_data);
+     (match error.failure with
+      | Fs_compat.Path_is_not_regular_file { path; kind } ->
+        Alcotest.(check string) "internal cause records the data path" journal path;
+        Alcotest.(check bool) "internal cause records the file kind" true
+          (kind = Unix.S_DIR)
+      | Fs_compat.Ownership_boundary_rejected _
+      | Fs_compat.Filesystem_identity_changed _
+      | Fs_compat.Owned_path_owner_mismatch _
+      | Fs_compat.Owned_path_writable_by_others _
+      | Fs_compat.Owned_file_operation_failed _ ->
+        Alcotest.fail "expected the journal path to be rejected as a directory")
+   | Store.Fs_read _ | Store.Journal_tx _ | Store.Attachment_read _ | Store.Store_io _ ->
+     Alcotest.fail "expected a typed journal admission failure");
+  let public_message = "Shared draft storage is unavailable." in
+  let check_refusal (response : Routes.response) =
+    Alcotest.(check bool) "journal failure returns 503" true
+      (response.status = `Service_unavailable);
+    Alcotest.(check string) "journal failure code" "draft_unavailable"
+      (member "code" response.json |> text);
+    Alcotest.(check string) "journal failure public message" public_message
+      (member "error" response.json |> text)
+  in
+  let open_body =
+    Yojson.Safe.to_string
+      (`Assoc [ "artifact_id", `String artifact.id; "revision", `Int publication.revision ])
+  in
+  check_refusal (Routes.open_draft ~config ~actor:"operator" ~body:open_body ());
+  check_refusal (Routes.read ~config ~artifact_id:artifact.id ~generation:None ~since:None);
+  check_refusal
+    (Routes.export_draft ~config ~actor:"operator" ~artifact_id:artifact.id
+       ~body:{|{"format":"pdf"}|} ());
+  let save_body =
+    Yojson.Safe.to_string
+      (`Assoc
+         [ "target",
+           `Assoc [ "artifact_id", `String artifact.id; "generation", `String (Random_id.uuid_v7 ()) ]
+         ; "expected", `Int 0
+         ; "request", `String (Random_id.uuid_v7 ())
+         ; "ops", `List []
+         ])
+  in
+  let saved = Routes.save ~config ~actor:"operator" ~artifact_id:artifact.id ~body:save_body () in
+  Alcotest.(check bool) "save journal failure returns 503" true
+    (saved.status = `Service_unavailable);
+  Alcotest.(check string) "save journal failure status" "unavailable"
+    (member "status" saved.json |> text);
+  Alcotest.(check string) "save journal failure public message" public_message
+    (member "message" saved.json |> text)
+
 let () =
   Alcotest.run "artifact_draft_routes"
     [ "storage",
@@ -959,5 +1123,11 @@ let () =
           test_export_route_lifecycle_and_errors
       ; Alcotest.test_case "import route docx/pdf extraction, normalization & immutability" `Quick
           test_import_route_docx_pdf_and_normalization
+      ]
+    ; "refusals",
+      [ Alcotest.test_case "typed decode & Server_refusal wire contract" `Quick
+          test_typed_decode_and_refusal_contract
+      ; Alcotest.test_case "journal admission keeps the public refusal" `Quick
+          test_public_journal_admission_error
       ]
     ]

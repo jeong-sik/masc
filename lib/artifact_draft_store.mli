@@ -10,6 +10,20 @@ val is_known_keeper : base_path:string -> Keeper_id.Keeper_name.t -> bool
 (** Default Keeper existence predicate checking live registration and on-disk
     Keeper config/runtime declarations. *)
 
+type store_unavailable =
+  | Fs_read of Fs_compat.owned_regular_file_read_error
+  | Journal_admission of
+      { role : Fs_compat.owned_private_jsonl_role
+      ; error : Fs_compat.owned_regular_file_read_error
+      }
+  | Journal_tx of Fs_compat.private_jsonl_transaction_error
+  | Attachment_read of Attachment_store.get_error
+  | Store_io of string
+
+val store_unavailable_to_string : store_unavailable -> string
+(** Operator-facing message. Journal admission errors keep their path and
+    ownership details in the typed cause. *)
+
 type open_error =
   | Open_invalid of string
   | Html_publication
@@ -18,9 +32,9 @@ type open_error =
       { line : int
       ; structure : Draft_block_markdown.unsupported_structure
       }
-  | Open_parse_error of string
+  | Open_parse_error of Draft_block_markdown.parse_error
   | Open_artifact_error of Published_artifact_store.error
-  | Open_unavailable of string
+  | Open_unavailable of store_unavailable
   | Open_commit_uncertain
 
 val open_error_message : open_error -> string
@@ -29,7 +43,7 @@ type read_error =
   | Read_invalid of string
   | Read_missing
   | Read_generation_changed of Artifact_draft.target
-  | Read_unavailable of string
+  | Read_unavailable of store_unavailable
 
 val read_error_message : read_error -> string
 
@@ -65,8 +79,9 @@ type discuss_error =
   | Discuss_missing
   | Discuss_generation_changed of Artifact_draft.target
   | Discuss_conflict of string
+  | Discuss_proposal_parse_error of Draft_block_markdown.parse_error
   | Discuss_anchor_unavailable of Artifact_discussion.anchor_state
-  | Discuss_unavailable of string
+  | Discuss_unavailable of store_unavailable
   | Discuss_commit_uncertain
 
 val discuss_error_message : discuss_error -> string
@@ -77,10 +92,17 @@ type discuss_result =
   ; replayed : bool
   }
 
+type mention_delivery_unavailable =
+  | Broadcast_error of Workspace_broadcast.broadcast_error
+  | Lookup_failed of string
+
+val mention_delivery_unavailable_to_string :
+  mention_delivery_unavailable -> string
+
 type mention_delivery_status =
   | Delivered of Workspace_broadcast.mention_delivery
   | Delivery_not_recorded
-  | Delivery_status_unavailable of string
+  | Delivery_status_unavailable of mention_delivery_unavailable
 
 val mention_delivery_status_to_json : mention_delivery_status -> Yojson.Safe.t
 
@@ -126,7 +148,7 @@ type publish_result =
   | Publish_missing
   | Publish_generation_changed of Artifact_draft.target
   | Publish_artifact_error of Published_artifact_store.error
-  | Publish_unavailable of string
+  | Publish_unavailable of store_unavailable
 
 val open_draft :
   ?is_keeper:(Keeper_id.Keeper_name.t -> bool) ->
@@ -215,7 +237,7 @@ type export_result =
   | Export_generation_changed of Artifact_draft.target
   | Export_refused of Document_renderer.refusal
   | Export_unavailable of Document_renderer.unavailable
-  | Export_store_unavailable of string
+  | Export_store_unavailable of store_unavailable
 
 val export_draft :
   ?runner:Document_renderer.runner ->

@@ -82,7 +82,8 @@
   (re (>= 1.10))
   (ptime (>= 1.2))
   zarith
-  (qrc (= 0.2.0))
+  fmt
+  fpath
   ; Upper bound, not just a floor. yojson 3.0 landed through a floor-only
   ; constraint on a cache miss and broke every build on main (#28327); the
   ; repair raised the floor and left 3 -> 4 open (#28543). --locked pins the
@@ -99,6 +100,7 @@
   (cmdliner (>= 1.1))
   (base64 (>= 3.1.0))
   (http (>= 6.0.0))
+  gluten
   (cohttp (>= 5.0))
   (cohttp-eio (>= 6.0))
   ; Pooled keep-alive HTTP transport. piaf provides
@@ -172,6 +174,9 @@
   (h2 (>= 0.13))
   (h2-eio (>= 0.13))
   (alcotest (and :with-test (>= 1.6)))
+  (astring :with-test)
+  (gluten-eio :with-test)
+  (httpun-types :with-test)
   (qcheck-core (and :with-test (>= 0.21)))
   (qcheck-alcotest (and :with-test (>= 0.21)))
   (bisect_ppx (and :with-test (>= 2.8)))
@@ -203,6 +208,7 @@
   ; [opentelemetry.client] findlib library exposed by 0.13; newer package
   ; families use a different public library layout.
   (opentelemetry (= 0.13))
+  ambient-context
   (ambient-context-eio (>= 0.2))
   ; Build-time embedder for default config seeds (init subcommand)
   (crunch (and :build (>= 4.0)))))

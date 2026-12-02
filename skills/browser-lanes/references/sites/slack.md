@@ -1,9 +1,8 @@
 # Slack Web에서 채널과 메시지 읽기
 
 Slack Web에서 채널을 찾거나 메시지를 수집할 때 browser-lanes 본문과 함께 읽는다.
-연결·참조·조작 계약은 browser-lanes 본문을 따른다. 이 참조는 composition 도구를
-선언하지 않는다. 채널 검색과 메시지 검색 중 요청에 맞는 쪽을 고르고, 관측한 수집
-범위를 유지한다.
+연결·참조·조작 계약은 browser-lanes 본문을 따른다. 채널 검색과 메시지 검색 중 요청에 맞는 쪽을
+고르고, 관측한 수집 범위를 유지한다.
 
 ## 사이트 지침과 도구를 필요할 때 합친다
 
@@ -12,9 +11,8 @@ Slack Web에서 채널을 찾거나 메시지를 수집할 때 browser-lanes 본
 채널 목록과 메시지 영역을 같은 전체 응답으로 반복 수집하지 않는다. 영역은
 목록의 고정 순번이나 추정된 DOM id가 아니라 반환된 이름·역할·내용으로 고른다.
 
-composition은 현재 도구 목록의 `keeper_compose_<name>` 호출 도구로 사용한다.
-`keeper_skill`의 Available instruction 목록에는 composition이 없으므로 거기서
-읽거나 재로딩하지 않는다. 사이트별 판단 지침은 이 참조에서 읽는다.
+현재 스키마에 없는 scope/selector 읽기 인자나 임의 JavaScript 실행을 이 참조를
+근거로 만들어내지 않는다.
 
 채널 링크 클릭 응답의 tabId는 원래 탭이다. 새 탭 여부와 목적지 탭을 BrowserTabs로
 확인하고 그 탭을 읽는다. 클릭 반환이나 URL 변경만으로 채널 로딩 완료를 선언하지
@@ -67,18 +65,6 @@ Slack의 화면에는 일부 메시지만 렌더링될 수 있다. BrowserRead�
 이름이어도 workspace·인증·수집 범위가 같다는 증거가 아니다. Browser Lane으로
 요청받은 수집은 그 출처를 유지하고, 막힌 동작과 아직 못 읽은 범위를 보고한다.
 
-## 반복 동선을 composition으로 옮길 때
-
-관측에 따라 대상·후속 행동을 고르는 지점은 모델에게 남긴다. 검증된 도구 묶음만
-별도 composition Skill의 단일 `toml composition` 블록으로 선언한다.
-등록된 composable tool 이름과 입력 계약을 먼저 확인하며 `after`는 실행 순서,
-output template은 실제 데이터 전달에 사용한다. read → 판단 → click을
-무조건 실행하는 고정 흐름으로 만들지 않는다.
-
-도구 호출을 묶는 것만으로 DOM 응답이 작아지지는 않는다. 필요한 영역·대상만
-반환하는 도구 계약이 없다면 그 제한을 남긴다. 존재하지 않는 scope/selector
-읽기 인자나 임의 JavaScript 실행을 이 참조를 근거로 만들어내지 않는다.
-
 검색 문법: [Slack 공식 검색 안내](https://slack.com/help/articles/202528808-Search-in-Slack).
 
 ## Inactive channel tabs
@@ -86,7 +72,7 @@ output template은 실제 데이터 전달에 사용한다. read → 판단 → 
 A changed Slack URL or title can precede rendered channel content. If BrowserTabs
 reports the selected tab as inactive and the body remains pending or belongs to the
 previous channel, follow the explicit tab activation guidance in browser-lanes
-(`references/composition.md` from the Skill root): use
+(`references/observed-regions-link-follow-and-tab-activation.md` from the Skill root): use
 `BrowserInteract action=activate_tab` on the observed clientId/tabId/expectedUrl,
 then read and verify the actual channel body. Do not activate every tab
 automatically or treat the activation receipt as collected context.

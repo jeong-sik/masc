@@ -99,11 +99,12 @@ of the post evidence. A missing author, time, permalink, or count stays
 unspecified. A visible count is not proof that all replies or history were
 loaded.
 
-Choose the callable composition from browser-lanes after inspecting the
-observed link and destination need: use the live follow-read composition with
-`mode=scene` when the body already answers the request, and with `mode=regions`
-when a post or comment region must be selected. Preserve the composition's
-navigationSource, expectedUrl, and follow receipt. Never infer a next URL, post
+After inspecting the observed link and destination need, follow it with
+`BrowserInteract action=follow_link`, then read the destination with
+`BrowserRead`: `mode=scene` when the body already answers the request, and
+`mode=regions` when a post or comment region must be selected. Preserve the
+follow receipt's navigationSource and pass its destinationUrl as expectedUrl.
+Never infer a next URL, post
 ID, or node ID from a display name; obtain each one from the new document's
 scene. If the follow succeeds but its read fails, retry only the read.
 

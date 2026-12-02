@@ -553,7 +553,7 @@ let test_provider_capacity_projection_keeps_whole_records_and_receipts () =
     let text = Host.render_prepared prepared in
     transmitted := text :: !transmitted;
     if String.length text >= String.length original then Error refusal else Ok text in
-  (match Masc.Keeper_turn_driver_try_provider.context_overflow_shrink_sequence
+  (match Masc.Keeper_context_overflow.retry
       ~starting_capacity:100 ~same_run_retry_authorized:(fun () -> true)
       ~shrink_capacity:(fun ~capacity ~default_capacity:_ -> capacity)
       ~shrink_admits_history:(fun ~capacity:_ -> false)

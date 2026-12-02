@@ -1298,7 +1298,7 @@ let prepare_turn ~runtime_label ~keeper_name ~turn_count ~system_prompt ~tools
   in
   (* No preemptive cut of the seed. The provider owns its own window and says
      so in a typed terminal — glm code 1261, Codex "Context overflow" — which
-     [Keeper_turn_driver_try_provider.context_overflow_shrink_sequence] already
+     [Keeper_context_overflow.retry] already
      consumes to shrink and retry, starting from
      [unbounded_model_input_capacity_bytes]. Cutting here as well meant two
      authorities over the same window, and the one that ran first measured in

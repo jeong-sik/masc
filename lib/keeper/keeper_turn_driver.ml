@@ -3079,7 +3079,7 @@ let run_named
           codex_attempt.outcome codex_result in
         let codex_result = guidance_result codex_result in
         (match codex_result with
-         | Error error when Keeper_turn_driver_try_provider.is_size_refusal error ->
+         | Error error when Keeper_context_overflow.is_size_refusal error ->
            record_refused_model_input Turn_record.Model_error_not_retryable
          | Ok _ | Error _ -> ());
         ( selected_runtime_result ?official_client_settlement:codex_attempt.outcome.settled_session runtime ~lane_attempt_index:idx codex_result
@@ -3212,7 +3212,7 @@ let run_named
           antigravity_attempt antigravity_result in
         let antigravity_result = guidance_result antigravity_result in
         (match antigravity_result with
-         | Error error when Keeper_turn_driver_try_provider.is_size_refusal error ->
+         | Error error when Keeper_context_overflow.is_size_refusal error ->
            record_refused_model_input Turn_record.Model_error_not_retryable
          | Ok _ | Error _ -> ());
         ( selected_runtime_result ?official_client_settlement:antigravity_attempt.settled_session runtime ~lane_attempt_index:idx antigravity_result
@@ -3352,7 +3352,7 @@ let run_named
         let acp_result = guidance_result acp_result in
         Keeper_acp_runtime.publish_accepted_history ~update:!pending_history acp_result;
         (match acp_result with
-         | Error error when Keeper_turn_driver_try_provider.is_size_refusal error ->
+         | Error error when Keeper_context_overflow.is_size_refusal error ->
            record_refused_model_input Turn_record.Model_error_not_retryable
          | Ok _ | Error _ -> ());
         ( selected_runtime_result ?official_client_settlement:acp_attempt.settled_session runtime ~lane_attempt_index:idx acp_result
@@ -3522,7 +3522,7 @@ let run_named
           claude_attempt claude_result in
         let claude_result = guidance_result claude_result in
         (match claude_result with
-         | Error error when Keeper_turn_driver_try_provider.is_size_refusal error ->
+         | Error error when Keeper_context_overflow.is_size_refusal error ->
            record_refused_model_input Turn_record.Model_error_not_retryable
          | Ok _ | Error _ -> ());
         ( selected_runtime_result ?official_client_settlement:claude_attempt.settled_session runtime ~lane_attempt_index:idx claude_result

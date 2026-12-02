@@ -2420,7 +2420,7 @@ let test_a_message_agy_would_cut_rotates_the_lane_without_rest () =
      = Route.Rotate_now { rotate = Route.Admission });
   check bool "no hard quota" false (Route.core_error_is_hard_quota core);
   check bool "not a size refusal: no shorter retry on the same candidate" false
-    (Keeper_turn_driver_try_provider.is_size_refusal core);
+    (Keeper_context_overflow.is_size_refusal core);
   check bool "the claim is released before dispatch" true
     (Keeper_antigravity_runtime.For_testing.recovery_failure_of_runtime_error error
      = Keeper_official_client_session_store.Pre_dispatch_failed)

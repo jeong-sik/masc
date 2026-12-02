@@ -593,9 +593,7 @@ val attempt_stalled :
     enforcement. *)
 
 val default_context_overflow_shrink_capacity : capacity:int -> int
-(** The shared provider-oracle target for one ordinary shrink step. The
-    runtime-specific caller may clamp this target further to structural
-    message boundaries. *)
+(** See {!Keeper_context_overflow.default_shrink_capacity}. *)
 
 val context_overflow_shrink_sequence :
   ?shrink_capacity:
@@ -614,35 +612,10 @@ val context_overflow_shrink_sequence :
   attempt:(capacity:int -> ('ok, Agent_core.Error.t) result) ->
   unit ->
   ('ok, Agent_core.Error.t) result
-(** Provider-oracle retry policy of the official-client runtimes, whose
-    seed history is cut against a declared prompt byte cap; the capacity is
-    in bytes. The Agent Core lane answers the same refusal by moving its
-    carried front ({!run_try_provider_with_truncation_recovery}).
-    After a typed window or request-body refusal and same-run effect
-    authorization, memory
-    reprojection is offered first. [Reprojected] retries at the same history
-    capacity after [on_memory_retry] resets caller recovery state. [Unchanged]
-    uses history shrinking; a callback error preserves the original refusal
-    without retry. The default callback returns [Unchanged].
-    [default_capacity] is the policy's ordinary halved value;
-    a custom [shrink_capacity] can replace only exceptional starting values
-    without copying the shared divisor. The walk carries no attempt count:
-    it ends where no strictly smaller view exists. [final_shrink_capacity]
-    names a measured structural floor; once the ordinary target would reach
-    or pass it, the floor itself is attempted, and its refusal ends the
-    sequence. A custom value that does not strictly decrease
-    [capacity] terminates the sequence without another provider attempt.
-
-    [shrink_admits_history] answers whether a proposed capacity leaves room
-    for any conversation history once the caller's non-history reserve is
-    charged. A [false] verdict terminates the sequence with the failure in
-    hand rather than spending an attempt on a size that cannot succeed: the
-    reserve does not shrink with the capacity, so a smaller window refuses
-    for the same reason, one size lower. *)
+(** See {!Keeper_context_overflow.retry}. *)
 
 val is_size_refusal : Agent_core.Error.t -> bool
-(** Whether [error] is a typed provider size refusal ([ContextOverflow] or
-    [Request_body_refused_by_provider]). *)
+(** See {!Keeper_context_overflow.is_size_refusal}. *)
 
 val boundary_resend_on : Agent_core.Error.t -> bool
 (** The refusals {!turn_boundary_resend_sequence} answers: a typed size

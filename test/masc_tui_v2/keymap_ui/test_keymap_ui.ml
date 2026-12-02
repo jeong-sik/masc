@@ -27,6 +27,7 @@ module Json_tree = Masc_tui_ui.Json_tree
 module Markdown = Masc_tui_ui.Markdown
 module Form = Masc_tui_ui.Form
 module Composer = Masc_tui_ui.Composer
+module Drafts = Masc_tui_store.Drafts
 
 let key_ev ?(ctrl = false) ?(alt = false) ?(shift = false) key : Input.key_event =
   { key; mods = { ctrl; alt; shift } }
@@ -1559,6 +1560,43 @@ let test_composer_voice_h2_narrow_and_panning () =
     (contains_sub ~needle:"abc" ~haystack:mix_row);
   Alcotest.(check bool) "mixed Hangul+ASCII pan does not splice trailing 'd' across skipped '가'" false
     (contains_sub ~needle:"abcd" ~haystack:mix_row)
+
+let test_pending_turn_label_ssot_parity () =
+  let check_parity name draft_state composer_state =
+    let d = Drafts.tx_state_label draft_state in
+    let c = Composer.pending_tx_label composer_state in
+    Alcotest.(check bool) (name ^ " matches Composer SSOT") true
+      (Option.equal Say.equal d c)
+  in
+  let shared_active =
+    [
+      ("Queued <-> Tx_queued", Drafts.Queued, Composer.Tx_queued);
+      ("Queued <-> Tx_queued_count 1", Drafts.Queued, Composer.Tx_queued_count 1);
+      ("Queued <-> Tx_queued_count 0", Drafts.Queued, Composer.Tx_queued_count 0);
+      ("Sending <-> Tx_sending", Drafts.Sending, Composer.Tx_sending);
+      ( "Pending_processing <-> Tx_awaiting_turn",
+        Drafts.Pending_processing,
+        Composer.Tx_awaiting_turn );
+      ( "Confirming_delivery <-> Tx_confirming",
+        Drafts.Confirming_delivery,
+        Composer.Tx_confirming );
+      ("Interrupting <-> Tx_interrupting", Drafts.Interrupting, Composer.Tx_interrupting);
+      ( "Failed_retryable <-> Tx_failed",
+        Drafts.Failed_retryable { reason = "timeout" },
+        Composer.Tx_failed "timeout" );
+    ]
+  in
+  List.iter
+    (fun (name, draft_state, composer_state) ->
+      check_parity name draft_state composer_state;
+      Alcotest.(check bool) (name ^ " returns Some label") true
+        (Option.is_some (Drafts.tx_state_label draft_state)))
+    shared_active;
+  check_parity "Delivered <-> Tx_idle" Drafts.Delivered Composer.Tx_idle;
+  Alcotest.(check bool) "Delivered returns None" true
+    (Option.is_none (Drafts.tx_state_label Drafts.Delivered));
+  Alcotest.(check bool) "No_operation_record retains a Drafts-specific label" true
+    (Option.is_some (Drafts.tx_state_label Drafts.No_operation_record))
 
 (* --- 12. v2.5 Visual Design System & Core UI Foundation --- *)
 
@@ -3179,6 +3217,8 @@ let () =
             `Quick test_composer_modes_and_voice;
           Alcotest.test_case "Composer h=2 voice safety, narrow bar & horizontal panning"
             `Quick test_composer_voice_h2_narrow_and_panning;
+          Alcotest.test_case "Drafts.tx_state_label <-> Composer.pending_tx_label SSOT parity"
+            `Quick test_pending_turn_label_ssot_parity;
         ] );
       ( "v25_design_system",
         [

@@ -3,7 +3,7 @@
 (test
  (name test_keymap_ui)
  (modules test_keymap_ui)
- (libraries masc_tui_core masc_tui_term masc_tui_keymap masc_tui_ui yojson alcotest))
+ (libraries masc_tui_core masc_tui_term masc_tui_keymap masc_tui_ui masc_tui_store yojson alcotest))
 
 (test
  (name test_mermaid)

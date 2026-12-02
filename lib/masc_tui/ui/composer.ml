@@ -136,14 +136,15 @@ let empty ~target_keeper =
     uploading_count = 0;
   }
 
-let pending_tx_label = function
+let rec pending_tx_label = function
   | Tx_idle -> None
   | Tx_queued -> Some (Say.make ~ko:"전송 대기" ~en:"Queued")
+  | Tx_queued_count n when n <= 1 -> pending_tx_label Tx_queued
   | Tx_queued_count n ->
       Some
         (Say.make
-           ~ko:(if n > 1 then Printf.sprintf "대기열 %d" n else "전송 대기")
-           ~en:(if n > 1 then Printf.sprintf "Queued %d" n else "Queued"))
+           ~ko:(Printf.sprintf "대기열 %d" n)
+           ~en:(Printf.sprintf "Queued %d" n))
   | Tx_sending -> Some (Say.make ~ko:"전송 중" ~en:"Sending")
   | Tx_awaiting_turn -> Some (Say.make ~ko:"응답 대기" ~en:"Waiting for response")
   (* The same words the status strip uses for a turn the server reports

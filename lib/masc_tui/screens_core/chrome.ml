@@ -1967,6 +1967,7 @@ let render_footer grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t)
               | Rbac.Workspace_write
               | Rbac.Member_read
               | Rbac.Admin_only
+              | Rbac.Keeper_operator_decision
               | Rbac.Manage_own_provider
               | Rbac.Manage_own_keeper
               | Rbac.Own_keeper_sandbox_read

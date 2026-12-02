@@ -7122,7 +7122,35 @@ let test_p1_work_inbox_ask_approval_sync () =
   in
   Alcotest.(check (option string))
     "Work_inbox pane 1 'a' on triage_index=2 submits Post_ask_answer for ask-2"
-    (Some "ask-2") (has_ask_post cmds_ans)
+    (Some "ask-2") (has_ask_post cmds_ans);
+  let local_admin =
+    Rbac.Signed_in {
+      principal = { kind = Host_agent; id = "local-operator" };
+      role = Admin;
+      binding = { kind = Host (Host_local Local_admin); id = "local-operator" };
+      auth_methods = Rbac.default_auth_methods;
+    }
+  in
+  let local model = { model with Model.auth_session = local_admin } in
+  let ask_modal, _ =
+    Update.step ~now:t0 (local m_i2) (Msg.Key_event (char_key ~shift:true "Y"))
+  in
+  Alcotest.(check bool) "local Admin opens the selected Ask" true
+    (Option.equal Nav.equal_overlay ask_modal.nav.overlay (Some Nav.Ask_answer));
+  let _, local_answer =
+    Update.step ~now:t0 (local m_i2_pane1) (Msg.Key_event (char_key "a"))
+  in
+  Alcotest.(check (option string)) "local Admin answers the selected Ask"
+    (Some "ask-2") (has_ask_post local_answer);
+  let decision key =
+    let _, cmds = Update.step ~now:t0 (local m_inbox) (Msg.Key_event (char_key ~shift:true key)) in
+    List.filter_map (function
+      | Cmd.Http_post { req = Cmd.Post_tool_approval { approval_id; decision; _ }; _ }
+        when String.equal approval_id "ap-1" -> Some decision
+      | _ -> None) (Cmd.flatten cmds)
+  in
+  Alcotest.(check bool) "local Admin can approve or deny the held tool call" true
+    (decision "Y" = [Wire_work.Tool_approve] && decision "N" = [Wire_work.Tool_deny])
 
 let test_p1_pulse_collapsed_company_dive_and_scroll () =
   let ks =

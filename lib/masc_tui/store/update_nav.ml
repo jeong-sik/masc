@@ -3241,7 +3241,7 @@ let active_attention_query (m : Model.t) =
 
 let submit_ask_choice ~now (ask : Wire_work.ask_row) ~choice_1based (m : Model.t)
     =
-  match Rbac.decide m.auth_session Rbac.Admin_only with
+  match Rbac.decide m.auth_session Rbac.Keeper_operator_decision with
   | Rbac.Denied reason ->
       (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
   | Rbac.Allowed ->
@@ -3415,42 +3415,13 @@ let submit_ask_modal ~now (m : Model.t) =
               in
               (next, [ cmd ])))
 
-let actionable_approval_item (m : Model.t) =
-  let on_work_inbox =
-    Option.is_none m.nav.overlay
-    && Option.is_none m.nav.inspector
-    && Nav.equal_workspace m.nav.workspace Nav.Work
-    && Nav.equal_work_tab m.work.active_tab Nav.Work_inbox
-  in
-  let on_pulse_attention =
-    Option.is_none m.nav.overlay
-    && Option.is_none m.nav.inspector
-    && Nav.equal_workspace m.nav.workspace Nav.Pulse
-    && Model.equal_pulse_pane (Model.active_pulse_pane m) Model.Pulse_attention
-  in
-  if on_work_inbox then
-    if
-      Work_store.equal_inbox_subview m.work.inbox_subview
-        Work_store.Inbox_queue
-    then
-      match
-        Attention.current_filtered_item ~query:m.work.filter_query m.attention
-      with
-      | Some e when not (Attention.is_in_flight ~id:e.id m.attention) -> Some e
-      | Some _ | None -> None
-    else None
-  else if on_pulse_attention then
-    match Attention.current_filtered_item ~query:"" m.attention with
-    | Some e when not (Attention.is_in_flight ~id:e.id m.attention) -> Some e
-    | Some _ | None -> None
-  else Model.fast_approval_strip_item m
-
 let fast_approve_top ~now (m : Model.t) =
-  match Rbac.decide m.auth_session Rbac.Admin_only with
+  let entry, access = Rbac_policy.fast_approval_target m in
+  match Rbac.decide m.auth_session access with
   | Rbac.Denied reason ->
       (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
   | Rbac.Allowed ->
-  match actionable_approval_item m with
+  match entry with
   | None -> (m, [])
   | Some entry -> (
       match entry.payload with
@@ -3512,11 +3483,12 @@ let fast_approve_top ~now (m : Model.t) =
           , cmds ))
 
 let fast_deny_top ~now (m : Model.t) =
-  match Rbac.decide m.auth_session Rbac.Admin_only with
+  let entry, access = Rbac_policy.fast_approval_target m in
+  match Rbac.decide m.auth_session access with
   | Rbac.Denied reason ->
       (Model.with_toast ~now ~level:Model.Toast_warning (Rbac.deny_reason_say reason) m, [])
   | Rbac.Allowed ->
-  match actionable_approval_item m with
+  match entry with
   | None -> (m, [])
   | Some entry -> (
       match entry.payload with

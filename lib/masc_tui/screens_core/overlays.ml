@@ -996,6 +996,60 @@ let grouped_exception_chip ~lang ~(theme : Theme.t) ~bg
                     (reload_token_of_form f.reload_scope) )
             else None)
 
+let theme_preview_for_field (field : Form.field) =
+  match field.value with
+  | Form.Enum_val { options; selected } ->
+    if String.equal field.key "tui.theme" && selected >= 0
+       && selected < Array.length options then
+      Option.map Theme.of_preset (Theme.preset_of_name (fst options.(selected)))
+    else None
+  | Form.Text_val _ | Form.Multiline_val _ | Form.Int_val _ | Form.Float_val _
+  | Form.Bool_val _ | Form.Secret_val _ -> None
+
+let draw_theme_preview grid ~(rect : Rect.t) ~lang ~(theme : Theme.t)
+    ~(preview : Theme.t) =
+  let bg = Color.of_rgb theme.surface_1 in
+  let canvas = Color.of_rgb preview.surface_0 in
+  let card = Color.of_rgb preview.surface_2 in
+  let selected =
+    Style.make ~bg:(Color.of_rgb preview.selection_bg)
+      ~fg:(Color.of_rgb preview.selection_fg) ~attrs:Attr.bold ()
+  in
+  let status_label = Typography.primary ~bg:card preview in
+  let status_sample label tone =
+    (label, status_label, Some (Typography.status ~bg:card preview tone))
+  in
+  let samples =
+    [
+      ( Say.make ~ko:"본문" ~en:"Text",
+        Typography.primary ~bg:canvas preview,
+        None );
+      (Say.make ~ko:"선택" ~en:"Selected", selected, None);
+      status_sample (Say.make ~ko:"정상" ~en:"OK") Theme.Status_ok;
+      status_sample (Say.make ~ko:"주의" ~en:"Warn") Theme.Status_attention;
+      status_sample (Say.make ~ko:"실패" ~en:"Failed") Theme.Status_critical;
+    ]
+  in
+  let caption = Say.resolve lang (Say.make ~ko:"미리보기" ~en:"Preview") ^ "  " in
+  let x =
+    rect.x
+    + Cell_grid.put_text ~clip:rect grid ~x:rect.x ~y:rect.y
+        ~style:(Typography.structure ~bg theme) caption
+  in
+  let draw_sample x (label, style, swatch) =
+    let text = " " ^ Say.resolve lang label ^ " " in
+    let width = Grapheme.display_width text in
+    if x + width > Rect.right rect then x
+    else
+      let advance = Cell_grid.put_text ~clip:rect grid ~x ~y:rect.y ~style text in
+      Option.iter
+        (fun style ->
+          Cell_grid.put_glyph ~clip:rect grid ~x ~y:rect.y ~style Glyph.Live_healthy)
+        swatch;
+      x + advance + 1
+  in
+  ignore (List.fold_left draw_sample x samples)
+
 let draw_grouped_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
     ~pad_x ~(hdr : Form.section_header) ~(form_state : Form.state)
     ~(schema_fields : Wire_config.schema_field list) ~(model : Model.t)
@@ -1316,6 +1370,7 @@ let draw_grouped_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
       match focused_f with
       | None -> ()
       | Some f ->
+          let theme_preview = theme_preview_for_field f in
           let y1 = footer_r.y + 1 in
           if y1 < Rect.bottom footer_r then begin
             let r1 = Rect.make ~x:fx ~y:y1 ~w:fw ~h:1 in
@@ -1333,11 +1388,12 @@ let draw_grouped_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
           let y2 = footer_r.y + 2 in
           let showed_shortcut_hint_on_y2 =
             Option.is_none f.error && Option.is_none f.help
+            && Option.is_none theme_preview
           in
           if y2 < Rect.bottom footer_r then begin
             let r2 = Rect.make ~x:fx ~y:y2 ~w:fw ~h:1 in
-            match (f.error, f.help) with
-            | Some err, _ ->
+            match (f.error, theme_preview, f.help) with
+            | Some err, _, _ ->
                 ignore
                   (Cell_grid.put_text ~clip:r2 grid ~x:fx ~y:y2
                      ~style:
@@ -1347,13 +1403,15 @@ let draw_grouped_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
                         (Glyph.to_utf8 Glyph.Live_failing
                          ^ " "
                          ^ Say.resolve lang err)))
-            | None, Some h ->
+            | None, Some preview, _ ->
+                draw_theme_preview grid ~rect:r2 ~lang ~theme ~preview
+            | None, None, Some h ->
                 ignore
                   (Cell_grid.put_text ~clip:r2 grid ~x:fx ~y:y2
                      ~style:(Typography.whisper ~bg:bg_card theme)
                      (Grapheme.truncate_to_width ~max_width:fw
                         (Say.resolve lang h)))
-            | None, None ->
+            | None, None, None ->
                 ignore
                   (Cell_grid.put_text ~clip:r2 grid ~x:fx ~y:y2
                      ~style:(Typography.whisper ~bg:bg_card theme)
@@ -1401,14 +1459,21 @@ let draw_grouped_section_form grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang
                       after_s))
             end
             else if not showed_shortcut_hint_on_y2 then
+              let hint =
+                match theme_preview with
+                | Some _ ->
+                    Say.make ~ko:"[←→/Enter] 테마 즉시 적용"
+                      ~en:"[←→/Enter] Apply theme immediately"
+                | None ->
+                    Say.make
+                      ~ko:"[←→] 값 변경 · [Enter] 편집 · [d] Dry-run · [Tab] 트리"
+                      ~en:"[←→] Cycle · [Enter] Edit · [d] Dry-run · [Tab] Tree"
+              in
               ignore
                 (Cell_grid.put_text ~clip:r3 grid ~x:fx ~y:y3
                    ~style:(Typography.whisper ~bg:bg_card theme)
                    (Grapheme.truncate_to_width ~max_width:fw
-                      (Say.resolve lang
-                         (Say.make
-                            ~ko:"[←→] 값 변경 · [Enter] 편집 · [d] Dry-run · [Tab] 트리"
-                            ~en:"[←→] Cycle · [Enter] Edit · [d] Dry-run · [Tab] Tree"))))
+                      (Say.resolve lang hint)))
           end
     end
 

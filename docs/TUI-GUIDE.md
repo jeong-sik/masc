@@ -829,9 +829,9 @@ retry and data-retention policy.
 ## Themes, Language, and Voice
 
 - **Themes**: fourteen WCAG 2.1 AA contrast-verified presets (`lib/masc_tui/core/theme.ml`):
-  `midnight` (default), `arcade_hi` (CLI alias `arcade`), `paper_light` (CLI
-  alias `paper`), `mono`, and five down-tone (다운톤) presets with softer text
-  for long sessions when the others glare: `muted` (slate blue-gray),
+  `midnight` (default cool slate), `arcade_hi` (CLI alias `arcade`),
+  `paper_light` (warm paper, CLI alias `paper`), `mono`, and five down-tone (다운톤)
+  presets with softer text for long sessions: `muted` (slate blue-gray),
   `muted_warm` (warm gray-brown), `muted_green` (moss gray-green), `muted_dusk`
   (purple-gray), and `muted_graphite` (neutral gray). Five more use the
   colors of well-known palettes: `solarized_dark`, `nord`, `dracula`,
@@ -843,6 +843,9 @@ retry and data-retention policy.
   [TUI-THEMES.md](TUI-THEMES.md)). `/theme` without an argument
   steps through them in that order and returns to `midnight` after
   `catppuccin_mocha`.
+- **Theme preview**: In Settings → General & UI, focus **Theme Preset** in
+  the Inspector to see text, selection, and status colors from the resolved
+  palette. `←`/`→` or `Enter` applies the selected preset immediately.
 - **Language**: `ko` (default) or `en`. Switch at runtime via `/lang [ko|en]`
   or at launch via `--lang`.
 - **Persistence**: runtime `/theme` and `/lang` changes persist to `[tui]` in
@@ -880,8 +883,9 @@ set in the environment, it is sent as a bearer token; otherwise the TUI reads
 
 - Interactive TTY `stdin` and `stdout`, and `TERM` other than `dumb` (otherwise
   `masc-tui` exits with code `2`).
-- Color depth is auto-detected from `COLORTERM` (`truecolor` / `24bit`) and
-  terminfo (`Truecolor`, `Ansi256`, or `Ansi16`).
+- The TUI uses Truecolor when `COLORTERM` is `truecolor` or `24bit` or
+  terminfo advertises 24-bit color. This includes Ghostty's terminfo `Tc`
+  flag. Other terminals use the indexed color depth reported by terminfo.
 - Synchronized output (CSI 2026), bracketed paste, and Kitty keyboard protocol
   are negotiated cleanly and torn down on exit or `$EDITOR` handoff.
 - Exit signals (`SIGINT`, `SIGTERM`) restore terminal raw mode, alt-screen, and

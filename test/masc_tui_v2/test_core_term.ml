@@ -575,13 +575,30 @@ let test_input_decoder () =
   Alcotest.(check (option string)) "IME ㄱ -> r" (Some "r")
     (Ime.single_latin_key "ㄱ")
 
+let test_terminfo_truecolor () =
+  let input : Palette.classifier_input =
+    {
+      is_tty = true;
+      term = Some "xterm-ghostty";
+      colorterm = None;
+      terminfo_rgb = Some false;
+      terminfo_tc = true;
+      terminfo_colors = Some 256;
+    }
+  in
+  Alcotest.(check bool) "Tc selects direct color" true
+    (Palette.classify_stdout_color_level input = Palette.True_color);
+  Alcotest.(check bool) "256 indexed colors without direct color" true
+    (Palette.classify_stdout_color_level { input with terminfo_tc = false }
+    = Palette.Ansi256)
+
 (* ---- (e) Every preset keeps its own text floors (Theme.text_floors) and >= 4.5:1 for status, accent and gradients across ALL 4 surfaces ---- *)
 let test_theme_contrast () =
-  (* v2.5 Midnight calm-selection and exact token invariants *)
+  (* Midnight calm selection and palette anchors *)
   let mid = Theme.of_preset Theme.Midnight in
   Alcotest.(check int) "Midnight calm selection_bg (#1D2C42, not #1D4ED8)"
     0x1D2C42 mid.selection_bg;
-  Alcotest.(check int) "Midnight border_subtle (#232D3D)" 0x232D3D mid.border_subtle;
+  Alcotest.(check int) "Midnight slate border" 0x2E3843 mid.border_subtle;
   Alcotest.(check int) "Midnight text_bright (#F3F6FA)" 0xF3F6FA mid.text_bright;
   Alcotest.(check int) "Midnight status_ai Violet (#C084FC)" 0xC084FC mid.status_ai;
   (* Floors became per-preset data; the original four keep the values they had,
@@ -1307,6 +1324,8 @@ let () =
         ] );
       ( "theme",
         [
+          Alcotest.test_case "terminfo Tc enables Truecolor" `Quick
+            test_terminfo_truecolor;
           Alcotest.test_case "WCAG/Oklab >= 4.5:1 across all presets" `Quick test_theme_contrast;
         ] );
       ( "core_contracts",

@@ -699,15 +699,22 @@ let record_http_incident ~now ~source ~context err (m : Model.t) =
       (* Channel 3 isolation: ONLY append to incidents, NEVER touch live health. *)
       let m1 = { m with incidents } in
       (match err with
-      | Msg.Http_error { status = 401; _ }
-        when Rbac.is_authenticated m1.auth_session ->
-          let auth_methods = Rbac.auth_methods_of_session m1.auth_session in
-          apply_auth_session_transition ~now
-            ~next_session:
-              (Rbac.Signed_out
-                 { auth_methods; reason = Rbac.Signed_out (Some detail) })
-            m1
-      | Msg.Http_error { status = (401 | 403); _ } ->
+      | Msg.Http_error { status = 401; _ } ->
+          (match m1.auth_session with
+           | Rbac.Signed_in { binding = { kind = (Session | Pat | Service_credential); _ };
+                              auth_methods; _ } ->
+               apply_auth_session_transition ~now
+                 ~next_session:
+                   (Rbac.Signed_out
+                      { auth_methods; reason = Rbac.Signed_out (Some detail) })
+                 m1
+           | Rbac.Signed_in { binding = { kind = Host _; _ }; _ } ->
+               (* The host may require a token on this route while its shell
+                  still admits the operator elsewhere. *)
+               maybe_recheck_auth ~now m1
+           | Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_out _
+           | Rbac.Auth_unavailable _ -> (m1, []))
+      | Msg.Http_error { status = 403; _ } ->
           maybe_recheck_auth ~now m1
       | Msg.Http_error _ | Msg.Transport _ | Msg.Decode_error _
       | Msg.Workspace_mismatch _ ->

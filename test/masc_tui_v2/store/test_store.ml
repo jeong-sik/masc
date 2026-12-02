@@ -53,6 +53,14 @@ let sample_keeper ?(health = Wire_fleet.Keeper_healthy) name :
 
 let roster_of keepers : Wire_fleet.keepers_roster = { keepers; unreadable = [] }
 
+let admitted_host_admin =
+  Rbac.Signed_in {
+    principal = { kind = Host_agent; id = "local-operator" };
+    role = Admin;
+    binding = { kind = Host (Host_local Local_admin); id = "local-operator" };
+    auth_methods = Rbac.default_auth_methods;
+  }
+
 let sample_health ?(instance = "inst-2") () : Wire_common.server_health =
   {
     ok = true;
@@ -7123,15 +7131,7 @@ let test_p1_work_inbox_ask_approval_sync () =
   Alcotest.(check (option string))
     "Work_inbox pane 1 'a' on triage_index=2 submits Post_ask_answer for ask-2"
     (Some "ask-2") (has_ask_post cmds_ans);
-  let local_admin =
-    Rbac.Signed_in {
-      principal = { kind = Host_agent; id = "local-operator" };
-      role = Admin;
-      binding = { kind = Host (Host_local Local_admin); id = "local-operator" };
-      auth_methods = Rbac.default_auth_methods;
-    }
-  in
-  let local model = { model with Model.auth_session = local_admin } in
+  let local model = { model with Model.auth_session = admitted_host_admin } in
   let ask_modal, _ =
     Update.step ~now:t0 (local m_i2) (Msg.Key_event (char_key ~shift:true "Y"))
   in
@@ -9714,7 +9714,9 @@ let test_answers_land_on_their_own_target () =
          false)
 
 let test_sandbox_fleet_denial_clears_selected_rows () =
-  let m = Model.initial ~auth_session:Rbac.admin_session () in
+  let m = Model.initial ~auth_session:admitted_host_admin () in
+  let health = { (sample_health ()) with identity_api = Wire_common.Host_shell } in
+  let m = { m with server_identity = { m.server_identity with health = Some health } } in
   let roster_fallback =
     Infra_store.apply_sandboxes_fallback ~observed_at:t0 ~wall_unix:0.
       ~keepers:[] ~sandbox_profiles:[ ("alpha", Wire_fleet.Profile_docker) ]
@@ -9748,8 +9750,14 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
     (Some "alpha") (Infra_store.selected_sandbox_keeper named_denied.infra);
   Alcotest.(check bool) "named denial clears its cached detail" false
     (has_detail named_denied);
-  let check_fleet_denial m status =
-    let denied = reply m (Msg.Reply_sandboxes (Error (http status))) in
+  let check_fleet_denial (m : Model.t) status =
+    let denied, cmds =
+      Update.step ~now:t1 m
+        (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_sandboxes (Error (http status)) })
+    in
+    if status = 401 then
+      Alcotest.(check bool) "host route denial rechecks the host identity" true
+        (List.mem (Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_host_identity }) (Cmd.flatten cmds));
     Alcotest.(check (option string)) "fleet denial clears the selected row" None
       (Infra_store.selected_sandbox_keeper denied.infra);
     Alcotest.(check bool) "fleet denial disables roster reconstruction" false
@@ -9761,6 +9769,12 @@ let test_sandbox_fleet_denial_clears_selected_rows () =
       | Observed.Unreported | Observed.Loading _ | Observed.Absent -> false);
     denied
   in
+  let account = Model.initial ~auth_session:Rbac.admin_session () in
+  let account_denied =
+    reply { account with infra = authorized.infra } (Msg.Reply_sandboxes (Error (http 401)))
+  in
+  Alcotest.(check bool) "account credential rejection signs out and clears sandbox details" true
+    (Rbac.requires_auth_gate account_denied.auth_session && not (has_detail account_denied));
   let fleet_denied = check_fleet_denial authorized 401 in
   Alcotest.(check bool) "fleet denial keeps independently authorized detail" true
     (has_detail fleet_denied);

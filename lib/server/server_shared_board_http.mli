@@ -22,10 +22,11 @@ val posts : Share_config.t -> base_path:string -> Httpun.Request.t -> response
     page is cut. A [hearth] that was not chosen gives an empty list.
     [base_path] is where the attachments of the shown posts are read.
 
-    The Board reads only chosen posts, on a worker. Without [signal_only] the
-    read stops at the first post after the page, so a request costs what the
-    page costs. [signal_only] reads every chosen post, because
-    [filtered_out_count] counts the ones it hides. *)
+    The Board reads only chosen posts, on a worker. Without [signal_only] a
+    Hot, Recent or Updated read stops at the first post after the page, so a
+    request costs what the page costs. Trending and Discussed order the chosen
+    posts by a score, so they read every chosen post, as [signal_only] does
+    because [filtered_out_count] counts the ones it hides. *)
 
 val post :
   Share_config.t -> base_path:string -> Httpun.Request.t -> post_id:string -> response

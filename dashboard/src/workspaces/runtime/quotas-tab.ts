@@ -1,9 +1,10 @@
 /**
  * Runtime L1 Tab 1: Quotas & Rate Limits
  *
- * - 3-Group Quota View (Attention / Active Subscriptions / Unreported) with
- *   filter, sort, search, 24h call stats (/api/v1/runtime/metrics), window
- *   burn / cutoff elapsed analysis, and inspect drawer detail view.
+ * - Usability-First Quota View (Credits & Overage / Healthy Subscriptions /
+ *   Callable API & Local / Default-Collapsed Unusable) with filter, sort,
+ *   search, 24h call & spend stats (/api/v1/runtime/metrics), window burn /
+ *   cutoff elapsed analysis, and inspect drawer detail view.
  * - UPlotChart Provider Usage History & 429 Cooldown Band:
  *   GET /api/v1/dashboard/provider-usage-history?days=<timeWindowProviderDays> (strictly 1|7|14)
  *   explicitly handling HTTP 200 { state: "unavailable", reason } per #36.
@@ -67,11 +68,17 @@ import {
 import { RuntimeLivenessPanel } from './runtime-liveness-panel'
 import { loadSetupInventory, SETUP_INVENTORY_KEY } from './setup-inventory-read'
 import {
+  apiUnreportedBadgeLabel,
+  apiUnreportedDescription,
+  compareQuotaScopes,
   countQuotaFilters,
   decodeRuntimeMetrics24h,
   enrichQuotaScopes,
   filterAndSortQuotaScopes,
   formatDurationKo,
+  runtimeBlockReason,
+  summarizeCreditBalancesByCurrency,
+  unusableReasonLabel,
   utilizationToPct,
   type EnrichedQuotaScope,
   type QuotaScopeFilter,
@@ -83,13 +90,16 @@ import {
   decodeMultiAccountIntegrations,
   decodeMultiAccountProviderAccounts,
   formatCompactNumber,
+  formatCreditBalance,
   formatResetCountdown,
   formatUnixTime,
+  formatUsd,
+  isWindowResetElapsed,
   loadProviderUsageHistory,
   loadRuntimeResolved,
-  quotaRestOfScope,
   resolveRuntimeMediaCapabilities,
   restingProviderIds,
+  scopeQuotaRestSummary,
   windowKindLabel,
   type MultiAccountIntegration,
   type MultiAccountIntegrationsResponse,
@@ -198,23 +208,72 @@ export function accountLine(row: SetupAccountEmail | undefined): string | null {
   return formatAccountEmailEntry(row)
 }
 
-function costBadgeStyle(kind: EnrichedQuotaScope['classification']['kind']) {
-  switch (kind) {
-    case 'exhausted_zero':
-      return { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' }
-    case 'subscription_zero':
-      return { background: 'var(--ok-soft)', border: '1px solid var(--ok-border)', color: 'var(--ok-fg)' }
+function scopeBadgeSpec(item: EnrichedQuotaScope): {
+  readonly label: string
+  readonly style: { readonly background: string; readonly border: string; readonly color: string }
+} {
+  if (item.usability.kind === 'unusable') {
+    const label =
+      item.usability.reason === 'exhausted_resting' && item.classification.kind === 'exhausted_zero'
+        ? item.classification.badge
+        : unusableReasonLabel(item.usability.reason)
+    const isMuted =
+      item.usability.reason === 'missing_credential' || item.usability.reason === 'unconfigured'
+    return {
+      label,
+      style: isMuted
+        ? { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' }
+        : { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' },
+    }
+  }
+  switch (item.classification.kind) {
     case 'amount':
-      return { background: 'var(--info-soft)', border: '1px solid var(--info-border)', color: 'var(--info-fg)' }
+      return {
+        label: item.classification.badge,
+        style: { background: 'var(--info-soft)', border: '1px solid var(--info-border)', color: 'var(--info-fg)' },
+      }
+    case 'overage':
+      return {
+        label: item.classification.badge,
+        style: { background: 'var(--brass-soft)', border: '1px solid var(--brass-border)', color: 'var(--brass-1)' },
+      }
+    case 'subscription_zero':
+      return {
+        label: item.classification.badge,
+        style: item.maxPct !== null && item.maxPct >= 90
+          ? { background: 'var(--warn-soft)', border: '1px solid var(--warn-border)', color: 'var(--warn-fg)' }
+          : { background: 'var(--ok-soft)', border: '1px solid var(--ok-border)', color: 'var(--ok-fg)' },
+      }
+    case 'exhausted_zero':
+      return {
+        label: item.classification.badge,
+        style: { background: 'var(--err-soft)', border: '1px solid var(--err-border)', color: 'var(--err-fg)' },
+      }
+    case 'spend':
+      return {
+        label: item.classification.badge,
+        style: { background: 'var(--bg-2)', border: '1px solid var(--line-2)', color: 'var(--fg-2)' },
+      }
     case 'unreported':
-      return { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' }
+      if (item.apiUnreportedKind !== null) {
+        return {
+          label: apiUnreportedBadgeLabel(item.apiUnreportedKind),
+          style: item.apiUnreportedKind === 'local_runtime'
+            ? { background: 'var(--ok-soft)', border: '1px solid var(--ok-border)', color: 'var(--ok-fg)' }
+            : { background: 'var(--bg-2)', border: '1px solid var(--line-2)', color: 'var(--fg-2)' },
+        }
+      }
+      return {
+        label: item.classification.badge,
+        style: { background: 'var(--idle-soft)', border: '1px solid var(--idle-border)', color: 'var(--fg-3)' },
+      }
   }
 }
 
 const QUOTA_SORT_OPTIONS: readonly { readonly value: QuotaScopeSort; readonly label: string }[] = [
-  { value: 'default', label: '상태 그룹순 (기본)' },
-  { value: 'util_desc', label: '사용률 높은순' },
+  { value: 'default', label: '가용 · 잔액순 (기본)' },
   { value: 'util_asc', label: '여유 많은순 (사용률 낮은순)' },
+  { value: 'util_desc', label: '사용률 높은순' },
   { value: 'reset_soon', label: '리셋 임박순' },
   { value: 'calls_desc', label: '24시간 호출 많은순' },
   { value: 'name', label: '이름순' },
@@ -228,11 +287,11 @@ function historyPointValueLabel(pt: ProviderUsageHistoryPoint): string {
     case 'percent':
       return `${Math.min(100, Math.max(0, u.value)).toFixed(0)}%`
     case 'usd':
-      return u.limit !== null ? `$${u.value.toFixed(2)} / $${u.limit.toFixed(2)}` : `$${u.value.toFixed(2)}`
+      return u.limit !== null ? `${formatUsd(u.value)} / ${formatUsd(u.limit)}` : formatUsd(u.value)
     case 'credit_balance':
-      return `${u.remaining.toFixed(2)} ${u.currency}`
+      return formatCreditBalance(u.remaining, u.total, u.currency)
     case 'credit_unlimited':
-      return '무제한 구독'
+      return '무제한 크레딧'
     case 'credit_overage':
       return u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성'
   }
@@ -275,8 +334,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const inventoryObs = resourceCache.observe<SetupInventoryPayload | MultiAccountProviderAccountsResponse>(inventoryKey).value
   const personIntegObs = resourceCache.observe<MultiAccountIntegrationsResponse>('runtime:auth-integrations').value
 
-  const [tier3Expanded, setTier3Expanded] = useState(false)
-  const [scopeFilter, setScopeFilter] = useState<QuotaScopeFilter>('all')
+  const [unusableExpanded, setUnusableExpanded] = useState(false)
+  const [scopeFilter, setScopeFilter] = useState<QuotaScopeFilter>('usable')
   const [scopeSort, setScopeSort] = useState<QuotaScopeSort>('default')
   const [scopeQuery, setScopeQuery] = useState('')
   const [pausedPanelPref, setPausedPanelPref] = useState<boolean | null>(null)
@@ -338,7 +397,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
       resourceCache.fetch<RuntimeResolvedPayload>(
         'runtime:resolved',
         loadRuntimeResolved,
-        { ttlMs: 15_000, topics: ['runtime', 'runtime_resolved', 'provider_usage', 'config'], reason },
+        {
+          ttlMs: 15_000,
+          topics: ['runtime', 'runtime_resolved', 'provider_usage', 'provider_standing', 'quota', 'config'],
+          reason,
+        },
       ),
     ]
     if (singleLocal) {
@@ -505,11 +568,17 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
   const filterCounts = useMemo(() => countQuotaFilters(enrichedScopes), [enrichedScopes])
 
-  const groupedScopes = useMemo(() => ({
-    attention: enrichedScopes.filter((i) => i.group === 'attention'),
-    healthySub: enrichedScopes.filter((i) => i.group === 'healthy_sub'),
-    unreported: enrichedScopes.filter((i) => i.group === 'unreported'),
-  }), [enrichedScopes])
+  const creditTotals = useMemo(() => summarizeCreditBalancesByCurrency(enrichedScopes), [enrichedScopes])
+
+  const groupedScopes = useMemo(() => {
+    const sorted = [...enrichedScopes].sort((a, b) => compareQuotaScopes(a, b, scopeSort))
+    return {
+      credits: sorted.filter((i) => i.group === 'credits'),
+      healthySub: sorted.filter((i) => i.group === 'healthy_sub'),
+      apiReady: sorted.filter((i) => i.group === 'api_ready'),
+      unusable: sorted.filter((i) => i.group === 'unusable'),
+    }
+  }, [enrichedScopes, scopeSort])
 
   const filteredSortedScopes = useMemo(
     () => filterAndSortQuotaScopes(enrichedScopes, {
@@ -520,7 +589,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
     [enrichedScopes, scopeFilter, scopeSort, scopeQuery],
   )
 
-  const hasActiveScopeControl = scopeFilter !== 'all' || scopeSort !== 'default' || scopeQuery.trim().length > 0
+  const hasFlatScopeControl = scopeFilter !== 'usable' || scopeQuery.trim().length > 0
+  const hasActiveScopeControl = hasFlatScopeControl || scopeSort !== 'default'
 
   const integrations: readonly SetupIntegration[] = useMemo(
     () => (inventoryObs.kind === 'value' && 'integrations' in inventoryObs.data && Array.isArray(inventoryObs.data.integrations)
@@ -1093,16 +1163,18 @@ export function QuotasTab(props: WorkspaceViewProps) {
     const { scope, classification, calls24h, windowBurns, history, impact } = item
     const providerIds = new Set(scope.providers.map((p) => p.id))
     const scopeRuntimes = (resolvedData?.runtimes ?? []).filter((rt) => providerIds.has(rt.provider_id))
-    const badgeStyle = costBadgeStyle(classification.kind)
+    const badge = scopeBadgeSpec(item)
 
     props.onInspect({
       title: `할당량 상세 · ${item.displayName}`,
-      subtitle: `${scope.scope} · ${classification.badge}`,
+      subtitle: `${scope.scope} · ${badge.label}`,
       kind: 'quota_scope_detail',
       data: {
         scope: scope.scope,
         scope_id: scope.scope_id ?? null,
+        usability: item.usability,
         classification,
+        creditHighlights: item.creditHighlights,
         calls24h,
         windowBurns,
         history,
@@ -1119,16 +1191,31 @@ export function QuotasTab(props: WorkspaceViewProps) {
               <span
                 class="mono tnum"
                 style=${{
-                  ...badgeStyle,
+                  ...badge.style,
                   padding: 'var(--sp-0) var(--sp-2)',
                   borderRadius: 'var(--radius-pill)',
                   fontSize: 'var(--fs-11)',
                   fontWeight: 600,
                 }}
               >
-                ${classification.badge}
+                ${badge.label}
               </span>
             </div>
+            ${item.creditBalances.length > 0 && html`
+              <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--info-fg)', fontWeight: 600 }}>
+                잔액: ${item.creditBalances.map((b) => b.label).join(' · ')}
+              </div>
+            `}
+            ${item.creditFlags.length > 0 && html`
+              <div class="mono" style=${{ fontSize: 'var(--fs-12)', color: 'var(--ok-fg)', fontWeight: 600 }}>
+                ${item.creditFlags.join(' · ')}
+              </div>
+            `}
+            ${item.apiUnreportedKind !== null && html`
+              <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)' }}>
+                ${apiUnreportedDescription(item.apiUnreportedKind)}
+              </div>
+            `}
             ${item.accountLines.length > 0 && html`
               <div style=${{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
                 ${item.accountLines.map((line) => html`
@@ -1136,20 +1223,22 @@ export function QuotasTab(props: WorkspaceViewProps) {
                 `)}
               </div>
             `}
-            ${scopeRuntimes.some((rt) => rt.quota_rest !== null || rt.rate_limited) && html`
+            ${scopeRuntimes.some((rt) => runtimeBlockReason(rt, nowUnix) !== null) && html`
               <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', paddingTop: 'var(--sp-1)', borderTop: '1px solid var(--line-1)' }}>
                 <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600, color: 'var(--err-fg)' }}>현재 휴식·제한 런타임</div>
-                ${scopeRuntimes.filter((rt) => rt.quota_rest !== null || rt.rate_limited).map((rt) => {
-                  const rest = rt.quota_rest
-                  const rel = rest ? formatReleaseSummary(rest.until, rest.reset_stated, nowUnix) : null
+                ${scopeRuntimes.filter((rt) => runtimeBlockReason(rt, nowUnix) !== null).map((rt) => {
+                  const reason = runtimeBlockReason(rt, nowUnix)
+                  const activeRest = rt.quota_rest !== null && rt.quota_rest.until > nowUnix ? rt.quota_rest : null
+                  const rel = activeRest ? formatReleaseSummary(activeRest.until, activeRest.reset_stated, nowUnix) : null
+                  const statusText = reason === 'credential_refused'
+                    ? '인증 거부 (401/403)'
+                    : activeRest !== null
+                      ? `${quotaRestCauseMeta(activeRest.cause).shortLabel} · ${rel?.countdown ?? '미정'}${rel?.localTime ? ` (${rel.localTime})` : ''}`
+                      : '429 속도 제한'
                   return html`
                     <div key=${rt.id} class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)', display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
                       <span>${rt.id}</span>
-                      <span>
-                        ${rest
-                          ? `${quotaRestCauseMeta(rest.cause).shortLabel} · ${rel?.countdown ?? '미정'}${rel?.localTime ? ` (${rel.localTime})` : ''}`
-                          : '429 속도 제한'}
-                      </span>
+                      <span>${statusText}</span>
                     </div>
                   `
                 })}
@@ -1158,58 +1247,81 @@ export function QuotasTab(props: WorkspaceViewProps) {
           </section>
 
           <section class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-            <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>창별 소진 · 지속 시간 분석 (마지막 소진 관측 기준)</h4>
+            <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>창별 잔액 · 소진 · 지속 시간 분석</h4>
             ${windowBurns.length === 0
-              ? html`<div class="dtable-absent">보고된 할당량 창이 없습니다.</div>`
+              ? html`<div class="dtable-absent">${item.apiUnreportedKind !== null ? apiUnreportedDescription(item.apiUnreportedKind) : '보고된 할당량 창이 없습니다.'}</div>`
               : html`
                   <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-                    ${windowBurns.map((burn, bIdx) => html`
-                      <div
-                        key=${`${burn.label}-${burn.limitId ?? bIdx}`}
-                        style=${{
-                          padding: 'var(--sp-2)',
-                          borderRadius: 'var(--radius-sm)',
-                          background: 'var(--bg-2)',
-                          border: `1px solid ${burn.spent ? 'var(--err-border)' : 'var(--line-1)'}`,
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: '4px',
-                        }}
-                      >
-                        <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-12)' }}>
-                          <span class="mono" style=${{ fontWeight: 600 }}>
-                            ${burn.label}${burn.limitId ? ` (${burn.limitId})` : ''}
-                          </span>
-                          <span class="mono tnum" style=${{ color: burn.spent ? 'var(--err-fg)' : 'var(--fg-2)', fontWeight: 600 }}>
-                            ${burn.utilizationPct !== null ? `${burn.utilizationPct.toFixed(1)}%` : '미보고'} · 리셋 ${formatResetCountdown(burn.resetsAtSec, nowUnix)}
-                          </span>
-                        </div>
-                        ${burn.spent && burn.elapsedSinceStartSec !== null
-                          ? html`
-                              <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)', fontWeight: 600 }}>
-                                ⏱ 창 시작 후 ${formatDurationKo(burn.elapsedSinceStartSec)} 시점에 마지막 소진 관측
-                              </div>
-                            `
-                          : burn.elapsedSinceStartSec !== null
+                    ${windowBurns.map((burn, bIdx) => {
+                      const rawWindow = scope.windows[bIdx]
+                      const u = rawWindow?.utilization
+                      const auxTag =
+                        burn.role === 'counts_other_use'
+                        && (u?.unit === 'fraction' || u?.unit === 'percent')
+                          ? ' (보조)'
+                          : ''
+                      const valueText = u?.unit === 'credit_balance'
+                        ? formatCreditBalance(u.remaining, u.total, u.currency)
+                        : u?.unit === 'credit_unlimited'
+                          ? '무제한 크레딧'
+                          : u?.unit === 'credit_overage'
+                            ? (u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성')
+                            : u?.unit === 'usd'
+                              ? (u.limit !== null ? `${formatUsd(u.value)} / ${formatUsd(u.limit)}` : `${formatUsd(u.value)} 사용`)
+                              : (burn.utilizationPct !== null ? `${burn.utilizationPct.toFixed(1)}%` : '미보고')
+                      const resetText = burn.resetsAtSec !== null
+                        ? ` · 리셋 ${formatResetCountdown(burn.resetsAtSec, nowUnix)}`
+                        : ''
+                      return html`
+                        <div
+                          key=${`${burn.label}-${burn.limitId ?? bIdx}`}
+                          style=${{
+                            padding: 'var(--sp-2)',
+                            borderRadius: 'var(--radius-sm)',
+                            background: 'var(--bg-2)',
+                            border: `1px solid ${burn.spent ? 'var(--err-border)' : 'var(--line-1)'}`,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '4px',
+                          }}
+                        >
+                          <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap', fontSize: 'var(--fs-12)' }}>
+                            <span class="mono" style=${{ fontWeight: 600 }}>
+                              ${burn.label}${burn.limitId ? ` (${burn.limitId})` : ''}${auxTag}
+                            </span>
+                            <span class="mono tnum" style=${{ color: burn.spent ? 'var(--err-fg)' : 'var(--fg-2)', fontWeight: 600 }}>
+                              ${valueText}${resetText}
+                            </span>
+                          </div>
+                          ${burn.spent && burn.elapsedSinceStartSec !== null
                             ? html`
-                                <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-                                  창 경과 ${formatDurationKo(burn.elapsedSinceStartSec)}${burn.projectedTotalSec !== null
-                                    ? ` · 현재 페이스 기준 약 ${formatDurationKo(burn.projectedTotalSec)} 지속 예상`
-                                    : ''}
+                                <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--err-fg)', fontWeight: 600 }}>
+                                  ⏱ 창 시작 후 ${formatDurationKo(burn.elapsedSinceStartSec)} 시점에 마지막 소진 관측
                                 </div>
                               `
-                            : html`
-                                <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-                                  창 길이 또는 리셋 시각 미보고 — 소진 경과 계산 불가
-                                </div>
-                              `}
-                        <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-                          ${burn.windowStartSec !== null && html`<span>추정 시작 ${formatUnixTime(burn.windowStartSec)}</span>`}
-                          <span>마지막 관측 ${formatUnixTime(burn.observedAtSec)}</span>
-                          <span>출처 ${burn.source}</span>
+                            : burn.elapsedSinceStartSec !== null
+                              ? html`
+                                  <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+                                    창 경과 ${formatDurationKo(burn.elapsedSinceStartSec)}${burn.projectedTotalSec !== null
+                                      ? ` · 현재 페이스 기준 약 ${formatDurationKo(burn.projectedTotalSec)} 지속 예상`
+                                      : ''}
+                                  </div>
+                                `
+                              : (u?.unit === 'credit_balance' || u?.unit === 'credit_unlimited' || u?.unit === 'credit_overage')
+                                ? null
+                                : html`
+                                    <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
+                                      창 길이 또는 리셋 시각 미보고 — 소진 경과 계산 불가
+                                    </div>
+                                  `}
+                          <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                            ${burn.windowStartSec !== null && html`<span>추정 시작 ${formatUnixTime(burn.windowStartSec)}</span>`}
+                            <span>마지막 관측 ${formatUnixTime(burn.observedAtSec)}</span>
+                            <span>출처 ${burn.source}</span>
+                          </div>
                         </div>
-                      </div>
-                    `)}
+                      `
+                    })}
                     <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
                       ※ 소진 경과는 창 추정 시작 시각(리셋 시각 − 창 길이)부터 마지막 소진 관측 시각 기준입니다.
                     </div>
@@ -1218,7 +1330,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
           </section>
 
           <section class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-            <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>최근 24시간 호출 · 토큰 통계</h4>
+            <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>최근 24시간 호출 · 토큰 · 관측 비용</h4>
             ${calls24h === null
               ? html`<div class="dtable-absent">24시간 런타임 호출 통계를 읽지 못했습니다 (단일 사용자 관리자 세션에서 제공).</div>`
               : html`
@@ -1236,6 +1348,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
                     <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
                       <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>툴 호출</div>
                       <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600 }}>${calls24h.toolCalls}회</div>
+                    </div>
+                    <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
+                      <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>24h 관측 비용</div>
+                      <div class="mono tnum" style=${{ fontSize: 'var(--fs-14)', fontWeight: 600 }}>
+                        ${calls24h.costUsd !== null ? formatUsd(calls24h.costUsd) : '미보고'}
+                      </div>
                     </div>
                     <div style=${{ padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-2)' }}>
                       <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>입력 / 출력 토큰</div>
@@ -1336,7 +1454,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   }
 
   const renderScopeCard = (item: EnrichedQuotaScope) => {
-    const { scope, classification: cls, maxPct: pct, primaryProviderId: pid, displayName: name, accountLines: accounts } = item
+    const { scope, maxPct: pct, primaryProviderId: pid, displayName: name, accountLines: accounts } = item
 
     const scopeProviderIds = new Set(scope.providers.map((p) => p.id))
     let scopeVision = false
@@ -1347,22 +1465,41 @@ export function QuotasTab(props: WorkspaceViewProps) {
       if (caps.visionInput) scopeVision = true
       if (caps.imageOutput) scopeImageGen = true
     }
-    const badgeStyle = costBadgeStyle(cls.kind)
+    const badge = scopeBadgeSpec(item)
     // A card of a resting scope says so, in the words the paused panel uses
-    // for the cause. It is why the card is in Tier 1 whatever its usage says.
-    // When the rest ends is in the panel: a window's reset on this card is
-    // another fact, and the two side by side read as one. A rest that is over
-    // on this page's clock is one the panel calls released until the next
-    // read drops it, so the card does not call it paused.
-    const rest = quotaRestOfScope(scope, resolvedData?.runtimes ?? [])
-    const restMeta = rest !== null && rest.until * 1000 > Date.now() ? quotaRestCauseMeta(rest.cause) : null
+    // for the cause. When the rest ends is in the panel: a window's reset on
+    // this card is another fact, and the two side by side read as one. A rest
+    // that is over on this page's clock is one the panel calls released until
+    // the next read drops it, so the card does not call it paused.
+    const restSummary = scopeQuotaRestSummary(scope, resolvedData?.runtimes ?? [], nowUnix)
+    const restMeta = restSummary !== null ? quotaRestCauseMeta(restSummary.rest.cause) : null
+    const partialRestSuffix =
+      restSummary !== null && restSummary.totalCount > 1 && restSummary.restingCount < restSummary.totalCount
+        ? ` (${restSummary.restingCount}/${restSummary.totalCount})`
+        : ''
     const cutoffBurn = item.primaryCutoffBurn
+
+    const footerSummary =
+      item.creditBalances.length > 0
+        ? `잔액 ${item.creditBalances.map((b) => b.label).join(' · ')}`
+        : item.creditFlags.length > 0 && pct === null
+          ? item.creditFlags.join(' · ')
+          : pct !== null
+            ? `최대 사용률: ${pct.toFixed(1)}%${item.creditFlags.length > 0 ? ` · ${item.creditFlags.join(' · ')}` : ''}`
+            : item.usability.kind === 'usable_overage'
+              ? (item.usability.inUse ? '추가 크레딧 사용 중' : '추가 크레딧 활성')
+              : item.apiUnreportedKind !== null
+                ? apiUnreportedBadgeLabel(item.apiUnreportedKind)
+                : item.usability.kind === 'unusable'
+                  ? `상태: ${unusableReasonLabel(item.usability.reason)}`
+                  : '최대 사용률: 미보고'
 
     return html`
       <article
         key=${item.key}
         class="wka-card"
         data-testid=${`quota-scope-card-${pid}`}
+        data-usability=${item.usability.kind}
         style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)', minWidth: 0 }}
       >
         <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
@@ -1376,14 +1513,15 @@ export function QuotasTab(props: WorkspaceViewProps) {
             ${accounts.map((line) => html`<div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${line}</div>`)}
             ${restMeta !== null && html`
               <div data-testid="quota-card-rest" style=${{ fontSize: 'var(--fs-11)', color: causeBadgeStyle(restMeta.tone).color }}>
-                일시 중지 · ${restMeta.shortLabel}
+                일시 중지${partialRestSuffix} · ${restMeta.shortLabel}
               </div>
             `}
           </div>
           <span
             class="mono tnum"
+            data-testid=${`quota-card-badge-${pid}`}
             style=${{
-              ...badgeStyle,
+              ...badge.style,
               padding: 'var(--sp-0) var(--sp-2)',
               borderRadius: 'var(--radius-pill)',
               fontSize: 'var(--fs-11)',
@@ -1391,7 +1529,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
               whiteSpace: 'nowrap',
             }}
           >
-            ${cls.badge}
+            ${badge.label}
           </span>
         </div>
 
@@ -1400,42 +1538,66 @@ export function QuotasTab(props: WorkspaceViewProps) {
               <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
                 ${scope.windows.map((w, wIdx) => {
                   const u = w.utilization
-                  let barPct = 0
+                  const resetElapsed = isWindowResetElapsed(w, nowUnix)
+                  let barPct: number | null = null
                   let labelVal = '미보고'
+                  let valueColor = 'var(--fg-2)'
                   if (u.unit === 'fraction') {
-                    barPct = Math.min(100, Math.max(0, u.value * 100))
-                    labelVal = `${barPct.toFixed(1)}%`
+                    const pctVal = Math.min(100, Math.max(0, u.value * 100))
+                    barPct = resetElapsed ? null : pctVal
+                    labelVal = resetElapsed ? `${pctVal.toFixed(1)}% (리셋 경과)` : `${pctVal.toFixed(1)}%`
                   } else if (u.unit === 'percent') {
-                    barPct = Math.min(100, Math.max(0, u.value))
-                    labelVal = `${barPct.toFixed(0)}%`
+                    const pctVal = Math.min(100, Math.max(0, u.value))
+                    barPct = resetElapsed ? null : pctVal
+                    labelVal = resetElapsed ? `${pctVal.toFixed(0)}% (리셋 경과)` : `${pctVal.toFixed(0)}%`
                   } else if (u.unit === 'credit_balance') {
-                    labelVal = `${u.remaining.toFixed(2)} ${u.currency}`
-                    barPct = u.total && u.total > 0 ? Math.min(100, ((u.total - u.remaining) / u.total) * 100) : 0
+                    labelVal = resetElapsed && u.remaining <= 0
+                      ? `${formatCreditBalance(u.remaining, u.total, u.currency)} (리셋 경과)`
+                      : formatCreditBalance(u.remaining, u.total, u.currency)
+                    barPct = !resetElapsed && u.total !== null && u.total > 0
+                      ? Math.min(100, Math.max(0, ((u.total - u.remaining) / u.total) * 100))
+                      : null
+                    valueColor = u.remaining > 0 ? 'var(--info-fg)' : resetElapsed ? 'var(--fg-2)' : 'var(--err-fg)'
                   } else if (u.unit === 'usd') {
-                    labelVal = u.limit !== null ? `$${u.value.toFixed(2)} / $${u.limit.toFixed(2)}` : `$${u.value.toFixed(2)}`
-                    barPct = u.limit && u.limit > 0 ? Math.min(100, (u.value / u.limit) * 100) : 0
+                    labelVal = u.limit !== null
+                      ? `${formatUsd(u.value)} / ${formatUsd(u.limit)}`
+                      : `${formatUsd(u.value)} 사용`
+                    barPct = !resetElapsed && u.limit !== null && u.limit > 0
+                      ? Math.min(100, Math.max(0, (u.value / u.limit) * 100))
+                      : null
                   } else if (u.unit === 'credit_unlimited') {
-                    labelVal = '무제한 구독'
+                    labelVal = '무제한 크레딧'
+                    valueColor = 'var(--ok-fg)'
                   } else if (u.unit === 'credit_overage') {
                     labelVal = u.in_use ? '추가 크레딧 사용 중' : '추가 크레딧 활성'
+                    valueColor = 'var(--brass-1)'
                   }
-                  const fillColor = barPct >= 95
+                  const fillColor = barPct !== null && barPct >= 95
                     ? 'var(--err)'
-                    : barPct >= 75
+                    : barPct !== null && barPct >= 75
                       ? 'var(--warn)'
                       : 'var(--ok)'
+                  const resetSuffix = w.resets_at !== null && !resetElapsed
+                    ? ` · 리셋 ${formatResetCountdown(w.resets_at, nowUnix)}`
+                    : ''
+                  const auxSuffix =
+                    w.role === 'counts_other_use' && (u.unit === 'fraction' || u.unit === 'percent')
+                      ? ' (보조)'
+                      : ''
 
                   return html`
                     <div key=${`${wIdx}-${w.limit_id ?? 'w'}`} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-0)' }}>
-                      <div style=${{ display: 'flex', justifyContent: 'space-between', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-                        <span class="mono">${windowKindLabel(w.window)} ${w.limit_id ? `(${w.limit_id})` : ''}</span>
-                        <span class="mono tnum">
-                          ${labelVal} · 리셋 ${formatResetCountdown(w.resets_at, nowUnix)}
+                      <div style=${{ display: 'flex', justifyContent: 'space-between', gap: 'var(--sp-2)', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+                        <span class="mono">${windowKindLabel(w.window)}${w.limit_id ? ` (${w.limit_id})` : ''}${auxSuffix}</span>
+                        <span class="mono tnum" style=${{ color: valueColor, fontWeight: u.unit === 'credit_balance' || u.unit === 'credit_overage' ? 600 : 500 }}>
+                          ${labelVal}${resetSuffix}
                         </span>
                       </div>
-                      <div style=${{ height: '6px', borderRadius: 'var(--radius-pill)', background: 'var(--bg-3)', overflow: 'hidden' }}>
-                        <div style=${{ width: `${barPct}%`, height: '100%', background: fillColor }} />
-                      </div>
+                      ${barPct !== null && html`
+                        <div style=${{ height: '6px', borderRadius: 'var(--radius-pill)', background: 'var(--bg-3)', overflow: 'hidden' }}>
+                          <div style=${{ width: `${barPct}%`, height: '100%', background: fillColor }} />
+                        </div>
+                      `}
                     </div>
                   `
                 })}
@@ -1443,7 +1605,13 @@ export function QuotasTab(props: WorkspaceViewProps) {
             `
           : html`
               <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)' }}>
-                ${scope.state === 'reported_no_windows' ? '창 정보 없음 (제공자 미제공)' : '서버 시작 이후 미보고'}
+                ${item.usability.kind === 'unusable'
+                  ? `${unusableReasonLabel(item.usability.reason)} — 자격 증명이나 계정 상태를 확인하세요`
+                  : item.apiUnreportedKind !== null
+                    ? apiUnreportedDescription(item.apiUnreportedKind)
+                    : scope.state === 'reported_no_windows'
+                      ? '창 정보 없음 (제공자 미제공)'
+                      : '서버 시작 이후 미보고'}
               </div>
             `}
 
@@ -1476,7 +1644,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
                   color: 'var(--fg-2)',
                 }}
               >
-                24h 호출 ${item.calls24h.calls}회${item.calls24h.errors > 0 ? ` · 오류 ${item.calls24h.errors}` : ''}
+                24h 호출 ${item.calls24h.calls}회${item.calls24h.errors > 0 ? ` · 오류 ${item.calls24h.errors}` : ''}${item.calls24h.costUsd !== null && item.calls24h.costUsd > 0 ? ` · ${formatUsd(item.calls24h.costUsd)}` : ''}
               </span>
             `}
             ${item.history !== null && item.history.observedDays > 0 && html`
@@ -1498,7 +1666,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
         <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', paddingTop: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', flexWrap: 'wrap' }}>
           <span class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>
-            최대 사용률: ${pct !== null ? `${pct.toFixed(1)}%` : '미보고'}
+            ${footerSummary}
           </span>
           <div style=${{ display: 'flex', gap: 'var(--sp-1)', flexWrap: 'wrap' }}>
             <button
@@ -1622,10 +1790,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
     <div class="ov" data-testid="runtime-quotas-tab">
       <header class="ov-head">
         <div>
-          <span class="ov-eyebrow">5 RUNTIME · QUOTAS & RATE LIMITS</span>
-          <h1>제공자 할당량 · 일시 중지 · 자격 증명</h1>
+          <span class="ov-eyebrow">5 RUNTIME · USAGE & BALANCES</span>
+          <h1>사용 가능한 런타임 사용량 · 크레딧 잔액 · 자격 증명</h1>
           <p class="ov-sub">
-            $0 Sub / $0 Exhausted / ? Unreported 정직 분류 · 조회 창 ${win} (Provider History ${providerDays}d)
+            지금 호출 가능한 런타임과 크레딧 잔액 우선 표시 · 사용 불가 항목 기본 숨김 · 조회 창 ${win} (Provider History ${providerDays}d)
           </p>
         </div>
         <div style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
@@ -1658,60 +1826,81 @@ export function QuotasTab(props: WorkspaceViewProps) {
         <div class="ap-error" role="alert">할당량 요약 조회 실패: ${resolvedObs.error.message}</div>
       `}
 
-      <section class="ov-kpis" aria-label="할당량 요약">
+      <section class="ov-kpis" aria-label="런타임 사용량 요약">
         <button
           type="button"
           class="ov-kpi"
-          data-testid="kpi-quota-attention"
-          onClick=${() => setScopeFilter((cur) => (cur === 'attention' ? 'all' : 'attention'))}
+          data-testid="kpi-quota-usable"
+          onClick=${() => setScopeFilter('usable')}
           style=${{
             textAlign: 'left',
             cursor: 'pointer',
-            borderColor: scopeFilter === 'attention' ? 'var(--err-border)' : undefined,
+            borderColor: scopeFilter === 'usable' ? 'var(--ok-border)' : undefined,
           }}
         >
-          <div class="ov-kpi-k">주의 필요 · 소진 / 크레딧 / 429</div>
-          <div class=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : resolvedObs.kind === 'value' ? (groupedScopes.attention.length > 0 ? 'bad' : 'ok') : ''}`}>
+          <div class="ov-kpi-k">사용 가능 Runtime</div>
+          <div class=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : resolvedObs.kind === 'value' ? (filterCounts.usable > 0 ? 'ok' : 'warn') : ''}`}>
             ${resolvedObs.kind === 'value'
-              ? groupedScopes.attention.length
+              ? `${filterCounts.usable} / ${totalScopes}`
               : formatObserved(resolvedObs)}
           </div>
+          ${resolvedObs.kind === 'value' && totalScopes > 0 && html`
+            <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', marginTop: 'var(--sp-0)' }}>
+              크레딧 ${filterCounts.credits} · 구독 ${filterCounts.healthy_sub} · API·로컬 ${filterCounts.api_ready}
+            </div>
+          `}
         </button>
         <button
           type="button"
           class="ov-kpi"
-          data-testid="kpi-quota-healthy"
-          onClick=${() => setScopeFilter((cur) => (cur === 'healthy_sub' ? 'all' : 'healthy_sub'))}
+          data-testid="kpi-quota-credits"
+          onClick=${() => setScopeFilter((cur) => (cur === 'credits' ? 'usable' : 'credits'))}
           style=${{
             textAlign: 'left',
             cursor: 'pointer',
-            borderColor: scopeFilter === 'healthy_sub' ? 'var(--ok-border)' : undefined,
+            borderColor: scopeFilter === 'credits' ? 'var(--info-border)' : undefined,
           }}
         >
-          <div class="ov-kpi-k">정상 활성 구독 ($0 Sub)</div>
-          <div class=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : resolvedObs.kind === 'value' ? 'ok' : ''}`}>
+          <div class="ov-kpi-k">크레딧 · 잔액 보유</div>
+          <div class=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : resolvedObs.kind === 'value' && filterCounts.credits > 0 ? 'ok' : ''}`}>
             ${resolvedObs.kind === 'value'
-              ? groupedScopes.healthySub.length
+              ? (creditTotals.length > 0 ? creditTotals[0] : filterCounts.credits)
               : formatObserved(resolvedObs)}
           </div>
+          ${resolvedObs.kind === 'value' && html`
+            <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', marginTop: 'var(--sp-0)' }}>
+              ${creditTotals.length > 1
+                ? `${filterCounts.credits}개 계정 · ${creditTotals.slice(1).join(' · ')}`
+                : `${filterCounts.credits}개 크레딧·추가사용 계정`}
+            </div>
+          `}
         </button>
         <button
           type="button"
           class="ov-kpi"
-          data-testid="kpi-quota-unreported"
-          onClick=${() => setScopeFilter((cur) => (cur === 'unreported' ? 'all' : 'unreported'))}
+          data-testid="kpi-quota-unusable"
+          onClick=${() => setScopeFilter((cur) => (cur === 'unusable' ? 'usable' : 'unusable'))}
           style=${{
             textAlign: 'left',
             cursor: 'pointer',
-            borderColor: scopeFilter === 'unreported' ? 'var(--line-2)' : undefined,
+            borderColor: scopeFilter === 'unusable' ? 'var(--err-border)' : undefined,
           }}
         >
-          <div class="ov-kpi-k">사용량 미보고 (? Unreported)</div>
-          <div class=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : ''}`}>
+          <div class="ov-kpi-k">사용 불가 (기본 숨김)</div>
+          <div class=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : resolvedObs.kind === 'value' ? (filterCounts.unusable > 0 ? 'warn' : 'ok') : ''}`}>
             ${resolvedObs.kind === 'value'
-              ? groupedScopes.unreported.length
+              ? filterCounts.unusable
               : formatObserved(resolvedObs)}
           </div>
+          ${resolvedObs.kind === 'value' && html`
+            <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', marginTop: 'var(--sp-0)' }}>
+              ${totalScopes === 0
+                ? '등록된 런타임 없음'
+                : filterCounts.unusable > 0
+                  ? '클릭해 키 미설정·소진·휴식 보기'
+                  : '모든 런타임 사용 가능'}
+            </div>
+          `}
         </button>
         <div class="ov-kpi" data-testid="kpi-paused-runtimes">
           <div class="ov-kpi-k">
@@ -1736,6 +1925,388 @@ export function QuotasTab(props: WorkspaceViewProps) {
             </div>
           `}
         </div>
+      </section>
+
+      <!-- Inline Credential Form & CLI OAuth Receipt (shown above the fold when active) -->
+      ${canManageProviders && credForm && html`
+        <form class="wka-card" onSubmit=${handleSaveCredential} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--line-2)' }}>
+          <div class="wka-h">
+            <h3>제공자 API 키 등록 / 갱신 (${isMultiAccountSignedIn ? '개인 계정' : '워크스페이스'})</h3>
+            <button type="button" class="btn-ghost" onClick=${() => setCredForm(null)}>닫기</button>
+          </div>
+          <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--sp-2)' }}>
+            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
+              <span>제공자</span>
+              ${isMultiAccountSignedIn
+                ? html`
+                    <select
+                      aria-label="API 키로 연결할 제공자"
+                      value=${credForm.providerId}
+                      onChange=${(e: Event) => {
+                        const val = (e.target as HTMLSelectElement).value
+                        setCredForm((prev) => (prev ? { ...prev, providerId: val } : prev))
+                      }}
+                      style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                      required
+                    >
+                      <option value="" disabled>${personKeyRows.length === 0 ? 'API 키로 연결할 수 있는 제공자가 없어요' : '제공자를 골라요'}</option>
+                      ${personKeyRows.map((row) => html`<option key=${row.integrationId} value=${row.integrationId}>${row.displayName} (${row.integrationId})</option>`)}
+                    </select>
+                  `
+                : html`
+                    <input
+                      type="text"
+                      value=${credForm.providerId}
+                      onInput=${(e: Event) => {
+                        const val = (e.target as HTMLInputElement).value
+                        setCredForm((prev) => (prev ? { ...prev, providerId: val } : prev))
+                      }}
+                      style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                      required
+                    />
+                  `}
+            </label>
+            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
+              <span>API 키 / 시크릿</span>
+              <input
+                type="password"
+                autocomplete="off"
+                placeholder="sk-..."
+                value=${credForm.secret}
+                onInput=${(e: Event) => {
+                  const val = (e.target as HTMLInputElement).value
+                  setCredForm((prev) => (prev ? { ...prev, secret: val } : prev))
+                }}
+                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+                required
+              />
+            </label>
+          </div>
+          <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+            <button type="submit" class="btn-primary" disabled=${actionBusy === 'save-cred'}>
+              ${actionBusy === 'save-cred' ? '저장 중…' : '저장'}
+            </button>
+            <button
+              type="button"
+              class="btn-ghost"
+              onClick=${() => void handleStartOAuthLogin(credForm.providerId)}
+              disabled=${actionBusy !== null}
+            >
+              CLI OAuth 로그인 시작
+            </button>
+          </div>
+        </form>
+      `}
+
+      ${canManageProviders && loginReceipt && html`
+        <section
+          class="wka-card"
+          data-testid="setup-login-panel"
+          style=${{ borderColor: 'var(--info-border)', background: 'var(--info-soft)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}
+        >
+          <div class="wka-h">
+            <h3>CLI OAuth 로그인 스트림 · ${loginReceipt.integrationId}</h3>
+            <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+              ${loginReceipt.streaming && html`
+                <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleCancelSetupLogin()}>
+                  로그인 취소
+                </button>
+              `}
+              <button
+                type="button"
+                class="btn-ghost"
+                onClick=${() => {
+                  loginAbortRef.current?.abort('dismissed')
+                  setLoginReceipt(null)
+                }}
+              >
+                닫기
+              </button>
+            </div>
+          </div>
+
+          <div class="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-3)' }}>
+            <span>login_id: ${loginReceipt.loginId || '연결 중…'}</span>
+            <span>상태: ${loginReceipt.status}${loginReceipt.streaming ? ' (SSE 실시간)' : ''}</span>
+            ${loginReceipt.authentication && html`<span>인증: ${loginReceipt.authentication}</span>`}
+            ${loginReceipt.accountRef && html`<span>ref: ${loginReceipt.accountRef.slice(0, 12)}…</span>`}
+          </div>
+
+          ${(loginReceipt.authUrl || loginReceipt.deviceCode) && html`
+            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-1)', border: '1px solid var(--line-2)' }}>
+              ${loginReceipt.authUrl && html`
+                <a
+                  href=${loginReceipt.authUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="btn-primary"
+                  data-testid="setup-login-auth-url"
+                >
+                  OAuth 인증 페이지 열기 ↗
+                </a>
+              `}
+              ${loginReceipt.deviceCode && html`
+                <span class="mono" data-testid="setup-login-device-code" style=${{ padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--brass-soft)', color: 'var(--brass-1)', fontWeight: 700, fontSize: 'var(--fs-13)' }}>
+                  ${loginReceipt.deviceCode}
+                </span>
+                <button
+                  type="button"
+                  class="btn-ghost"
+                  onClick=${() => {
+                    const code = loginReceipt.deviceCode ?? ''
+                    void copyToClipboard(code).then((copied) => {
+                      if (!mountedRef.current) return
+                      if (copied) {
+                        setCopiedDeviceCode(true)
+                      } else {
+                        setActionBanner({ kind: 'err', text: '클립보드 복사에 실패했습니다. 코드를 직접 선택해 복사하세요.' })
+                      }
+                    })
+                  }}
+                >
+                  ${copiedDeviceCode ? '복사됨 ✓' : '코드 복사'}
+                </button>
+              `}
+              ${loginReceipt.popupBlocked && html`
+                <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>
+                  브라우저 팝업이 차단되었습니다 — 위 버튼을 직접 클릭하세요.
+                </span>
+              `}
+            </div>
+          `}
+
+          ${loginReceipt.inputReady && loginReceipt.loginId && html`
+            <form
+              data-testid="setup-login-input-form"
+              onSubmit=${handleSubmitLoginInput}
+              style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap', alignItems: 'center' }}
+            >
+              <input
+                type="text"
+                aria-label="CLI 로그인 응답 입력"
+                placeholder="인증 코드 또는 응답을 입력하세요…"
+                value=${loginInputText}
+                onInput=${(e: Event) => setLoginInputText((e.target as HTMLInputElement).value)}
+                class="mono"
+                style=${{ flex: '1 1 220px', minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
+              />
+              <button type="submit" class="btn-primary" disabled=${actionBusy === 'login-input' || !loginInputText.trim()}>
+                응답 전송
+              </button>
+              <button type="button" class="btn-ghost" disabled=${actionBusy === 'login-input'} onClick=${() => void handleSendLoginEnterKey()}>
+                Enter 전송
+              </button>
+            </form>
+          `}
+
+          ${loginReceipt.outputTail && html`
+            <details>
+              <summary style=${{ cursor: 'pointer', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>CLI 로그인 출력 로그</summary>
+              <pre class="mono" style=${{ margin: 'var(--sp-1) 0 0', padding: 'var(--sp-2)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-11)', maxHeight: '180px', overflow: 'auto', whiteSpace: 'pre-wrap' }}>
+                ${loginReceipt.outputTail}
+              </pre>
+            </details>
+          `}
+
+          <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
+            ${loginReceipt.loginId && html`
+              <${RefreshButton} label="영수증 상태 새로고침" onRefresh=${handleRefreshLoginReceipt} />
+            `}
+            ${isMultiAccountSignedIn && loginReceipt.accountRef && html`
+              <button
+                type="button"
+                class="btn-primary"
+                onClick=${() => void handleVerifyAccount(loginReceipt.integrationId, loginReceipt.accountRef ?? undefined)}
+              >
+                계정 검증
+              </button>
+            `}
+          </div>
+        </section>
+      `}
+
+      <!-- Primary Above-the-Fold Section: Usable Runtimes, Usage & Balances -->
+      <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }} aria-label="제공자별 할당량 현황">
+        ${resolvedObs.kind === 'loading' && html`
+          <div class="wka-card dtable-absent">런타임 할당량 불러오는 중…</div>
+        `}
+        ${resolvedObs.kind === 'failed' && html`
+          <div class="ap-error" role="alert">런타임 할당량 조회 오류: ${resolvedObs.error.message}</div>
+        `}
+
+        ${resolvedObs.kind === 'value' && totalScopes === 0 && html`
+          <div class="wka-card dtable-absent">보고된 제공자 할당량 스코프가 없습니다.</div>
+        `}
+
+        ${resolvedObs.kind === 'value' && totalScopes > 0 && html`
+          <div
+            class="wka-card"
+            data-testid="quota-scope-controls"
+            style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap', padding: 'var(--sp-2) var(--sp-3)' }}
+          >
+            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap' }} role="group" aria-label="할당량 상태 필터">
+              ${([
+                { id: 'usable', label: `사용 가능 (${filterCounts.usable})` },
+                { id: 'credits', label: `크레딧 (${filterCounts.credits})` },
+                { id: 'healthy_sub', label: `구독 (${filterCounts.healthy_sub})` },
+                { id: 'api_ready', label: `API·로컬 (${filterCounts.api_ready})` },
+                { id: 'unusable', label: `사용 불가 (${filterCounts.unusable})` },
+                { id: 'all', label: `전체 (${filterCounts.all})` },
+              ] as const).map((pill) => {
+                const active = scopeFilter === pill.id
+                return html`
+                  <button
+                    key=${pill.id}
+                    type="button"
+                    class=${active ? 'btn-primary' : 'btn-ghost'}
+                    data-testid=${`quota-filter-${pill.id}`}
+                    aria-pressed=${active}
+                    style=${{ padding: '4px 10px', fontSize: 'var(--fs-11)' }}
+                    onClick=${() => setScopeFilter(pill.id)}
+                  >
+                    ${pill.label}
+                  </button>
+                `
+              })}
+            </div>
+
+            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+              <input
+                type="search"
+                data-testid="quota-search-input"
+                aria-label="제공자 또는 계정 검색"
+                placeholder="제공자·계정·Keeper 검색…"
+                value=${scopeQuery}
+                onInput=${(e: Event) => setScopeQuery((e.target as HTMLInputElement).value)}
+                style=${{
+                  padding: '4px 8px',
+                  fontSize: 'var(--fs-11)',
+                  background: 'var(--input-bg)',
+                  border: '1px solid var(--input-border)',
+                  borderRadius: 'var(--radius-sm)',
+                  color: 'var(--fg-1)',
+                  minWidth: '170px',
+                }}
+              />
+              <select
+                data-testid="quota-sort-select"
+                aria-label="할당량 정렬"
+                value=${scopeSort}
+                onChange=${(e: Event) => setScopeSort((e.target as HTMLSelectElement).value as QuotaScopeSort)}
+                style=${{
+                  padding: '4px 8px',
+                  fontSize: 'var(--fs-11)',
+                  background: 'var(--input-bg)',
+                  border: '1px solid var(--input-border)',
+                  borderRadius: 'var(--radius-sm)',
+                  color: 'var(--fg-1)',
+                }}
+              >
+                ${QUOTA_SORT_OPTIONS.map((opt) => html`
+                  <option key=${opt.value} value=${opt.value}>${opt.label}</option>
+                `)}
+              </select>
+              ${hasActiveScopeControl && html`
+                <button
+                  type="button"
+                  class="btn-ghost"
+                  data-testid="quota-controls-reset"
+                  style=${{ padding: '4px 8px', fontSize: 'var(--fs-11)' }}
+                  onClick=${() => {
+                    setScopeFilter('usable')
+                    setScopeSort('default')
+                    setScopeQuery('')
+                  }}
+                >
+                  초기화
+                </button>
+              `}
+            </div>
+          </div>
+        `}
+
+        ${hasFlatScopeControl
+          ? html`
+              <div data-testid="quota-filtered-list">
+                <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)', marginBottom: 'var(--sp-2)' }}>
+                  ${filteredSortedScopes.length} / ${totalScopes}개 표시
+                </div>
+                ${filteredSortedScopes.length === 0
+                  ? html`<div class="wka-card dtable-absent">조건에 맞는 제공자 할당량 스코프가 없습니다.</div>`
+                  : html`
+                      <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
+                        ${filteredSortedScopes.map(renderScopeCard)}
+                      </div>
+                    `}
+              </div>
+            `
+          : html`
+              ${resolvedObs.kind === 'value' && totalScopes > 0 && filterCounts.usable === 0 && html`
+                <div class="wka-card dtable-absent" data-testid="quota-no-usable">
+                  현재 바로 사용할 수 있는 런타임이 없습니다 (사용 불가 ${filterCounts.unusable}개 숨김 — 아래에서 펼쳐 확인하거나 자격을 등록하세요).
+                </div>
+              `}
+
+              ${groupedScopes.credits.length > 0 && html`
+                <div data-testid="quota-section-credits">
+                  <h2 style=${{ margin: '0 0 var(--sp-2)', fontSize: 'var(--fs-13)', color: 'var(--info-fg)' }}>
+                    크레딧 잔액 · 추가 크레딧 (${groupedScopes.credits.length})${creditTotals.length > 0 ? ` · ${creditTotals.join(' · ')}` : ''}
+                  </h2>
+                  <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
+                    ${groupedScopes.credits.map(renderScopeCard)}
+                  </div>
+                </div>
+              `}
+
+              ${groupedScopes.healthySub.length > 0 && html`
+                <div data-testid="quota-section-healthy-sub">
+                  <h2 style=${{ margin: '0 0 var(--sp-2)', fontSize: 'var(--fs-13)', color: 'var(--ok-fg)' }}>
+                    사용 가능한 구독 할당량 ($0 Sub · ${groupedScopes.healthySub.length})
+                  </h2>
+                  <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
+                    ${groupedScopes.healthySub.map(renderScopeCard)}
+                  </div>
+                </div>
+              `}
+
+              ${groupedScopes.apiReady.length > 0 && html`
+                <div data-testid="quota-section-api-ready">
+                  <h2 style=${{ margin: '0 0 var(--sp-2)', fontSize: 'var(--fs-13)', color: 'var(--fg-2)' }}>
+                    호출 가능 · 잔액 API 미제공 / 로컬 (${groupedScopes.apiReady.length})
+                  </h2>
+                  <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
+                    ${groupedScopes.apiReady.map(renderScopeCard)}
+                  </div>
+                </div>
+              `}
+
+              ${groupedScopes.unusable.length > 0 && html`
+                <div data-testid="quota-unusable-disclosure">
+                  <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: unusableExpanded ? 'var(--sp-2)' : 0, gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
+                    <h2 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-3)' }}>
+                      사용 불가 런타임 (${groupedScopes.unusable.length}개 숨김)
+                    </h2>
+                    <button
+                      type="button"
+                      class="btn-ghost"
+                      data-testid="quota-toggle-unusable"
+                      aria-expanded=${unusableExpanded}
+                      onClick=${() => setUnusableExpanded((v) => !v)}
+                    >
+                      ${unusableExpanded ? '사용 불가 접기' : `사용 불가 ${groupedScopes.unusable.length}개 펼치기`}
+                    </button>
+                  </div>
+                  ${unusableExpanded && html`
+                    <div
+                      data-testid="quota-section-unusable"
+                      style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}
+                    >
+                      ${groupedScopes.unusable.map(renderScopeCard)}
+                    </div>
+                  `}
+                </div>
+              `}
+            `}
       </section>
 
       ${pausedSummary.restingCount > 0 && html`
@@ -2028,366 +2599,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
           />
         `}
       </section>
-
-      <!-- Quota Scope Filter / Sort / Search & Grouped Cards -->
-      <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }} aria-label="제공자별 할당량 현황">
-        ${resolvedObs.kind === 'loading' && html`
-          <div class="wka-card dtable-absent">런타임 할당량 불러오는 중…</div>
-        `}
-        ${resolvedObs.kind === 'failed' && html`
-          <div class="ap-error" role="alert">런타임 할당량 조회 오류: ${resolvedObs.error.message}</div>
-        `}
-
-        ${resolvedObs.kind === 'value' && totalScopes === 0 && html`
-          <div class="wka-card dtable-absent">보고된 제공자 할당량 스코프가 없습니다.</div>
-        `}
-
-        ${resolvedObs.kind === 'value' && totalScopes > 0 && html`
-          <div
-            class="wka-card"
-            data-testid="quota-scope-controls"
-            style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap', padding: 'var(--sp-2) var(--sp-3)' }}
-          >
-            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-1)', flexWrap: 'wrap' }} role="group" aria-label="할당량 상태 필터">
-              ${([
-                { id: 'all', label: `전체 (${filterCounts.all})` },
-                { id: 'attention', label: `주의 필요 (${filterCounts.attention})` },
-                { id: 'healthy_sub', label: `정상 구독 (${filterCounts.healthy_sub})` },
-                { id: 'resting', label: `429·휴식 (${filterCounts.resting})` },
-                { id: 'unreported', label: `미보고 (${filterCounts.unreported})` },
-              ] as const).map((pill) => {
-                const active = scopeFilter === pill.id
-                return html`
-                  <button
-                    key=${pill.id}
-                    type="button"
-                    class=${active ? 'btn-primary' : 'btn-ghost'}
-                    data-testid=${`quota-filter-${pill.id}`}
-                    aria-pressed=${active}
-                    style=${{ padding: '4px 10px', fontSize: 'var(--fs-11)' }}
-                    onClick=${() => setScopeFilter(pill.id)}
-                  >
-                    ${pill.label}
-                  </button>
-                `
-              })}
-            </div>
-
-            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
-              <input
-                type="search"
-                data-testid="quota-search-input"
-                aria-label="제공자 또는 계정 검색"
-                placeholder="제공자·계정·Keeper 검색…"
-                value=${scopeQuery}
-                onInput=${(e: Event) => setScopeQuery((e.target as HTMLInputElement).value)}
-                style=${{
-                  padding: '4px 8px',
-                  fontSize: 'var(--fs-11)',
-                  background: 'var(--input-bg)',
-                  border: '1px solid var(--input-border)',
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--fg-1)',
-                  minWidth: '170px',
-                }}
-              />
-              <select
-                data-testid="quota-sort-select"
-                aria-label="할당량 정렬"
-                value=${scopeSort}
-                onChange=${(e: Event) => setScopeSort((e.target as HTMLSelectElement).value as QuotaScopeSort)}
-                style=${{
-                  padding: '4px 8px',
-                  fontSize: 'var(--fs-11)',
-                  background: 'var(--input-bg)',
-                  border: '1px solid var(--input-border)',
-                  borderRadius: 'var(--radius-sm)',
-                  color: 'var(--fg-1)',
-                }}
-              >
-                ${QUOTA_SORT_OPTIONS.map((opt) => html`
-                  <option key=${opt.value} value=${opt.value}>${opt.label}</option>
-                `)}
-              </select>
-              ${hasActiveScopeControl && html`
-                <button
-                  type="button"
-                  class="btn-ghost"
-                  data-testid="quota-controls-reset"
-                  style=${{ padding: '4px 8px', fontSize: 'var(--fs-11)' }}
-                  onClick=${() => {
-                    setScopeFilter('all')
-                    setScopeSort('default')
-                    setScopeQuery('')
-                  }}
-                >
-                  초기화
-                </button>
-              `}
-            </div>
-          </div>
-        `}
-
-        ${hasActiveScopeControl
-          ? html`
-              <div data-testid="quota-filtered-list">
-                <div class="mono tnum" style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-3)', marginBottom: 'var(--sp-2)' }}>
-                  ${filteredSortedScopes.length} / ${totalScopes}개 표시
-                </div>
-                ${filteredSortedScopes.length === 0
-                  ? html`<div class="wka-card dtable-absent">조건에 맞는 제공자 할당량 스코프가 없습니다.</div>`
-                  : html`
-                      <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
-                        ${filteredSortedScopes.map(renderScopeCard)}
-                      </div>
-                    `}
-              </div>
-            `
-          : html`
-              ${groupedScopes.attention.length > 0 && html`
-                <div data-testid="quota-tier-1">
-                  <h2 style=${{ margin: '0 0 var(--sp-2)', fontSize: 'var(--fs-13)', color: 'var(--err-fg)' }}>
-                    주의 필요 · 소진 / 크레딧 잔액 / 고사용률 (${groupedScopes.attention.length})
-                  </h2>
-                  <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
-                    ${groupedScopes.attention.map(renderScopeCard)}
-                  </div>
-                </div>
-              `}
-
-              ${groupedScopes.healthySub.length > 0 && html`
-                <div data-testid="quota-tier-2">
-                  <h2 style=${{ margin: '0 0 var(--sp-2)', fontSize: 'var(--fs-13)', color: 'var(--ok-fg)' }}>
-                    정상 활성 구독 ($0 Sub · ${groupedScopes.healthySub.length})
-                  </h2>
-                  <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
-                    ${groupedScopes.healthySub.map(renderScopeCard)}
-                  </div>
-                </div>
-              `}
-
-              ${groupedScopes.unreported.length > 0 && html`
-                <div data-testid="quota-tier-3">
-                  <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 'var(--sp-2)' }}>
-                    <h2 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-3)' }}>
-                      사용량 미보고 (? Unreported · ${groupedScopes.unreported.length})
-                    </h2>
-                    <button
-                      type="button"
-                      class="btn-ghost"
-                      aria-expanded=${tier3Expanded}
-                      onClick=${() => setTier3Expanded((v) => !v)}
-                    >
-                      ${tier3Expanded ? '미보고 접기' : `미보고 ${groupedScopes.unreported.length}개 펼치기`}
-                    </button>
-                  </div>
-                  ${tier3Expanded && html`
-                    <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: 'var(--sp-3)' }}>
-                      ${groupedScopes.unreported.map(renderScopeCard)}
-                    </div>
-                  `}
-                </div>
-              `}
-            `}
-      </section>
-
-      <!-- Inline Credential Form & CLI OAuth Receipt -->
-      ${canManageProviders && credForm && html`
-        <form class="wka-card" onSubmit=${handleSaveCredential} style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)', borderColor: 'var(--line-2)' }}>
-          <div class="wka-h">
-            <h3>제공자 API 키 등록 / 갱신 (${isMultiAccountSignedIn ? '개인 계정' : '워크스페이스'})</h3>
-            <button type="button" class="btn-ghost" onClick=${() => setCredForm(null)}>닫기</button>
-          </div>
-          <div style=${{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 'var(--sp-2)' }}>
-            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-              <span>제공자</span>
-              ${isMultiAccountSignedIn
-                ? html`
-                    <select
-                      aria-label="API 키로 연결할 제공자"
-                      value=${credForm.providerId}
-                      onChange=${(e: Event) => {
-                        const val = (e.target as HTMLSelectElement).value
-                        setCredForm((prev) => (prev ? { ...prev, providerId: val } : prev))
-                      }}
-                      style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                      required
-                    >
-                      <option value="" disabled>${personKeyRows.length === 0 ? 'API 키로 연결할 수 있는 제공자가 없어요' : '제공자를 골라요'}</option>
-                      ${personKeyRows.map((row) => html`<option key=${row.integrationId} value=${row.integrationId}>${row.displayName} (${row.integrationId})</option>`)}
-                    </select>
-                  `
-                : html`
-                    <input
-                      type="text"
-                      value=${credForm.providerId}
-                      onInput=${(e: Event) => {
-                        const val = (e.target as HTMLInputElement).value
-                        setCredForm((prev) => (prev ? { ...prev, providerId: val } : prev))
-                      }}
-                      style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                      required
-                    />
-                  `}
-            </label>
-            <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-              <span>API 키 / 시크릿</span>
-              <input
-                type="password"
-                autocomplete="off"
-                placeholder="sk-..."
-                value=${credForm.secret}
-                onInput=${(e: Event) => {
-                  const val = (e.target as HTMLInputElement).value
-                  setCredForm((prev) => (prev ? { ...prev, secret: val } : prev))
-                }}
-                style=${{ padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-                required
-              />
-            </label>
-          </div>
-          <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-            <button type="submit" class="btn-primary" disabled=${actionBusy === 'save-cred'}>
-              ${actionBusy === 'save-cred' ? '저장 중…' : '저장'}
-            </button>
-            <button
-              type="button"
-              class="btn-ghost"
-              onClick=${() => void handleStartOAuthLogin(credForm.providerId)}
-              disabled=${actionBusy !== null}
-            >
-              CLI OAuth 로그인 시작
-            </button>
-          </div>
-        </form>
-      `}
-
-      ${canManageProviders && loginReceipt && html`
-        <section
-          class="wka-card"
-          data-testid="setup-login-panel"
-          style=${{ borderColor: 'var(--info-border)', background: 'var(--info-soft)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}
-        >
-          <div class="wka-h">
-            <h3>CLI OAuth 로그인 스트림 · ${loginReceipt.integrationId}</h3>
-            <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-              ${loginReceipt.streaming && html`
-                <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleCancelSetupLogin()}>
-                  로그인 취소
-                </button>
-              `}
-              <button
-                type="button"
-                class="btn-ghost"
-                onClick=${() => {
-                  loginAbortRef.current?.abort('dismissed')
-                  setLoginReceipt(null)
-                }}
-              >
-                닫기
-              </button>
-            </div>
-          </div>
-
-          <div class="mono" style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-3)' }}>
-            <span>login_id: ${loginReceipt.loginId || '연결 중…'}</span>
-            <span>상태: ${loginReceipt.status}${loginReceipt.streaming ? ' (SSE 실시간)' : ''}</span>
-            ${loginReceipt.authentication && html`<span>인증: ${loginReceipt.authentication}</span>`}
-            ${loginReceipt.accountRef && html`<span>ref: ${loginReceipt.accountRef.slice(0, 12)}…</span>`}
-          </div>
-
-          ${(loginReceipt.authUrl || loginReceipt.deviceCode) && html`
-            <div style=${{ display: 'flex', alignItems: 'center', gap: 'var(--sp-2)', flexWrap: 'wrap', padding: 'var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--bg-1)', border: '1px solid var(--line-2)' }}>
-              ${loginReceipt.authUrl && html`
-                <a
-                  href=${loginReceipt.authUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="btn-primary"
-                  data-testid="setup-login-auth-url"
-                >
-                  OAuth 인증 페이지 열기 ↗
-                </a>
-              `}
-              ${loginReceipt.deviceCode && html`
-                <span class="mono" data-testid="setup-login-device-code" style=${{ padding: 'var(--sp-1) var(--sp-2)', borderRadius: 'var(--radius-sm)', background: 'var(--brass-soft)', color: 'var(--brass-1)', fontWeight: 700, fontSize: 'var(--fs-13)' }}>
-                  ${loginReceipt.deviceCode}
-                </span>
-                <button
-                  type="button"
-                  class="btn-ghost"
-                  onClick=${() => {
-                    const code = loginReceipt.deviceCode ?? ''
-                    void copyToClipboard(code).then((copied) => {
-                      if (!mountedRef.current) return
-                      if (copied) {
-                        setCopiedDeviceCode(true)
-                      } else {
-                        setActionBanner({ kind: 'err', text: '클립보드 복사에 실패했습니다. 코드를 직접 선택해 복사하세요.' })
-                      }
-                    })
-                  }}
-                >
-                  ${copiedDeviceCode ? '복사됨 ✓' : '코드 복사'}
-                </button>
-              `}
-              ${loginReceipt.popupBlocked && html`
-                <span style=${{ fontSize: 'var(--fs-11)', color: 'var(--warn-fg)' }}>
-                  브라우저 팝업이 차단되었습니다 — 위 버튼을 직접 클릭하세요.
-                </span>
-              `}
-            </div>
-          `}
-
-          ${loginReceipt.inputReady && loginReceipt.loginId && html`
-            <form
-              data-testid="setup-login-input-form"
-              onSubmit=${handleSubmitLoginInput}
-              style=${{ display: 'flex', gap: 'var(--sp-2)', flexWrap: 'wrap', alignItems: 'center' }}
-            >
-              <input
-                type="text"
-                aria-label="CLI 로그인 응답 입력"
-                placeholder="인증 코드 또는 응답을 입력하세요…"
-                value=${loginInputText}
-                onInput=${(e: Event) => setLoginInputText((e.target as HTMLInputElement).value)}
-                class="mono"
-                style=${{ flex: '1 1 220px', minWidth: 0, padding: 'var(--sp-1) var(--sp-2)', background: 'var(--input-bg)', border: '1px solid var(--input-border)', borderRadius: 'var(--radius-sm)' }}
-              />
-              <button type="submit" class="btn-primary" disabled=${actionBusy === 'login-input' || !loginInputText.trim()}>
-                응답 전송
-              </button>
-              <button type="button" class="btn-ghost" disabled=${actionBusy === 'login-input'} onClick=${() => void handleSendLoginEnterKey()}>
-                Enter 전송
-              </button>
-            </form>
-          `}
-
-          ${loginReceipt.outputTail && html`
-            <details>
-              <summary style=${{ cursor: 'pointer', fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>CLI 로그인 출력 로그</summary>
-              <pre class="mono" style=${{ margin: 'var(--sp-1) 0 0', padding: 'var(--sp-2)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)', fontSize: 'var(--fs-11)', maxHeight: '180px', overflow: 'auto', whiteSpace: 'pre-wrap' }}>
-                ${loginReceipt.outputTail}
-              </pre>
-            </details>
-          `}
-
-          <div style=${{ display: 'flex', gap: 'var(--sp-2)' }}>
-            ${loginReceipt.loginId && html`
-              <${RefreshButton} label="영수증 상태 새로고침" onRefresh=${handleRefreshLoginReceipt} />
-            `}
-            ${isMultiAccountSignedIn && loginReceipt.accountRef && html`
-              <button
-                type="button"
-                class="btn-primary"
-                onClick=${() => void handleVerifyAccount(loginReceipt.integrationId, loginReceipt.accountRef ?? undefined)}
-              >
-                계정 검증
-              </button>
-            `}
-          </div>
-        </section>
-      `}
 
       <!-- Provider Credentials & OAuth Inventory (default-collapsed via .ap-disclosure) -->
       <section class="ap-disclosure" data-testid="provider-inventory-disclosure" aria-label="제공자 자격 증명 목록">

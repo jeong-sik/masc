@@ -8,6 +8,7 @@ import {
   enrichQuotaScopes,
   filterAndSortQuotaScopes,
   formatDurationKo,
+  summarizeCreditBalancesByCurrency,
   summarizeScopeHistory,
 } from './quota-scope-view'
 import type {
@@ -306,12 +307,19 @@ describe('quota-scope-view', () => {
     })
 
     expect(countQuotaFilters(enriched)).toEqual({
-      all: 4,
-      attention: 1,
+      usable: 3,
+      credits: 0,
       healthy_sub: 2,
+      api_ready: 1,
+      unusable: 1,
+      all: 4,
       resting: 1,
-      unreported: 1,
     })
+
+    // Default 'usable' filter hides the exhausted/resting scope immediately
+    expect(
+      filterAndSortQuotaScopes(enriched, { filter: 'usable', sort: 'default', query: '' }).map((i) => i.primaryProviderId),
+    ).toEqual(['codex_b', 'glm', 'vibe'])
 
     // Utilization ascending -> lowest utilization (most headroom) first, null last
     expect(
@@ -343,5 +351,584 @@ describe('quota-scope-view', () => {
       laneIds: ['pool-a'],
       keepers: ['wkbl-data'],
     })
+  })
+
+  it('keeps hybrid credits, overage, multi-currency balances, and configured API keys usable while hiding unusable scopes', () => {
+    const scopes: ProviderUsageScope[] = [
+      // Hybrid Codex: 5h spent (100%) + 2500.75 credits remaining -> USABLE credit
+      makeScope({
+        scope: 'provider:codex',
+        scope_id: 's-codex',
+        credential_state: 'client_managed',
+        providers: [{ id: 'codex', display_name: 'Codex' }],
+        windows: [
+          makeWindow({ utilization: { unit: 'percent', value: 100 }, resets_at: NOW + 3600 }),
+          makeWindow({
+            window: { kind: 'provider_label', label: 'credit balance' },
+            utilization: { unit: 'credit_balance', currency: 'credits', total: null, remaining: 2500.75 },
+            resets_at: null,
+            role: 'counts_other_use',
+            source: 'codex.account_rate_limits_read',
+          }),
+        ],
+      }),
+      // DeepSeek multi-currency: USD 0.00 + CNY 50.00 -> USABLE credit (CNY 50.00)
+      makeScope({
+        scope: 'provider:deepseek',
+        scope_id: 's-deepseek',
+        credential_state: 'configured',
+        providers: [{ id: 'deepseek', display_name: 'DeepSeek' }],
+        windows: [
+          makeWindow({
+            limit_id: 'USD',
+            window: { kind: 'provider_label', label: 'account credit balance' },
+            utilization: { unit: 'credit_balance', currency: 'USD', total: null, remaining: 0 },
+            resets_at: null,
+            source: 'deepseek.balance',
+          }),
+          makeWindow({
+            limit_id: 'CNY',
+            window: { kind: 'provider_label', label: 'account credit balance' },
+            utilization: { unit: 'credit_balance', currency: 'CNY', total: null, remaining: 50 },
+            resets_at: null,
+            source: 'deepseek.balance',
+          }),
+        ],
+      }),
+      // OpenRouter: $74.75 / $100.00 -> USABLE credit
+      makeScope({
+        scope: 'provider:openrouter',
+        scope_id: 's-openrouter',
+        credential_state: 'configured',
+        providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
+        windows: [
+          makeWindow({
+            window: { kind: 'provider_label', label: 'account credit balance' },
+            utilization: { unit: 'credit_balance', currency: 'USD', total: 100, remaining: 74.75 },
+            resets_at: null,
+            role: 'counts_other_use',
+            source: 'openrouter.credits',
+          }),
+        ],
+      }),
+      // Claude Code: 5h spent + overage active -> USABLE overage
+      makeScope({
+        scope: 'provider:claude_overage',
+        scope_id: 's-claude-ov',
+        credential_state: 'client_managed',
+        providers: [{ id: 'claude_overage', display_name: 'Claude Overage' }],
+        windows: [
+          makeWindow({ utilization: { unit: 'fraction', value: 1.0 }, resets_at: NOW + 3600 }),
+          makeWindow({
+            window: { kind: 'provider_label', label: 'overage credits' },
+            utilization: { unit: 'credit_overage', in_use: true },
+            resets_at: null,
+            role: 'counts_other_use',
+          }),
+        ],
+      }),
+      // OpenAI API key configured (no provider balance API) -> USABLE api_ready
+      makeScope({
+        scope: 'provider:openai',
+        scope_id: 's-openai',
+        credential_state: 'configured',
+        providers: [{ id: 'openai', display_name: 'OpenAI' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+      // Missing API key -> UNUSABLE (missing_credential)
+      makeScope({
+        scope: 'provider:xai',
+        scope_id: 's-xai',
+        credential_state: 'missing',
+        providers: [{ id: 'xai', display_name: 'xAI' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+      // OpenRouter zero credit -> UNUSABLE (exhausted_resting)
+      makeScope({
+        scope: 'provider:openrouter_empty',
+        scope_id: 's-or-empty',
+        credential_state: 'configured',
+        providers: [{ id: 'openrouter_empty', display_name: 'OpenRouter Empty' }],
+        windows: [
+          makeWindow({
+            window: { kind: 'provider_label', label: 'account credit balance' },
+            utilization: { unit: 'credit_balance', currency: 'USD', total: 20, remaining: 0 },
+            resets_at: null,
+            role: 'counts_other_use',
+            source: 'openrouter.credits',
+          }),
+        ],
+      }),
+    ]
+
+    const enriched = enrichQuotaScopes({
+      scopes,
+      restingProviders: new Set(),
+      accountEmails: new Map(),
+      runtimes: [],
+      lanes: [],
+      assignments: [],
+      metrics24h: null,
+      history: null,
+      nowUnix: NOW,
+    })
+
+    const byId = new Map(enriched.map((e) => [e.primaryProviderId, e]))
+    expect(byId.get('codex')!.usability).toEqual({ kind: 'usable_credit' })
+    expect(byId.get('codex')!.classification.badge).toBe('2,500.75 credits')
+    expect(byId.get('deepseek')!.usability).toEqual({ kind: 'usable_credit' })
+    expect(byId.get('deepseek')!.classification.badge).toBe('CNY 50.00')
+    expect(byId.get('openrouter')!.usability).toEqual({ kind: 'usable_credit' })
+    expect(byId.get('openrouter')!.creditHighlights).toEqual(['$74.75 / $100.00'])
+    expect(byId.get('claude_overage')!.usability).toEqual({ kind: 'usable_overage', inUse: true })
+    expect(byId.get('openai')!.usability).toEqual({ kind: 'usable_api_unreported' })
+    expect(byId.get('openai')!.hasBalanceApiNote).toBe(true)
+    expect(byId.get('xai')!.usability).toEqual({ kind: 'unusable', reason: 'missing_credential' })
+    expect(byId.get('openrouter_empty')!.usability).toEqual({ kind: 'unusable', reason: 'exhausted_resting' })
+
+    expect(countQuotaFilters(enriched)).toEqual({
+      usable: 5,
+      credits: 4,
+      healthy_sub: 0,
+      api_ready: 1,
+      unusable: 2,
+      all: 7,
+      resting: 0,
+    })
+
+    // Multi-currency totals never sum across currencies
+    expect(summarizeCreditBalancesByCurrency(enriched)).toEqual([
+      '$74.75',
+      'CNY 50.00',
+      '2,500.75 credits',
+    ])
+
+    // Default 'usable' hides xAI (missing key) and OpenRouter Empty ($0)
+    const visibleIds = filterAndSortQuotaScopes(enriched, {
+      filter: 'usable',
+      sort: 'default',
+      query: '',
+    }).map((i) => i.primaryProviderId)
+    expect(visibleIds).not.toContain('xai')
+    expect(visibleIds).not.toContain('openrouter_empty')
+    expect(visibleIds).toContain('codex')
+    expect(visibleIds).toContain('deepseek')
+    expect(visibleIds).toContain('openrouter')
+    expect(visibleIds).toContain('claude_overage')
+    expect(visibleIds).toContain('openai')
+
+    // Searching on the default 'usable' filter still finds unusable scopes (e.g. xAI / missing key)
+    const searchedMissing = filterAndSortQuotaScopes(enriched, {
+      filter: 'usable',
+      sort: 'default',
+      query: '자격 증명 미설정',
+    }).map((i) => i.primaryProviderId)
+    expect(searchedMissing).toEqual(['xai'])
+  })
+
+  it('handles counts_other_use, unclassified_limit, key caps, cumulative spend, Kimi booster, Ollama reset, and honest credential kinds', () => {
+    const runtimes: RuntimeResolution[] = [
+      {
+        id: 'local_token.qwen',
+        provider: 'Local Token Ollama',
+        provider_id: 'local_token',
+        model: 'qwen',
+        effective_max_context: 128_000,
+        max_context_source: 'capability',
+        max_output_tokens: null,
+        is_local: true,
+        is_default: false,
+        credential_state: 'configured',
+        quota_rest: null,
+      },
+      {
+        id: 'mixed_bad.a',
+        provider: 'Mixed Bad',
+        provider_id: 'mixed_bad',
+        model: 'a',
+        effective_max_context: 128_000,
+        max_context_source: 'capability',
+        max_output_tokens: null,
+        is_local: false,
+        is_default: false,
+        credential_state: 'missing',
+        quota_rest: null,
+      },
+      {
+        id: 'mixed_bad.b',
+        provider: 'Mixed Bad',
+        provider_id: 'mixed_bad',
+        model: 'b',
+        effective_max_context: 128_000,
+        max_context_source: 'capability',
+        max_output_tokens: null,
+        is_local: false,
+        is_default: false,
+        credential_state: 'unconfigured',
+        quota_rest: null,
+      },
+      {
+        id: 'auth_refused.m',
+        provider: 'Auth Refused',
+        provider_id: 'auth_refused',
+        model: 'm',
+        effective_max_context: 128_000,
+        max_context_source: 'capability',
+        max_output_tokens: null,
+        is_local: false,
+        is_default: false,
+        credential_state: 'configured',
+        credential_refused_at: NOW - 30,
+        quota_rest: null,
+      },
+      {
+        id: 'expired_rest.m',
+        provider: 'Expired Rest',
+        provider_id: 'expired_rest',
+        model: 'm',
+        effective_max_context: 128_000,
+        max_context_source: 'capability',
+        max_output_tokens: null,
+        is_local: false,
+        is_default: false,
+        credential_state: 'configured',
+        quota_rest: { cause: 'provider_quota_refused', until: NOW - 10, reset_stated: true },
+      },
+    ]
+
+    const scopes: ProviderUsageScope[] = [
+      // 1. OpenRouter $0 credits + free_model_daily_requests (counts_other_use) -> UNUSABLE ($0 Exhausted)
+      makeScope({
+        scope: 'provider:or_dead',
+        scope_id: 'or_dead',
+        credential_state: 'configured',
+        providers: [{ id: 'or_dead', display_name: 'OpenRouter Dead' }],
+        windows: [
+          makeWindow({
+            window: { kind: 'provider_label', label: 'account credit balance' },
+            utilization: { unit: 'credit_balance', currency: 'USD', total: 20, remaining: 0 },
+            role: 'counts_other_use',
+            resets_at: null,
+            source: 'openrouter.credits',
+          }),
+          makeWindow({
+            window: { kind: 'provider_label', label: 'free_model_daily_requests' },
+            utilization: { unit: 'fraction', value: 0.1 },
+            role: 'counts_other_use',
+            resets_at: null,
+            source: 'openrouter.key',
+          }),
+        ],
+      }),
+      // 2. Z.AI: 5h 4% gating + 100% counts_other_use + 100% unclassified_limit -> USABLE with maxPct = 4
+      makeScope({
+        scope: 'provider:zai_ok',
+        scope_id: 'zai_ok',
+        credential_state: 'configured',
+        providers: [{ id: 'zai_ok', display_name: 'Z.AI' }],
+        windows: [
+          makeWindow({ utilization: { unit: 'percent', value: 4 }, role: 'gates_model_calls' }),
+          makeWindow({ utilization: { unit: 'percent', value: 100 }, role: 'counts_other_use' }),
+          makeWindow({ utilization: { unit: 'percent', value: 100 }, role: 'unclassified_limit' }),
+        ],
+      }),
+      // 3. OpenRouter /key cumulative spend only (limit: null) -> api_ready (spend_only), NOT credits
+      makeScope({
+        scope: 'provider:or_spend',
+        scope_id: 'or_spend',
+        credential_state: 'configured',
+        providers: [{ id: 'or_spend', display_name: 'OpenRouter Spend' }],
+        windows: [
+          makeWindow({
+            window: { kind: 'provider_label', label: 'key spend' },
+            utilization: { unit: 'usd', value: 42.5, limit: null },
+            role: 'counts_other_use',
+            resets_at: null,
+            source: 'openrouter.key',
+          }),
+        ],
+      }),
+      // 4. OpenRouter org $100 + key cap $5 remaining -> badge shows tighter $5.00 남음
+      makeScope({
+        scope: 'provider:or_cap',
+        scope_id: 'or_cap',
+        credential_state: 'configured',
+        providers: [{ id: 'or_cap', display_name: 'OpenRouter Capped' }],
+        windows: [
+          makeWindow({
+            window: { kind: 'provider_label', label: 'account credit balance' },
+            utilization: { unit: 'credit_balance', currency: 'USD', total: 100, remaining: 100 },
+            role: 'counts_other_use',
+            resets_at: null,
+            source: 'openrouter.credits',
+          }),
+          makeWindow({
+            window: { kind: 'provider_label', label: 'key spend' },
+            utilization: { unit: 'usd', value: 45, limit: 50 },
+            role: 'gates_model_calls',
+            resets_at: null,
+            source: 'openrouter.key',
+          }),
+        ],
+      }),
+      // 5. Kimi 5h 100% + display-only booster credit balance -> UNUSABLE (matches One_spent_window_refuses)
+      makeScope({
+        scope: 'provider:kimi_spent',
+        scope_id: 'kimi_spent',
+        credential_state: 'configured',
+        providers: [{ id: 'kimi_spent', display_name: 'Kimi' }],
+        windows: [
+          makeWindow({ utilization: { unit: 'percent', value: 100 }, role: 'gates_model_calls', source: 'kimi_coding.usages' }),
+          makeWindow({
+            window: { kind: 'provider_label', label: 'booster credit balance' },
+            utilization: { unit: 'credit_balance', currency: 'CNY', total: 100, remaining: 50 },
+            role: 'counts_other_use',
+            resets_at: null,
+            source: 'kimi_coding.usages',
+          }),
+        ],
+      }),
+      // 6. Ollama Cloud credit plan: included $0 whose reset already passed + purchased $0 -> USABLE
+      makeScope({
+        scope: 'provider:ollama_reset',
+        scope_id: 'ollama_reset',
+        credential_state: 'configured',
+        providers: [{ id: 'ollama_reset', display_name: 'Ollama Cloud' }],
+        windows: [
+          makeWindow({
+            window: { kind: 'provider_label', label: 'included credit' },
+            utilization: { unit: 'credit_balance', currency: 'USD', total: 20, remaining: 0 },
+            role: 'gates_model_calls',
+            observed_at: NOW - 600,
+            resets_at: NOW - 60,
+            source: 'ollama.balance',
+          }),
+          makeWindow({
+            window: { kind: 'provider_label', label: 'purchased credit' },
+            utilization: { unit: 'credit_balance', currency: 'USD', total: null, remaining: 0 },
+            role: 'counts_other_use',
+            resets_at: null,
+            source: 'ollama.balance',
+          }),
+        ],
+      }),
+      // 7. Honest credential kinds: local with token, client_managed, person_scoped, mixed missing+unconfigured, auth_refused, expired_rest
+      makeScope({
+        scope: 'provider:local_token',
+        scope_id: 'local_token',
+        credential_state: 'configured',
+        providers: [{ id: 'local_token', display_name: 'Local Token Ollama' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+      makeScope({
+        scope: 'provider:cli_unrep',
+        scope_id: 'cli_unrep',
+        credential_state: 'client_managed',
+        providers: [{ id: 'cli_unrep', display_name: 'Claude CLI' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+      makeScope({
+        scope: 'provider:person_unrep',
+        scope_id: 'person_unrep',
+        credential_state: 'person_scoped',
+        providers: [{ id: 'person_unrep', display_name: 'Multi Account Provider' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+      makeScope({
+        scope: 'provider:mixed_bad',
+        scope_id: 'mixed_bad',
+        providers: [{ id: 'mixed_bad', display_name: 'Mixed Bad' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+      makeScope({
+        scope: 'provider:auth_refused',
+        scope_id: 'auth_refused',
+        credential_state: 'configured',
+        providers: [{ id: 'auth_refused', display_name: 'Auth Refused' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+      makeScope({
+        scope: 'provider:expired_rest',
+        scope_id: 'expired_rest',
+        credential_state: 'configured',
+        providers: [{ id: 'expired_rest', display_name: 'Expired Rest' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+      // 8. Currency alias canonicalization: RMB + CNY merged cleanly
+      makeScope({
+        scope: 'provider:ds_rmb',
+        scope_id: 'ds_rmb',
+        credential_state: 'configured',
+        providers: [{ id: 'ds_rmb', display_name: 'DeepSeek RMB' }],
+        windows: [
+          makeWindow({
+            window: { kind: 'provider_label', label: 'balance' },
+            utilization: { unit: 'credit_balance', currency: 'RMB', total: null, remaining: 30 },
+            resets_at: null,
+          }),
+          makeWindow({
+            window: { kind: 'provider_label', label: 'balance2' },
+            utilization: { unit: 'credit_balance', currency: 'CNY', total: null, remaining: 20 },
+            resets_at: null,
+          }),
+        ],
+      }),
+    ]
+
+    const enriched = enrichQuotaScopes({
+      scopes,
+      restingProviders: new Set(['auth_refused']),
+      accountEmails: new Map(),
+      runtimes,
+      lanes: [],
+      assignments: [],
+      metrics24h: null,
+      history: null,
+      nowUnix: NOW,
+    })
+    const byId = new Map(enriched.map((i) => [i.primaryProviderId, i]))
+
+    expect(byId.get('or_dead')!.usability).toEqual({ kind: 'unusable', reason: 'exhausted_resting' })
+    expect(byId.get('zai_ok')!.isUsable).toBe(true)
+    expect(byId.get('zai_ok')!.maxPct).toBe(4)
+    expect(byId.get('or_spend')!.group).toBe('api_ready')
+    expect(byId.get('or_spend')!.apiUnreportedKind).toBe('spend_only')
+    expect(byId.get('or_cap')!.classification.badge).toBe('$5.00 남음')
+    expect(byId.get('kimi_spent')!.usability).toEqual({ kind: 'unusable', reason: 'exhausted_resting' })
+    expect(byId.get('ollama_reset')!.isUsable).toBe(true)
+    expect(byId.get('local_token')!.isLocalOnly).toBe(true)
+    expect(byId.get('local_token')!.hasBalanceApiNote).toBe(false)
+    expect(byId.get('cli_unrep')!.apiUnreportedKind).toBe('client_managed')
+    expect(byId.get('cli_unrep')!.hasBalanceApiNote).toBe(false)
+    expect(byId.get('person_unrep')!.apiUnreportedKind).toBe('person_scoped')
+    expect(byId.get('person_unrep')!.hasBalanceApiNote).toBe(false)
+    expect(byId.get('mixed_bad')!.usability).toEqual({ kind: 'unusable', reason: 'missing_credential' })
+    expect(byId.get('auth_refused')!.usability).toEqual({ kind: 'unusable', reason: 'credential_refused' })
+    expect(byId.get('expired_rest')!.isUsable).toBe(true)
+    expect(byId.get('expired_rest')!.isResting).toBe(false)
+    expect(byId.get('ds_rmb')!.classification.badge).toBe('CNY 50.00')
+    expect(summarizeCreditBalancesByCurrency([byId.get('ds_rmb')!])).toEqual(['CNY 50.00'])
+  })
+
+  it('joins runtimes by quota_scope label so a healthy scope never masks a blocked scope of the same provider_id', () => {
+    const runtimes: RuntimeResolution[] = [
+      {
+        id: 'openai.gpt5_team_a',
+        provider: 'OpenAI',
+        provider_id: 'openai',
+        model: 'gpt-5',
+        effective_max_context: 200_000,
+        max_context_source: 'capability',
+        max_output_tokens: null,
+        is_local: false,
+        is_default: false,
+        credential_state: 'configured',
+        quota_rest: null,
+        quota_scope: 'openai:team-a',
+      },
+      {
+        id: 'openai.gpt5_team_b',
+        provider: 'OpenAI',
+        provider_id: 'openai',
+        model: 'gpt-5',
+        effective_max_context: 200_000,
+        max_context_source: 'capability',
+        max_output_tokens: null,
+        is_local: false,
+        is_default: false,
+        credential_state: 'configured',
+        quota_rest: { cause: 'payment_refused', reset_stated: false, until: NOW + 3600 },
+        quota_scope: 'openai:team-b',
+      },
+    ]
+
+    const scopes: ProviderUsageScope[] = [
+      makeScope({
+        scope: 'openai:team-a',
+        scope_id: 'scope-team-a',
+        credential_state: 'configured',
+        providers: [{ id: 'openai', display_name: 'OpenAI' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+      makeScope({
+        scope: 'openai:team-b',
+        scope_id: 'scope-team-b',
+        credential_state: 'configured',
+        providers: [{ id: 'openai', display_name: 'OpenAI' }],
+        state: 'not_reported_since_start',
+        windows: [],
+      }),
+    ]
+
+    const metrics24h = decodeRuntimeMetrics24h({
+      history: {
+        state: 'ready',
+        window_minutes: 1440,
+        observed_at: NOW,
+        attributed_entries: 15,
+        unattributed_entries: 0,
+        runtimes: [
+          {
+            runtime_id: 'openai.gpt5_team_a',
+            entry_count: 12,
+            success_count: 12,
+            error_count: 0,
+            total_tool_calls: 0,
+            total_input_tokens: 1000,
+            total_output_tokens: 100,
+            total_cache_read_tokens: null,
+            total_cost_usd: 1.2,
+            p50_latency_ms: 500,
+            p95_latency_ms: 900,
+          },
+          {
+            runtime_id: 'openai.gpt5_team_b',
+            entry_count: 3,
+            success_count: 0,
+            error_count: 3,
+            total_tool_calls: 0,
+            total_input_tokens: 200,
+            total_output_tokens: 0,
+            total_cache_read_tokens: null,
+            total_cost_usd: 0,
+            p50_latency_ms: 400,
+            p95_latency_ms: 700,
+          },
+        ],
+      },
+    })
+
+    const enriched = enrichQuotaScopes({
+      scopes,
+      restingProviders: new Set(),
+      accountEmails: new Map(),
+      runtimes,
+      lanes: [],
+      assignments: [],
+      metrics24h,
+      history: null,
+      nowUnix: NOW,
+    })
+    const teamA = enriched.find((s) => s.scope.scope === 'openai:team-a')!
+    const teamB = enriched.find((s) => s.scope.scope === 'openai:team-b')!
+
+    expect(teamA.isUsable).toBe(true)
+    expect(teamA.usability).toEqual({ kind: 'usable_api_unreported' })
+    expect(teamA.impact.runtimeIds).toEqual(['openai.gpt5_team_a'])
+    expect(teamA.calls24h?.calls).toBe(12)
+
+    expect(teamB.isUsable).toBe(false)
+    expect(teamB.usability).toEqual({ kind: 'unusable', reason: 'payment_refused' })
+    expect(teamB.impact.runtimeIds).toEqual(['openai.gpt5_team_b'])
+    expect(teamB.calls24h?.calls).toBe(3)
   })
 })

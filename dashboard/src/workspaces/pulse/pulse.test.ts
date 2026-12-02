@@ -23,6 +23,7 @@ import {
   observeKeeperContextPct,
 } from './pulse-model'
 import { loadPulseBundle } from './pulse-data'
+import { buildPulseRuntimeUsage } from './pulse-runtime-usage'
 import { PulseWorkspace } from './index'
 import type { PulseKeeperRow } from './types'
 
@@ -416,6 +417,200 @@ describe('Pulse Workspace — Model & Formatters', () => {
     expect(formatObserved(formatMilliCandle(null))).toBe('없음')
   })
 
+  it('projects usable runtime balances and subscriptions for Pulse while hiding unusable scopes', () => {
+    const summary = buildPulseRuntimeUsage({
+      resolved: {
+        config_path: 'runtime.toml',
+        default_route: 'default',
+        default_runtime: null,
+        runtimes: [],
+        lanes: [],
+        assignments: [],
+        provider_usage_windows: [
+          {
+            scope: 'provider:deepseek',
+            credential_state: 'configured',
+            providers: [{ id: 'deepseek', display_name: 'DeepSeek' }],
+            state: 'reported',
+            windows: [
+              {
+                limit_id: 'CNY',
+                window: { kind: 'provider_label', label: 'account credit balance' },
+                utilization: { unit: 'credit_balance', currency: 'CNY', total: null, remaining: 50 },
+                resets_at: null,
+                observed_at: USAGE_NOW - 30,
+                source: 'deepseek.balance',
+                role: 'gates_model_calls',
+              },
+              {
+                limit_id: 'USD',
+                window: { kind: 'provider_label', label: 'account credit balance' },
+                utilization: { unit: 'credit_balance', currency: 'USD', total: null, remaining: 0 },
+                resets_at: null,
+                observed_at: USAGE_NOW - 30,
+                source: 'deepseek.balance',
+                role: 'gates_model_calls',
+              },
+            ],
+          },
+          {
+            scope: 'provider:claude',
+            credential_state: 'client_managed',
+            providers: [{ id: 'claude', display_name: 'Claude' }],
+            state: 'reported',
+            windows: [
+              {
+                limit_id: null,
+                window: { kind: 'five_hour' },
+                utilization: { unit: 'fraction', value: 0.3 },
+                resets_at: USAGE_NOW + 3600,
+                observed_at: USAGE_NOW - 30,
+                source: 'claude_code.rate_limit_event',
+                role: 'gates_model_calls',
+              },
+            ],
+          },
+          {
+            scope: 'provider:xai',
+            credential_state: 'missing',
+            providers: [{ id: 'xai', display_name: 'xAI' }],
+            state: 'not_reported_since_start',
+            windows: [],
+          },
+        ],
+      },
+      metrics24h: null,
+      nowSec: USAGE_NOW,
+    })
+
+    expect(summary.usableCount).toBe(2)
+    expect(summary.hiddenUnusableCount).toBe(1)
+    expect(summary.creditTotals).toEqual(['CNY 50.00'])
+    expect(summary.items.map((i) => [i.providerId, i.primaryBadge])).toEqual([
+      ['deepseek', 'CNY 50.00'],
+      ['claude', '30% 사용'],
+    ])
+  })
+
+  it('handles credit_unlimited, stale reset windows, highest active gating window, and multi-currency parity on Pulse', () => {
+    const summary = buildPulseRuntimeUsage({
+      resolved: {
+        config_path: 'runtime.toml',
+        default_route: 'default',
+        default_runtime: null,
+        runtimes: [],
+        lanes: [],
+        assignments: [],
+        provider_usage_windows: [
+          // Codex: 5h 100% + credit_unlimited -> '무제한 크레딧' (no red 100% bar)
+          {
+            scope: 'provider:codex',
+            credential_state: 'client_managed',
+            providers: [{ id: 'codex', display_name: 'Codex' }],
+            state: 'reported',
+            windows: [
+              {
+                limit_id: null,
+                window: { kind: 'five_hour' },
+                utilization: { unit: 'percent', value: 100 },
+                resets_at: USAGE_NOW + 3600,
+                observed_at: USAGE_NOW - 30,
+                source: 'codex.account_rate_limits_read',
+                role: 'gates_model_calls',
+              },
+              {
+                limit_id: 'codex',
+                window: { kind: 'provider_label', label: 'credit balance' },
+                utilization: { unit: 'credit_unlimited' },
+                resets_at: null,
+                observed_at: USAGE_NOW - 30,
+                source: 'codex.account_rate_limits_read',
+                role: 'counts_other_use',
+              },
+            ],
+          },
+          // DeepSeek: [CNY 50, USD 10] -> primary USD ($10.00), detail includes CNY 50.00
+          {
+            scope: 'provider:deepseek',
+            credential_state: 'configured',
+            providers: [{ id: 'deepseek', display_name: 'DeepSeek' }],
+            state: 'reported',
+            windows: [
+              {
+                limit_id: 'CNY',
+                window: { kind: 'provider_label', label: 'account credit balance' },
+                utilization: { unit: 'credit_balance', currency: 'CNY', total: null, remaining: 50 },
+                resets_at: null,
+                observed_at: USAGE_NOW - 30,
+                source: 'deepseek.balance',
+                role: 'gates_model_calls',
+              },
+              {
+                limit_id: 'USD',
+                window: { kind: 'provider_label', label: 'account credit balance' },
+                utilization: { unit: 'credit_balance', currency: 'USD', total: null, remaining: 10 },
+                resets_at: null,
+                observed_at: USAGE_NOW - 30,
+                source: 'deepseek.balance',
+                role: 'gates_model_calls',
+              },
+            ],
+          },
+          // Stale elapsed 5h 100% + active 7d 40% + aux counts_other_use 100% -> 40% 사용 & '7d 40%'
+          {
+            scope: 'provider:zai',
+            credential_state: 'configured',
+            providers: [{ id: 'zai', display_name: 'Z.AI' }],
+            state: 'reported',
+            windows: [
+              {
+                limit_id: '5h',
+                window: { kind: 'five_hour' },
+                utilization: { unit: 'percent', value: 100 },
+                resets_at: USAGE_NOW - 60,
+                observed_at: USAGE_NOW - 600,
+                source: 'zai.quota_limit',
+                role: 'gates_model_calls',
+              },
+              {
+                limit_id: '7d',
+                window: { kind: 'seven_day' },
+                utilization: { unit: 'percent', value: 40 },
+                resets_at: USAGE_NOW + 86_400,
+                observed_at: USAGE_NOW - 30,
+                source: 'zai.quota_limit',
+                role: 'gates_model_calls',
+              },
+              {
+                limit_id: 'time',
+                window: { kind: 'provider_label', label: 'TIME_LIMIT' },
+                utilization: { unit: 'percent', value: 100 },
+                resets_at: null,
+                observed_at: USAGE_NOW - 30,
+                source: 'zai.quota_limit',
+                role: 'counts_other_use',
+              },
+            ],
+          },
+        ],
+      },
+      metrics24h: null,
+      nowSec: USAGE_NOW,
+    })
+
+    const byId = new Map(summary.items.map((i) => [i.providerId, i]))
+    expect(byId.get('codex')?.primaryBadge).toBe('무제한 크레딧')
+    expect(byId.get('codex')?.usagePct).toBeNull()
+    expect(byId.get('codex')?.tone).toBe('ok')
+    expect(byId.get('deepseek')?.primaryBadge).toBe('$10.00')
+    expect(byId.get('deepseek')?.detailText).toContain('CNY 50.00')
+    expect(byId.get('zai')?.primaryBadge).toBe('40% 사용')
+    expect(byId.get('zai')?.usagePct).toBe(40)
+    expect(byId.get('zai')?.barTone).toBe('ok')
+    expect(byId.get('zai')?.detailText).toContain('7d 40%')
+    expect(byId.get('zai')?.detailText).not.toContain('5h 100%')
+  })
+
   it('uses zero raw hex colors and zero off-grid px spacing literals in pulse.css', () => {
     const cssPath = resolve(process.cwd(), 'src/workspaces/pulse/pulse.css')
     const css = readFileSync(cssPath, 'utf8')
@@ -472,6 +667,77 @@ describe('PulseWorkspace DOM Integration', () => {
       if (url.includes('/api/v1/dashboard/provider-usage-history')) {
         await waitForUsage
         return json({ days: 1, reported_no_windows: [], points: [{ scope_id: 'claude', source: 'sub', kind: 'subscription', observed_at: Date.now() / 1000 - 60, resets_at: null, unit: 'credit_unlimited' }] })
+      }
+      if (url.includes('/api/v1/runtime/resolved')) {
+        const now = Math.floor(Date.now() / 1000)
+        return json({
+          config_path: 'runtime.toml',
+          default_route: 'default',
+          default_runtime: null,
+          runtimes: [],
+          lanes: [],
+          assignments: [],
+          provider_usage_windows: [
+            {
+              scope: 'provider:openrouter',
+              scope_id: 'scope-openrouter',
+              credential_state: 'configured',
+              providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
+              state: 'reported',
+              windows: [{
+                limit_id: null,
+                window: { kind: 'provider_label', label: 'account credit balance' },
+                utilization: { unit: 'credit_balance', currency: 'USD', total: 100, remaining: 74.75 },
+                resets_at: null,
+                observed_at: now - 30,
+                source: 'openrouter.credits',
+                role: 'counts_other_use',
+              }],
+            },
+            {
+              scope: 'provider:openai',
+              scope_id: 'scope-openai',
+              credential_state: 'configured',
+              providers: [{ id: 'openai', display_name: 'OpenAI' }],
+              state: 'not_reported_since_start',
+              windows: [],
+            },
+            {
+              scope: 'provider:xai',
+              scope_id: 'scope-xai',
+              credential_state: 'missing',
+              providers: [{ id: 'xai', display_name: 'xAI' }],
+              state: 'not_reported_since_start',
+              windows: [],
+            },
+          ],
+        })
+      }
+      if (url.includes('/api/v1/runtime/metrics')) {
+        return json({
+          history: {
+            state: 'ready',
+            window_minutes: 1440,
+            observed_at: Math.floor(Date.now() / 1000),
+            attributed_entries: 12,
+            unattributed_entries: 0,
+            runtimes: [
+              {
+                runtime_id: 'openai.gpt-5',
+                entry_count: 12,
+                success_count: 12,
+                error_count: 0,
+                total_tool_calls: 3,
+                total_input_tokens: 10_000,
+                total_output_tokens: 2_000,
+                total_cache_read_tokens: null,
+                total_cost_usd: 1.45,
+                p50_latency_ms: 800,
+                p95_latency_ms: 1500,
+              },
+            ],
+          },
+        })
       }
       if (url.includes('/api/v1/keepers/tool-approvals')) {
         return json({ pending: [{ approval_id: 'ap-1', keeper: 'code-reviewer-sister', tool_call_id: 'tc-1', tool: 'git_push', question: 'Allow push?', asked_at: Date.now() / 1000 - 15 }] })
@@ -530,6 +796,19 @@ describe('PulseWorkspace DOM Integration', () => {
     // DOM node budget check (<1,200)
     expect(container.querySelectorAll('*').length).toBeLessThan(1200)
 
+    // Available Runtimes · Usage & Balance strip shows usable runtimes and hides missing-key xAI
+    await waitFor(() => {
+      const rtStrip = container.querySelector('[data-testid="pulse-runtime-usage"]')!
+      expect(rtStrip).not.toBeNull()
+      expect(rtStrip.textContent).toContain('OpenRouter')
+      expect(rtStrip.textContent).toContain('$74.75 / $100.00')
+      expect(rtStrip.textContent).toContain('OpenAI')
+      expect(rtStrip.textContent).toContain('잔액 API 미제공')
+      expect(rtStrip.textContent).toContain('$1.45')
+      expect(rtStrip.textContent).not.toContain('xAI')
+      expect(container.querySelector('[data-testid="pulse-runtime-hidden-count"]')?.textContent).toContain('사용 불가 1개 숨김')
+    })
+
     // Zero inline style attributes on Pulse elements (outside uPlot/primitive internals)
     const inlineStyled = Array.from(container.querySelectorAll('[style]')).filter(
       (el) => !el.closest('.uplot-mount'),
@@ -566,6 +845,21 @@ describe('PulseWorkspace DOM Integration', () => {
       }
       if (path.includes('/api/v1/keepers/tool-approvals')) return json({ pending: [] })
       if (path.includes('/api/v1/keepers/asks')) return json({ asks: [] })
+      if (path.includes('/api/v1/runtime/resolved')) {
+        return json({
+          generated_at: '2026-12-02T00:00:00Z',
+          config_path: 'config/runtime.toml',
+          default_runtime_id: 'openai.gpt5',
+          default_route: 'default',
+          lanes: [],
+          runtimes: [],
+          assignments: [],
+          provider_usage_windows: { since: 1_795_200_000, accounts: [] },
+        })
+      }
+      if (path.includes('/api/v1/runtime/metrics')) {
+        return json({ state: 'ready', window_minutes: 1440, observed_at: 1_795_200_000, attributed_entries: 0, unattributed_entries: 0, runtimes: [] })
+      }
       return json({})
     }))
 
@@ -695,6 +989,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/keeper-costs'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
     first.unmount()
 
     // 2. In single-user mode, one failing keeper while approvals/asks are absent renders "1건 · 일부 미확인"

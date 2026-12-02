@@ -27,10 +27,12 @@ Use the repository's focused validation wrapper.
     name description
 ;;
 
-let configured_snapshot ~source_id ~anchor ~path documents =
+(* [skills_lines] are written under [skills], above the first source table. *)
+let configured_snapshot ?(skills_lines = "") ~source_id ~anchor ~path documents =
   let config_text =
     Printf.sprintf
-      "[skills]\nresource-read-max-bytes = 16384\n[[skills.sources]]\nid = %S\nanchor = %S\npath = %S\naccess = \"read-only\"\n"
+      "[skills]\nresource-read-max-bytes = 16384\n%s[[skills.sources]]\nid = %S\nanchor = %S\npath = %S\naccess = \"read-only\"\n"
+      skills_lines
       source_id
       anchor
       path
@@ -68,17 +70,22 @@ let configured_snapshot ~source_id ~anchor ~path documents =
   snapshot
 ;;
 
-let skill_snapshot_with_description description =
+let skill_snapshot_with_description ?skills_lines description =
   configured_snapshot
+    ?skills_lines
     ~source_id:"fixture-catalog"
     ~anchor:"base-path"
     ~path:"skills"
     [ "guide", instruction_skill ~description "guide" ]
 ;;
 
-let skill_snapshot () =
-  skill_snapshot_with_description "Read these instructions before working."
+let default_description = "Read these instructions before working."
+
+let skill_snapshot ?skills_lines () =
+  skill_snapshot_with_description ?skills_lines default_description
 ;;
+
+let names_and_descriptions_line = "available-list = \"names-and-descriptions\"\n"
 
 let reference_by_name snapshot name =
   match Skill_catalog_snapshot.find_effective_by_name snapshot name with
@@ -222,7 +229,7 @@ let test_skill_name_selection_is_structured_and_filters_task () =
 
 let test_projection_names_equal_turn_surface_authority () =
   ignore (Masc_test_deps.init_unified_tool_registry ());
-  let snapshot = skill_snapshot () in
+  let snapshot = skill_snapshot ~skills_lines:names_and_descriptions_line () in
   let task_reference = reference_by_name snapshot "guide" in
   match
     project
@@ -299,11 +306,13 @@ let test_projection_names_equal_turn_surface_authority () =
     let instruction_entries = instruction_entries snapshot [ task_reference ] in
     let tool =
       Keeper_instruction_skill.instruction_skill_schema_tool
+        ~available_list:Skill_source_config.Names_and_descriptions
         ~instruction_skills:instruction_entries |> Result.get_ok
     in
     (
        check string "projection carries the exact Available list"
          (Keeper_instruction_skill.instruction_skill_description
+            ~available_list:Skill_source_config.Names_and_descriptions
             instruction_entries)
          tool.schema.description;
        (* The line carries what a call needs and stops there: the name. The
@@ -319,7 +328,7 @@ let test_projection_names_equal_turn_surface_authority () =
          in
          search 0
        in
-       check bool "the Available line starts with the name" true
+       check bool "a row starts with the name" true
          (contains
             ("\n" ^ task_reference.Skill_reference.identity.Skill_reference.name ^ ": ")
             tool.schema.description);
@@ -439,10 +448,14 @@ let test_instruction_skill_without_read_is_admitted () =
       (List.exists (String.equal "keeper_skill") (names surface))
 ;;
 
+(* The description reaches the tool surface only when the workspace lists
+   descriptions, so this fixture asks for them. *)
 let test_instruction_description_changes_digest () =
   ignore (Masc_test_deps.init_unified_tool_registry ());
   let project_description description =
-    let snapshot = skill_snapshot_with_description description in
+    let snapshot =
+      skill_snapshot_with_description ~skills_lines:names_and_descriptions_line description
+    in
     project
       ~snapshot
       ~task_skill_references:[ reference_by_name snapshot "guide" ]
@@ -455,6 +468,61 @@ let test_instruction_description_changes_digest () =
       (left.tool_surface_sha256 <> right.tool_surface_sha256)
   | Error error, _ | _, Error error ->
     fail (Keeper_effective_tool_surface.projection_error_to_string error)
+;;
+
+(* The workspace's [skills] available-list reaches the tool surface a turn
+   freezes: the same Skill costs exactly its ": description" more when
+   descriptions are listed, and the digest an official client session keys on
+   moves with it. *)
+let test_available_list_reaches_the_tool_surface () =
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let project_with skills_lines =
+    let snapshot = skill_snapshot ?skills_lines () in
+    match
+      project
+        ~snapshot
+        ~task_skill_references:[ reference_by_name snapshot "guide" ]
+        ~native_posture:Runtime_native_tools.Native_read
+        ()
+    with
+    | Ok surface -> surface
+    | Error error -> fail (Keeper_effective_tool_surface.projection_error_to_string error)
+  in
+  let names_only = project_with (Some "available-list = \"names\"\n") in
+  let absent = project_with None in
+  let with_descriptions = project_with (Some names_and_descriptions_line) in
+  check int
+    "an absent key lists names like \"names\""
+    names_only.skill_tool_surface_bytes
+    absent.skill_tool_surface_bytes;
+  check int
+    "descriptions cost exactly \": \" and the description"
+    (String.length (": " ^ default_description))
+    (with_descriptions.skill_tool_surface_bytes - names_only.skill_tool_surface_bytes);
+  check bool
+    "the tool surface digest follows the list shape"
+    true
+    (names_only.tool_surface_sha256 <> with_descriptions.tool_surface_sha256)
+;;
+
+let test_available_list_row_shape () =
+  let snapshot = skill_snapshot () in
+  let rows = instruction_entries snapshot [ reference_by_name snapshot "guide" ] in
+  let description available_list =
+    Keeper_instruction_skill.instruction_skill_description ~available_list rows
+  in
+  check bool
+    "names end the description at the name"
+    true
+    (String.ends_with
+       ~suffix:"\n\nAvailable:\nguide"
+       (description Skill_source_config.Names));
+  check bool
+    "names and descriptions end it with the one-line description"
+    true
+    (String.ends_with
+       ~suffix:("\n\nAvailable:\nguide: " ^ default_description)
+       (description Skill_source_config.Names_and_descriptions))
 ;;
 
 let rec remove_tree path =
@@ -1077,6 +1145,9 @@ let () =
             test_left_out_skills_reach_the_surface
         ; test_case "instruction description changes digest" `Quick
             test_instruction_description_changes_digest
+        ; test_case "available list reaches the tool surface" `Quick
+            test_available_list_reaches_the_tool_surface
+        ; test_case "available list row shape" `Quick test_available_list_row_shape
         ; test_case "turn admission uses dedicated instruction reader" `Quick
             test_turn_admission_uses_dedicated_instruction_reader
         ; test_case "turn admission covers held tasks beyond the current one" `Quick

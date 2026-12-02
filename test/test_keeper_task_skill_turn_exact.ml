@@ -5,6 +5,10 @@ module Snapshot = Skill_catalog_snapshot
 module Selection = Masc.Keeper_task_skill_turn
 module Inputs = Masc.Keeper_world_observation_inputs
 
+(* What a row of the Available list carries. These tests read Skills through
+   the tool and some check a row, so the rows keep their descriptions. *)
+let available_list = Skill_source_config.Names_and_descriptions
+
 let source_row ~id ~path =
   Printf.sprintf
     "[[skills.sources]]\nid = %S\nanchor = \"base-path\"\npath = %S\naccess = \"read-write\"\n"
@@ -553,11 +557,13 @@ let test_exact_reference_consumer_rejects_name_fallback () =
   let tool =
     Masc.Keeper_instruction_skill.make_instruction_skill_tool
       ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
+      ~available_list
       ~instruction_skills:[ instruction_skill reference selected.skill ]
       () |> Result.get_ok
   in
   let schema_tool =
     Masc.Keeper_instruction_skill.instruction_skill_schema_tool
+      ~available_list
       ~instruction_skills:[ instruction_skill reference selected.skill ] |> Result.get_ok
   in
   check string
@@ -615,6 +621,7 @@ let test_instruction_tool_reads_by_name_and_refuses_a_written_mismatch () =
   let tool =
     Masc.Keeper_instruction_skill.make_instruction_skill_tool
       ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
+      ~available_list
       ~instruction_skills:
         [ carried first_guide ~description:"first guide row" ~body:"FIRST_BODY"
         ; carried
@@ -790,6 +797,7 @@ let test_resource_is_read_only_when_exact_file_is_requested () =
        let tool =
          Masc.Keeper_instruction_skill.make_instruction_skill_tool
            ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
+           ~available_list
            ~instruction_skills:[ instruction ]
            () |> Result.get_ok
        in
@@ -814,6 +822,7 @@ let test_resource_is_read_only_when_exact_file_is_requested () =
        let bounded_tool =
          Masc.Keeper_instruction_skill.make_instruction_skill_tool
            ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
+           ~available_list
            ~instruction_skills:[ instruction ]
            () |> Result.get_ok
        in
@@ -882,6 +891,7 @@ let test_resource_is_read_only_when_exact_file_is_requested () =
        let boundary_tool =
          Masc.Keeper_instruction_skill.make_instruction_skill_tool
            ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
+           ~available_list
            ~instruction_skills:[ boundary_instruction ]
            () |> Result.get_ok
        in
@@ -967,6 +977,7 @@ let test_resource_over_inline_boundary_returns_a_handle () =
        let tool =
          Masc.Keeper_instruction_skill.make_instruction_skill_tool
            ~config:(Masc.Workspace.default_config workspace)
+           ~available_list
            ~instruction_skills
            ()
          |> Result.get_ok
@@ -1480,6 +1491,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
           ~reference ~body () in
         received_assessment := Some assessment; assessment)
       ~on_result:(fun ~input:_ result -> captured := Some result)
+      ~available_list
       ~instruction_skills:[ instruction_skill reference selected.skill ] () |> Result.get_ok in
   let invoke expected =
     let output = run_skill_tool tool (Reference.to_yojson reference) in
@@ -1512,6 +1524,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
       ~config:activation_config
       ~assess_applicability:(fun ~reference:_ ~body:_ -> retained_assessment)
       ~on_result:(fun ~input:_ result -> captured := Some result)
+      ~available_list
       ~instruction_skills:[instruction_skill reference selected.skill] () |> Result.get_ok in
   Fun.protect ~finally:install_overrides (fun () ->
     Prompt_registry.set_override Prompt_names.skill_applicability_projection "{{advice}}" |> Result.get_ok;
@@ -1545,6 +1558,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
         Masc.Typesafeai_skill_applicability.assess ~clock ~keeper_id:"skill-fixture"
           ~context:None ~reference ~body ())
       ~on_result:(fun ~input:_ result -> captured := Some result)
+      ~available_list
       ~instruction_skills:[ instruction_skill reference selected.skill ] () |> Result.get_ok in
   let unchanged_body = run_skill_tool no_context_tool (Reference.to_yojson reference) in
   check string "missing Context leaves the exact Skill body unchanged" frozen_body unchanged_body;
@@ -1612,6 +1626,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
               ~reference ~body () in
             received_assessment := Some assessment; assessment)
           ~on_result:(fun ~input:_ result -> captured := Some result)
+          ~available_list
           ~instruction_skills:[ instruction_skill near_reference near_selected.skill ] () |> Result.get_ok in
       let output = run_skill_tool near_tool (Reference.to_yojson near_reference) in
       check bool "advice + body above 16 KiB offloads to a structured handle instead of refusing"
@@ -1632,6 +1647,7 @@ let test_jev_advice_reaches_the_model_without_selecting_or_authorizing () =
           ~config:(Masc.Workspace.default_config log_root)
           ~assess_applicability:(fun ~reference:_ ~body:_ -> retained_assessment)
           ~on_result:(fun ~input:_ result -> captured := Some result)
+          ~available_list
           ~instruction_skills:[ instruction_skill near_reference near_selected.skill ] () |> Result.get_ok in
         let output = run_skill_tool cached_tool (Reference.to_yojson near_reference) in
         check string "missing advice policy leaves the frozen body unchanged" near_body output;

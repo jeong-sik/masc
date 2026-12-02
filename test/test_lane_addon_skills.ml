@@ -153,11 +153,16 @@ let tool fixture =
   | None -> fail "no published Skill snapshot"
   | Some snapshot ->
       let catalog, _diagnostics = Catalog.of_snapshot snapshot in
+      let available_list =
+        match Snapshot.config_state snapshot with
+        | Snapshot.Configured { config; _ } -> config.Skill_source_config.available_list
+        | Config_rejected _ | Config_unreadable _ -> fail "the published Skill config was refused"
+      in
       (match Keeper_instruction_skill.instruction_skills_of_catalog catalog with
        | [] -> fail "expected the existing keeper_skill tool"
        | instruction_skills ->
            Keeper_instruction_skill.make_instruction_skill_tool
-             ~config:fixture.config ~instruction_skills () |> Result.get_ok)
+             ~config:fixture.config ~available_list ~instruction_skills () |> Result.get_ok)
 let invoke tool id input =
   let invocation = Agent_core.Tool_contract.Invocation.create
     ~tool_use_id:id ~turn:0

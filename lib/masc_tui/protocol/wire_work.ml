@@ -1175,6 +1175,16 @@ type review_observation = {
   actor : string;
 }
 
+type submission_gap = Submission_unreported | Submission_unavailable of string
+
+type submitted_evidence = Submitted of string list | Submission_gap of submission_gap
+
+type verification_outcome =
+  | Verification_passed
+  | Verification_rejected
+  | Verification_pending
+  | Verification_without_verdict
+
 type verification_request = {
   request_id : string;
   task_id : string;
@@ -1183,10 +1193,47 @@ type verification_request = {
   created_at_unix : float option;
   completion_contract : string list;
   required_artifacts : string list;
-  submitted_evidence : string list;
+  submitted_evidence : submitted_evidence;
   evidence_projection_error : string option;
   review_observation : review_observation option;
 }
+
+let verification_outcome request =
+  match Option.map (fun observation -> observation.state) request.review_observation with
+  | Some Review_approved -> Verification_passed
+  | Some Review_rejected -> Verification_rejected
+  | None | Some (Review_unobserved | Review_running | Review_execution_pending) ->
+      Verification_pending
+  | Some (Review_unavailable | Review_not_reviewed | Review_commit_failed
+         | Review_execution_repair_required | Review_failed | Review_cancelled
+         | Review_superseded) -> Verification_without_verdict
+
+let submitted_evidence_json = function
+  | Submitted lines -> `List (List.map (fun s -> `String s) lines)
+  | Submission_gap _ -> `Null
+
+let other_evidence_error request =
+  match request.submitted_evidence, request.evidence_projection_error with
+  | Submission_gap (Submission_unavailable reason), Some aggregate
+    when String.equal reason aggregate -> None
+  | _, aggregate -> aggregate
+
+let decode_submitted_evidence json aggregate_error =
+  let key = "submitted_evidence" in
+  let error_key = "submitted_evidence_error" in
+  match optional_nonblank_string json error_key with
+  | Error reason | Ok (Some reason) -> Submission_gap (Submission_unavailable reason)
+  | Ok None ->
+      match member key json with
+      | `Null -> Submission_gap Submission_unreported
+      | _ ->
+          match optional_string_list json key with
+          | Error reason -> Submission_gap (Submission_unavailable reason)
+          | Ok [] when not (has_field json error_key) ->
+              (match aggregate_error with
+               | Some reason -> Submission_gap (Submission_unavailable reason)
+               | None -> Submitted [])
+          | Ok lines -> Submitted lines
 
 type operator_verdict =
   | Verdict_approve
@@ -1224,10 +1271,10 @@ let decode_verification_request json =
   let* created_at_unix = decode_optional_timestamp_unix json "created_at" in
   let* completion_contract = optional_string_list json "completion_contract" in
   let* required_artifacts = optional_string_list json "required_artifacts" in
-  let* submitted_evidence = optional_string_list json "submitted_evidence" in
   let* evidence_projection_error =
     optional_nonblank_string json "evidence_projection_error"
   in
+  let submitted_evidence = decode_submitted_evidence json evidence_projection_error in
   let* review_observation =
     match optional_object_field json "review_observation" with
     | Ok None -> Ok None

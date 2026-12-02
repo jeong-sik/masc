@@ -167,7 +167,7 @@ let mk_verif ~req_id ~task_id ~title : Wire_work.verification_request =
     created_at_unix = Some 1700000000.0;
     completion_contract = [ "dune runtest passes" ];
     required_artifacts = [ "report.md" ];
-    submitted_evidence = [ "all green" ];
+    submitted_evidence = Wire_work.Submitted [ "all green" ];
     evidence_projection_error = None;
     review_observation = None;
   }
@@ -5511,7 +5511,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
       completion_contract =
         List.init 18 (fun i -> Printf.sprintf "CONTRACT_ITEM_%02d" i);
       required_artifacts = [ "art-1.log"; "art-2.log" ];
-      submitted_evidence = [ "ev-1.log" ];
+      submitted_evidence = Wire_work.Submitted [ "ev-1.log" ];
       review_observation =
         Some
           {
@@ -5824,7 +5824,7 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         List.init 25 (fun i -> Printf.sprintf "VD_CONTRACT_%02d" i);
       required_artifacts =
         List.init 15 (fun i -> Printf.sprintf "vd-art-%02d.log" i);
-      submitted_evidence = [ "vd-art-00.log" ];
+      submitted_evidence = Wire_work.Submitted [ "vd-art-00.log" ];
       review_observation =
         Some
           {

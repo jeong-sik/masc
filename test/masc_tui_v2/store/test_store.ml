@@ -3816,7 +3816,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
       created_at_unix = None;
       completion_contract = [];
       required_artifacts = [];
-      submitted_evidence = [];
+      submitted_evidence = Wire_work.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }
@@ -6022,7 +6022,7 @@ let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
           created_at_unix = None;
           completion_contract = [];
           required_artifacts = [];
-          submitted_evidence = [];
+          submitted_evidence = Wire_work.Submitted [];
           evidence_projection_error = None;
           review_observation = None;
         })
@@ -15826,7 +15826,7 @@ let test_ux_batch3_work_keepers_chat_mouse () =
       created_at_unix = Some 1700000000.0;
       completion_contract = [];
       required_artifacts = [];
-      submitted_evidence = [];
+      submitted_evidence = Wire_work.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }
@@ -17770,7 +17770,7 @@ let test_ux_sweep_12_fixes () =
       created_at_unix = Some 1000.0;
       completion_contract = [ "check-1" ];
       required_artifacts = [ "art-1" ];
-      submitted_evidence = [ "ev-1" ];
+      submitted_evidence = Wire_work.Submitted [ "ev-1" ];
       evidence_projection_error = None;
       review_observation = obs;
     }
@@ -34302,7 +34302,7 @@ let () =
                   created_at_unix = Some 1700000000.0;
                   completion_contract = [];
                   required_artifacts = [];
-                  submitted_evidence = [];
+                  submitted_evidence = Wire_work.Submitted [];
                   evidence_projection_error = None;
                   review_observation = None;
                 }

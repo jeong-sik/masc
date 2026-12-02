@@ -1522,7 +1522,7 @@ let test_action_hotkey_modal_palette_and_slash_gating () =
       created_at_unix = Some 1_700_000_000.0;
       completion_contract = [];
       required_artifacts = [];
-      submitted_evidence = [];
+      submitted_evidence = Wire_work.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }
@@ -2181,7 +2181,7 @@ let test_action_hotkey_modal_palette_and_slash_gating () =
       created_at_unix = None;
       completion_contract = [];
       required_artifacts = [];
-      submitted_evidence = [];
+      submitted_evidence = Wire_work.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }

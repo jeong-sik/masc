@@ -5974,39 +5974,8 @@ let keeper_diagnostic_banner ~name (m : t) : keeper_banner_row list =
               && (List.exists (String.equal v.task_id) active_task_ids
                   || String.equal v.submitted_by name)
             in
-            if not relevant then acc
-            else
-              let is_rej =
-                Option.is_some v.evidence_projection_error
-                ||
-                match v.review_observation with
-                | Some
-                    {
-                      state =
-                        ( Wire_work.Review_rejected
-                        | Wire_work.Review_failed
-                        | Wire_work.Review_commit_failed
-                        | Wire_work.Review_execution_repair_required );
-                      _;
-                    } ->
-                    true
-                | Some
-                    {
-                      state =
-                        ( Wire_work.Review_unobserved
-                        | Wire_work.Review_running
-                        | Wire_work.Review_approved
-                        | Wire_work.Review_unavailable
-                        | Wire_work.Review_not_reviewed
-                        | Wire_work.Review_execution_pending
-                        | Wire_work.Review_cancelled
-                        | Wire_work.Review_superseded );
-                      _;
-                    }
-                | None ->
-                    false
-              in
-              if is_rej then acc + 1 else acc)
+            if relevant && Wire_work.verification_outcome v = Verification_rejected
+            then acc + 1 else acc)
           0 (match m.work.verifications with
              | Observed.Value { freshness = Observed.Fresh; data = { requests; coverage = { backlog_issue = None; _ } }; _ } ->
                  requests

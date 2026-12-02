@@ -322,7 +322,7 @@ let test_split_resize_across_all_6_workspaces_and_verification_json () =
       created_at_unix = Some 1700000000.0;
       completion_contract = [ "check" ];
       required_artifacts = [];
-      submitted_evidence = [];
+      submitted_evidence = Wire_work.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }
@@ -762,7 +762,7 @@ let test_skill_and_exact_run_and_file_and_verification_inspectors () =
       created_at_unix = Some 1700000000.0;
       completion_contract = [];
       required_artifacts = [];
-      submitted_evidence = [];
+      submitted_evidence = Wire_work.Submitted [];
       evidence_projection_error = None;
       review_observation = None;
     }

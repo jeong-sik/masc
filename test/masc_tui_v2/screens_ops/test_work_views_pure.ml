@@ -65,7 +65,7 @@ let request =
   ; created_at_unix = None
   ; completion_contract = [ "표적 시험 초록" ]
   ; required_artifacts = [ "artifact:patch" ]
-  ; submitted_evidence = [ "artifact:patch" ]
+  ; submitted_evidence = Wire_work.Submitted [ "artifact:patch" ]
   ; evidence_projection_error = None
   ; review_observation = None }
 
@@ -242,7 +242,7 @@ let rejection_cases =
   let empty_evidence_and_gap_are_added () =
     let req =
       { request with
-        submitted_evidence = []
+        submitted_evidence = Wire_work.Submitted []
       ; evidence_projection_error = Some "artifact missing" }
     in
     let rows = rows_of ~model:model_en req in

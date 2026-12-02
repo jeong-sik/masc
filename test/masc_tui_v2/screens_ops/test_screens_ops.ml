@@ -302,7 +302,7 @@ let sample_verifications : Wire_work.verification_request list =
       created_at_unix = Some (now_unix -. 600.0);
       completion_contract = [ "Unit tests pass"; "No race conditions" ];
       required_artifacts = [ "alcotest-report.txt"; "bench-proof.md" ];
-      submitted_evidence = [ "alcotest-report.txt: 42/42 PASS" ];
+      submitted_evidence = Wire_work.Submitted [ "alcotest-report.txt: 42/42 PASS" ];
       evidence_projection_error = Some "bench-proof.md missing";
       review_observation =
         Some

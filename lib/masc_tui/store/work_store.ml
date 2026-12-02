@@ -360,43 +360,80 @@ let effective_task_counts t =
               cancelled = !cancelled;
             })
 
+let submission_gap_text ~lang gap =
+  let message =
+    match gap with
+    | Wire_work.Submission_unreported ->
+        Say.make ~ko:"제출 증거 미보고" ~en:"Submitted evidence not reported"
+    | Submission_unavailable reason ->
+        Say.make ~ko:("제출 증거 확인 불가: " ^ reason)
+          ~en:("Submitted evidence unavailable: " ^ reason)
+  in
+  Say.resolve lang message
+
+let verification_diff_text ~lang (v : Wire_work.verification_request) =
+  let say ~ko ~en = Say.resolve lang (Say.make ~ko ~en) in
+  let expected_lines =
+    let c =
+      List.map
+        (fun s ->
+          say ~ko:("계약: " ^ s) ~en:("Contract: " ^ s))
+        v.completion_contract
+    in
+    let a =
+      List.map
+        (fun s ->
+          say ~ko:("필수 산출물: " ^ s) ~en:("Required: " ^ s))
+        v.required_artifacts
+    in
+    c @ a
+  in
+  let observed_lines =
+    let ev =
+      match v.submitted_evidence with
+      | Wire_work.Submitted [] ->
+          [ say ~ko:"제출된 증거: 없음" ~en:"Submitted evidence: none" ]
+      | Submitted lines ->
+          List.map (fun s -> say ~ko:("증거: " ^ s) ~en:("Evidence: " ^ s)) lines
+      | Submission_gap gap -> [ submission_gap_text ~lang gap ]
+    in
+    let err =
+      match Wire_work.other_evidence_error v with
+      | Some e ->
+          [
+            say ~ko:("증거 투영 오류: " ^ e)
+              ~en:("Evidence gap: " ^ e);
+          ]
+      | None -> []
+    in
+    let critique =
+      match v.review_observation with
+      | Some obs when not (String.equal (String.trim obs.detail) "") ->
+          [
+            Printf.sprintf "%s (%s): %s"
+              (say ~ko:"검증자 판정" ~en:"Verifier")
+              obs.actor obs.detail;
+          ]
+      | Some _ | None -> []
+    in
+    ev @ err @ critique
+  in
+  (String.concat "\n" expected_lines, String.concat "\n" observed_lines)
+
+let count_verification_outcomes requests =
+  List.fold_left
+    (fun (passed, rejected, awaiting) request ->
+      match Wire_work.verification_outcome request with
+      | Verification_passed -> (passed + 1, rejected, awaiting)
+      | Verification_rejected -> (passed, rejected + 1, awaiting)
+      | Verification_pending -> (passed, rejected, awaiting + 1)
+      | Verification_without_verdict -> (passed, rejected, awaiting))
+    (0, 0, 0) requests
+
 let verification_pass_summary t =
   match Observed.to_option t.verifications with
   | None -> (0, 0, 0)
-  | Some { requests = vs; _ } ->
-      List.fold_left
-        (fun (passed, rejected, awaiting) (v : Wire_work.verification_request) ->
-          if Option.is_some v.evidence_projection_error then
-            (passed, rejected + 1, awaiting)
-          else
-            match v.review_observation with
-            | Some { state = Wire_work.Review_approved; _ } ->
-                (passed + 1, rejected, awaiting)
-            | Some
-                {
-                  state =
-                    ( Wire_work.Review_rejected
-                    | Wire_work.Review_failed
-                    | Wire_work.Review_commit_failed
-                    | Wire_work.Review_execution_repair_required );
-                  _;
-                } ->
-                (passed, rejected + 1, awaiting)
-            | Some
-                {
-                  state =
-                    ( Wire_work.Review_unobserved
-                    | Wire_work.Review_running
-                    | Wire_work.Review_unavailable
-                    | Wire_work.Review_not_reviewed
-                    | Wire_work.Review_execution_pending
-                    | Wire_work.Review_cancelled
-                    | Wire_work.Review_superseded );
-                  _;
-                }
-            | None ->
-                (passed, rejected, awaiting + 1))
-        (0, 0, 0) vs
+  | Some snapshot -> count_verification_outcomes snapshot.requests
 
 let record_decision ~at_unix ~kind ~target_id ~keeper ~summary t =
   let entry = { at_unix; kind; target_id; keeper; summary } in

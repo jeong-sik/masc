@@ -331,6 +331,16 @@ type review_observation = {
   actor : string;
 }
 
+type submission_gap = Submission_unreported | Submission_unavailable of string
+
+type submitted_evidence = Submitted of string list | Submission_gap of submission_gap
+
+type verification_outcome =
+  | Verification_passed
+  | Verification_rejected
+  | Verification_pending
+  | Verification_without_verdict
+
 type verification_request = {
   request_id : string;
   task_id : string;
@@ -339,10 +349,18 @@ type verification_request = {
   created_at_unix : float option;
   completion_contract : string list;
   required_artifacts : string list;
-  submitted_evidence : string list;
+  submitted_evidence : submitted_evidence;
   evidence_projection_error : string option;
   review_observation : review_observation option;
 }
+
+val verification_outcome : verification_request -> verification_outcome
+(** Only an observed reviewer decision can pass or reject a request. *)
+
+val other_evidence_error : verification_request -> string option
+(** Aggregate read warning not already described by the submission gap. *)
+
+val submitted_evidence_json : submitted_evidence -> Yojson.Safe.t
 
 type operator_verdict =
   | Verdict_approve

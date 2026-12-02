@@ -178,6 +178,15 @@ val apply_candle_ledger :
 val effective_task_counts : t -> Wire_work.task_backlog_counts option
 (** Aggregate task status counts from [backlog_counts] or decoded [tasks]. *)
 
+val submission_gap_text : lang:Say.lang -> Wire_work.submission_gap -> string
+
+val verification_diff_text : lang:Say.lang -> Wire_work.verification_request -> string * string
+(** Expected and observed text shared by the inspector and its scroll model. *)
+
+val count_verification_outcomes : Wire_work.verification_request list -> int * int * int
+(** Counts passed, rejected and pending observations. A finished attempt without
+    a decision contributes to none of the three counts. *)
+
 val verification_pass_summary : t -> int * int * int
 (** [(passed_count, rejected_count, awaiting_count)] from loaded verifications. *)
 

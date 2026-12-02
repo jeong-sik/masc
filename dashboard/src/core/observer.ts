@@ -436,14 +436,11 @@ export async function startObserverStream(
 
   const headers: Record<string, string> = { ...endpoint.headers }
   const resumeId = lastEventIdSignal.peek()
-  const scoped = session.kind === 'single_user_local'
-  const cursor = scoped && resumeId && /^\d+$/.test(resumeId) && cursorInstance
+  const cursor = resumeId && /^\d+$/.test(resumeId) && cursorInstance
     ? { id: resumeId, instance: cursorInstance } : null
   if (cursor) {
     headers[OBSERVER_INSTANCE_HEADER] = cursor.instance
     headers['Last-Event-ID'] = cursor.id
-  } else if (!scoped && resumeId) {
-    headers['Last-Event-ID'] = resumeId
   }
 
   let shouldReconnect = false
@@ -469,10 +466,10 @@ export async function startObserverStream(
           || response.status >= 500
           || (response.status === 200 && !response.body)
       } else {
-        const handshake = scoped ? readObserverHandshake(response.headers, cursor) : null
+        const handshake = readObserverHandshake(response.headers, cursor)
         const idleTimeoutMs = readObserverIdleTimeout(response.headers)
 
-        if (scoped && (!handshake || idleTimeoutMs === undefined)) {
+        if (!handshake || idleTimeoutMs === undefined) {
           void response.body.cancel().catch(() => {})
           lastEventIdSignal.value = null
           cursorInstance = null
@@ -481,18 +478,16 @@ export async function startObserverStream(
           if (!controller.signal.aborted) scheduleObserverReconnect(startEpoch, opts)
           return
         }
-        const resetCursor = handshake?.replay === 'reset-cursor-ahead' || handshake?.replay === 'reset-instance-changed'
+        const resetCursor = handshake.replay === 'reset-cursor-ahead' || handshake.replay === 'reset-instance-changed'
         const wasGapOrReconnect =
           provenanceSignal.peek() === 'STREAM_GAP' || reconnectAttempt > 0
-          || resetCursor || handshake?.replay === 'resumed-after-gap'
+          || resetCursor || handshake.replay === 'resumed-after-gap'
 
         reconnectAttempt = 0
         batch(() => {
-          if (handshake) {
-            if (handshake.replay === 'fresh' || resetCursor) lastEventIdSignal.value = null
-            cursorInstance = handshake.instance
-            setObserverSseInstanceId(handshake.instance)
-          }
+          if (handshake.replay === 'fresh' || resetCursor) lastEventIdSignal.value = null
+          cursorInstance = handshake.instance
+          setObserverSseInstanceId(handshake.instance)
           connectedSignal.value = true
           // Wait for mounted views to complete recovery reads before declaring LIVE SSE
           // after a STREAM_GAP/reconnect; when no views subscribe, restore LIVE SSE directly.

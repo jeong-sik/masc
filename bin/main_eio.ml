@@ -526,7 +526,8 @@ let run_cmd ?schema_observation ?(record_default = false) ?(previous_owner = Ref
      | Workspace_root.Recorded _ -> ())
   in
   let masc_dir = Filename.concat canonical_base_path Common.masc_dirname in
-  (match Authz_workspace_setup.before_server_start ~base_path:canonical_base_path
+  (match Authz_workspace_setup.before_server_start ~transport:Http
+           ~base_path:canonical_base_path
            ~config_dir:(Env_config_core.masc_config_dir_opt ()) with
    | Ok () -> ()
    | Error reason -> Printf.eprintf "[FATAL] %s\n%!" reason; exit 1);

@@ -5,7 +5,16 @@ type workspace =
   | Account_installation
   | Existing_authorization
 
+type transport =
+  | Http
+  | Stdio
+
 let ( let* ) = Result.bind
+
+let check_never_set_up ~base_path ~config_dir =
+  Authz_boot_mode_read.tool ~base_path ~config_dir
+  |> Result.map_error (fun (first, rest) -> String.concat "\n" (first :: rest))
+;;
 
 let existing ~base_path ~config_dir ~single_user =
   let requested, settings = Authz_boot_mode_read.read_config ~base_path in
@@ -26,10 +35,7 @@ let existing ~base_path ~config_dir ~single_user =
 ;;
 
 let initialize ~base_path ~config_dir ~single_user =
-  let* _ =
-    Authz_boot_mode_read.tool ~base_path ~config_dir
-    |> Result.map_error (fun (first, rest) -> String.concat "\n" (first :: rest))
-  in
+  let* _ = check_never_set_up ~base_path ~config_dir in
   let requested = if single_user then Masc_domain.Single_user else Masc_domain.Multi_account in
   let config = { Masc_domain.default_auth_config with account_mode = Some requested } in
   let bytes = Yojson.Safe.pretty_to_string (Masc_domain.auth_config_to_yojson config) ^ "\n" in
@@ -66,9 +72,17 @@ let prepare ~base_path ~config_dir ~single_user =
   | Sys_error detail -> Error detail
 ;;
 
-let before_server_start ~base_path ~config_dir =
+let before_server_start ~transport ~base_path ~config_dir =
   match Authz_presence.of_path (Common.masc_dir_from_base_path ~base_path) with
   | There -> Ok ()
   | Cannot_check detail -> Error detail
-  | Not_there -> Result.map (fun _ -> ()) (prepare ~base_path ~config_dir ~single_user:false)
+  | Not_there ->
+    (match transport with
+     | Http -> Result.map (fun _ -> ()) (prepare ~base_path ~config_dir ~single_user:false)
+     | Stdio ->
+       let* _ = check_never_set_up ~base_path ~config_dir in
+       Error
+         (Printf.sprintf
+            "stdio requires a single-user workspace. To initialize this workspace, run masc init --single-user --base-path %s"
+            (Filename.quote base_path)))
 ;;

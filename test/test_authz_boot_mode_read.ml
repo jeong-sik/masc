@@ -850,6 +850,36 @@ let test_first_install_choices () =
     Alcotest.(check bool) "unrecognized mode stops init" true (Result.is_error (setup dirs ~single_user:false)))
 ;;
 
+let test_first_server_start () =
+  let open Authz_workspace_setup in
+  let before_start dirs ~transport =
+    before_server_start ~transport ~base_path:dirs.base ~config_dir:(Some dirs.config)
+  in
+  with_dirs (fun dirs ->
+    let expected =
+      Printf.sprintf
+        "stdio requires a single-user workspace. To initialize this workspace, run masc init --single-user --base-path %s"
+        (Filename.quote dirs.base)
+    in
+    Alcotest.(check (result unit string)) "fresh stdio needs explicit setup" (Error expected)
+      (before_start dirs ~transport:Stdio);
+    Alcotest.(check bool) "stdio did not create the workspace" false
+      (Sys.file_exists (Common.masc_dir_from_base_path ~base_path:dirs.base));
+    Alcotest.(check bool) "the operator can still choose single-user setup" true
+      (setup dirs ~single_user:true = Ok Single_user);
+    Alcotest.(check (result unit string)) "stdio accepts an initialized workspace for boot judgment"
+      (Ok ()) (before_start dirs ~transport:Stdio);
+    check_decision "explicit single user boots" Read.Boot_single_user dirs);
+  with_dirs (fun dirs ->
+    Alcotest.(check (result unit string)) "HTTP prepares a fresh workspace"
+      (Ok ()) (before_start dirs ~transport:Http);
+    check_decision "HTTP still defaults to accounts" (Read.Stop Read.Activation_requested) dirs;
+    Alcotest.(check (result unit string)) "existing account workspace reaches unchanged boot judgment"
+      (Ok ()) (before_start dirs ~transport:Stdio);
+    check_decision "stdio did not change an existing account request"
+      (Read.Stop Read.Activation_requested) dirs)
+;;
+
 let test_setup_preserves_history () =
   let open Authz_workspace_setup in
   with_dirs (fun dirs ->
@@ -863,6 +893,9 @@ let test_setup_preserves_history () =
     remove_tree (Common.masc_dir_from_base_path ~base_path:dirs.base);
     Alcotest.(check bool) "external install record stops reinitialization" true
       (Result.is_error (setup dirs ~single_user:false));
+    Alcotest.(check bool) "external install record stops fresh stdio setup" true
+      (Result.is_error
+         (before_server_start ~transport:Stdio ~base_path:dirs.base ~config_dir:(Some dirs.config)));
     Alcotest.(check bool) "no fresh config created over a rollback" false
       (Sys.file_exists (Auth.auth_config_file dirs.base)))
 ;;
@@ -878,6 +911,7 @@ let () =
         ; Alcotest.test_case "request, without the lease" `Quick test_asked_without_the_lease
         ] )
     ; "workspace setup", [ Alcotest.test_case "first use and upgrade" `Quick test_first_install_choices
+                         ; Alcotest.test_case "first server start" `Quick test_first_server_start
                          ; Alcotest.test_case "Off and restore" `Quick test_setup_preserves_history ]
     ; ( "installations"
       , [ Alcotest.test_case "nothing set up" `Quick test_nothing_set_up

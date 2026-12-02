@@ -39,7 +39,7 @@ let run_cmd cli_base_path =
         (Server_base_path_guard.format_canonicalization_error error);
       exit 1
   in
-  (match Authz_workspace_setup.before_server_start ~base_path
+  (match Authz_workspace_setup.before_server_start ~transport:Stdio ~base_path
            ~config_dir:(Env_config_core.masc_config_dir_opt ()) with
    | Ok () -> ()
    | Error reason -> Printf.eprintf "[FATAL] %s\n%!" reason; exit 1);

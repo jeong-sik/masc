@@ -7,6 +7,10 @@ type workspace =
   | Account_installation
   | Existing_authorization
 
+type transport =
+  | Http
+  | Stdio
+
 (** [prepare] creates the initial mode only when [.masc] is absent and the
     installation record is absent. It publishes the directory and the mode
     together, without replacing a directory another initializer created.
@@ -19,7 +23,12 @@ val prepare
   -> single_user:bool
   -> (workspace, string) result
 
-(** Before a server acquires the lease that establishes [.masc], create the
-    default request only for a new root. Existing paths keep the complete
-    boot judgment under that lease. *)
-val before_server_start : base_path:string -> config_dir:string option -> (unit, string) result
+(** Before the lease that establishes [.masc], HTTP creates the default mode
+    for a new root. On a new root, stdio requires explicit single-user
+    initialization and leaves workspace files untouched. Existing paths keep
+    the complete boot judgment under the lease. *)
+val before_server_start
+  :  transport:transport
+  -> base_path:string
+  -> config_dir:string option
+  -> (unit, string) result

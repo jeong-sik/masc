@@ -472,11 +472,13 @@ val observe_post_and_comments : reader:Board_access.reader ->
     persistence lock and one state lock, so the comments are those of the post
     that was read. A missing post and one [reader] cannot read both answer
     [Read_post_not_found]; a posts source that did not load whole answers
-    [Read_source_unavailable] for every id. A comments source that did not load
-    whole does not fail the read: the observation keeps the rows that loaded
-    and says so in its [completeness]. {!get_post_and_comments} turns that into
-    an error before the caller has seen the post, which lets the status tell a
-    post that exists from one that does not. *)
+    [Read_source_unavailable] for every id that is an id, and an id that is not
+    an id answers [Read_invalid_id] before the source is asked. A comments
+    source that did not load whole does not fail the read: the observation
+    keeps the rows that loaded and says so in its [completeness].
+    {!get_post_and_comments} turns that into an error before the caller has
+    seen the post, which lets the status tell a post that exists from one that
+    does not. *)
 
 val comment_intake : Board.post -> Board.comment_intake
 (** {!Board.comment_intake} on the live store, for a post the caller already

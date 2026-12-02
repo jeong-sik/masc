@@ -228,8 +228,8 @@ let comment_page_request request =
 
 (* The post and its comments are observed together, so the comments are those
    of the post that was read and not of a later one. A post that was not chosen
-   answers 404 before anything about its comments is looked at, whether they
-   read whole or not. *)
+   answers 404 whether or not its comments read whole; the observation collects
+   them first, and the answer does not depend on them. *)
 let chosen_thread config ~post_id =
   match Board_dispatch.observe_post_and_comments ~reader ~post_id with
   | Error error -> Error (of_read_error error)

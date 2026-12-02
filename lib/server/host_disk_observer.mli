@@ -16,8 +16,8 @@ val install :
 (** Start the fiber for the current workspace and for each replacement. A
     replaced workspace's fiber is cancelled with its scope. A fiber that fails,
     including on a malformed [MASC_KEEPER_DISK_SNAPSHOT_TTL_SEC], is logged and
-    ends without stopping the server or its other maintenance; an
-    out-of-memory or stack overflow is raised again. *)
+    ends without stopping the server or its other maintenance, as every
+    maintenance fiber does. *)
 
 val watch :
   clock:_ Eio.Time.clock ->

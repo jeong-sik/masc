@@ -19974,6 +19974,32 @@ let test_active_turn_preview_visibility_and_queued_followup () =
   Alcotest.(check bool) "Esc closes orphaned Inline_action overlay" true
     (Option.is_none m_escaped.nav.overlay)
 
+(* The TUI shows host storage from the Infra sandbox read: a host disk change
+   reads it again on Infra and only marks it stale elsewhere. *)
+let test_host_disk_rereads_infra_sandboxes () =
+  let base = Model.initial ~auth_session:Rbac.single_user_local_admin () in
+  let on workspace = { base with nav = { base.nav with workspace } } in
+  let host_disk_changed (model : Model.t) =
+    let delivery =
+      Wire_observer.decode_frame
+        { id = None;
+          data = Yojson.Safe.to_string
+              (`Assoc [ "type", `String "dashboard_observation_changed";
+                        "topic", `String "host_disk"; "scope", `String "workspace" ]) }
+    in
+    Update.step ~now:t1 model
+      (Msg.Sse_event { epoch = model.epoch; event = Msg.Sse_observer_delivery delivery })
+  in
+  let reads_sandboxes cmds =
+    List.exists
+      (function Cmd.Http_get { req = Cmd.Get_sandboxes; _ } -> true | _ -> false)
+      (Cmd.flatten cmds)
+  in
+  Alcotest.(check bool) "on Infra, a host disk change reads the sandboxes" true
+    (reads_sandboxes (snd (host_disk_changed (on Nav.Infra))));
+  Alcotest.(check bool) "elsewhere it reads nothing" false
+    (reads_sandboxes (snd (host_disk_changed (on Nav.Keepers))))
+
 let test_turn_preview_updates_keep_owner_and_skip_fleet_reads () =
   let keeper = "alpha" in
   let base = Model.initial ~auth_session:Rbac.admin_session () in
@@ -29587,6 +29613,8 @@ let () =
             `Quick test_interrupt_reply_and_stream_completion_are_request_scoped;
           Alcotest.test_case "preview events update only the observed turn owner without a fleet read"
             `Quick test_turn_preview_updates_keep_owner_and_skip_fleet_reads;
+          Alcotest.test_case "a host disk change reads the Infra sandboxes again"
+            `Quick test_host_disk_rereads_infra_sandboxes;
           Alcotest.test_case "the open work of a preview names what the turn is doing"
             `Quick test_open_work_of_preview_names_what_is_open;
           Alcotest.test_case "open work names the call that runs"

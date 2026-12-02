@@ -608,10 +608,10 @@ let apply_observation_changed ~now (m : Model.t)
           apply_sandbox_invalidation ~keeper m
       | `Workspace -> apply_sandbox_invalidation m
       | `Artifact _ -> (m, []))
-  (* The TUI shows host storage from the Infra sandbox read, which carries
-     the reading taken with its own probe and announces [infra_sandboxes]
-     when that probe finishes. *)
-  | `Host_disk -> (m, [])
+  (* The TUI shows host storage from the Infra sandbox read. A disk change
+     between sandbox probes reads it again, as [infra_sandboxes] does; the
+     read starts a probe when the last one is more than 15 seconds old. *)
+  | `Host_disk -> apply_sandbox_invalidation m
   | `Keeper_memory_health ->
       apply_dataset_invalidation m (Wire_observer.Dataset_memory_health None)
   | `Scheduled_automation ->

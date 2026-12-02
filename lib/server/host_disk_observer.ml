@@ -20,13 +20,11 @@ let install ~state ~sw ~clock =
             ~scope:`Workspace `Host_disk
       in
       Server_bootstrap_loops_fiber.fork_logged_fiber ~sw
-        ~on_error:(fun exn ->
-          Llm_provider.Reserved_exn.reraise_if_reserved exn;
-          Server_bootstrap_loops_fiber.log_server_fiber_crash "host disk observer" exn)
+        ~on_error:(Server_bootstrap_loops_fiber.log_server_fiber_crash "host disk observer")
         (fun () ->
           (* Read inside the fiber, like every other reader of this setting:
-             a malformed value stops this observer only, and the disk section
-             of the Shell reports the same error to its readers. *)
+             a malformed value stops this observer only, logged as its crash,
+             and leaves the rest of the boot's maintenance running. *)
           let period = Keeper_disk_pressure.snapshot_ttl_sec () in
           watch ~clock ~period
             ~read:(fun () -> Keeper_disk_pressure.reading ~masc_root ())

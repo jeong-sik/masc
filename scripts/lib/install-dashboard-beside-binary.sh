@@ -175,12 +175,20 @@ install_server_and_dashboard() {
         dashboard_install_replace "$previous" "$dest" ||
           printf '%s\n' "install-local-build: the previous Dashboard remains at $previous" >&2
       fi
-      if [ "$workspace_prepared" = true ]; then "$workspace" rollback; fi
+      # Cleanup runs under errexit. A callback that fails must not stop it
+      # before the staged files are gone.
+      if [ "$workspace_prepared" = true ]; then
+        "$workspace" rollback ||
+          printf '%s\n' "install-local-build: the workspace rollback failed; what it left is named above" >&2
+      fi
     else
       if [ -n "$previous" ] && ! rm -rf -- "$previous"; then
         printf '%s\n' "install-local-build: could not remove $previous; delete it by hand" >&2
       fi
-      if [ "$workspace_prepared" = true ]; then "$workspace" finish; fi
+      if [ "$workspace_prepared" = true ]; then
+        "$workspace" finish ||
+          printf '%s\n' "install-local-build: the workspace could not finish its part of the install" >&2
+      fi
     fi
     if [ -n "$staged_server" ]; then rm -f "$staged_server" || true; fi
     if [ -n "$staged_assets" ]; then
@@ -251,7 +259,10 @@ install_server_and_dashboard() {
     if [ -e "$dest" ]; then
       reservation=$(mktemp -d "$assets/.dashboard.previous.XXXXXX") ||
         refuse "could not reserve a name for the previous Dashboard in $assets"
-      rmdir "$reservation" || refuse "could not prepare the previous Dashboard name at $reservation"
+      if ! rmdir "$reservation"; then
+        rm -rf -- "$reservation"
+        refuse "could not prepare the previous Dashboard name at $reservation"
+      fi
       previous="$reservation"
     fi
   fi

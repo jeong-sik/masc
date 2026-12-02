@@ -196,6 +196,22 @@ assert_server "$prefix" "$new_commit"
 assert_bundle "$prefix" "$new_commit" selected
 assert_no_leftovers "$prefix"
 
+# A TERM that arrives after the new Dashboard is published and before the
+# server is renamed reaches the same rollback as a failed rename.
+signal_status=0
+(
+    dashboard_install_replace() {
+        if [ "$2" = "$prefix/masc" ]; then kill -TERM "$(sh -c 'echo "$PPID"')"; fi
+        python3 -I -c 'import os, sys; os.replace(sys.argv[1], sys.argv[2])' "$1" "$2"
+    }
+    lock_local_install_prefix "$prefix"
+    install_server_and_dashboard "$checkout" "$prefix" "$old_binary" :
+) >"$OUT" 2>"$ERR" || signal_status=$?
+[ "$signal_status" = 143 ] || fail "TERM before the server rename exited $signal_status, not 143"
+assert_server "$prefix" "$new_commit"
+assert_bundle "$prefix" "$new_commit" selected
+assert_no_leftovers "$prefix"
+
 # A failed first Dashboard publication must also restore an absent prefix
 # assets root so the preceding server can still use its workspace assets.
 if (
@@ -217,6 +233,11 @@ if run_pair "$checkout" "$prefix" "$old_binary" deny >"$OUT" 2>"$ERR"; then
 fi
 assert_server "$prefix" "$new_commit"
 assert_bundle "$prefix" "$new_commit" selected
+# The rollback callback refused as well. Cleanup still removes what it staged.
+assert_no_leftovers "$prefix"
+[ -z "$(find "$prefix" -maxdepth 1 -name '.masc.partial.*')" ] ||
+    fail "staged server was left behind after a refusing workspace callback"
+grep -q 'workspace rollback failed' "$ERR" || fail "missing rollback diagnostic"
 
 # Terminate the installer shell itself during workspace preparation. The
 # transaction must roll back in that shell before any prefix publication.
@@ -290,6 +311,7 @@ cp "$old_binary" "$dir/prefix/masc"
 run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "CLI did not install the selected pair"; }
 assert_server "$dir/prefix" "$new_commit"
 assert_bundle "$dir/prefix" "$new_commit" selected
+assert_no_leftovers "$dir/prefix"
 [ "$(cat "$dir/runtime/assets/dashboard/index.html")" = workspace ] || fail "workspace bundle changed"
 
 make_server "$dir/repo/_build/default/bin/main_eio.exe" "$old_commit/clean"
@@ -381,12 +403,14 @@ first=$(commit_fixture first)
 run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "first install failed"; }
 assert_server "$dir/prefix" "$first"
 assert_bundle "$dir/prefix" "$first" "$first/clean"
+assert_no_leftovers "$dir/prefix"
 
 second=$(commit_fixture second)
 (cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "second make build failed"; }
 run_installer "$dir" >"$OUT" 2>"$ERR" || { cat "$ERR" >&2; fail "server-only source change did not install"; }
 assert_server "$dir/prefix" "$second"
 assert_bundle "$dir/prefix" "$second" "$second/clean"
+assert_no_leftovers "$dir/prefix"
 (cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" || fail "unchanged make build failed"
 [ "$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')" = 2 ] ||
     fail "unchanged clean build rebuilt the Dashboard"
@@ -397,6 +421,7 @@ third=$(commit_fixture third)
     { cat "$ERR" >&2; fail "selected worktree did not build and install its Dashboard"; }
 assert_server "$dir/prefix" "$third"
 assert_bundle "$dir/prefix" "$third" "$third/clean"
+assert_no_leftovers "$dir/prefix"
 [ "$(dashboard_bundle_source_identity "$repo/.worktrees/deploy/assets/dashboard" checkout)" = "$third/clean" ] ||
     fail "the deploy worktree did not build its own Dashboard"
 
@@ -408,6 +433,7 @@ mv "$repo/.worktrees/deploy/assets/dashboard" "$dir/removed-deploy-dashboard"
     { cat "$ERR" >&2; fail "matching prefix bundle did not reinstall offline"; }
 assert_server "$dir/prefix" "$third"
 assert_bundle "$dir/prefix" "$third" "$third/clean"
+assert_no_leftovers "$dir/prefix"
 
 # A modified local checkout (tracked edit + untracked file) builds and installs
 # its matching server and Dashboard pair, and skips redundant rebuilds while
@@ -424,6 +450,7 @@ esac
     { cat "$ERR" >&2; fail "modified checkout did not build and install its matching pair"; }
 assert_server_source "$dir/prefix" "$modified_one"
 assert_bundle_source "$dir/prefix" "$modified_one" "$modified_one"
+assert_no_leftovers "$dir/prefix"
 builds_after_modified_one=$(wc -l <"$MASC_TEST_DASHBOARD_BUILDS" | tr -d ' ')
 (cd "$repo" && make -f mk/build.mk build) >"$OUT" 2>"$ERR" ||
     { cat "$ERR" >&2; fail "unchanged modified make build failed"; }
@@ -442,6 +469,7 @@ modified_two=$(dashboard_checkout_source_identity "$repo")
     { cat "$ERR" >&2; fail "updated modified checkout did not install"; }
 assert_server_source "$dir/prefix" "$modified_two"
 assert_bundle_source "$dir/prefix" "$modified_two" "$modified_two"
+assert_no_leftovers "$dir/prefix"
 
 # If another session mutates the checkout during the OCaml build of a new
 # state, the installer skips a pointless Dashboard rebuild and refuses without
@@ -458,5 +486,6 @@ grep -q 'checkout source changed during build' "$ERR" ||
     fail "concurrent edit during build still triggered a Dashboard rebuild"
 assert_server_source "$dir/prefix" "$modified_two"
 assert_bundle_source "$dir/prefix" "$modified_two" "$modified_two"
+assert_no_leftovers "$dir/prefix"
 
 echo "local installer publishes the selected server and matching Dashboard, or preserves the previous pair"

@@ -26,7 +26,7 @@ runs:
         platforms: linux/${{ inputs.arch }}
         build-args: |
           OCAML_COMPILER=${{ steps.builder.outputs.compiler }}
-          SHIM_DEPENDENCY_HASH=${{ steps.builder.outputs.dependency_hash }}
+          SHIM_PACKAGES=${{ steps.builder.outputs.packages }}
         tags: ${{ steps.builder.outputs.tag }}
         load: true
         cache-from: type=gha,scope=masc-shim-builder-${{ inputs.arch }}

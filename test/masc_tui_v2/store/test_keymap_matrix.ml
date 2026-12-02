@@ -9773,6 +9773,17 @@ let test_p1_shortcut_and_classifier_regressions () =
     (opens_runtime_editor { runtime with auth_session = host_admin });
   Alcotest.(check bool) "Ctrl+E denies Runtime editing for an account Admin" false
     (opens_runtime_editor runtime);
+  let can_show_runtime_editor auth_session overlay =
+    let model =
+      { runtime with auth_session; nav = { runtime.nav with overlay = Some overlay } }
+    in
+    Rbac_policy.can_run_keymap_action_in_model model Keymap.Open_external_editor
+  in
+  let editor_discovery_overlays = [ Nav.Palette; Nav.Help ] in
+  Alcotest.(check bool) "Runtime editor is available in Palette and Help for a host Admin" true
+    (List.for_all (can_show_runtime_editor host_admin) editor_discovery_overlays);
+  Alcotest.(check bool) "Runtime editor is hidden from an account Admin in Palette and Help" false
+    (List.exists (can_show_runtime_editor runtime.auth_session) editor_discovery_overlays);
 
   let cases =
     Infra_store.

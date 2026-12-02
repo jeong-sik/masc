@@ -17,6 +17,12 @@ type response = Server_shared_http.response
 
 val path : string
 
+val board_hearths : Share_config.t -> (Share_preview.hearth list, response) result
+(** One row for each chosen hearth, from the Board read as the route reads it:
+    as the operator, so a [Direct] post is counted, and on a worker. [Ok []]
+    when no hearth is chosen, without reading the Board. [Error] is the 503
+    answer, for a Board whose sub-boards cannot be listed. *)
+
 val preview : base_path:string -> response
 (** What the route answers for the workspace at [base_path]. It reads files
     and the Board, and blocks. *)

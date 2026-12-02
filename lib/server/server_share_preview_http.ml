@@ -15,45 +15,35 @@ let unavailable : response =
       "The Board cannot be read." )
 ;;
 
-let in_chosen_hearth config (post : Board.post) =
-  match post.hearth with
-  | Some hearth -> Share_config.mem_hearth config hearth
-  | None -> false
-;;
-
 (* The posts of the chosen hearths, Direct ones too, and the sub-boards, read
-   on a worker as the shared Board routes read. With no hearth chosen the
-   Board is not read. *)
+   on a worker as the shared Board routes read, and counted there, so only the
+   rows come back to the request. With no hearth chosen the Board is not
+   read. *)
 let board_hearths config =
   match Share_config.board_hearths config with
   | [] -> Ok []
   | _ :: _ ->
-    let read =
-      Pool_work.submit
-        (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-           Result.map
-             (fun boards ->
-                ( boards
-                , Board_dispatch.list_posts
-                    ~reader
-                    ~choose:(in_chosen_hearth config)
-                    ~sort_by:Board_dispatch.Recent
-                    ~limit:max_int
-                    () ))
-             (Board_dispatch.list_sub_boards ~reader ())))
-    in
-    (match read with
-     | Error error ->
-       Log.Server.warn
-         "share preview: the sub-boards cannot be listed: %s"
-         (Board_tool.board_error_to_string error);
-       Error unavailable
-     | Ok (boards, posts) ->
-       Ok
-         (Share_preview.hearth_rows
-            config
-            ~sub_board_slugs:(List.map (fun (board : Board.sub_board) -> board.slug) boards)
-            posts))
+    Result.map_error
+      (fun error ->
+         Log.Server.warn
+           "share preview: the sub-boards cannot be listed: %s"
+           (Board_tool.board_error_to_string error);
+         unavailable)
+      (Pool_work.submit
+         (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+            Result.map
+              (fun boards ->
+                 Share_preview.hearth_rows
+                   config
+                   ~sub_board_slugs:
+                     (List.map (fun (board : Board.sub_board) -> board.slug) boards)
+                   (Board_dispatch.list_posts
+                      ~reader
+                      ~choose:(Shared_post.in_chosen_hearth config)
+                      ~sort_by:Board_dispatch.Recent
+                      ~limit:max_int
+                      ()))
+              (Board_dispatch.list_sub_boards ~reader ()))))
 ;;
 
 (* The table as the file is now. A table the server holds that differs from it

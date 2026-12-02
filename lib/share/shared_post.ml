@@ -19,15 +19,21 @@ type t =
   ; attachment_ids : string list
   }
 
+(* The hearth half of the decision: the operator chose the hearth the post is
+   in, whatever the visibility of the post. *)
+let in_chosen_hearth config (post : Board.post) =
+  match post.hearth with
+  | Some hearth -> Share_config.mem_hearth config hearth
+  | None -> false
+;;
+
 (* The only place that decides. Each visibility is written out, so a new
    visibility stops the build here instead of taking a default. *)
 let chosen_hearth config (post : Board.post) =
   match post.visibility with
   | Board.Direct -> None
   | Board.Public | Board.Unlisted | Board.Internal ->
-    (match post.hearth with
-     | Some hearth when Share_config.mem_hearth config hearth -> Some hearth
-     | Some _ | None -> None)
+    if in_chosen_hearth config post then post.hearth else None
 ;;
 
 let selected config post = Option.is_some (chosen_hearth config post)

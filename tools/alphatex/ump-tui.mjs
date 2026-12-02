@@ -1,3 +1,4 @@
+import { TerminalScreen } from './terminal-screen.mjs'
 import { emitKeypressEvents } from 'node:readline'
 import { isDeepStrictEqual } from 'node:util'
 import { newUmpEditor, umpEditorRows, umpEditorAction, umpEditorCommand } from './ump-editor.mjs'
@@ -14,6 +15,7 @@ export async function viewUmpEditor({ asset, packets, tempo, signal, onPreview, 
   const close = new AbortController(), operationSignal = signal ? AbortSignal.any([signal, close.signal]) : close.signal
   let finish
   const done = new Promise(resolve => { finish = () => { accepting = false; close.abort(); resolve() } })
+  const screen = new TerminalScreen(process.stdout)
   function draw() {
     if (!accepting || suspended) return
     const noteView = editor.selection.kind === 'note', eventView = editor.selection.kind === 'event', rows = umpEditorRows(editor)
@@ -58,7 +60,7 @@ export async function viewUmpEditor({ asset, packets, tempo, signal, onPreview, 
         ? row.words.map(word => word.toString(16).padStart(8, '0')).join(' ')
         : `index:${row.index} ${row.kind}${row.controller === undefined ? '' : ` #${row.controller}`} value32:${row.value}`))
     lines.push(prompt === null ? '' : `:${prompt}`)
-    process.stdout.write('\x1b[H\x1b[2J' + lines.map(line => safeText(line).slice(0, Math.max(1, (process.stdout.columns || 80) - 1))).join('\n'))
+    screen.present(lines.map(line => safeText(line).slice(0, Math.max(1, (process.stdout.columns || 80) - 1))))
   }
   function enqueue(action) {
     tail = tail.then(action).catch(error => { if (accepting) status = error.message }).finally(draw)

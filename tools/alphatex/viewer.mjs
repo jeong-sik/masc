@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { TerminalScreen } from './terminal-screen.mjs'
 import { readFileSync, mkdtempSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, basename } from 'node:path'
@@ -188,11 +189,12 @@ async function viewScores(sources, initialIndex) {
   const retained = fields => record(fields).catch(error => {
     if (!closed) { status = `Lane state could not be saved: ${error.message}`; redraw() }
   })
-  const picker = new InstrumentPicker({ directory: stateDirectory, notify: () => redraw({ imageChanged: !picker.view }),
+  const picker = new InstrumentPicker({ directory: stateDirectory, notify: () => redraw(),
     failed: error => { status = `VST: ${error.message}`; redraw() },
     selected: selection => { instrument = selection; synthesize() },
     soundfont: () => { instrument = null; synthesize() },
     active: () => instrument })
+  const screen = new TerminalScreen(process.stdout)
   const write = bytes => { if (!closed && !suspended) process.stdout.write(bytes) }
   const tracks = () => selectedTrack < 0 ? undefined : [selectedTrack]
   let finish
@@ -224,22 +226,28 @@ async function viewScores(sources, initialIndex) {
       return result
     })
   }
-  function redraw({ imageChanged = false } = {}) {
+  let displayedImage = null, displayedPlacement = ''
+  function removeImage() {
+    if (displayedImage === null) return ''
+    displayedImage = null
+    displayedPlacement = ''
+    return retire(tmux)
+  }
+  function redraw() {
     if (closed || suspended) return
     const rows = process.stdout.rows || 24
     const columns = process.stdout.columns || 80
-    // Clear text lines individually. CSI 2J can free Kitty image storage.
-    let output = '\x1b[H'
-    for (let row = 1; row <= rows; row++) output += `\x1b[${row};1H\x1b[2K`
-    output += `\x1b[1;1H${fit(`alphaTex · ${document?.title || 'Score'} · score ${index + 1}/${sources.length} · system ${(document?.page ?? 0) + 1}/${document?.pageCount ?? 1} · ${Math.round(scale * 100)}%`)}`
+    const frame = []
+    let graphics = ''
+    frame[0] = fit(`Music › Score · ${document?.title || 'Score'} · score ${index + 1}/${sources.length} · system ${(document?.page ?? 0) + 1}/${document?.pageCount ?? 1} · ${Math.round(scale * 100)}%`)
     const track = selectedTrack < 0 ? 'all tracks' : document?.tracks.find(t => t.index === selectedTrack)?.name
     const time = audioState === 'playing' ? elapsed + Date.now() - playingSince : elapsed
-    output += `\x1b[2;1H${fit(`${track ?? ''} · ${selectionLabel(instrument)} · ${audioState}${repeating ? ' · repeat' : ''} ${Math.floor(time / 1000)} / ${Math.floor(duration / 1000)}s · ${status}`)}`
+    frame[1] = fit(`${track ?? ''} · ${selectionLabel(instrument)} · ${audioState}${repeating ? ' · repeat' : ''} ${Math.floor(time / 1000)} / ${Math.floor(duration / 1000)}s · ${status}`)
     if (picker.view) {
-      output += retire(tmux)
+      graphics = removeImage()
       const menu = picker.view
-      output += `\x1b[4;2H${fit(menu.title)}`
-      if (menu.kind === 'preset_path' || menu.kind === 'preset_name') output += `\x1b[6;2H${fit(menu.query)}▌`
+      frame[3] = fit(' ' + menu.title)
+      if (menu.kind === 'preset_path' || menu.kind === 'preset_name') frame[5] = fit(' ' + menu.query + '▌')
       else if (menu.items) {
         const items = picker.items()
         const available = Math.max(1, rows - 9)
@@ -247,30 +255,37 @@ async function viewScores(sources, initialIndex) {
         items.slice(top, top + available).forEach((item, offset) => {
           const cursor = top + offset === menu.cursor ? '›' : ' '
           const active = picker.isActive(item) ? '●' : ' '
-          output += `\x1b[${offset + 6};2H${fit(`${cursor}${active} ${item.name}`)}`
+          frame[offset + 5] = fit(` ${cursor}${active} ${item.name}`)
         })
-        output += `\x1b[${rows - 2};2H${fit(`Search: ${menu.query}${menu.searching ? '▌' : ''}`)}`
+        frame[rows - 3] = fit(` Search: ${menu.query}${menu.searching ? '▌' : ''}`)
       }
     } else if (textView) {
-      output += retire(tmux)
+      graphics = removeImage()
       const lines = wrapped([diagnostics, 'alphaTex source:', sources[index]].join('\n'))
       const available = Math.max(1, rows - 4)
       scroll = Math.max(0, Math.min(scroll, Math.max(0, lines.length - available)))
       view = { availableRows: available, fullRows: lines.length }
       lines.slice(scroll, scroll + available).forEach((line, i) => {
-        output += `\x1b[${i + 3};1H${fit(line)}`
+        frame[i + 2] = fit(line)
       })
     } else if (document) {
       const image = document.pages[0]
       view = viewport(image, { columns, rows, cellWidth, cellHeight, scroll })
       scroll = view.scroll
-      if (imageChanged) output += retire(tmux) + transmit(image.png, tmux)
-      output += `\x1b[3;2H${place(view, tmux)}`
+      if (image !== displayedImage) {
+        graphics = removeImage() + transmit(image.png, tmux)
+        displayedImage = image
+      }
+      const placement = `\x1b[3;2H${place(view, tmux)}`
+      if (placement !== displayedPlacement) {
+        graphics += placement
+        displayedPlacement = placement
+      }
     }
-    output += `\x1b[${rows};1H${fit(picker.view
+    frame[rows - 1] = fit(picker.view
       ? pickerFooter(picker.view)
-      : '↑↓/j k:scroll  [ ]:system  +/-:zoom  t:tracks  ←→:score  v:source  Space:choose/play/pause  i:instrument  l:repeat  p:sequencer  a:arrange  r:recording  s:stop  q:back')}`
-    write(output)
+      : '↑↓/j k:scroll  [ ]:system  +/-:zoom  t:tracks  ←→:score  v:source  Space:choose/play/pause  i:instrument  l:repeat  p:sequencer  a:arrange  r:recording  s:stop  q:back')
+    screen.present(frame, graphics)
   }
   function render() {
     if (renderFailure) { status = `Renderer unavailable: ${renderFailure}`; redraw(); return }
@@ -388,13 +403,13 @@ async function viewScores(sources, initialIndex) {
       page = document.page
       diagnostics = ''
       status = `alphaTab ${document.version}`
-      redraw({ imageChanged: true })
+      redraw()
     } else {
       // Leave the source snapshot untouched and report the official refusal.
       document = null
       diagnostics = message.error
       textView = true
-      write(retire(tmux))
+      write(removeImage())
       status = 'Invalid alphaTex; official diagnostics and source below'
       redraw()
     }
@@ -454,7 +469,7 @@ async function viewScores(sources, initialIndex) {
       }
       const hadMenu = picker.view
       picker.keypress(text, key).catch(error => { status = `VST: ${error.message}`; redraw() })
-      if (hadMenu && !picker.view) redraw({ imageChanged: true })
+      if (hadMenu && !picker.view) redraw()
       return
     }
     if (key.ctrl && key.name === 'c' || ['escape', 'q'].includes(key.name)) { finish(); return }
@@ -463,7 +478,7 @@ async function viewScores(sources, initialIndex) {
       case 'p': case 'a': case 'r': {
         const snapshot = { source: sources[index], tracks: tracks() }
         stop()
-        write(retire(tmux))
+        write(removeImage())
         suspended = true
         sessionTask = (async () => {
           try {
@@ -517,7 +532,7 @@ async function viewScores(sources, initialIndex) {
         const next = Math.max(0, Math.min(sources.length - 1, index + (key.name === 'left' ? -1 : 1)))
         if (next === index) break
         stop(); index = next; selectedTrack = -1; scroll = 0; page = 0; document = null; diagnostics = ''; textView = false
-        write(retire(tmux)); render(); return
+        write(removeImage()); render(); return
       }
       case 't':
         if (!document) break
@@ -528,7 +543,7 @@ async function viewScores(sources, initialIndex) {
       case 'l': repeating = !repeating; break
       case 'v':
         textView = !textView; scroll = 0
-        redraw({ imageChanged: !textView }); return
+        redraw(); return
       case 's': stop(); status = 'Stop requested'; break
       default:
         if (text === '[' && document && page > 0) { page--; scroll = 0; render(); return }

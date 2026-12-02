@@ -2746,6 +2746,322 @@ let render_world_pulse_panel grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
       end
     end
 
+(* ---------- Compact Available Runtimes · Usage & Balance Strip (h=2, surface_1) ---------- *)
+
+let pulse_window_short_label = function
+  | Wire_runtime.Window_five_hour -> "5h"
+  | Wire_runtime.Window_seven_day -> "7d"
+  | Wire_runtime.Window_duration_minutes m ->
+      if m >= 1440 && m mod 1440 = 0 then Printf.sprintf "%dd" (m / 1440)
+      else if m >= 60 && m mod 60 = 0 then Printf.sprintf "%dh" (m / 60)
+      else Printf.sprintf "%dm" m
+  | Wire_runtime.Window_provider_label s -> (
+      match Wire_runtime.classify_window_provider_label s with
+      | Wire_runtime.Window_label_session -> "sess"
+      | Wire_runtime.Window_label_weekly -> "7d"
+      | Wire_runtime.Window_label_daily -> "24h"
+      | Wire_runtime.Window_label_monthly -> "30d"
+      | Wire_runtime.Window_label_other raw ->
+          Grapheme.truncate_to_width ~max_width:6 (String.trim raw))
+
+let pulse_is_window_stale ~now_unix (w : Wire_runtime.usage_window) =
+  match (now_unix, w.resets_at_unix) with
+  | Some now, Some rst when Float.is_finite rst && rst > 0.0 ->
+      Float.compare rst now <= 0
+      && Float.compare w.observed_at_unix rst < 0
+  | Some _, Some _ | Some _, None | None, _ -> false
+
+let pulse_runtime_metric ~lang ~now_unix ~(rt : Runtime_store.t)
+    (acct : Wire_runtime.account_usage) =
+  match acct.cost_state with
+  | Format_val.Credit_amount { remaining; total = _; currency } -> (
+      match Runtime_store.account_credit_balances_summary ?now_unix acct with
+      | _ :: _ :: _ as bals -> (String.concat " + " bals, Theme.Status_ok)
+      | [] | [ _ ] ->
+          (Format_val.format_credit_amount ~currency remaining, Theme.Status_ok))
+  | Format_val.Overage { in_use } ->
+      ( Format_val.format_cost acct.cost_state ~lang
+      , if in_use then Theme.Status_active else Theme.Status_ok )
+  | Format_val.Amount _ -> (
+      let cap_rem =
+        match acct.state with
+        | Wire_runtime.Account_reported ws ->
+            List.find_map
+              (fun (w : Wire_runtime.usage_window) ->
+                match w.utilization with
+                | Wire_runtime.Util_usd { used; limit = Some lim }
+                  when Float.is_finite lim && lim > 0.0 ->
+                    Some (Float.max 0.0 (lim -. used))
+                | Wire_runtime.Util_usd _
+                | Wire_runtime.Util_credit_balance _
+                | Wire_runtime.Util_fraction _
+                | Wire_runtime.Util_percent _
+                | Wire_runtime.Util_credit_unlimited
+                | Wire_runtime.Util_credit_overage _
+                | Wire_runtime.Util_credit_retracted ->
+                    None)
+              ws
+        | Wire_runtime.Account_not_reported_since_start
+        | Wire_runtime.Account_reported_no_windows _ ->
+            None
+      in
+      match cap_rem with
+      | Some rem -> (Format_val.format_value Format_val.Usd rem, Theme.Status_ok)
+      | None ->
+          ( Format_val.format_cost acct.cost_state ~lang
+            ^ " "
+            ^ Say.resolve lang (Say.make ~ko:"사용" ~en:"used")
+          , Theme.Status_active ))
+  | Format_val.Subscription_zero -> (
+      match acct.state with
+      | Wire_runtime.Account_reported ws ->
+          let has_unlimited =
+            List.exists
+              (fun (w : Wire_runtime.usage_window) ->
+                match w.utilization with
+                | Wire_runtime.Util_credit_unlimited -> true
+                | Wire_runtime.Util_fraction _
+                | Wire_runtime.Util_percent _
+                | Wire_runtime.Util_usd _
+                | Wire_runtime.Util_credit_balance _
+                | Wire_runtime.Util_credit_overage _
+                | Wire_runtime.Util_credit_retracted ->
+                    false)
+              ws
+          in
+          if has_unlimited then
+            (Say.resolve lang (Say.make ~ko:"무제한" ~en:"unlim"), Theme.Status_ok)
+          else
+            let best_win =
+              List.fold_left
+                (fun best (w : Wire_runtime.usage_window) ->
+                  if pulse_is_window_stale ~now_unix w then best
+                  else
+                    match (w.role, w.utilization) with
+                    | ( Wire_runtime.Role_counts_other_use
+                      | Wire_runtime.Role_unclassified_limit ), _ ->
+                        best
+                    | Wire_runtime.Role_gates_model_calls,
+                      Wire_runtime.Util_fraction f
+                      when Float.is_finite f ->
+                        let pct = Float.max 0.0 (Float.min 100.0 (f *. 100.0)) in
+                        (match best with
+                         | Some (_, bp) when Float.compare bp pct >= 0 -> best
+                         | Some _ | None -> Some (w, pct))
+                    | Wire_runtime.Role_gates_model_calls,
+                      Wire_runtime.Util_percent p ->
+                        let pct =
+                          Float.max 0.0 (Float.min 100.0 (float_of_int p))
+                        in
+                        (match best with
+                         | Some (_, bp) when Float.compare bp pct >= 0 -> best
+                         | Some _ | None -> Some (w, pct))
+                    | Wire_runtime.Role_gates_model_calls,
+                      ( Wire_runtime.Util_fraction _
+                      | Wire_runtime.Util_usd _
+                      | Wire_runtime.Util_credit_balance _
+                      | Wire_runtime.Util_credit_unlimited
+                      | Wire_runtime.Util_credit_overage _
+                      | Wire_runtime.Util_credit_retracted ) ->
+                        best)
+                None ws
+            in
+            (match best_win with
+             | Some (w, pct) ->
+                 let tone =
+                   if pct >= 80.0 then Theme.Status_attention
+                   else Theme.Status_active
+                 in
+                 ( Printf.sprintf "%s %.0f%%"
+                     (pulse_window_short_label w.kind) pct
+                 , tone )
+             | None ->
+                 ( Format_val.format_cost Format_val.Subscription_zero ~lang
+                 , Theme.Status_active ))
+      | Wire_runtime.Account_not_reported_since_start
+      | Wire_runtime.Account_reported_no_windows _ ->
+          ( Format_val.format_cost Format_val.Subscription_zero ~lang
+          , Theme.Status_active ))
+  | Format_val.Unreported -> (
+      match Runtime_store.account_usability ?now_unix rt acct with
+      | Runtime_store.Usable_api_unreported Runtime_store.Api_local_runtime ->
+          (Say.resolve lang (Say.make ~ko:"로컬" ~en:"local"), Theme.Status_ok)
+      | Runtime_store.Usable_api_unreported
+          Runtime_store.Api_no_credential_required ->
+          ( Say.resolve lang (Say.make ~ko:"인증 불필요" ~en:"no auth")
+          , Theme.Status_ok )
+      | Runtime_store.Usable_api_unreported
+          Runtime_store.Api_client_managed_unreported ->
+          ( Say.resolve lang (Say.make ~ko:"미보고" ~en:"unreported")
+          , Theme.Status_active )
+      | Runtime_store.Usable_api_unreported Runtime_store.Api_person_scoped ->
+          ( Say.resolve lang (Say.make ~ko:"계정별" ~en:"per-person")
+          , Theme.Status_active )
+      | Runtime_store.Usable_api_unreported
+          Runtime_store.Api_configured_no_balance_api -> (
+          match Runtime_store.scope_24h_metrics rt acct with
+          | Some m when m.calls > 0 ->
+              let cost_s =
+                match m.cost_usd with
+                | Some usd when Float.is_finite usd && usd > 0.0 ->
+                    " " ^ Format_val.format_value Format_val.Usd usd
+                | Some _ | None -> ""
+              in
+              ( Printf.sprintf "24h %s%s%s"
+                  (Format_val.format_value Format_val.Count
+                     (float_of_int m.calls))
+                  (Say.resolve lang (Say.make ~ko:"회" ~en:"c"))
+                  cost_s
+              , Theme.Status_active )
+          | Some _ | None ->
+              ( Say.resolve lang (Say.make ~ko:"잔액 API 미제공" ~en:"no bal API")
+              , Theme.Status_active ))
+      | Runtime_store.Usable_api_unreported Runtime_store.Api_spend_only
+      | Runtime_store.Usable_credit | Runtime_store.Usable_overage _
+      | Runtime_store.Usable_subscription | Runtime_store.Unusable _ ->
+          (Format_val.format_cost acct.cost_state ~lang, Theme.Status_active))
+  | Format_val.Exhausted_zero ->
+      (* Usable accounts with Exhausted_zero have an elapsed reset window *)
+      (Say.resolve lang (Say.make ~ko:"리셋됨" ~en:"reset"), Theme.Status_ok)
+
+let has_pulse_runtime_strip (model : Model.t) =
+  match Observed.to_option model.runtime.usage_windows with
+  | Some { accounts = _ :: _; _ } -> true
+  | Some { accounts = []; _ } | None -> false
+
+let render_runtime_usage_strip grid ~(rect : Rect.t) ~(theme : Theme.t)
+    ~(model : Model.t) =
+  if Rect.is_empty rect || rect.h < 2 then ()
+  else
+    let lang = model.lang in
+    let rt = model.runtime in
+    let bg = Color.of_rgb theme.surface_1 in
+    let pri_st = Typography.primary ~bg theme in
+    let whisper_st = Typography.whisper ~bg theme in
+    let struct_st = Typography.structure ~bg theme in
+    let ok_st = Typography.status ~bg ~bold:true theme Theme.Status_ok in
+    Cell_grid.fill_rect ~clip:rect grid ~rect ~style:pri_st ();
+    let now_unix =
+      if Float.is_finite model.freshness.last_wall_unix
+         && model.freshness.last_wall_unix > 0.0
+      then Some model.freshness.last_wall_unix
+      else None
+    in
+    let up = Runtime_store.partition_accounts_by_usability ?now_unix rt in
+    let usable =
+      up.usable_credits @ up.usable_subscriptions @ up.usable_api_ready
+    in
+    let usable_n = List.length usable in
+    let unusable_n = List.length up.unusable in
+    let credit_totals =
+      Runtime_store.summarize_credit_balances_of_partition ?now_unix up
+    in
+    let inner =
+      Rect.make ~x:(rect.x + 1) ~y:rect.y
+        ~w:(Int.max 0 (rect.w - 2))
+        ~h:rect.h
+    in
+    if Rect.is_empty inner then ()
+    else begin
+      let totals_suffix =
+        if credit_totals = [] then ""
+        else " " ^ sep_dot_space ^ String.concat " + " credit_totals
+      in
+      let left_hdr =
+        Printf.sprintf "%s %s %s%s"
+          (Glyph.to_utf8 Glyph.Live_healthy)
+          (Say.resolve lang
+             (Say.make ~ko:"사용 가능 런타임" ~en:"Available Runtimes"))
+          (int_s usable_n) totals_suffix
+      in
+      let right_hdr =
+        if unusable_n > 0 then
+          Say.resolve lang
+            (Say.make
+               ~ko:(Printf.sprintf "사용 불가 %d 숨김 · [5] 전체" unusable_n)
+               ~en:(Printf.sprintf "%d unusable hidden · [5] Quotas" unusable_n))
+        else
+          Say.resolve lang
+            (Say.make ~ko:"[5] 런타임 전체" ~en:"[5] All Quotas")
+      in
+      let hdr_clip = Rect.make ~x:inner.x ~y:inner.y ~w:inner.w ~h:1 in
+      put_left_right grid ~clip:hdr_clip ~y:inner.y ~left_text:left_hdr
+        ~left_style:(if usable_n > 0 then ok_st else whisper_st)
+        ~right_text:right_hdr ~right_style:whisper_st;
+      let row_y = inner.y + 1 in
+      let row_clip = Rect.make ~x:inner.x ~y:row_y ~w:inner.w ~h:1 in
+      if usable = [] then
+        let empty_msg =
+          Say.resolve lang
+            (Say.make
+               ~ko:
+                 (Printf.sprintf
+                    "현재 사용 가능한 런타임 없음 · [5]에서 사용 불가 %d개 확인"
+                    unusable_n)
+               ~en:
+                 (Printf.sprintf
+                    "No usable runtimes right now · press [5] to inspect %d unusable"
+                    unusable_n))
+        in
+        ignore
+          (Cell_grid.put_text ~clip:row_clip grid ~x:inner.x ~y:row_y
+             ~style:whisper_st
+             (Grapheme.truncate_to_width ~max_width:inner.w empty_msg))
+      else
+        let right_limit = Rect.right inner in
+        let rec draw_items cx remaining_items =
+          match remaining_items with
+          | [] -> ()
+          | acct :: rest ->
+              let alias =
+                Grapheme.truncate_to_width ~max_width:18
+                  (Runtime_store.account_display_name ~lang rt acct)
+              in
+              let metric_s, tone =
+                pulse_runtime_metric ~lang ~now_unix ~rt acct
+              in
+              let sep_w = if cx = inner.x then 0 else 3 in
+              let item_w =
+                Grapheme.display_width alias + 1
+                + Grapheme.display_width metric_s
+              in
+              let overflow_reserve = if rest = [] then 0 else 6 in
+              if cx + sep_w + item_w + overflow_reserve <= right_limit then begin
+                let x0 =
+                  if cx = inner.x then cx
+                  else
+                    cx
+                    + Cell_grid.put_text ~clip:row_clip grid ~x:cx ~y:row_y
+                        ~style:struct_st (" " ^ sep_dot_space)
+                in
+                let a1 =
+                  Cell_grid.put_text ~clip:row_clip grid ~x:x0 ~y:row_y
+                    ~style:pri_st (alias ^ " ")
+                in
+                let m_st = Typography.status ~bg ~bold:true theme tone in
+                let a2 =
+                  Cell_grid.put_text ~clip:row_clip grid ~x:(x0 + a1) ~y:row_y
+                    ~style:m_st metric_s
+                in
+                draw_items (x0 + a1 + a2) rest
+              end
+              else if cx > inner.x then
+                let more_s = Printf.sprintf " +%d" (List.length remaining_items) in
+                ignore
+                  (Cell_grid.put_text ~clip:row_clip grid ~x:cx ~y:row_y
+                     ~style:whisper_st more_s)
+              else
+                let fit =
+                  Grapheme.truncate_to_width ~max_width:inner.w
+                    (alias ^ " " ^ metric_s)
+                in
+                ignore
+                  (Cell_grid.put_text ~clip:row_clip grid ~x:inner.x ~y:row_y
+                     ~style:pri_st fit)
+        in
+        draw_items inner.x usable
+    end
+
 (* ---------- Adaptive Layout Orchestration (Wide / Standard / Compact) ---------- *)
 
 let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
@@ -2786,11 +3102,32 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
     in
     let hero_r, below_hero = Rect.split_v work_r ~top_h:hero_h in
     render_kpi_hero_band grid ~rect:hero_r ~theme ~model ~groups ~hero ~sc ~bp;
-    let main_r =
-      if gap_y > 0 && below_hero.h > gap_y + 4 then
-        Rect.make ~x:below_hero.x ~y:(below_hero.y + gap_y) ~w:below_hero.w
-          ~h:(below_hero.h - gap_y)
+    let show_rt_strip =
+      has_pulse_runtime_strip model
+      &&
+      match bp with
+      | Layout.Wide | Layout.Standard -> below_hero.h >= 24 && below_hero.w >= 80
+      | Layout.Compact | Layout.Micro -> false
+    in
+    let after_strip =
+      if show_rt_strip then begin
+        let top_gap = if gap_y > 0 then 1 else 0 in
+        let strip_r =
+          Rect.make ~x:below_hero.x ~y:(below_hero.y + top_gap) ~w:below_hero.w
+            ~h:2
+        in
+        render_runtime_usage_strip grid ~rect:strip_r ~theme ~model;
+        let used = top_gap + 2 in
+        Rect.make ~x:below_hero.x ~y:(below_hero.y + used) ~w:below_hero.w
+          ~h:(Int.max 0 (below_hero.h - used))
+      end
       else below_hero
+    in
+    let main_r =
+      if gap_y > 0 && after_strip.h > gap_y + 4 then
+        Rect.make ~x:after_strip.x ~y:(after_strip.y + gap_y) ~w:after_strip.w
+          ~h:(after_strip.h - gap_y)
+      else after_strip
     in
     if not (Rect.is_empty main_r) then
       match bp with

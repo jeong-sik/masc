@@ -12,11 +12,17 @@ val is_known_keeper : base_path:string -> Keeper_id.Keeper_name.t -> bool
 
 type store_unavailable =
   | Fs_read of Fs_compat.owned_regular_file_read_error
+  | Journal_admission of
+      { role : Fs_compat.owned_private_jsonl_role
+      ; error : Fs_compat.owned_regular_file_read_error
+      }
   | Journal_tx of Fs_compat.private_jsonl_transaction_error
   | Attachment_read of Attachment_store.get_error
   | Store_io of string
 
 val store_unavailable_to_string : store_unavailable -> string
+(** Operator-facing message. Journal admission errors keep their path and
+    ownership details in the typed cause. *)
 
 type open_error =
   | Open_invalid of string

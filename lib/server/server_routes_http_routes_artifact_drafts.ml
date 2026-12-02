@@ -77,8 +77,8 @@ let resolve_is_keeper ?is_keeper config =
 let parse_json_with_workspace ~config ~body =
   let* json =
     Json_decode_fields.Typed.parse_json_string body
-    |> Result.map_error (fun err ->
-      refusal_response (Server_refusal.of_decode_error err))
+    |> Result.map_error (fun _syntax ->
+      refusal Server_refusal.Code.Invalid_json "invalid JSON body")
   in
   match Workspace.validate_expected_workspace ~config json with
   | Ok cleaned -> Ok cleaned

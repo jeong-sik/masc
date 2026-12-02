@@ -937,7 +937,8 @@ let test_typed_store_unavailable_causes () =
           expected (Store.store_unavailable_to_string cause);
         Alcotest.(check string) "read_error_message matches inner Fs_read"
           expected (Store.read_error_message err)
-      | Store.Journal_tx _ | Store.Attachment_read _ | Store.Store_io _ ->
+      | Store.Journal_admission _ | Store.Journal_tx _ | Store.Attachment_read _
+      | Store.Store_io _ ->
         Alcotest.fail
           ("expected Fs_read inner cause, got: " ^ Store.read_error_message err))
    | Ok _ -> Alcotest.fail "expected Read_unavailable (Fs_read _), got Ok"
@@ -952,7 +953,8 @@ let test_typed_store_unavailable_causes () =
    | Error (Store.Open_unavailable cause) ->
      (match cause with
       | Store.Fs_read _ -> ()
-      | Store.Journal_tx _ | Store.Attachment_read _ | Store.Store_io _ ->
+      | Store.Journal_admission _ | Store.Journal_tx _ | Store.Attachment_read _
+      | Store.Store_io _ ->
         Alcotest.fail
           ("expected Fs_read inner cause, got: "
            ^ Store.store_unavailable_to_string cause))
@@ -973,7 +975,8 @@ let test_typed_store_unavailable_causes () =
   | Store.Publish_unavailable cause ->
     (match cause with
      | Store.Fs_read _ -> ()
-     | Store.Journal_tx _ | Store.Attachment_read _ | Store.Store_io _ ->
+     | Store.Journal_admission _ | Store.Journal_tx _ | Store.Attachment_read _
+     | Store.Store_io _ ->
        Alcotest.fail
          ("expected Fs_read inner cause, got: "
           ^ Store.store_unavailable_to_string cause))

@@ -38,12 +38,19 @@ let is_known_keeper ~base_path name =
 
 type store_unavailable =
   | Fs_read of Fs_compat.owned_regular_file_read_error
+  | Journal_admission of
+      { role : Fs_compat.owned_private_jsonl_role
+      ; error : Fs_compat.owned_regular_file_read_error
+      }
   | Journal_tx of Fs_compat.private_jsonl_transaction_error
   | Attachment_read of Attachment_store.get_error
   | Store_io of string
 
+let journal_admission_message = "shared draft path is not an owned regular file"
+
 let store_unavailable_to_string = function
   | Fs_read err -> Fs_compat.owned_regular_file_read_error_to_string err
+  | Journal_admission _ -> journal_admission_message
   | Journal_tx err -> Fs_compat.private_jsonl_transaction_error_to_string err
   | Attachment_read err -> Attachment_store.get_error_to_string err
   | Store_io msg -> msg
@@ -342,10 +349,10 @@ let load_history ~base_path artifact_id =
       file
       ~after:None
     |> Result.map_error (function
-      | Fs_compat.Owned_admission_failed { role = _; error } ->
-        Fs_read error
+      | Fs_compat.Owned_admission_failed { role; error } ->
+        Journal_admission { role; error }
       | Owned_private_permissions_required _ ->
-        Store_io "shared draft path is not an owned regular file"
+        Store_io journal_admission_message
       | Owned_transaction_failed err ->
         Journal_tx err)
   in

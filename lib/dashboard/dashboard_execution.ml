@@ -304,7 +304,7 @@ let enrich_keeper_with_diagnostic ~(config : Workspace.config) (keeper_json : Yo
                        Failing both publish [true]. *)
                     Keeper_status_runtime.keeper_diagnostic_json
                       ~meta
-                      ~phase:(Keeper_status_bridge.runtime_phase config meta)
+                      ~lifecycle:(Keeper_status_bridge.runtime_lifecycle_reading config meta)
                       ~history_items:[]
                       ~now_ts
                 in

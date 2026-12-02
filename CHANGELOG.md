@@ -1,5 +1,43 @@
 ## [Unreleased]
 
+## [0.83.25] - 2026-12-02
+
+### Added
+
+- Watch live DOS and MSX machine output from the Dashboard and TUI. Both viewers follow published frames without taking the controls and close their stream when you leave (#56409).
+- Dashboard now displays honest per-turn prompt cache hit ratios (`per_request` and `turn_total`, omitting `conversation_cumulative`/`unavailable`) in Keeper Chat turn headers (deep-linking into Debug Context), Prompt Time Machine turn chips, and Debug Companion Turn Gantt plus a 60-Turn Cache Hit % trend chart (#56421).
+- Add and edit runtime declarations through Runtime → Config in the Dashboard or Ctrl+E in the TUI, with server validation and revision-checked saves (#56440).
+- Generate Swift writers and Kotlin tagged-sum serializers for Keeper chat wire types, with support for explicit nullable ATD fields (#56449).
+
+### Changed
+
+- `/health` `dashboard_surface` carries `binary_source_identity` on every status and `dashboard_source_identity` when the bundle declares one. It no longer carries `dashboard_source_commit` or `binary_source_commit` (#56385).
+- Externalize `agent_core` vendor error classification tables into `packages/agent_core/vendor_errors.toml` and isolate raw provider wire classification behind `Provider_wire_boundary` (#56399).
+- Persist typed `diagnostic_kind` in `Log.Ring` JSON encoding, unify sensitive key and CLI redaction patterns in `Secret_patterns`, quarantine sandbox stderr classification behind `Keeper_sandbox_stderr_classifier`, and introduce closed `Exec_shim.Error` (#56400).
+- Add typed `Json_decode_fields.decode_error` / `Typed` helpers, extend `Masc_error.System_error` with `StructuredValidation` and `StorageUnavailable`, and preserve typed domain error causes across `Workspace_task_create`, `Browser_goal_space`, and `Candle_status` (#56401).
+- Introduce a closed `Server_refusal.Code` registry and structured HTTP refusal helpers, migrating 22 `lib/server/` route modules onto typed refusal codes while preserving wire status codes and JSON payloads (#56402).
+- Dashboard Memory Graph, Pele/Mermaid pane, and `UPlotChart` time-series charts now support rAF-batched trackpad wheel-swipe panning, cursor-anchored pinch-zoom, and inline Memory graph search and category filtering without hijacking vertical page scroll (#56419).
+- Keeper Chat queue strip now uses a collapsible single-line summary bar (auto-collapsed at 4+ queued items), non-crushing single-line rows with rank, live wait age, and inline `⋯` prompt/metadata disclosure, and shortens raw `kmsg-<hex>` IDs in the waiting strip preview (#56420).
+
+### Removed
+
+- A local install no longer keeps a copy of the Dashboard it replaces under `<prefix>/assets`. Directories named `dashboard-backup-*` that earlier installs left behind are not read and are not removed (#56384).
+- The server no longer looks for the Dashboard bundle in its working directory. A bundle is read from `MASC_ASSETS_DIR`, the checkout's `assets/`, or beside the binary (#56385).
+
+### Fixed
+
+- Dashboard Pele and Mermaid SVG previews now merge theme custom properties into an existing root `<svg style="...">` attribute instead of duplicating `style`, restoring rendering across Chat, Markdown, and Memory views (#56419).
+- Runtime reachability probes honor a provider's declared healthcheck path, including the OpenAI model-list endpoint (#56438).
+- Keeper Skill publication shows the supported authored-source inputs in its tool description and schema (#56447).
+- Keeper Skill validation shows the supported artifact input, and the authoring guide explains how to validate and publish the same source (#56447).
+- The Dashboard connection popover shows the server and bundle source identities and warns when the server reports a mismatch (#56448).
+- Fetch the Discord server list when binding a server and reuse a fresh list when reopening the picker (#56454).
+- OpenAI Responses now includes the required filename when sending an inline PDF attachment. (#56461)
+- Open a Keeper from a dedicated list on small screens and keep keyboard focus when returning to the list (#56464).
+- Keep task status choices and workspace targets reachable on short screens, and show Wiki documents above the fold with secondary filters collapsed (#56469).
+- Restore server compilation for Machine screen streaming and add-on observations while keeping their existing HTTP error codes and statuses (#56471).
+- Open the matching Keeper Ask in the Inbox and hide its duplicate banner while the answer is visible (#56475).
+
 ## [0.83.24] - 2026-12-02
 This release also includes the [v0.83.23 changes](https://github.com/jeong-sik/masc/blob/v0.83.23/CHANGELOG.md#08323---2026-12-02). That version was tagged without a GitHub Release. Its changes include inline workspace images in the TUI and on-demand Keeper runtime diagnostics in the Dashboard. The counts below cover the additional v0.83.24 entries.
 

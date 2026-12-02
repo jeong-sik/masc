@@ -1,0 +1,456 @@
+{
+  "history_pages": {
+    "terminal": {
+      "schema": "masc.keeper_chat_history.page.v2",
+      "messages": [
+        {
+          "id": "history-user",
+          "role": "user",
+          "content": "차트를 보여 줘",
+          "ts": 1795821563.25,
+          "surface": { "kind": "gate", "label": "copilot", "address": {} },
+          "conversation_id": "conversation-1",
+          "external_message_id": "message-1",
+          "workspace_id": "workspace-1",
+          "speaker_id": "speaker-1",
+          "speaker_name": "민지",
+          "speaker_authority": "external",
+          "delivery_key": {
+            "kind": "operation",
+            "operation_id": "request-1"
+          },
+          "transcript_slot": { "kind": "accepted_user" }
+        },
+        {
+          "id": "history-assistant",
+          "role": "assistant",
+          "content": "Here is the chart: /api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+          "ts": 1795821564.25,
+          "attachments": [
+            {
+              "id": "att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+              "attachment_id": "att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+              "sha256": "d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+              "url": "/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+              "mime_type": "image/png",
+              "kind": "image",
+              "bytes": 71,
+              "width": 2,
+              "height": 2,
+              "filename": "chart.png",
+              "origin": "user_upload",
+              "created_at_unix": 1795821563.25,
+              "retention": "durable",
+              "type": "image",
+              "name": "chart.png",
+              "size": 71,
+              "data": "/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3"
+            }
+          ],
+          "blocks": [ { "t": "p", "html": "Here is the chart." } ],
+          "turn_ref": "trace-wire-fixture#1"
+        }
+      ],
+      "has_more": false,
+      "next_cursor": null
+    },
+    "with_more": {
+      "schema": "masc.keeper_chat_history.page.v2",
+      "messages": [
+        {
+          "id": "history-failure",
+          "role": "request_failure",
+          "content": "The request did not start.",
+          "ts": 1795821565.25,
+          "failure_kind": "not_started"
+        }
+      ],
+      "has_more": true,
+      "next_cursor": "opaque-cursor"
+    },
+    "complete": {
+      "schema": "masc.keeper_chat_history.page.v2",
+      "messages": [
+        {
+          "id": "history-user",
+          "role": "user",
+          "content": "차트를 보여 줘",
+          "ts": 1795821563.25,
+          "surface": { "kind": "gate", "label": "copilot", "address": {} },
+          "conversation_id": "conversation-1",
+          "external_message_id": "message-1",
+          "workspace_id": "workspace-1",
+          "speaker_id": "speaker-1",
+          "speaker_name": "민지",
+          "speaker_authority": "external",
+          "delivery_key": {
+            "kind": "operation",
+            "operation_id": "request-1"
+          },
+          "transcript_slot": { "kind": "accepted_user" }
+        },
+        {
+          "id": "history-assistant",
+          "role": "assistant",
+          "content": "Here is the chart: /api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+          "ts": 1795821564.25,
+          "attachments": [
+            {
+              "id": "att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+              "attachment_id": "att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+              "sha256": "d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+              "url": "/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+              "mime_type": "image/png",
+              "kind": "image",
+              "bytes": 71,
+              "width": 2,
+              "height": 2,
+              "filename": "chart.png",
+              "origin": "user_upload",
+              "created_at_unix": 1795821563.25,
+              "retention": "durable",
+              "type": "image",
+              "name": "chart.png",
+              "size": 71,
+              "data": "/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3"
+            }
+          ],
+          "blocks": [ { "t": "p", "html": "Here is the chart." } ],
+          "turn_ref": "trace-wire-fixture#1"
+        },
+        {
+          "id": "history-failure",
+          "role": "request_failure",
+          "content": "The request did not start.",
+          "ts": 1795821565.25,
+          "failure_kind": "not_started"
+        }
+      ],
+      "has_more": false,
+      "next_cursor": null
+    }
+  },
+  "attachment_meta": {
+    "image": {
+      "id": "att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+      "attachment_id": "att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+      "sha256": "d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+      "url": "/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+      "mime_type": "image/png",
+      "kind": "image",
+      "bytes": 71,
+      "width": 2,
+      "height": 2,
+      "filename": "chart.png",
+      "origin": "user_upload",
+      "created_at_unix": 1795821563.25,
+      "retention": "durable"
+    },
+    "audio": {
+      "id": "att_8fc6d52cdfacb34d3d9cbfc4da69e34a4e22447e8defa2a54c473c5009febd1d",
+      "attachment_id": "att_8fc6d52cdfacb34d3d9cbfc4da69e34a4e22447e8defa2a54c473c5009febd1d",
+      "sha256": "8fc6d52cdfacb34d3d9cbfc4da69e34a4e22447e8defa2a54c473c5009febd1d",
+      "url": "/api/v1/attachments/att_8fc6d52cdfacb34d3d9cbfc4da69e34a4e22447e8defa2a54c473c5009febd1d",
+      "mime_type": "audio/wav",
+      "kind": "audio",
+      "bytes": 20,
+      "width": null,
+      "height": null,
+      "filename": null,
+      "origin": "user_upload",
+      "created_at_unix": 1795821563.25,
+      "retention": "durable"
+    }
+  },
+  "keeper_roster_rows": {
+    "serving": {
+      "name": "wire-fixture",
+      "status": "offline",
+      "phase": "offline",
+      "health": "offline",
+      "paused": false,
+      "runtime_path_rest": {
+        "status": "serving",
+        "runtime_id": "wire_fixture_provider.wire_fixture_model"
+      }
+    },
+    "resting": {
+      "name": "wire-fixture",
+      "status": "offline",
+      "phase": "offline",
+      "health": "offline",
+      "paused": false,
+      "runtime_path_rest": {
+        "status": "resting",
+        "runtime_id": "wire_fixture_provider.wire_fixture_model",
+        "release_at": 4102444800.0,
+        "release_basis": "stated_by_provider"
+      }
+    }
+  },
+  "keeper_attachment": {
+    "stored": {
+      "id": "att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+      "attachment_id": "att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+      "sha256": "d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+      "url": "/api/v1/attachments/att_d70102d681737e33d9da908f52a5d06c689ab61511e021bdfb4e2803526635e3",
+      "mime_type": "image/png",
+      "kind": "image",
+      "bytes": 71,
+      "width": 2,
+      "height": 2,
+      "filename": "chart.png",
+      "origin": "user_upload",
+      "created_at_unix": 1795821563.25,
+      "retention": "durable",
+      "role": "tool",
+      "tool_call_id": "tool-call-1",
+      "caption": "Chart"
+    },
+    "fallback": {
+      "attachment_id": "att_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "id": "att_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "url": "/api/v1/attachments/att_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "mime_type": "image/png",
+      "kind": "image",
+      "bytes": 0,
+      "width": null,
+      "height": null,
+      "filename": null,
+      "origin": "model_generated",
+      "retention": "durable",
+      "role": "assistant",
+      "tool_call_id": null,
+      "block_index": 2,
+      "response": { "content_generation": 1, "stream_scope": 3 }
+    }
+  },
+  "keeper_turn_failed": {
+    "error": { "message": "The Keeper turn failed.", "code": "event_error" }
+  },
+  "chat_stream_requests": [
+    {
+      "case": "queue only, trims names and instructions but preserves message",
+      "body": "{\"request_id\":\"request-1\",\"name\":\" wire-fixture \",\"message\":\"  첫 줄\\n둘째 줄  \",\"turn_instructions\":\"  Be brief. \"}",
+      "outcome": {
+        "accepted": {
+          "request_id": "request-1",
+          "name": "wire-fixture",
+          "message": "  첫 줄\n둘째 줄  ",
+          "admission_intent": null,
+          "since_seq": null,
+          "user_blocks": [],
+          "attachments": [],
+          "turn_instructions": "Be brief."
+        }
+      }
+    },
+    {
+      "case": "interactive without target and replay from zero",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"admission_intent\":{\"kind\":\"interactive\",\"control_token\":\"control-1\",\"interrupt_token\":null,\"operation_id\":null},\"since_seq\":0}",
+      "outcome": {
+        "accepted": {
+          "request_id": "request-1",
+          "name": "wire-fixture",
+          "message": "Send a chart",
+          "admission_intent": {
+            "control_token": "control-1",
+            "interrupt_token": null,
+            "operation_id": null
+          },
+          "since_seq": 0,
+          "user_blocks": [],
+          "attachments": []
+        }
+      }
+    },
+    {
+      "case": "interactive with exact turn",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"admission_intent\":{\"kind\":\"interactive\",\"control_token\":\"control-1\",\"interrupt_token\":\"bcc58eb7-af66-495d-84b1-bc619e27768b\",\"operation_id\":null},\"since_seq\":7}",
+      "outcome": {
+        "accepted": {
+          "request_id": "request-1",
+          "name": "wire-fixture",
+          "message": "Send a chart",
+          "admission_intent": {
+            "control_token": "control-1",
+            "interrupt_token": "bcc58eb7-af66-495d-84b1-bc619e27768b",
+            "operation_id": null
+          },
+          "since_seq": 7,
+          "user_blocks": [],
+          "attachments": []
+        }
+      }
+    },
+    {
+      "case": "interactive with exact operation and connector context",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"admission_intent\":{\"kind\":\"interactive\",\"control_token\":\"control-1\",\"interrupt_token\":null,\"operation_id\":\"operation-1\"},\"channel\":\" copilot \",\"channel_user_id\":\" speaker-1 \",\"channel_user_name\":\" 민지 \",\"channel_workspace_id\":\" workspace-1 \",\"surface_context\":{\"title\":\"Calendar\",\"selection\":\"December\"}}",
+      "outcome": {
+        "accepted": {
+          "request_id": "request-1",
+          "name": "wire-fixture",
+          "message": "Send a chart",
+          "admission_intent": {
+            "control_token": "control-1",
+            "interrupt_token": null,
+            "operation_id": "operation-1"
+          },
+          "since_seq": null,
+          "user_blocks": [],
+          "attachments": [],
+          "surface_context": { "title": "Calendar", "selection": "December" },
+          "channel": "copilot",
+          "channel_user_id": "speaker-1",
+          "channel_user_name": "민지",
+          "channel_workspace_id": "workspace-1"
+        }
+      }
+    },
+    {
+      "case": "attachment-only prompt",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"\",\"attachments\":[{\"id\":\"att-inline\",\"type\":\"image\",\"name\":\"screen.png\",\"size\":6,\"mime_type\":\"image/png\",\"data\":\"data:image/png;base64,YWJjMTIz\"}],\"user_blocks\":[{\"type\":\"image\",\"attachment_id\":\"att-inline\",\"name\":\"screen.png\",\"mime_type\":\"image/png\",\"size\":6}]}",
+      "outcome": {
+        "accepted": {
+          "request_id": "request-1",
+          "name": "wire-fixture",
+          "message": "[image attached: screen.png]",
+          "admission_intent": null,
+          "since_seq": null,
+          "user_blocks": [
+            {
+              "mime_type": "image/png",
+              "name": "screen.png",
+              "attachment_id": "att-inline",
+              "type": "image",
+              "size": 6
+            }
+          ],
+          "attachments": [
+            {
+              "id": "att-inline",
+              "type": "image",
+              "name": "screen.png",
+              "size": 6,
+              "mime_type": "image/png",
+              "data": "data:image/png;base64,YWJjMTIz"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case": "legacy null aliases",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"surface_context\":null,\"attachments\":null,\"user_blocks\":null}",
+      "outcome": {
+        "accepted": {
+          "request_id": "request-1",
+          "name": "wire-fixture",
+          "message": "Send a chart",
+          "admission_intent": null,
+          "since_seq": null,
+          "user_blocks": [],
+          "attachments": []
+        }
+      }
+    },
+    {
+      "case": "explicit empty lists",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"attachments\":[],\"user_blocks\":[]}",
+      "outcome": {
+        "accepted": {
+          "request_id": "request-1",
+          "name": "wire-fixture",
+          "message": "Send a chart",
+          "admission_intent": null,
+          "since_seq": null,
+          "user_blocks": [],
+          "attachments": []
+        }
+      }
+    },
+    {
+      "case": "missing admission interrupt_token",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"admission_intent\":{\"kind\":\"interactive\",\"control_token\":\"control-1\",\"operation_id\":null}}",
+      "outcome": {
+        "error": "admission_intent requires exactly kind, control_token, interrupt_token, operation_id"
+      }
+    },
+    {
+      "case": "missing admission operation_id",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"admission_intent\":{\"kind\":\"interactive\",\"control_token\":\"control-1\",\"interrupt_token\":null}}",
+      "outcome": {
+        "error": "admission_intent requires exactly kind, control_token, interrupt_token, operation_id"
+      }
+    },
+    {
+      "case": "two interrupt targets",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"admission_intent\":{\"kind\":\"interactive\",\"control_token\":\"control-1\",\"interrupt_token\":\"bcc58eb7-af66-495d-84b1-bc619e27768b\",\"operation_id\":\"operation-1\"}}",
+      "outcome": {
+        "error": "interactive admission must name at most one exact interrupt target"
+      }
+    },
+    {
+      "case": "unrecognized admission kind",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"admission_intent\":{\"kind\":\"unknown\",\"control_token\":\"control-1\",\"interrupt_token\":null,\"operation_id\":null}}",
+      "outcome": {
+        "error": "invalid interactive admission kind or control_token"
+      }
+    },
+    {
+      "case": "null admission",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"admission_intent\":null}",
+      "outcome": { "error": "admission_intent must be an object" }
+    },
+    {
+      "case": "null resume position",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"since_seq\":null}",
+      "outcome": {
+        "error": "since_seq must be an integer >= 0, the seq of the last frame already received; omit it for the whole turn"
+      }
+    },
+    {
+      "case": "negative resume position",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"since_seq\":-1}",
+      "outcome": {
+        "error": "since_seq must be an integer >= 0, the seq of the last frame already received; omit it for the whole turn"
+      }
+    },
+    {
+      "case": "duplicate top-level field",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"name\":\"other\",\"message\":\"Send a chart\"}",
+      "outcome": { "error": "request body must contain unique fields" }
+    },
+    {
+      "case": "unknown top-level field",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"unexpected\":true}",
+      "outcome": {
+        "error": "request body field unexpected is undeclared; accepted fields: request_id, name, message, user_blocks, turn_instructions, surface_context, channel, channel_user_id, channel_user_name, channel_workspace_id, attachments, since_seq, admission_intent"
+      }
+    },
+    {
+      "case": "partial connector context",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":\"Send a chart\",\"channel\":\"copilot\"}",
+      "outcome": {
+        "error": "channel and channel_workspace_id are required when connector context is supplied"
+      }
+    },
+    {
+      "case": "missing request_id",
+      "body": "{\"name\":\"wire-fixture\",\"message\":\"Send a chart\"}",
+      "outcome": { "error": "request_id is required" }
+    },
+    {
+      "case": "null optional message",
+      "body": "{\"request_id\":\"request-1\",\"name\":\"wire-fixture\",\"message\":null}",
+      "outcome": { "error": "message must be a string" }
+    },
+    {
+      "case": "malformed JSON",
+      "body": "{\"request_id\":",
+      "outcome": {
+        "error": "invalid json: Line 1, bytes 13-14:\nUnexpected end of input"
+      }
+    }
+  ]
+}

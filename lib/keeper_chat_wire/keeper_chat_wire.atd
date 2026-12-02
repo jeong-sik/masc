@@ -1,9 +1,8 @@
 (* The Keeper chat wire that native clients read (RFC-native-keeper-chat-clients).
 
-   This file covers the AG-UI frames that POST /api/v1/keepers/chat/stream
-   and GET /ag-ui/events send. Each frame kind carries only the fields that
-   kind has on the wire, so a TEXT_MESSAGE_CONTENT without delta cannot be
-   decoded or built.
+   The AG-UI frame kinds describe what POST /api/v1/keepers/chat/stream
+   and GET /ag-ui/events send. The records below the frame sum describe
+   the request and the chat history, attachment and roster responses.
 
    JSON shape: a frame is one flat object whose "type" names the kind
    (Atdgen_runtime.Json_adapter.Type_field). Field names are the wire names.
@@ -323,8 +322,8 @@ type custom_name = [
   | Masc_event <json name="masc.MASC_EVENT">
 ] <ocaml repr="classic"> <native open>
 
-(* The value's shape depends on the name; typed values come with the
-   screens that read them. *)
+(* The value's shape depends on the name. Keeper chat clients read the
+   attachment and turn failure values using the records below. *)
 type custom = {
   inherit frame_base;
   name : custom_name;
@@ -360,3 +359,123 @@ type frame = [
   | Messages_snapshot <json name="MESSAGES_SNAPSHOT"> of messages_snapshot
   | Custom <json name="CUSTOM"> of custom
 ] <ocaml repr="classic"> <json adapter.ocaml="Atdgen_runtime.Json_adapter.Type_field"> <native open>
+
+(* The history page omits stream_contract. Nested projections keep their own
+   codecs, including the historical forms of attachments and blocks. *)
+type keeper_chat_history_row = {
+  id : string;
+  role : string;
+  content : string;
+  ts : float;
+  ?tool_call_id : string option;
+  ?execution_id : string option;
+  ?tool_call_name : string option;
+  ?surface : json option;
+  ?conversation_id : string option;
+  ?external_message_id : string option;
+  ?workspace_id : string option;
+  ?speaker_id : string option;
+  ?speaker_name : string option;
+  ?speaker_authority : string option;
+  ?attachments : json list option;
+  ?audio : json option;
+  ?blocks : json list option;
+  ?turn_ref : string option;
+  ?failure_kind : string option;
+  ?approval_lifecycle : json option;
+  ?delivery_key : json option;
+  ?transcript_slot : json option;
+}
+
+(* schema is "masc.keeper_chat_history.page.v2". A terminal page writes
+   next_cursor explicitly as null. A continuation is opaque to clients. *)
+type keeper_chat_history_page = {
+  schema : string;
+  messages : keeper_chat_history_row list;
+  has_more : bool;
+  next_cursor : string nullable;
+}
+
+(* When present, kind is "interactive". The two target keys are required
+   even when null. The request parser allows at most one non-null target. *)
+type keeper_chat_admission_intent = {
+  kind : string;
+  control_token : string;
+  interrupt_token : string nullable;
+  operation_id : string nullable;
+}
+
+(* Writers omit absent optional fields. The request parser also accepts null
+   for surface_context, attachments and user_blocks, and checks field
+   uniqueness, nested input shape, connector context and replay positions. *)
+type keeper_chat_stream_request = {
+  request_id : string;
+  name : string;
+  ?message : string option;
+  ?user_blocks : json list option;
+  ?turn_instructions : string option;
+  ?surface_context : json option;
+  ?channel : string option;
+  ?channel_user_id : string option;
+  ?channel_user_name : string option;
+  ?channel_workspace_id : string option;
+  ?attachments : json list option;
+  ?since_seq : int option;
+  ?admission_intent : keeper_chat_admission_intent option;
+}
+
+type attachment_fields = {
+  id : string;
+  attachment_id : string;
+  url : string;
+  mime_type : string;
+  kind : string;
+  bytes : int;
+  width : int nullable;
+  height : int nullable;
+  filename : string nullable;
+  origin : string;
+  retention : string;
+}
+
+type attachment_meta = {
+  inherit attachment_fields;
+  sha256 : string;
+  created_at_unix : float;
+}
+
+(* The journal projection can refer to an attachment whose stored metadata is
+   unavailable. That value omits sha256 and created_at_unix. *)
+type keeper_attachment = {
+  inherit attachment_fields;
+  ?sha256 : string option;
+  ?created_at_unix : float option;
+  role : string;
+  tool_call_id : string nullable;
+  ?block_index : int option;
+  ?response : response_identity option;
+  ?caption : string option;
+}
+
+type keeper_turn_failed = {
+  message : string;
+  code : string;
+}
+
+(* Serving paths write only status and runtime_id. Resting paths also
+   write a release time and its basis. *)
+type keeper_roster_path_rest = {
+  status : string;
+  runtime_id : string;
+  ?release_at : float option;
+  ?release_basis : string option;
+}
+
+type keeper_roster_row = {
+  name : string;
+  status : string;
+  phase : string;
+  health : string;
+  paused : bool;
+  runtime_path_rest : keeper_roster_path_rest;
+}

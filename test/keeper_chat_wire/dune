@@ -71,3 +71,19 @@
  (name emit_agui_responses)
  (modules emit_agui_responses)
  (libraries agui_response_cases))
+
+(test
+ (name test_keeper_chat_api_wire)
+ (modules keeper_chat_api_cases test_keeper_chat_api_wire)
+ (deps %{workspace_root}/apps/fixtures/keeper_chat/api_wire.json)
+ (libraries
+  agui_frame_cases
+  alcotest
+  atdgen-runtime
+  custom_name_cases
+  eio_main
+  keeper_chat_wire
+  masc_test_deps
+  masc.server
+  unix
+  yojson))

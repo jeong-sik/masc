@@ -1024,18 +1024,15 @@ let personal_memory_retraction ~timeout_sec t ~path ~body request =
   | exception (Io_domain.Closed as ex) -> raise ex
   | exception ex -> unanswered (Health.Other_io (Printexc.to_string ex))
 
+let http_credential_rejected = function
+  | Msg.Http_error { status; _ } -> status = 401 || status = 403
+  | Msg.Transport _ | Msg.Decode_error _ | Msg.Workspace_mismatch _ -> false
+
 let fetch_health_with_anon_fallback ~fetch (ep : Http_client.endpoint) =
   match fetch ep with
-  | Error (Msg.Http_error { status = (401 | 403); _ })
-    when Http_client.has_credential ep ->
+  | Error err when Http_client.has_credential ep && http_credential_rejected err ->
       fetch (Http_client.with_credential ep Http_client.No_credential)
-  | ( Ok _
-    | Error
-        ( Msg.Http_error _
-        | Msg.Transport _
-        | Msg.Decode_error _
-        | Msg.Workspace_mismatch _ ) ) as result ->
-      result
+  | (Ok _ | Error _) as result -> result
 
 let post_and_decode ~timeout_sec t ~path ~body ~decode =
   let ep = Atomic.get t.endpoint in
@@ -1460,16 +1457,11 @@ let rec execute_get t ~epoch req =
               fetch_health_with_anon_fallback ep ~fetch:(fun probe_ep ->
                   let r = fetch_health probe_ep in
                   (match r with
-                  | Error (Msg.Http_error { status = (401 | 403); _ })
-                    when Http_client.has_credential probe_ep ->
+                  | Error err
+                    when Http_client.has_credential probe_ep
+                         && http_credential_rejected err ->
                       auth_rejected := true
-                  | Ok _
-                  | Error
-                      ( Msg.Http_error _
-                      | Msg.Transport _
-                      | Msg.Decode_error _
-                      | Msg.Workspace_mismatch _ ) ->
-                      ());
+                  | Ok _ | Error _ -> ());
                   r)
             in
             let host_credential, result =
@@ -1482,7 +1474,7 @@ let rec execute_get t ~epoch req =
                         (* Only an authenticated host probe provides the
                            workspace guard for subsequent requests. *)
                         (match fetch_health (Http_client.with_credential ep credential) with
-                        | Error (Msg.Http_error { status = (401 | 403); _ }) -> initial
+                        | Error err when http_credential_rejected err -> initial
                         | (Ok _ | Error _) as response -> response)
                     | Wire_common.Full_health _, _
                     | Wire_common.Public_health,
@@ -1529,9 +1521,7 @@ let rec execute_get t ~epoch req =
               fetch_and_decode_get_with_endpoint ~timeout_sec t (account_endpoint t)
                 ~path ~decode:Wire_common.decode_auth_whoami
             in
-            let initial =
-              whoami ()
-            in
+            let initial = whoami () in
             let final_result =
               match initial with
               | Error (Msg.Http_error { status = 401; _ }) -> (

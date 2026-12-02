@@ -34,6 +34,7 @@
  (flags
   (:standard -w +37))
  (libraries
+  masc.shared_types
   yojson
   unix
   eio

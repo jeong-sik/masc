@@ -37,7 +37,7 @@ type t = { origin : origin; uuid : string; event : event; boundary : boundary }
 open Result.Syntax
 
 let validate_integer ~field value =
-  Runtime_json_integer.of_json (`Int value)
+  Shared_types.Json_safe_integer.of_json (`Int value)
   |> Result.map (fun _ -> ())
   |> Result.map_error (fun detail -> field ^ ": " ^ detail)
 
@@ -220,9 +220,9 @@ let parse_boundary = function
 
 let usage_of_json json =
   let* fields = object_fields ~surface:"usage" ~allowed:["total_tokens";"tool_uses";"duration_ms"] json in
-  let* total_tokens = required Runtime_json_integer.of_json ~field:"total_tokens" fields in
-  let* tool_uses = required Runtime_json_integer.of_json ~field:"tool_uses" fields in
-  let* duration_ms = required Runtime_json_integer.of_json ~field:"duration_ms" fields in
+  let* total_tokens = required Shared_types.Json_safe_integer.of_json ~field:"total_tokens" fields in
+  let* tool_uses = required Shared_types.Json_safe_integer.of_json ~field:"tool_uses" fields in
+  let* duration_ms = required Shared_types.Json_safe_integer.of_json ~field:"duration_ms" fields in
   Ok {total_tokens;tool_uses;duration_ms}
 
 let event_of_json json =
@@ -243,8 +243,8 @@ let event_of_json json =
       let* fields = exact ["status";"is_backgrounded";"end_time";"total_paused_ms"] in
       let* status = optional_field parse_status ~field:"status" fields in
       let* is_backgrounded = optional_field parse_bool ~field:"is_backgrounded" fields in
-      let* end_time = optional_field Runtime_json_integer.of_json ~field:"end_time" fields in
-      let* total_paused_ms = optional_field Runtime_json_integer.of_json ~field:"total_paused_ms" fields in
+      let* end_time = optional_field Shared_types.Json_safe_integer.of_json ~field:"end_time" fields in
+      let* total_paused_ms = optional_field Shared_types.Json_safe_integer.of_json ~field:"total_paused_ms" fields in
       Ok (Task_patched {status;is_backgrounded;end_time;total_paused_ms})
   | "progress_reported" ->
       let* fields = exact ["usage";"last_tool_name"] in
@@ -279,7 +279,7 @@ let attempt_of_json json =
   let* fields = object_fields ~surface:"attempt" ~allowed:["routing_run_id";"runtime_id";"lane_attempt_index"] json in
   let* routing_run_id = required parse_string ~field:"routing_run_id" fields in
   let* runtime_id = required parse_string ~field:"runtime_id" fields in
-  let* lane_attempt_index = required Runtime_json_integer.of_json ~field:"lane_attempt_index" fields in
+  let* lane_attempt_index = required Shared_types.Json_safe_integer.of_json ~field:"lane_attempt_index" fields in
   if lane_attempt_index < 0 then Error "negative runtime attempt index"
   else Ok {routing_run_id;runtime_id;lane_attempt_index}
 
@@ -295,7 +295,7 @@ let native_call_of_json json =
   let* session_id = required parse_string ~field:"session_id" fields in
   let* call_id = required parse_string ~field:"call_id" fields in
   let* call_envelope_uuid = required parse_string ~field:"call_envelope_uuid" fields in
-  let* call_ordinal = required Runtime_json_integer.of_json ~field:"call_ordinal" fields in
+  let* call_ordinal = required Shared_types.Json_safe_integer.of_json ~field:"call_ordinal" fields in
   Ok {session_id;call_id;call_envelope_uuid;call_ordinal}
 
 let origin_of_json json =

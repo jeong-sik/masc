@@ -85,7 +85,7 @@ val of_json : Yojson.Safe.t -> (t, string) result
 (** Canonical [masc.native_task_observation.v1] closed objects: all required fields
     must occur exactly once, optional fields are omitted for [None], and explicit
     nulls/unknown fields/duplicates are rejected. Numeric decoding uses
-    {!Runtime_json_integer.of_json}; no sign constraint is inferred for provider
+    {!Shared_types.Json_safe_integer.of_json}; no sign constraint is inferred for provider
     usage, end_time or total_paused_ms. Identity strings have no spelling test.
     No caller may infer a currently active task from successful decoding. *)
 

@@ -491,13 +491,17 @@ export interface KeeperListing {
   readonly rows: readonly KeeperRosterItem[]
   readonly observerInstance: string | null
   readonly hasCandleProjection: boolean
+  readonly readOrder: number
 }
 
-function decodeKeeperListing(raw: unknown): KeeperListing {
+let keeperReadOrder = 0
+
+function decodeKeeperListing(raw: unknown, readOrder: number): KeeperListing {
   return {
     rows: decodeKeeperRoster(raw),
     observerInstance: isRecord(raw) ? asStr(raw.observer_instance_id) : null,
     hasCandleProjection: isRecord(raw) && Object.hasOwn(raw, 'candle'),
+    readOrder,
   }
 }
 
@@ -510,15 +514,20 @@ const rosterPath = '/api/v1/gate/keepers?detailed=true'
 interface KeeperTurns {
   readonly observerInstance: string | null
   readonly rows: ReadonlyMap<string, TurnListItem>
+  readonly readOrder: number
 }
 
 function loadKeeperTurns(reason: FetchReason) {
   return resourceCache.fetch<KeeperTurns>(
     keeperRosterSources.turns,
-    (signal) => apiGet('/api/v1/keepers/turns', { signal, decode: raw => ({
-      observerInstance: isRecord(raw) ? asStr(raw.observer_instance_id) : null,
-      rows: decodeTurnsList(raw),
-    }) }),
+    (signal) => {
+      const readOrder = ++keeperReadOrder
+      return apiGet('/api/v1/keepers/turns', { signal, decode: raw => ({
+        observerInstance: isRecord(raw) ? asStr(raw.observer_instance_id) : null,
+        rows: decodeTurnsList(raw),
+        readOrder,
+      }) })
+    },
     { ttlMs: 10_000, topics: [keeperRosterSources.turns], reason },
   )
 }
@@ -561,8 +570,11 @@ export async function loadKeeperRosterSource(
   if (source === 'turns') {
     const turns = await loadKeeperTurns(reason)
     const listing = resourceCache.peek<KeeperListing>(key)
+    // A refresh marks the current rows stale before it gets an answer.
+    // Only a newer turns request can displace their workspace projection.
     if (isEpochCurrent(epoch) && turns.kind === 'value' && turns.data.observerInstance
-      && listing?.kind === 'value' && !listing.stale && listing.data.observerInstance
+      && listing?.kind === 'value' && listing.data.observerInstance
+      && turns.data.readOrder > listing.data.readOrder
       && listing.data.observerInstance !== turns.data.observerInstance) {
       resourceCache.clearKey(key)
       await loadKeeperRosterSource('listing', 'sse')
@@ -572,10 +584,14 @@ export async function loadKeeperRosterSource(
   }
   const previous = resourceCache.peek<KeeperListing>(key)
   const observed = await resourceCache.fetch<KeeperListing>(key, async (signal) => {
+    const readListing = (path: string) => {
+      const readOrder = ++keeperReadOrder
+      return apiGet(path, { signal, decode: raw => decodeKeeperListing(raw, readOrder) })
+    }
     if (keeperName && previous?.kind === 'value' && previous.data.observerInstance && !previous.refreshError) {
       const index = previous.data.rows.findIndex(row => row.name === keeperName)
       if (index >= 0) {
-        const result = await apiGet(rosterPath + '&name=' + encodeURIComponent(keeperName), { signal, decode: decodeKeeperListing })
+        const result = await readListing(rosterPath + '&name=' + encodeURIComponent(keeperName))
         if (!result.ok && result.error.kind !== 'not_found') return result
         if (result.ok) {
           const next = result.value
@@ -595,7 +611,7 @@ export async function loadKeeperRosterSource(
     // The complete endpoint owns membership, order and truncation. A
     // disappeared or previously unlisted name must reconcile there.
     const path = reason === 'sse' || reason === 'manual' ? rosterPath + '&fresh=true' : rosterPath
-    const full = await apiGet(path, { signal, decode: decodeKeeperListing })
+    const full = await readListing(path)
     if (full.ok && previous?.kind === 'value' && !sameKeeperListingScope(previous.data, full.value)
       && !signal.aborted && isEpochCurrent(epoch)) {
       resourceCache.clearKey(keeperRosterSources.turns)

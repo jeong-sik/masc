@@ -94,10 +94,15 @@ Keeper/LLM; MASC does not turn them into cooldown or admission policy.
 
 Per-Keeper deployment files live at `<base-path>/.masc/config/keepers/<name>.toml`
 and declare `[keeper]` (`instructions`, `mention_targets`, `board_interests`,
-`activation_mode`, `sandbox_profile`, `sandbox_image`), `[sandbox]`
-(`microvm_dns` `#43254`, resource/mount settings), and `[keeper.tools]` (such as
-official-client `native = "read" | "full"` posture). Additional workspace capability setup
-is provided by `masc web-search-setup` and `masc browser-lane-setup`.
+`activation_mode`, `sandbox_profile`, `sandbox_image`, `microvm_backend`,
+`remote_endpoint`), and `[keeper.tools]` (such as official-client
+`native = "read" | "full"` posture). Workspace settings such as
+`[sandbox].microvm_dns` and `[exec.ssh.endpoints.<name>]` live in
+`runtime.toml`. See [Choose a Keeper sandbox](../KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox)
+for profile-specific fields and setup.
+
+Additional workspace capability setup is provided by `masc web-search-setup`
+and `masc browser-lane-setup`.
 
 Runtime declarations describe capabilities reported by agent core, including text,
 tool use, reasoning/thinking, multi-turn, image/audio/voice, streaming, and

@@ -479,6 +479,30 @@ Auto Judge에서는 `file`, `uniq`, `git ls-remote`, `git cat-file`,
   만들어 주거나 호스트 체크아웃을 sandbox 에 mount 하는 장치는 존재하지
   않는다. playground 가 쓰기 가능한 표면의 전부다.
 
+## 샌드박스 프로필 선택
+
+`sandbox_profile`은 Keeper가 파일을 다루고 명령을 실행하는 환경을 고릅니다.
+모델 런타임은 `[runtime.assignments]`에서 따로 지정합니다.
+
+| 필요한 것 | 프로필 | 도구가 실행되는 곳 |
+|---|---|---|
+| 이미 운영 중인 신뢰할 수 있는 Linux 환경에서 대화·조사·가벼운 리뷰 | `remote_ssh` | 운영자가 관리하는 Linux 서버, VM 또는 컨테이너입니다. 엔드포인트 하나에 Unix 계정 하나를 씁니다. Keeper별로 계정 접근을 분리하려면 계정과 엔드포인트를 각각 만드세요. |
+| 같은 도구 버전으로 빌드·테스트를 반복하거나 `keeper_job_start`로 작업 실행 | `docker` | Keeper마다 컨테이너가 하나 생깁니다. Linux Docker Engine에서는 호스트 커널을, macOS Docker Desktop에서는 Linux VM의 커널과 자원을 함께 씁니다. |
+| 호스트가 신뢰하지 않는 코드 실행 등 Keeper마다 별도 커널이 필요한 작업 | `microvm` | MASC가 Keeper마다 게스트를 띄웁니다. Linux에서는 `nerdctl_kata`, 지원되는 Mac에서는 `apple_container`를 씁니다. 물리 호스트의 CPU·메모리·디스크는 함께 씁니다. |
+
+MASC 서버가 있는 머신의 빌드 부하를 줄이려면 `remote_ssh`를 별도 빌드 서버에
+연결하세요. 같은 머신에서 기존 게스트를 함께 쓰면 게스트를 여러 대 띄우는 비용을
+줄일 수 있습니다. 명령은 여전히 그 머신의 자원을 쓰고, SSH 연결은 명령마다
+새로 엽니다. Linux 클라우드 VM에서 Kata에 필요한 가상화를 쓸 수 없다면 커널을
+공유해도 되는 작업에는 Docker를 쓰고, 별도 커널이 필요하면 운영자가 준비한
+별도 Linux VM에 SSH로 연결하세요.
+
+설정 방법은 [설치 가이드](INSTALL.ko.md#이미지와-linuxmicrovm의-경계),
+[SSH 엔드포인트 런북](operations/ssh-endpoints-runbook.md),
+[격리 작업 가이드](guides/keeper-owned-jobs.md)를 참고하세요.
+커널과 자원 공유 방식은 [Docker의 컨테이너·VM 비교](https://docs.docker.com/learn/content/what-is-a-container/#containers-versus-virtual-machines)와
+[Docker Desktop VM 자원 설정](https://docs.docker.com/desktop/settings-and-maintenance/settings/#vm-resources)에 나와 있습니다.
+
 ## 샌드박스 용량과 배치 조합
 
 프로필은 실행 방식과 격리 방식을 고르는 설정입니다. 고른다고 해서 게스트가
@@ -490,15 +514,37 @@ Keeper 수가 아닙니다. 기본값은 `lib/config/env_config_sandbox.ml`과
 | 프로필 / backend | 실행 단위와 지금 제한 | 네트워크와 공유 범위 |
 |---|---|---|
 | `microvm` + `apple_container` | Keeper마다 게스트가 하나씩 계속 떠 있습니다. 기본은 4 vCPU, 2 GiB이고 `microvm_cpus`, `microvm_memory`로 Keeper마다 바꿀 수 있습니다. work·build 볼륨 기본값 256g/128g는 늘어날 수 있는 최대 크기이고, 지금 호스트에서 차지하는 용량이 아닙니다. | `none`, `inherit`, `policy`를 지원합니다. Keeper마다 VM이 따로 있고, `policy`의 네트워크와 허용 목록(allowlist)도 Keeper별로 씁니다. 방법은 [egress 정책 runbook](operations/egress-policy-runbook.md)에 있습니다. |
-| `microvm` + `nerdctl_kata` | 같은 CPU·메모리 설정을 쓰는 Keeper별 게스트입니다. | 나가는 트래픽이 실제로 막히는지 확인하지 못해서 `policy`는 거부합니다. |
-| `microvm` + `microsandbox` | backend 어댑터는 있지만, MASC가 이 backend로 게스트를 끝까지 띄우고 정리하는 흐름은 아직 완성되지 않았습니다. | `policy`는 거부합니다. 여러 Keeper를 운영하는 구성의 예시로 쓰지 마세요. |
+| `microvm` + `nerdctl_kata` | 같은 CPU·메모리 설정을 쓰는 Keeper별 게스트입니다. 작업 볼륨은 호스트 파일시스템의 용량을 씁니다. | `none`과 `inherit`를 지원합니다. |
+| `microvm` + `microsandbox` | 백엔드에서 필수 격리 옵션을 적용할 수 없어 MASC가 부팅을 거부합니다. [microVM 런북](MICROVM-REMOTE-RUNBOOK.md#백엔드별-부팅과-작업-볼륨-계약) 참고 | `policy`는 거부합니다. |
 | `docker` | Keeper마다 컨테이너가 하나씩 계속 떠 있습니다. 모든 컨테이너에 같은 기본 제한이 걸립니다(메모리 2 GiB, pids 128, nofile 245760, tmpfs 256m). Keeper TOML 필드가 아니라 workspace 공통 설정입니다. | `none`, `inherit`만 지원하고 `policy`는 거부합니다. 컨테이너는 Keeper마다 따로 있습니다. |
-| `remote_ssh` | MASC가 게스트를 만들지 않고, Keeper별 CPU·메모리 제한도 없습니다. endpoint 하나의 기본 동시 세션은 8개이고, 그 endpoint를 쓰는 모든 Keeper가 나눠 씁니다. | 네트워크는 endpoint 호스트의 정책을 따릅니다. 같은 endpoint의 Keeper는 Unix 계정과 동시 세션 한도를 함께 씁니다. Keeper의 Effect 명령은 Effect 상자 안에서 도는데, 옆 Keeper의 root는 커널이 거절합니다. `/tmp`와 endpoint의 `write_roots`는 함께 쓰고, 계정을 가르는 OS 경계는 없습니다. |
+| `remote_ssh` | 운영자가 엔드포인트와 CPU·메모리 제한을 관리합니다. 엔드포인트 하나의 기본 동시 세션은 8개이고, 연결된 Keeper가 나눠 씁니다. | `inherit`를 쓰고 네트워크 정책은 엔드포인트에서 적용합니다. 같은 엔드포인트를 쓰는 Keeper는 Unix 계정, 커널, `/tmp`, `write_roots`를 공유합니다. Effect 상자는 다른 Keeper의 작업 디렉터리에 직접 접근하지 못하게 합니다. |
 
-전체 용량은 이렇게 계산합니다. 동시에 뜰 수 있는 게스트가 설정 최대치까지 쓴다고
-보고 모두 더한 다음, 공유하는 SSH·컨테이너 한도와 MASC 서버가 쓰는 만큼을
-더합니다. 볼륨 최대 크기나 게스트 안의 지금 `df` 사용량을 메모리 합계 대신
-쓰지 마세요.
+동시에 실행할 게스트와 컨테이너, MASC 서버에 필요한 메모리를 합산하세요.
+SSH는 엔드포인트가 있는 호스트에서 용량을 따로 계산합니다. SSH 세션 한도는
+동시 요청 수를, sparse 볼륨 상한은 디스크 용량을 뜻합니다. 프로필을 비교하려면
+같은 작업을 실행하고 각 머신의 메모리 압박, swap 사용량, 도구 실행 시간을
+확인하세요.
+
+### Linux에서 Kata microVM으로 Keeper 실행
+
+Linux에서는 `nerdctl_kata`를 명시합니다. MASC는 `nerdctl`과 실행 중인
+containerd에서 `io.containerd.kata.v2` 런타임으로 게스트를 띄웁니다. nerdctl
+이미지 저장소에 이미지를 준비하고 게스트 CPU에 맞는 릴리스 shim을 설치하세요.
+방법은 [Linux 설치 절차](INSTALL.ko.md#이미지와-linuxmicrovm의-경계)와
+[microVM 런북](MICROVM-REMOTE-RUNBOOK.md)에 있습니다.
+
+```toml
+# <base>/.masc/config/keepers/linux-worker.toml
+[keeper]
+activation_mode = "manual"
+sandbox_profile = "microvm"
+microvm_backend = "nerdctl_kata"
+sandbox_image = "base"
+network_mode = "none"
+instructions = "지정된 파일을 살펴보고 근거를 보고한다."
+```
+
+네트워크가 필요한 작업에는 `network_mode = "inherit"`를 쓰세요.
 
 ### Keeper 한 명에 Apple microVM 한 대
 
@@ -539,7 +585,7 @@ backend는 `inherit`로 몰래 바꾸지 않고 요청을 거부합니다.
 Apple container 게스트는 모든 요청을 게스트 agent 로 받습니다.
 게스트의 첫 프로세스가 shim agent 이고,
 agent 소켓의 호스트 쪽 끝은 `<base>/.masc/microvm/agent/` 아래에 있습니다.
-Keeper TOML 에는 이것을 고르는 키가 없습니다. `nerdctl_kata` 와 `microsandbox` 게스트는
+Keeper TOML 에는 이것을 고르는 키가 없습니다. `nerdctl_kata` 게스트는
 요청마다 shim 을 exec 로 하나씩 띄웁니다.
 
 ### Keeper 한 명에 Docker 컨테이너 하나

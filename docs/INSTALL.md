@@ -536,16 +536,20 @@ masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
 
 ## Images and the Linux/microVM boundary
 
+Choose the Keeper's execution profile before preparing its runtime. See
+[Choose a Keeper sandbox](KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox) for Linux,
+macOS, and operator-managed hosts.
+
 The install script neither downloads nor builds a sandbox image.
 `masc sandbox-image` embeds the **recipe** for the general image, and the
 first build needs network access to fetch the Debian base image and packages.
 
 | Execution environment | Preparation | Verification scope |
 |---|---|---|
-| Linux + Docker | Install and start the Docker daemon, from setup's actions or on your own, then run `masc sandbox-image` | Server install and image creation/tool execution are checked separately |
-| Apple Silicon + Apple Container | macOS 26 and `container` installed, then a build naming the runtime below | Check image preparation and guest startup on this backend |
+| Linux + Docker Engine or macOS + Docker Desktop | Start the Linux Docker daemon, then run `masc sandbox-image` | Server install and image creation/tool execution are checked separately |
+| Apple Silicon + Apple Container | macOS 26+ and `container` installed, then a build naming the runtime below. See [Apple's requirements](https://github.com/apple/container#requirements). | Check image preparation and guest startup on this backend |
 | Linux + nerdctl/Kata | containerd/nerdctl/Kata with virtualization support, an explicit backend, and an image created in that store | Work volume created idempotently and confirmed with inspect; real Kata verification needed, policy networking not supported |
-| remote SSH | A remote endpoint with authentication, shim, and tools prepared | A remote environment independent of the local Docker/microVM images |
+| remote SSH | A Linux machine, VM, or container with SSH, a shim, and tools. See the [SSH endpoint runbook](operations/ssh-endpoints-runbook.md). | Verify tool execution over SSH on that endpoint. |
 
 ```bash
 # image store for Docker Keepers
@@ -572,15 +576,21 @@ To go back, promote an earlier tag the store still has.
 build for the store it sets up. Recipes other than `base` live under
 `sandbox-images/` in a checkout: `masc sandbox-image --recipe ocaml --source .`.
 
-On Linux, create the Keeper with the same base path as the running server.
-First prepare the Kata runtime and image above and the server's model
-configuration, and sign in with an admin credential. The CLI passes the
-selected backend to the server, and it is stored in the Keeper TOML.
+For `nerdctl_kata` on Linux, prepare containerd, nerdctl, and a Kata shim for
+`io.containerd.kata.v2`. Check virtualization support on the machine that
+will run the guest. See the [Kata installation guide](https://github.com/kata-containers/kata-containers/blob/main/docs/installation.md)
+and [Kata with containerd](https://github.com/kata-containers/kata-containers/blob/main/docs/how-to/containerd-kata.md).
+
+Promote the nerdctl build as `base` in that store, configure the server's
+model, and sign in with an admin credential. Create the Keeper with the same
+base path as the running server. The server saves the selected backend in
+the Keeper TOML.
 
 ```bash
 masc keeper-create --base-path "$HOME/masc-workspace" \
   --agent local-admin --name linux-worker \
   --sandbox-profile microvm --microvm-backend nerdctl_kata \
+  --sandbox-image base \
   --network-mode none --activation-mode manual \
   --instructions "Carry out the assigned task and report the execution results and evidence."
 ```
@@ -602,20 +612,21 @@ managed directory on the host and differs from Apple's guest ext4 disk.
 `MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE` is not enforced by nerdctl, and the
 space actually available follows the host filesystem. This difference is
 shown in the boot log. Host descriptor characteristics measured on Apple are
-not guaranteed to be the same on Linux. Use `network_mode=none` or `inherit`;
-`policy` is not supported on Linux. When `network_mode=inherit` is used on a host whose `/etc/resolv.conf` only lists loopback, link-local, or unspecified resolvers, name a reachable upstream DNS server in `[sandbox] microvm_dns` in `runtime.toml` so the microVM guest can resolve hostnames. `scripts/smoke-nerdctl-kata-volume.sh`
+not guaranteed to be the same on Linux. With `nerdctl_kata`, use
+`network_mode = "none"` or `"inherit"`. When `network_mode = "inherit"` is
+used on a host whose `/etc/resolv.conf` only lists loopback, link-local, or
+unspecified resolvers, set `microvm_dns` under `[sandbox]` in `runtime.toml`
+to an upstream DNS server the guest can reach. `scripts/smoke-nerdctl-kata-volume.sh`
 checks Kata's volume and isolation. To verify as far as an installed Keeper,
 set `release_run` of the `Kata volume smoke` workflow to the run number of a
 Release whose Linux x64 job succeeded. That path installs that release's
 binary and shim and confirms image creation, Keeper tool execution, the
 canonical checkpoint, and file preservation after guest recreation. Passing
 the plain volume check alone does not guarantee that an installed Keeper runs.
-[Apple Container](https://github.com/apple/container#requirements) supports
-Apple Silicon and macOS 26, and
-[Kata](https://github.com/kata-containers/kata-containers/blob/main/docs/installation.md)
-requires checking the host's virtualization requirements. Microsandbox's
-current MASC integration is constrained on the required isolation conditions
-and is not offered as a verified alternative.
+For per-Keeper destination allowlists, use the Apple Container backend. See
+the [egress policy runbook](operations/egress-policy-runbook.md#availability).
+For Microsandbox boot status and volume differences, see the
+[microVM runbook](MICROVM-REMOTE-RUNBOOK.md#백엔드별-부팅과-작업-볼륨-계약).
 
 `base` contains bash, CA certificates, curl, findutils, gh,
 git, less, procps, Python 3, and ripgrep. **Node, pnpm, OCaml, compilers, an

@@ -4,6 +4,11 @@ This is the operator runbook for `sandbox_profile = "remote_ssh"`.
 The lane is fail-closed: do not recover an SSH failure by silently switching
 `sandbox_profile` to `docker` or `microvm`.
 
+The endpoint can be a Linux machine, a VM, or a container reachable over SSH.
+The operator manages its lifecycle and resource limits. For the choice
+between existing Linux capacity, managed containers, and managed guests, see
+[Choose a Keeper sandbox](../KEEPER-USER-MANUAL.md#choose-a-keeper-sandbox).
+
 ## Prerequisites
 
 - A Linux host reachable with OpenSSH and a dedicated remote account.
@@ -328,19 +333,23 @@ The referenced environment file stays on the endpoint and is not copied.
 
 ## 4. Create or migrate a keeper
 
-Use both fields in the same update:
+Set the profile, endpoint, and network mode together:
 
 ```json
 {
   "name": "keeper-a",
   "sandbox_profile": "remote_ssh",
-  "remote_endpoint": "builder"
+  "remote_endpoint": "builder",
+  "network_mode": "inherit"
 }
 ```
 
-`masc_keeper_up` forces live preflight before committing. To move away from
-the SSH lane, select the new profile and pass `"remote_endpoint": null` in the
-same call. Leaving a remote endpoint attached to another profile is rejected.
+With preflight enabled, `masc_keeper_up` checks the endpoint live before
+saving. When moving from a microVM with a declared backend, include
+`"microvm_backend": null` in the same call. To move away from the SSH lane,
+select the new profile and pass `"remote_endpoint": null` in the same call.
+Each profile uses its own work root. Copy any files you need into the new root
+before resuming work there.
 
 A preflight pass is reused between calls. A read-only call that the pass let
 through (Read, Grep, a read authority, an Execute with `intent=auto`) reuses it

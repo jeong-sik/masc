@@ -579,6 +579,30 @@ Three facts about it keep diagnoses honest:
   `/home/keeper/repos/<repo>` or mounts host checkouts into the sandbox;
   the playground is the whole writable surface.
 
+## Choose a Keeper sandbox
+
+Choose `sandbox_profile` for the Keeper's file operations and commands. Choose
+the model runtime separately in `[runtime.assignments]`.
+
+| Need | Profile | What runs the tools |
+|---|---|---|
+| Conversation, research, or light review with a trusted Linux environment already available | `remote_ssh` | An operator-managed Linux machine, VM, or container. One endpoint has one Unix account. Use separate accounts and endpoints when Keepers need separate account access. |
+| Repeatable builds and tests with a pinned toolchain, or work queued through `keeper_job_start` | `docker` | A container per Keeper. With Docker Engine on Linux, containers share the host kernel. On macOS, Docker Desktop's Linux containers share its VM's kernel and resource budget. |
+| One guest kernel per Keeper, for example when executing code the host does not trust | `microvm` | MASC starts a guest per Keeper through `nerdctl_kata` on Linux or `apple_container` on compatible Macs. The guests still use the same physical host's CPU, memory, and storage. |
+
+To move build load off the MASC machine, point `remote_ssh` at a separate
+builder. Sharing an existing guest on the same machine can save per-guest
+overhead. The commands still use that machine's resources, and each SSH
+command opens a fresh connection. If a Linux cloud instance lacks the
+virtualization support Kata needs, use Docker when a shared kernel is
+acceptable or connect by SSH to a separately provisioned Linux VM.
+
+For setup, see the [installation guide](INSTALL.md#images-and-the-linuxmicrovm-boundary),
+[SSH endpoint runbook](operations/ssh-endpoints-runbook.md), and
+[isolated jobs guide](guides/keeper-owned-jobs.md). For the underlying
+runtime boundaries, see [Docker's container and VM comparison](https://docs.docker.com/learn/content/what-is-a-container/#containers-versus-virtual-machines)
+and [Docker Desktop's VM resources](https://docs.docker.com/desktop/settings-and-maintenance/settings/#vm-resources).
+
 ## Sandbox capacity and topologies
 
 A profile selects an execution and isolation model, not a proof that its guest
@@ -592,15 +616,37 @@ memory budget.
 | Profile / backend | Execution unit and current limits | Network and sharing boundary |
 |---|---|---|
 | `microvm` + `apple_container` | One persistent guest per Keeper. Defaults: 4 vCPUs and 2 GiB; `microvm_cpus` and `microvm_memory` override them per Keeper. Work/build volume defaults are sparse 256g/128g ceilings, not current host usage. | `none`, `inherit`, and `policy` are implemented. Each Keeper has its own VM; [policy egress](operations/egress-policy-runbook.md) uses a per-Keeper network and allowlist. |
-| `microvm` + `nerdctl_kata` | One guest per Keeper with the same CPU/memory settings. | `policy` is refused because its egress boundary is unmeasured. |
-| `microvm` + `microsandbox` | Backend adapters exist, but this is not a working boot lifecycle under MASC today. | `policy` is refused. Do not use it in a fleet example. |
+| `microvm` + `nerdctl_kata` | One guest per Keeper with the same CPU/memory settings. The work volume uses the host filesystem's capacity. | `none` and `inherit` are supported. |
+| `microvm` + `microsandbox` | MASC refuses boot because the backend cannot express required isolation flags. See the [microVM runbook](MICROVM-REMOTE-RUNBOOK.md#백엔드별-부팅과-작업-볼륨-계약). | `policy` is refused. |
 | `docker` | One persistent container per Keeper. Shared hardening defaults: 2 GiB memory, 128 pids, 245760 nofile, and 256m tmpfs. These are workspace settings, not per-Keeper TOML fields. | `none` and `inherit`; `policy` is refused. Each Keeper has its own container. |
-| `remote_ssh` | No guest is created by MASC and there is no per-Keeper CPU/memory limit. The endpoint defaults to 8 concurrent sessions, shared by every Keeper assigned to it. | Networking is the endpoint host's policy. Keepers on one endpoint share its Unix account and concurrency semaphore; a Keeper's Effect command runs in the Effect box, which opens its own root and refuses a neighbour's by the kernel; `/tmp` and the endpoint's `write_roots` stay shared, and the account is not an OS boundary between them. |
+| `remote_ssh` | The operator manages the endpoint and its CPU/memory limits. The endpoint defaults to 8 concurrent sessions, shared by every Keeper assigned to it. | Use `inherit` and enforce network policy at the endpoint. Keepers on one endpoint share a Unix account, kernel, `/tmp`, and the endpoint's `write_roots`. The Effect box denies direct access to another Keeper's root. |
 
-For fleet capacity, add the configured ceilings of the guests that can be
-running together, then include shared SSH/container limits and the MASC server.
-Do not substitute sparse volume sizes or a guest's current `df` output for
-that worst-case memory sum.
+Budget memory for the guests and containers that can run together and for the
+MASC server. Budget shared SSH capacity on the endpoint host. The SSH session
+limit controls concurrent requests. Sparse volume ceilings describe disk
+capacity. To compare profiles, run the same workload and measure memory
+pressure, swap, and tool execution latency on the machines involved.
+
+### One Linux Kata microVM Keeper
+
+On Linux, specify `nerdctl_kata` explicitly. MASC starts it through
+`nerdctl`, a running containerd daemon, and the `io.containerd.kata.v2` runtime.
+Prepare the image in the nerdctl store and use the release shim for the guest's
+CPU architecture. See the [Linux setup steps](INSTALL.md#images-and-the-linuxmicrovm-boundary)
+and [microVM runbook](MICROVM-REMOTE-RUNBOOK.md).
+
+```toml
+# <base>/.masc/config/keepers/linux-worker.toml
+[keeper]
+activation_mode = "manual"
+sandbox_profile = "microvm"
+microvm_backend = "nerdctl_kata"
+sandbox_image = "base"
+network_mode = "none"
+instructions = "Inspect the assigned files and report the evidence."
+```
+
+Use `network_mode = "inherit"` for tasks that need network access.
 
 ### One isolated Apple microVM Keeper
 
@@ -640,7 +686,7 @@ they refuse it.
 An Apple container guest takes every request through its guest agent: the guest's first process
 is the shim's agent, and the host end of its socket is under
 `<base>/.masc/microvm/agent/`. No Keeper TOML key chooses this. A
-`nerdctl_kata` or `microsandbox` guest runs one exec of the shim per request.
+`nerdctl_kata` guest runs one exec of the shim per request.
 
 ### One Docker Keeper
 

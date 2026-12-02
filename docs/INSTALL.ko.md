@@ -489,16 +489,19 @@ masc keeper-github login --keeper imp --base-path "$HOME/masc-workspace"
 
 ## 이미지와 Linux/microVM의 경계
 
+런타임을 준비하기 전에 Keeper의 실행 환경을 고르세요. Linux, macOS, 운영자가
+관리하는 원격 호스트별 기준은 [샌드박스 프로필 선택](KEEPER-USER-MANUAL.ko.md#샌드박스-프로필-선택)에 있습니다.
+
 설치 스크립트는 sandbox 이미지를 다운로드하거나 빌드하지 않습니다.
 `masc sandbox-image`는 일반 이미지의 **recipe**를 내장하고 있으며 첫 빌드에는
 Debian base image와 패키지를 받는 네트워크가 필요합니다.
 
 | 실행 환경 | 준비 | 검증 범위 |
 |---|---|---|
-| Linux + Docker | 설정 화면의 동작으로든 직접이든 Docker daemon을 설치·시작하고 `masc sandbox-image` 실행 | 서버 설치와 이미지 생성/도구 실행은 별도 검사 |
-| Apple Silicon + Apple Container | macOS 26 및 `container` 설치, 아래 runtime 지정 빌드 | 이 백엔드에서 이미지 준비와 게스트 시작을 확인 |
+| Linux + Docker Engine 또는 macOS + Docker Desktop | Linux Docker 데몬을 시작하고 `masc sandbox-image` 실행 | 서버 설치와 이미지 생성·도구 실행을 각각 확인 |
+| Apple Silicon + Apple Container | macOS 26 이상에서 `container`를 설치하고 아래 런타임을 지정해 빌드. [Apple 설치 요구 사항](https://github.com/apple/container#requirements) 참고 | 이 백엔드에서 이미지 준비와 게스트 시작을 확인 |
 | Linux + nerdctl/Kata | containerd/nerdctl/Kata와 가상화 지원, backend 명시, 해당 store에 이미지 생성 | 작업 볼륨을 멱등 생성·inspect 확인; 실제 Kata 검증 필요, policy networking 미지원 |
-| remote SSH | 원격 endpoint와 인증·shim·도구 준비 | 로컬 Docker/microVM 이미지와 독립적인 원격 환경 |
+| 원격 SSH | Linux 서버, VM 또는 컨테이너에 SSH·shim·도구 준비. [SSH 엔드포인트 런북](operations/ssh-endpoints-runbook.md) 참고 | 해당 엔드포인트에서 SSH로 도구가 실행되는지 확인 |
 
 ```bash
 # Docker Keeper의 이미지 저장소
@@ -524,14 +527,20 @@ masc sandbox-image --runtime nerdctl_kata
 checkout 의 `sandbox-images/` 아래에 있고 `masc sandbox-image --recipe ocaml --source .`
 처럼 빌드합니다.
 
-Linux에서 실행 중인 서버와 같은 base path를 지정하여 Keeper를 생성합니다.
-먼저 위 Kata runtime·이미지와 서버의 모델 설정을 준비하고 admin credential로
-로그인해야 합니다. CLI가 선택한 backend를 서버에 전달하고 Keeper TOML에 저장합니다.
+Linux에서 `nerdctl_kata`를 쓰려면 containerd, nerdctl, `io.containerd.kata.v2`용
+Kata shim을 준비합니다. 게스트를 띄울 머신에서 가상화를 쓸 수 있는지
+확인하세요. [Kata 설치 가이드](https://github.com/kata-containers/kata-containers/blob/main/docs/installation.md)와
+[containerd에서 Kata 실행하기](https://github.com/kata-containers/kata-containers/blob/main/docs/how-to/containerd-kata.md)를 참고하세요.
+
+nerdctl 저장소에서 만든 이미지를 `base`로 promote하고, 서버에 모델을 설정한 뒤
+관리자 자격 증명으로 로그인합니다. 서버와 같은 base path를 지정해 Keeper를
+만들면 서버가 선택한 백엔드를 Keeper TOML에 저장합니다.
 
 ```bash
 masc keeper-create --base-path "$HOME/masc-workspace" \
   --agent local-admin --name linux-worker \
   --sandbox-profile microvm --microvm-backend nerdctl_kata \
+  --sandbox-image base \
   --network-mode none --activation-mode manual \
   --instructions "지정된 작업을 수행하고 실행 결과와 증거를 보고한다."
 ```
@@ -551,17 +560,19 @@ Linux nerdctl/Kata는 해당 runtime의 영속 named volume을 생성하고 insp
 `MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE`는 nerdctl에서 강제되지 않고 실제 사용 가능한
 공간은 호스트 filesystem을 따릅니다. 이 차이는 부팅 로그에 표시합니다.
 Apple에서 측정한 host descriptor 특성이 Linux에서도 같다고 보장하지 않습니다.
-`network_mode=none` 또는 `inherit`를 사용하며 Linux의 `policy`는 지원하지 않습니다.
-호스트의 `/etc/resolv.conf`에 루프백, 링크 로컬, 미지정 주소만 있는 상태에서 `network_mode=inherit`를 쓰면 게스트가 DNS를 해석할 수 없으므로, `runtime.toml`의 `[sandbox] microvm_dns`에 도달 가능한 업스트림 DNS 서버를 지정하세요.
+`nerdctl_kata`에서는 `network_mode = "none"` 또는 `"inherit"`를 씁니다.
+`"inherit"`를 쓸 때 호스트의 `/etc/resolv.conf`에 루프백, 링크 로컬, 미지정 주소만
+있으면 `runtime.toml`의 `[sandbox]` 아래 `microvm_dns`에 게스트가 접근할 수
+있는 업스트림 DNS 서버를 지정하세요.
 `scripts/smoke-nerdctl-kata-volume.sh`는 Kata의 볼륨·격리를 검사합니다.
 설치된 Keeper까지 검증하려면 `Kata volume smoke` workflow의 `release_run`에
 Linux x64 작업이 성공한 Release 실행 번호를 지정합니다. 이 경로는 해당 바이너리와
 shim을 설치하고 이미지 생성·Keeper 도구 실행·정본 checkpoint·게스트 재생성 후
 파일 보존을 확인합니다. 단순 볼륨 검사 통과만으로 설치된 Keeper 실행을 보장하지 않습니다.
-[Apple Container](https://github.com/apple/container#requirements)는 Apple Silicon과
-macOS 26을 지원하며, [Kata](https://github.com/kata-containers/kata-containers/blob/main/docs/installation.md)는
-호스트 가상화 조건을 확인해야 합니다. Microsandbox의 현재 MASC 연결은 필수 격리
-조건에 제약이 있어 검증된 대안으로 안내하지 않습니다.
+Keeper별로 접속할 목적지를 지정하려면 Apple Container 백엔드를 씁니다.
+지원 범위는 [egress 정책 런북](operations/egress-policy-runbook.md#availability)에
+있습니다. Microsandbox의 부팅 상태와 백엔드별 볼륨 차이는
+[microVM 런북](MICROVM-REMOTE-RUNBOOK.md#백엔드별-부팅과-작업-볼륨-계약)을 참고하세요.
 
 `base`에는 bash, CA certificates, curl, findutils, gh, git,
 less, procps, Python 3, ripgrep이 들어갑니다. **Node, pnpm, OCaml, 컴파일러,

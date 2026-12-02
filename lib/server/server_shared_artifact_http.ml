@@ -101,6 +101,34 @@ let artifacts config ~base_path : response =
         ] )
 ;;
 
+(* What the list above does with each chosen id, for the preview of the
+   [share] table. Only the metadata is read, as the list reads it. *)
+let chosen_states config ~base_path =
+  let ids = Share_config.artifacts config in
+  match chosen_latest config ~base_path with
+  | Error error ->
+    log_unreadable "the artifact directory" error;
+    List.map (fun id -> id, Share_preview.Unreadable) ids
+  | Ok results ->
+    List.map
+      (fun (id, result) ->
+         let state =
+           match result with
+           | Ok latest ->
+             (* [of_latest] refuses only an id that was not chosen, and these
+                were. *)
+             (match Shared_artifact.of_latest config ~id latest with
+              | Some _ -> Share_preview.Found
+              | None -> Share_preview.Missing)
+           | Error Store.Missing -> Share_preview.Missing
+           | Error
+               ( Store.Invalid _ | Store.Conflict _ | Store.Unavailable _
+               | Store.Commit_uncertain _ ) -> Share_preview.Unreadable
+         in
+         id, state)
+      results
+;;
+
 let artifact config ~base_path ~id ~revision : response =
   if not (Shared_artifact.selected config ~id)
   then not_found

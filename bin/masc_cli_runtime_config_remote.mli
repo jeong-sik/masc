@@ -25,6 +25,19 @@ val find :
     with 200, and [agent] has a persisted sign-in. Every other answer is an
     [Error] that says what holds the workspace and that nothing was saved. *)
 
+val find_to_ask :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  base_path:string -> port:int -> agent:string -> (target, string) result
+(** {!find} for a command that only asks the server a question. It finds the
+    same server under the same checks. Its [Error] says what holds the
+    workspace and does not say that anything was saved. *)
+
+val ask :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> path:string ->
+  (Yojson.Safe.t, string) result
+(** [GET path] at [server] with its bearer, after the kernel confirmed again
+    that it is still the server. [Ok] is a 200 answer that is JSON. *)
+
 (** The runtime.toml text the server reads, with the revision and path it
     read it at. *)
 type source = { text : string; revision : string; path : string }

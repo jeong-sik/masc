@@ -3,7 +3,7 @@ rfc: "accounts-read-a-running-installation"
 title: "계정 서버의 구성원은 돌고 있는 단일 사용자 설치에서 운영자가 고른 공유 기록을 읽는다"
 status: Draft
 created: 2026-11-30
-updated: 2026-12-01
+updated: 2026-12-02
 author: claude
 related: ["a-person-reads-their-own-and-the-shared"]
 ---
@@ -137,7 +137,7 @@ artifacts = []       # artifact id
 - 표가 없거나 목록이 비면 shared 경로는 빈 결과를 준다.
 - `wiki_pages` 의 항목은 wiki 쪽 이름 규칙(소문자·숫자·안쪽 `-`, `index`·`log` 제외)에 맞아야 한다. 맞지 않으면 설정 오류다. 오타가 조용히 덜 나누지 않게 한다. `search` 는 shared 검색 경로가 쓰는 path 라서 고를 수 없다.
 - artifact 의 외부 공유 설정과는 따로다. 링크를 아는 사람에게 연 것이 구성원 목록이 되지 않는다.
-- 설정은 boot 때 읽는다. 바꾸면 재시작한다. 급히 닫으려면 `shared-reader` 자격을 revoke 한다. `token_file` 은 요청마다 읽는다. boot 때만 읽는 것이 아니라서, rotation 뒤 계정 서버는 재시작 없이 새 자격을 쓴다.
+- 설정은 첫 shared 요청 때 읽고 그 프로세스가 기억한다. 바꾸면 재시작한다. 급히 닫으려면 `shared-reader` 자격을 revoke 한다. `token_file` 은 요청마다 읽는다. boot 때만 읽는 것이 아니라서, rotation 뒤 계정 서버는 재시작 없이 새 자격을 쓴다.
 
 ### 3.5 계정 서버가 원본을 읽는다
 
@@ -175,6 +175,30 @@ artifacts = []       # artifact id
 - 원본이 싣지 않는 칸(wiki 의 출처, 작성자, 날짜, backlink 수, 연결 문서)은 그리지 않는다. `0` 이나 "없음"으로 채우지 않는다.
 - 원본은 wiki 의 link 목록을 보내지 않는다(3.3). 본문의 `<slug>.md` 링크가 공유 목록의 쪽을 가리키면 화면 안에서 연다. 그 밖의 링크는 지금처럼 새 창으로 연다.
 - 계정 dashboard 의 Board 는 원래 읽기 전용이고 artifact 화면에는 쓰는 control 이 없어서, 두 화면은 바꾸지 않는다.
+
+### 3.7 고른 것을 미리 본다
+
+3.4 의 검사는 형식만 본다. hearth 이름을 잘못 적으면 오류 없이 아무것도 공유하지 않는다. 표를 쓴 운영자가 무엇이 보일지 알 길도 없다.
+
+원본이 `GET /api/v1/share/preview` 로 답하고, `masc share show` 가 그 답을 찍는다.
+
+- 이 경로는 `CanAdmin` 이 필요하다. `Reader` 는 403 이다.
+- Board 는 원본 프로세스 안에서 센다. 명령이 Board 파일을 직접 읽으면 두 프로세스가 같은 파일을 해석하게 된다(4). 고른 hearth 의 글을 모두 읽으므로 비용은 그 글 수에 비례한다. 운영자가 부를 때만 돌아서 결과를 저장하지 않는다.
+- 고른 것이 없는 종류는 읽지 않는다. 표가 비면 Board, wiki, artifact 모두 읽지 않는다.
+- 원본은 `runtime.toml` 을 지금 읽는다. 기억해 둔 표(3.4)가 아니다. 그래서 표를 고친 뒤 재시작하기 전에 볼 수 있다.
+- `restart_needed` 는 원본이 기억한 표와 지금 파일이 다른 이름을 고르면 `true` 다. 이름을 적은 순서는 보지 않는다. 원본이 아직 표를 읽지 않았으면 `false` 다. 다음 shared 요청이 파일을 읽는다. 두 표가 모두 읽히지 않으면 `false` 다. 어느 쪽이든 shared 경로는 503 이다.
+- 응답에는 이름과 수만 싣는다. 글의 제목·본문·작성자와 wiki 쪽·artifact 의 내용은 싣지 않는다.
+- 표를 읽지 못하면 `table` 이 오류 문장을 싣고 나머지 목록은 비어 있다. 그 표로 재시작하면 모든 shared 경로가 503 이다.
+- 원본이 sub-board 를 읽지 못하면 응답은 503 이다. 그 값 없이 `sub_board` 를 `false` 로 채우지 않는다.
+- 새 파일을 만들지 않는다(8).
+
+| 칸 | 뜻 |
+|---|---|
+| `board_hearths[]` | 고른 hearth 마다 보이는 글 수를 `public`, `unlisted`, `internal` 로 나눈 값. 보이지 않는 `direct` 글 수. 보이는 글의 `comments`(글이 센 댓글 수의 합), `post_attachments`(보이는 글에 달린 서로 다른 첨부 id 수), `oldest` 와 `newest` 의 `created_at`. 같은 slug 의 sub-board 가 있는지(`sub_board`) |
+| `wiki_pages[]` | 고른 이름마다 `found`, `missing`, `unreadable`. shared wiki 경로가 읽는 기준과 같다. 목록에 없는 쪽(파일 없음, 심볼릭 링크, 크기 초과)은 `missing`, 있는데 읽지 못하면 `unreadable` 이다 |
+| `artifacts[]` | 고른 id 마다 `found`, `missing`, `unreadable`. shared 목록과 같이 지금 revision 의 metadata 만 읽는다. 본문은 읽지 않아서 `found` 인 artifact 도 문서로 물으면 503 일 수 있다(3.3) |
+
+글도 없고 같은 slug 의 sub-board 도 없는 hearth, `missing` 이나 `unreadable` 인 쪽과 artifact, 읽지 못한 표가 있으면 `masc share show` 는 종료 코드 1 이다. `restart_needed` 는 종료 코드를 바꾸지 않는다. 원본이 없거나 묻지 못해도 1 이다.
 
 ## 4. 고르지 않은 길
 
@@ -227,6 +251,12 @@ artifacts = []       # artifact id
 | loopback 이 아닌 `url` 은 boot 거절이다 | boot 시험 |
 | 원본을 읽는 중인 화면은 읽기 전용이고, 원본이 싣지 않는 칸을 그리지 않고, 목록의 쪽을 가리키는 본문 링크를 화면 안에서 연다 | 원본 응답 모양을 흉내 낸 `wiki-tab.test.ts` 가 계정 admin 으로 본다. 탐색에서 memory 를 빼는 것은 `router.test.ts`, `reads_shared_source` 해석은 `auth.test.ts` 가 본다 |
 | 화면이 고른 것만 보인다 | 임시 설치 둘을 띄워 browser 로 확인 |
+| 미리보기의 보이는 글 수는 shared 목록의 글 수와 같고, `direct` 는 따로 센다 | 같은 fixture 에서 두 응답을 견준다 |
+| 이름이 가리키는 것이 없으면 미리보기가 알린다 | 없는 hearth, wiki 쪽, artifact id 를 고른다 |
+| 미리보기는 이름과 수만 싣는다 | 응답 전체에서 글의 제목과 본문의 표지를 찾는다 |
+| 표를 고친 뒤 `restart_needed` 가 `true` 다 | 표를 기억시킨 뒤 파일을 바꾸고 묻는다 |
+| 명령은 서버가 보낸 JSON 을 그대로 읽는다 | encoder 와 decoder 를 왕복한다 |
+| `Reader` 는 미리보기를 읽지 못한다 | 등록 경로를 모두 도는 시험 |
 
 ## 7. 층
 
@@ -236,6 +266,7 @@ artifacts = []       # artifact id
 | 2 | 계정 서버: `shared_source`, 넘기기, 쓰기 닫기, 시험 | 구성원 API 가 원본의 고른 것을 준다 |
 | 3 | dashboard: 감추기와 안내 | 구성원 화면 |
 | 4 | 설치 가이드 | 운영자 절차 |
+| 5 | 미리보기: `/api/v1/share/preview`, `masc share show` | 표를 쓴 뒤 재시작 전에 무엇이 보일지 본다 |
 
 ## 8. 되돌리기
 
@@ -260,3 +291,4 @@ artifacts = []       # artifact id
 - 2026-12-01: dashboard 가 Board 에 보내는 `exclude_system`·`exclude_automation` 을 원본 글 목록도 읽고 계정 서버가 넘긴다. 계정 서버의 `/auth/session` 은 `reads_shared_source` 로 원본을 읽는지 알린다. 화면이 이 값으로 읽기 전용 상태를 고른다.
 - 2026-12-01: dashboard 층을 구현하며 3.6 의 감추는 목록에 출처 필터와 정렬을 더했다. 원본이 싣지 않는 칸은 그리지 않고, 목록의 쪽을 가리키는 `<slug>.md` 링크는 화면 안에서 연다.
 - 2026-12-01: 임시 설치에서 확인하다 `masc login --agent shared-reader` 가 같은 token file 에 `Admin` token 을 쓰는 것을 찾았다. revoke 안내 문구가 이 명령을 권했다. 이 file 에는 `Reader` token 만 쓰게 하고 안내 문구를 고쳤다(3.1).
+- 2026-12-02: 설정을 읽는 때를 코드에 맞췄다. boot 가 아니라 첫 shared 요청 때 읽고 프로세스가 기억한다(3.4). 세 모델 검토에서 "이름이 아무것도 가리키지 않아도 조용하다"가 나와, 표를 쓴 뒤 재시작 전에 무엇이 보일지 보는 미리보기를 더했다(3.7, 층 5). 미리보기의 Board 수는 원본 프로세스가 센다.

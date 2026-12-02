@@ -37,6 +37,13 @@ val mem_wiki_page : t -> string -> bool
 
 val mem_artifact : t -> string -> bool
 
+val normalize_hearth : string -> string
+(** Trimmed and lowercased, as the Board stores a hearth. *)
+
+val equal : t -> t -> bool
+(** Whether two tables choose the same names, in whatever order they are
+    written. *)
+
 val of_toml : Otoml.t -> (t, string) result
 (** Reads the [share] table of a parsed runtime.toml. An unknown key, a value
     that is not an array of strings, an empty entry, a wiki slug that no page
@@ -51,3 +58,7 @@ val cached : base_path:string -> (t, string) result
 (** {!load}, read once per process for each [base_path]. The shared routes read
     it when the first one is asked, and an edit of runtime.toml takes effect
     after a restart. A failed read is kept too. *)
+
+val active : base_path:string -> (t, string) result option
+(** What {!cached} holds for [base_path]: [None] until the first shared route
+    was asked in this process. It never reads the file. *)

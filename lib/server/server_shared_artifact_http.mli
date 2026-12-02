@@ -32,4 +32,12 @@ val artifact :
     the latest revision only; an earlier one answers 404 and a value that is not
     a positive integer 400. *)
 
+val chosen_states :
+  Share_config.t -> base_path:string -> (string * Share_preview.state) list
+(** What {!artifacts} does with each chosen id, in the order of the table:
+    [Found] when the metadata of its latest revision reads, [Missing] when no
+    artifact has the id, and [Unreadable] when the metadata does not read or
+    the artifact directory cannot be read. No body is read, so [Found] does
+    not say that {!artifact} can answer for the id. *)
+
 val add_routes : Http_server_eio.Router.t -> Http_server_eio.Router.t

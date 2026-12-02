@@ -110,7 +110,7 @@ afterEach(() => {
 })
 
 describe('Board typed audio and MIDI attachments', () => {
-  it('decodes audio and midi from meta.attachments and leaves other kinds out', () => {
+  it('decodes audio and midi from meta.attachments and leaves image out', () => {
     const post = decodeBoardPost(rawPost([
       STORED_WAV,
       { kind: 'midi', url: 'https://example.com/theme.mid' },
@@ -202,6 +202,133 @@ describe('Board typed audio and MIDI attachments', () => {
       expect(view.getByRole('alert').textContent).toContain('관리자 로그인')
     })
     expect(view.container.querySelector('audio')).toBeNull()
+  })
+})
+
+const YOUTUBE_URL = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
+
+describe('Board typed video and YouTube attachments', () => {
+  const storedMp4 = {
+    kind: 'video',
+    artifact: { _blob: { sha256: 'd'.repeat(64), bytes: 4, mime: 'video/mp4', preview: '' } },
+    name: 'take-1.mp4',
+  }
+
+  it('decodes video and youtube entries and leaves image, link and file kinds out', () => {
+    const post = decodeBoardPost(rawPost([
+      { kind: 'video', url: 'https://example.com/a.mp4' },
+      { kind: 'youtube', url: YOUTUBE_URL, name: 'Big Buck Bunny' },
+      { kind: 'image', url: 'https://example.com/a.png' },
+      { kind: 'external_link', url: 'https://example.com/' },
+      { kind: 'file', url: 'https://example.com/a.pdf' },
+    ]))
+
+    expect(post?.typedMedia).toEqual([
+      {
+        kind: 'video',
+        label: 'https://example.com/a.mp4',
+        source: { kind: 'url', url: 'https://example.com/a.mp4' },
+      },
+      {
+        kind: 'youtube',
+        label: 'Big Buck Bunny',
+        source: { kind: 'url', url: YOUTUBE_URL },
+      },
+    ])
+    expect(post?.attachments).toEqual([])
+  })
+
+  it('does not take a stored file for a YouTube entry', () => {
+    const post = decodeBoardPost(rawPost([storedMp4, { kind: 'youtube', artifact: storedMp4.artifact }]))
+
+    expect(post?.typedMedia.map((media) => media.kind)).toEqual(['video'])
+  })
+
+  it('shows a YouTube URL as a click-to-play card that loads nothing before the click', () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const post = decodeBoardPost(rawPost([{ kind: 'youtube', url: YOUTUBE_URL, name: 'Big Buck Bunny' }]))
+    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+
+    expect(view.container.querySelector('[data-testid="board-typed-youtube"]')).not.toBeNull()
+    expect(view.container.querySelector('iframe')).toBeNull()
+
+    fireEvent.click(view.getByTestId('youtube-play-btn'))
+
+    const frame = view.container.querySelector('iframe')
+    expect(frame?.getAttribute('src')).toBe('https://www.youtube-nocookie.com/embed/aqz-KE-bpKQ?autoplay=1')
+    expect(frame?.getAttribute('title')).toBe('Big Buck Bunny')
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('keeps a YouTube URL the strict parser rejects as a plain link card', () => {
+    const url = 'https://www.youtube.com/playlist?list=PL1'
+    const post = decodeBoardPost(rawPost([{ kind: 'youtube', url }]))
+    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+
+    expect(view.queryByTestId('youtube-play-btn')).toBeNull()
+    expect(view.container.querySelector('iframe')).toBeNull()
+    expect(view.getByText('원본 열기').getAttribute('href')).toBe(url)
+    expect(view.getByText('YouTube 영상 주소로 읽히지 않아 여기서 재생할 수 없습니다.')).toBeTruthy()
+  })
+
+  it('gives a URL video entry a player that does not fetch it first', () => {
+    const fetchSpy = vi.fn()
+    vi.stubGlobal('fetch', fetchSpy)
+    const post = decodeBoardPost(rawPost([{ kind: 'video', url: 'https://example.com/a.mp4' }]))
+    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+
+    const video = view.container.querySelector('video')
+    expect(video?.getAttribute('src')).toBe('https://example.com/a.mp4')
+    expect(video?.hasAttribute('controls')).toBe(true)
+    expect(video?.getAttribute('preload')).toBe('none')
+    expect(view.queryByText('불러오기')).toBeNull()
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('loads a stored video from the artifact bytes route and draws no waveform', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(new Response(new Uint8Array(64)))
+    vi.stubGlobal('fetch', fetchSpy)
+    vi.stubGlobal('URL', Object.assign(URL, {
+      createObjectURL: vi.fn(() => 'blob:stored-video'),
+      revokeObjectURL: vi.fn(),
+    }))
+    const post = decodeBoardPost(rawPost([storedMp4]))
+    const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+    expect(view.container.querySelector('video')).toBeNull()
+
+    fireEvent.click(view.getByText('불러오기'))
+
+    await waitFor(() => {
+      expect(view.container.querySelector('video')?.getAttribute('src')).toBe('blob:stored-video')
+    })
+    expect(String(fetchSpy.mock.calls[0]?.[0])).toContain(`/api/v1/artifact-bytes/${'d'.repeat(64)}`)
+    expect(view.container.querySelector('[data-testid="board-typed-waveform"]')).toBeNull()
+    expect(view.container.querySelector('audio')).toBeNull()
+  })
+
+  it('offers no player on a multi-account installation for video and YouTube', () => {
+    const before = authSession.value
+    authSession.value = { ...before, kind: 'multi_account_signed_in' } as typeof authSession.value
+    try {
+      const post = decodeBoardPost(rawPost([
+        { kind: 'video', url: 'https://example.com/a.mp4' },
+        { kind: 'youtube', url: YOUTUBE_URL },
+      ]))
+      const view = render(html`<${BoardTypedMediaList} media=${post!.typedMedia} />`)
+
+      expect(view.container.querySelector('video')).toBeNull()
+      expect(view.container.querySelector('iframe')).toBeNull()
+      expect(view.queryByTestId('youtube-play-btn')).toBeNull()
+      expect(view.getAllByText('다중 계정 설치에서는 여기서 재생할 수 없습니다.')).toHaveLength(2)
+      expect(view.getAllByText('원본 열기').map((link) => link.getAttribute('href'))).toEqual([
+        'https://example.com/a.mp4',
+        YOUTUBE_URL,
+      ])
+    } finally {
+      cleanup()
+      authSession.value = before
+    }
   })
 })
 

@@ -39,6 +39,7 @@ module Source_map = Map.Make (struct
       | Ollama_balance_read -> 7
       | Antigravity_usage_read -> 8
       | Muse_usage_read -> 9
+      | Deepseek_balance_read -> 10
     let compare a b = Int.compare (source_rank a) (source_rank b)
   end)
 
@@ -56,7 +57,8 @@ let empty =
 
 let report_shape = function
   | Openrouter_key_read | Openrouter_credits_read | Zai_quota_limit_read | Kimi_coding_usages_read
-  | Ollama_balance_read | Antigravity_usage_read | Muse_usage_read -> Complete_snapshot
+  | Ollama_balance_read | Deepseek_balance_read | Antigravity_usage_read | Muse_usage_read ->
+    Complete_snapshot
   | Claude_code_rate_limit_event | Codex_account_rate_limits_updated
   | Codex_account_rate_limits_read -> Sparse_update
 ;;
@@ -66,13 +68,14 @@ let key (window : window) = window.limit_id, window.kind
 let is_retraction (window : window) =
   match window.utilization with
   | Credit_retracted -> true
-  | Fraction _ | Percent _ | Usd _ | Credit_balance _ | Credit_unlimited -> false
+  | Fraction _ | Percent _ | Usd _ | Credit_balance _ | Credit_unlimited | Credit_overage _ ->
+    false
 ;;
 
 let is_codex_source = function
   | Codex_account_rate_limits_updated | Codex_account_rate_limits_read -> true
   | Claude_code_rate_limit_event | Openrouter_key_read | Openrouter_credits_read
-  | Zai_quota_limit_read | Kimi_coding_usages_read | Ollama_balance_read
+  | Zai_quota_limit_read | Kimi_coding_usages_read | Ollama_balance_read | Deepseek_balance_read
   | Antigravity_usage_read | Muse_usage_read -> false
 ;;
 
@@ -88,33 +91,44 @@ let apply_report ~observed_at (report : report) observations =
     (match Source_map.find_opt report.source observations.snapshots with
      | Some at when at >= observed_at -> observations, None
      | Some _ | None ->
-       let observations =
+       let skip, observations =
          match shape with
          | Sparse_update ->
            let retractions = List.filter is_retraction reported_windows in
-           let windows =
-             Window_map.filter
-               (fun held_key (held : recorded) ->
-                 not
-                   (same_retraction_scope report.source held.source
-                    && held.observed_at < observed_at
-                    && List.exists
-                         (fun window -> Window_key.compare held_key (key window) = 0)
-                         retractions))
+           let windows, removed_any =
+             Window_map.fold
+               (fun held_key (held : recorded) (acc, removed) ->
+                 let retracted =
+                   same_retraction_scope report.source held.source
+                   && held.observed_at < observed_at
+                   && List.exists
+                        (fun window -> Window_key.compare held_key (key window) = 0)
+                        retractions
+                 in
+                 if retracted
+                 then acc, (removed || not (is_retraction held.window))
+                 else Window_map.add held_key held acc, removed)
                observations.windows
+               (Window_map.empty, false)
            in
-           let retracted_at =
-             if retractions = []
-             then observations.retracted_at
-             else (
-               let next_at =
-                 match Source_map.find_opt report.source observations.retracted_at with
-                 | Some prev when Float.compare prev observed_at >= 0 -> prev
-                 | Some _ | None -> observed_at
-               in
-               Source_map.add report.source next_at observations.retracted_at)
-           in
-           { observations with windows; retracted_at }
+           (* A sparse update that carries only retractions and matches no held
+              live window is a no-op, so untouched scopes stay
+              [Not_reported_since_start] and emit no spurious usage event. *)
+           if (not removed_any) && List.for_all is_retraction reported_windows
+           then true, observations
+           else (
+             let retracted_at =
+               if not removed_any
+               then observations.retracted_at
+               else (
+                 let next_at =
+                   match Source_map.find_opt report.source observations.retracted_at with
+                   | Some prev when Float.compare prev observed_at >= 0 -> prev
+                   | Some _ | None -> observed_at
+                 in
+                 Source_map.add report.source next_at observations.retracted_at)
+             in
+             false, { observations with windows; retracted_at })
          | Complete_snapshot ->
            let windows =
              Window_map.filter
@@ -128,32 +142,36 @@ let apply_report ~observed_at (report : report) observations =
                             reported_windows)))
                observations.windows
            in
-           { observations with
-             windows
-           ; snapshots = Source_map.add report.source observed_at observations.snapshots
-           }
+           ( false
+           , { observations with
+               windows
+             ; snapshots = Source_map.add report.source observed_at observations.snapshots
+             } )
        in
-       (* Fold in wire order so a duplicate observes the first occurrence's
-          timestamp and is refused like any other equal-time update. *)
-       let windows, accepted_rev =
-         List.fold_left
-           (fun (windows, accepted) window ->
-             let key = key window in
-             match Window_map.find_opt key windows with
-             | Some held when Float.compare held.observed_at observed_at >= 0 ->
-               windows, accepted
-             | Some _ | None ->
-               ( Window_map.add key { window; source = report.source; observed_at } windows
-               , window :: accepted ))
-           (observations.windows, [])
-           reported_windows
-       in
-       let accepted =
-         match shape, List.rev accepted_rev with
-         | Sparse_update, [] -> None
-         | (Complete_snapshot | Sparse_update), windows -> Some { report with windows }
-       in
-       { observations with windows }, accepted)
+       if skip
+       then observations, None
+       else (
+         (* Fold in wire order so a duplicate observes the first occurrence's
+            timestamp and is refused like any other equal-time update. *)
+         let windows, accepted_rev =
+           List.fold_left
+             (fun (windows, accepted) window ->
+               let key = key window in
+               match Window_map.find_opt key windows with
+               | Some held when Float.compare held.observed_at observed_at >= 0 ->
+                 windows, accepted
+               | Some _ | None ->
+                 ( Window_map.add key { window; source = report.source; observed_at } windows
+                 , window :: accepted ))
+             (observations.windows, [])
+             reported_windows
+         in
+         let accepted =
+           match shape, List.rev accepted_rev with
+           | Sparse_update, [] -> None
+           | (Complete_snapshot | Sparse_update), windows -> Some { report with windows }
+         in
+         { observations with windows }, accepted))
 ;;
 
 let recorded_windows observations =

@@ -217,6 +217,7 @@ type usage_utilization =
       remaining : float;
     }
   | Util_credit_unlimited
+  | Util_credit_overage of { in_use : bool }
   | Util_credit_retracted
 
 type usage_window = {
@@ -259,7 +260,7 @@ let classify_utilization = function
       match limit with
       | Some lim when used >= lim -> Format_val.Exhausted_zero
       | Some _ | None -> Format_val.Amount used)
-  | Util_fraction _ | Util_percent _ | Util_credit_unlimited ->
+  | Util_fraction _ | Util_percent _ | Util_credit_unlimited | Util_credit_overage _ ->
       Format_val.Subscription_zero
   | Util_credit_retracted -> Format_val.Unreported
 
@@ -267,7 +268,7 @@ let has_active_subscription_window windows =
   List.exists
     (fun (w : usage_window) ->
       match w.utilization with
-      | Util_credit_unlimited -> true
+      | Util_credit_unlimited | Util_credit_overage _ -> true
       | Util_fraction f -> f < 1.0
       | Util_percent p -> p < 100
       | Util_credit_balance _ | Util_usd _ | Util_credit_retracted -> false)
@@ -278,16 +279,45 @@ let classify_account_cost_state = function
       Format_val.Unreported
   | Account_reported [] -> Format_val.Unreported
   | Account_reported windows -> (
-      let credit_opt =
+      let has_spent_usd_cap =
+        List.exists
+          (fun (w : usage_window) ->
+            match w.utilization with
+            | Util_usd { used; limit = Some lim } -> used >= lim
+            | Util_usd { limit = None; _ }
+            | Util_credit_balance _ | Util_fraction _ | Util_percent _
+            | Util_credit_unlimited | Util_credit_overage _
+            | Util_credit_retracted ->
+                false)
+          windows
+      in
+      let positive_credit =
         List.find_map
           (fun (w : usage_window) ->
             match w.utilization with
-            | Util_credit_balance _ | Util_usd _ ->
-                Some (classify_utilization w.utilization)
-            | Util_fraction _ | Util_percent _ | Util_credit_unlimited
+            | Util_credit_balance { remaining; _ } when remaining > 0.0 ->
+                Some (Format_val.Amount remaining)
+            | Util_credit_balance _ | Util_usd _ | Util_fraction _
+            | Util_percent _ | Util_credit_unlimited | Util_credit_overage _
             | Util_credit_retracted ->
                 None)
           windows
+      in
+      let credit_opt =
+        if has_spent_usd_cap then Some Format_val.Exhausted_zero
+        else
+          match positive_credit with
+          | Some _ as pos -> pos
+          | None ->
+              List.find_map
+                (fun (w : usage_window) ->
+                  match w.utilization with
+                  | Util_credit_balance _ | Util_usd _ ->
+                      Some (classify_utilization w.utilization)
+                  | Util_fraction _ | Util_percent _ | Util_credit_unlimited
+                  | Util_credit_overage _ | Util_credit_retracted ->
+                      None)
+                windows
       in
       match credit_opt with
       | Some Format_val.Exhausted_zero ->
@@ -304,7 +334,8 @@ let classify_account_cost_state = function
             List.exists
               (fun (w : usage_window) ->
                 match w.utilization with
-                | Util_fraction _ | Util_percent _ | Util_credit_unlimited ->
+                | Util_fraction _ | Util_percent _ | Util_credit_unlimited
+                | Util_credit_overage _ ->
                     true
                 | Util_credit_balance _ | Util_usd _ | Util_credit_retracted ->
                     false)
@@ -366,6 +397,9 @@ let decode_utilization json =
       in
       Ok (Util_credit_balance { currency; total; remaining })
   | "credit_unlimited" -> Ok Util_credit_unlimited
+  | "credit_overage" ->
+      let* in_use = required_bool_field json "in_use" in
+      Ok (Util_credit_overage { in_use })
   | "credit_retracted" -> Ok Util_credit_retracted
   | other -> Error (Printf.sprintf "unknown usage unit %S" other)
 

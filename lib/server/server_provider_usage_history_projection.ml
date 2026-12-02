@@ -129,6 +129,10 @@ let utilization_of_json json =
         Error "provider usage history: Credit remaining exceeds its total"
       else Ok (Usage.Credit_balance { currency; total; remaining })
   | Some (`String "credit_unlimited"), _ -> Ok Usage.Credit_unlimited
+  | Some (`String "credit_overage"), _ ->
+      (match member "in_use" json with
+       | Some (`Bool in_use) -> Ok (Usage.Credit_overage { in_use })
+       | Some _ | None -> Error "provider usage history: invalid Credit overage in_use")
   | Some (`String "credit_retracted"), _ -> Ok Usage.Credit_retracted
   | _ -> Error "provider usage history: invalid unit or value"
 
@@ -618,7 +622,7 @@ let response_json ~days t =
          match point.utilization with
          | Usage.Credit_retracted -> false
          | Usage.Fraction _ | Usage.Percent _ | Usage.Usd _
-         | Usage.Credit_balance _ | Usage.Credit_unlimited -> true)
+         | Usage.Credit_balance _ | Usage.Credit_unlimited | Usage.Credit_overage _ -> true)
     |> List.sort (fun (a : point) (b : point) ->
         let c = String.compare a.scope_id b.scope_id in
         if c <> 0 then c

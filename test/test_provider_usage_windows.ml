@@ -632,6 +632,7 @@ let utilization_to_string : Usage.utilization -> string = function
         (Option.fold ~none:"none" ~some:(Printf.sprintf "%g") total)
         remaining
   | Credit_unlimited -> "credit_unlimited"
+  | Credit_overage { in_use } -> Printf.sprintf "credit_overage in_use=%b" in_use
   | Credit_retracted -> "credit_retracted"
 ;;
 
@@ -731,7 +732,7 @@ let test_codex_credit_retraction () =
    | Usage.Reported
        ({ window =
             { utilization = Usage.Fraction _ | Usage.Percent _ | Usage.Usd _
-                          | Usage.Credit_unlimited | Usage.Credit_retracted
+                          | Usage.Credit_unlimited | Usage.Credit_overage _ | Usage.Credit_retracted
             ; _
             }
         ; _
@@ -977,7 +978,7 @@ let test_kimi_booster_wallet () =
    | { Usage.windows =
          [{ utilization =
               Usage.Fraction _ | Usage.Percent _ | Usage.Usd _
-            | Usage.Credit_unlimited | Usage.Credit_retracted | Usage.Credit_balance _
+            | Usage.Credit_unlimited | Usage.Credit_overage _ | Usage.Credit_retracted | Usage.Credit_balance _
           ; _
           }]
      ; _
@@ -1094,6 +1095,262 @@ let test_ollama_balance () =
     "ollama-balance.included.session.resets_at must be an RFC 3339 timestamp"
     (refused Usage.decode_ollama_balance
        {|{"included":{"session":{"remaining_percent":5,"resets_at":"soon"}},"purchased":{"balance_usd":0}}|})
+;;
+
+let test_deepseek_balance () =
+  check (list string) "DeepSeek multi-currency balance preserves each currency"
+    [ "limit=USD label \"account credit balance\" credit USD total=none remaining=18.5 resets=- role=gates"
+    ; "limit=CNY label \"account credit balance\" credit CNY total=none remaining=0 resets=- role=gates"
+    ]
+    (decoded_windows Usage.decode_deepseek_balance ~source:"deepseek.balance"
+       {|{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"18.50","granted_balance":"5.00","topped_up_balance":"13.50"},{"currency":"CNY","total_balance":"0.00","granted_balance":"0.00","topped_up_balance":"0.00"}]}|});
+  check (list string) "unavailable account with empty balance_infos emits a spent account window"
+    [ "limit=- label \"account balance\" percent 100 resets=- role=gates" ]
+    (decoded_windows Usage.decode_deepseek_balance ~source:"deepseek.balance"
+       {|{"is_available":false,"balance_infos":[]}|});
+  check (list string) "unavailable account clamps positive balance_infos to 0"
+    [ "limit=USD label \"account credit balance\" credit USD total=none remaining=0 resets=- role=gates" ]
+    (decoded_windows Usage.decode_deepseek_balance ~source:"deepseek.balance"
+       {|{"is_available":false,"balance_infos":[{"currency":"USD","total_balance":"0.05"}]}|});
+  check (list string) "negative arrears and negative zero clamp cleanly to 0 without failing decode"
+    [ "limit=USD label \"account credit balance\" credit USD total=none remaining=0 resets=- role=gates"
+    ; "limit=CNY label \"account credit balance\" credit CNY total=none remaining=12.5 resets=- role=gates"
+    ]
+    (decoded_windows Usage.decode_deepseek_balance ~source:"deepseek.balance"
+       {|{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"-1.00","topped_up_balance":"-1.00"},{"currency":"CNY","total_balance":"12.50","granted_balance":"-0.00"}]}|});
+  check (list string) "negative zero total_balance normalizes to positive 0.0"
+    [ "limit=USD label \"account credit balance\" credit USD total=none remaining=0 resets=- role=gates" ]
+    (decoded_windows Usage.decode_deepseek_balance ~source:"deepseek.balance"
+       {|{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"-0.00"}]}|});
+  check string "duplicate currency is refused"
+    "deepseek-balance states the window (limit USD, label \"account credit balance\") twice"
+    (refused Usage.decode_deepseek_balance
+       {|{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"1.00"},{"currency":"USD","total_balance":"2.00"}]}|});
+  check string "NaN balance string is refused as wrong type"
+    "deepseek-balance.balance_infos[0].total_balance must be a decimal number string"
+    (refused Usage.decode_deepseek_balance
+       {|{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"NaN"}]}|});
+  check string "non-decimal balance string is refused"
+    "deepseek-balance.balance_infos[0].total_balance must be a decimal number string"
+    (refused Usage.decode_deepseek_balance
+       {|{"is_available":true,"balance_infos":[{"currency":"USD","total_balance":"0x10"}]}|});
+  check string "missing is_available is refused"
+    "deepseek-balance.is_available is missing"
+    (refused Usage.decode_deepseek_balance
+       {|{"balance_infos":[]}|})
+;;
+
+let test_claude_overage_status () =
+  check (list string) "rejected overage without unifiedWindows decodes to a retraction"
+    [ "limit=- label \"overage credits\" credit_retracted resets=- role=other" ]
+    (decoded_windows Usage.decode_claude_rate_limit_event ~source:"claude_code.rate_limit_event"
+       {|{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","overageStatus":"rejected"}}|});
+  check (list string) "allowed overage emits credit_overage beside unifiedWindows"
+    [ "limit=- five_hour fraction 1 resets=1790187000 role=gates"
+    ; "limit=- label \"overage credits\" credit_overage in_use=true resets=1790640000 role=other"
+    ]
+    (decoded_windows Usage.decode_claude_rate_limit_event ~source:"claude_code.rate_limit_event"
+       {|{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","overageStatus":"allowed","isUsingOverage":true,"overageResetsAt":1790640000,"unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1790187000}}}}|});
+  check (list string) "malformed overage retracts without dropping plan windows"
+    [ "limit=- five_hour fraction 0.5 resets=1790187000 role=gates"
+    ; "limit=- label \"overage credits\" credit_retracted resets=- role=other"
+    ]
+    (decoded_windows Usage.decode_claude_rate_limit_event ~source:"claude_code.rate_limit_event"
+       {|{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","overageStatus":"unknown_state","unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":1790187000}}}}|});
+  let has_any_overage rows =
+    List.exists
+      (fun (r : Usage.recorded) ->
+        match r.window.utilization with
+        | Usage.Credit_overage _ -> true
+        | Usage.Fraction _ | Usage.Percent _ | Usage.Usd _
+        | Usage.Credit_balance _ | Usage.Credit_unlimited
+        | Usage.Credit_retracted -> false)
+      rows
+  in
+  (* Path 1: empty scope -> standalone rejected is a no-op (state and recorded_scopes untouched) *)
+  let untouched_scope =
+    Runtime_quota_window.scope_of_credential ~provider_id:"claude_overage_never_held" None
+  in
+  let bare_rejected =
+    decode_ok (Usage.decode_claude_rate_limit_event (Yojson.Safe.from_string
+      {|{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","overageStatus":"rejected"}}|}))
+  in
+  Usage.record ~scope:untouched_scope ~observed_at:199.0 bare_rejected;
+  (match Usage.state ~scope:untouched_scope with
+   | Usage.Not_reported_since_start -> ()
+   | Usage.Reported_no_windows _ | Usage.Reported _ ->
+     fail "bare rejected overage must leave untouched scope Not_reported_since_start");
+  check bool "untouched scope is not added to recorded_scopes on bare rejected" false
+    (List.exists (Runtime_quota_window.scope_equal untouched_scope) (Usage.recorded_scopes ()));
+  (* Path 2: allowed -> standalone rejected (no unifiedWindows) retracts held overage
+     while preserving plan windows and rejecting stale out-of-order allowed frames *)
+  let standalone_scope =
+    Runtime_quota_window.scope_of_credential ~provider_id:"claude_overage_standalone_retract" None
+  in
+  let active =
+    decode_ok (Usage.decode_claude_rate_limit_event (Yojson.Safe.from_string
+      {|{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","overageStatus":"allowed","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.5,"resetsAt":1790187000}}}}|}))
+  in
+  Usage.record ~scope:standalone_scope ~observed_at:200.0 active;
+  (match Usage.state ~scope:standalone_scope with
+   | Usage.Reported (first, rest) ->
+     check bool "overage recorded when allowed before standalone reject" true
+       (has_any_overage (first :: rest))
+   | Usage.Reported_no_windows _ | Usage.Not_reported_since_start ->
+     fail "expected reported windows with overage before standalone reject");
+  Usage.record ~scope:standalone_scope ~observed_at:201.0 bare_rejected;
+  (match Usage.state ~scope:standalone_scope with
+   | Usage.Reported (first, rest) ->
+     check bool "standalone rejected retracts held overage without unifiedWindows" false
+       (has_any_overage (first :: rest))
+   | Usage.Reported_no_windows _ | Usage.Not_reported_since_start ->
+     fail "expected five_hour window to stand after standalone overage retraction");
+  Usage.record ~scope:standalone_scope ~observed_at:200.5 active;
+  (match Usage.state ~scope:standalone_scope with
+   | Usage.Reported (first, rest) ->
+     check bool "older allowed frame cannot resurrect retracted overage" false
+       (has_any_overage (first :: rest))
+   | Usage.Reported_no_windows _ | Usage.Not_reported_since_start ->
+     fail "expected five_hour window to stand after stale allowed frame");
+  (* Path 3: allowed -> rejected WITH unifiedWindows also retracts held overage *)
+  let scope = Runtime_quota_window.scope_of_credential ~provider_id:"claude_overage_retract" None in
+  let disabled =
+    decode_ok (Usage.decode_claude_rate_limit_event (Yojson.Safe.from_string
+      {|{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","overageStatus":"rejected","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.6,"resetsAt":1790187000}}}}|}))
+  in
+  Usage.record ~scope ~observed_at:200.0 active;
+  (match Usage.state ~scope with
+   | Usage.Reported (first, rest) ->
+     let has_inactive_overage =
+       List.exists
+         (fun (r : Usage.recorded) ->
+           match r.window.utilization with
+           | Usage.Credit_overage { in_use = false } -> true
+           | Usage.Credit_overage { in_use = true }
+           | Usage.Fraction _ | Usage.Percent _ | Usage.Usd _
+           | Usage.Credit_balance _ | Usage.Credit_unlimited
+           | Usage.Credit_retracted -> false)
+         (first :: rest)
+     in
+     check bool "overage recorded when allowed" true has_inactive_overage
+   | Usage.Reported_no_windows _ | Usage.Not_reported_since_start ->
+     fail "expected reported windows with overage");
+  Usage.record ~scope ~observed_at:201.0 disabled;
+  (match Usage.state ~scope with
+   | Usage.Reported (first, rest) ->
+     check bool "overage retracted when rejected" false (has_any_overage (first :: rest))
+   | Usage.Reported_no_windows _ | Usage.Not_reported_since_start ->
+     fail "expected five_hour window to stand after overage retraction")
+;;
+
+let test_resolved_credential_state () =
+  let snapshot = Runtime.For_testing.snapshot () in
+  let missing_env = "MASC_TEST_CRED_STATE_MISSING_9F2A" in
+  let present_env = "MASC_TEST_CRED_STATE_PRESENT_9F2A" in
+  Masc_test_deps.with_process_env present_env (Some "test-secret-value") @@ fun () ->
+  Masc_test_deps.with_process_env missing_env None @@ fun () ->
+  with_temp_file ~suffix:".key" "sk-file-secret" (fun key_file ->
+    Unix.chmod key_file 0o600;
+    Fun.protect
+      ~finally:(fun () -> Runtime.For_testing.restore snapshot)
+      (fun () ->
+         let config =
+           Printf.sprintf
+             {|[providers.cred_configured]
+display-name = "Configured HTTP"
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com/v1"
+[providers.cred_configured.credentials]
+type = "env"
+key = %S
+
+[providers.cred_missing]
+display-name = "Missing HTTP"
+protocol = "openai-compatible-http"
+endpoint = "https://api.deepseek.com"
+[providers.cred_missing.credentials]
+type = "env"
+key = %S
+
+[providers.cred_file_http]
+display-name = "File HTTP"
+protocol = "openai-compatible-http"
+endpoint = "https://api.openai.com/v1"
+[providers.cred_file_http.credentials]
+type = "file"
+path = %S
+
+[providers.ollama]
+display-name = "Local Ollama"
+protocol = "ollama-http"
+endpoint = "http://127.0.0.1:11434"
+
+[providers.cred_cli]
+display-name = "Claude CLI"
+protocol = "claude-code"
+command = "/usr/bin/true"
+is-non-interactive = true
+
+[providers.cred_cli_file_ok]
+display-name = "Claude CLI File OK"
+protocol = "claude-code"
+command = "/usr/bin/true"
+is-non-interactive = true
+[providers.cred_cli_file_ok.credentials]
+type = "file"
+path = %S
+
+[models.m_http]
+api-name = "gpt-5"
+max-context = 128000
+
+[models.m_local]
+api-name = "qwen3:8b"
+max-context = 32768
+
+[models.m_cli]
+api-name = "sonnet"
+max-context = 200000
+
+[cred_configured.m_http]
+[cred_missing.m_http]
+[cred_file_http.m_http]
+[ollama.m_local]
+[cred_cli.m_cli]
+[cred_cli_file_ok.m_cli]
+
+[runtime]
+default = "cred_configured.m_http"
+|}
+             present_env
+             missing_env
+             key_file
+             key_file
+         in
+         with_temp_file ~suffix:".toml" config (fun path ->
+           match Runtime.init_default ~config_path:path with
+           | Error msg -> failf "fixture runtime.toml should load: %s" msg
+           | Ok () ->
+             let doc = resolved () in
+             let rt_state id =
+               Yojson.Safe.Util.(runtime_row doc id |> member "credential_state" |> to_string)
+             in
+             let sc_state id =
+               let label = runtime_scope_label doc id in
+               Yojson.Safe.Util.(usage_row doc label |> member "credential_state" |> to_string)
+             in
+             check string "configured HTTP runtime" "configured" (rt_state "cred_configured.m_http");
+             check string "missing HTTP runtime" "missing" (rt_state "cred_missing.m_http");
+             check string "file HTTP runtime" "configured" (rt_state "cred_file_http.m_http");
+             check string "local Ollama runtime (Not_required)" "not_required" (rt_state "ollama.m_local");
+             check string "CLI runtime" "client_managed" (rt_state "cred_cli.m_cli");
+             check string "CLI captured file credential" "configured" (rt_state "cred_cli_file_ok.m_cli");
+             check string "configured HTTP scope" "configured" (sc_state "cred_configured.m_http");
+             check string "missing HTTP scope" "missing" (sc_state "cred_missing.m_http");
+             check string "file HTTP scope" "configured" (sc_state "cred_file_http.m_http");
+             check string "local Ollama scope" "not_required" (sc_state "ollama.m_local");
+             check string "CLI scope" "client_managed" (sc_state "cred_cli.m_cli");
+             check string "CLI file scope" "configured" (sc_state "cred_cli_file_ok.m_cli"))))
 ;;
 
 (* agy 1.2.11's answer to [agy -p "/usage" --output-format json], taken on
@@ -1855,6 +2112,7 @@ let test_gate_coverage_by_source () =
     ; Usage.Zai_quota_limit_read, Some Usage.One_spent_window_refuses
     ; Usage.Kimi_coding_usages_read, Some Usage.One_spent_window_refuses
     ; Usage.Ollama_balance_read, Some Usage.One_spent_window_refuses
+    ; Usage.Deepseek_balance_read, Some Usage.Every_window_must_be_spent
     ; Usage.Claude_code_rate_limit_event, None
     ; Usage.Codex_account_rate_limits_updated, None
     ; Usage.Codex_account_rate_limits_read, None
@@ -2074,6 +2332,9 @@ let () =
         ; test_case "kimi-coding-usages" `Quick test_kimi_coding_usages
         ; test_case "kimi booster wallet" `Quick test_kimi_booster_wallet
         ; test_case "ollama-balance" `Quick test_ollama_balance
+        ; test_case "deepseek-balance" `Quick test_deepseek_balance
+        ; test_case "Claude Code overage status" `Quick test_claude_overage_status
+        ; test_case "resolved credential_state projection" `Quick test_resolved_credential_state
         ; test_case "only gating windows explain a refusal" `Quick
             test_only_gating_windows_explain_a_refusal
         ] )

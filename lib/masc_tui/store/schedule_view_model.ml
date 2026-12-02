@@ -42,8 +42,13 @@ let last_run_label ~lang row =
   | Wake_never, _ -> dispatch_label say row.last_disposition, Theme.Status_historical
   | Wake_succeeded, Some { stage = Reaction_conflict; _ } ->
       say ~ko:"종료 기록 충돌" ~en:"Conflicting records", Theme.Status_attention
-  | Wake_succeeded, Some { stage = Reaction_acked; _ } ->
-      say ~ko:"큐 처리 확인" ~en:"Queue ACK recorded", Theme.Status_ok
+  | Wake_succeeded, Some { stage = Reaction_acked; outcome; _ } ->
+      (match outcome with
+      | Some Turn_completed -> turn_label say outcome, Theme.Status_ok
+      | Some Turn_failed -> turn_label say outcome, Theme.Status_critical
+      | Some (Turn_checkpointed | Turn_input_required | Turn_cancelled | Turn_skipped | Turn_rested) ->
+          turn_label say outcome, Theme.Status_attention
+      | None -> say ~ko:"큐 처리 확인" ~en:"Queue ACK recorded", Theme.Status_active)
   | Wake_succeeded, Some { stage = Reaction_cancelled; _ } ->
       say ~ko:"큐에서 취소" ~en:"Queue cancelled", Theme.Status_historical
   | Wake_succeeded, Some { stage = Reaction_finished; outcome; _ } ->

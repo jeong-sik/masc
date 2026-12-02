@@ -233,7 +233,11 @@ export function runStatus(run: ScheduleRun | null, queueStatus?: string | null):
   if (run === null) return ['회차 기록 없음', 'idle']
   if (run.status === 'failed' || run.status === 'running') return scheduleStatus(run.status)
   switch (run.reaction?.status) {
-    case 'matched_consumed_ack': return ['큐 처리 확인', 'ok']
+    case 'matched_consumed_ack': {
+      const outcome = run.reaction.outcome
+      if (outcome === null) return ['큐 처리 확인', 'info']
+      return [turnOutcome(outcome), outcome === 'failed' ? 'err' : outcome === 'completed' ? 'ok' : 'info']
+    }
     case 'matched_terminal_cancelled': return ['큐에서 취소', 'idle']
     case 'matched_turn_finished':
       return [turnOutcome(run.reaction.outcome), run.reaction.outcome === 'failed' ? 'err' : 'info']

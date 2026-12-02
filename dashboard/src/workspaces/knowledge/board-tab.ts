@@ -78,6 +78,7 @@ interface BoardDetailData {
   readonly comments: readonly BoardCommentItem[]
   readonly commentPage: BoardCommentPageInfo | null
   readonly focusedComment: BoardCommentItem | null
+  readonly focusContext: readonly BoardCommentItem[]
 }
 
 function postedCommentId(ack: unknown, postId: string): string | null {
@@ -499,11 +500,8 @@ export function BoardTab(props: WorkspaceViewProps) {
           setDetailError('게시글 상세 파싱에 실패했습니다.')
           return
         }
-        const rawComments = Array.isArray(res.value.comments)
-          ? res.value.comments
-          : Array.isArray(res.value.comment_context)
-            ? res.value.comment_context
-            : []
+        const rawContext: readonly unknown[] = Array.isArray(res.value.comment_context) ? res.value.comment_context : []
+        const rawComments: readonly unknown[] = Array.isArray(res.value.comments) ? res.value.comments : rawContext
         const comments: BoardCommentItem[] = []
         const seenIds = new Set<string>()
         for (const c of rawComments) {
@@ -515,11 +513,13 @@ export function BoardTab(props: WorkspaceViewProps) {
         }
         // Supplemental context contains ancestors and the requested comment. The
         // numeric page alone owns the forward cursor and loaded-row count.
-        const focusedRaw = focusId && Array.isArray(res.value.comment_context)
-          ? res.value.comment_context.find((row: unknown) => isRecord(row) && row.id === focusId && row.post_id === postId)
-          : null
+        const focusContext = focusId
+          ? rawContext.map(decodeBoardComment).filter((row): row is BoardCommentItem => row?.postId === postId)
+          : []
         let focusedComment = focusId
-          ? comments.find((row) => row.id === focusId && row.postId === postId) ?? decodeBoardComment(focusedRaw)
+          ? comments.find((row) => row.id === focusId && row.postId === postId)
+            ?? focusContext.find((row) => row.id === focusId)
+            ?? null
           : null
         let commentPage = decodeCommentPageInfo(res.value.comment_page)
 
@@ -592,7 +592,7 @@ export function BoardTab(props: WorkspaceViewProps) {
           setCommentWindowStart((cur) => Math.min(cur, Math.max(0, comments.length - MAX_RENDERED_COMMENTS)))
         }
         setMissingPostId(null)
-        setDetail({ post, comments, commentPage, focusedComment })
+        setDetail({ post, comments, commentPage, focusedComment, focusContext })
       } finally {
         if (seq === detailSeqRef.current) {
           detailRefreshingRef.current = false
@@ -665,11 +665,35 @@ export function BoardTab(props: WorkspaceViewProps) {
   const focusedComment = activeDetail?.focusedComment
 
   const visibleComments = useMemo(() => {
-    const slice = activeDetail?.comments.slice(commentWindowStart, commentWindowStart + MAX_RENDERED_COMMENTS) ?? []
-    if (focusedComment && !activeDetail?.comments.some((row) => row.id === focusedComment.id)) {
-      return [...slice, focusedComment]
+    if (!activeDetail) return []
+    const slice = activeDetail.comments.slice(commentWindowStart, commentWindowStart + MAX_RENDERED_COMMENTS)
+    if (!focusedComment) return slice
+
+    const byId = new Map(activeDetail.focusContext.map((row) => [row.id, row]))
+    for (const row of activeDetail.comments) {
+      if (row.postId === activeDetail.post.id) byId.set(row.id, row)
     }
-    return slice
+    const visibleIds = new Set(slice.map((row) => row.id))
+    const visited = new Set<string>()
+    const path: BoardCommentItem[] = []
+    let current: BoardCommentItem | undefined = byId.get(focusedComment.id) ?? focusedComment
+    while (current && !visited.has(current.id)) {
+      visited.add(current.id)
+      path.push(current)
+      current = current.parentId ? byId.get(current.parentId) : undefined
+    }
+    // Keep the page's order and insert missing ancestors before their visible descendants.
+    const insertions = new Map<string, BoardCommentItem[]>()
+    let pending: BoardCommentItem[] = []
+    for (const row of path.reverse()) {
+      if (!visibleIds.has(row.id)) {
+        pending.push(row)
+      } else if (pending.length > 0) {
+        insertions.set(row.id, pending)
+        pending = []
+      }
+    }
+    return [...slice.flatMap((row) => [...(insertions.get(row.id) ?? []), row]), ...pending]
   }, [activeDetail, commentWindowStart, focusedComment])
 
   useEffect(() => {
@@ -1453,7 +1477,7 @@ export function BoardTab(props: WorkspaceViewProps) {
               Comments (${activeDetail ? `${activeDetail.comments.length}${activeDetail.commentPage && activeDetail.commentPage.total > activeDetail.comments.length ? ` / ${activeDetail.commentPage.total}` : ''}` : activePost.commentCount})
             </h3>
             ${detailLoading && !activeDetail && html`<span class="dtable-absent">댓글 불러오는 중…</span>`}
-            ${activeDetail && activeDetail.comments.length === 0 && html`<span class="dtable-absent">아직 댓글이 없습니다.</span>`}
+            ${activeDetail && visibleComments.length === 0 && html`<span class="dtable-absent">아직 댓글이 없습니다.</span>`}
             ${activeDetail && commentWindowStart > 0 && html`
               <div class="kn-actions">
                 <button
@@ -1466,7 +1490,9 @@ export function BoardTab(props: WorkspaceViewProps) {
               </div>
             `}
             ${visibleComments.map((c) => html`
-              <div key=${c.id} ref=${c.id === focusedComment?.id ? focusedCommentRef : undefined} class=${`kn-comment ${c.parentId ? 'kn-comment--nested' : ''}`.trim()}>
+              <div key=${c.id} ref=${c.id === focusedComment?.id ? focusedCommentRef : undefined}
+                aria-current=${c.id === focusedComment?.id ? 'location' : undefined}
+                class=${`kn-comment ${c.parentId ? 'kn-comment--nested' : ''}`.trim()}>
                 <div class="kn-row-top">
                   <div class="kn-row-meta">
                     <${KeeperBadge} id=${c.author} size="sm" />

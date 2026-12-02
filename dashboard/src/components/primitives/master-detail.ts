@@ -16,7 +16,8 @@
  *   for as long as the screen keeps the item it was showing. What a screen
  *   selects in place of the linked item is not opened for it. The reader's
  *   first click or key in a pane ends the wait, and so does an address that
- *   stops naming an item: the pane shown then is not taken from them.
+ *   stops naming an item. The screen can opt to show the list at its base
+ *   address. Otherwise the reader keeps the pane they were using.
  *
  * The focus stays with the pane it was in: it moves to the pane shown when
  * its own is hidden, and to its own pane when the control that had it goes
@@ -47,6 +48,8 @@ export interface MasterDetailProps {
   readonly selectionKey?: string | number | null
   /** The item a link to this screen names, `null` for a link to the screen. */
   readonly linkedKey?: string | number | null
+  /** Show the list on narrow screens when the address stops naming an item. */
+  readonly showMasterOnUnlink?: boolean
   readonly onReturnToList?: () => void
   readonly onDetailVisibilityChange?: (visible: boolean) => void
   readonly masterLabel?: string
@@ -143,9 +146,7 @@ export function MasterDetail(props: MasterDetailProps) {
     setLinkedBefore(linked)
     setAwaited(linked)
     if (linked === null) {
-      // It names no item any more: nothing is waited for, and the pane that
-      // is shown stays.
-      setAsked(shownPane)
+      setAsked(props.showMasterOnUnlink ? 'master' : shownPane)
     } else {
       // It names another item: that one is waited for as the item of a link
       // the screen opened on is. The pane asked for before is not asked for

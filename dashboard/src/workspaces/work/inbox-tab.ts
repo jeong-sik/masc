@@ -1452,6 +1452,7 @@ export function InboxTab(props: WorkspaceViewProps) {
           hasSelection=${selectedEntry !== null || linkedAskAbsent}
           selectionKey=${selectedKey}
           linkedKey=${linkedKey}
+          showMasterOnUnlink=${true}
           onReturnToList=${leaveLinkedAsk}
           onDetailVisibilityChange=${setDetailVisible}
           masterLabel="HITL 대기열"

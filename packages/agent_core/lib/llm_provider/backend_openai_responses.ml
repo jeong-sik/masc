@@ -211,7 +211,14 @@ let input_content_part_of_block = function
            ~media_type
            source
        in
-       Some (`Assoc [ "type", `String "input_file"; "file_data", `String file_data ]))
+       let file = [ "type", `String "input_file"; "file_data", `String file_data ] in
+       (* Responses requires a filename for inline PDF data. *)
+       let file =
+         if String.equal (String.lowercase_ascii media_type) "application/pdf"
+         then file @ [ "filename", `String "document.pdf" ]
+         else file
+       in
+       Some (`Assoc file))
   | Audio { media_type; source } ->
     let format =
       Backend_openai_serialize.openai_audio_format_wire

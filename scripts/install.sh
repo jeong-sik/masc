@@ -62,6 +62,7 @@
 
 set -euo pipefail
 
+ORIGINAL_INSTALL_ARGS=("$@")
 REPO="${MASC_REPO:-jeong-sik/masc}"
 RELEASE_BASE_URL="${MASC_RELEASE_BASE_URL:-https://github.com/$REPO/releases/download}"
 VERSION="${MASC_VERSION:-}"
@@ -709,6 +710,43 @@ print_workspace_command() {
   fi
   printf ' %q' "$DEST" "$@" --base-path "$BASE_PATH" --port "$MASC_PORT"
   printf '\n'
+}
+
+fetch_bundle_asset() {
+  local asset="$1" target="$2"
+  fetch_release_checksums
+  curl -fL --max-time "$MASC_INSTALL_BINARY_DOWNLOAD_TIMEOUT_S" \
+    --retry "$MASC_INSTALL_CURL_RETRIES" --progress-bar \
+    -o "$target" "$RELEASE_BASE_URL/$VERSION/$asset" \
+    || die "download failed (asset missing for $VERSION?): $asset"
+  verify_checksum "$target" "$asset"
+}
+
+# A pinned release owns the CLI flags and workspace rules it shipped. When
+# this script came from a different release (or stdin), run the checksummed
+# installer for that tag before choosing a workspace or publishing a binary.
+# The downloaded script's own bytes match the same manifest on its next run.
+delegate_pinned_installer() {
+  [ "$VERSION_PINNED" -eq 1 ] && [ "$DRY_RUN" -eq 0 ] && [ "$SEED_CONFIG" -eq 1 ] || return 0
+  fetch_release_checksums
+  [ "$CHECKSUMS_AVAILABLE" -eq 1 ] || return 0
+  local expected running tagged
+  expected=$(expected_hash install.sh)
+  [ -n "$expected" ] || return 0
+  running="${BASH_SOURCE[0]:-}"
+  if [ -f "$running" ] && [ "$(sha256_file "$running")" = "$expected" ]; then
+    return 0
+  fi
+  tagged=$(mktemp)
+  PARTIAL_FILES+=("$tagged")
+  fetch_bundle_asset install.sh "$tagged"
+  log "using the verified installer from $VERSION"
+  if [ "${#ORIGINAL_INSTALL_ARGS[@]}" -gt 0 ]; then
+    bash "$tagged" "${ORIGINAL_INSTALL_ARGS[@]}"
+  else
+    bash "$tagged"
+  fi
+  exit $?
 }
 
 prepare_workspace_mode() {
@@ -1368,7 +1406,6 @@ BROWSER_ADDON_WORKER_ASSET="masc-browser-addon-worker-$PLATFORM_SUFFIX"
 DASHBOARD_ASSET="masc-dashboard-$PLATFORM_SUFFIX.tar.gz"
 BUNDLE_HELPER_ASSET="masc-release-dashboard-bundle-$PLATFORM_SUFFIX.py"
 log "platform: $ASSET"
-choose_install_base_path
 
 
 # --- 2. resolve version -------------------------------------------------------
@@ -1395,6 +1432,8 @@ resolve_version() {
   esac
 }
 
+VERSION_PINNED=0
+[ -z "$VERSION" ] || VERSION_PINNED=1
 VERSION=$(resolve_version)
 # Release tags carry a leading v. `--version 0.37.0` would otherwise miss
 # SHA256SUMS and end on a checksum error that points at --allow-unverified.
@@ -1445,6 +1484,9 @@ fetch_release_checksums() {
     die "could not fetch release checksums ($CHECKSUMS_URL); refusing unverified install (pass --allow-unverified or set MASC_ALLOW_UNVERIFIED=1 to override)"
   fi
 }
+
+delegate_pinned_installer
+choose_install_base_path
 
 # Bootstrap only release-checksummed regular files into a fresh private tree.
 # Even --allow-unverified never authorizes executing an unchecked interpreter.
@@ -1689,15 +1731,6 @@ install_guest_shim() {
 # Fetch and verify both halves before publishing the new runtime. The helper
 # installs an immutable release directory and one atomic executable pointer;
 # EXIT rolls it back if later seeding/wizard/smoke fails.
-fetch_bundle_asset() {
-  local asset="$1" target="$2"
-  fetch_release_checksums
-  curl -fL --max-time "$MASC_INSTALL_BINARY_DOWNLOAD_TIMEOUT_S" \
-    --retry "$MASC_INSTALL_CURL_RETRIES" --progress-bar \
-    -o "$target" "$RELEASE_BASE_URL/$VERSION/$asset" \
-    || die "download failed (asset missing for $VERSION?): $asset"
-  verify_checksum "$target" "$asset"
-}
 
 if [ "$DRY_RUN" -eq 1 ]; then
   log "[dry-run] would install verified binary/dashboard bundle at $PREFIX"

@@ -92,12 +92,14 @@ let release_failure_is_permanent (error : Masc_domain.masc_error) =
   match error with
   | Masc_domain.System system ->
     (match system with
-     | Masc_domain.System_error.ValidationError _ -> true
+     | Masc_domain.System_error.ValidationError _
+     | Masc_domain.System_error.StructuredValidation _ -> true
      (* Every one of these says the backlog itself is unavailable, so the
         acknowledgement that would end the obligation fails with it. *)
      | Masc_domain.System_error.NotInitialized
      | Masc_domain.System_error.IoError _
-     | Masc_domain.System_error.LockContention _ -> false)
+     | Masc_domain.System_error.LockContention _
+     | Masc_domain.System_error.StorageUnavailable _ -> false)
   | Masc_domain.Task task ->
     (match task with
      | Masc_domain.Task_error.InvalidId _ -> true

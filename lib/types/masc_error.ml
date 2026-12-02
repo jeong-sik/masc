@@ -139,6 +139,8 @@ module System_error = struct
           fleet contention.  Carries the structured key + attempt count
           so callers can dispatch on the typed variant instead of
           substring-matching the IoError message. *)
+    | StructuredValidation of { field : string option; reason : string }
+    | StorageUnavailable of { store : string; detail : string }
 
   let to_string = function
     | NotInitialized -> "[SystemError] MASC not initialized."
@@ -149,6 +151,12 @@ module System_error = struct
           "[SystemError] Failed to acquire distributed lock for key: %s \
            (%d attempts exhausted; transient contention, retry later)"
           key attempts
+    | StructuredValidation { field = Some field; reason } ->
+        Printf.sprintf "[SystemError] Validation error (%s): %s" field reason
+    | StructuredValidation { field = None; reason } ->
+        Printf.sprintf "[SystemError] Validation error: %s" reason
+    | StorageUnavailable { store; detail } ->
+        Printf.sprintf "[SystemError] Storage unavailable (%s): %s" store detail
 end
 
 type t =
@@ -182,12 +190,19 @@ let code = function
          | Task_error.InvalidId _) -> 400
   | Task (Task_error.VerificationSuperseded _) -> 409
   | Agent (Agent_error.InvalidName _) -> 400
-  | System (System_error.NotInitialized | System_error.ValidationError _) -> 400
+  | System
+      ( System_error.NotInitialized
+      | System_error.ValidationError _
+      | System_error.StructuredValidation _ ) -> 400
   (* A store that failed to answer is the server's failure, not the
-     request's: like [LockContention], [IoError] is transient and
-     retryable ([is_retryable]), so it answers 503. This keeps [code] the
-     SSOT [Server_auth.http_status_of_auth_error] mirrors. *)
-  | System (System_error.IoError _ | System_error.LockContention _) -> 503
+     request's: like [LockContention], [IoError] and [StorageUnavailable]
+     are transient and retryable ([is_retryable]), so they answer 503.
+     This keeps [code] the SSOT [Server_auth.http_status_of_auth_error]
+     mirrors. *)
+  | System
+      ( System_error.IoError _
+      | System_error.LockContention _
+      | System_error.StorageUnavailable _ ) -> 503
 
 (* Total dispatch: a new Task_error constructor is a compile error here,
    so the claim path's NotFound classification cannot silently flip. *)
@@ -274,5 +289,11 @@ let is_retryable = function
   | Auth (Auth_error.Unauthorized _ | Auth_error.Forbidden _
          | Auth_error.SameOriginBlocked
          | Auth_error.InvalidToken _) -> false
-  | System (System_error.IoError _ | System_error.LockContention _) -> true
-  | System (System_error.NotInitialized | System_error.ValidationError _) -> false
+  | System
+      ( System_error.IoError _
+      | System_error.LockContention _
+      | System_error.StorageUnavailable _ ) -> true
+  | System
+      ( System_error.NotInitialized
+      | System_error.ValidationError _
+      | System_error.StructuredValidation _ ) -> false

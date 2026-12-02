@@ -312,12 +312,16 @@ let test_unreadable_index_serves_only_the_retry_bound () =
    production), which changes neither the directory's times nor its listing,
    so the stamp cannot save a cached index. *)
 let is_read_failure = function
-  | Error (Masc_domain.System (Masc_domain.System_error.IoError _)) -> true
+  | Error
+      (Masc_domain.System
+         (Masc_domain.System_error.IoError _
+         | Masc_domain.System_error.StorageUnavailable _)) -> true
   | Ok _
   | Error
       (Masc_domain.System
          (Masc_domain.System_error.NotInitialized
          | Masc_domain.System_error.ValidationError _
+         | Masc_domain.System_error.StructuredValidation _
          | Masc_domain.System_error.LockContention _)
       | Masc_domain.Task _
       | Masc_domain.Agent _

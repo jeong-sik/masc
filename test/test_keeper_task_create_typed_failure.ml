@@ -119,8 +119,20 @@ let test_task_create_failure_route_splits_workflow_from_runtime () =
     ]
   in
   let runtime_failure_cases =
-    [ "Backlog_read_failed", Workspace_task.Backlog_read_failed "disk error"
-    ; "Goal_lock_failed", Workspace_task.Goal_lock_failed "lock timeout"
+    [ ( "Backlog_read_failed (Backlog_lock_failed)"
+      , Workspace_task.Backlog_read_failed
+          (Workspace_task.Backlog_lock_failed
+             (Masc_domain.System (Masc_domain.System_error.IoError "disk error"))) )
+    ; ( "Backlog_read_failed (Backlog_unreadable)"
+      , Workspace_task.Backlog_read_failed
+          (Workspace_task.Backlog_unreadable "corrupt backlog") )
+    ; ( "Backlog_read_failed (Workspace_not_initialized)"
+      , Workspace_task.Backlog_read_failed Workspace_task.Workspace_not_initialized )
+    ; ( "Goal_lock_failed"
+      , Workspace_task.Goal_lock_failed
+          (Masc_domain.System
+             (Masc_domain.System_error.LockContention
+                { key = "goals"; attempts = 50 })) )
     ; "Goal_link_write_failed", Workspace_task.Goal_link_write_failed "disk error"
     ; "Backlog_write_failed", Workspace_task.Backlog_write_failed "disk error"
     ; "Unexpected_error", Workspace_task.Unexpected_error "Failure(\"boom\")"

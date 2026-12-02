@@ -73,6 +73,12 @@ module System_error : sig
           fleet contention.  Carries the structured key + attempt count
           so callers can dispatch on the typed variant instead of
           substring-matching the IoError message. *)
+    | StructuredValidation of { field : string option; reason : string }
+      (** Structured input/domain validation failure identifying an optional
+          offending field alongside the deterministic failure reason. *)
+    | StorageUnavailable of { store : string; detail : string }
+      (** Transient storage/backend unavailability naming the store boundary
+          separately from its diagnostic detail. *)
   val to_string : t -> string
 end
 
@@ -146,6 +152,7 @@ val is_retryable : t -> bool
        errors — replaying changes nothing).}
     {- [Auth (TokenExpired _)]: [true] (clears once
        [masc_auth_refresh] runs); other [Auth] variants: [false].}
-    {- [System (IoError _ | LockContention _)]: [true] (transient
-       FS / backend / lock contention); other [System] variants: [false]
-       (caller-provided invariants).} } *)
+    {- [System (IoError _ | LockContention _ | StorageUnavailable _)]: [true]
+       (transient FS / backend / lock contention / storage unavailability);
+       other [System] variants ([NotInitialized], [ValidationError _],
+       [StructuredValidation _]): [false] (caller-provided invariants).} } *)

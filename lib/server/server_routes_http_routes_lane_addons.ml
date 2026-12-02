@@ -111,7 +111,8 @@ let read_context state request =
          { err =
              Masc_domain.System
                (Masc_domain.System_error.IoError _
-               | Masc_domain.System_error.LockContention _)
+               | Masc_domain.System_error.LockContention _
+               | Masc_domain.System_error.StorageUnavailable _)
          ; _
          }) ->
       Error Credential_store_unreadable
@@ -124,7 +125,8 @@ let read_context state request =
           { err =
               Masc_domain.System
                 (Masc_domain.System_error.NotInitialized
-                | Masc_domain.System_error.ValidationError _)
+                | Masc_domain.System_error.ValidationError _
+                | Masc_domain.System_error.StructuredValidation _)
               | Masc_domain.Task _
               | Masc_domain.Agent _
               | Masc_domain.Auth _

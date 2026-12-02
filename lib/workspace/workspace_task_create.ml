@@ -20,15 +20,20 @@ type add_task_success =
   ; goal_id : string option
   }
 
+type backlog_failure =
+  | Backlog_lock_failed of Masc_domain.masc_error
+  | Backlog_unreadable of string
+  | Workspace_not_initialized
+
 type add_task_error =
   | Goal_source_unavailable of Goal_store_unavailable.t
       (** The goal store this build cannot read, as its own value. *)
-  | Goal_lock_failed of string
+  | Goal_lock_failed of Masc_domain.masc_error
       (** The goal file lock could not be taken; no goal was read. *)
   | Unknown_goal of string
   | Ambiguous_goal of string
   | Goal_closed of string
-  | Backlog_read_failed of string
+  | Backlog_read_failed of backlog_failure
   | Goal_link_write_failed of string
   | Backlog_write_failed of string
   | Unexpected_error of string
@@ -43,23 +48,31 @@ type batch_add_tasks_success =
 
 type batch_add_tasks_error =
   | Batch_goal_source_unavailable of Goal_store_unavailable.t
-  | Batch_goal_lock_failed of string
+  | Batch_goal_lock_failed of Masc_domain.masc_error
   | Batch_unknown_goal of string
   | Batch_ambiguous_goal of string
   | Batch_goal_closed of string
-  | Batch_backlog_read_failed of string
+  | Batch_backlog_read_failed of backlog_failure
   | Batch_goal_link_write_failed of string
   | Batch_backlog_write_failed of string
   | Batch_unexpected_error of string
 
+let backlog_failure_to_string = function
+  | Backlog_lock_failed err -> Masc_domain.masc_error_to_string err
+  | Backlog_unreadable detail -> detail
+  | Workspace_not_initialized -> "workspace is not initialized"
+;;
+
 let add_task_error_to_string = function
   | Goal_source_unavailable unavailable ->
     "Goal store unavailable: " ^ Goal_store_unavailable.to_string unavailable
-  | Goal_lock_failed message -> "Goal store lock failed: " ^ message
+  | Goal_lock_failed err ->
+    "Goal store lock failed: " ^ Masc_domain.masc_error_to_string err
   | Unknown_goal id -> Printf.sprintf "Unknown goal_id '%s'" id
   | Ambiguous_goal id -> Printf.sprintf "goal_id '%s' has an ambiguous ID" id
   | Goal_closed id -> Printf.sprintf "goal_id '%s' is completed or dropped; new work cannot be linked" id
-  | Backlog_read_failed msg -> Printf.sprintf "Error: %s" msg
+  | Backlog_read_failed failure ->
+    Printf.sprintf "Error: %s" (backlog_failure_to_string failure)
   | Goal_link_write_failed msg ->
     Printf.sprintf "Error linking task to goal: %s" msg
   | Backlog_write_failed msg -> Printf.sprintf "Error writing backlog: %s" msg
@@ -80,11 +93,15 @@ let add_task_error_to_string = function
 let batch_add_tasks_error_to_string = function
   | Batch_goal_source_unavailable unavailable ->
     "Goal store unavailable: " ^ Goal_store_unavailable.to_string unavailable
-  | Batch_goal_lock_failed message -> "Goal store lock failed: " ^ message
+  | Batch_goal_lock_failed err ->
+    "Goal store lock failed: " ^ Masc_domain.masc_error_to_string err
   | Batch_unknown_goal id -> Printf.sprintf "Unknown goal_id '%s'" id
   | Batch_ambiguous_goal id -> Printf.sprintf "goal_id '%s' has an ambiguous ID" id
   | Batch_goal_closed id -> Printf.sprintf "goal_id '%s' is completed or dropped; new work cannot be linked" id
-  | Batch_backlog_read_failed msg -> Printf.sprintf "Error adding batch tasks: %s" msg
+  | Batch_backlog_read_failed failure ->
+    Printf.sprintf
+      "Error adding batch tasks: %s"
+      (backlog_failure_to_string failure)
   | Batch_goal_link_write_failed msg ->
     Printf.sprintf "Error linking batch tasks to goals: %s" msg
   | Batch_backlog_write_failed msg -> Printf.sprintf "Error writing batch backlog: %s" msg
@@ -150,7 +167,8 @@ let add_task_with_result
     match
       with_file_lock_r config lock_path (fun () ->
         match read_backlog_r config with
-        | Error msg -> Error (Backlog_read_failed msg)
+        | Error detail ->
+          Error (Backlog_read_failed (Backlog_unreadable detail))
         | Ok backlog ->
           (* A re-run link must point at an existing, terminal task.
              Validated inside the lock against the same backlog snapshot the new
@@ -261,7 +279,7 @@ let add_task_with_result
                      Ok { task_id; summary; title; priority; description; goal_id }))))
     with
     | Ok result -> result
-    | Error err -> Error (Backlog_read_failed (Masc_domain.masc_error_to_string err))
+    | Error err -> Error (Backlog_read_failed (Backlog_lock_failed err))
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | e -> Error (Unexpected_error (Printexc.to_string e))
@@ -292,7 +310,8 @@ let batch_add_tasks_internal_with_result ?created_by config tasks =
     match
       with_file_lock_r config lock_path (fun () ->
         match read_backlog_r config with
-        | Error msg -> Error (Batch_backlog_read_failed msg)
+        | Error detail ->
+          Error (Batch_backlog_read_failed (Backlog_unreadable detail))
         | Ok backlog ->
           let next_num = ref (next_task_number config backlog) in
           let added_tasks_with_goal_ids =
@@ -405,7 +424,7 @@ let batch_add_tasks_internal_with_result ?created_by config tasks =
                   Ok { task_ids; summary; count })))
     with
     | Ok result -> result
-    | Error err -> Error (Batch_backlog_read_failed (Masc_domain.masc_error_to_string err))
+    | Error err -> Error (Batch_backlog_read_failed (Backlog_lock_failed err))
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | e -> Error (Batch_unexpected_error (Printexc.to_string e))

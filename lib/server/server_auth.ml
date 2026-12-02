@@ -756,9 +756,11 @@ let http_status_of_auth_error = function
      request is fine). Mirrors [Masc_error.code]. *)
   | Masc_domain.System
       (Masc_domain.System_error.IoError _
-      | Masc_domain.System_error.LockContention _) -> `Service_unavailable
+      | Masc_domain.System_error.LockContention _
+      | Masc_domain.System_error.StorageUnavailable _) -> `Service_unavailable
   | Masc_domain.System
       (Masc_domain.System_error.ValidationError _
+      | Masc_domain.System_error.StructuredValidation _
       | Masc_domain.System_error.NotInitialized) -> `Bad_request
 
 (** Server state - initialized at startup.  The published handle is replaced
@@ -878,13 +880,17 @@ let project_auth_error err =
   let message, code, diagnostic =
     match err with
     | Masc_domain.System
-        (Masc_domain.System_error.IoError _ | Masc_domain.System_error.LockContention _) ->
+        (Masc_domain.System_error.IoError _
+        | Masc_domain.System_error.LockContention _
+        | Masc_domain.System_error.StorageUnavailable _) ->
         ( "Credential store is temporarily unavailable."
         , Some "credential_store_unavailable"
         , Some (Masc_domain.masc_error_to_string err) )
     | Masc_domain.Auth _ | Masc_domain.Task _ | Masc_domain.Agent _
     | Masc_domain.System
-        (Masc_domain.System_error.NotInitialized | Masc_domain.System_error.ValidationError _) ->
+        (Masc_domain.System_error.NotInitialized
+        | Masc_domain.System_error.ValidationError _
+        | Masc_domain.System_error.StructuredValidation _) ->
         (Masc_domain.masc_error_to_string err, Masc_domain.dashboard_auth_error_code err, None)
   in
   let base = [ "error", `String message ] in
@@ -1168,12 +1174,14 @@ let request_credential_standing ~base_path request =
       | Error
           (Masc_domain.System
              (Masc_domain.System_error.IoError _
-             | Masc_domain.System_error.LockContention _)) ->
+             | Masc_domain.System_error.LockContention _
+             | Masc_domain.System_error.StorageUnavailable _)) ->
           Unreadable_credential
       | Error
           (Masc_domain.System
              (Masc_domain.System_error.NotInitialized
-             | Masc_domain.System_error.ValidationError _)
+             | Masc_domain.System_error.ValidationError _
+             | Masc_domain.System_error.StructuredValidation _)
           | Masc_domain.Task _
           | Masc_domain.Agent _
           | Masc_domain.Auth _) -> No_credential)

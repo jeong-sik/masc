@@ -253,11 +253,13 @@ let handle_start ~tool_name ~start_time (ctx : context) : Tool_result.result opt
                 Tool_result.Policy_rejection
               | Masc_domain.System
                   (Masc_domain.System_error.IoError _
-                  | Masc_domain.System_error.LockContention _) ->
+                  | Masc_domain.System_error.LockContention _
+                  | Masc_domain.System_error.StorageUnavailable _) ->
                 Tool_result.Dependency_unavailable
               | Masc_domain.System
                   (Masc_domain.System_error.NotInitialized
-                  | Masc_domain.System_error.ValidationError _) ->
+                  | Masc_domain.System_error.ValidationError _
+                  | Masc_domain.System_error.StructuredValidation _) ->
                 Tool_result.Runtime_failure
             in
             Some

@@ -498,12 +498,16 @@ let credential_of_json agent_name json : agent_credential option =
 let read_credential_text path : (string option, masc_error) result =
   match read_regular_auth_file path with
   | Ok content -> Ok (Some content)
-  | Error (System (System_error.ValidationError _)) -> Ok None
+  | Error
+      (System
+         ( System_error.ValidationError _
+         | System_error.StructuredValidation _ )) -> Ok None
   | Error
       (( System
            (System_error.IoError _
            | System_error.NotInitialized
-           | System_error.LockContention _)
+           | System_error.LockContention _
+           | System_error.StorageUnavailable _)
        | Task _
        | Agent _
        | Auth _ ) as error) ->

@@ -147,7 +147,13 @@ let unreadable_live_controller_never_authorizes_ego_input () =
       check bool "unknown controller prevents a new Goal pin" true
         (match Browser_addon_host.bind_goal_space host ~goal_id:unbound_goal ~client_id:first.client_id with
          | Error (Browser_goal_space.Unavailable _) -> true
-         | Ok _|Error (Invalid _|Conflict _|Goal_reference _) -> false);
+         | Ok _
+         | Error
+             ( Invalid _
+             | Doc_error _
+             | Lock_failed _
+             | Conflict _
+             | Goal_reference _ ) -> false);
       check bool "refused Goal pin wrote no binding" true (Browser_goal_space.find config ~goal_id:unbound_goal=Ok None);
       second_worker.set_snapshot (F.Snapshot_clients [second]);
       reaches_instance "a readable sibling admits exact Ego input again" attached first_worker (live first) goto

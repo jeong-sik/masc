@@ -128,10 +128,15 @@ let task_recovery_failure_class = function
   | Masc_domain.Auth (Auth_error.Unauthorized _) | Masc_domain.Auth (Auth_error.Forbidden _)
   | Masc_domain.Auth (Auth_error.SameOriginBlocked) | Masc_domain.Auth (Auth_error.TokenExpired _)
   | Masc_domain.Auth (Auth_error.InvalidToken _) -> Tool_result.Policy_rejection
-  | Masc_domain.System (Masc_domain.System_error.LockContention _) ->
+  | Masc_domain.System
+      ( Masc_domain.System_error.LockContention _
+      | Masc_domain.System_error.StorageUnavailable _ ) ->
     Tool_result.Dependency_unavailable
-  | Masc_domain.System (System_error.NotInitialized) | Masc_domain.System (System_error.IoError _)
-  | Masc_domain.System (System_error.ValidationError _) -> Tool_result.Runtime_failure
+  | Masc_domain.System (System_error.NotInitialized)
+  | Masc_domain.System (System_error.IoError _)
+  | Masc_domain.System (System_error.ValidationError _)
+  | Masc_domain.System (System_error.StructuredValidation _) ->
+    Tool_result.Runtime_failure
 ;;
 
 let task_recovery_result ~tool_name ~start_time (ctx : _ context) args =

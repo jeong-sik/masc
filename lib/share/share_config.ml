@@ -133,10 +133,12 @@ let load ~base_path =
   then Ok empty
   else (
     (* [from_file] documents Parse_error and Sys_error only. A table or a key
-       written twice raises Duplicate_key and an integer past the range raises
-       Failure, as [Otoml.Parser.from_string_result] reports them. Each is a
-       mistake in the file, so each is an error and not an exception that
-       leaves the route as a 500. *)
+       written twice raises Duplicate_key. Failure comes from an integer past
+       the range and from a table nested under a name that is also an array of
+       tables ([share.x] and then [[share]]); otoml words the second one as an
+       internal error. [Otoml.Parser.from_string_result] reports all of them
+       as errors. Each is a mistake in the file, so each is an error here and
+       not an exception that leaves the route as a 500. *)
     match Otoml.Parser.from_file path with
     | exception Otoml.Parse_error (_, message) ->
       Error (Printf.sprintf "runtime.toml parse error: %s" message)

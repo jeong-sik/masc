@@ -296,6 +296,28 @@ let test_the_preview_holds_no_text_of_a_post () =
     ]
 ;;
 
+(* A Board list returns 50 posts unless it is asked for more. A hearth that
+   holds more than that is still counted whole, or the preview would show a
+   smaller hearth than the shared routes serve. *)
+let more_than_a_default_page = 120
+
+let test_a_busy_hearth_is_counted_in_full () =
+  for number = 1 to more_than_a_default_page do
+    ignore
+      (create_post
+         ~hearth:"empty"
+         ~visibility:Board.Public
+         ~title:(Printf.sprintf "TITLE-BULK-%03d" number)
+         (Printf.sprintf "BODY-BULK-%03d" number)
+       : Board.post)
+  done;
+  check
+    int
+    "every public post of the hearth is counted"
+    more_than_a_default_page
+    (row_named "empty" (rows ())).public
+;;
+
 (* Without a Board. *)
 
 let hearth ?(oldest = None) ?(newest = None) ?(sub_board = false) name counts =
@@ -508,7 +530,17 @@ let test_the_lines_for_the_terminal () =
     ; "After a restart every shared route answers 503 until this is fixed."
     ]
     (Share_preview.render
-       (Share_preview.unreadable_table ~restart_needed:true "runtime.toml parse error: x"))
+       (Share_preview.unreadable_table ~restart_needed:true "runtime.toml parse error: x"));
+  check
+    (list string)
+    "a table the server holds as unreadable, or has not read, needs a restart once the \
+     file is fixed"
+    [ "runtime.toml [share]: cannot be read: runtime.toml parse error: x"
+    ; "Every shared route answers 503 now or on its next request, until this is \
+       fixed and the server restarts."
+    ]
+    (Share_preview.render
+       (Share_preview.unreadable_table ~restart_needed:false "runtime.toml parse error: x"))
 ;;
 
 let () =
@@ -538,6 +570,10 @@ let () =
             (with_board (fun () ->
                let (_ : fixture) = make_fixture () in
                test_the_preview_holds_no_text_of_a_post ()))
+        ; test_case
+            "a busy hearth is counted in full"
+            `Quick
+            (with_board test_a_busy_hearth_is_counted_in_full)
         ] )
     ; ( "preview"
       , [ test_case "the json round trips" `Quick test_the_json_round_trips

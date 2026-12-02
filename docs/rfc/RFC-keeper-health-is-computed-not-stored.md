@@ -5,7 +5,7 @@ status: Draft
 created: 2026-12-03
 updated: 2026-12-03
 author: vincent
-related: ["#56555", "#56556", "#56560", "#56570", "#56571"]
+related: ["#56555", "#56556", "#56560", "#56570", "#56571", "#56587", "#56588", "#56592"]
 ---
 
 # RFC keeper-health-is-computed-not-stored: Keeper 건강은 저장하지 않고 계산한다
@@ -37,7 +37,7 @@ related: ["#56555", "#56556", "#56560", "#56570", "#56571"]
 1. 상태 머신에서 `Failing` phase 와 건강 조건을 뺀다. phase 는 운영자 의도와 fiber 수명만 담는다.
 2. 실패를 turn 실패와 heartbeat 실패, 두 관측으로 나눠 적는다. 모든 lane 의 turn 이 같은 규칙으로 적는다.
 3. 건강은 phase 와 두 관측에서 계산한다. 저장하지 않는다.
-4. 생명주기 법칙은 Rocq 로 증명하고, 추출한 OCaml 을 쓴다. `KeeperStateMachine.tla` 는 지운다.
+4. 생명주기 법칙은 Rocq 로 증명한 코드(#56587·#56588)에서 같이 지운다. `KeeperStateMachine.tla` 는 지운다.
 
 ## 1. 관측
 
@@ -177,7 +177,7 @@ TLA+ 머리말도 「Failing remains work-capable; it does not grant or deny eff
 - 조건에서 `heartbeat_healthy`, `turn_healthy`, `context_handoff_needed` 를 지워요.
 - event 에서 `Heartbeat_ok`, `Heartbeat_failed`, `Turn_succeeded`, `Turn_failed`, `Context_measured` 를 지워요.
 - 레지스트리의 `failing_since` 를 지워요. 1.6 에 적은 죽은 코드도 지워요.
-- dispatch 가 부르는 함수는 `step` 하나로 해요. `step` 은 조건에 event 를 적용하고 phase 를 계산해요. 전이가 허용되지 않으면 `None` 을 내요. `derive_phase` 와 `can_transition` 은 `step` 안에서만 써요.
+- 전이는 #56588 이 추출 코드에 맡긴 `apply_event` 하나로 계산해요. `derive_phase` 와 `can_transition` 이 어긋나면 `apply_event` 가 거절하고, #56587 이 이를 정리로 담아요.
 
 ### 3.2 실패 관측 두 개
 
@@ -221,7 +221,7 @@ let health phase ~turn ~heartbeat =
 ### 3.4 동작을 가르던 다섯 곳
 
 네 곳은 `Failing` 을 「Running 이고 실패 관측이 있다」로 바꿔요.
-동작은 그대로 옮겨요. 이 구분이 정말 필요한지는 열린 질문 5 로 남겨요.
+동작은 그대로 옮겨요. 이 구분이 정말 필요한지는 열린 질문 3 으로 남겨요.
 
 running 수 하나는 동작이 바뀌어요.
 
@@ -237,28 +237,27 @@ running 수 하나는 동작이 바뀌어요.
 | fleet scan | Running 이고 turn 실패 원인이 해당 원인이면 그 등급 |
 | running 수 | phase 가 Running 인 Keeper 를 다 센다 (동작이 바뀜) |
 
-### 3.5 생명주기 법칙을 Rocq 로 증명한다
+### 3.5 Rocq 증명은 이미 옮겨진 suite 에서 고친다
 
-goal_phase(#56555·#56556)와 task_lifecycle(#56570·#56571)이 이미 같은 방식을 써요.
+#56587·#56588 이 지금 상태 머신을 Rocq 로 옮겨요. 증명은 `proofs/keeper_state_machine/` 에, 추출 코드는 `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` 에 두고 정리는 14개예요. 둘 다 승인됐어요.
+이 RFC 는 새 suite 를 만들지 않아요. 그 suite 에서 3.1 의 것을 지워요.
 
-- 증명은 `proofs/keeper_lifecycle/{KeeperLifecycleLaws.v, Assumptions.v, Extract.v}` 에 둬요.
-- 추출 결과는 `lib/keeper_registry/keeper_lifecycle_laws.{ml,mli}` 에 둬요.
-- `Keeper_state_machine` 은 타입과 `step` 을 추출 코드에 맡겨요. 방식은 `lib/goal/goal_phase.ml:12` 와 같은 alias 예요.
-- `proofs/verify.sh` 의 `SUITES` 에 줄을 하나 더하고 정리 개수를 적어요(`:62-63`).
-- 증명은 지금 OCaml 동작을 모델로 삼아요. TLA+ 와 다른 곳(1.5)은 OCaml 쪽을 옮겨요.
+| 정리 (#56587) | 바꾼 뒤 |
+|---|---|
+| `work_capable_iff_running_or_failing` | Running 만 남긴다 |
+| `derive_phase_running_iff` | 건강 조건 둘을 뺀다 |
+| `derive_phase_authority_invariants` | `Failing` 갈래를 뺀다 |
+| `failure_observations_never_pause_stop_or_kill` | 관측 event 가 없어지니 지운다 |
+| `context_and_clear_preserve_phase` | clear 만 남긴다 |
+| `fiber_started_resets_per_fiber_and_preserves_pause` | 지운 조건을 뺀다 |
+| `set_clear_completeness`, `universal_recovery_or_close_reachability` | 조건 수가 9 에서 6 으로 준다(상태 512 → 64) |
+| 나머지 | 그대로 둔다 |
 
-증명할 정리는 지금 `keeper_invariant_check` 가 snapshot 마다 보는 법칙과 TLA+ 불변식에서 옮겨요.
-
-1. Running 이면 fiber 가 살아 있다.
-2. Paused 이면 운영자 pause 가 있다.
-3. Stopped 이면 stop 요청과 drain 완료가 있다.
-4. Stopped 에서 `step` 이 다른 phase 를 내는 event 는 없다.
-5. Restarting 이면 restart 요청이 있다.
-6. fiber 가 새로 시작해도 운영자 pause 는 남는다.
-7. `step` 이 `Some` 을 내면 그 전이는 `can_transition` 안에 있다.
-
-정리마다 그 정리를 어기는 버그 `step` 을 하나씩 둬요. 그리고 실제로 어긴다는 것도 증명해요.
-지금 TLA+ 의 `-buggy.cfg` 가 하던 일이에요. 정리가 아무것도 막지 않는 빈 말이 아니라는 증거예요.
+- #56587 은 변이 넷으로 정리가 빈 말이 아니라는 걸 보였어요. 고친 뒤에도 같은 방식으로 다시 봐요.
+- Crashed 에서 받은 stop 은 지금처럼 거절해요.
+  - 11-25~12-02 운영 로그 8일치에서 `dispatch_event rejected` 는 2번이었어요. 둘 다 이 경우가 아니었어요.
+  - `apply_event_ok_step_invariants` 가 이 거절을 이미 정리로 담고 있어요.
+- fiber 시작이 stop 요청을 지우는 동작도 그대로 둬요. #56587 의 `fiber_started_resets_per_fiber_and_preserves_pause` 가 OCaml 동작대로 담았어요.
 
 ### 3.6 지우는 것
 
@@ -268,7 +267,7 @@ goal_phase(#56555·#56556)와 task_lifecycle(#56570·#56571)이 이미 같은 �
 - `test/test_keeper_phase_drift_contract.ml` 이 TLA+ 를 가리키는 곳(`:8`, `:26`, `:40`)
 - `specs/keeper-state-machine/KeeperDwellMonotone.tla` 의 phase 집합에 있는 `"Failing"`(`:84`)
 - 1.6 의 죽은 코드
-- `keeper_invariant_check` 는 열린 질문 4 로 정해요.
+- `keeper_invariant_check` 는 열린 질문 2 로 정해요.
 
 ### 3.7 바꾸지 않는 것
 
@@ -307,13 +306,14 @@ Native Stack 하나로 만들어요. 맨 위 PR 하나로 같이 병합해요.
 
 | 층 | 내용 | 확인 |
 |---|---|---|
-| 1 | Rocq suite 와 추출 파일을 더하고 `verify.sh` 에 suite 줄을 더한다. 아직 부르는 곳은 없다. | `bash proofs/verify.sh` |
-| 2 | 실패 관측을 둘로 나눈다. 채팅 turn 실패를 적는다. interrupt 는 실패 횟수에서 뺀다. 건강 계산 함수를 만들고 `health`·`failing_since`·`last_failure` 를 계산값으로 바꾼다. | 아래 시험 세 개 |
-| 3 | `Keeper_state_machine` 을 추출한 `step` 에 맡긴다. `Failing`·건강 조건·event·`failing_since`·죽은 코드를 지운다. 다섯 곳을 3.4 대로 바꾼다. 관련 시험을 고치고 TLA+ 대응 시험을 지운다. | 맨 위 head 의 type-check. 컴파일러가 남은 갈래를 모두 찾는다. |
-| 4 | 대시보드에서 phase `failing` 과 세 조건을 지운다(`'failing'` 이 나오는 파일 22개). TUI 의 phase decode 를 고친다. | `dashboard` 검사, TUI 시험 |
-| 5 | TLA+ 파일을 지우고 `specs/INDEX.md` 와 `KeeperDwellMonotone.tla` 를 고친다. | `rg KeeperStateMachine` 결과가 비어 있다 |
+| 1 | 실패 관측을 둘로 나눈다. 채팅 turn 실패를 적는다. interrupt 는 실패 횟수에서 뺀다. 건강 계산 함수를 만들고 `health`·`failing_since`·`last_failure` 를 계산값으로 바꾼다. | 아래 시험 세 개 |
+| 2 | #56587·#56588 이 병합된 뒤에 시작한다. Rocq 정의와 정리(3.5), `Keeper_state_machine` 에서 `Failing`·건강 조건·event·`failing_since`·죽은 코드를 지운다. 다섯 곳을 3.4 대로 바꾼다. 관련 시험을 고치고 TLA+ 대응 시험을 지운다. | `bash proofs/verify.sh`, 맨 위 head 의 type-check |
+| 3 | 대시보드에서 phase `failing` 과 세 조건을 지운다(`'failing'` 이 나오는 파일 22개). TUI 의 phase decode 를 고친다. | `dashboard` 검사, TUI 시험 |
+| 4 | TLA+ 파일을 지우고 `specs/INDEX.md` 와 `KeeperDwellMonotone.tla` 를 고친다. | `rg KeeperStateMachine` 결과가 비어 있다 |
 
-2층 시험은 셋이에요.
+- 1층은 #56587·#56588 과 겹치는 파일이 없어요. 그래서 먼저 시작해요.
+
+1층 시험은 셋이에요.
 
 - 채팅 turn 이 실패하면 turn 실패 횟수가 1 이 된다.
 - turn 이 성공해도 heartbeat 실패 관측은 남는다.
@@ -321,7 +321,7 @@ Native Stack 하나로 만들어요. 맨 위 PR 하나로 같이 병합해요.
 
 그 밖에 할 일이 셋 있어요.
 
-- 바꿀 OCaml 파일은 41개예요(lib 29, test 12). `Failing` phase, 세 조건, 다섯 event 이름으로 찾아 센 수예요.
+- 바꿀 OCaml 파일은 41개예요(lib 29, test 12). `Failing` phase, 세 조건, 다섯 event 이름으로 찾아 센 수예요. #56588 이 바꾸는 두 파일(`keeper_state_machine.ml`, `keeper_state_machine_types.ml`)도 이 수에 들어 있어요.
 - 옛 schedule receipt 에는 `not_running` 사유와 함께 phase `"failing"` 이 저장돼 있을 수 있어요. 이런 receipt 는 `Unrecognized_receipt` 로 읽혀요(`schedule_dispatch_receipt.ml:177-181`, `schedule_occurrence_consumption.ml:79`). 이 값을 읽는 곳은 projection 뿐이에요. changelog 에 wire 값이 바뀐다고 적어요.
 - 운영 서버에 올린 뒤 1.1 과 같은 순서가 다시 생기면 `masc_keeper_list` 를 읽어요. `health` 는 `healthy` 여야 해요.
 
@@ -334,19 +334,12 @@ Native Stack 하나로 만들어요. 맨 위 PR 하나로 같이 병합해요.
   - TLA+ 와 OCaml 이 다른 두 곳
 - 비용은 OCaml 41개와 대시보드 22개 파일, 그리고 5층 stack 이에요.
 - 표시가 틀린 시간만 보면 비용이 커요. 이 RFC 를 정당화하는 건 2.2 와 2.3 의 구조 문제예요.
-- 범위는 둘 중에서 고를 수 있어요.
-  - 고장을 닫는 최소 범위는 2·3·4층이에요. 이때도 `KeeperStateMachine.tla` 는 고쳐야 해요. `Failing` 을 담고 있어서예요.
-  - 1·5층은 TLA+ 를 고치는 대신 Rocq 로 옮기고 지워요. 2.3 의 세 벌을 한 벌로 줄이는 건 이 두 층이에요.
+- Rocq 로 옮기는 일은 #56587·#56588 이 맡아요. 이 RFC 가 Rocq 쪽에서 할 일은 정의와 정리를 줄이는 것뿐이에요.
 
 ## 7. 열린 질문
 
-1. Crashed 에서 운영자 stop 을 받으면 어떻게 할까요? 지금은 거절돼요(1.5). 정리 7 을 세우려면 둘 중 하나를 골라야 해요.
-   - 전이 규칙에 Crashed → Stopped 를 더한다.
-   - 거절을 `step` 정의에 그대로 넣는다.
-   - 1층 전에 운영 로그에서 이 거절이 몇 번 났는지 세요.
-2. fiber 시작이 stop 요청을 지우는 지금 동작(1.5)을 그대로 증명할까요? OCaml 주석과 TLA+ 가 서로 반대 근거를 적고 있어요.
-3. 운영자 interrupt 를 어디에 보여 줄까요? 지금은 `last_failure` 에 `Operator_interrupt` 로 나와요. 이 RFC 뒤에는 실패로 세지 않아요.
-4. `keeper_invariant_check` 를 지울까요? 모든 phase 쓰기가 추출한 `step` 을 거치면 같은 법칙을 두 번 검사하게 돼요.
-5. 다섯 곳(3.4)의 구분이 정말 필요한가요? 이 RFC 는 동작을 그대로 옮기기만 해요.
+1. 운영자 interrupt 를 어디에 보여 줄까요? 지금은 `last_failure` 에 `Operator_interrupt` 로 나와요. 이 RFC 뒤에는 실패로 세지 않아요.
+2. `keeper_invariant_check` 를 지울까요? 모든 phase 쓰기가 추출한 `apply_event`(#56588)를 거치면 같은 법칙을 두 번 검사하게 돼요.
+3. 다섯 곳(3.4)의 구분이 정말 필요한가요? 이 RFC 는 동작을 그대로 옮기기만 해요.
    - TOML 재적용을 예로 들어요. 설정 오류로 실패하는 Keeper 는 고친 TOML 을 받아야 회복할 수 있어요.
    - 그런데 지금은 실패 중이라는 이유로 재적용을 건너뛰어요.

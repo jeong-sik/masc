@@ -53,6 +53,8 @@ import {
   parseKeeperAsksPayload,
   parsePendingVerificationsPayload,
   pendingApprovals,
+  pendingAsks,
+  visibleInboxAsk,
   pendingGateApprovals,
   pendingGoalConfirmations,
   pendingVerifications,
@@ -297,6 +299,23 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).toContain(askEmpty)
     expect(strip()).toBeNull()
     expect(inboxBadge()).toBe('0')
+  })
+
+  it('opens the pending Ask by its ID and skips only the answer currently visible in this session', async () => {
+    const ask = { askId: 'first', keeper: 'writer', prompt: 'Review this?', askedAt: 1, workspaceId: 'default', revision: 'r1' }
+    const other = { ...ask, askId: 'a/b #2' }
+    await act(async () => {
+      pendingAsks.value = [ask, other]
+      visibleInboxAsk.value = { epoch: sessionEpoch.peek(), askId: ask.askId }
+      render(h(FastApprovalStrip, {}), container)
+    })
+    fireEvent.click(container.querySelector('.ap-fast-strip--ask button')!)
+    expect(currentRoute.value.entityId).toBe(other.askId)
+    await act(async () => { pendingAsks.value = [ask] })
+    expect(container.querySelector('.ap-fast-strip--ask')).toBeNull()
+    await act(async () => { visibleInboxAsk.value = null })
+    fireEvent.keyDown(window, { key: 'j' })
+    expect(currentRoute.value.entityId).toBe(ask.askId)
   })
 
   it('FastApprovalStrip renders 0px when clear, wraps mutations in TargetLockedAction, and locks on sessionEpoch drift', async () => {

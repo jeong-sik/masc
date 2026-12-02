@@ -75,6 +75,7 @@ let account_refusal_to_typed = function
   | Runtime_account_access.Off_keeper _
   | Runtime_account_access.Off_runtime _
   | Runtime_account_access.Off_person_home
+  | Runtime_account_access.Off_person_key_file
   | Runtime_account_access.Off_own_account _ ->
     Keeper_account_refusal.Accounts_disabled
 ;;

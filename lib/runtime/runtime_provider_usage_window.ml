@@ -1596,8 +1596,8 @@ let rest_scope ~scope ~coverage ~now held =
 let is_person_or_multi_account_scope scope =
   Runtime_account_access.is_multi_account ()
   ||
-  match Runtime_quota_window.official_client_home scope with
-  | Some home -> Runtime_account_access.is_person_home home
+  match Runtime_quota_window.credential_path scope with
+  | Some path -> Runtime_account_access.is_person_home path
   | None -> false
 ;;
 
@@ -1642,7 +1642,7 @@ let record ~scope ~observed_at (report : report) =
    rest runs from the moment of observation and the moment was before the
    restart. *)
 let restore ~scope ~now (reports : (float * report) list) =
-  match reports with
+  if is_person_or_multi_account_scope scope then () else match reports with
   | [] -> ()
   | _ :: _ ->
     let observations =

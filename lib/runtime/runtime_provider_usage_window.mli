@@ -392,18 +392,19 @@ val record : scope:Runtime_quota_window.scope -> observed_at:float -> report -> 
     its usage read says the quota is gone. A report never says a scope has
     room: a window the table already holds stands until its own reset.
 
-    No-op in multi-account mode or for a person's account home scope
+    No-op in multi-account mode or for a person's credential file or home
     (RFC a-persons-keeper-runs-on-the-engine §6.5): person usage is never
     added to the operator quota window table or durable usage history. *)
 
 val is_person_or_multi_account_scope : Runtime_quota_window.scope -> bool
-(** Whether [scope] belongs to a person's account home or the process runs
+(** Whether [scope] points to a person's credential storage or the process runs
     in multi-account mode, so operator usage tables/logs must not record it. *)
 
 val restore :
   scope:Runtime_quota_window.scope -> now:float -> (float * report) list -> unit
 (** Put reports read back from the durable history into the table, oldest
-    first, each at the time it was first observed. The observation sink is
+    first, each at the time it was first observed. The same ownership filter
+    as {!record} applies. The observation sink is
     not called. Afterwards each restored source that {!record} would rest a
     scope for is judged once at [now]: windows spent until a stated reset
     still ahead of [now] rest the scope until it. A spent window without a

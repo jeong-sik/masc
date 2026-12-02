@@ -225,6 +225,7 @@ type refusal =
   | Off_keeper of Authz_types.Keeper_id.t
   | Off_runtime of Authz_types.Runtime_id.t
   | Off_person_home
+  | Off_person_key_file
   | Off_own_account of Authz_types.User_id.t
 
 let refusal_to_string = function
@@ -309,6 +310,8 @@ let refusal_to_string = function
   | Off_person_home ->
     "the home is under the runtime roots of the persons (.masc/accounts), whose accounts were \
      turned off: no client starts on it"
+  | Off_person_key_file ->
+    "this key belongs to a person whose account was turned off"
   | Off_own_account user_id ->
     Printf.sprintf
       "the accounts of this installation were turned off, so no client starts on an account \
@@ -586,6 +589,17 @@ let off_runtime (records : Authz_state.t) name =
       (Authz_runtime_state.find records.Authz_state.runtimes runtime_id)
 ;;
 
+let key_file_after_off ~base_path path =
+  if Layout.under_persons ~base_path path then Error Off_person_key_file else Ok ()
+;;
+
+let check_key_file_before_capture path =
+  match current () with
+  | Some (Single_user single_user) when Option.is_some (Authz_boot_mode_read.turned_off single_user) ->
+    key_file_after_off ~base_path:(Authz_boot_mode_read.single_user_base_path single_user) path
+  | None | Some (Single_user _ | Multi_account _) -> Ok ()
+;;
+
 (* A single user after Off keeps the records of the
    accounts read-only and runs nothing of theirs on the authority of the
    operator (design 5.1 row 4, 10.5): no turn of their Keepers, no turn on
@@ -607,11 +621,12 @@ let after_off ~base_path (records : Authz_state.t) request claim =
          persons. *)
       off_runtime records runtime_id
   in
-  match by_request, claim.declared_home with
-  | Some refusal, (None | Some (_ : string)) -> Error refusal
-  | None, None -> Ok ()
-  | None, Some home ->
-    if Layout.under_persons ~base_path home then Error Off_person_home else Ok ()
+  match by_request with
+  | Some refusal -> Error refusal
+  | None ->
+    if Option.fold ~none:false ~some:(Layout.under_persons ~base_path) claim.declared_home
+    then Error Off_person_home
+    else Option.fold ~none:(Ok ()) ~some:(key_file_after_off ~base_path) claim.key_file
 ;;
 
 let judge request claim =

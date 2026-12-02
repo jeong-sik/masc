@@ -1673,6 +1673,10 @@ let claude_code_execution (provider : Runtime_schema.provider)
        a-persons-api-key-is-their-own-provider-account 3.4): read by the
        check of every credential file, captured with the account, and
        handed to a child only by [Runtime_account_access.authorize]. *)
+    let* () =
+      Runtime_account_access.check_key_file_before_capture path
+      |> Result.map_error Runtime_account_access.refusal_to_string
+    in
     (match
        Runtime_official_account.capture_on_key
          ~declaration:provider.account_home

@@ -315,10 +315,18 @@ type refusal =
       (** A start on a home under the runtime roots of the persons
           ({!Runtime_account_home_layout.under_persons}), after the accounts
           were turned off. *)
+  | Off_person_key_file
+      (** The key file is under a person's runtime root after accounts were
+          turned off. The refusal contains no path or credential. *)
   | Off_own_account of Authz_types.User_id.t
       (** A person's own account, after the accounts were turned off. *)
 
 val refusal_to_string : refusal -> string
+
+val check_key_file_before_capture : string -> (unit, refusal) result
+(** Refuse a retained person's key location in a single-user installation
+    after accounts were turned off, before a host declaration reads the
+    file. Authorization checks the location again when the client starts. *)
 
 (** Authorizes [sealed] for [request] by the access the process published. *)
 val authorize : request -> 'client sealed -> ('client authorized, refusal) result

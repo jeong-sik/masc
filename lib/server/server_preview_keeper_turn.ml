@@ -124,6 +124,7 @@ let refusal_error (refusal : Runtime_account_access.refusal) =
   | Runtime_account_access.Off_keeper _
   | Runtime_account_access.Off_runtime _
   | Runtime_account_access.Off_person_home
+  | Runtime_account_access.Off_person_key_file
   | Runtime_account_access.Off_own_account _
   | Runtime_account_access.Turn_refused Authz_keeper_turn.Not_bootstrapped ->
     (* None of these reaches a turn of the preview:

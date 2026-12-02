@@ -230,6 +230,11 @@ let official_client_home = function
   | Provider_row _ | Credential_env _ | Credential_file _ -> None
 ;;
 
+let credential_path = function
+  | Credential_file path | Official_client_home (_, path) -> Some path
+  | Provider_row _ | Credential_env _ -> None
+;;
+
 let official_client_scope ~client ~env_name ~default_subdir account_home =
   let selected =
     match account_home with

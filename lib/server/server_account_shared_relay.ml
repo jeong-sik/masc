@@ -111,7 +111,7 @@ let artifact ~prefix source ~clock ~with_member =
   relay source ~clock ~with_member (fun request ->
     match Published.parse_revision (Server_utils.query_param request "revision") with
     | Error error ->
-      let body, status = Published.error_response error in
+      let body, status = Published.public_error_response error in
       Refused (status, body)
     | Ok revision ->
       record

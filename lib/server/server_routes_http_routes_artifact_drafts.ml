@@ -128,7 +128,7 @@ let delta_view_json ~mention_statuses (view : Store.delta_view) =
 
 let artifact_error_response err =
   let json, status =
-    Server_routes_http_routes_published_artifacts.error_response err
+    Server_routes_http_routes_published_artifacts.public_error_response err
   in
   { status; json }
 

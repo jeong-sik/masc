@@ -3733,6 +3733,16 @@ let a_member_reads_what_the_workspace_shares () =
       let corrupt = get worker ("/api/v1/published-artifacts/" ^ corrupt_id) in
       Alcotest.(check int) ("an unreadable artifact: " ^ corrupt.body) 503 corrupt.status;
       has "with no host detail" "artifact store unavailable" corrupt.body;
+      let diagnosed = get admin ("/api/v1/published-artifacts/" ^ corrupt_id) in
+      Alcotest.(check int) "the Admin also receives the storage failure" 503 diagnosed.status;
+      let expected =
+        match Masc.Published_artifact_store.read ~base_path:t.base ~id:corrupt_id ~revision:None with
+        | Error (Masc.Published_artifact_store.Unavailable detail) -> detail
+        | Error _ | Ok _ -> Alcotest.fail "expected the retained artifact storage diagnostic"
+      in
+      Alcotest.(check string) "the authorized Admin receives the store diagnostic"
+        expected (Yojson.Safe.from_string diagnosed.body |> Yojson.Safe.Util.member "error"
+                  |> Yojson.Safe.Util.to_string);
       let attachment_path id = Attachment_store.url_prefix ^ id in
       Alcotest.(check string)
         "a durable attachment's bytes"

@@ -861,13 +861,13 @@ let test_public_storage_failure_responses () =
   Alcotest.(check string) "save message" "Shared draft storage is unavailable."
     (member "message" saved |> text);
   let response, status =
-    Server_routes_http_routes_published_artifacts.error_response
+    Server_routes_http_routes_published_artifacts.public_error_response
       (Published_artifact_store.Commit_uncertain
          { id = "report"; revision = 7; message = internal })
   in
   Alcotest.(check bool) "uncertain status" true (status = `Service_unavailable);
   Alcotest.(check string) "uncertain message"
-    "Artifact publication may have committed. Read the revision before retrying."
+    "artifact store unavailable"
     (member "error" response |> text);
   Alcotest.(check string) "uncertain code" "artifact_commit_uncertain"
     (member "code" response |> text);

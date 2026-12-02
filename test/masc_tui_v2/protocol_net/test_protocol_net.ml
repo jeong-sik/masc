@@ -5282,7 +5282,8 @@ let test_account_cost_state_credit_and_quota () =
       (Wire_runtime.decode_runtime_resolved
          (parse_json
             {|{
-              "generated_at": "2026-12-02T00:00:00Z",
+              "generated_at_iso": "2026-12-02T00:00:00Z",
+              "source": "/api/v1/runtime/resolved",
               "config_path": "config/runtime.toml",
               "default_route": "default",
               "lanes": [],

@@ -93,7 +93,7 @@ let board_record config ~id =
 ;;
 
 (* The first chosen wiki page that embeds the attachment. *)
-let wiki_record config ~base_path ~id ~sha256 =
+let wiki_record config ~base_path ~sha256 =
   match
     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       Server_shared_wiki_http.chosen_pages config ~base_path)
@@ -105,7 +105,7 @@ let wiki_record config ~base_path ~id ~sha256 =
       (List.find_map
          (fun page ->
             let record = Shared_attachment.Wiki_page page in
-            if Shared_attachment.points_at record ~id ~sha256 then Some record else None)
+            if Shared_attachment.points_at record ~sha256 then Some record else None)
          readable)
 ;;
 
@@ -126,7 +126,7 @@ let pointing_record config ~base_path ~id ~sha256 =
   match board_record config ~id with
   | Ok record -> Ok record
   | Error board ->
-    (match wiki_record config ~base_path ~id ~sha256 with
+    (match wiki_record config ~base_path ~sha256 with
      | Ok record -> Ok record
      | Error wiki ->
        (match board, wiki with

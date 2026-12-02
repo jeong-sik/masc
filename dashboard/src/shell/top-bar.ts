@@ -7,7 +7,7 @@
  *         (visible on telemetry routes `/pulse`, `/runtime/*`, `/knowledge/memory`, `/work/candle`,
  *         except on a page the session hides).
  * Right:  TUI Top Rail parity pills: `[⌘K]`, honest Provenance pill (`● LIVE SSE | ◐ SYNCED | ○ SNAPSHOT | STREAM_GAP`
- *         with build-commit/connection popover — killing the permanent amber top banner!), `[Inbox (N)]`,
+ *         with a connection and build-source popover, in place of a permanent amber top banner), `[Inbox (N)]`,
  *         `[⌘T Queue&Ctx]`, `[I Incidents]`.
  */
 

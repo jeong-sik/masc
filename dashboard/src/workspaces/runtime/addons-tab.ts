@@ -36,6 +36,7 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
+import { MachineSpectator, type SpectatorMachine } from './machine-spectator'
 import type {
   BrowserClientRow,
   BrowserClientsPayload,
@@ -143,6 +144,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const session = authSession.value
   const epoch = sessionEpoch.value
   const canUseLocalAddons = isSingleUserMember(session)
+  const [spectator, setSpectator] = useState<SpectatorMachine | null>(null)
   // POST /api/v1/lane-addons/ask-answer uses Tool_actor CanAdmin (succeeds on loopback auth_enabled=false).
   const canAnswerAddonAsk = canUseLocalAddons && canAccessAdmin(session)
 
@@ -495,10 +497,23 @@ export function AddonsTab(props: WorkspaceViewProps) {
       <div class="wka-h">
         <h3>Lane-Addons 인스턴스 (${instances.length})</h3>
         <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+          <a class="btn-ghost" href="/play" target="_blank" rel="noopener noreferrer">DOS·MSX 게임룸</a>
           <button type="button" class="btn-ghost" onClick=${() => void loadCatalog()}>패키지 탐색</button>
           <${RefreshButton} onRefresh=${() => loadAddons('manual')} />
         </div>
       </div>
+
+      <section class="wka-card" aria-label="머신 관전">
+        <div class="wka-h">
+          <h3>머신 관전</h3>
+          <div style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+            <button type="button" class="btn-ghost" aria-pressed=${spectator === 'dos'} onClick=${() => setSpectator('dos')}>DOS</button>
+            <button type="button" class="btn-ghost" aria-pressed=${spectator === 'msx'} onClick=${() => setSpectator('msx')}>MSX</button>
+            ${spectator !== null && html`<button type="button" class="btn-ghost" onClick=${() => setSpectator(null)}>관전 닫기</button>`}
+          </div>
+        </div>
+        ${spectator !== null && html`<${MachineSpectator} key=${epoch + ':' + spectator} machine=${spectator} epoch=${epoch} />`}
+      </section>
 
       ${addonsObs.kind === 'failed'
         ? html`<div class="ap-error" role="alert">Lane-Addons 조회 실패: ${addonsObs.error.message}</div>`

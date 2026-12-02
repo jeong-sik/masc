@@ -138,7 +138,12 @@ related: []
 `lib/keeper_chat_wire/keeper_chat_wire.atd` 에 다음만 둔다.
 
 - Keeper 목록 행: `detailed=false` 의 6 필드다(§1.1).
-- 기록 쪽과 행.
+- Keeper 목록 바깥 모양: `count`, `keepers`, `items`, `total`, `limit`, `truncated`, 이름으로 거른 목록이면 `name` 이다(`keeper_tool_surface.ml:115-134`).
+  - `items` 에는 행이 두 종류다. 읽은 행과, 설정을 읽지 못해 `effective_meta_error` 를 가진 행이다. 두 종류에 tag 가 없어서 앱은 그 key 가 있는지로 decoder 를 고른다. wire 를 바꾸지 않으므로 이 판정은 남는다.
+- 기록 쪽과 행. 행의 `role` 은 서버의 닫힌 집합(`user`, `assistant`, `system`, `tool`, `request_failure`, `keeper_chat_types.ml:36-41`)이므로 문자열이 아니라 enum 으로 둔다.
+- operation 조회(`GET /api/v1/keepers/:k/chat/operations/:id`)의 오류 봉투: `schema` 가 `masc.keeper_chat_operation.error.v1` 이고, `error`, `message`, `incident_id` 와, 없는 operation 이면 `absent_operation`(`keeper_name`, `operation_id`)을 가진다(`keeper_chat_operation_read.ml:7-16`).
+  - 서버는 operation 이 없을 때와, 그 operation 을 맡은 쪽이 켜지거나 꺼지는 중일 때 모두 404 를 준다. TUI 는 `confirms_absence`(`keeper_chat_operation_read.ml:32-41`, `wire_fleet.ml:3387`)로 둘을 가른다. 봉투가 이 Keeper 와 이 operation 을 가리킬 때만 없는 것으로 본다.
+  - 단계 3a 의 macOS 앱은 이 규칙을 손으로 옮겨 쓴다. 봉투에 타입이 생기면 그 사본을 지운다.
 - `chat/stream` 요청 본문. `admission_intent` 를 포함한다.
 - AG-UI frame. type-field variant 이고, 이벤트 종류마다 그 종류의 필드만 가진다.
 - TUI 규칙(§1.4)이 `value` 를 읽는 CUSTOM payload. `KEEPER_TOOL_CALL_ARGS_REPLACED` 는 단계 1 에서 타입이 됐고, 단계 2 는 나머지 19개를 더한다.
@@ -292,7 +297,7 @@ Dashboard·TUI 를 생성 타입으로 옮기는 일은 이 RFC 밖이다(§3).
    - 층 1-g: `apps/android/wire` 생성물과 어긋남 rule.
    - 확인: 대상별 `dune build --root .`, fixture 비교 테스트, 생성기 거절 테스트(모르는 annotation, 두 언어가 담지 못하는 이름), Swift·Kotlin 생성물의 fixture decode(로컬 `swift test`·`gradle :wire:test`), 기존 Dashboard·TUI 테스트 통과.
 2. **나머지 응답 모양**
-   - 대상: 기록 쪽과 행, `chat/stream` 요청 본문, 첨부 meta, TUI 규칙이 읽는 CUSTOM payload 19개(D1), Keeper 목록 행(`detailed=false`).
+   - 대상: 기록 쪽과 행(`role` enum 포함), `chat/stream` 요청 본문, 첨부 meta, TUI 규칙이 읽는 CUSTOM payload 19개(D1), Keeper 목록 행(`detailed=false`)과 바깥 모양, operation 조회의 오류 봉투.
    - 모양마다 단계 1 과 같은 순서로 간다. 지금 출력을 fixture 로 남기고, 서버 표현을 생성 타입으로 바꾸고, 생성물을 다시 만든다.
    - 기록 행은 최상위 field 가 22개다(기록 쪽은 `stream_contract` 를 뺀다). `blocks`·`surface`·`speaker`·`audio`·`approval_lifecycle` 은 각자 encoder 가 있다. 앱이 그리지 않는 하위 값은 ATD 에서 `json` 으로 두고, 그 값을 만드는 모듈이 계속 쓴다. Dashboard·TUI 가 읽는 바이트는 바뀌지 않는다.
    - 요청 본문: 서버 parser 는 모양을 읽은 뒤 trim, 빈 값, 연결 문맥 조건을 본다. 생성 reader 는 모양만 읽고, 그 뒤 검사는 그대로 둔다. 거절 문구가 바뀌는지는 fixture 로 본다.

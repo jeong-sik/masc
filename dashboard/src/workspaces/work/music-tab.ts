@@ -22,10 +22,12 @@ import {
   type ScoreProfileChoice,
 } from '../../components/common/alphatab-score'
 
-// Keep only the last workbench in this tab. Switching identity drops its private draft.
-let lastWorkbench: { epoch: number; snapshot: unknown } | undefined
-sessionEpoch.subscribe((epoch) => {
-  if (lastWorkbench?.epoch !== epoch) lastWorkbench = undefined
+// Preserve open drafts across shell navigation within the authenticated workspace.
+const recoverable = new Map<string, unknown>()
+let lastProject: string | undefined
+sessionEpoch.subscribe(() => {
+  recoverable.clear()
+  lastProject = undefined
 })
 
 export function MusicTab() {
@@ -59,9 +61,12 @@ export function MusicTab() {
           project,
           signal: abort.signal,
           encode: musicBytesToBase64,
-          resume: lastWorkbench?.epoch === epoch ? lastWorkbench.snapshot : undefined,
-          remember: (snapshot: unknown) => {
-            if (epoch === currentSessionEpoch()) lastWorkbench = { epoch, snapshot }
+          lastProject,
+          recall: (id: string) => (epoch === currentSessionEpoch() ? recoverable.get(id) : undefined),
+          remember: (id: string, snapshot: unknown) => {
+            if (epoch !== currentSessionEpoch()) return
+            recoverable.set(id, snapshot)
+            lastProject = id
           },
           previewMidi: (channel: number, program: number, pitch: number, velocity: number) => {
             const file = new engine.midi.MidiFile()

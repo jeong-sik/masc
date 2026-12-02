@@ -124,6 +124,23 @@ describe('MemoryGraphView', () => {
     expect(openTag).toContain('--pele-fg:')
     expect(openTag).toContain('max-width:100%')
 
+    // The image is taller than its viewport even when zoomed out.
+    const mermaidStage = container.querySelector<HTMLDivElement>('.mg-mermaid-stage')!
+    Object.defineProperties(mermaidStage, {
+      clientWidth: { value: 320 },
+      clientHeight: { value: 460 },
+    })
+    Object.defineProperties(mermaidImg, {
+      offsetWidth: { value: 300 },
+      offsetHeight: { value: 1200 },
+    })
+    mermaidStage.focus()
+    expect(document.activeElement).toBe(mermaidStage)
+    const arrowDown = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+    mermaidStage.dispatchEvent(arrowDown)
+    expect(arrowDown.defaultPrevented).toBe(true)
+    await vi.waitFor(() => expect(mermaidImg.parentElement?.style.transform).toContain('translate3d(0px, -48px, 0)'))
+
     // Switch to Formation Tree tab
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-tree"]')!.click()
     await vi.waitFor(() => expect(container.querySelector('[data-testid="mg-tree-pane"]')).not.toBeNull())

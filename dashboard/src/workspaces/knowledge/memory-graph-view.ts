@@ -51,6 +51,7 @@ export interface MemoryGraphViewProps {
 const MIN_ZOOM = 0.45
 const MAX_ZOOM = 2.0
 const ZOOM_STEP = 0.2
+const KEYBOARD_PAN_STEP = 48
 const STAGE_VIEW_W = 920
 const STAGE_VIEW_H = 460
 
@@ -345,10 +346,34 @@ function PeleMermaidPane({ source, filename }: { readonly source: string; readon
     try { (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId) } catch { /* ignore */ }
   }
 
+  const handlePanKeyDown = (event: KeyboardEvent) => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const { x, y } = panRef.current
+    let next: { x: number; y: number }
+    switch (event.key) {
+      case 'ArrowLeft':
+        next = { x: x + KEYBOARD_PAN_STEP, y }
+        break
+      case 'ArrowRight':
+        next = { x: x - KEYBOARD_PAN_STEP, y }
+        break
+      case 'ArrowUp':
+        next = { x, y: y + KEYBOARD_PAN_STEP }
+        break
+      case 'ArrowDown':
+        next = { x, y: y - KEYBOARD_PAN_STEP }
+        break
+      default:
+        return
+    }
+    event.preventDefault()
+    applyTransform(zoomRef.current, next)
+  }
+
   return html`
     <div ref=${hostRef} class="mg-mermaid-panel" data-testid="mg-mermaid-pane">
       <div class="mg-controls-row">
-        <span class="mg-subtitle">Pele 브라우저 Mermaid 렌더러 · 스와이프 이동 · 핀치/⌘ 확대</span>
+        <span class="mg-subtitle">방향키·스와이프로 이동 · 핀치/⌘ 확대</span>
         <div class="mg-zoom-bar">
           <button
             type="button"
@@ -385,6 +410,11 @@ function PeleMermaidPane({ source, filename }: { readonly source: string; readon
         <div
           ref=${stageRef}
           class=${`mg-mermaid-stage ${dragging ? 'is-panning' : ''}`}
+          role="region"
+          tabIndex=${0}
+          aria-label="Mermaid 다이어그램"
+          aria-description="방향키로 이동"
+          onKeyDown=${handlePanKeyDown}
           onPointerDown=${(e: PointerEvent) => {
             if (e.button !== 0) return
             cancelWheelRaf()
@@ -1015,16 +1045,16 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       fitToView(activeGraphLayout)
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault()
-      applyPanImmediate(clampPanToLayout({ x: panRef.current.x + 48, y: panRef.current.y }, zoomRef.current, activeGraphLayout))
+      applyPanImmediate(clampPanToLayout({ x: panRef.current.x + KEYBOARD_PAN_STEP, y: panRef.current.y }, zoomRef.current, activeGraphLayout))
     } else if (e.key === 'ArrowRight') {
       e.preventDefault()
-      applyPanImmediate(clampPanToLayout({ x: panRef.current.x - 48, y: panRef.current.y }, zoomRef.current, activeGraphLayout))
+      applyPanImmediate(clampPanToLayout({ x: panRef.current.x - KEYBOARD_PAN_STEP, y: panRef.current.y }, zoomRef.current, activeGraphLayout))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      applyPanImmediate(clampPanToLayout({ x: panRef.current.x, y: panRef.current.y + 48 }, zoomRef.current, activeGraphLayout))
+      applyPanImmediate(clampPanToLayout({ x: panRef.current.x, y: panRef.current.y + KEYBOARD_PAN_STEP }, zoomRef.current, activeGraphLayout))
     } else if (e.key === 'ArrowDown') {
       e.preventDefault()
-      applyPanImmediate(clampPanToLayout({ x: panRef.current.x, y: panRef.current.y - 48 }, zoomRef.current, activeGraphLayout))
+      applyPanImmediate(clampPanToLayout({ x: panRef.current.x, y: panRef.current.y - KEYBOARD_PAN_STEP }, zoomRef.current, activeGraphLayout))
     } else if (e.key === 'Escape' && selectedNodeId !== null) {
       e.preventDefault()
       setSelectedNodeId(null)

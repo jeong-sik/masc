@@ -4,6 +4,7 @@ import { keeperGroupLabel } from '../../lib/keeper-group'
  */
 
 import { html } from 'htm/preact'
+import { Fragment } from 'preact'
 import { lazy, Suspense } from 'preact/compat'
 import { isWaitingUnavailable } from './turn-context'
 import { KeeperTurnElapsed } from './turn-elapsed'
@@ -118,6 +119,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
     : null
 
   return html`
+    <${Fragment}>
     <aside class="kp-roster" aria-label="Keeper 로스터" tabIndex="-1">
       <div class="kp-roster-head">
         <div class="kp-roster-top">
@@ -314,6 +316,7 @@ export function KeeperRoster(props: KeeperRosterProps) {
                 }}
               />
             `}
+    </aside>
 
       ${!adminLocked && createOpen && html`
         <${Suspense} fallback=${null}>
@@ -326,6 +329,6 @@ export function KeeperRoster(props: KeeperRosterProps) {
           />
         <//>
       `}
-    </aside>
+    <//>
   `
 }

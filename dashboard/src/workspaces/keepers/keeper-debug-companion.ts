@@ -20,7 +20,9 @@ import {
   currentSessionEpoch,
   isEpochCurrent,
   isSingleUserMember,
+  sessionEpoch,
 } from '../../core/auth'
+import type { ApiError } from '../../core/transport'
 import { isAdminLockedForSession } from '../../routes/router'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { UPlotChart, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
@@ -28,6 +30,7 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 import type { TurnRecordEntry, TurnRecordsResponse } from '../../api/dashboard-turn-records'
+import type { Result } from '../../lib/result'
 import { USAGE_SCOPE_LABELS } from '../../components/common/turn-usage-scope'
 import { turnContextWindow } from '../../lib/turn-context-window'
 import {
@@ -47,6 +50,7 @@ import {
   fetchKeeperRawTracePageApi,
   fetchKeeperRawTracesApi,
   fetchKeeperToolCallsApi,
+  fetchKeeperTurnRecordApi,
   fetchKeeperTurnRecordsApi,
   postKeeperMemoryAct,
   recordedToolOutcomeTone,
@@ -179,6 +183,7 @@ export interface KeeperDebugCompanionProps {
 
 export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
   const { keeperName } = props
+  const epoch = sessionEpoch.value
   const [tab, setTab] = useState<DebugCompanionTab>(() => props.focusTurn?.tab ?? 'trace')
 
   // Trace state
@@ -191,6 +196,12 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
   // Context state — `selectedTurnRef` holds explicit user selection only (`null` follows latest).
   const [promptIndex, setPromptIndex] = useState<readonly PromptCaptureIndexEntry[]>([])
   const [selectedTurnRef, setSelectedTurnRef] = useState<string | null>(() => props.focusTurn?.turnRef ?? null)
+  const [exactTurn, setExactTurn] = useState<{
+    readonly keeperName: string
+    readonly turnRef: string
+    readonly epoch: number
+    readonly result: Result<TurnRecordEntry, ApiError>
+  } | null>(null)
   const [lastPrompt, setLastPrompt] = useState<{ readonly turnRef: string; readonly value: PromptCapture } | null>(null)
   const [providerInput, setProviderInput] = useState<{ readonly turnRef: string; readonly value: ProviderInputSnapshot } | null>(null)
   const [checkpoints, setCheckpoints] = useState<CheckpointInventoryData | null>(null)
@@ -222,6 +233,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
   const traceSeqRef = useRef(0)
   const contextSeqRef = useRef(0)
+  const exactTurnSeqRef = useRef(0)
   const turnArtifactSeqRef = useRef(0)
   const memorySeqRef = useRef(0)
   const cfgSeqRef = useRef(0)
@@ -258,6 +270,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
     setTraceError(null)
     setPromptIndex([])
     setSelectedTurnRef(null)
+    setExactTurn(null)
     setLastPrompt(null)
     setProviderInput(null)
     setCheckpoints(null)
@@ -352,6 +365,18 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
     if (errs.length > 0) setContextError((prev) => (prev ? `${prev} · ${errs.join(' · ')}` : errs.join(' · ')))
   }, [keeperName])
 
+  const loadExactTurn = useCallback(async (turnRef: string) => {
+    if (!canUseSingleUserTokenRead(authSession.peek())) return
+    const startEpoch = currentSessionEpoch()
+    const seq = ++exactTurnSeqRef.current
+    setExactTurn(null)
+    const result = await fetchKeeperTurnRecordApi(keeperName, turnRef)
+    if (!mountedRef.current || seq !== exactTurnSeqRef.current || activeKeeperRef.current !== keeperName
+      || selectedTurnRefRef.current !== turnRef || !isEpochCurrent(startEpoch)
+      || !canUseSingleUserTokenRead(authSession.peek())) return
+    setExactTurn({ keeperName, turnRef, epoch: startEpoch, result })
+  }, [keeperName])
+
   const loadContext = useCallback(async () => {
     const cur = authSession.peek()
     if (!isSingleUserMember(cur)) return
@@ -397,19 +422,15 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
     }
     if (errs.length > 0) setContextError(errs.join(' · '))
 
+    // The recent window may have advanced since Chat drew the selected turn's badge.
+    const requestedRef = selectedTurnRefRef.current
+    if (requestedRef !== null && allowTokenRead
+      && !(tr?.ok && tr.value.entries.some(({ record }) => record.turn_ref === requestedRef))) {
+      void loadExactTurn(requestedRef)
+    }
     if (allowAdmin && !isAdminLockedForSession('admin', authSession.peek())) {
-      const requestedRef = selectedTurnRefRef.current
       const capturedRefs = new Set(capturedEntries.map((e) => e.turn_ref))
-      const validRequested =
-        requestedRef !== null
-        && (capturedRefs.has(requestedRef) || (tr !== null && tr.ok && tr.value.entries.some((e) => e.record.turn_ref === requestedRef)))
-      if (requestedRef !== null && !validRequested) {
-        selectedTurnRefRef.current = null
-        setSelectedTurnRef(null)
-      }
-      const targetTurnRef = validRequested
-        ? requestedRef
-        : (capturedEntries[0]?.turn_ref ?? latestRecordRef)
+      const targetTurnRef = requestedRef ?? capturedEntries[0]?.turn_ref ?? latestRecordRef
       const artifactSeq = ++turnArtifactSeqRef.current
       if (targetTurnRef !== null) {
         await loadTurnArtifacts(targetTurnRef, capturedRefs.has(targetTurnRef), artifactSeq, startEpoch)
@@ -422,7 +443,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       setLastPrompt(null)
       setProviderInput(null)
     }
-  }, [keeperName, loadTurnArtifacts])
+  }, [keeperName, loadExactTurn, loadTurnArtifacts])
 
   const handleSelectTurn = useCallback((turnRef: string) => {
     selectedTurnRefRef.current = turnRef
@@ -434,7 +455,10 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
     const startEpoch = currentSessionEpoch()
     const hasCapture = promptIndex.some((e) => e.turn_ref === turnRef)
     void loadTurnArtifacts(turnRef, hasCapture, artifactSeq, startEpoch)
-  }, [loadTurnArtifacts, promptIndex])
+    if (tab === 'context' && !turns?.entries.some(({ record }) => record.turn_ref === turnRef)) {
+      void loadExactTurn(turnRef)
+    }
+  }, [loadExactTurn, loadTurnArtifacts, promptIndex, tab, turns])
 
   const appliedFocusSeqRef = useRef(props.focusTurn?.seq ?? 0)
   useEffect(() => {
@@ -517,6 +541,7 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
       traceSeqRef.current += 1
       contextSeqRef.current += 1
       setTurns(null)
+      setExactTurn(null)
       setCompactionEpochs(null)
     }
     if (!canAdminDebug) {
@@ -568,31 +593,34 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
 
   const ctxChart = useMemo(() => buildContextFillSeries(turnRecords), [turnRecords])
   const cacheHitChart = useMemo(() => buildTurnCacheHitSeries(turnRecords), [turnRecords])
+  const exactResult = exactTurn?.keeperName === keeperName && exactTurn.epoch === epoch
+    && exactTurn.turnRef === selectedTurnRef ? exactTurn.result : null
+  const exactError = exactResult?.ok === false ? exactResult.error : null
+  const exactStatus = exactError === null
+    ? '선택한 턴 기록을 불러오는 중…'
+    : exactError.kind === 'not_found' ? '선택한 턴 기록이 없습니다.' : '선택한 턴 기록을 불러오지 못했습니다.'
+  const retainedTurn = exactResult?.ok ? exactResult.value : null
   const selectableTurns = useMemo(() => {
     const map = new Map<string, { readonly turnRef: string; readonly absoluteTurn: number; readonly ts: number; readonly hasCapture: boolean }>()
     for (const e of promptIndex) {
       map.set(e.turn_ref, { turnRef: e.turn_ref, absoluteTurn: e.absolute_turn, ts: e.captured_at, hasCapture: true })
     }
-    for (const r of turnRecords) {
+    for (const r of retainedTurn ? [...turnRecords, retainedTurn] : turnRecords) {
       if (!map.has(r.turn_ref)) {
         map.set(r.turn_ref, { turnRef: r.turn_ref, absoluteTurn: r.absolute_turn, ts: r.ts, hasCapture: false })
       }
     }
     return [...map.values()].sort((a, b) => (b.ts !== a.ts ? b.ts - a.ts : b.absoluteTurn - a.absoluteTurn))
-  }, [promptIndex, turnRecords])
-  const effectiveTurnRef = useMemo(() => {
-    if (selectedTurnRef !== null && selectableTurns.some((t) => t.turnRef === selectedTurnRef)) {
-      return selectedTurnRef
-    }
-    return promptIndex[0]?.turn_ref ?? turnRecords[0]?.turn_ref ?? null
-  }, [selectedTurnRef, selectableTurns, promptIndex, turnRecords])
-  const selectedTurnRecord = useMemo(() => {
-    if (effectiveTurnRef !== null) {
-      const match = turnRecords.find((r) => r.turn_ref === effectiveTurnRef)
-      if (match) return match
-    }
-    return turnRecords[0] ?? null
-  }, [turnRecords, effectiveTurnRef])
+  }, [promptIndex, turnRecords, retainedTurn])
+  const effectiveTurnRef = selectedTurnRef ?? promptIndex[0]?.turn_ref ?? turnRecords[0]?.turn_ref ?? null
+  const selectedTurnRecord = useMemo(
+    () => turnRecords.find((r) => r.turn_ref === effectiveTurnRef)
+      ?? retainedTurn
+      ?? (selectedTurnRef === null ? turnRecords[0] ?? null : null),
+    [turnRecords, effectiveTurnRef, retainedTurn, selectedTurnRef],
+  )
+  const showSelectedTurnPlaceholder = selectedTurnRef !== null
+    && !selectableTurns.some(({ turnRef }) => turnRef === selectedTurnRef)
   const cacheSegs = useMemo(() => computePromptCacheSegments(selectedTurnRecord), [selectedTurnRecord])
   const visiblePrompt =
     lastPrompt !== null && effectiveTurnRef !== null && lastPrompt.turnRef === effectiveTurnRef
@@ -949,7 +977,9 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
                         </span>
                       </div>
                       <div class="kp-roster-sub">사용량 범위: ${USAGE_SCOPE_LABELS[selectedTurnRecord?.usage_scope ?? 'unavailable']}</div>
-                      ${cacheBarKnown
+                      ${selectedTurnRef !== null && selectedTurnRecord === null
+                        ? html`<div class="kp-empty" role="status">${exactStatus}</div>`
+                        : cacheBarKnown
                         ? html`<svg class="kp-svg-bar" viewBox="0 0 100 12" preserveAspectRatio="none" aria-label="프롬프트 캐시 4구간 막대">
                         <rect x="0" y="0" width="100" height="12" class="kp-seg-bg" />
                         <rect x="0" y="0" width=${segReadW} height="12" class="kp-seg-cache-read" />
@@ -988,14 +1018,15 @@ export function KeeperDebugCompanion(props: KeeperDebugCompanionProps) {
             ${!canAdminDebug
               ? html`<div class="kp-empty" data-testid="companion-last-prompt-admin-locked" role="status">최근 프롬프트 및 Provider 입력 조회는 관리자 전용입니다.</div>`
               : html`
-                  ${selectableTurns.length > 0 && html`
+                  ${(showSelectedTurnPlaceholder || selectableTurns.length > 0) && html`
                     <select
                       class="kp-input"
                       data-testid="companion-turn-select"
                       aria-label="검사할 턴 선택"
-                      value=${effectiveTurnRef ?? selectableTurns[0]!.turnRef}
+                      value=${effectiveTurnRef ?? ''}
                       onChange=${(e: Event) => handleSelectTurn((e.currentTarget as HTMLSelectElement).value)}
                     >
+                      ${showSelectedTurnPlaceholder && html`<option value=${selectedTurnRef}>${selectedTurnRef}</option>`}
                       ${selectableTurns.map((item) => html`
                         <option key=${item.turnRef} value=${item.turnRef}>
                           Turn #${item.absoluteTurn} (${item.turnRef})${item.hasCapture ? '' : ' · 캡처 없음'}

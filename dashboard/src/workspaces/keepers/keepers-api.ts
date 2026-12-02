@@ -28,7 +28,7 @@ import {
   isKeeperHealthFailing,
 } from '../../api/keeper-diagnostics'
 import { err, ok, type Result } from '../../lib/result'
-import { decodeTurnRecordsResponse, type TurnRecordsResponse } from '../../api/dashboard-turn-records'
+import { decodeTurnRecordLookup, decodeTurnRecordsResponse, type TurnRecordEntry, type TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import {
   authSession,
   canUseSingleUserTokenAdmin,
@@ -2548,6 +2548,19 @@ export function fetchKeeperTurnRecordsApi(keeper: string, limit = 60): Promise<R
         const decoded = decodeTurnRecordsResponse(raw)
         if (!decoded) throw new Error('유효하지 않은 keeper turn record payload')
         return decoded
+      },
+    },
+  )
+}
+
+export function fetchKeeperTurnRecordApi(keeper: string, turnRef: string): Promise<Result<TurnRecordEntry, ApiError>> {
+  return apiGet<TurnRecordEntry>(
+    `/api/v1/keepers/${encodeURIComponent(keeper)}/turn-records?turn_ref=${encodeURIComponent(turnRef)}`,
+    {
+      decode: (raw) => {
+        const record = decodeTurnRecordLookup(raw, keeper, turnRef)
+        if (!record) throw new Error('유효하지 않은 keeper turn record lookup payload')
+        return record
       },
     },
   )

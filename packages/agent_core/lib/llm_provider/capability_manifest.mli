@@ -106,7 +106,7 @@ type entry =
         not an identifier-derived guess. *)
   ; preserve_thinking_control_format : string option
     (** Canonical historical reasoning preservation wire format (none /
-        thinking_object_keep_all / chat_template_kwargs_preserve_thinking /
+        chat_template_kwargs_preserve_thinking /
         top_level_preserve_thinking / always_preserved); applied in
         [Capabilities.apply_catalog_entry]. *)
   ; content_inline_reasoning : string option

@@ -28,7 +28,6 @@ type thinking_control_format = Capability_vocab.thinking_control_format =
 type preserve_thinking_control_format =
       Capability_vocab.preserve_thinking_control_format =
   | No_preserve_thinking_control
-  | Thinking_object_keep_all
   | Chat_template_kwargs_preserve_thinking
   | Always_preserved_thinking
   | Thinking_object_clear_thinking

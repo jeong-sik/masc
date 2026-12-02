@@ -46,7 +46,6 @@ let preserve_thinking_control_format_wire
   : Llm_provider.Capabilities.preserve_thinking_control_format -> string
   = function
   | No_preserve_thinking_control -> "none"
-  | Thinking_object_keep_all -> "thinking-object-keep-all"
   | Thinking_object_clear_thinking -> "thinking-object-clear-thinking"
   | Chat_template_kwargs_preserve_thinking -> "chat-template-kwargs-preserve-thinking"
   | Always_preserved_thinking -> "always-preserved-thinking"

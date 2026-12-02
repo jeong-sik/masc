@@ -217,12 +217,30 @@ type PendingStreamSubmission = {
   readonly user: ChatTranscriptEntry
   readonly assistant: ChatTranscriptEntry
   readonly state?: RecoveredChatOperationState
+  readonly inFlight: boolean
 }
 
 // Keep ownership when the Keeper tab unmounts. These entries belong to the
 // active browser session epoch; an account or workspace change retires them.
 const pendingStreamSubmissions = new Map<string, PendingStreamSubmission>()
+const pendingSubmissionListeners = new Set<(keeperName: string, reads: readonly ChatRead[]) => void>()
 sessionEpoch.subscribe(() => pendingStreamSubmissions.clear())
+
+function notifyPendingSubmission(keeperName: string, reads: readonly ChatRead[]) {
+  for (const listener of pendingSubmissionListeners) listener(keeperName, reads)
+}
+
+function releaseInFlightSubmission(
+  operationId: string,
+  startEpoch: number,
+  reads: readonly ChatRead[] = ['delivery'],
+) {
+  if (!isEpochCurrent(startEpoch)) return
+  const existing = pendingStreamSubmissions.get(operationId)
+  if (!existing || !existing.inFlight) return
+  pendingStreamSubmissions.set(operationId, { ...existing, inFlight: false })
+  notifyPendingSubmission(existing.keeperName, reads)
+}
 
 function projectPendingSubmission(
   messages: readonly ChatTranscriptEntry[],
@@ -1696,7 +1714,9 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         }
         case 'delivery': {
           const submissions = [...pendingStreamSubmissions].filter(([id, candidate]) =>
-            candidate.keeperName === keeper.name && sendingOperationRef.current?.operationId !== id)
+            candidate.keeperName === keeper.name
+            && !candidate.inFlight
+            && sendingOperationRef.current?.operationId !== id)
           await Promise.all(submissions.map(async ([operationId, candidate]) => {
             const recovered = await recoverCutReplyFromJournal(keeper.name, operationId, {
               signal, statusFirst: true,
@@ -1729,7 +1749,13 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
               errorDetail: (recovered.ok ? recovered.value.failureDetail : null) ?? observation?.detail
                 ?? (observation ? undefined : uncertain),
             }
-            const projected = { keeperName: keeper.name, user, assistant, state }
+            const projected: PendingStreamSubmission = {
+              keeperName: keeper.name,
+              user,
+              assistant,
+              state,
+              inFlight: false,
+            }
             pendingStreamSubmissions.set(operationId, projected)
             if (terminal) refresh('history', 'queue', 'waiting')
             setMessagesState((previous) => {
@@ -1788,8 +1814,10 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     ) => {
       if (stopped || activeKeeperRef.current !== keeper.name) return
       const { operationId, position, agUiEvent } = event
-      if (pendingStreamSubmissions.has(operationId)) {
-        if (agUiEvent.type === 'RUN_STARTED' || agUiEvent.type === 'RUN_FINISHED' || agUiEvent.type === 'RUN_ERROR') {
+      const pendingSubmission = pendingStreamSubmissions.get(operationId)
+      if (pendingSubmission) {
+        if (!pendingSubmission.inFlight
+          && (agUiEvent.type === 'RUN_STARTED' || agUiEvent.type === 'RUN_FINISHED' || agUiEvent.type === 'RUN_ERROR')) {
           refresh('delivery')
         }
         return
@@ -2053,9 +2081,14 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       setBtw({ status: 'idle', prompt: '', reply: '', error: null })
       recover()
     })
+    const onPendingSubmission = (target: string, reads: readonly ChatRead[]) => {
+      if (!stopped && target === keeper.name) refresh(...reads)
+    }
+    pendingSubmissionListeners.add(onPendingSubmission)
     setLoadingHistory(true)
     setHistoryError(null)
-    const saved = [...pendingStreamSubmissions].filter(([, candidate]) => candidate.keeperName === keeper.name)
+    const saved = [...pendingStreamSubmissions].filter(([, candidate]) =>
+      candidate.keeperName === keeper.name && !candidate.inFlight)
     if (saved.length > 0) {
       setMessagesState((previous) => ({
         keeperName: keeper.name,
@@ -2068,6 +2101,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     refresh('history', 'queue', 'waiting', 'delivery')
     return () => {
       stopped = true
+      pendingSubmissionListeners.delete(onPendingSubmission)
       abortReads()
       invalidateEarlierReads()
       unsubscribeFrames()
@@ -2178,8 +2212,9 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
     assistantId: string,
     operationId: string,
   ) => {
-    if (pendingStreamSubmissions.has(operationId)) {
-      refreshChatRef.current('delivery')
+    const pendingSubmission = pendingStreamSubmissions.get(operationId)
+    if (pendingSubmission) {
+      if (!pendingSubmission.inFlight) refreshChatRef.current('delivery')
       return
     }
     if (!canUseSingleUserTokenAdmin(authSession.peek())) {
@@ -2366,6 +2401,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         keeperName: targetKeeper,
         user: { ...userEntry, deliveryState: 'Confirming_delivery' },
         assistant: { ...assistantEntry, deliveryState: 'Confirming_delivery', cutStream: true },
+        inFlight: true,
       })
     }
 
@@ -2404,6 +2440,7 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
       setDraft('')
       clearComposerAttachments()
       queueMicrotask(() => composerRef.current?.focus())
+      let submissionSettled = false
       try {
         trackSubmission()
         const res = await enqueueKeeperChat({
@@ -2413,7 +2450,16 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           mode: { kind: 'queue' },
           attachments: currentAttachments,
         })
-        if (res.accepted || res.rejected) pendingStreamSubmissions.delete(operationId)
+        if (res.accepted || res.rejected || res.error === 'session_epoch_changed' || res.error === 'aborted') {
+          pendingStreamSubmissions.delete(operationId)
+          submissionSettled = true
+          if (res.accepted && isEpochCurrent(startEpoch)) {
+            notifyPendingSubmission(targetKeeper, ['queue', 'waiting'])
+          }
+        } else {
+          releaseInFlightSubmission(operationId, startEpoch, ['delivery', 'queue', 'waiting'])
+          submissionSettled = true
+        }
         if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) {
           return
         }
@@ -2423,11 +2469,21 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
             return
           }
           if (res.rejected) {
-            updateEntryById(userId, (m) => ({
-              ...m,
-              deliveryState: 'Failed',
-              errorDetail: res.error ?? '대기열 등록 실패',
-            }))
+            setMessagesState((prev) => {
+              if (prev.keeperName !== targetKeeper) return prev
+              return {
+                keeperName: prev.keeperName,
+                entries: prev.entries
+                  .filter((m) => m.id !== assistantId)
+                  .map((m) => (m.id === userId
+                    ? {
+                        ...m,
+                        deliveryState: 'Failed',
+                        errorDetail: res.error ?? '대기열 등록 실패',
+                      }
+                    : m)),
+              }
+            })
             return
           }
           // A transport break cannot establish whether the server recorded
@@ -2442,14 +2498,27 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
           return
         }
         const accepted = acceptedReplyState(res.state ?? '')
-        updateEntryById(userId, (m) => ({
-          ...m,
-          deliveryState: accepted.delivery,
-          errorDetail: accepted.detail ?? m.errorDetail,
-        }))
+        setMessagesState((prev) => {
+          if (prev.keeperName !== targetKeeper) return prev
+          return {
+            keeperName: prev.keeperName,
+            entries: prev.entries
+              .filter((m) => m.id !== assistantId)
+              .map((m) => (m.id === userId
+                ? {
+                    ...m,
+                    deliveryState: accepted.delivery,
+                    errorDetail: accepted.detail ?? undefined,
+                  }
+                : m)),
+          }
+        })
         refreshChatRef.current('queue', 'waiting')
         props.onMutated()
       } finally {
+        if (!submissionSettled) {
+          releaseInFlightSubmission(operationId, startEpoch, ['delivery', 'queue', 'waiting'])
+        }
         followUpSubmittingRef.current = false
         if (mountedRef.current) setFollowUpSubmitting(false)
       }
@@ -2546,7 +2615,11 @@ export function KeeperChatTab(props: KeeperChatTabProps) {
         callbacks: createdStreamCallbacks.callbacks,
       })
     } finally {
-      if (outcome.terminal) pendingStreamSubmissions.delete(operationId)
+      if (outcome.terminal) {
+        pendingStreamSubmissions.delete(operationId)
+      } else if (!acceptedByServer && requestStarted) {
+        releaseInFlightSubmission(operationId, startEpoch, ['delivery'])
+      }
       const sameView =
         mountedRef.current
         && activeKeeperRef.current === targetKeeper

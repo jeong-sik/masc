@@ -4366,6 +4366,268 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     chat.unmount()
   })
 
+  it('skips in-flight queued follow-up during observer delivery polls and clears uncertainty on acceptance or rejection', async () => {
+    const enc = new TextEncoder()
+    const frame = (event: object) => enc.encode(`data: ${JSON.stringify(event)}\n\n`)
+    const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
+      status, headers: { 'Content-Type': 'application/json' },
+    })
+    const countMatches = (haystack: string, needle: string) =>
+      haystack.split(needle).length - 1
+
+    let observerCtrl: ReadableStreamDefaultController<Uint8Array> | undefined
+    let releaseMain: (() => void) | undefined
+    let resolveFollowUp1!: (res: Response) => void
+    let resolveFollowUp2!: (res: Response) => void
+    let streamCount = 0
+    let followUp1OpId: string | null = null
+    let followUp2OpId: string | null = null
+    let historyCalls = 0
+    let queueCalls = 0
+    const exactOpLookups: string[] = []
+    const keeper = makeRosterKeeper({ name: 'in-flight-followup-fixture' })
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/mcp?sse_kind=observer') {
+        return new Response(new ReadableStream({ start(c) { observerCtrl = c } }), {
+          headers: observerHeaders,
+        })
+      }
+      if (url.includes('/chat/history/page')) {
+        historyCalls += 1
+        return json({ messages: [], has_more: false, next_cursor: null })
+      }
+      const exact = url.match(/\/chat\/operations\/([^/?]+)$/)
+      if (exact) {
+        exactOpLookups.push(decodeURIComponent(exact[1]!))
+        return json({ code: 'unknown_operation' }, 404)
+      }
+      if (url.includes('/chat/operations')) {
+        queueCalls += 1
+        return json(queuedOperations())
+      }
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        streamCount += 1
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        if (streamCount === 1) {
+          return new Response(
+            new ReadableStream({
+              start(c) {
+                c.enqueue(frame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Working on active turn...' }))
+                releaseMain = () => {
+                  c.enqueue(frame(runFinished()))
+                  c.close()
+                }
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        }
+        if (streamCount === 2) {
+          followUp1OpId = typeof body.request_id === 'string' ? body.request_id : null
+          return new Promise<Response>((resolve) => { resolveFollowUp1 = resolve })
+        }
+        followUp2OpId = typeof body.request_id === 'string' ? body.request_id : null
+        return new Promise<Response>((resolve) => { resolveFollowUp2 = resolve })
+      }
+      return json({ rows: [] })
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const observerStream = startObserverStream({ autoReconnect: false, fetchImpl: globalThis.fetch })
+    let chat: ReturnType<typeof render> | undefined
+    try {
+      await waitFor(() => expect(observerConnected.value).toBe(true))
+      chat = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+      await waitFor(() => expect(historyCalls).toBeGreaterThanOrEqual(1))
+      await waitFor(() => expect(queueCalls).toBeGreaterThanOrEqual(1))
+
+      const input = chat.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+
+      // 1. Start active streaming turn
+      fireEvent.input(input, { target: { value: 'Active streaming turn' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(chat!.container.textContent).toContain('Working on active turn...'))
+
+      // 2. Submit queued follow-up with POST held pending
+      fireEvent.input(input, { target: { value: 'Slow follow-up' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(followUp1OpId).toBeTruthy())
+
+      // 3. Observer emits chat_appended + queue-changing waiting_changed while POST is still in flight
+      const historyBeforeEvents = historyCalls
+      const queueBeforeEvents = queueCalls
+      observerCtrl!.enqueue(frame({ type: 'keeper_chat_appended', name: keeper.name }))
+      observerCtrl!.enqueue(frame({
+        type: 'keeper_waiting_inventory_changed',
+        keeper_name: keeper.name,
+        queue_kind: 'chat_operation',
+      }))
+      await waitFor(() => {
+        expect(historyCalls).toBeGreaterThan(historyBeforeEvents)
+        expect(queueCalls).toBeGreaterThan(queueBeforeEvents)
+      })
+      expect(exactOpLookups).not.toContain(followUp1OpId)
+      expect(countMatches(chat.container.textContent ?? '', '수락 여부 확인 중')).toBe(0)
+      expect(chat.container.textContent).not.toContain('Confirming_delivery')
+
+      // 4. Resolve POST with RUN_STARTED (state: Queued)
+      resolveFollowUp1(
+        new Response(
+          `data: ${JSON.stringify(runStarted({ operationId: followUp1OpId!, state: 'Queued', queuedCount: 1 }))}\n\n`,
+          { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+        ),
+      )
+      await waitFor(() => {
+        expect(chat!.container.textContent).toContain('Slow follow-up')
+        expect(chat!.container.textContent).toContain('Queued')
+      })
+      expect(exactOpLookups).not.toContain(followUp1OpId)
+      expect(countMatches(chat.container.textContent ?? '', '수락 여부 확인 중')).toBe(0)
+      expect(chat.container.textContent).not.toContain('Confirming_delivery')
+
+      // 5. Subsequent empty history refresh keeps 0 uncertainty notices and no confirming assistant bubble
+      const historyBeforePostAccept = historyCalls
+      observerCtrl!.enqueue(frame({ type: 'keeper_chat_appended', name: keeper.name }))
+      await waitFor(() => expect(historyCalls).toBeGreaterThan(historyBeforePostAccept))
+      expect(countMatches(chat.container.textContent ?? '', '수락 여부 확인 중')).toBe(0)
+      expect(chat.container.textContent).toContain('Slow follow-up')
+      expect(chat.container.textContent).toContain('Queued')
+      expect(chat.container.textContent).not.toContain('Confirming_delivery')
+
+      // 6. Rejected in-flight follow-up POST also avoids premature delivery poll and clears cleanly to Failed
+      fireEvent.input(input, { target: { value: 'Rejected slow follow-up' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(followUp2OpId).toBeTruthy())
+
+      const historyBeforeRejectEvents = historyCalls
+      const queueBeforeRejectEvents = queueCalls
+      observerCtrl!.enqueue(frame({ type: 'keeper_chat_appended', name: keeper.name }))
+      observerCtrl!.enqueue(frame({
+        type: 'keeper_waiting_inventory_changed',
+        keeper_name: keeper.name,
+        queue_kind: 'chat_operation',
+      }))
+      await waitFor(() => {
+        expect(historyCalls).toBeGreaterThan(historyBeforeRejectEvents)
+        expect(queueCalls).toBeGreaterThan(queueBeforeRejectEvents)
+      })
+      expect(exactOpLookups).not.toContain(followUp2OpId)
+
+      resolveFollowUp2(new Response('queue limit reached', { status: 503 }))
+      await waitFor(() => {
+        expect(chat!.container.textContent).toContain('Rejected slow follow-up')
+        expect(chat!.container.textContent).toContain('Failed')
+        expect(chat!.container.textContent).toContain('queue limit reached')
+      })
+      expect(exactOpLookups).not.toContain(followUp2OpId)
+      expect(countMatches(chat.container.textContent ?? '', '수락 여부 확인 중')).toBe(0)
+      expect(chat.container.textContent).not.toContain('Confirming_delivery')
+    } finally {
+      releaseMain?.()
+      observerCtrl?.close()
+      await observerStream
+      chat?.unmount()
+      bumpSessionEpoch()
+    }
+  })
+
+  it('preserves in-flight guard across tab reopen and starts delivery recovery once POST drops without ACK', async () => {
+    const enc = new TextEncoder()
+    const frame = (event: object) => enc.encode(`data: ${JSON.stringify(event)}\n\n`)
+    const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
+      status, headers: { 'Content-Type': 'application/json' },
+    })
+
+    let streamClosed = false
+    let releaseMain: (() => void) | undefined
+    let resolveFollowUp!: (res: Response) => void
+    let streamCount = 0
+    let followUpOpId: string | null = null
+    let historyCalls = 0
+    const exactOpLookups: string[] = []
+    const keeper = makeRosterKeeper({ name: 'in-flight-reopen-fixture' })
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) {
+        historyCalls += 1
+        return json({ messages: [], has_more: false, next_cursor: null })
+      }
+      const exact = url.match(/\/chat\/operations\/([^/?]+)$/)
+      if (exact) {
+        exactOpLookups.push(decodeURIComponent(exact[1]!))
+        return json({ schema: 'masc.keeper_chat_operation.v1', operation_id: followUpOpId, state: 'Queued' })
+      }
+      if (url.includes('/chat/operations')) return json(queuedOperations())
+      if (url.includes('/api/v1/keepers/chat/stream')) {
+        streamCount += 1
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>
+        if (streamCount === 1) {
+          return new Response(
+            new ReadableStream({
+              start(c) {
+                c.enqueue(frame({ type: 'TEXT_MESSAGE_CONTENT', delta: 'Streaming turn...' }))
+                releaseMain = () => {
+                  if (streamClosed) return
+                  streamClosed = true
+                  c.enqueue(frame(runFinished()))
+                  c.close()
+                }
+              },
+              cancel() {
+                streamClosed = true
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'text/event-stream' } },
+          )
+        }
+        followUpOpId = typeof body.request_id === 'string' ? body.request_id : null
+        return new Promise<Response>((resolve) => { resolveFollowUp = resolve })
+      }
+      return json({ rows: [] })
+    })
+    vi.stubGlobal('fetch', mockFetch)
+
+    const mount = () => render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    const first = mount()
+    let reopened: ReturnType<typeof render> | undefined
+    try {
+      const input = first.getByLabelText('Keeper 채팅 입력') as HTMLTextAreaElement
+      fireEvent.input(input, { target: { value: 'Main turn' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(first.container.textContent).toContain('Streaming turn...'))
+
+      fireEvent.input(input, { target: { value: 'Follow-up across reopen' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => expect(followUpOpId).toBeTruthy())
+
+      // Unmount and reopen tab while queued follow-up POST is STILL in flight
+      first.unmount()
+      const historyBeforeReopen = historyCalls
+      reopened = mount()
+      await waitFor(() => expect(historyCalls).toBeGreaterThan(historyBeforeReopen))
+
+      // Reopened tab must NOT poll /chat/operations/<followUpOpId> while POST is still in flight
+      expect(exactOpLookups).not.toContain(followUpOpId)
+      expect(reopened.container.textContent).not.toContain('수락 여부 확인 중')
+
+      // Once POST drops with empty SSE (no ACK), reopened tab immediately recovers by operation ID
+      resolveFollowUp(new Response('', { status: 200, headers: { 'Content-Type': 'text/event-stream' } }))
+      await waitFor(() => {
+        expect(exactOpLookups).toContain(followUpOpId)
+        expect(reopened!.container.textContent).toContain('Follow-up across reopen')
+        expect(reopened!.container.textContent).toContain('Queued')
+      })
+      expect(reopened.container.textContent).not.toContain('수락 여부 확인 중')
+    } finally {
+      releaseMain?.()
+      reopened?.unmount()
+      bumpSessionEpoch()
+    }
+  })
+
   it('gates Keeper config schema, roster create, and companion config-diff for non-admin workers and renders compact retained refresh pill', async () => {
     authSession.value = {
       kind: 'multi_account_signed_in',

@@ -376,7 +376,25 @@ describe('Keeper Chat upload-first request body, history decoding, and live KEEP
       await waitFor(() => {
         expect([text.disabled, picker.disabled, queue.disabled, steer.disabled]).toEqual([true, true, true, true])
       })
-      fireEvent.change(picker, { target: { files: [new File([PNG_BYTES], 'pending.png', { type: 'image/png' })] } })
+      const composerZone = view.getByTestId('attachment-composer')
+      const pendingFile = new File([PNG_BYTES], 'pending.png', { type: 'image/png' })
+      const dragTransfer: { types: string[]; dropEffect: string } = { types: ['Files'], dropEffect: 'copy' }
+      const dragOverEv = new Event('dragover', { bubbles: true, cancelable: true })
+      Object.defineProperty(dragOverEv, 'dataTransfer', { value: dragTransfer, configurable: true })
+      composerZone.dispatchEvent(dragOverEv)
+      expect(dragOverEv.defaultPrevented).toBe(true)
+      expect(dragTransfer.dropEffect).toBe('none')
+      expect(composerZone.getAttribute('data-drag-over')).toBe('false')
+
+      const dropEv = new Event('drop', { bubbles: true, cancelable: true })
+      Object.defineProperty(dropEv, 'dataTransfer', {
+        value: { types: ['Files'], items: [{ kind: 'file', getAsFile: () => pendingFile }], files: [pendingFile] },
+        configurable: true,
+      })
+      composerZone.dispatchEvent(dropEv)
+      expect(dropEv.defaultPrevented).toBe(true)
+
+      fireEvent.change(picker, { target: { files: [pendingFile] } })
       fireEvent.keyDown(text, { key: 'Enter' })
       await act(async () => { finishControlLookup('old-session-control-token') })
       expect(view.queryByTestId('attachment-chip')).toBeNull()

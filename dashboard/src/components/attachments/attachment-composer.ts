@@ -133,6 +133,12 @@ export function AttachmentComposer({
     }
   }, [])
 
+  useEffect(() => {
+    if (!disabled) return
+    dragDepthRef.current = 0
+    setDragOver(false)
+  }, [disabled])
+
   const openPicker = useCallback(() => {
     if (disabled) return
     fileInputRef.current?.click()
@@ -301,29 +307,43 @@ export function AttachmentComposer({
     enqueueFiles(files)
   }
 
-  const handleDragEnter = (e: DragEvent) => {
-    if (disabled) return
+  const isFileDrag = (e: DragEvent): boolean => {
     const types = Array.from(e.dataTransfer?.types ?? [])
-    if (types.length > 0 && !types.includes('Files')) return
+    return types.length === 0 || types.includes('Files')
+  }
+
+  const handleDragEnter = (e: DragEvent) => {
+    if (!isFileDrag(e)) return
     e.preventDefault()
+    if (disabled) {
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+      return
+    }
     dragDepthRef.current += 1
     setDragOver(true)
   }
 
   const handleDragOver = (e: DragEvent) => {
-    if (disabled) return
+    if (!isFileDrag(e)) return
     e.preventDefault()
+    if (disabled) {
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'
+      if (dragOver) setDragOver(false)
+      return
+    }
     if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
     if (!dragOver) setDragOver(true)
   }
 
   const handleDragLeave = (e: DragEvent) => {
+    if (!isFileDrag(e)) return
     e.preventDefault()
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
     if (dragDepthRef.current === 0) setDragOver(false)
   }
 
   const handleDrop = (e: DragEvent) => {
+    if (!isFileDrag(e)) return
     e.preventDefault()
     dragDepthRef.current = 0
     setDragOver(false)

@@ -191,9 +191,11 @@ describe('<AttachmentComposer>', () => {
   function Harness({
     uploadImpl,
     onError,
+    disabled = false,
   }: {
     readonly uploadImpl: typeof uploadAttachment
     readonly onError?: (m: string) => void
+    readonly disabled?: boolean
   }) {
     const [items, setItems] = useState<readonly ComposerAttachmentItem[]>([])
     return html`
@@ -201,6 +203,7 @@ describe('<AttachmentComposer>', () => {
         <${AttachmentComposer}
           items=${items}
           onChange=${setItems}
+          disabled=${disabled}
           uploadImpl=${uploadImpl}
           onError=${onError}
         >
@@ -335,6 +338,58 @@ describe('<AttachmentComposer>', () => {
     expect(chips).toHaveLength(4)
     const icons = chips.map((chip) => chip.querySelector('.att-chip-icon')?.textContent?.trim())
     expect(icons).toEqual(['DOCX', 'HWP', 'HWPX', 'PDF'])
+  })
+
+  it('cancels file dragenter/dragover with dropEffect=none when disabled so browser does not navigate to dropped files', () => {
+    const uploadMock = vi.fn<typeof uploadAttachment>()
+    const view = render(html`<${Harness} uploadImpl=${uploadMock} disabled=${true} />`)
+    const composerZone = view.getByTestId('attachment-composer')
+
+    const makeDragEvent = (type: string, dataTransfer: Record<string, unknown>) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true })
+      Object.defineProperty(ev, 'dataTransfer', { value: dataTransfer, configurable: true })
+      return ev
+    }
+
+    // File dragenter & dragover are canceled with dropEffect = 'none' and no active drop overlay
+    const enterTransfer: { types: string[]; dropEffect: string } = { types: ['Files'], dropEffect: 'copy' }
+    const enterEv = makeDragEvent('dragenter', enterTransfer)
+    composerZone.dispatchEvent(enterEv)
+    expect(enterEv.defaultPrevented).toBe(true)
+    expect(enterTransfer.dropEffect).toBe('none')
+    expect(composerZone.getAttribute('data-drag-over')).toBe('false')
+    expect(view.queryByTestId('attachment-drop-overlay')).toBeNull()
+
+    const overTransfer: { types: string[]; dropEffect: string } = { types: ['Files'], dropEffect: 'copy' }
+    const overEv = makeDragEvent('dragover', overTransfer)
+    composerZone.dispatchEvent(overEv)
+    expect(overEv.defaultPrevented).toBe(true)
+    expect(overTransfer.dropEffect).toBe('none')
+    expect(composerZone.getAttribute('data-drag-over')).toBe('false')
+
+    // Dropping a file while disabled is canceled and ignored without uploading
+    const droppedPng = new File([PNG_BYTES], 'blocked.png', { type: 'image/png' })
+    const dropEv = makeDragEvent('drop', {
+      types: ['Files'],
+      items: [{ kind: 'file', getAsFile: () => droppedPng }],
+      files: [droppedPng],
+    })
+    composerZone.dispatchEvent(dropEv)
+    expect(dropEv.defaultPrevented).toBe(true)
+    expect(uploadMock).not.toHaveBeenCalled()
+    expect(view.getByTestId('ready-count').textContent).toBe('0')
+
+    // Non-file text dragover is NOT hijacked
+    const textOverEv = makeDragEvent('dragover', { types: ['text/plain'], dropEffect: 'move' })
+    composerZone.dispatchEvent(textOverEv)
+    expect(textOverEv.defaultPrevented).toBe(false)
+
+    // Mid-drag disable transition clears any active drop overlay cleanly
+    view.rerender(html`<${Harness} uploadImpl=${uploadMock} disabled=${false} />`)
+    fireEvent.dragEnter(composerZone, { dataTransfer: { types: ['Files'] } })
+    expect(composerZone.getAttribute('data-drag-over')).toBe('true')
+    view.rerender(html`<${Harness} uploadImpl=${uploadMock} disabled=${true} />`)
+    expect(composerZone.getAttribute('data-drag-over')).toBe('false')
   })
 })
 

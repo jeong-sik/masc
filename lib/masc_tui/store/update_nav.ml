@@ -3817,10 +3817,15 @@ let max_activity_revision (act : Wire_knowledge.keeper_memory_activity) =
       Int.max acc ev.revision)
     0 act.events
 
-let launch_memory_diagram_chart ~keeper ~(content_rect : Rect.t) ~kind
+let launch_memory_diagram_chart ~now ~keeper ~(content_rect : Rect.t) ~kind
     ~mode ~source ~event_identity ~revision ~chart (m : Model.t) =
   let ko = Say.equal_lang m.lang Say.Lang_ko in
   let max_width = Int.max 24 content_rect.w in
+  let pele_timeout_s =
+    Option.bind (Observed.to_option m.config.preferences)
+      (fun prefs -> prefs.Wire_config.pele_timeout_s)
+    |> Option.value ~default:Wire_config.default_pele_timeout_s
+  in
   let now_unix = m.freshness.last_wall_unix in
   let copy_source =
     Memory_diagram.copy_source_of_chart ~tz_offset_sec:m.tz_offset_sec ~ko
@@ -3838,7 +3843,9 @@ let launch_memory_diagram_chart ~keeper ~(content_rect : Rect.t) ~kind
       revision;
       kind;
       mode;
-      render = Knowledge_store.Diagram_rendering;
+      render =
+        Knowledge_store.Diagram_rendering
+          { phase = Preparing_diagram; started_at = now };
       scroll = 0;
       copy_source;
     }
@@ -3879,6 +3886,7 @@ let launch_memory_diagram_chart ~keeper ~(content_rect : Rect.t) ~kind
         tz_offset_sec = m.tz_offset_sec;
         now_unix;
         max_width;
+        pele_timeout_s;
         chart;
       }
   in
@@ -3898,7 +3906,7 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
               m
           , [] )
       | Some chart ->
-          launch_memory_diagram_chart ~keeper ~content_rect ~kind ~mode
+          launch_memory_diagram_chart ~now ~keeper ~content_rect ~kind ~mode
             ~source:(Knowledge_store.Diagram_source_event selected.identity)
             ~event_identity:selected.identity ~revision:selected.revision
             ~chart:(Masc_tui_ui.Memory_lineage.Single_lineage chart)
@@ -3921,7 +3929,7 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
             | Some id -> "category:" ^ id
             | None -> "category:all"
           in
-          launch_memory_diagram_chart ~keeper ~content_rect
+          launch_memory_diagram_chart ~now ~keeper ~content_rect
             ~kind:Knowledge_store.Diagram_category_graph ~mode
             ~source:(Knowledge_store.Diagram_source_category_graph focus_id)
             ~event_identity ~revision:cg.revision
@@ -3944,7 +3952,7 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
             | Some id -> "merge:" ^ id
             | None -> "merge:all"
           in
-          launch_memory_diagram_chart ~keeper ~content_rect
+          launch_memory_diagram_chart ~now ~keeper ~content_rect
             ~kind:Knowledge_store.Diagram_merge_pipeline ~mode
             ~source:
               (Knowledge_store.Diagram_source_merge_pipeline selected_event_id)
@@ -3986,7 +3994,7 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
                 | Some act -> max_activity_revision act
                 | None -> 0)
           in
-          launch_memory_diagram_chart ~keeper ~content_rect
+          launch_memory_diagram_chart ~now ~keeper ~content_rect
             ~kind:Knowledge_store.Diagram_merge_metrics ~mode
             ~source:(Knowledge_store.Diagram_source_merge_metrics chart_kind)
             ~event_identity ~revision
@@ -4001,7 +4009,7 @@ let launch_memory_diagram_target ~now ~keeper ~(content_rect : Rect.t) ~kind
               m
           , [] )
       | Some wg ->
-          launch_memory_diagram_chart
+          launch_memory_diagram_chart ~now
             ~keeper:Knowledge_store.world_diagram_scope_key ~content_rect
             ~kind:Knowledge_store.Diagram_world_graph ~mode
             ~source:Knowledge_store.Diagram_source_world_graph

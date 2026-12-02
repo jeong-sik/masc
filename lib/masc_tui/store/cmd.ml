@@ -690,6 +690,7 @@ type t =
       tz_offset_sec : int;
       now_unix : float;
       max_width : int;
+      pele_timeout_s : float;
       chart : Masc_tui_ui.Memory_lineage.multi_diagram;
     }
   | Cancel_memory_diagram

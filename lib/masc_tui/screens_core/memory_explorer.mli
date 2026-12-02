@@ -47,6 +47,7 @@ val render_memory_diagram :
   rect:Rect.t ->
   theme:Theme.t ->
   lang:Say.lang ->
+  now:Clock.Mono.t ->
   diagram:Knowledge_store.memory_diagram_state ->
   unit
 
@@ -76,6 +77,7 @@ val render_world_diff_body :
   rect:Rect.t ->
   theme:Theme.t ->
   lang:Say.lang ->
+  now:Clock.Mono.t ->
   now_unix:float ->
   k:Knowledge_store.t ->
   focused:bool ->

@@ -2084,7 +2084,7 @@ let render_memory_tab grid ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t
              ~keeper_opt:(Some name) diagram ->
         let content = Card.pad_inner ~pad_x rect in
         Masc_tui_screens_core.Memory_explorer.render_memory_diagram ~grid
-          ~rect:content ~theme ~lang:model.lang ~diagram
+          ~rect:content ~theme ~lang:model.lang ~now:model.freshness.last_mono ~diagram
     | Some _ | None ->
     if
       not

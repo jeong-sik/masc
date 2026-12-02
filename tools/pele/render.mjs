@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeSync } from 'node:fs';
 import { renderDocument } from './engine.mjs';
 
 const protocolVersion = 2;
@@ -9,11 +9,17 @@ if (process.argv.length === 3 && process.argv[2] === '--help') {
 } else {
   try {
     const request = JSON.parse(readFileSync(0, 'utf8'));
+    let onProgress;
     if (Object.hasOwn(request, 'protocol')) {
       if (request.protocol !== protocolVersion) throw new TypeError('unsupported Pele protocol');
-      process.stdout.write(`masc-pele-protocol:${protocolVersion}\n`);
+      writeSync(1, `masc-pele-protocol:${protocolVersion}\n`);
+      if (request.progress === true) {
+        // Write the frame before entering synchronous SVG/font or pixel work.
+        // PNG starts with 0x89, so the zero marker cannot collide with it.
+        onProgress = phase => writeSync(1, Buffer.from([0, phase]));
+      }
     }
-    const result = renderDocument(request);
+    const result = renderDocument(request, onProgress);
     process.stdout.write(result.png);
   } catch (error) {
     // Errors can contain untrusted source. Emit plain diagnostics only on stderr.

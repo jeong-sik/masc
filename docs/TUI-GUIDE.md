@@ -736,6 +736,13 @@ you can set `keeper.group` directly in the creation form.
     `Tree`, **`j`/`k`/`PgUp`/`PgDn`/`g`/`G`** to scroll text lines, **`y`** to
     copy diagram source, **`r`** to retry/refresh, and **`Esc`** to close back
     to the exact prior Memory subview.
+  - Opening a Memory diagram in Auto mode starts a Pele render with no time
+    limit by default. While it runs, the diagram shows the last confirmed
+    render stage and the time since opening. Close the diagram, choose another
+    mode, or retry to cancel that render. To set a deadline, add `pele_timeout_s = 45` under
+    `[tui]` in the server's `runtime.toml`. The value is in seconds and accepts
+    positive integers or decimals. Set it to `0` to run until cancelled.
+    Restart the TUI to read a manual edit to this file.
 - **Inline ` ```mermaid ` Markdown Rendering**: fenced `mermaid` code blocks in
   Board posts/comments, Wiki pages, Artifacts, Tasks/Goals, and Keeper Chat
   render directly as Unicode box-and-arrow diagrams (with automatic `LR`/`RL` →

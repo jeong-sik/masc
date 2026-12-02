@@ -500,6 +500,56 @@ let test_pele_process_runner_timeout_and_missing_binary () =
                 "Pele was killed at its deadline" msg
           | Ok _ -> fail "hanging subprocess must be killed at deadline"))
 
+let test_pele_progress_framing () =
+  with_cache (fun cache_dir ->
+      let png = "\137PNG\r\n\026\n\000\001" in
+      let run frames =
+        let seen = ref [] in
+        let runner ~input ~output ~errors:_ =
+          let request = Yojson.Safe.from_file input in
+          check bool "progress is explicitly requested" true
+            (Yojson.Safe.Util.member "progress" request = `Bool true);
+          write_file output (Pele.protocol_receipt ^ "\n" ^ frames ^ png);
+          Pele.Exited (Unix.WEXITED 0)
+        in
+        let outcome = Pele.render ~cache_dir ~runner
+            ~on_progress:(fun phase -> seen := phase :: !seen) sample_scene in
+        check (result string string) "PNG bytes start after the frames" (Ok png) outcome;
+        List.rev !seen
+      in
+      check bool "backwards phases are ignored" true
+        (run "\000\002\000\001\000\003" = [Pele.Preparing; Pele.Loading_fonts; Pele.Rasterizing]);
+      check bool "duplicate phases are ignored" true
+        (run "\000\001\000\001\000\003" = [Pele.Preparing; Pele.Rasterizing]);
+      check bool "an older receipt-only helper confirms the preparation phase" true
+        (run "" = [Pele.Preparing]))
+
+let test_pele_live_progress_and_cancellation () =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  with_cache (fun cache_dir ->
+      let script = Filename.temp_file "tui-pele-progress-" ".sh" in
+      let pid_path = Filename.temp_file "tui-pele-progress-" ".pid" in
+      Fun.protect ~finally:(fun () -> Sys.remove script; Sys.remove pid_path) (fun () ->
+          write_file script (Printf.sprintf
+             "#!/bin/sh\nprintf '%%s' \"$$\" > %s\nprintf 'masc-pele-protocol:2\\n\\000\\001\\000\\002'\nexec sleep 30\n"
+             (Filename.quote pid_path));
+          Unix.chmod script 0o700;
+          let loading_fonts = ref false in
+          let runner =
+            Pele.process_runner ~executable:script ~timeout_s:0. ~clock
+              ~on_progress:(fun phase -> loading_fonts := phase = Pele.Loading_fonts)
+              ~cancelled:(fun () -> !loading_fonts) ()
+          in
+          let outcome = Eio.Time.with_timeout_exn clock 5.0 (fun () ->
+            Pele.render ~cache_dir ~runner sample_scene) in
+          check bool "font loading was observed while the helper was still running" true !loading_fonts;
+          check (result string string) "a user-owned render is cancellable" (Error "Pele was cancelled") outcome;
+          let pid = In_channel.with_open_text pid_path In_channel.input_all |> int_of_string in
+          match Unix.waitpid [Unix.WNOHANG] pid with
+          | exception Unix.Unix_error (Unix.ECHILD, _, _) -> ()
+          | _, _ -> fail "cancelled Pele child must already have been reaped"))
+
 let test_startup_probe_collection_and_capabilities () =
   let with_term term extra key =
     if String.equal key "TERM" then term else extra key
@@ -950,6 +1000,10 @@ let () =
             test_pele_unconfirmed_and_errors;
           test_case "process_runner missing binary & non-protocol output" `Quick
             test_pele_process_runner_timeout_and_missing_binary;
+          test_case "opted-in phases keep binary payloads and receipt-only helpers compatible" `Quick
+            test_pele_progress_framing;
+          test_case "an unbounded Pele process reports live progress and is reaped on cancellation" `Quick
+            test_pele_live_progress_and_cancellation;
           test_case "resolve_executable PATH / sibling / $HOME/.local/bin priority"
             `Quick test_pele_executable_resolution;
         ] );

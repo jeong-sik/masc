@@ -6,6 +6,8 @@ import { renderChartSvg } from './chart.mjs';
 
 const logicalFontSize = 16;
 
+export const renderPhase = Object.freeze({ preparing: 1, loadingFonts: 2, rasterizing: 3 });
+
 // resvg does not implement CSS custom properties. Resolve them in attributes,
 // with element-local inheritance, without touching label text or path data.
 function concreteSvg(svg, colors, viewport) {
@@ -263,7 +265,8 @@ function fitToWidth(original, background, width) {
   });
 }
 
-export function renderDocument(request) {
+export function renderDocument(request, onProgress) {
+  onProgress?.(renderPhase.preparing);
   if (typeof request?.source !== 'string') throw new TypeError('source must be a string');
   positiveInteger(request.maxWidth, 'maxWidth');
   const fontSize = request.fontSize === undefined ? logicalFontSize : positiveInteger(request.fontSize, 'fontSize');
@@ -279,6 +282,10 @@ export function renderDocument(request) {
     background = color(request.colors.background, 'background');
     colors = terminalTheme(fg, background);
   }
+  const loadSvg = (svg, options) => {
+    onProgress?.(renderPhase.loadingFonts);
+    return new Resvg(svg, options);
+  };
   let result, svg, renderer;
   switch (request.format) {
     case 'mermaid': {
@@ -292,7 +299,7 @@ export function renderDocument(request) {
       });
       result = { ...result, width: result.width * density, height: result.height * density };
       svg = concreteSvg(result.svg, colors, result);
-      renderer = new Resvg(svg, {
+      renderer = loadSvg(svg, {
         background: background ?? '#ffffff',
         fitTo: raster === undefined
           ? { mode: 'width', value: Math.min(Math.ceil(result.width), request.maxWidth) }
@@ -302,7 +309,7 @@ export function renderDocument(request) {
     }
     case 'svg': {
       svg = retainedSvg(request.source);
-      const original = new Resvg(svg, { background });
+      const original = loadSvg(svg, { background });
       result = { width: original.width, height: original.height };
       renderer = raster !== undefined || original.width <= request.maxWidth
         ? original
@@ -311,7 +318,7 @@ export function renderDocument(request) {
     }
     case 'graph': {
       svg = retainedSvg(renderGraphSvg(request.source, { colors: request.colors }));
-      const original = new Resvg(svg, { background });
+      const original = loadSvg(svg, { background });
       result = { width: original.width, height: original.height };
       renderer = raster !== undefined || original.width <= request.maxWidth
         ? original
@@ -320,7 +327,7 @@ export function renderDocument(request) {
     }
     case 'chart': {
       svg = retainedSvg(renderChartSvg(request.source, { colors: request.colors, maxWidth: request.maxWidth }));
-      const original = new Resvg(svg, { background });
+      const original = loadSvg(svg, { background });
       result = { width: original.width, height: original.height };
       renderer = raster !== undefined || original.width <= request.maxWidth
         ? original
@@ -341,5 +348,6 @@ export function renderDocument(request) {
     });
   }
   if (renderer.imagesToResolve().length) throw new Error('Diagram contains unresolved images');
+  onProgress?.(renderPhase.rasterizing);
   return { ...result, svg, png: renderer.render().asPng() };
 }

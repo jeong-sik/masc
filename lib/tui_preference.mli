@@ -23,6 +23,7 @@ module Key : sig
     | User_input_priority_next
     | Midi_soundfont
     | Audio_input_device
+    | Pele_timeout_s
 
   val name : t -> string
   (** The key's spelling inside the [tui] table. *)
@@ -124,6 +125,9 @@ type settings =
   ; midi_soundfont : string option
   ; audio_input_device : string option
       (** A blank value reads as [None]; a stored one is trimmed. *)
+  ; pele_timeout_s : float option
+      (** A finite, nonnegative Memory-diagram timeout in seconds. Zero
+          lets the render run until cancelled. Missing or invalid is [None]. *)
   }
 
 val settings_of_reading : (string option, string) result -> settings

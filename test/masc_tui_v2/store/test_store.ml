@@ -14923,6 +14923,7 @@ let test_ux_batch1_focus_resize_micro_zoom_and_cli_prefs () =
       coalesce_queued_input = None;
       send_on_stop = None;
       audio_input_device = None;
+      pele_timeout_s = None;
     }
   in
   let m_after_prefs, _ =
@@ -16658,7 +16659,9 @@ let test_freeze_fixes_epoch_locks_micro_inline_and_cut_reply () =
         revision = 1;
         kind = Knowledge_store.Diagram_pele_card;
         mode = Knowledge_store.Diagram_mode_auto;
-        render = Knowledge_store.Diagram_rendering;
+        render =
+          Knowledge_store.Diagram_rendering
+            { phase = Preparing_diagram; started_at = Clock.Mono.zero };
         scroll = 0;
         copy_source = "";
       }
@@ -31188,6 +31191,7 @@ let () =
                     coalesce_queued_input = None;
                     send_on_stop = None;
                     audio_input_device = None;
+                    pele_timeout_s = None;
                   }
                   Config_store.empty
               in

@@ -1294,6 +1294,7 @@ let default_tui_preferences : Wire_config.tui_preferences =
     coalesce_queued_input = None;
     send_on_stop = None;
     audio_input_device = Some "default";
+    pele_timeout_s = None;
   }
 
 let general_ui_fallback_schema_fields t : Wire_config.schema_field list =

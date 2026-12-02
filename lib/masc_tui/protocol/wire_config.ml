@@ -28,7 +28,10 @@ type tui_preferences = {
   coalesce_queued_input : bool option;
   send_on_stop : bool option;
   audio_input_device : string option;
+  pele_timeout_s : float option;
 }
+
+let default_pele_timeout_s = 0.0
 
 type tui_preference_change =
   | Pref_theme of string option
@@ -48,6 +51,12 @@ let decode_tui_preferences json =
   in
   let* send_on_stop = optional_bool_field body "send_on_stop" in
   let* audio_input_device = optional_nonblank_string body "audio_input_device" in
+  let* pele_timeout_s = optional_finite_float body "pele_timeout_s" in
+  let* () =
+    match pele_timeout_s with
+    | Some seconds when seconds < 0.0 -> Error "pele_timeout_s must be nonnegative"
+    | Some _ | None -> Ok ()
+  in
   Ok
     {
       theme;
@@ -58,6 +67,7 @@ let decode_tui_preferences json =
       coalesce_queued_input;
       send_on_stop;
       audio_input_device;
+      pele_timeout_s;
     }
 
 let encode_tui_preference_change = function

@@ -38,6 +38,12 @@ first protocol whose contract includes `chart`. A version-1 helper rejects the
 TUI's request without a receipt, so the TUI's render error names
 `scripts/install-pele.sh`.
 
+On protocol 2, an optional `progress: true` requests stage records between
+the receipt and PNG. Each record is two bytes, `00 01` for preparing the
+source, `00 02` for loading SVG and fonts, or `00 03` for creating the PNG.
+The records report stage starts. The PNG begins with `89`, and callers also
+accept the original receipt followed directly by the PNG.
+
 Optional `fontSize` is a positive safe integer (default `16`) describing the
 physical text density. Pele lays out at its logical default of 16 with available
 width `maxWidth / (fontSize / 16)`, then the complete SVG viewport scales by

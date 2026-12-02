@@ -9,6 +9,7 @@ type bus_key =
   | Key_read of Epoch.t * string * Clock.Mono.t
   | Key_freshness of Epoch.t * Subscriptions.stream_id
   | Key_machine of Epoch.t * Wire_machine_stream.subscription
+  | Key_memory_diagram of Epoch.t * int
 
 let equal_bus_key a b =
   match a, b with
@@ -19,10 +20,13 @@ let equal_bus_key a b =
       Epoch.equal ex ey && String.equal x y && Clock.Mono.equal tx ty
   | Key_machine (ex, x), Key_machine (ey, y) ->
       Epoch.equal ex ey && Wire_machine_stream.equal_subscription x y
-  | Key_get _, (Key_freshness _ | Key_read _ | Key_machine _)
-  | Key_freshness _, (Key_get _ | Key_read _ | Key_machine _)
-  | Key_read _, (Key_get _ | Key_freshness _ | Key_machine _)
-  | Key_machine _, (Key_get _ | Key_freshness _ | Key_read _) -> false
+  | Key_memory_diagram (ex, x), Key_memory_diagram (ey, y) ->
+      Epoch.equal ex ey && Int.equal x y
+  | Key_get _, (Key_freshness _ | Key_read _ | Key_machine _ | Key_memory_diagram _)
+  | Key_freshness _, (Key_get _ | Key_read _ | Key_machine _ | Key_memory_diagram _)
+  | Key_read _, (Key_get _ | Key_freshness _ | Key_machine _ | Key_memory_diagram _)
+  | Key_machine _, (Key_get _ | Key_freshness _ | Key_read _ | Key_memory_diagram _)
+  | Key_memory_diagram _, (Key_get _ | Key_freshness _ | Key_read _ | Key_machine _) -> false
 
 let stream_kind_tag = function
   | Subscriptions.Stream_observer -> 0
@@ -40,6 +44,8 @@ let hash_bus_key = function
       Hashtbl.hash (1, Epoch.to_int epoch, stream_kind_tag stream)
   | Key_machine (epoch, subscription) ->
       Hashtbl.hash (3, Epoch.to_int epoch, subscription.id)
+  | Key_memory_diagram (epoch, request_id) ->
+      Hashtbl.hash (4, Epoch.to_int epoch, request_id)
 
 type bus = (bus_key, Msg.t, Msg.t) Ui_bus.t
 
@@ -4934,8 +4940,6 @@ let execute_start_local_server t =
                     Ui_bus.publish_stream_receipt t.bus
                       (Msg.Server_start_result (Error detail)))))
 
-let pele_timeout_s = 8.0
-
 let combine_fallback_note primary extra =
   match extra with
   | Some detail when not (String.equal (String.trim detail) "") ->
@@ -5107,7 +5111,8 @@ let cancel_active_memory_diagram t =
   | None -> ()
 
 let execute_render_memory_diagram t ~epoch ~request_id ~keeper ~event_identity
-    ~kind ~mode ~theme_preset ~ko ~tz_offset_sec ~now_unix ~max_width ~chart =
+    ~kind ~mode ~theme_preset ~ko ~tz_offset_sec ~now_unix ~max_width
+    ~pele_timeout_s ~chart =
   if Atomic.get t.closed then cancel_active_memory_diagram t
   else
     let cancel_flag = Atomic.make false in
@@ -5116,6 +5121,16 @@ let execute_render_memory_diagram t ~epoch ~request_id ~keeper ~event_identity
     | Some prev -> Atomic.set prev true
     | None -> ());
     let is_cancelled () = Atomic.get cancel_flag || Atomic.get t.closed in
+    let report_phase phase =
+      if not (is_cancelled ()) then
+        Ui_bus.publish_snapshot t.bus ~key:(Key_memory_diagram (epoch, request_id))
+          (Msg.Memory_diagram_progressed { epoch; request_id; phase })
+    in
+    let on_progress = function
+      | Pele.Preparing -> report_phase Knowledge_store.Preparing_image
+      | Pele.Loading_fonts -> report_phase Knowledge_store.Loading_fonts
+      | Pele.Rasterizing -> report_phase Knowledge_store.Rasterizing
+    in
     let probe = Probe.current_observation () in
     let term_program =
       Graphics.effective_term_program ~getenv:Sys.getenv_opt
@@ -5177,11 +5192,13 @@ let execute_render_memory_diagram t ~epoch ~request_id ~keeper ~event_identity
                                       if is_cancelled () then
                                         Error "Pele was cancelled"
                                       else
+                                        let () = report_phase Knowledge_store.Starting_renderer in
                                         let cache_dir =
                                           Pele.cache_dir ~base_path:t.cli.base_path
                                         in
                                         Pele.render ~cache_dir
                                           ~timeout_s:pele_timeout_s
+                                          ~on_progress
                                           ~cancelled:is_cancelled scene
                                     in
                                     Ok
@@ -5328,10 +5345,12 @@ let rec execute t = function
         tz_offset_sec;
         now_unix;
         max_width;
+        pele_timeout_s;
         chart;
       } ->
       execute_render_memory_diagram t ~epoch ~request_id ~keeper ~event_identity
-        ~kind ~mode ~theme_preset ~ko ~tz_offset_sec ~now_unix ~max_width ~chart
+        ~kind ~mode ~theme_preset ~ko ~tz_offset_sec ~now_unix ~max_width
+        ~pele_timeout_s ~chart
   | Cmd.Cancel_memory_diagram -> cancel_active_memory_diagram t
   | Cmd.Fetch_artifact_and_copy { epoch; id; revision } ->
       fork_safe t (fun () ->

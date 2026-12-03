@@ -140,6 +140,8 @@
 - A Keeper now propagates interruptions during checkpoint session lookup, deferred writes and history linking. An interrupted history link preserves the canonical checkpoint already written. (#56916)
 - Refresh the Dashboard Schedule and Inbox after scheduled Keeper work changes its recorded outcome (#56953).
 - Opening Work or Tasks while the TUI is loading its task list now reuses the pending read. A refresh or a backlog change still reads it again (#56967).
+- Keep a SearXNG address saved by another process while the first-run wizard is open. (#56954)
+- A hosted token sample whose final response is lost now reports the matching workspace receipt alongside any output already received (#56958).
 
 ### Internal
 
@@ -191,6 +193,9 @@
 - The TUI Work screen's Inbox sub-tab renderer moves from `work_views.ml` into the new `work_inbox_view.ml` (ten items, 1,551 lines; two calls now name `Work_views.`). `work_views.ml` goes from 5,083 to 3,532 lines and nothing changes on screen (#56939).
 - Remove `Server_workspace_health_line` and the `Mission` surface of `Server_observation_refresh`. Nothing called the module after the mission read code was removed and nothing started a refresh for the surface; the `masc.server` library interface no longer has them. The Operator Digest keeps the same input rule under its own name (#56952).
 - Remove the `workspace_health` dataset kind of `workspace_dataset_changed`. No code announces it, and an event that names it is now an unknown dataset to the server. The TUI still lists the name in its own table (#56966).
+- `Lsp_turn_pool`, `Lsp_questions.reference_index_ready` and
+  `Lsp_position.project_root_of` are removed with the host-side handler
+  (#56931).
 
 ### Changed
 
@@ -312,6 +317,13 @@
 - Make World Memory map filters faster by reusing recorded relationships and recalculating only the paths for visible memories. (#56923)
 - Keepers compare recurring reports with prior cases, link evidence to the existing owner, and verify the original failure after a shared fix (#56936).
 - Speed up the first render of Dashboard Markdown by checking block grammar before running Marked's tokenizer rules. (#56937)
+- `GET /api/v1/lsp/question` runs the language server inside the named
+  Keeper's sandbox, the way `keeper_code_query` does, instead of on the host.
+  `keeper=` is required; a request with `repo_id=` or without `keeper=` is
+  refused with 400. A microVM Keeper whose guest is not running, and a
+  Docker Keeper, are refused with 503; the guest is not started. The answer
+  keeps `ok` and `data`, and `data` is the tool's answer: locations say
+  `in_workspace` and paths are relative to the Keeper root (#56931).
 
 ### Added
 
@@ -410,6 +422,7 @@
 - Repeated TUI planning reads reuse the prepared response and its ETag for the same execution observation (#56774).
 - The operator's Keeper roster reuses recent tool names when it reads the same metrics window again (#56910).
 - The operator's Keeper roster shares its workspace profile read with the persistent-agent scan, reducing time spent opening configuration files (#56948).
+- Reuse recent activity from an unchanged metrics window when reading the operator Keeper roster, so repeated reads can skip JSON parsing while the garbage collector can reclaim the rows (#56970).
 
 ### Documentation
 

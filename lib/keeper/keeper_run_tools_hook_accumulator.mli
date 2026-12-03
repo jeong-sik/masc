@@ -20,6 +20,10 @@ type hook_accumulator =
     (** The renderer-issued proof from the latest assembly. [None] means the
         assembly hook has not produced a value yet. Prefix coverage and empty
         carrier presence are preserved inside the immutable proof. *)
+  ; mutable issued_ordinary_digest :
+      (string * Keeper_memory_os_recall.ordinary_digest_proof) option
+    (** The fresh ordinary digest and the exact Outside_context carrier issued
+        by the most recent native request assembly. *)
   ; mutable wire_prompt_tokens : Keeper_agent_result.wire_prompt_tokens option
     (** Sum of the turn's provider responses' wire [cache_n] / [prompt_n]. *)
   ; mutable delivered_source_invalidations :

@@ -36,6 +36,24 @@ type tool_schema =
   ; ts_artifact : artifact
   }
 
+type pending_ordinary_digest
+
+val bind_ordinary_digest :
+  outside_text:string ->
+  Keeper_memory_os_recall.ordinary_digest_proof ->
+  Agent_core.Types.message list ->
+  pending_ordinary_digest option
+(** [Some] only when exactly one fresh Outside_context message contains the
+    entire issued carrier. A conversation message or replayed historical
+    context cannot establish fresh inclusion. *)
+
+type ordinary_digest =
+  { captured_message_index : int
+  ; snapshot_revision : int
+  ; snapshot_sha256 : Agent_core.Checkpoint_objects.digest
+  ; facts : Keeper_memory_os_recall.ordinary_fact list
+  }
+
 type t =
   { keeper : string
   ; trace_id : string
@@ -48,6 +66,9 @@ type t =
     (** [Some] binds this capture to the native journal request that generated
         the Keeper's finalized visible reply for [turn_ref]. [None] leaves
         this row as a serialization observation only. *)
+  ; automatic_memory_digest : ordinary_digest option
+    (** [None] means this row has no exact evidence of fresh ordinary facts
+        from an automatic digest. It makes no claim about historical replay. *)
   ; system_prompt : artifact option
   ; messages : message list
   ; tool_schemas : tool_schema list
@@ -110,6 +131,7 @@ val write_best_effort :
   runtime_profile:string ->
   wire:Llm_provider.Request_wire_observer.observation ->
   reply_request_node_id:string option ->
+  automatic_memory_digest:pending_ordinary_digest option ->
   system_prompt:string ->
   messages:Agent_core.Types.message list ->
   tools:Agent_core.Tool.t list ->

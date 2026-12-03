@@ -596,6 +596,7 @@ let assemble_hooks
               match event with
               | Agent_core.Hooks.BeforeTurnParams
                   { turn; current_params; messages; last_tool_results; _ } ->
+                acc.issued_ordinary_digest <- None;
                 (match !active_checkpoint_owner with
                  | None -> Agent_core.Hooks.HookFailed
                      { stage = Before_turn_params
@@ -1086,6 +1087,22 @@ let assemble_hooks
                       extra_system_context_assembly
                   | Runtime_execution.Official_client -> ctx, None
                 in
+                acc.issued_ordinary_digest <-
+                  (let ordinary_digest =
+                     Option.bind !ordinary_recall_evidence
+                       (fun (rendered : Keeper_memory_os_recall.rendered_recall) ->
+                          Option.map (fun proof -> rendered.text, proof) rendered.ordinary_digest)
+                   in
+                   match ordinary_digest, extra_outside_context with
+                   | Some (text, proof), Some outside
+                     when not carries_personal_memory
+                          && List.exists
+                               (fun (id, block) ->
+                                  Prompt_block_id.equal id Prompt_block_id.Memory_os_recall
+                                  && String.equal block text)
+                               extra_system_context_assembly.blocks ->
+                     Some (outside, proof)
+                   | Some _, Some _ | None, _ | Some _, None -> None);
                 Agent_core.Hooks.AdjustParams
                   { current_params with
                     extra_system_context

@@ -27,17 +27,18 @@ function partLabel(part: ProviderInputPart): string {
   }
 }
 
-export function KeeperProviderInputParts({ snapshot, showMemoryFormation = false, onOpenSourceTurn }: {
+export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, onOpenSourceTurn }: {
   readonly snapshot: ProviderInputSnapshot
-  readonly showMemoryFormation?: boolean
+  readonly showReplyEvidence?: boolean
   readonly onOpenSourceTurn?: (turnRef: string) => void
 }) {
   const inFlight = useRef(new Map<number, AbortController>())
   const [texts, setTexts] = useState<ReadonlyMap<number, PartText>>(new Map())
   const [openPartIndices, setOpenPartIndices] = useState<ReadonlySet<number>>(new Set())
-  const capturedReply = showMemoryFormation && snapshot.replyRequest !== null
+  const capturedReply = showReplyEvidence && snapshot.replyRequest !== null
     ? { keeper: snapshot.keeper, turnRef: snapshot.turnRef, onOpenSourceTurn }
     : undefined
+  const automaticMemory = capturedReply ? snapshot.automaticMemoryDigest : null
   useEffect(() => () => {
     for (const controller of inFlight.current.values()) controller.abort()
   }, [])
@@ -59,6 +60,7 @@ export function KeeperProviderInputParts({ snapshot, showMemoryFormation = false
     <ol class="kpt-provider-parts" role="list" aria-label="저장된 입력 순서">
       ${snapshot.parts.map((part) => {
         const state = texts.get(part.index)
+        const includesAutomaticMemory = automaticMemory?.partIndex === part.index
         return html`
           <li key=${part.index}>
             <details
@@ -79,7 +81,12 @@ export function KeeperProviderInputParts({ snapshot, showMemoryFormation = false
             >
               <summary class="kpt-provider-part-summary">
                 <span class="tnum kpt-provider-part-index" aria-hidden="true">${String(part.index + 1).padStart(2, '0')}</span>
-                <span class="kpt-provider-part-label">${partLabel(part)}</span>
+                <span class="kpt-provider-part-label">
+                  ${includesAutomaticMemory ? '자동 기억이 포함된 컨텍스트' : partLabel(part)}
+                  ${includesAutomaticMemory && html`
+                    <span class="kpt-provider-part-memory tnum">${automaticMemory.facts.length}개 · 스냅샷 버전 ${automaticMemory.snapshotRevision}</span>
+                  `}
+                </span>
                 <span class="tnum kpt-provider-part-size">${part.bytes.toLocaleString('en-US')} B</span>
               </summary>
               ${state?.kind === 'loading' && html`<p class="kpt-note" role="status">불러오는 중…</p>`}

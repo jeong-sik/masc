@@ -57,6 +57,16 @@ val load_or_compile
   -> facts:Keeper_memory_os_types.fact list
   -> digest
 
+(** The digest and the rows behind [inline_memory_ids], in render order. The
+    rows are the supplied facts, so they keep the versions of this read of the
+    snapshot. *)
+val load_or_compile_with_emitted_facts
+  :  keepers_dir:string
+  -> keeper_id:string
+  -> revision:int
+  -> facts:Keeper_memory_os_types.fact list
+  -> digest * (string * Keeper_memory_os_types.fact) list
+
 (** Convenience wrapper returning the frozen Tier-1 rendered digest string for
     injection into {!Keeper_memory_os_recall}. Never returns ["bodies omitted"]. *)
 val render_for_snapshot

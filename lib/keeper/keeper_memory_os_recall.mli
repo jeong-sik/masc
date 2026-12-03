@@ -18,10 +18,26 @@ val render_context
 
 val enabled : unit -> bool
 
+type ordinary_fact =
+  { memory_id : string
+  ; fact_version : string
+  }
+
+type ordinary_digest_proof =
+  { snapshot_revision : int
+  ; snapshot_digest : unit -> Agent_core.Checkpoint_objects.digest
+    (** Hashes the exact snapshot bytes already read, without I/O. *)
+  ; facts : ordinary_fact list
+  }
+
 type rendered_recall =
   { text : string
   ; inline_memory_ids : string list
     (** Ordinary fact bodies carried inline. Artifact pointers and omitted facts are excluded. *)
+  ; ordinary_digest : ordinary_digest_proof option
+    (** Present for a demand-path digest with ordinary fact lines: the facts of
+        [inline_memory_ids] with their versions, from the same read as
+        [snapshot_digest]. *)
   ; delivered_invalidations : Keeper_memory_source_current.invalidation list
     (** Exact source-bound invalidation records rendered into [text] on this
         turn. Empty when recall is disabled, the source store is absent or

@@ -378,7 +378,6 @@ let test_an_invite_recovers_only_a_stopped_keepers_controller () =
         [ "masc_dos_press", `Assoc [ "keys", `List [ `String "a" ] ]
         ; "masc_dos_type", `Assoc [ "text", `String "a" ]
         ; "masc_dos_step", `Assoc [ "steps", `Int 1 ]
-        ; "masc_dos_pass", `Assoc [ "to", `String "pi" ]
         ])
     [ false; true ]
 

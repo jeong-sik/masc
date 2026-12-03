@@ -10,12 +10,12 @@ import unittest
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--binary', required=True)
+parser.add_argument('--shipped-config', required=True, type=Path)
 args, remaining = parser.parse_known_args()
 BINARY = str(Path(args.binary).resolve())
 # The port masc ships for a workspace with no connection.toml of its own; the
 # binary under test embeds this same file.
-SHIPPED_PORT = tomllib.loads(
-    (Path(__file__).resolve().parents[1] / 'config' / 'connection.toml').read_text())['server']['http_port']
+SHIPPED_PORT = tomllib.loads(args.shipped_config.read_text())['server']['http_port']
 
 class WorkspacePort(unittest.TestCase):
     def setUp(self):

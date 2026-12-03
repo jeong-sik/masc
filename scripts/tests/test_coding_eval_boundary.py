@@ -262,10 +262,14 @@ curl() {
   esac
 }
 initialize_mcp_session() {
-  mcp_workspace_session_matches "$MCP_URL" || return 1
-  if mcp_workspace_session_matches "http://127.0.0.1:1/mcp"; then return 1; fi
-  [[ -s "$MCP_WORKSPACE_SESSION_HEADERS" ]] || return 1
-  [[ "$(sed -n '3p' "$MCP_WORKSPACE_SESSION_HEADERS")" = 'x-masc-csrf-token: fixture-csrf' ]] || return 1
+  local copied reordered
+  [[ "$(sed -n '3p' "$MCP_SESSION_HEADER_FILE")" = 'x-masc-csrf-token: fixture-csrf' ]] || return 1
+  if _mcp_auth_header_file "http://127.0.0.1:1/mcp" >/dev/null; then return 1; fi
+  reordered="$TMPDIR/cookie-first.headers"
+  { sed -n '2p' "$MCP_SESSION_HEADER_FILE"; sed -n '1p;3p' "$MCP_SESSION_HEADER_FILE"; } > "$reordered"
+  copied="$(MCP_SESSION_HEADER_FILE="$reordered" _mcp_auth_header_file "$MCP_URL")" || return 1
+  cmp -s "$reordered" "$copied" || return 1
+  rm -f "$copied"
 }
 start_live_server
 printf '%s' "$PORT"

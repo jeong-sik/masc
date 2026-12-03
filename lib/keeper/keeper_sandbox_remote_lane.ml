@@ -27,16 +27,20 @@ let ready ~access endpoint =
   Ok endpoint
 ;;
 
+let ssh_endpoint ~access ~(config : Workspace.config) ~(meta : keeper_meta) declaration =
+  let* ssh =
+    Keeper_sandbox_ssh.create ~base_path:config.base_path
+      ~keeper_name:meta.name ~endpoint:declaration ()
+  in
+  ready ~access ssh
+;;
+
 let openssh_endpoint ~access ~(config : Workspace.config) ~(meta : keeper_meta) =
-  let* endpoint =
+  let* declaration =
     Keeper_sandbox_ssh.resolve_endpoint
       ~base_path:config.base_path ~keeper_name:meta.name
   in
-  let* ssh =
-    Keeper_sandbox_ssh.create ~base_path:config.base_path
-      ~keeper_name:meta.name ~endpoint ()
-  in
-  ready ~access ssh
+  ssh_endpoint ~access ~config ~meta declaration
 ;;
 
 (* The guest runtime owns readiness for its image, shim, work volume and
@@ -204,8 +208,7 @@ let apple_endpoint_route endpoint =
    SSH declaration for a Keeper of another profile is refused when it is
    used ({!with_read_authority_endpoint}). *)
 let ssh_read_authority ~(config : Workspace.config) ~(meta : keeper_meta) declaration =
-  let* endpoint = Keeper_sandbox_ssh.create ~base_path:config.base_path ~keeper_name:meta.name ~endpoint:declaration () in
-  let* endpoint = ready ~access:Keeper_sandbox_remote.Read_only endpoint in
+  let* endpoint = ssh_endpoint ~access:Keeper_sandbox_remote.Read_only ~config ~meta declaration in
   Ok {base_path=config.base_path;keeper=meta.name;profile=Remote_ssh;
     endpoint;declaration=Some declaration;microvm_scope=None;apple_revision=None}
 

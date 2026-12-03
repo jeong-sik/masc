@@ -1153,7 +1153,7 @@ let stop_reason_of_response_json ~has_tool_calls json =
   | None -> Error "malformed_openai_responses:missing_status"
 ;;
 
-let parse_response_result json_str =
+let parse_response_with_json json_str =
   try
     let json = Json_util.from_string_bounded_exn json_str in
     let lifecycle = lifecycle_observation json in
@@ -1222,13 +1222,15 @@ let parse_response_result json_str =
                  (telemetry_of_response_json json)) with response_replay = Some replay }
         }
       in
-      Ok { response; lifecycle }
+      Ok (json, { response; lifecycle })
     in
     Result.map_error (fun detail -> ({ detail; lifecycle } : parse_error)) parsed
   with
   | Yojson.Json_error msg ->
     Error { detail = "JSON parse error: " ^ msg; lifecycle = Unreadable_json }
 ;;
+
+let parse_response_result body = parse_response_with_json body |> Result.map snd
 
 [@@@coverage off]
 

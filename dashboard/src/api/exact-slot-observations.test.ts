@@ -10,14 +10,17 @@ describe('passive exact-slot observations', () => {
       slotObservation({ slot_id: 'B', call_id: 'call-B', outcome: ['Accepted'],
         usage: { ...usage, input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cost_usd: 0 } }),
       slotObservation({ slot_id: 'C', call_id: 'call-C' }),
+      slotObservation({ slot_id: 'D', call_id: 'call-D', usage: { ...usage, output_tokens: -1 } }),
     ] })
-    if (state.state !== 'available') throw new Error('expected the three recorded visits')
+    if (state.state !== 'available') throw new Error('expected all four recorded visits')
+    expect(state.observations.map(visit => visit.slotId)).toEqual(['A', 'B', 'C', 'D'])
     expect(state.observations.map(visit => visit.usage)).toEqual([
       { inputTokens: 17, outputTokens: 4, cacheCreationInputTokens: 0, cacheReadInputTokens: 3 },
       { inputTokens: 0, outputTokens: 0, cacheCreationInputTokens: 0, cacheReadInputTokens: 0, costUsd: 0 },
       null,
+      null,
     ])
-    for (const bad of [{ usage: { ...usage, output_tokens: -1 } }, { generation_dispatched: false, usage }]) {
+    for (const bad of [{ call_id: null, usage }, { generation_dispatched: false, usage }]) {
       expect(parseSlotObservations({ state: 'available', observations: [slotObservation(bad)] }).state).toBe('unavailable')
     }
   })

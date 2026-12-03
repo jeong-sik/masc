@@ -193,9 +193,13 @@ function observation(value: unknown): ExactSlotObservation {
   const phase = nullary(raw.phase, ['Prepared', 'Before_dispatch', 'Dispatch_started', 'Response_received', 'Terminal'])
   const binding = observationBinding(raw.binding), callId = nullableText(raw.call_id)
   const generationDispatched = bool(raw.generation_dispatched)
-  const usage = raw.usage === undefined ? null : parseUsage(raw.usage, 'slot.usage')
-  if (raw.usage !== undefined && (usage === null || binding.kind !== 'http' || callId === null ||
-    !generationDispatched || (phase !== 'Response_received' && phase !== 'Terminal'))) invalid()
+  let usage: ExactLaneUsage | null = null
+  if (raw.usage !== undefined) {
+    if (binding.kind !== 'http' || callId === null || !generationDispatched ||
+        (phase !== 'Response_received' && phase !== 'Terminal')) invalid()
+    // A malformed optional report cannot erase the identities of this walk.
+    try { usage = parseUsage(raw.usage, 'slot.usage') } catch { usage = null }
+  }
   return { slotId: text(raw.slot_id), laneKey: nullableText(raw.lane_key), binding, callId,
     flowId: nullableText(raw.flow_id), visitOrdinal: raw.visit_ordinal === null ? null : count(raw.visit_ordinal),
     planFingerprint: nullableText(raw.plan_fingerprint), requestBodySha256: nullableText(raw.request_body_sha256),

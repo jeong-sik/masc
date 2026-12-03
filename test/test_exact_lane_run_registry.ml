@@ -1831,6 +1831,7 @@ let test_attempt_usage_survives_registry_replay () =
     match O.of_yojson json with Ok v -> v | Error msg -> fail msg in
   let observations = [
     visit "first" "Semantic_rejected" (Some (report 17 4));
+    visit "bad-meter" "Semantic_rejected" (Some (report 5 (-1)));
     visit "old" "Semantic_rejected" None;
     visit "answer" "Accepted" (Some (report 0 0))] in
   let registry = R.create ~path () in
@@ -1843,7 +1844,7 @@ let test_attempt_usage_survives_registry_replay () =
     match (Option.get (R.get registry ~run_id:"walk")).slot_observations with
     | Some (Ok visits) ->
       check (list (pair string (option (pair int int)))) "visit usage"
-        ["first", Some (17,4); "old", None; "answer", Some (0,0)]
+        ["first", Some (17,4); "bad-meter", None; "old", None; "answer", Some (0,0)]
         (List.map (fun (v : O.t) -> v.slot_id,
           Option.map (fun (u : R.usage) -> u.input_tokens,u.output_tokens) v.usage) visits)
     | None | Some (Error _) -> fail "expected retained visits" in

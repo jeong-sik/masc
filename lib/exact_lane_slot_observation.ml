@@ -24,8 +24,17 @@ type t =
 
 let valid_time = Option.fold ~none:true ~some:(fun value -> Float.is_finite value && value >= 0.)
 let of_yojson json =
-  let* value = of_yojson json in
-  let* original = Lane_addon_action.canonical json in
+  (* A broken optional meter must not discard the original visit, its verdict
+     or other candidates in the same persisted run. Decode identity strictly. *)
+  let* original_visit, report = match json with
+    | `Assoc fields ->
+      (match List.partition (fun (name, _) -> name = "usage") fields with
+       | [], _ -> Ok (json, None)
+       | [ _, report ], visit -> Ok (`Assoc visit, Some report)
+       | _ -> Error "duplicate exact slot usage")
+    | _ -> Error "exact slot observation must be an object" in
+  let* value = of_yojson original_visit in
+  let* original = Lane_addon_action.canonical original_visit in
   let* encoded = Lane_addon_action.canonical (to_yojson value) in
   let valid_binding = match value.binding with
     | Http {endpoint;_} ->
@@ -37,7 +46,7 @@ let of_yojson json =
     | Http_unobserved | Official_client -> true in
   let valid_owner = match value.lane_key with None -> true
     | Some key -> Option.is_some (Runtime_schema.exact_lane_owner_of_key key) in
-  let valid_usage = match value.usage, value.binding, value.phase with
+  let valid_usage = match report, value.binding, value.phase with
     | None, _, _ -> true
     | Some _, Http _, (Response_received | Terminal) ->
         value.generation_dispatched && Option.is_some value.call_id
@@ -46,7 +55,10 @@ let of_yojson json =
   if original=encoded && String.trim value.slot_id<>"" && valid_binding && valid_owner && valid_usage
      && valid_time value.started_at && valid_time value.finished_at
      && (value.finished_at=None || value.started_at<>None)
-  then Ok value else Error "invalid exact slot observation"
+  then
+    let usage = Option.bind report (fun raw -> Result.to_option (Exact_lane_usage.of_yojson raw)) in
+    Ok { value with usage }
+  else Error "invalid exact slot observation"
 
 let with_owner owner observation =
   { observation with lane_key=Some (Runtime_schema.exact_lane_key owner) }

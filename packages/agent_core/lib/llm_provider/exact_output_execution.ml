@@ -217,7 +217,7 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
        raw_response_evidence raw receipt.response_header_evidence
      in
      (match
-        Complete_sync.parse_sync_response_observed
+        Exact_output_attempt_usage.parse
           ~http_codec:(Exact_output_plan.response_codec plan)
           ~provider_kind:(Exact_output_plan.provider_kind plan)
           raw.body
@@ -228,9 +228,9 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
           ~raw_response
           (response_received_receipt raw.status)
           (Provider_error provider_error)
-      | Ok (response, responses_lifecycle) ->
+      | Ok ((response, usage), responses_lifecycle) ->
         let raw_response =
-          { raw_response with responses_lifecycle; usage = Types.usage_of_response response }
+          { raw_response with responses_lifecycle; usage }
         in
         (* Before normalization: the provider spent these tokens even when the
            answer is then rejected. The provider label is the kind's name, as

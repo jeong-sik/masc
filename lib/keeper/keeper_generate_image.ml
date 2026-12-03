@@ -1056,12 +1056,23 @@ let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
          in-turn client also retries cached-content refusals, so a final
          connection error alone cannot attest to all of its earlier work.
          A queue timeout occurs before the shared admission permit. *)
-      let map_http_error transport error =
+      let map_http_error transport (error : Llm_provider.Http_client.http_error) =
+        let open Llm_provider.Http_client in
         match transport, error with
-        | Image_endpoint, Llm_provider.Http_client.Connect_failed _
-        | Image_in_turn, Llm_provider.Http_client.TimeoutError { phase = Queue; _ } ->
-          Provider_not_dispatched
-        | _ -> Generation_failed
+        | Image_endpoint, Connect_failed _
+        | Image_in_turn, TimeoutError { phase = Queue; _ } -> Provider_not_dispatched
+        | Image_in_turn, Connect_failed _
+        | Image_endpoint, TimeoutError _
+        | Image_in_turn, TimeoutError
+            { phase =
+                ( First_token | Wall_clock | Capacity_backpressure | Http_operation
+                | Non_streaming_body | Stream_body | Stream_idle _ | Provider_step
+                | Cli_stdout_idle | Unknown_timeout )
+            ; _
+            }
+        | (Image_endpoint | Image_in_turn),
+          (HttpError _ | NetworkError _ | AcceptRejected _ | ProviderTerminal _ | ProviderFailure _) ->
+          Generation_failed
       in
       (* Reserve after preparation and credential admission. Resolve private
          source material after the database write, right before dispatch. *)

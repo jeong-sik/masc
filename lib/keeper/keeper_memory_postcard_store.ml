@@ -129,7 +129,7 @@ let with_db scope access ~absent f =
             let* version = Sql.scalar ~error ~on_cleanup:report db "PRAGMA user_version" in
             let* result =
               match Sqlite3.Data.to_int64 version, access with
-              | Some 2L, _ -> f With_reservations db
+              | Some 2L, (Read | Generate | Mutate) -> f With_reservations db
               | Some 1L, Generate ->
                 let* () = exec db reservation_schema in
                 f With_reservations db
@@ -139,7 +139,7 @@ let with_db scope access ~absent f =
                 let* () = exec db reservation_schema in
                 f With_reservations db
               | Some 0L, (Read | Mutate) -> absent
-              | _ -> Error Store_failure
+              | (Some _ | None), (Read | Generate | Mutate) -> Error Store_failure
             in
             let* () = exec db "COMMIT" in
             if access = Generate then Keeper_fs_durable_directory.fsync_directory scope.directory;

@@ -442,6 +442,60 @@ let test_shared_native_generation_calls () =
   exercise `Exact ~grant:true ~done_:true ~valid_output:false
 ;;
 
+let test_received_terminal_precedes_failing_observer () =
+  let exception Observer_failed in
+  let exercise mode ~done_ ~cancel =
+    let frame =
+      Printf.sprintf
+        {|{"model":"fixture","done":%b,"done_reason":"stop","message":{"role":"assistant","content":"ok"}}|}
+        done_
+    in
+    let seen = ref [] in
+    let record event = seen := event :: !seen in
+    let observe () =
+      record "observed";
+      if cancel then raise (Eio.Cancel.Cancelled Observer_failed) else raise Observer_failed
+    in
+    let authority =
+      Generation_dispatch.authority ~identity:"observer ordering" ~claim:(fun ~request_sha256:_ ->
+        Ok (fun ~evidence -> record evidence; Ok ()))
+    in
+    let response = match mode with `Sync -> frame | `Stream -> frame ^ "\n" in
+    let propagated, posts, _, _ =
+      with_server ~response @@ fun ~sw ~net ~clock ~base_url ->
+      let config =
+        Provider_config.make ~kind:Ollama ~provider_id:"ollama" ~model_id:"fixture"
+          ~base_url ~request_path:"/api/chat" ~connect_timeout_s:30.
+          ~model_capabilities_override:(capabilities ~native:false ~json:true)
+          ~admission_account:(Result.get_ok (Provider_config.Admission_account.of_string "shared"))
+          ~generation_authority:authority ()
+      in
+      let messages = [msg "hello"] in
+      try
+        (match mode with
+         | `Sync ->
+           ignore (Complete_sync.complete_http ~sw ~net ~clock ~config ~messages ~tools:None
+             ~on_http_status:(fun ~provider:_ ~model_id:_ ~status:_ -> observe ()) ())
+         | `Stream ->
+           ignore (Complete_stream.complete_stream_http ~sw ~net ~clock ~config ~messages
+             ~tools:None ~on_event:ignore
+             ~observe_wire_chunk:(fun ~provider:_ ~model:_ ~chunk:_ -> observe ()) ()));
+        false
+      with
+      | Observer_failed -> not cancel
+      | Eio.Cancel.Cancelled Observer_failed -> cancel
+    in
+    check int "one upstream POST" 1 posts;
+    check bool "original observer failure reaches caller" true propagated;
+    check (list string) "only a received final settles before observation"
+      (if done_ then [frame; "observed"] else ["observed"]) (List.rev !seen)
+  in
+  List.iter (fun mode ->
+    List.iter (fun cancel ->
+      exercise mode ~done_:true ~cancel;
+      exercise mode ~done_:false ~cancel) [false; true]) [`Sync; `Stream]
+;;
+
 let cancel_execute_once_after_dispatch ~sw ~net ~clock ~request_seen execution =
   let exception Caller_cancelled in
   let cancel_context, notify_cancel_context = Eio.Promise.create () in
@@ -2327,6 +2381,9 @@ let () =
         ; test_case
             "shared permits cover sync, streaming and Exact physical POSTs"
             `Quick test_shared_native_generation_calls
+        ; test_case
+            "received terminals settle before observer exceptions or cancellation"
+            `Quick test_received_terminal_precedes_failing_observer
         ; test_case
             "no measure and one post"
             `Quick

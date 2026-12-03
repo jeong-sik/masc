@@ -1067,9 +1067,19 @@ let complete_stream_http
                        ?body_timeout:body_timeout_s
                        ~reader
                        ~on_line:(fun line ->
+                         let parsed = Ollama_wire.parse_ollama_ndjson_chunk line in
+                         (match parsed with
+                          | Ollama_wire.Ollama_chunk chunk
+                            when chunk.oll_is_done
+                                 && Option.fold ~none:false
+                                      ~some:(fun reason -> not (Api_common.string_is_blank reason))
+                                      chunk.oll_done_reason ->
+                            Generation_dispatch.terminal shared_attempt ~evidence:line
+                          | Ollama_wire.Ollama_chunk _ | Ollama_wire.Ollama_parse_failed _
+                          | Ollama_wire.Ollama_provider_error _ -> ());
                          observe_wire_chunk line;
                          let () =
-                           match Ollama_wire.parse_ollama_ndjson_chunk line with
+                           match parsed with
                            | Ollama_wire.Ollama_parse_failed { raw; reason } ->
                              dispatch ([ Types.NDJSONParseFailed { raw; reason } ], None)
                            | Ollama_wire.Ollama_provider_error
@@ -1078,9 +1088,6 @@ let complete_stream_http
                              dispatch
                                ([ Types.NDJSONError { message; error_type; raw } ], None)
                            | Ollama_wire.Ollama_chunk chunk ->
-                             if chunk.oll_is_done
-                                && Option.fold ~none:false ~some:(fun s -> not (Api_common.string_is_blank s)) chunk.oll_done_reason
-                             then Generation_dispatch.terminal shared_attempt ~evidence:line;
                              (match chunk.oll_timings with
                               | Some _ as t -> stream_timings := t
                               | None -> ());

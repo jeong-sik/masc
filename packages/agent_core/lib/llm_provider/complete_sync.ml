@@ -816,8 +816,9 @@ let complete_http
                   request
                   ()
               in
+              let successful code = code >= 200 && code < 300 in
               let defer_status_for code =
-                (allow_cached_fallback && not (code >= 200 && code < 300))
+                (allow_cached_fallback && not (successful code))
                 || (allow_auth_retry && code = 401)
               in
               (* Body-level deadline (since 0.195.0): wraps the entire validated
@@ -839,7 +840,7 @@ let complete_http
                   | Body_completed transport_result ->
                     (match resolve_sync_transport transport_result with
                      | Sync_response response ->
-                       if not (defer_status_for response.status)
+                       if not (successful response.status || defer_status_for response.status)
                        then (
                          observe_wire_once ();
                          emit_status response.status);
@@ -863,7 +864,7 @@ let complete_http
                 | Ok response ->
                   let code = response.status in
                   let body = response.body in
-                  if code >= 200 && code < 300
+                  if successful code
                   then (
                     (* Same resolution as the streaming path: whether this model
                        embeds reasoning in its content channel is catalog data,
@@ -877,6 +878,8 @@ let complete_http
                     let result = parse_sync_response ~content_inline_reasoning
                       ~http_codec ~provider_kind:config.kind body in
                     Result.iter (fun _ -> Generation_dispatch.terminal dispatch ~evidence:body) result;
+                    observe_wire_once ();
+                    emit_status code;
                     `Done result)
                   else if code = 401
                           && allow_auth_retry

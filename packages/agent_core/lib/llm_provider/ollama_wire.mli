@@ -49,11 +49,12 @@ type ollama_ndjson_parse_result =
 type kv_cache_semantics =
   | Exclusive_from_prompt_eval
     (** Reported cached prefix tokens were skipped during prompt evaluation and
-        are excluded from [prompt_eval_count] (e.g. Ollama
-        [prompt_eval_cached_count] and llama.cpp [cache_n] / [timings.cache_n]). *)
+        are excluded from [prompt_eval_count] (llama.cpp [cache_n] or
+        [timings.cache_n]). *)
   | Inclusive_in_prompt_eval
     (** Reported cached prefix tokens are already included in
-        [prompt_eval_count] (e.g. [prompt_tokens_details.cached_tokens]). *)
+        [prompt_eval_count] (native Ollama [prompt_eval_cached_count] and
+        compatible [prompt_tokens_details.cached_tokens] or [cached_tokens]). *)
 
 type kv_cache_read =
   { tokens : int
@@ -78,6 +79,11 @@ val resolve_prompt_tokens
   :  prompt_eval_count:int
   -> kv_cache_read:kv_cache_read option
   -> int * int * int option
+
+(** Usage and inference timings from the same sync response or NDJSON
+    terminal chunk. Usage includes cached input. [timings.prompt_n] counts
+    the fresh tokens underlying [prompt_ms] and [prompt_per_second]. *)
+val response_measurements : Yojson.Safe.t -> Types.api_usage option * Types.inference_timings option
 
 (** Parse one NDJSON line without collapsing provider errors or malformed
     records into an absent chunk. The Ollama error envelope is a provider

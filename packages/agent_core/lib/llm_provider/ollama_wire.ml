@@ -93,7 +93,7 @@ let extract_kv_cache_read json =
   | `Assoc _ ->
     let open Yojson.Safe.Util in
     (match non_negative_int_member "prompt_eval_cached_count" json with
-     | Some tokens -> Some { tokens; semantics = Exclusive_from_prompt_eval }
+     | Some tokens -> Some { tokens; semantics = Inclusive_in_prompt_eval }
      | None ->
        (match non_negative_int_member "cache_n" json with
         | Some tokens -> Some { tokens; semantics = Exclusive_from_prompt_eval }
@@ -132,6 +132,42 @@ let resolve_prompt_tokens ~prompt_eval_count ~kv_cache_read =
   | Some { tokens; semantics = Inclusive_in_prompt_eval } ->
     let tokens = Json_util.clamp_non_negative tokens in
     max prompt_eval_count tokens, tokens, Some tokens
+;;
+
+let response_measurements json =
+  let prompt_count = optional_non_negative_int_member "prompt_eval_count" json in
+  let predicted_n = optional_non_negative_int_member "eval_count" json in
+  let cache = extract_kv_cache_read json in
+  let input_tokens, cache_read_input_tokens, cache_n =
+    resolve_prompt_tokens ~prompt_eval_count:(Option.value ~default:0 prompt_count)
+      ~kv_cache_read:cache in
+  let output_tokens = Option.value ~default:0 predicted_n in
+  let usage =
+    if input_tokens = 0 && output_tokens = 0 then None
+    else Some { input_tokens; output_tokens; cache_creation_input_tokens = 0;
+                cache_read_input_tokens; cost_usd = None } in
+  (* The native duration measures newly evaluated tokens. Compatible engines
+     reporting an exclusive prompt count have already removed the cache hits. *)
+  let prompt_n =
+    match cache with
+    | Some { tokens; semantics = Inclusive_in_prompt_eval } ->
+      Option.map (fun total -> max 0 (total - tokens)) prompt_count
+    | Some { semantics = Exclusive_from_prompt_eval; _ } | None -> prompt_count in
+  let prompt_ns = optional_non_negative_int_member "prompt_eval_duration" json in
+  let predicted_ns = optional_non_negative_int_member "eval_duration" json in
+  let ms = Option.map (fun ns -> float_of_int ns /. 1e6) in
+  let per_second count duration =
+    match count, duration with
+    | Some n, Some ns when ns > 0 -> Some (float_of_int n /. (float_of_int ns /. 1e9))
+    | Some _, Some _ | Some _, None | None, _ -> None in
+  let timings =
+    match prompt_n, prompt_ns, predicted_n, predicted_ns, cache_n with
+    | None, None, None, None, None -> None
+    | _ ->
+      Some { prompt_n; prompt_ms = ms prompt_ns; prompt_per_second = per_second prompt_n prompt_ns;
+             predicted_n; predicted_ms = ms predicted_ns; predicted_per_second = per_second predicted_n predicted_ns;
+             cache_n } in
+  usage, timings
 ;;
 
 let ollama_required_fields json =
@@ -223,72 +259,7 @@ let parse_ollama_ndjson_chunk data_str : ollama_ndjson_parse_result =
            | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ -> [])
         | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> []
       in
-      (* Token-count usage. Ollama only emits these on the done chunk.
-         When both counts are zero we return None, matching the
-         non-streaming path in [Backend_ollama.parse_ollama_response]
-         so that a downstream consumer's usage-trust classification sees
-         [Usage_missing] instead of [zero_token_usage_reported]. *)
-      let kv_cache_read = extract_kv_cache_read json in
-      let input_count = optional_non_negative_int_member "prompt_eval_count" json in
-      let output_count = optional_non_negative_int_member "eval_count" json in
-      let oll_usage =
-        match input_count, output_count, kv_cache_read with
-        | None, None, None -> None
-        | (Some _ | None), (Some _ | None), (Some _ | None) ->
-          let prompt_eval_count = Option.value ~default:0 input_count in
-          let input_tokens, cache_read_input_tokens, _ =
-            resolve_prompt_tokens ~prompt_eval_count ~kv_cache_read
-          in
-          let output_tokens = Option.value ~default:0 output_count in
-          if input_tokens = 0 && output_tokens = 0
-          then None
-          else
-            Some
-              { input_tokens
-              ; output_tokens
-              ; cache_creation_input_tokens = 0
-              ; cache_read_input_tokens
-              ; cost_usd = None
-              }
-      in
-      (* inference_timings: same wire-format the non-streaming
-         Backend_ollama.parse_ollama_response builds, so downstream
-         (record_llm_tok_s_metrics) is byte-identical between the two
-         paths. Durations are nanoseconds on the wire; convert to ms
-         and tok/s here. *)
-      let oll_timings =
-        let prompt_n = input_count in
-        let prompt_ns = optional_non_negative_int_member "prompt_eval_duration" json in
-        let predicted_n = output_count in
-        let predicted_ns = optional_non_negative_int_member "eval_duration" json in
-        let cache_n = Option.map (fun r -> r.tokens) kv_cache_read in
-        let any_set =
-          Option.is_some prompt_n
-          || Option.is_some prompt_ns
-          || Option.is_some predicted_n
-          || Option.is_some predicted_ns
-          || Option.is_some cache_n
-        in
-        if not any_set
-        then None
-        else (
-          let ms_of_ns ns_opt = Option.map (fun ns -> float_of_int ns /. 1e6) ns_opt in
-          let per_second n_opt ns_opt =
-            match n_opt, ns_opt with
-            | Some n, Some ns when n >= 0 && ns > 0 ->
-              Some (float_of_int n /. (float_of_int ns /. 1e9))
-            | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
-          in
-          Some
-            { prompt_n
-            ; prompt_ms = ms_of_ns prompt_ns
-            ; prompt_per_second = per_second prompt_n prompt_ns
-            ; predicted_n
-            ; predicted_ms = ms_of_ns predicted_ns
-            ; predicted_per_second = per_second predicted_n predicted_ns
-            ; cache_n
-            })
-      in
+      let oll_usage, oll_timings = response_measurements json in
       Ollama_chunk
         { oll_model
         ; oll_delta_content

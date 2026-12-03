@@ -179,10 +179,15 @@ let test_tls_failure_is_not_replayed = with_runtime (fun env sw ->
         sockets := Eio_unix.Net.fd socket :: !sockets;
         socket) in
   let cache = Http_client.create_cache ~sw ~mono_clock:env#mono_clock () in
-  (match Http_client.post_sync_once ~cache ~net ~url:"https://provider.test/request"
-      ~headers:[] ~body:"one request" () with
+  let counts = Http_request_observer.Dispatch_counts.create () in
+  (match Http_request_observer.with_dispatch_counter counts (fun () ->
+     Http_client.post_sync_once ~cache ~net ~url:"https://provider.test/request"
+       ~headers:[] ~body:"one request" ()) with
    | Error (Http_client.Before_dispatch_error _) -> ()
    | _ -> Alcotest.fail "expected TLS failure before dispatch");
+  let observed = Http_request_observer.Dispatch_counts.snapshot counts in
+  Alcotest.(check (pair int int)) "a TLS failure precedes an HTTP POST" (0, 0)
+    (observed.dispatched, observed.response_headers_received);
   Alcotest.(check int) "TLS only starts on the winner" 1 !handshakes;
   Alcotest.(check bool) "failed TLS winner and other sockets closed" true (all_closed sockets))
 

@@ -58,6 +58,21 @@ type event = { call_id : int; phase : phase }
 type t
 type call
 
+module Dispatch_counts : sig
+  type t
+  type snapshot = { dispatched : int; response_headers_received : int }
+
+  val zero : snapshot
+  val create : unit -> t
+  val snapshot : t -> snapshot
+end
+
+val with_dispatch_counter : Dispatch_counts.t -> (unit -> 'a) -> 'a
+(** Count native POST dispatch entries and received HTTP status/headers in
+    this scope. Nested counters each see the call once. Counting alone
+    never hashes the body or invokes request metadata producers. A dispatch
+    can still fail before the peer receives it. *)
+
 val create : (event -> (unit, unit) result) -> t
 val with_observer : t -> (unit -> 'a) -> 'a
 val with_request_metadata :
@@ -68,10 +83,10 @@ val with_request_metadata :
     reserved exceptions propagate. Unrelated nested HTTP bodies cannot inherit
     this request's metadata. [None] in a client event means unobserved. *)
 val capture : (unit -> 'a) -> (unit -> 'a)
-(** Capture the current observer in a closure before an actor/executor handoff.
+(** Capture the current observer and dispatch counters before an actor/executor handoff.
     Invoking it rebinds that owner on the receiving fiber. Ordinary child
-    fibers inherit bindings, but an already running actor does not. When no
-    observer is bound, return the original closure without adding a binding. *)
+    fibers inherit bindings, but an already running actor does not. When neither is
+    bound, return the original closure without adding a binding. *)
 val delivery_failure_count : t -> int
 (** Rejected callbacks and ordinary callback exceptions are counted and do not
     rewrite a client result. Reserved exceptions, including cancellation, escape.

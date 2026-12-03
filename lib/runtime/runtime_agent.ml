@@ -205,6 +205,7 @@ let execution_capture ?keeper_name ?turn_id ?sample_turn (config : config) =
     ~runtime_id:(runtime_id_of_config config) ?keeper_name ?turn_id ?sample_turn ()
 
 let execution_progress = Runtime_observation.capture_progress
+let sample_http_counts = Runtime_observation.sample_http_counts
 
 let transport_attempt_details_source = "runtime_agent_transport"
 
@@ -269,7 +270,7 @@ let observe_provider_attempt capture ~response_of invoke =
   let attempt = Runtime_observation.open_attempt capture in
   let started_at = Unix.gettimeofday () in
   let latency_ms () = int_of_float (elapsed_ms_since started_at) in
-  match invoke () with
+  match Runtime_observation.with_attempt_http_counts attempt invoke with
   | outcome ->
     let latency_ms = Some (latency_ms ()) in
     Runtime_observation.close_attempt attempt

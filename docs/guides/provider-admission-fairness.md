@@ -202,6 +202,16 @@ transport in `transport_attempt_count`. A run that fails inside Agent Core
 before reaching the transport reports zero. Errors before the sampler starts a
 turn have no capture.
 
+Captured sample results also include `native_http.dispatched` and
+`native_http.response_headers_received`. The first counts entries into the native
+HTTP POST dispatch. The second counts status/headers actually returned to the
+client. A credential refresh or provider cache setup can issue several POSTs in
+one transport attempt. A call that fails before POST can report zero. The
+sample result totals the turn, and each sampled `runtime_execution_terminal`
+row carries its own attempt's two counts. An older row without these fields has
+unknown counts. Upstream completion and billing
+require separate evidence.
+
 When Telemetry info logging is enabled, `runtime_sample_transport_started` and
 `runtime_execution_terminal` entries carry `sample_run_id`, `sample_index`,
 `sample_turn`, `observation_id`, and `attempt_index`. The indexes start at

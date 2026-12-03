@@ -26,7 +26,9 @@ let sample ~emit ~sw ~net ~scenario ~run_id ~sample_index ~runtime_id ~catalogue
   in
   let execution_fields capture =
     let observation_id, attempts = Runtime_agent.execution_progress capture in
-    [ "observation_id", `String observation_id; "transport_attempt_count", `Int attempts ] in
+    [ "observation_id", `String observation_id;
+      "transport_attempt_count", `Int attempts;
+      "native_http", nullable Runtime_observation.http_counts_to_json (Runtime_agent.sample_http_counts capture) ] in
   let failure ?turn ?capture kind detail =
     report "failed"
       ([ "failure_kind", `String kind; "detail", `String detail ]

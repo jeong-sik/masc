@@ -211,6 +211,11 @@ val execution_capture :
 val execution_progress : execution_capture -> string * int
 (** The capture's observation ID and number of transport attempts opened. *)
 
+val sample_http_counts :
+  execution_capture -> Llm_provider.Http_request_observer.Dispatch_counts.snapshot option
+(** Counts observed by native HTTP during the sampled turn's transport attempts.
+    [None] when the capture was created without a sample turn. *)
+
 type run_failure = private
   | Failed_before_dispatch of Agent_core.Error.t
       (** The run ended before any provider request entered its transport.

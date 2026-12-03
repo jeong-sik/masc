@@ -95,8 +95,12 @@ let runtime_observation_of_candidates ~observation_id ~runtime_id
 
 type sample_turn = { run_id : string; sample_index : int; turn : int }
 
+module Http_counts = Llm_provider.Http_request_observer.Dispatch_counts
+
+type sample_capture = { turn : sample_turn; mutable counters : Http_counts.t list }
+
 type attempt_capture = {
-  sample_turn : sample_turn option;
+  sample : sample_capture option;
   observation_id : string;
   runtime_id : string;
   keeper_name : string option;
@@ -106,7 +110,8 @@ type attempt_capture = {
   mutable interrupted : interrupted_attempt list;
 }
 
-and interrupted_attempt = { interrupted_index : int; interrupted_latency_ms : int }
+and attempt_handle = { owner : attempt_capture; index : int; http_counts : Http_counts.t option }
+and interrupted_attempt = { handle : attempt_handle; interrupted_latency_ms : int }
 
 type observation_stage = Runtime_execution | Host_acceptance | Observation_gap
 
@@ -133,7 +138,11 @@ let sample_fields (sample : sample_turn) =
   ; "sample_turn", `Int sample.turn
   ]
 
-let log_runtime_attempt_terminal (capture : attempt_capture)
+let http_counts_to_json (counts : Http_counts.snapshot) =
+  `Assoc [ "dispatched", `Int counts.dispatched;
+           "response_headers_received", `Int counts.response_headers_received ]
+
+let log_runtime_attempt_terminal (capture : attempt_capture) ~http_counts
     ~outcome (attempt : runtime_attempt) =
   let fields =
     identity_fields Runtime_execution
@@ -145,16 +154,22 @@ let log_runtime_attempt_terminal (capture : attempt_capture)
        ; "outcome", `String outcome
        ; "error_message", Json_util.string_opt_to_json attempt.error
        ] in
-  let details = `Assoc (match capture.sample_turn with
+  let details = `Assoc (match capture.sample with
     | None -> fields
-    | Some sample -> sample_fields sample @ fields) in
+    | Some sample ->
+      let measured = Option.to_list (Option.map (fun counter ->
+        "native_http", http_counts_to_json (Http_counts.snapshot counter)) http_counts) in
+      sample_fields sample.turn @ measured @ fields) in
   Log.Telemetry.emit Log.Info ?keeper_name:capture.keeper_name ?turn_id:capture.turn_id
     ~details
     (Printf.sprintf "runtime execution terminal: observation=%s attempt=%d outcome=%s"
        capture.observation_id attempt.attempt_index outcome)
 
 (* #52969: a request closes the attempt it opened, found by its own index. *)
-type attempt_handle = { owner : attempt_capture; index : int }
+let with_attempt_http_counts handle invoke =
+  match handle.http_counts with
+  | None -> invoke ()
+  | Some counter -> Llm_provider.Http_request_observer.with_dispatch_counter counter invoke
 
 type attempt_terminal =
   | Attempt_succeeded of { latency_ms : int option }
@@ -163,7 +178,7 @@ type attempt_terminal =
 
 let cancelled_attempt_error = "provider request cancelled before it returned"
 
-let close_attempt { owner; index } terminal =
+let close_attempt { owner; index; http_counts } terminal =
   let latency_ms, error, outcome =
     match terminal with
     | Attempt_succeeded { latency_ms } -> latency_ms, None, "success"
@@ -184,20 +199,17 @@ let close_attempt { owner; index } terminal =
       owner.attempts_rev;
   (* A handle comes only from [open_attempt] on [owner], so the index is
      always present. *)
-  Option.iter (log_runtime_attempt_terminal owner ~outcome) !closed
+  Option.iter (log_runtime_attempt_terminal owner ~http_counts ~outcome) !closed
 
-let interrupt_attempt { owner; index } ~latency_ms =
-  owner.interrupted <-
-    { interrupted_index = index; interrupted_latency_ms = latency_ms }
-    :: owner.interrupted
+let interrupt_attempt handle ~latency_ms =
+  handle.owner.interrupted <- { handle; interrupted_latency_ms = latency_ms } :: handle.owner.interrupted
 
 let settle_interrupted_attempts capture terminal_of =
   let interrupted = List.rev capture.interrupted in
   capture.interrupted <- [];
   List.iter
-    (fun { interrupted_index; interrupted_latency_ms } ->
-       close_attempt { owner = capture; index = interrupted_index }
-         (terminal_of ~latency_ms:(Some interrupted_latency_ms)))
+    (fun { handle; interrupted_latency_ms } ->
+       close_attempt handle (terminal_of ~latency_ms:(Some interrupted_latency_ms)))
     interrupted
 
 let open_attempt capture =
@@ -215,17 +227,18 @@ let open_attempt capture =
     ; error = None
     }
     :: capture.attempts_rev;
-  (match capture.sample_turn with
-   | None -> ()
-   | Some sample ->
+  let http_counts = Option.map (fun sample ->
+     let counter = Http_counts.create () in
+     sample.counters <- counter :: sample.counters;
      Log.Telemetry.emit_lazy Log.Info (fun () ->
        "Runtime sample entered its provider transport",
        `Assoc ([ "event", `String "runtime_sample_transport_started"
                ; "observation_id", `String capture.observation_id
                ; "runtime_id", `String capture.runtime_id
                ; "attempt_index", `Int index ]
-               @ sample_fields sample)));
-  { owner = capture; index }
+               @ sample_fields sample.turn));
+     counter) capture.sample in
+  { owner = capture; index; http_counts }
 
 let host_acceptance_to_json = function
   | None -> `Null
@@ -280,8 +293,16 @@ let capture_has_attempts (capture : attempt_capture) =
 let capture_progress (capture : attempt_capture) =
   capture.observation_id, capture.next_attempt_index
 
+let sample_http_counts capture =
+  Option.map (fun sample ->
+    List.fold_left (fun (total : Http_counts.snapshot) counter ->
+      let observed = Http_counts.snapshot counter in
+      { Http_counts.dispatched = total.dispatched + observed.dispatched;
+        response_headers_received = total.response_headers_received + observed.response_headers_received })
+      Http_counts.zero sample.counters) capture.sample
+
 let create_attempt_capture ~runtime_id ?keeper_name ?turn_id ?sample_turn () =
-  { sample_turn
+  { sample = Option.map (fun turn -> { turn; counters = [] }) sample_turn
   ; observation_id = Agent_core.Event_bus.fresh_id ()
   ; runtime_id
   ; keeper_name

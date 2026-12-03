@@ -5821,8 +5821,10 @@ let test_gemini_401_invalidates_and_recovers_once () =
              let refreshes = ref 0 in
              let create_calls = ref 0 in
              let gen_calls = ref 0 in
+             let received_posts = ref 0 in
              let port = fresh_port () in
              let handler _conn req _body =
+               if Cohttp.Request.meth req = `POST then incr received_posts;
                let path = Cohttp.Request.uri req |> Uri.path in
                let auth =
                  Cohttp.Header.get (Cohttp.Request.headers req) "authorization"
@@ -5901,7 +5903,9 @@ let test_gemini_401_invalidates_and_recovers_once () =
                      statuses := status :: !statuses)
                  }
                in
-               let res =
+               let counts = Http_request_observer.Dispatch_counts.create () in
+               let before = !received_posts in
+               let res = Http_request_observer.with_dispatch_counter counts (fun () ->
                  if stream
                  then
                    (Complete.complete_stream
@@ -5916,7 +5920,11 @@ let test_gemini_401_invalidates_and_recovers_once () =
                  else
                    (Complete.complete ~sw ~net:env#net ~metrics ~config ~messages ())
                      .Llm_provider.Completion_outcome.result
-               in
+               ) in
+               let snapshot = Http_request_observer.Dispatch_counts.snapshot counts in
+               let received = !received_posts - before in
+               check int "native POST entries match the HTTP receiver" received snapshot.dispatched;
+               check int "every actual HTTP response supplied headers" received snapshot.response_headers_received;
                res, List.rev !statuses
              in
              let label = Printf.sprintf "stream=%b" stream in
@@ -6008,7 +6016,8 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
               }
             ()
         in
-        let res =
+        let counts = Http_request_observer.Dispatch_counts.create () in
+        let res = Http_request_observer.with_dispatch_counter counts (fun () ->
           (Complete.complete_stream
              ~sw
              ~net:env#net
@@ -6018,8 +6027,11 @@ let test_stream_non_cached_401_budget_and_knob_labels () =
              ~messages
              ~on_event:(fun _ -> ())
              ())
-            .Llm_provider.Completion_outcome.result
+            .Llm_provider.Completion_outcome.result)
         in
+        let observed = Http_request_observer.Dispatch_counts.snapshot counts in
+        check int "both physical dispatches entered" !gen_calls observed.dispatched;
+        check int "only the 401 headers arrived within the window" 1 observed.response_headers_received;
         (match res with
          | Error (Http_client.TimeoutError { phase = Http_client.First_token; _ }) -> ()
          | _ -> fail "non-cached stream 401 retry must deduct elapsed time and time out");

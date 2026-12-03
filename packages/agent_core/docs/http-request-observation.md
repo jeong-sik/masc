@@ -1,5 +1,12 @@
 # Observe native HTTP POST attempts
 
+For phase counts alone, bind a `Dispatch_counts.t` using
+`Http_request_observer.with_dispatch_counter`. Its snapshot reports POST dispatch entries and
+received HTTP status/headers. Counting does not read the body or serialize tool
+metadata. Nested counters compose, and `capture` carries them across an actor
+handoff. Each HTTP call retains the counters bound at its entry.
+
+
 `Llm_provider.Http_request_observer` is an explicit caller-owned, fiber-local
 metadata channel around the native synchronous, one-dispatch synchronous and
 streaming POST clients. An unbound client does not hash or record its body.

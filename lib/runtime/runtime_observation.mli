@@ -125,6 +125,15 @@ val open_attempt : attempt_capture -> attempt_handle
     for a terminal close as {!Attempt_cancelled} first: the run sent another
     request, so their requests returned no error to it. *)
 
+val with_attempt_http_counts : attempt_handle -> (unit -> 'a) -> 'a
+(** Bind the sampled attempt's native POST counters around its actual transport invocation. *)
+
+val sample_http_counts :
+  attempt_capture -> Llm_provider.Http_request_observer.Dispatch_counts.snapshot option
+(** The native POST phases observed across this sample turn. [None] for an ordinary capture. *)
+
+val http_counts_to_json : Llm_provider.Http_request_observer.Dispatch_counts.snapshot -> Yojson.Safe.t
+
 val close_attempt : attempt_handle -> attempt_terminal -> unit
 (** Records the handle's terminal and emits its [runtime_execution_terminal]
     event. Close or interrupt each handle once. *)

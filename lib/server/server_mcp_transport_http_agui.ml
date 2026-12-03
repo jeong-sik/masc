@@ -33,17 +33,7 @@ let handle_ag_ui_events ~deps request reqd =
   let protocol_version = get_protocol_version_for_session ~session_id request in
   let base_path = deps.get_base_path () in
   let last_event_id = Server_mcp_transport_http_headers.get_last_event_id request in
-  match deps.verify_mcp_observer_stream_auth ~base_path request with
-  | Error failure ->
-      respond_mcp_auth_error
-        ~deps
-        ~endpoint:"GET /ag-ui/events"
-        request
-        reqd
-        ~session_id
-        ~protocol_version
-        failure
-  | Ok principal ->
+  let principal = deps.principal in
       let verified_credential = verified_credential_of_principal principal in
       (match last_event_id with
       | Error error ->
@@ -148,17 +138,7 @@ let handle_presence_events ~deps request reqd =
     get_protocol_version_for_session ~session_id:raw_session_id request
   in
   let base_path = deps.get_base_path () in
-  match deps.verify_mcp_observer_stream_auth ~base_path request with
-  | Error failure ->
-      respond_mcp_auth_error
-        ~deps
-        ~endpoint:"GET /events/presence"
-        request
-        reqd
-        ~session_id:raw_session_id
-        ~protocol_version
-        failure
-  | Ok principal ->
+  let principal = deps.principal in
       let verified_credential = verified_credential_of_principal principal in
       let token = Server_auth.observer_sse_auth_token_from_request request in
       let auth = { Sse.config = base_path; token } in

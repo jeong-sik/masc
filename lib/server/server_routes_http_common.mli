@@ -122,7 +122,18 @@ val handle_presence_events :
 (** {1 Misc helpers} *)
 
 val mcp_transport_http_deps :
-  unit -> Server_mcp_transport_http.deps
+  admitted:Auth.request_principal ->
+  ?handle_request_override:
+    (profile:Server_mcp_transport_http.tool_profile ->
+     default:(string -> Yojson.Safe.t) ->
+     string ->
+     Yojson.Safe.t) ->
+  unit ->
+  Server_mcp_transport_http.deps
+(** The transport dependencies for one request. [admitted] is the caller
+    [Auth_gate] authenticated; the transport serves it without authenticating
+    again. *)
+
 (** [respond_cached_read ~request ~reqd ~cache_key ~ttl work] wraps a
     dashboard read [work] in the SWR cache and the shared Executor_pool, which
     runs it with the kind it declares, then writes the JSON response.

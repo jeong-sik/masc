@@ -1061,7 +1061,21 @@ let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
         | Image_endpoint, Llm_provider.Http_client.Connect_failed _
         | Image_in_turn, Llm_provider.Http_client.TimeoutError { phase = Queue; _ } ->
           Provider_not_dispatched
-        | _ -> Generation_failed
+        | Image_endpoint,
+          Llm_provider.Http_client.(
+            HttpError _ | NetworkError _ | TimeoutError _ | AcceptRejected _
+            | ProviderTerminal _ | ProviderFailure _)
+        | Image_in_turn,
+          Llm_provider.Http_client.(
+            HttpError _ | NetworkError _ | Connect_failed _ | AcceptRejected _
+            | ProviderTerminal _ | ProviderFailure _
+            | TimeoutError
+                { phase =
+                    ( First_token | Wall_clock | Capacity_backpressure | Http_operation
+                    | Non_streaming_body | Stream_body | Stream_idle _ | Provider_step
+                    | Cli_stdout_idle | Unknown_timeout )
+                ; _ }) ->
+          Generation_failed
       in
       (* Reserve after preparation and credential admission. Resolve private
          source material after the database write, right before dispatch. *)

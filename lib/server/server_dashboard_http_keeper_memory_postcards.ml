@@ -134,8 +134,9 @@ let render_for_owner ~render ~base_path ~keeper ~reserve_dispatch ~read_claim
     |> Result.map_error (fun e -> Render_failed e)
   in
   match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper, caller.principal with
-  | Some Authz_keeper_state.Operator, _ when Server_auth_context.is_admin_session caller ->
-    render Renderer.Operator
+  | Some Authz_keeper_state.Operator, _ ->
+    if Server_auth_context.is_admin_session caller then render Renderer.Operator
+    else Error Not_permitted
   | Some (Authz_keeper_state.Person (owner, keeper_id)), Authz_types.Principal.Human user_id
     when Authz_types.User_id.equal user_id owner ->
     let* person =
@@ -162,8 +163,17 @@ let render_for_owner ~render ~base_path ~keeper ~reserve_dispatch ~read_claim
       in
       match render (Renderer.Personal (request, prepared.runtime)) with
       | Error (Render_failed Renderer.Generator_unavailable) -> Error Personal_generator_unavailable
-      | result -> result)
-  | _ -> Error Not_permitted
+      | Error
+          ( Render_failed
+              ( Renderer.Generation_failed | Renderer.Invalid_image
+              | Renderer.Equipment_unavailable | Renderer.Memory_read_refused _
+              | Renderer.Dispatch_refused _ | Renderer.Provider_not_dispatched )
+          | Not_permitted | Personal_generator_unavailable | Provider_account_busy )
+      | Ok _ as result -> result)
+  | Some (Authz_keeper_state.Person _),
+    (Authz_types.Principal.Human _ | Authz_types.Principal.Service _)
+  | None, (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ->
+    Error Not_permitted
 
 let outcome_unknown reqd = error reqd `Conflict "generation_outcome_unknown"
 

@@ -118,31 +118,6 @@ module Tools : sig
   val web_search_fallbacks_opt : unit -> string option
   val web_search_timeout_sec : unit -> int
   val web_search_cache_ttl_sec : unit -> float
-
-  val searxng_url_env : string
-  (** [MASC_SEARXNG_URL]; also the credential name the SearXNG provider
-      answers with. *)
-
-  val searxng_url_toml_key : string
-  (** ["web_search.searxng_url"]. *)
-
-  val http_url_configured : string -> (string option, string) result
-  (** What a configured URL names, without trailing slashes. Blank is unset,
-      [Ok None]. A value that is not an http or https URL with a host, or that
-      carries userinfo, is [Error], saying why without naming the setting. *)
-
-  val hosted_web_search_url_configured : string -> (string option, string) result
-  (** A hosted provider's HTTP base may contain a port and a path prefix.
-      It cannot contain a query or fragment because callers append a path. *)
-
-  val searxng_url_configured : string -> (string option, string) result
-  (** {!http_url_configured}, for a [web_search.searxng_url] value.
-      runtime.toml validation and {!searxng_base_url} both decide by this. *)
-
-  val searxng_base_url : unit -> (string, string) result
-  (** runtime.toml [web_search.searxng_url] or [MASC_SEARXNG_URL] without
-      trailing slashes, or {!Masc_network_defaults.searxng_default_url} when
-      unset or blank. [Error] names the setting and why its URL is refused. *)
 end
 
 (** {1 OpenTelemetry} *)

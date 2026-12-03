@@ -62,8 +62,22 @@ let changes
     (url @ provider @ order @ fallbacks @ timeout @ ttl
      @ List.map (fun key -> Web_search_setup.Unset key) unset)
 
-let credential_names provider =
-  String.concat " or " (Web_search_provider.credential_env_names provider)
+let admission_names provider =
+  String.concat " or " (Web_search_provider.admission_names provider)
+
+(* What a call to [provider] still lacks: what admits it, then its address.
+   SearXNG's address is what admits it, so it is named once. Empty when a call
+   can reach the provider. *)
+let lacking provider =
+  let admission =
+    if Web_search_provider.admitted provider then [] else [ admission_names provider ]
+  in
+  let address =
+    match Web_search_provider.configured_address provider with
+    | Ok (Some (_ : string)) -> []
+    | Ok None | Error (_ : string) -> [ Web_search_provider.address_key provider ]
+  in
+  admission @ List.filter (fun key -> not (List.mem key admission)) address
 
 let show ~runtime_config_path (observation : Web_search_setup.observation) =
   let settings = observation.Web_search_setup.settings in
@@ -87,21 +101,16 @@ let show ~runtime_config_path (observation : Web_search_setup.observation) =
   List.iter
     (fun provider ->
        let note =
-         (if Web_search_provider.in_default_order provider
-          then ""
-          else "  (used only when named in provider or provider_order)")
-         ^
-         if Web_search_provider.needs_credential_to_call provider
-            || Web_search_provider.has_credentials provider
+         if Web_search_provider.in_default_order provider
          then ""
-         else
-           Printf.sprintf "  (when named, a call tries %s)"
-             Masc_network_defaults.searxng_default_url
+         else "  (used only when named in provider or provider_order)"
        in
-       Printf.printf "  %-18s %-8s %s%s\n"
-         (Web_search_provider.label provider)
-         (if Web_search_provider.has_credentials provider then "ready" else "missing")
-         (credential_names provider)
+       let status, names =
+         match lacking provider with
+         | [] -> "ready", admission_names provider
+         | _ :: _ as lacked -> "missing", String.concat " and " lacked
+       in
+       Printf.printf "  %-18s %-8s %s%s\n" (Web_search_provider.label provider) status names
          note)
     Web_search_provider.all;
   print_endline "";
@@ -109,19 +118,17 @@ let show ~runtime_config_path (observation : Web_search_setup.observation) =
   (match plan with
    | [] ->
      print_endline
-       "Search order now: (empty). masc_web_search fails until one provider has a \
-        credential."
+       "Search order now: (empty). masc_web_search fails until one provider is \
+        admitted: an API key, or a SearXNG address."
    | _ :: _ -> Printf.printf "Search order now: %s\n" (String.concat ", " plan));
   List.iter
     (fun label ->
-       match Web_search_provider.of_label label with
-       | Some provider
-         when Web_search_provider.needs_credential_to_call provider
-              && not (Web_search_provider.has_credentials provider) ->
+       match Option.map lacking (Web_search_provider.of_label label) with
+       | Some (_ :: _ as lacked) ->
          Printf.printf
            "  %s is in that order without %s, so every call to it fails.\n"
-           label (credential_names provider)
-       | Some _ | None -> ())
+           label (String.concat " and " lacked)
+       | Some [] | None -> ())
     plan;
   print_endline
     "SearXNG needs no API key: run an instance and pass its address with --searxng-url.";

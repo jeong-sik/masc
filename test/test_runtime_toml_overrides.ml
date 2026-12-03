@@ -323,8 +323,8 @@ let test_the_shipped_runtime_toml_names_every_hosted_search_address () =
 
 (* The loader runs every setting reader before the file is read. A reader that
    refused an unset address would refuse every boot of a workspace whose
-   runtime.toml predates these keys; only a search that reaches the provider
-   needs one. *)
+   runtime.toml predates these keys, and SearXNG's ships unset; only a search
+   that reaches the provider needs one. *)
 let test_a_file_without_search_addresses_still_loads () =
   with_clean_boot_overrides @@ fun () ->
   with_base_path @@ fun base_path ->
@@ -342,7 +342,7 @@ let test_a_file_without_search_addresses_still_loads () =
        | Ok address -> failf "%s gave %s with nothing configured" key address
        | Error detail ->
          check bool (key ^ " is named") true (String_util.contains_substring detail key))
-    hosted_search_providers
+    Web_search_provider.all
 
 let test_a_search_address_drops_trailing_slashes_and_refuses_a_bad_url () =
   let tavily = Web_search_provider.Tavily in
@@ -362,10 +362,14 @@ let test_a_search_address_drops_trailing_slashes_and_refuses_a_bad_url () =
   check (result (option string) string) "blank is unset" (Ok None) (configured "  ");
   names_the_key "a non-http scheme" (configured "ftp://proxy.example");
   let proxy_base = "https://proxy.example:8443/tavily" in
-  let validate_setting =
+  let validator_of key =
     match Keeper_runtime_setting_registry.find_by_toml_key key with
     | Some { value_meaning = Some validate; _ } -> validate
     | Some _ | None -> failf "%s is missing its URL validator" key
+  in
+  let validate_setting = validator_of key in
+  let validate_searxng =
+    validator_of (Web_search_provider.address_key Web_search_provider.Searxng)
   in
   check (result unit string) "TOML validation accepts a port and path prefix"
     (Ok ()) (validate_setting proxy_base);
@@ -375,8 +379,8 @@ let test_a_search_address_drops_trailing_slashes_and_refuses_a_bad_url () =
        names_the_key "a query or fragment" (configured base);
        check (result unit string) "TOML validation refuses a query or fragment"
          (Error "must not contain a query or fragment") (validate_setting base);
-       check (result (option string) string) "SearXNG retains its URL rules"
-         (Ok (Some base)) (Env_config_runtime.Tools.searxng_url_configured base))
+       check (result unit string) "SearXNG's address follows the same rule"
+         (Error "must not contain a query or fragment") (validate_searxng base))
     [ "?region=eu"; "#search"; "?"; "#" ];
   let with_userinfo = configured "https://operator:hunter2@proxy.example" in
   names_the_key "userinfo" with_userinfo;
@@ -401,6 +405,34 @@ let test_a_search_without_its_provider_address_names_the_key () =
     check bool "the failure names web_search.tavily_url" true
       (String_util.contains_substring message
          "tavily: config: web_search.tavily_url is not set in runtime.toml")
+
+(* SearXNG has no address in code. A search that names it without
+   web_search.searxng_url fails there, before any request. *)
+let test_a_search_that_names_searxng_without_its_address_names_the_key () =
+  Masc_test_deps.with_file_owned_values [ "MASC_WEB_SEARCH_PROVIDER_ORDER", "searxng" ]
+  @@ fun () ->
+  match
+    Tool_misc_web_search.addon_search_runner
+      ~query:"an instance the runtime file does not name" ~limit:None
+  with
+  | Ok _ -> fail "searxng answered without its address"
+  | Error message ->
+    check bool "the failure names web_search.searxng_url" true
+      (String_util.contains_substring message
+         "searxng: config: web_search.searxng_url is not set in runtime.toml")
+
+(* SearXNG takes no key, so its address is what puts it in the default order,
+   ahead of the hosted providers. *)
+let test_searxng_joins_the_default_order_by_its_address () =
+  Masc_test_deps.with_file_owned_values [] (fun () ->
+    check bool "without its address it is not tried" false
+      (List.mem "searxng" (Tool_misc_web_search.provider_plan ())));
+  Masc_test_deps.with_file_owned_values
+    [ Web_search_provider.address_env_name Web_search_provider.Searxng, "http://127.0.0.1:8888" ]
+    (fun () ->
+       match Tool_misc_web_search.provider_plan () with
+       | "searxng" :: _ -> ()
+       | plan -> failf "with its address it goes first, got [%s]" (String.concat ", " plan))
 
 let test_explicit_config_dir_wins_over_base_path () =
   with_clean_boot_overrides @@ fun () ->
@@ -1508,6 +1540,10 @@ let () =
             test_a_file_without_search_addresses_still_loads
         ; test_case "a search address drops trailing slashes and refuses a bad url" `Quick
             test_a_search_address_drops_trailing_slashes_and_refuses_a_bad_url
+        ; test_case "a search that names searxng without its address names the key" `Quick
+            test_a_search_that_names_searxng_without_its_address_names_the_key
+        ; test_case "searxng joins the default order by its address" `Quick
+            test_searxng_joins_the_default_order_by_its_address
         ; test_case "a search without its provider address names the key" `Quick
             test_a_search_without_its_provider_address_names_the_key
         ] )

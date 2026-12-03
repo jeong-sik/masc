@@ -13,7 +13,7 @@
 
     Writes no secret. A provider's API key is read from the environment of the
     process that starts the server
-    ({!Web_search_provider.credential_env_names}); runtime.toml is committed, so
+    ({!Web_search_provider.admission}); runtime.toml is committed, so
     it has no key for one. What this module writes is where to search and in
     what order. *)
 
@@ -44,19 +44,18 @@ type providers = Web_search_provider.t * Web_search_provider.t list
 
 type change =
   | Set_searxng_url of string
-      (** An http or https URL with a host and no userinfo credentials, refused
-          as {!Section_invalid} otherwise. The loader does not look at the
-          scheme, and the reader refuses any other on every search, so a typo
-          written here would be a provider that reads as configured and fails
+      (** An http or https URL with a host, without userinfo, a query or a
+          fragment ({!Web_search_provider.parse_address}), refused as
+          {!Section_invalid} otherwise. Refused before the edit, so a typo never
+          reaches the file as a provider that reads as configured and fails
           each call. *)
   | Set_provider of Web_search_provider.t
       (** The provider tried first. The others follow. *)
   | Set_provider_order of providers
       (** The whole order. When set, the chain is exactly this list. A provider
-          named here without a credential fails on every call, except SearXNG,
-          which falls back to its default address: the default order filters by
-          credential, a configured one does not
-          ({!Web_search_provider.needs_credential_to_call}). *)
+          named here without what admits it ({!Web_search_provider.admission})
+          fails on every call: the default order filters by it, a configured
+          one does not. *)
   | Set_fallbacks of providers
   | Set_timeout_sec of int
   | Set_cache_ttl_sec of float

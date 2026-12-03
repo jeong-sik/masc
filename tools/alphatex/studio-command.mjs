@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util'
 import { checkedAudioEdit, fullAudioEdit, importStudioAudio, renderStudioAudio, zoomStudioAudio } from './studio-audio.mjs'
 import { importMidiSource } from './midi-source.mjs'
 import { nativeCommand, nativeEntries } from './studio-native.mjs'
+import { recordStudioDiagnostic } from './studio-diagnostics.mjs'
 import { applySourceEdits, blankBacking, describePerformance, importBacking, normalizeParts, performanceMidi, validatePartRoutes } from './studio-performance.mjs'
 
 const uuid = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
@@ -67,7 +68,7 @@ export async function studioList(projectRoot) {
   return projects.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id))
 }
 
-async function publishProject(root, info, document, { original, backingMidi, waveform }) {
+async function publishProject(root, info, document, { original, backingMidi, waveform }, markSaveEffect) {
   const staging = await mkdtemp(join(root, '.studio-import-'))
   try {
     await writeFile(join(staging, 'info.json'), JSON.stringify(info), { mode: 0o600 })
@@ -76,6 +77,8 @@ async function publishProject(root, info, document, { original, backingMidi, wav
     if (original) await writeFile(join(staging, 'original'), original, { mode: 0o600 })
     if (backingMidi) await writeFile(join(staging, 'backing.mid'), backingMidi, { mode: 0o600 })
     if (waveform) await writeFile(join(staging, 'waveform.json'), JSON.stringify(waveform), { mode: 0o600 })
+    // An I/O failure during the visible rename may lose its receipt.
+    markSaveEffect?.()
     await rename(staging, join(root, directoryName(info.id)))
   } finally { await rm(staging, { recursive: true, force: true }) }
 }
@@ -85,14 +88,14 @@ function describeAudio(info, waveform, edit, revision) {
     source: { name: info.sourceName }, audio: { ...waveform, edit } }
 }
 
-async function createAudioProject(root, title, sourceName, original, waveform, edit) {
+async function createAudioProject(root, title, sourceName, original, waveform, edit, markSaveEffect) {
   const info = { id: randomUUID(), kind: 'audio', title, sourceName }
   const document = Buffer.from(JSON.stringify({ audioEdit: edit }))
-  await publishProject(root, info, document, { original, waveform })
+  await publishProject(root, info, document, { original, waveform }, markSaveEffect)
   return describeAudio(info, waveform, edit, hash(document))
 }
 
-async function createProject(root, request, fork = null) {
+async function createProject(root, request, fork = null, markSaveEffect) {
   const id = randomUUID()
   let sourceName = null, original = null, backing
   if (fork) {
@@ -123,7 +126,7 @@ async function createProject(root, request, fork = null) {
   validatePartRoutes(parts, projection.tracks)
   const document = Buffer.from(JSON.stringify({ parts, changes: source.changes, insertions: source.insertions,
     ...(source.orders ? { orders: source.orders } : {}) }))
-  await publishProject(root, info, document, { original, backingMidi: info.kind === 'midi' ? null : backing.bytes })
+  await publishProject(root, info, document, { original, backingMidi: info.kind === 'midi' ? null : backing.bytes }, markSaveEffect)
   return { id, title: info.title, kind: info.kind, revision: hash(document), parts,
     source: original === null ? null : { name: sourceName, data: original.toString('base64') }, ...projection }
 }
@@ -160,7 +163,7 @@ async function readProject(root, id, historicalRevision) {
   return { folder, info, revision: hash(bytes), original, midi, parts: normalizeParts(doc.parts) }
 }
 
-async function saveDraft(folder, expectedRevision, value) {
+async function saveDraft(folder, expectedRevision, value, markSaveEffect) {
   // Exactly one successor can claim this revision. The successful link is
   // the commit point even if the process exits before updating document.json.
   const temporary = join(folder, '.draft-' + randomUUID())
@@ -174,14 +177,16 @@ async function saveDraft(folder, expectedRevision, value) {
     try { await link(temporary, join(folder, 'next-' + expectedRevision)) }
     catch (error) {
       if (error.code === 'EEXIST') throw fault('conflict', 'Another editor already saved this revision')
+      markSaveEffect()
       throw error
     }
+    markSaveEffect()
     await rename(temporary, join(folder, 'document.json'))
     return revision
   } finally { await rm(temporary, { force: true }) }
 }
 
-async function audioCommand(root, state, request) {
+async function audioCommand(root, state, request, markSaveEffect) {
   const { folder, info, waveform } = state
   if (request.parts !== undefined || request.edits !== undefined || request.audibleTracks !== undefined) {
     throw fault('invalid', 'Audio projects accept an audioEdit')
@@ -200,14 +205,33 @@ async function audioCommand(root, state, request) {
   if (request.op === 'save-as') {
     if (typeof request.title !== 'string' || !request.title.trim()) throw fault('invalid', 'Name the new project')
     const original = await readOwned(join(folder, 'original'))
-    return createAudioProject(root, request.title.trim(), info.sourceName, original, waveform, edit)
+    return createAudioProject(root, request.title.trim(), info.sourceName, original, waveform, edit, markSaveEffect)
   }
-  const revision = request.op === 'save' ? await saveDraft(folder, state.revision, { audioEdit: edit }) : state.revision
+  const revision = request.op === 'save' ? await saveDraft(folder, state.revision, { audioEdit: edit }, markSaveEffect) : state.revision
   return describeAudio(info, waveform, edit, revision)
 }
 
 export async function studioCommand(projectRoot, request) {
+  if (request?.op !== 'save' && request?.op !== 'save-as') return dispatch(projectRoot, request)
+  // A failed publication syscall or a lost receipt after publication can
+  // leave the user's edit visible. Keep the boundary local to this invocation.
+  let disposition = 'rejected'
+  try {
+    return await dispatch(projectRoot, request, () => { disposition = 'unconfirmed' })
+  } catch (error) {
+    error.studioSaveDisposition = disposition
+    throw error
+  }
+}
+
+async function dispatch(projectRoot, request, markSaveEffect) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) throw fault('invalid', 'Expected a Studio command')
+  if (request.op === 'record-diagnostic') {
+    if (Object.keys(request).some(key => !['op', 'event', 'outcome', 'reason'].includes(key))) {
+      throw fault('invalid', 'Unexpected Studio diagnostic fields')
+    }
+    return recordStudioDiagnostic(projectRoot, 'dashboard', request.event, request.outcome, request.reason)
+  }
   if (request.op === 'list') return { projects: await studioList(projectRoot) }
   if (['new', 'import'].includes(request.op)) {
     await mkdir(projectRoot, { recursive: true, mode: 0o700 })
@@ -217,22 +241,22 @@ export async function studioCommand(projectRoot, request) {
   const root = await directory(projectRoot)
   if (typeof request.id === 'string' && request.id.startsWith('native-')) {
     if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
-    return nativeCommand(root, request, { readOwned, fork: (midi, parts) => createProject(root, request, {
+    return nativeCommand(root, request, { readOwned, markSaveEffect, fork: (midi, parts) => createProject(root, request, {
       midi, parts, info: { kind: 'midi', sourceName: basename(midi.name) }, original: Buffer.from(midi.original, 'base64'),
-    }) })
+    }, markSaveEffect) })
   }
   const state = await readProject(root, request.id, request.op === 'save-as' ? request.revision : undefined)
   const { info, original } = state
   if ((request.op === 'save' || request.revision !== undefined) && request.revision !== state.revision) {
     throw fault('conflict', 'Project changed in another editor; reopen to use its latest revision')
   }
-  if (info.kind === 'audio') return audioCommand(root, state, request)
+  if (info.kind === 'audio') return audioCommand(root, state, request, markSaveEffect)
   if (request.op === 'waveform' || request.audioEdit !== undefined) throw fault('invalid', 'Audio edits require a WAV project')
   const parts = request.parts === undefined ? state.parts : normalizeParts(request.parts)
   const midi = applySourceEdits(info.kind, state.midi, request.edits ?? [])
   const projection = describePerformance(info, midi)
   validatePartRoutes(parts, projection.tracks)
-  if (request.op === 'save-as') return createProject(root, request, { ...state, midi, parts })
+  if (request.op === 'save-as') return createProject(root, request, { ...state, midi, parts }, markSaveEffect)
   if (request.op === 'export') {
     if (request.format === 'original' && original !== null) return { name: info.sourceName, data: original.toString('base64') }
     if (request.format !== 'midi') throw fault('invalid', 'Choose an available export format')
@@ -241,22 +265,26 @@ export async function studioCommand(projectRoot, request) {
     return { name: info.title.replace(/[\\/]/gu, '-') + suffix, data: bytes.toString('base64') }
   }
   const revision = request.op === 'save' ? await saveDraft(state.folder, state.revision,
-    { parts, changes: midi.changes, insertions: midi.insertions, ...(midi.orders ? { orders: midi.orders } : {}) }) : state.revision
+    { parts, changes: midi.changes, insertions: midi.insertions, ...(midi.orders ? { orders: midi.orders } : {}) }, markSaveEffect) : state.revision
   return { id: info.id, title: info.title, kind: info.kind, revision, parts,
     source: original === null ? null : { name: info.sourceName, data: original.toString('base64') }, ...projection }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  let request
   try {
     const { values } = parseArgs({ options: { 'project-root': { type: 'string' } } })
     if (!values['project-root']) throw fault('invalid', 'Music project root is required')
     const chunks = []
     for await (const chunk of process.stdin) chunks.push(chunk)
-    const value = await studioCommand(values['project-root'], JSON.parse(Buffer.concat(chunks).toString('utf8')))
+    request = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    const value = await studioCommand(values['project-root'], request)
     process.stdout.write(JSON.stringify({ ok: true, value }) + '\n')
   } catch (error) {
     const code = error.studioCode ?? (error.code === 'ENOENT' ? 'missing' : error.code ? 'unavailable' : 'invalid')
     const message = error.studioCode || !error.code ? error.message : code === 'missing' ? 'Music project not found' : 'Could not access the music project'
-    process.stdout.write(JSON.stringify({ ok: false, code, error: message }) + '\n')
+    const receipt = { ok: false, code, error: message }
+    if (request?.op === 'save' || request?.op === 'save-as') receipt.save_disposition = error.studioSaveDisposition ?? 'unconfirmed'
+    process.stdout.write(JSON.stringify(receipt) + '\n')
   }
 }

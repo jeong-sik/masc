@@ -15,9 +15,18 @@ hooks = ["validate_input"]
 [world.outputs.library]
 lanes = ["music/library"]
 
+[world.outputs.diagnostics]
+lanes = ["music/diagnostics"]
+
 [resources]
 max_reply_bytes = 262144
 
 [interface]
-presentation = '''{"description":"Music Studio projects and saved MIDI edits","readings":[{"lane_id":"music/library","path":["total"],"label":"Projects","format":"number"}]}'''
+presentation = '''{"description":"Music Studio projects and recent editor diagnostics","readings":[
+  {"lane_id":"music/library","path":["total"],"label":"Projects","format":"number"},
+  {"lane_id":"music/diagnostics","path":["surface"],"label":"Surface","format":"text"},
+  {"lane_id":"music/diagnostics","path":["event"],"label":"Action","format":"text"},
+  {"lane_id":"music/diagnostics","path":["outcome"],"label":"Outcome","format":"text"},
+  {"lane_id":"music/diagnostics","path":["reason"],"label":"Reason","format":"text"}
+]}'''
 binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

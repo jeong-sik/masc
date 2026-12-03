@@ -14,7 +14,9 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 if not (HERE / "protocol.py").exists():
     sys.path.insert(0, str(HERE.parent))
+    sys.path.append(str(HERE.parents[1] / "tools" / "alphatex"))
 from keeper_access import KeeperAccess
+from studio_diagnostics import StudioDiagnostics
 from protocol import InvalidInput, OUTPUT_SCHEMA, decode_json, encode_output, object_value, reply_id, validate_json
 
 TEXT = {"type": "string", "minLength": 1}
@@ -44,6 +46,8 @@ ACTIONS = {
                                       "gain_db": {"type": "number"},
                                       "fade_in_frames": OFFSET, "fade_out_frames": OFFSET}),
     "add_note": action("add_note", {"project_id": TEXT, "part_id": TEXT, "revision": TEXT, **NOTE["properties"]}),
+    "record_diagnostic": action("record_diagnostic", {"event": TEXT, "outcome": TEXT, "reason": TEXT}),
+    "list_diagnostics": action("list_diagnostics", {}),
     "project_keepers": action("project_keepers", {"project_id": TEXT, "offset": OFFSET}, optional=("offset",)),
     "set_keeper_access": action("set_keeper_access", {"project_id": TEXT, "keeper": NAME, "enabled": {"type": "boolean"}}),
 }
@@ -79,7 +83,7 @@ OBSERVE = closed({"binding": closed({"sources": SOURCES}), "sources": SOURCES})
 OPERATOR = closed({"action": {"type": "object", "oneOf": list(ACTIONS.values())}})
 OBJECT = {"type": "object", "properties": {}, "additionalProperties": True}
 CONTROL = closed({"tool": TEXT, "arguments": OBJECT, "caller": OBJECT})
-TOOLS = [{"name": "lane_observe", "description": "Read the number of projects available in this Music Studio library.",
+TOOLS = [{"name": "lane_observe", "description": "Read the project count and recent Music Studio interaction diagnostics.",
           "inputSchema": OBSERVE, "outputSchema": OUTPUT_SCHEMA, "annotations": {"readOnlyHint": True}},
          {"name": "lane_operator", "description": "Manage Music Studio projects, note and WAV edits, and per-project Keeper access.",
           "inputSchema": OPERATOR},
@@ -136,6 +140,8 @@ class Worker:
         self.process = None
         self.library = None
         self.access = KeeperAccess(options.project_root)
+        self.diagnostics = StudioDiagnostics(options.project_root)
+        self.diagnostic_error = None
         self.limit = limit
 
     def close(self):
@@ -184,12 +190,32 @@ class Worker:
             status = "outcome_unknown" if request["kind"] in WRITE_ACTIONS else "failed_before_effect"
             return refused("unavailable", "Music Studio companion unavailable", status)
 
+    def diagnostic_rows(self):
+        try:
+            return self.diagnostics.rows()
+        except (ValueError, sqlite3.Error, OSError) as error:
+            raise InvalidInput("Music Studio diagnostic history is unavailable") from error
+
     def operator_call(self, args):
         request = object_value(args.get("action"), "action")
         kind = request.get("kind")
         if not isinstance(kind, str) or kind not in ACTIONS:
             raise InvalidInput("Unknown Music Studio action")
         checked(args, closed({"action": ACTIONS[kind]}))
+        if kind == "record_diagnostic":
+            try:
+                self.diagnostics.record({"surface": "dashboard", "event": request["event"],
+                                         "outcome": request["outcome"], "reason": request["reason"]})
+            except ValueError:
+                raise InvalidInput("Unsupported Music Studio diagnostic") from None
+            except (OSError, sqlite3.Error):
+                return refused("unavailable", "Could not confirm Music Studio diagnostic", "outcome_unknown")
+            return {"status": "confirmed", "result": {"recorded": True}}
+        if kind == "list_diagnostics":
+            try:
+                return {"status": "confirmed", "result": {"rows": self.diagnostic_rows()}}
+            except InvalidInput:
+                return refused("unavailable", "Music Studio diagnostic history is unavailable")
         if kind == "project_keepers":
             return {"status": "confirmed", "result": self.access.keepers(request["project_id"], request.get("offset", 0))}
         if kind == "set_keeper_access":
@@ -218,13 +244,25 @@ class Worker:
         if name != "lane_observe":
             raise InvalidInput("Use the host-admitted port for exported Music Studio tools")
         checked(args, OBSERVE)
+        try:
+            events = self.diagnostic_rows()
+            self.diagnostic_error = None
+        except InvalidInput:
+            events = None
+            if self.diagnostic_error is None:
+                self.diagnostic_error = output_row("music/diagnostics", "diagnostic_store",
+                                                   "Studio diagnostic history unavailable", {"status": "unavailable"})
         answer = self.run_action({"kind": "count"})
-        if answer["status"] != "confirmed":
+        if answer["status"] == "confirmed":
+            fields = answer["result"]
+        elif events:
+            fields = {"status": "unavailable"}
+        else:
             raise InvalidInput("Music Studio library count is unavailable")
-        fields = answer["result"]
         if self.library is None or self.library["rows"][0]["fields"] != fields:
             self.library = output_row("music/library", "library", "Studio projects", fields)
-        return self.library
+        diagnostic_rows = self.diagnostic_error["rows"] if events is None else events
+        return {"rows": self.library["rows"] + diagnostic_rows, "coverage": []}
 
 
 def tool_reply(name, out):

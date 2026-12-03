@@ -15,7 +15,7 @@ The second command installs a revisioned worker package under the selected works
 
 ## Use the Lane
 
-Check the applied `music-studio` installation and choose **Check observation** to read the library's project count. Use **Open Music Studio** to work on a song in the Dashboard, or select the Lane in the TUI. The native companion also opens local Guitar Pro, MIDI, DAWproject and Cubase CPR files.
+Check the applied `music-studio` installation and choose **Check observation** to read the library's project count and recent editor diagnostics. Use **Open Music Studio** to work on a song in the Dashboard, or select the Lane in the TUI. The native companion also opens local Guitar Pro, MIDI, DAWproject and Cubase CPR files.
 
 Operators administer the library and project access through the host's private operator port. An authenticated operator client sends a POST to `/api/v1/lane-addons/operator` with the exact active instance and incarnation from the installation. For example:
 
@@ -37,7 +37,7 @@ The existing TUI operator command also works with the updated Add-on. Use the Mu
 /addon operator <instance_id> {"action":{"kind":"set_keeper_access","project_id":"<project_id>","keeper":"music-sensei","enabled":true}}
 ```
 
-Use `enabled:false` to revoke. The private action `project_keepers` takes a project ID and optional page offset. Existing projects start with an empty grant list. Public observation exposes only the library count.
+Use `enabled:false` to revoke. The private action `project_keepers` takes a project ID and optional page offset. Existing projects start with an empty grant list. Project titles, track IDs and musical contents remain scoped to the operator and invited Keepers.
 
 For example, ask the invited Keeper, “기타 트랙 첫 마디를 읽고 점8분음표를 써서 새 베이스 파트를 만들어줘.” It can use the following tools:
 
@@ -52,3 +52,11 @@ For example, ask the invited Keeper, “기타 트랙 첫 마디를 읽고 점8�
 Use a new part to arrange over a Guitar Pro score. At 480 PPQ a dotted eighth lasts 360 ticks and an eighth-note triplet lasts 160 ticks. After the Keeper saves, reopen the saved project in the editor to hear the arrangement and export MIDI. If a musician saved another change first, the Keeper receives a conflict and can reread the current version. After a lost write receipt, inspect the project before sending the phrase again.
 
 Disabling the Lane stops its worker. Songs stay in the workspace music library.
+
+## Read editor diagnostics
+
+In **Runtime → Add-ons → Music Studio**, choose **관측** (Check observation) and select `music/diagnostics`. In the TUI, run `/addon observe <instance_id>` followed by `/addon slice music/diagnostics music-studio` for the default installation. Each observed event has a stable ID and a timestamp. The shared output carries the categorical fields `surface`, `event`, `outcome` and `reason`. Project names, file paths, note data and chat text stay out of this output.
+
+For example, `dashboard / cpr_open / error / invalid_container` means the CPR reader rejected the file signature. A successful inspection reports `ok / inspected`, and a partially recognized track inventory reports `partial / partial_tracks`. Dashboard note drags distinguish a draft change from a read-only track or rejected edit. A track drag or editor context-menu attempt reports `unsupported / not_implemented`. Dashboard and TUI saves report a confirmed save, a revision conflict, or an explicit refusal before publication (`error / save_rejected`). A lost reply or an uncertain result after publication produces `outcome_unknown / receipt_unconfirmed`. Older Dashboard bridges that omit the writer’s disposition also report an unconfirmed receipt. Keeper tool calls continue to appear in that Keeper’s tool history.
+
+The Add-on retains the latest 256 events for each Studio library across worker restarts. An operator can also read this window directly with `/addon operator <instance_id> {"action":{"kind":"list_diagnostics"}}`. The observation reflects events retained at the time it was taken. Editors run diagnostics independently of the musical operation.

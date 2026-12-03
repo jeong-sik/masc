@@ -194,6 +194,55 @@ process.stdout.write(Buffer.from(new alphaTab.exporter.Gp7Exporter().export(scor
         self.assertNotIn("program", kit)
         self.assertEqual(self.editor("export", id=song["id"], format="original")["data"], gp)
 
+    def test_operator_records_dashboard_event_and_refuses_private_fields(self):
+        fields = {"event": "note_drag", "outcome": "ignored", "reason": "read_only"}
+        for invalid in ({**fields, "surface": "tui"}, {**fields, "project_id": "Private"},
+                        {**fields, "reason": "Private"}, {**fields, "outcome": "ok"}):
+            self.assertEqual(self.act("record_diagnostic", **invalid)["status"], "failed_before_effect")
+        self.assertEqual(self.act("list_diagnostics")["result"]["rows"], [])
+        self.assertTrue(self.music("record_diagnostic", **fields)["isError"])
+        result = self.act("record_diagnostic", **fields)
+        self.assertEqual(result, {"status": "confirmed", "result": {"recorded": True}})
+        event, = self.act("list_diagnostics")["result"]["rows"]
+        self.assertEqual(event["fields"], {"surface": "dashboard", **fields})
+        self.assertEqual(self.observe()["rows"][1], event)
+
+    def test_companion_diagnostic_appears_on_lane_when_project_library_is_unreadable(self):
+        fields = {"surface": "dashboard", "event": "cpr_open", "outcome": "error", "reason": "invalid_container"}
+        run = subprocess.run([sys.executable, "-B", str(COMPANION / "studio_diagnostics.py"), str(self.root)],
+                             input=json.dumps(fields), text=True, capture_output=True, check=True)
+        self.assertEqual(json.loads(run.stdout), {"ok": True})
+        library, event = self.observe()["rows"]
+        self.assertEqual(library["fields"], {"total": 0})
+        self.assertEqual((event["kind"], event["lane_id"], event["fields"]), ("event", "music/diagnostics", fields))
+        self.assertEqual(self.act("list_diagnostics")["result"]["rows"], [event])
+
+        song = self.editor("new", title="Private title")
+        (self.root / ("studio-" + song["id"]) / "info.json").write_text("Broken private metadata")
+        self.shutdown()
+        self.worker = self.start_worker(COMPANION)
+        library, observed = self.observe()["rows"]
+        self.assertEqual(library["fields"], {"status": "unavailable"})
+        self.assertEqual(observed, event)
+        self.assertEqual(self.act("list_diagnostics")["result"]["rows"], [event])
+
+    def test_damaged_diagnostics_do_not_hide_library_or_expose_raw_contents(self):
+        song = self.editor("new", title="Private title")
+        store = self.root / ".studio-diagnostics"
+        store.mkdir()
+        (store / "events.sqlite3").write_bytes(b"Private diagnostic corruption")
+        library, status = self.observe()["rows"]
+        self.assertEqual(library["fields"], {"total": 1})
+        self.assertEqual((status["lane_id"], status["fields"]), ("music/diagnostics", {"status": "unavailable"}))
+        self.assertEqual(self.observe()["rows"][1], status)
+        result = self.act("list_diagnostics")
+        self.assertEqual(result["result"]["code"], "unavailable")
+        self.assertNotIn("Private", json.dumps(result))
+        (self.root / ("studio-" + song["id"]) / "info.json").write_text("Broken private metadata")
+        response = self.rpc("tools/call", name="lane_observe", arguments={"binding": {"sources": []}, "sources": []})
+        self.assertTrue(response["isError"])
+        self.assertEqual(response["content"][0]["text"], "Music Studio library count is unavailable")
+
     def test_public_observation_omits_private_contents_on_failure(self):
         song = self.editor("new", title="Private project title")
         (self.root / ("studio-" + song["id"]) / "info.json").write_text("Private broken metadata")

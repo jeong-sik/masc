@@ -23,6 +23,10 @@ def package_files(companion, project_root):
         raise ValueError("Select the installed masc-alphatex launcher from scripts/install-alphatex.sh")
     if not re.fullmatch(r"[0-9a-f]{64}", runtime.name):
         raise ValueError("Music Studio requires a revisioned companion installation")
+    diagnostic_module = (source.parent / "tools" / "alphatex" / "studio_diagnostics.py").read_bytes()
+    installed_module = runtime / "studio_diagnostics.py"
+    if not installed_module.is_file() or installed_module.read_bytes() != diagnostic_module:
+        raise ValueError("Update the installed Music Studio companion to match this Lane's diagnostic protocol")
     argv = [sys.executable, "-B", "server.py", "--node", str(Path(node).resolve()),
             "--companion", str(runtime), "--project-root", str(project_root)]
     template = (package / "lane.toml").read_text()
@@ -38,6 +42,7 @@ def package_files(companion, project_root):
     return {"lane.toml": manifest.encode(), "protocol.py": (source / "protocol.py").read_bytes(),
             "server.py": (package / "server.py").read_bytes(),
             "keeper_access.py": (package / "keeper_access.py").read_bytes(),
+            "studio_diagnostics.py": diagnostic_module,
             "studio-action.mjs": (package / "studio-action.mjs").read_bytes()}
 
 

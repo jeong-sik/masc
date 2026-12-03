@@ -30,18 +30,22 @@ async function syncDirectory(path) {
 // The lock coordinates our writers, not other editors. Claim the current inode
 // into retained history before checking it, then publish only into an empty path.
 // Never unlink history: an external writer may still hold and change that inode.
-export async function saveProject(path, project, revision = null) {
+export async function saveProject(path, project, revision = null, markSaveEffect) {
   validateDocument(project)
   path = resolve(path)
   const parent = dirname(path), lock = `${path}.lock`
   await mkdir(parent, { recursive: true, mode: 0o700 })
-  await writeFile(lock, '', { flag: 'wx', mode: 0o600 })
+  try { await writeFile(lock, '', { flag: 'wx', mode: 0o600 }) } catch (error) {
+    if (error.code === 'EEXIST') error.projectConflict = true
+    throw error
+  }
   const data = JSON.stringify(project, null, 2) + '\n'
   let candidate, previous, candidateCreated = false, claimed = false, failure = null
   const retainedError = error => {
     const retained = candidateCreated ? ` Local candidate retained at ${candidate}.${claimed ? ` Claimed inode retained at ${previous}.` : ''}` : ''
     const result = new Error(`${error.message}${retained}`, { cause: error })
     result.code = error.code
+    if (error.projectConflict) result.projectConflict = true
     return result
   }
   try {
@@ -56,19 +60,36 @@ export async function saveProject(path, project, revision = null) {
     try { await output.writeFile(data); await output.sync() } finally { await output.close() }
     await syncDirectory(history); await syncDirectory(parent)
     if (revision !== null) {
-      await rename(path, previous); claimed = true
+      try { await rename(path, previous) } catch (error) {
+        markSaveEffect?.()
+        throw error
+      }
+      claimed = true
       await syncDirectory(history); await syncDirectory(parent)
-      if (hash(await readFile(previous)) !== revision) throw new Error('Project changed on disk; use save-as to retain your edits')
+      if (hash(await readFile(previous)) !== revision) {
+        throw Object.assign(new Error('Project changed on disk; use save-as to retain your edits'), { projectConflict: true })
+      }
     }
     // link is exclusive: an external editor recreating path during the claim
     // wins that pathname, while both its file and our candidate remain intact.
-    await link(publication, path)
+    try { await link(publication, path) } catch (error) {
+      if (error.code === 'EEXIST') error.projectConflict = true
+      else markSaveEffect?.()
+      throw error
+    }
+    markSaveEffect?.()
     await syncDirectory(parent)
   } catch (error) {
     if (claimed) {
       try { await link(previous, path); await syncDirectory(parent) }
       catch (restore) {
-        if (restore.code !== 'EEXIST') error = new Error(`${error.message}; could not restore ${path}: ${restore.message}`, { cause: error })
+        if (restore.code !== 'EEXIST') {
+          markSaveEffect?.()
+          error = new Error(`${error.message}; could not restore ${path}: ${restore.message}`, { cause: error })
+        } else if (!error.projectConflict) {
+          // Another live inode is present; this failure cannot attest rollback.
+          markSaveEffect?.()
+        }
       }
     }
     failure = retainedError(error)

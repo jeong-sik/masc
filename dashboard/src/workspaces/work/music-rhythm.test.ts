@@ -24,11 +24,11 @@ afterEach(() => { close?.(); close = undefined; document.body.replaceChildren();
 
 type Song = Omit<typeof source, 'parts'> & { parts: { id: string; name: string; channel: number; notes: typeof source.tracks[number]['notes'] }[] }
 
-async function editor(song: Song = source) {
+async function editor(song: Song = source, recordDiagnostic?: (event: string, outcome: string, reason: string) => Promise<void>) {
   const host = document.createElement('main')
   document.body.append(host)
   const command = vi.fn(async (req: { op: string }) => req.op === 'list' ? { projects: [song] } : song)
-  close = mountStudio(host, { command, signal: new AbortController().signal, project: song.id,
+  close = mountStudio(host, { command, recordDiagnostic, signal: new AbortController().signal, project: song.id,
     remember() {}, recall() {} })
   const field = (id: string) => host.querySelector<HTMLInputElement>('[data-el=' + id + ']')!
   await vi.waitFor(() => expect(field('trackName').textContent).toBe('Bass'))
@@ -256,4 +256,144 @@ it('keeps both source attacks when another track shares the tied key and port', 
   expect(Number(field('duration').value) * 480).toBe(160)
   expect(field('save').disabled).toBe(true)
   expect(field('undo').disabled).toBe(true)
+})
+
+function pointer(target: EventTarget, type: string, x: number, y: number) {
+  target.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, pointerId: 1, clientX: x, clientY: y }))
+}
+
+it('reports completed note drags once, preserving keyboard input and refusing overlapping moves', async () => {
+  const { clickNote, command, roll, field, key, select } = await editor()
+  select('snap', '16')
+  const diagnostics = () => command.mock.calls.map(([r]) => r).filter(r => r.op === 'record-diagnostic')
+  clickNote(68)
+  pointer(roll, 'pointerup', 68, 150)
+  key('ArrowUp')
+  key('ArrowDown')
+  expect(diagnostics()).toEqual([])
+  clickNote(68)
+  pointer(roll, 'pointermove', 78, 150)
+  pointer(roll, 'pointerup', 78, 150)
+  clickNote(68)
+  pointer(roll, 'pointerup', 211, 150)
+  expect(field('message').textContent).toContain('겹칩니다')
+  clickNote(68)
+  pointer(roll, 'pointerup', 68, 140)
+  expect(field('pitch').value).toBe('61')
+  field('save').click()
+  await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
+  expect(diagnostics()).toEqual([
+    { op: 'record-diagnostic', event: 'note_drag', outcome: 'ignored', reason: 'unchanged' },
+    { op: 'record-diagnostic', event: 'note_drag', outcome: 'error', reason: 'invalid_edit' },
+    { op: 'record-diagnostic', event: 'note_drag', outcome: 'ok', reason: 'draft_changed' },
+    { op: 'record-diagnostic', event: 'project_save', outcome: 'ok', reason: 'saved' },
+  ])
+})
+
+it('records read-only and unsupported gestures while leaving the browser context menu available', async () => {
+  const { clickNote, command, roll, field } = await editor({ ...source, kind: 'gp' })
+  clickNote(68)
+  pointer(roll, 'pointerup', 218, 150)
+  expect(field('save').disabled).toBe(true)
+  const row = field('tracks').querySelector('.ms-track-row')!
+  const diagnostics = () => command.mock.calls.map(([r]) => r).filter(r => r.op === 'record-diagnostic')
+  pointer(row, 'pointerdown', 30, 100)
+  pointer(window, 'pointerup', 31, 101)
+  pointer(row, 'pointerdown', 30, 100)
+  pointer(window, 'pointercancel', 60, 100)
+  pointer(window, 'pointerup', 65, 100)
+  await vi.waitFor(() => expect(diagnostics()).toHaveLength(1))
+  pointer(row, 'pointerdown', 30, 100)
+  pointer(window, 'pointerup', 45, 140)
+  expect(row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))).toBe(true)
+  await vi.waitFor(() => expect(diagnostics()).toHaveLength(3))
+  expect(diagnostics()).toEqual([
+    { op: 'record-diagnostic', event: 'note_drag', outcome: 'ignored', reason: 'read_only' },
+    { op: 'record-diagnostic', event: 'track_drag', outcome: 'unsupported', reason: 'not_implemented' },
+    { op: 'record-diagnostic', event: 'context_menu', outcome: 'unsupported', reason: 'not_implemented' },
+  ])
+})
+
+it('reports velocity handle drags and keeps a click-to-set distinct from a drag', async () => {
+  const record = vi.fn(async (_event: string, _outcome: string, _reason: string) => {})
+  const { roll, field } = await editor(source, record)
+  pointer(roll, 'pointerdown', 64, 301)
+  pointer(roll, 'pointerup', 64, 301)
+  expect(field('velocity').value).toBe('78')
+  pointer(roll, 'pointerdown', 64, 301)
+  pointer(roll, 'pointerup', 80, 301)
+  pointer(roll, 'pointerdown', 64, 301)
+  pointer(roll, 'pointerup', 64, 291)
+  expect(field('velocity').value).toBe('107')
+  await vi.waitFor(() => expect(record.mock.calls).toEqual([
+    ['note_drag', 'ignored', 'unchanged'], ['note_drag', 'ok', 'draft_changed'],
+  ]))
+  close?.()
+  const gp = await editor({ ...source, kind: 'gp' }, record)
+  pointer(gp.roll, 'pointerdown', 64, 301)
+  pointer(gp.roll, 'pointerup', 64, 291)
+  await vi.waitFor(() => expect(record.mock.calls.at(-1)).toEqual(['note_drag', 'ignored', 'read_only']))
+  expect(gp.field('velocity').value).toBe('85')
+  expect(gp.field('save').disabled).toBe(true)
+})
+
+it('preserves the CPR error and save conflict when Lane diagnostics cannot be written', async () => {
+  const { clickNote, command, key, field } = await editor()
+  command.mockImplementation(async request => {
+    if (request.op === 'save') throw Object.assign(new Error('Conflict on a private song'), { code: 'conflict' })
+    throw new Error('Diagnostic delivery failed')
+  })
+  clickNote(68)
+  key('ArrowUp')
+  field('save').click()
+  await vi.waitFor(() => expect(field('message').textContent).toContain('다른 편집기에서 저장'))
+  expect(field('save').disabled).toBe(false)
+  const input = field('file')
+  Object.defineProperty(input, 'files', { configurable: true, value: [new File(['NOT-CPR!'], 'secret.cpr')] })
+  input.dispatchEvent(new Event('change'))
+  await vi.waitFor(() => expect(field('message').textContent).toBe('Not a Cubase CPR container'))
+  expect(command.mock.calls.map(([r]) => r).filter(r => r.op === 'record-diagnostic')).toEqual([
+    { op: 'record-diagnostic', event: 'project_save', outcome: 'error', reason: 'conflict' },
+    { op: 'record-diagnostic', event: 'cpr_open', outcome: 'error', reason: 'invalid_container' },
+  ])
+})
+
+it('keeps private Lane reports in gesture order even if a write fails and editing continues', async () => {
+  let rejectFirst!: (error: Error) => void
+  const first = new Promise<void>((_resolve, reject) => { rejectFirst = reject })
+  const record = vi.fn(async (_event: string, _outcome: string, _reason: string) => {})
+  record.mockReturnValueOnce(first)
+  const { clickNote, roll, field, command } = await editor(source, record)
+  clickNote(68)
+  pointer(roll, 'pointerup', 68, 140)
+  field('save').click()
+  await vi.waitFor(() => expect(field('message').textContent).toBe('저장했습니다.'))
+  expect(record.mock.calls).toEqual([['note_drag', 'ok', 'draft_changed']])
+  rejectFirst(new Error('Connection lost'))
+  await vi.waitFor(() => expect(record.mock.calls).toEqual([
+    ['note_drag', 'ok', 'draft_changed'], ['project_save', 'ok', 'saved'],
+  ]))
+  expect(command.mock.calls.map(([r]) => r.op)).not.toContain('record-diagnostic')
+})
+
+it('records an unconfirmed save when the writer reply is lost', async () => {
+  const record = vi.fn(async (_event: string, _outcome: string, _reason: string) => {})
+  const { command, clickNote, key, field } = await editor(source, record)
+  command.mockImplementationOnce(async () => { throw new TypeError('Connection closed') })
+  clickNote(68)
+  key('ArrowUp')
+  field('save').click()
+  await vi.waitFor(() => expect(record).toHaveBeenCalledWith('project_save', 'outcome_unknown', 'receipt_unconfirmed'))
+  expect(field('save').disabled).toBe(false)
+})
+
+it('uses the writer’s pre-publication refusal when logging a rejected save', async () => {
+  const record = vi.fn(async (_event: string, _outcome: string, _reason: string) => {})
+  const { command, clickNote, key, field } = await editor(source, record)
+  command.mockRejectedValueOnce(Object.assign(new Error('Invalid part'), { code: 'invalid', studioSaveDisposition: 'rejected' }))
+  clickNote(68)
+  key('ArrowUp')
+  field('save').click()
+  await vi.waitFor(() => expect(record).toHaveBeenCalledWith('project_save', 'error', 'save_rejected'))
+  expect(field('save').disabled).toBe(false)
 })

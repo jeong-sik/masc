@@ -2,9 +2,8 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { emitKeypressEvents } from 'node:readline'
-import { basename, resolve } from 'node:path'
-import { readFile } from 'node:fs/promises'
-import { inspectCubaseProject } from './studio-web/cubase-project.mjs'
+import { resolve } from 'node:path'
+import { readStudioCpr } from './studio-tui-commands.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
 import { bold, accent, muted, fitLine } from './terminal-style.mjs'
 
@@ -18,9 +17,9 @@ async function cubaseApplication(action, path) {
 
 // Only an explicit local keypress hands the file to Launch Services. Opening
 // the inspector reads bytes and discovers the registered Cubase application.
-export async function viewCubaseProject(path, { signal, embedded = false } = {}) {
+export async function viewCubaseProject(path, { projectRoot, signal, embedded = false } = {}) {
   path = resolve(path)
-  const info = inspectCubaseProject(await readFile(path, { signal }), basename(path))
+  const info = await readStudioCpr(projectRoot, path, signal)
   signal?.throwIfAborted()
   let app, status = '', offset = 0, alive = true, opening = null
   const screen = new TerminalScreen(process.stdout)

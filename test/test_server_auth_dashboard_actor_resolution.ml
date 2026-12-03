@@ -31,7 +31,7 @@ let request ?token ~actor () =
   Httpun.Request.create
     ~headers:(Httpun.Headers.of_list headers)
     `GET
-    "/api/v1/dashboard/briefing"
+    "/api/v1/dashboard/execution"
 
 let resolve ~base_path request =
   Server_auth.dashboard_actor_resolution_for_request ~base_path request
@@ -94,7 +94,7 @@ let test_malformed_credential_cannot_become_anonymous () =
            ; ("x-masc-agent", "forged-actor")
            ])
       `GET
-      "/api/v1/dashboard/briefing"
+      "/api/v1/dashboard/execution"
   in
   (match resolve ~base_path request with
    | Server_auth.Rejected_credential

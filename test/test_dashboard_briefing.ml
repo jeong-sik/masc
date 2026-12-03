@@ -33,9 +33,6 @@ let cleanup_dir dir =
   in
   rm dir
 
-let request target =
-  Httpun.Request.create ~headers:(Httpun.Headers.of_list []) `GET target
-
 let contains str substr =
   try
     ignore (Str.search_forward (Str.regexp_string substr) str 0);
@@ -175,85 +172,6 @@ let test_dashboard_briefing_projection () =
         (internal_signals
          |> List.for_all (fun row ->
               row |> member "target_type" |> to_string = "workspace")))
-
-let test_dashboard_briefing_http_full_contract () =
-  let dir = test_dir () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_dir dir)
-    (fun () ->
-      let session_id = "ts-mission-http-fixture-001" in
-      with_test_env @@ fun ~clock ~sw ->
-      let config = Workspace_utils.default_config dir in
-      seed_workspace config session_id;
-      (* Clear stale cache entries from prior tests to avoid cross-test pollution.
-         Both dashboard-level and operator snapshot caches must be invalidated. *)
-      Dashboard_cache.invalidate_all ();
-      Operator_control.invalidate_snapshot_cache ();
-      let state = Lib.Mcp_server_eio.For_testing.create_state ~base_path:dir () in
-      let json =
-        Server_dashboard_http.dashboard_briefing_for_request ~sw ~clock
-          (Server_dashboard_http.mission_http_request ~state
-            (request "/api/v1/dashboard/briefing?agent_name=test-dashboard-http"))
-      in
-      let open Yojson.Safe.Util in
-      check bool "operator targets present in mission http payload" true
-        (json |> member "operator_targets" <> `Null);
-      check bool "internal signals retained in mission http payload" true
-        ((json |> member "internal_signals" |> to_list) <> []);
-      check bool "command focus retained in mission http payload" true
-        (json |> member "command_focus" <> `Null))
-
-let test_dashboard_briefing_http_default_bootstraps_first_success () =
-  let dir = test_dir () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_dir dir)
-    (fun () ->
-      with_test_env @@ fun ~clock ~sw ->
-      let config = Workspace_utils.default_config dir in
-      let session_id = "ts-mission-http-default-001" in
-      seed_workspace config session_id;
-      let state = Lib.Mcp_server_eio.For_testing.create_state ~base_path:dir () in
-      let json =
-        Server_dashboard_http.dashboard_briefing_for_request ~sw ~clock
-          (Server_dashboard_http.mission_http_request ~state (request "/api/v1/dashboard/briefing"))
-      in
-      let open Yojson.Safe.Util in
-      check string "default mission cache becomes fresh" "fresh"
-        (json |> member "projection_diagnostics" |> member "cache_state"
-        |> to_string);
-      check bool "default mission records first success" true
-        (json |> member "projection_diagnostics" |> member "last_success_at"
-         <> `Null);
-      check bool "default mission leaves initializing placeholder" true
-        (json |> member "summary" |> member "workspace_health" |> to_string
-         <> "initializing"))
-
-let test_dashboard_briefing_keeper_tool_audit_fallback () =
-  let dir = test_dir () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_dir dir)
-    (fun () ->
-      let session_id = "ts-mission-http-default-001" in
-      with_test_env @@ fun ~clock ~sw ->
-      let config = Workspace_utils.default_config dir in
-      seed_workspace config session_id;
-      Dashboard_cache.invalidate_all ();
-      Operator_control.invalidate_snapshot_cache ();
-      let state = Lib.Mcp_server_eio.For_testing.create_state ~base_path:dir () in
-      let json =
-        Server_dashboard_http.dashboard_briefing_for_request ~sw ~clock
-          (Server_dashboard_http.mission_http_request ~state (request "/api/v1/dashboard/briefing"))
-      in
-      let open Yojson.Safe.Util in
-      check string "default mission cache becomes fresh" "fresh"
-        (json |> member "projection_diagnostics" |> member "cache_state"
-        |> to_string);
-      check bool "default mission records first success" true
-        (json |> member "projection_diagnostics" |> member "last_success_at"
-         <> `Null);
-      check bool "default mission leaves initializing placeholder" true
-        (json |> member "summary" |> member "workspace_health" |> to_string
-         <> "initializing"))
 
 let test_dashboard_briefing_keeper_tool_audit_keeps_inband_tools_without_evidence () =
   let keeper_name = "audit-keeper-assembly-fixture" in
@@ -1370,12 +1288,6 @@ let () =
             test_a_digest_cache_timeout_is_not_an_empty_attention_list;
           Alcotest.test_case "agent truth retains its actual integer policy deadline" `Quick
             test_agent_truth_keeps_its_integer_policy_deadline;
-          Alcotest.test_case "http mission keeps full contract" `Quick
-            test_dashboard_briefing_http_full_contract;
-          Alcotest.test_case "http mission default bootstraps first success"
-            `Quick test_dashboard_briefing_http_default_bootstraps_first_success;
-          Alcotest.test_case "keeper tool audit fallback" `Quick
-            test_dashboard_briefing_keeper_tool_audit_fallback;
           Alcotest.test_case "keeper brief keeps in-band tools without evidence" `Quick
             test_dashboard_briefing_keeper_tool_audit_keeps_inband_tools_without_evidence;
           Alcotest.test_case "unknown keeper context is informational" `Quick

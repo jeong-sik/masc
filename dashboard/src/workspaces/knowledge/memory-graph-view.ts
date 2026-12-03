@@ -559,6 +559,15 @@ function FormationTreeRelations({ node, edges, nodeById }: {
   readonly nodeById: ReadonlyMap<string, GraphNodeBox>
 }) {
   const [requestedPage, setPage] = useState(0)
+  const pagerHostRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const pagerHost = pagerHostRef.current
+    return () => {
+      if (pagerHost?.contains(pagerHost.ownerDocument.activeElement)) {
+        pagerHost.parentElement?.querySelector<HTMLButtonElement>('.mg-tree-item-head > button')?.focus({ preventScroll: true })
+      }
+    }
+  }, [])
   const page = Math.min(requestedPage, Math.ceil(edges.length / TREE_RELATIONS_PER_PAGE) - 1)
   const start = page * TREE_RELATIONS_PER_PAGE
   return html`
@@ -571,8 +580,10 @@ function FormationTreeRelations({ node, edges, nodeById }: {
         </div>
       `
     })}
-    <${GraphPageControls} label=${`기억 ${node.rawId}의 관계 페이지`} count=${edges.length}
-      page=${page} pageSize=${TREE_RELATIONS_PER_PAGE} onPage=${setPage} />
+    <div ref=${pagerHostRef} style="display: contents">
+      <${GraphPageControls} label=${`기억 ${node.rawId}의 관계 페이지`} count=${edges.length}
+        page=${page} pageSize=${TREE_RELATIONS_PER_PAGE} onPage=${setPage} />
+    </div>
   `
 }
 

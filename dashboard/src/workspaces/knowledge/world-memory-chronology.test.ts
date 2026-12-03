@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { afterEach, expect, it, vi } from 'vitest'
+import { decodeWorldDiff } from './types'
 import { WorldMemoryChronology } from './world-memory-chronology'
 import type { WorldMemoryChronicleEvent, WorldMemoryChronology as ChronologyData } from './world-memory-chronology-model'
 
@@ -51,4 +52,55 @@ it('pins the exact selected revision on the pooled time axis only while it is av
   rendered.rerender(view(selected, { ...chronology, events: [updated, nearby] }))
   expect(relationTicks()?.getAttribute('d')).toBe('M748.5 3v10')
   expect(marker()).toBeNull()
+})
+
+it.each(['list', 'lanes'] as const)('keeps keyboard focus attached to the same history record in %s', (mode) => {
+  const timestampSec = Date.parse('2026-12-02T18:00:00Z') / 1_000
+  const canonical: WorldMemoryChronicleEvent = {
+    key: 'updated:seq:42', kind: 'updated', seq: 42, timestampSec,
+    factId: 'original', currentClaimId: 'original', claimLabel: 'Sequenced row',
+    previousClaimText: null, summary: null, authorKeeper: 'atlas', category: 'fact',
+  }
+  const row = { ...canonical, key: 'updated:row:0', seq: null, claimLabel: 'Original evidence' }
+  const replacement = { ...row, factId: 'replacement', currentClaimId: 'replacement', claimLabel: 'Replacement evidence' }
+  const view = (event: WorldMemoryChronicleEvent) => {
+    const snapshot = decodeWorldDiff({ range: { window: '24h' } })
+    if (!snapshot.ok) throw new Error(snapshot.error)
+    const chronology = { rangeStartSec: timestampSec - 60, rangeEndSec: timestampSec + 60, events: [event] }
+    return html`
+      <${WorldMemoryChronology} chronology=${chronology} diff=${snapshot.value} window="24h" status="ready" view=${mode}
+        onWindowChange=${vi.fn()} onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
+        selectedChange=${null} selectedClaimId=${null} />
+    `
+  }
+  const action = (name: string) => mode === 'list'
+    ? within(screen.getByRole('heading', { name }).closest('li')!).getByRole('button', { name: '현재 기억을 지도에서 보기' })
+    : within(screen.getByRole('region', { name: 'atlas 변경 기록' })).getByRole('button', { name: new RegExp(name) })
+
+  const rendered = render(view(canonical))
+  const stable = action('Sequenced row')
+  stable.focus()
+  rendered.rerender(view({ ...canonical, claimLabel: 'Sequenced row with refreshed text' }))
+  expect(action('Sequenced row with refreshed text')).toBe(stable)
+  expect(document.activeElement).toBe(stable)
+
+  const heading = screen.getByRole('heading', { name: '기억의 연대기' })
+  rendered.rerender(view({ ...canonical, currentClaimId: 'different-current-claim' }))
+  expect(action('Sequenced row')).toBe(stable)
+  expect(document.activeElement).toBe(heading)
+
+  stable.focus()
+  rendered.rerender(view(row))
+  expect(document.activeElement).toBe(heading)
+
+  const original = action('Original evidence')
+  original.focus()
+  rendered.rerender(view(replacement))
+  expect(action('Replacement evidence')).toBe(original)
+  expect(document.activeElement).toBe(heading)
+
+  const period = screen.getByRole('button', { name: '24시간' })
+  period.focus()
+  rendered.rerender(view(row))
+  expect(document.activeElement).toBe(period)
 })

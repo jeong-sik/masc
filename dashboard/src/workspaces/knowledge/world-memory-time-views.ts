@@ -3,6 +3,7 @@ import { html } from 'htm/preact'
 import type { ComponentChildren } from 'preact'
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { TimeWindow } from '../../core/time-window'
+import type { ChronicleActionFocus } from './world-memory-chronology-focus'
 import {
   WORLD_MEMORY_CHANGE_LABELS as CHANGE_LABELS,
   chronicleDisplayFactId,
@@ -17,6 +18,7 @@ interface TimeViewProps {
   readonly selectedEventKey: string | null
   readonly selectedClaimId: string | null
   readonly onSelectEvent: (event: Change) => void
+  readonly focusAction?: ChronicleActionFocus
 }
 
 type DatedChange = Change & { readonly timestampSec: number }
@@ -142,7 +144,7 @@ function ChangeList({ title, events, props }: {
             return html`
               <li key=${event.key}>
                 <button type="button" data-kind=${event.kind} aria-pressed=${changeSelected(event, props)}
-                  onClick=${() => props.onSelectEvent(event)}>
+                  ...${props.focusAction?.(event)} onClick=${() => props.onSelectEvent(event)}>
                   <span class="wt-kind">${CHANGE_LABELS[event.kind]}</span> <strong>${changeTitle(event)}</strong>
                   <span class="wt-change-meta">
                     ${date ? html`<time dateTime=${date.toISOString()}>${EXACT_TIME.format(date)}</time>` : '시각 미상'}

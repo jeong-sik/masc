@@ -3,6 +3,7 @@ import { html } from 'htm/preact'
 import { useMemo, useRef, useState } from 'preact/hooks'
 import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
 import { labelForWorldEdgeKind } from './memory-graph-model'
+import { useChronicleActionFocus, type ChronicleActionFocus } from './world-memory-chronology-focus'
 import {
   WORLD_MEMORY_CHANGE_LABELS as KIND_LABELS,
   chronicleDisplayFactId,
@@ -216,11 +217,12 @@ function ChronologyAxis({ axis, selectedEvent }: {
   `
 }
 
-function ChronicleEntry({ event, onOpenEventClaim, selected = false, showDate = false }: {
+function ChronicleEntry({ event, onOpenEventClaim, focusAction, selected = false, showDate = false }: {
   readonly event: WorldMemoryChronicleEvent
   readonly selected?: boolean
   readonly showDate?: boolean
   readonly onOpenEventClaim: (event: WorldMemoryChronicleEvent) => void
+  readonly focusAction: ChronicleActionFocus
 }) {
   const { kind, timestampSec, claimLabel, previousClaimText, summary, category, authorKeeper, seq, currentClaimId, relation } = event
   const date = recordDate(timestampSec)
@@ -257,7 +259,7 @@ function ChronicleEntry({ event, onOpenEventClaim, selected = false, showDate = 
       <div class="wc-entry-actions">
         ${seq !== null && html`<span class="wc-revision" aria-label=${`리비전 ${NUMBER.format(seq)}`}>r${NUMBER.format(seq)}</span>`}
         ${currentClaimId && html`
-          <button type="button" class="wc-link" onClick=${() => onOpenEventClaim(event)}>
+          <button type="button" class="wc-link" ...${focusAction(event)} onClick=${() => onOpenEventClaim(event)}>
             현재 기억을 지도에서 보기 <span aria-hidden="true">↗</span>
           </button>
         `}
@@ -302,6 +304,8 @@ export function WorldMemoryChronology({
   selectedChange, selectedClaimId, onSelectEvent, relationLookup,
 }: ChronologyProps) {
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
+  const heading = useRef<HTMLHeadingElement>(null)
+  const focusAction = useChronicleActionFocus(diff, heading)
   const slicePosition = useRef<WorldMemoryTimeSlicePosition>({})
   const lanePosition = useRef<WorldMemoryKeeperLanePosition>({})
   const filter = draft.window === window ? draft.filter : EMPTY_FILTER
@@ -349,7 +353,7 @@ export function WorldMemoryChronology({
     <section class="wc-chosen" aria-label=${detailTitle}>
       <h5>${detailTitle}</h5>
       <ul class="wc-entries" role="list">
-        <${ChronicleEntry} event=${selectedEvent} onOpenEventClaim=${onOpenEventClaim} showDate=${true} />
+        <${ChronicleEntry} event=${selectedEvent} onOpenEventClaim=${onOpenEventClaim} focusAction=${focusAction} showDate=${true} />
       </ul>
     </section>
   `
@@ -365,7 +369,7 @@ export function WorldMemoryChronology({
     <section class="wc-chronology" aria-label="월드 메모리 연대기" data-testid="world-memory-chronology">
       <header class="wc-header">
         <div>
-          <h4 class="wc-title">기억의 연대기</h4>
+          <h4 class="wc-title" ref=${heading} tabIndex=${-1}>기억의 연대기</h4>
           ${status === 'ready' && events.length > 0 && html`
             <p class="wc-header-detail">
               최근 ${WINDOW_LABELS[window]}의 ${hasMissingEvidence ? '확인 가능한 변경 기록' : '변경 기록'} <strong>${NUMBER.format(events.length)}건</strong>
@@ -386,7 +390,8 @@ export function WorldMemoryChronology({
         <section class="wc-chosen" aria-label="선택한 관계 기록">
           <h5>선택한 관계 기록${outsidePeriod ? ' · 조회 기간 밖' : ''}</h5>
           <ul class="wc-entries" role="list">
-            <${ChronicleEntry} event=${pinnedRelation} onOpenEventClaim=${onOpenEventClaim} showDate=${true} selected=${true} />
+            <${ChronicleEntry} event=${pinnedRelation} onOpenEventClaim=${onOpenEventClaim}
+              focusAction=${focusAction} showDate=${true} selected=${true} />
           </ul>
         </section>
       `}
@@ -436,12 +441,12 @@ export function WorldMemoryChronology({
           ${view === 'lanes' && filteredChronology && html`
             <${WorldMemoryKeeperLanes} chronology=${filteredChronology} window=${window}
               selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange || relationLookup ? null : selectedClaimId}
-              onSelectEvent=${onSelectEvent} position=${lanePosition} />
+              onSelectEvent=${onSelectEvent} focusAction=${focusAction} position=${lanePosition} />
           `}
           ${view === 'slices' && filteredChronology && html`
             <${WorldMemoryTimeSlices} chronology=${filteredChronology} window=${window}
               selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange || relationLookup ? null : selectedClaimId}
-              onSelectEvent=${onSelectEvent} selectedDetail=${selectedDetail} position=${slicePosition} />
+              onSelectEvent=${onSelectEvent} focusAction=${focusAction} selectedDetail=${selectedDetail} position=${slicePosition} />
           `}
           ${view !== 'slices' && selectedDetail}
           ${!selectedChange && !relationLookup && selectedClaimId !== null && !selectedEvent && html`
@@ -459,7 +464,8 @@ export function WorldMemoryChronology({
                       </time>` : html`<strong>날짜 미상</strong>`}
                     </h5>
                     <ol class="wc-entries" role="list">
-                      ${dayEvents.map((event) => html`<${ChronicleEntry} key=${event.key} event=${event} onOpenEventClaim=${onOpenEventClaim} selected=${event.key === selectedEvent?.key} />`)}
+                      ${dayEvents.map((event) => html`<${ChronicleEntry} key=${event.key} event=${event}
+                        onOpenEventClaim=${onOpenEventClaim} focusAction=${focusAction} selected=${event.key === selectedEvent?.key} />`)}
                     </ol>
                   </section>
                 `)}

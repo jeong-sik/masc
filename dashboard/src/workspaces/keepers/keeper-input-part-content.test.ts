@@ -658,7 +658,7 @@ describe('captured memory input evidence', () => {
     expect(view.getByText('원자료 변경').nextElementSibling?.textContent).toBe('2건')
     expect(view.getByText('중복 제외').nextElementSibling?.textContent).toBe('1건')
     const [first, second] = within(view.getByRole('list', { name: '기억 검색 반환 순서' })).getAllByRole('listitem')
-    expect(within(first!).getByText('검색 문구 전체 일치')).toBeTruthy()
+    expect(within(first!).getByText('검색 문구 전체 포함')).toBeTruthy()
     expect(within(first!).getByText(matches[0]!.text)).toBeTruthy()
     expect(within(second!).getByText('검색어 일치 · 색인 순위')).toBeTruthy()
     expect(within(second!).getByText(matches[1]!.text)).toBeTruthy()
@@ -690,7 +690,7 @@ describe('captured memory input evidence', () => {
       expect(view.getByText('정정한 공차는 9121µs입니다.')).toBeTruthy()
       expect(view.getByText('다음 페이지에 검색 결과가 더 있습니다.')).toBeTruthy()
       expect(view.queryByText('전체 일치 결과에서의 위치')).toBeNull()
-      expect(view.queryByText('검색 문구 전체 일치')).toBeNull()
+      expect(view.queryByText('검색 문구 전체 포함')).toBeNull()
     }
   })
 

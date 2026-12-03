@@ -621,7 +621,9 @@ describe('MemoryGraphView', () => {
     expect(territory.tabIndex).toBe(0)
     territory.focus()
     expect(document.activeElement).toBe(territory)
-    act(() => territory.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    act(() => {
+      territory.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    })
     expect(document.activeElement).toBe(canvas)
     expect(canvas.querySelector('[data-testid="mg-node"][aria-label*="Keyboard-accessible memory"]')).not.toBeNull()
   })

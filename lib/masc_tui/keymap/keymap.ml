@@ -84,6 +84,11 @@ type action =
   | Toggle_memory_scope
   | Copy_public_url
   | Probe_sandbox
+  | Ask_code_name
+      (** [q] on Infra -> Code: list the names on the file cursor's line, to ask
+          a Keeper's language server about one. *)
+  | Ask_code_question of [ `Definition | `Hover | `References ]
+      (** In that list: ask this about the selected name. *)
   | Refresh_browser_tabs
   | Open_memory_recovery
   | Open_personal_memory
@@ -264,6 +269,8 @@ let action_tag = function
   | Cycle_doc_tab _ -> 76
   | Close_doc_tab -> 77
   | Draft_wardrobe_request -> 78
+  | Ask_code_name -> 79
+  | Ask_code_question _ -> 80
 
 let equal_action a b =
   if not (Int.equal (action_tag a) (action_tag b)) then false
@@ -274,6 +281,13 @@ let equal_action a b =
     | Cycle_focus_pane x, Cycle_focus_pane y -> equal_cycle_dir x y
     | Step_revision x, Step_revision y -> equal_cycle_dir x y
     | Cycle_doc_tab x, Cycle_doc_tab y -> equal_cycle_dir x y
+    | Ask_code_question x, Ask_code_question y -> (
+        match (x, y) with
+        | `Definition, `Definition | `Hover, `Hover | `References, `References -> true
+        | `Definition, (`Hover | `References)
+        | `Hover, (`Definition | `References)
+        | `References, (`Definition | `Hover) ->
+            false)
     | Step_context_item x, Step_context_item y -> equal_cycle_dir x y
     | Ask_select_choice x, Ask_select_choice y -> Int.equal x y
     | Move x, Move y -> equal_move_dir x y
@@ -336,6 +350,7 @@ let equal_action a b =
     | Toggle_memory_scope, Toggle_memory_scope
     | Copy_public_url, Copy_public_url
     | Probe_sandbox, Probe_sandbox
+    | Ask_code_name, Ask_code_name
     | Refresh_browser_tabs, Refresh_browser_tabs
     | Open_memory_recovery, Open_memory_recovery
     | Open_personal_memory, Open_personal_memory
@@ -415,6 +430,8 @@ let equal_action a b =
       | Toggle_memory_scope
       | Copy_public_url
       | Probe_sandbox
+      | Ask_code_name
+      | Ask_code_question _
       | Refresh_browser_tabs
       | Open_memory_recovery
       | Open_personal_memory
@@ -1029,6 +1046,11 @@ let bindings : binding list =
         ~hint_label:(Say.make ~ko:"프로브/고정/파일" ~en:"Probe/Pin/Find")
         ~help_desc:(Say.make ~ko:"[보드] 고정 토글 / [샌드박스] 상태 프로브 / [코드] 퍼지 파일 찾기 / [애드온] 패키지 카탈로그" ~en:"[Board] Pin toggle / [Sandboxes] Probe health / [Code] Fuzzy file finder / [Addons] Package catalog")
         ~footer_priority:0 (bare_char 'p');
+      bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
+        ~action:Ask_code_name ~key_display:"q"
+        ~hint_label:(Say.make ~ko:"이름 묻기" ~en:"Ask name")
+        ~help_desc:(Say.make ~ko:"[코드] 커서 줄의 이름을 골라 Keeper 언어 서버에 정의·설명·참조 묻기" ~en:"[Code] Pick a name on the cursor's line and ask the Keeper's language server for its definition, hover or references")
+        ~footer_priority:0 (bare_char 'q');
       bind ~scope:Screen_context ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Link_task_goal ~key_display:"g"
         ~hint_label:(Say.make ~ko:"목표 연결" ~en:"Link Goal")
@@ -1801,6 +1823,8 @@ let compact_help_group ~lang (grp : help_group) : help_group =
         | Toggle_memory_scope
         | Copy_public_url
         | Probe_sandbox
+        | Ask_code_name
+        | Ask_code_question _
         | Refresh_browser_tabs
         | Open_memory_recovery
         | Open_personal_memory
@@ -1839,6 +1863,7 @@ let palette_commands ~lang =
           | Composer_kill_word
           | Open_palette
           | Pop_back_or_close
+          | Ask_code_question _
           | Keeper_wake_or_online
           | Keeper_stop_armed ->
               false
@@ -1899,6 +1924,7 @@ let palette_commands ~lang =
           | Toggle_memory_scope
           | Copy_public_url
           | Probe_sandbox
+          | Ask_code_name
           | Refresh_browser_tabs
           | Open_memory_recovery
           | Open_personal_memory

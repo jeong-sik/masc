@@ -55,6 +55,21 @@ type code_right_mode =
   | Code_git_log
   | Code_review
 
+type name_pick = {
+  name : string;
+  occurrence : int;
+      (** From 1, counted as the server counts the starts of [name] on the
+          line: by substring, not by word, so the [ask] inside [task] is the
+          first start of [ask] when [task] comes earlier. *)
+}
+
+type name_picker = {
+  line : int;  (** From 1: the cursor's line when the list opened. *)
+  revision : string;
+  names : name_pick list;
+  selected : int;
+}
+
 type code_state = {
   scope : Wire_infra.workspace_scope;
   expanded_dirs : String_set.t;
@@ -82,6 +97,9 @@ type code_state = {
           that arrives for an earlier question is dropped. *)
   lsp_answer : Wire_infra.lsp_answer Observed.t;
   lsp_selected_index : int;
+  name_picker : name_picker option;
+      (** The names on the cursor's line, open over the file while one is
+          picked to ask about. *)
   git_status :
     (Wire_infra.workspace_scope * Wire_infra.git_status_snapshot) Observed.t;
   git_branches :
@@ -482,6 +500,26 @@ val code_right_pane_selects : t -> bool
 
 val lsp_hover_lines : t -> string list
 (** The lines of a hover answer, as the results pane draws them. *)
+
+val names_on_line : string -> name_pick list
+(** Each ASCII identifier on [line] once, at its first whole-word start, with
+    the occurrence the server counts for that start. *)
+
+type name_picker_refusal =
+  | Picker_not_a_keeper_tree
+      (** A language server runs in a Keeper's sandbox: a project or
+          repository tree has none. *)
+  | Picker_no_open_file
+  | Picker_no_name_on_line
+
+val open_name_picker : t -> (t, name_picker_refusal) result
+(** Opens the names on the file cursor's line. *)
+
+val close_name_picker : t -> t
+
+val picked_lsp_request :
+  question:Wire_infra.lsp_question -> t -> Wire_infra.lsp_request option
+(** The question about the selected name, at the line the list opened on. *)
 
 val ask_lsp : Wire_infra.lsp_request -> t -> t * Wire_infra.lsp_attempt
 (** Opens an empty results pane and returns the attempt to send. *)

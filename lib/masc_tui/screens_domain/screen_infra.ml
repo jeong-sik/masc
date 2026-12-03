@@ -3351,6 +3351,14 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     | Infra_store.Code_review ->
         Some (workspace_scope_label code.scope)
   in
+  (* A Keeper's open file can be asked about ([q], the name picker). *)
+  let asks_names =
+    Infra_store.equal_code_right_mode code.right_mode Infra_store.Code_file
+    &&
+    match code.scope with
+    | Wire_infra.Ws_keeper _ -> true
+    | Wire_infra.Ws_project | Wire_infra.Ws_repo _ -> false
+  in
   let right_inner =
     Card.draw ~cache grid ~rect:right_rect ~theme
       (H.card_spec ?subtitle:right_subtitle
@@ -3360,6 +3368,12 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               (if reviewing then
                  Say.make ~ko:"[{/}] 덩어리 · [Enter] 이 줄 열기 · [v] Git"
                    ~en:"[{/}] Hunk · [Enter] Open line · [v] Git"
+               else if asks_names && Model.is_zoomed_active model then
+                 Say.make ~ko:"[↑↓] 줄 · [q] 이름 묻기 · [z/Esc] 확대 해제"
+                   ~en:"[↑↓] Line · [q] Ask a name · [z/Esc] Unzoom"
+               else if asks_names then
+                 Say.make ~ko:"[q] 이름 묻기 · [Tab] 줄 · [z] 확대"
+                   ~en:"[q] Ask a name · [Tab] Lines · [z] Zoom"
                else if Model.is_zoomed_active model then
                  Say.make ~ko:"[↑↓] 스크롤 · [y] 복사 · [z/Esc] 확대 해제"
                    ~en:"[↑↓] Scroll · [y] Copy · [z/Esc] Unzoom"
@@ -3511,7 +3525,72 @@ let render_code ~(model : Model.t) ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                         (Code_lexer.draw_row ~clip:vis_rect grid ~x:code_x ~y:py
                            ~max_w:code_w ~theme ~bg:row_bg segs)
                   end)
-                (Store_scroll.drop skip rows |> H.safe_take vis_rect.h)
+                (Store_scroll.drop skip rows |> H.safe_take vis_rect.h);
+              (* The names on the cursor's line, in a card just under it (or
+                 over it when the view ends first), so the line stays in
+                 sight while one is picked. *)
+              match code.name_picker with
+              | None -> ()
+              | Some picker ->
+                  let names = picker.names in
+                  let total = List.length names in
+                  let box_h = Int.min (total + 2) (Int.max 3 (vis_h / 2)) in
+                  let cursor_y = vis_rect.y + (code.file_cursor_line - skip) in
+                  let box_y =
+                    if cursor_y + 1 + box_h <= Rect.bottom vis_rect then cursor_y + 1
+                    else Int.max vis_rect.y (cursor_y - box_h)
+                  in
+                  let longest =
+                    List.fold_left
+                      (fun acc (pick : Infra_store.name_pick) ->
+                        Int.max acc (String.length pick.name))
+                      0 names
+                  in
+                  let box_w = Int.min vis_rect.w (Int.max 40 (longest + 6)) in
+                  let box_x =
+                    vis_rect.x + Int.min (gutter_w + 1) (Int.max 0 (vis_rect.w - box_w))
+                  in
+                  let inner =
+                    Card.draw ~cache grid
+                      ~rect:(Rect.make ~x:box_x ~y:box_y ~w:box_w ~h:box_h)
+                      ~theme
+                      (H.card_spec ~focused:true ~elevated:true
+                         ~hotkey:
+                           (Say.resolve lang
+                              (Say.make ~ko:"[d] 정의 · [h] 설명 · [r] 참조 · [Esc]"
+                                 ~en:"[d] Def · [h] Hover · [r] Refs · [Esc]"))
+                         (Say.resolve lang
+                            (Say.make
+                               ~ko:(Printf.sprintf "%d행의 이름" picker.line)
+                               ~en:(Printf.sprintf "Names on line %d" picker.line))))
+                  in
+                  let sel = H.clamp_index total picker.selected in
+                  let start_i, _ =
+                    Table.compute_viewport ~total_rows:total
+                      ~viewport_rows:(Int.max 1 inner.h) ~scroll:0 ~selected:(Some sel)
+                  in
+                  List.iteri
+                    (fun i (pick : Infra_store.name_pick) ->
+                      let y = inner.y + i in
+                      if y < Rect.bottom inner then begin
+                        let is_sel = Int.equal (start_i + i) sel in
+                        let row_rect = Rect.make ~x:inner.x ~y ~w:inner.w ~h:1 in
+                        let row_bg =
+                          if is_sel then H.selected_row_bg ~theme ~focused:true
+                          else theme.surface_2
+                        in
+                        if is_sel then
+                          H.paint_selected_row_bg ~grid ~clip:inner ~row_rect ~theme
+                            ~focused:true ();
+                        ignore
+                          (H.put_clipped ~grid ~clip:row_rect ~x:(inner.x + 1) ~y
+                             ~max_w:(Int.max 0 (inner.w - 1))
+                             ~style:
+                               (H.row_text_style ~theme ~selected:is_sel ~focused:true
+                                  ~bg:row_bg)
+                             pick.name)
+                      end)
+                    (Store_scroll.drop start_i names)
             end)
     | Infra_store.Code_search_results -> (
         match Observed.to_option code.search_result with

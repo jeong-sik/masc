@@ -97,6 +97,11 @@ type action =
   | Toggle_memory_scope
   | Copy_public_url
   | Probe_sandbox
+  | Ask_code_name
+      (** [q] on Infra -> Code: list the names on the file cursor's line, to ask
+          a Keeper's language server about one. *)
+  | Ask_code_question of [ `Definition | `Hover | `References ]
+      (** In that list: ask this about the selected name. *)
   | Refresh_browser_tabs
   | Open_memory_recovery
   | Open_personal_memory

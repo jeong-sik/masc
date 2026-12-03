@@ -5716,6 +5716,12 @@ and execute_action ~now (m : Model.t) action =
                       else if
                         Nav.equal_workspace m.nav.workspace Nav.Infra
                         && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code
+                        && Option.is_some m.infra.code.name_picker
+                      then
+                        ({ m with infra = Infra_store.close_name_picker m.infra }, [])
+                      else if
+                        Nav.equal_workspace m.nav.workspace Nav.Infra
+                        && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code
                         && not
                              (Infra_store.equal_code_right_mode
                                 m.infra.code.right_mode Infra_store.Code_file)
@@ -9829,6 +9835,51 @@ and execute_action ~now (m : Model.t) action =
               m
           , [ Cmd.Copy_clipboard url ] )
       | None -> (m, []))
+  | Keymap.Ask_code_name ->
+      if
+        not
+          (Option.is_none m.nav.overlay
+          && Option.is_none (Model.active_inspector m)
+          && Nav.equal_workspace m.nav.workspace Nav.Infra
+          && Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code)
+      then (m, [])
+      else if Option.is_some m.infra.code.name_picker then
+        ({ m with infra = Infra_store.close_name_picker m.infra }, [])
+      else
+        (* From the results or a git view, the list opens back over the file. *)
+        let infra =
+          if Infra_store.equal_code_right_mode m.infra.code.right_mode Infra_store.Code_file
+          then m.infra
+          else Infra_store.set_code_right_mode Infra_store.Code_file m.infra
+        in
+        (match Infra_store.open_name_picker infra with
+         | Ok infra -> ({ m with infra; nav = { m.nav with pane_index = 1 } }, [])
+         | Error refusal ->
+             let say =
+               match refusal with
+               | Infra_store.Picker_not_a_keeper_tree ->
+                   Say.make
+                     ~ko:"언어 서버는 Keeper 트리에서만 물을 수 있어요. [s] 로 Keeper 를 고르세요"
+                     ~en:"A language server answers only in a Keeper's tree; press [s] to pick a Keeper"
+               | Infra_store.Picker_no_open_file ->
+                   Say.make ~ko:"먼저 파일을 여세요" ~en:"Open a file first"
+               | Infra_store.Picker_no_name_on_line ->
+                   Say.make ~ko:"커서 줄에 이름이 없어요" ~en:"No name on the cursor's line"
+             in
+             (Model.with_toast ~now ~level:Model.Toast_info say m, []))
+  | Keymap.Ask_code_question asked -> (
+      let question =
+        match asked with
+        | `Definition -> Wire_infra.Lsp_definition
+        | `Hover -> Wire_infra.Lsp_hover
+        | `References -> Wire_infra.Lsp_references
+      in
+      match Infra_store.picked_lsp_request ~question m.infra with
+      | None -> ({ m with infra = Infra_store.close_name_picker m.infra }, [])
+      | Some request ->
+          let infra, attempt = Infra_store.ask_lsp request m.infra in
+          ( { m with infra }
+          , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_lsp_question attempt } ] ))
   | Keymap.Probe_sandbox -> (
       if Option.is_none m.nav.overlay && Option.is_some (selected_board_post_for_crud m)
       then toggle_board_pin ~now m

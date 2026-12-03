@@ -141,6 +141,91 @@ let test_enter_only_shows_a_place_outside_the_tree () =
     (Infra_store.equal_code_right_mode m.infra.code.right_mode
        Infra_store.Code_lsp_results)
 
+let char_key s : Keymap.Input.key_event =
+  { key = Keymap.Input.Char s; mods = { ctrl = false; alt = false; shift = false } }
+
+let lsp_questions cmds =
+  List.filter_map
+    (function
+      | Cmd.Http_get { req = Cmd.Get_lsp_question attempt; _ } -> Some attempt.request
+      | _ -> None)
+    (Cmd.flatten cmds)
+
+let picked (p : Infra_store.name_pick) = (p.name, p.occurrence)
+
+(* The server finds a name's start by substring, so the [ask] after [task] is
+   its second start; each name is listed once. *)
+let test_names_on_a_line () =
+  Alcotest.(check (list (pair string int))) "names and the start the server counts"
+    [ ("let", 1); ("task", 1); ("ask", 2); ("x", 1); ("x'", 1) ]
+    (List.map picked (Infra_store.names_on_line "let task = ask x + ask x'"));
+  Alcotest.(check (list (pair string int))) "a line with no name" []
+    (List.map picked (Infra_store.names_on_line "  (* 42 *) + -"))
+
+let file_model scope =
+  let m = Model.initial ~auth_session:Rbac.admin_session ~cols:120 ~rows:40 () in
+  let infra =
+    m.infra
+    |> Infra_store.set_tab Nav.Infra_code
+    |> Infra_store.set_code_scope scope
+    |> Infra_store.set_code_active_file (Some "lib/a.ml")
+    |> Infra_store.apply_workspace_file ~observed_at:t0 ~scope ~path:"lib/a.ml"
+         { path = "lib/a.ml"; content = "let run () =\n  let task = ask x in\n  task\n"; revision = "r1" }
+  in
+  { m with nav = { m.nav with workspace = Nav.Infra; pane_index = 1 }; infra }
+
+let step m k = Update.step ~now:t0 m (Msg.Key_event k)
+
+let test_q_then_d_asks_about_the_picked_name () =
+  let m = file_model (Wire_infra.Ws_keeper "alpha") in
+  let m, _ = step m (key Keymap.Input.Down) in
+  let m, _ = step m (char_key "q") in
+  Alcotest.(check (option (list (pair string int)))) "q lists the names on the cursor's line"
+    (Some [ ("let", 1); ("task", 1); ("ask", 2); ("x", 1); ("in", 1) ])
+    (Option.map (fun (p : Infra_store.name_picker) -> List.map picked p.names)
+       m.infra.code.name_picker);
+  let m, _ = step m (key Keymap.Input.Down) in
+  let m, _ = step m (key Keymap.Input.Down) in
+  Alcotest.(check int) "Up/Down pick a name, not a line" 1 m.infra.code.file_cursor_line;
+  let m, cmds = step m (char_key "d") in
+  Alcotest.(check (list string)) "d asks the definition of ask, its second start on line 2"
+    [ "alpha definition lib/a.ml 2 ask 2" ]
+    (List.map
+       (fun (r : Wire_infra.lsp_request) ->
+         Printf.sprintf "%s %s %s %d %s %d" r.keeper
+           (Wire_infra.lsp_question_to_string r.question) r.path r.line r.symbol r.occurrence)
+       (lsp_questions cmds));
+  Alcotest.(check bool) "the list closes and the results pane opens" true
+    (Option.is_none m.infra.code.name_picker
+    && Infra_store.equal_code_right_mode m.infra.code.right_mode Infra_store.Code_lsp_results)
+
+let test_q_outside_a_keeper_tree_lists_nothing () =
+  let m, cmds = step (file_model Wire_infra.Ws_project) (char_key "q") in
+  Alcotest.(check bool) "no list in the project tree" true
+    (Option.is_none m.infra.code.name_picker);
+  Alcotest.(check int) "and nothing is asked" 0 (List.length (lsp_questions cmds))
+
+let test_file_refresh_closes_a_picker_from_the_old_revision () =
+  let scope = Wire_infra.Ws_keeper "alpha" in
+  let m, _ = step (file_model scope) (char_key "q") in
+  Alcotest.(check bool) "a name picker opened" true (Option.is_some m.infra.code.name_picker);
+  let path = "lib/a.ml" in
+  let infra =
+    Infra_store.apply_workspace_file ~observed_at:t0 ~scope ~path
+      { path; content = "let replacement = 0"; revision = "r2" }
+      m.infra
+  in
+  Alcotest.(check bool) "the old names disappear" true (Option.is_none infra.code.name_picker);
+  let _, cmds = step { m with infra } (char_key "d") in
+  Alcotest.(check int) "the old name cannot dispatch a question" 0 (List.length (lsp_questions cmds))
+
+let test_esc_closes_the_list_and_r_keeps_its_meaning () =
+  let m, _ = step (file_model (Wire_infra.Ws_keeper "alpha")) (char_key "q") in
+  let m, _ = step m (key Keymap.Input.Escape) in
+  Alcotest.(check bool) "Esc closes the list" true (Option.is_none m.infra.code.name_picker);
+  let _, cmds = step m (char_key "r") in
+  Alcotest.(check int) "r with no list asks nothing" 0 (List.length (lsp_questions cmds))
+
 let () =
   Alcotest.run "code_lsp_results"
     [
@@ -158,5 +243,17 @@ let () =
             test_enter_opens_a_place_in_the_tree;
           Alcotest.test_case "enter only shows a place outside the tree" `Quick
             test_enter_only_shows_a_place_outside_the_tree;
+        ] );
+      ( "name picker",
+        [
+          Alcotest.test_case "names on a line" `Quick test_names_on_a_line;
+          Alcotest.test_case "q then d asks about the picked name" `Quick
+            test_q_then_d_asks_about_the_picked_name;
+          Alcotest.test_case "q outside a Keeper tree lists nothing" `Quick
+            test_q_outside_a_keeper_tree_lists_nothing;
+          Alcotest.test_case "file refresh invalidates the old name picker" `Quick
+            test_file_refresh_closes_a_picker_from_the_old_revision;
+          Alcotest.test_case "Esc closes the list and r keeps its meaning" `Quick
+            test_esc_closes_the_list_and_r_keeps_its_meaning;
         ] );
     ]

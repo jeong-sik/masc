@@ -626,6 +626,47 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
+  it('lets the viewer retry when a competing painter leaves the same revision missing', async () => {
+    vi.useFakeTimers()
+    const keeper = makeRosterKeeper()
+    const moment = Date.UTC(2026, 0, 2, 9, 0)
+    const revision = 'a'.repeat(64)
+    const metadata = { moment, revision, source_revision: 'b'.repeat(64), refresh_after_ms: 900000 }
+    const writes: string[] = []
+    const reads: (string | null)[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (!url.pathname.endsWith('/memory-scenes/chapel')) return Response.json({})
+      const pin = url.searchParams.get('moment')
+      if (init?.method === 'POST') {
+        expect(pin).toBe(String(moment))
+        writes.push(JSON.parse(String(init.body)).revision)
+        if (writes.length === 1) return Response.json({ error: 'generation_in_progress' }, { status: 409 })
+        return Response.json({ state: 'ready', ...metadata })
+      }
+      reads.push(pin)
+      return Response.json({ state: 'missing', ...metadata })
+    }))
+    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    try {
+      fireEvent.click(tab.getByRole('button', { name: '예배당' }))
+      await flush(3000)
+      const retry = tab.getByRole('button', { name: '다시 확인' })
+      expect(reads).toEqual([null, String(moment)])
+      expect(writes).toEqual([revision])
+      expect(tab.queryByRole('link', { name: '장면 저장' })).toBeNull()
+      fireEvent.click(retry)
+      await flush(0)
+      expect(writes).toEqual([revision, revision])
+      expect(tab.getByRole('img', { name: `${keeper.name} · 예배당` }).getAttribute('src'))
+        .toContain('/' + revision + '/image?moment=' + moment)
+    } finally {
+      tab.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it.each(['direct response', 'other client'])('presents a slow painting from %s before catching up to the next quarter', async answer => {
     vi.useFakeTimers()
     const quarter = Date.UTC(2026, 0, 2, 9, 15)

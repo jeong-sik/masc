@@ -13,6 +13,12 @@
 
 open Types
 
+type generation_state = Generating | Finished
+
+val generation_state : (string * Yojson.Safe.t) list -> (generation_state, string) result
+(** Read exactly one boolean [done] from an Ollama response object. A
+    synchronous result requires [Finished]; NDJSON accepts either phase. *)
+
 type ollama_tool_call_delta =
   { oll_tc_index : int
   ; oll_tc_id : string option

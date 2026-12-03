@@ -2,6 +2,21 @@
 
 open Types
 
+type generation_state = Generating | Finished
+
+let generation_state fields =
+  let rec read seen = function
+    | [] -> Option.to_result ~none:"malformed_ollama_response:missing_done" seen
+    | ("done", `Bool value) :: rest ->
+        (match seen with
+         | None -> read (Some (if value then Finished else Generating)) rest
+         | Some _ -> Error "malformed_ollama_response:duplicate_done")
+    | ("done", _) :: _ -> Error "malformed_ollama_response:done_not_boolean"
+    | _ :: rest -> read seen rest
+  in
+  read None fields
+;;
+
 type ollama_tool_call_delta =
   { oll_tc_index : int
   ; oll_tc_id : string option
@@ -172,12 +187,12 @@ let response_measurements json =
 
 let ollama_required_fields json =
   let open Yojson.Safe.Util in
-  match
-    json |> member "model" |> to_string_option, json |> member "done" |> to_bool_option
-  with
-  | Some model, Some is_done when not (Api_common.string_is_blank model) ->
-    Some (model, is_done)
-  | Some _, Some _ | None, _ | _, None -> None
+  match json with
+  | `Assoc fields ->
+      (match json |> member "model" |> to_string_option, generation_state fields with
+       | Some model, Ok phase when not (Api_common.string_is_blank model) -> Some (model, phase = Finished)
+       | (Some _ | None), (Ok _ | Error _) -> None)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
 type ollama_line_shape =

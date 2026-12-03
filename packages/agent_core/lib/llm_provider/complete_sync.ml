@@ -103,12 +103,15 @@ let parse_sync_response_observed
       Backend_anthropic.observe_input_transformations json;
       without_observation (Ok (Backend_anthropic.parse_response json))
     | Provider_http_codec.Ollama_chat ->
-      without_observation (match Backend_ollama.parse_ollama_response ~content_inline_reasoning body with
-       | Ok response -> Ok response
-       | Error message ->
-         Error
-           (Http_client.HttpError
-              { code = 400; body = Http_client.Received message; retry_after_header = None }))
+      without_observation
+        (match Backend_ollama.parse_ollama_response_result ~content_inline_reasoning body with
+         | Ok response -> Ok response
+         | Error (Backend_ollama.Provider_error { detail; error_type }) ->
+           Error
+             (Http_client.ProviderFailure
+                { kind = Http_client.Provider_reported_error { error_type }; message = detail })
+         | Error ((Unfinished_response | Malformed_response _) as error) ->
+           provider_parse_failure ~parser:"ollama" (Backend_ollama.response_error_message error))
     | Provider_http_codec.Openai_responses ->
       (match Backend_openai_responses.parse_response_result body with
        | Ok { response; lifecycle } -> Ok (response, Some lifecycle)
@@ -257,6 +260,22 @@ let parse_sync_response ?content_inline_reasoning ~http_codec ~provider_kind bod
   match parse_sync_response_observed ?content_inline_reasoning ~http_codec ~provider_kind body with
   | Ok (response, _) -> Ok response
   | Error (error, _) -> Error error
+;;
+
+let%test "sync: Ollama distinguishes an unfinished or malformed response from a provider error" =
+  let parse = parse_sync_response ~http_codec:Provider_http_codec.ollama_chat
+      ~provider_kind:Provider_config.Ollama in
+  let failure kind message = Error (Http_client.ProviderFailure { kind; message }) in
+  let malformed = failure (Http_client.Provider_parse_error { parser = Some "ollama" }) in
+  parse {|{"done":false,"done_reason":"stop","message":{"content":"partial"}}|}
+  = malformed (Backend_ollama.response_error_message Backend_ollama.Unfinished_response)
+  && parse {|{"done":"true","done_reason":"stop","message":{"content":"partial"}}|}
+     = malformed "malformed_ollama_response:done_not_boolean"
+  && parse {|{"error":"model unavailable"}|}
+     = failure (Http_client.Provider_reported_error { error_type = None }) "model unavailable"
+  && parse {|{"error":{"type":"busy","message":"try later"}}|}
+     = failure (Http_client.Provider_reported_error { error_type = Some "busy" })
+         {|{"type":"busy","message":"try later"}|}
 ;;
 
 let%test "sync: an error finish without a provider condition is provider-reported" =

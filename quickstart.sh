@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# quickstart.sh — seed a local workspace, start MASC, and prepare an MCP client
-# bearer on macOS or Linux.
+# quickstart.sh — seed a local workspace, start MASC, issue an MCP client
+# token, and open the dashboard signed in, on macOS or Linux.
 #
 # It seeds the runtime config (runtime.toml / prompts) BEFORE seeding a keeper
 # team, because the server only backfills a config root it did not create —
@@ -9,7 +9,7 @@
 # and config stays coherent with runtime.toml.
 #
 # Usage:
-#   ./quickstart.sh                       # build+run workspace server, open dashboard
+#   ./quickstart.sh                       # build+run workspace server, open dashboard signed in
 #   ./quickstart.sh --base-path DIR       # isolated runtime state dir (default: ~/masc-quickstart)
 #   ./quickstart.sh --team PRESET         # optional Keeper preset (for example: classic)
 #   ./quickstart.sh --port N              # HTTP port (default: 8935)
@@ -53,6 +53,7 @@ while [ $# -gt 0 ]; do
 done
 
 DASHBOARD_URL="http://127.0.0.1:${PORT}/dashboard"
+MASC_EXE="$SCRIPT_DIR/_build/default/bin/main_eio.exe"
 
 # ---- provider key ------------------------------------------------------------
 # There is no prompt and no file. A provider key is read from the environment
@@ -84,26 +85,23 @@ seed_catalogs() {
   fi
 }
 
+# The running server issues a personal access token to the local operator,
+# and the env client prints the exports an MCP client sources.
 write_mcp_client_env() {
   local env_file="$BASE_PATH/.masc/config/mcp-client.env"
   local tmp_file="$env_file.tmp.$$"
-  local login_log="$BASE_PATH/.masc/quickstart-login.log"
-  local exe="$SCRIPT_DIR/_build/default/bin/main_eio.exe"
+  local config_log="$BASE_PATH/.masc/quickstart-mcp-config.log"
 
-  [ -x "$exe" ] || die "built MASC binary not found at $exe"
+  [ -x "$MASC_EXE" ] || die "built MASC binary not found at $MASC_EXE"
   mkdir -p "$(dirname "$env_file")"
   if ! (umask 077; MASC_BASE_PATH="$BASE_PATH" \
-    "$exe" login \
+    "$MASC_EXE" mcp-config \
       --base-path "$BASE_PATH" \
-      --host 127.0.0.1 \
       --port "$PORT" \
-      --agent quickstart-mcp-client \
-      --role worker \
-      --client-env MASC_TOKEN \
-      --no-expiry \
-      --shell >"$tmp_file") 2>"$login_log"; then
+      --client env \
+      --client-env MASC_TOKEN >"$tmp_file") 2>"$config_log"; then
     rm -f "$tmp_file"
-    warn "could not mint the MCP client bearer; inspect $login_log"
+    warn "could not issue the MCP client token; inspect $config_log"
     return 1
   fi
   mv "$tmp_file" "$env_file"
@@ -141,11 +139,11 @@ wait_for_ready() {
   return 1
 }
 
+# `masc dashboard` opens the dashboard signed in as the local operator.
 open_browser() {
   [ "$OPEN_BROWSER" -eq 1 ] || return 0
-  if command -v open >/dev/null 2>&1; then open "$DASHBOARD_URL" >/dev/null 2>&1 || true
-  elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$DASHBOARD_URL" >/dev/null 2>&1 || true
-  fi
+  MASC_BASE_PATH="$BASE_PATH" "$MASC_EXE" dashboard --base-path "$BASE_PATH" --port "$PORT" \
+    || warn "could not open the dashboard signed in; run the Sign in command above"
 }
 
 print_success() {
@@ -158,6 +156,7 @@ print_success() {
 ${c_grn}MASC is up.${c_off}
 
   Dashboard:  ${c_cya}${DASHBOARD_URL}${c_off}
+  Sign in:    "${MASC_EXE}" dashboard --base-path "${BASE_PATH}" --port ${PORT}
   Health:     http://127.0.0.1:${PORT}/health
   MCP:        http://127.0.0.1:${PORT}/mcp
   Keepers:    ${team_summary}

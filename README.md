@@ -315,23 +315,49 @@ theme, voice control, streaming architecture, and troubleshooting step.
 
 ## MCP client setup
 
-Connect an existing agent to the same workspace. Generate the configuration
-for the client you use; give different clients different agent identities:
+Connect an existing agent to the same workspace. Issue a token and print the
+configuration for the client you use:
 
 ```bash
-masc mcp-config --agent codex-client --client codex
-masc mcp-config --agent claude-desktop-client --client claude-desktop
+masc mcp-config --client codex           # a block for ~/.codex/config.toml
+masc mcp-config --client claude-desktop  # an entry for claude_desktop_config.json
+masc mcp-config --client env             # shell exports, for any other client
 ```
 
-The command writes a bearer locally and prints configuration; it does not edit
-your client’s settings. Copy the printed configuration into that client. For
-Codex, also run the printed token export in the shell that launches it.
-Rerunning with the same `--agent` replaces that identity’s previous token.
+The command issues a personal access token (PAT) to you, the local operator.
+With the workspace's server running it asks that server, and only after the
+kernel names it as the owner of the workspace; with no server it issues the
+PAT in the workspace directly. It saves the PAT in
+`.masc/auth/local-operator.pat` (mode 0600) and prints it inside the
+configuration. It does not edit your client's settings. Copy the printed
+configuration into that client, and for Codex also run the printed export in
+the shell that starts it.
 
-Use `--base-path /path/to/your/workspace` if you need to select another workspace.
-Token creation does not need a running server, but the client connection does.
-The default endpoint is `http://127.0.0.1:8935/mcp`; use `--port` when your server
-uses another port. A URL without authentication gets `401`.
+The PAT does not expire unless you pass `--expiring` (24 hours) or
+`--expiry-hours N`. Each run issues another PAT and replaces the saved one; the
+earlier PAT keeps working until you revoke it in the dashboard under Account,
+Personal Access Tokens.
+
+For Claude Code, run `masc mcp-config --client env`, export the printed
+`MASC_TOKEN` in the shell that starts Claude Code, and add this to `.mcp.json`
+(Claude Code reads `${MASC_TOKEN}` from the environment, so the file holds no
+token):
+
+```json
+{
+  "mcpServers": {
+    "masc": {
+      "type": "http",
+      "url": "http://127.0.0.1:8935/mcp",
+      "headers": { "Authorization": "Bearer ${MASC_TOKEN}" }
+    }
+  }
+}
+```
+
+Use `--base-path /path/to/your/workspace` to select another workspace and
+`--port` when the server uses another port. The endpoint is
+`http://127.0.0.1:8935/mcp`; a request without a token gets `401`.
 An MCP client can join, claim Tasks, post to the Board and submit evidence.
 Use the tool inventory returned by your session as the authoritative list.
 

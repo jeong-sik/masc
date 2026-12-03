@@ -5,22 +5,46 @@ status: reference
 # MCP 클라이언트 연결
 
 MASC의 공개 MCP 경로는 `http://127.0.0.1:8935/mcp`입니다. 기본 로컬 실행도
-bearer 인증을 요구합니다. URL만 등록하면 `401 Unauthorized`가 정상 동작입니다.
+토큰 인증을 요구합니다. URL만 등록하면 `401 Unauthorized`가 정상 동작입니다.
+
+## 토큰 받기
+
+MCP 클라이언트는 로컬 운영자의 개인 액세스 토큰(PAT)으로 붙습니다.
+`masc mcp-config`가 PAT를 발급하고 클라이언트 설정을 출력합니다. 서버를 띄운
+작업 공간과 포트를 그대로 지정합니다.
+
+```bash
+masc mcp-config --base-path /path/to/project --port 8935 --client codex
+masc mcp-config --base-path /path/to/project --port 8935 --client claude-desktop
+masc mcp-config --base-path /path/to/project --port 8935 --client env
+```
+
+- 서버가 떠 있으면 커널이 작업 공간의 주인으로 확인한 그 서버에서 PAT를 받습니다.
+  서버가 없으면 작업 공간에서 바로 발급합니다.
+- PAT는 `<base-path>/.masc/auth/local-operator.pat`(권한 `0600`)에 저장되고 출력에도
+  나옵니다. 출력을 저장소나 이슈에 붙여 넣지 않습니다.
+- 범위는 모든 런타임, `direct` 채널, `read_state`·`invoke_model`·`use_tool`·
+  `manage_own_keeper`입니다. Admin 권한은 없습니다.
+- `--expiring`(24시간)이나 `--expiry-hours N`을 주지 않으면 만료되지 않습니다.
+  서버를 다시 시작해도 그대로 씁니다.
+- 실행할 때마다 새 PAT가 발급되고 저장된 파일을 바꿉니다. 이전 PAT는 대시보드의
+  Account → Personal Access Tokens 에서 폐기할 때까지 계속 씁니다.
 
 ## quickstart로 실행한 경우
 
-`quickstart.sh`는 `quickstart-mcp-client`라는 worker credential을 만들고 raw
-token을 작업 공간 밖에 출력하지 않습니다. MASC를 실행한 셸과 MCP 클라이언트를
-실행할 셸이 다르면 다음 env 파일을 먼저 읽습니다.
+`quickstart.sh`는 서버가 뜬 뒤 `masc mcp-config --client env`의 출력을 env 파일에
+씁니다. MASC를 실행한 셸과 MCP 클라이언트를 실행할 셸이 다르면 그 파일을 먼저
+읽습니다.
 
 ```bash
 BASE_PATH="${MASC_QUICKSTART_HOME:-$HOME/masc-quickstart}"
 source "$BASE_PATH/.masc/config/mcp-client.env"
 ```
 
-다른 `--base-path`를 사용했다면 그 경로 아래
-`.masc/config/mcp-client.env`를 읽습니다. 파일 권한은 `0600`이며 Git에 넣으면 안
-됩니다.
+다른 `--base-path`를 사용했다면 그 경로 아래 `.masc/config/mcp-client.env`를
+읽습니다. 파일 권한은 `0600`이며 Git에 넣으면 안 됩니다.
+
+## 클라이언트별 설정
 
 Codex처럼 bearer 환경 변수를 지원하는 클라이언트에는 다음 형태로 등록합니다.
 
@@ -31,59 +55,29 @@ bearer_token_env_var = "MASC_TOKEN"
 http_headers = { "Accept" = "application/json, text/event-stream" }
 ```
 
-다른 클라이언트에서는 해당 클라이언트의 secret 또는 environment-variable
-기능으로 `Authorization: Bearer <MASC_TOKEN>`을 전달합니다. raw token을 저장소의
-JSON이나 TOML에 직접 쓰지 않습니다.
+Claude Code는 프로젝트의 `.mcp.json`에 다음을 넣습니다. Claude Code가 header의
+`${MASC_TOKEN}`을 환경 변수에서 읽으니 파일에는 토큰이 들어가지 않습니다.
 
-## 설치한 바이너리나 수동 실행을 사용하는 경우
-
-서버를 시작할 base path와 port를 그대로 사용해 worker bearer를 만듭니다.
-
-```bash
-BASE_PATH=/path/to/project
-
-eval "$(masc login \
-  --base-path "$BASE_PATH" \
-  --host 127.0.0.1 \
-  --port 8935 \
-  --agent local-mcp-client \
-  --role worker \
-  --client-env MASC_TOKEN \
-  --no-expiry \
-  --shell)"
+```json
+{
+  "mcpServers": {
+    "masc": {
+      "type": "http",
+      "url": "http://127.0.0.1:8935/mcp",
+      "headers": { "Authorization": "Bearer ${MASC_TOKEN}" }
+    }
+  }
+}
 ```
 
-`login`은 credential과 private raw-token 파일을
-`<base-path>/.masc/auth`에 저장하고 현재 셸에 필요한 export 문장을 출력합니다.
-일반 MCP 도구에는 worker 역할을 사용합니다. Keeper lifecycle 같은 admin 전용
-작업이 필요할 때만 별도의 admin credential을 만듭니다.
+다른 클라이언트에서는 그 클라이언트의 secret이나 환경 변수 기능으로
+`Authorization: Bearer <MASC_TOKEN>`을 보냅니다. PAT를 저장소의 JSON이나 TOML에
+직접 쓰지 않습니다.
 
-## 서버 재시작과 클라이언트 자격증명
+`MASC_INTERNAL_MCP_TOKEN`은 서버 내부 Keeper용이며 외부 설정에 복사하지 않습니다.
 
-외부 MCP 클라이언트는 `login`이나 `mcp-config`로 만든 전용 credential을
-사용합니다. `MASC_INTERNAL_MCP_TOKEN`은 서버 내부 Keeper용이며 외부 설정에
-복사하지 않습니다. 내부 토큰이 새 프로세스에서 바뀌어도 외부 클라이언트의
-전용 credential은 별도로 저장되어 있습니다.
-
-설정 블록까지 출력하려면 같은 작업 공간과 포트를 지정합니다.
-
-```bash
-masc mcp-config --base-path /path/to/project --port 8935 \
-  --agent codex-client --client codex
-masc mcp-config --base-path /path/to/project --port 8935 \
-  --agent claude-desktop-client --client claude-desktop
-```
-
-출력에는 비밀 bearer가 포함됩니다. 클라이언트의 개인 설정에 적용하고,
-저장소나 이슈에 붙여 넣지 않습니다. 서로 다른 클라이언트에는 서로 다른
-`--agent`를 사용합니다. 같은 agent로 명령을 다시 실행하면 그 credential을
-교체하므로 이전 설정도 갱신해야 합니다. 서버 재시작마다 다시 발급할 필요는
-없습니다. `mcp-config`는 기본으로 만료 없는 Worker credential을 발급하며,
-세션용 만료 정책은 `--expiring`으로 선택합니다. 명시적 회수나 재발급은
-서버 재시작과 별개입니다.
-
-bearer의 수명과 MCP 세션의 수명도 별개입니다. 연결이 끊겼거나 서버가 이전
-세션을 받지 않으면 클라이언트는 같은 bearer로 새 `initialize`를 보내고,
+PAT의 수명과 MCP 세션의 수명도 별개입니다. 연결이 끊겼거나 서버가 이전
+세션을 받지 않으면 클라이언트는 같은 PAT로 새 `initialize`를 보내고,
 반환된 `Mcp-Session-Id`를 후속 요청에 사용합니다. 서버가 시작 중에 반환한
 `503`을 토큰 만료로 해석하지 않습니다. 준비 상태는 `/health/ready`, 실제
 작업 공간은 `/health?full=1`의 `paths`로 확인합니다.

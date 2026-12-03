@@ -162,7 +162,10 @@ let handle_event t ~request_id (event : Operation_runner.event) =
   | Interrupted why -> ({ t with notice = Some (Interrupted why) }, [])
 
 let clear_read_failure t =
-  match t.notice with Some (Read_failed _) -> { t with notice = None } | _ -> t
+  match t.notice with
+  | Some (Read_failed _) -> { t with notice = None }
+  | None | Some (Not_saved _ | Store_failed _ | Record_unreadable _ | Token_refused
+                | Interrupted _ | Ended _ | Run_stopped _) -> t
 
 let with_latest t = function
   | Ok (page : Keeper_chat_wire_t.keeper_chat_history_page) ->
@@ -170,7 +173,7 @@ let with_latest t = function
   | Error failure -> { t with notice = Some (Read_failed failure) }
 
 let handle t = function
-  | History { read; page = Error Token_refused } ->
+  | History { read; page } when page = Error Masc_desktop_net.Server_reads.Token_refused ->
     let current = match read with
       | Latest -> true
       | After_end -> t.activity = Reloading_after_end

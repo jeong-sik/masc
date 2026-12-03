@@ -420,7 +420,8 @@ let history_refused_signs_in_again () =
       List.exists (function
         | Worker.Chat { request = Read_history retried; connection; _ } ->
           retried = read && Http_exchange.same connection.server second.server
-        | _ -> false) commands
+        | Chat { request = Send _ | Run _; _ }
+        | Load_settings | Connect _ | Identify _ | Load_records _ | Read_roster _ | Quit -> false) commands
     in
     Alcotest.(check bool) "same read, renewed cookie" true paired;
     let page =
@@ -429,7 +430,7 @@ let history_refused_signs_in_again () =
     in
     let t, _ = A.answer t (reply ~connection:second "imp" (History { read; page = Ok page })) in
     Alcotest.(check bool) "recovered history clears its notice" true
-      (match A.chat t "imp" with Some { notice = None; activity = Idle; _ } -> true | _ -> false)
+      (Option.exists (fun (chat : Chat_screen.t) -> chat.notice = None && chat.activity = Idle) (A.chat t "imp"))
   in
   let initial, _ = A.start () in
   let connected = signed_in initial "c-1" in

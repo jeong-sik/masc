@@ -85,6 +85,8 @@
 - Releasing a Keeper source-memory observer leaves later registrations active and prevents a retired callback from being restored. (#56849)
 - Keep inference spend attached to its observed Task across Keeper restarts and recover interrupted readings across manual cost entries. (#56855)
 - Keep unavailable Task durations distinct from measured zero milliseconds in approval and cancellation telemetry. (#56857)
+- A late Board post or goal proposal response leaves newer drafts and submissions intact. A failed submission keeps its original attachments for retry. (#56863)
+- Closing a Board draft retires its file and clipboard uploads. Late or duplicate completions leave subsequent drafts and their pending uploads intact. (#56864)
 
 ### Internal
 
@@ -231,6 +233,9 @@
 - The TUI account overlay (`@`) lists the operator accounts for an admin under their own provider accounts, with each account's providers, credential location and state, and usage windows. `Enter` opens an account's detail with its runtimes, the Keepers assigned to them directly or through a lane, the login email and plan from the setup inventory, and the time left to each window's reset; `Esc` returns to the list (#56813).
 - `[exec.ssh.endpoints.<name>]` takes an optional `note`: the operator's words for whoever picks an endpoint, such as its OS, CPU architecture or installed tools. It is shown as written and nothing branches on it. Editing a note restarts no probe record, session limit or approval for the endpoint (#56824).
 - `keeper_lane_status` answers a `remote_ssh` Keeper with `endpoints`: its own endpoint and every registered endpoint one of its calls may name, each with `name`, `home`, `note` and what this process has observed there for that Keeper. A name a call would be refused on is not listed. When the list cannot be read, `endpoints` is null and `endpoints_unavailable` says why (#56824).
+- Render private Candle postcard editions from a current Keeper memory with its authorized image provider, and preserve the chosen image across redraws. (#56798)
+- Retrying the same postcard version reopens a saved edition. If an interrupted image request may already have reached the provider, retrying that version reports an unknown outcome without submitting it again. (#56798)
+- Choose a memory, draw and compare postcards in the dashboard. Open a selected personal memory’s gallery from the TUI with `o`. (#56799)
 
 ### Removed
 
@@ -260,6 +265,7 @@
 - Add an RFC that makes a Keeper turn's checkpoint cost follow what the turn touches instead of the whole lifetime history, and remove the lineage-cache subsection from RFC-main-domain-scheduler-latency. (#56734)
 - Explain SSH workspace checks and GitHub admission errors in the English and
   Korean Keeper manuals and the SSH endpoint runbook (#56822).
+- Name the instance in the first Lane Add-on guide's slice queries: rows live under `<instance_id>/<lane>`, so a bare lane name returns no rows. (#56866)
 
 ### Fresh state required
 

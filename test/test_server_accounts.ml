@@ -1324,6 +1324,10 @@ let test_serves_its_table_alone () =
          Keeper of it; this case supplies one and records what it was given. *)
       let person_keeper_routes_on = ref [] in
       let engine, engine_is_ready = Eio.Promise.create () in
+      (* The listening banner is printed from this callback; it is called
+         once, on the port that bound, before the server reports ready. *)
+      let listening_on = ref [] in
+      let ready_before_listening = ref false in
       Eio.Fiber.fork ~sw (fun () ->
         match
           Server_accounts.run
@@ -1333,6 +1337,9 @@ let test_serves_its_table_alone () =
             ~port
             ~lease
             ~on_ready:(Eio.Promise.resolve set_ready)
+            ~on_listening:(fun ~config ~https ->
+              if Eio.Promise.is_resolved ready then ready_before_listening := true;
+              listening_on := (config.Http_server_eio.port, Option.is_some https) :: !listening_on)
             ~person_keeper_routes:(fun ~base_path router ->
               person_keeper_routes_on := base_path :: !person_keeper_routes_on;
               router)
@@ -1345,6 +1352,14 @@ let test_serves_its_table_alone () =
         | Ok () -> ()
         | Error refusal -> Alcotest.fail (Server_accounts.refusal_to_string refusal));
       Eio.Promise.await ready;
+      Alcotest.(check (list (pair int bool)))
+        "the listening callback names the bound port once, with HTTPS off"
+        [ port, false ]
+        !listening_on;
+      Alcotest.(check bool)
+        "the listening callback runs before the server reports ready"
+        false
+        !ready_before_listening;
       (match !engine_started_on with
        | [ Runtime_account_access.Multi_account { zone = _; base_path; now = _ } ] ->
          Alcotest.(check string)

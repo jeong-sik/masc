@@ -2139,8 +2139,30 @@ let run ~sw ~runtime_sw ~env ~address ~port ~judged ?input_base_path ?on_ready
     | Ok policy -> Some (Server_request_authority.projection_context policy)
     | Error _ -> None
   in
+  (* The listening banner names the listeners the account server bound, on
+     the base path of the installation. Release smoke and operator log
+     readers wait for its first line. *)
+  let print_listening_banner ~config ~https =
+    let resolved_base =
+      Env_config_core.normalize_masc_base_path_input
+        (Authz_boot_mode_read.multi_account_base_path multi_account)
+    in
+    let masc_dir = Common.masc_dir_from_base_path ~base_path:resolved_base in
+    let path_diagnostics =
+      Server_base_path_diagnostics.detect
+        ?input_base_path
+        ?env_masc_base_path:((Host_config.from_env ()).base_path_raw)
+        ~effective_base_path:resolved_base
+        ~effective_masc_root:masc_dir
+        ()
+    in
+    Server_bootstrap_http.print_startup_banner ~config ~https ~resolved_base
+      ~base_path:(Option.value input_base_path ~default:resolved_base)
+      ~masc_dir ~path_diagnostics
+  in
   match
     Server_accounts.run ~sw ~env ~address ~port ~lease:judged.lease ?on_ready
+      ~on_listening:print_listening_banner
       ~dashboard_state:(fun () -> Atomic.get engine_state)
       ~start_engine:(fun access ->
         let state_promise =

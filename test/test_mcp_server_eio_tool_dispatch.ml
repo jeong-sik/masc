@@ -22,12 +22,8 @@ let cleanup_dir dir =
   in
   try rm dir with _ -> ()
 
-let create_admin_token ?(agent_name = "stable-admin") base_path =
-  match
-    Auth.create_token base_path ~agent_name ~role:Masc_domain.Admin
-  with
-  | Ok (token, _cred) -> token
-  | Error e -> Alcotest.fail (Masc_domain.masc_error_to_string e)
+let admin_principal ?(agent_name = "stable-admin") () =
+  Masc_test_deps.gate_principal ~role:Masc_domain.Admin agent_name
 
 let extract_json_from_text text =
   try
@@ -45,13 +41,12 @@ let test_execute_tool_help_tool () =
   Eio.Switch.run @@ fun sw ->
   let base_path = temp_dir () in
   let state = Mcp_eio.For_testing.create_state ~base_path () in
-  let raw_token = create_admin_token base_path in
   let result =
     Mcp_eio.execute_tool_eio
       ~sw
       ~clock
       ~workspace_scope:(Mcp_server.workspace_scope state)
-      ~bearer:(Masc_test_deps.door_bearer ~base_path (Some raw_token))
+      ~bearer:(admin_principal ())
       state
       ~name:"masc_tool_help"
       ~arguments:(`Assoc [ ("tool_name", `String "masc_status") ])
@@ -96,14 +91,13 @@ let test_execute_tool_tag_dispatch_respects_pre_hooks () =
                  })
           else Tool_dispatch.Pass);
       let state = Mcp_eio.For_testing.create_state ~base_path () in
-      let raw_token = create_admin_token base_path in
       let _workspace_path = Masc.Workspace.masc_dir (Mcp_server.workspace_config state) in
       let hook_result =
         Mcp_eio.execute_tool_eio
           ~sw
           ~clock
           ~workspace_scope:(Mcp_server.workspace_scope state)
-          ~bearer:(Masc_test_deps.door_bearer ~base_path (Some raw_token))
+          ~bearer:(admin_principal ())
           state
           ~name:"masc_tool_help"
           ~arguments:(`Assoc [ ("tool_name", `String "masc_status") ])
@@ -129,7 +123,6 @@ let test_tool_call_heartbeats () =
       let config = Mcp_server.workspace_config state in
       let agent_name = "heartbeat-test-agent" in
       ignore (Masc.Workspace.init config ~agent_name:(Some agent_name));
-      let raw_token = create_admin_token ~agent_name base_path in
       let agent_file =
         Filename.concat
           (Masc.Workspace.agents_dir config)
@@ -153,7 +146,7 @@ let test_tool_call_heartbeats () =
            ~sw
            ~clock
            ~workspace_scope:(Mcp_server.workspace_scope state)
-           ~bearer:(Masc_test_deps.door_bearer ~base_path (Some raw_token))
+           ~bearer:(admin_principal ~agent_name ())
            state
            ~name:tool_name
            ~arguments:(`Assoc [ "tool_name", `String "masc_status" ]));
@@ -168,7 +161,7 @@ let test_tool_call_heartbeats () =
 
 (* Direct callers do not pass the protocol-level tools/call gate. A profile
    refusal must still precede every actual dispatch hook, even with valid admin
-   credentials and caller-controlled internal-runtime flags. *)
+   credentials. *)
 let test_direct_executor_enforces_profile_before_hooks () =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
@@ -181,15 +174,12 @@ let test_direct_executor_enforces_profile_before_hooks () =
     (fun () ->
       Tool_dispatch.clear_hooks ();
       let state = Mcp_eio.For_testing.create_state ~base_path () in
-      let raw_token = create_admin_token base_path in
       let name = "masc_tool_help" in
-      let call profile internal_keeper_runtime name =
+      let call profile name =
         Masc.Mcp_server_eio_execute.execute_tool_eio ~sw ~clock:env#clock
           ~workspace_scope:(Mcp_server.workspace_scope state)
           ~profile
-          ~bearer:
-            (Masc.Mcp_server_eio_caller_identity.unread (Some raw_token)
-               ~internal_keeper_runtime)
+          ~bearer:(admin_principal ())
           state ~name
           ~arguments:(`Assoc ["tool_name", `String "masc_status"]) in
       Tool_dispatch.register_pre_hook (fun ~schema:_ ~name:_ ~args:_ ->
@@ -197,21 +187,18 @@ let test_direct_executor_enforces_profile_before_hooks () =
       List.iter (fun (profile, name) ->
         Alcotest.(check bool) "fixture tool excluded by actual restricted profile" false
           (Masc.Mcp_server_eio_tool_profile.tool_allowed_in_profile state profile name);
-        List.iter (fun internal ->
-          let result = call profile internal name in
-          (match result with
-           | Tool_result.Failed failure ->
-             Alcotest.(check bool) "profile refusal is typed policy rejection" true
-               (failure.class_ = Tool_result.Policy_rejection);
-             Alcotest.(check bool) "no effect was attempted" true
-               (failure.effect_disposition = Tool_result.Proven_pre_effect)
-           | Tool_result.Completed _ | Tool_result.Deferred _ ->
-             Alcotest.fail "direct executor bypassed profile");
-          Alcotest.(check int) "refused call never enters actual dispatch hook" 0 !entered)
-          [false; true])
+        (match call profile name with
+         | Tool_result.Failed failure ->
+           Alcotest.(check bool) "profile refusal is typed policy rejection" true
+             (failure.class_ = Tool_result.Policy_rejection);
+           Alcotest.(check bool) "no effect was attempted" true
+             (failure.effect_disposition = Tool_result.Proven_pre_effect)
+         | Tool_result.Completed _ | Tool_result.Deferred _ ->
+           Alcotest.fail "direct executor bypassed profile");
+        Alcotest.(check int) "refused call never enters actual dispatch hook" 0 !entered)
         [Masc.Mcp_server_eio_tool_profile.Operator_remote, name;
          Seat, name; Full, "masc_unregistered_profile_fixture"];
-      let allowed = call Masc.Mcp_server_eio_tool_profile.Full false name in
+      let allowed = call Masc.Mcp_server_eio_tool_profile.Full name in
       Alcotest.(check bool) "allowed Full call still executes actual tool" true
         (Tool_result.is_success allowed);
       Alcotest.(check int) "only admitted call reaches actual dispatch hook" 1 !entered)

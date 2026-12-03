@@ -83,7 +83,7 @@ let post_handler ~workspace (runtime : Server_mcp_transport_http.runtime) =
     ; get_runtime_result = (fun () -> Ok runtime)
     ; get_base_path = (fun () -> workspace)
     ; get_server_state = (fun () -> None)
-    ; principal = Masc_test_deps.auth_off_principal
+    ; principal = Masc_test_deps.operator_principal
     }
   in
   fun (gluten_reqd : Httpun.Reqd.t Gluten.Reqd.t) ->
@@ -99,7 +99,7 @@ let runtime_on ~sw ~workspace env ~handle : Server_mcp_transport_http.runtime =
   ; clock = Eio.Stdenv.clock env
   ; handle_request =
       (fun ?profile:_ ?mcp_session_id:_ ?otel_mcp_protocol_version:_
-           ?otel_transport_context:_ ~principal:_ ?auth_token:_ ?internal_keeper_runtime:_ _ -> handle ())
+           ?otel_transport_context:_ ~principal:_ ?auth_token:_ _ -> handle ())
   ; clear_resource_subscriptions_for_session = (fun _ -> ())
   }
 ;;

@@ -1,6 +1,4 @@
-open Keeper_types
 open Keeper_meta_contract
-open Keeper_types_profile
 open Keeper_runtime_trust_timeline
 
 module Trust_core = Keeper_runtime_trust_snapshot_core
@@ -191,42 +189,64 @@ let terminal_reason_timeline_event ~latest_decision ~latest_receipt =
            ())
   | _ -> None
 
-type pending_approval_projection =
-  {
-    entries : Yojson.Safe.t list option;
-    count : int option;
-    state : Yojson.Safe.t;
-    error : Keeper_approval_queue_result.storage_error option;
+(* Detailed snapshots carry the ordered rows for their timeline. The fleet
+   summary carries unit and retains only the fields used by [pending_first]. *)
+type 'entries pending_approval_projection =
+  { entries : 'entries
+  ; first : Yojson.Safe.t option
+  ; count : int option
+  ; state : Yojson.Safe.t
+  ; error : Keeper_approval_queue_result.storage_error option
   }
 
-let pending_approval_projection_with_reader
-    ~(read_pending :
-       base_path:string ->
-       (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result)
-    ~base_path ~keeper_name =
-  match
-    Keeper_runtime_trust_timeline.pending_approval_json_with_reader
-      ~read_pending ~base_path ~keeper_name
-  with
-  | Ok entries ->
-      {
-        entries = Some entries;
-        count = Some (List.length entries);
-        state = Keeper_approval_queue_result.approval_queue_ready_state_json;
-        error = None;
-      }
+let pending_projection ~entries = function
+  | Ok (count, first) ->
+    { entries; first; count = Some count
+    ; state = Keeper_approval_queue_result.approval_queue_ready_state_json; error = None }
   | Error error ->
-      {
-        entries = None;
-        count = None;
-        state =
-          Keeper_approval_queue_result.approval_queue_unavailable_state_json error;
-        error = Some error;
-      }
+    { entries; first = None; count = None
+    ; state = Keeper_approval_queue_result.approval_queue_unavailable_state_json error
+    ; error = Some error }
+;;
+
+let pending_approval_projection_with_reader ~read_pending ~base_path ~keeper_name =
+  let rows = Keeper_runtime_trust_timeline.pending_approval_json_with_reader
+      ~read_pending ~base_path ~keeper_name in
+  pending_projection ~entries:(Result.to_option rows)
+    (Result.map (fun rows -> List.length rows, List.nth_opt rows 0) rows)
+;;
+
+let fleet_pending_reader ~base_path =
+  let module Names = Set_util.StringMap in
+  let capture () =
+    Keeper_approval_queue.list_pending_entries_for_workspace ~base_path
+    |> Result.map (fun entries ->
+      (* The queue returns sequence then id order. Keeping the first entry
+         when requested_at ties matches the detail view's stable sort. *)
+      let add by_keeper (entry : Keeper_approval_queue_rules_types.pending_approval) =
+        Names.update entry.keeper_name (function
+          | None -> Some (1, entry)
+          | Some (count, first) ->
+            let first = if Float.compare entry.requested_at first.requested_at > 0
+              then entry else first in
+            Some (count + 1, first)) by_keeper
+      in
+      List.fold_left add Names.empty entries
+      |> Names.map (fun (count, (first : Keeper_approval_queue_rules_types.pending_approval)) ->
+        let row = `Assoc ["id", `String first.id; "tool_name", `String first.tool_name;
+                          "task_id", Json_util.string_opt_to_json first.task_id] in
+        pending_projection ~entries:() (Ok (count, Some row))))
+  in
+  let captured = Eio.Lazy.from_fun ~cancel:`Restart capture in
+  let empty = pending_projection ~entries:() (Ok (0, None)) in
+  fun ~keeper_name -> match Eio.Lazy.force captured with
+    | Ok by_keeper -> Option.value ~default:empty (Names.find_opt keeper_name by_keeper)
+    | Error error -> pending_projection ~entries:() (Error error)
+;;
 
 let approval_queue_attention_of_projection
       ~base_path
-      (projection : pending_approval_projection)
+      (projection : _ pending_approval_projection)
   =
   match projection.count, projection.error with
   | Some count, None -> Keeper_status_bridge.Approval_queue_ready count
@@ -244,7 +264,7 @@ let receipt_operator_disposition =
   Keeper_execution_receipt.receipt_operator_disposition
 
 let approval_queue_state_of_projection
-    (projection : pending_approval_projection) =
+    (projection : _ pending_approval_projection) =
   match projection.count, projection.error with
   | Some count, None -> Trust_core.Approval_queue_available count
   | _, Some _ | None, None -> Trust_core.Approval_queue_unavailable
@@ -423,9 +443,8 @@ let selected_model_of_latest_decision_or_receipt latest_decision latest_receipt
           receipt |> json_member "runtime"
           |> json_string_opt_member "selected_model")
 
-let pending_first_json pending_approvals =
-  match pending_approvals with
-  | first :: _ ->
+let pending_first_json = function
+  | Some first ->
       let tool_name = json_string_opt_member "tool_name" first in
       let approval_id = json_string_opt_member "id" first in
       let task_id = json_string_opt_member "task_id" first in
@@ -437,7 +456,7 @@ let pending_first_json pending_approvals =
           ("task_id", Json_util.string_opt_to_json task_id);
           ("blocker_class", Json_util.string_opt_to_json blocker_class);
         ]
-  | [] -> `Null
+  | None -> `Null
 
 let approval_state_json ~pending_approval_projection
     ~latest_approval_audit =
@@ -483,10 +502,7 @@ let approval_state_json ~pending_approval_projection
         match latest_rule_match with
         | Some json -> json |> json_string_opt_member "rule_id" |> Json_util.string_opt_to_json
         | None -> `Null );
-      ( "pending_first",
-        match pending_approval_projection.entries with
-        | Some entries -> pending_first_json entries
-        | None -> `Null );
+      ("pending_first", pending_first_json pending_approval_projection.first);
     ]
 
 let approval_queue_unavailable_timeline_event ~observed_at_unix
@@ -674,19 +690,19 @@ let approval_audit_rows_or_fail = function
        ^ Keeper_approval.Audit.read_error_to_string error)
 ;;
 
-type raw_observations =
+type 'entries raw_observations =
   { latest_decision : Yojson.Safe.t option
   ; latest_tool_call : Yojson.Safe.t option
   ; latest_receipt : Yojson.Safe.t option
   ; latest_approval_audit : Yojson.Safe.t option
-  ; pending_approval_projection : pending_approval_projection
+  ; pending_approval_projection : 'entries pending_approval_projection
   ; runtime_blocker : Keeper_status_bridge.runtime_blocker_observation option
   ; attention : Keeper_attention_reason.t option
   ; observed_at_unix : float
   }
 
 type raw_snapshot =
-  { observations : raw_observations
+  { observations : Yojson.Safe.t list option raw_observations
   ; registry_entry : Keeper_registry.registry_entry option
   ; runtime_contract : Yojson.Safe.t
   ; recent_tool_call_rows :
@@ -695,11 +711,8 @@ type raw_snapshot =
   ; recent_transition_rows : Yojson.Safe.t list
   }
 
-let collect_raw_observations_with_pending_reader
-    ~(read_pending :
-       base_path:string ->
-       (Yojson.Safe.t list, Keeper_approval_queue_result.storage_error) result)
-    ~read_approval_audit ~(config : Workspace.config) ~(meta : keeper_meta) =
+let collect_raw_observations ~read_pending ~read_approval_audit
+    ~(config : Workspace.config) ~(meta : keeper_meta) =
   let latest_decision = latest_decision_json ~config ~keeper_name:meta.name in
   let latest_tool_call = latest_tool_call_json ~keeper_name:meta.name in
   let latest_receipt = latest_receipt_json ~config ~keeper_name:meta.name in
@@ -712,10 +725,7 @@ let collect_raw_observations_with_pending_reader
     | json :: _ -> Some json
     | [] -> None
   in
-  let pending_approval_projection =
-    pending_approval_projection_with_reader ~read_pending
-      ~base_path:config.base_path ~keeper_name:meta.name
-  in
+  let pending_approval_projection = read_pending ~keeper_name:meta.name in
   let runtime_blocker = Keeper_status_bridge.runtime_blocker_observation_opt config meta in
   let attention =
     Keeper_status_bridge.attention_of_surface
@@ -739,15 +749,7 @@ let collect_raw_observations_with_pending_reader
   , recent_approval_audit_rows )
 ;;
 
-let collect_summary_raw ~read_approval_audit ~(config : Workspace.config) ~(meta : keeper_meta) =
-  collect_raw_observations_with_pending_reader
-    ~read_pending:
-      Keeper_approval_queue.list_pending_dashboard_json_for_workspace
-    ~read_approval_audit ~config ~meta
-  |> fst
-;;
-
-let summary_json_of_raw ~(meta : keeper_meta) (raw : raw_observations) =
+let summary_json_of_raw ~(meta : keeper_meta) (raw : _ raw_observations) =
   let latest_receipt_for_runtime_state =
     current_receipt_for_runtime_state
       ~runtime_blocker:(blocker_surface raw.runtime_blocker) raw.latest_receipt
@@ -825,9 +827,9 @@ let effective_meta_for_trust
      | Error _ -> meta)
 ;;
 
-let summary_observation_inner ~read_approval_audit ~profile_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) =
+let summary_observation_inner ~read_pending ~read_approval_audit ~profile_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) =
   let meta = effective_meta_for_trust ~profile_snapshot ~config meta in
-  let raw = collect_summary_raw ~read_approval_audit ~config ~meta in
+  let raw, _ = collect_raw_observations ~read_pending ~read_approval_audit ~config ~meta in
   let completeness = match raw.pending_approval_projection.error with
     | None -> Dashboard_projection_read.Complete
     | Some error -> Partial (Keeper_approval_queue_result.storage_error_to_string error) in
@@ -839,21 +841,37 @@ let read_approval_audit (config : Workspace.config) ~n keeper_name =
   Keeper_approval.Audit.read_recent ~base_path:config.base_path ~keeper_name ~n ()
 ;;
 
-let summary_observation ~config ~meta =
-  summary_observation_inner ~read_approval_audit:(read_approval_audit config ~n:1)
-    ~profile_snapshot:None ~config ~meta
+let read_summary ~profile_snapshot ~(config : Workspace.config) ~meta =
+  let read_pending = pending_approval_projection_with_reader ~base_path:config.base_path
+      ~read_pending:Keeper_approval_queue.list_pending_dashboard_json_for_workspace in
+  summary_observation_inner ~read_pending ~read_approval_audit:(read_approval_audit config ~n:1)
+    ~profile_snapshot ~config ~meta
 ;;
+
+let summary_observation ~config ~meta = read_summary ~profile_snapshot:None ~config ~meta
 
 let summary_observation_with_profile_snapshot ~profile_snapshot ~config ~meta =
-  summary_observation_inner ~read_approval_audit:(read_approval_audit config ~n:1)
-    ~profile_snapshot:(Some profile_snapshot) ~config ~meta
+  read_summary ~profile_snapshot:(Some profile_snapshot) ~config ~meta
 ;;
 
-let fleet_summary_reader ~profile_snapshot ~(config : Workspace.config) =
-  let audit = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-    Keeper_approval.Audit.latest_rows_by_keeper ~base_path:config.base_path) in
-  summary_observation_inner ~read_approval_audit:(fun name -> (Eio.Lazy.force audit) name)
-    ~profile_snapshot:(Some profile_snapshot) ~config
+let fleet_readers ~read_policy ~profile_snapshot ~(config : Workspace.config) =
+  let read_pending = fleet_pending_reader ~base_path:config.base_path in
+  let read_audit = match read_policy with
+    | Dashboard_projection_read.Current ->
+      let audit = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
+        Keeper_approval.Audit.latest_rows_by_keeper ~base_path:config.base_path) in
+      (fun name -> (Eio.Lazy.force audit) name)
+    | Reuse -> read_approval_audit config ~n:1
+  in
+  let attention ~keeper_name =
+    approval_queue_attention_of_projection ~base_path:config.base_path (read_pending ~keeper_name)
+  in
+  summary_observation_inner ~read_pending ~read_approval_audit:read_audit
+    ~profile_snapshot:(Some profile_snapshot) ~config, attention
+;;
+
+let fleet_summary_reader ~profile_snapshot ~config =
+  fst (fleet_readers ~read_policy:Current ~profile_snapshot ~config)
 ;;
 
 let summary_json ~config ~meta = (summary_observation ~config ~meta).json
@@ -965,7 +983,8 @@ let collect_raw_snapshot_with_pending_reader
     | _ -> []
   in
   let observations, recent_approval_audit_rows =
-    collect_raw_observations_with_pending_reader ~read_pending
+    collect_raw_observations
+      ~read_pending:(pending_approval_projection_with_reader ~read_pending ~base_path:config.base_path)
       ~read_approval_audit:(read_approval_audit config ~n:8) ~config ~meta
   in
   { observations

@@ -1286,6 +1286,96 @@ let test_pending_approval_overrides_previous_success_until_resolved () =
       (resolved |> member "disposition" |> to_string))
 ;;
 
+let test_fleet_pending_uses_one_workspace_observation () =
+  let module Queue = Masc.Keeper_approval_queue in
+  let module Entry = Keeper_approval_queue_rules_types in
+  let module Names = Set_util.StringMap in
+  let module Read = Dashboard_projection_read in
+  let module Status = Masc.Keeper_status_bridge in
+  let meta = make_meta "pending-fleet" in
+  let install base_path rows =
+    let pending_map = List.fold_left (fun entries (id, sequence, requested_at) ->
+      let input = `Assoc ["argument", `String id] in
+      let entry : Entry.pending_approval =
+        { id; keeper_name = meta.name; tool_name = "tool-" ^ id; input
+        ; input_hash = Keeper_approval_request_fingerprint.request_fingerprint input
+        ; sequence; requested_at; task_id = Some ("task-" ^ id); turn_id = None; goal_id = None
+        ; origin = Keeper_approval_origin.unavailable; request_context = None; observation = None
+        ; continuation_channel = Keeper_continuation_channel.unrouted id; audit_base_path = base_path
+        ; summary_status = Summary_not_requested; exact_attempt = Exact_unbound
+        ; summary_attempt_disposition = Summary_attempt_ready }
+      in Names.add id entry entries) Names.empty rows in
+    let json = Masc.Keeper_approval_queue_codec.snapshot_to_yojson ~base_path ~next_sequence:5
+        ~generation:1 ~pending_map ~delivery_map:Names.empty in
+    write_file (Queue.For_testing.pending_store_path ~base_path) (Yojson.Safe.to_string json);
+    match Queue.install_persistence ~base_path with
+    | Ok _ -> ()
+    | Error error -> Alcotest.fail (Masc.Keeper_approval_queue_result.install_error_to_string error)
+  in
+  Eio_main.run @@ fun env -> Eio.Switch.run @@ fun sw ->
+  let previous_context = Eio_context.snapshot_state () in
+  Masc_test_deps.init_eio_clock ~sw env;
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let dir = temp_dir () in
+  Fun.protect ~finally:(fun () ->
+    Eio_context.restore_state previous_context;
+    Queue.For_testing.reset_runtime_state ();
+    remove_tree dir) (fun () ->
+    let other = Filename.concat dir "other" in
+    let config = { (Masc.Workspace.default_config dir) with base_path = dir } in
+    let profiles = Masc.Keeper_types_profile.read_keeper_profile_snapshot ~base_path:dir in
+    let readers () = K.fleet_readers ~read_policy:Current ~profile_snapshot:profiles ~config in
+    let open Yojson.Safe.Util in
+    let count n = function
+      | Status.Approval_queue_ready actual -> Alcotest.(check int) "workspace count" n actual
+      | Approval_queue_unavailable _ -> Alcotest.fail "expected a readable queue" in
+    install dir ["older", 1, 1.; "z-first", 2, 5.; "a-tied", 3, 5.];
+    install other ["other-workspace", 1, 90.];
+    let trust, attention = readers () in
+    count 3 (attention ~keeper_name:meta.name);
+    count 0 (attention ~keeper_name:"missing");
+    let full = K.For_testing.snapshot_json_inner_with_pending_reader
+        ~read_pending:Queue.list_pending_dashboard_json_for_workspace ~config ~meta in
+    let detail = full |> member "pending_approvals" |> to_list |> List.hd in
+    Alcotest.(check bool) "detail keeps the full input" true
+      (detail |> member "input" = `Assoc ["argument", `String "z-first"]);
+    Alcotest.(check bool) "detail keeps the preview" true (detail |> member "input_preview" <> `Null);
+    let approval json = json |> member "approval" in
+    let first = approval full |> member "pending_first" in
+    Alcotest.(check bool) "first request retains every compact field" true
+      (first = `Assoc ["id", `String "z-first"; "tool_name", `String "tool-z-first";
+                       "task_id", `String "task-z-first"; "blocker_class", `Null]);
+    let reuse () = Masc.Operator_control_snapshot_trust.fleet_readers
+        ~read_policy:Reuse ~profile_snapshot:profiles ~config in
+    let cached, _ = reuse () in
+    let original = (cached ~meta).json in
+    let failed_read = Queue.For_testing.with_unavailable_workspace ~base_path:dir (fun () ->
+      let reused, fresh_attention = reuse () in
+      Alcotest.(check bool) "Reuse keeps the healthy compact trust cache" true
+        ((reused ~meta).json = original);
+      (match fresh_attention ~keeper_name:meta.name with
+       | Status.Approval_queue_unavailable _ -> ()
+       | Approval_queue_ready _ -> Alcotest.fail "Reuse served old row attention");
+      let same = trust ~meta in
+      Alcotest.(check bool) "trust uses the attention capture after a change" true
+        (same.completeness = Read.Complete && approval same.json = approval full);
+      let failed, unavailable = readers () in
+      (match unavailable ~keeper_name:meta.name with
+       | Status.Approval_queue_unavailable _ -> ()
+       | Approval_queue_ready _ -> Alcotest.fail "new fleet missed the storage failure");
+      failed) in
+    let failed = failed_read ~meta in
+    (match failed.completeness with
+     | Read.Partial _ -> () | Complete -> Alcotest.fail "failed read settled as complete");
+    Alcotest.(check bool) "failure retains null count and first" true
+      (approval failed.json |> member "pending_count" = `Null &&
+       approval failed.json |> member "pending_first" = `Null);
+    let recovered, current_attention = readers () in
+    count 3 (current_attention ~keeper_name:meta.name);
+    Alcotest.(check bool) "a new fleet observes recovery" true
+      ((recovered ~meta).completeness = Read.Complete))
+;;
+
 let test_approval_queue_failure_remains_typed_unavailable () =
   Eio_main.run
   @@ fun env ->
@@ -1527,6 +1617,8 @@ let () =
             "pending approval overrides success until resolved"
             `Quick
             test_pending_approval_overrides_previous_success_until_resolved
+        ; Alcotest.test_case "fleet trust and attention share scoped pending state" `Quick
+            test_fleet_pending_uses_one_workspace_observation
         ; Alcotest.test_case
             "queue failure remains typed unavailable"
             `Quick

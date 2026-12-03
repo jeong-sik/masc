@@ -114,13 +114,12 @@ let keeper_runtime_trust_observation ~read_policy ~config ~meta =
     ~read_policy ~config ~meta
 ;;
 
+let fleet_readers ~profile_snapshot ~read_policy ~config =
+  let observe, attention = Keeper_runtime_trust_snapshot.fleet_readers
+      ~read_policy ~profile_snapshot ~config in
+  observe_row ~observe ~read_policy ~config, attention
+;;
+
 let fleet_reader ~profile_snapshot ~read_policy ~config =
-  let observe = match read_policy with
-    | Dashboard_projection_read.Current ->
-      Keeper_runtime_trust_snapshot.fleet_summary_reader ~profile_snapshot ~config
-    | Reuse ->
-      Keeper_runtime_trust_snapshot.summary_observation_with_profile_snapshot
-        ~profile_snapshot ~config
-  in
-  observe_row ~observe ~read_policy ~config
+  fst (fleet_readers ~profile_snapshot ~read_policy ~config)
 ;;

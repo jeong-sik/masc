@@ -180,6 +180,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const canReadMember = canAccessMemberWorkspace(session)
   const canAdminRecovery = canManageWorkspaceContent(session)
   const recoveryUnavailable = isSharedWorkspaceReadOnly(session)
+  const directRequestAccess = recoveryUnavailable ? 'shared' : canReadMember ? 'available' : 'unavailable'
   const activeWin: TimeWindow = timeWindow.value
   const epoch = sessionEpoch.value
   const worldObs = resourceCache.observe<WorldMemoryBundle>(WORLD_KEY).value
@@ -748,7 +749,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               bundles=${worldBundles.bundles}
               keepers=${worldParticipation.keepers}
               projection=${graphProjection}
-              keeperComparison=${world && worldParticipation.keepers.length > 1 ? {
+              keeperComparison=${world && (worldParticipation.keepers.length > 1 || directRequestAccess === 'available') ? {
                 onToggle: () => setKeeperComparison((current) => {
                   if (current) return null
                   const [first = '', second = ''] = graphScope.keepers
@@ -761,7 +762,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                     edges=${worldEdges}
                     participation=${worldParticipation}
                     visibleClaimIds=${graphProjection?.visible}
-                    directRequestAccess=${recoveryUnavailable ? 'shared' : canReadMember ? 'available' : 'unavailable'}
+                    directRequestAccess=${directRequestAccess}
                     selectedClaimId=${selectedClaimId}
                     state=${keeperComparison}
                     onChange=${(update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => {

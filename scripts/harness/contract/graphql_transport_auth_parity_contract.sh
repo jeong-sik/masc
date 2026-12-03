@@ -22,6 +22,7 @@ source "${SCRIPT_DIR}/../lib/test_framework.sh"
 BASE_URL="${MCP_URL%/mcp}"
 GRAPHQL_URL="${BASE_URL}/graphql"
 QUERY='{"query":"{ __typename }"}'
+CURL_COMMAND="$(mcp_curl_command)"
 
 if ! grep -qi 'HTTP2' <<<"$(curl --version)"; then
   echo "FAIL: curl lacks HTTP/2 support; this contract cannot prove transport parity" >&2
@@ -46,7 +47,7 @@ unauthenticated_post() {
   # retry on an HTTP status, which IS the signal. Report loudly if both
   # attempts fail rather than letting `set -e` kill the run with no diagnosis.
   for attempt in 1 2; do
-    if status="$(curl -s -o "$body_file" -w '%{http_code}' \
+    if status="$("$CURL_COMMAND" -s -o "$body_file" -w '%{http_code}' \
         --max-time "${CURL_TIMEOUT_SEC:-25}" "${curl_args[@]}" \
         -X POST -H 'content-type: application/json' -d "$QUERY" "$GRAPHQL_URL")"; then
       echo "$status"

@@ -278,6 +278,63 @@ wait_for_mcp_initialize_ready "$MCP_URL" 2
             calls = (root / "transport.argv").read_text().splitlines()
             self.assertEqual(calls, ["--disable", "--disable"])
 
+    def test_auth_denial_probes_use_the_contract_transport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.driver(root, r'''
+export TMPDIR="$2"
+unset MCP_TOKEN
+MCP_URL=http://127.0.0.1:32100/mcp
+GRAPHQL_URL="${MCP_URL%/mcp}/graphql"
+QUERY='{}'
+MCP_SESSION_HEADER_FILE="$2/session.headers"
+AUTH_HEADER_FILE="$MCP_SESSION_HEADER_FILE"
+printf '%s\n' 'Origin: http://127.0.0.1:32100' 'Cookie: fixture' > "$AUTH_HEADER_FILE"
+source <(sed -n -e '/^curl_with_retry() {$/,/^}$/p' -e '/^post_with_accept_auth() {$/,/^}$/p' \
+  "$ROOT_DIR/scripts/harness/contract/streamable_http_contract.sh")
+source <(sed -n '/^unauthenticated_post() {$/,/^}$/p' \
+  "$ROOT_DIR/scripts/harness/contract/graphql_transport_auth_parity_contract.sh")
+curl() {
+  local direct=false auth="" protocol=""
+  if [[ "$1" == --disable ]]; then
+    direct=true
+    shift 5
+  fi
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -H) if [[ "$2" == Authorization:* || "$2" == @* ]]; then auth="$2"; fi; shift ;;
+      -w) printf '%s' 401; shift ;;
+      --http1.1|--http2-prior-knowledge) protocol="$1" ;;
+    esac
+    shift
+  done
+  jq -cn --argjson direct "$direct" --arg auth "$auth" --arg protocol "$protocol" \
+    '{direct:$direct, auth:$auth, protocol:$protocol}' >> "$TMPDIR/auth-probes.jsonl"
+}
+run_probes() {
+  local output_dir="$1"
+  AUTH_CURL_COMMAND="$(mcp_curl_command)"
+  CURL_COMMAND="$AUTH_CURL_COMMAND"
+  post_with_accept_auth application/json '{}' "$output_dir/h" "$output_dir/b" __NO_AUTH__
+  post_with_accept_auth application/json '{}' "$output_dir/h" "$output_dir/b" 'Basic fixture'
+  post_with_accept_auth application/json '{}' "$output_dir/h" "$output_dir/b" 'Bearer fixture-rejected'
+  [[ "$(unauthenticated_post h1 "$output_dir/b")" == 401 ]]
+  [[ "$(unauthenticated_post h2 "$output_dir/b")" == 401 ]]
+}
+run_probes "$2"
+MCP_TOKEN=fixture-token run_probes "$2"
+''')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [json.loads(row) for row in (root / "auth-probes.jsonl").read_text().splitlines()]
+            self.assertEqual(calls, [
+                {"direct": direct, "auth": credential, "protocol": protocol}
+                for direct in (True, False)
+                for credential, protocol in (
+                    ("", ""), ("Authorization: Basic fixture", ""), ("Authorization: Bearer fixture-rejected", ""),
+                    ("", "--http1.1"), ("", "--http2-prior-knowledge"),
+                )
+            ])
+
     def test_on_demand_memory_is_visible_only_in_the_admitted_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -63,19 +63,18 @@ post_with_accept_auth() {
   local header_file="$3"
   local body_file="$4"
   local auth_header="${5:-__DEFAULT_AUTH__}"
-  local curl_command=curl
   local -a extra_headers=(
     -H 'Content-Type: application/json'
     -H "Accept: $accept_header"
   )
   if [ "$auth_header" = "__DEFAULT_AUTH__" ] && [ -n "$AUTH_HEADER_FILE" ]; then
     extra_headers+=( -H "@$AUTH_HEADER_FILE" )
-    curl_command="$AUTH_CURL_COMMAND"
   elif [ "$auth_header" != "__NO_AUTH__" ] && [ -n "$auth_header" ]; then
     extra_headers+=( -H "Authorization: $auth_header" )
   fi
 
-  curl_with_retry "$curl_command" -sS -D "$header_file" -o "$body_file" \
+  # The auth probes change only the credential sent to the suite's server.
+  curl_with_retry "$AUTH_CURL_COMMAND" -sS -D "$header_file" -o "$body_file" \
     -X POST "$MCP_URL" \
     "${extra_headers[@]}" \
     -d "$body"

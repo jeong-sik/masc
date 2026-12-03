@@ -2681,13 +2681,17 @@ let test_checkpoint_read_refuses_a_symlinked_canonical_file () =
 let shared_runtime_agent_name = "agent_core-test-runtime"
 let kept_keeper = "proof-test-keeper"
 
+let make_runtime_checkpoint ~session_id ~turn_count ~marker =
+  { (make_checkpoint ~session_id ~turn_count ~marker) with
+    agent_name = shared_runtime_agent_name }
+;;
+
 (* A Keeper's save that must write: the route the save says it was planned
    by. *)
 let save_kept_route ~keeper_name ~session_dir (ckpt : Agent_core.Checkpoint.t) label =
   match
     Keeper_checkpoint_store.save_agent_core_for_keeper ~boundary:Agent_core.Checkpoint_objects.Turn_closes ~keeper_name
-      ~history_retained:(history_retained ()) ~session_dir
-      { ckpt with agent_name = shared_runtime_agent_name }
+      ~history_retained:(history_retained ()) ~session_dir ckpt
   with
   | Ok (Keeper_checkpoint_store.Saved { plan_route; _ }) -> plan_route
   | Ok (Keeper_checkpoint_store.Stale_noop _) -> fail (label ^ " was a stale noop")
@@ -2736,7 +2740,7 @@ let fixture_text role body : Agent_core.Types.message =
 ;;
 
 let fixture_checkpoint ~session_id ~turn_count messages =
-  { (make_checkpoint ~session_id ~turn_count ~marker:"m") with
+  { (make_runtime_checkpoint ~session_id ~turn_count ~marker:"m") with
     Agent_core.Checkpoint.messages }
 ;;
 
@@ -2829,8 +2833,7 @@ let test_the_save_log_line_names_the_plan_route () =
   Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
   let save (ckpt : Agent_core.Checkpoint.t) =
     Keeper_checkpoint_store.save_agent_core_for_keeper ~boundary:Agent_core.Checkpoint_objects.Turn_closes
-      ~keeper_name:kept_keeper ~history_retained:(history_retained ()) ~session_dir
-      { ckpt with agent_name = shared_runtime_agent_name }
+      ~keeper_name:kept_keeper ~history_retained:(history_retained ()) ~session_dir ckpt
   in
   let fields_of label result =
     match result with
@@ -3017,7 +3020,7 @@ let test_a_save_under_a_new_trace_drops_the_older_proof () =
   let old_trace = fixture_checkpoint ~session_id:"old-trace" ~turn_count:1 (fixture_history ()) in
   save_kept_ok ~keeper_name:kept_keeper ~session_dir:old_dir old_trace "save old trace";
   save_kept_ok ~keeper_name:kept_keeper ~session_dir:new_dir
-    (make_checkpoint ~session_id:"new-trace" ~turn_count:1 ~marker:"new") "save new trace";
+    (make_runtime_checkpoint ~session_id:"new-trace" ~turn_count:1 ~marker:"new") "save new trace";
   check save_route "the old trace's next save" (In_full "no_proof")
     (save_route_of ~keeper_name:kept_keeper ~session_dir:old_dir
        (append old_trace ~turn_count:2 "turn two") "save old trace again")
@@ -3034,7 +3037,7 @@ let test_two_keepers_keep_their_proofs_side_by_side () =
   let first = fixture_checkpoint ~session_id:"first-trace" ~turn_count:1 (fixture_history ()) in
   save_kept_ok ~keeper_name:"first-keeper" ~session_dir:first_dir first "save first keeper";
   save_kept_ok ~keeper_name:"second-keeper" ~session_dir:second_dir
-    (make_checkpoint ~session_id:"second-trace" ~turn_count:1 ~marker:"second")
+    (make_runtime_checkpoint ~session_id:"second-trace" ~turn_count:1 ~marker:"second")
     "save second keeper";
   check save_route "the first keeper's next save" Onto_head
     (save_route_of ~keeper_name:"first-keeper" ~session_dir:first_dir
@@ -3054,7 +3057,7 @@ let test_one_keeper_name_in_two_workspaces_keeps_both_proofs () =
   in
   save_kept_ok ~keeper_name:kept_keeper ~session_dir:first_dir first "save first";
   save_kept_ok ~keeper_name:kept_keeper ~session_dir:second_dir
-    (make_checkpoint ~session_id:"second-workspace-trace" ~turn_count:1 ~marker:"second")
+    (make_runtime_checkpoint ~session_id:"second-workspace-trace" ~turn_count:1 ~marker:"second")
     "save second";
   check save_route "the first workspace's next save" Onto_head
     (save_route_of ~keeper_name:kept_keeper ~session_dir:first_dir
@@ -3073,8 +3076,7 @@ let test_a_file_renamed_over_a_save_right_after_its_rename_is_read () =
   let sid = "renamed-over-a-save" in
   let path = Keeper_checkpoint_store.agent_core_checkpoint_path ~session_dir ~session_id:sid in
   let foreign_checkpoint =
-    { (make_checkpoint ~session_id:sid ~turn_count:1 ~marker:"the other writer") with
-      agent_name = shared_runtime_agent_name }
+    make_runtime_checkpoint ~session_id:sid ~turn_count:1 ~marker:"the other writer"
   in
   let replaced = ref false in
   let replace_the_path () =
@@ -3089,8 +3091,7 @@ let test_a_file_renamed_over_a_save_right_after_its_rename_is_read () =
          | Keeper_fs.Parent_directory_fsync_after_rename when not !replaced -> replace_the_path ()
          | _ -> ())
        ~keeper_name:kept_keeper ~history_retained:(history_retained ()) ~session_dir
-       { (make_checkpoint ~session_id:sid ~turn_count:1 ~marker:"this save") with
-         agent_name = shared_runtime_agent_name }
+       (make_runtime_checkpoint ~session_id:sid ~turn_count:1 ~marker:"this save")
    with
    | Ok _ -> ()
    | Error e -> fail ("save: " ^ e));
@@ -3110,7 +3111,7 @@ let test_a_load_does_not_see_context_changes_made_after_the_save () =
   let session_dir = temp_dir () in
   Fun.protect ~finally:(fun () -> cleanup_dir session_dir) @@ fun () ->
   let sid = "context-after-save" in
-  let saved = make_checkpoint ~session_id:sid ~turn_count:1 ~marker:"context" in
+  let saved = make_runtime_checkpoint ~session_id:sid ~turn_count:1 ~marker:"context" in
   Agent_core.Context.set saved.context "turn_note" (`String "at save");
   save_kept_ok ~keeper_name:kept_keeper ~session_dir saved "save";
   Agent_core.Context.set saved.context "turn_note" (`String "after save");

@@ -75,6 +75,15 @@ val load_and_apply : base_path:string -> (int, load_failure) result
     [autonomous.wake_prompt] is a [Validate] failure that names the key, not
     an exception on every autonomous turn. *)
 
+val workspace_string :
+  base_path:string -> string -> (string option, load_failure) result
+(** [workspace_string ~base_path key] is the string at the dotted [key] of the
+    workspace's runtime.toml, read without judging or applying the file, for
+    a value needed before {!load_and_apply} runs: the address a server binds
+    is one. [Ok None] when there is no file or no such key. A file that does
+    not read or parse fails as it does in {!load_and_apply}; another type at
+    [key] is a [Validate] failure. *)
+
 (** Read the raw TOML value for [env_name] from the shadow registry.
     Returns [None] when the key was absent from [runtime.toml]
     or the file did not exist.

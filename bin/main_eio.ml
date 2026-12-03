@@ -129,12 +129,11 @@ let port_argument =
   Arg.(value & opt (some int) None & info ["p"; "port"] ~docv:"PORT"
     ~doc:"HTTP port resolution order (explicit flag, MASC_HTTP_PORT, saved workspace port, then the default port).")
 
-let host =
-  let default = Env_config.masc_host () in
+let host_argument =
   let doc =
-    "Host/IP to bind. Defaults to loopback (`127.0.0.1`). Use `0.0.0.0` or `::` only when you also enable workspace auth with `require_token=true`."
+    "Host/IP to bind. Without it: MASC_HOST, then [transport] host of the workspace's runtime.toml, then the runtime.toml this masc build carries. Use `0.0.0.0` or `::` only when you also enable workspace auth with `require_token=true`."
   in
-  Arg.(value & opt string default & info ["host"] ~docv:"HOST" ~doc)
+  Arg.(value & opt (some string) None & info ["host"] ~docv:"HOST" ~doc)
 
 let run_base_path =
   Arg.(value & opt (some string) None & info ["base-path"] ~docv:"PATH"
@@ -188,6 +187,13 @@ let resolved_port argument = Term.(ret (const (fun requested cli -> match resolv
   | Ok value -> `Ok (Workspace_connection.to_int value)
   | Error error -> `Error (false, Workspace_connection.error_message error)) $ run_base_path $ argument))
 let port = resolved_port port_argument
+(* A host flag resolved in the order the server binds, so every command that
+   names a host finds the address the server took. *)
+let resolved_host argument = Term.(ret (const (fun requested flag ->
+  match Server_bootstrap_http.resolve_host ~flag ~base_path:(selected_base_path requested) with
+  | Ok host -> `Ok host
+  | Error message -> `Error (false, message)) $ run_base_path $ argument))
+let host = resolved_host host_argument
 
 (* The spellings of the [masc start] flags a terminal's supervisor hands on
    to the server it starts (RFC-0470 §4.2). *)
@@ -1381,11 +1387,17 @@ let front_door_cmd_exit
       provenance_path provenance_sha256 provenance_device provenance_inode
       record_default =
   let serve () =
-    match resolve_connection_port base_path requested_port with
-    | Error error ->
+    match
+      resolve_connection_port base_path requested_port,
+      Server_bootstrap_http.resolve_host ~flag:host ~base_path:(selected_base_path base_path)
+    with
+    | Error error, (Ok _ | Error _) ->
       prerr_endline (Workspace_connection.error_message error);
       1
-    | Ok port ->
+    | Ok _, Error message ->
+      prerr_endline message;
+      1
+    | Ok port, Ok host ->
       run_cmd_exit host (Workspace_connection.to_int port) base_path accept_store_quarantine provenance_path
         provenance_sha256 provenance_device provenance_inode record_default
         Refuse_previous_owner
@@ -1399,7 +1411,10 @@ let front_door_cmd_exit
     || Option.is_some provenance_inode
   in
   (* Routing only constructs an unused TUI argv. Resolve the workspace's saved
-     endpoint only after the interactive journey has chosen its workspace. *)
+     endpoint only after the interactive journey has chosen its workspace: an
+     explicit --host is compared with the address a server takes without one,
+     and the workspace's runtime.toml is not read here. *)
+  let default_host = Env_config.Transport.host () in
   match Workspace_connection.resolve ~base_path:None ~cli:requested_port
           ~environment:(Env_config_core.raw_value_opt Env_config_core.http_port_env_key) with
   | Error error -> prerr_endline (Workspace_connection.error_message error); 1
@@ -1407,8 +1422,8 @@ let front_door_cmd_exit
   match
     Masc_front_door.decide
       ~interactive:(stdio_is_a_terminal ())
-      ~host
-      ~default_host:(Env_config.masc_host ())
+      ~host:(Option.value host ~default:default_host)
+      ~default_host
       ~deployment_flags_present
       ~port:(Workspace_connection.to_int routing_port)
       ~base_path
@@ -2482,12 +2497,11 @@ let keeper_create_host =
     "Loopback host of the running masc server this declaration is sent to \
      (127.0.0.1, localhost, or ::1). Non-loopback hosts are refused before \
      any socket opens because local-operator Admin credentials are strictly \
-     loopback-only."
+     loopback-only. Without it, the host is found as the server finds the \
+     address it binds: MASC_HOST, [transport] host of the workspace's \
+     runtime.toml, then the runtime.toml this masc build carries."
   in
-  Arg.(
-    value
-    & opt string (Env_config.masc_host ())
-    & info [ "host" ] ~docv:"HOST" ~doc)
+  resolved_host Arg.(value & opt (some string) None & info [ "host" ] ~docv:"HOST" ~doc)
 
 let keeper_create_port =
   let doc =
@@ -3508,7 +3522,7 @@ let cmd =
   let info = Cmd.info "masc" ~version:Build_version.current ~doc in
   Cmd.group
     ~default:
-      Term.(const front_door_cmd_exit $ host $ port_argument $ run_base_path $ accept_store_quarantine $ build_provenance_path $ build_provenance_sha256 $ build_provenance_device $ build_provenance_inode $ record_default_arg)
+      Term.(const front_door_cmd_exit $ host_argument $ port_argument $ run_base_path $ accept_store_quarantine $ build_provenance_path $ build_provenance_sha256 $ build_provenance_device $ build_provenance_inode $ record_default_arg)
     info
     [ Masc_cli_init.init_cmd ~base_path
     ; inspect_file_cmd

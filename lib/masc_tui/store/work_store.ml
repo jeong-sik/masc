@@ -66,15 +66,26 @@ type receipt_book = {
   next_before_seq : int option;
 }
 
-type scene_loading = Checking | Rechecking of string | Drawing of string | Fetching_image of string
-type scene_result =
+type scene_frame = {
+  edition : Wire_wardrobe.scene_edition;
+  pixels : Masc_tui_term.Png_decode.rgba_image;
+}
+
+type scene_loading = Checking | Rechecking of string | Drawing of string | Fetching_image of Wire_wardrobe.scene_edition
+type scene_phase =
   | Loading_scene of scene_loading
   | Empty_scene
   | Other_painter of string * Clock.Mono.t
   | Uncertain_scene
   | Scene_error of Say.t
-  | Revalidating_scene of string * Masc_tui_term.Png_decode.rgba_image
-  | Painted_scene of string * Masc_tui_term.Png_decode.rgba_image
+  | Painted_scene
+
+type scene_result = {
+  phase : scene_phase;
+  shown : scene_frame option;
+  refresh_at : Clock.Mono.t option;
+  rebased_after_eviction : bool;
+}
 
 type t = {
   active_tab : Nav.work_tab;

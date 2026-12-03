@@ -800,7 +800,8 @@ let model_tick ~now_ns ~last_voice_tick_ns ~voice_recording (m : Model.t) =
   let server_read_deadline_ns =
     earliest_opt
       (Keeper_context_store.next_oauth_read_deadline_ns m.keeper_context)
-      (Option.map Clock.Mono.to_ns (Update_session.server_starting_retry_deadline m))
+      (earliest_opt (Option.map Clock.Mono.to_ns (Memory_scene_view.deadline m))
+         (Option.map Clock.Mono.to_ns (Update_session.server_starting_retry_deadline m)))
   in
   let toast_expires_ns =
     Option.map (fun (toast : Model.toast) -> Clock.Mono.to_ns toast.expires_at) m.toast
@@ -872,7 +873,9 @@ let visible_harness_or_keeper_progress_interval (m : Model.t) =
       | Some (Glyph.Live_working_frame _, _, _) -> true
       | Some _ | None -> false) [@warning "-4"]
     in
-    if harness_reading || keeper_working then Some (progress_refresh_interval m)
+    if Memory_scene_view.has_visible_painting m && not (Chat_transcript.reduce_motion m)
+    then Some progress_animation_interval_ns
+    else if harness_reading || keeper_working then Some (progress_refresh_interval m)
     else None
 
 let visible_progress_interval (m : Model.t) =

@@ -495,6 +495,9 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const path = `/api/v1/keepers/${keeper.name}/memory-scenes/chapel`
     const first = 'a'.repeat(64)
     const next = 'b'.repeat(64)
+    const reopened = 'e'.repeat(64)
+    let captures = 0
+    let moment = 1770000000000
     let revision = first
     const ready = new Set<string>()
     const writes: string[] = []
@@ -507,17 +510,24 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url === '/api/v1/auth/events') {
         return new Response(new ReadableStream({ start: ctrl => { observer = ctrl } }), { headers: observerHeaders })
       }
-      if (url !== path) return Response.json({})
+      const request = new URL(url, 'http://localhost')
+      if (request.pathname !== path) return Response.json({})
+      if (!request.searchParams.has('moment')) {
+        expect(init?.method).not.toBe('POST')
+        captures++
+        if (captures === 2) { revision = reopened; moment++ }
+      } else expect(request.searchParams.get('moment')).toBe(String(moment))
+      const timing = { moment, source_revision: revision === first ? first : next, refresh_after_ms: 900000 }
       if (init?.method === 'POST') {
         const submitted = JSON.parse(String(init.body)).revision
         expect(new Headers(init.headers).get('x-masc-csrf-token')).toBe('csrf-keeper-admin')
         writes.push(submitted)
         if (submitted === next) await waiting
         ready.add(submitted)
-        return Response.json({ state: 'ready', revision: submitted })
+        return Response.json({ state: 'ready', revision: submitted, ...timing })
       }
       reads.push(revision)
-      return Response.json({ state: ready.has(revision) ? 'ready' : 'missing', revision })
+      return Response.json({ state: ready.has(revision) ? 'ready' : 'missing', revision, ...timing })
     }))
     const stream = startObserverStream({ autoReconnect: false })
     await waitFor(() => expect(observerConnected.value).toBe(true))
@@ -528,7 +538,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(reads).toEqual([])
       fireEvent.click(tab.getByRole('button', { name: '예배당' }))
       const image = await tab.findByRole('img', { name: `${keeper.name} · 예배당` })
-      expect(image.getAttribute('src')).toBe(path + '/' + first + '/image')
+      expect(image.getAttribute('src')).toBe(path + '/' + first + '/image?moment=' + moment)
       revision = next
       memoryCommit()
       await waitFor(() => expect(writes).toEqual([first, next]))
@@ -538,11 +548,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(writes).toEqual([first, next])
       finish()
       await waitFor(() => expect(tab.getByRole('img', { name: `${keeper.name} · 예배당` }).getAttribute('src'))
-        .toBe(path + '/' + next + '/image'))
+        .toBe(path + '/' + next + '/image?moment=' + moment))
       fireEvent.click(tab.getByRole('button', { name: '초상화' }))
       fireEvent.click(tab.getByRole('button', { name: '예배당' }))
       await tab.findByRole('link', { name: '장면 저장' })
-      expect(writes).toEqual([first, next])
+      expect(writes).toEqual([first, next, reopened])
+      expect(captures).toBe(2)
       const before = reads.length
       tab.rerender(html`<${KeeperPortraitCandleTab} ...${props} keeper=${makeRosterKeeper({
         ownership: { kind: 'person', ownerAccountId: 'someone-else' },
@@ -555,6 +566,84 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       observer.close()
       await stream
     }
+  })
+
+  it('turns the page at midnight while open and skips moments spent in a hidden tab', async () => {
+    vi.useFakeTimers()
+    const midnight = Date.UTC(2026, 0, 2)
+    vi.setSystemTime(midnight - 1000)
+    const keeper = makeRosterKeeper()
+    const source = 'f'.repeat(64)
+    const captured: number[] = []
+    const writes: number[] = []
+    const ready = new Set<number>()
+    let finish!: () => void
+    const waiting = new Promise<void>(resolve => { finish = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (!url.pathname.endsWith('/memory-scenes/chapel')) return Response.json({})
+      const pin = url.searchParams.get('moment')
+      if (pin === null) captured.push(Date.now())
+      const moment = pin === null ? Date.now() : Number(pin)
+      const revision = moment.toString(16).padStart(64, '0')
+      if (init?.method === 'POST') {
+        expect(pin).toBe(String(moment))
+        expect(JSON.parse(String(init.body)).revision).toBe(revision)
+        writes.push(moment)
+        if (moment === midnight) await waiting
+        ready.add(moment)
+      }
+      return Response.json({ state: ready.has(moment) ? 'ready' : 'missing', revision,
+        moment, source_revision: source, refresh_after_ms: 900000 - Date.now() % 900000 })
+    }))
+    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    const image = () => tab.queryByRole('img', { name: `${keeper.name} · 예배당` })
+    try {
+      fireEvent.click(tab.getByRole('button', { name: '예배당' }))
+      await flush(0)
+      expect(image()?.getAttribute('src')).toContain('moment=' + (midnight - 1000))
+      await flush(1000)
+      expect(writes).toEqual([midnight - 1000, midnight])
+      expect(image()?.getAttribute('src')).toContain('moment=' + (midnight - 1000))
+      await act(async () => { finish() })
+      await flush(0)
+      expect(image()?.getAttribute('src')).toContain('moment=' + midnight)
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      fireEvent(document, new Event('visibilitychange'))
+      await flush(1800000)
+      expect(captured).toEqual([midnight - 1000, midnight])
+      hidden.mockReturnValue(false)
+      fireEvent(document, new Event('visibilitychange'))
+      await flush(0)
+      expect(writes).toEqual([midnight - 1000, midnight, midnight + 1800000])
+      expect(image()?.getAttribute('src')).toContain('moment=' + (midnight + 1800000))
+    } finally {
+      finish()
+      tab.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it('recaptures a scene that crosses the quarter during its metadata read', async () => {
+    const keeper = makeRosterKeeper()
+    const moments: number[] = []
+    const writes: string[] = []
+    const source = 'c'.repeat(64)
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (!url.pathname.endsWith('/memory-scenes/chapel')) return Response.json({})
+      if (!url.searchParams.has('moment')) moments.push(Date.UTC(2026, 0, 1) + moments.length)
+      const moment = moments.at(-1)!
+      if (init?.method === 'POST') writes.push(url.search)
+      return Response.json({ state: writes.length ? 'ready' : 'missing', revision: source, source_revision: source,
+        moment, refresh_after_ms: moments.length === 1 ? 0 : 899999 })
+    }))
+    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    fireEvent.click(tab.getByRole('button', { name: '예배당' }))
+    await tab.findByRole('link', { name: '장면 저장' })
+    expect(moments).toHaveLength(2)
+    expect(writes).toEqual(['?moment=' + moments[1]])
   })
 
   it('keeps empty or uncertain memory scenes from dispatching a drawing on refresh', async () => {
@@ -574,12 +663,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
     fireEvent.click(tab.getByRole('button', { name: '일식' }))
     await tab.findByText('장면에 담을 기억이 아직 없습니다.')
-    metadata = { state: 'outcome_unknown', revision }
+    const timing = { moment: 1770000000000, source_revision: revision, refresh_after_ms: 900000 }
+    metadata = { state: 'outcome_unknown', revision, ...timing }
     fireEvent(window, new Event('focus'))
     fireEvent.click(await tab.findByRole('button', { name: '다시 확인' }))
     await tab.findByText('이미 요청한 그림의 생성 결과를 아직 확인할 수 없습니다.')
     expect(writes).toEqual([])
-    metadata = { state: 'missing', revision: 'd'.repeat(64) }
+    metadata = { state: 'missing', revision: 'd'.repeat(64), ...timing }
     fireEvent(window, new Event('focus'))
     await tab.findByText('이 Keeper가 사용할 수 있는 이미지 생성 모델이 없습니다.')
     expect(writes).toHaveLength(1)

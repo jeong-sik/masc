@@ -485,14 +485,17 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    outfit. Each preview shows the slot, observed price, ownership and any
    Candle shortfall. The terminal draws from the selected Keeper’s Items
    response. Press `S` to cycle Auto, Classic, Gothic and Gore. Auto picks the
-   Keeper’s name-derived style. Press `w` to open the Keeper’s chapel, then
-   the eclipse, then return to the portrait. Opening a scene sends the
-   Keeper’s current ordinary memories and worn outfit to its configured image
-   runtime when that edition has yet to be painted. The Dashboard opens the
-   same painting. A change to those memories, the worn outfit, or the drawing
-   model gives the scene a new edition. With no current memories the wardrobe
-   shows an empty scene. Clothing try-ons and the style control apply to the
-   square portrait.
+   Keeper’s name-derived style. Press `w` to visit the Keeper’s chapel,
+   then its eclipse, then return to the portrait. Each visit gives the image
+   model the server’s local date and time, the Keeper’s current ordinary
+   memories and its worn outfit. Return at night and the model can imagine
+   what the same Keeper is doing then.
+
+   While the scene is open, candlelight or an eclipse shadow moves across
+   the painting. At each quarter hour the wardrobe requests a new moment.
+   Reduced motion leaves the light still. Clothing try-ons and the style
+   control apply to the square portrait. With no ordinary memories, the
+   wardrobe shows an empty scene.
    When an item shows `R  Draft request in Chat`, press `R` to prepare a message
    to the selected Keeper. For a purchase, the draft includes the displayed
    maximum price in milli-Candles and the equipment slot. An owned item only

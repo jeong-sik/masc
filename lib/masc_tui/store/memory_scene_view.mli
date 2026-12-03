@@ -1,6 +1,8 @@
 (** The selected wardrobe's private, revision-bound memory painting. *)
 val reconcile : before:Model.t -> Model.t -> Model.t * Cmd.t list
 val refresh : Model.t -> Model.t * Cmd.t list
+val deadline : Model.t -> Masc_tui_core.Clock.Mono.t option
+val has_visible_painting : Model.t -> bool
 val tick : now:Masc_tui_core.Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 val metadata : now:Masc_tui_core.Clock.Mono.t -> Model.t ->
   Masc_tui_protocol.Wire_wardrobe.scene_request ->

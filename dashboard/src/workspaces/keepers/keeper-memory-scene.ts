@@ -1,5 +1,5 @@
 import { html } from 'htm/preact'
-import { useLayoutEffect, useRef, useState } from 'preact/hooks'
+import { useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
@@ -7,14 +7,24 @@ import type { KeeperScene } from '../../lib/keeper-portrait'
 import { Schema } from '../../lib/wire-schema'
 
 const Revision = Schema.String.pipe(Schema.pattern(/^[0-9a-f]{64}$/))
+const Moment = Schema.NonNegativeInt.pipe(Schema.lessThanOrEqualTo(Number.MAX_SAFE_INTEGER))
+const Frame = Schema.Struct({
+  state: Schema.Literal('missing', 'in_progress', 'outcome_unknown', 'ready'),
+  revision: Revision,
+  source_revision: Revision,
+  moment: Moment,
+  refresh_after_ms: Schema.NonNegativeInt,
+})
+type Frame = Schema.Schema.Type<typeof Frame>
+type Painting = Pick<Frame, 'revision' | 'moment' | 'source_revision'>
 const decodeScene = Schema.decodeUnknownSync(Schema.Union(
   Schema.Struct({ state: Schema.Literal('empty') }),
-  Schema.Struct({ state: Schema.Literal('missing', 'in_progress', 'outcome_unknown', 'ready'), revision: Revision }),
+  Frame,
 ), { onExcessProperty: 'error' })
 
 type View =
   | { kind: 'loading' | 'empty' | 'drawing' | 'unknown' }
-  | { kind: 'ready'; revision: string }
+  | { kind: 'ready'; painting: Painting }
   | { kind: 'error'; message: string }
 
 function failure(error: ApiError): View {
@@ -35,6 +45,34 @@ function failure(error: ApiError): View {
   }
 }
 
+function pinned(path: string, moment: number) {
+  return path + '?moment=' + moment
+}
+
+// The compositor moves light over the original painting. A frame starts at a
+// wall-clock phase, so switching scenes does not replay a fixed opening pose.
+function ScenePainting({ path, painting, scene, label, onError }: {
+  readonly path: string; readonly painting: Painting; readonly scene: KeeperScene
+  readonly label: string; readonly onError: (revision: string) => void
+}) {
+  const url = resolveWorkspaceUrl(pinned(path + '/' + painting.revision + '/image', painting.moment))
+  const phases = useMemo(() => {
+    const elapsed = Date.now() / 1000
+    const phase = Number.parseInt(painting.revision.slice(0, 8), 16) / 2 ** 32
+    return {
+      '--scene-light-delay': -((elapsed + 11 * phase) % 11) + 's',
+      '--scene-air-delay': -((elapsed + 19 * phase) % 19) + 's',
+      '--scene-light-x': (18 + (painting.moment % 63)) + '%',
+    }
+  }, [painting.moment, painting.revision])
+  return html`
+    <div class="kp-memory-painting" data-scene=${scene} style=${phases}>
+      <img class="kp-portrait-preview" src=${url} alt=${label} referrerpolicy="no-referrer"
+        onError=${() => onError(painting.revision)} />
+    </div>
+    <a class="kp-scene-download" href=${url} download=${label}>장면 저장</a>`
+}
+
 export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
   readonly keeper: string
   readonly scene: KeeperScene
@@ -53,82 +91,178 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     let pendingRead: AbortController | null = null
     let pendingDraw: AbortController | null = null
     let checkTimer: ReturnType<typeof setTimeout> | undefined
+    let moment: number | null = null
+    let rolloverTimer: ReturnType<typeof setTimeout> | undefined
+    let rolloverAt = Infinity
     let currentRevision: string | null = null
+    let painting: Painting | null = null
     let attempted: string | null = null
+    let recoveringRetiredMoment = false
+    let reanchoringAtBoundary = false
     const current = () => !lifetime.signal.aborted && isEpochCurrent(epoch)
+    function clearPainting(view: View) {
+      painting = null
+      setView(view)
+    }
+    function displayDrawing() {
+      if (painting?.revision === failedImage.current) painting = null
+      setView(painting ? { kind: 'ready', painting } : { kind: 'drawing' })
+    }
     function later() {
       clearTimeout(checkTimer)
       checkTimer = setTimeout(() => { void refresh() }, 3000)
     }
-    async function draw(revision: string) {
-      attempted = revision
-      const controller = new AbortController()
-      pendingDraw = controller
-      setView({ kind: 'drawing' })
-      const result = await apiMutate('POST', path, { revision }, {
-        cache: 'no-store', signal: controller.signal, decode: decodeScene,
-      })
-      if (!current() || controller.signal.aborted || currentRevision !== revision) return
-      pendingDraw = null
-      if (result.ok && result.value.state === 'ready' && result.value.revision === revision) {
-        void refresh()
-      } else if (result.ok) {
-        setView({ kind: 'error', message: '요청한 기억 장면의 판본을 확인할 수 없습니다.' })
-      } else {
-        const reason = result.error.code ?? result.error.message
-        if (reason === 'scene_changed') {
-          setView({ kind: 'error', message: '그리는 동안 기억이 바뀌었습니다.' })
-          void refresh()
-        }
-        else if (reason === 'generation_in_progress') later()
-        else if (reason === 'generation_outcome_unknown') setView({ kind: 'unknown' })
-        else setView(failure(result.error))
+    function scheduleRollover() {
+      clearTimeout(rolloverTimer)
+      if (Number.isFinite(rolloverAt) && !document.hidden) {
+        rolloverTimer = setTimeout(() => {
+          // Let a slow painter finish its pinned moment before starting another.
+          if (pendingDraw === null) void refresh(true)
+        }, Math.max(0, rolloverAt - Date.now()))
       }
     }
-    async function refresh() {
-      if (!current()) return
+    function recoverRetiredMoment() {
+      if (recoveringRetiredMoment) {
+        clearPainting({ kind: 'error', message: '새 장면의 시점을 확인할 수 없습니다.' })
+        return
+      }
+      recoveringRetiredMoment = true
+      clearPainting({ kind: 'loading' })
+      void refresh(true)
+    }
+    async function draw(frame: Frame) {
+      attempted = frame.revision
+      const controller = new AbortController()
+      pendingDraw = controller
+      displayDrawing()
+      const result = await apiMutate('POST', pinned(path, frame.moment), { revision: frame.revision }, {
+        cache: 'no-store', signal: controller.signal, decode: decodeScene,
+      })
+      if (!current() || controller.signal.aborted || currentRevision !== frame.revision) return
+      pendingDraw = null
+      if (document.hidden) {
+        attempted = null
+        return
+      }
+      if (result.ok && result.value.state === 'ready' && result.value.revision === frame.revision
+        && result.value.moment === frame.moment && result.value.source_revision === frame.source_revision) {
+        painting = result.value
+        recoveringRetiredMoment = false
+        setView({ kind: 'ready', painting })
+        if (Date.now() >= rolloverAt) scheduleRollover()
+      } else if (result.ok) {
+        clearPainting({ kind: 'error', message: '요청한 기억 장면의 판본을 확인할 수 없습니다.' })
+      } else {
+        const reason = result.error.code ?? result.error.message
+        if (reason === 'scene_moment_retired') recoverRetiredMoment()
+        else if (reason === 'scene_changed') {
+          clearPainting({ kind: 'loading' })
+          void refresh()
+        } else if (reason === 'generation_in_progress') later()
+        else if (reason === 'generation_outcome_unknown') clearPainting({ kind: 'unknown' })
+        else clearPainting(failure(result.error))
+      }
+    }
+    async function refresh(newMoment = false) {
+      if (!current() || document.hidden) return
       pendingRead?.abort()
       clearTimeout(checkTimer)
+      // Observer events that race the capture must not restore the old pin.
+      if (newMoment) {
+        moment = null
+        currentRevision = null
+        pendingDraw?.abort()
+        pendingDraw = null
+      }
+      const pin = moment
       const controller = new AbortController()
       pendingRead = controller
-      const result = await apiGet(path, { cache: 'no-store', signal: controller.signal, decode: decodeScene })
-      if (!current() || controller.signal.aborted) return
+      const result = await apiGet(pin === null ? path : pinned(path, pin),
+        { cache: 'no-store', signal: controller.signal, decode: decodeScene })
+      if (!current() || controller.signal.aborted || document.hidden) return
       pendingRead = null
       if (!result.ok) {
         pendingDraw?.abort()
         pendingDraw = null
-        setView(failure(result.error))
+        clearPainting(failure(result.error))
+        if (pin !== null && (result.error.code ?? result.error.message) === 'scene_moment_retired') recoverRetiredMoment()
         return
       }
       const metadata = result.value
-      const revision = metadata.state === 'empty' ? null : metadata.revision
-      if (revision !== currentRevision) {
+      if (metadata.state === 'empty') {
         pendingDraw?.abort()
         pendingDraw = null
-        currentRevision = revision
+        clearTimeout(rolloverTimer)
+        rolloverAt = Infinity
+        moment = currentRevision = attempted = null
+        clearPainting({ kind: 'empty' })
+        return
+      }
+      if (pin === null && metadata.refresh_after_ms === 0) {
+        // The quarter can change while the server reads the current memories.
+        if (!reanchoringAtBoundary) {
+          reanchoringAtBoundary = true
+          void refresh(true)
+        } else {
+          clearPainting({ kind: 'error', message: '새 장면의 시점을 확인할 수 없습니다.' })
+        }
+        return
+      }
+      if (pin !== null && pin !== metadata.moment) {
+        clearPainting({ kind: 'error', message: '요청한 시점의 장면을 확인할 수 없습니다.' })
+        return
+      }
+      if (pin === null) {
+        reanchoringAtBoundary = false
+        moment = metadata.moment
+        rolloverAt = Date.now() + metadata.refresh_after_ms
+        scheduleRollover()
+      }
+      if (painting?.source_revision !== metadata.source_revision) painting = null
+      if (metadata.revision !== currentRevision) {
+        pendingDraw?.abort()
+        pendingDraw = null
+        currentRevision = metadata.revision
         failedImage.current = null
         attempted = null
       }
       switch (metadata.state) {
-        case 'empty': setView({ kind: 'empty' }); break
         case 'ready':
           pendingDraw?.abort()
           pendingDraw = null
-          if (failedImage.current !== metadata.revision) setView({ kind: 'ready', revision: metadata.revision })
+          if (failedImage.current !== metadata.revision) {
+            recoveringRetiredMoment = false
+            painting = metadata
+            setView({ kind: 'ready', painting })
+          }
           break
         case 'missing':
-          if (attempted !== metadata.revision) void draw(metadata.revision)
+          if (attempted !== metadata.revision) void draw(metadata)
           break
-        case 'in_progress':
-          setView({ kind: 'drawing' })
-          later()
-          break
-        case 'outcome_unknown': setView({ kind: 'unknown' }); break
+        case 'in_progress': displayDrawing(); later(); break
+        case 'outcome_unknown': clearPainting({ kind: 'unknown' }); break
+      }
+    }
+    const revalidate = () => { void refresh() }
+    function visibility() {
+      if (document.hidden) {
+        clearTimeout(checkTimer)
+        clearTimeout(rolloverTimer)
+        pendingRead?.abort()
+        setView({ kind: 'loading' })
+      } else if (Date.now() >= rolloverAt) {
+        void refresh(true)
+      } else {
+        scheduleRollover()
+        revalidate()
       }
     }
     retry.current = () => {
       failedImage.current = null
       attempted = null
+      if (recoveringRetiredMoment) moment = null
+      recoveringRetiredMoment = false
+      reanchoringAtBoundary = false
       setView({ kind: 'loading' })
       void refresh()
     }
@@ -137,35 +271,33 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       if (topics.includes('memory') || topics.includes('candle') || topics.includes('runtime_config')
         || topics.includes('runtime_resolved') || topics.includes('keeper_roster_changed')) void refresh()
     })
-    const reconnect = subscribeObserverReconnect(refresh)
-    const resync = subscribeObserverResync(refresh)
-    window.addEventListener('focus', refresh)
-    recheck.current = refresh
+    const reconnect = subscribeObserverReconnect(revalidate)
+    const resync = subscribeObserverResync(revalidate)
+    window.addEventListener('focus', revalidate)
+    document.addEventListener('visibilitychange', visibility)
+    recheck.current = revalidate
     return () => {
       lifetime.abort()
       pendingRead?.abort()
       pendingDraw?.abort()
       clearTimeout(checkTimer)
       changed(); reconnect(); resync()
-      window.removeEventListener('focus', refresh)
+      window.removeEventListener('focus', revalidate)
+      document.removeEventListener('visibilitychange', visibility)
+      clearTimeout(rolloverTimer)
     }
   }, [path])
 
   useLayoutEffect(() => { recheck.current() }, [path, readKey])
 
   switch (view.kind) {
-    case 'ready': {
-      const url = resolveWorkspaceUrl(`${path}/${view.revision}/image`)
-      return html`
-        <img key=${url} class="kp-portrait-preview" src=${url} alt=${`${keeper} · ${label}`}
-          referrerpolicy="no-referrer"
-          onError=${() => {
-            failedImage.current = view.revision
-            setView({ kind: 'error', message: '현재 기억의 그림을 불러올 수 없습니다.' })
-            recheck.current()
-          }} />
-        <a class="kp-scene-download" href=${url} download=${`${keeper}-${scene}`}>장면 저장</a>`
-    }
+    case 'ready':
+      return html`<${ScenePainting} key=${view.painting.source_revision} path=${path} scene=${scene}
+        painting=${view.painting} label=${`${keeper} · ${label}`} onError=${(revision: string) => {
+          failedImage.current = revision
+          setView({ kind: 'error', message: '현재 기억의 그림을 불러올 수 없습니다.' })
+          recheck.current()
+        }} />`
     case 'loading': return html`<p role="status">현재 기억을 확인하는 중…</p>`
     case 'drawing': return html`<p role="status">Keeper의 기억으로 ${label} 장면을 그리는 중…</p>`
     case 'empty': return html`<p role="status">장면에 담을 기억이 아직 없습니다.</p>`

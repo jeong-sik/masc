@@ -1,51 +1,5 @@
 open Env_config_core
 
-(** {1 OAuth Configuration} *)
-
-module OAuth = struct
-  (* The knob is a constructor; its name, default and operator description come
-     from [Env_setting]'s exhaustive spec. A non-positive value falls back to
-     that one default. *)
-  let positive knob =
-    let value = Env_setting.Int_knob.get knob in
-    if value > 0
-    then value
-    else (
-      let default = Env_setting.Int_knob.default knob in
-      Log.Misc.warn
-        "OAuth env %s must be a positive integer; using default=%d"
-        (Env_setting.Int_knob.env_name knob)
-        default;
-      default)
-  ;;
-
-  (** Authorization-code lifetime in seconds.
-      @category Security
-      @ops_class operator *)
-  let code_ttl_sec () = positive Oauth_code_ttl_sec
-
-  (** Access-token lifetime in seconds.
-      @category Security
-      @ops_class operator *)
-  let access_token_ttl_sec () = positive Oauth_access_token_ttl_sec
-
-  (** Refresh-token lifetime in seconds.
-      @category Security
-      @ops_class operator *)
-  let refresh_token_ttl_sec () = positive Oauth_refresh_token_ttl_sec
-
-  (** Maximum process-local pending authorization codes.
-      @category Security
-      @ops_class operator *)
-  let max_pending_codes () = positive Oauth_max_pending_codes
-
-  (** Maximum durable dynamic-client registrations. Exact idempotent retries
-      remain admissible at capacity; a distinct registration is rejected.
-      @category Security
-      @ops_class operator *)
-  let max_clients () = positive Oauth_max_clients
-end
-
 (** {1 Rate Limit Cleanup Configuration} *)
 
 module RateLimit = struct

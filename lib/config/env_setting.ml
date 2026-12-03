@@ -21,11 +21,6 @@ type row =
 
 module Int_knob = struct
   type t =
-    | Oauth_code_ttl_sec
-    | Oauth_access_token_ttl_sec
-    | Oauth_refresh_token_ttl_sec
-    | Oauth_max_pending_codes
-    | Oauth_max_clients
     | Sse_connect_max_in_window
     | Board_flusher_inbox_capacity
     | Executor_domain_count
@@ -38,25 +33,6 @@ module Int_knob = struct
   [@@deriving enumerate]
 
   let spec = function
-    | Oauth_code_ttl_sec ->
-      "MASC_OAUTH_CODE_TTL_SEC", 300, "auth", "Authorization-code lifetime in seconds"
-    | Oauth_access_token_ttl_sec ->
-      "MASC_OAUTH_ACCESS_TOKEN_TTL_SEC", 3600, "auth", "Access-token lifetime in seconds"
-    | Oauth_refresh_token_ttl_sec ->
-      ( "MASC_OAUTH_REFRESH_TOKEN_TTL_SEC"
-      , 2_592_000
-      , "auth"
-      , "Refresh-token lifetime in seconds" )
-    | Oauth_max_pending_codes ->
-      ( "MASC_OAUTH_MAX_PENDING_CODES"
-      , 128
-      , "auth"
-      , "Maximum process-local pending authorization codes" )
-    | Oauth_max_clients ->
-      ( "MASC_OAUTH_MAX_CLIENTS"
-      , 128
-      , "auth"
-      , "Maximum durable dynamic-client registrations" )
     | Sse_connect_max_in_window ->
       ( "MASC_SSE_CONNECT_MAX_IN_WINDOW"
       , 10

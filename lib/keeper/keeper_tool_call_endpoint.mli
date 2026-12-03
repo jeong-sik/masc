@@ -29,6 +29,14 @@ val resolve :
     Keeper has no SSH endpoint and gets [None]; a name from one is refused.
     Reads the Keeper's manifest and runtime.toml, and contacts nothing. *)
 
+val result_field : string
+(** The key a tool result names its endpoint under, ["remote_endpoint"]. *)
+
+val named_result_fields : string option -> (string * Yojson.Safe.t) list
+(** The result fields of a file tool call for the other endpoint it named:
+    {!result_field} with that name, or nothing for a call that ran in the
+    Keeper's own sandbox, whose result stays as it was. *)
+
 type read_route =
   { authority : Keeper_sandbox_remote_lane.read_authority option
         (** [None] is a shared Docker tree, or a microVM whose endpoint the

@@ -189,11 +189,12 @@ let run ~endpoint ~cwd ~argv ~stdin =
     ~argv ~env:[||] ~cwd:(Some cwd)
 ;;
 
-let success_payload ~target ~(meta : keeper_meta) fields : Yojson.Safe.t =
+let success_payload ~target ~(meta : keeper_meta) ~named fields : Yojson.Safe.t =
   `Assoc
       ([ "ok", `Bool true; "path", `String target ]
        @ fields
-       @ [ "via", `String (Keeper_types_profile_sandbox.sandbox_profile_to_string meta.sandbox_profile) ])
+       @ [ "via", `String (Keeper_types_profile_sandbox.sandbox_profile_to_string meta.sandbox_profile) ]
+       @ Keeper_tool_call_endpoint.named_result_fields named)
 ;;
 
 type patch_request =
@@ -406,11 +407,12 @@ let handle_content_with_endpoint
                     (String.concat ", " roots))
              | Unix.WEXITED 0, (None | Some _) ->
                Log.Keeper.info
-                 "WRITE_AUDIT: keeper=%s fs_edit path=%s mode=%s bytes=%d via=remote"
-                 meta.name target mode_label (String.length body);
+                 "WRITE_AUDIT: keeper=%s fs_edit path=%s mode=%s bytes=%d via=remote endpoint=%s"
+                 meta.name target mode_label (String.length body)
+                 (Keeper_sandbox_remote.name endpoint);
                let execution =
                  Keeper_tool_execution.success_data
-                   (success_payload ~target:response_target ~meta
+                   (success_payload ~target:response_target ~meta ~named
                       ([ "mode", `String mode_label
                        ; "bytes_written", `Int (String.length body)
                        ]
@@ -529,7 +531,7 @@ let handle_content_with_endpoint
                        failure ~class_:Tool_result.Workflow_rejection message
                      | Ok application when String.equal current application.updated ->
                        Keeper_tool_execution.success_data
-                         (success_payload ~target:response_target ~meta
+                         (success_payload ~target:response_target ~meta ~named
                             [ "mode", `String "patch"; "changed", `Bool false
                             ; "occurrences", `Int application.occurrence_count
                             ; "replace_all", `Bool replace_all

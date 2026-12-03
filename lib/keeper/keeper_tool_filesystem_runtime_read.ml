@@ -339,7 +339,8 @@ let handle_read_file
                ; "content", `String slice.window_content
                ]
                @ optional_fields
-               @ [ "via", `String (Keeper_sandbox_read_runner.backend_via ~meta) ])
+               @ [ "via", `String (Keeper_sandbox_read_runner.backend_via ~meta) ]
+               @ Keeper_tool_call_endpoint.named_result_fields named)
           }
     in
     let refused failure_class message =

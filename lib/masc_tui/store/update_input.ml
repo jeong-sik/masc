@@ -1013,27 +1013,27 @@ let dispatch_account_overlay_key ~now (m : Model.t)
           Some (Update_actions.execute_action ~now m Keymap.Refresh)
     | Keymap.Input.Char "j" when is_printable_key norm ->
         Some
-          ( { m with account = Account_store.move_selection ~delta:1 m.account }
+          ( { m with account = Account_store.move_selection ~rows:(Operator_accounts.visible_rows m) ~delta:1 m.account }
           , [] )
     | Keymap.Input.Char "k" when is_printable_key norm ->
         Some
           ( {
               m with
-              account = Account_store.move_selection ~delta:(-1) m.account;
+              account = Account_store.move_selection ~rows:(Operator_accounts.visible_rows m) ~delta:(-1) m.account;
             }
           , [] )
     | Keymap.Input.Char "g" when is_printable_key norm ->
         Some
           ( {
               m with
-              account = Account_store.move_selection ~delta:(-100000) m.account;
+              account = Account_store.move_selection ~rows:(Operator_accounts.visible_rows m) ~delta:(-100000) m.account;
             }
           , [] )
     | Keymap.Input.Char "G" when is_printable_key norm ->
         Some
           ( {
               m with
-              account = Account_store.move_selection ~delta:100000 m.account;
+              account = Account_store.move_selection ~rows:(Operator_accounts.visible_rows m) ~delta:100000 m.account;
             }
           , [] )
     | Keymap.Input.Char "?" when is_printable_key norm ->
@@ -1161,6 +1161,15 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                           ~en:"No active CLI login session to poll")
                        m
                    , [] )))
+    | Keymap.Input.Enter when not (norm.mods.ctrl || norm.mods.alt) ->
+        Option.map
+          (fun account -> ({ m with account }, []))
+          (Account_store.open_operator_detail
+             ~rows:(Operator_accounts.visible_rows m) m.account)
+    | Keymap.Input.Escape when not (norm.mods.ctrl || norm.mods.alt) ->
+        Option.map
+          (fun account -> ({ m with account }, []))
+          (Account_store.close_operator_detail m.account)
     | Keymap.Input.Char _
     | Keymap.Input.Enter
     | Keymap.Input.Tab

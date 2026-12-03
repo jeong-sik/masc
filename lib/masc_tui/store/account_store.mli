@@ -22,6 +22,21 @@ type token_editor = {
   error : string option;
 }
 
+(** A row of the overlay's account list: the person's own provider account by
+    [provider_account_id], or an operator account by its usage [scope_id]
+    (RFC operator-quota-under-accounts §4.3). *)
+type account_row =
+  | Own_account of string
+  | Operator_account of string
+
+val equal_account_row : account_row -> account_row -> bool
+
+(** Where the overlay's cursor is: on a list row, or in an operator account's
+    detail, which the account's row opens with Enter. *)
+type cursor =
+  | On_row of account_row
+  | Operator_detail of string
+
 type t = {
   token_source : token_source;
   token_editor : token_editor;
@@ -30,7 +45,9 @@ type t = {
   integrations : Wire_account.person_integrations_snapshot Observed.t;
   own_provider_forbidden : string option;
   last_verification : (string * Wire_account.account_verify_response) option;
-  selected_account_idx : int;
+  cursor : cursor option;
+      (** [None] is the first visible row. A row that is gone from the list
+          also reads as the first visible row. *)
   scroll_offset : int;
 }
 
@@ -78,7 +95,12 @@ val mark_stale : t -> t
 
 val accounts_list : t -> Wire_account.provider_account list
 val integrations_list : t -> Wire_account.person_integration list
+val selected_row : rows:account_row list -> t -> account_row option
+(** The cursor's row among [rows], the overlay's visible rows in order. *)
+
 val selected_provider_account : t -> Wire_account.provider_account option
+(** The person's own account under the cursor; [None] while the cursor is on
+    an operator account. *)
 
 val runtimes_for_account :
   provider_account_id:string -> t -> Wire_account.provider_runtime list
@@ -88,4 +110,16 @@ val all_runtimes : t -> Wire_account.provider_runtime list
 val integration_by_id :
   integration_id:string -> t -> Wire_account.person_integration option
 
-val move_selection : delta:int -> t -> t
+val move_selection : rows:account_row list -> delta:int -> t -> t
+(** Move the cursor [delta] rows within [rows], clamped to the ends. *)
+
+val open_operator_detail : rows:account_row list -> t -> t option
+(** Open the detail of the operator account under the cursor; [None] when the
+    cursor is not on an operator account. *)
+
+val close_operator_detail : t -> t option
+(** Return from an operator account's detail to its row; [None] when no detail
+    is open. *)
+
+val operator_detail : t -> string option
+(** The [scope_id] whose detail is open. *)

@@ -520,18 +520,33 @@ let fetches_for_overlay ~force (m : Model.t) =
         [ Cmd.Get_schedules { cursor = None } ]
       else []
   | Some Nav.Account ->
-      if
-        Rbac.is_allowed m.auth_session Rbac.Manage_own_provider
-        && (force || Option.is_none m.account.own_provider_forbidden)
-      then
-        []
-        |> add_if
-             (needs_fetch ~force m.account.provider_accounts)
-             Cmd.Get_auth_provider_accounts
-        |> add_if
-             (needs_fetch ~force m.account.integrations)
-             Cmd.Get_auth_integrations
-      else []
+      let own =
+        if
+          Rbac.is_allowed m.auth_session Rbac.Manage_own_provider
+          && (force || Option.is_none m.account.own_provider_forbidden)
+        then
+          []
+          |> add_if
+               (needs_fetch ~force m.account.provider_accounts)
+               Cmd.Get_auth_provider_accounts
+          |> add_if
+               (needs_fetch ~force m.account.integrations)
+               Cmd.Get_auth_integrations
+        else []
+      in
+      (* An admin also sees the operator accounts, the Keepers on them
+         (runtime/resolved lanes) and their login email and plan (setup
+         inventory); RFC operator-quota-under-accounts §4.3. *)
+      own
+      |> add_runtime_accounts ~force m
+      |> add_if
+           (Operator_accounts.readable m
+           && needs_fetch ~force m.runtime.runtime_resolved)
+           Cmd.Get_runtime_resolved
+      |> add_if
+           (Rbac_policy.can_fetch_get m.auth_session Cmd.Get_setup_inventory
+           && needs_fetch ~force m.runtime.setup_inventory)
+           Cmd.Get_setup_inventory
   | Some
       ( Nav.Palette
       | Nav.Incidents

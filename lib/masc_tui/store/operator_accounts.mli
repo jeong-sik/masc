@@ -1,0 +1,57 @@
+(** The operator accounts group of the account overlay (RFC
+    operator-quota-under-accounts §4.3): what an admin sees under their own
+    provider accounts, and an operator account's detail.
+
+    Pure projection of the model. The data comes from reads other screens
+    share through the store: [/api/v1/runtime/accounts] for the accounts,
+    the fleet roster and [runtime/resolved] lanes for the Keepers that run on
+    an account, and the setup inventory for its login email and plan. *)
+
+open Masc_tui_core
+open Masc_tui_protocol
+
+val readable : Model.t -> bool
+(** The session may read the operator accounts (admin). *)
+
+val accounts : Model.t -> Wire_runtime.account_usage list
+(** The operator accounts this session may read, in server order; [[]] when
+    it may not or they are not loaded. *)
+
+val visible_rows : Model.t -> Account_store.account_row list
+(** The overlay's rows in order: the person's own provider accounts, then the
+    operator accounts. *)
+
+val keepers_of :
+  keepers:Wire_fleet.keeper_summary list ->
+  lanes:Wire_runtime.failover_lane list ->
+  Wire_runtime.account_usage ->
+  string list
+(** Keepers assigned to one of the account's runtimes, directly or through a
+    lane that lists one, sorted and without repeats. *)
+
+val logins_of :
+  inventory:Wire_runtime.setup_inventory ->
+  Wire_runtime.account_usage ->
+  Wire_runtime.setup_account_state list
+(** The login email and plan of each setup integration that configures one of
+    the account's runtimes. *)
+
+type tone =
+  | Tone_header
+  | Tone_row
+  | Tone_selected_row
+  | Tone_detail
+  | Tone_muted
+  | Tone_warning
+
+type line = {
+  text : string;
+  tone : tone;
+}
+
+val section_lines : Model.t -> line list
+(** The group's lines: a header, then the account rows, or the open detail.
+    [[]] when the session may not read operator accounts. *)
+
+val footer_hint : Model.t -> Say.t option
+(** The keys the group adds to the overlay's footer. *)

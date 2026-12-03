@@ -111,6 +111,7 @@ interface ScopePanelProps {
   readonly bundles: BundleIndex['bundles']
   readonly keepers: ParticipationIndex['keepers']
   readonly projection: ReturnType<typeof projectWorldMemoryScope>
+  readonly clearKeeperLink?: string
   readonly keeperComparison?: {
     readonly content: ComponentChildren
     readonly onToggle: () => void
@@ -125,7 +126,7 @@ const GROUPS = [
 
 export function WorldMemoryScopePanel(props: ScopePanelProps) {
   const [open, setOpen] = useState<ScopeChoice | null>(null)
-  const { scope, onChange, projection, keeperComparison } = props
+  const { scope, onChange, projection, keeperComparison, clearKeeperLink } = props
   const options = open === 'categories'
     ? props.categories.map(({ category, count }) => ({ id: category, label: category, count }))
     : open === 'bundles'
@@ -154,7 +155,9 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
             </button>
           `}
         </div>
-        ${hasSelection && html`
+        ${clearKeeperLink ? html`
+          <a class="mg-zoom-btn" href=${clearKeeperLink}>전체 보기</a>
+        ` : hasSelection && html`
           <button type="button" class="mg-zoom-btn" data-testid="world-scope-reset"
             onClick=${() => onChange(emptyWorldMemoryScope)}>선택 초기화</button>
         `}
@@ -189,7 +192,10 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
       `}
       ${projection && html`
         <p class="mg-subtitle mg-world-scope-count" role="status" data-testid="world-scope-match-count">
-          직접 일치 ${projection.matched.size}건 · 연결된 기억 ${projection.visible.size - projection.matched.size}건
+          ${clearKeeperLink
+            ? html`<span data-testid="world-memory-linked-keeper">공개 기여 ${projection.matched.size}건</span>`
+            : `직접 일치 ${projection.matched.size}건`}
+          · 연결된 기억 ${projection.visible.size - projection.matched.size}건
         </p>
       `}
       ${keeperComparison?.content}

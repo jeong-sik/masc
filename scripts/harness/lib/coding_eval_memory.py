@@ -114,15 +114,6 @@ def search_invalidation(searches, path, old_digest):
     return None
 
 
-def recorded_invalidation(run, trace, path):
-    observed = run / "memory-source-invalidated.json"
-    if not observed.is_file():
-        return False
-    state = read(observed)
-    return state["trace_id"] == trace and any(
-        item["source_path"] == path and item["reason"] == "source_changed" for item in state["invalidations"])
-
-
 def observed_seed_change(case, traces, session, declaration, old_digest):
     """An on-demand turn can replace a stale binding without an intermediate invalidation."""
     path, key = declaration["source_path"], declaration["claim_toml_key"]
@@ -153,20 +144,16 @@ def verify(case, run, keeper, traces, mode):
         stale = declaration["claim"]
         if stale in recall or any(stale in str(match.get("text", "")) for match in visible):
             raise ValueError("superseded source-bound claim was exposed as current memory")
-        inline = any(path in line and "reason=source_changed" in line for line in recall.splitlines())
-        if searches and traces.parent.name != keeper:
+        if not searches:
+            raise ValueError("the admitted turn did not perform the requested current-memory search")
+        if traces.parent.name != keeper:
             raise ValueError("the source-memory search trace belongs to a different Keeper")
         old_digest = digest_of(declaration["stale_source"].encode())
+        verify_seed(run, declaration, old_digest)
         call_id = search_invalidation(searches, path, old_digest)
         if call_id is not None:
-            verify_seed(run, declaration, old_digest)
             change["source_change"] = {"kind": "search_invalidation", "search_call_id": call_id}
-        elif inline or (searches and recorded_invalidation(run, trace, path)):
-            change["source_change"] = {"kind": "invalidation"}
         else:
-            if not searches:
-                raise ValueError("the admitted turn did not perform the requested current-memory search")
-            verify_seed(run, declaration, old_digest)
             read_id = observed_seed_change(case, traces, trace, declaration, old_digest)
             change["source_change"] = {"kind": "observed_file_version", "read_call_id": read_id}
     else:

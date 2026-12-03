@@ -174,8 +174,10 @@ class CodingBoundary(unittest.TestCase):
             traces.mkdir(parents=True)
             def save(name, value):
                 (run / name).write_text(json.dumps(value))
-            save("last-prompt.json", {"keeper": keeper, "turn_ref": "turn#3", "trace_id": "turn",
-                 "blocks": [{"id": "memory_os_recall", "text": "one current source"}]})
+            def prompt(text):
+                save("last-prompt.json", {"keeper": keeper, "turn_ref": "turn#3", "trace_id": "turn",
+                     "blocks": [{"id": "memory_os_recall", "text": text}]})
+            prompt("one current source")
             save("operation-final.json", {"operation_id": "op", "outcome_ref": "turn#3"})
             save("msg-submit.json", {"operation_id": "op"})
             seed = {"facts": [{"claim": declaration["claim"],
@@ -183,11 +185,11 @@ class CodingBoundary(unittest.TestCase):
             save("memory-source-seed.json", seed)
             row = {"source_path": source, "reason": "source_changed", "previous_sha256": digest}
             receipt = {"status": "complete", "invalidated_sources_total": 1, "invalidated_sources": [row]}
-            def score(verification, session="turn", assistant="worker", directory=traces):
+            def score(verification, session="turn", assistant="worker", directory=traces, query=source):
                 call = {"worker_run_id": "worker", "session_id": session, "tool_name": "keeper_memory_search",
                         "tool_turn": 0, "tool_use_id": "lookup"}
-                body = {"source": "current", "query": source, "matches": [], "source_verification": verification}
-                events = [dict(call, seq=1, record_type="tool_execution_started", tool_input={"query": source}),
+                body = {"source": "current", "query": query, "matches": [], "source_verification": verification}
+                events = [dict(call, seq=1, record_type="tool_execution_started", tool_input={"query": query}),
                           dict(call, seq=2, record_type="tool_execution_finished", tool_result=json.dumps(body), tool_error=False),
                           dict(call, seq=3, record_type="assistant_block", worker_run_id=assistant)]
                 (directory / "worker.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
@@ -198,8 +200,16 @@ class CodingBoundary(unittest.TestCase):
                                  {"kind": "search_invalidation", "search_call_id": "lookup"})
             save("memory-source-invalidated.json", {"trace_id": "turn", "invalidations": [row]})
             self.assertEqual(score(receipt)["kind"], "search_invalidation")
-            self.assertEqual(score({})["kind"], "invalidation")
+            with self.assertRaises(ValueError):
+                score({}, query="unrelated")
             (run / "memory-source-invalidated.json").unlink()
+            prompt(f'- [invalidated source=file:"{source}.bak" reason=source_changed] Old claim removed; re-read source.')
+            (traces / "worker.jsonl").unlink()
+            with self.assertRaises(ValueError):
+                memory.verify(case, run, keeper, traces, "source-bound")
+            with self.assertRaises(ValueError):
+                score({}, query="unrelated")
+            prompt("one current source")
             for wrong in (dict(row, previous_sha256=memory.digest_of(b"other")), dict(row, reason="source_unavailable"),
                           dict(row, source_path="other/" + Path(source).name)):
                 with self.subTest(row=wrong), self.assertRaises(ValueError):

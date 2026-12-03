@@ -32,6 +32,7 @@
   masc web-search-setup --searxng-url http://127.0.0.1:8888
   ```
 - The `dependency_readiness` that `masc prerequisite-actions searxng` prints is `masc.searxng_readiness.v2`. `url` is the saved address and `endpoint` is what answered there; both are null when the key is unset, and `setting` names the key. The `workspace_configuration` field is gone (#56812).
+- `[otel] enabled` in a workspace's `runtime.toml` now turns OpenTelemetry export on. The server read the setting before it applied the file, so only `MASC_OTEL_ENABLED` did. A workspace that sets `enabled = true` in the file and not in the environment starts exporting after the upgrade (#56845, #56516).
 
 ### Fixed
 
@@ -112,6 +113,8 @@
 - Harness and release smoke checks connect directly to the local operator
   endpoint on hosts with custom HTTP proxy settings (#56901).
 - A Keeper that yields immediately after a tool completes now saves its pending result before finalization, so that result can survive a failed closing write. (#56905)
+- The OpenTelemetry collector probe dials the port the exporter sends to. For an address without a port that is its scheme's port, 80 or 443; the probe used 4318 (#56845).
+- Keep the exact World Memory revision selected when returning to the map or reopening its date in the Keeper lanes and 3D chronology. (#56919)
 
 ### Internal
 
@@ -159,6 +162,7 @@
 - `Route_access.Oauth_protocol` and `Loopback_dev_token`, which named routes that are no longer registered, are gone with the `Auth_gate` refusal that answered them. The account route table is made with `Server_account_table.make` without a kind check, so the `Route_of_another_kind` boot error is gone too (#56724).
 - With `MASC_HTTP_PORT` unset, the port masc names for voice sessions, the Keeper OAuth loopback redirect and the derived base URL comes from `[server] http_port` in the `config/connection.toml` this masc build carries, the file a workspace without its own connection.toml already starts from. It was a constant in code; the value is still 8935. The env snapshot shows the same port (#56878, #56516).
 - The connection.toml parser moved from `Workspace_connection` to `Connection_toml` in masc.config. `Masc_network_defaults.masc_http_default_port`, `masc_http_default_port_s` and the unused `Env_config_core.masc_http_port_int` are gone (#56878, #56516).
+- `Masc_network_defaults` no longer holds the Vite dev-server origins or the OpenTelemetry values (#56845, #56516).
 
 ### Changed
 
@@ -252,6 +256,25 @@
 - `skill_preparation_observed` manifest rows name the turn's capture phases `direct_turn_capture` and `autonomous_turn_capture` (were `direct_task_resolution` and `autonomous_task_resolution`) and the catalog component `catalog_product` (was `task_product`); the `returned_error` outcome is gone because the capture cannot fail (#56796).
 - The TUI identity gate names the server boot step while the server is starting and asks again until it serves, instead of staying on `HTTP 503 [server_booting]` (#56815).
 - Improve the readability of 3D World Memory dates and enlarge the touch controls for periods, rotation, and recorded evidence. (#56913)
+- The OpenTelemetry switch and collector address, and the origins of local dev servers that may send writes, keep their defaults in the shipped `config/runtime.toml`: export off, `http://127.0.0.1:4318`, and the Vite dev server on port 5173 at `127.0.0.1`, `localhost` and `[::1]`. A workspace whose `runtime.toml` does not name them reads that file, and a fresh workspace gets them written down (#56845, #56516).
+- New `runtime.toml` keys `[otel] endpoint` and `[transport] dev_mutation_origins`; `OTEL_EXPORTER_OTLP_ENDPOINT` and `MASC_HTTP_DEV_MUTATION_ORIGINS` in the environment come first. A blank `OTEL_EXPORTER_OTLP_ENDPOINT` or `MASC_OTEL_ENABLED` counts as unset; a blank `MASC_HTTP_DEV_MUTATION_ORIGINS` allows no origin. The endpoint must be an http or https address with a host, an optional port from 1 to 65535, and no userinfo, query or fragment (#56845).
+- The runtime route reports `otel.endpoint` as `null` until the server has read the OpenTelemetry settings (#56845).
+- The `ocaml` sandbox image carries the language servers `keeper_code_query`
+  starts in a session: `ocamllsp`, `marksman`, `pyright-langserver`,
+  `bash-language-server`, `typescript-language-server`,
+  `vscode-json-language-server`, `yaml-language-server` and `clangd`. The
+  `base` image does not. A Keeper keeps its old `ocaml` build until you
+  rebuild and promote one: build the recipe from a checkout with
+  `masc sandbox-image --recipe ocaml --source .` and promote the tag it
+  prints with `masc sandbox-image promote ocaml <tag>`, passing the same
+  `--runtime` to both when the Keeper uses a non-default image store
+  (#56886).
+- The IDE LSP proxy (`GET /api/v1/ide/lsp`) and `GET /api/v1/lsp/question`
+  need `CanAdmin` instead of `CanBroadcast`. A Member's session and any PAT
+  are refused with 403; the local operator session that `masc dashboard`,
+  `masc login` and the TUI use still opens them. A `token` in the upgrade's
+  query string is not read and the request is refused as a query
+  credential (#56914).
 
 ### Added
 
@@ -302,6 +325,11 @@
 - Show how long a Goal took to reach proof and operator confirmation in Work and in the confirmed Goal cost report. (#56882)
 - Run pinned SWE-bench Verified issues through Docker Keepers and export their patches and episode receipts for the official grader (#56903).
 - Open a selected World Memory claim’s recent recorded changes from the map, with direct links to the exact chronology entries. (#56909)
+- Read the dated metadata of direct Keeper requests with private access to both participants and a direction-specific cursor (#56879).
+- Supply the names of Keepers available to the signed-in account for private direct-request comparison (#56879).
+- Explore dated Keeper-to-Keeper requests from the World Memory comparison, with direction controls, status and exact request details (#56880).
+- Select direct-request participants from the account's private Keeper roster even when they have no public memory contributions (#56880).
+- Bind official SWE-bench Verified results to the original Keeper submissions and report elapsed time, tokens and cost per resolved issue, including failed attempts (#56912).
 
 ### Removed
 

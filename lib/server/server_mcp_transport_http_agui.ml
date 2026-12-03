@@ -28,7 +28,6 @@ let verified_credential_of_principal principal =
   else None
 
 let handle_ag_ui_events ~deps request reqd =
-  let request_authority = Server_request_authority.current_exn () in
   let origin = deps.get_origin request in
   let session_id = Mcp_session.get_or_generate (get_session_id_any request) in
   let protocol_version = get_protocol_version_for_session ~session_id request in
@@ -38,7 +37,6 @@ let handle_ag_ui_events ~deps request reqd =
   | Error failure ->
       respond_mcp_auth_error
         ~deps
-        ~request_authority
         ~endpoint:"GET /ag-ui/events"
         request
         reqd
@@ -50,7 +48,7 @@ let handle_ag_ui_events ~deps request reqd =
       (match last_event_id with
       | Error error ->
           respond_mcp_error ~code:Mcp_error_code.Invalid_request ~deps
-            ~request_authority request reqd ~session_id ~protocol_version
+            request reqd ~session_id ~protocol_version
             (Server_mcp_transport_http_headers.last_event_id_error_to_string error)
       | Ok last_event_id ->
           let token = Server_auth.observer_sse_auth_token_from_request request in
@@ -64,16 +62,14 @@ let handle_ag_ui_events ~deps request reqd =
                 Transport_metrics.inc_sse_reconnect ();
               ensure_sse_backing_session_for_known_transport_session
                 ~transport_session_id:session_id ~sse_session_id:session_id;
-              let expected_resource = Server_oauth_metadata.resource request_authority in
               let owned_info : sse_conn_info option Atomic.t = Atomic.make None in
               let disconnected = Atomic.make false in
               (match
-                 Auth_oauth.with_expected_resource expected_resource (fun () ->
-                   Sse.register ~kind:Sse.Observer ?verified_credential ~auth session_id
-                     ~last_event_id:(Option.value ~default:0 last_event_id)
-                     ~on_disconnect:(fun removal ->
-                       Atomic.set disconnected true;
-                       stop_removed_sse_conn ~session_id owned_info removal))
+                 Sse.register ~kind:Sse.Observer ?verified_credential ~auth session_id
+                   ~last_event_id:(Option.value ~default:0 last_event_id)
+                   ~on_disconnect:(fun removal ->
+                     Atomic.set disconnected true;
+                     stop_removed_sse_conn ~session_id owned_info removal)
                with
                | Error reg_err ->
                    let msg = Sse.registration_error_to_string reg_err in
@@ -145,7 +141,6 @@ let handle_ag_ui_events ~deps request reqd =
                               (Printexc.to_string exn)))))))
 
 let handle_presence_events ~deps request reqd =
-  let request_authority = Server_request_authority.current_exn () in
   let origin = deps.get_origin request in
   let raw_session_id = Mcp_session.get_or_generate (get_session_id_any request) in
   let session_id = presence_session_id raw_session_id in
@@ -157,7 +152,6 @@ let handle_presence_events ~deps request reqd =
   | Error failure ->
       respond_mcp_auth_error
         ~deps
-        ~request_authority
         ~endpoint:"GET /events/presence"
         request
         reqd
@@ -175,15 +169,13 @@ let handle_presence_events ~deps request reqd =
       | Ok () ->
           ensure_sse_backing_session_for_known_transport_session
             ~transport_session_id:raw_session_id ~sse_session_id:session_id;
-          let expected_resource = Server_oauth_metadata.resource request_authority in
           let owned_info : sse_conn_info option Atomic.t = Atomic.make None in
           let disconnected = Atomic.make false in
           (match
-             Auth_oauth.with_expected_resource expected_resource (fun () ->
-               Sse.register ~kind:Sse.Presence ?verified_credential ~auth session_id ~last_event_id:0
-                 ~on_disconnect:(fun removal ->
-                   Atomic.set disconnected true;
-                   stop_removed_sse_conn ~session_id owned_info removal))
+             Sse.register ~kind:Sse.Presence ?verified_credential ~auth session_id ~last_event_id:0
+               ~on_disconnect:(fun removal ->
+                 Atomic.set disconnected true;
+                 stop_removed_sse_conn ~session_id owned_info removal)
            with
            | Error reg_err ->
                let msg = Sse.registration_error_to_string reg_err in

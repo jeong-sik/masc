@@ -1,0 +1,8 @@
+; masc_desktop_store's tests, each in a new folder under the build's
+; temporary directory.
+
+(tests
+ (names test_operation_store)
+ (package masc-desktop)
+ (modules :standard)
+ (libraries masc_desktop_store masc_desktop_chat eio eio_main unix uri alcotest))

@@ -13,7 +13,7 @@ const actions = [
   { kind: 'phrase', name: 'New phrase' },
   { kind: 'arrangement', name: 'New arrangement' },
   { kind: 'recording', name: 'Record audio / MIDI' },
-  { kind: 'choose-import', name: 'Open score, MIDI or DAW project…' },
+  { kind: 'choose-import', name: 'Open WAV, score, MIDI or DAW project…' },
   { kind: 'choose-new', name: 'New Studio project…' },
 ]
 const identity = entry => entry ? JSON.stringify([entry.kind, entry.id ?? entry.path ?? null]) : null
@@ -47,7 +47,6 @@ export async function openMusicEntry(entry, options) {
         const { viewCubaseProject } = await import('./cubase-tui.mjs')
         return viewCubaseProject(entry.path, options)
       }
-      const { viewStudio } = await import('./studio-tui.mjs')
       options.signal?.throwIfAborted()
       const request = entry.kind === 'studio' ? { op: 'open', id: entry.id }
         : entry.kind === 'studio-new' ? { op: 'new', title: entry.name }
@@ -55,6 +54,11 @@ export async function openMusicEntry(entry, options) {
       options.signal?.throwIfAborted()
       const project = await studioCommand(options.projectRoot, request)
       options.signal?.throwIfAborted()
+      if (project.kind === 'audio') {
+        const { viewStudioAudio } = await import('./studio-audio-tui.mjs')
+        return viewStudioAudio(project, options)
+      }
+      const { viewStudio } = await import('./studio-tui.mjs')
       return viewStudio(project, options)
     }
     case 'phrase': case 'project': case 'midi': {
@@ -302,7 +306,7 @@ export async function viewMusic(options = {}) {
         if (Object.hasOwn(kinds, command) && path) {
           const expanded = path.startsWith('~/') ? join(homedir(), path.slice(2)) : resolve(path)
           model.activate({ kind: kinds[command], path: expanded, name: basename(expanded) })
-        } else model.status = 'Use :import FILE, :new TITLE, :open PROJECT.json, :midi SOURCE.mid or :session TAKE_DIRECTORY'
+        } else model.status = 'Use :import FILE, :new TITLE, :open WAV_OR_PROJECT, :midi SOURCE.mid or :session TAKE_DIRECTORY'
       } else if (text && !key.ctrl && !key.meta) prompt += text
     } else if (key.name === 'escape' && model.query) model.setQuery('')
     else if (['q', 'escape'].includes(key.name)) finish()

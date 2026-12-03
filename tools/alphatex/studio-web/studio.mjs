@@ -79,8 +79,9 @@ export function mountStudio(host, bridge) {
       <h3 data-el="name"></h3><span class="ms-save-state" data-el="saved"></span>
       <details class="ms-popover ms-library" data-el="libraryMenu"><summary>프로젝트</summary>
         <div><label>저장한 프로젝트<select data-el="library" aria-label="프로젝트"></select></label>
+          <span data-el="libraryStatus" role="status" hidden></span><button data-el="refreshLibrary">목록 새로고침</button>
           <form data-el="newForm"><input data-el="title" aria-label="새 프로젝트 제목" placeholder="새 프로젝트 제목"><button data-el="create" type="submit">새 MIDI 곡</button></form></div></details>
-      <button data-el="import">파일 열기</button><input data-el="file" type="file" accept=".mid,.midi,.rmi,.rmid,.gp,.gpx,.gp3,.gp4,.gp5,.cpr,.dawproject" hidden>
+      <button data-el="import">파일 열기</button><input data-el="file" type="file" accept=".wav,.wave,.mid,.midi,.rmi,.rmid,.gp,.gpx,.gp3,.gp4,.gp5,.cpr,.dawproject" hidden>
       <details class="ms-popover ms-import-details" data-el="warnings" hidden><summary>가져오기 정보</summary><div><ul data-el="warningList"></ul></div></details>
       <button class="ms-primary" data-el="save">저장</button>
       <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
@@ -96,7 +97,8 @@ export function mountStudio(host, bridge) {
           <button class="ms-primary" type="submit">새 MIDI 곡</button></form>
         <button data-el="startImport">파일에서 열기</button>
       </div>
-      <section class="ms-start-library"><h3>저장한 프로젝트</h3><div data-el="recent"></div></section>
+      <section class="ms-start-library"><h3>저장한 프로젝트</h3><p data-el="recentStatus" role="status" hidden></p>
+        <div data-el="recent"></div><button data-el="retryLibrary" hidden>목록 다시 읽기</button></section>
     </div>
     <section class="ms-cpr" data-el="inspect" hidden aria-label="Cubase 프로젝트">
       <header><div><h3 data-el="cprTitle"></h3><p data-el="cprInfo"></p></div><button data-el="cprReturn">작업실로 돌아가기</button></header>
@@ -104,6 +106,7 @@ export function mountStudio(host, bridge) {
       <p>Cubase에서 내보낸 MIDI 또는 DAWproject를 열면 음표를 편집할 수 있습니다.</p>
       <button data-el="cprImport" class="ms-primary">편집할 파일 열기</button>
     </section>
+    <section class="ms-audio" data-el="audio" aria-label="WAV 샘플 편집기" hidden></section>
     <section class="ms-document" data-el="document" hidden>
       <div class="ms-transport">
         <div class="ms-controls"><button data-el="stop" title="정지">정지</button><button data-el="play" title="재생 / 일시정지 · Space">재생</button></div>
@@ -155,7 +158,7 @@ export function mountStudio(host, bridge) {
     future = [],
     score,
     view = 'roll'
-  let inspecting = false
+  let inspecting = false, waveEditor
   const span = () => Number(ui.zoom.value)
   let first = 0,
     high = 78,
@@ -182,7 +185,8 @@ export function mountStudio(host, bridge) {
   ui.fileMenu.onclick = (e) => {
     if (e.target.tagName === 'BUTTON') ui.fileMenu.open = false
   }
-  const active = () => !bridge.signal.aborted
+  let disposed = false, libraryRequest = null, initialOpen = null
+  const active = () => !disposed && !bridge.signal.aborted
   const all = () => [...draft.tracks, ...draft.parts]
   const track = () => all().find((t) => t.id === selectedTrack)
   const writable = () => draft.parts.includes(track()) || ['midi', 'dawproject'].includes(song.kind)
@@ -313,6 +317,7 @@ export function mountStudio(host, bridge) {
     if (!loop && pendingMidi) usePendingMidi()
   }
   function body() {
+    if (song.kind === 'audio') return { id: song.id, revision: song.revision, audioEdit: draft.audioEdit }
     return { id: song.id, revision: song.revision, parts: draft.parts, edits: editList(song, draft.tracks) }
   }
   async function play() {
@@ -462,11 +467,14 @@ export function mountStudio(host, bridge) {
     if (busy) return
     const next = { ...draft, tracks: [...draft.tracks], parts: [...draft.parts] }
     fn(next)
+    commit(next)
+  }
+  function commit(next) {
     past.push(draft)
     future = []
     draft = next
     render()
-    refreshSound()
+    if (song.kind !== 'audio') refreshSound()
   }
   function modifyNotes(fn) {
     if (!writable()) {
@@ -616,25 +624,31 @@ export function mountStudio(host, bridge) {
     })
   }
   function render() {
-    ui.document.hidden = !song || inspecting
+    const audio = song?.kind === 'audio'
+    ui.document.hidden = !song || inspecting || audio
+    ui.audio.hidden = !audio || inspecting
     ui.start.hidden = !!song || inspecting
     ui.inspect.hidden = !inspecting
     ui.save.disabled = !song || inspecting || busy || !dirty()
     ui.fileMenu.hidden = !song || inspecting
     ui.warnings.hidden = inspecting || !song?.warnings?.length
     if (!song || inspecting) return
+    ui.name.textContent = song.title
+    ui.saved.textContent = dirty() ? '편집 중' : '저장됨'
+    ui.original.hidden = !audio && !song.source
+    ui.export.textContent = audio ? 'WAV 내보내기' : 'MIDI 내보내기'
+    if (audio) {
+      waveEditor.render(draft.audioEdit, busy, past.length > 0, future.length > 0)
+      return
+    }
     if (!track()) {
       selectedTrack = all()[0]?.id
       selected = -1
     }
-    ui.name.textContent = song.title
     ui.trackName.textContent = track()?.name ?? ''
     ui.trackName.style.setProperty('--track', trackColor(Math.max(0, all().indexOf(track()))))
     ui.count.textContent = String(all().length)
     ui.rollTools.hidden = view !== 'roll'
-    ui.saved.textContent = dirty() ? '편집 중' : '저장됨'
-    ui.save.disabled = busy || !dirty()
-    ui.original.hidden = !song.source
     ui.undo.disabled = busy || !past.length
     ui.redo.disabled = busy || !future.length
     ui.scoreView.hidden = !score
@@ -651,12 +665,16 @@ export function mountStudio(host, bridge) {
     drawRoll()
     updateTime(tick)
   }
+  function initialDraft(s) {
+    return s.kind === 'audio' ? { audioEdit: s.audio.edit } : { tracks: s.tracks, parts: s.parts }
+  }
   function install(s) {
     endPreview()
-    stop()
+    stop(false)
+    waveEditor?.deactivate()
     song = s
     inspecting = false
-    baseline = { tracks: s.tracks, parts: s.parts }
+    baseline = initialDraft(s)
     draft = baseline
     past = []
     future = []
@@ -664,6 +682,14 @@ export function mountStudio(host, bridge) {
     first = 0
     high = 78
     tick = 0
+    ui.library.value = s.id
+    ui.warnings.open = false
+    score = null
+    if (s.kind === 'audio') {
+      waveEditor.open(s.audio)
+      render()
+      return
+    }
     mute = new Set(
       all()
         .filter((t) => t.muted)
@@ -677,7 +703,6 @@ export function mountStudio(host, bridge) {
     loop = false
     anchor = null
     ui.loop.setAttribute('aria-pressed', 'false')
-    score = null
     scoreCursor = null
     barBoxes.clear()
     ui.score.replaceChildren()
@@ -695,12 +720,11 @@ export function mountStudio(host, bridge) {
         return item
       }),
     )
-    ui.warnings.open = false
     view = score ? 'score' : 'roll'
     chooseTrack(all()[0]?.id)
-    ui.library.value = s.id
   }
   function viewport() {
+    if (song.kind === 'audio') return waveEditor.viewport()
     return {
       selectedTrack,
       selected,
@@ -718,6 +742,11 @@ export function mountStudio(host, bridge) {
     }
   }
   function restoreView(state, sameDraft = false) {
+    if (song.kind === 'audio') {
+      render()
+      waveEditor.restore(state)
+      return
+    }
     if (all().some((t) => t.id === state.selectedTrack)) chooseTrack(state.selectedTrack)
     selected = sameDraft
       ? state.selected
@@ -766,27 +795,50 @@ export function mountStudio(host, bridge) {
   function discard() {
     return !song || !dirty() || window.confirm('저장하지 않은 편집을 버리고 열까요?')
   }
+  function libraryStatus(text, failed = false) {
+    for (const el of [ui.libraryStatus, ui.recentStatus]) {
+      el.textContent = text
+      el.hidden = !text
+    }
+    ui.retryLibrary.hidden = !failed
+  }
   async function library() {
-    const { projects } = await bridge.command({ op: 'list' })
-    if (!active()) return
-    ui.library.replaceChildren(
-      new Option('프로젝트 선택', ''),
-      ...projects.map((p) => new Option(p.title, p.id)),
-    )
-    ui.recent.replaceChildren(
-      ...projects.map((p) => labelButton(p.title, () => operation(() => open({ op: 'open', id: p.id })))),
-    )
-    if (!projects.length) ui.recent.textContent = '저장한 프로젝트가 없습니다.'
-    if (song) ui.library.value = song.id
+    libraryRequest?.abort()
+    const request = new AbortController()
+    libraryRequest = request
+    libraryStatus('프로젝트 목록을 읽는 중…')
+    try {
+      const { projects } = await bridge.command({ op: 'list' }, request.signal)
+      if (!active() || request.signal.aborted) return
+      ui.library.replaceChildren(
+        new Option('프로젝트 선택', ''),
+        ...projects.map((p) => new Option(p.title, p.id)),
+      )
+      ui.recent.replaceChildren(
+        ...projects.map((p) => labelButton(p.title, () => operation(() => open({ op: 'open', id: p.id })))),
+      )
+      libraryStatus(projects.length ? '' : '저장한 프로젝트가 없습니다.')
+      if (song) ui.library.value = song.id
+    } catch (error) {
+      if (active() && !request.signal.aborted) libraryStatus('프로젝트 목록을 읽지 못했습니다. ' + error.message, true)
+    } finally {
+      if (libraryRequest === request) libraryRequest = null
+    }
+  }
+  function cancelInitialOpen() {
+    initialOpen?.abort()
+    initialOpen = null
   }
   async function operation(fn) {
     if (busy || !active()) return
+    cancelInitialOpen()
     busy = true
     ui.editor.inert = true
     ui.document.setAttribute('aria-busy', 'true')
     render()
     const id = ++owner
-    for (const el of [ui.create, ui.import, ui.library, ui.reload, ui.export, ui.addTrack]) el.disabled = true
+    const commands = [ui.create, ui.import, ui.startImport, ui.cprImport, ui.library, ui.reload, ui.export, ui.addTrack]
+    for (const el of commands) el.disabled = true
     try {
       message('')
       await fn()
@@ -803,8 +855,7 @@ export function mountStudio(host, bridge) {
         busy = false
         ui.editor.inert = false
         ui.document.removeAttribute('aria-busy')
-        for (const el of [ui.create, ui.import, ui.library, ui.reload, ui.export, ui.addTrack])
-          el.disabled = false
+        for (const el of commands) el.disabled = false
         render()
       }
     }
@@ -816,10 +867,22 @@ export function mountStudio(host, bridge) {
     if (unsaved) Object.assign(state, { song, baseline, draft, past, future })
     bridge.remember(song.id, state, unsaved)
   }
-  async function open(command, { reload = false } = {}) {
+  async function open(command, { reload = false, signal } = {}) {
     const prior = command.op === 'open' && !reload ? bridge.recall(command.id) : null
-    const result = prior?.song ?? (await bridge.command(command))
-    if (!active()) return
+    const result = prior?.song ?? (await bridge.command(command, signal))
+    if (!active() || signal?.aborted) return
+    if (result.kind === 'audio' && !waveEditor) {
+      const { audioEditor } = await import('./audio-editor.mjs')
+      if (!active() || signal?.aborted) return
+      waveEditor = audioEditor(ui.audio, {
+        error: fail,
+        change: audioEdit => { if (!busy) commit({ audioEdit }) },
+        undo: () => undo(past, future),
+        redo: () => undo(future, past),
+        exportWave: (audioEdit, signal) => bridge.command({ op: 'export', format: 'wav', id: song.id, revision: song.revision, audioEdit }, signal),
+        waveform: (range, signal) => bridge.command({ op: 'waveform', id: song.id, revision: song.revision, ...range }, signal),
+      })
+    }
     remember()
     install(result)
     if (prior?.draft) {
@@ -830,7 +893,7 @@ export function mountStudio(host, bridge) {
     }
     if (prior) restoreView(prior.viewport, !!prior.draft)
     remember()
-    await library()
+    if (command.op !== 'open' || reload) void library()
   }
   ui.library.onchange = () => {
     ui.libraryMenu.open = false
@@ -853,11 +916,17 @@ export function mountStudio(host, bridge) {
     e.preventDefault()
     void newSong(ui.startTitle.value)
   }
-  listen(ui.import, () => ui.file.click())
-  listen(ui.startImport, () => ui.file.click())
+  function pickFile() {
+    ui.file.click()
+  }
+  listen(ui.import, pickFile)
+  listen(ui.startImport, pickFile)
+  listen(ui.refreshLibrary, library)
+  listen(ui.retryLibrary, library)
   function showCubase(doc) {
     endPreview()
     stop(false)
+    waveEditor?.deactivate()
     inspecting = true
     ui.cprTitle.textContent = doc.name
     const fileSize = new Intl.NumberFormat(undefined, {
@@ -894,7 +963,7 @@ export function mountStudio(host, bridge) {
     render()
     drawScore()
   })
-  listen(ui.cprImport, () => ui.file.click())
+  listen(ui.cprImport, pickFile)
   ui.file.onchange = () => {
     const file = ui.file.files[0]
     ui.file.value = ''
@@ -905,7 +974,15 @@ export function mountStudio(host, bridge) {
         const { inspectCubaseProject } = await import('./cubase-project.mjs')
         const doc = inspectCubaseProject(bytes, file.name)
         if (active()) showCubase(doc)
-      } else await open({ op: 'import', name: file.name, data: bridge.encode(bytes) })
+      } else {
+        try {
+          await open({ op: 'import', name: file.name, data: bridge.encode(bytes) })
+        } catch (error) {
+          if (error.status === 413 && /\.wave?$/i.test(file.name))
+            throw new Error('WAV가 서버 업로드 한도를 넘었습니다. TUI의 /music에서 WAV를 연 뒤 이 라이브러리에서 다시 여세요.')
+          throw error
+        }
+      }
     })
   }
   listen(ui.reload, () => {
@@ -916,9 +993,9 @@ export function mountStudio(host, bridge) {
       const result = await bridge.command({ op: 'save', ...body() })
       if (active()) {
         // Saving commits this document without unloading the score or transport.
-        const noteId = track()?.notes[selected]?.id
+        const noteId = song.kind === 'audio' ? undefined : track()?.notes[selected]?.id
         song = result
-        baseline = { tracks: result.tracks, parts: result.parts }
+        baseline = initialDraft(result)
         draft = baseline
         past = []
         future = []
@@ -937,11 +1014,18 @@ export function mountStudio(host, bridge) {
   )
   listen(ui.export, () =>
     operation(async () => {
-      const f = await bridge.command({ op: 'export', format: 'midi', ...body() })
-      if (active()) download(f, 'audio/midi')
+      const audio = song.kind === 'audio'
+      const f = await bridge.command({ op: 'export', format: audio ? 'wav' : 'midi', ...body() })
+      if (active()) download(f, audio ? 'audio/wav' : 'audio/midi')
     }),
   )
-  listen(ui.original, () => download(song.source, 'application/octet-stream'))
+  listen(ui.original, () => {
+    if (song.kind !== 'audio') return download(song.source, 'application/octet-stream')
+    return operation(async () => {
+      const original = await bridge.command({ op: 'export', id: song.id, revision: song.revision, format: 'original' })
+      if (active()) download(original, 'audio/wav')
+    })
+  })
   listen(ui.play, play)
   listen(ui.stop, () => stop())
   ui.seek.oninput = () => seek(Number(ui.seek.value))
@@ -1024,7 +1108,7 @@ export function mountStudio(host, bridge) {
       draft = from.pop()
       selected = -1
       render()
-      refreshSound()
+      if (song.kind !== 'audio') refreshSound()
     }
   }
   listen(ui.undo, () => undo(past, future))
@@ -1033,7 +1117,8 @@ export function mountStudio(host, bridge) {
     if (!song || inspecting || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return
     if (e.code === 'Space' && e.target.tagName !== 'BUTTON') {
       e.preventDefault()
-      void play().catch(fail)
+      if (song.kind === 'audio') waveEditor.toggle()
+      else void play().catch(fail)
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
       e.preventDefault()
@@ -1049,20 +1134,28 @@ export function mountStudio(host, bridge) {
     }
   })
   resize.observe(ui.score)
-  void operation(async () => {
-    await library()
-    if (!active()) return
-    const id = bridge.project ?? bridge.lastProject
-    if (id) await open({ op: 'open', id })
-  })
+  render()
+  void library()
+  const project = bridge.project ?? bridge.lastProject
+  if (project) {
+    const request = new AbortController()
+    initialOpen = request
+    void open({ op: 'open', id: project }, { signal: request.signal })
+      .catch(error => { if (active() && !request.signal.aborted) fail(error) })
+      .finally(() => { if (initialOpen === request) initialOpen = null })
+  }
   return () => {
     remember()
+    disposed = true
+    cancelInitialOpen()
+    libraryRequest?.abort()
     owner++
     resize.disconnect()
     arrangement.close()
     window.removeEventListener('beforeunload', beforeUnload)
     endPreview()
     stop(false)
+    waveEditor?.close()
     roll.close()
     host.onkeydown = null
     host.replaceChildren()

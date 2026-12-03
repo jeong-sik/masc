@@ -363,6 +363,12 @@ the original score bytes. MIDI export contains the performed repeat order,
 tempo and time-signature events and the added MIDI tracks. Use **MIDI** in
 the browser or `:midi PATH` in the terminal to take the arrangement to a DAW.
 
+### Edit a WAV recording
+
+Open a WAV with `/music open PATH` or **파일 열기** in Work → Music. The waveform shows the full recording. Select the region to keep, adjust gain in dB and set its fade-in and fade-out lengths. The start frame is included and the end frame is excluded. **Play** auditions the current edit, including unsaved changes. Save to continue on the other surface, or export an edited WAV. The original recording stays available separately.
+
+In the terminal, use `r` for the range, `g` for gain, `f` for fades, Space to audition and `w` to export. Studio supports uncompressed RIFF/WAVE with 8-, 16-, 24- or 32-bit integer PCM and 32- or 64-bit IEEE float. Edited files retain the sample rate and channels. A browser upload must fit the server's JSON request limit, including base64 overhead. For longer takes, open the file in the workspace TUI, then select the saved project in the Dashboard.
+
 ### Cubase files
 
 Open a local `.cpr` to inspect its application version, project sections and

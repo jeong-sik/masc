@@ -3420,8 +3420,11 @@ let test_source_snapshot_commit_notifications () =
       in
       observed := (event, snapshot) :: !observed))
   in
-  let write () = match Source.upsert_file_fact ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name) ~config ~meta ~keepers_dir
-      ~now:100. ~claim:"source-backed fact" ~source_path () with
+  let upsert ~ordinary_facts =
+    Source.upsert_file_fact ~ordinary_facts ~config ~meta ~keepers_dir
+      ~now:100. ~claim:"source-backed fact" ~source_path ()
+  in
+  let write () = match upsert ~ordinary_facts:(ordinary_facts_for ~keepers_dir ~keeper_id:meta.name) with
     | Ok _ -> ()
     | Error (Source.Source_read_failed failure) -> Alcotest.fail (Source.source_read_failure_to_string failure)
     | Error (Source.Store_write_failed detail) -> Alcotest.fail detail
@@ -3429,13 +3432,27 @@ let test_source_snapshot_commit_notifications () =
   let revalidate () = match Source.revalidate ~config ~meta ~keepers_dir ~now:200. () with
     | Ok projection -> projection | Error detail -> Alcotest.fail detail
   in
-  Fun.protect ~finally:stop (fun () ->
+  let observed_commits_at_attempt = ref [] in
+  let restore = Source.install_commit_observer (fun ~keepers_dir ~keeper_id ->
+    if String.equal keepers_dir physical_keepers_dir && String.equal keeper_id meta.name then
+      observed_commits_at_attempt := List.length !observed :: !observed_commits_at_attempt)
+  in
+  Fun.protect ~finally:(fun () -> restore (); stop ()) (fun () ->
     ignore (revalidate ());
     Alcotest.(check int) "absent revalidation is not a write" 0 (List.length !observed);
     write_bytes "first source\n";
+    (match upsert ~ordinary_facts:(fun () -> Error "ordinary facts unavailable") with
+     | Error (Source.Store_write_failed detail) ->
+       Alcotest.(check string) "rejected write" "ordinary facts unavailable" detail
+     | Ok _ | Error (Source.Source_read_failed _) -> Alcotest.fail "expected a rejected write");
+    let cancelled = Eio.Cancel.Cancelled Exit in
+    Alcotest.check_raises "interrupted write" cancelled (fun () ->
+      ignore (upsert ~ordinary_facts:(fun () -> raise cancelled)));
     write ();
     ignore (revalidate ());
     Alcotest.(check int) "unchanged revalidation emits nothing" 1 (List.length !observed);
+    Alcotest.(check (list int)) "attempt observer sees the commits already announced"
+      [0; 0; 0; 1; 1] (List.rev !observed_commits_at_attempt);
     write_bytes "changed source\n";
     let invalidated = revalidate () in
     Alcotest.(check int) "source change persists invalidation" 1 (List.length invalidated.invalidations);

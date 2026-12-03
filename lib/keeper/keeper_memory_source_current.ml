@@ -538,22 +538,21 @@ let with_commit_notification ~keepers_dir ~keeper_id write =
   Fs_compat.mkdir_p keepers_dir;
   let notification_keepers_dir = Unix.realpath keepers_dir in
   let committed = ref None in
-  let notify () =
+  let notify_after_write () =
     Option.iter (fun revision ->
       Keeper_memory_commit_notifications.notify_committed
-        { keepers_dir = notification_keepers_dir; keeper_id; store = Source_bound; revision }) !committed
+        { keepers_dir = notification_keepers_dir; keeper_id; store = Source_bound; revision }) !committed;
+    !health_commit_observer ~keepers_dir:notification_keepers_dir ~keeper_id
   in
   (* Mark the authoritative write inside the transaction; dispatch only after
      its locks unwind, including an exception raised by lock cleanup. *)
   match write (fun snapshot -> committed := Some snapshot.revision) with
   | result ->
-      notify ();
-      !health_commit_observer ~keepers_dir:notification_keepers_dir ~keeper_id;
+      notify_after_write ();
       result
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
-    notify ();
-    !health_commit_observer ~keepers_dir:notification_keepers_dir ~keeper_id;
+    notify_after_write ();
     Printexc.raise_with_backtrace exn backtrace
 ;;
 

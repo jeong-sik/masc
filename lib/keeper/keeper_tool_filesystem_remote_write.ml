@@ -324,7 +324,9 @@ let handle_content_with_endpoint
          accepts keeps meaning the keeper's own file. *)
       let resolved =
         match keeper_tree, declared_root_writes with
-        | (Ok _ as tree_target), _ -> tree_target
+        | (Ok _ as tree_target),
+          (Refuse_declared_roots | Authorize_declared_roots _ | Replay_declared_root _) ->
+          tree_target
         | (Error _ as refused), Refuse_declared_roots -> refused
         | (Error _ as refused),
           (Authorize_declared_roots authorize | Replay_declared_root { authorize; _ }) ->
@@ -341,10 +343,13 @@ let handle_content_with_endpoint
              refused)
       in
       (match resolved, declared_root_writes with
-       | Error refused, _ -> refused
+       | Error refused, (Refuse_declared_roots | Authorize_declared_roots _ | Replay_declared_root _) ->
+         refused
        | Ok (Keeper_tree_target { target; _ }), Replay_declared_root _ ->
          approval_input_drifted ~target
-       | Ok remote_target, _ ->
+       | Ok (Keeper_tree_target _ as remote_target), (Refuse_declared_roots | Authorize_declared_roots _)
+       | Ok (Declared_root_target _ as remote_target),
+         (Refuse_declared_roots | Authorize_declared_roots _ | Replay_declared_root _) ->
          let target, remote_path =
            match remote_target with
            | Keeper_tree_target { target; remote_path; _ } -> target, remote_path
@@ -482,7 +487,9 @@ let handle_content_with_endpoint
                  | Replay_declared_root { patch_source_matches; _ },
                    Declared_root_target { endpoint_config; _ } ->
                    patch_source_matches ~endpoint:endpoint_config ~requested_target:target ~patch
-                 | _ -> true
+                 | Replay_declared_root _, Keeper_tree_target _ -> false
+                 | (Refuse_declared_roots | Authorize_declared_roots _),
+                   (Keeper_tree_target _ | Declared_root_target _) -> true
                in
                if not source_matches then approval_input_drifted ~target
                else if old_string = ""

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AutomaticMemoryDigest, AutomaticWorldRecall, ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { KeeperInputPartContent } from './keeper-input-part-content'
 import { KeeperProviderInputParts } from './keeper-provider-input-parts'
+import { KeeperCapturedAutomaticMemory } from './keeper-reply-evidence'
 import { KeeperAutomaticMemoryFormation } from './keeper-reply-memory-formation'
 import { KeeperAutomaticWorldRecall } from './keeper-reply-world-memory'
 
@@ -245,6 +246,8 @@ describe('captured World Memory input evidence', () => {
     expect(captured?.textContent).toContain('변경 · 버전 3')
     expect(captured?.textContent).toContain('이 답변에 포함')
     expect(captured?.getAttribute('aria-current')).toBe('true')
+    expect(captured?.textContent).not.toContain('입력에 포함된 버전 이후')
+    expect(later?.textContent).toContain('입력에 포함된 버전 이후')
     expect(later?.textContent).toContain('철회 · 버전 4')
     expect(later?.textContent).toContain('Keeper fox')
     expect(later?.textContent).toContain(worldHistoryEvents[2]!.claim)
@@ -438,7 +441,7 @@ describe('captured World Memory input evidence', () => {
 })
 
 describe('automatic World Memory recall in a captured reply', () => {
-  it('marks only the bound system context and loads the ordered historical facts on disclosure', async () => {
+  it('opens the ordered historical facts separately from the bound system context', async () => {
     const context = JSON.stringify({ role: 'user', origin: 'system_context', content_blocks: [{ type: 'text', text: '월드 컨텍스트 원문' }] })
     const part: ProviderInputPart = {
       kind: 'message', index: worldRecall.partIndex, role: 'user',
@@ -471,15 +474,20 @@ describe('automatic World Memory recall in a captured reply', () => {
     vi.stubGlobal('fetch', request)
     const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} />`)
     expect(view.queryByText('월드 메모리가 포함된 시스템 컨텍스트')).toBeNull()
-    view.rerender(html`<${KeeperProviderInputParts} snapshot=${snapshot} showReplyEvidence=${true} />`)
+    view.rerender(html`
+      <div>
+        <${KeeperCapturedAutomaticMemory} snapshot=${snapshot} />
+        <${KeeperProviderInputParts} snapshot=${snapshot} showReplyEvidence=${true} />
+      </div>
+    `)
     const [regular, marked] = view.getAllByTestId('keeper-prompt-part') as HTMLDetailsElement[]
     expect(within(regular!).queryByText('월드 메모리가 포함된 시스템 컨텍스트')).toBeNull()
     expect(within(marked!).getByText('월드 메모리가 포함된 시스템 컨텍스트')).toBeTruthy()
     expect(within(marked!).getByText('2개')).toBeTruthy()
-    expect(request).not.toHaveBeenCalled()
-    marked!.open = true
-    const disclosure = await within(marked!).findByRole('button', { name: automaticWorldLabel })
+    expect(view.getByRole('heading', { name: '모델 입력에 포함된 기억' })).toBeTruthy()
+    const disclosure = view.getByRole('button', { name: automaticWorldLabel })
     expect(disclosure.getAttribute('aria-expanded')).toBe('false')
+    expect(marked!.open).toBe(false)
     expect(view.queryByText(worldFact.claim)).toBeNull()
     expect(marked!.textContent).not.toContain('월드 컨텍스트 원문')
     expect(within(marked!).queryByText('캡처 원문')).toBeNull()
@@ -504,14 +512,19 @@ describe('automatic World Memory recall in a captured reply', () => {
     fireEvent.click(secondHistory)
     expect(await within(second!).findByText('확인된 기록만 표시합니다.')).toBeTruthy()
     expect(within(second!).getByText('이 답변에 포함')).toBeTruthy()
+    expect(within(second!).queryByText('입력에 포함된 버전 이후')).toBeNull()
     expect(within(first!).queryByRole('list')).toBeNull()
     expect(request).toHaveBeenCalledTimes(2)
     const historyUrl = new URL(request.mock.calls[1]![0], 'http://localhost')
     expect(Object.fromEntries(historyUrl.searchParams)).toEqual({
       origin: 'world_recall', turn_ref: capturedReply.turnRef, index: '1', view: 'history', fact_id: secondWorldFact.fact_id,
     })
+    expect(marked!.open).toBe(false)
+    marked!.open = true
+    const rawContext = (await within(marked!).findByText('전체 시스템 컨텍스트')).closest('details')!
+    expect(within(marked!).queryByRole('button', { name: automaticWorldLabel })).toBeNull()
     expect(marked!.textContent).not.toContain('월드 컨텍스트 원문')
-    const rawContext = within(marked!).getByText('전체 시스템 컨텍스트').closest('details')!
+    expect(request).toHaveBeenCalledTimes(2)
     rawContext.open = true
     await waitFor(() => expect(rawContext.querySelector('pre')?.textContent).toBe(context))
     expect(request).toHaveBeenCalledTimes(3)
@@ -763,11 +776,10 @@ describe('automatic memory formation in a captured reply', () => {
     expect(view.queryByRole('list', { name: '자동 기억의 형성 기록' })).toBeNull()
   })
 
-  it('aborts the batch when its disclosure or captured input closes', async () => {
-    const text = JSON.stringify({ role: 'user', content_blocks: [{ type: 'text', text: '자동으로 준비된 컨텍스트' }] })
+  it('aborts the batch when its disclosure closes or the evidence section unmounts', async () => {
     const part: ProviderInputPart = {
       kind: 'message', index: automaticDigest.partIndex, role: 'user',
-      bytes: new TextEncoder().encode(text).length, sha256: 'b'.repeat(64),
+      bytes: 72, sha256: 'b'.repeat(64),
     }
     const snapshot: ProviderInputSnapshot = {
       ...capturedReply, traceId: 'trace', absoluteTurn: 48, runtimeProfile: 'local', capturedAt: 1800000200,
@@ -780,35 +792,28 @@ describe('automatic memory formation in a captured reply', () => {
     }
     const signals: AbortSignal[] = []
     const request = vi.fn(async (input: string, init?: RequestInit) => {
-      if (input.includes('/memory-formation?')) {
-        const signal = init?.signal
-        if (!signal) throw new Error('formation request missing AbortSignal')
-        signals.push(signal)
-        return new Promise<Response>((_resolve, reject) => {
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
-        })
-      }
-      return Response.json({
-        dashboard_surface: '/api/v1/keepers/:name/provider-input/part', schema: 'masc.provider-input-part.v1',
-        keeper: capturedReply.keeper, turn_ref: capturedReply.turnRef, part, text,
+      if (!input.includes('/memory-formation?')) throw new Error('unexpected original input request')
+      const signal = init?.signal
+      if (!signal) throw new Error('formation request missing AbortSignal')
+      signals.push(signal)
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
       })
     })
     vi.stubGlobal('fetch', request)
-    const view = render(html`<${KeeperProviderInputParts} snapshot=${snapshot} showReplyEvidence=${true} />`)
+    const view = render(html`<${KeeperCapturedAutomaticMemory} snapshot=${snapshot} />`)
 
+    const disclosure = view.getByRole('button', { name: '형성 기록' })
     expect(request).not.toHaveBeenCalled()
-    const capturedInput = view.getAllByTestId('keeper-prompt-part')[1] as HTMLDetailsElement
-    capturedInput.open = true
-    const disclosure = await within(capturedInput).findByRole('button', { name: '형성 기록' })
-    expect(request).toHaveBeenCalledTimes(1)
     fireEvent.click(disclosure)
     await waitFor(() => expect(signals).toHaveLength(1))
+    expect(request).toHaveBeenCalledTimes(1)
     fireEvent.click(disclosure)
     await waitFor(() => expect(signals[0]?.aborted).toBe(true))
     fireEvent.click(disclosure)
     await waitFor(() => expect(signals).toHaveLength(2))
-    capturedInput.open = false
+    expect(request).toHaveBeenCalledTimes(2)
+    view.unmount()
     await waitFor(() => expect(signals[1]?.aborted).toBe(true))
-    expect(within(capturedInput).queryByRole('button', { name: '형성 기록' })).toBeNull()
   })
 })

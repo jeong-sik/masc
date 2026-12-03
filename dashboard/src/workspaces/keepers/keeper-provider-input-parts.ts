@@ -3,8 +3,6 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { fetchKeeperProviderInputPartApi } from './keepers-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
-import { KeeperAutomaticMemoryFormation } from './keeper-reply-memory-formation'
-import { KeeperAutomaticWorldRecall } from './keeper-reply-world-memory'
 
 type PartText =
   | { readonly kind: 'loading' }
@@ -130,18 +128,10 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
                 <span class="tnum kpt-provider-part-size">${part.bytes.toLocaleString('en-US')} B</span>
               </summary>
               ${includesAutomaticWorld ? openReply && html`
-                <div class="kpt-automatic-formation">
-                  <${KeeperAutomaticWorldRecall} keeper=${openReply.keeper} turnRef=${openReply.turnRef} recall=${automaticWorld} />
-                </div>
                 <${RawSystemContext} state=${state} onRead=${readPart} />
               ` : html`
                 <${PartReadStatus} state=${state} onRead=${readPart} />
                 ${state?.kind === 'text' && html`
-                  ${includesAutomaticMemory && openReply && html`
-                    <div class="kpt-automatic-formation">
-                      <${KeeperAutomaticMemoryFormation} capturedReply=${openReply} digest=${automaticMemory} />
-                    </div>
-                  `}
                   <${KeeperInputPartContent} part=${part} text=${state.text} capturedReply=${openReply} />
                 `}
               `}

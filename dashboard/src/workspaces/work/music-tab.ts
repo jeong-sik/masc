@@ -4,9 +4,9 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { currentSessionEpoch, resolveWorkspaceUrl, sessionEpoch } from '../../core/auth'
 import { currentRoute } from '../../routes/router'
 import {
-  bindMusicCommands,
+  activeMusicCapability,
+  bindMusicStudio,
   musicBytesToBase64,
-  musicRevision,
   refreshMusicInstallation,
   useMusicInstallation,
 } from '../../api/music'
@@ -30,7 +30,10 @@ export function MusicTab() {
   const [error, setError] = useState('')
   const project = currentRoute.value.query.project
   const epoch = sessionEpoch.value
-  const revision = musicRevision()
+  const capability = activeMusicCapability()
+  const revision = capability?.revision
+  const incarnation = capability?.lane.incarnation
+  const instance = capability?.lane.instance_id
   useEffect(() => {
     const node = host.current
     if (available !== 'active' || !revision || !node) return
@@ -48,8 +51,8 @@ export function MusicTab() {
     }
     const url = asset.href
     setError('')
-    void Promise.all([import(/* @vite-ignore */ url), loadAlphaTab(), bindMusicCommands(abort.signal)])
-      .then(([module, engine, command]) => {
+    void Promise.all([import(/* @vite-ignore */ url), loadAlphaTab(), bindMusicStudio(abort.signal)])
+      .then(([module, engine, { command, keeperAccess }]) => {
         if (abort.signal.aborted || currentSessionEpoch() !== epoch) return
         cleanup = module.mountStudio(node, {
           project,
@@ -63,6 +66,7 @@ export function MusicTab() {
           previewMidi: (channel: number, program: number, pitch: number, velocity: number, timing?: NoteTiming) =>
             studioNotePreview(engine, channel, program, pitch, velocity, timing),
           command,
+          keeperAccess,
           playingState: engine.synth.PlayerState.Playing,
           score: (bytes: Uint8Array) => engine.importer.ScoreLoader.loadScoreFromBytes(bytes),
           drawScore: (
@@ -97,7 +101,7 @@ export function MusicTab() {
       cleanup?.()
       style.remove()
     }
-  }, [available, project, epoch, revision])
+  }, [available, project, epoch, revision, instance, incarnation])
   return html`<div class="wk-music wk-scroll-body">
     ${available === 'loading' && html`<p role="status">Music 설치 확인 중…</p>`}
     ${(available === 'absent' || available === 'inactive' || available === 'unavailable') &&

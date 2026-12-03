@@ -1,3 +1,4 @@
+import { keeperAccessPanel } from './keeper-access.mjs'
 import { pianoRoll, pitchName, arrangementView, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
@@ -87,6 +88,7 @@ export function mountStudio(host, bridge) {
       <button data-el="import">파일 열기</button><input data-el="file" type="file" accept=".wav,.wave,.mid,.midi,.rmi,.rmid,.gp,.gpx,.gp3,.gp4,.gp5,.cpr,.dawproject" hidden>
       <details class="ms-popover ms-import-details" data-el="warnings" hidden><summary>가져오기 정보</summary><div><ul data-el="warningList"></ul></div></details>
       <button class="ms-primary" data-el="save">저장</button>
+      <details class="ms-popover ms-keeper" data-el="keeperMenu" hidden></details>
       <details class="ms-popover ms-files" data-el="fileMenu"><summary aria-label="프로젝트 파일 작업" title="파일 작업">···</summary><div>
         <button data-el="copy">다른 이름으로 저장</button><button data-el="reload">저장본 다시 열기</button>
         <button data-el="export">MIDI 내보내기</button><button data-el="original">원본 다운로드</button></div></details>
@@ -196,6 +198,7 @@ export function mountStudio(host, bridge) {
   }
   let disposed = false, libraryRequest = null, initialOpen = null
   const active = () => !disposed && !bridge.signal.aborted
+  const selectAccess = bridge.keeperAccess && keeperAccessPanel(ui.keeperMenu, bridge.keeperAccess, active)
   const all = () => [...draft.tracks, ...draft.parts]
   const track = () => all().find((t) => t.id === selectedTrack)
   const writable = () => draft.parts.includes(track()) || ['midi', 'dawproject'].includes(song.kind)
@@ -759,6 +762,7 @@ export function mountStudio(host, bridge) {
     ui.inspect.hidden = !inspecting
     ui.save.disabled = !song || inspecting || busy || !dirty()
     ui.fileMenu.hidden = !song || inspecting
+    selectAccess?.(inspecting || busy ? undefined : song)
     ui.warnings.hidden = inspecting || !song?.warnings?.length
     if (!song || inspecting) return
     ui.name.textContent = song.title
@@ -1315,6 +1319,7 @@ export function mountStudio(host, bridge) {
     disposed = true
     cancelInitialOpen()
     libraryRequest?.abort()
+    selectAccess?.(undefined)
     owner++
     resize.disconnect()
     theme.disconnect()

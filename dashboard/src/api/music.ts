@@ -8,12 +8,15 @@ import {
   sessionEpoch,
 } from '../core/auth'
 import { apiGet, apiMutate } from '../core/transport'
+import { isRecord, isStringArray } from '../lib/type-guards'
+import type { ExpectedWorkspace } from '../workspaces/work/types'
 import { resourceCache, type FetchReason } from '../core/resource-cache'
 import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../core/observer'
 
 type Installation = 'loading' | 'active' | 'inactive' | 'absent' | 'unavailable'
 type MusicLane = { instance_id: string; incarnation: string }
-type Capability = { state: 'absent' | 'inactive' } | { state: 'active'; revision: string; lane: MusicLane }
+type ActiveMusic = { state: 'active'; revision: string; lane: MusicLane; workspace?: ExpectedWorkspace }
+type Capability = { state: 'absent' | 'inactive' } | ActiveMusic
 const capabilityKey = 'music:capabilities'
 const laneTopics = ['lanes', 'lane_addon', 'lane_addon_exports_changed']
 
@@ -30,7 +33,10 @@ function decodeCapability(raw: unknown): Capability {
       || !('instance_id' in lane) || typeof lane.instance_id !== 'string' || !lane.instance_id
       || !('incarnation' in lane) || typeof lane.incarnation !== 'string' || !lane.incarnation)
     throw new Error('Music Lane identity is unreadable')
-  return { state: 'active', revision: wire.revision, lane: { instance_id: lane.instance_id, incarnation: lane.incarnation } }
+  const scope = wire.workspace
+  const workspace = isRecord(scope) && typeof scope.base_path === 'string' && typeof scope.masc_root === 'string'
+    ? { base_path: scope.base_path, masc_root: scope.masc_root } : undefined
+  return { state: 'active', workspace, revision: wire.revision, lane: { instance_id: lane.instance_id, incarnation: lane.incarnation } }
 }
 
 function isLocalMusicOrigin(): boolean {
@@ -72,22 +78,19 @@ export function useMusicInstallation(observeLifecycle = false): Installation {
   return seen.kind === 'value' ? seen.data.state : 'unavailable'
 }
 
-function activeCapability() {
+export function activeMusicCapability() {
   const current = resourceCache.observe<Capability>(capabilityKey).value
   return current.kind === 'value' && current.data.state === 'active' ? current.data : undefined
 }
 
-export function musicRevision(): string | undefined {
-  return activeCapability()?.revision
-}
-
 export function isActiveMusicLane(row: MusicLane): boolean {
-  const lane = activeCapability()?.lane
+  const lane = activeMusicCapability()?.lane
   return lane?.instance_id === row.instance_id && lane.incarnation === row.incarnation
 }
 
 type Reply<T> = { ok: true; value: T } | { ok: false; code: string; error: string }
-export async function bindMusicCommands(signal?: AbortSignal) {
+export async function bindMusicStudio(signal?: AbortSignal) {
+  const capability = activeMusicCapability()
   const epoch = currentSessionEpoch()
   if (!isLocalMusicOrigin()) throw new Error('선택한 작업공간의 Dashboard에서 Music을 여세요.')
   const { readWorkspacePrecondition, toExpectedWorkspaceBody } = await import('../workspaces/work/types')
@@ -95,10 +98,60 @@ export async function bindMusicCommands(signal?: AbortSignal) {
   const observed = await readWorkspacePrecondition(signal)
   if (!observed.ok) throw new Error(observed.error.message)
   const expected_workspace = toExpectedWorkspaceBody(observed.value)
-  return async <T>(body: Record<string, unknown>, requestSignal?: AbortSignal): Promise<T> => {
+  const lifetime = (requestSignal?: AbortSignal) => {
     if (signal?.aborted || epoch !== currentSessionEpoch()) throw new Error('작업공간이 바뀌었습니다.')
-    const lifetime = signal && requestSignal ? AbortSignal.any([signal, requestSignal]) : signal ?? requestSignal
-    return musicCommand<T>({ ...body, expected_workspace }, lifetime)
+    return signal && requestSignal ? AbortSignal.any([signal, requestSignal]) : signal ?? requestSignal
+  }
+  const command = <T>(body: Record<string, unknown>, requestSignal?: AbortSignal) =>
+    musicCommand<T>({ ...body, expected_workspace }, lifetime(requestSignal))
+  // The private operator route addresses one exact incarnation. Tie that
+  // identity to the workspace whose saved project is open in this editor.
+  const scope = capability?.workspace
+  const keeperAccess = capability && scope?.base_path === expected_workspace.base_path && scope.masc_root === expected_workspace.masc_root
+    ? bindKeeperAccess(capability.lane, lifetime) : undefined
+  return { command, keeperAccess }
+}
+
+export async function bindMusicCommands(signal?: AbortSignal) {
+  return (await bindMusicStudio(signal)).command
+}
+
+function bindKeeperAccess(lane: MusicLane, lifetime: (signal?: AbortSignal) => AbortSignal | undefined) {
+  const invoke = async (action: Record<string, unknown>, signal?: AbortSignal) => {
+    const bound = lifetime(signal)
+    const check = () => {
+      if (bound?.aborted || !canAccessAdmin(authSession.peek()) || !isLocalMusicOrigin() || !isActiveMusicLane(lane))
+        throw new Error('Music Lane 연결이 바뀌었습니다. 작업실을 다시 여세요.')
+    }
+    check()
+    const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/operator', {
+      mode: 'invoke', instance_id: lane.instance_id, expected_incarnation: lane.incarnation, arguments: { action },
+    }, { signal: bound })
+    check()
+    if (!res.ok) throw new Error(res.error.message)
+    const reply = res.value
+    if (!isRecord(reply) || !isRecord(reply.result)) throw new Error('Music Lane의 처리 결과를 읽을 수 없습니다.')
+    if (reply.status === 'outcome_unknown') throw new Error('처리 여부가 불확실합니다. 권한 목록을 새로고침하세요.')
+    if (reply.status === 'failed_before_effect' && typeof reply.result.message === 'string') throw new Error(reply.result.message)
+    if (reply.status !== 'confirmed') throw new Error('Music Lane이 처리를 확인하지 못했습니다.')
+    return reply.result
+  }
+  return {
+    async list(project_id: string, offset: number, signal?: AbortSignal) {
+      const result = await invoke({ kind: 'project_keepers', project_id, offset }, signal)
+      const { items, total, next_offset } = result
+      if (result.offset !== offset || typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0
+          || !isStringArray(items) || items.some(name => !name.trim())
+          || (items.length && offset + items.length > total)
+          || (next_offset === null ? offset + items.length < total : !items.length || next_offset !== offset + items.length || next_offset >= total))
+        throw new Error('이 곡의 Keeper 권한 목록을 읽을 수 없습니다.')
+      return { items, next_offset }
+    },
+    async set(project_id: string, keeper: string, enabled: boolean, signal?: AbortSignal) {
+      const result = await invoke({ kind: 'set_keeper_access', project_id, keeper, enabled }, signal)
+      if (result.project_id !== project_id || result.keeper !== keeper || result.enabled !== enabled)
+        throw new Error('요청한 곡과 Keeper의 권한 변경을 확인할 수 없습니다.')
+    },
   }
 }
 

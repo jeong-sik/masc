@@ -1337,8 +1337,16 @@ let test_operator_account_key_in_account_overlay () =
         in
         { m_form with inline_modal = Some { modal with fields } }
   in
+  let m_filled, _ =
+    Update.step ~now:t0 m_filled
+      (Msg.Http_reply
+         { epoch = m_filled.epoch;
+           reply = Msg.Reply_runtime_config_raw
+               (Ok { Wire_runtime.source_revision = "rev-operator-2";
+                     source_text = None; assignments = [] }) })
+  in
   let m_sent, sent_cmds = Update.step ~now:t0 m_filled (Msg.Key_event enter) in
-  Alcotest.(check bool) "submitting puts the key on the provider at the read revision"
+  Alcotest.(check bool) "submitting retains the selected account when the revision refreshes"
     true
     (has_cmd
        (function
@@ -1349,13 +1357,27 @@ let test_operator_account_key_in_account_overlay () =
                    {
                      integration_id = "kimi";
                      key = "test-operator-key";
-                     source_revision = "rev-operator-1";
+                     source_revision = "rev-operator-2";
+                     expected_scope_id = Some "env:FIRST";
                    };
                _;
              } ->
              true
          | _ -> false)
        sent_cmds);
+  let posted_body =
+    Cmd.flatten sent_cmds
+    |> List.find_map (function
+         | Cmd.Http_post { req = (Cmd.Post_setup_account_key _ as req); _ } ->
+           Some (Cmd.post_request_body req)
+         | _ -> None)
+  in
+  Alcotest.(check (option string)) "wire carries the selected scope"
+    (Some "env:FIRST")
+    (Option.map
+       (fun body ->
+          Yojson.Safe.Util.member "expected_scope_id" body |> Yojson.Safe.Util.to_string)
+       posted_body);
   Alcotest.(check bool) "submitting returns to the account overlay" true
     (overlay_open m_sent);
   (* A saved key rereads the operator accounts. *)

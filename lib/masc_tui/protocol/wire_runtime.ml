@@ -4870,13 +4870,16 @@ let decode_setup_login_receipt json =
   in
   Ok { login_id; integration_id; status; account; account_ref; authentication }
 
-let encode_setup_credential ~provider_id ~secret ~source_revision =
-  `Assoc
-    [
-      ("provider_id", `String provider_id);
+let encode_setup_credential ~provider_id ~secret ~source_revision ?expected_scope_id () =
+  let fields =
+    [ ("provider_id", `String provider_id);
       ("secret", `String secret);
-      ("source_revision", `String source_revision);
-    ]
+      ("source_revision", `String source_revision) ]
+  in
+  `Assoc
+    (match expected_scope_id with
+     | None -> fields
+     | Some id -> fields @ [ ("expected_scope_id", `String id) ])
 
 let clamp_setup_login_terminal_size ~rows ~columns =
   let max_dimension = 65535 in

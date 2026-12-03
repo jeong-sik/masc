@@ -38,15 +38,30 @@ let read_file path =
         "API credential file must contain a raw API key, not a JSON credential document")
     (Runtime_api_key_file.read_file path)
 
+let select_env key =
+  let candidates = match key with
+    | "OLLAMA_CLOUD_API_KEY" -> ["OLLAMA_CLOUD_API_KEY"; "OLLAMA_API_KEY"]
+    | key -> [key] in
+  List.find_map
+    (fun env ->
+      match Sys.getenv_opt env with
+      | Some value when String.trim value <> "" -> Some (env, value)
+      | Some _ | None -> None)
+    candidates
+  |> Option.value ~default:(key, "")
+
+let current_quota_scope ~provider_id credential =
+  let reference =
+    match credential with
+    | Some (Runtime_schema.Env key) ->
+      Some (Runtime_schema.Env (fst (select_env key)))
+    | Some (Runtime_schema.File _ | Runtime_schema.Inline _) | None -> credential
+  in
+  Runtime_quota_window.scope_of_credential ~provider_id reference
+
 let select_reference = function
   | Runtime_schema.Env key ->
-    let candidates = match key with
-      | "OLLAMA_CLOUD_API_KEY" -> ["OLLAMA_CLOUD_API_KEY"; "OLLAMA_API_KEY"]
-      | key -> [key] in
-    let selected = List.find_map (fun env -> match Sys.getenv_opt env with
-      | Some value when String.trim value <> "" -> Some (env,value)
-      | Some _ | None -> None) candidates in
-    let env,value = match selected with Some pair -> pair | None -> key,"" in
+    let env, value = select_env key in
     Ok (value, Selected_env env)
   | Runtime_schema.Inline value -> Ok (value, Selected_inline)
   | Runtime_schema.File path -> Result.map (fun value -> value, Selected_file path) (read_file path)

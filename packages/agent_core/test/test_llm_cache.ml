@@ -109,6 +109,17 @@ let test_response_cache_key_respects_credentials_with_shared_admission () =
     false (String.equal (key named) (key rotated))
 ;;
 
+let test_response_cache_scope_vector () =
+  let secret = Llm_provider.Secret.of_string "cache-scope-fixture" in
+  let request = Agent_core_sha256.digest_string "canonical request fixture" in
+  match Llm_provider.Secret.identity secret with
+  | None -> Alcotest.fail "expected a credential identity"
+  | Some identity ->
+    let scoped = Llm_provider.Secret.scope_response_cache_digest identity request in
+    Alcotest.(check string) "full credential and request digest"
+      "92518325b4475297e66027b3627733e20aaefb5238cbbc338b195296591fa1e4" (Agent_core_sha256.to_hex scoped)
+;;
+
 let test_cache_binds_the_full_credential_to_the_request () =
   let base = make_config () in
   let key config = Cache.request_fingerprint ~config ~messages:[ user_msg "hello" ] () in
@@ -750,6 +761,7 @@ let () =
             test_fingerprint_separates_request_shaping_fields
         ; Alcotest.test_case "shared admission keeps credential-specific response keys" `Quick
             test_response_cache_key_respects_credentials_with_shared_admission
+        ; Alcotest.test_case "credential scope SHA-256 vector" `Quick test_response_cache_scope_vector
         ; Alcotest.test_case "the request digest binds the full credential" `Quick
             test_cache_binds_the_full_credential_to_the_request
         ; Alcotest.test_case "system_prompt_cache_prefix normalization" `Quick

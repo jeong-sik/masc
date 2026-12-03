@@ -1,6 +1,7 @@
 import { html } from 'htm/preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { KeeperBadge } from '../../components/keeper-badge'
+import { currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiGet, type ApiError } from '../../core/transport'
 import { isRecord } from '../../lib/type-guards'
 
@@ -11,6 +12,8 @@ const STATUS_LABELS = {
   Failed: '실패',
   Cancelled: '취소됨',
 } as const
+const INITIAL_INDEX_POLL_MS = 250
+const MAX_INDEX_POLL_MS = 2_000
 
 type RequestState = keyof typeof STATUS_LABELS
 type Cursor = string | null
@@ -35,7 +38,10 @@ interface RequestPage {
 
 type PageResult =
   | { readonly kind: 'loaded'; readonly page: RequestPage }
+  | { readonly kind: 'indexing'; readonly previous: RequestPage | null }
   | { readonly kind: 'failed'; readonly error: ApiError }
+
+type PageResponse = { readonly kind: 'loaded'; readonly page: RequestPage } | { readonly kind: 'indexing' }
 
 interface PageAddress {
   readonly cursors: readonly Cursor[]
@@ -94,6 +100,22 @@ function decodePage(raw: unknown, receiver: string, peer: string, visited: reado
   return { requests, next }
 }
 
+function decodePageResponse(raw: unknown, status: number, receiver: string, peer: string, visited: readonly Cursor[]): PageResponse {
+  if (status === 202) {
+    if (!isRecord(raw) || raw.schema !== 'masc.keeper_direct_request_indexing.v1'
+      || raw.receiver !== receiver || raw.peer !== peer || 'requests' in raw || 'next_cursor' in raw) {
+      throw new Error('Direct request indexing response does not match the selected Keepers')
+    }
+    return { kind: 'indexing' }
+  }
+  return { kind: 'loaded', page: decodePage(raw, receiver, peer, visited) }
+}
+
+function visiblePage(result: PageResult | null): RequestPage | null {
+  if (result?.kind === 'loaded') return result.page
+  return result?.kind === 'indexing' ? result.previous : null
+}
+
 function Timestamp({ date, absolute = false }: { readonly date: Date; readonly absolute?: boolean }) {
   const iso = date.toISOString()
   return html`<time dateTime=${iso} title=${iso}>${(absolute ? ABSOLUTE_TIME : TIME).format(date)}</time>`
@@ -113,7 +135,7 @@ function RequestRecords({ requests, sender, receiver }: {
         const startsDay = currentDay !== day
         currentDay = day
         return html`
-          <li key=${request.operationId} class="wk-direct-record">
+          <li key=${request.operationId} class="wk-direct-record" data-request-id=${request.operationId}>
             ${startsDay && html`<h4>${day}</h4>`}
             <details name=${groupId} class="wk-direct-request">
               <summary class="wk-direct-entry">
@@ -258,44 +280,97 @@ function DirectRequestHistory({ sender, receiver, refreshVersion }: {
     readonly result: PageResult
   } | null>(null)
   const current = settled?.address === address ? settled.result : null
-  const reading = current === null || settled?.refreshVersion !== refreshVersion
+  const indexing = current?.kind === 'indexing'
+  const reading = current === null || indexing || settled?.refreshVersion !== refreshVersion
   const hasPrevious = address.cursors.length > 1
-  const next = current?.kind === 'loaded' ? current.page.next : null
+  const page = visiblePage(current)
+  const next = page?.next ?? null
 
   useEffect(() => {
     const abort = new AbortController()
+    const epoch = currentSessionEpoch()
     const query = new URLSearchParams({ peer: sender })
     const cursor = address.cursors.at(-1)
     if (cursor != null) query.set('cursor', cursor)
-    void apiGet(`/api/v1/keepers/${encodeURIComponent(receiver)}/chat/direct-requests?${query}`, {
-      cache: 'no-store',
-      signal: abort.signal,
-      decode: (raw) => decodePage(raw, receiver, sender, address.cursors),
-    }).then((result) => {
-      if (!abort.signal.aborted) {
-        setSettled({
-          address,
-          refreshVersion,
-          result: result.ok ? { kind: 'loaded', page: result.value } : { kind: 'failed', error: result.error },
-        })
-      }
-    })
-    return () => abort.abort()
+    const path = `/api/v1/keepers/${encodeURIComponent(receiver)}/chat/direct-requests?${query}`
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let nextPollAt: number | undefined
+    let pollDelay = INITIAL_INDEX_POLL_MS
+    let reading = false
+    let finished = false
+    const isCurrent = () => !abort.signal.aborted && isEpochCurrent(epoch)
+    const cancelTimer = () => {
+      clearTimeout(timer)
+      timer = undefined
+    }
+    const canRead = () => isCurrent() && !reading && !finished && document.visibilityState !== 'hidden'
+    const read = () => {
+      timer = undefined
+      if (!canRead()) return
+      reading = true
+      void apiGet(path, {
+        cache: 'no-store',
+        signal: abort.signal,
+        decode: (raw, status) => decodePageResponse(raw, status, receiver, sender, address.cursors),
+      }).then((response) => {
+        reading = false
+        if (!isCurrent()) return
+        const result = response.ok ? response.value : { kind: 'failed' as const, error: response.error }
+        if (result.kind === 'indexing') {
+          nextPollAt = performance.now() + pollDelay
+          pollDelay = Math.min(pollDelay * 2, MAX_INDEX_POLL_MS)
+          setSettled((previous) => previous?.address === address && previous.refreshVersion === refreshVersion
+            && previous.result.kind === 'indexing' ? previous : {
+              address, refreshVersion,
+              result: { kind: 'indexing', previous: visiblePage(previous?.address === address ? previous.result : null) },
+            })
+          resume()
+          return
+        }
+
+        finished = true
+        const region = results.current
+        const active = region?.ownerDocument.activeElement
+        const activeId = active?.closest<HTMLElement>('[data-request-id]')?.dataset.requestId
+        if (activeId && region?.contains(active ?? null)
+          && (result.kind === 'failed' || !result.page.requests.some(({ operationId }) => operationId === activeId))) {
+          region.focus({ preventScroll: true })
+        }
+        setSettled({ address, refreshVersion, result })
+      })
+    }
+    const resume = () => {
+      cancelTimer()
+      if (!canRead()) return
+      if (nextPollAt === undefined) read()
+      else timer = setTimeout(read, Math.max(0, nextPollAt - performance.now()))
+    }
+    document.addEventListener('visibilitychange', resume)
+    resume()
+    return () => {
+      abort.abort()
+      cancelTimer()
+      document.removeEventListener('visibilitychange', resume)
+    }
   }, [address, receiver, sender, refreshVersion])
 
   const error = current?.kind === 'failed' ? current.error : null
   return html`
     <div class="wk-direct-history">
+      ${indexing && html`<p class="wk-direct-indexing" role="status">
+        <strong>직접 요청 기록을 준비하고 있습니다.</strong>
+        <span>${page?.requests.length ? '마지막으로 불러온 기록을 표시하고 있습니다.' : '준비되면 자동으로 표시됩니다.'}</span>
+      </p>`}
       <div ref=${results} tabIndex="-1" role="group" aria-label="직접 요청 기록 결과" aria-busy=${reading}>
         ${current === null
           ? html`<p class="wk-direct-message" role="status">직접 요청 기록을 불러오는 중…</p>`
-          : current.kind === 'failed'
-            ? html`<p class="wk-direct-message" role="status">${messageForError(current.error)}</p>`
-            : current.page.requests.length === 0
-              ? html`<p class="wk-direct-message" role="status">${hasPrevious || next !== null
+          : error
+            ? html`<p class="wk-direct-message" role="status">${messageForError(error)}</p>`
+            : page?.requests.length
+              ? html`<${RequestRecords} requests=${page.requests} sender=${sender} receiver=${receiver} />`
+              : !indexing && html`<p class="wk-direct-message" role="status">${hasPrevious || next !== null
                 ? '이 페이지에 표시할 요청이 없습니다.'
-                : '이 방향으로 기록된 직접 요청이 없습니다.'}</p>`
-              : html`<${RequestRecords} requests=${current.page.requests} sender=${sender} receiver=${receiver} />`}
+                : '이 방향으로 기록된 직접 요청이 없습니다.'}</p>`}
       </div>
       ${(address.hasPaged || next !== null || error?.retryable) && html`
         <nav class="wk-comparison-pages wk-direct-pages" aria-label="직접 요청 기록 페이지">
@@ -319,6 +394,7 @@ export function WorldMemoryDirectRequests({ pair, access, refreshVersion }: {
   readonly refreshVersion: number
 }) {
   const [direction, setDirection] = useState<0 | 1>(0)
+  const epoch = sessionEpoch.value
   const sender = pair[direction]
   const receiver = pair[direction === 0 ? 1 : 0]
   return html`
@@ -337,7 +413,8 @@ export function WorldMemoryDirectRequests({ pair, access, refreshVersion }: {
               </button>`
           })}
         </div>
-        <${DirectRequestHistory} key=${direction} sender=${sender} receiver=${receiver} refreshVersion=${refreshVersion} />
+        <${DirectRequestHistory} key=${JSON.stringify([epoch, sender, receiver])}
+          sender=${sender} receiver=${receiver} refreshVersion=${refreshVersion} />
       ` : html`<p class="wk-direct-message" role="status">${unavailableMessage(access)}</p>`}
     </div>
   `

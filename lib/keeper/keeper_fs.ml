@@ -288,16 +288,10 @@ let cleanup_failed_write ~on_error ((primary, _) as failure) cleanup =
     else (on_error exn; failure)
 ;;
 
-let close_failed_write_channel oc =
-  match close_out oc with
-  | () -> ()
-  | exception exn ->
-    let backtrace = Printexc.get_raw_backtrace () in
-    (* A failed flush leaves the channel open. The no-error close still
-       attempts the descriptor close when its own flush fails. *)
-    close_out_noerr oc;
-    Printexc.raise_with_backtrace exn backtrace
-;;
+(* The staging file is being discarded. Stdlib's channel-close primitive
+   retires the channel and its descriptor without retrying a failed flush.
+   Unlike [close_out_noerr], it reports the close error to the caller. *)
+external discard_failed_write_channel : out_channel -> unit = "caml_ml_close_channel"
 
 let save_pieces_durable_atomic_core
       ~before_stage
@@ -391,7 +385,7 @@ let save_pieces_durable_atomic_core
     with exn ->
       let failure = exn, Printexc.get_raw_backtrace () in
       let failure = cleanup_failed_write failure ~on_error:ignore
-        (fun () -> Option.iter close_failed_write_channel !channel) in
+        (fun () -> Option.iter discard_failed_write_channel !channel) in
       let cause, backtrace =
         match !temp_path with
         | Some temp when not !renamed ->

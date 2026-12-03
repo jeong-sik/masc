@@ -10,7 +10,7 @@ The bundle includes:
   - artifact install smoke (`--version` from an installed location)
   - local boot + /health capture
   - MCP initialize + tools/list + masc_status captures
-  - dashboard read-path captures for briefing + project snapshot
+  - dashboard read-path capture for the project snapshot
   - verified Keeper V01-V15 compile/regression conformance receipt
 
 The default report is artifacts/release-evidence/release-evidence.md.
@@ -73,9 +73,6 @@ tools_json="$scratch_dir/tools-list.json"
 status_headers="$scratch_dir/masc-status.headers"
 status_body="$scratch_dir/masc-status.body"
 status_json="$scratch_dir/masc-status.json"
-briefing_headers="$scratch_dir/dashboard-briefing.headers"
-briefing_body="$scratch_dir/dashboard-briefing.body"
-briefing_json="$scratch_dir/dashboard-briefing.json"
 project_snapshot_headers="$scratch_dir/project-snapshot.headers"
 project_snapshot_body="$scratch_dir/project-snapshot.body"
 project_snapshot_json="$scratch_dir/project-snapshot.json"
@@ -301,13 +298,6 @@ post_json "$MCP_URL" "$status_payload" "$status_headers" "$status_body" \
   -H "Mcp-Protocol-Version: ${protocol_version}"
 python3 "$repo_root/scripts/lib/mcp_http_wire.py" 3 --headers "$status_headers" <"$status_body" >"$status_json"
 
-curl -sS -D "$briefing_headers" -o "$briefing_body" \
-  -H 'Accept: application/json' \
-  -H "Authorization: Bearer ${auth_token}" \
-  "${BASE_URL}/api/v1/dashboard/briefing"
-normalize_http_json "$briefing_headers" "$briefing_body" "$briefing_json" \
-  "/api/v1/dashboard/briefing"
-
 curl -sS -D "$project_snapshot_headers" -o "$project_snapshot_body" \
   -H 'Accept: application/json' \
   -H "Authorization: Bearer ${auth_token}" \
@@ -339,7 +329,6 @@ python3 - \
   "$health_json" \
   "$tools_json" \
   "$status_json" \
-  "$briefing_json" \
   "$project_snapshot_json" \
   "$initialize_json" \
   "$server_log" \
@@ -360,7 +349,6 @@ from datetime import datetime, timezone
     health_json,
     tools_json,
     status_json,
-    briefing_json,
     project_snapshot_json,
     initialize_json,
     server_log,
@@ -374,7 +362,6 @@ def load(path):
 health = load(health_json)
 tools = load(tools_json)
 status = load(status_json)
-briefing = load(briefing_json)
 project_snapshot = load(project_snapshot_json)
 initialize = load(initialize_json)
 lifecycle = load(lifecycle_bundle_json)
@@ -387,7 +374,6 @@ for item in content:
       status_text = item.get("text", "")
       break
 
-briefing_keys = sorted(briefing.keys())[:10]
 project_snapshot_keys = sorted(project_snapshot.keys())[:10]
 health_keys = sorted(health.keys())[:10]
 generated_at = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -462,7 +448,6 @@ md = f"""# Release Evidence Bundle
 
 ## Dashboard Read Paths
 
-- `/api/v1/dashboard/briefing` returned HTTP-shaped JSON with keys: `{", ".join(briefing_keys)}`
 - `/api/v1/dashboard/project-snapshot` returned keys: `{", ".join(project_snapshot_keys)}`
 
 ## Keeper Full-Lifecycle Conformance

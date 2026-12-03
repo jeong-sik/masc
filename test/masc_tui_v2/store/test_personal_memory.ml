@@ -667,6 +667,19 @@ let outcome_reply request outcome =
   Msg.Reply_personal_memory_retraction
     { request; answer = Msg.Route_answered outcome }
 
+let test_open_chosen_postcard () =
+  let m = after (with_rows [ "mem-a"; "mem-b" ]) Keymap.Input.Down in
+  let commands model =
+    let _, cmds = press model (Keymap.Input.Char "o") in
+    List.filter_map (function
+      | Cmd.Open_memory_postcard { keeper; memory_id } -> Some (keeper, memory_id)
+      | _ -> None) (Cmd.flatten cmds)
+  in
+  Alcotest.(check (list (pair string string))) "selected fact"
+    [keeper, "mem-b"] (commands m);
+  Alcotest.(check int) "no postcard without a selected fact" 0
+    (List.length (commands (with_rows [])))
+
 let test_nothing_is_read_before_the_view_opens () =
   let _, cmds = press (memory_tab ()) Keymap.Input.Down in
   Alcotest.(check int) "no read" 0 (List.length (reads cmds));
@@ -1063,6 +1076,7 @@ let () =
     ; ( "update"
       , [ case "nothing is read before the view opens"
             test_nothing_is_read_before_the_view_opens
+        ; case "open the selected postcard" test_open_chosen_postcard
         ; case "entering the tab reads no personal rows"
             test_entering_the_tab_reads_no_personal_rows
         ; case "closing the view drops the rows"

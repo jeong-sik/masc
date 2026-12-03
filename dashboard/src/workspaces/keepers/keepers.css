@@ -2657,3 +2657,37 @@ details[open] > .kp-sub-summary::before {
   gap: var(--sp-2);
   min-width: 0;
 }
+
+.kp-postcard-claim {
+  margin: 0;
+  padding-inline-start: var(--sp-3);
+  border-inline-start: 2px solid var(--brass-1);
+}
+
+.kp-postcard-figure {
+  display: grid;
+  justify-items: start;
+  gap: var(--sp-2);
+  margin: 0;
+}
+
+.kp-postcard-image {
+  display: block;
+  max-inline-size: 100%;
+  max-block-size: min(60vh, 32rem);
+  border-radius: var(--radius-sm);
+  object-fit: contain;
+}
+
+.kp-postcard-draw {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.kp-postcard-draw p {
+  margin: 0;
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}

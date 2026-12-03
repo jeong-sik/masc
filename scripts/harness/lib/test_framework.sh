@@ -26,12 +26,12 @@ initialize_mcp_session() {
   local headers_file body_file auth_header_file=""
   headers_file="$(mcp_mktemp_file "masc-init-headers")"
   body_file="$(mcp_mktemp_file "masc-init-body")"
-  auth_header_file="$(_mcp_auth_header_file)" || auth_header_file=""
   # Self-clearing, same idiom as mcp_jsonrpc.sh: a RETURN trap set in a
   # function is global trap state, so without the clear it fires again on the
   # caller's next function return, expanding locals that no longer exist —
   # an unbound-variable abort under set -u.
   trap 'rm -f "${headers_file:-}" "${body_file:-}" "${auth_header_file:-}"; trap - RETURN' RETURN
+  auth_header_file="$(_mcp_auth_header_file)" || return 1
   local -a init_headers=(
     -H 'Content-Type: application/json'
     -H 'Accept: application/json, text/event-stream'

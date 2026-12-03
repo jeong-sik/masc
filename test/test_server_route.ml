@@ -656,6 +656,42 @@ let test_operator_account_usage_routes_are_admin_only () =
     [ "/api/v1/runtime/accounts"; "/api/v1/dashboard/provider-usage-history?days=1" ]
 ;;
 
+let test_keeper_costs_unavailable_until_inventory_readable () =
+  with_authentication @@ fun ~base_path ~fx ~clock:_ ->
+  Eio.Switch.run @@ fun sw ->
+  let router = Server_routes_http_routes_provider_runs.add_routes ~sw (Router.create ()) in
+  let headers = Masc_test_rbac_fixture.admin_headers fx in
+  let read window = dispatch ~headers router ("/api/v1/dashboard/keeper-costs?window=" ^ window) in
+  let inventory = Workspace.keepers_runtime_dir (Workspace.default_config base_path) in
+  Fs_compat.mkdir_p inventory;
+  let saved = inventory ^ ".saved" in
+  Unix.rename inventory saved;
+  Fun.protect ~finally:(fun () ->
+    remove_tree inventory;
+    Unix.rename saved inventory)
+  @@ fun () ->
+  Out_channel.with_open_bin inventory (fun _ -> ());
+  let windows = [ "30"; "31" ] in (* one cached read, one direct read *)
+  List.iter (fun window ->
+    let response = read window in
+    check int "failed enumeration" 503 response.status;
+    check bool "error must be retried at the source" true
+      (List.mem ("cache-control", "no-store") response.headers);
+    let fields = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string response.body) in
+    check bool "no list or spend is reported" false
+      (List.mem_assoc "keepers" fields || List.mem_assoc "reconciliation" fields)) windows;
+  Sys.remove inventory;
+  Unix.mkdir inventory 0o700;
+  List.iter (fun window ->
+    let response = read window in
+    check int "readable immediately after repair" 200 response.status;
+    let open Yojson.Safe.Util in
+    let costs = Yojson.Safe.from_string response.body in
+    check int "observed empty inventory" 0 (List.length (costs |> member "keepers" |> to_list));
+    check int "observed zero turns" 0
+      (costs |> member "reconciliation" |> member "total_turns" |> to_int)) windows
+;;
+
 let test_memprof_numeric_routes_preserve_operator_read_authority () =
   with_authentication @@ fun ~base_path ~fx ~clock:_ ->
   let worker = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
@@ -1222,6 +1258,8 @@ let () =
             test_typed_routes_answer_like_the_wrapper_by_hand
         ; test_case "operator account usage routes are admin only" `Quick
             test_operator_account_usage_routes_are_admin_only
+        ; test_case "Keeper costs recover from an unreadable inventory" `Quick
+            test_keeper_costs_unavailable_until_inventory_readable
         ; test_case "numeric memprof routes preserve operator read authority" `Quick
             test_memprof_numeric_routes_preserve_operator_read_authority
         ; test_case "numeric memprof wire and selective stacks" `Quick test_memprof_counter_wire_and_selective_stacks

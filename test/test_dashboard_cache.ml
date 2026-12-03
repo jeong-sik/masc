@@ -1731,6 +1731,24 @@ let test_json_materialization_from_native_domains ~clock () =
             check_payload_consistent pa
         | Error exn, _ | _, Error exn -> raise exn))
 
+let test_json_then_compressed_execution_read ~clock () =
+  let key = "task-view-followed-by-full-execution" in
+  let value = `String (String.make 8192 'a') in
+  let _json = Dashboard_cache.get_or_compute_with_timeout ~payload_preparation:Http_encodings
+      key ~ttl:60. ~clock ~timeout_sec:3. (Pool_work.cpu ~name:__FUNCTION__ (fun () -> value)) in
+  Alcotest.(check bool) "task read did not encode the full observation" true
+    (Option.is_none (Dashboard_cache.peek_payload key));
+  let read_full () = Dashboard_cache.get_or_compute_payload_with_timeout ~preparation:Http_encodings
+      key ~ttl:60. ~clock ~timeout_sec:3.
+      (Pool_work.cpu ~name:__FUNCTION__ (fun () -> Alcotest.fail "recomputed the same observation")) in
+  let first = read_full () in
+  List.iter (fun encoding ->
+    let body, headers = Dashboard_cache.select_http_representation ~accept_encoding:(Some encoding) first in
+    Alcotest.(check (option string)) "content encoding" (Some encoding) (List.assoc_opt "content-encoding" headers);
+    Alcotest.(check bool) "compressed body" true (String.length body < String.length first.raw_json))
+    ["gzip"; "zstd"];
+  Alcotest.(check bool) "reused the prepared payload" true (first == read_full ())
+
 let test_payload_prepared_before_publication ~clock ~sw ~dm () =
   Dashboard_cache.invalidate_all ();
   let key = "prepared-first-fill" in
@@ -2211,6 +2229,8 @@ let () =
                ~dm:(Eio.Stdenv.domain_mgr env));
           test_case "JSON materialization supports native domain callers" `Quick
             (test_json_materialization_from_native_domains ~clock);
+          test_case "a task view followed by full execution negotiates compressed bytes" `Quick
+            (test_json_then_compressed_execution_read ~clock);
           test_case "payload prepared on worker before publication" `Quick
             (test_payload_prepared_before_publication ~clock ~sw
                ~dm:(Eio.Stdenv.domain_mgr env));

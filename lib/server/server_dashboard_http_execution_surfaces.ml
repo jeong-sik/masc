@@ -1903,7 +1903,9 @@ let start_execution_trust_refresh_loop ~state ~sw ~clock =
       })
 ;;
 
-let cached_dashboard_execution_http_response ~sw ~clock context =
+type execution_delivery = Full_payload | Task_projection
+
+let cached_dashboard_execution_http_response ~delivery ~sw ~clock context =
   let owner = context.owner in
   let state = context.state in
   let config = context.config in
@@ -2025,17 +2027,18 @@ let cached_dashboard_execution_http_response ~sw ~clock context =
         ~query
         json
     in
-    let (_ : Yojson.Safe.t) = refresh_execution_default_light_http_body ~owner ~config in
-    (* Preparation may yield to a mutation or another publication. Reuse only
-       the selected snapshot's bytes; a newer Ready payload cannot replace
-       this request's already chosen response. A lost/failed publication keeps
-       the JSON fallback, including its original generation and diagnostics. *)
-    (match selected with
-     | Unpublished_response _ -> Execution_json response_json
-     | Published_snapshot (snapshot, _) ->
-       match prepared_execution_payload_for_snapshot ~owner ~config snapshot with
-       | Some payload -> Execution_payload payload
-       | None -> Execution_json response_json)
+    (match delivery with
+     | Task_projection -> Execution_json response_json
+     | Full_payload ->
+       let (_ : Yojson.Safe.t) = refresh_execution_default_light_http_body ~owner ~config in
+       (* A publication may change while the bytes are prepared. Only reuse
+          bytes belonging to this request's selected snapshot. *)
+       match selected with
+       | Unpublished_response _ -> Execution_json response_json
+       | Published_snapshot (snapshot, _) ->
+         match prepared_execution_payload_for_snapshot ~owner ~config snapshot with
+         | Some payload -> Execution_payload payload
+         | None -> Execution_json response_json)
   | _ ->
     (* Authenticated dashboards use this path too. Cache the complete response
        so repeat reads retain its bytes instead of serializing the projection
@@ -2062,25 +2065,37 @@ let cached_dashboard_execution_http_response ~sw ~clock context =
       |> with_execution_publication_generation ~owner ~generation
       |> with_execution_metadata ~config ~cache_key ~query
     in
-    let payload =
-      Dashboard_cache.get_or_compute_payload_with_timeout
-        ~preparation:Dashboard_cache.Http_encodings
-        cache_key
-        ~ttl:deep_surface_cache_ttl_s
-        ~clock
-        ~timeout_sec:Env_config_runtime.Dashboard.execution_timeout_sec
-        compute_with_generation
-    in
-    if Dashboard_cache.is_timeout_envelope payload.json then
-      (* Owner/waiter/circuit timeouts are generated outside [compute]. They
-         still need this request's metadata and must not become cached success. *)
-      Execution_json
-        (with_execution_metadata ~config ~cache_key ~query payload.json)
-    else Execution_payload payload
+    let ttl = deep_surface_cache_ttl_s and timeout_sec = Env_config_runtime.Dashboard.execution_timeout_sec in
+    let decorate_timeout json = with_execution_metadata ~config ~cache_key ~query json in
+    (* Both readers share the same SWR value. A screen needing only task
+       rows must not prepare all HTTP encodings of the source on a miss. *)
+    (match delivery with
+     | Task_projection ->
+       let json = Dashboard_cache.get_or_compute_with_timeout
+           ~payload_preparation:Dashboard_cache.Http_encodings cache_key ~ttl ~clock
+           ~timeout_sec compute_with_generation in
+       Execution_json (if Dashboard_cache.is_timeout_envelope json then decorate_timeout json else json)
+     | Full_payload ->
+       let payload = Dashboard_cache.get_or_compute_payload_with_timeout
+           ~preparation:Dashboard_cache.Http_encodings cache_key ~ttl ~clock ~timeout_sec
+           compute_with_generation in
+       if Dashboard_cache.is_timeout_envelope payload.json
+       then Execution_json (decorate_timeout payload.json)
+       else Execution_payload payload)
+;;
+
+let dashboard_execution_task_source ~sw ~clock view context =
+  let json = match cached_dashboard_execution_http_response ~delivery:Task_projection ~sw ~clock context with
+    | Execution_json json -> json
+    | Execution_payload payload -> payload.json in
+  let scoped = with_execution_observer_instance ~owner:context.owner json in
+  match view with
+  | Server_execution_task_view.Tasks | Assigned _ -> scoped
+  | Planning -> Dashboard_projection_cache.with_current_keeper_observations ~config:context.config scoped
 ;;
 
 let dashboard_execution_http_response ~sw ~clock context =
-  let response = cached_dashboard_execution_http_response ~sw ~clock context in
+  let response = cached_dashboard_execution_http_response ~delivery:Full_payload ~sw ~clock context in
   let refresh json =
     with_execution_observer_instance ~owner:context.owner json
     |> Dashboard_projection_cache.with_current_keeper_observations ~config:context.config in

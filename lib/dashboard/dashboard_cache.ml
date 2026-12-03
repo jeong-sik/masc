@@ -79,7 +79,7 @@ let select_http_representation ~accept_encoding payload =
   | None -> payload.raw_json, []
 
 (* Internal JSON projections do not consume HTTP bytes. Keep their value
-   available while a later payload reader prepares an identity representation.
+   available while a later payload reader prepares the key's representations.
    Eio.Lazy coalesces forcing across fibers/domains and restarts on cancellation;
    the atomic is only the nonblocking view used by peek_payload and ready hits. *)
 type cached_value =
@@ -88,19 +88,20 @@ type cached_value =
       json : Yojson.Safe.t;
       origin : payload_origin;
       prepared : cached_payload option Atomic.t;
-      identity : cached_payload Eio.Lazy.t;
+      prepare : unit -> cached_payload;
+      lazy_payload : cached_payload Eio.Lazy.t;
     }
 
-type cache_preparation = Cache_json | Cache_http of payload_preparation
+type cache_preparation = Cache_json of payload_preparation | Cache_http of payload_preparation
 
 let cached_value_of_json ~preparation ~origin json =
   match preparation with
   | Cache_http preparation -> Prepared (payload_of_json ~preparation ~origin json)
-  | Cache_json ->
+  | Cache_json preparation ->
       let prepared = Atomic.make None in
-      let identity = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
-        payload_of_json ~origin json) in
-      Json_value { json; origin; prepared; identity }
+      let prepare () = payload_of_json ~preparation ~origin json in
+      let lazy_payload = Eio.Lazy.from_fun ~cancel:`Restart prepare in
+      Json_value { json; origin; prepared; prepare; lazy_payload }
 
 (* The value a compute publishes, as work of the kind the compute declared. *)
 let prepared_work ~preparation work =
@@ -133,14 +134,14 @@ let force_cached_payload = function
              | Eio_guard.Non_eio ->
                  (* A raw thread cannot await Eio.Lazy's running promise.
                     Pure preparation may race, but all readers adopt one result. *)
-                 payload_of_json ~origin:value.origin value.json
+                 value.prepare ()
              | Eio_guard.Eio_fiber ->
                  (* Claim the lazy only inside the worker. Claiming it before
                     queueing deadlocks if that worker requests the same value. *)
                  Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
                    match Atomic.get value.prepared with
                    | Some payload -> payload
-                   | None -> Eio.Lazy.force value.identity)
+                   | None -> Eio.Lazy.force value.lazy_payload)
            in
            (* No worker-side publication: an interrupted await cannot publish
               late bytes. This atomic step and the return do not yield. *)
@@ -1248,8 +1249,8 @@ let get_or_compute_payload_with_timeout ?(preparation = Identity_only)
               payload_of_json ~origin:Timeout
                 (timeout_envelope_json ~kind:Timeout_owner ~key ~timeout_sec)))
 
-let get_or_compute_with_timeout key ~ttl ~clock ~timeout_sec work =
-  get_or_compute_value_with_timeout ~preparation:Cache_json
+let get_or_compute_with_timeout ?(payload_preparation = Identity_only) key ~ttl ~clock ~timeout_sec work =
+  get_or_compute_value_with_timeout ~preparation:(Cache_json payload_preparation)
     key ~ttl ~clock ~timeout_sec work
   |> json_of_cached_value
 
@@ -1313,7 +1314,7 @@ let get_or_compute key ~ttl work =
   | Some clock -> get_or_compute_with_timeout key ~ttl ~clock
       ~timeout_sec:default_compute_timeout_sec work
   | None ->
-      get_or_compute_unbounded_value ~preparation:Cache_json key ~ttl work
+      get_or_compute_unbounded_value ~preparation:(Cache_json Identity_only) key ~ttl work
       |> json_of_cached_value
 ;;
 

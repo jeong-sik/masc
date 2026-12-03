@@ -921,14 +921,41 @@
   --atlas-node-paper: color-mix(in oklch, var(--atlas-blue) 6%, var(--atlas-surface));
 }
 
+.mg-world-map .mg-node.is-selected {
+  --atlas-node-paper: color-mix(in oklch, var(--atlas-blue) 10%, var(--atlas-surface));
+}
+
 .mg-shell--atlas .mg-world-map .mg-node:is(:hover, .is-selected) .mg-node-rect {
   fill: var(--atlas-node-paper);
   stroke: none;
 }
 
+.mg-shell--atlas .mg-world-map .mg-node:focus-visible {
+  outline: none;
+  opacity: 1;
+}
+
 .mg-shell--atlas .mg-world-map .mg-node:focus-visible .mg-node-rect {
   stroke: var(--atlas-ink);
-  stroke-width: 2;
+  stroke-width: 1.5;
+  stroke-dasharray: 2 3;
+}
+
+.mg-atlas-selection-corners,
+.mg-atlas-selection-ring {
+  fill: none;
+  stroke: var(--atlas-blue);
+  stroke-width: 1.2;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+
+.mg-atlas-selection-ring {
+  stroke-opacity: 0.74;
+}
+
+@media (forced-colors: active) {
+  .mg-atlas-selection-corners, .mg-atlas-selection-ring { stroke: Highlight; }
 }
 
 .mg-world-map .mg-node .mg-node-tag {
@@ -959,7 +986,6 @@
 }
 
 .mg-world-map .mg-node.is-selected .mg-atlas-node-title {
-  color: var(--atlas-blue);
   font-weight: 700;
 }
 

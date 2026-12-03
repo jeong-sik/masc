@@ -50,52 +50,68 @@
 }
 .mg-shell--world-explorer .mg-heading > :is(.mg-subtitle, .mg-selection-context) {
   margin-block-start: 0.48rem;
-  block-size: 1.5rem;
-  line-height: 1.5rem;
-  color: var(--fg-2);
-  font-variant-numeric: tabular-nums;
-  font-size: 0.78rem;
+  /* Reserve two title lines and a dateline before selection, at the same scale as the caption. */
+  block-size: 3.3rem;
 }
 
 .mg-selection-context {
-  display: flex;
-  align-items: center;
-  gap: clamp(0.28rem, 0.8cqi, 0.62rem);
-  padding-inline: 0.24rem;
+  display: grid;
+  grid-template-columns: 0.9rem minmax(0, max-content) 1.75rem;
+  align-items: start;
+  gap: 0.52rem;
   min-width: 0;
 }
 
 .mg-selection-point {
-  flex: 0 0 0.39rem;
-  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  inline-size: 0.85rem;
+  block-size: 0.85rem;
+  margin-block-start: 0.17rem;
+  border: 1px solid color-mix(in oklch, var(--atlas-blue) 72%, var(--atlas-surface));
   border-radius: 50%;
+}
+
+.mg-selection-point::after {
+  content: '';
+  inline-size: 0.3rem;
+  block-size: 0.3rem;
+  border-radius: inherit;
   background: var(--atlas-blue);
-  box-shadow: 0 0 0.4rem color-mix(in oklch, var(--atlas-blue) 85%, transparent);
+  box-shadow: 0 0 0.48rem color-mix(in oklch, var(--atlas-blue) 70%, transparent);
 }
 
 .mg-selection-context strong {
-  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  color: var(--fg-1);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 580;
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+  color: var(--atlas-ink);
+  font-size: 0.94rem;
+  font-weight: 640;
+  line-height: 1.06rem;
 }
 
-.mg-selection-label, .mg-selection-context time {
-  flex: none;
+.mg-selection-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+  margin-block-start: 0.16rem;
   color: var(--fg-2);
-  white-space: nowrap;
   font-size: 0.7rem;
+  line-height: 1rem;
+  font-variant-numeric: tabular-nums;
 }
 
-.mg-selection-context time { font-family: var(--font-mono); }
+.mg-selection-context time { font-family: var(--font-mono); white-space: nowrap; }
 
 .mg-selection-context button {
   display: grid;
   place-items: center;
-  flex: 0 0 1.5rem;
-  block-size: 1.5rem;
+  inline-size: 1.75rem;
+  block-size: 1.75rem;
   border: 0;
   padding: 0;
   background: transparent;
@@ -105,6 +121,16 @@
 }
 
 .mg-selection-context button:hover { color: var(--fg-1); }
+
+@container (max-width: 20rem) {
+  .mg-shell--world-explorer .mg-heading > :is(.mg-subtitle, .mg-selection-context) { block-size: 4.36rem; }
+  .mg-selection-context strong { -webkit-line-clamp: 3; }
+}
+
+@media (forced-colors: active) {
+  .mg-selection-point { border-color: Highlight; }
+  .mg-selection-point::after { forced-color-adjust: none; background: CanvasText; }
+}
 
 .mg-shell--world-explorer :is(.mg-segmented--world, .mg-world-renderers) {
   gap: 0.25rem clamp(0.35rem, 1.55cqi, 1.4rem);

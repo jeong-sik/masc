@@ -38,6 +38,11 @@ export function sameChronicleRecord(left: WorldMemoryChronicleEvent, right: Worl
   return left.key === right.key && left.factId === right.factId && left.timestampSec === right.timestampSec
 }
 
+export function chronicleDisplayFactId(event: WorldMemoryChronicleEvent): string | null {
+  // Edge revisions use the raw endpoint to join evidence, even when the endpoint is no longer public.
+  return event.kind === 'edge_added' ? null : event.factId
+}
+
 export const WORLD_MEMORY_CHANGE_LABELS = {
   added: '추가',
   updated: '수정',

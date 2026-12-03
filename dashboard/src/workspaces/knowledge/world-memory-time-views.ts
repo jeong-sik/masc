@@ -5,6 +5,7 @@ import { useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { TimeWindow } from '../../core/time-window'
 import {
   WORLD_MEMORY_CHANGE_LABELS as CHANGE_LABELS,
+  chronicleDisplayFactId,
   sameChronicleRecord,
   type WorldMemoryChronicleEvent as Change,
   type WorldMemoryChronology,
@@ -49,7 +50,7 @@ function changeTitle(event: Change): string {
     const { kind, sourceTitle, resultTitle } = event.relation
     return `${sourceTitle} ${kind === 'contradicts' ? '↔' : '→'} ${resultTitle}`
   }
-  return event.claimLabel ?? event.summary ?? event.factId ?? CHANGE_LABELS[event.kind]
+  return event.claimLabel ?? event.summary ?? chronicleDisplayFactId(event) ?? CHANGE_LABELS[event.kind]
 }
 
 function changeSelected(event: Change, { selectedEventKey, selectedClaimId }: Pick<TimeViewProps, 'selectedEventKey' | 'selectedClaimId'>): boolean {

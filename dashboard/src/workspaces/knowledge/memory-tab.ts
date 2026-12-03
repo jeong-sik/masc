@@ -96,6 +96,10 @@ interface WorldMemorySelection {
   readonly lookup?: WorldMemoryRelationLookup
 }
 
+function rememberRelationRevision(event: WorldMemoryChronicleEvent): WorldMemoryChronologySelection {
+  return { event: { ...event, relation: undefined }, snapshot: null, origin: 'relation' }
+}
+
 const EMPTY_WORLD_EDGES: readonly WorldMemoryEdge[] = []
 
 const MEMORY_FLOW_SERIES: readonly UPlotSeriesSpec[] = [
@@ -389,14 +393,25 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     if (!edge || !world || !describeWorldMemoryRelation(edge, (id) => world.claims.find((claim) => claim.claimId === id))) return
     const event = chronology && findDatedWorldMemoryRelation(chronology.events, ref)
     setMemorySelection(event
-      ? { claimId: ref.factId, dated: { event: { ...event, relation: undefined }, snapshot: null, origin: 'relation' } }
+      ? { claimId: ref.factId, dated: rememberRelationRevision(event) }
       : { claimId: ref.factId, dated: null, lookup: { status: 'loading', ref, epoch } })
     setFocusClaimReq(null)
     setChronologyRequest((request) => request + 1)
   }
-  const relationLookup = memorySelection.lookup
+  const relationLookup = memorySelection.lookup?.epoch === epoch ? memorySelection.lookup : undefined
+  const relationRef = relationLookup?.ref
+  const periodRelation = useMemo(() => chronology && relationRef
+    ? findDatedWorldMemoryRelation(chronology.events, relationRef)
+    : undefined, [chronology, relationRef])
   useEffect(() => {
-    if (!relationLookup || relationLookup.status !== 'loading' || relationLookup.epoch !== epoch) return
+    if (!relationLookup) return
+    if (periodRelation) {
+      setMemorySelection((current) => current.lookup === relationLookup
+        ? { claimId: current.claimId, dated: rememberRelationRevision(periodRelation) }
+        : current)
+      return
+    }
+    if (relationLookup.status !== 'loading') return
     const { ref } = relationLookup
     const abort = new AbortController()
     const revision = String(ref.seq)
@@ -415,18 +430,11 @@ export function MemoryTab(_props: WorkspaceViewProps) {
         if (!response.ok || !response.value) {
           return { ...current, lookup: { ...relationLookup, status: response.ok ? 'unavailable' : 'failed' } }
         }
-        return {
-          claimId: current.claimId,
-          dated: {
-            event: response.value,
-            snapshot: null,
-            origin: 'relation',
-          },
-        }
+        return { claimId: current.claimId, dated: rememberRelationRevision(response.value) }
       })
     })
     return () => abort.abort()
-  }, [relationLookup, epoch])
+  }, [relationLookup, periodRelation, epoch])
   const changedClaimIds = useMemo(() => {
     if (!chronology) return null
     const ids = new Set<string>()
@@ -438,29 +446,28 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const selectedClaimId = memorySelection.claimId
   const selectedClaim = selectedClaimId === null ? undefined : world?.claims.find((claim) => claim.claimId === selectedClaimId)
   const datedSelection = useMemo(() => {
-    const selection = memorySelection.dated
+    const selection = memorySelection.dated ?? (periodRelation ? rememberRelationRevision(periodRelation) : null)
     if (!selection) return null
     const { event, snapshot } = selection
-    if (event.seq === null && snapshot !== diffData) return selection
-    const inWindow = chronology?.events.find((current) => sameChronicleRecord(event, current))
-    if (inWindow) return { ...selection, event: inWindow }
-    if (event.kind !== 'edge_added') return selection
+    const inWindow = event.seq !== null || snapshot === diffData
+      ? chronology?.events.find((current) => sameChronicleRecord(event, current))
+      : undefined
+    if (event.kind !== 'edge_added') return inWindow ? { ...selection, event: inWindow } : selection
     const findClaim = (id: string | null) => world?.claims.find((claim) => claim.claimId === id)
     const current = findClaim(event.factId)
-    const edge = event.seq === null ? undefined
+    const edge = inWindow || event.seq === null ? undefined
       : worldEdges.find(({ createdSeq, fromFactId }) => createdSeq === event.seq && fromFactId === event.factId)
-    const relation = edge && describeWorldMemoryRelation(edge, findClaim)
+    const relation = inWindow?.relation ?? (edge && describeWorldMemoryRelation(edge, findClaim))
     return {
       ...selection,
       event: {
-        ...event,
-        factId: current?.claimId ?? null,
+        ...(inWindow ?? event),
         relation,
         currentClaimId: current?.claimId ?? null,
         category: current?.category ?? null,
       },
     }
-  }, [memorySelection.dated, chronology, diffData, world, worldEdges])
+  }, [memorySelection.dated, periodRelation, chronology, diffData, world, worldEdges])
   const selectedDatedEvent = datedSelection?.event
   const selectionContext = selectedClaim || selectedDatedEvent ? {
     content: html`<${WorldMemorySelectionCaption} claim=${selectedClaim} event=${selectedDatedEvent} />`,
@@ -482,7 +489,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       onViewChange=${setChronologyView}
       selectedChange=${datedSelection}
       selectedClaimId=${selectedClaimId}
-      relationLookup=${relationLookup && { status: relationLookup.status, seq: relationLookup.ref.seq }}
+      relationLookup=${relationLookup && !periodRelation ? { status: relationLookup.status, seq: relationLookup.ref.seq } : undefined}
       onSelectEvent=${selectWorldEvent}
     />
   `

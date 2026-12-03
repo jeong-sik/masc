@@ -114,7 +114,9 @@
   font-weight: 650;
 }
 
-.wc-axis-lane svg {
+.wc-axis-track { position: relative; }
+
+.wc-axis-track svg {
   display: block;
   width: 100%;
   height: 1rem;
@@ -124,6 +126,34 @@
 
 .wc-axis-baseline { fill: none; stroke: var(--wc-rule); }
 .wc-axis-marks { fill: none; stroke: var(--wc-kind-ink); stroke-width: 1.5; stroke-linecap: round; }
+
+.wc-axis-selection {
+  position: absolute;
+  inset-block-start: 50%;
+  display: grid;
+  place-items: center;
+  inline-size: 0.7rem;
+  block-size: 0.7rem;
+  translate: -50% -50%;
+  color: var(--atlas-blue, var(--info-fg));
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  background: var(--atlas-surface, var(--bg-1));
+  box-shadow: 0 0 0.42rem color-mix(in oklch, currentColor 42%, transparent);
+}
+
+.wc-axis-selection::before {
+  content: '';
+  inline-size: 0.23rem;
+  block-size: 0.23rem;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+@media (forced-colors: active) {
+  .wc-axis-selection { color: Highlight; background: Canvas; }
+  .wc-axis-selection::before { forced-color-adjust: none; background: CanvasText; }
+}
 
 .wc-axis-labels {
   display: flex;

@@ -5,6 +5,7 @@ import { TIME_WINDOWS, type TimeWindow } from '../../core/time-window'
 import { labelForWorldEdgeKind } from './memory-graph-model'
 import {
   WORLD_MEMORY_CHANGE_LABELS as KIND_LABELS,
+  chronicleDisplayFactId,
   sameChronicleRecord,
   type WorldMemoryChronicleEvent,
   type WorldMemoryChronology as WorldMemoryChronologyData,
@@ -94,14 +95,19 @@ export function WorldMemorySelectionCaption({ claim, event }: {
 }) {
   const date = event ? recordDate(event.timestampSec) : null
   const title = event
-    ? event.relation?.resultTitle ?? event.claimLabel ?? event.summary ?? event.factId ?? KIND_LABELS[event.kind]
+    ? event.relation?.resultTitle ?? event.claimLabel ?? event.summary ?? chronicleDisplayFactId(event) ?? KIND_LABELS[event.kind]
     : claim?.claim
   return html`
     <span class="mg-selection-point" aria-hidden="true"></span>
-    <span class="mg-selection-label">${event ? '변경' : '기억'}</span>
-    <strong title=${title}>${title}</strong>
-    ${date ? html`<time dateTime=${date.toISOString()}>${dayKey(date)} ${RECORD_TIME.format(date)}</time>`
-      : event && html`<span class="mg-selection-label">시각 미상</span>`}
+    <div>
+      <strong title=${title} dir="auto">${title}</strong>
+      <div class="mg-selection-meta">
+        <span>${event ? KIND_LABELS[event.kind] : '기억'}</span>
+        ${event?.seq != null && html`<span class="mono">r${event.seq}</span>`}
+        ${date ? html`<time dateTime=${date.toISOString()}>${dayKey(date)} ${RECORD_TIME.format(date)}</time>`
+          : event && html`<span>시각 미상</span>`}
+      </div>
+    </div>
   `
 }
 
@@ -121,6 +127,12 @@ function groupDays(events: readonly WorldMemoryChronicleEvent[]): readonly Chron
     else days.set(key, { key, date, events: [event] })
   }
   return [...days.values()]
+}
+
+function axisTickPosition(timestamp: number, start: number, end: number): number {
+  const fraction = start === end ? 0.5 : (timestamp - start) / (end - start)
+  const x = AXIS_PADDING + fraction * (AXIS_WIDTH - AXIS_PADDING * 2)
+  return Math.round(x * 10) / 10
 }
 
 function buildAxis(chronology: WorldMemoryChronologyData, events: readonly WorldMemoryChronicleEvent[]) {
@@ -148,37 +160,52 @@ function buildAxis(chronology: WorldMemoryChronologyData, events: readonly World
   const endDate = recordDate(domainEnd)
   if (!startDate || !endDate) return null
 
-  const span = domainEnd - domainStart
   const lanes = KINDS.flatMap((kind) => {
     const timestamps = byKind.get(kind)
     if (!timestamps) return []
     const positions = new Set<number>()
     for (const timestamp of timestamps) {
-      const relative = span === 0 ? 0.5 : (timestamp - domainStart) / span
-      const x = AXIS_PADDING + relative * (AXIS_WIDTH - AXIS_PADDING * 2)
-      positions.add(Math.round(x * 10) / 10)
+      positions.add(axisTickPosition(timestamp, domainStart, domainEnd))
     }
     return [{
       kind,
       path: [...positions].map((x) => `M${x} 3v10`).join(''),
     }]
   })
-  return { start: startDate, end: endDate, lanes }
+  return { start: startDate, end: endDate, domainStart, domainEnd, lanes }
 }
 
-function ChronologyAxis({ axis }: { readonly axis: NonNullable<ReturnType<typeof buildAxis>> }) {
-  const { start, end, lanes } = axis
+function ChronologyAxis({ axis, selectedEvent }: {
+  readonly axis: NonNullable<ReturnType<typeof buildAxis>>
+  readonly selectedEvent?: WorldMemoryChronicleEvent
+}) {
+  const { start, end, domainStart, domainEnd, lanes } = axis
   const sameInstant = start.getTime() === end.getTime()
+  const selectedTime = selectedEvent?.timestampSec ?? null
+  const date = recordDate(selectedTime)
+  const selection = date && selectedTime !== null ? {
+    date,
+    position: axisTickPosition(selectedTime, domainStart, domainEnd),
+    label: `${FULL_DATE.format(date)} ${RECORD_TIME.format(date)}`,
+  } : null
   return html`
     <figure class="wc-axis" aria-label="기록 시각 분포">
       <figcaption class="wc-axis-title">기록 시각 <span>현지 시각</span></figcaption>
       ${lanes.map(({ kind, path }) => html`
         <div class="wc-axis-lane" key=${kind} data-kind=${kind}>
           <span>${KIND_LABELS[kind]}</span>
-          <svg aria-hidden="true" viewBox=${`0 0 ${AXIS_WIDTH} ${AXIS_HEIGHT}`} preserveAspectRatio="none">
-            <path class="wc-axis-baseline" d=${`M0 8H${AXIS_WIDTH}`} vector-effect="non-scaling-stroke" />
-            <path class="wc-axis-marks" d=${path} vector-effect="non-scaling-stroke" />
-          </svg>
+          <div class="wc-axis-track">
+            <svg aria-hidden="true" viewBox=${`0 0 ${AXIS_WIDTH} ${AXIS_HEIGHT}`} preserveAspectRatio="none">
+              <path class="wc-axis-baseline" d=${`M0 8H${AXIS_WIDTH}`} vector-effect="non-scaling-stroke" />
+              <path class="wc-axis-marks" d=${path} vector-effect="non-scaling-stroke" />
+            </svg>
+            ${selection && selectedEvent?.kind === kind && html`
+              <time class="wc-axis-selection" dateTime=${selection.date.toISOString()}
+                style=${{ left: `${selection.position / AXIS_WIDTH * 100}%` }} title=${selection.label}>
+                <span class="sr-only">선택한 변경 시각 ${selection.label}</span>
+              </time>
+            `}
+          </div>
         </div>
       `)}
       <div class="wc-axis-labels" data-single=${sameInstant}>
@@ -195,8 +222,9 @@ function ChronicleEntry({ event, onOpenEventClaim, selected = false, showDate = 
   readonly showDate?: boolean
   readonly onOpenEventClaim: (event: WorldMemoryChronicleEvent) => void
 }) {
-  const { kind, timestampSec, claimLabel, previousClaimText, summary, category, authorKeeper, seq, currentClaimId, factId, relation } = event
+  const { kind, timestampSec, claimLabel, previousClaimText, summary, category, authorKeeper, seq, currentClaimId, relation } = event
   const date = recordDate(timestampSec)
+  const factId = chronicleDisplayFactId(event)
   const title = relation ? labelForWorldEdgeKind(relation.kind) : claimLabel ?? summary ?? KIND_LABELS[kind]
   return html`
     <li class="wc-entry" data-kind=${kind} aria-current=${selected ? 'true' : undefined}>
@@ -404,7 +432,7 @@ export function WorldMemoryChronology({
               `}
             </div>
           </div>
-          ${axis && html`<${ChronologyAxis} axis=${axis} />`}
+          ${axis && html`<${ChronologyAxis} axis=${axis} selectedEvent=${outsidePeriod ? undefined : exactEvent} />`}
           ${view === 'lanes' && filteredChronology && html`
             <${WorldMemoryKeeperLanes} chronology=${filteredChronology} window=${window}
               selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange || relationLookup ? null : selectedClaimId}

@@ -2110,6 +2110,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                         >
                           <rect x="0" y="0" width=${node.w} height=${node.h} rx=${isAtlas ? 0 : 8} class="mg-node-rect" />
                           ${isAtlas ? html`
+                            ${isSelected && html`
+                              <path aria-hidden="true" class="mg-atlas-selection-corners"
+                                d=${`M0 9V0H9 M${node.w - 9} 0h9v9 M0 ${node.h - 9}v9h9 M${node.w - 9} ${node.h}h9v-9`} />
+                              <circle cx="14" cy="11.5" r="5.7" class="mg-atlas-selection-ring" aria-hidden="true" />
+                            `}
                             <circle cx="14" cy="11.5" r="2.75" class=${`mg-atlas-category-mark mg-atlas-territory--${nodeTone}`} aria-hidden="true" />
                             ${participantCount > 1 && html`
                               <g class="mg-atlas-contributors" aria-hidden="true" transform=${`translate(${node.w - 25}, 14)`}>

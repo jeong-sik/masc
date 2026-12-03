@@ -83,6 +83,12 @@ let refuses_token : Chat_screen.reply -> bool = function
 
 let token_refused_problem = "토큰이 거절됐어요. 다시 연결해 주세요."
 
+let unreadable_text ({ name; problem } : Operation_store.unreadable) =
+  match problem with
+  | Not_a_record message -> Printf.sprintf "%s(기록 모양이 아니에요: %s)" name message
+  | Under_another_name request_id -> Printf.sprintf "%s(다른 이름에 든 %s 의 기록이에요)" name request_id
+  | Not_read message -> Printf.sprintf "%s(읽지 못했어요: %s)" name message
+
 let connected t settings =
   ({ t with connection = Connected settings }, [ Worker.Read_roster (Worker.server_of settings) ])
 
@@ -103,13 +109,13 @@ let answer t (answer : Worker.answer) =
     let t =
       match loaded.unreadable with
       | [] -> t
-      | names ->
+      | unreadable ->
         {
           t with
           notice =
             Some
-              (Printf.sprintf "읽지 못한 메시지 기록 %d개는 그대로 두었어요: %s" (List.length names)
-                 (String.concat ", " names));
+              (Printf.sprintf "읽지 못한 메시지 기록 %d개는 그대로 두었어요: %s" (List.length unreadable)
+                 (String.concat ", " (List.map unreadable_text unreadable)));
         }
     in
     let t, commands =

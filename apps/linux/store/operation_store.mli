@@ -22,13 +22,24 @@ val remove : t -> request_id:string -> (unit, string) result
 (** Removes the record of [request_id]. A record already gone is fine: the
     operation has ended either way. *)
 
+(** Why a record file was left where it is. *)
+type problem =
+  | Not_a_record of string  (** Not one JSON value of the record's shape, with the reader's words. *)
+  | Under_another_name of string  (** The record of this request id, under the name another id makes. *)
+  | Not_read of string  (** The file could not be read, with Eio's words. *)
+
+type unreadable = {
+  name : string;
+  problem : problem;
+}
+
 type loaded = {
   records : Masc_desktop_chat.Chat_operation.record list;  (** By file name. *)
-  unreadable : string list;
-      (** Record files that do not read back as a record, or hold one under
-          another operation's name. They stay where they are. *)
+  unreadable : unreadable list;  (** Record files that stay where they are, each with why. *)
 }
 
 val load : t -> (loaded, string) result
-(** Every record in the folder; none when the folder is missing. Files that
-    [file_name] cannot make (a temporary file of a write) are not records. *)
+(** Every record in the folder; none when the folder is missing. A file
+    that does not read is listed with why and the others still load: only
+    a folder that cannot be listed fails. Files that [file_name] cannot make
+    (a temporary file of a write) are not records. *)

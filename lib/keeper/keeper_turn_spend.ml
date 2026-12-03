@@ -95,20 +95,31 @@ let client_turn_reading attempt ~basis ~response_id =
 (* A newer count of the same reading: a count replaces the observation, and
    a replacement leaves the last count and marks what follows it. *)
 let update ~task (reading : reading) (report : Keeper_client_usage_report.t) =
-  let reading = if reading.task = task then reading else { reading with task = Conflicting_tasks } in
   match report.count with
   | Keeper_client_usage_report.Running_count _ ->
+    let task =
+      match reading.observation with
+      | None -> task
+      | Some _ when reading.task = task -> task
+      | Some _ -> Conflicting_tasks
+    in
     { reading with
       response_id = report.response_id
     ; ordinal = report.official_turn
     ; model = report.model
     ; observation = observation_of_count report.count
+    ; task
     }
   | Keeper_client_usage_report.Count_replaced ->
     { reading with count_after = Count_restarts_from_zero }
 ;;
 
 let new_reading ~task ~basis (report : Keeper_client_usage_report.t) reading_index =
+  let task, count_after =
+    match report.count with
+    | Keeper_client_usage_report.Running_count _ -> task, Count_continues
+    | Keeper_client_usage_report.Count_replaced -> Recorded_task None, Count_restarts_from_zero
+  in
   { reading_index
   ; task
   ; response_id = report.response_id
@@ -116,10 +127,7 @@ let new_reading ~task ~basis (report : Keeper_client_usage_report.t) reading_ind
   ; model = report.model
   ; basis
   ; observation = observation_of_count report.count
-  ; count_after =
-      (match report.count with
-       | Keeper_client_usage_report.Running_count _ -> Count_continues
-       | Keeper_client_usage_report.Count_replaced -> Count_restarts_from_zero)
+  ; count_after
   }
 ;;
 

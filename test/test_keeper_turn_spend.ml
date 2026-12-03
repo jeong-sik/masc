@@ -48,11 +48,13 @@ let started =
     ~lane_attempt_index:0
 ;;
 
-let observe t r =
-  match Keeper_turn_spend.observe_client_report t r with
+let observe_with_task task_id t r =
+  match Keeper_turn_spend.observe_client_report ?task_id t r with
   | Ok t -> t
   | Error Keeper_turn_spend.No_attempt_started -> fail "a report found no attempt"
 ;;
+
+let observe = observe_with_task None
 
 let readings t =
   match Keeper_turn_spend.attempts t with
@@ -127,19 +129,23 @@ let test_two_conversations_of_one_attempt_stay_apart () =
 let test_a_fill_keeps_the_last_count_and_splits_what_follows () =
   let t =
     List.fold_left
-      observe
+      (fun spend (task_id, report) -> observe_with_task (Some task_id) spend report)
       started
-      [ report (counted ~input:100 ~output:10)
-      ; report Keeper_client_usage_report.Count_replaced
-      ; report (counted ~input:30 ~output:3)
+      [ "task-042", report (counted ~input:100 ~output:10)
+      ; "task-043", report Keeper_client_usage_report.Count_replaced
+      ; "task-043", report (counted ~input:30 ~output:3)
       ]
   in
   match readings t with
   | [ before; after ] ->
     check (option int) "the count before the fill" (Some 100) (input_of before);
+    check (option string) "the fill preserves the earlier count's Task"
+      (Some "task-042") (Keeper_turn_spend.task_id before);
     check bool "the fill restarts the count" true
       (before.count_after = Keeper_turn_spend.Count_restarts_from_zero);
     check (option int) "the count after the fill" (Some 30) (input_of after);
+    check (option string) "a resumed count carries its own Task"
+      (Some "task-043") (Keeper_turn_spend.task_id after);
     check
       (option (pair string string))
       "what follows resumes from zero"
@@ -152,7 +158,7 @@ let test_a_fill_keeps_the_last_count_and_splits_what_follows () =
 let test_a_fill_before_any_count_counted_nothing () =
   let t =
     List.fold_left
-      observe
+      (observe_with_task (Some "task-042"))
       started
       [ report Keeper_client_usage_report.Count_replaced
       ; report Keeper_client_usage_report.Count_replaced
@@ -161,8 +167,25 @@ let test_a_fill_before_any_count_counted_nothing () =
   match readings t with
   | [ reading ] ->
     check (option int) "nothing counted" None (input_of reading);
+    check (option string) "the marker does not assign spend to a Task"
+      None (Keeper_turn_spend.task_id reading);
     check bool "the count restarts" true
       (reading.count_after = Keeper_turn_spend.Count_restarts_from_zero)
+  | readings -> failf "expected one reading, got %d" (List.length readings)
+;;
+
+let test_a_turn_count_takes_its_task_after_an_empty_marker () =
+  let report count = report ~scope:Runtime_usage_scope.Turn_total count in
+  let t =
+    observe_with_task (Some "task-042") started
+      (report Keeper_client_usage_report.Count_replaced)
+  in
+  let t = observe_with_task (Some "task-043") t (report (counted ~input:30 ~output:3)) in
+  match readings t with
+  | [ reading ] ->
+    check (option int) "the single count" (Some 30) (input_of reading);
+    check (option string) "the first count supplies the Task"
+      (Some "task-043") (Keeper_turn_spend.task_id reading)
   | readings -> failf "expected one reading, got %d" (List.length readings)
 ;;
 
@@ -948,6 +971,8 @@ let () =
             test_a_fill_keeps_the_last_count_and_splits_what_follows
         ; test_case "a fill before any count counted nothing" `Quick
             test_a_fill_before_any_count_counted_nothing
+        ; test_case "a client-turn count takes its Task after an empty marker" `Quick
+            test_a_turn_count_takes_its_task_after_an_empty_marker
         ; test_case "client-turn totals are keyed by their turn" `Quick
             test_client_turn_totals_are_keyed_by_their_turn
         ; test_case "Agent Core responses are each a reading" `Quick

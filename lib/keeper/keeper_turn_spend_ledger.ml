@@ -20,7 +20,7 @@ let no_delta : Keeper_usage_resolution.sample =
    take the rest with it. The result is the first failure. A cache count the
    delta does not carry (the runtime did not report it, on either side of
    the delta) is written as null. *)
-let write ~masc_root ~agent_name ~task_id ~trace_id ~keeper_turn_id resolved =
+let write ~masc_root ~agent_name ~trace_id ~keeper_turn_id resolved =
   List.fold_left
     (fun written (resolved : Keeper_turn_spend.resolved) ->
        let reading = resolved.reading in
@@ -33,7 +33,7 @@ let write ~masc_root ~agent_name ~task_id ~trace_id ~keeper_turn_id resolved =
          Keeper_hooks_agent_core.emit_cost_event
            ~masc_root
            ~agent_name
-           ~task_id
+           ~task_id:(Keeper_turn_spend.task_id reading)
            ~trace_id
            ~keeper_turn_id
            ~agent_core_turn_ordinal:reading.ordinal

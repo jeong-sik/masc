@@ -371,6 +371,7 @@ let emit_usage_metrics_and_log
 let emit_resolved_cost_event
       ~config
       ~meta
+      ~task_id
       ~keeper_turn_id
       ~agent_core_turn_ordinal
       ~(result : Keeper_agent_run.run_result)
@@ -392,7 +393,7 @@ let emit_resolved_cost_event
   Keeper_hooks_agent_core.emit_cost_event
     ~masc_root:(Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
     ~agent_name:meta.Keeper_meta_contract.name
-    ~task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id)
+    ~task_id
     ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
     ~keeper_turn_id
     ~agent_core_turn_ordinal
@@ -733,11 +734,15 @@ let handle
   in
   let turn_reading_recorded =
     match result.final_agent_core_turn_ordinal, turn_spend.turn_reading with
-    | Some agent_core_turn_ordinal, (_ : Keeper_turn_spend.resolved option) ->
+    | Some agent_core_turn_ordinal, reading ->
+      let task_id = match reading with
+        | Some resolved -> Keeper_turn_spend.task_id resolved.reading
+        | None -> Option.map Keeper_id.Task_id.to_string meta.current_task_id in
       row_written (fun () ->
         emit_resolved_cost_event
           ~config
           ~meta
+          ~task_id
           ~keeper_turn_id
           ~agent_core_turn_ordinal
           ~result
@@ -754,7 +759,6 @@ let handle
       Keeper_turn_spend_ledger.write
         ~masc_root:(Common.masc_dir_from_base_path ~base_path:config.Workspace.base_path)
         ~agent_name:meta.name
-        ~task_id:(Option.map Keeper_id.Task_id.to_string meta.current_task_id)
         ~trace_id:(Keeper_id.Trace_id.to_string meta.runtime.trace_id)
         ~keeper_turn_id
         turn_spend.other_readings)

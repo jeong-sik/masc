@@ -42,6 +42,7 @@ let sample ?cost_usd input : Keeper_usage_resolution.sample =
 let raw
       ~masc_root
       ?(agent = keeper)
+      ?(task_id = Some "task-lost")
       ?(scope = Runtime_usage_scope.Per_request)
       ?client
       ?(replaced = false)
@@ -96,7 +97,7 @@ let raw
   @@ Keeper_hooks_agent_core.emit_cost_event
     ~masc_root
     ~agent_name:agent
-    ~task_id:(Some "task-lost")
+    ~task_id
     ~trace_id:trace
     ~keeper_turn_id:turn
     ~agent_core_turn_ordinal:ordinal
@@ -397,6 +398,38 @@ let test_two_cancelled_runs_of_one_turn_keep_distinct_keys () =
     check int "two keys" 2 (List.length (List.sort_uniq Cost_ledger.compare_inference_key keys)))
 ;;
 
+let test_recovered_task_spend () =
+  with_ledger (fun masc_root ->
+    let input ?task_id ?client ~run ~ordinal tokens =
+      raw ~masc_root ~task_id ?client ~turn:11 ~ordinal ~run ~input:tokens
+        ~scope:(if Option.is_some client then Runtime_usage_scope.Turn_total else Per_request) () in
+    input ~task_id:"task-a" ~run:"run-a" ~ordinal:0 40;
+    let manual : Cost_ledger.t =
+      { agent = keeper; task_id = Some "manual-task"; model = "manual"
+      ; usage = Usage_reported { input_tokens = 17; output_tokens = 0; cost_usd = 1.5 }
+      ; usage_projection = Resolved_delta; source = Manual_cli
+      ; timestamp = "2026-10-03T00:00:00Z"; ts_unix = 1790985600. } in
+    Dated_jsonl.append (Cost_ledger.store_of_masc_root masc_root) (Cost_ledger.to_json manual);
+    input ~task_id:"task-b" ~run:"run-b" ~ordinal:0 50;
+    input ~run:"run-b" ~ordinal:1 60;
+    let client = "same-response", "thread" in
+    input ~task_id:"task-a" ~client ~run:"run-b" ~ordinal:2 70;
+    input ~task_id:"task-b" ~client ~run:"run-b" ~ordinal:2 80;
+    input ~task_id:"task-a" ~client ~run:"run-b" ~ordinal:2 90;
+    let first = settle masc_root in
+    check int "four readings, including the one before the manual entry" 4 first.settled_readings;
+    check int "manual entry is outside recovery" 0 first.unplaced_rows;
+    let recovered = List.filter_map (fun ((row : Cost_ledger.t), _) ->
+      match row.usage_projection, row.usage with
+      | Resolved_attempt_delta attempt, Usage_reported { input_tokens; _ } ->
+        Some ((attempt.routing_run_id, attempt.reading_index), (row.task_id, input_tokens))
+      | _ -> None) (rows masc_root) |> List.sort compare in
+    check (list (pair (pair string int) (pair (option string) int))) "Task attribution of each settled delta"
+      [ ("run-a", 0), (Some "task-a", 40); ("run-b", 0), (Some "task-b", 50);
+        ("run-b", 1), (None, 60); ("run-b", 2), (None, 90) ] recovered;
+    check int "another recovery cannot spend these readings twice" 0 (settle masc_root).settled_readings)
+;;
+
 (* Rows written before rows carried their observation are not settled: their
    counts alone do not say what the spend read. *)
 let test_a_row_without_its_observation_is_not_settled () =
@@ -678,6 +711,8 @@ let () =
             test_day_files_before_the_keeper_was_created_are_not_read
         ; test_case "two cancelled runs of one turn keep distinct keys" `Quick
             test_two_cancelled_runs_of_one_turn_keep_distinct_keys
+        ; test_case "recovery preserves Task bindings across manual entries and conflicting reports" `Quick
+            test_recovered_task_spend
         ; test_case "a row without its observation is not settled" `Quick
             test_a_row_without_its_observation_is_not_settled
         ; test_case "a row that does not decode is named" `Quick

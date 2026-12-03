@@ -13,24 +13,22 @@ let belongs_to ~agent_name json =
   | Some _ | None -> false
 ;;
 
-let is_resolved (row : Cost_ledger.t) =
-  match row.usage_projection with
-  | Cost_ledger.Resolved_delta | Cost_ledger.Resolved_attempt_delta _ -> true
-  | Cost_ledger.Raw_observation _ -> false
+(* A manual cost entry has no inference identity. It cannot close a Keeper
+   execution even if it names the same agent and was appended later. *)
+let collect_until_settlement ~agent_name ~collect json =
+  if not (belongs_to ~agent_name json) then None
+  else match Cost_ledger.of_json json with
+    | Ok { source = Manual_cli; _ } -> None
+    | Ok { source = Auto_trajectory _; usage_projection = Resolved_delta | Resolved_attempt_delta _; _ } -> Some ()
+    | Ok { source = Auto_trajectory _; usage_projection = Raw_observation _; _ }
+    | Error _ -> collect json; None
 ;;
 
 let unsettled_rows ~agent_name newest_first =
-  let rec take acc = function
-    | [] -> acc
-    | json :: older ->
-      if not (belongs_to ~agent_name json)
-      then take acc older
-      else (
-        match Cost_ledger.of_json json with
-        | Ok row when is_resolved row -> acc
-        | Ok _ | Error _ -> take (json :: acc) older)
-  in
-  take [] newest_first
+  let rows = ref [] in
+  let collect json = rows := json :: !rows in
+  ignore (List.find_map (collect_until_settlement ~agent_name ~collect) newest_first);
+  !rows
 ;;
 
 type placed =
@@ -135,7 +133,7 @@ let spend_of_attempts attempts =
        in
        List.fold_left
          (fun spend placed ->
-            match Keeper_spend_observation.observe spend placed.observation with
+            match Keeper_spend_observation.observe ~task_id:placed.task_id spend placed.observation with
             | Ok spend -> spend
             (* Unreachable: the attempt was started just above. *)
             | Error Keeper_turn_spend.No_attempt_started -> spend)
@@ -172,12 +170,10 @@ let settle_rows ~masc_root ~agent_name ~observed_at rows =
              ~observed_at
              (Keeper_turn_spend.attempts (spend_of_attempts attempts))
          in
-         let task_id = List.find_map (fun placed -> placed.task_id) turn_rows in
          let written =
            Keeper_turn_spend_ledger.write
              ~masc_root
              ~agent_name
-             ~task_id
              ~trace_id
              ~keeper_turn_id
              resolved
@@ -201,20 +197,13 @@ let settle_rows ~masc_root ~agent_name ~observed_at rows =
 let settle ~masc_root ~agent_name ~born_at ~observed_at =
   let store = Cost_ledger.store_of_masc_root masc_root in
   let scanned = ref 0 in
-  (* The Keeper's rows as visited, newest first, down to and including its
-     newest resolved row; [unsettled_rows] decides what lies above it. *)
-  let visited_oldest_first = ref [] in
+  let rows_oldest_first = ref [] in
+  let collect json = rows_oldest_first := json :: !rows_oldest_first in
   let stop_at_newest_resolved = function
     | Dated_jsonl.Malformed_json _ -> None
     | Dated_jsonl.Parsed json ->
       incr scanned;
-      if not (belongs_to ~agent_name json)
-      then None
-      else (
-        visited_oldest_first := json :: !visited_oldest_first;
-        match unsettled_rows ~agent_name [ json ] with
-        | [] -> Some ()
-        | _ :: _ -> None)
+      collect_until_settlement ~agent_name ~collect json
   in
   (* A row lands in the day file of the moment it is appended, and the Keeper
      appends nothing before it is created, so its rows are all in the day
@@ -237,8 +226,7 @@ let settle ~masc_root ~agent_name ~born_at ~observed_at =
     (match visit_newest_first (List.rev days_oldest_first) with
      | Error error -> Error error
      | Ok () ->
-       let rows = unsettled_rows ~agent_name (List.rev !visited_oldest_first) in
-       let outcome = settle_rows ~masc_root ~agent_name ~observed_at rows in
+       let outcome = settle_rows ~masc_root ~agent_name ~observed_at !rows_oldest_first in
        Ok { outcome with scanned_rows = !scanned })
 ;;
 

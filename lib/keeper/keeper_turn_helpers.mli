@@ -15,6 +15,9 @@ val report_keeper_cycle_side_effect_issue :
   string -> unit
 (** Log and record a side-effect failure for a keeper cycle. *)
 
+val create_trajectory_acc : config:Workspace.config -> meta:keeper_meta -> Trajectory.accumulator
+(** Start the execution trajectory with the Keeper's current trace and Task. *)
+
 val finalize_trajectory_acc :
   config:Workspace.config ->
   keeper_name:string ->

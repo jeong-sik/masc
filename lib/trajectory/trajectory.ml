@@ -618,8 +618,7 @@ type accumulator = {
   started_at : float;
   masc_root : string;
   mutable task_id : string option;
-  (** Claimed task ID for cost attribution.
-      Starts as None; set via [set_task_id] when keeper claims a task.
+  (** Claimed task ID for cost attribution, initialized from the execution.
       Propagated to trajectory record on [finalize]. *)
   writer : Trajectory_buffer.t;
   mu : Stdlib.Mutex.t;
@@ -641,7 +640,7 @@ let unregister_accumulator (acc : accumulator) =
   Stdlib.Mutex.protect active_acc_mu (fun () ->
     active_accumulators := List.filter (fun current -> current != acc) !active_accumulators)
 
-let create_accumulator_with_writer ~acquire ?on_flush_error ~masc_root ~keeper_name ~trace_id () : accumulator =
+let create_accumulator_with_writer ~acquire ?on_flush_error ?task_id ~masc_root ~keeper_name ~trace_id () : accumulator =
   let writer = acquire ~owner:Trajectory_write_observation.{masc_root; keeper_name}
       ~path:(trajectory_path masc_root keeper_name trace_id) in
   let acc = {
@@ -652,7 +651,7 @@ let create_accumulator_with_writer ~acquire ?on_flush_error ~masc_root ~keeper_n
     trace_id;
     started_at = Time_compat.now ();
     masc_root;
-    task_id = None;
+    task_id;
     writer;
     mu = Stdlib.Mutex.create ();
     phase = Recording;
@@ -663,9 +662,9 @@ let create_accumulator_with_writer ~acquire ?on_flush_error ~masc_root ~keeper_n
   acc
 ;;
 
-let create_accumulator ?on_flush_error ~masc_root ~keeper_name ~trace_id () =
+let create_accumulator ?on_flush_error ?task_id ~masc_root ~keeper_name ~trace_id () =
   create_accumulator_with_writer ~acquire:Trajectory_buffer.acquire
-    ?on_flush_error ~masc_root ~keeper_name ~trace_id ()
+    ?on_flush_error ?task_id ~masc_root ~keeper_name ~trace_id ()
 ;;
 
 (** Bind a claimed task to this trajectory for cost attribution. *)
@@ -675,6 +674,9 @@ let set_task_id (acc : accumulator) (id : string) : unit =
 (** Clear task binding (e.g., after masc_transition action=done). *)
 let clear_task_id (acc : accumulator) : unit =
   Stdlib.Mutex.protect acc.mu (fun () -> acc.task_id <- None)
+
+let current_task_id (acc : accumulator) =
+  Stdlib.Mutex.protect acc.mu (fun () -> acc.task_id)
 
 let increment_turn (acc : accumulator) : unit =
   Stdlib.Mutex.protect acc.mu (fun () -> acc.turn <- acc.turn + 1)

@@ -14,6 +14,8 @@ type count_after =
           conversation reached; the next count of that conversation starts
           from zero. *)
 
+type task_attribution = Recorded_task of string option | Conflicting_tasks
+
 type reading =
   { reading_index : int
         (** Position in its attempt, from 0. With the attempt's
@@ -29,7 +31,12 @@ type reading =
   ; observation : Keeper_usage_resolution.sample option
         (** [None] when the reading counted nothing. *)
   ; count_after : count_after
+  ; task : task_attribution
   }
+
+val task_id : reading -> string option
+(** The observed Task binding. Conflicting bindings on the same coalesced
+    reading leave it unassigned. *)
 
 type attempt =
   { routing_run_id : string
@@ -56,12 +63,13 @@ val start_attempt
     a repeated frame changes nothing. After a replaced count, the
     conversation's next count opens a new reading that resumes from zero.
     Any other count is its own client turn, keyed by [response_id]. *)
-val observe_client_report : t -> Keeper_client_usage_report.t -> (t, unplaced) result
+val observe_client_report : ?task_id:string -> t -> Keeper_client_usage_report.t -> (t, unplaced) result
 
 (** One Agent Core response, one reading. [None] usage is a response that
     counted nothing. *)
 val observe_agent_core_response
-  :  t
+  :  ?task_id:string
+  -> t
   -> response_id:string
   -> ordinal:int
   -> model:string

@@ -154,8 +154,13 @@ type attempt_usage =
 (** How the dispatched attempt's usage becomes visible, read by [AfterTurn]
     to decide whether its response still needs a raw row. *)
 
+val task_for_usage :
+  meta:Keeper_meta_contract.keeper_meta -> trajectory_acc:Trajectory.accumulator option -> string option
+(** Capture the binding once for both the in-memory reading and its durable row. *)
+
 val emit_client_usage_report :
   trajectory_acc:Trajectory.accumulator option ->
+  task_id:string option ->
   agent_name:string ->
   trace_id:string ->
   keeper_turn_id:int ->
@@ -263,7 +268,7 @@ val make_hooks :
   ?current_runtime_attempt:(unit -> (string * string * int) option) ->
   ?current_attempt_usage:(unit -> attempt_usage option) ->
   ?on_after_turn_response:(response:Agent_core.Types.api_response -> unit) ->
-  ?on_agent_core_response_usage:(response_id:string -> ordinal:int -> model:string ->
+  ?on_agent_core_response_usage:(task_id:string option -> response_id:string -> ordinal:int -> model:string ->
                                  Keeper_usage_resolution.sample option -> unit) ->
   ?attribute_tool_input:(Yojson.Safe.t -> Agent_observation.attribution) ->
   ?on_tool_executed:(tool_name:string ->

@@ -26,4 +26,4 @@ val of_json : Yojson.Safe.t -> (t, string) result
 
 (** Observe the reading into the spend's current attempt, as the execution
     did when it read it. *)
-val observe : Keeper_turn_spend.t -> t -> (Keeper_turn_spend.t, Keeper_turn_spend.unplaced) result
+val observe : task_id:string option -> Keeper_turn_spend.t -> t -> (Keeper_turn_spend.t, Keeper_turn_spend.unplaced) result

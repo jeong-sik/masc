@@ -491,7 +491,6 @@ let test_attempt_rows_decode_under_distinct_keys () =
        Keeper_turn_spend_ledger.write
          ~masc_root
          ~agent_name:"spend-keeper"
-         ~task_id:None
          ~trace_id:"trace-spend"
          ~keeper_turn_id:7
          resolved
@@ -595,7 +594,6 @@ let test_attempt_rows_keep_an_unreported_cache_count_unreported () =
        Keeper_turn_spend_ledger.write
          ~masc_root
          ~agent_name:"spend-keeper"
-         ~task_id:None
          ~trace_id:"trace-spend"
          ~keeper_turn_id:7
          resolved

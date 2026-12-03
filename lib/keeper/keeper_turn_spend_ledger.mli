@@ -11,7 +11,6 @@
 val write
   :  masc_root:string
   -> agent_name:string
-  -> task_id:string option
   -> trace_id:string
   -> keeper_turn_id:int
   -> Keeper_turn_spend.resolved list

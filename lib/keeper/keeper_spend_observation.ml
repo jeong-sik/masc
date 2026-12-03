@@ -137,13 +137,14 @@ let of_json = function
   | _ -> Error "a spend observation must be an object"
 ;;
 
-let observe spend = function
+let observe ~task_id spend = function
   | Agent_core_response { response_id; ordinal; model; usage } ->
     Keeper_turn_spend.observe_agent_core_response
+      ?task_id
       spend
       ~response_id
       ~ordinal
       ~model
       usage
-  | Client_report report -> Keeper_turn_spend.observe_client_report spend report
+  | Client_report report -> Keeper_turn_spend.observe_client_report ?task_id spend report
 ;;

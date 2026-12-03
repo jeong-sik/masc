@@ -201,8 +201,15 @@ let raw_row_written = function
    It is written when the report arrives, so a turn that later fails keeps
    what the client already reported. Without a trajectory accumulator no row
    is written, the same rule [AfterTurn] follows. *)
+let task_for_usage ~(meta : Keeper_meta_contract.keeper_meta) ~trajectory_acc =
+  match trajectory_acc with
+  | Some acc -> Trajectory.current_task_id acc
+  | None -> Option.map Keeper_id.Task_id.to_string meta.current_task_id
+;;
+
 let emit_client_usage_report
     ~(trajectory_acc : Trajectory.accumulator option)
+    ~task_id
     ~agent_name
     ~trace_id
     ~keeper_turn_id
@@ -229,7 +236,7 @@ let emit_client_usage_report
     @@ emit_cost_event
       ~masc_root:acc.masc_root
       ~agent_name
-      ~task_id:acc.task_id
+      ~task_id
       ~trace_id
       ~keeper_turn_id
       ~agent_core_turn_ordinal:report.official_turn
@@ -327,9 +334,9 @@ let make_hooks
         response:Agent_core.Types.api_response -> unit =
         fun ~response:_ -> ())
     ?(on_agent_core_response_usage :
-        response_id:string -> ordinal:int -> model:string ->
+        task_id:string option -> response_id:string -> ordinal:int -> model:string ->
         Keeper_usage_resolution.sample option -> unit =
-        fun ~response_id:_ ~ordinal:_ ~model:_ _ -> ())
+        fun ~task_id:_ ~response_id:_ ~ordinal:_ ~model:_ _ -> ())
     ?attribute_tool_input
     ?(on_tool_executed :
         tool_name:string -> input:Yojson.Safe.t -> output_text:string ->
@@ -422,6 +429,7 @@ let make_hooks
            ~now:(Unix.gettimeofday ())
            visible_text);
         let meta = !meta_ref in
+        let task_id = task_for_usage ~meta ~trajectory_acc in
         let model = resolve_after_turn_model ~keeper_name:meta.name ~response in
         let usage_trust =
           classify_usage_trust ?usage:response.usage ()
@@ -470,6 +478,7 @@ let make_hooks
               | Some _ | None -> None
             in
             on_agent_core_response_usage
+              ~task_id
               ~response_id:response.id
               ~ordinal:turn
               ~model
@@ -647,7 +656,7 @@ let make_hooks
             | Some usage_projection ->
               raw_row_written
               @@ emit_cost_event ~masc_root:acc.masc_root
-                ~agent_name:meta.name ~task_id:acc.task_id
+                ~agent_name:meta.name ~task_id
                 ~trace_id ~keeper_turn_id ~agent_core_turn_ordinal:turn ~model
                 ~usage_projection
                 ~response_id:response.id

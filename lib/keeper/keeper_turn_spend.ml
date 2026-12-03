@@ -2,6 +2,8 @@ type count_after =
   | Count_continues
   | Count_restarts_from_zero
 
+type task_attribution = Recorded_task of string option | Conflicting_tasks
+
 type reading =
   { reading_index : int
   ; response_id : string
@@ -10,7 +12,14 @@ type reading =
   ; basis : Keeper_usage_resolution.basis
   ; observation : Keeper_usage_resolution.sample option
   ; count_after : count_after
+  ; task : task_attribution
   }
+
+let task_id reading =
+  match reading.task with
+  | Recorded_task id -> id
+  | Conflicting_tasks -> None
+;;
 
 type attempt =
   { routing_run_id : string
@@ -85,7 +94,8 @@ let client_turn_reading attempt ~basis ~response_id =
 
 (* A newer count of the same reading: a count replaces the observation, and
    a replacement leaves the last count and marks what follows it. *)
-let update (reading : reading) (report : Keeper_client_usage_report.t) =
+let update ~task (reading : reading) (report : Keeper_client_usage_report.t) =
+  let reading = if reading.task = task then reading else { reading with task = Conflicting_tasks } in
   match report.count with
   | Keeper_client_usage_report.Running_count _ ->
     { reading with
@@ -98,8 +108,9 @@ let update (reading : reading) (report : Keeper_client_usage_report.t) =
     { reading with count_after = Count_restarts_from_zero }
 ;;
 
-let new_reading ~basis (report : Keeper_client_usage_report.t) reading_index =
+let new_reading ~task ~basis (report : Keeper_client_usage_report.t) reading_index =
   { reading_index
+  ; task
   ; response_id = report.response_id
   ; ordinal = report.official_turn
   ; model = report.model
@@ -112,7 +123,7 @@ let new_reading ~basis (report : Keeper_client_usage_report.t) reading_index =
   }
 ;;
 
-let observe_conversation_count attempt (report : Keeper_client_usage_report.t) =
+let observe_conversation_count ~task attempt (report : Keeper_client_usage_report.t) =
   let conversation_id = report.conversation_id in
   let basis position =
     Keeper_usage_resolution.Conversation_counter
@@ -121,43 +132,45 @@ let observe_conversation_count attempt (report : Keeper_client_usage_report.t) =
   match conversation_reading attempt ~conversation_id, report.count with
   | ( None
     , (Keeper_client_usage_report.Running_count _ | Keeper_client_usage_report.Count_replaced) )
-    -> append attempt (new_reading ~basis:(basis report.position) report)
+    -> append attempt (new_reading ~task ~basis:(basis report.position) report)
   | ( Some ({ count_after = Count_continues; _ } as reading)
     , (Keeper_client_usage_report.Running_count _ | Keeper_client_usage_report.Count_replaced) )
-    -> replace attempt (update reading report)
+    -> replace attempt (update ~task reading report)
   | Some { count_after = Count_restarts_from_zero; _ }, Keeper_client_usage_report.Running_count _
     ->
     (* The count after a replacement starts from zero, so it resumes from
        the zero the replaced reading leaves behind. *)
-    append attempt (new_reading ~basis:(basis Keeper_usage_resolution.Resumed) report)
+    append attempt (new_reading ~task ~basis:(basis Keeper_usage_resolution.Resumed) report)
   | Some { count_after = Count_restarts_from_zero; _ }, Keeper_client_usage_report.Count_replaced
     ->
     (* Replaced again before anything was counted: nothing new to read. *)
     attempt
 ;;
 
-let observe_client_turn_count attempt ~basis (report : Keeper_client_usage_report.t) =
+let observe_client_turn_count ~task attempt ~basis (report : Keeper_client_usage_report.t) =
   match client_turn_reading attempt ~basis ~response_id:report.response_id with
-  | None -> append attempt (new_reading ~basis report)
-  | Some reading -> replace attempt (update reading report)
+  | None -> append attempt (new_reading ~task ~basis report)
+  | Some reading -> replace attempt (update ~task reading report)
 ;;
 
-let observe_client_report t (report : Keeper_client_usage_report.t) =
+let observe_client_report ?task_id t (report : Keeper_client_usage_report.t) =
+  let task = Recorded_task task_id in
   with_current_attempt t (fun attempt ->
     match report.usage_scope with
-    | Runtime_usage_scope.Conversation_cumulative -> observe_conversation_count attempt report
+    | Runtime_usage_scope.Conversation_cumulative -> observe_conversation_count ~task attempt report
     | Runtime_usage_scope.Turn_total ->
-      observe_client_turn_count attempt ~basis:Keeper_usage_resolution.Turn_total report
+      observe_client_turn_count ~task attempt ~basis:Keeper_usage_resolution.Turn_total report
     | Runtime_usage_scope.Per_request ->
-      observe_client_turn_count attempt ~basis:Keeper_usage_resolution.Per_request report
+      observe_client_turn_count ~task attempt ~basis:Keeper_usage_resolution.Per_request report
     | Runtime_usage_scope.Usage_scope_unavailable ->
-      observe_client_turn_count attempt ~basis:Keeper_usage_resolution.Unavailable report)
+      observe_client_turn_count ~task attempt ~basis:Keeper_usage_resolution.Unavailable report)
 ;;
 
-let observe_agent_core_response t ~response_id ~ordinal ~model usage =
+let observe_agent_core_response ?task_id t ~response_id ~ordinal ~model usage =
   with_current_attempt t (fun attempt ->
     append attempt (fun reading_index ->
       { reading_index
+      ; task = Recorded_task task_id
       ; response_id
       ; ordinal
       ; model

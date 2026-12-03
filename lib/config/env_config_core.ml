@@ -158,18 +158,20 @@ let parse_bool_string ~name raw =
   | Some value -> value
   | None -> reject_malformed_env ~name ~raw ~type_name:"bool"
 
-let get_bool ~default name =
+let get_bool_opt name =
   match resolve_value name with
-  | Unset -> default
-  | From_toml (Config_boot_overrides.Bool b) -> b
+  | Unset -> None
+  | From_toml (Config_boot_overrides.Bool b) -> Some b
   | From_toml (Config_boot_overrides.String raw)
   | From_env raw ->
-    if String.trim raw = "" then default else parse_bool_string ~name raw
+    if String.trim raw = "" then None else Some (parse_bool_string ~name raw)
   | From_toml ((Config_boot_overrides.Int _ | Float _) as v) ->
     reject_malformed_env
       ~name
       ~raw:(Config_boot_overrides.typed_value_to_string v)
       ~type_name:"bool"
+
+let get_bool ~default name = Option.value (get_bool_opt name) ~default
 
 let trim_opt = function
   | Some raw ->

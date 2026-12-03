@@ -5,11 +5,21 @@
 ### Upgrade notes
 
 - A workspace whose runtime.toml declares no `[providers.ollama]` and whose server has no OLLAMA_HOST loses the local Ollama for the Ollama probe and for SystemOne's local backend: both answer with an error that names the table. Before upgrading, add `[providers.ollama]` with `protocol = "ollama-http"` and `endpoint = "http://127.0.0.1:11434"` to keep them, or set OLLAMA_HOST for the server (#56608, #56516).
+- Purchase entries with `equipped: true` in `candle-ledger.jsonl` use strict closed decoding, so older binaries reject unknown fields on rollback. (#56505)
+- `GET /api/v1/runtime/resolved` no longer carries `provider_usage_windows`, `provider_usage_windows_since` or a runtime's `quota_scope`. A client that read account usage there reads `GET /api/v1/runtime/accounts` with an admin token, and joins an account to its runtimes by `runtime_ids` (#56666).
 
 ### Fixed
 
 - The Dashboard observer tells the views that read before its stream went live to read again when the stream starts fresh (the first one, or the first after a session change), as it already did after a gap, a reconnect or a reset. A clone that finished, or a Discord reply that settled, between a view's first read and the stream going live no longer stays pending until a manual refresh. Views mounted before the stream read once more when it starts. The Keepers, Tasks, Goals, Inbox, Keeper chat and Lanes views no longer also read again whenever the observer reconnects; they follow the observer's reconnect notice alone, so a stream that resumes from its cursor with nothing lost reads nothing again. The Memory tab reads World Memory and its diff again on that notice, and when the server asks for a resync inside a live stream, instead of keeping a stale read until a manual refresh. (#56623)
 - `masc restart` 가 다른 포트의 워크스페이스 서버를 만났을 때 거부 문구(`Nothing was stopped or started; pass --port N`)와 테스트 단언이 어긋나 release 설치 스모크가 실패하던 문제를 수리했습니다. #56530 의 단일 arm 통합 이후 갱신되지 않은 단언을 완화했습니다. (#56633)
+- A caller whose `_agent_name` or `agent_name` holds only spaces, tabs or line breaks is named by the next key or the system fallback (`agent-<session prefix>`), the way the HTTP injection already reads a blank name. Before, the blank name was resolved as a supplied caller, so the Board's caller check found an empty trusted name and kept whatever `author`, `voter`, `owner` or other identity field the caller wrote (#55663).
+- A Keeper's `health` now reads its turn and heartbeat failure observations, so a successful chat turn after a failed autonomous turn no longer leaves it `failing` with an empty `last_failure`. Failed chat-lane turns now count as turn failures, and a turn outcome no longer clears or overwrites a heartbeat failure (#56606).
+- A TOML edit now reaches a Running Keeper whose turns or heartbeats are failing, so a Keeper failing on a bad setting picks up the fix without a restart. The runtime health's `keeper_fibers` now counts failing Keepers, whose fibers are alive (#56628).
+- Fix `POST /api/v1/runtime/setup/resume` (`expected_imp_directory` confirmation) under Multi-Account RBAC: authorize via `Server_auth_context.is_local_operator_session` instead of comparing the verified `User_id` actor against legacy `Auth_login.local_operator_agent` (`"local-admin"`), unblocking local Setup while still refusing remote OAuth Admins with `403 Forbidden` (#56638).
+- The Dashboard Add-ons tab draws the selected instance's declared package readings and an input form built from its advertised action schema, and lists attached instances apart from retained records (#56664).
+- `quickstart.sh` writes `.masc/config/mcp-client.env` again: it called `masc login` with flags that #56638 removed, so no MCP client token was written. It now runs `masc mcp-config --client env --client-env MASC_TOKEN` once the server is ready and opens the dashboard signed in with `masc dashboard`; the release smoke reads the PAT saved in `.masc/auth/local-operator.pat`. README, README.ko and `docs/MCP-TEMPLATE.md` show `masc mcp-config` without `--agent` and a `.mcp.json` entry for Claude Code (#56670).
+- Keep OpenAI Responses exact-output requests eligible for automatic prompt caching while preserving Chat opt-out behavior (#56676).
+- Cache hit ratios now aggregate paired token totals before dividing, cache-write prices use each reported TTL and long-context tier, and missing or partial usage and cost evidence is marked unreported instead of being shown as zero or a complete total across provider, TUI, and dashboard surfaces (#56680, #56672).
 
 ### Internal
 
@@ -19,12 +29,76 @@
 - The media and voice route prefixes move to Media_ref_scan and Voice_bridge_core, the modules that read those paths back; the server registers the same routes (#56594, #56516).
 - Ollama's API paths (`/api/ps`, `/api/generate`), the SystemOne path and the versionless chat-completions path move from Masc_network_defaults into the modules that call those APIs (#56608, #56516).
 - Parse existing and newly declared Codex accounts through the production runtime parser in `test_runtime_account_declaration`, preserving mixed string and `{ model, efforts }` model-set entries while comparing copied model IDs (#56618).
+- An LSP process now holds the kind of session behind its stdin and stdout
+  (today only a host child process), and the LSP pool and router name each
+  request failure — not started, timed out while writing or while waiting for
+  the answer, disconnected, or answered without a result — instead of carrying
+  only its text. The text shown for each failure is unchanged. This is layer A1 of the
+  keeper LSP sandbox RFC, which a sandbox session needs next (#56632).
+- Remove the briefing section modules that nothing in `lib/` or `bin/` calls (`Dashboard_briefing_sections`, `Briefing_sections`, `Briefing_gaps`, `Briefing_compactors`, `Briefing_json_helpers`), their tests, and `Env_config.InternalTimers.briefing_cache_ttl_sec`, which only they read (#56635).
+- Mechanize the `Keeper_chat_operation` and `Keeper_chat_operation_reducer` decision laws (8 failure kinds, 5 lifecycle states, 3 batch roles, 7 commands across all 255 `(role x state x cmd)` cells, terminal input scrubbing, left-to-right validation precedence, symbolic record invariants, and a constructive 2-operation `KeeperOwnerOperation.tla` safety + bug-model refutation proof) in Rocq (`proofs/chat_operation_reducer/`, 15/15 closed theorems) and commit its extracted OCaml module `lib/keeper_chat_operations/keeper_chat_operation_reducer_laws.{ml,mli}` (#56641).
+- Delegate `Keeper_chat_operation` (`all_failure_kinds`, `is_terminal`) and `Keeper_chat_operation_reducer` (`apply` batch-role classification, command transition decision, next-state invariant, and terminal input scrubbing) to the Rocq-extracted `Keeper_chat_operation_reducer_laws` module with zero `.mli` changes and add standalone 255-cell reducer matrix and precedence tests in `test/keeper_chat_operations/test_keeper_chat_operation_reducer.ml` (#56642).
+- Remove the dashboard TypeScript declarations for briefing fields that no served response carries (`metadata_gaps`, `metadata_gap_count`, `signal_class`, `evidence_quality`; the only code that builds them is three modules nothing in `lib/` or `bin/` calls, removed in #56635), the unused `fetchOperatorSnapshot` client with its `OperatorSnapshot` type, and an unimported test fixture (#56644).
+- The OLLAMA_HOST reader, OLLAMA_DEFAULT_MODEL and the local and cloud Ollama address lookup move out of the config and runtime libraries into Tool_local_runtime_ollama, beside the Ollama probe and SystemOne, the only tools that read them (#56646, #56516).
+- A Keeper LSP question can be answered by a language server inside the
+  Keeper's sandbox: one stdio session per question in the Effect box. A failed
+  session is named from the shim's record: budget expired, server exited, or
+  the shim refused to set up the box. Nothing calls it yet. This is layer A2
+  of the keeper LSP sandbox RFC (#56647).
+- Mechanize the `Keeper_types_profile_sandbox` isolation policy matrices (3 sandbox profiles, 3 network modes, 2 observation runs, 2 tree locations, default self-consistency, cross-axis 14-of-27 configuration characterization, and `SandboxDispatch.tla` routing safety, 11-of-30 exact reachability `<->`, universal liveness/reconfiguration, and `ExecuteHostFallback`/cross-lane bug refutations) in Rocq (`proofs/sandbox_profile/`, 15/15 closed theorems) and commit its extracted OCaml module `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` (#56650).
+- Delegate `Keeper_types_profile_sandbox` enumerations, defaults, `network_mode_rejection`, `observation_run_rejection`, `runs_in_disposable_guest`, and `tree_location_of_profile` to the Rocq-extracted `Keeper_sandbox_profile_laws` module with zero `.mli` changes and add standalone policy matrix tests in `test/keeper_sandbox_profile/` (#56651).
+- Remove the unused `Keeper_decoded_rows` and `Board_snapshot_rows` modules with their tests; the code that read them was removed in #54451 and #55079 (#56662).
+- Remove the `post_rows` and `comment_rows` tables from `Board_types.store`; nothing has filled them since #55079, and #56662 removed the module that used them (#56677).
 
 ### Changed
 
 - Share slash-command and Keeper mention completion between the TUI keyboard handler and renderer in a dedicated store module. (#56561)
 - The Ollama probe and the SystemOne tool read the local Ollama address from OLLAMA_HOST, then from the `[providers.ollama]` endpoint in runtime.toml, and Ollama Cloud from the `[providers.ollama_cloud]` endpoint. They no longer fall back to a built-in `127.0.0.1:11434` or `https://ollama.com` (#56608, #56516).
 - An OLLAMA_HOST that is set but is not an Ollama address is an error instead of being ignored, and SystemOne's local backend follows OLLAMA_HOST like the probe (#56608, #56516).
+- Work across the arrangement, piano roll and velocity lane on the Dashboard and switch between tracks and the note editor in the terminal. (#56519).
+- A Keeper's lifecycle `phase` no longer has `failing`. A Keeper whose turns or heartbeats fail stays `running`, and its `health` reads `failing`. A Keeper that would have been `failing` now stops when an operator stop arrives after its drain completes (#56628).
+- The dashboard no longer knows a `failing` lifecycle phase and shows a failing Keeper as `running` with `failing` health. Its composite schema matches the snapshot without `measurement`, `invariants.event_priority_monotone` and the three health conditions (#56629).
+- Unify `masc login` and `masc mcp-config` onto Multi-Account RBAC: `masc login` now exchanges or verifies `.masc/auth/local-operator.session` against the confirmed loopback listener (or auto-bootstraps a fresh workspace offline under the BasePath lease) without emitting legacy bearer tokens or `?token=` query URLs, and `masc mcp-config` issues a least-privilege non-admin scoped PAT (`mpat_...`, persisted at mode `0600` in `.masc/auth/local-operator.pat`) online via `POST /api/v1/auth/pats` or offline via `Authz_pat.issue` (#56638).
+- Remove dead Single-User CLI commands (`masc token {list,revoke,prune}` and `masc oauth-client {list,revoke}`) and unused `--agent` bearer plumbing across local-operator setup/config CLI commands (`bin/main_eio.ml`, `bin/masc_cli_*`) (#56638).
+- When a host language server dies in the middle of a question, the Keeper
+  code query tool and the REST question route now say "the server's output
+  ended", or "writing to the server failed: …" when a write failed, instead
+  of "LSP process <language> disconnected: End_of_file". The IDE proxy text
+  is unchanged (#56647).
+- `GET /api/v1/dashboard/provider-usage-history` now requires `CanAdmin`. A session that is not admin sees one line saying who may read the operator's account usage in the TUI Quotas tab and the dashboard Quotas, Efficiency and Pulse views, and sends no request (#56666).
+- On a request from this computer, `/` shows the local operator's way in (`masc dashboard`) instead of telling the person to ask the server's operator about the missing GitHub login, and the dashboard's Account screen names `masc dashboard` and `.masc/auth/local-operator.key` above the key field (#56669).
+- The dashboard menu Runtime -> Lanes is renamed to Model Lanes; paths and ids are unchanged (#56681).
+
+### Added
+
+- Music Studio preserves original Guitar Pro files and lets you export MIDI parts against the score’s repeat order, tempo and time signatures. (#56499).
+- The optional Music Studio opens from Work in an operator Dashboard for tablature, MIDI editing, browser playback and workspace project storage. (#56500).
+- Open Guitar Pro and MIDI files in the terminal Studio, enter bass and drum notes over a loop and continue the arrangement from the Dashboard. (#56501).
+- Leaving the Dashboard page warns while a Music project you switched away from still holds unsaved edits (#56501).
+- Keepers can buy and wear portrait ornaments in one Candle transaction. Configure slot prices or override individual items across a 29-item, six-slot wardrobe. (#56505)
+- Browse and preview Keeper ornaments by equipment slot, ownership and affordability in the Dashboard, with price-limited Keeper request text and the Candle mascot favicon. (#56506)
+- Preview the current outfit and shop ornaments in the TUI Keeper wardrobe, including Candle prices, shortfalls and refresh after a wallet transaction. (#56507)
+- Open Cubase project files to inspect their tracks, and import DAWproject MIDI arrangements into the terminal or Dashboard Music Studio. (#56519).
+- Keeper portraits now have Classic, Gothic stained-glass and Gore crimson-wax styles. The Dashboard and TUI wardrobes can switch styles while previewing an outfit. (#56524)
+- Attach Music Studio as a workspace Lane Add-on, open its active editor from the terminal or Dashboard, and manage MIDI projects through a private operator port. (#56549).
+- The dashboard lists attached Lane Add-ons in the top bar under Runtime → Add-ons, grouped by the package `ui_category` (uncategorised packages last), and each entry opens that installation at `#/runtime/addons/<installation_id>`. The Add-ons tab resolves the address through `configuration.declarations[]` and shows an address-missing notice instead of silently opening the first instance. The Runtime → `Lanes` subtab is labelled `Model Lanes` so it is not confused with Lane Add-ons (#56660).
+- `GET /api/v1/runtime/accounts` (admin only) lists the operator's accounts with their usage windows, where each credential lives (`credential_source`: an environment variable name, a key file path, an official client home or a provider row, never the secret) and the runtimes that use it (`runtime_ids`). The TUI Quotas tab and the dashboard show the source and the runtimes (#56666).
+- `masc dashboard` signs the browser of this computer in as the local operator: it asks the server that the kernel names as the workspace's owner for a one-time link (two minutes, one use, `POST /api/v1/auth/local-login-links`), writes it into an owner-only page under `.masc/auth`, and opens that page, so neither the key nor the link appears in the arguments of a process. The link page `/auth/local` turns the link into the session cookie and moves on to `/dashboard` (#56669).
+- While the dashboard Add-ons tab is active, the top bar groups attached Lane Add-ons by their declared ui_category (server enum order, uncategorized last under "기타") and each entry links directly to its #/runtime/addons/<id> address. The add-on address now resolves installations by the declared id rather than the worker instance_id, so it survives worker restarts (#56681).
+
+### Removed
+
+- `Board_votes.list_hearths`, which nothing called; `Board_dispatch.list_hearths` remains the hearth count (#55663).
+- The Keeper composite snapshot no longer carries `measurement`, `invariants.event_priority_monotone`, or the `heartbeat_healthy`, `turn_healthy` and `context_handoff_needed` keys of `phase_diagnosis.conditions`. Nothing produced the measurement, and the three conditions left the state machine (#56628).
+- `share` is no longer a reserved top-level table name in `runtime.toml`. The `[share]` table has had no reader since #56529, and a provider may now be named `share` (#56649).
+
+### Performance
+
+- Music playback updates changed terminal rows and keeps the score image in place while the transport advances. (#56498).
+
+### Documentation
+
+- Document unified local operator login and scoped external MCP credentials (#56676).
 
 ## [0.83.27] - 2026-12-03
 

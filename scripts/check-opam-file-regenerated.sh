@@ -26,28 +26,49 @@
 # leaves the regenerated file in place (that is the fix a failing PR needs to
 # commit), so the worktree is dirty exactly when the gate is red.
 #
-# Which files: every *.opam at the repo root that git tracks. masc.opam is
-# one; masc-desktop.opam (the Linux app, apps/linux) is another, and it
-# drifts the same way. ocaml-msx.opam is generated too but gitignored, so it
-# is not a shipped file and is not checked.
+# Which files: the opam file of every package dune-project declares, except
+# the ones git ignores. masc.opam is one; masc-desktop.opam (the Linux app,
+# apps/linux) is another, and it drifts the same way. ocaml-msx.opam is
+# generated too but gitignored, so it is not a shipped file. A declared
+# package whose opam file is missing or untracked fails the check.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-opam_files=()
-while IFS= read -r file; do
-  opam_files+=("$file")
-done < <(git ls-files -- '*.opam' | grep -v /)
-
-if [[ " ${opam_files[*]-} " != *" masc.opam "* ]]; then
-  printf 'FAIL: no checked-in masc.opam at repo root\n' >&2
-  exit 1
-fi
-
 if ! grep -Fq '(generate_opam_files true)' dune-project; then
   printf 'FAIL: dune-project no longer declares (generate_opam_files true)\n' >&2
   printf '  This guard assumes the generated-file workflow.\n' >&2
+  exit 1
+fi
+
+# A package stanza names its package on a line of its own, one space in:
+# `(package` then ` (name masc)`. The project's own `(name masc)` starts the
+# line, so it does not match.
+packages="$(sed -n 's/^ (name \([^)]*\))$/\1/p' dune-project)"
+opam_files=()
+while IFS= read -r package; do
+  file="$package.opam"
+  ignored=0
+  git check-ignore -q -- "$file" || ignored=$?
+  case "$ignored" in
+    0) continue ;;
+    1) ;;
+    *)
+      printf 'FAIL: git check-ignore %s exited %s; this check needs a git checkout\n' "$file" "$ignored" >&2
+      exit 1
+      ;;
+  esac
+  if ! git ls-files --error-unmatch -- "$file" >/dev/null 2>&1 || [[ ! -f "$file" ]]; then
+    printf 'FAIL: dune-project declares package %s, and %s is not a checked-in file\n' "$package" "$file" >&2
+    printf '  Fix: run `dune build %s` and commit it.\n' "$file" >&2
+    exit 1
+  fi
+  opam_files+=("$file")
+done <<<"$packages"
+
+if [[ " ${opam_files[*]-} " != *" masc.opam "* ]]; then
+  printf 'FAIL: dune-project declares no masc package with a checked-in masc.opam\n' >&2
   exit 1
 fi
 

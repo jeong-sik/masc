@@ -835,6 +835,15 @@ let test_searxng_readiness_reads_docker_container_and_endpoint () =
   let json = R.to_json down in
   check bool "status words are the shared ones" true
     (Yojson.Safe.Util.member "status" json = `String "ready");
+  let json = R.to_json ~workspace_configuration:R.Needs_configuration down in
+  let member = Yojson.Safe.Util.member in
+  let workspace = member "workspace_configuration" json in
+  check bool "an answering local endpoint is ready for setup" true
+    (member "status" json = `String "ready");
+  check bool "an answering local endpoint still needs the workspace address" true
+    (member "status" workspace = `String "needs_configuration");
+  check bool "the readiness names the missing setting" true
+    (member "setting" workspace = `String "web_search.searxng_url");
   check bool "unavailable is spelled out" true
     (Yojson.Safe.Util.member "status" (R.to_json (check_of ~get:(fun _ -> Error "x") ())) = `String "unavailable")
 

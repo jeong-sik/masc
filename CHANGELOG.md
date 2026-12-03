@@ -2,6 +2,10 @@
 
 ## [0.83.28] - 2026-12-03
 
+### Upgrade notes
+
+- A workspace whose runtime.toml declares no `[providers.ollama]` and whose server has no OLLAMA_HOST loses the local Ollama for the Ollama probe and for SystemOne's local backend: both answer with an error that names the table. Before upgrading, add `[providers.ollama]` with `protocol = "ollama-http"` and `endpoint = "http://127.0.0.1:11434"` to keep them, or set OLLAMA_HOST for the server (#56608, #56516).
+
 ### Fixed
 
 - The Dashboard observer tells the views that read before its stream went live to read again when the stream starts fresh (the first one, or the first after a session change), as it already did after a gap, a reconnect or a reset. A clone that finished, or a Discord reply that settled, between a view's first read and the stream going live no longer stays pending until a manual refresh. Views mounted before the stream read once more when it starts. The Keepers, Tasks, Goals, Inbox, Keeper chat and Lanes views no longer also read again whenever the observer reconnects; they follow the observer's reconnect notice alone, so a stream that resumes from its cursor with nothing lost reads nothing again. The Memory tab reads World Memory and its diff again on that notice, and when the server asks for a resync inside a live stream, instead of keeping a stale read until a manual refresh. (#56623)
@@ -19,7 +23,7 @@
 ### Changed
 
 - Share slash-command and Keeper mention completion between the TUI keyboard handler and renderer in a dedicated store module. (#56561)
-- The Ollama probe and the SystemOne tool read the local Ollama address from OLLAMA_HOST, then from the `[providers.ollama]` endpoint in runtime.toml, and Ollama Cloud from the `[providers.ollama_cloud]` endpoint. They no longer fall back to a built-in `127.0.0.1:11434` or `https://ollama.com`. A workspace that declares neither and sets no OLLAMA_HOST gets an error that names the table to declare. To keep a local Ollama, add `[providers.ollama]` with `protocol = "ollama-http"` and `endpoint = "http://127.0.0.1:11434"` (#56608, #56516).
+- The Ollama probe and the SystemOne tool read the local Ollama address from OLLAMA_HOST, then from the `[providers.ollama]` endpoint in runtime.toml, and Ollama Cloud from the `[providers.ollama_cloud]` endpoint. They no longer fall back to a built-in `127.0.0.1:11434` or `https://ollama.com` (#56608, #56516).
 - An OLLAMA_HOST that is set but is not an Ollama address is an error instead of being ignored, and SystemOne's local backend follows OLLAMA_HOST like the probe (#56608, #56516).
 
 ## [0.83.27] - 2026-12-03

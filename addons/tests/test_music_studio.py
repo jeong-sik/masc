@@ -1,6 +1,8 @@
 """The Lane stdio client and the normal Studio editor open the same scratch files."""
 import base64
 import json
+import io
+import wave
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,11 +22,14 @@ class StudioLaneTest(unittest.TestCase):
         self.scratch = tempfile.TemporaryDirectory()
         self.addCleanup(self.scratch.cleanup)
         self.root = Path(self.scratch.name) / "music" / "projects"
-        self.worker = subprocess.Popen([sys.executable, str(WORKER), "--node", NODE, "--companion", str(COMPANION),
-                                        "--project-root", str(self.root)], stdin=subprocess.PIPE,
-                                       stdout=subprocess.PIPE, text=True)
+        self.worker = self.start_worker(COMPANION)
         self.addCleanup(self.shutdown)
         self.seq = 0
+
+    def start_worker(self, companion):
+        return subprocess.Popen([sys.executable, str(WORKER), "--node", NODE, "--companion", str(companion),
+                                 "--project-root", str(self.root)], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, text=True)
 
     def shutdown(self):
         self.worker.stdin.close()
@@ -103,6 +108,42 @@ class StudioLaneTest(unittest.TestCase):
         self.assertEqual(created["result"]["title"], title)
         self.assertEqual(self.observe()["rows"][0]["fields"], {"total": 1})
         self.assertEqual(self.act("list")["result"]["items"][0]["title"], title)
+
+    def test_private_audio_edit_shares_revision_and_omits_sample_data(self):
+        source = io.BytesIO()
+        with wave.open(source, "wb") as wav:
+            wav.setparams((1, 2, 48000, 0, "NONE", ""))
+            wav.writeframes(bytes(range(64)))
+        encoded = base64.b64encode(source.getvalue()).decode()
+        song = self.editor("import", name="take.wav", data=encoded)
+        before = self.act("inspect", project_id=song["id"])["result"]
+        self.assertEqual(before["audio"]["frames"], 32)
+        self.assertNotIn("peaks", before["audio"])
+        args = dict(project_id=song["id"], revision=before["revision"], start_frame=4, end_frame=20,
+                    gain_db=-2.5, fade_in_frames=2, fade_out_frames=3)
+        edit = self.act("edit_audio", **args)
+        self.assertEqual(edit["status"], "confirmed")
+        self.assertEqual(edit["result"]["audio"]["edit"], self.editor("open", id=song["id"])["audio"]["edit"])
+        self.assertEqual(self.act("edit_audio", **args)["result"]["code"], "conflict")
+        self.assertEqual(self.observe()["rows"][0]["fields"], {"total": 1})
+        self.assertNotIn(encoded, json.dumps(edit))
+        self.assertEqual(self.editor("export", id=song["id"], format="original")["data"], encoded)
+
+        # Stop the bridge after a real commit, before the Lane can receive its reply.
+        self.shutdown()
+        shim = Path(self.scratch.name) / "interrupted"
+        shim.mkdir()
+        module = json.dumps((COMPANION / "studio-command.mjs").as_uri())
+        (shim / "studio-command.mjs").write_text(
+            f"import {{ studioCommand as run }} from {module}\n"
+            "export async function studioCommand(root, request) {\n"
+            "  const result = await run(root, request)\n"
+            "  if (request.op === 'save') process.exit(1)\n"
+            "  return result\n}\n")
+        self.worker = self.start_worker(shim)
+        lost = self.act("edit_audio", **{**args, "revision": edit["result"]["revision"], "end_frame": 16})
+        self.assertEqual(lost["status"], "outcome_unknown")
+        self.assertEqual(self.editor("open", id=song["id"])["audio"]["edit"]["endFrame"], 16)
 
     def test_imported_midi_keeps_original_and_lane_excludes_media(self):
         # SMF0, one quarter-note C, followed by end of track.

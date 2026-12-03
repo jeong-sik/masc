@@ -25,4 +25,6 @@ Project titles, track details and edits use the host's private operator port. An
 
 `list` returns a page of projects, `inspect` takes a `project_id` and returns track IDs and a save revision, and `create` takes a song title. `add_note` takes the project ID, that revision, a track ID (`part_id`), start and duration in project ticks, MIDI pitch (0–127) and velocity (1–127). The response reports whether the worker confirmed the operation. If another editor has saved since inspection, read the current revision before editing. If a write response is lost, inspect the library before repeating it.
 
+For a WAV project, `inspect` returns its sample rate, channels, original frame count and current edit. Use private `edit_audio` with `project_id`, `revision`, `start_frame` (inclusive), `end_frame` (exclusive), `gain_db`, `fade_in_frames` and `fade_out_frames`. The TUI and Dashboard render these settings against the original audio.
+
 Disabling the Lane stops its worker. Songs stay in the workspace music library.

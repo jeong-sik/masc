@@ -411,16 +411,18 @@ coding_keeper_up() {
   [[ "$scenario" != ambiguous ]]
 }
 curl() {
-  local name arg has_session=false status=200
+  local name arg has_session=false has_base=false has_root=false status=200
   name="$(cat "$fixture/name")" || return 1
   [[ "${!#}" == "http://127.0.0.1:1/api/v1/keepers/$name/shutdown" ]] || return 1
   [[ "$1" == --disable && "$2" == --noproxy && "$3" == '*' ]] || return 1
   for arg in "$@"; do
-    if [[ "$arg" == "@$MCP_SESSION_HEADER_FILE" && -s "$MCP_SESSION_HEADER_FILE" ]]; then
-      has_session=true
-    fi
+    case "$arg" in
+      "@$MCP_SESSION_HEADER_FILE") [[ -s "$MCP_SESSION_HEADER_FILE" ]] && has_session=true ;;
+      "x-masc-expected-base-path: $TARGET_DIR") has_base=true ;;
+      "x-masc-expected-masc-root: $TARGET_DIR/.masc") has_root=true ;;
+    esac
   done
-  [[ "$has_session" == true ]] || return 1
+  [[ "$has_session" == true && "$has_base" == true && "$has_root" == true ]] || return 1
   printf 'shutdown\n' >> "$fixture/events"
   if [[ ! -e "$fixture/refused" ]]; then
     case "$scenario" in

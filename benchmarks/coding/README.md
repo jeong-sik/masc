@@ -108,7 +108,8 @@ reporting and resume.
 
 When the driver attempts to start a dedicated Keeper, it also takes
 responsibility for requesting shutdown. Both the normal episode path and the
-exit handler use the authenticated operator session. On early failure the
+exit handler use the authenticated operator session and bind the request to
+the invocation's workspace paths. On early failure the
 exit handler requests shutdown before removing the session headers and
 stopping the isolated server. A matching response is saved under
 `live-*/keeper-shutdown/<keeper>.json`. It records the server's acceptance of

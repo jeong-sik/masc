@@ -403,7 +403,12 @@ keeper_tool_call_names() {
 
 request_keeper_shutdown() {
   local keeper_name="$1" reply response
-  reply="$(harness_operator_curl -sS -m 20 -X POST -H "@${MCP_SESSION_HEADER_FILE}" -w $'\n%{http_code}' \
+  # An ambiguous creation still belongs to this workspace, even if the loopback
+  # port later serves another one. The server verifies both paths before dispatch.
+  [[ "${TARGET_DIR}" == /* && "${TARGET_DIR}" != *$'\n'* && "${TARGET_DIR}" != *$'\r'* ]] || return 1
+  reply="$(harness_operator_curl -sS -m 20 -X POST -H "@${MCP_SESSION_HEADER_FILE}" \
+    -H "x-masc-expected-base-path: ${TARGET_DIR}" -H "x-masc-expected-masc-root: ${TARGET_DIR}/.masc" \
+    -w $'\n%{http_code}' \
     "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/shutdown")" || return 1
   [[ "${reply##*$'\n'}" == 200 ]] || return 1
   response="${reply%$'\n'*}"

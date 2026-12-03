@@ -92,4 +92,5 @@ type parse_error = private
     Function call items become
     {!Types.ToolUse} with [ToolUse.id = call_id], so existing tool execution can
     correlate outputs via [function_call_output.call_id]. *)
+val parse_response_with_json : string -> (Yojson.Safe.t * parsed_response, parse_error) result
 val parse_response_result : string -> (parsed_response, parse_error) result

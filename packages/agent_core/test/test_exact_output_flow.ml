@@ -404,11 +404,11 @@ let fresh_port () =
   port
 ;;
 
-let openai_response content =
+let openai_response ?(input=1) ?(output=1) content =
   let encoded_content = Yojson.Safe.to_string (`String content) in
   Printf.sprintf
-    {|{"id":"resp-flow","model":"flow","choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}}|}
-    encoded_content
+    {|{"id":"resp-flow","model":"flow","choices":[{"index":0,"message":{"role":"assistant","content":%s},"finish_reason":"stop"}],"usage":{"prompt_tokens":%d,"completion_tokens":%d,"total_tokens":%d}}|}
+    encoded_content input output (input + output)
 ;;
 
 let tool_response =
@@ -5515,7 +5515,8 @@ let test_snapshot_preserves_caller_declared_order () =
 
 let test_semantic_rejection_advances_to_declared_successor () =
   let (result, validated_ids, advances), posts =
-    with_server ~response:(openai_response {|{"name":"accepted"}|})
+    with_server ~first_response:(`OK, openai_response ~input:17 ~output:4 {|{"name":"rejected"}|})
+      ~response:(openai_response {|{"name":"accepted"}|})
     @@ fun ~sw:_ ~net ~clock ~base_url ->
     with_catalog
       [ catalog_entry ~id:"semantic-a" ~base_url ~native:true ~json:true ()
@@ -5551,6 +5552,13 @@ let test_semantic_rejection_advances_to_declared_successor () =
   match result with
   | Ok success ->
     check string "accepted successor" "semantic-b" success.accepted;
+    let evidence = EO.flow_success_evidence success.transport_success in
+    check (list (pair string (option (pair int int)))) "usage for each actual generation"
+      ["semantic-a", Some (17, 4); "semantic-b", Some (1, 1)]
+      (List.map (fun (attempt : EO.flow_attempt_snapshot) ->
+         attempt.visit.identity.candidate_id,
+         Option.map (fun (u : Types.api_usage) -> u.input_tokens, u.output_tokens)
+           (EO.generation_receipt_snapshot_usage attempt.receipt)) evidence.attempts);
     check
       string
       "transport success belongs to successor"

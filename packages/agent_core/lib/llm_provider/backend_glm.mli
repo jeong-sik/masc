@@ -127,6 +127,11 @@ val parse_response_result
   -> string
   -> (api_response, Backend_openai_parse.parse_error) result
 
+val parse_response_with_json
+  :  ?content_inline_reasoning:Capabilities.content_inline_reasoning
+  -> string
+  -> (Yojson.Safe.t * api_response, Backend_openai_parse.parse_error) result
+
 (** Extract [reasoning_content] from Glm response body and prepend
     as a {!Types.Thinking} content block to the parsed response. *)
 val extract_reasoning_content : api_response -> string -> api_response

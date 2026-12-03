@@ -60,6 +60,7 @@ type snapshot =
   ; response_family : response_family
   ; response_body_sha256 : string option
   ; responses_lifecycle : Backend_openai_responses.lifecycle_observation option
+  ; usage : Types.api_usage option
   ; call_id : call_id
   ; plan_fingerprint : string
   ; request_body_sha256 : string
@@ -432,6 +433,7 @@ let snapshot receipt =
   ; response_family = receipt.response_family
   ; response_body_sha256 = Option.map Trace.raw_body_sha256 provider_trace
   ; responses_lifecycle = Option.bind provider_trace Trace.responses_lifecycle
+  ; usage = Option.bind provider_trace Trace.usage
   ; call_id = receipt.call_id
   ; plan_fingerprint = receipt.plan_fingerprint
   ; request_body_sha256 = receipt.request_body_sha256
@@ -451,6 +453,7 @@ let snapshot_http_status (snapshot : snapshot) = snapshot.http_status
 let snapshot_response_family (snapshot : snapshot) = snapshot.response_family
 let snapshot_response_body_sha256 (snapshot : snapshot) = snapshot.response_body_sha256
 let snapshot_responses_lifecycle (snapshot : snapshot) = snapshot.responses_lifecycle
+let snapshot_usage (snapshot : snapshot) = snapshot.usage
 let snapshot_call_id (snapshot : snapshot) = snapshot.call_id
 let snapshot_plan_fingerprint (snapshot : snapshot) = snapshot.plan_fingerprint
 let snapshot_request_body_sha256 (snapshot : snapshot) = snapshot.request_body_sha256

@@ -56,6 +56,7 @@ type raw_response_evidence =
   ; raw_body_sha256 : string
   ; response_header_evidence : Http_client.response_header_evidence
   ; responses_lifecycle : Backend_openai_responses.lifecycle_observation option
+  ; usage : Types.api_usage option
   }
 
 type normalized_outcome_with_evidence =
@@ -87,6 +88,7 @@ let raw_response_evidence (raw : Http_client.raw_sync_response) response_header_
   ; raw_body_sha256 = Agent_core_sha256.(to_hex (digest_string raw.body))
   ; response_header_evidence
   ; responses_lifecycle = None
+  ; usage = None
   }
 ;;
 
@@ -215,7 +217,7 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
        raw_response_evidence raw receipt.response_header_evidence
      in
      (match
-        Complete_sync.parse_sync_response_observed
+        Exact_output_attempt_usage.parse
           ~http_codec:(Exact_output_plan.response_codec plan)
           ~provider_kind:(Exact_output_plan.provider_kind plan)
           raw.body
@@ -226,8 +228,10 @@ let execute_once_with_evidence ~net ~clock ?on_phase plan =
           ~raw_response
           (response_received_receipt raw.status)
           (Provider_error provider_error)
-      | Ok (response, responses_lifecycle) ->
-        let raw_response = { raw_response with responses_lifecycle } in
+      | Ok ((response, usage), responses_lifecycle) ->
+        let raw_response =
+          { raw_response with responses_lifecycle; usage }
+        in
         (* Before normalization: the provider spent these tokens even when the
            answer is then rejected. The provider label is the kind's name, as
            [Provider_registry.provider_name_of_config] gives it elsewhere. *)

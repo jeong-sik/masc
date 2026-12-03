@@ -152,49 +152,6 @@ let availability_of_yojson json =
   | _ -> Error (Printf.sprintf "unknown payload availability %S" state)
 ;;
 
-let usage_to_yojson usage =
-  let fields =
-    [ "input_tokens", `Int usage.input_tokens
-    ; "output_tokens", `Int usage.output_tokens
-    ; "cache_creation_input_tokens", `Int usage.cache_creation_input_tokens
-    ; "cache_read_input_tokens", `Int usage.cache_read_input_tokens
-    ]
-  in
-  `Assoc
-    (match usage.cost_usd with
-     | None -> fields
-     | Some cost_usd -> fields @ [ "cost_usd", `Float cost_usd ])
-;;
-
-let usage_of_yojson json =
-  let ( let* ) = Result.bind in
-  let module Json = Run_registry_core.Json in
-  let* fields = Json.object_fields json in
-  let* () =
-    Json.exact_fields
-      ~required:[ "input_tokens"; "output_tokens"; "cache_creation_input_tokens"; "cache_read_input_tokens" ]
-      ~optional:[ "cost_usd" ]
-      fields
-  in
-  let int_field name =
-    match List.assoc_opt name fields with
-    | Some (`Int value) when value >= 0 -> Ok value
-    | Some _ | None -> Error (Printf.sprintf "field %s must be a non-negative integer" name)
-  in
-  let* input_tokens = int_field "input_tokens" in
-  let* output_tokens = int_field "output_tokens" in
-  let* cache_creation_input_tokens = int_field "cache_creation_input_tokens" in
-  let* cache_read_input_tokens = int_field "cache_read_input_tokens" in
-  let* cost_usd =
-    match List.assoc_opt "cost_usd" fields with
-    | None -> Ok None
-    | Some (`Float cost_usd) when Float.is_finite cost_usd && cost_usd >= 0. -> Ok (Some cost_usd)
-    | Some (`Int cost_usd) when cost_usd >= 0 -> Ok (Some (float_of_int cost_usd))
-    | Some _ -> Error "field cost_usd must be a non-negative finite float"
-  in
-  Ok { input_tokens; output_tokens; cache_creation_input_tokens; cache_read_input_tokens; cost_usd }
-;;
-
 type run =
   { run_id : string
   ; lane : lane
@@ -472,7 +429,7 @@ module Payload = struct
        ; ( "usage"
          , match completion.usage with
            | None -> `Null
-           | Some usage -> usage_to_yojson usage )
+           | Some usage -> Exact_lane_usage.to_yojson usage )
        ]
        @ detail
        @ (match completion.slot_observations with
@@ -536,7 +493,7 @@ module Payload = struct
       | Some `Null -> Ok None
       | None -> Error "missing field usage"
       | Some json ->
-        (match usage_of_yojson json with
+        (match Exact_lane_usage.of_yojson json with
          | Ok usage -> Ok (Some usage)
          | Error detail -> Error (Printf.sprintf "field usage: %s" detail))
     in
@@ -1444,7 +1401,7 @@ let run_summary_fields run =
       ; ( "usage"
         , match usage with
           | None -> `Null
-          | Some usage -> usage_to_yojson usage )
+          | Some usage -> Exact_lane_usage.to_yojson usage )
       ]
       @ detail
     | Completion_persistence_failed
@@ -1465,7 +1422,7 @@ let run_summary_fields run =
       ; ( "usage"
         , match usage with
           | None -> `Null
-          | Some usage -> usage_to_yojson usage )
+          | Some usage -> Exact_lane_usage.to_yojson usage )
       ; "persistence_error", `String failure.detail
       ; ( "persistence_state"
         , `String

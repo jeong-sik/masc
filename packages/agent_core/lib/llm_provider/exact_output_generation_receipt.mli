@@ -59,6 +59,7 @@ val snapshot_http_status : snapshot -> int option
 val snapshot_response_family : snapshot -> response_family
 val snapshot_response_body_sha256 : snapshot -> string option
 val snapshot_responses_lifecycle : snapshot -> Backend_openai_responses.lifecycle_observation option
+val snapshot_usage : snapshot -> Types.api_usage option
 val snapshot_call_id : snapshot -> call_id
 val snapshot_plan_fingerprint : snapshot -> string
 val snapshot_request_body_sha256 : snapshot -> string

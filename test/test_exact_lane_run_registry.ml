@@ -1813,6 +1813,45 @@ let cli_observation slot_id =
     ~generation_dispatched:true ~outcome:Accepted
 ;;
 
+let test_attempt_usage_survives_registry_replay () =
+  let module O = Masc.Exact_lane_slot_observation in
+  let path = fresh_log_path "exact-attempt-usage-" in
+  Fun.protect ~finally:(fun () -> remove_if_exists path) @@ fun () ->
+  let report input output = `Assoc [
+    "input_tokens", `Int input; "output_tokens", `Int output;
+    "cache_creation_input_tokens", `Int 0; "cache_read_input_tokens", `Int 0] in
+  let visit id outcome usage =
+    let fields = Yojson.Safe.Util.to_assoc (O.to_yojson (cli_observation id)) in
+    let replace = [
+      "binding", `List [`String "Http"; `Assoc ["provider_id", `Null; "model_id", `String "m";
+                    "provider_kind", `String "openai_compat"; "endpoint", `String "https://example.org"]];
+      "call_id", `String id; "phase", `List [`String "Terminal"]; "outcome", `List [`String outcome]] in
+    let fields = List.map (fun (k,v) -> k, Option.value ~default:v (List.assoc_opt k replace)) fields in
+    let json = `Assoc (fields @ Option.to_list (Option.map (fun u -> "usage", u) usage)) in
+    match O.of_yojson json with Ok v -> v | Error msg -> fail msg in
+  let observations = [
+    visit "first" "Semantic_rejected" (Some (report 17 4));
+    visit "bad-meter" "Semantic_rejected" (Some (report 5 (-1)));
+    visit "old" "Semantic_rejected" None;
+    visit "answer" "Accepted" (Some (report 0 0))] in
+  let registry = R.create ~path () in
+  R.register_running registry ~run_id:"walk" ~lane:R.Librarian ~actor:"keeper"
+    ~started_at:1. ~input:(R.Exact_input `Null);
+  (match R.mark_completed registry ~run_id:"walk" ~outcome:R.Succeeded ~elapsed_s:1.
+      ~selected_slot:(Some "answer") ~slot_observations:observations ~output:`Null () with
+   | Ok () -> () | Error e -> fail (R.completion_error_to_string e));
+  let verify registry =
+    match (Option.get (R.get registry ~run_id:"walk")).slot_observations with
+    | Some (Ok visits) ->
+      check (list (pair string (option (pair int int)))) "visit usage"
+        ["first", Some (17,4); "bad-meter", None; "old", None; "answer", Some (0,0)]
+        (List.map (fun (v : O.t) -> v.slot_id,
+          Option.map (fun (u : R.usage) -> u.input_tokens,u.output_tokens) v.usage) visits)
+    | None | Some (Error _) -> fail "expected retained visits" in
+  verify registry;
+  verify (R.replay path)
+;;
+
 let complete_with_observation registry ~run_id ~started_at observation =
   R.register_running registry ~run_id ~lane:R.Librarian ~actor:"keeper" ~started_at
     ~input:(R.Exact_input `Null);
@@ -2130,6 +2169,7 @@ let () =
             test_replay_selects_latest_payloads_across_blank_rows
         ; test_case "missing receipt is explicit null" `Quick
             test_completion_without_slot_receipt_writes_explicit_null
+        ; test_case "attempt usage survives registry replay" `Quick test_attempt_usage_survives_registry_replay
         ; test_case "usage is recorded and survives replay" `Quick
             test_usage_is_recorded_and_survives_replay
         ; test_case "completion without usage replays as None" `Quick

@@ -894,7 +894,7 @@ let test_no_measure_one_post_and_wire_authority () =
    run. *)
 let test_success_carries_the_usage_the_wire_reported () =
   let api_usage = testable Types.pp_api_usage ( = ) in
-  let run ~id ~kind ~path ~json_mode ~response expected =
+  let run ?visit_usage ~id ~kind ~path ~json_mode ~response expected =
     let result, completion_posts, _, _ =
       with_server ~response
       @@ fun ~sw:_ ~net ~clock ~base_url ->
@@ -918,7 +918,9 @@ let test_success_carries_the_usage_the_wire_reported () =
         (id ^ " output")
         true
         (success.output = `Assoc [ "name", `String "accepted" ]);
-      check (option api_usage) (id ^ " usage") expected success.usage
+      check (option api_usage) (id ^ " answering usage") expected success.usage;
+      check (option api_usage) (id ^ " visit usage") (Option.value visit_usage ~default:expected)
+        (EO.generation_receipt_snapshot_usage (EO.receipt_snapshot success.receipt))
     | Error _ -> fail (id ^ " exact execution failed")
   in
   let usage ~input ~output ~cache_creation ~cache_read : Types.api_usage =
@@ -945,6 +947,15 @@ let test_success_carries_the_usage_the_wire_reported () =
   let openai_expected =
     Some (usage ~input:120 ~output:7 ~cache_creation:0 ~cache_read:100)
   in
+  run ~id:"openai-cost-only" ~kind:Provider_config.OpenAI_compat ~path:"/v1/chat/completions"
+    ~json_mode:true ~response:(openai_body {|,"usage":{"cost":0.03}|}) ~visit_usage:None
+    (Some { Types.zero_api_usage with cost_usd = Some 0.03 });
+  run ~id:"openai-input-only" ~kind:Provider_config.OpenAI_compat ~path:"/v1/chat/completions"
+    ~json_mode:true ~response:(openai_body {|,"usage":{"prompt_tokens":5}|}) ~visit_usage:None
+    (Some { Types.zero_api_usage with input_tokens = 5 });
+  run ~id:"ollama-explicit-zero" ~kind:Provider_config.Ollama ~path:"/api/chat" ~json_mode:true
+    ~response:{|{"model":"surface","message":{"content":"{\"name\":\"accepted\"}"},"done":true,"done_reason":"stop","prompt_eval_count":0,"eval_count":0}|}
+    ~visit_usage:(Some Types.zero_api_usage) None;
   run
     ~id:"openai-usage-json-mode"
     ~kind:Provider_config.OpenAI_compat
@@ -997,7 +1008,7 @@ let test_success_carries_the_usage_the_wire_reported () =
 (* An execution reports the tokens the provider spent to the process-wide
    metrics sink, also when normalization then rejects the answer. *)
 let test_execution_reports_token_usage_to_the_metrics_sink () =
-  let run ~id ~content ~usage_field ~accepted expected_reports =
+  let run ~id ~content ~usage_field ~accepted ~expected_usage expected_reports =
     let reports = ref [] in
     let previous = Metrics.get_global () in
     Metrics.set_global
@@ -1035,6 +1046,12 @@ let test_execution_reports_token_usage_to_the_metrics_sink () =
     in
     check int (id ^ " completion posts") 1 completion_posts;
     check bool (id ^ " accepted") accepted (Result.is_ok result);
+    let receipt = match result with
+      | Ok (success : EO.success) -> success.receipt
+      | Error (error : EO.execution_error) -> error.receipt in
+    let usage = EO.generation_receipt_snapshot_usage (EO.receipt_snapshot receipt) in
+    check (option (pair int int)) (id ^ " original receipt usage") expected_usage
+      (Option.map (fun (u : Types.api_usage) -> u.input_tokens, u.output_tokens) usage);
     check (list string) (id ^ " reported usage") expected_reports (List.rev !reports)
   in
   let reported id =
@@ -1050,14 +1067,16 @@ let test_execution_reports_token_usage_to_the_metrics_sink () =
     ~content:answer
     ~usage_field
     ~accepted:true
+    ~expected_usage:(Some (20, 9))
     [ reported "meter-accepted" ];
   run
     ~id:"meter-rejected"
     ~content:"[]"
     ~usage_field
     ~accepted:false
+    ~expected_usage:(Some (20, 9))
     [ reported "meter-rejected" ];
-  run ~id:"meter-no-usage" ~content:answer ~usage_field:"" ~accepted:true []
+  run ~id:"meter-no-usage" ~content:answer ~usage_field:"" ~accepted:true ~expected_usage:None []
 ;;
 
 let test_provider_trace_fingerprint_anchors_normalized_headers_and_body () =

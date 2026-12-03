@@ -319,10 +319,10 @@ let glm_parse_error message =
     }
 ;;
 
-let parse_response_result
+let parse_response_with_json
       ?(content_inline_reasoning = Capabilities.No_content_inline_reasoning)
       body
-  : (api_response, Backend_openai_parse.parse_error) result
+  : (Yojson.Safe.t * api_response, Backend_openai_parse.parse_error) result
   =
   (* Parse the body once; a malformed body raises glm_parse_error (matching
      the prior path where check_glm_error swallowed the parse error as None
@@ -352,11 +352,15 @@ let parse_response_result
            ~content_inline_reasoning
            json
        with
-       | Ok resp -> Ok (extract_reasoning_content_json resp json)
+       | Ok resp -> Ok (json, extract_reasoning_content_json resp json)
        | Error _ as typed -> typed
      with
      | Yojson.Safe.Util.Type_error (msg, _) -> raise (glm_parse_error msg)
      | Yojson.Safe.Util.Undefined (msg, _) -> raise (glm_parse_error msg))
+;;
+
+let parse_response_result ?content_inline_reasoning body =
+  parse_response_with_json ?content_inline_reasoning body |> Result.map snd
 ;;
 
 (* ── Streaming ───────────────────────────────────── *)

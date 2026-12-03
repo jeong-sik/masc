@@ -56,6 +56,8 @@ type raw_response_evidence =
   ; raw_body_sha256 : string
   ; response_header_evidence : Http_client.response_header_evidence
   ; responses_lifecycle : Backend_openai_responses.lifecycle_observation option
+  ; usage : Types.api_usage option
+    (** Report from this body’s response parser, before output normalization. *)
   }
 
 type normalized_outcome_with_evidence =

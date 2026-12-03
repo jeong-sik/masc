@@ -40,6 +40,7 @@
   exact_output_catalog_binding
   exact_output_resolver
   exact_output_execution
+  exact_output_attempt_usage
   exact_output_gemini_schema
   exact_output_flow
   exact_output_flow_admission

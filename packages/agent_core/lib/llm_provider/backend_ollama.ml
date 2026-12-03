@@ -462,7 +462,7 @@ let parse_finished_response ~content_inline_reasoning json =
     }
 ;;
 
-let parse_ollama_response_result
+let parse_ollama_response_with_json
       ?(content_inline_reasoning = Capabilities.No_content_inline_reasoning) body =
   let open Yojson.Safe.Util in
   let malformed detail = Malformed_response detail in
@@ -486,11 +486,17 @@ let parse_ollama_response_result
          (match phase with
           | Ollama_wire.Generating -> Error Unfinished_response
           | Finished ->
-            parse_finished_response ~content_inline_reasoning json |> Result.map_error malformed))
+            parse_finished_response ~content_inline_reasoning json
+            |> Result.map (fun response -> json, response)
+            |> Result.map_error malformed))
     | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null ->
       Error (malformed "malformed_ollama_response:not_object")
   with
   | Type_error (detail, _) | Undefined (detail, _) -> Error (malformed detail)
+;;
+
+let parse_ollama_response_result ?content_inline_reasoning body =
+  parse_ollama_response_with_json ?content_inline_reasoning body |> Result.map snd
 ;;
 
 let parse_ollama_response ?content_inline_reasoning body =

@@ -86,7 +86,7 @@ let provider_parse_failure ?parser message =
     [content_inline_reasoning] is the caller-resolved catalog contract for
     reasoning embedded in the content channel; it reaches the
     OpenAI-compatible and GLM chat codecs, whose sync parser can split it. *)
-let parse_sync_response_observed
+let parse_sync_response_projected ~project
       ?(content_inline_reasoning = Capabilities.No_content_inline_reasoning)
       ~http_codec
       ~provider_kind
@@ -101,11 +101,11 @@ let parse_sync_response_observed
     | Provider_http_codec.Anthropic_messages ->
       let json = Json_util.from_string_bounded_exn body in
       Backend_anthropic.observe_input_transformations json;
-      without_observation (Ok (Backend_anthropic.parse_response json))
+      without_observation (Ok (project json (Backend_anthropic.parse_response json)))
     | Provider_http_codec.Ollama_chat ->
       without_observation
-        (match Backend_ollama.parse_ollama_response_result ~content_inline_reasoning body with
-         | Ok response -> Ok response
+        (match Backend_ollama.parse_ollama_response_with_json ~content_inline_reasoning body with
+         | Ok (json, response) -> Ok (project json response)
          | Error (Backend_ollama.Provider_error { detail; error_type }) ->
            Error
              (Http_client.ProviderFailure
@@ -113,20 +113,23 @@ let parse_sync_response_observed
          | Error ((Unfinished_response | Malformed_response _) as error) ->
            provider_parse_failure ~parser:"ollama" (Backend_ollama.response_error_message error))
     | Provider_http_codec.Openai_responses ->
-      (match Backend_openai_responses.parse_response_result body with
-       | Ok { response; lifecycle } -> Ok (response, Some lifecycle)
+      (match Backend_openai_responses.parse_response_with_json body with
+       | Ok (json, { response; lifecycle }) -> Ok (project json response, Some lifecycle)
        | Error { detail = message; lifecycle } ->
          Error
            ( Http_client.HttpError
                { code = 400; body = Http_client.Received message; retry_after_header = None }
            , Some lifecycle ))
     | Provider_http_codec.Openai_chat ->
-      without_observation (match
-         Backend_openai_parse.parse_openai_response_result
-           ~content_inline_reasoning
-           body
-       with
-       | Ok response -> Ok response
+      let parsed =
+        match Json_util.from_string_bounded body with
+        | Error detail -> Error (Backend_openai_parse.Unreadable_response detail)
+        | Ok json ->
+          Backend_openai_parse.parse_openai_response_result_json ~content_inline_reasoning json
+          |> Result.map (project json)
+      in
+      without_observation (match parsed with
+       | Ok value -> Ok value
        (* The same reading as the streaming path
           ([Complete_stream_error.http_error_of_stream_error]): a 429 or 5xx
           the error object declared inside the 200 is the refusal that status
@@ -175,11 +178,11 @@ let parse_sync_response_observed
        | Error (Backend_openai_parse.Empty_completion empty) ->
          Error (Http_client.empty_completion_error ~stop_reason:empty.stop_reason))
     | Provider_http_codec.Gemini_generate_content ->
-      without_observation
-        (Ok (Backend_gemini.parse_response (Json_util.from_string_bounded_exn body)))
+      let json = Json_util.from_string_bounded_exn body in
+      without_observation (Ok (project json (Backend_gemini.parse_response json)))
     | Provider_http_codec.Glm_chat ->
-      without_observation (match Backend_glm.parse_response_result ~content_inline_reasoning body with
-       | Ok response -> Ok response
+      without_observation (match Backend_glm.parse_response_with_json ~content_inline_reasoning body with
+       | Ok (json, response) -> Ok (project json response)
        | Error (Backend_openai_parse.Empty_completion empty) ->
          Error (Http_client.empty_completion_error ~stop_reason:empty.stop_reason)
        (* glm reports its own errors through [check_glm_error_json] (raised as
@@ -254,6 +257,11 @@ let parse_sync_response_observed
          ; body = Http_client.Received ("Unexpected parsing exception: " ^ message)
          ; retry_after_header = None
          }))
+;;
+
+let parse_sync_response_observed ?content_inline_reasoning ~http_codec ~provider_kind body =
+  parse_sync_response_projected ~project:(fun _ response -> response)
+    ?content_inline_reasoning ~http_codec ~provider_kind body
 ;;
 
 let parse_sync_response ?content_inline_reasoning ~http_codec ~provider_kind body =

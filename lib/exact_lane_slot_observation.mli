@@ -22,7 +22,7 @@ type t = private
   { slot_id:string; lane_key:string option; binding:binding; call_id:string option; flow_id:string option;
     visit_ordinal:int option; plan_fingerprint:string option; request_body_sha256:string option;
     catalog_generation:string option; catalog_evidence:string option; target_identity:string option;
-    phase:phase; generation_dispatched:bool;
+    phase:phase; generation_dispatched:bool; usage:Agent_core.Types.api_usage option;
     started_at:float option; finished_at:float option; outcome:outcome }
 
 val to_yojson : t -> Yojson.Safe.t
@@ -34,7 +34,9 @@ val with_owner : Runtime_schema.exact_lane_owner -> t -> t
 
 val of_evidence : Agent_core.Exact_output.flow_evidence -> t list
 (** Retain reached visits and typed predecessor failures after cancellation.
-    A return/acceptance is never inferred from a phase or run outcome. *)
+    Each HTTP visit carries the provider-reported usage for its own generation
+    when available. Visits without a decoded report, including historical
+    records and standalone CLI invocations, have [usage = None]. *)
 val of_result :
   (('a,'b) Agent_core.Exact_output.validated_flow_success,
    ('c,'b) Agent_core.Exact_output.validated_flow_error) result -> t list

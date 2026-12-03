@@ -392,10 +392,27 @@ let with_client f =
       Eio_context.set_clock (Eio.Stdenv.clock env);
       Masc_http_client.with_scoped_pool ~sw ~env (fun () -> f ~clock:(Eio.Stdenv.clock env))))
 
-let sample ~clock server ~request ~emit =
+module Sample = Masc.Runtime_token_sample
+module Receipt = Masc.Runtime_sample_receipt
+
+type sample_result = Executed of bool | Previously_submitted of Receipt.t
+type sample_stream = Awaiting_manifest | Receiving_rows | Ended of bool
+
+let parse_receipt id body =
+  try Receipt.of_json ~expected:id (Yojson.Safe.from_string body)
+  with Yojson.Json_error _ -> Error "The workspace returned an unreadable sample receipt."
+
+let sample_receipt ~clock server id =
   let open Result.Syntax in
-  (* Refresh the cached cookie on a read before sending the paid request.
-     A lost or refused sample POST is never submitted again. *)
+  let* status, body = get_with_session_refresh ~clock ~url:(server.origin ^ Sample.receipt_url id) server in
+  match status with
+  | 200 -> parse_receipt id body
+  | 404 -> Error "The workspace has no recorded sample for this request ID."
+  | _ -> Error (Printf.sprintf "The workspace could not read the sample receipt (HTTP %d)." status)
+
+let sample ~clock server ~request_id ~request ~emit =
+  let open Result.Syntax in
+  (* Refresh the cached cookie on a read before sending the paid request. *)
   let* status, _ =
     get_with_session_refresh ~clock ~url:(server.origin ^ "/auth/session") server
   in
@@ -404,31 +421,49 @@ let sample ~clock server ~request ~emit =
     else Error (Printf.sprintf "The workspace server did not confirm the local operator session (HTTP %d)." status)
   in
   let decoder = Sse_wire.create_decoder () in
-  let terminal = ref None in
+  let stream = ref Awaiting_manifest in
+  let run_id = `String (Receipt.id_to_string request_id) in
   let exception Invalid_sample_stream in
   let receive chunk =
     List.iter (fun (name, (frame : Sse_wire.frame)) ->
-      match !terminal, name, Yojson.Safe.from_string frame.data with
-      | None, Some "sample", (`Assoc _ as row) -> emit row
-      | None, Some "finished", `Bool success -> terminal := Some success
+      match name, Yojson.Safe.from_string frame.data with
+      | Some "sample", (`Assoc fields as row) when List.assoc_opt "run_id" fields = Some run_id ->
+        (match !stream, List.assoc_opt "kind" fields, List.assoc_opt "status" fields with
+         | Awaiting_manifest, Some (`String "manifest"), None -> stream := Receiving_rows
+         | Receiving_rows, None, Some (`String _) -> ()
+         | (Awaiting_manifest | Receiving_rows | Ended _), _, _ -> raise Invalid_sample_stream);
+        emit row
+      | Some "finished", `Bool success ->
+        (match !stream with
+         | Receiving_rows -> stream := Ended success
+         | Awaiting_manifest | Ended _ -> raise Invalid_sample_stream)
       | _ -> raise Invalid_sample_stream)
       (Sse_wire.feed_named decoder chunk)
   in
-  checked server ~refused:(fun reason -> Error reason) (fun () ->
+  checked server ~refused:Result.error (fun () ->
     try
       match Masc_http_client.request_stream ~clock ~idle_timeout_sec:Float.infinity
         ~retention:Masc_http_client.Pool.Discard_body ~method_:`POST
-        ~url:(server.origin ^ Masc.Runtime_token_sample.path)
+        ~url:(server.origin ^ Sample.path)
         ~headers:(("accept", "text/event-stream") :: server.headers)
-        ~body:(Yojson.Safe.to_string (Masc.Runtime_token_sample.to_json request))
+        ~body:(Yojson.Safe.to_string (Sample.to_json ~request_id request))
         ~on_chunk:receive () with
       | Ok (Streamed _) ->
-        (match !terminal with
-         | Some success -> Ok success
-         | None -> Error "The workspace server did not return the sample's final result.")
+        (match !stream with
+         | Ended success -> Ok (Executed success)
+         | Awaiting_manifest | Receiving_rows -> Error "The workspace server did not return the sample's final result.")
+      | Ok (Buffered { status = 303; body; _ }) ->
+        let* receipt = parse_receipt request_id body in
+        if Receipt.matches_input receipt (Sample.input_digest request) then Ok (Previously_submitted receipt)
+        else Error "The workspace returned a receipt for different sample input."
       | Ok (Buffered response) ->
-        Error (Printf.sprintf "The workspace server did not accept the sample stream (HTTP %d)." response.status)
+        let reason =
+          try match Yojson.Safe.from_string response.body with
+            | `Assoc fields -> (match List.assoc_opt "error" fields with Some (`String detail) -> " " ^ detail | _ -> "")
+            | _ -> ""
+          with Yojson.Json_error _ -> "" in
+        Error (Printf.sprintf "The workspace did not accept the sample (HTTP %d).%s" response.status reason)
       | Error failure ->
-        Error ("No terminal sample receipt arrived. Dispatch is unconfirmed: " ^ Masc_http_client.failure_to_string failure)
+        Error ("No final sample response arrived. " ^ Masc_http_client.failure_to_string failure)
     with Invalid_sample_stream | Yojson.Json_error _ ->
       Error "The workspace server returned an invalid sample stream.")

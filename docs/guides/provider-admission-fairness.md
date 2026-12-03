@@ -141,6 +141,25 @@ separate queue delay from the upstream request. A lower queue count can include
 expired requests; it does not establish successful throughput. One successful
 stream is also distinct from a complete final answer or sustained fleet health.
 
+## Recover a hosted token sample
+
+`masc runtime-token-sample` prints a status command to stderr before it
+submits to the workspace server. After a lost connection, run that command
+to read the receipt without making another provider call. For automation,
+generate a UUIDv7 before submission and pass it with `--request-id`.
+
+The receipt identifies the input by its SHA-256 digest. `unsettled` means
+the workspace recorded admission and has no final verdict. This can persist
+after a disconnect or server crash. `succeeded` and `failed` are the
+sampler's final verdict for the requested runtimes. The original stream
+carries the model output and usage.
+
+Resubmitting the same input and ID to the same workspace prints its receipt
+and exits 3. Changing the scenario bytes, ordered runtime IDs, or runtime
+configuration path or revision under that ID returns a conflict. A submission
+with `--request-id` requires the workspace server. A fresh ID starts a new
+sample and can incur another provider charge.
+
 ## Several accounts of one catalog provider
 
 Give each account its own `[providers.<id>]` table and credential, and name

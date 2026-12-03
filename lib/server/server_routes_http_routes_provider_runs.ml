@@ -54,53 +54,105 @@ let compute_keeper_costs_json ~config ~window =
   Dashboard_http_keeper.keeper_cost_aggregates_json ~config
     ~keepers ~window_minutes:window ~now_ts:(Unix.gettimeofday ())
 
-(* Sampling executes on the owner's active runtime table. A client receives
-   model output and usage through its private authenticated response only. *)
-let token_sample ~sw req reqd =
-  let error status detail =
-    Http.Response.json_value ~status ~request:req (`Assoc ["error", `String detail]) reqd in
+module Sample = Runtime_token_sample
+module Receipt = Runtime_sample_receipt
+
+let sample_json ?(headers = []) req reqd status value =
+  Http.Response.json_value ~status ~compress:false
+    ~extra_headers:(("cache-control", "no-store") :: headers) ~request:req value reqd
+
+let sample_error req reqd status detail =
+  sample_json req reqd status (`Assoc ["error", `String detail])
+
+let with_sample_operator req reqd handle =
   let authorized = match Server_auth_context.current () with
     | Some { Server_auth_context.caller; state } -> Server_auth_context.is_local_operator_session ~state caller
     | None -> false in
-  if not authorized then error `Forbidden "Sampling requires the workspace's local operator session."
-  else match Runtime_account_access.host_access_for Operator_call, Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
-  | Error Runtime_account_access.Host_not_shared, _, _ ->
-    error `Forbidden "The local operator cannot use the configured host accounts."
-  | Error Host_unpublished, _, _ | Ok _, None, _ | Ok _, Some _, None ->
-    error `Service_unavailable "The workspace runtime is not ready."
-  | Ok _, Some net, Some clock ->
-    Http.Request.read_body_async reqd (fun body ->
-      let parsed = try Runtime_token_sample.of_json (Yojson.Safe.from_string body)
-        with Yojson.Json_error message -> Error message in
-      match parsed with
-      | Error detail -> error `Bad_request detail
-      | Ok input ->
-        match Runtime_token_sample.check_published_source input with
-        | Error detail -> error `Conflict detail
-        | Ok dispatch ->
-        let headers = Httpun.Headers.of_list
-          (Http.Response.scoped_headers () @ Server_sse_headers.stream Private_no_store) in
-        let response = Server_sse_response.respond ~sw ~clock ~flush_headers_immediately:true
-            ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
-            reqd (Httpun.Response.create ~headers `OK) in
-        Server_sse_response.serve ~sw response (fun () ->
-          let exception Disconnected in
-          let send name payload =
-            match Server_sse_response.send response
-              (Sse_wire.format_event_yojson ~event_type:name payload) with
-            | Server_sse_response.Written -> ()
-            | Closed | Stalled -> raise Disconnected in
-          try
-            Eio.Switch.run (fun sample_sw ->
-              let success = Runtime_token_sample.run ~sw:sample_sw ~net
-                ~emit:(send "sample") dispatch in
-              send "finished" (`Bool success))
-          with Disconnected -> ()))
+  if not authorized then sample_error req reqd `Forbidden "Sampling requires the workspace's local operator session."
+  else match Runtime_account_access.host_access_for Operator_call with
+    | Error Runtime_account_access.Host_not_shared ->
+      sample_error req reqd `Forbidden "The local operator cannot use the configured host accounts."
+    | Error Host_unpublished -> sample_error req reqd `Service_unavailable "The workspace runtime is not ready."
+    | Ok _ -> handle ()
+
+let receipt_error req reqd = function
+  | Receipt.Different_input -> sample_error req reqd `Conflict "This request ID already belongs to different sample input."
+  | Receipt.Storage_unavailable -> sample_error req reqd `Service_unavailable "The workspace sample receipt is unavailable."
+
+let sample_receipt state req reqd =
+  with_sample_operator req reqd (fun () ->
+    match Uri.query (Uri.of_string req.Httpun.Request.target) with
+    | ["request_id", [raw]] ->
+      (match Receipt.id_of_string raw with
+       | Error detail -> sample_error req reqd `Bad_request detail
+       | Ok id ->
+         let root = Workspace.masc_dir (Mcp_server.workspace_config state) in
+         match Receipt.find ~root id with
+         | Ok (Some receipt) -> sample_json req reqd `OK (Receipt.to_json receipt)
+         | Ok None -> sample_error req reqd `Not_found "No sample receipt exists for this request ID."
+         | Error error -> receipt_error req reqd error)
+    | _ -> sample_error req reqd `Bad_request "Supply one request_id query parameter.")
+
+let stream_sample ~sw ~net ~clock reqd ticket dispatch =
+  let headers = Httpun.Headers.of_list
+    (Http.Response.scoped_headers () @ Server_sse_headers.stream Private_no_store) in
+  let response = Server_sse_response.respond ~sw ~clock ~flush_headers_immediately:true
+      ~stalled_after_s:Server_mcp_transport_http_headers.sse_stalled_after_s
+      reqd (Httpun.Response.create ~headers `OK) in
+  Server_sse_response.serve ~sw response (fun () ->
+    let exception Disconnected in
+    let send name payload =
+      match Server_sse_response.send response (Sse_wire.format_event_yojson ~event_type:name payload) with
+      | Server_sse_response.Written -> ()
+      | Closed | Stalled -> raise Disconnected in
+    try
+      let success = Eio.Switch.run (fun sample_sw ->
+        Sample.run ~sw:sample_sw ~net ~emit:(send "sample") dispatch) in
+      match Eio.Cancel.protect (fun () -> Receipt.finish ticket ~success) with
+      | Ok () -> send "finished" (`Bool success)
+      | Error _ -> Log.Server.error "Could not persist the hosted sample verdict"
+    with Disconnected -> ())
+
+let submit_sample ~sw ~net ~clock ~root req reqd id input =
+  let digest = Sample.input_digest input in
+  let existing receipt =
+    if Receipt.matches_input receipt digest then
+      sample_json ~headers:["location", Sample.receipt_url id] req reqd `See_other (Receipt.to_json receipt)
+    else receipt_error req reqd Receipt.Different_input in
+  match Sample.check_published_source ~request_id:id input with
+  | Ok dispatch ->
+    (match Receipt.admit ~root id ~input:digest with
+     | Error error -> receipt_error req reqd error
+     | Ok (Receipt.Existing receipt) -> existing receipt
+     | Ok (Receipt.Fresh ticket) -> stream_sample ~sw ~net ~clock reqd ticket dispatch)
+  | Error detail ->
+    (* A stale configuration cannot start a sample. It may identify an
+       already admitted one whose configuration has since changed. *)
+    match Receipt.find ~root id with
+    | Error error -> receipt_error req reqd error
+    | Ok (Some receipt) -> existing receipt
+    | Ok None -> sample_error req reqd `Conflict detail
+
+let token_sample ~sw state req reqd =
+  with_sample_operator req reqd (fun () ->
+    match Eio_context.get_net_opt (), Eio_context.get_clock_opt () with
+    | Some net, Some clock ->
+      Http.Request.read_body_async reqd (fun body ->
+        let parsed = try Sample.of_json (Yojson.Safe.from_string body)
+          with Yojson.Json_error detail -> Error detail in
+        match parsed with
+        | Error detail -> sample_error req reqd `Bad_request detail
+        | Ok (id, input) ->
+          let root = Workspace.masc_dir (Mcp_server.workspace_config state) in
+          submit_sample ~sw ~net ~clock ~root req reqd id input)
+    | _ -> sample_error req reqd `Service_unavailable "The workspace runtime is not ready.")
 
 let add_routes ~sw router =
   router
   |> Server_route.post (Server_route.Token_permission Masc_domain.CanAdmin)
-       Runtime_token_sample.path (fun _state _actor req reqd -> token_sample ~sw req reqd)
+       Sample.path (fun state _actor req reqd -> token_sample ~sw state req reqd)
+  |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin)
+       Sample.receipt_path (fun state _actor req reqd -> sample_receipt state req reqd)
   |> Server_route.get Server_route.Public_read "/api/v1/providers" (fun _state req reqd ->
          let json = Server_dashboard_http_runtime_info.runtime_inventory_json () in
          Http.Response.json_value ~compress:true ~request:req json reqd

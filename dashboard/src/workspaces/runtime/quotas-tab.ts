@@ -79,7 +79,6 @@ import {
   OPERATOR_ACCOUNTS_ADMIN_ONLY,
   readProviderUsageHistory,
   readRuntimeAccounts,
-  refusedAsNotAdmin,
   RUNTIME_ACCOUNTS_TOPICS,
 } from './operator-accounts-read'
 import {
@@ -387,9 +386,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
   const resolvedObs = resourceCache.observe<RuntimeResolvedPayload>('runtime:resolved').value
   const accountsObs = readRuntimeAccounts()
-  // A 403 means the session lost Admin after it was read: the tab says who may
-  // read the accounts instead of reporting a broken read.
-  const accountsAdminOnly = !canReadOperatorAccounts(session) || refusedAsNotAdmin(accountsObs)
+  // Only a session that is not Admin sees who may read the accounts. A 403 to
+  // an Admin session is a failed read; the role re-check it starts moves a
+  // session that lost Admin to a new epoch, which lands here.
+  const accountsAdminOnly = !canReadOperatorAccounts(session)
   const historyObs = readProviderUsageHistory(providerDays)
   const runtimeMetricsObs = resourceCache.observe<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
   const personalAccountsObs = resourceCache.observe<MultiAccountProviderAccountsResponse>(PROVIDER_ACCOUNTS_KEY).value
@@ -459,7 +459,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
         loadRuntimeResolved,
         {
           ttlMs: 15_000,
-          topics: ['runtime', 'runtime_resolved', 'provider_usage', 'provider_standing', 'quota', 'config'],
+          // A usage report moves the accounts, not the runtime document.
+          topics: ['runtime', 'runtime_resolved', 'provider_standing', 'quota', 'config'],
           reason,
         },
       ),
@@ -656,7 +657,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     [personalAccountsObs],
   )
 
-  const historyAdminOnly = !canReadOperatorAccounts(session) || refusedAsNotAdmin(historyObs)
+  const historyAdminOnly = !canReadOperatorAccounts(session)
   const historyState = useMemo(():
     | { kind: 'admin_only' }
     | { kind: 'loading' }
@@ -1676,6 +1677,9 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
   const totalScopes = accountsData?.provider_usage_windows.length ?? 0
   const rowsView = accountRowsView(accountsObs, resolvedObs, accountsAdminOnly)
+  // The accounts read keeps its last answer through a passing error; the
+  // section says that answer is old and why.
+  const accountsRefreshError = accountsObs.kind === 'value' ? accountsObs.refreshError : undefined
   const pausedSummary = pausedGrouped.summary
   const pausedGroups = pausedGrouped.groups
   const presentCauses = KNOWN_CAUSE_FILTERS.filter((c) => (pausedSummary.causeCounts[c] ?? 0) > 0)
@@ -2138,6 +2142,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
         `}
         ${rowsView.kind === 'failed' && html`
           <div class="ap-error" role="alert">${rowsView.message}</div>
+        `}
+        ${accountsRefreshError !== undefined && html`
+          <div class="wka-card dtable-absent" data-testid="quota-accounts-refresh-failed" role="status">
+            마지막 조회 · 갱신 실패: ${accountsRefreshError.message}
+          </div>
         `}
         ${rowsView.kind === 'unread' && html`
           <div class="wka-card dtable-absent">${rowsView.text}</div>

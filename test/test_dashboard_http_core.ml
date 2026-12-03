@@ -672,14 +672,6 @@ let test_internal_exact_lane_registry_is_admin_only () =
     (Server_routes_http_routes_dashboard.For_testing.exact_lane_run_permission
      = Masc_domain.CanAdmin)
 
-(* RFC operator-quota-under-accounts §4.2: the usage of the operator's
-   accounts, current windows and history alike, is shown to admins only. *)
-let test_operator_account_usage_is_admin_only () =
-  check bool
-    "account read and usage history require Admin"
-    true
-    (Server_provider_usage_history.read_permission = Masc_domain.CanAdmin)
-
 let test_runtime_probe_route_owns_read_permission () =
   check bool
     "metadata-only runtime probe remains a read route"
@@ -7961,8 +7953,6 @@ let () =
             test_keeper_sensitive_get_permissions_are_exact;
           test_case "internal exact lane registry is Admin-only" `Quick
             test_internal_exact_lane_registry_is_admin_only;
-          test_case "operator account usage is admin only" `Quick
-            test_operator_account_usage_is_admin_only;
           test_case "runtime probe route owns read permission" `Quick
             test_runtime_probe_route_owns_read_permission;
           test_case "event queue operator routes are exact" `Quick

@@ -164,6 +164,69 @@ let deliver_notice event (m : Model.t) =
 let observe topic m =
   deliver_notice (Wire_observer.Observation_changed { topic; scope = `Workspace }) m
 
+(* The server sends the [Runtime_resolved] observation with every provider
+   standing change and usage report. It names the runtime document, which
+   holds no account usage, so it never re-reads the accounts. A runtime
+   config commit sends [Runtime_config_changed], which moves both. *)
+let test_runtime_document_observation_leaves_the_accounts_alone () =
+  List.iter
+    (fun ws ->
+      let _, cmds = observe `Runtime_resolved (on_workspace ws) in
+      Alcotest.(check bool) "the observation re-reads runtime/resolved" true
+        (reads_runtime_resolved cmds);
+      Alcotest.(check bool) "the observation leaves the accounts alone" false
+        (reads_runtime_accounts cmds);
+      let _, cmds = deliver_notice Wire_observer.Runtime_config_changed (on_workspace ws) in
+      Alcotest.(check bool) "a config commit re-reads the accounts for an admin" true
+        (reads_runtime_accounts cmds);
+      let _, cmds =
+        deliver_notice Wire_observer.Runtime_config_changed
+          (on_workspace ~auth_session:Rbac.worker_session ws)
+      in
+      Alcotest.(check bool) "a config commit asks a worker for no accounts" false
+        (reads_runtime_accounts cmds))
+    [ Nav.Pulse; Nav.Runtime ]
+
+let one_account : Wire_runtime.provider_usage_windows =
+  {
+    since_unix = 0.0;
+    accounts =
+      [
+        {
+          scope = "account:1";
+          scope_id = "a1";
+          credential_source = Wire_runtime.Source_env "OPENAI_API_KEY";
+          runtime_ids = [ "openai.gpt5" ];
+          credential_state = None;
+          providers = [ { id = "openai"; display_name = "OpenAI" } ];
+          state = Wire_runtime.Account_not_reported_since_start;
+          cost_state = Format_val.Unreported;
+        };
+      ];
+  }
+
+(* An admin's account read must not outlive the admin role: Pulse and
+   Failover lanes draw from the stored value, not only Quotas. *)
+let test_losing_admin_drops_the_account_usage () =
+  let admin = on_workspace Nav.Pulse in
+  let admin =
+    {
+      admin with
+      runtime =
+        Runtime_store.apply_usage_windows ~observed_at:t0 one_account admin.runtime;
+    }
+  in
+  Alcotest.(check bool) "the admin holds the accounts" true
+    (Option.is_some (Observed.to_option admin.runtime.usage_windows));
+  let demoted = Update_http.purge_disallowed_state ~session:Rbac.worker_session admin in
+  Alcotest.(check bool) "a worker session holds no accounts" true
+    (Option.is_none (Observed.to_option demoted.runtime.usage_windows));
+  Alcotest.(check bool) "a worker session holds no usage history" true
+    (Option.is_none (Observed.to_option demoted.runtime.usage_history));
+  let kept = Update_http.purge_disallowed_state ~session:Rbac.admin_session admin in
+  Alcotest.(check bool) "an admin session keeps them" true
+    (Option.is_some (Observed.to_option kept.runtime.usage_windows))
+
 let models_metrics_reads cmds =
   List.length
     (List.filter
@@ -641,6 +704,11 @@ let () =
           Alcotest.test_case
             "usage notices re-read the accounts for admins only" `Quick
             test_usage_notices_read_accounts_for_admins_only;
+          Alcotest.test_case
+            "the runtime document observation leaves the accounts alone" `Quick
+            test_runtime_document_observation_leaves_the_accounts_alone;
+          Alcotest.test_case "losing admin drops the account usage" `Quick
+            test_losing_admin_drops_the_account_usage;
           Alcotest.test_case "Pulse refreshes runtime/resolved"
             `Quick test_the_pulse_plan_reads_runtime_resolved;
           Alcotest.test_case "Keepers reads runtime/resolved when it has none"

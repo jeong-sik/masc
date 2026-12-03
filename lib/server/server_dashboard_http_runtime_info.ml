@@ -731,19 +731,20 @@ let dashboard_runtime_http_url_valid url =
   | _ -> false
 ;;
 
-let dashboard_runtime_provider_auth_kind = function
-  | None -> "none"
-  | Some (Runtime_schema.Env key) -> "env:" ^ key
-  | Some (Runtime_schema.File path) -> "file:" ^ path
-  | Some (Runtime_schema.Inline _) -> "inline"
-;;
-
 let dashboard_runtime_probe_headers
     ~(provider_config : Llm_provider.Provider_config.t)
     (runtime : Runtime_instance.t)
   =
   Runtime_instance.validate_dispatch_credential ~provider_config runtime
-  |> Result.map_error Runtime_instance.dispatch_credential_error_to_string
+  |> Result.map_error (function
+    (* The member probe can report the credential kind. The configured name
+       belongs to the admin accounts response. *)
+    | Runtime_instance.Required_env_credential_missing { provider_id; env_key = _ } ->
+      Printf.sprintf "provider %S has no configured environment credential" provider_id
+    | ( Runtime_instance.Declared_credential_unavailable _
+      | Runtime_instance.Undeclared_credential _
+      | Runtime_instance.Missing_credential_selection _ ) as error ->
+      Runtime_instance.dispatch_credential_error_to_string error)
   |> Result.map (fun () ->
     let auth_headers = Llm_provider.Provider_config.auth_headers_for_config provider_config in
     let base_headers = ["Accept", "application/json"] @ provider_config.headers in
@@ -829,7 +830,7 @@ let dashboard_runtime_provider_probe_json
     (rt : Runtime_instance.t)
   =
   let runtime_kind = dashboard_runtime_probe_transport_kind rt.provider.transport in
-  let auth_kind = dashboard_runtime_provider_auth_kind rt.provider.credentials in
+  let auth_kind = runtime_auth_kind_of_credential rt.provider.credentials in
   let credential_required = dashboard_runtime_credential_required rt in
   let endpoint_url =
     match rt.provider.transport with

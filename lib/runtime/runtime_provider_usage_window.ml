@@ -101,7 +101,7 @@ let source_of_string = function
 ;;
 
 (* The fields a utilization is written with, in the stored history rows and
-   in the windows of [/api/v1/runtime/resolved] alike. *)
+   in the windows of [/api/v1/runtime/accounts] alike. *)
 let utilization_fields : utilization -> (string * Yojson.Safe.t) list = function
   | Fraction value -> [ "unit", `String "fraction"; "value", `Float value ]
   | Percent value -> [ "unit", `String "percent"; "value", `Int value ]

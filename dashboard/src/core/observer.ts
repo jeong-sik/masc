@@ -137,7 +137,13 @@ const SERVER_TOPIC_ALIASES: Readonly<Record<string, readonly string[]>> = {
   goals: ['goal', 'goals', 'shell'],
   keepers: ['keeper', 'keeper_lifecycle', 'shell', keeperRosterSources.listing, keeperRosterSources.turns],
   schedules: ['schedules', 'task', 'tasks'],
-  runtime_resolved: ['runtime', 'provider_usage', 'config'],
+  // The server sends this observation for a standing change as well as for a
+  // usage report or a config commit, so it reaches only the runtime document.
+  // A usage report also arrives as the raw `provider_usage` dataset.
+  runtime_resolved: ['runtime', 'config'],
+  // Every runtime config commit, from any writer. The raw `runtime_config`
+  // dataset comes only from the candle config routes.
+  runtime_config_changed: ['runtime_config'],
   runtime_probe: ['runtime_probe', 'runtime'],
   lane_addon_asks_changed: ['lane_addon', 'lane_addon_asks'],
   lane_addon_exports_changed: ['lane_addon'],

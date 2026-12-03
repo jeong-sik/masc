@@ -55,6 +55,9 @@ function makeKeeper(overrides: Partial<PulseKeeperRow> = {}): PulseKeeperRow {
 
 const USAGE_NOW = 1_700_000_000
 
+/** The words a server 403 carries; a view that shows the failed read shows them. */
+const ACCOUNTS_REFUSAL = 'operator accounts refused for this session'
+
 const EMPTY_RESOLVED: RuntimeResolvedPayload = {
   config_path: 'runtime.toml',
   default_route: 'default',
@@ -64,10 +67,15 @@ const EMPTY_RESOLVED: RuntimeResolvedPayload = {
   assignments: [],
 }
 
-type AccountFields = 'scope_id' | 'credential_source' | 'runtime_ids'
-type AccountRow = Omit<ProviderUsageScope, AccountFields> & Partial<Pick<ProviderUsageScope, AccountFields>>
+type AccountFields = 'scope_id' | 'credential_source'
+type AccountRow = Omit<ProviderUsageScope, AccountFields | 'runtime_ids'>
+  & Partial<Pick<ProviderUsageScope, AccountFields>>
+  & { readonly runtime_ids: readonly [string, ...string[]] }
 
-/** GET /api/v1/runtime/accounts: a row a test leaves partial reads as a runtime.toml provider row no runtime uses. */
+/** GET /api/v1/runtime/accounts for accounts the runtime config uses
+ *  (build_accounts in server_dashboard_runtime_resolved_json.ml): each lists
+ *  at least one runtime. A row a test leaves partial reads as a runtime.toml
+ *  provider row. */
 function accountsOf(rows: readonly AccountRow[]): RuntimeAccountsPayload {
   return {
     generated_at_iso: '2026-12-03T00:00:00Z',
@@ -78,11 +86,39 @@ function accountsOf(rows: readonly AccountRow[]): RuntimeAccountsPayload {
       return {
         scope_id: `scope-${providerId}`,
         credential_source: { kind: 'provider_row', provider: providerId },
-        runtime_ids: [],
         ...row,
       }
     }),
   }
+}
+
+/** The runtime document that holds every runtime the accounts list, so each
+ *  account joins its runtimes. */
+function resolvedFor(accounts: RuntimeAccountsPayload): RuntimeResolvedPayload {
+  return {
+    ...EMPTY_RESOLVED,
+    runtimes: accounts.provider_usage_windows.flatMap((scope) => scope.runtime_ids.map((id) => ({
+      id,
+      provider: scope.providers[0]?.display_name ?? id,
+      provider_id: scope.providers[0]?.id ?? id,
+      model: 'fixture-model',
+      effective_max_context: 200_000,
+      max_context_source: 'capability',
+      max_output_tokens: null,
+      is_local: false,
+      is_default: false,
+      quota_rest: null,
+    }))),
+  }
+}
+
+/** The accounts and a runtime document that holds their runtimes. */
+function joinedAccounts(rows: readonly AccountRow[]): {
+  readonly accounts: RuntimeAccountsPayload
+  readonly resolved: RuntimeResolvedPayload
+} {
+  const accounts = accountsOf(rows)
+  return { accounts, resolved: resolvedFor(accounts) }
 }
 
 describe('Pulse Workspace — Model & Formatters', () => {
@@ -451,10 +487,10 @@ describe('Pulse Workspace — Model & Formatters', () => {
 
   it('projects usable runtime balances and subscriptions for Pulse while hiding unusable scopes', () => {
     const summary = buildPulseRuntimeUsage({
-      resolved: EMPTY_RESOLVED,
-      accounts: accountsOf([
+      ...joinedAccounts([
         {
           scope: 'provider:deepseek',
+          runtime_ids: ['deepseek.chat'],
           credential_state: 'configured',
           providers: [{ id: 'deepseek', display_name: 'DeepSeek' }],
           state: 'reported',
@@ -481,6 +517,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
         },
         {
           scope: 'provider:claude',
+          runtime_ids: ['claude.sonnet'],
           credential_state: 'client_managed',
           providers: [{ id: 'claude', display_name: 'Claude' }],
           state: 'reported',
@@ -498,6 +535,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
         },
         {
           scope: 'provider:xai',
+          runtime_ids: ['xai.grok'],
           credential_state: 'missing',
           providers: [{ id: 'xai', display_name: 'xAI' }],
           state: 'not_reported_since_start',
@@ -519,11 +557,11 @@ describe('Pulse Workspace — Model & Formatters', () => {
 
   it('handles credit_unlimited, stale reset windows, highest active gating window, and multi-currency parity on Pulse', () => {
     const summary = buildPulseRuntimeUsage({
-      resolved: EMPTY_RESOLVED,
-      accounts: accountsOf([
+      ...joinedAccounts([
         // Codex: 5h 100% + credit_unlimited -> '무제한 크레딧' (no red 100% bar)
         {
           scope: 'provider:codex',
+          runtime_ids: ['codex.gpt'],
           credential_state: 'client_managed',
           providers: [{ id: 'codex', display_name: 'Codex' }],
           state: 'reported',
@@ -551,6 +589,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
         // DeepSeek: [CNY 50, USD 10] -> primary USD ($10.00), detail includes CNY 50.00
         {
           scope: 'provider:deepseek',
+          runtime_ids: ['deepseek.chat'],
           credential_state: 'configured',
           providers: [{ id: 'deepseek', display_name: 'DeepSeek' }],
           state: 'reported',
@@ -578,6 +617,7 @@ describe('Pulse Workspace — Model & Formatters', () => {
         // Stale elapsed 5h 100% + active 7d 40% + aux counts_other_use 100% -> 40% 사용 & '7d 40%'
         {
           scope: 'provider:zai',
+          runtime_ids: ['zai.glm'],
           credential_state: 'configured',
           providers: [{ id: 'zai', display_name: 'Z.AI' }],
           state: 'reported',
@@ -681,14 +721,12 @@ describe('PulseWorkspace DOM Integration', () => {
         return json({ days: 1, reported_no_windows: [], points: [{ scope_id: 'claude', source: 'sub', kind: 'subscription', observed_at: Date.now() / 1000 - 60, resets_at: null, unit: 'credit_unlimited' }] })
       }
       if (url.includes('/api/v1/runtime/resolved')) {
-        return json({
-          config_path: 'runtime.toml',
-          default_route: 'default',
-          default_runtime: null,
-          runtimes: [],
-          lanes: [],
-          assignments: [],
-        })
+        // The runtimes the accounts below list.
+        return json(resolvedFor(accountsOf([
+          { scope: 'provider:openrouter', runtime_ids: ['openrouter.claude'], credential_state: 'configured', providers: [{ id: 'openrouter', display_name: 'OpenRouter' }], state: 'not_reported_since_start', windows: [] },
+          { scope: 'provider:openai', runtime_ids: ['openai.gpt-5'], credential_state: 'configured', providers: [{ id: 'openai', display_name: 'OpenAI' }], state: 'not_reported_since_start', windows: [] },
+          { scope: 'provider:xai', runtime_ids: ['xai.grok'], credential_state: 'missing', providers: [{ id: 'xai', display_name: 'xAI' }], state: 'not_reported_since_start', windows: [] },
+        ])))
       }
       if (url.includes('/api/v1/runtime/accounts')) {
         const now = Math.floor(Date.now() / 1000)
@@ -700,7 +738,7 @@ describe('PulseWorkspace DOM Integration', () => {
             {
               scope: 'provider:openrouter',
               credential_source: { kind: 'env', name: 'OPENROUTER_API_KEY' },
-              runtime_ids: [],
+              runtime_ids: ['openrouter.claude'],
               scope_id: 'scope-openrouter',
               credential_state: 'configured',
               providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
@@ -719,7 +757,7 @@ describe('PulseWorkspace DOM Integration', () => {
               scope: 'provider:openai',
               scope_id: 'scope-openai',
               credential_source: { kind: 'provider_row', provider: 'openai' },
-              runtime_ids: [],
+              runtime_ids: ['openai.gpt-5'],
               credential_state: 'configured',
               providers: [{ id: 'openai', display_name: 'OpenAI' }],
               state: 'not_reported_since_start',
@@ -729,7 +767,7 @@ describe('PulseWorkspace DOM Integration', () => {
               scope: 'provider:xai',
               scope_id: 'scope-xai',
               credential_source: { kind: 'env', name: 'XAI_API_KEY' },
-              runtime_ids: [],
+              runtime_ids: ['xai.grok'],
               credential_state: 'missing',
               providers: [{ id: 'xai', display_name: 'xAI' }],
               state: 'not_reported_since_start',
@@ -1011,28 +1049,47 @@ describe('PulseWorkspace DOM Integration', () => {
       .toBe('운영자 계정 한도는 admin 만 봅니다')
   })
 
-  it('shows the Admin-only line, not a broken read, when the server refuses the accounts with 403', async () => {
+  // The server refuses both Admin reads with 403; the whoami the transport
+  // sends on a 403 answers with `whoamiRole` for the same account.
+  const refusedAccountsFetch = (whoamiRole: 'admin' | 'worker') => vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
     const json = (data: unknown, status = 200) =>
       new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
-    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
-      if (url.includes('/api/v1/runtime/accounts') || url.includes('/api/v1/dashboard/provider-usage-history')) {
-        return json({ error: 'admin only' }, 403)
-      }
-      if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
-      return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
-    }))
+    if (url.includes('/api/v1/auth/whoami')) {
+      return json({ principal: { kind: 'human', id: 'acct-admin-1' }, role: whoamiRole })
+    }
+    if (url.includes('/api/v1/runtime/accounts') || url.includes('/api/v1/dashboard/provider-usage-history')) {
+      return json({ error: ACCOUNTS_REFUSAL }, 403)
+    }
+    if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
+    return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
+  })
 
+  it('shows a 403 to an Admin session as a failed accounts read while the role re-check keeps Admin', async () => {
+    const fetchMock = refusedAccountsFetch('admin')
+    vi.stubGlobal('fetch', fetchMock)
     const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
     await waitFor(() => {
-      expect(view.container.querySelector('[data-testid="pulse-runtime-usage-admin-only"]')?.textContent)
-        .toBe('운영자 계정 한도는 admin 만 봅니다')
+      const usageCard = view.container.querySelector('[data-testid="pulse-runtime-usage"]')
+      expect(usageCard?.querySelector('[role="alert"]')?.textContent).toContain(ACCOUNTS_REFUSAL)
+      expect(fetchMock.mock.calls.some(([input]) => String(input).includes('/api/v1/auth/whoami'))).toBe(true)
     })
-    const usageCard = view.container.querySelector('[data-testid="pulse-runtime-usage"]')
-    expect(usageCard?.querySelector('[role="alert"]')).toBeNull()
-    expect(usageCard?.textContent).not.toContain('운영자 계정 조회 실패')
+    expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'admin' })
+    expect(view.container.querySelector('[data-testid="pulse-runtime-usage-admin-only"]')).toBeNull()
+  })
+
+  it('ends on the admin-only line when the role re-check after a 403 finds the session lost Admin', async () => {
+    vi.stubGlobal('fetch', refusedAccountsFetch('worker'))
+    const view = render(
+      html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    await waitFor(() => {
+      expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' })
+      expect(view.container.querySelector('[data-testid="pulse-runtime-usage-admin-only"]')).not.toBeNull()
+    })
+    expect(view.container.textContent).not.toContain(ACCOUNTS_REFUSAL)
   })
 
   it('surfaces World Memory / Candle errors with alert role without claiming empty keepers on fleet failure', async () => {

@@ -406,25 +406,24 @@ let format_cooldown_duration ~now_unix resets_at_unix =
 let quota_unreported_label ~lang =
   Say.resolve lang (Say.make ~ko:"한도 미보고" ~en:"Quota unreported")
 
-type provider_quota_state =
+type runtime_quota_state =
   | Quota_unreported
   | Quota_ok
   | Quota_cooldown of string
   | Quota_exhausted
 
-let provider_quota_status ~now_unix ~provider
-    (uw_opt : Wire_runtime.provider_usage_windows option) : provider_quota_state =
+(* The accounts a runtime uses are the ones that list its id
+   ([runtime_ids], RFC operator-quota-under-accounts §4.2). Two accounts of
+   one provider stay apart: a spent one rests only its own runtimes. *)
+let runtime_quota_status ~now_unix ~runtime_id
+    (uw_opt : Wire_runtime.provider_usage_windows option) : runtime_quota_state =
   match uw_opt with
   | None -> Quota_unreported
   | Some uw ->
-      let want = String.lowercase_ascii provider in
       let matching =
         List.filter
           (fun (a : Wire_runtime.account_usage) ->
-            List.exists
-              (fun (p : Wire_runtime.usage_provider_ref) ->
-                String.equal (String.lowercase_ascii p.id) want)
-              a.providers)
+            List.exists (String.equal runtime_id) a.runtime_ids)
           uw.accounts
       in
       let any_exhausted_credit =
@@ -493,10 +492,10 @@ let provider_quota_status ~now_unix ~provider
             | None -> Quota_exhausted)
 
 let probe_quota_status ~now_unix ~runtimes_tbl ~usage_windows
-    (p : Wire_runtime.provider_probe_row) : provider_quota_state =
+    (p : Wire_runtime.provider_probe_row) : runtime_quota_state =
   match Hashtbl.find_opt runtimes_tbl p.runtime_id with
   | Some (r : Wire_runtime.runtime_option) ->
-      provider_quota_status ~now_unix ~provider:r.provider_id usage_windows
+      runtime_quota_status ~now_unix ~runtime_id:r.id usage_windows
   | None -> Quota_unreported
 
 let standing_restricts_readiness ~now_unix ~(rt : Runtime_store.t) rid =
@@ -3700,11 +3699,6 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                   Cell_grid.fill_rect ~clip:cascade_inner grid ~rect:r_rect
                     ~style:(H.text_style ~theme ~bg:row_bg ()) ();
                 let rt_opt = Hashtbl.find_opt runtimes_tbl rid in
-                let prov_id =
-                  match rt_opt with
-                  | Some r -> Some r.provider_id
-                  | None -> None
-                in
                 let cap_badges =
                   match rt_opt with
                   | Some r ->
@@ -3727,9 +3721,9 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
                   ^ cap_badges
                 in
                 let quota_st =
-                  match prov_id with
-                  | Some pid ->
-                      provider_quota_status ~now_unix ~provider:pid
+                  match rt_opt with
+                  | Some (r : Wire_runtime.runtime_option) ->
+                      runtime_quota_status ~now_unix ~runtime_id:r.id
                         (Observed.to_option rt.usage_windows)
                   | None -> Quota_unreported
                 in
@@ -3994,8 +3988,8 @@ let render_failover_lanes ~(model : Model.t) ~cache ~(rect : Rect.t)
     | Some lane ->
         let slot_quota_st rid =
           match Hashtbl.find_opt runtimes_tbl rid with
-          | Some r ->
-              provider_quota_status ~now_unix ~provider:r.provider_id
+          | Some (r : Wire_runtime.runtime_option) ->
+              runtime_quota_status ~now_unix ~runtime_id:r.id
                 (Observed.to_option rt.usage_windows)
           | None -> Quota_unreported
         in

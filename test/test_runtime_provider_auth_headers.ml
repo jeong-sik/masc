@@ -1931,7 +1931,7 @@ let assert_dashboard_runtime_probe_reachable runtime =
   in
   ()
 
-let assert_dashboard_runtime_probe_missing_auth runtime =
+let assert_dashboard_runtime_probe_missing_auth ~env_key runtime =
   dashboard_probe_missing_auth_calls := 0;
   Server_dashboard_http_runtime_info.set_dashboard_runtime_provider_http_get_for_tests
     (fun ~url:_ ~headers:_ ~timeout_sec:_ ->
@@ -1950,6 +1950,10 @@ let assert_dashboard_runtime_probe_missing_auth runtime =
     !dashboard_probe_missing_auth_calls;
   check string "provider status" "missing_auth"
     (Yojson.Safe.Util.(member "status" provider |> to_string));
+  check string "credential kind" "env"
+    (Yojson.Safe.Util.(member "auth_kind" provider |> to_string));
+  check bool "payload redacts missing environment credential name" false
+    (String_util.contains_substring (Yojson.Safe.to_string json) env_key);
   check bool "provider not reachable" false
     (Yojson.Safe.Util.(member "reachable" provider |> to_bool));
   let () =
@@ -1991,7 +1995,7 @@ let test_dashboard_runtime_probe_reachability_contracts () =
     { runpod_provider with credentials = Some (Runtime_schema.Env env_key) }
   in
   let runtime = runtime_or_fail ~provider () in
-  assert_dashboard_runtime_probe_missing_auth runtime
+  assert_dashboard_runtime_probe_missing_auth ~env_key runtime
 
 let healthcheck_or_fail = function
   | Ok healthcheck -> healthcheck
@@ -4057,7 +4061,7 @@ let test_dispatch_auth_selected_file_is_not_reopened () =
       | Error _ -> ()
       | Ok _ -> fail "fresh selection cannot load the removed credential file")
 
-let check_selected_dashboard_probe ?declared_auth_kind ?credential_required ?auth_present
+let check_selected_dashboard_probe ?declared_auth_kind ?hidden ?credential_required ?auth_present
     ~authorization runtime =
   let calls = ref 0 in
   let json = with_dashboard_probe_http_get
@@ -4074,8 +4078,18 @@ let check_selected_dashboard_probe ?declared_auth_kind ?credential_required ?aut
   let probe = first_provider_probe json in
   check string "selected runtime probe reaches the provider" "reachable"
     Yojson.Safe.Util.(member "status" probe |> to_string);
-  Option.iter (fun expected -> check string "auth kind remains the declared reference"
+  Option.iter (fun expected -> check string "auth kind names the declared kind"
     expected Yojson.Safe.Util.(member "auth_kind" probe |> to_string)) declared_auth_kind;
+  (* A member reads the probe rows: where the credential lives is an admin
+     read (RFC operator-quota-under-accounts §4.2). *)
+  Option.iter (fun name ->
+    let text = Yojson.Safe.to_string json in
+    let found =
+      let n = String.length name and m = String.length text in
+      let rec at i = i + n <= m && (String.equal (String.sub text i n) name || at (i + 1)) in
+      n > 0 && at 0
+    in
+    check bool "the probe row never says where the credential lives" false found) hidden;
   Option.iter (fun expected -> check bool "probe projects its selected requirement"
     expected Yojson.Safe.Util.(member "credential_required" probe |> to_bool)) credential_required;
   Option.iter (fun expected -> check bool "auth presence describes selected request headers"
@@ -4097,7 +4111,8 @@ let test_dashboard_probe_uses_selected_alias () =
   with_env "OLLAMA_CLOUD_API_KEY" "" (fun () ->
     with_env "OLLAMA_API_KEY" "fixture-fallback-probe-key" (fun () ->
       let provider = {runpod_provider with credentials=Some (Runtime_schema.Env "OLLAMA_CLOUD_API_KEY")} in
-      check_selected_dashboard_probe ~declared_auth_kind:"env:OLLAMA_CLOUD_API_KEY"
+      check_selected_dashboard_probe ~declared_auth_kind:"env"
+        ~hidden:"OLLAMA_CLOUD_API_KEY"
         ~authorization:(Some "Bearer fixture-fallback-probe-key")
         (runtime_or_fail ~provider ())))
 

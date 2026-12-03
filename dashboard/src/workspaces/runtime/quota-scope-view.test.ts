@@ -334,7 +334,7 @@ describe('quota-scope-view', () => {
     ).toEqual(['codex_b'])
 
     // Impact mapping
-    const impact = computeScopeImpact(scopes[1]!, lanes, assignments)
+    const impact = computeScopeImpact(enriched[1]!.scopeRuntimes, lanes, assignments)
     expect(impact).toEqual({
       runtimeIds: ['codex_b.gpt'],
       laneIds: ['pool-a'],
@@ -886,9 +886,11 @@ describe('quota-scope-view', () => {
       keepers: ['billing-keeper'],
     })
 
+    // The drawer lists the runtimes the card counts: an id the runtime document
+    // does not hold is in neither.
     expect(teamC?.scopeRuntimes).toEqual([])
     expect(teamC?.isResting).toBe(false)
-    expect(teamC?.impact.runtimeIds).toEqual(['openai.retired'])
+    expect(teamC?.impact).toEqual({ runtimeIds: [], laneIds: [], keepers: [] })
     expect(teamC?.usability).toEqual({ kind: 'usable_api_unreported' })
     expect(enriched.map((item) => item.key)).toEqual(['scope-team-a', 'scope-team-b', 'scope-team-c'])
   })

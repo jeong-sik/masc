@@ -26,7 +26,7 @@ type event =
   | Agent_session_bound of { agent_id: string; capabilities: string list }
   | Agent_unbound of { agent_id: string; reason: string }
   | Task_started of { task_id: string; agent_id: string }
-  | Task_completed of { task_id: string; duration_ms: int; success: bool }
+  | Task_completed of { task_id: string; duration_ms: int option [@default None]; success: bool }
   | Error_occurred of { code: string; message: string; context: string }
   | Tool_called of {
       tool_name: string;
@@ -334,7 +334,7 @@ let track_agent_unbound ?fs config ~agent_id ~reason =
 let track_task_started ?fs config ~task_id ~agent_id =
   track ?fs config (Task_started { task_id; agent_id })
 
-let track_task_completed ?fs config ~task_id ~duration_ms ~terminal =
+let track_task_completed ?fs ?duration_ms config ~task_id ~terminal =
   let success = Task_outcome_measurement.lifecycle_success terminal in
   track ?fs config (Task_completed { task_id; duration_ms; success })
 

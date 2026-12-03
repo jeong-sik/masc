@@ -1234,6 +1234,35 @@ let test_join_leave_emit_observability () =
            ]))
 ;;
 
+let test_terminal_telemetry_preserves_duration_coverage () =
+  with_test_env (fun config ->
+    let agent_name = "timing-keeper" and at = "2026-01-01T00:00:00Z" in
+    let start = Option.get (Masc_domain.parse_iso8601_opt at) in
+    let observe task_id transition from_status to_status now =
+      let duration_ms = Workspace_task_classify.task_duration_ms_since ~now from_status in
+      Workspace_task_classify.observe_task_transition config ~agent_name ~task_id ~transition
+        ~details:(Workspace_task_classify.task_transition_details ~from_status ~to_status ?duration_ms ())
+    in
+    let active = Masc_domain.InProgress { assignee = agent_name; started_at = at } in
+    let submitted = Masc_domain.AwaitingVerification
+      { assignee = agent_name; started_at = at; submitted_at = at; verification_id = "proof" } in
+    let cancelled = Masc_domain.Cancelled
+      { cancelled_by = agent_name; cancelled_at = "2025-12-31T23:59:59Z"; reason = None } in
+    let done_at completed_at = Masc_domain.Done { assignee = agent_name; completed_at; notes = None } in
+    observe "a-clock-reversed" Cancel active cancelled (start -. 1.0);
+    observe "b-same-clock" Done_action submitted (done_at at) start;
+    observe "c-measured" Done_action submitted (done_at "2026-01-01T00:00:02Z") (start +. 2.);
+    let readings = Telemetry_eio.read_all_events config |> List.filter_map
+      (fun (row : Telemetry_eio.event_record) -> match row.event with
+        | Task_completed { task_id; duration_ms; success }
+          when List.mem task_id ["a-clock-reversed"; "b-same-clock"; "c-measured"] ->
+          Some (task_id, (success, duration_ms))
+        | _ -> None) |> List.sort compare in
+    Alcotest.(check (list (pair string (pair bool (option int))))) "recorded terminal outcomes and elapsed time"
+      ["a-clock-reversed", (false, None); "b-same-clock", (true, Some 0);
+       "c-measured", (true, Some 2000)] readings)
+;;
+
 let test_task_transitions_emit_observability () =
   with_test_env (fun config ->
     let before_seq = latest_ring_seq () in
@@ -3474,6 +3503,8 @@ let () =
             "task transitions fan-out"
             `Quick
             test_task_transitions_emit_observability
+        ; Alcotest.test_case "terminal Task duration coverage in telemetry" `Quick
+            test_terminal_telemetry_preserves_duration_coverage
         ; Alcotest.test_case
             "task activity actor kind is explicit"
             `Quick

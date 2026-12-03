@@ -226,8 +226,9 @@ let task_started_at_unix status =
 
 let task_duration_ms_since ~now status =
   Option.bind (task_started_at_unix status) (fun started_at ->
-    if now >= started_at
-    then Some (int_of_float ((now -. started_at) *. 1000.0))
+    let ms = (now -. started_at) *. 1000.0 in
+    if ms >= 0.0 && ms < Float.ldexp 1.0 (Sys.int_size - 1)
+    then Some (int_of_float ms)
     else None)
 ;;
 

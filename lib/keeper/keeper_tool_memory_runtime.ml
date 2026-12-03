@@ -140,13 +140,24 @@ let ranking_failure_logged = Atomic.make false
    second tier keeps store order, the same query matching still answers, and
    the log says so once per process: a host whose SQLite lacks the trigram
    tokenizer (older than 3.34) fails every search the same way. *)
-let answering_with_rank ~rank_fn ~claim_of ~query items =
+let answering_with_rank ?file_path_of ~rank_fn ~claim_of ~query items =
   if String.equal query ""
   then items, []
   else (
+    let names_file item matches_name =
+      match file_path_of with
+      | None -> false
+      | Some path_of ->
+        (match path_of item with
+         | None -> false
+         | Some path -> matches_name path || matches_name (Filename.basename path))
+    in
+    let is_whole_name = String.equal query in
     let whole_query, rest =
       List.partition
-        (fun (_, item) -> String_util.contains_query_term_ci (claim_of item) query)
+        (fun (_, item) ->
+           String_util.contains_query_term_ci (claim_of item) query
+           || names_file item is_whole_name)
         (List.mapi (fun position item -> position, item) items)
     in
     match rest with
@@ -167,6 +178,12 @@ let answering_with_rank ~rank_fn ~claim_of ~query items =
               (Keeper_memory_search_index.error_to_string error);
           IntMap.empty
       in
+      let locator_terms =
+        match file_path_of with
+        | None -> StringSet.empty
+        | Some _ -> StringSet.of_list (String_util.query_tokens query)
+      in
+      let is_locator_term name = StringSet.mem name locator_terms in
       let score (position, _) = IntMap.find_opt position scores in
       let best_first a b =
         match score a, score b with
@@ -181,12 +198,13 @@ let answering_with_rank ~rank_fn ~claim_of ~query items =
           (List.filter
              (fun ((_, item) as entry) ->
                 Option.is_some (score entry)
+                || names_file item is_locator_term
                 || String_util.contains_all_query_terms_ci (claim_of item) query)
              rest) ))
 ;;
 
-let answering ~claim_of ~query items =
-  answering_with_rank
+let answering ?file_path_of ~claim_of ~query items =
+  answering_with_rank ?file_path_of
     ~rank_fn:(fun () -> Keeper_memory_search_index.rank ~query (List.map claim_of items))
     ~claim_of ~query items
 ;;
@@ -211,6 +229,7 @@ let search_durable_facts
     | Ok None -> Ok ([], [])
     | Ok (Some snapshot) ->
       Ok (answering
+          ~file_path_of:(fun (fact : Keeper_memory_source_current.fact) -> Some fact.source.path)
           ~claim_of:(fun (fact : Keeper_memory_source_current.fact) -> fact.claim)
           ~query snapshot.facts) in
   match Result.bind selected_sources (fun (whole, fragments) ->
@@ -553,6 +572,12 @@ let all_search_match_text = function
   | All_history message -> message
 ;;
 
+let all_search_match_file_path = function
+  | All_fact { identity = File_source source; _ } -> Some source.path
+  | All_fact { identity = Ordinary_memory_id _; _ }
+  | All_absorbed _ | All_dropped _ | All_history _ -> None
+;;
+
 let all_search_match_to_json = function
   | All_fact match_ -> fact_match_to_json match_
   | All_absorbed match_ -> Keeper_memory_left.absorbed_to_json match_
@@ -864,7 +889,8 @@ let keeper_memory_search_with_outcome
              @ List.map (fun message -> All_history message) history.matches
            in
            let whole_query, fragments =
-             answering ~claim_of:all_search_match_text ~query candidates
+             answering ~file_path_of:all_search_match_file_path
+               ~claim_of:all_search_match_text ~query candidates
            in
            let selected = take limit (whole_query @ fragments) in
            let read_errors =

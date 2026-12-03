@@ -82,15 +82,17 @@ member and accepts every fixed value. Those object nodes carry no keyword other
 than their structure, `title` and `description`. A package without row actions
 keeps its declaration revision.
 
-The Dashboard renders declared readings in the observation list and selected
-observation detail, scoped to the exact owning instance. Package descriptions
-appear beside the installation, and the package input/display contracts remain
-inspectable in a separate detail. A number `0` and boolean `false` are real
+The Dashboard renders declared readings under the selected attached instance
+(Runtime → Add-ons), scoped to the exact owning instance, with up to five rows
+per lane and the total when there are more. The package description appears
+above them. An instance that advertises an action schema gets an input form
+built from its `action` member, with a raw JSON editor for shapes the form does
+not cover. Retained records are listed apart from attached instances and offer
+no observe, detach or action. A number `0` and boolean `false` are real
 readings; missing or incorrectly typed values are explicitly unavailable.
 Integer number readings outside JavaScript’s exact range are also unavailable
 rather than displayed as rounded counts.
-Multiline text is escaped as text, while original fields and evidence stay in
-the observation details.
+Multiline text is escaped as text.
 
 The common package JSON includes both contracts. A display-only package can omit
 `binding_schema`; a package without display metadata uses the generic row view.

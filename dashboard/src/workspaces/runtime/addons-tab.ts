@@ -36,6 +36,7 @@ import {
   expectWireRecord,
 } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
+import { actionSchemaOf, LaneAddonActionForm, LaneAddonReadings } from './addon-instance-detail'
 import { MachineSpectator, machineStreamSources, type MachineStreamSource } from './machine-spectator'
 import type {
   BrowserClientRow,
@@ -156,7 +157,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
   const [preview, setPreview] = useState<PackagePreviewPayload | null>(null)
   const [attachRunId, setAttachRunId] = useState('default')
-  const [actionJson, setActionJson] = useState('{}')
+  const [showPast, setShowPast] = useState(false)
   const askPromptId = useId()
   const [askAnswersByKey, setAskAnswersByKey] = useState<Readonly<Record<string, string>>>({})
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
@@ -316,7 +317,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
     addonsObs.kind === 'value' && Array.isArray(addonsObs.data?.instances)
       ? addonsObs.data.instances
       : []
-  const selectedInstance = instances.find((i) => i.instance_id === selectedId) ?? instances[0] ?? null
+  // Attached workers and retained records are separate lists: only the former
+  // can be observed, detached or sent an action.
+  const attached = instances.filter((i) => i.runtime_presence === 'live')
+  const past = instances.filter((i) => i.runtime_presence !== 'live')
+  const listed = showPast ? past : attached
+  const selectedInstance = listed.find((i) => i.instance_id === selectedId) ?? listed[0] ?? null
+  const selectedAttached = selectedInstance?.runtime_presence === 'live'
+  const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
+  const rows = addonsObs.kind === 'value' ? addonsObs.data.rows ?? [] : []
 
   const handlePreviewManifest = async (manifestPath: string) => {
     if (!hasAddonMemberAccess()) return
@@ -381,24 +390,15 @@ export function AddonsTab(props: WorkspaceViewProps) {
     void loadAddons('manual')
   }
 
-  const handleInvokeAction = async (inst: LaneAddonInstanceRow) => {
+  const handleInvokeAction = async (inst: LaneAddonInstanceRow, action: Record<string, unknown>) => {
     if (!hasAddonMemberAccess()) return
-    let parsedAction: Record<string, unknown>
-    try {
-      const val = JSON.parse(actionJson)
-      if (!val || typeof val !== 'object' || Array.isArray(val)) throw new Error('JSON 객체가 필요합니다.')
-      parsedAction = val as Record<string, unknown>
-    } catch (err) {
-      setBanner({ kind: 'err', text: `액션 JSON 오류: ${err instanceof Error ? err.message : String(err)}` })
-      return
-    }
     const startEpoch = currentSessionEpoch()
     const requestId = `req-${Date.now()}`
     const res = await apiMutate<unknown>('POST', '/api/v1/lane-addons/actions', {
       instance_id: inst.instance_id,
       expected_incarnation: inst.incarnation,
       request_id: requestId,
-      action: parsedAction,
+      action,
     })
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
     if (!res.ok) {
@@ -539,15 +539,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
         ${spectator !== null && html`<${MachineSpectator} key=${epoch + ':' + spectator.id} source=${spectator} epoch=${epoch} />`}
       </section>
 
+      <div role="group" aria-label="인스턴스 구분" style=${{ display: 'flex', gap: 'var(--sp-1)' }}>
+        <button type="button" class="btn-ghost" aria-pressed=${!showPast} onClick=${() => setShowPast(false)}>붙어 있음 (${attached.length})</button>
+        <button type="button" class="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>지난 기록 (${past.length})</button>
+      </div>
+
       ${addonsObs.kind === 'failed'
         ? html`<div class="ap-error" role="alert">Lane-Addons 조회 실패: ${addonsObs.error.message}</div>`
-        : instances.length === 0
-          ? html`<div class="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : '연결된 Lane-Addon 인스턴스가 없습니다.'}</div>`
+        : listed.length === 0
+          ? html`<div class="dtable-absent">${addonsObs.kind === 'loading' ? '불러오는 중…' : showPast ? '지난 기록이 없습니다.' : '연결된 Lane-Addon 인스턴스가 없습니다.'}</div>`
           : html`
             <${VirtualList}
-              items=${instances}
+              key=${showPast ? 'past' : 'attached'}
+              items=${listed}
               estimateSize=${64}
-              height=${Math.min(260, Math.max(120, instances.length * 68))}
+              height=${Math.min(260, Math.max(120, listed.length * 68))}
               ariaLabel="Lane-Addon 인스턴스 목록"
               renderItem=${(inst: LaneAddonInstanceRow) => {
                 const isSel = selectedInstance?.instance_id === inst.instance_id
@@ -593,25 +599,21 @@ export function AddonsTab(props: WorkspaceViewProps) {
               ${selectedSource && html`
                 <button type="button" class="btn-ghost" onClick=${(event: MouseEvent) => openSpectator(selectedSource, event.currentTarget as HTMLButtonElement)}>실시간 관전</button>
               `}
-              <button type="button" class="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>
-              ${canAdminAddons && html`
+              ${selectedAttached && html`<button type="button" class="btn-ghost" onClick=${() => void handleObserve(selectedInstance.instance_id)}>관측</button>`}
+              ${selectedAttached && canAdminAddons && html`
                 <button type="button" class="btn-ghost" style=${{ color: 'var(--err-fg)' }} onClick=${() => void handleDetach(selectedInstance.instance_id)}>Detach</button>
               `}
             </div>
           </div>
-          <label style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', fontSize: 'var(--fs-12)' }}>
-            <span>액션 호출 (JSON)</span>
-            <textarea
-              rows=${3}
-              class="mono"
-              value=${actionJson}
-              onInput=${(e: Event) => setActionJson((e.target as HTMLTextAreaElement).value)}
-              style=${{ padding: 'var(--sp-2)', fontSize: 'var(--fs-11)', background: 'var(--bg-0)', border: '1px solid var(--line-1)', borderRadius: 'var(--radius-sm)' }}
-            />
-          </label>
-          <button type="button" class="btn-primary" style=${{ alignSelf: 'flex-start' }} onClick=${() => void handleInvokeAction(selectedInstance)}>
-            액션 실행
-          </button>
+          <${LaneAddonReadings} instance=${selectedInstance} rows=${rows} />
+          ${selectedSchema
+            ? html`<${LaneAddonActionForm}
+                key=${`${epoch}:${selectedInstance.instance_id}:${selectedInstance.incarnation}`}
+                schema=${selectedSchema}
+                onSubmit=${(action: Record<string, unknown>) => void handleInvokeAction(selectedInstance, action)}
+                onInvalid=${(message: string) => setBanner({ kind: 'err', text: `액션 입력 오류: ${message}` })}
+              />`
+            : html`<div class="dtable-absent">${selectedAttached ? '이 instance 는 action 을 광고하지 않습니다.' : '지난 기록에는 action 을 보낼 수 없습니다.'}</div>`}
 
           ${(selectedInstance.host_requests?.waiting?.length ?? 0) > 0 && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>

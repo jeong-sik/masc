@@ -621,7 +621,21 @@ export interface McpClientRow {
   readonly capabilities?: readonly string[]
 }
 
+export interface LaneAddonReadingSpec {
+  readonly lane_id: string
+  readonly path: readonly string[]
+  readonly label: string
+  readonly unit: string | null
+  readonly format: 'text' | 'number' | 'boolean' | 'json'
+}
+
 export interface LaneAddonInstanceRow {
+  readonly package?: {
+    readonly presentation?: {
+      readonly description: string | null
+      readonly readings: readonly LaneAddonReadingSpec[]
+    }
+  }
   readonly instance_id: string
   readonly addon_id: string
   readonly title: string

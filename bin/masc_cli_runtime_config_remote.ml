@@ -426,15 +426,17 @@ let sample ~clock server ~request_id ~request ~emit =
   let exception Invalid_sample_stream in
   let receive chunk =
     List.iter (fun (name, (frame : Sse_wire.frame)) ->
-      match !stream, name, Yojson.Safe.from_string frame.data with
-      | (Awaiting_manifest | Receiving_rows), Some "sample", (`Assoc fields as row)
-        when List.assoc_opt "run_id" fields = Some run_id ->
+      match name, Yojson.Safe.from_string frame.data with
+      | Some "sample", (`Assoc fields as row) when List.assoc_opt "run_id" fields = Some run_id ->
         (match !stream, List.assoc_opt "kind" fields, List.assoc_opt "status" fields with
          | Awaiting_manifest, Some (`String "manifest"), None -> stream := Receiving_rows
          | Receiving_rows, None, Some (`String _) -> ()
-         | _ -> raise Invalid_sample_stream);
+         | (Awaiting_manifest | Receiving_rows | Ended _), _, _ -> raise Invalid_sample_stream);
         emit row
-      | Receiving_rows, Some "finished", `Bool success -> stream := Ended success
+      | Some "finished", `Bool success ->
+        (match !stream with
+         | Receiving_rows -> stream := Ended success
+         | Awaiting_manifest | Ended _ -> raise Invalid_sample_stream)
       | _ -> raise Invalid_sample_stream)
       (Sse_wire.feed_named decoder chunk)
   in

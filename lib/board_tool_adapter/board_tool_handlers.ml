@@ -496,7 +496,7 @@ let post_state_change_error ~failure_prefix ~tool_name ~start_time = function
 (** Close a post (task-1758/#39356). The author or a configured Board
     moderator uses this agent-facing tool; the operator uses the [CanAdmin]
     dashboard route. The storage boundary requires a non-empty [summary]
-    and an explicit successor decision on both surfaces. *)
+    on both surfaces. Without [successor_id] no post continues the thread. *)
 let handle_close ~reader ~tool_name ~start_time args : Tool_result.result =
   let post_id = String.trim (get_string args "post_id" "") in
   if String.equal post_id ""
@@ -518,28 +518,11 @@ let handle_close ~reader ~tool_name ~start_time args : Tool_result.result =
     | Error e -> Board_tool_format.error_of_board_error ~tool_name ~start_time e
     | Ok () ->
     let summary = get_string args "summary" "" in
-    let successor_id = get_string_opt args "successor_id" in
-    let no_successor = Safe_ops.json_bool_opt "no_successor" args in
     let successor =
-      match successor_id, no_successor with
-      | Some _, Some _ ->
-        Error "give successor_id or no_successor, not both"
-      | Some id, None -> Ok (Board.Successor id)
-      | None, Some true -> Ok Board.No_successor
-      | None, Some false ->
-        Error
-          "no_successor=false is not a decision; pass successor_id or \
-           no_successor=true"
-      | None, None -> Error "close requires successor_id or no_successor=true"
+      match get_string_opt args "successor_id" with
+      | Some id -> Board.Successor id
+      | None -> Board.No_successor
     in
-    match successor with
-    | Error msg ->
-      Tool_result.make_err
-        ~tool_name
-        ~class_:Tool_result.Workflow_rejection
-        ~start_time
-        msg
-    | Ok successor ->
     match
       Board_dispatch.set_closed
         ~authorize

@@ -153,10 +153,8 @@ val set_pinned :
 type close_successor =
   | No_successor
   | Successor of string
-(** A close must state its successor decision explicitly: [Successor id]
-    continues the thread, [No_successor] says there is none. There is no
-    default -- a caller that names neither is refused, so a missing
-    successor is never silently read as "none". *)
+(** [Successor id] names the post that continues the thread;
+    [No_successor] says none does. *)
 
 val set_closed :
   ?authorize:(post -> (unit, board_error) Result.t) ->
@@ -171,9 +169,8 @@ val set_closed :
     decision, and why. Callers can supply a pure authorization check on the
     current post, evaluated under the same lock as the mutation. Persists
     immediately via [append_post], durable before the
-    call returns. [summary] must be non-empty after trimming and [successor]
-    must name a decision; a whitespace-only summary or a missing decision is
-    refused as [Validation_error] with no write. A [Successor] id must
+    call returns. [summary] must be non-empty after trimming; a
+    whitespace-only summary is refused as [Validation_error] with no write. A [Successor] id must
     resolve to an existing post and cannot equal [post_id]; either violation
     is refused as [Validation_error] with no write. *)
 

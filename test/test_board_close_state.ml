@@ -542,7 +542,6 @@ let test_tool_reports_an_unreadable_moderator_list_as_a_runtime_failure () =
       [ "post_id", `String post_id
       ; "closed_by", `String "outsider"
       ; "summary", `String "no longer current"
-      ; "no_successor", `Bool true
       ]
   in
   let reopen () =

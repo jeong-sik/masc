@@ -1664,7 +1664,6 @@ let test_masc_board_close_requires_the_post_author () =
       (make_args
          [ "post_id", `String post_id
          ; "closed_by", `String "post-author"
-         ; "no_successor", `Bool true
          ; "summary", `String "closing this thread"
          ])
   in
@@ -1693,7 +1692,6 @@ let test_masc_board_configured_moderator_can_close_and_reopen () =
          [ "post_id", `String post_id
          ; "closed_by", `String actor
          ; "summary", `String "move discussion"
-         ; "no_successor", `Bool true
          ])
   in
   let reopen actor =
@@ -1748,11 +1746,11 @@ let test_masc_board_configured_moderator_can_close_and_reopen () =
       (Option.is_none post.closed)
   | Error error -> Alcotest.fail (Board.show_board_error error)
 
-(* task-1758/#39356: a close must carry a non-empty summary and an explicit
-   successor decision. The tool boundary refuses a missing decision, both
-   decisions at once, and a blank summary; the storage boundary refuses a
-   blank summary on its own, so the dashboard route shares the rule. *)
-let test_masc_board_close_requires_summary_and_successor_decision () =
+(* task-1758/#39356: a close must carry a non-empty summary. The tool
+   boundary refuses a blank summary, and the storage boundary refuses it on
+   its own, so the dashboard route shares the rule. A close without
+   successor_id records that no post continues the thread. *)
+let test_masc_board_close_requires_summary () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
@@ -1760,62 +1758,27 @@ let test_masc_board_close_requires_summary_and_successor_decision () =
     dispatch
       "masc_board_post"
       (make_args
-         [ "content", `String "close-decision target"
+         [ "content", `String "close-summary target"
          ; "author", `String "post-author"
          ])
   in
-  Alcotest.(check bool) "close-decision target created" true ok;
+  Alcotest.(check bool) "close-summary target created" true ok;
   let post_id =
     Yojson.Safe.Util.(parse_create_response_json created |> member "id" |> to_string)
   in
-  let attempt label args =
-    let ok, msg = dispatch "masc_board_close" (make_args args) in
-    Alcotest.(check bool) (label ^ " is refused") false ok;
-    msg
+  let blank_ok, blank =
+    dispatch "masc_board_close"
+      (make_args
+         [ "post_id", `String post_id
+         ; "closed_by", `String "post-author"
+         ; "summary", `String "   "
+         ])
   in
-  let missing =
-    attempt "close with no successor decision"
-      [ "post_id", `String post_id
-      ; "closed_by", `String "post-author"
-      ; "summary", `String "no decision"
-      ]
-  in
-  Alcotest.(check bool) "missing-decision message names the choice" true
-    (String_util.contains_substring missing "no_successor");
-  let both =
-    attempt "close with both decisions"
-      [ "post_id", `String post_id
-      ; "closed_by", `String "post-author"
-      ; "summary", `String "both"
-      ; "successor_id", `String post_id
-      ; "no_successor", `Bool true
-      ]
-  in
-  Alcotest.(check bool) "both-decisions message names the conflict" true
-    (String_util.contains_substring both "not both");
-  let both_false =
-    attempt "close with successor and no_successor=false"
-      [ "post_id", `String post_id
-      ; "closed_by", `String "post-author"
-      ; "summary", `String "both fields"
-      ; "successor_id", `String post_id
-      ; "no_successor", `Bool false
-      ]
-  in
-  Alcotest.(check bool) "both-fields message names the conflict" true
-    (String_util.contains_substring both_false "not both");
-  let blank =
-    attempt "close with a blank summary"
-      [ "post_id", `String post_id
-      ; "closed_by", `String "post-author"
-      ; "no_successor", `Bool true
-      ; "summary", `String "   "
-      ]
-  in
+  Alcotest.(check bool) "close with a blank summary is refused" false blank_ok;
   Alcotest.(check bool) "blank-summary message names the summary" true
     (String_util.contains_substring blank "summary");
   (match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
-   | Ok post -> Alcotest.(check bool) "post stayed open after refused closes" true
+   | Ok post -> Alcotest.(check bool) "post stayed open after the refused close" true
        (Option.is_none post.closed)
    | Error e -> Alcotest.fail (Board.show_board_error e));
   (* The storage boundary refuses a blank summary on its own, so the
@@ -1827,18 +1790,24 @@ let test_masc_board_close_requires_summary_and_successor_decision () =
    | Ok () -> Alcotest.fail "storage boundary must refuse a blank summary"
    | Error (Board.Validation_error _) -> ()
    | Error e -> Alcotest.fail (Board.show_board_error e));
-  (* A valid close with an explicit no-successor decision succeeds. *)
   let ok, _ =
     dispatch
       "masc_board_close"
       (make_args
          [ "post_id", `String post_id
          ; "closed_by", `String "post-author"
-         ; "no_successor", `Bool true
          ; "summary", `String "done, no successor"
          ])
   in
-  Alcotest.(check bool) "explicit no-successor close succeeds" true ok
+  Alcotest.(check bool) "close without successor_id succeeds" true ok;
+  match Board_dispatch.get_post ~reader:Masc_board_handlers.Board_access.Operator ~post_id with
+  | Ok post ->
+    (match post.closed with
+     | None -> Alcotest.fail "close without successor_id must close the post"
+     | Some c ->
+       Alcotest.(check bool) "close without successor_id names no successor" true
+         (Option.is_none c.successor_id))
+  | Error e -> Alcotest.fail (Board.show_board_error e)
 
 let test_masc_board_reopen_requires_the_post_author () =
   with_eio @@ fun env ->
@@ -4895,7 +4864,7 @@ let () =
           Alcotest.test_case
             "masc_board_close requires a summary and a successor decision"
             `Quick
-            test_masc_board_close_requires_summary_and_successor_decision;
+            test_masc_board_close_requires_summary;
           Alcotest.test_case "masc_board_reopen checks author permission" `Quick
             test_masc_board_reopen_requires_the_post_author;
           Alcotest.test_case "keeper board dispatch uses typed names" `Quick

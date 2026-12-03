@@ -51,7 +51,7 @@ type unprojectable = private
     shown unavailable with [reason], and the Task's other Skills and the
     Keeper's other Tasks are unaffected. *)
 
-type preparation = private
+type preparation = Keeper_turn_tool_authority.preparation = private
   { projection : Keeper_skill_catalog.prepared
   ; catalog : Keeper_skill_catalog.t
   ; diagnostics : Keeper_skill_catalog.projection_diagnostic list

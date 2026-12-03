@@ -62,7 +62,7 @@
 \*
 \* Out of scope here (sibling specs):
 \*   - phase selection logic (proofs/keeper_state_machine, Rocq)
-\*   - per-turn time accounting (KeeperTurnCycle)
+\*   - per-turn phase/decision lifecycle (proofs/turn_phase/TurnPhaseLaws.v, Rocq)
 
 EXTENDS Integers, TLC
 

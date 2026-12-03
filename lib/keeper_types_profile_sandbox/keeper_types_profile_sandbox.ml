@@ -31,8 +31,8 @@ end
 (** TLA+ dispatch symbols for {!sandbox_profile}. Kept in a submodule
     so the generated [to_tla_symbol] / [all_symbols] / [all_states]
     names cannot be shadowed by the separate [network_mode] deriver
-    below. Matches [ProfileSet] in
-    [specs/boundary/SandboxDispatch.tla]. *)
+    below. Matches the 3-variant [sandbox_profile] domain in
+    [proofs/sandbox_profile/SandboxProfileLaws.v]. *)
 
 type network_mode =
   | Network_none [@tla.symbol "Network_none"]

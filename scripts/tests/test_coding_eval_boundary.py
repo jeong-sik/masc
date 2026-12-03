@@ -161,6 +161,63 @@ class CodingBoundary(unittest.TestCase):
             with self.assertRaises(ValueError):
                 score(read() + write())
 
+    def test_memory_search_invalidation_identifies_the_seeded_file_in_the_admitted_turn(self):
+        case = ROOT / "benchmarks/coding/cases/l1-context-source-bound-refresh"
+        declaration = json.loads((case / "source-memory.json").read_text())
+        source = declaration["source_path"]
+        digest = memory.digest_of(declaration["stale_source"].encode())
+        with tempfile.TemporaryDirectory() as temp:
+            run = Path(temp) / "episode"
+            run.mkdir()
+            keeper = "coding-eval-receipt"
+            traces = Path(temp) / keeper / "raw-traces"
+            traces.mkdir(parents=True)
+            def save(name, value):
+                (run / name).write_text(json.dumps(value))
+            save("last-prompt.json", {"keeper": keeper, "turn_ref": "turn#3", "trace_id": "turn",
+                 "blocks": [{"id": "memory_os_recall", "text": "one current source"}]})
+            save("operation-final.json", {"operation_id": "op", "outcome_ref": "turn#3"})
+            save("msg-submit.json", {"operation_id": "op"})
+            seed = {"facts": [{"claim": declaration["claim"],
+                    "source": {"kind": "file", "path": source, "sha256": digest}}], "invalidations": []}
+            save("memory-source-seed.json", seed)
+            row = {"source_path": source, "reason": "source_changed", "previous_sha256": digest}
+            receipt = {"status": "complete", "invalidated_sources_total": 1, "invalidated_sources": [row]}
+            def score(verification, session="turn", assistant="worker", directory=traces):
+                call = {"worker_run_id": "worker", "session_id": session, "tool_name": "keeper_memory_search",
+                        "tool_turn": 0, "tool_use_id": "lookup"}
+                body = {"source": "current", "query": source, "matches": [], "source_verification": verification}
+                events = [dict(call, seq=1, record_type="tool_execution_started", tool_input={"query": source}),
+                          dict(call, seq=2, record_type="tool_execution_finished", tool_result=json.dumps(body), tool_error=False),
+                          dict(call, seq=3, record_type="assistant_block", worker_run_id=assistant)]
+                (directory / "worker.jsonl").write_text("".join(json.dumps(event) + "\n" for event in events))
+                return memory.verify(case, run, keeper, directory, "source-bound")["source_change"]
+
+            for status in ("complete", "incomplete"):
+                self.assertEqual(score(dict(receipt, status=status)),
+                                 {"kind": "search_invalidation", "search_call_id": "lookup"})
+            save("memory-source-invalidated.json", {"trace_id": "turn", "invalidations": [row]})
+            self.assertEqual(score(receipt)["kind"], "search_invalidation")
+            self.assertEqual(score({})["kind"], "invalidation")
+            (run / "memory-source-invalidated.json").unlink()
+            for wrong in (dict(row, previous_sha256=memory.digest_of(b"other")), dict(row, reason="source_unavailable"),
+                          dict(row, source_path="other/" + Path(source).name)):
+                with self.subTest(row=wrong), self.assertRaises(ValueError):
+                    score(dict(receipt, invalidated_sources=[wrong]))
+            for invalid in (dict(receipt, status="unchecked"), dict(receipt, invalidated_sources_total=0),
+                            dict(receipt, invalidated_sources=[], invalidated_sources_artifact={"sha256": digest})):
+                with self.subTest(receipt=invalid), self.assertRaises(ValueError):
+                    score(invalid)
+            other = Path(temp) / "other-keeper" / "raw-traces"
+            other.mkdir(parents=True)
+            for options in ({"session": "another"}, {"assistant": "another"}, {"directory": other}):
+                with self.subTest(options=options), self.assertRaises(ValueError):
+                    score(receipt, **options)
+            seed["facts"][0]["source"]["sha256"] = memory.digest_of(b"another seed")
+            save("memory-source-seed.json", seed)
+            with self.assertRaises(ValueError):
+                score(receipt)
+
     def test_locale_check_preserves_the_graded_workspace(self):
         case = ROOT / "benchmarks/coding/cases/l2-context-policy-adaptation"
         command = json.loads((case / "case.json").read_text())["worker_check"]

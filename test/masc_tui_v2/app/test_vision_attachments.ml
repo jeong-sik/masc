@@ -1377,11 +1377,10 @@ let board_reply (m : Model.t) modal_submission_id result =
     (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_board_create { modal_submission_id; result } })
 
 let board_upload_target cmds =
-  (match Cmd.flatten cmds with
-   | [ Cmd.Upload_attachment_file { target = (Cmd.Upload_for_board _ as target); _ } ]
-   | [ Cmd.Paste_clipboard_image { target = (Cmd.Upload_for_board _ as target); _ } ] -> target
-   | _ -> fail "expected one Board attachment upload")
-  [@warning "-4"]
+  match Cmd.flatten cmds with
+  | [ Cmd.Upload_attachment_file { target = (Cmd.Upload_for_board _ as target); _ } ]
+  | [ Cmd.Paste_clipboard_image { target = (Cmd.Upload_for_board _ as target); _ } ] -> target
+  | _ -> fail "expected one Board attachment upload"
 
 let board_files (m : Model.t) =
   Option.fold ~none:[] ~some:(fun (modal : Model.inline_modal_state) -> modal.board_attachments.files)

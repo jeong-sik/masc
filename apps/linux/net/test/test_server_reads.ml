@@ -89,7 +89,20 @@ let host_header () =
   Alcotest.(check (option string)) "IPv6" (Some "[::1]:8935") (host "http://[::1]:8935/");
   Alcotest.(check (option string)) "http's own port" None (host "http://masc.example:80/");
   Alcotest.(check (option string)) "https's own port" None (host "https://masc.example:443/");
-  Alcotest.(check (option string)) "no port" None (host "https://masc.example/")
+  Alcotest.(check (option string)) "no port" None (host "https://masc.example/");
+  (* The header names the port, so the request must not go out as HTTP/2,
+     whose :authority piaf writes without it. *)
+  Alcotest.(check bool) "HTTP/1.1 at most" true
+    (match Masc_desktop_net.Http_exchange.client_config.max_http_version with
+     | HTTP_1_1 -> true
+     | HTTP_1_0 | HTTP_2 -> false)
+
+let same_server () =
+  let server address token : Masc_desktop_net.Http_exchange.server = { base_uri = Uri.of_string address; token } in
+  let same = Masc_desktop_net.Http_exchange.same in
+  Alcotest.(check bool) "same" true (same (server "http://h:1/" "t") (server "http://h:1/" "t"));
+  Alcotest.(check bool) "another token" false (same (server "http://h:1/" "t") (server "http://h:1/" "u"));
+  Alcotest.(check bool) "another address" false (same (server "http://h:1/" "t") (server "http://h:2/" "t"))
 
 let history_over_http () =
   with_server [ Close (answer "200 OK" (fixture [ "history_pages"; "terminal" ])) ] @@ fun env server requests _ ->
@@ -126,6 +139,7 @@ let () =
         [
           Alcotest.test_case "roster" `Quick roster_over_http;
           Alcotest.test_case "host header" `Quick host_header;
+          Alcotest.test_case "same server" `Quick same_server;
           Alcotest.test_case "history" `Quick history_over_http;
           Alcotest.test_case "failures" `Quick read_failures;
         ] );

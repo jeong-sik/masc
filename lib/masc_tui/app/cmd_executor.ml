@@ -1553,7 +1553,9 @@ let rec execute_get t ~epoch req =
                   match refresh_local_session_via_login t with
                   | Ok _ -> whoami ()
                   | Error _ -> initial)
-              | Ok _ | Error _ -> initial
+              | Ok _
+              | Error { error = (Msg.Http_error _ | Transport _ | Workspace_mismatch _ | Decode_error _); _ } ->
+                  initial
             in
             let reply = Msg.Reply_auth_whoami final_result in
             Msg.Http_reply { epoch; reply }

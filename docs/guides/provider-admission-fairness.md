@@ -283,11 +283,26 @@ authority.
 The workspace's local operator provisions the ledger with
 `POST /api/v1/provider-dispatch/authority` and body `{}`. The returned
 `authority_id` identifies this particular ledger. Pin that ID and the server's
-authenticated HTTPS origin in each participating worker. Provisioning an existing
-ledger returns its original ID. Claims and settlements require the ledger to
-exist. After loss, restore it before resuming. Provisioning a replacement
-creates a different ID and requires the operator to account for all old sends
-before moving workers to it.
+authenticated HTTPS origin in each participating worker. Provisioning a healthy
+authority returns its original ID.
+
+The authority keeps its call ledger in `provider-dispatch.sqlite3` and a
+separate commit witness in `provider-dispatch-witness.sqlite3`. Every changed
+grant, settlement or delegation advances a unique revision in both files in
+one SQLite rollback-journal transaction. A missing or mismatched revision
+disables dispatch, including when an older copy of either file has the same
+authority ID. Repair or preserve the pair while the authority is stopped.
+[SQLite multi-file transactions](https://www.sqlite.org/lang_attach.html)
+
+Resume with the same ID only when the recovered state includes **every
+committed grant, settlement and delegation change**. An intact current witness
+can verify a restored ledger. A full-volume rollback can rewind both files to
+the same old revision. When the last committed state of both is uncertain,
+keep all senders suspended. Use independent sender journals and upstream
+records to account for every prior grant, including grants missing from the
+backup. Keep dispatch suspended for any outstanding or unknown outcome. After
+all old sends have ended, archive the old pair, explicitly provision a new
+authority, reapply current delegations and update worker pins before resuming.
 
 Give a service access to one account using a local operator session and the
 normal CSRF and origin checks. The service must already have a MASC service

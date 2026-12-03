@@ -79,8 +79,6 @@ let transaction db ~write f =
   let* () = exec db "COMMIT" in
   Ok value
 
-let path ~root = Filename.concat root "provider-dispatch.sqlite3"
-
 let prepare_file ~create path =
   if create then begin
     match Unix.openfile path [Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY; Unix.O_CLOEXEC] 0o600 with
@@ -90,28 +88,34 @@ let prepare_file ~create path =
   let stat = Unix.lstat path in
   if stat.st_kind = Unix.S_REG && stat.st_uid = Unix.geteuid ()
      && stat.st_nlink = 1 && stat.st_perm land 0o077 = 0 then Ok ()
-  else unavailable "Expected an owner-private dispatch ledger"
+  else unavailable "Expected an owner-private dispatch authority file"
 
-let with_db ~root ~create ~write f =
-  let path = path ~root in
+let with_db ~root ~create ~write:writer f =
+  let path = Filename.concat root "provider-dispatch.sqlite3" in
+  let witness = Filename.concat root "provider-dispatch-witness.sqlite3" in
   try
     let* () = prepare_file ~create path in
+    let* () = prepare_file ~create witness in
     let* db =
-      if write then Ok (Sqlite3.db_open ~mode:`NO_CREATE path)
+      if writer then Ok (Sqlite3.db_open ~mode:`NO_CREATE path)
       else Sqlite_file.open_reader (Owned Delete) path |> Result.map_error (fun e -> Store_unavailable e)
     in
     Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) @@ fun () ->
+    (* Lock acquisition can start while attaching the second database. *)
+    if writer then Sqlite3.busy_timeout db 5000;
+    let* () = write db "ATTACH DATABASE ? AS witness" [text witness] in
     let* () =
-      if not write then Ok () else begin
-        (* Same lock contention window as Sqlite_file's readers. Expiry is a
-           storage error; it never releases a provider call. *)
-        Sqlite3.busy_timeout db 5000;
+      if not writer then Ok () else begin
         let* () = Sqlite_file.set_journal db Delete
           |> Result.map_error (fun e -> Store_unavailable (Sqlite_file.journal_error_to_string e)) in
-        exec db "PRAGMA synchronous=EXTRA"
+        let* () = one db "PRAGMA witness.journal_mode=DELETE" [] (fun stmt ->
+          if String.equal (Sqlite3.column_text stmt 0) "delete" then Ok ()
+          else unavailable "Dispatch witness must use the rollback journal") in
+        let* () = exec db "PRAGMA main.synchronous=EXTRA" in
+        exec db "PRAGMA witness.synchronous=EXTRA"
       end
     in
-    transaction db ~write f
+    transaction db ~write:writer f
   with
   | Sqlite3.Error e | Sqlite3.SqliteError e | Sqlite3.DataTypeError e
   | Sqlite3.InternalError e | Sys_error e -> unavailable e
@@ -120,7 +124,13 @@ let with_db ~root ~create ~write f =
 let schema = {|
   CREATE TABLE authority (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
-    authority_id TEXT NOT NULL
+    authority_id TEXT NOT NULL,
+    revision TEXT NOT NULL
+  ) STRICT;
+  CREATE TABLE witness.head (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    authority_id TEXT NOT NULL,
+    revision TEXT NOT NULL
   ) STRICT;
   CREATE TABLE delegations (
     account TEXT NOT NULL,
@@ -139,23 +149,43 @@ let schema = {|
 |}
 
 let read_identity db =
-  one db "SELECT authority_id FROM authority WHERE singleton=1" [] (fun stmt ->
-    id_of_string (Sqlite3.column_text stmt 0) |> Result.map_error (fun e -> Store_unavailable e))
+  one db {|SELECT a.authority_id, a.authority_id = w.authority_id AND a.revision = w.revision
+           FROM main.authority a JOIN witness.head w USING (singleton) WHERE singleton=1|} [] (fun stmt ->
+    if Sqlite3.column_int stmt 1 <> 1 then unavailable "Dispatch ledger and commit witness disagree"
+    else id_of_string (Sqlite3.column_text stmt 0) |> Result.map_error (fun e -> Store_unavailable e))
 
 let provision ~root =
   with_db ~root ~create:true ~write:true (fun db ->
-    let* empty = one db "SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema)" []
+    let* empty = one db {|SELECT NOT EXISTS(SELECT 1 FROM main.sqlite_schema)
+                             AND NOT EXISTS(SELECT 1 FROM witness.sqlite_schema)|} []
       (fun stmt -> Ok (Sqlite3.column_int stmt 0 = 1)) in
     if not empty then read_identity db else
       let id = Random_id.uuid_v7 () in
       let* () = exec db schema in
-      let* () = write db "INSERT INTO authority(singleton,authority_id) VALUES(1,?)" [text id] in
+      let values = [text id; text (Random_id.uuid_v7 ())] in
+      let* () = write db "INSERT INTO main.authority(singleton,authority_id,revision) VALUES(1,?,?)" values in
+      let* () = write db "INSERT INTO witness.head(singleton,authority_id,revision) VALUES(1,?,?)" values in
       Ok id)
 
-let pinned ~root ~authority ~write f =
-  with_db ~root ~create:false ~write (fun db ->
+let record_change db =
+  (* Each request owns a fresh connection. A replay, rejected claim or no-op
+     delegation leaves total_changes() at zero. Mutations advance a unique
+     revision under the same multi-database rollback-journal transaction. *)
+  let* changed = one db "SELECT total_changes() <> 0" [] (fun stmt -> Ok (Sqlite3.column_int stmt 0 = 1)) in
+  if not changed then Ok () else
+    let revision = [text (Random_id.uuid_v7 ())] in
+    let* () = write db "UPDATE main.authority SET revision=? WHERE singleton=1" revision in
+    if Sqlite3.changes db <> 1 then unavailable "Dispatch ledger revision missing" else
+      let* () = write db "UPDATE witness.head SET revision=? WHERE singleton=1" revision in
+      if Sqlite3.changes db = 1 then Ok () else unavailable "Dispatch commit witness missing"
+
+let pinned ~root ~authority ~write:writer f =
+  with_db ~root ~create:false ~write:writer (fun db ->
     let* actual = read_identity db in
-    if String.equal actual authority then f db else Error Wrong_authority)
+    if not (String.equal actual authority) then Error Wrong_authority else
+      let* result = f db in
+      let* () = if writer then record_change db else Ok () in
+      Ok result)
 
 let owner_of = function
   | Operator id -> "operator:" ^ Authz_types.User_id.to_string id

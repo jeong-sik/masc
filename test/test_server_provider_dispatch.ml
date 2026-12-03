@@ -25,6 +25,12 @@ let saturated = function S.At_capacity -> () | Send_once _ | Existing _ -> fail 
 let outstanding (receipt : S.receipt) =
   match receipt.state with S.Outstanding -> () | Confirmed _ -> fail "expected an outstanding call"
 
+let storage_failure = function
+  | Error (S.Store_unavailable _) -> ()
+  | Ok _ | Error (Wrong_authority | Unknown_account | Not_delegated | Binding_conflict
+                | Call_not_found | Invalid_settlement_key | Conflicting_terminal) ->
+      fail "expected the authority to refuse access to the store"
+
 (* Each child opens its own SQLite connection after the start signal and exits
    while any accepted provider call is still outstanding. No model is needed. *)
 let child root authority call_id name request commitment =
@@ -142,23 +148,82 @@ let retirement_and_recovery () = workspace @@ fun root ->
 let ledger_identity () = workspace @@ fun root ->
   let capacity _ = Some 1 and c = binding (account "account") (key ()) in
   let submit authority = S.claim ~root ~authority ~sender:operator ~capacity c in
-  let unavailable = function
-    | Error (S.Store_unavailable _) -> ()
-    | Ok _ | Error (Wrong_authority | Unknown_account | Not_delegated | Binding_conflict
-                    | Call_not_found | Invalid_settlement_key | Conflicting_terminal) ->
-        fail "expected a missing ledger" in
-  unavailable (submit (new_id ()));
+  storage_failure (submit (new_id ()));
   check int "claim does not create a missing ledger" 0 (Array.length (Sys.readdir root));
   let authority = ok (S.provision ~root) in
   outstanding (fresh (ok (submit authority)));
   check bool "different authority cannot claim" true (submit (new_id ()) = Error S.Wrong_authority);
   let ledger = Filename.concat root "provider-dispatch.sqlite3" in
+  let witness = Filename.concat root "provider-dispatch-witness.sqlite3" in
   Sys.rename ledger (ledger ^ ".saved");
-  unavailable (submit authority);
+  storage_failure (submit authority);
+  storage_failure (S.provision ~root);
+  Sys.rename witness (witness ^ ".saved");
   let replacement = ok (S.provision ~root) in
   check bool "explicit replacement gets another identity" false
     (String.equal (S.id_to_string authority) (S.id_to_string replacement));
   check bool "old clients cannot dispatch against replacement" true (submit authority = Error S.Wrong_authority)
+
+let restore_same_authority () = workspace @@ fun root ->
+  let authority = ok (S.provision ~root) in
+  let ledger = Filename.concat root "provider-dispatch.sqlite3" in
+  let witness = Filename.concat root "provider-dispatch-witness.sqlite3" in
+  (* All store connections are closed between operations and file snapshots. *)
+  let read path = In_channel.with_open_bin path In_channel.input_all in
+  let restore path body = Out_channel.with_open_bin path (fun ch -> output_string ch body) in
+  let a = account "account" and k = key () and capacity _ = Some 1 in
+  let first = binding a k and second = binding a k in
+  let claim sender = S.claim ~root ~authority ~sender ~capacity in
+  let initial_ledger = read ledger and initial_witness = read witness in
+  outstanding (fresh (ok (claim operator first)));
+  let held_ledger = read ledger and held_witness = read witness in
+  restore ledger initial_ledger;
+  storage_failure (claim operator second);
+  storage_failure (S.provision ~root);
+  storage_failure (S.outstanding ~root ~authority ~account:a);
+  restore ledger held_ledger;
+  outstanding (existing (ok (claim operator first)));
+  saturated (ok (claim operator second));
+  restore witness initial_witness;
+  storage_failure (claim operator first);
+  restore witness held_witness;
+  let terminal = digest "ended" in
+  ignore (ok (S.settle ~root ~authority ~sender:operator ~call_id:first.call_id ~key:k ~terminal) : S.receipt);
+  let settled_ledger = read ledger in
+  restore ledger held_ledger;
+  storage_failure (claim operator second);
+  restore ledger settled_ledger;
+  check bool "current restore keeps the committed settlement" true
+    ((existing (ok (claim operator first))).state = S.Confirmed terminal);
+  let delegate permitted = ok (S.set_delegation ~root ~authority ~capacity ~account:a ~service:service_id ~permitted) in
+  delegate true;
+  let delegated_ledger = read ledger in
+  delegate false;
+  let revoked_ledger = read ledger in
+  restore ledger delegated_ledger;
+  storage_failure (claim service second);
+  restore ledger revoked_ledger;
+  check bool "current restore keeps the revoked delegation" true
+    (claim service second = Error S.Not_delegated);
+  outstanding (fresh (ok (claim operator second)))
+
+let refused_witness_write () = workspace @@ fun root ->
+  let authority = ok (S.provision ~root) in
+  let witness = Filename.concat root "provider-dispatch-witness.sqlite3" in
+  let sql statement =
+    let db = Sqlite3.db_open ~mode:`NO_CREATE witness in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+      check bool "install or remove the write fault" true (Sqlite3.exec db statement = Sqlite3.Rc.OK))
+  in
+  let c = binding (account "account") (key ()) in
+  let claim () = S.claim ~root ~authority ~sender:operator ~capacity:(fun _ -> Some 1) c in
+  sql {|CREATE TRIGGER reject_revision BEFORE UPDATE ON head
+        BEGIN SELECT RAISE(ABORT,'injected witness error'); END|};
+  storage_failure (claim ());
+  sql "DROP TRIGGER reject_revision";
+  check bool "failed witness update rolled back the physical grant" true
+    (S.inspect ~root ~authority ~sender:operator ~call_id:c.call_id = Error S.Call_not_found);
+  outstanding (fresh (ok (claim ())))
 
 let () =
   match Array.to_list Sys.argv with
@@ -167,4 +232,6 @@ let () =
   | _ -> run "provider dispatch" ["authority",
     [test_case "competing processes and duplicate dispatch" `Quick concurrent_claims;
      test_case "lost responses, delegated settlement and cap shrink" `Quick retirement_and_recovery;
-     test_case "missing and replaced ledger" `Quick ledger_identity]]
+     test_case "missing and replaced ledger" `Quick ledger_identity;
+     test_case "same authority stale grant, settlement or delegation" `Quick restore_same_authority;
+     test_case "witness failure rolls back the grant" `Quick refused_witness_write]]

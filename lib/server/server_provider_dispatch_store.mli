@@ -38,8 +38,10 @@ type error =
   | Store_unavailable of string
 
 val provision : root:string -> (id, error) result
-(** Explicitly create a new authority or read its original identity. The other
-    operations open only an existing ledger and require the pinned identity. *)
+(** Create a new ledger and commit witness, or read the identity of a matching
+    pair. Every mutation changes the revision in both files atomically.
+    Replacing one with an older copy fences the authority. Recovery from a
+    rollback of both files requires external reconciliation before resuming. *)
 
 val set_delegation :
   root:string -> authority:id -> capacity:(Account.t -> int option) ->

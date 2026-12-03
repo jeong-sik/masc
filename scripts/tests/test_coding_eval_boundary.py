@@ -145,7 +145,8 @@ assert_experiment_inputs() { :; }
             server = root / "server"
             server.write_text('''#!/bin/sh
 if [ "$1" = login ]; then
-  printf '%s\\n' '{"bearer_token":"fixture"}'
+  mkdir -p "$3/.masc/auth"
+  printf '%s\\n' fixture > "$3/.masc/auth/local-operator.session"
   exit 0
 fi
 printf '%s\\n' "$0" "$@" "$MASC_BASE_PATH" "$MASC_CONFIG_DIR" "$MASC_KEEPER_AUTONOMOUS_ENABLED" \
@@ -162,6 +163,7 @@ harness_wait_for_health() {
   for _ in 1 2 3 4 5; do [[ -s "$TARGET_DIR/launched" ]] && return 0; sleep 0.1; done
   return 1
 }
+harness_write_operator_session_headers() { :; }
 initialize_mcp_session() { :; }
 start_live_server
 printf '%s' "$PORT"

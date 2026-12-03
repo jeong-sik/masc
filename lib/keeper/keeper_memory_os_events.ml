@@ -12,11 +12,19 @@ let path_for_keepers_dir ~keepers_dir ~keeper_id =
 
 type event_kind = Retrieved of { query : string }
 
+type observed_version =
+  { retrieval_id : string
+  ; fact_version : string
+  ; snapshot_revision : int
+  ; snapshot_updated_at : float
+  }
+
 type event =
   { recorded_at : float
   ; memory_id : string
   ; trace_id : string
   ; kind : event_kind
+  ; observed_version : observed_version option
   }
 
 let field_recorded_at = "recorded_at"
@@ -24,6 +32,13 @@ let field_memory_id = "memory_id"
 let field_trace_id = "trace_id"
 let field_kind = "kind"
 let field_query = "query"
+let field_observed_version = "observed_version"
+let field_retrieval_id = "retrieval_id"
+let field_fact_version = "fact_version"
+let field_snapshot_revision = "snapshot_revision"
+let field_snapshot_updated_at = "snapshot_updated_at"
+let observed_fields =
+  [ field_retrieval_id; field_fact_version; field_snapshot_revision; field_snapshot_updated_at ]
 let kind_retrieved = "retrieved"
 let common_fields = [ field_recorded_at; field_memory_id; field_trace_id; field_kind ]
 
@@ -35,16 +50,57 @@ let payload = function
   | Retrieved { query } -> [ field_query, `String query ]
 ;;
 
+let observed_version_to_json version =
+  `Assoc
+    [ field_retrieval_id, `String version.retrieval_id
+    ; field_fact_version, `String version.fact_version
+    ; field_snapshot_revision, `Int version.snapshot_revision
+    ; field_snapshot_updated_at, `Float version.snapshot_updated_at
+    ]
+;;
+
 let event_to_json (e : event) : Yojson.Safe.t =
   `Assoc
     ([ field_recorded_at, `Float e.recorded_at
     ; field_memory_id, `String e.memory_id
     ; field_trace_id, `String e.trace_id
     ; field_kind, `String (kind_token e.kind)
-    ] @ payload e.kind)
+    ] @ payload e.kind
+     @ match e.observed_version with
+       | None -> []
+       | Some version -> [ field_observed_version, observed_version_to_json version ])
 ;;
 
 let non_blank s = not (String.equal (String.trim s) "")
+
+let validate_observed_version version =
+  let* () =
+    if non_blank version.retrieval_id then Ok ()
+    else W.wire_fail [ W.Wire_field field_retrieval_id ] W.Blank_string
+  in
+  let* () =
+    if W.is_memory_id version.fact_version then Ok ()
+    else W.wire_fail [ W.Wire_field field_fact_version ] (W.Not_a_memory_id version.fact_version)
+  in
+  let* () =
+    if version.snapshot_revision >= 0 then Ok ()
+    else W.wire_fail [ W.Wire_field field_snapshot_revision ] W.Negative
+  in
+  if Float.is_finite version.snapshot_updated_at then Ok ()
+  else W.wire_fail [ W.Wire_field field_snapshot_updated_at ] W.Not_finite
+;;
+
+let observed_version_of_json = function
+  | `Assoc fields ->
+    let* () = W.exact_field_names_result observed_fields fields in
+    let* retrieval_id = W.wire_string_field field_retrieval_id fields in
+    let* fact_version = W.wire_string_field field_fact_version fields in
+    let* snapshot_revision = W.wire_int_field field_snapshot_revision fields in
+    let+ snapshot_updated_at = W.wire_number_field field_snapshot_updated_at fields in
+    { retrieval_id; fact_version; snapshot_revision; snapshot_updated_at }
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+    W.wire_here W.Expected_object
+;;
 
 (* Shared by the decoder and [append], so a row this module wrote is a row this
    module reads back. *)
@@ -59,12 +115,18 @@ let validate (e : event) : (event, W.wire_error) result =
     then Ok ()
     else W.wire_fail [ W.Wire_field field_memory_id ] (W.Not_a_memory_id e.memory_id)
   in
-  let+ () =
+  let* () =
     match e.kind with
     | Retrieved { query } ->
       if non_blank query
       then Ok ()
       else W.wire_fail [ W.Wire_field field_query ] W.Blank_string
+  in
+  let+ () =
+    match e.observed_version with
+    | None -> Ok ()
+    | Some version ->
+      W.wire_at (W.Wire_field field_observed_version) (validate_observed_version version)
   in
   e
 ;;
@@ -82,12 +144,22 @@ let event_of_json (json : Yojson.Safe.t) : (event, W.wire_error) result =
   | `Assoc fields ->
     let* token = W.wire_string_field field_kind fields in
     let* payload_fields, read_kind = kind_of_token token in
-    let* () = W.exact_field_names_result (common_fields @ payload_fields) fields in
+    let observed = List.assoc_opt field_observed_version fields in
+    let expected =
+      common_fields @ payload_fields
+      @ (if Option.is_some observed then [ field_observed_version ] else []) in
+    let* () = W.exact_field_names_result expected fields in
     let* recorded_at = W.wire_number_field field_recorded_at fields in
     let* memory_id = W.wire_string_field field_memory_id fields in
     let* trace_id = W.wire_string_field field_trace_id fields in
     let* kind = read_kind fields in
-    validate { recorded_at; memory_id; trace_id; kind }
+    let* observed_version =
+      match observed with
+      | None -> Ok None
+      | Some json ->
+        W.wire_at (W.Wire_field field_observed_version) (observed_version_of_json json)
+        |> Result.map Option.some in
+    validate { recorded_at; memory_id; trace_id; kind; observed_version }
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
     W.wire_here W.Expected_object
 ;;

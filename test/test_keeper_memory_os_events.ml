@@ -23,7 +23,7 @@ let id_c = memory_id 'c'
 let day = 86_400.
 
 let event ?(trace_id = "trace-1") ?(memory_id = id_a) ~at kind : Events.event =
-  { recorded_at = at; memory_id; trace_id; kind }
+  { recorded_at = at; memory_id; trace_id; kind; observed_version = None }
 ;;
 
 let retrieved ?trace_id ?memory_id ~at query =

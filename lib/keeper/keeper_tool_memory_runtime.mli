@@ -54,6 +54,13 @@ val keeper_memory_search_with_outcome
     Only emitted ordinary facts get Retrieved events. When the ranking index
     cannot answer, [ranking_unavailable=true] marks a partial scan over query
     terms. A partial scan preserves known matches and omits [no_match].
+
+    Emitted ordinary current facts retain a query-independent [fact_version] of
+    the visible claim and its precise observation times. When the retrieval
+    sidecar records the search, [retrieval_id] joins those versions to the
+    server's record of the snapshot it actually read. The tool result carries neither
+    the mixed-visibility snapshot's revision nor its update time.
+
     [turn_ref] names the Keeper turn that searched, for the decision log;
     a call outside a Keeper turn leaves it out. *)
 

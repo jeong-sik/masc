@@ -112,14 +112,19 @@ let durable_search_error_detail = function
   | Cursor_scope_unsupported -> "Pagination is available only for source=current."
 ;;
 
+let read_current_snapshot ~keepers_dir ~keeper_id =
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+    Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id)
+  |> Result.map_error (fun detail -> Snapshot_read_failed detail)
+;;
+
+let current_facts = function
+  | None -> []
+  | Some (snapshot : Keeper_memory_os_current.t) -> snapshot.facts
+;;
+
 let read_current_facts ~keepers_dir ~keeper_id =
-  match
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      Keeper_memory_os_current.read_for_keepers_dir ~keepers_dir ~keeper_id)
-  with
-  | Ok None -> Ok []
-  | Ok (Some snapshot) -> Ok snapshot.facts
-  | Error detail -> Error (Snapshot_read_failed detail)
+  Result.map current_facts (read_current_snapshot ~keepers_dir ~keeper_id)
 ;;
 
 let fact_match_lookup_text (matched : fact_match) = matched.claim
@@ -260,31 +265,63 @@ let search_durable_facts
 ;;
 
 let search_current ~config ~keepers_dir ~(meta : keeper_meta) ~query ~limit =
-  match read_current_facts ~keepers_dir ~keeper_id:meta.name with
+  match read_current_snapshot ~keepers_dir ~keeper_id:meta.name with
   | Error _ as error -> error
-  | Ok facts -> search_durable_facts ~config ~keepers_dir ~meta ~facts ~query ~limit
+  | Ok snapshot ->
+    Result.map
+      (fun answer -> snapshot, answer)
+      (search_durable_facts ~config ~keepers_dir ~meta ~facts:(current_facts snapshot) ~query ~limit)
 ;;
 
 (* [first_seen] and [last_seen] are absolute UTC ISO 8601, the form of the
    [Temporal] line the keeper compares them with. A relative age would be
    wrong in every later turn that rereads this result from history. *)
-let fact_match_to_json (m : fact_match) : Yojson.Safe.t =
-  `Assoc
-    ([ "text", `String m.claim
-     ; "category", `String m.category
-     ; "basis", Keeper_memory_os_types.basis_to_json m.basis
-     ; "store", `String (fact_store_to_string m.store)
-     ; "first_seen", `String (Masc_domain.iso8601_of_unix_seconds m.first_seen)
-     ]
-     @
-     match m.identity with
-     | Ordinary_memory_id { memory_id; origin; last_seen } ->
-       [ "memory_id", `String memory_id
-       ; "origin", `String (Keeper_memory_os_types.origin_kind_to_string origin)
-       ; "last_seen", `String (Masc_domain.iso8601_of_unix_seconds last_seen)
-       ]
-     | File_source source ->
-       [ "source_path", `String source.path; "source_sha256", `String source.sha256 ])
+let fact_match_fields (m : fact_match) =
+  [ "text", `String m.claim
+  ; "category", `String m.category
+  ; "basis", Keeper_memory_os_types.basis_to_json m.basis
+  ; "store", `String (fact_store_to_string m.store)
+  ; "first_seen", `String (Masc_domain.iso8601_of_unix_seconds m.first_seen)
+  ]
+  @
+  match m.identity with
+  | Ordinary_memory_id { memory_id; origin; last_seen } ->
+    [ "memory_id", `String memory_id
+    ; "origin", `String (Keeper_memory_os_types.origin_kind_to_string origin)
+    ; "last_seen", `String (Masc_domain.iso8601_of_unix_seconds last_seen)
+    ]
+  | File_source source ->
+    [ "source_path", `String source.path; "source_sha256", `String source.sha256 ]
+;;
+
+let fact_match_to_json matched : Yojson.Safe.t = `Assoc (fact_match_fields matched)
+;;
+
+type retrieved_memory =
+  { memory_id : string
+  ; fact_version : string
+  }
+
+let emitted_fact (matched : fact_match) =
+  let fields = fact_match_fields matched in
+  match matched.identity with
+  | File_source _ -> `Assoc fields, None
+  | Ordinary_memory_id { memory_id; last_seen; _ } ->
+    (* The structured display rounds timestamps to seconds. Fingerprint the
+       precise observation, not the search, page, or mixed-visibility snapshot.
+       Only emitted hits reach this path; it is outside the cursor calculation. *)
+    let fact_version =
+      Snapshot_protocol.revision_of_json
+        ~namespace:"sha256"
+        (`Assoc
+           [ "schema", `String "masc.ordinary-memory-fact-version.v1"
+           ; "fact", `Assoc fields
+           ; "first_seen_unix", `Float matched.first_seen
+           ; "last_seen_unix", `Float last_seen
+           ])
+    in
+    `Assoc (("fact_version", `String fact_version) :: fields),
+    Some { memory_id; fact_version }
 ;;
 
 (* --- The Memory writer beside a search (RFC librarian-call-only-proposes §11.5) --- *)
@@ -503,15 +540,16 @@ let all_search_match_file_path = function
   | All_absorbed _ | All_dropped _ | All_history _ -> None
 ;;
 
-let all_search_match_to_json = function
-  | All_fact match_ -> fact_match_to_json match_
-  | All_absorbed match_ -> Keeper_memory_left.absorbed_to_json match_
-  | All_dropped match_ -> Keeper_memory_left.dropped_to_json match_
+let emitted_all_match = function
+  | All_fact matched -> emitted_fact matched
+  | All_absorbed matched -> Keeper_memory_left.absorbed_to_json matched, None
+  | All_dropped matched -> Keeper_memory_left.dropped_to_json matched, None
   | All_history message ->
     `Assoc
       [ "source", `String (memory_search_source_to_string History)
       ; "text", `String message
-      ]
+      ],
+    None
 ;;
 
 (* The memory a delivered result names: a current fact, or a fact that left
@@ -527,21 +565,17 @@ let memory_id_of_all_match = function
 (* Append one memory use event per id to the keeper's events sidecar.
    The caller's result is already decided; a failed append is
    reported in the log and does not change it. *)
-let record_memory_events ~keepers_dir ~(meta : keeper_meta) ~now ~kind memory_ids =
-  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
-  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-    Keeper_memory_os_events.append_all
-      ~keepers_dir
-      ~keeper_id:meta.name
-      (List.map
-         (fun memory_id : Keeper_memory_os_events.event ->
-            { recorded_at = now; memory_id; trace_id; kind })
-         memory_ids))
-  |> List.iter (fun error ->
-    Log.Keeper.warn
-      ~keeper_name:meta.name
-      "%s"
-      (Keeper_memory_os_events.append_error_to_string error))
+let record_memory_events ~keepers_dir ~(meta : keeper_meta) events =
+  let errors =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Keeper_memory_os_events.append_all ~keepers_dir ~keeper_id:meta.name events)
+  in
+  List.iter
+    (fun error ->
+      Log.Keeper.warn ~keeper_name:meta.name "%s"
+        (Keeper_memory_os_events.append_error_to_string error))
+    errors;
+  List.is_empty errors
 ;;
 
 (* --- Unified keeper_memory_search dispatch --- *)
@@ -567,13 +601,31 @@ let memory_search_outcome_to_string = function
 (* What one search answered, before it is recorded. [durable_candidates]
    counts the durable facts and absorbed rows searched; history has no such
    count, so a source=all search can match more than it counts. *)
+type observed_search =
+  { snapshot_revision : int
+  ; snapshot_updated_at : float
+  ; matches : retrieved_memory list
+  }
+
+let observed_search snapshot matches =
+  match snapshot, List.filter_map Fun.id matches with
+  | Some (snapshot : Keeper_memory_os_current.t), (_ :: _ as matches) ->
+    Some
+      { snapshot_revision = snapshot.revision
+      ; snapshot_updated_at = snapshot.updated_at
+      ; matches
+      }
+  | (Some _ | None), [] | None, _ :: _ -> None
+;;
+
 type search_answer =
-  { output : Yojson.Safe.t
+  { output : (string * Yojson.Safe.t) list
   ; match_count : int
   ; durable_candidates : int option
   ; read_errors : bool
   ; matched_memory_ids : string list
   ; retained_artifacts : Tool_output.artifact_ref list
+  ; observed_search : observed_search option
   }
 
 (* The cursor names a current corpus and a position in its ordered answer.
@@ -673,22 +725,21 @@ let keeper_memory_search_with_outcome
     in
     let source_label = memory_search_source_to_string source in
     let durable_answer ~fact_jsons ~fact_total ~coverage ~read_errors ~read_error_fields
-        ~matched_memory_ids ~retained_artifacts =
+        ~matched_memory_ids ~retained_artifacts ~observed_search =
       let match_count = List.length fact_jsons in
       let read_errors = read_errors || coverage = Query_match.Index_unavailable in
       let output =
-        `Assoc
-          ([ "query", `String query
-           ; "source", `String source_label
-           ; "total_candidates", `Int fact_total
-           ; "match_count", `Int match_count
-           ; "matches", `List fact_jsons
-           ]
-           @ (if match_count = 0 && not read_errors then ["no_match", `Bool true] else [])
-           @ ranking_coverage_fields coverage
-           @ read_error_fields @ memory_writer_fields ~config ~keeper_name:meta.name) in
+        [ "query", `String query
+        ; "source", `String source_label
+        ; "total_candidates", `Int fact_total
+        ; "match_count", `Int match_count
+        ; "matches", `List fact_jsons
+        ]
+        @ (if match_count = 0 && not read_errors then ["no_match", `Bool true] else [])
+        @ ranking_coverage_fields coverage
+        @ read_error_fields @ memory_writer_fields ~config ~keeper_name:meta.name in
       Ok { output; match_count; durable_candidates = Some fact_total; read_errors; matched_memory_ids
-         ; retained_artifacts }
+         ; retained_artifacts; observed_search }
     in
     (* A commit log line that does not decode is left out of the results, and
        both the model and the operator are told: what it removed is not known,
@@ -730,7 +781,7 @@ let keeper_memory_search_with_outcome
     let current_stores cursor =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:None with
       | Error _ as error -> error
-      | Ok { matches; total = fact_total; verification; coverage; corpus_revision; _ } ->
+      | Ok (snapshot, { matches; total = fact_total; verification; coverage; corpus_revision; _ }) ->
         (* Rank the complete current answer before slicing. The per-page bound
            must not discard the facts later pages need. *)
         let revision = current_page_revision ~corpus:(corpus_revision ()) ~keeper:meta.name
@@ -740,6 +791,7 @@ let keeper_memory_search_with_outcome
          | Error _ as error -> error
          | Ok offset ->
            let fact_matches = take limit (List.drop offset matches) in
+           let facts, observations = List.map emitted_fact fact_matches |> List.split in
            let next_offset = offset + List.length fact_matches in
            let truncated = next_offset < List.length matches in
            let page_fields =
@@ -752,9 +804,10 @@ let keeper_memory_search_with_outcome
              match matched.identity with
              | Ordinary_memory_id { memory_id; _ } -> Some memory_id
              | File_source _ -> None) fact_matches in
-           durable_answer ~fact_jsons:(List.map fact_match_to_json fact_matches)
+           durable_answer ~fact_jsons:facts
              ~fact_total ~coverage ~read_errors:(verification.deferred <> [])
-             ~read_error_fields:(page_fields @ source_fields) ~matched_memory_ids ~retained_artifacts)
+             ~read_error_fields:(page_fields @ source_fields) ~matched_memory_ids ~retained_artifacts
+             ~observed_search:(observed_search snapshot observations))
     in
     (* Source=all combines current facts, absorbed/dropped rows, and history. The match
        tier before the store order ({!Query_match.select}): a weaker current fact does
@@ -765,7 +818,7 @@ let keeper_memory_search_with_outcome
     let all_stores () =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:(Some limit) with
       | Error _ as error -> error
-      | Ok { facts; matches = fact_matches; total = fact_total; verification; coverage = current_coverage; _ } ->
+      | Ok (snapshot, { matches = fact_matches; total = fact_total; verification; coverage = current_coverage; _ }) ->
         (
            (* An absorbed fact names the claim that now says it. When that
               claim answers this search too, the absorbed fact says the same
@@ -788,7 +841,7 @@ let keeper_memory_search_with_outcome
                fact_matches
            in
            let left, unavailable =
-             match read_left ~keepers_dir ~keeper_id:meta.name ~current:facts with
+             match read_left ~keepers_dir ~keeper_id:meta.name ~current:(current_facts snapshot) with
              | Ok left -> Some left, None
              | Error error -> None, Some error
            in
@@ -815,6 +868,7 @@ let keeper_memory_search_with_outcome
                ~claim_of:all_search_match_text ~query candidates
            in
            let selected = take limit (Query_match.items selection) in
+           let facts, observations = List.map emitted_all_match selected |> List.split in
            let coverage = Query_match.combine current_coverage (Query_match.combine left_coverage selection.coverage) in
            let source_fields, retained_artifacts = verification_fields verification in
            let read_errors =
@@ -823,13 +877,13 @@ let keeper_memory_search_with_outcome
              || (match left with Some { unreadable; _ } -> unreadable > 0 | None -> false)
              || unavailable <> None
            in
-           durable_answer ~fact_jsons:(List.map all_search_match_to_json selected)
+           durable_answer ~fact_jsons:facts
              ~fact_total:(fact_total + left_total) ~coverage ~read_errors
              ~read_error_fields:(["left_guidance", `String left_guidance]
                @ left_fields ~left ~unavailable @ history_read_error_fields history
                @ source_fields)
              ~matched_memory_ids:(List.filter_map memory_id_of_all_match selected)
-             ~retained_artifacts)
+             ~retained_artifacts ~observed_search:(observed_search snapshot observations))
     in
     (* source=absorbed and source=dropped. A fact that left and comes back in
        the answer is a retrieval like a current one, so a later reader can
@@ -846,7 +900,7 @@ let keeper_memory_search_with_outcome
            durable_answer ~fact_jsons ~fact_total:total ~coverage
              ~read_errors:(left.Keeper_memory_left.unreadable > 0)
              ~read_error_fields:(["left_guidance", `String left_guidance] @ left_fields ~left:(Some left) ~unavailable:None)
-             ~matched_memory_ids:memory_ids ~retained_artifacts:[])
+             ~matched_memory_ids:memory_ids ~retained_artifacts:[] ~observed_search:None)
     in
     let result =
       match source, Safe_ops.safe_member "cursor" args with
@@ -861,19 +915,19 @@ let keeper_memory_search_with_outcome
         let match_jsons = List.map (fun msg -> `String msg) matches in
         Ok
           { output =
-              `Assoc
-                ([ "query", `String query
-                 ; "source", `String source_label
-                 ; "match_count", `Int (List.length matches)
-                 ; "matches", `List match_jsons
-                 ]
-                 @ (if no_match then [ "no_match", `Bool true ] else [])
-                 @ history_read_error_fields history)
+              [ "query", `String query
+              ; "source", `String source_label
+              ; "match_count", `Int (List.length matches)
+              ; "matches", `List match_jsons
+              ]
+              @ (if no_match then [ "no_match", `Bool true ] else [])
+              @ history_read_error_fields history
           ; match_count = List.length matches
           ; durable_candidates = None
           ; read_errors = history_has_read_errors history
           ; matched_memory_ids = []
           ; retained_artifacts = []
+          ; observed_search = None
           }
       | All -> all_stores ()
       | Dropped ->
@@ -931,22 +985,61 @@ let keeper_memory_search_with_outcome
            (if rejection then "keeper_memory_search refused the page cursor"
             else "keeper_memory_search could not read the durable memory store"))
       |> Keeper_tool_execution.with_retained_artifacts artifacts
-    | Ok { output = result; match_count; durable_candidates; read_errors; matched_memory_ids; retained_artifacts } ->
+    | Ok { output = result; match_count; durable_candidates; read_errors; matched_memory_ids; retained_artifacts
+         ; observed_search } ->
     record_search_outcome
       (match match_count > 0, read_errors with
        | true, (true | false) -> Matched
        | false, false -> No_match
        | false, true -> No_match_partial_read);
     (* Each memory the model was shown, current or one that left, is a
-       retrieval: the event is what later says this memory was used. A
-       sidecar that cannot be written does not take the results away from the
-       model; it is said in the log. *)
-    record_memory_events
-      ~keepers_dir
-      ~meta
-      ~now:(Time_compat.now ())
-      ~kind:(Keeper_memory_os_events.Retrieved { query })
-      matched_memory_ids;
+       retrieval: the event is what later says this memory was used. An
+       ordinary current fact also carries the version it was read at, joined
+       by [retrieval_id] to this search. A sidecar that cannot be written does
+       not take the results away from the model; it is said in the log. *)
+    let observed =
+      Option.map (fun (search : observed_search) -> Random_id.uuid_v7 (), search) observed_search
+    in
+    let observed_version memory_id =
+      match observed with
+      | None -> None
+      | Some (id, search) ->
+        List.find_map
+          (fun (hit : retrieved_memory) ->
+             if String.equal hit.memory_id memory_id
+             then
+               Some
+                 { Keeper_memory_os_events.retrieval_id = id
+                 ; fact_version = hit.fact_version
+                 ; snapshot_revision = search.snapshot_revision
+                 ; snapshot_updated_at = search.snapshot_updated_at
+                 }
+             else None)
+          search.matches
+    in
+    let recorded_at = Time_compat.now () in
+    let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+    let events =
+      List.map
+        (fun memory_id : Keeper_memory_os_events.event ->
+           { recorded_at
+           ; memory_id
+           ; trace_id
+           ; kind = Retrieved { query }
+           ; observed_version = observed_version memory_id
+           })
+        matched_memory_ids
+    in
+    (* This sidecar is read as counts/dates outside the owner's memory
+       history. Whole-store metadata never goes in generic decisions. The
+       answer names [retrieval_id] only when the versions it joins were
+       written. *)
+    let retrieval_id =
+      match events with
+      | [] -> None
+      | _ :: _ ->
+        if record_memory_events ~keepers_dir ~meta events then Option.map fst observed else None
+    in
     (* Day-1 search logging: append search event to decisions log. *)
     (try
        let log_entry =
@@ -960,6 +1053,9 @@ let keeper_memory_search_with_outcome
               , `List (List.map (fun id -> `String id) matched_memory_ids) )
             ; "read_errors", `Bool read_errors
             ]
+            @ (match retrieval_id with
+                | Some id -> [ "retrieval_id", `String id ]
+                | None -> [])
             @ (* History reads messages, not a store with a candidate count. *)
             (match durable_candidates with
              | Some total -> [ "durable_candidates", `Int total ]
@@ -982,7 +1078,11 @@ let keeper_memory_search_with_outcome
        Log.Keeper.warn ~keeper_name:meta.name
          "memory_search decision-log append failed: %s"
          (Printexc.to_string exn));
-    Keeper_tool_execution.success (Yojson.Safe.to_string result)
+    let result =
+      match retrieval_id with
+      | Some id -> ("retrieval_id", `String id) :: result
+      | None -> result in
+    Keeper_tool_execution.success (Yojson.Safe.to_string (`Assoc result))
     |> Keeper_tool_execution.with_retained_artifacts retained_artifacts
 ;;
 

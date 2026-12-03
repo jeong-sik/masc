@@ -760,3 +760,47 @@
 .kpt-input-original summary {
   cursor: pointer;
 }
+
+.kpt-input-memory-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-4);
+  margin: var(--sp-2) 0 0;
+}
+
+.kpt-input-memory-dates dt,
+.kpt-input-memory-reference dt,
+.kpt-input-memory-reference summary {
+  color: var(--fg-2);
+  font-size: var(--fs-11);
+}
+
+.kpt-input-memory-dates dd,
+.kpt-input-memory-reference dd {
+  margin: 0;
+  color: var(--fg-1);
+  font-size: var(--fs-12);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpt-input-memory-reference {
+  margin-top: var(--sp-2);
+}
+
+.kpt-input-memory-reference summary {
+  cursor: pointer;
+}
+
+.kpt-input-memory-reference dl {
+  display: grid;
+  gap: var(--sp-1);
+  margin: var(--sp-1) 0 0;
+}
+
+.kpt-input-memory-reference dd + dt {
+  margin-top: var(--sp-1);
+}
+
+.kpt-input-memory-reference code {
+  margin: 0;
+}

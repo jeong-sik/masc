@@ -5789,6 +5789,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       index: 1, kind: 'message', role: 'user', bytes: new TextEncoder().encode(automaticContextText).length, sha256: '3'.repeat(64),
     }
     const otherUserPart = { index: 2, kind: 'message', role: 'user', bytes: 23, sha256: '4'.repeat(64) }
+    const requestBodyBytes = 123_456
+    const requestBodySha256 = 'b'.repeat(64)
     const observedTurns: string[] = []
     const readParts: { turnRef: string; index: number }[] = []
     const readFormationOrigins: (string | null)[] = []
@@ -5825,7 +5827,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           wire: {
             phase: 'Pre_dispatch_serialization', capture_id: 'capture', provider: 'ollama',
             model: turnRef === 'trace#2' ? 'qwen3:8b' : 'unbound-old-model',
-            http_codec: 'chat', stream: false, body_bytes: part.bytes, body_sha256: 'b'.repeat(64),
+            http_codec: 'chat', stream: false, body_bytes: requestBodyBytes, body_sha256: requestBodySha256,
           },
           parts: [part, automaticContextPart, otherUserPart],
           ...(replyEvidence && turnRef === 'trace#0'
@@ -5906,7 +5908,18 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(latest!)
     const confirmed = await chat.findByTestId('keeper-reply-evidence-confirmed')
     expect(confirmed.textContent).toContain('qwen3:8b')
-    expect(confirmed.textContent).toContain('provider-request-3')
+    const observedRequest = within(confirmed).getByRole('region', { name: '턴에서 관측한 생성 요청' })
+    expect(within(observedRequest).getByText('기록 시각').querySelector('time')?.dateTime)
+      .toBe(new Date(1_800_000_175 * 1000).toISOString())
+    const requestSummary = within(observedRequest).getByText('요청 기록', { selector: 'summary' })
+    const requestDetails = requestSummary.closest('details')!
+    expect(requestDetails.open).toBe(false)
+    fireEvent.click(requestSummary)
+    expect(requestDetails.open).toBe(true)
+    expect(within(requestDetails).getByText('전송 직전에 직렬화된 요청 본문을 관측했습니다.')).toBeTruthy()
+    expect(within(requestDetails).getByText('provider-request-3')).toBeTruthy()
+    expect(within(requestDetails).getByText('123,456 바이트')).toBeTruthy()
+    expect(within(requestDetails).getByText(requestBodySha256)).toBeTruthy()
     expect(confirmed.textContent).not.toContain(automaticMemoryId)
     expect(confirmed.textContent).not.toContain(automaticFactVersion)
     expect(within(confirmed).queryByRole('button', { name: '근거 대화' })).toBeNull()

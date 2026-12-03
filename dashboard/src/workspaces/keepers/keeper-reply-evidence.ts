@@ -103,7 +103,7 @@ function RecordedModelInputs({ snapshot, onOpenSourceTurn, jump }: RecordedReply
     <details ref=${container} class="kp-reply-evidence-inputs" onToggle=${(event: Event) => {
       setOpen((event.currentTarget as HTMLDetailsElement).open)
     }}>
-      <summary>모델 입력 전체 <span class="tnum">${snapshot.parts.length}개</span></summary>
+      <summary>저장된 모델 입력 <span class="tnum">${snapshot.parts.length}개</span></summary>
       ${open && html`<${KeeperProviderInputParts} snapshot=${snapshot} showReplyEvidence=${true}
         onOpenSourceTurn=${onOpenSourceTurn} />`}
     </details>
@@ -119,21 +119,29 @@ function RecordedReplyPath({ snapshot, onOpenSourceTurn }: RecordedReplyProps) {
 
   return html`
     <section class="kp-reply-evidence-confirmed" aria-labelledby=${headingId} data-testid="keeper-reply-evidence-confirmed">
-      <h3 id=${headingId}>답변 경로</h3>
+      <h3 id=${headingId}>턴의 요청과 입력</h3>
       <ol class="kp-reply-evidence-path" role="list">
         <li class="kp-reply-evidence-stop" data-stop="call">
-          <section class="kp-reply-evidence-call" aria-label="답변을 생성한 모델 호출">
+          <section class="kp-reply-evidence-call" aria-label="턴에서 관측한 생성 요청">
             <div class="kp-reply-evidence-call-time">
               <h4>생성 호출</h4>
-              <${EvidenceTime} instant=${new Date(snapshot.capturedAt * 1000)} />
+              <span>기록 시각 <${EvidenceTime} instant=${new Date(snapshot.capturedAt * 1000)} /></span>
             </div>
             <div class="kp-reply-evidence-model">
               <strong>${snapshot.wire.model}</strong>
               <span>${snapshot.wire.provider}</span>
             </div>
             <details class="kp-reply-evidence-reference">
-              <summary>호출 참조</summary>
-              <code>${snapshot.replyRequest?.nodeId}</code>
+              <summary>요청 기록</summary>
+              <p>전송 직전에 직렬화된 요청 본문을 관측했습니다.</p>
+              <dl>
+                <dt>요청 노드 ID</dt>
+                <dd><code>${snapshot.replyRequest?.nodeId}</code></dd>
+                <dt>본문 크기</dt>
+                <dd class="tnum">${snapshot.wire.bodyBytes.toLocaleString('ko-KR')} 바이트</dd>
+                <dt>본문 SHA-256</dt>
+                <dd><code>${snapshot.wire.bodySha256}</code></dd>
+              </dl>
             </details>
           </section>
         </li>
@@ -231,10 +239,10 @@ export function KeeperReplyEvidence({
           </figcaption>
           <blockquote>${replyPreview}</blockquote>
         </figure>
-        ${evidence.kind === 'loading' && html`<p class="kp-reply-evidence-status" role="status">답변에 연결된 입력을 확인하는 중…</p>`}
+        ${evidence.kind === 'loading' && html`<p class="kp-reply-evidence-status" role="status">턴의 입력 기록을 확인하는 중…</p>`}
         ${evidence.kind === 'unbound' && html`
           <p class="kp-reply-evidence-status" role="status" data-testid="keeper-reply-evidence-unbound">
-            이 답변을 생성한 호출에 연결된 입력 기록이 없어요.
+            이 턴에서 확인할 수 있는 생성 요청 기록이 없어요.
           </p>
         `}
         ${evidence.kind === 'failed' && html`

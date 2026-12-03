@@ -3760,7 +3760,9 @@ let check_otel_health_shape label json =
     (List.mem
        (otel |> member "status" |> to_string)
        [ "ok"; "inactive"; "degraded"; "disabled" ]);
-  ignore (otel |> member "endpoint" |> to_string);
+  (* Null until boot loads the OTel settings, which this test does not. *)
+  Alcotest.(check bool) (label ^ " otel endpoint is a string or null") true
+    (match otel |> member "endpoint" with `String _ | `Null -> true | _ -> false);
   ignore (otel |> member "service_name" |> to_string);
   ignore (otel |> member "exporter_active" |> to_bool);
   ignore (otel |> member "exporter_degraded" |> to_bool);

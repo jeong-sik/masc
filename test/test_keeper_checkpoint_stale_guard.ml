@@ -2885,8 +2885,9 @@ let test_a_save_after_a_load_for_save_encodes_only_the_new_messages () =
    proved, so its exact snapshot is digested from that proof: the reference a
    full digest names, for a small part of the allocation. The measured
    snapshot runs before the full digest, which would leave every message's
-   encoding in the process's table. A value no kept proof covers gets the same
-   reference from a full digest. *)
+   encoding in the process's table. Another Keeper's longer proof is tried
+   first and refused at its first message. A value no kept proof covers gets
+   the same reference from a full digest. *)
 let most_bytes_an_exact_snapshot_onto_a_proof_may_allocate_per_document_byte = 0.25
 
 let full_content_digest (cp : Agent_core.Checkpoint.t) =
@@ -2916,6 +2917,10 @@ let test_an_exact_snapshot_of_a_turn_encodes_only_the_new_messages () =
   let sid = "snapshot-onto-proof" in
   save_kept_ok ~keeper_name:kept_keeper ~session_dir
     (fixture_checkpoint ~session_id:sid ~turn_count:1 (fixture_history ())) "save turn 1";
+  save_kept_ok ~keeper_name:"snapshot-other-keeper" ~session_dir
+    (fixture_checkpoint ~session_id:"snapshot-other-trace" ~turn_count:1
+       (fixture_history () @ [ fixture_text Agent_core.Types.User "one longer" ]))
+    "another Keeper's longer history";
   Keeper_checkpoint_store.forget_turn_proofs
     ~session_root:(Filename.dirname session_dir) ~keeper_name:kept_keeper;
   let loaded = load_for_save_or_fail ~keeper_name:kept_keeper ~session_dir ~session_id:sid "load" in

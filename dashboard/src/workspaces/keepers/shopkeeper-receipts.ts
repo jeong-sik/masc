@@ -71,10 +71,10 @@ function ReceiptBook({ keeper }: { readonly keeper: Buyer }) {
     return () => { frames(); reconnect(); resync() }
   }, [refresh])
 
-  const entries = read.error === null ? read.data : null
+  const entries = read.data
   const receipt = entries?.find(row => row.seq === selected) ?? entries?.[0]
   return html`<section class="kp-shop-receipt-book" aria-label="구매 영수증">
-    <${KeeperReadNotice} read=${{ ...read, data: entries }} label="구매 영수증" />
+    <${KeeperReadNotice} read=${read} label="구매 영수증" />
     ${entries?.length === 0 && html`<p class="kp-empty">아직 이 Keeper의 구매 영수증이 없습니다.</p>`}
     ${entries && entries.length > 1 && html`<label class="kp-shop-receipt-picker">지난 영수증
       <select class="kp-input" value=${String(receipt?.seq)} onChange=${(e: Event) =>

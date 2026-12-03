@@ -103,9 +103,6 @@ let make_keeper_meta ?(name = "judge-keeper") () : Keeper_meta_contract.keeper_m
 (** {2 Group 1: Helper / Formatting Functions} *)
 
 let test_visibility_of_string () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
   Alcotest.(check string) "public" "public"
     (match Board_tool.visibility_of_string "public" with
      | Some Board.Public -> "public" | _ -> "other");
@@ -217,28 +214,24 @@ let test_invalid_visibility_rejected_in_post_and_list () =
    "unknown defaults to Hot" behavior is now an explicit Error so
    garbage input is surfaced instead of swallowed. *)
 let test_sort_order_of_string () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
-  let check name expected input =
-    match Board_tool.parse_sort_order input with
-    | Ok v when v = expected -> Alcotest.(check string) name name name
-    | Ok _ -> Alcotest.failf "%s: parsed wrong variant" name
-    | Error e -> Alcotest.failf "%s: expected Ok, got Error: %s" name e
+  let sort_order =
+    Alcotest.testable
+      (fun fmt order -> Format.pp_print_string fmt (Board_dispatch.sort_order_to_string order))
+      ( = )
   in
-  check "hot" Board_tool.Hot "hot";
-  check "trending" Board_tool.Trending "trending";
-  check "recent" Board_tool.Recent "recent";
-  check "updated" Board_tool.Updated "updated";
-  check "discussed" Board_tool.Discussed "discussed";
-  (* Garbage input is now an explicit Error, not a silent Hot default. *)
+  let check input expected =
+    Alcotest.(check (result sort_order string)) input (Ok expected)
+      (Board_tool.parse_sort_order input)
+  in
+  check "hot" Board_tool.Hot;
+  check "trending" Board_tool.Trending;
+  check "recent" Board_tool.Recent;
+  check "updated" Board_tool.Updated;
+  check "discussed" Board_tool.Discussed;
   Alcotest.(check bool) "garbage rejected" true
-    (match Board_tool.parse_sort_order "xyz" with Error _ -> true | Ok _ -> false)
+    (Result.is_error (Board_tool.parse_sort_order "xyz"))
 
 let test_board_error_to_string () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
   (* Whole-string compares, because every arm of [board_error_to_string]
      echoes its payload: "has text" held for all eight, and 'b' was satisfied
      by the payload "bad" rather than by the label — "Validation error" has no
@@ -607,9 +600,6 @@ let test_inline_board_post_author_rewrites_caller_claim () =
 (** {2 Group 2: JSON helper functions} *)
 
 let test_get_string () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
   let args = make_args [("key", `String "value")] in
   Alcotest.(check string) "get existing" "value"
     (Tool_args.get_string args "key" "default");
@@ -617,9 +607,6 @@ let test_get_string () =
     (Tool_args.get_string args "missing" "default")
 
 let test_get_string_opt () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
   let args = make_args [("key", `String "value")] in
   Alcotest.(check (option string)) "get existing" (Some "value")
     (Tool_args.get_string_opt args "key");
@@ -627,9 +614,6 @@ let test_get_string_opt () =
     (Tool_args.get_string_opt args "missing")
 
 let test_get_int () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
   let args = make_args [("n", `Int 42)] in
   Alcotest.(check int) "get existing" 42
     (Tool_args.get_int args "n" 0);
@@ -637,9 +621,6 @@ let test_get_int () =
     (Tool_args.get_int args "missing" 0)
 
 let test_get_bool () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
   let args = make_args [("flag", `Bool true)] in
   Alcotest.(check bool) "get existing" true
     (Tool_args.get_bool args "flag" false);
@@ -4661,9 +4642,6 @@ let test_dispatch_unknown_tool () =
 (** {2 Group 8: Tool Schema Definitions} *)
 
 let test_tools_count () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
   let names = List.map (fun (t : Masc_domain.tool_schema) -> t.name) Board_tool.tools in
   Alcotest.(check int) "23 tool schemas" 23 (List.length names);
   Alcotest.(check bool)
@@ -4672,17 +4650,11 @@ let test_tools_count () =
     (List.mem "masc_board_cleanup" names)
 
 let test_tools_names_unique () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
   let names = List.map (fun (t : Masc_domain.tool_schema) -> t.name) Board_tool.tools in
   let unique = List.sort_uniq String.compare names in
   Alcotest.(check int) "all names unique" (List.length names) (List.length unique)
 
 let test_tools_all_have_descriptions () =
-  with_eio @@ fun env ->
-  Fs_compat.set_fs (Eio.Stdenv.fs env);
-  cleanup ();
   List.iter (fun (t : Masc_domain.tool_schema) ->
     Alcotest.(check bool) (Printf.sprintf "%s has description" t.name) true
       (String.length t.description > 0)

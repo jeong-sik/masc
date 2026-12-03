@@ -540,7 +540,14 @@ let apply_http_reply ~now (m : Model.t) reply =
       (Error
          ((Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as err)) ->
       let auth_methods = Rbac.auth_methods_of_session m.auth_session in
-      let detail = Msg.http_error_detail err in
+      let starting = Msg.server_starting_of_error err in
+      let detail =
+        match starting with
+        | Some step ->
+            Say.resolve m.lang
+              (Observed.refusal_reason (Observed.Server_starting step))
+        | None -> Msg.http_error_detail err
+      in
       let next_session =
         match err with
         | Msg.Http_error { status = 401; _ } ->
@@ -554,10 +561,16 @@ let apply_http_reply ~now (m : Model.t) reply =
             Rbac.Auth_unavailable { reason = detail }
       in
       let m1, inc_cmds =
-        match err with
-        | Msg.Http_error { status = (401 | 403); _ } -> (m, [])
-        | Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _
-        | Msg.Workspace_mismatch _ ->
+        match err, starting with
+        | Msg.Http_error { status = (401 | 403); _ }, _ -> (m, [])
+        | ( ( Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _
+            | Msg.Workspace_mismatch _ ),
+            Some _ ) ->
+            (* A server that is starting has not failed: nothing to record. *)
+            (m, [])
+        | ( ( Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _
+            | Msg.Workspace_mismatch _ ),
+            None ) ->
             let summary =
               Say.concat ~sep:": "
                 [
@@ -575,7 +588,8 @@ let apply_http_reply ~now (m : Model.t) reply =
       let next, trans_cmds =
         apply_auth_session_transition ~now ~next_session m1
       in
-      (next, inc_cmds @ trans_cmds)
+      ( { next with server_starting_seen_mono = Option.map (fun _ -> now) starting }
+      , inc_cmds @ trans_cmds )
   | Msg.Reply_auth_provider_accounts (Ok snap) ->
       ( {
           m with

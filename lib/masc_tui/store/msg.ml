@@ -167,6 +167,13 @@ let http_error_summary = function
   | Decode_error _ ->
       Say.make ~ko:"응답 디코드 오류" ~en:"Response decode error"
 
+let server_starting_of_error = function
+  | Http_error { status; body; api_error } -> (
+      match scoped_read_refusal ~status ~body api_error with
+      | Some (Observed.Server_starting step) -> Some step
+      | Some Observed.Workspace_precondition | None -> None)
+  | Transport _ | Workspace_mismatch _ | Decode_error _ -> None
+
 let http_error_detail = function
   | Transport te -> Chat_transcript.scrub_secrets_in_text (transport_error_detail te)
   | Workspace_mismatch { expected_instance; observed_instance; message; _ } ->

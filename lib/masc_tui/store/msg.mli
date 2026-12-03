@@ -23,6 +23,12 @@ type http_error =
   | Decode_error of string
 
 val http_error_summary : http_error -> Say.t
+
+val server_starting_of_error : http_error -> Server_boot.step option option
+(** [Some step] when the server refused the request with [server_booting]
+    because it is still starting; [step] is the boot step the refusal names,
+    [None] if it names none this build knows. [None] for every other error. *)
+
 val http_error_detail : http_error -> string
 
 val http_error_retryable : http_error -> bool

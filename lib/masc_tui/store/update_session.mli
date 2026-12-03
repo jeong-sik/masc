@@ -42,3 +42,9 @@ val reset_identity_for_protocol_change : Model.t -> Model.t
 val maybe_recheck_auth : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 (** Re-probe the current server identity after an unexpected 403/401 on an
     authenticated session, subject to a cooldown. *)
+
+val retry_server_starting : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
+(** One second after the identity check was refused because the server is
+    starting, ask the server's health again while the session still waits on
+    it. The answer decides the next step: a session, or another refusal that
+    schedules the next look. Does nothing in any other state. *)

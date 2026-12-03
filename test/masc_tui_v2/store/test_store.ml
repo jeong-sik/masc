@@ -1109,6 +1109,112 @@ let test_chat_stream_409_from_another_instance () =
     | [ { Drafts.state = Drafts.Failed_retryable _; _ } ] -> true
     | _ -> false)
 
+(* The identity check of a server that is still starting: the gate names the
+   boot step, no incident is recorded, and the health is asked again a second
+   later while the session still waits. *)
+let test_identity_check_waits_for_a_starting_server () =
+  let probing =
+    Model.initial
+      ~auth_session:
+        (Rbac.Probing_identity { auth_methods = Rbac.default_auth_methods })
+      ()
+  in
+  let starting_refusal ?step () =
+    let json =
+      `Assoc
+        ([ "error", `String "the server is still starting"
+         ; "code", `String "server_booting" ]
+         @ (match step with Some word -> [ "step", `String word ] | None -> []))
+    in
+    match Wire_common.decode_api_error json with
+    | Ok api_error ->
+      Msg.Http_error
+        { status = 503; body = Yojson.Safe.to_string json; api_error = Some api_error }
+    | Error detail -> Alcotest.fail detail
+  in
+  let whoami_error m err =
+    Update.step ~now:t0 m
+      (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_auth_whoami (Error err) })
+  in
+  let tick ~after_ms m =
+    Update.step ~now:(Clock.Mono.after_ms t0 after_ms) m (Msg.Tick { wall_unix = 1.0 })
+  in
+  let gated, _ = whoami_error probing (starting_refusal ~step:"starting_executors" ()) in
+  let starting_reason step =
+    Say.resolve gated.lang (Observed.refusal_reason (Observed.Server_starting step))
+  in
+  Alcotest.(check bool) "the gate names the boot step it is waiting on" true
+    (Rbac.equal_auth_session gated.auth_session
+       (Rbac.Auth_unavailable
+          { reason = starting_reason (Some Server_boot.Starting_executors) }));
+  Alcotest.(check bool) "a server that is starting has not failed: no incident" true
+    (gated.incidents = probing.incidents);
+  let unnamed, _ = whoami_error probing (starting_refusal ()) in
+  Alcotest.(check bool) "a refusal that names no known step still says it is starting" true
+    (Rbac.equal_auth_session unnamed.auth_session
+       (Rbac.Auth_unavailable { reason = starting_reason None }));
+  let failed, _ =
+    whoami_error probing (Msg.Http_error { status = 500; body = "boom"; api_error = None })
+  in
+  Alcotest.(check bool) "any other failure still records an incident" true
+    (failed.incidents <> probing.incidents);
+  Alcotest.(check bool) "and does not schedule a look" true
+    (Option.is_none failed.server_starting_seen_mono);
+  let other_failure = Msg.Http_error { status = 500; body = "boom"; api_error = None } in
+  let failed_after_wait, _ = whoami_error gated other_failure in
+  let _, failed_cmds = tick ~after_ms:1_000 failed_after_wait in
+  Alcotest.(check bool) "ordinary whoami failure ends an earlier startup wait" false
+    (has_get_health failed_cmds);
+  let health_failed, _ =
+    Update.step ~now:t0 gated
+      (Msg.Server_health_result { epoch = gated.epoch; result = Error other_failure })
+  in
+  let _, health_failed_cmds = tick ~after_ms:1_000 health_failed in
+  Alcotest.(check bool) "ordinary health failure ends an earlier startup wait" false
+    (has_get_health health_failed_cmds);
+  Alcotest.(check bool) "the refusal keeps when the server said it is starting" true
+    (Option.is_some gated.server_starting_seen_mono);
+  let early, early_cmds = tick ~after_ms:500 gated in
+  Alcotest.(check bool) "no look before a second has passed" false
+    (has_get_health early_cmds);
+  Alcotest.(check bool) "the wait is kept" true
+    (Option.is_some early.server_starting_seen_mono);
+  let due, due_cmds = tick ~after_ms:1_000 gated in
+  Alcotest.(check bool) "a second later the health is asked again" true
+    (has_get_health due_cmds);
+  Alcotest.(check bool) "once" true (Option.is_none due.server_starting_seen_mono);
+  let _, again_cmds = tick ~after_ms:2_000 due in
+  Alcotest.(check bool) "a refusal schedules the next look, not the tick" false
+    (has_get_health again_cmds);
+  let public_boot_health =
+    match Wire_common.decode_server_health
+            (`Assoc [ "server", `String "masc"; "version", `String "fixture"
+                    ; "account_mode", `String "multi_account" ]) with
+    | Ok health -> health
+    | Error detail -> Alcotest.fail detail
+  in
+  let reprobe, health_cmds =
+    Update.step ~now:(Clock.Mono.after_ms t0 1_000) due
+      (Msg.Server_health_result { epoch = due.epoch; result = Ok public_boot_health })
+  in
+  Alcotest.(check bool) "public health during boot asks whoami again" true
+    (List.exists (function Cmd.Http_get { req = Cmd.Get_auth_whoami; _ } -> true | _ -> false)
+       health_cmds);
+  let refused_again, _ =
+    Update.step ~now:(Clock.Mono.after_ms t0 1_000) reprobe
+      (Msg.Http_reply
+         { epoch = reprobe.epoch; reply = Msg.Reply_auth_whoami (Error (starting_refusal ())) })
+  in
+  let _, continuing_cmds = tick ~after_ms:2_000 refused_again in
+  Alcotest.(check bool) "a fresh starting refusal schedules the next probe" true
+    (has_get_health continuing_cmds);
+  let signed_in = { gated with auth_session = Rbac.admin_session } in
+  let settled, settled_cmds = tick ~after_ms:1_000 signed_in in
+  Alcotest.(check bool) "a session that no longer waits is left alone" false
+    (has_get_health settled_cmds);
+  Alcotest.(check bool) "and the wait is dropped" true
+    (Option.is_none settled.server_starting_seen_mono)
+
 (* 4. 409 workspace_mismatch recovery without loop *)
 let test_workspace_mismatch_recovery () =
   let initial = Model.initial ~auth_session:Rbac.admin_session () in
@@ -29696,6 +29802,8 @@ let () =
       , [
           Alcotest.test_case "409 epoch bump and anti-loop recovery" `Quick
             test_workspace_mismatch_recovery;
+          Alcotest.test_case "the identity check waits for a starting server" `Quick
+            test_identity_check_waits_for_a_starting_server;
           Alcotest.test_case "a new epoch drops the log cursor" `Quick
             test_new_epoch_forgets_log_cursor;
           Alcotest.test_case "a new epoch detaches open chat streams" `Quick

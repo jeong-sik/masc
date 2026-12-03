@@ -49,7 +49,7 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 ### 1.2 workspace 하나에 서버 하나
 
 - **[사실]** 서버는 시작하기 전에 base path 의 lease 파일을 kernel `lockf` 로 잡는다(`lib/server/server_startup_takeover.ml:377-387`, `:1049-1067`). 두 번째 `masc start` 는 "Base path … is locked" 를 남기고 끝난다(`:414`). 프로세스가 끝나면 lease 도 풀린다.
-- **[사실]** `masc setup-server` 는 아무것도 바꾸지 않고 주인을 알린다. 답은 여섯이다. `free`, `same_workspace`, `same_workspace_on_another_port`, `account_server`, `owner_unannounced`, `unknown_server`(`bin/masc_cli_owner_upgrade.ml:105-113`). `unknown_server` 에는 비어 있는 port 를 `suggested_port` 로 붙인다(`:115-117`). 주인을 읽지 못하면 `masc.setup_server_unread.v1` 을 내고 exit 1 로 끝난다(`:74`, `:96`).
+- **[사실]** `masc setup-server` 는 주인을 읽어 다섯 상태로 답한다. `free`, `same_workspace`, `same_workspace_on_another_port`, `owner_unannounced`, `unknown_server` 다(`bin/masc_cli_owner_upgrade.ml` 의 `inspect`, main `77568993`). `unknown_server` 에는 빈 port 를 찾으면 `suggested_port` 를 붙인다. 주인이나 인증 설정을 읽지 못하면 `masc.setup_server_unread.v1` 과 exit 1 을 반환한다.
 - **[사실]** `owner_unannounced` 는 원인이 다섯이다. 시작하는 중, 끝나는 중, 다른 port, 127.0.0.1 로 닿지 않는 주소, port 를 알리지 않는 옛 MASC 다(`lib/server/server_upgrade_preparation.ml:143-154`). 이 중 시작하는 중만 기다리면 풀린다.
 - **[사실]** 서버는 평문 8935 와 TLS 8938 두 listener 로 같은 route 를 연다. 브라우저는 TLS 위에서만 HTTP/2 를 쓴다. 그래서 dashboard 는 8938 에서만 SSE 여러 개를 한 연결로 묶는다. 평문에서는 origin 마다 연결 6개라는 HTTP/1.1 한도를 받는다(`docs/guides/https-and-http2.md:3-13`). Cloudflare Tunnel 도 HTTPS 로만 HTTP/2 origin 에 붙는다(`:55-71`).
 - **[사실]** 인증서 파일을 주지 않으면 서버는 `<base>/.masc/tls/` 에 자체 서명 쌍을 만든다(`docs/guides/https-and-http2.md:27-38`). 브라우저는 이 인증서에 경고를 띄운다(`:40`).
@@ -107,7 +107,6 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 | `free` | "서버 시작"을 보인다. 누르면 D3. |
 | `same_workspace` | 그 서버에 붙는다. |
 | `same_workspace_on_another_port` | 답의 `server_port` 로 붙는다. |
-| `account_server` | 붙지 않고 "계정 서버가 이 workspace 를 쓴다"를 보인다. 해당 계정의 대화 자격은 D4 와 Q5 에서 확인한다. |
 | `owner_unannounced` | 주인 pid 를 보이고 60초까지 기다린 뒤 `setup-server` 를 다시 부른다. 그래도 같으면 다섯 원인 문장(§1.2)을 보인다. |
 | `unknown_server` | 그 port 를 다른 프로세스가 쓴다고 보인다. 답의 `suggested_port` 로 시작할지 묻는다. |
 | exit 1, `setup_server_unread` | 읽지 못한 이유를 보이고 아무것도 띄우지 않는다. |
@@ -196,5 +195,5 @@ related: ["native-keeper-chat-clients", "masc-restart-replaces-the-workspace-ser
 - **Q2. 기다리는 동안 보일 것.** 기계가 읽는 시작 결과와 로그 경로는 D3 에서 쓴다. 중간 단계도 구조화해 보여 줄지는 사용 흐름을 본 뒤 정한다.
 - **Q3. 최소 macOS — 정함(2026-12-03): macOS 26.** Apple Container 의 최소판(`docs/INSTALL.md:110`)과 같다. runtime 묶음이 적은 14.0(`scripts/package-macos-runtime.py:350`)과 설치 문서의 15(`docs/INSTALL.md:74`)는 CLI 설치에 그대로 둔다.
 - **Q4. 첫 실행 base path 와 기본 기록.** 터미널 설치처럼 `~/MASC` 를 권할지(`docs/INSTALL.md:61`). 앱이 고른 workspace 를 기본으로 기록해 터미널 `masc` 도 찾게 할지(§1.1).
-- **Q5. 계정 서버.** `account_server` 인 workspace 에서 사용자 본인의 대화 자격을 어떻게 연결할지.
+- **Q5. 계정 서버.** 로컬 운영자 로그인을 제공하지 않는 workspace 에서 사용자 본인의 대화 자격을 어떻게 연결할지.
 - **Q6. 한 Mac 에 서버 둘 — 정함(2026-12-03): HTTPS 는 켠다.** 두 번째 서버는 다른 HTTPS port 를 쓴다(D9). 남은 것은 빈 port 를 누가 고르는지다.

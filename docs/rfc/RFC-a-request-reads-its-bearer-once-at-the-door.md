@@ -3,7 +3,7 @@ rfc: "a-request-reads-its-bearer-once-at-the-door"
 title: "요청 하나는 bearer 를 입구에서 한 번 읽고, 그 결과를 끝까지 들고 간다"
 status: Draft
 created: 2026-11-16
-updated: 2026-11-16
+updated: 2026-12-04
 author: claude
 supersedes: []
 superseded_by: null
@@ -29,7 +29,7 @@ related: ["0340", "main-domain-scheduler-latency"]
 - **bearer 조회**: token 에서 credential 을 찾는 일이다. OAuth access 기록을 먼저 보고, 없으면 static 색인(60초 TTL, 식으면 auth 디렉터리 전체를 다시 훑는다)에서 찾은 뒤 owner 의 현재 파일과 대조한다. 조회 한 번은 읽기 여러 번이다.
 - **입구**: HTTP 인증 단계다. `/mcp` 는 `Server_auth.verify_mcp_auth_unscoped`(`server_auth.ml:258`)가 맡는다. 응답 헤더의 `mcp_http_auth` 구간이 이 단계다.
 - **아래 층**: 입구 뒤에 요청을 다루는 층이다. 신원 단계(`Mcp_identity` 구간), MCP dispatch, 도구 실행이다.
-- **요청 주체**: 입구가 bearer 를 읽어 얻은 결과다. 지금은 `Server_auth.admitted_bearer = { agent_name; role }`(`server_auth.ml:231`)이고, 입구 밖으로 나가지 않는다.
+- **요청 주체**: 입구가 판정해 만든 값이다. `Auth.request_principal` 이다(D1).
 
 ## 0. 요약
 
@@ -120,128 +120,55 @@ stdio 는 `Mcp_server_eio.run_stdio`(`mcp_server_eio.ml:161`)가 요청마다 au
 
 ### 3.2 결정: 후보 A
 
-**D1. 요청 주체 타입.** `Auth` 에 `private` 타입을 둔다.
+**D1. 요청 주체 타입.** `Auth` 에 `private` 레코드를 둔다.
 
 ```ocaml
 type request_principal = private
-  | Auth_off
-      (* auth 가 꺼져 있다. 지금처럼 Admin 이다. *)
-  | Anonymous
-      (* token 이 없다. require_token 이 꺼져 있을 때만 입구를 지난다.
-         actor 힌트는 요청 헤더에서 읽는다. 조회가 없다. *)
-  | Bearer of
-      { agent_name : string
-      ; role : agent_role
-      ; resolved : resolved_bearer
-      ; token : string
-      }
+  { agent_name : string
+  ; role : agent_role
+  ; pat_binding : Authz_types.Pat_binding.t
+  ; credential : agent_credential
+  ; token : string
+  }
 ```
 
-- 값은 입구의 함수만 만든다. `resolved_bearer`·`token_credential` 이 #52404 에서 `private` 가 된 것과 같은 방법이다.
-- `token` 은 이름이 token 주인과 다른 `tools/call`(D5)과 OAuth `verify_token` 에 쓴다. 신원을 다시 정하는 데는 쓰지 않는다.
+- 값은 `Auth.request_principal_of_auth_gate` 만 만든다. `Auth_gate` 의 판정에서 만든다.
+- `credential` 은 판정이 가리키는 agent credential 이다. 그 `token` 자리에는 binding id 가 든다.
+- `token` 은 비어 있다. 입구는 raw bearer 를 넘기지 않는다.
 
 **D2. 입구가 만들어 넘긴다.**
 
-- 입구 함수는 `Auth.admit_request` 다(1a). `/mcp`·seat·observer·operator 판정이 이것을 거쳐 주체를 돌려준다(1b).
+- 입구는 `Auth_gate` 다. HTTP `/mcp` 는 `with_multi_account_mcp_gate` 가 판정한다. stdio(`run_stdio`)는 authorization zone 으로 PAT·Service credential 을 확인한다. 둘 다 `Auth.request_principal_of_auth_gate` 로 주체를 만든다.
 - `runtime.handle_request` 는 `?auth_token` 대신 `~principal` 을 받는다. 내부 서명이라 hard cut 이다. 호환용 인자를 남기지 않는다.
-- stdio(`run_stdio`)와 내부 Keeper runtime 경로도 같은 입구 함수를 거친다.
-- stdio 가 `Auth.admit_request` 를 쓰면 두 자리가 좁아진다(단계 2).
-  - internal Keeper token 을 static credential 도 들고 있으면, 예전에는 그 credential 로 통과했다. 이제는 거절된다. stdio 는 `x-masc-keeper-name` 을 보내지 않기 때문이다.
-  - OAuth access token 의 role 을 예전에는 저장된 role 로 보았다. 이제는 scope 가 좁힌 role 로 본다. HTTP 입구와 같다.
+- internal Keeper token 은 입구를 지나지 못한다. 입구가 legacy bearer 를 `Legacy_credential_forbidden` 으로 거절한다.
 
-**D3. dispatch.** dispatch 는 `Mcp_server_eio_types.sender` 를 받는다. 입구가 통과시킨 요청은 `Admitted 주체`, 입구를 거치지 않은 요청은 `Unadmitted` 다.
+**D3. dispatch.** dispatch 는 `Auth.request_principal` 을 받는다. 입구를 지나지 않은 요청은 dispatch 에 닿지 않는다.
 
-| sender | 공개 메서드 | `Requires_auth` 메서드 | 읽기 |
-|---|---|---|---|
-| `Admitted Auth_off` | 통과 | 통과 | 0 |
-| `Admitted Anonymous` | 통과 | `Missing_token` | 0 |
-| `Admitted Bearer`, credential 이 든 token | 통과 | 그 credential 로 통과 | 0 |
-| `Admitted Bearer`, internal Keeper token | 통과 | 지금처럼 저장소에 묻는다 | 지금과 같음 |
-| `Unadmitted` | 통과 | auth 가 꺼져 있으면 통과, 켜져 있으면 `Missing_token` | auth 설정 한 번 |
-
-- internal Keeper token 은 저장소에 credential 이 없다. 그래서 지금 dispatch 는 `Requires_auth` 메서드에서 `Invalid_token` 으로 답한다. 처음 초안은 `Bearer _` 를 모두 통과시켰다. 그대로 하면 이 거절이 사라지므로 조회를 남겼다. 저장소 안에는 `x-masc-keeper-name` 을 보내는 클라이언트가 없다. 이 경로를 어떻게 할지는 §7 의 열린 질문이다.
-- `Unadmitted` 는 입구를 지나지 않은 요청이다. dispatch 를 직접 부르는 시험이 이것을 쓴다.
-- `Anonymous` 를 입구 밖에서 만들 수 있게 열지 않는다. `Server_auth.authorize_principal` 이 `Anonymous` 를 통과시키기 때문이다.
+- 공개 메서드는 주체의 credential 을 보지 않는다. `Requires_auth` 메서드는 주체의 credential 로 답한다. 둘 다 읽기가 없다.
+- dispatch 를 직접 부르는 시험도 입구가 만드는 모양의 주체를 넘긴다(`Masc_test_deps.gate_principal`).
 
 **D4. 신원 단계.**
 
-- `body_with_canonical_http_actor` 는 `Server_auth.dashboard_actor_of_principal` 로 actor 를 얻는다. `Bearer` 면 주체의 `agent_name`, `Anonymous` 면 요청의 actor 힌트다.
-- internal Keeper 여부는 `Server_auth.is_internal_keeper_principal` 이 `resolved = Internal_keeper_bearer` 로 답한다. `x-masc-keeper-name` 헤더 확인은 이미 입구(`identify_bearer`)에서 했다.
-- `Auth_off` 면 입구가 아무것도 읽지 않았다. 두 함수는 지금처럼 `dashboard_actor_for_request`·`is_verified_internal_keeper_request` 를 부른다.
+- `body_with_canonical_http_actor` 는 주체의 `agent_name` 을 `tools/call` 의 `_agent_name` 으로 넣는다. 요청에 bearer 가 있으면 들어온 값을 덮어쓴다.
+- internal Keeper 실행인지 묻는 자리는 없다. 입구가 그 token 을 받지 않는다.
 
 **D5. `tools/call` 실행.**
 
-protocol 의 `tools/call` 은 sender 와 gate 를 지난 token 으로 `Mcp_server_eio_caller_identity.bearer` 를 한 번 만든다. `handle_call_tool_eio`, `execute_tool_eio`, `Mcp_server_eio_caller_identity.resolve` 는 `?auth_token`·`?internal_keeper_runtime` 대신 이 값을 받는다.
+`handle_call_tool_eio`, `execute_tool_eio`, `Mcp_server_eio_caller_identity.resolve` 는 `?auth_token`·`?internal_keeper_runtime` 대신 주체를 받는다.
 
-```ocaml
-type bearer = private
-  | Admitted of
-      { token : string
-      ; credential : agent_credential  (* 입구의 조회가 찾은 credential *)
-      ; role : agent_role               (* 입구가 준 role *)
-      }
-  | Unread of
-      { token : string option
-      ; internal_keeper_runtime : bool
-      }
-```
-
-| sender | bearer |
-|---|---|
-| `Admitted Bearer`, credential 이 든 token | `Admitted` |
-| `Admitted Bearer`, internal Keeper token | `Unread`. D3 처럼 지금과 같이 읽는다 |
-| `Admitted Anonymous` | `Unread`, token 없음 |
-| `Admitted Auth_off` | `Unread`. 입구가 읽지 않았다 |
-| `Unadmitted`(dispatch 를 직접 부르는 시험) | `Unread` |
-
-- `private` 라서 `Admitted` 는 입구의 주체로만 만든다. 입구 없이 부르는 쪽은 `unread` 로 만든다.
-- 호출자 신원 단계는 credential 주인을 `Admitted` 에서 읽는다. `Unread` 면 token 을 한 번 조회한다. 지금은 주인 확인(264행)과 임시 이름 대체(157행)가 같은 token 을 두 번 조회한다. 한 번 읽은 답을 셋이 같이 쓰니, 두 답이 어긋날 수 없다.
-- 실행 권한은 bearer 와 호출 이름에 따라 나뉜다.
-
-| bearer | 호출 이름 | 판정 | 읽기 |
-|---|---|---|---|
-| `Admitted` | credential 주인과 같다 | `Auth.authorize_tool_for_role ~role`. `Operator_remote` 는 `Auth.authorize_permission_for_role ~permission:CanAdmin` | 0 |
-| `Admitted` | 다르다 | 지금처럼 auth 설정을 읽고 `Auth.authorize_tool ~agent_name ~token:(Some token)` | 지금과 같음 |
-| `Unread` | 상관없음 | 지금처럼 auth 설정을 읽고, 켜져 있으면 `Auth.authorize_tool ~token` | 지금과 같음 |
-
-- 첫 줄은 auth 설정도 읽지 않는다. 입구가 auth 가 켜진 상태에서 이 bearer 를 판정했다.
-- 처음 초안은 `Auth_off` 를 `Admin` 으로 `authorize_tool_for_role` 에 넣었다. 그러면 등록되지 않은 도구가 `Forbidden` 이 된다. 지금은 auth 가 꺼져 있으면 판정 없이 통과하고, 없는 도구는 dispatch 가 답한다. 그래서 `Unread` 로 두었다.
-- 이름이 다른 경우는 alias 규칙을 지금 코드 그대로 쓴다. 규칙을 주체 위의 순수 함수로 옮기는 일은 §7 의 열린 질문이다.
-- `lane_access_for_caller`, `browser_principal_for_caller`, `board_reader_for_caller` 는 `Admitted` 의 credential 을 쓴다. 이 함수들은 지금도 `find_credential_by_token` 이 찾은 credential 의 role 을 본다. 입구의 role 이 아니다.
-- `Unread` 의 token 은 남는다. auth 가 꺼진 workspace 에서도 bearer 가 호출자 이름과 Keeper 주인을 정하기 때문이다. 이 동작을 바꾸려면 운영자 결정이 필요하다.
-- Add-on 노출(`addon_exports_for_request`)도 `bearer` 를 받는다(3b). `tools/list` 와 `tools/call` 이 쓰는 값이다. `Admitted` 면 credential 과 입구의 role 을 쓰고, `Unread` 면 지금처럼 token 을 조회하고 role 을 구한다.
-- OAuth step-up(`Server_oauth_step_up.required_scope`)은 주체를 받는다(3c). OAuth access 기록은 주체의 `Oauth_access` credential 이다. 입구는 같은 expected resource 아래에서 OAuth 를 static credential 보다 먼저 조회했다. 그래서 static bearer 에는 OAuth 기록이 없다. internal Keeper token 은 OAuth access token 처럼 무작위 값이라, 그 hash 를 가진 기록도 없다.
-
-**D6. 네 legacy API의 정적 참조 수 고정.** 4a는 `lib/auth/`를 제외한 `lib/**/*.ml`에서 `Auth.find_credential_by_token`, `Auth.resolve_agent_from_token`, `Auth.check_permission`, `Auth.authorize_tool`의 정적 참조 수를 파일별 허용 목록과 대조한다. `Auth_credential_token`으로 부르는 같은 이름도 센다. 검사는 `scripts/ci/raw_token_auth_calls.py`다.
-
-- 이 단계는 1b·2·3a·3b·3c에서 바꾼 네 API의 참조가 다시 늘거나, 지운 참조가 다시 생기는 회귀만 고정한다. PPX 확장 전 소스를 세며 실행 횟수·요청당 I/O·dataflow·PPX 생성 코드까지 증명하지 않는다.
-- `find_token_credential`, `find_static_token_credential`, `find_static_credential_by_token`, `verify_token`, `verify_internal_keeper_token`, `internal_keeper_bearer`, `identify_bearer`, `resolve_role`과 `resolve_role_*`, raw token 직접 비교는 감시하지 않는다. 입구·자격증명 관리·내부 token 비교 등 별도 계약을 가진 helpers이며, 이 네 API의 마이그레이션 고정 범위에 넣지 않았다. 이 검사의 성공은 모든 raw bearer 재조회 방지나 인증 의미의 검증을 뜻하지 않는다.
-
-- 허용 목록은 파일과 함수마다 호출 수를 적는다. 수가 늘어도 줄어도 실패한다. 줄어든 수를 목록에 적어야 지운 조회가 다시 생기지 않는다.
-- 늘리려면 이 절에 이유를 쓰고 목록의 수를 올린다.
-
-| 파일 | 이유 |
-|---|---|
-| `lib/server/server_auth.ml` | HTTP 입구. `/mcp`, seat, observer, operator, dashboard, credential 관리 경로 |
-| `lib/sse.ml` | SSE 등록 입구 |
-| `lib/server/server_routes_http_dashboard_dev_token.ml` | dashboard 개발용 token 저장소가 자기가 가진 token 을 가른다 |
-| `lib/mcp_server_eio_protocol.ml` | D3 의 internal Keeper bearer 조회, 3b 의 Add-on 노출이 `Unread` token 을 읽는 자리 |
-| `lib/mcp_server_eio_caller_identity.ml` | D5. `Unread` token 으로 호출자 이름을 정한다 |
-| `lib/mcp_server_eio_execute.ml` | D5. 「이름이 다르다」 자리와 `Unread` 의 권한 판정, lane·browser·board 의 credential 조회 |
-
-- 검사는 주석, 문자열, 문자 리터럴을 지운 뒤 토큰으로 읽는다. 점 옆에 공백·줄바꿈·주석이 있어도 같은 참조로 센다. 이름을 숨길 수 있는 모듈 참조(`open Auth`, `include Auth`, `Auth.( … )`, 괄호·타입 표시가 붙은 alias, first-class module, functor 인자)는 보수적으로 거절한다. `module Auth = Auth`와 `module Auth = Masc_auth.Auth`처럼 이름을 유지하는 단순 alias만 허용한다.
-- `rg` 대신 Python 으로 쓴다. `rg` 는 주석 속 이름과 호출을 가르지 못하고, 줄어든 수를 잡지 못한다. `scripts/ci/` 의 다른 검사처럼 pyright strict 와 단위 시험을 둔다.
-- `.mli`와 `lib/` 밖(`test/`, `bin/`, `packages/`)은 보지 않는다. 4a는 기존 `lib/` 마이그레이션의 네 API 참조만 고정한다. 이 제외를 다른 token helpers의 호출이 없다는 뜻으로 읽지 않는다.
-- `pr-type-check.yml` 의 `type-check` job 에서 돈다. native stack 의 아래 층은 맨 위 PR 에서 검사한다. type-check 와 같은 범위다.
+- 호출자 신원은 credential 주인을 주체에서 읽는다. 이름 없는 호출(세션이 만든 임시 이름)은 credential 주인이 된다. display alias 는 credential 주인이 가진 이름을 바꾸지 못한다.
+- 실행 권한은 주체의 role 로 정한다. `Auth.authorize_tool_for_principal ~role ~pat_binding` 이다. `Operator_remote` 는 `Auth.authorize_permission_for_role ~permission:CanAdmin` 과 PAT binding 확인이다. 읽기가 없다.
+- 입구와 이 판정 사이에 credential 이 바뀌거나 지워져도 이 호출은 그대로 간다. 다음 요청은 입구에서 다시 판정된다.
+- `lane_access_for_caller`, `browser_principal_for_caller`, `board_reader_for_caller` 는 주체의 credential role 을 쓴다. Admin 은 Lane 을 설정한다. 주인이 Keeper 인 Worker 는 그 Keeper 로 행동한다. 나머지는 Lane 권한이 없다.
+- Add-on 노출(`addon_exports_for_request`)도 주체의 credential 과 role 을 쓴다(3b). `tools/list` 와 `tools/call` 이 같은 값을 본다. 이 조회는 실패하지 않는다.
 
 ### 3.3 남는 비용
 
 - 요청마다 bearer 조회 한 번은 남는다. 붐비면 그 한 번이 여전히 몇 초다. 이 비용은 scheduler RFC 몫이다.
-- 이름이 token 주인과 다른 `tools/call` 은 지금처럼 다시 읽는다.
 - 서명 변경이 넓다. §6 처럼 단계로 나눈다.
 - 입구에서 판정한 뒤 요청이 끝날 때까지 credential 이 바뀌어도, 그 요청은 입구의 답으로 끝난다. 지금은 아래 층이 다시 읽어서 이 변화를 잡을 때가 있다. 같은 변화는 다음 요청이 잡는다. #52390 이 입구에서 받아들인 것과 같은 창이다.
   - 이 창에 드는 일은 credential 교체만이 아니다. credential·OAuth family 폐기, auth 끄기, auth 설정이나 저장소를 읽을 수 없게 되는 일도 든다.
-  - 이름이 주인과 같은 `tools/call` 은 그 사이에 아무것도 읽지 않는다. 그래서 그 요청에서는 예전에 날 수 있던 `Auth_config_error`·I/O 오류·`Invalid_grant` 가 나지 않는다.
+  - `tools/call` 은 그 사이에 아무것도 읽지 않는다. 그래서 그 요청에서는 예전에 날 수 있던 `Auth_config_error`·I/O 오류·`Invalid_grant` 가 나지 않는다.
   - auth 를 끈 뒤에도 그 요청은 입구의 role 로 판정된다. 낮은 role 은 거절된다. 더 엄격한 쪽이다.
 
 ## 4. 기록과 관측

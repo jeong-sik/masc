@@ -71,7 +71,7 @@ let decide state ~(stage : Agent_core.Agent.checkpoint_stage) ~checkpoint ~now_s
       Skip Context_only_after_persisted_messages
     else if same_messages_opt state.last_skipped_tool_results_messages checkpoint then (
       (* Refresh deferred payload with the newest context while preserving the
-         [After_tool_results_appended] stage witness for an error-path flush. *)
+         [After_tool_results_appended] stage witness for the deferred write. *)
       state.pending_deferred <- Some (Agent_core.Agent.After_tool_results_appended, checkpoint);
       Skip Context_only_after_skipped_tool_results)
     else

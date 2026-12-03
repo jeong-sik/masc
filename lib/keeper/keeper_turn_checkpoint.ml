@@ -153,11 +153,6 @@ let flush_deferred t =
 let with_dispatch t dispatch =
   Eio.Switch.run (fun sw ->
     Eio.Switch.on_release sw (fun () -> flush_deferred t);
-    let result = match t.input_owner with
-      | Keeper_owner (Error error) -> Error (Agent_core.Error.Internal (Producer.error_to_string error))
-      | Native_owner | Keeper_owner (Ok _) -> dispatch ()
-    in
-    (match result with
-     | Ok _ -> ignore (Keeper_checkpoint_cadence.take_deferred t.cadence)
-     | Error _ -> ());
-    result)
+    match t.input_owner with
+    | Keeper_owner (Error error) -> Error (Agent_core.Error.Internal (Producer.error_to_string error))
+    | Native_owner | Keeper_owner (Ok _) -> dispatch ())

@@ -487,7 +487,7 @@ let test_episode_elapsed_time () =
     match Coding_eval_report.rows_of_jsonl_file (Filename.concat proof "out/runs.jsonl") with
     | Ok [row] ->
       check bool "case deadline uses elapsed time" true (row.status = expected_status);
-      check int "elapsed time survives clock changes" elapsed_ms row.duration_ms;
+      check bool "elapsed time survives clock changes" true (row.duration = Elapsed_ms elapsed_ms);
       check (float 0.) "observed wall start" 1700000001.25 row.started_at;
       check (float 0.) "observed wall finish" 1700000000.5 row.recorded_at
     | Ok _ -> fail "expected one episode timing receipt"
@@ -531,6 +531,24 @@ let test_post_edit_check_acceptance () =
   let cohort = single_cohort full in
   check (float 0.000001) "older receipts recover their start from end and duration" 1.2
     (cohort.suite.ended_at -. cohort.suite.started_at);
+  let reversed = match receipt 9 (ran 0) with
+    | `Assoc fields -> `Assoc (("duration_ms", `Int (-1000)) :: List.remove_assoc "duration_ms" fields)
+    | _ -> fail "expected receipt fields" in
+  let mixed = build [reversed; receipt 10 (ran 0)] in
+  let timing = totals (Coding_eval_report.report_json mixed) in
+  check bool "clock reversal preserves accepted episodes, tokens and cost" true
+    (timing |> member "accepted" = `Int 2
+     && timing |> member "input_tokens_per_accepted_episode" = `Float 10.
+     && timing |> member "cost_usd_per_accepted_episode" = `Float 0.5);
+  check bool "partial timing exposes only its known subtotal" true
+    (timing |> member "known_episode_ms" = `Int 1200
+     && timing |> member "unmeasured_duration_episodes" = `Int 1
+     && timing |> member "total_episode_ms" = `Null
+     && timing |> member "episode_ms_per_accepted_episode" = `Null);
+  let mixed_text = Coding_eval_report.render_report mixed in
+  check bool "Markdown reports the same timing coverage" true
+    (string_contains mixed_text "Measured episode durations sum to 1200 ms."
+     && string_contains mixed_text "| Episode time (ms) | unknown |");
   let skipped = totals (result [receipt 4 ["state", `String "not_run"]]) in
   check bool "recorded time with zero accepted episodes has no ratio" true
     (skipped |> member "total_episode_ms" = `Int 1200
@@ -566,7 +584,12 @@ let test_report_rejects_invalid_timing () =
   in
   List.iter (fun (key, value) ->
     check bool key true (Result.is_error (Coding_eval_report.row_of_json (row 1 key value))))
-    ["duration_ms", `Int (-1); "started_at", `Float infinity; "recorded_at", `Float nan];
+    ["started_at", `Float infinity; "recorded_at", `Float nan];
+  let negative = match row 1 "duration_ms" (`Int (-1)) with
+    | `Assoc fields -> `Assoc (("started_at", `Float 1700000000.) :: fields)
+    | _ -> fail "expected receipt fields" in
+  check bool "a monotonic producer cannot report negative elapsed time" true
+    (Result.is_error (Coding_eval_report.row_of_json negative));
   let rows = List.map decode_report_row [row 1 "duration_ms" (`Int max_int); row 2 "duration_ms" (`Int 1)] in
   check bool "episode milliseconds cannot wrap to a smaller total" true
     (Result.is_error (Coding_eval_report.build_suite ~cases:(loaded_cases ()) ~rows ~k:1))

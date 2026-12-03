@@ -144,7 +144,11 @@ Missing token or price coverage leaves the corresponding ratio unknown.
 The driver measures elapsed time on a monotonic clock from before memory
 seeding and Keeper registration through grading and the stop request. The same
 clock governs the case polling deadline. The driver records wall-clock timestamps
-separately. Earlier receipts retain their original time resolution.
+separately. Earlier receipts used the system clock. If it moved backwards,
+the report retains the episode's grading, token and cost evidence and counts its
+elapsed time as unknown. In that cohort `total_episode_ms` and time per accepted
+episode are null. `known_episode_ms` and `unmeasured_duration_episodes` show
+the available subtotal and the number of missing measurements.
 Server startup, gaps between runs, and interrupted attempts without a receipt
 are outside this sum.
 

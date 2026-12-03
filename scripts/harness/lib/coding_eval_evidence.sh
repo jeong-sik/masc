@@ -10,7 +10,7 @@ coding_eval_operation_id() {
 }
 
 coding_eval_clock() {
-  python3 -c 'from time import monotonic_ns, time; print(monotonic_ns(), time())'
+  python3 -I -S -c 'from time import monotonic_ns, time; print(monotonic_ns(), time())'
 }
 
 evidence_row() {

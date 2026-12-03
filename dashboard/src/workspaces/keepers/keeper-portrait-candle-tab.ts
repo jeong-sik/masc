@@ -1,14 +1,4 @@
-/**
- * Entity Tab 3: `Portrait & Candle` (`/keepers/:name/portrait-candle`)
- *
- * - Live `GET /api/v1/keepers/:k/portrait.png?size=256&preview=<item_id>` preview
- *   (single bare item ID matching `Keeper_portrait_item.of_id` + 5-key JSON object `expected_equipment`)
- * - 5-slot ornament wardrobe observer + try-on preview (`face`, `neck`, `head`, `hand`, `base`)
- * - Personal Candle balance & history (`/api/v1/candle/ledger?keeper=:k`, decimal-string `*_milli` per #36)
- * - Honest Keeper-autonomous economy surface: purchases/equipping are executed autonomously
- *   by the Keeper itself (server wallet policy forbids operator wallet spoofing).
- */
-
+/** Keeper-owned wardrobe. All try-ons are read-only portrait requests. */
 import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
@@ -16,9 +6,11 @@ import {
   canAccessMemberWorkspace,
   currentSessionEpoch,
   isEpochCurrent,
+  sessionEpoch,
 } from '../../core/auth'
+import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { formatObserved } from '../../core/resource-cache'
-import { EQUIPMENT_IDS, type KeeperEquipment } from '../../lib/keeper-portrait'
+import { EQUIPMENT_IDS, PORTRAIT_SLOTS, isPortraitSlot, type KeeperEquipment } from '../../lib/keeper-portrait'
 import { useAuthenticatedPortrait } from '../../lib/portrait-cache'
 import { kSigil } from '../../components/keeper-badge'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
@@ -42,28 +34,36 @@ export interface KeeperPortraitCandleTabProps {
   readonly onMutated: () => void
 }
 
-const SLOTS: readonly PortraitSlot[] = ['face', 'neck', 'head', 'hand', 'base']
+const SLOT_NAMES: Record<PortraitSlot, string> = {
+  face: '얼굴', neck: '목', head: '머리', hand: '손', base: '받침', back: '등',
+}
 
-const DEFAULT_SLOT_ITEM: Readonly<Record<PortraitSlot, string>> = {
-  face: 'bare_face',
-  neck: 'bare_neck',
-  head: 'bare_head',
-  hand: 'empty_hand',
-  base: 'no_dish',
+const ITEM_NAMES: Record<KeeperEquipment[PortraitSlot], string> = {
+  bare_face: '없음', glasses: '안경', shades: '선글라스', eye_patch: '안대', plaster: '반창고',
+  freckles: '주근깨', beard: '수염', monocle: '외알안경',
+  bare_neck: '없음', scarf: '목도리', bow_tie: '나비넥타이', medal: '메달', pearl_collar: '진주 목걸이',
+  bare_head: '없음', bow: '리본', crown: '왕관', beanie: '비니', beret: '베레모', sprout: '새싹',
+  empty_hand: '없음', book: '책', mug: '머그잔', quill: '깃펜', lantern: '등불', hourglass: '모래시계',
+  no_dish: '없음', dish_gilt: '금빛 받침', dish_silver: '은빛 받침', dish_oak: '참나무 받침',
+  dish_jade: '옥 받침', dish_porcelain: '도자기 받침',
+  bare_back: '없음', leaf_wings: '나뭇잎 날개', moth_wings: '나방 날개', satchel: '어깨 가방',
 }
 
 export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
   const { keeper } = props
+  return html`<${Wardrobe} key=${JSON.stringify([sessionEpoch.value, keeper.name])} keeper=${keeper} />`
+}
+
+function Wardrobe({ keeper }: { keeper: KeeperRosterItem }) {
+  const [catalogFilter, setCatalogFilter] = useState<PortraitSlot | 'owned' | 'affordable' | ''>('')
   const canReadItems = canAccessMemberWorkspace(authSession.value)
   const [ledger, setLedger] = useState<KeeperCandleLedgerData | null>(null)
   const [items, setItems] = useState<KeeperItemsData | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [previewItemId, setPreviewItemId] = useState<string | null>(null)
+  const [previewItemId, setPreviewItemId] = useState<KeeperEquipment[PortraitSlot] | null>(null)
   const [loading, setLoading] = useState(true)
   const mountedRef = useRef(true)
-  const activeKeeperRef = useRef(keeper.name)
   const loadAbortRef = useRef<AbortController | null>(null)
-  activeKeeperRef.current = keeper.name
 
   useEffect(() => {
     mountedRef.current = true
@@ -90,7 +90,7 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
       fetchKeeperCandleLedgerApi(targetKeeper, 100, ctrl.signal),
       allowItems ? fetchKeeperItemsApi(targetKeeper, ctrl.signal) : Promise.resolve(null),
     ])
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) {
+    if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) {
       return
     }
     setLoading(false)
@@ -98,12 +98,14 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
     if (ledRes.ok) {
       setLedger(ledRes.value)
     } else if (ledRes.error.kind !== 'aborted' && ledRes.error.kind !== 'epoch_stale') {
+      setLedger(null)
       errors.push(`원장 조회 실패: ${ledRes.error.message}`)
     }
     if (itRes) {
       if (itRes.ok) {
         setItems(itRes.value)
       } else if (itRes.error.kind !== 'aborted' && itRes.error.kind !== 'epoch_stale') {
+        setItems(null)
         errors.push(`아이템 조회 실패: ${itRes.error.message}`)
       }
     } else {
@@ -116,42 +118,50 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
     setLedger(null)
     setItems(null)
     setLoadError(null)
-    setPreviewItemId(null)
     void loadAll()
     return () => {
       loadAbortRef.current?.abort()
     }
+  }, [loadAll, keeper.candle_account_revision])
+
+  useEffect(() => {
+    const refresh = () => { void loadAll() }
+    const frames = subscribeObserverFrames(frame => {
+      if (extractObserverTopics(frame).includes('candle_ledger')) refresh()
+    })
+    const reconnect = subscribeObserverReconnect(refresh)
+    const resync = subscribeObserverResync(refresh)
+    return () => { frames(); reconnect(); resync() }
   }, [loadAll])
 
-  const ownedSet = useMemo(() => {
-    const s = new Set<string>()
-    if (items?.owned_items) for (const id of items.owned_items) s.add(id)
-    if (ledger?.balance?.owned_items) for (const id of ledger.balance.owned_items) s.add(id)
-    return s
-  }, [items, ledger])
-
-  const currentEquipped = useMemo<KeeperEquipment>(() => {
-    const eq = ledger?.balance?.equipped ?? keeper.portrait_equipment
-    return {
-      face: (eq?.face ?? DEFAULT_SLOT_ITEM.face) as KeeperEquipment['face'],
-      neck: (eq?.neck ?? DEFAULT_SLOT_ITEM.neck) as KeeperEquipment['neck'],
-      head: (eq?.head ?? DEFAULT_SLOT_ITEM.head) as KeeperEquipment['head'],
-      hand: (eq?.hand ?? DEFAULT_SLOT_ITEM.hand) as KeeperEquipment['hand'],
-      base: (eq?.base ?? DEFAULT_SLOT_ITEM.base) as KeeperEquipment['base'],
+  const wallet = canReadItems && items?.status === 'ready' ? items : null
+  const owned = wallet?.owned_items ?? ledger?.balance?.owned_items
+  const closedPortrait = canReadItems && items && items.status !== 'ready' ? items.portrait : null
+  const equipped = closedPortrait
+    ? closedPortrait.state === 'ready' ? closedPortrait.equipment : null
+    : wallet?.equipment ?? keeper.portrait_equipment
+  const displayedCatalog = wallet?.catalog.filter(item => {
+    switch (catalogFilter) {
+      case '': return true
+      case 'owned': return wallet.owned_items.includes(item.id)
+      case 'affordable': return !wallet.owned_items.includes(item.id) && item.price_milli !== null
+        && BigInt(item.price_milli) <= BigInt(wallet.balance_milli)
+      default: return item.slot === catalogFilter
     }
-  }, [ledger, keeper.portrait_equipment])
-
-  const portraitUrl = useMemo(
-    () =>
-      buildPortraitPreviewUrl(
-        keeper.name,
-        256,
-        previewItemId,
-        previewItemId === null ? keeper.portrait_equipment : null,
-      ),
-    [keeper.name, previewItemId, keeper.portrait_equipment],
-  )
-  const authenticatedPortraitSrc = useAuthenticatedPortrait(portraitUrl)
+  }) ?? []
+  const preview = wallet?.catalog.find(item => item.id === previewItemId)
+  function chatRequest() {
+    if (!preview || !wallet) return null
+    if (wallet.owned_items.includes(preview.id)) {
+      if (equipped?.[preview.slot] === preview.id) return null
+      return `${preview.id} 장신구를 ${preview.slot} 부위에 착용해 줘.`
+    }
+    if (preview.price_milli === null || BigInt(preview.price_milli) > BigInt(wallet.balance_milli)) return null
+    return `${preview.id} 장신구를 최대 ${preview.price_milli} milli-Candle에 구매하고 착용해 줘.`
+  }
+  const requestText = chatRequest()
+  const portraitUrl = buildPortraitPreviewUrl(keeper.name, 256, previewItemId, equipped)
+  const authenticatedPortraitSrc = useAuthenticatedPortrait(equipped === null ? null : portraitUrl)
   const [failedSrc, setFailedSrc] = useState<string | null>(null)
 
   const eventColumns = useMemo<readonly DataTableColumn<CandleLedgerEventRow>[]>(() => [
@@ -161,12 +171,7 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
     { id: 'at', header: 'Time', accessor: (r) => r.at_rfc3339 || String(r.at_unix) },
   ], [])
 
-  const balanceDisplay = ledger?.balance
-    ? formatObserved(formatCandleMilli(ledger.balance.balance_milli))
-    : items?.balance_milli
-      ? formatObserved(formatCandleMilli(items.balance_milli))
-      : '없음'
-
+  const balanceDisplay = formatObserved(formatCandleMilli(wallet?.balance_milli ?? ledger?.balance?.balance_milli))
   const decayedDisplay = ledger?.balance
     ? formatObserved(formatCandleMilli(ledger.balance.decayed_milli))
     : '없음'
@@ -179,12 +184,11 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
       </div>
 
       <div class="kp-notice" data-tone="info" role="note">
-        Candle 장신구 구매·장착은 Keeper 자율 턴 지갑 정책으로 실행됩니다. 여기서는 실시간 초상화 착용 미리보기(?preview)와 원장 상태를 관측합니다.
+        장신구를 골라 미리 입혀 보세요. 실제 구매와 착용은 Keeper가 자신의 지갑에서 결정합니다.
       </div>
 
       <div class="kp-grid-2">
-        <!-- Portrait Live Preview + 5-Slot Wardrobe -->
-        <section class="kp-card" aria-label="초상화 미리보기 및 5슬롯 장신구">
+        <section class="kp-card" aria-label="초상화와 착용 장신구">
           <div class="kp-portrait-stage">
             ${authenticatedPortraitSrc !== null && failedSrc !== authenticatedPortraitSrc
               ? html`
@@ -208,13 +212,13 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
                 `}
             <div class="kp-pill-row">
               <span class="kp-pill" data-tone="brass">
-                Balance: ${balanceDisplay} C
+                잔액 ${balanceDisplay} C
               </span>
               <span class="kp-pill">
-                Decayed: ${decayedDisplay} C
+                누적 감쇠 ${decayedDisplay} C
               </span>
               ${previewItemId !== null && html`
-                <span class="kp-pill" data-tone="info">Preview: ${previewItemId}</span>
+                <span class="kp-pill" data-tone="info">미리보기 · ${ITEM_NAMES[previewItemId]}</span>
                 <button type="button" class="btn-ghost" onClick=${() => setPreviewItemId(null)}>
                   미리보기 초기화
                 </button>
@@ -222,45 +226,45 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
             </div>
           </div>
 
+          ${closedPortrait?.state === 'unavailable' && html`<p role="status">${closedPortrait.reason}</p>`}
+          ${requestText && html`
+            <details>
+              <summary>Keeper 채팅 요청 문구</summary>
+              <textarea class="kp-input" aria-label="Keeper에게 보낼 문구" readonly value=${requestText}
+                onFocus=${(e: FocusEvent) => (e.currentTarget as HTMLTextAreaElement).select()} />
+            </details>
+          `}
+
           <div class="kp-card-head">
-            <h3>5-Slot Ornament Wardrobe (Try-On Preview)</h3>
+            <h3>착용 장신구</h3>
           </div>
-          ${SLOTS.map((slot) => {
-            const slotItems = EQUIPMENT_IDS[slot]
-            const equippedVal = currentEquipped[slot]
-            const selectedPreview = previewItemId && (slotItems as readonly string[]).includes(previewItemId)
-              ? previewItemId
-              : equippedVal
-            return html`
-              <div key=${slot} class="kp-field-row">
-                <div>
-                  <div class="kp-roster-name">${slot}</div>
-                  <div class="kp-roster-sub">착용 중: ${equippedVal}</div>
-                </div>
-                <select
-                  class="kp-input"
-                  aria-label=${`${slot} 슬롯 미리보기`}
-                  value=${selectedPreview}
-                  onChange=${(e: Event) => {
-                    const val = (e.currentTarget as HTMLSelectElement).value
-                    setPreviewItemId(val === DEFAULT_SLOT_ITEM[slot] || val === equippedVal ? null : val)
-                  }}
-                >
-                  ${slotItems.map((id) => html`
-                    <option key=${id} value=${id}>
-                      ${id}${id === DEFAULT_SLOT_ITEM[slot] ? ' (기본)' : ownedSet.has(id) ? ' (보유)' : ' (미보유 · 미리보기)'}
-                    </option>
-                  `)}
-                </select>
+          <div class="kp-outfit">
+            ${PORTRAIT_SLOTS.map(slot => html`
+              <div key=${slot} class="kp-kv-box">
+                <span class="kp-kv-k">${SLOT_NAMES[slot]}</span>
+                <span class="kp-kv-v">${equipped ? ITEM_NAMES[equipped[slot]] : '미확인'}</span>
               </div>
-            `
-          })}
+            `)}
+          </div>
+          ${!wallet && canReadItems && html`
+            <label class="kp-field-row">장신구 미리보기
+              <select class="kp-input" value=${previewItemId ?? ''} onInput=${(e: Event) => {
+                const id = (e.currentTarget as HTMLSelectElement).value
+                setPreviewItemId(PORTRAIT_SLOTS.flatMap(slot => EQUIPMENT_IDS[slot].slice(1)).find(item => item === id) ?? null)
+              }}>
+                <option value="">현재 착용</option>
+                ${PORTRAIT_SLOTS.map(slot => html`<optgroup key=${slot} label=${SLOT_NAMES[slot]}>
+                  ${EQUIPMENT_IDS[slot].slice(1).map(id => html`<option key=${id} value=${id}>${ITEM_NAMES[id]}</option>`)}
+                </optgroup>`)}
+              </select>
+            </label>
+          `}
         </section>
 
         <!-- Candle Balance, Policy & Ornament Catalog -->
         <section class="kp-card" aria-label="Candle 상점 및 원장 정책">
           <div class="kp-card-head">
-            <h3>Candle Economy & Catalog</h3>
+            <h3>Candle 상점</h3>
             <span class="kp-pill" data-tone=${loadError ? 'bad' : ledger?.policy_configuration === 'enabled' ? 'brass' : 'default'}>
               ${loading && !ledger && !items
                 ? '불러오는 중'
@@ -269,60 +273,71 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
                   : ledger?.policy_configuration ?? items?.status ?? (!canReadItems ? '권한 필요' : 'off')}
             </span>
           </div>
+          ${ledger?.balance_error && html`<p role="alert">잔액 계산 실패 · ${ledger.balance_error}</p>`}
           ${loadError && html`
             <div class="ap-error" role="alert">${loadError}</div>
           `}
 
           <div class="kp-grid-2">
             <div class="kp-kv-box">
-              <span class="kp-kv-k">Pricing Mode</span>
+              <span class="kp-kv-k">가격 정책</span>
               <span class="kp-kv-v">${ledger?.pricing_mode ?? '없음'}</span>
             </div>
             <div class="kp-kv-box">
-              <span class="kp-kv-k">Half-Life</span>
+              <span class="kp-kv-k">잔액 반감기</span>
               <span class="kp-kv-v">${ledger?.half_life_hours != null ? `${ledger.half_life_hours}h` : '없음'}</span>
             </div>
             <div class="kp-kv-box">
-              <span class="kp-kv-k">Supply Circulating</span>
+              <span class="kp-kv-k">전체 유통량</span>
               <span class="kp-kv-v">
-                ${ledger ? `${formatObserved(formatCandleMilli(ledger.supply.circulating_milli))} C` : '없음'}
+                ${ledger?.supply ? `${formatObserved(formatCandleMilli(ledger.supply.circulating_milli))} C` : '미확인'}
               </span>
             </div>
             <div class="kp-kv-box">
-              <span class="kp-kv-k">Owned Ornaments</span>
-              <span class="kp-kv-v">${ownedSet.size}</span>
+              <span class="kp-kv-k">내 장신구</span>
+              <span class="kp-kv-v">${owned ? `${owned.length}개` : '미확인'}</span>
             </div>
           </div>
 
-          ${items && items.status === 'ready'
+          ${wallet
             ? html`
                 <div class="kp-card-head">
-                  <h3>Catalog (${items.catalog.length})</h3>
+                  <h3>장신구 ${displayedCatalog.length}개</h3>
+                  <select class="kp-input" aria-label="카탈로그 필터" value=${catalogFilter}
+                    onInput=${(e: Event) => {
+                      const slot = (e.currentTarget as HTMLSelectElement).value
+                      setCatalogFilter(isPortraitSlot(slot) || slot === 'owned' || slot === 'affordable' ? slot : '')
+                    }}>
+                    <option value="">전체 장신구</option>
+                    <option value="owned">보유</option>
+                    <option value="affordable">구매 가능</option>
+                    ${PORTRAIT_SLOTS.map(slot => html`<option key=${slot} value=${slot}>${SLOT_NAMES[slot]}</option>`)}
+                  </select>
                 </div>
-                <div>
-                  ${items.catalog.map((cat) => {
-                    const owned = ownedSet.has(cat.id)
-                    const priceText = cat.price_status === 'priced' && cat.price_milli
-                      ? `${formatObserved(formatCandleMilli(cat.price_milli))} C`
-                      : '가격 미정'
+                <div class="kp-catalog">
+                  ${displayedCatalog.length === 0 && html`<div class="kp-empty">해당하는 장신구가 없습니다.</div>`}
+                  ${displayedCatalog.map(cat => {
+                    const price = cat.price_milli === null ? null : BigInt(cat.price_milli)
+                    const shortfall = price !== null
+                      ? price - BigInt(wallet.balance_milli) : null
+                    const worn = equipped?.[cat.slot] === cat.id
+                    const have = wallet.owned_items.includes(cat.id)
+                    const priceText = price === null ? '가격 미설정' : price === 0n ? '무료' : `${formatObserved(formatCandleMilli(cat.price_milli))} C`
                     return html`
                       <div key=${cat.id} class="kp-field-row">
                         <div>
-                          <div class="kp-roster-name">${cat.id}</div>
-                          <div class="kp-roster-sub">${cat.slot} · ${priceText}</div>
+                          <div class="kp-roster-name">${ITEM_NAMES[cat.id]}</div>
+                          <div class="kp-roster-sub">${SLOT_NAMES[cat.slot]} · ${priceText}
+                            ${have ? ' · 보유' : shortfall !== null && shortfall > 0n
+                              ? ` · ${formatObserved(formatCandleMilli(shortfall.toString()))} C 부족` : shortfall !== null ? ' · 구매 가능' : ''}
+                            ${worn ? ' · 착용 중' : ''}
+                          </div>
                         </div>
-                        <div class="kp-pill-row">
-                          <button
-                            type="button"
-                            class="btn-ghost"
-                            onClick=${() => setPreviewItemId(cat.id)}
-                          >
-                            미리보기
-                          </button>
-                          <span class="kp-pill" data-tone=${owned ? 'ok' : undefined}>
-                            ${owned ? '보유' : 'Keeper 자율 구매'}
-                          </span>
-                        </div>
+                        <button type="button" class="btn-ghost" aria-label=${`${ITEM_NAMES[cat.id]} 미리보기`}
+                          aria-pressed=${previewItemId === cat.id}
+                          onClick=${() => setPreviewItemId(previewItemId === cat.id ? null : cat.id)}>
+                          미리보기
+                        </button>
                       </div>
                     `
                   })}
@@ -349,7 +364,7 @@ export function KeeperPortraitCandleTab(props: KeeperPortraitCandleTabProps) {
                   : html`
                       <div class="kp-empty">
                         ${items?.status === 'disabled'
-                          ? `Candle 상점 비활성: ${items.reason ?? 'disabled'}`
+                          ? `Candle 상점 비활성: ${items.reason}`
                           : 'Candle 상점이 꺼져 있습니다 (초상화 장신구 전용 보상 화폐).'}
                       </div>
                     `}

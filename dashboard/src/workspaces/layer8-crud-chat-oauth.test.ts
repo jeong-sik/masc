@@ -132,6 +132,7 @@ function makeKeeper(name = 'code-reviewer-sister'): KeeperRosterItem {
       head: 'crown',
       hand: 'empty_hand',
       base: 'no_dish',
+      back: 'bare_back',
     },
     chat_control_token: 'ctrl-1',
     active_turn: null,

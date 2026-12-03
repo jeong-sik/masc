@@ -2251,6 +2251,27 @@ details[open] > .kp-sub-summary::before {
   background: var(--bg-0);
 }
 
+.kp-outfit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(6.75rem, 1fr));
+  gap: var(--sp-2);
+}
+
+.kp-catalog {
+  max-height: 25rem;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.kp-catalog .kp-field-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.kp-catalog button[aria-pressed="true"] {
+  color: var(--brass-fg);
+  border-color: var(--brass-border);
+}
+
 /* Diff Viewer */
 .kp-diff {
   margin: 0;

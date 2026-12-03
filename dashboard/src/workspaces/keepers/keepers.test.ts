@@ -135,6 +135,7 @@ function makeRosterKeeper(overrides: Partial<KeeperRosterItem> = {}): KeeperRost
       head: 'crown',
       hand: 'empty_hand',
       base: 'no_dish',
+      back: 'bare_back',
     },
     chat_control_token: 'ctrl-tok-1',
     active_turn: null,
@@ -427,6 +428,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       head: 'bare_head',
       hand: 'empty_hand',
       base: 'no_dish',
+      back: 'bare_back',
     })
     const parsed = new URL(url, 'http://localhost')
     expect(parsed.pathname).toBe('/api/v1/keepers/code-reviewer-sister/portrait.png')
@@ -438,6 +440,7 @@ describe('Keepers Workspace — Pure Contracts & Parsers', () => {
       head: 'bare_head',
       hand: 'empty_hand',
       base: 'no_dish',
+      back: 'bare_back',
     })
 
     expect(formatObserved(formatCandleMilli('987654321000'))).toBe('987,654,321.000')
@@ -2620,11 +2623,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
           status: 'ready',
           keeper: 'code-reviewer-sister',
           account_revision: '1',
+          equipment: makeRosterKeeper().portrait_equipment,
           balance_milli: '12500',
           owned_items: ['glasses'],
           catalog: [
             { id: 'glasses', slot: 'face', price_status: 'priced', price_milli: '5000' },
             { id: 'crown', slot: 'head', price_status: 'priced', price_milli: '9000' },
+            { id: 'leaf_wings', slot: 'back', price_status: 'priced', price_milli: '12501' },
           ],
         })
       }
@@ -2661,8 +2666,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(policyNote?.classList.contains('kp-notice')).toBe(true)
     expect(policyNote?.classList.contains('kp-pill')).toBe(false)
     // Must NOT spoof /mcp purchase; clicking preview updates portrait img to bare `?preview=crown` via authenticated blob fetch
-    const previewBtns = pc.getAllByRole('button', { name: '미리보기' })
-    fireEvent.click(previewBtns[1]!)
+    fireEvent.click(pc.getByRole('button', { name: '왕관 미리보기' }))
     await waitFor(() => {
       const img = pc.container.querySelector('img.kp-portrait-preview') as HTMLImageElement | null
       expect(img).not.toBeNull()
@@ -2670,6 +2674,14 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(img?.getAttribute('src')).toMatch(/^blob:/)
     })
     expect(requestedUrls.some((u) => u.includes('preview=crown'))).toBe(true)
+    fireEvent.input(pc.getByRole('combobox', { name: '카탈로그 필터' }), { target: { value: 'back' } })
+    await waitFor(() => expect(pc.queryByRole('button', { name: '왕관 미리보기' })).toBeNull())
+    expect(pc.getByText(/0.001 C 부족/)).toBeTruthy()
+    fireEvent.click(pc.getByRole('button', { name: '나뭇잎 날개 미리보기' }))
+    await waitFor(() => expect(requestedUrls.some(u => {
+      const params = new URL(u, 'http://localhost').searchParams
+      return params.get('preview') === 'leaf_wings' && JSON.parse(params.get('expected_equipment') ?? '{}').back === 'bare_back'
+    })).toBe(true))
     expect(requestedUrls.some((u) => u === '/mcp')).toBe(false)
     pc.unmount()
 
@@ -2689,6 +2701,40 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
 
     releaseTurns()
     await waitFor(() => expect(ws.queryByText('● 대화 턴')).toBeTruthy())
+  })
+
+  it('offers a free purchase draft for a worn but unowned starter ornament within the current session', async () => {
+    const keeper = makeRosterKeeper()
+    let ownsGlasses = false
+    const fetch = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      if (String(input).includes('/portrait.png')) {
+        return new Response(new Uint8Array([0x89, 0x50, 0x4e, 0x47]), { headers: { 'Content-Type': 'image/png' } })
+      }
+      const payload = String(input).endsWith('/items')
+        ? { status: 'ready', keeper: keeper.name, equipment: keeper.portrait_equipment,
+          balance_milli: '0', owned_items: ownsGlasses ? ['glasses'] : [],
+          catalog: [{ id: 'glasses', slot: 'face', price_status: 'priced', price_milli: '0' }] }
+        : { schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: {} }
+      return new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetch)
+
+    const wardrobe = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const glassesPreview = { name: '안경 미리보기' }
+    const requestDraft = { name: 'Keeper에게 보낼 문구' }
+    fireEvent.click(await wardrobe.findByRole('button', glassesPreview))
+    fireEvent.click(wardrobe.getByText('Keeper 채팅 요청 문구'))
+    const draft = wardrobe.getByRole('textbox', requestDraft) as HTMLTextAreaElement
+    expect(draft.value).toBe('glasses 장신구를 최대 0 milli-Candle에 구매하고 착용해 줘.')
+    expect(draft.readOnly).toBe(true)
+
+    ownsGlasses = true
+    act(() => { bumpSessionEpoch() })
+    expect(wardrobe.queryByText('Keeper 채팅 요청 문구')).toBeNull()
+    fireEvent.click(await wardrobe.findByRole('button', glassesPreview))
+    expect(wardrobe.getByRole('button', glassesPreview).getAttribute('aria-pressed')).toBe('true')
+    expect(wardrobe.queryByText('Keeper 채팅 요청 문구')).toBeNull()
+    expect(fetch.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
   })
 
   it('does not send a pending Steer after leaving the Keeper chat', async () => {

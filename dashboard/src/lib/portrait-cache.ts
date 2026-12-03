@@ -160,40 +160,19 @@ export function useAuthenticatedPortrait(url: string | null): string | null {
   const sessionKey = sessionCacheTag(session)
   const eligible = url !== null && (isDirectImageSrc(url) || canFetchPortraitForSession(session))
 
-  const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => {
-    if (!url || !eligible) return null
-    const cached = getCachedAuthenticatedPortrait(url)
-    return cached.hit ? cached.blobUrl : null
-  })
+  const [, repaint] = useState(0)
 
   useEffect(() => {
-    if (!url || !eligible) {
-      setResolvedSrc(null)
-      return
-    }
-    if (isDirectImageSrc(url)) {
-      setResolvedSrc(url)
-      return
-    }
-    const cached = getCachedAuthenticatedPortrait(url)
-    if (cached.hit) {
-      setResolvedSrc(cached.blobUrl)
-      return
-    }
-
-    let cancelled = false
-    setResolvedSrc(null)
-    void loadAuthenticatedPortrait(url).then((blobUrl) => {
-      if (!cancelled) {
-        setResolvedSrc(blobUrl)
-      }
+    if (!url || !eligible || getCachedAuthenticatedPortrait(url).hit) return
+    let active = true
+    void loadAuthenticatedPortrait(url).then(blobUrl => {
+      if (active && blobUrl !== null) repaint(revision => revision + 1)
     })
-    return () => {
-      cancelled = true
-    }
+    return () => { active = false }
   }, [url, eligible, epoch, sessionKey])
 
-  return resolvedSrc
+  // Only the current session and requested outfit can supply this frame.
+  return eligible ? getCachedAuthenticatedPortrait(url).blobUrl : null
 }
 
 export function resetPortraitCacheForTests(): void {

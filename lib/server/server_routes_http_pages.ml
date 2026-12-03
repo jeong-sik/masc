@@ -511,9 +511,19 @@ let serve_dashboard_static name request reqd =
 
 let favicon_svg = {|
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="12" fill="#0f172a"/>
-  <circle cx="32" cy="32" r="18" fill="#1d4ed8"/>
-  <path d="M22 42 L32 18 L42 42 Z" fill="#93c5fd"/>
+  <title>MASC Keeper</title>
+  <rect width="64" height="64" rx="15" fill="#35283d"/>
+  <path fill="#cf6073" d="M20 39Q7 37 7 20q8 8 16 8zm24 0q13-2 13-19-8 8-16 8z"/>
+  <path fill="#f6ad53" d="M33 3c1 8 10 10 9 17-1 5-5 8-11 8-6 0-10-4-9-9 1-6 8-10 11-16z"/>
+  <path fill="#ffecaa" d="M33 13c0 4 5 7 3 10-1 2-5 3-7 1-3-4 2-7 4-11z"/>
+  <rect x="16" y="27" width="32" height="28" rx="8" fill="#fff0ce"/>
+  <path fill="#e4c99f" d="M16 47q4 5 12 5h13q4 0 7-4v2q0 6-8 6H24q-8 0-8-9z"/>
+  <g fill="#392c3c">
+    <rect x="23" y="36" width="5" height="7" rx="2.5"/>
+    <rect x="36" y="36" width="5" height="7" rx="2.5"/>
+  </g>
+  <path d="M29 46q3 3 6 0" fill="none" stroke="#392c3c" stroke-width="2.5" stroke-linecap="round"/>
+  <path fill="#d4a15b" d="M12 54h40q-1 7-20 7t-20-7z"/>
 </svg>
 |}
 

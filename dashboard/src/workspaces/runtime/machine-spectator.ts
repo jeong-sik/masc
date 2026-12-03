@@ -1,3 +1,4 @@
+import { useSignal } from '@preact/signals'
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
@@ -18,6 +19,8 @@ export type MachineStreamSource = typeof machineStreamSources[number]
 type Frame =
   | { readonly kind: 'no_machine' }
   | { readonly kind: 'changed'; readonly width: number; readonly height: number; readonly png: string }
+
+type DisplayedFrame = 'empty' | 'live' | 'retained'
 
 function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
   if (isJsonRecord(value) && value.source_kind === source.captureKind) {
@@ -68,14 +71,16 @@ export function machineKey(event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaK
 export function MachineSpectator({ source, epoch }: { source: MachineStreamSource; epoch: number }) {
   const canvas = useRef<HTMLCanvasElement>(null)
   const [status, setStatus] = useState('화면 연결 중…')
-  const [hasFrame, setHasFrame] = useState(false)
+  const displayedFrame = useSignal<DisplayedFrame>('empty')
   const [inputStatus, setInputStatus] = useState('')
   const [sending, setSending] = useState(false)
   const inFlight = useRef(false)
+  const hasFrame = displayedFrame.value !== 'empty'
+  const canPress = displayedFrame.value === 'live'
 
   // One input at a time: a machine call runs until the guest waits for the next key.
   const sendInput = async (path: string, body: unknown, sent: string) => {
-    if (inFlight.current || !isEpochCurrent(epoch)) return
+    if (inFlight.current || !isEpochCurrent(epoch) || displayedFrame.peek() === 'empty') return
     inFlight.current = true
     setSending(true)
     setInputStatus(sent + ' 보내는 중…')
@@ -92,7 +97,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       setSending(false)
     }
   }
-  const press = (key: string) => void sendInput('/api/v1/' + source.id + '/press', { keys: [key] }, key)
+  const press = (key: string) => {
+    if (displayedFrame.peek() !== 'live') return
+    void sendInput('/api/v1/' + source.id + '/press', { keys: [key] }, key)
+  }
 
   useEffect(() => {
     if (!canAccessMemberWorkspace(authSession.peek())) {
@@ -115,7 +123,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
         const { ownerDocument } = screen
         if (ownerDocument.fullscreenElement === screen) void ownerDocument.exitFullscreen?.().catch(() => {})
       }
-      setHasFrame(false)
+      displayedFrame.value = 'empty'
     }
     const stopForScopeChange = () => {
       clearFrame()
@@ -182,7 +190,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
               try {
                 if (!newest() || !canvas.current) return
                 drawFrame(canvas.current, frame, bitmap)
-                setHasFrame(true)
+                displayedFrame.value = 'live'
                 setStatus('실시간 관전')
               } finally {
                 bitmap.close()
@@ -199,6 +207,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       }
       if (!current()) return
       publication += 1
+      if (displayedFrame.peek() === 'live') displayedFrame.value = 'retained'
       setStatus('관전 연결이 끊겼습니다. 다시 연결하는 중…')
       retry = scheduleSseRetry(retryAttempt, null, () => { void connect(retryAttempt) })
     }
@@ -222,6 +231,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       <canvas ref=${canvas} hidden=${!hasFrame} tabIndex=${0}
         aria-label=${source.label + ' 실시간 화면'}
         onKeyDown=${(event: KeyboardEvent) => {
+          if (displayedFrame.peek() !== 'live') return
           const key = machineKey(event)
           if (key === null) return
           event.preventDefault()
@@ -231,14 +241,16 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
       ${hasFrame && html`
         <div role="group" aria-label=${source.label + ' 키 입력'} style=${{ display: 'flex', flexWrap: 'wrap', gap: 'var(--sp-1)' }}>
           ${padKeys.map(([label, key]) => html`
-            <button key=${key} type="button" class="btn-ghost" disabled=${sending} onClick=${() => press(key)}>${label}</button>
+            <button key=${key} type="button" class="btn-ghost" disabled=${sending || !canPress} onClick=${() => press(key)}>${label}</button>
           `)}
           ${source.id === 'dos' && html`<button type="button" class="btn-ghost" disabled=${sending}
             onClick=${() => void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기')}>컨트롤러 놓기</button>`}
         </div>
-        <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
-          화면을 클릭하면 키보드로도 입력합니다.${source.id === 'dos' ? ' 누르면 DOS 컨트롤러를 쥐게 됩니다.' : ''}
-        </div>
+        ${canPress && html`
+          <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>
+            화면을 클릭하면 키보드로도 입력합니다.${source.id === 'dos' ? ' 누르면 DOS 컨트롤러를 쥐게 됩니다.' : ''}
+          </div>
+        `}
       `}
       <div aria-live="polite" style=${{ fontSize: 'var(--fs-12)' }}>${inputStatus}</div>
     </div>

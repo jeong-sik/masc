@@ -150,9 +150,10 @@ val advance_request_history_index
   -> scan_limit:int
   -> (request_history_index_advance, error) result
 (** Read at most [scan_limit] source rows from the recipient's v3 sequence
-    index to advance the candidate view. Keep the returned view for later
-    reads or advances. [Index_advance_ready] describes the inspected snapshot.
-    The next read verifies coverage against a current snapshot again. *)
+    index to advance the candidate view. A source without a readable sender adds
+    no candidate. Keep the returned view for later reads or advances.
+    [Index_advance_ready] describes the inspected snapshot. The next read
+    verifies coverage against a current snapshot again. *)
 
 val read_covered_request_history
   : request_index

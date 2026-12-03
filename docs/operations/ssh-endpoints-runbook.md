@@ -451,6 +451,9 @@ and works in the Keeper's folder there, `remote_root/<keeper>`. A call without
 - `Read` and `Grep` ask for no approval on a named endpoint, as on the
   Keeper's own. They read what that endpoint's declaration opens to a Keeper:
   the Keeper's folder there and the endpoint's `allowed_paths`.
+- The result of a `Read`, `Grep`, `Edit` or `Write` that named another
+  endpoint carries `remote_endpoint` with that name, as an `Execute` result
+  does. A remote write is logged as `WRITE_AUDIT … via=remote endpoint=<name>`.
 - `Edit` and `Write` follow the same rule as on the Keeper's own endpoint: a
   file in the Keeper's folder there is written without approval, and a path
   under that endpoint's `allowed_paths` asks the Gate. The approval names the

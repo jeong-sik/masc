@@ -54,6 +54,13 @@ let another_endpoint ~base_path ~keeper_name = function
     if Keeper_sandbox_ssh.is_own_endpoint ~base_path ~keeper_name name then None else Some name
 ;;
 
+let result_field = "remote_endpoint"
+
+let named_result_fields = function
+  | Some name -> [ result_field, `String name ]
+  | None -> []
+;;
+
 type read_route =
   { authority : Keeper_sandbox_remote_lane.read_authority option
   ; named : string option

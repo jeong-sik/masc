@@ -129,7 +129,7 @@ let try_handle_with_authority
   match Keeper_tool_call_endpoint.read_route ~config ~meta ~args read_authority with
   | Error { Keeper_tool_call_endpoint.class_; detail } ->
     Some (Keeper_tool_execution.failure ~class_ (error_json detail))
-  | Ok { Keeper_tool_call_endpoint.authority = read_authority; named = _ } ->
+  | Ok { Keeper_tool_call_endpoint.authority = read_authority; named } ->
   let args = match read_authority with
     | None -> args
     | Some authority -> Keeper_workspace_namespace.project_file_args
@@ -323,7 +323,8 @@ let try_handle_with_authority
                          ; "status", Keeper_alerting_path.process_status_to_json st
                          ; "matches", (if is_ok then lines_to_json ~limit out else `List [])
                          ]
-                         @ error_detail)
+                         @ error_detail
+                         @ Keeper_tool_call_endpoint.named_result_fields named)
                   in
                   if is_ok
                   then Keeper_tool_execution.success_data payload

@@ -584,7 +584,7 @@ let handle_tool_execute_typed
                let endpoint_fields =
                  match dispatch.target with
                  | Masc_exec.Sandbox_target.Ssh { endpoint; _ } ->
-                   [ "remote_endpoint", `String endpoint.name
+                   [ Keeper_tool_call_endpoint.result_field, `String endpoint.name
                    ; "remote_host", `String endpoint.host
                    ]
                  | Host | Docker _ | Micro_vm _ | Delegated _ -> []

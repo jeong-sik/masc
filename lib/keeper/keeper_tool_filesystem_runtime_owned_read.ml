@@ -217,6 +217,7 @@ let handle_owned_read_file_with_outcome
             ~cwd
             ~raw_path:(Some path)
             ~target
+            ~fields:[]
             ~error:"owned file is missing")
      | Ok (Some prefix) ->
        (match

@@ -30,33 +30,13 @@ let change_of_payload ~machine = function
      | Some _ | None -> None)
   | `List _ | `String _ | `Int _ | `Intlit _ | `Float _ | `Bool _ | `Null -> None
 
-let credential_expiry (credential : Masc_domain.agent_credential) =
-  Masc_domain.Credential_expiry.parse credential.expires_at
-  |> Result.map (function
-    | Masc_domain.Credential_expiry.No_expiry -> None
-    | At second -> Some (second +. 1.0))
-
-let next_seat_expiry ~now credentials =
-  List.fold_left (fun next (credential : Masc_domain.agent_credential) ->
-    match credential.role with
-      | Masc_domain.Worker -> next
-      | Admin | Player ->
-        match credential_expiry credential with
-        | Error (Masc_domain.Credential_expiry.Invalid_timestamp stamp) ->
-          Log.Auth.warn "Play seat cannot read credential expiry for %s: %S"
-            credential.agent_name stamp;
-          next
-        | Ok expiry -> match expiry with
-          | Some at when Float.compare at now > 0 -> Some (Option.fold ~none:at ~some:(Float.min at) next)
-          | Some _ | None -> next) None credentials
-
-let observe_seat_expiry ~base_path =
-  Auth.with_credential_transaction base_path
-    Auth.list_current_credentials_in_transaction
-  |> Result.join
-  |> Result.map_error (fun _ -> ())
-  |> Result.map (fun credentials ->
-       next_seat_expiry ~now:(Time_compat.now ()) credentials)
+(* When the next invited player's credential expires, so the stream can
+   re-read the seats then. An authorization log that cannot be read leaves
+   no deadline to trust, and the stream closes. *)
+let observe_seat_expiry () =
+  Play_seat.next_seat_expiry ()
+  |> Result.map_error (fun detail ->
+    Log.Auth.warn "Play seat expiry cannot be read: %s" detail)
 
 let frame change =
   let fields = match change with
@@ -193,7 +173,7 @@ let serve ~state ~name ~reqd ~sw ~clock ~machine ~presence (credential : sse_cre
           recheck (); `Stop_daemon);
         Eio.Fiber.fork_daemon ~sw:connection (fun () ->
           let rec deadlines () =
-            match observe_seat_expiry ~base_path:config.base_path with
+            match observe_seat_expiry () with
             | Error () ->
               ignore (Server_sse_response.send response unavailable);
               Server_sse_response.close response
@@ -250,7 +230,6 @@ let add_routes router =
          | None -> Server_auth_gate_wrappers.respond_engine_starting reqd))
 
 module For_testing = struct
-  let next_seat_expiry = next_seat_expiry
   let observe_seat_expiry = observe_seat_expiry
   let multi_account_binding_active = multi_account_binding_active
   let expires_at_of_multi_account = expires_at_of_multi_account

@@ -842,6 +842,11 @@ let load_resolver_snapshot
            | Binding_wire { config = binding; _ } ->
              Exact_output_declared_headers.of_binding_headers binding.PC.headers
          in
+         let cache_system_prompt =
+           match target.wire with
+           | Catalog_provider_wire -> false
+           | Binding_wire { config = binding; _ } -> binding.PC.cache_system_prompt
+         in
          let projection_config =
            PC.make
              ~kind
@@ -851,6 +856,7 @@ let load_resolver_snapshot
              ~headers:[]
              ~request_path
              ?max_context:capabilities.max_context_tokens
+             ~cache_system_prompt
              ?enable_thinking:target.enable_thinking
              ?reasoning_effort:target.reasoning_effort
              ~model_capabilities_override:capabilities

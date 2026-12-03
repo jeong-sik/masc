@@ -84,14 +84,23 @@ let reconcile_connector_picker ~(before : Model.t) ~(after : Model.t) cmds =
     | Some (connector, scope) as selection
       when selection <> connector_picker_selection before ->
         (match Runtime_store.connector_name_page ~connector_id:connector ~scope after.runtime with
-        | Observed.Value { freshness = Observed.Fresh; _ } -> cmds
+        | Observed.Value { freshness = Observed.Fresh; _ }
+          when scope <> Wire_runtime.Server_names -> cmds
         | Observed.Loading read
         | Observed.Value { reading = Observed.Reading read; _ }
           when Epoch.equal read.epoch after.epoch -> cmds
         | Observed.Loading _ | Observed.Value _ | Observed.Absent | Observed.Failed _
         | Observed.Unreported ->
-            cmds @ [ Cmd.Http_get { epoch = after.epoch;
-                                    req = Cmd.Get_connector_names { connector; scope } } ])
+            let already_requested =
+              (function
+                | Cmd.Http_get { req = Cmd.Get_connector_names requested; _ } ->
+                    String.equal connector requested.connector
+                    && scope = requested.scope
+                | _ -> false) [@warning "-4"]
+            in
+            if List.exists already_requested (Cmd.flatten cmds) then cmds
+            else cmds @ [ Cmd.Http_get { epoch = after.epoch;
+                                         req = Cmd.Get_connector_names { connector; scope } } ])
     | Some _ | None -> cmds
 
 let apply_resize ~now (m : Model.t) ~cols ~rows =

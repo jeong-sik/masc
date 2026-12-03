@@ -7767,6 +7767,9 @@ let test_wave3_surfaces_scroll_bounds_guards_and_secrets () =
     [ "D01OPS" ]
     (List.map (fun (name : Wire_runtime.connector_name_mapping) -> name.id)
        (Runtime_store.connector_channel_names ~connector_id:"discord" m_named.runtime));
+  let _, refreshed = step (after Keymap.Input.Left m_named) (mk_key Keymap.Input.Right) in
+  Alcotest.(check bool) "selecting server scope again refreshes its names" true
+    (fetches_discord_servers refreshed);
   let picked = m_named |> after Keymap.Input.Tab |> after Keymap.Input.Right in
   let _, bound =
     step (with_modal_fields [ ("keeper", "alpha") ] picked) (mk_key Keymap.Input.Enter)

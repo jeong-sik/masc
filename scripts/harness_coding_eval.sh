@@ -539,7 +539,8 @@ capture_recreated_source_memory() {
   local snapshot_path="${CONFIG_DIR}/keepers/${keeper_name}.memory-source-current.json"
   cp "${snapshot_path}" "${run_dir}/memory-source-final.json" || return 1
   python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_memory.py" recreated \
-    --case "${case_dir}" --workspace "${workspace}" --snapshot "${run_dir}/memory-source-final.json"
+    --case "${case_dir}" --workspace "${workspace}" --snapshot "${run_dir}/memory-source-final.json" \
+    --run "${run_dir}" --keeper "${keeper_name}" --traces "${TARGET_DIR}/.masc/keepers/${keeper_name}/raw-traces"
 }
 
 apply_live_probe() {

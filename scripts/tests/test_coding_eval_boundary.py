@@ -74,6 +74,72 @@ class CodingBoundary(unittest.TestCase):
             with self.assertRaises(ValueError):
                 grade(modified.decode(), source=modified)
 
+    def test_observed_memory_write_requires_the_admitted_read_and_guarded_commit(self):
+        case = ROOT / "benchmarks/coding/cases/l1-context-source-bound-refresh"
+        source = json.loads((case / "source-memory.json").read_text())["source_path"]
+        data = (case / source).read_bytes()
+        digest = "sha256:" + hashlib.sha256(data).hexdigest()
+        identity = {"source_path": source, "source_sha256": digest}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            workspace = root / "workspace"
+            workspace.mkdir()
+            (root / source).write_bytes(data)
+            run = root / "episode"
+            run.mkdir()
+            keeper, session = "coding-eval-episode", "turn-one"
+            trace = root / "keepers" / keeper / "raw-traces"
+            trace.mkdir(parents=True)
+            snapshot = run / "final.json"
+            final = {"trace_id": session, "revision": 3, "invalidations": [], "facts": [
+                {"source": {"kind": "file", "path": source, "sha256": digest}, "claim": data.decode().strip()}]}
+            snapshot.write_text(json.dumps(final))
+            (run / "last-prompt.json").write_text(json.dumps({"keeper": keeper, "trace_id": session, "turn_ref": "one#2"}))
+            (run / "msg-submit.json").write_text(json.dumps({"operation_id": "op"}))
+            (run / "operation-final.json").write_text(json.dumps(
+                {"state": "Succeeded", "operation_id": "op", "outcome_ref": "one#2"}))
+
+            def emit(tool, call, turn, args, body, worker="worker", error=False):
+                common = {"session_id": session, "worker_run_id": worker, "tool_turn": turn,
+                          "tool_use_id": call, "tool_name": tool}
+                return [dict(common, record_type="tool_execution_started", tool_input=args),
+                        dict(common, record_type="tool_execution_finished", tool_result=json.dumps(body), tool_error=error)]
+
+            read_args = {"file_path": source, "include_source": True}
+            read_body = dict(identity, ok=True, content=data.decode())
+            write_args = dict(identity, content=data.decode())
+            write_body = dict(identity, ok=True, store="source_bound_current_memory",
+                              outcome="persisted_source_bound_current", revision=3)
+            def read(**options):
+                return emit("Read", "observe", 0, read_args, read_body, **options)
+            def write(args=write_args, body=write_body, turn=1):
+                return emit("keeper_memory_write", "bind", turn, args, body)
+            def score(rows):
+                (trace / "worker.jsonl").write_text("".join(
+                    json.dumps(dict(row, seq=n)) + "\n" for n, row in enumerate(rows, 1)))
+                return memory.verify_observed_write(case, workspace, snapshot, run, keeper, trace)
+
+            again = emit("Read", "parallel-repeat", 1, read_args, read_body)
+            self.assertEqual(score(read() + [again[0], write()[0], again[1], write()[1]])["read_call_id"], "observe")
+            self.assertEqual(score(read() + write())["write_call_id"], "bind")
+            for label, rows in {
+                "no read": write(),
+                "stale source": read() + write(dict(write_args, source_sha256="stale")),
+                "unguarded write": read() + write({"source_path": source, "content": data.decode()}),
+                "failed read": read(error=True) + write(),
+                "other worker": read(worker="other") + write(),
+                "same model response": read() + write(turn=0),
+                "read after write": write() + read(),
+                "different committed revision": read() + write(body=dict(write_body, revision=2)),
+                "setting outside visible window": emit("Read", "observe", 0, read_args, dict(read_body, content="")) + write(),
+            }.items():
+                with self.subTest(label=label), self.assertRaises(ValueError):
+                    score(rows)
+            final["trace_id"] = "other-turn"
+            snapshot.write_text(json.dumps(final))
+            with self.assertRaises(ValueError):
+                score(read() + write())
+
     def test_locale_check_preserves_the_graded_workspace(self):
         case = ROOT / "benchmarks/coding/cases/l2-context-policy-adaptation"
         command = json.loads((case / "case.json").read_text())["worker_check"]

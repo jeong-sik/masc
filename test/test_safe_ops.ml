@@ -32,6 +32,16 @@ let test_parse_json_safe_invalid () =
   let result = parse_json_safe ~context:"test" "not json" in
   check bool "Error on invalid JSON" true (Result.is_error result)
 
+let test_parse_json_with_repair_count () =
+  let parse input =
+    match Safe_ops.parse_json_off_fiber_with_repair_count ~context:"repair-count" input with
+    | Ok (json, count) -> Yojson.Safe.Util.to_string json, count
+    | Error message -> fail message
+  in
+  check (pair string int) "valid Unicode" ("한글", 0) (parse "\"한글\"");
+  check (pair string int) "both damaged bytes are reported" ("a\u{fffd}b\u{fffd}", 2)
+    (parse "\"a\xffb\xfe\"")
+
 let test_parse_json_safe_repairs_invalid_utf8_inside_string () =
   let open Safe_ops in
   reset_persistence_utf8_repair_stats_for_tests ();
@@ -622,6 +632,7 @@ let () =
     ];
     "parse_json_safe", [
       test_case "valid json" `Quick test_parse_json_safe_valid;
+      test_case "UTF-8 repairs in the parsed document" `Quick test_parse_json_with_repair_count;
       test_case "invalid json" `Quick test_parse_json_safe_invalid;
       test_case "repairs invalid utf8 inside string" `Quick
         test_parse_json_safe_repairs_invalid_utf8_inside_string;

@@ -180,10 +180,10 @@ let read_records file =
   | Some cached when String.equal cached.file file && String.equal cached.contents contents ->
     Ok cached.records
   | Some _ | None ->
-    let* json = Safe_ops.parse_json_off_fiber ~context:file contents in
+    let* json, repaired_bytes = Safe_ops.parse_json_off_fiber_with_repair_count ~context:file contents in
     let* records = records_of_json json in
     (* Parsing reports repaired bytes on each read of a damaged file. *)
-    if String.is_valid_utf_8 contents then
+    if repaired_bytes = 0 then
       Atomic.set last_parsed_ledger (Some {file; contents; records});
     Ok records
 

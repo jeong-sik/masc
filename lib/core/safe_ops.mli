@@ -79,6 +79,11 @@ val parse_json_off_fiber : context:string -> string -> (Yojson.Safe.t, string) r
     result either way; the pool submit runs inline when there is no pool, when
     the caller is already a pool worker, or when it is not on an Eio fiber. *)
 
+val parse_json_off_fiber_with_repair_count :
+  context:string -> string -> (Yojson.Safe.t * int, string) result
+(** Also return how many invalid UTF-8 bytes the parser repaired on this
+    read, using the same pass that reports persistence repairs. *)
+
 (** {1 File I/O} *)
 
 type read_file_error =

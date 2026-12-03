@@ -1618,6 +1618,75 @@ let test_a_save_reusing_loaded_bytes_needs_confirmation () =
     (digest_ok "replacement" replacement) (digest_onto_ok "newly encoded" rewritten.written replacement)
 ;;
 
+let test_a_written_encoding_can_change_after_decode () =
+  let metadata literal =
+    { (user "metadata") with metadata = [ "number", `Intlit literal ] }
+  in
+  let tool_input literal =
+    { (assistant "tool") with content =
+        [ Types.ToolUse { id = "tool"; name = "number"; input = `Assoc [ "n", `Intlit literal ] } ] }
+  in
+  let check_written store label source (plan : O.plan) =
+    write store plan;
+    let loaded, stored = load_proven_ok store (head_of plan) in
+    let written, confirmed = confirm_ok label plan.written source in
+    let fresh = digest_ok label loaded in
+    Alcotest.(check bool) (label ^ ": decoding changes the value digest") false (String.equal written fresh);
+    let inherited = O.with_encoding_of ~confirmed stored in
+    (match O.content_digest_onto inherited loaded with
+     | Error O.Digest_proof_not_confirmed -> ()
+     | Error error -> Alcotest.fail (O.digest_onto_error_to_string error)
+     | Ok (_ : O.digest) -> Alcotest.fail (label ^ ": inherited the producer digest"));
+    match O.confirm_proof inherited loaded with
+    | Ok (content, None) -> Alcotest.(check string) (label ^ ": fresh digest") fresh (content :> string)
+    | Ok ((_ : O.digest), Some (_ : O.proof)) -> Alcotest.fail (label ^ ": confirmed after decode")
+    | Error error -> Alcotest.fail (Error.to_string error)
+  in
+  List.iter
+    (fun (label, message) ->
+       let store = store () in
+       let source = checkpoint [ message ] in
+       check_written store (label ^ " in a full save") source
+         (plan_ok (O.create_memo ()) O.Turn_continues source);
+       let prefix = plan_ok (O.create_memo ()) O.Turn_continues (checkpoint (turn 0)) in
+       write store prefix;
+       let loaded, stored = load_proven_ok store (head_of prefix) in
+       let _, verified = confirm_ok label stored loaded in
+       let appended = checkpoint (loaded.messages @ [ message ]) in
+       List.iter
+         (fun (stage, proof) ->
+            match O.plan_onto ~read_object:(read store) ~onto:prefix.head proof O.Turn_continues appended with
+            | Error error -> Alcotest.fail (O.onto_error_to_string error)
+            | Ok plan -> check_written store (label ^ stage) appended plan)
+         [ " appended to a confirmed prefix", verified; " confirmed after the append", stored ])
+    [ "negative integer zero", metadata "-0"; "integer with whitespace", tool_input " 1" ]
+;;
+
+let test_a_confirmed_read_proves_a_reload () =
+  let store = store () in
+  let source = { (user "integer") with metadata = [ "n", `Intlit "1" ] } in
+  let saved = plan_ok (O.create_memo ()) O.Turn_continues (checkpoint [ source ]) in
+  write store saved;
+  let head = head_of saved in
+  let witness = Weak.create 1 in
+  let[@inline never] confirm_read () =
+    let loaded, proof = load_proven_ok store head in
+    Weak.set witness 0 (Some (List.hd loaded.messages));
+    snd (confirm_ok "first read" proof loaded)
+  in
+  let confirmed = confirm_read () in
+  for _ = 1 to 8 do Gc.full_major () done;
+  Alcotest.(check bool) "the first read's message was released" false (Weak.check witness 0);
+  let loaded, proof = load_proven_ok store head in
+  (match O.content_digest_onto confirmed loaded with
+   | Error O.Digest_prefix_not_proven -> ()
+   | Error error -> Alcotest.fail (O.digest_onto_error_to_string error)
+   | Ok (_ : O.digest) -> Alcotest.fail "a dead message proved another read by identity");
+  let reread = O.with_encoding_of ~confirmed proof in
+  Alcotest.(check string) "the verified bytes still round-trip for the new read"
+    (digest_ok "fresh" loaded) (digest_onto_ok "read again" reread loaded)
+;;
+
 let test_a_proof_keeps_no_message_alive () =
   let store = store () in
   let onto = stored_head ~store ~closed:1 ~open_messages:[ user (String.make 4096 'h') ] in
@@ -1700,6 +1769,10 @@ let () =
             test_a_proof_over_other_bytes_is_not_confirmed
         ; Alcotest.test_case "a save reusing loaded bytes needs confirmation" `Quick
             test_a_save_reusing_loaded_bytes_needs_confirmation
+        ; Alcotest.test_case "a written encoding can change after decode" `Quick
+            test_a_written_encoding_can_change_after_decode
+        ; Alcotest.test_case "a confirmed read proves a reload" `Quick
+            test_a_confirmed_read_proves_a_reload
         ] )
     ; ( "refusals"
       , [ Alcotest.test_case "a load refuses what it cannot prove" `Quick

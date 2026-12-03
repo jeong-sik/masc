@@ -238,9 +238,11 @@ val confirm_proof
   -> Checkpoint_types.t
   -> (digest * proof option, Error.t) result
 
-(** [proof] as {!Encoded_by_this_build} when [confirmed] is and both prove a
-    head with the same content digest, which names the same message bytes;
-    otherwise [proof] as it is. *)
+(** [proof] as {!Encoded_by_this_build} when both proofs name the same
+    content and [confirmed] establishes that the decoded messages encode
+    back to the stored bytes. Encoding the producer's messages alone does
+    not establish that: a JSON integer literal can normalize on decode.
+    Otherwise returns [proof] as it is. *)
 val with_encoding_of : confirmed:proof -> proof -> proof
 
 (** {1 Loading} *)

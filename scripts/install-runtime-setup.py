@@ -2820,9 +2820,8 @@ def zai_command(base):
     return 'masc web-search-setup --provider ' + ZAI_PROVIDER + ' --base-path ' + shlex.quote(str(base))
 
 
-def searxng_url_command(base, url):
-    """Writes `web_search.searxng_url`, which is what puts SearXNG in the chain."""
-    return ('masc web-search-setup --searxng-url ' + shlex.quote(url)
+def searxng_initialize_command(base):
+    return ('masc web-search-setup --searxng-url-if-unset ' + shlex.quote(SEARXNG_PROPOSED_URL)
             + ' --base-path ' + shlex.quote(str(base)))
 
 
@@ -2932,9 +2931,9 @@ SEARXNG_ORDER_SENTENCE = ('SearXNG is then tried before the providers that need 
 # The row for a workspace that names no address writes one before anything
 # starts, because MASC starts SearXNG where web_search.searxng_url says it
 # answers. The key it fills is unset, so nothing is replaced.
-SEARXNG_SAVE_SENTENCE = ('Choosing it first saves ' + SEARXNG_PROPOSED_URL + ' as web_search.searxng_url, which '
-                         'this workspace does not set yet, and the container is published there. The address stays '
-                         'saved if the start fails. ' + SEARXNG_ORDER_SENTENCE)
+SEARXNG_SAVE_SENTENCE = ('Choosing it saves ' + SEARXNG_PROPOSED_URL + ' as web_search.searxng_url if it is '
+                         'still unset. The container starts at the saved address. The address stays saved if '
+                         'the start fails. ' + SEARXNG_ORDER_SENTENCE)
 # The row for a workspace that already names a local address only starts.
 SEARXNG_SAVED_SENTENCE = ('web_search.searxng_url already names this address, and choosing it changes no '
                           'setting.')
@@ -3034,7 +3033,7 @@ def searxng_row(binary, base):
             return None
         return ToolRow(SEARXNG_TOOL, 'SearXNG in Docker · ' + searxng_effort(readiness.container)
                        + ' · key-free search on ' + SEARXNG_PROPOSED_URL,
-                       searxng_url_command(base, SEARXNG_PROPOSED_URL) + ' && ' + searxng_look_command(base),
+                       searxng_initialize_command(base) + ' && ' + searxng_look_command(base),
                        checked=False, notice=SEARXNG_NOTICE + SEARXNG_SAVE_SENTENCE)
     if readiness.available:
         return None
@@ -3205,28 +3204,54 @@ def searxng_unset_command(base):
     return 'masc web-search-setup --unset searxng-url --base-path ' + shlex.quote(str(base))
 
 
+def initialize_searxng_url(binary, base):
+    """Read the address kept or saved by the conditional writer."""
+    completed = subprocess.run([str(binary), 'web-search-setup', '--searxng-url-if-unset',
+                                SEARXNG_PROPOSED_URL, '--base-path', str(base)],
+                               stdout=subprocess.PIPE, text=True, env=workspace_child_env())
+    if completed.returncode != 0:
+        return None
+    try:
+        receipt = json.loads(completed.stdout)
+    except ValueError:
+        raise SetupError('MASC returned an unreadable SearXNG address save receipt')
+    if (not isinstance(receipt, dict)
+            or receipt.get('schema') != 'masc.searxng_initial_address.v1'
+            or receipt.get('status') not in ('saved', 'already_configured')
+            or not isinstance(receipt.get('url'), str) or not SEARXNG_URL_SHAPE.fullmatch(receipt['url'])
+            or (receipt['status'] == 'saved' and receipt['url'] != SEARXNG_PROPOSED_URL)):
+        raise SetupError('MASC returned an unreadable SearXNG address save receipt')
+    return receipt['status'], receipt['url']
+
+
 def start_searxng(binary, base):
     """Save the proposed address when the workspace names none, then start the
     container there unless it already answers.
 
     A fresh look first: the answer that built the row may be minutes old. MASC
-    starts SearXNG where web_search.searxng_url says it answers, so an unset key
-    is saved before anything starts, and the look after the save is the one the
-    start follows. A start that fails leaves the saved address, and the reader
-    is told how to remove it.
+    starts SearXNG where web_search.searxng_url says it answers. The writer
+    fills it only if still unset, and the start follows a fresh look after the
+    writer's receipt.
     """
     saved_now = ''
     try:
         readiness, action_id = searxng_plan(binary, base)
         if readiness.url is None and readiness.docker:
-            if not run_web_search_setup(binary, base, ['--searxng-url', SEARXNG_PROPOSED_URL]):
-                print('The SearXNG address was not saved, so nothing was started. Run '
-                      + terminal_text(searxng_url_command(base, SEARXNG_PROPOSED_URL)) + ', then '
+            initial = initialize_searxng_url(binary, base)
+            if initial is None:
+                print('The SearXNG address could not be confirmed, so nothing was started. Run '
+                      + terminal_text(searxng_initialize_command(base)) + ', then '
                       + terminal_text(searxng_look_command(base)) + '.', file=sys.stderr)
                 return
-            saved_now = (' web_search.searxng_url stays ' + SEARXNG_PROPOSED_URL + '; '
-                         + terminal_text(searxng_unset_command(base)) + ' removes it.')
+            status, address = initial
+            if status == 'saved':
+                print('Saved web_search.searxng_url as ' + terminal_text(address) + '.', file=sys.stderr)
+            else:
+                print('Kept the SearXNG address already set at ' + terminal_text(address) + '.',
+                      file=sys.stderr)
             readiness, action_id = searxng_plan(binary, base)
+            if status == 'saved' and readiness.url == address:
+                saved_now = ' To remove that address, run ' + terminal_text(searxng_unset_command(base)) + '.'
         if readiness.available:
             print('SearXNG answers JSON searches at ' + terminal_text(readiness.url) + '.', file=sys.stderr)
             return

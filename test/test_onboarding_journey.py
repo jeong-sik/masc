@@ -2255,7 +2255,8 @@ class SearchChoices(unittest.TestCase):
     """
 
     ARGV_ZAI = ['/bin/masc', 'web-search-setup', '--provider', 'zai', '--base-path', '/workspace']
-    ARGV_URL = ['/bin/masc', 'web-search-setup', '--searxng-url', 'http://127.0.0.1:8888', '--base-path', '/workspace']
+    ARGV_URL = ['/bin/masc', 'web-search-setup', '--searxng-url-if-unset', SETUP.SEARXNG_PROPOSED_URL,
+                '--base-path', '/workspace']
     ARGV_START = ['/bin/masc', 'prerequisite-actions', 'searxng', '--execute', 'searxng_docker_run',
                   '--base-path', '/workspace']
     ARGV_LOOK = ['/bin/masc', 'prerequisite-actions', 'searxng', '--base-path', '/workspace']
@@ -2370,7 +2371,7 @@ class SearchChoices(unittest.TestCase):
         # The plan has no action before an address is saved, so the command is
         # the save and the look that then names the start.
         self.assertEqual(row.command,
-                         'masc web-search-setup --searxng-url http://127.0.0.1:8888 --base-path /workspace'
+                         'masc web-search-setup --searxng-url-if-unset http://127.0.0.1:8888 --base-path /workspace'
                          ' && masc prerequisite-actions searxng --base-path /workspace')
         # What a reader needs before ticking it: no key, refusals, what it saves and the order it takes.
         for sentence in ('needs no key', 'can refuse', 'web_search.searxng_url', 'http://127.0.0.1:8888',
@@ -2397,7 +2398,7 @@ class SearchChoices(unittest.TestCase):
     def test_a_running_container_without_an_address_is_offered_once_its_address_is_saved(self):
         # A container an older masc started on the address it used to assume.
         rows, _ = self.rows(completed(searxng_catalog(docker=True, container='running')))
-        self.assertIn('--searxng-url http://127.0.0.1:8888', rows['searxng'].command)
+        self.assertIn('--searxng-url-if-unset http://127.0.0.1:8888', rows['searxng'].command)
 
     def test_a_saved_address_elsewhere_that_does_not_answer_is_said_and_starts_nothing(self):
         for container in ('absent', 'stopped'):
@@ -2473,9 +2474,14 @@ class SearchChoices(unittest.TestCase):
     # The look after the save: the same container, now with an address to start it on.
     SAVED_ABSENT = searxng_catalog(docker=True, container='absent', url=SETUP.SEARXNG_PROPOSED_URL)
 
+    @staticmethod
+    def address_receipt(status='saved', address=SETUP.SEARXNG_PROPOSED_URL):
+        return completed(json.dumps(dict(schema='masc.searxng_initial_address.v1',
+                                         status=status, url=address)))
+
     def test_an_unset_address_is_saved_before_the_start_and_the_start_follows_it(self):
         absent = completed(searxng_catalog(docker=True, container='absent'))
-        replies = [absent, absent, completed(), completed(self.SAVED_ABSENT),
+        replies = [absent, absent, self.address_receipt(), completed(self.SAVED_ABSENT),
                    completed(searxng_receipt('commands_completed', container='running', endpoint='answers'))]
         confirmed, argvs, printed = self.run_marked(replies, 'SearXNG in Docker')
         self.assertEqual([row.key for row in confirmed], ['searxng'])
@@ -2487,7 +2493,8 @@ class SearchChoices(unittest.TestCase):
         failed = dict(schema='masc.prerequisite_action_result.v1', status='failed', readiness='unavailable',
                       reason='docker exited 125',
                       dependency_readiness=searxng_readiness(url=SETUP.SEARXNG_PROPOSED_URL))
-        replies = [absent, absent, completed(), completed(self.SAVED_ABSENT), completed(json.dumps(failed), 1)]
+        replies = [absent, absent, self.address_receipt(), completed(self.SAVED_ABSENT),
+                   completed(json.dumps(failed), 1)]
         _, argvs, printed = self.run_marked(replies, 'SearXNG in Docker')
         self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK, self.ARGV_START])
         self.assertIn('docker exited 125', printed)
@@ -2504,8 +2511,8 @@ class SearchChoices(unittest.TestCase):
         # is unreadable, not a success.
         absent = completed(searxng_catalog(docker=True, container='absent'))
         lying = completed(searxng_receipt('commands_completed', container='running', endpoint='unreachable'))
-        _, argvs, printed = self.run_marked([absent, absent, completed(), completed(self.SAVED_ABSENT), lying],
-                                            'SearXNG in Docker')
+        _, argvs, printed = self.run_marked(
+            [absent, absent, self.address_receipt(), completed(self.SAVED_ABSENT), lying], 'SearXNG in Docker')
         self.assertEqual(argvs[-1], self.ARGV_START)
         self.assertIn('Could not tell whether SearXNG started', printed)
         self.assertIn('--unset searxng-url', printed)
@@ -2514,7 +2521,7 @@ class SearchChoices(unittest.TestCase):
         running = completed(searxng_catalog(docker=True, container='running'))
         answers = completed(searxng_catalog(docker=True, container='running', endpoint='answers',
                                             url=SETUP.SEARXNG_PROPOSED_URL))
-        _, argvs, printed = self.run_marked([running, running, completed(), answers], 'SearXNG in Docker')
+        _, argvs, printed = self.run_marked([running, running, self.address_receipt(), answers], 'SearXNG in Docker')
         self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK])
         self.assertNotIn('--unset', printed)
 
@@ -2524,11 +2531,31 @@ class SearchChoices(unittest.TestCase):
         _, argvs, _ = self.run_marked([absent, answers], 'SearXNG in Docker')
         self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK])
 
+    def test_an_address_saved_between_the_look_and_write_is_kept_and_looked_up(self):
+        absent = completed(searxng_catalog(docker=True, container='absent'))
+        kept = self.address_receipt('already_configured', SAVED_URL)
+        answers = completed(searxng_catalog(docker=True, container='running', endpoint='answers', url=SAVED_URL))
+        _, argvs, printed = self.run_marked([absent, absent, kept, answers], 'SearXNG in Docker')
+        self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK])
+        self.assertIn('Kept the SearXNG address already set at ' + SAVED_URL, printed)
+        self.assertIn('SearXNG answers JSON searches at ' + SAVED_URL, printed)
+        self.assertNotIn('--unset', printed)
+
+    def test_an_address_that_changed_again_after_the_save_has_no_removal_hint(self):
+        absent = completed(searxng_catalog(docker=True, container='absent'))
+        elsewhere = completed(searxng_catalog(docker=True, url='https://search.example'))
+        _, argvs, printed = self.run_marked(
+            [absent, absent, self.address_receipt(), elsewhere], 'SearXNG in Docker')
+        self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_URL, self.ARGV_LOOK])
+        self.assertIn('SearXNG was not started', printed)
+        self.assertNotIn('--unset', printed)
+
     def test_an_address_that_could_not_be_saved_starts_nothing_and_is_named_with_its_command(self):
         absent = completed(searxng_catalog(docker=True, container='absent'))
         _, argvs, printed = self.run_marked([absent, absent, completed('', 1)], 'SearXNG in Docker')
         self.assertEqual(argvs, [self.ARGV_LOOK, self.ARGV_LOOK, self.ARGV_URL])
-        self.assertIn('masc web-search-setup --searxng-url http://127.0.0.1:8888 --base-path /workspace', printed)
+        self.assertIn('masc web-search-setup --searxng-url-if-unset http://127.0.0.1:8888 --base-path /workspace',
+                      printed)
 
     def test_nothing_to_start_is_said_and_writes_nothing(self):
         # The row was offered, then Docker stopped before the reader confirmed.
@@ -2543,11 +2570,12 @@ class SearchChoices(unittest.TestCase):
         os.environ[SETUP.ZAI_KEY_VARIABLE] = self.KEY
         absent = completed(searxng_catalog(docker=True, container='absent'))
         started = completed(searxng_receipt('commands_completed', container='running', endpoint='answers'))
-        replies = [absent, completed(), absent, completed(), completed(self.SAVED_ABSENT), started, completed()]
+        replies = [absent, completed(), absent, self.address_receipt(), completed(self.SAVED_ABSENT),
+                   started, completed()]
         _, argvs, _ = self.run_marked(replies, 'z.ai', 'SearXNG in Docker', 'Web search')
         written = [argv[2:] for argv in argvs if argv[1:2] == ['web-search-setup']]
         self.assertEqual(written, [['--provider', 'zai', '--base-path', '/workspace'],
-                                   ['--searxng-url', 'http://127.0.0.1:8888', '--base-path', '/workspace'],
+                                   self.ARGV_URL[2:],
                                    ['--base-path', '/workspace']])
 
     # What a binary that answers in a shape nobody wrote must not do.
@@ -2589,7 +2617,7 @@ class SearchChoices(unittest.TestCase):
         self.assertEqual(tokens.count(self.AWKWARD), 2)
         divider = tokens.index('&&')
         self.assertEqual(tokens[divider - 4:divider],
-                         ['--searxng-url', 'http://127.0.0.1:8888', '--base-path', self.AWKWARD])
+                         ['--searxng-url-if-unset', 'http://127.0.0.1:8888', '--base-path', self.AWKWARD])
         self.assertEqual(tokens[-4:], ['prerequisite-actions', 'searxng', '--base-path', self.AWKWARD])
         self.assertEqual(shlex.split(SETUP.searxng_look_command(self.AWKWARD)),
                          ['masc', 'prerequisite-actions', 'searxng', '--base-path', self.AWKWARD])
@@ -2609,7 +2637,7 @@ class SearchChoices(unittest.TestCase):
                       reason='docker exited 125',
                       dependency_readiness=searxng_readiness(url=SETUP.SEARXNG_PROPOSED_URL))
         with patch.object(SETUP.subprocess, 'run',
-                          side_effect=[absent, completed(), saved, completed(json.dumps(failed), 1)]), \
+                          side_effect=[absent, self.address_receipt(), saved, completed(json.dumps(failed), 1)]), \
                 contextlib.redirect_stderr(io.StringIO()) as printed:
             SETUP.start_searxng('/bin/masc', base)
         with patch.object(SETUP.subprocess, 'run', return_value=completed('', 1)), \
@@ -2639,7 +2667,7 @@ class SearchChoices(unittest.TestCase):
         rows, _ = self.rows(completed(searxng_catalog(docker=True, container='absent')))
         # z.ai replaces a provider; SearXNG fills a key this workspace leaves unset.
         for key, written in (('zai', 'replacing a provider set there'),
-                             ('searxng', 'which this workspace does not set yet')):
+                             ('searxng', 'if it is still unset')):
             with self.subTest(row=key):
                 self.assertIn(written, rows[key].notice)
                 self.assertIn('web_search.provider_order is set it decides the order', rows[key].notice)
@@ -3407,7 +3435,7 @@ class SearchChoicesAgainstTheBinary(unittest.TestCase):
                 patch.object(SETUP, 'ego_row', return_value=None), contextlib.redirect_stderr(io.StringIO()):
             rows = {row.key: row for row in SETUP.imp_tool_rows(BINARY, str(self.base))}
         self.assertEqual(list(rows), ['github', 'web-search', 'zai', 'searxng'])
-        self.assertIn('--searxng-url http://127.0.0.1:8888', rows['searxng'].command)
+        self.assertIn('--searxng-url-if-unset http://127.0.0.1:8888', rows['searxng'].command)
         self.assertIn('prerequisite-actions searxng --base-path', rows['searxng'].command)
         self.assertFalse(rows['zai'].checked or rows['searxng'].checked)
 
@@ -3420,6 +3448,17 @@ class SearchChoicesAgainstTheBinary(unittest.TestCase):
         self.assertIn('provider = "zai"', written)
         self.assertIn('searxng_url = "http://127.0.0.1:8888"', written)
         self.assertNotIn('was not chosen', (self.root / 'stderr.txt').read_text())
+
+    def test_a_conditional_save_keeps_the_explicit_address_written_after_the_plan(self):
+        self.docker()
+        readiness, _ = self.plan()
+        self.assertIsNone(readiness.url)
+        with self.environment():
+            self.assertTrue(SETUP.run_web_search_setup(BINARY, str(self.base), ['--searxng-url', SAVED_URL]))
+            path = self.base / '.masc/config/runtime.toml'
+            before = path.read_bytes()
+            self.assertEqual(SETUP.initialize_searxng_url(BINARY, str(self.base)), ('already_configured', SAVED_URL))
+            self.assertEqual(path.read_bytes(), before)
 
     def test_a_start_that_docker_refuses_is_said_and_the_saved_address_is_named(self):
         if self.something_answers_at_the_probe_address():

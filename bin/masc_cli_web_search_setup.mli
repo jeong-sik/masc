@@ -12,6 +12,7 @@ val run
   :  base_path:string
   -> port:int
   -> searxng_url:string option
+  -> searxng_url_if_unset:string option
   -> provider:string option
   -> provider_order:string option
   -> fallbacks:string option
@@ -21,6 +22,10 @@ val run
   -> int
 (** With every change option absent, writes nothing and prints the state. With
     some, writes them in one commit and then prints the state.
+
+    [searxng_url_if_unset] is used alone and prints a JSON receipt. It checks
+    for an address in the source revision the writer commits against. After a
+    revision conflict it decides once again from the latest revision.
 
     When the process that holds the lease of [base_path] announces [port] as
     the workspace server and is ready, the state is the text it holds and the

@@ -168,8 +168,105 @@ let seed_process_settings ~base_path =
        environment only: %s\n"
       (Keeper_runtime_config.load_failure_to_string failure)
 
+type operation =
+  | Edit of Web_search_setup.change list
+  | Initialize_searxng of string
+
+type initialization_write = Stored | Revision_changed
+
+let observed_searxng_address (observation : Web_search_setup.observation) =
+  match observation.problems with
+  | problem :: rest -> Error (String.concat "; " (problem :: rest))
+  | [] ->
+    (match observation.settings.searxng_url with
+     | None -> Ok None
+     | Some raw -> Web_search_provider.parse_address raw)
+
+(* Recheck the condition after a confirmed revision conflict. Each writer
+   saves only against the source used to decide that the address was unset. *)
+let initialize_searxng ~refuse ~observe ~store raw =
+  let open Result.Syntax in
+  let rec decide ~retry url =
+    let* source, observation = observe () in
+    let* existing = observed_searxng_address observation in
+    match existing with
+    | Some address -> Ok ("already_configured", address)
+    | None ->
+      let* result = store source (Web_search_setup.Set_searxng_url url) in
+      (match result with
+       | Stored -> Ok ("saved", url)
+       | Revision_changed when retry -> decide ~retry:false url
+       | Revision_changed ->
+         Error "Retry the conditional SearXNG save because runtime.toml changed again.")
+  in
+  let result =
+    let* address = Web_search_provider.parse_address raw in
+    match address with
+    | None -> Error "A SearXNG address must be an HTTP(S) URL with a host."
+    | Some url -> decide ~retry:true url
+  in
+  match result with
+  | Error message -> refuse message
+  | Ok (status, address) ->
+    print_endline
+      (Yojson.Safe.to_string
+         (`Assoc
+            [ "schema", `String "masc.searxng_initial_address.v1"
+            ; "status", `String status
+            ; "url", `String address
+            ]));
+    0
+
+let initialize_searxng_locally ~refuse ~runtime_config_path url =
+  let observe () =
+    Web_search_setup.observe ~runtime_config_path
+    |> Result.map (fun observation -> observation.Web_search_setup.revision, observation)
+    |> Result.map_error Web_search_setup.error_message
+  in
+  let store expected_revision change =
+    match Web_search_setup.apply ~runtime_config_path ~expected_revision [ change ] with
+    | Ok (_ : string) -> Ok Stored
+    | Error Web_search_setup.Configuration_changed -> Ok Revision_changed
+    | Error
+        (( Web_search_setup.Configuration_unavailable _
+         | Web_search_setup.Conflicting_changes _
+         | Web_search_setup.Section_invalid _
+         | Web_search_setup.Table_not_reachable
+         | Web_search_setup.Not_read_back _
+         | Web_search_setup.Configuration_rejected _
+         | Web_search_setup.Value_left_open _ ) as error) ->
+      Error (Web_search_setup.error_message error)
+  in
+  initialize_searxng ~refuse ~observe ~store url
+
+let initialize_searxng_through_server ~clock ~refuse server url =
+  let module Remote = Masc_cli_runtime_config_remote in
+  let observe () =
+    let open Result.Syntax in
+    let* source = Remote.fetch ~clock server in
+    Web_search_setup.observe_text ~runtime_config_path:source.Remote.path source.Remote.text
+    |> Result.map (fun observation -> source, observation)
+    |> Result.map_error Web_search_setup.error_message
+  in
+  let store source change =
+    let open Result.Syntax in
+    let* edited =
+      Web_search_setup.edit_text [ change ] source.Remote.text
+      |> Result.map_error Web_search_setup.error_message
+    in
+    match Remote.store_source ~clock server source ~edited with
+    | Ok (Remote.Saved _) ->
+      prerr_endline "The running server applies the saved SearXNG address when it restarts.";
+      Ok Stored
+    | Ok Remote.Unchanged -> Error "The SearXNG address edit made no change."
+    | Error Remote.Changed_on_server -> Ok Revision_changed
+    | Error ((Remote.Not_stored _ | Remote.Unanswered _) as error) ->
+      Error (Remote.store_error_message error)
+  in
+  initialize_searxng ~refuse ~observe ~store url
+
 (* With no server for this workspace, the command writes the file itself. *)
-let run_locally ~refuse ~base_path changes =
+let run_locally ~refuse ~base_path operation =
   let runtime_config_path = runtime_config_path_of ~base_path in
   (* Web search settings are a section of the configuration [masc init] writes,
      so a directory that was never initialized has nowhere to put them. Checked
@@ -181,6 +278,9 @@ let run_locally ~refuse ~base_path changes =
           first, then this again."
          base_path runtime_config_path (Filename.quote base_path))
   else
+    match operation with
+    | Initialize_searxng url -> initialize_searxng_locally ~refuse ~runtime_config_path url
+    | Edit changes ->
       (match Web_search_setup.observe ~runtime_config_path with
        | Error error -> refuse (Web_search_setup.error_message error)
        | Ok observation ->
@@ -256,16 +356,25 @@ let run_through_server ~clock ~refuse ~base_path server changes =
           0))
 
 let run
-    ~base_path ~port ~searxng_url ~provider ~provider_order ~fallbacks ~timeout_sec
+    ~base_path ~port ~searxng_url ~searxng_url_if_unset ~provider ~provider_order ~fallbacks ~timeout_sec
     ~cache_ttl_sec ~unset =
   let refuse message = prerr_endline message; 1 in
-  match
-    changes ~searxng_url ~provider ~provider_order ~fallbacks ~timeout_sec ~cache_ttl_sec ~unset
-  with
+  let operation =
+    let open Result.Syntax in
+    let* changes =
+      changes ~searxng_url ~provider ~provider_order ~fallbacks ~timeout_sec ~cache_ttl_sec ~unset
+    in
+    match searxng_url_if_unset, changes with
+    | None, _ -> Ok (Edit changes)
+    | Some url, [] -> Ok (Initialize_searxng url)
+    | Some _, _ :: _ ->
+      Error "--searxng-url-if-unset cannot be combined with other changes."
+  in
+  match operation with
   | Error message -> refuse message
-  | Ok changes ->
+  | Ok operation ->
     (match Unix.realpath base_path with
-     | exception Unix.Unix_error _ -> run_locally ~refuse ~base_path changes
+     | exception Unix.Unix_error _ -> run_locally ~refuse ~base_path operation
      | real_base_path ->
        let route =
          Masc_cli_runtime_config_remote.with_client (fun ~clock ->
@@ -273,9 +382,12 @@ let run
            | Error message -> `Refused message
            | Ok Masc_cli_runtime_config_remote.No_server -> `Local
            | Ok (Masc_cli_runtime_config_remote.Running_server server) ->
-             `Done (run_through_server ~clock ~refuse ~base_path server changes))
+             `Done
+               (match operation with
+                | Edit changes -> run_through_server ~clock ~refuse ~base_path server changes
+                | Initialize_searxng url -> initialize_searxng_through_server ~clock ~refuse server url))
        in
        (match route with
         | `Refused message -> refuse message
-        | `Local -> run_locally ~refuse ~base_path changes
+        | `Local -> run_locally ~refuse ~base_path operation
         | `Done code -> code))

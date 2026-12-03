@@ -891,6 +891,7 @@ let test_memory_v2_world_and_diff () =
           ; memory_id = f1_v2_id
           ; trace_id = Printf.sprintf "ret-%d" i
           ; kind = Retrieved { query = "save_file_atomic" }
+          ; observed_version = None
           }
       with
       | Ok () -> ()
@@ -3701,7 +3702,15 @@ let test_world_diff_tracks_retrieval_changes () =
     in
     let event : Events.event =
       { recorded_at = now; memory_id = Types.memory_id fact; trace_id = "fixture"
-      ; kind = Retrieved {query = "heat"} }
+      ; kind = Retrieved {query = "heat"}
+      ; observed_version =
+          Some
+            { retrieval_id = "fixture-retrieval-ref"
+            ; fact_version = "sha256:" ^ String.make 64 'f'
+            ; snapshot_revision = snapshot.revision
+            ; snapshot_updated_at = now
+            }
+      }
     in
     let event_path = Events.path_for_keepers_dir ~keepers_dir ~keeper_id in
     check_heat "a missing event file has no retrievals" ~now [0; 0; 0; 1; 0; 0];
@@ -3723,6 +3732,8 @@ let test_world_diff_tracks_retrieval_changes () =
      | Error error -> Alcotest.fail (Events.append_error_to_string error));
     Unix.utimes event_path pinned pinned;
     check_heat "same-size torn-tail repair is visible" ~now [1; 0; 0; 0; 1; 0];
+    Alcotest.(check bool) "heat only projects retrieval aggregates" false
+      (contains_substr ~needle:"fixture-retrieval-ref" (Yojson.Safe.to_string (read_heat ~now)));
     check_heat "unchanged inputs age from hot to warm"
       ~now:(now +. 2. *. 86400.) [0; 1; 0; 0; 1; 0];
     check_heat "unchanged inputs age from warm to cold"

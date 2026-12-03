@@ -377,6 +377,7 @@ let handle ?turn_ref ~clock ~config ~(meta : Keeper_meta_contract.keeper_meta) ~
                         ; memory_id = row.choice.id
                         ; trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id
                         ; kind = Keeper_memory_os_events.Retrieved { query }
+                        ; observed_version = None
                         })
                  delivered
              in

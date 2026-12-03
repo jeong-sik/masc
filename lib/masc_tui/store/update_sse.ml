@@ -564,7 +564,7 @@ let apply_dataset_invalidation m dataset =
   (* Only datasets whose authoritative values feed the painting invalidate it. *)
   (match dataset with
   | Wire_observer.Dataset_candle_ledger | Dataset_memory_diff | Dataset_runtime_config
-  | Dataset_memory_health None -> refresh_scene changed
+  | Dataset_memory_health None | Dataset_keepers | Dataset_provider_standing -> refresh_scene changed
   | Dataset_memory_health (Some keeper) when Model.selected_keeper_name m = Some keeper ->
       refresh_scene changed
   | _ -> changed) [@warning "-4"]
@@ -607,7 +607,7 @@ let apply_observation_changed ~now (m : Model.t)
   | `Health -> apply_dataset_invalidation m Wire_observer.Dataset_health
   | `Runtime_probe ->
       apply_dataset_invalidation m Wire_observer.Dataset_runtime_probe
-  | `Runtime_resolved -> reread_runtime_resolved m
+  | `Runtime_resolved -> refresh_scene (reread_runtime_resolved m)
   | `Model_metrics ->
       (* The server sends model_metrics with each decision or cost row it
          writes, and after a row leaves the 24-hour window this slot reads
@@ -1260,10 +1260,11 @@ let apply_observer_event ~now (m : Model.t) = function
         | Wire_fleet.Chunk_ignored ->
             (next, []))
   | Wire_observer.Keeper_roster_changed (Some keeper) ->
-      keeper_row_changed ~now ~keeper ~may_end_turn:true m
+      let changed = keeper_row_changed ~now ~keeper ~may_end_turn:true m in
+      if Model.selected_keeper_name m = Some keeper then refresh_scene changed else changed
   | Wire_observer.Keeper_roster_changed None ->
       let fleet = Fleet_store.mark_keepers_stale m.fleet |> await_roster ~now in
-      ({ m with fleet }, [ get_cmd m.epoch Cmd.Get_keepers_roster ])
+      refresh_scene ({ m with fleet }, [ get_cmd m.epoch Cmd.Get_keepers_roster ])
   | Wire_observer.Keeper_turn_preview { keeper; update } ->
       let fleet = Fleet_store.observe_turn_preview ~keeper update m.fleet in
       ({ m with fleet }, [])

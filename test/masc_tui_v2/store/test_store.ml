@@ -11579,6 +11579,10 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
      | Some (next, Revalidating_scene (r, _)) -> r = revision && next.generation > manifest.generation
        && List.exists (function Cmd.Http_get {req = Get_memory_scene r; _} -> r = next | _ -> false) (Cmd.flatten reads)
      | _ -> false);
+  let reassigned, _ = Update.step ~now:t1 visible (Msg.Sse_event {epoch = visible.epoch;
+    event = Sse_observer_delivery {cursor = None; decoded = Event (Keeper_roster_changed (Some keeper))}}) in
+  Alcotest.(check bool) "a Keeper assignment change revalidates the painter" true
+    (match reassigned.work.memory_scene with Some (next, Revalidating_scene _) -> next.generation > manifest.generation | _ -> false);
   let second_request = Option.get (Option.map fst refreshed.work.memory_scene) in
   let again, same_reads = reply refreshed (Msg.Reply_memory_scene (second_request, Ok (Wire_wardrobe.Scene_ready revision))) in
   Alcotest.(check bool) "unchanged revision reuses authorized decoded pixels" true

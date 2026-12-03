@@ -1,6 +1,7 @@
 module Draw = Keeper_portrait_draw
 module Art = Keeper_portrait_illustration
 module Plates = Keeper_portrait_plates
+module Lights = Keeper_portrait_scene_lights
 
 type t = Chapel | Eclipse
 
@@ -23,18 +24,20 @@ type stage = {
   footing_y : float;
   figure_scale : float;
   cast : float;
+  lights_x : float;
+  lights_y : float;
 }
 
 let staging scene alternate =
   match scene, alternate with
   | Chapel, false -> { plate = Plates.chapel_scene; footing_x = 0.70;
-      footing_y = 0.69; figure_scale = 0.51; cast = -0.34 }
+      footing_y = 0.69; figure_scale = 0.51; cast = -0.34; lights_x = 0.15; lights_y = 0.76 }
   | Chapel, true -> { plate = Plates.chapel_cloister; footing_x = 0.70;
-      footing_y = 0.80; figure_scale = 0.52; cast = 0.40 }
+      footing_y = 0.80; figure_scale = 0.52; cast = 0.40; lights_x = 0.36; lights_y = 0.83 }
   | Eclipse, false -> { plate = Plates.eclipse_scene; footing_x = 0.77;
-      footing_y = 0.85; figure_scale = 0.62; cast = 0.47 }
+      footing_y = 0.85; figure_scale = 0.62; cast = 0.47; lights_x = 0.19; lights_y = 0.31 }
   | Eclipse, true -> { plate = Plates.eclipse_observatory; footing_x = 0.72;
-      footing_y = 0.82; figure_scale = 0.55; cast = 0.42 }
+      footing_y = 0.82; figure_scale = 0.55; cast = 0.42; lights_x = 0.83; lights_y = 0.27 }
 
 (* Grade the painted midtones, retaining black ink and white highlights.
    These three small lookup tables are built once for each scene render. *)
@@ -75,9 +78,9 @@ let render scene ~style ~name equipment width =
   in
   let sprite, ground_row = Draw.render_character ~style (Keeper_portrait_look.body_of_name name) equipment size in
   let projected extent direction point =
-    int_of_float (Float.round ((0.5 +. direction *. (point -. 0.5) *. zoom) *. float_of_int extent)) in
-  let centre = projected width facing stage.footing_x in
-  let ground = projected height 1.0 stage.footing_y in
+    (0.5 +. direction *. (point -. 0.5) *. zoom) *. float_of_int extent in
+  let centre = int_of_float (Float.round (projected width facing stage.footing_x)) in
+  let ground = int_of_float (Float.round (projected height 1.0 stage.footing_y)) in
   let cast = facing *. stage.cast in
   let left = centre - sprite_edge / 2 and top = ground - ground_row in
   let radius = float_of_int sprite_edge *. (match equipment.Keeper_portrait_look.base with
@@ -88,24 +91,39 @@ let render scene ~style ~name equipment width =
   for y = 0 to height - 1 do
     let v = coord height y in
     for x = 0 to width - 1 do
-      let floor = sample columns.(x) v in
+      let pigment = sample columns.(x) v in
+      let dst = 4 * (y * width + x) in
+      Bytes.set rgba dst (Char.chr reds.(pigment.red));
+      Bytes.set rgba (dst + 1) (Char.chr greens.(pigment.green));
+      Bytes.set rgba (dst + 2) (Char.chr blues.(pigment.blue));
+      Bytes.set rgba (dst + 3) '\255'
+    done
+  done;
+  let motif = match scene with Chapel -> Lights.Votives | Eclipse -> Lights.Stars in
+  Lights.paint motif ~seed ~width ~height ~scale:(float_of_int width *. zoom /. 640.0)
+    ~x:(projected width facing stage.lights_x) ~y:(projected height 1.0 stage.lights_y) rgba;
+  (* The lights belong to the painting. The foreground pass covers only the
+     sprite and its cast shadow so both can occlude what lies behind them. *)
+  let shadow_w = int_of_float (ceil (radius *. 2.3)) in
+  let shadow_h = int_of_float (ceil (radius *. 0.50)) in
+  let x0 = max 0 (min left (centre - shadow_w)) in
+  let x1 = min (width - 1) (max (left + sprite_edge - 1) (centre + shadow_w)) in
+  let y0 = max 0 (min top (ground - shadow_h)) in
+  let y1 = min (height - 1) (max (top + sprite_edge - 1) (ground + shadow_h)) in
+  for y = y0 to y1 do
+    for x = x0 to x1 do
       let light = shadow ~x:(float_of_int (x - centre)) ~y:(float_of_int (y - ground)) ~radius ~cast in
       let tx = x - left and ty = y - top in
       let inside = tx >= 0 && ty >= 0 && tx < sprite_edge && ty < sprite_edge in
-      let src = 4 * (ty * sprite_edge + tx) in
+      let src = 4 * (ty * sprite_edge + tx) and dst = 4 * (y * width + x) in
       let alpha = if inside then Char.code sprite.rgba.[src + 3] else 0 in
-      let blend channel background =
-        let bg = int_of_float (Float.round (float_of_int background *. light)) in
-        if alpha = 0 then Char.chr bg
-        else
-          let fg = Char.code sprite.rgba.[src + channel] in
-          Char.chr ((alpha * fg + (255 - alpha) * bg + 127) / 255)
-      in
-      let dst = 4 * (y * width + x) in
-      Bytes.set rgba dst (blend 0 reds.(floor.red));
-      Bytes.set rgba (dst + 1) (blend 1 greens.(floor.green));
-      Bytes.set rgba (dst + 2) (blend 2 blues.(floor.blue));
-      Bytes.set rgba (dst + 3) '\255'
+      if alpha <> 0 || light < 1.0 then
+        for channel = 0 to 2 do
+          let bg = int_of_float (Float.round (float_of_int (Bytes.get_uint8 rgba (dst + channel)) *. light)) in
+          let value = if alpha = 0 then bg
+            else (alpha * Char.code sprite.rgba.[src + channel] + (255 - alpha) * bg + 127) / 255 in
+          Bytes.set_uint8 rgba (dst + channel) value
+        done
     done
   done;
   { width; height; rgba = Bytes.unsafe_to_string rgba }

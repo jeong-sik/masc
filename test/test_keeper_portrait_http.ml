@@ -512,14 +512,23 @@ let test_router_art_styles () =
 let test_router_landscapes () =
   with_router (fun ~config ~fx router ->
     let headers = Masc_test_rbac_fixture.admin_headers fx in
-    let request ?scene ?style ?preview ?expected_equipment ?if_none_match size =
-      get ~router ~headers ?if_none_match (path ?size ?scene ?style ?preview ?expected_equipment keeper) in
+    let request ?(name = keeper) ?scene ?style ?preview ?expected_equipment ?if_none_match size =
+      get ~router ~headers ?if_none_match (path ?size ?scene ?style ?preview ?expected_equipment name) in
     let size = Some "128" in
     let portrait = request size in
     let chapel = request ~scene:"chapel" ~if_none_match:(header portrait "etag") size in
     let tag = header chapel "etag" in
     check int "square tag does not identify the chapel" 200 chapel.status;
     check int "chapel revalidates" 304 (request ~scene:"chapel" ~if_none_match:tag size).status;
+    let guest = "portrait-landscape-guest" in
+    let meta = require_ok Fun.id
+      (Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String guest])) in
+    require_ok Fun.id (Keeper_meta_store.replace_snapshot config meta);
+    let guest_chapel = request ~name:guest ~scene:"chapel" ~if_none_match:tag size in
+    check int "another Keeper needs its own painted version" 200 guest_chapel.status;
+    check bool "the guest gets its own picture" true (guest_chapel.body <> chapel.body);
+    check int "the guest can revalidate its own picture" 304
+      (request ~name:guest ~scene:"chapel" ~if_none_match:(header guest_chapel "etag") size).status;
     let eclipse = request ~scene:"eclipse" ~if_none_match:tag size in
     check int "eclipse has its own validator" 200 eclipse.status;
     List.iter (fun png ->

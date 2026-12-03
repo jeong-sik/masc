@@ -623,6 +623,7 @@ let test_keeper_sensitive_get_permissions_are_exact () =
        part of what raw-trace already holds. Same data, same gate — a lighter
        one here would be a second door onto the first door's content. *)
     [ "raw-traces"; "raw-trace"; "provider-input"; "provider-input/part"
+    ; "provider-input/memory-formation"
     ; "memory-journal"
     ; "memory-facts"; "working-context"; "file-changes"; "tool-calls"; "tool-result"
     ; "github-identity"; "paused-work" ];

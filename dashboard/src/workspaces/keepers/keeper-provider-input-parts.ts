@@ -27,9 +27,17 @@ function partLabel(part: ProviderInputPart): string {
   }
 }
 
-export function KeeperProviderInputParts({ snapshot }: { readonly snapshot: ProviderInputSnapshot }) {
+export function KeeperProviderInputParts({ snapshot, showMemoryFormation = false, onOpenSourceTurn }: {
+  readonly snapshot: ProviderInputSnapshot
+  readonly showMemoryFormation?: boolean
+  readonly onOpenSourceTurn?: (turnRef: string) => void
+}) {
   const inFlight = useRef(new Map<number, AbortController>())
   const [texts, setTexts] = useState<ReadonlyMap<number, PartText>>(new Map())
+  const [openPartIndices, setOpenPartIndices] = useState<ReadonlySet<number>>(new Set())
+  const capturedReply = showMemoryFormation && snapshot.replyRequest !== null
+    ? { keeper: snapshot.keeper, turnRef: snapshot.turnRef, onOpenSourceTurn }
+    : undefined
   useEffect(() => () => {
     for (const controller of inFlight.current.values()) controller.abort()
   }, [])
@@ -56,7 +64,17 @@ export function KeeperProviderInputParts({ snapshot }: { readonly snapshot: Prov
             <details
               data-testid="keeper-prompt-part"
               onToggle=${(event: Event) => {
-                if ((event.currentTarget as HTMLDetailsElement).open) void loadPart(part)
+                const open = (event.currentTarget as HTMLDetailsElement).open
+                if (capturedReply) {
+                  setOpenPartIndices((current) => {
+                    if (current.has(part.index) === open) return current
+                    const next = new Set(current)
+                    if (open) next.add(part.index)
+                    else next.delete(part.index)
+                    return next
+                  })
+                }
+                if (open) void loadPart(part)
               }}
             >
               <summary class="kpt-provider-part-summary">
@@ -71,7 +89,10 @@ export function KeeperProviderInputParts({ snapshot }: { readonly snapshot: Prov
                   <button class="btn-ghost" type="button" onClick=${() => void loadPart(part)}>다시 시도</button>
                 </div>
               `}
-              ${state?.kind === 'text' && html`<${KeeperInputPartContent} part=${part} text=${state.text} />`}
+              ${state?.kind === 'text' && html`<${KeeperInputPartContent}
+                part=${part} text=${state.text}
+                capturedReply=${openPartIndices.has(part.index) ? capturedReply : undefined}
+              />`}
             </details>
           </li>
         `

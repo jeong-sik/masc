@@ -1,0 +1,275 @@
+module Http = Http_server_eio
+module Snapshot = Keeper_provider_input_snapshot
+module Formation = Keeper_memory_formation
+module Event = Keeper_memory_os_events
+module Message = Agent_core.Types
+
+let ( let* ) = Result.bind
+
+type lookup =
+  { turn_ref : Ids.Turn_ref.t
+  ; index : int
+  ; retrieval_id : string
+  ; memory_id : string
+  ; fact_version : string
+  }
+
+let parse_lookup req =
+  let parameters = Uri.query (Uri.of_string req.Httpun.Request.target) in
+  let exactly_one name =
+    match List.filter_map (fun (key, values) -> if String.equal key name then Some values else None)
+            parameters with
+    | [ [ value ] ] -> Ok value
+    | [] | _ :: _ -> Error (name ^ " must occur exactly once with one value")
+  in
+  let parse name decode =
+    let* raw = exactly_one name in
+    match decode raw with
+    | Some value -> Ok value
+    | None -> Error ("invalid " ^ name)
+  in
+  let* turn_ref = parse "turn_ref" Ids.Turn_ref.of_string in
+  let* index = parse "index" (fun value ->
+    match int_of_string_opt value with
+    | Some n when n >= 0 -> Some n
+    | Some _ | None -> None) in
+  let* retrieval_id = parse "retrieval_id" (fun value ->
+    Result.to_option (Random_id.parse_uuid_v7 value)) in
+  let ordinary_id value =
+    if Keeper_memory_os_types.is_ordinary_memory_id value then Some value else None
+  in
+  let* memory_id = parse "memory_id" ordinary_id in
+  let* fact_version = parse "fact_version" ordinary_id in
+  Ok { turn_ref; index; retrieval_id; memory_id; fact_version }
+;;
+
+type read_error =
+  | Not_found
+  | Unavailable
+
+let snapshot_error = function
+  | Snapshot.Snapshot_not_found _ | Snapshot.Part_not_found _ -> Not_found
+  | Snapshot.Unknown_keeper _ | Snapshot.Store_read_failed _ | Snapshot.Malformed_snapshot _
+  | Snapshot.Invalid_artifact_reference _ | Snapshot.Artifact_read_failed _
+  | Snapshot.Artifact_missing _ | Snapshot.Artifact_length_mismatch _ -> Unavailable
+;;
+
+(* A projected tool exchange starts with one assistant message followed by
+   its contiguous tool results. Find the owner of the selected result from
+   the manifest, so only these two captured artifacts need to be opened. *)
+let assistant_index_for_result index (manifest : Snapshot.manifest) =
+  let rec walk assistant_index = function
+    | [] -> None
+    | (part : Snapshot.part) :: rest ->
+      let role =
+        match part.part_kind with
+        | Snapshot.Message { role } -> Message.role_of_string role
+        | Snapshot.System_prompt | Snapshot.Tool_schema _ -> None
+      in
+      if part.part_index = index
+      then (
+        match role with
+        | Some Message.Tool -> assistant_index
+        | Some (Message.Assistant | Message.System | Message.User) | None -> None)
+      else
+        match role with
+        | Some Message.Tool -> walk assistant_index rest
+        | Some Message.Assistant -> walk (Some part.part_index) rest
+        | Some (Message.System | Message.User) | None -> walk None rest
+  in
+  walk None manifest.mf_parts
+;;
+
+let single_field name fields =
+  match List.filter_map (fun (key, value) -> if String.equal name key then Some value else None)
+          fields with
+  | [ value ] -> Some value
+  | [] | _ :: _ -> None
+;;
+
+let matches_payload lookup (json : Yojson.Safe.t) =
+  let matches_fact = function
+    | `Assoc fields ->
+      single_field "store" fields = Some (`String "current_memory_snapshot")
+      && single_field "memory_id" fields = Some (`String lookup.memory_id)
+      && single_field "fact_version" fields = Some (`String lookup.fact_version)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+  in
+  match json with
+  | `Assoc fields ->
+    single_field "retrieval_id" fields = Some (`String lookup.retrieval_id)
+    && (match single_field "matches" fields with
+        | Some (`List matches) ->
+          (match List.filter matches_fact matches with
+           | [ _ ] -> true
+           | [] | _ :: _ -> false)
+        | Some _ | None -> false)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+;;
+
+let read_captured_message ~config ~keeper ~turn_ref ~index manifest =
+  let* part =
+    Snapshot.read_manifest_part ~config ~keeper ~turn_ref ~index manifest
+    |> Result.map_error snapshot_error
+  in
+  match
+    Keeper_context_core_message_json.message_of_json (Yojson.Safe.from_string part.pc_text)
+  with
+  | message -> Ok message
+  | exception (Yojson.Json_error _ | Invalid_argument _) -> Error Unavailable
+;;
+
+let captured_search_id lookup (message : Message.message) =
+  if message.role <> Message.Tool then None
+  else
+    let search_refs =
+      List.filter_map (function
+        | Message.ToolResult
+            { tool_use_id; content; outcome; json; content_blocks }
+          when Option.is_none content_blocks
+               && not (Message.tool_result_outcome_is_error outcome)
+               && (match Yojson.Safe.from_string content with
+                | payload ->
+                  matches_payload lookup payload
+                  && Option.fold ~none:true ~some:(matches_payload lookup) json
+                | exception Yojson.Json_error _ -> false) -> Some tool_use_id
+        | Message.ToolResult _
+        | Message.Text _ | Message.Thinking _ | Message.ReasoningDetails _
+        | Message.RedactedThinking _ | Message.ToolUse _ | Message.ToolReference _
+        | Message.Image _ | Message.Document _ | Message.Audio _ -> None)
+        message.content
+    in
+    match search_refs with
+    | [ tool_use_id ] -> Some tool_use_id
+    | [] | _ :: _ -> None
+;;
+
+let from_memory_search tool_use_id (message : Message.message) =
+  message.role = Message.Assistant
+  && (let names =
+        List.filter_map (function
+          | Message.ToolUse { id; name; _ } when String.equal id tool_use_id -> Some name
+          | Message.ToolUse _ | Message.ToolResult _
+          | Message.Text _ | Message.Thinking _ | Message.ReasoningDetails _
+          | Message.RedactedThinking _ | Message.ToolReference _
+          | Message.Image _ | Message.Document _ | Message.Audio _ -> None)
+          message.content
+      in
+      match names, Keeper_tool_descriptor.find_id "keeper.memory.search" with
+      | [ name ], Some descriptor ->
+        List.exists (String.equal name) (Keeper_tool_descriptor.keeper_model_names descriptor)
+      | _, _ -> false)
+;;
+
+let verify_capture ~config ~keeper lookup =
+  let turn_ref = lookup.turn_ref in
+  let* manifest = Snapshot.read_manifest ~config ~keeper ~turn_ref
+                 |> Result.map_error snapshot_error in
+  match manifest.mf_snapshot.reply_request_node_id, assistant_index_for_result lookup.index manifest with
+  | Some _, Some assistant_index ->
+    let* result = read_captured_message ~config ~keeper ~turn_ref ~index:lookup.index manifest in
+    (match captured_search_id lookup result with
+     | None -> Error Not_found
+     | Some tool_use_id ->
+       let* assistant = read_captured_message ~config ~keeper ~turn_ref ~index:assistant_index manifest in
+       if from_memory_search tool_use_id assistant then Ok () else Error Not_found)
+  | None, _ | Some _, None -> Error Not_found
+;;
+
+let formation_event_json (event : Formation.event) =
+  let kind = match event.kind with
+    | Materialized -> "recorded"
+    | Revised -> "revised"
+    | Merged -> "merged"
+    | Reobserved -> "confirmed"
+  in
+  let turns =
+    List.filter_map (function
+      | Formation.Turn turn -> Some (Ids.Turn_ref.to_string turn)
+      | Formation.Reset _ | Formation.Unit_unavailable -> None)
+      event.units
+    |> List.sort_uniq String.compare
+  in
+  `Assoc
+    [ "kind", `String kind
+    ; "at_unix", `Float event.at
+    ; "turn_refs", `List (List.map (fun turn -> `String turn) turns)
+    ]
+;;
+
+let formation_status (formation : Formation.t) =
+  match formation.coverage with
+  | Before_retained_history | After_adoption | After_journal_gap -> "partial"
+  | Retained ->
+    if List.exists
+         (fun (event : Formation.event) ->
+            List.exists (function
+              | Formation.Unit_unavailable -> true
+              | Formation.Turn _ | Formation.Reset _ -> false) event.units)
+         formation.events
+    then "partial"
+    else "complete"
+;;
+
+let response_json lookup ~status events =
+  `Assoc
+    [ "schema", `String "masc.reply-memory-formation.v1"
+    ; "retrieval_id", `String lookup.retrieval_id
+    ; "memory_id", `String lookup.memory_id
+    ; "fact_version", `String lookup.fact_version
+    ; "status", `String status
+    ; "events", `List events
+    ]
+;;
+
+let read ~(config : Workspace.config) ~keeper lookup =
+  let* () = verify_capture ~config ~keeper lookup in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path:config.base_path in
+  let* event =
+    Event.find_observed_version ~keepers_dir ~keeper_id:keeper
+      ~retrieval_id:lookup.retrieval_id ~memory_id:lookup.memory_id
+    |> Result.map_error (fun _ -> Unavailable)
+  in
+  match event with
+  | None -> Error Not_found
+  | Some { observed_version = None; _ } -> Error Unavailable
+  | Some { observed_version = Some observed; _ }
+    when not (String.equal lookup.fact_version observed.fact_version) -> Error Unavailable
+  | Some { observed_version = Some { snapshot_sha256 = None; _ }; _ } ->
+    Ok (response_json lookup ~status:"unavailable" [])
+  | Some { observed_version = Some { snapshot_sha256 = Some snapshot_sha256; snapshot_revision; _ }; _ } ->
+    let turns_dir = Workspace.keepers_runtime_dir config in
+    (match Formation.resolve ~keepers_dir ~turns_dir ~keeper_id:keeper
+             ~memory_id:lookup.memory_id ~fact_version:lookup.fact_version
+             ~snapshot_sha256 ~snapshot_revision with
+     | Ok formation ->
+       Ok (response_json lookup ~status:(formation_status formation)
+             (List.map formation_event_json formation.events))
+     | Error (Formation.Snapshot_not_retained | Formation.Fact_version_unproved) ->
+       Ok (response_json lookup ~status:"unavailable" [])
+     | Error (Formation.Snapshot_ambiguous | Formation.Journal_unreadable) -> Error Unavailable)
+;;
+
+let handle_get state req reqd keeper =
+  let respond ~status json =
+    Http.Response.bytes ~status
+      ~headers:[ "cache-control", "no-store"; "referrer-policy", "no-referrer" ]
+      ~content_type:"application/json; charset=utf-8"
+      (Yojson.Safe.to_string json) reqd
+  in
+  let error ~status detail = respond ~status (`Assoc [ "error", `String detail ]) in
+  if not (Keeper_config.validate_name keeper) then
+    error ~status:`Bad_request "invalid keeper name"
+  else
+    match parse_lookup req with
+    | Error detail -> error ~status:`Bad_request detail
+    | Ok lookup ->
+      let config = Mcp_server.workspace_config state in
+      match
+        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          read ~config ~keeper lookup)
+      with
+      | Ok json -> respond ~status:`OK json
+      | Error Not_found -> error ~status:`Not_found "reply memory receipt not found"
+      | Error Unavailable -> error ~status:`Service_unavailable "reply memory evidence unavailable"
+;;

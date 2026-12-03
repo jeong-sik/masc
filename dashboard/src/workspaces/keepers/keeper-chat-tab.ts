@@ -4322,6 +4322,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               replyPreview=${activeReplyEvidence.preview}
               replyTime=${activeReplyEvidence.time}
               onClose=${closeReplyEvidence}
+              onOpenSourceTurn=${canTokenReadChat ? openCompanionForTurn : undefined}
             />
           </${Suspense}>
         </${ErrorBoundary}>

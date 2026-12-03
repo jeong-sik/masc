@@ -694,14 +694,13 @@ let read_manifest ~config ~keeper ~turn_ref =
 
 (* Only a part this row lists is read. The blob store is shared by the whole
    workspace, so a digest alone must not open any blob in it. *)
-let read_part ~config ~keeper ~turn_ref ~index =
-  let* snapshot = find_snapshot ~config ~keeper ~turn_ref in
+let read_snapshot_part ~config ~index snapshot =
   match
     List.find_opt
       (fun (candidate, _, _) -> candidate = index)
       (part_artifacts snapshot)
   with
-  | None -> Error (Part_not_found { turn_ref; index })
+  | None -> Error (Part_not_found { turn_ref = snapshot.turn_ref; index })
   | Some (index, kind, artifact) ->
     let store = Tool_blob_store.create ~base_path:config.base_path in
     let* sha256, text = fetch_artifact store artifact in
@@ -716,6 +715,18 @@ let read_part ~config ~keeper ~turn_ref ~index =
           }
       ; pc_text = text
       }
+;;
+
+let read_part ~config ~keeper ~turn_ref ~index =
+  let* snapshot = find_snapshot ~config ~keeper ~turn_ref in
+  read_snapshot_part ~config ~index snapshot
+;;
+
+let read_manifest_part ~config ~keeper ~turn_ref ~index manifest =
+  let snapshot = manifest.mf_snapshot in
+  if String.equal snapshot.keeper keeper && Ids.Turn_ref.equal snapshot.turn_ref turn_ref
+  then read_snapshot_part ~config ~index snapshot
+  else Error (Malformed_snapshot "manifest does not belong to the requested Keeper turn")
 ;;
 
 let manifest_schema = "masc.provider-input-manifest.v1"

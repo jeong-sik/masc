@@ -193,6 +193,21 @@ let answering ~claim_of ~query items =
     ~claim_of ~query items
 ;;
 
+let ordinary_match (fact : Keeper_memory_os_types.fact) : fact_match =
+  { claim = fact.claim
+  ; identity =
+      Ordinary_memory_id
+        { memory_id = Keeper_memory_os_types.memory_id fact
+        ; origin = fact.origin.kind
+        ; last_seen = fact.last_seen
+        }
+  ; category = Keeper_memory_os_types.category_to_string fact.category
+  ; basis = fact.basis
+  ; store = Ordinary_current
+  ; first_seen = fact.first_seen
+  }
+;;
+
 (* The keeper's current facts that answer the query ({!answering}): ordinary
    then source-bound facts holding the whole query, then ordinary then
    source-bound facts holding its fragments. *)
@@ -261,20 +276,6 @@ let search_durable_facts
         else None) (source_whole @ source_fragments) in
   let source_whole = List.filter still_current source_whole in
   let source_fragments = List.filter still_current source_fragments in
-  let ordinary_match (fact : Keeper_memory_os_types.fact) : fact_match =
-    { claim = fact.claim
-    ; identity =
-        Ordinary_memory_id
-          { memory_id = Keeper_memory_os_types.memory_id fact
-          ; origin = fact.origin.kind
-          ; last_seen = fact.last_seen
-          }
-    ; category = Keeper_memory_os_types.category_to_string fact.category
-    ; basis = fact.basis
-    ; store = Ordinary_current
-    ; first_seen = fact.first_seen
-    }
-  in
   let source_match (fact : Keeper_memory_source_current.fact) : fact_match =
     { identity = Source_sha256 fact.source.sha256
     ; claim = fact.claim
@@ -315,13 +316,19 @@ let search_durable_facts
 ;;
 
 let search_current ~config ~keepers_dir ~(meta : keeper_meta) ~query ~limit =
-  match read_current_snapshot ~keepers_dir ~keeper_id:meta.name with
+  let read =
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      Keeper_memory_os_current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id:meta.name)
+    |> Result.map_error (fun detail -> Snapshot_read_failed detail)
+  in
+  match read with
   | Error _ as error -> error
   | Ok snapshot ->
     Result.map
       (fun (matches, total, deferred, corpus_revision) ->
          snapshot, matches, total, deferred, corpus_revision)
-      (search_durable_facts ~config ~keepers_dir ~meta ~facts:(current_facts snapshot) ~query ~limit)
+      (search_durable_facts
+         ~config ~keepers_dir ~meta ~facts:(current_facts (Option.map fst snapshot)) ~query ~limit)
 ;;
 
 (* [first_seen] and [last_seen] are absolute UTC ISO 8601, the form of the
@@ -352,23 +359,34 @@ type retrieved_memory =
   ; fact_version : string
   }
 
+(* The display rounds dates to seconds. Hash the precise observation and
+   the returned fact together. Ranking and cursor construction skip this. *)
+let version_of_fact_fields ~first_seen ~last_seen fields =
+  Snapshot_protocol.revision_of_json
+    ~namespace:"sha256"
+    (`Assoc
+       [ "schema", `String "masc.ordinary-memory-fact-version.v1"
+       ; "fact", `Assoc fields
+       ; "first_seen_unix", `Float first_seen
+       ; "last_seen_unix", `Float last_seen
+       ])
+;;
+
+let ordinary_fact_version (fact : Keeper_memory_os_types.fact) =
+  if Keeper_memory_os_types.is_ordinary fact
+  then
+    let fields = fact_match_fields (ordinary_match fact) in
+    Some (version_of_fact_fields ~first_seen:fact.first_seen ~last_seen:fact.last_seen fields)
+  else None
+;;
+
 let emitted_fact (matched : fact_match) =
   let fields = fact_match_fields matched in
   match matched.identity with
   | Source_sha256 _ -> `Assoc fields, None
   | Ordinary_memory_id { memory_id; last_seen; _ } ->
-    (* The structured display rounds timestamps to seconds. Fingerprint the
-       precise observation, not the search, page, or mixed-visibility snapshot.
-       Only emitted hits reach this path; it is outside the cursor calculation. *)
     let fact_version =
-      Snapshot_protocol.revision_of_json
-        ~namespace:"sha256"
-        (`Assoc
-           [ "schema", `String "masc.ordinary-memory-fact-version.v1"
-           ; "fact", `Assoc fields
-           ; "first_seen_unix", `Float matched.first_seen
-           ; "last_seen_unix", `Float last_seen
-           ])
+      version_of_fact_fields ~first_seen:matched.first_seen ~last_seen fields
     in
     `Assoc (("fact_version", `String fact_version) :: fields),
     Some { memory_id; fact_version }
@@ -637,15 +655,17 @@ let memory_search_outcome_to_string = function
 type observed_search =
   { snapshot_revision : int
   ; snapshot_updated_at : float
+  ; snapshot_digest : unit -> Agent_core.Checkpoint_objects.digest
   ; matches : retrieved_memory list
   }
 
 let observed_search snapshot matches =
   match snapshot, List.filter_map Fun.id matches with
-  | Some (snapshot : Keeper_memory_os_current.t), (_ :: _ as matches) ->
+  | Some ((snapshot : Keeper_memory_os_current.t), snapshot_digest), (_ :: _ as matches) ->
     Some
       { snapshot_revision = snapshot.revision
       ; snapshot_updated_at = snapshot.updated_at
+      ; snapshot_digest
       ; matches
       }
   | (Some _ | None), [] | None, _ :: _ -> None
@@ -870,7 +890,8 @@ let keeper_memory_search_with_outcome
                fact_matches
            in
            let left, unavailable =
-             match read_left ~keepers_dir ~keeper_id:meta.name ~current:(current_facts snapshot) with
+             match read_left ~keepers_dir ~keeper_id:meta.name
+                     ~current:(current_facts (Option.map fst snapshot)) with
              | Ok left -> Some left, None
              | Error error -> None, Some error
            in
@@ -1044,6 +1065,9 @@ let keeper_memory_search_with_outcome
         let id = Random_id.uuid_v7 () in
         let recorded_at = Time_compat.now () in
         let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+        let snapshot_sha256 =
+          Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ search.snapshot_digest
+        in
         let events =
           List.map
             (fun (hit : retrieved_memory) : Keeper_memory_os_events.event ->
@@ -1057,6 +1081,7 @@ let keeper_memory_search_with_outcome
                      ; fact_version = hit.fact_version
                      ; snapshot_revision = search.snapshot_revision
                      ; snapshot_updated_at = search.snapshot_updated_at
+                     ; snapshot_sha256 = Some snapshot_sha256
                      }
                })
             search.matches in

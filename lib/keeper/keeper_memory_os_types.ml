@@ -66,6 +66,7 @@ type wire_reason =
       (** A vocabulary token is unknown or has a non-canonical name. *)
   | Blank_string
   | Not_a_memory_id of string
+  | Not_a_sha256 of string
   | Not_a_board_post_id of string
   | Not_a_board_comment_id of string
   | Not_a_turn_ref of string
@@ -117,6 +118,7 @@ let wire_reason_to_string = function
   | Unknown_token token -> Printf.sprintf "this build does not know the token %S" token
   | Blank_string -> "expected a non-blank string"
   | Not_a_memory_id value -> Printf.sprintf "expected a memory identity, got %S" value
+  | Not_a_sha256 value -> Printf.sprintf "expected a SHA-256 digest, got %S" value
   | Not_a_board_post_id value -> Printf.sprintf "expected a Board post id, got %S" value
   | Not_a_board_comment_id value ->
     Printf.sprintf "expected a Board comment id, got %S" value

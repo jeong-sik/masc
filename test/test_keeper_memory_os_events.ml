@@ -142,6 +142,47 @@ let test_commit_rows_of_earlier_builds_are_rejected () =
        (Events.event_of_json (`Assoc (("kind", `String "retracted") :: common))))
 ;;
 
+let test_exact_receipt_lookup () =
+  with_temp_keepers
+  @@ fun keepers_dir ->
+  let keeper_id = "keeper" and retrieval_id = "captured-search" in
+  let receipt : Events.observed_version =
+    { retrieval_id
+    ; fact_version = id_b
+    ; snapshot_revision = 5
+    ; snapshot_updated_at = 12.5
+    ; snapshot_sha256 = Some (Agent_core.Checkpoint_objects.digest_of_bytes "observed bytes")
+    }
+  in
+  let captured = { (retrieved ~at:13. "query") with observed_version = Some receipt } in
+  let legacy_version =
+    { captured with observed_version = Some { receipt with snapshot_sha256 = None } }
+  in
+  check event_testable "an earlier version receipt decodes without a snapshot digest"
+    legacy_version
+    (Events.event_to_json legacy_version |> Events.event_of_json |> require_ok "legacy receipt");
+  let find memory_id = Events.find_observed_version ~keepers_dir ~keeper_id ~retrieval_id ~memory_id in
+  let path = Events.path_for_keepers_dir ~keepers_dir ~keeper_id in
+  let row = Events.event_to_json captured |> Yojson.Safe.to_string in
+  let legacy_row = Events.event_to_json (retrieved ~at:1. "old query") |> Yojson.Safe.to_string in
+  Fs_compat.save_file path (legacy_row ^ "\n" ^ row);
+  (match find id_a with
+   | Ok None -> ()
+   | Ok (Some _) | Error _ -> fail "an unterminated row must not prove a receipt");
+  Fs_compat.save_file path (legacy_row ^ "\n" ^ row ^ "\n" ^ row);
+  (match find id_a with
+   | Ok (Some found) -> check event_testable "unique complete receipt" captured found
+   | Ok None | Error _ -> fail "the complete receipt should be available");
+  (match find id_b with
+   | Ok None -> ()
+   | Ok (Some _) | Error _ -> fail "a different memory is not attributed to the same search");
+  Fs_compat.save_file path (row ^ "\n" ^ row ^ "\n");
+  match find id_a with
+  | Error Events.Duplicate_receipt -> ()
+  | Ok _ | Error (Events.Malformed_receipt _ | Events.Receipt_scan_failed _) ->
+    fail "two complete receipts are ambiguous"
+;;
+
 (* ---------- sidecar ---------- *)
 
 let events_only rows =
@@ -463,6 +504,7 @@ let () =
         ] )
     ; ( "sidecar"
       , [ test_case "append then read in order" `Quick test_append_then_read_in_order
+        ; test_case "lookup accepts only unique complete receipts" `Quick test_exact_receipt_lookup
         ; test_case "streaming fold preserves the complete lifetime observation" `Quick test_streaming_fold_matches_read
         ; test_case "append_all writes every valid event in order" `Quick
             test_append_all_writes_every_valid_event_in_order

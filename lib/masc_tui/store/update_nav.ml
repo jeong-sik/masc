@@ -13551,7 +13551,13 @@ let apply_move (m : Model.t) dir =
             ({ m with nav = { m.nav with queue_scroll_offset } }, []))
     | Some Nav.Account ->
         let delta = move_delta dir in
-        ({ m with account = Account_store.move_selection ~delta m.account }, [])
+        ( {
+            m with
+            account =
+              Account_store.move_selection
+                ~rows:(Operator_accounts.visible_rows m) ~delta m.account;
+          }
+        , [] )
     | Some Nav.Help ->
         let delta = scroll_delta dir in
         let max_scroll = help_max_scroll m in

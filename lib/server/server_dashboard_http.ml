@@ -778,8 +778,7 @@ let cached_work_planning_payload ~config = cached_planning ~config Work_planning
 
 let install_goal_projection_observer () =
   Atomic.set Workspace_hooks.on_goal_projection_mutation_fn (fun ~base_path ->
-    Dashboard_cache.invalidate (planning_cache_key ~base_path);
-    Dashboard_cache.invalidate (work_planning_cache_key ~base_path);
+    Server_dashboard_http_core_cache.invalidate_planning_projections ~base_path ();
     Goal_projection_broadcast.changed ())
 ;;
 

@@ -725,8 +725,7 @@ let invalidate_task_mutation_caches ~invalidate_full_health_snapshot () =
   invalidate_execution_cache_with
     ~before_broadcast:(fun () ->
       (try
-         Dashboard_cache.invalidate_prefix
-           Server_dashboard_http_core_cache.planning_cache_prefix
+         Server_dashboard_http_core_cache.invalidate_planning_projections ()
        with
        | Eio.Cancel.Cancelled _ as exn ->
          cancellation := Some (exn, Printexc.get_raw_backtrace ())

@@ -408,22 +408,28 @@ let test_schemas_are_the_descriptor_schemas () =
 ;;
 
 (* A review reads on the authority captured for its producer: neither lookup
-   takes an endpoint, and the refusal names the argument. *)
+   takes an endpoint. The name sent is the producer's own registered
+   endpoint, so a review that followed the argument would resolve it; what
+   comes back is the refusal of the argument itself. *)
 let test_a_review_cannot_name_an_endpoint () =
-  with_surface (fun _config surface ->
-    List.iter
-      (fun (name, fields) ->
-         match
-           dispatch_text surface ~name
-             ~args:(`Assoc (("endpoint", `String "elsewhere") :: fields))
-         with
-         | Ok text -> Alcotest.failf "%s took an endpoint: %s" name text
-         | Error message ->
-           Alcotest.(check bool) (name ^ " names the refused argument: " ^ message) true
-             (Astring.String.is_infix ~affix:"endpoint" message))
-      [ "tool_read_file", [ "file_path", `String "notes.txt" ]
-      ; "tool_search_files", [ "pattern", `String "notes" ]
-      ])
+  let check ?sandbox_profile ~grep_refusal () =
+    with_surface ?sandbox_profile (fun _config surface ->
+      List.iter
+        (fun (name, fields, needle) ->
+           match
+             dispatch_text surface ~name
+               ~args:(`Assoc (("endpoint", `String ssh_fixture_endpoint) :: fields))
+           with
+           | Ok text -> Alcotest.failf "%s took an endpoint: %s" name text
+           | Error message ->
+             Alcotest.(check bool) (name ^ " refuses the argument itself: " ^ message) true
+               (Astring.String.is_infix ~affix:needle message))
+        [ "tool_read_file", [ "file_path", `String "notes.txt" ], "unsupported field"
+        ; "tool_search_files", [ "pattern", `String "notes" ], grep_refusal
+        ])
+  in
+  check ~grep_refusal:"endpoint_fixed_for_this_read" ();
+  check ~sandbox_profile:"docker" ~grep_refusal:"endpoint_requires_remote_ssh_sandbox" ()
 ;;
 
 (* A successful read proves descriptor translation reaches the runtime handler;

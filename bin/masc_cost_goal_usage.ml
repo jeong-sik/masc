@@ -59,22 +59,41 @@ let has_padded_identity fields =
     | Some (`String value) -> not (String.equal value (String.trim value))
     | _ -> false) ["task_id"; "trace_id"; "routing_run_id"]
 
+let outside_window ~since ~until fields =
+  (* Only a unique, readable timestamp can put an otherwise malformed row
+     outside the window. A duplicate or unknown time must reach the decoder. *)
+  match List.filter (fun (name, _) -> String.equal name "timestamp") fields with
+  | [_, `String timestamp] ->
+    (match Masc_domain.parse_iso8601_opt (String.trim timestamp) with
+     | Some time -> time < since || time > until
+     | None -> false)
+  | _ -> false
+
 let add_entry ~since ~until ~task_ids entries (json : Yojson.Safe.t) =
   let ( let* ) = Result.bind in
-  let* fields = cost_fields json in
-  let* row = Result.map_error Cost_ledger.decode_error_to_string (Cost_ledger.of_json json) in
-  match row.usage_projection, Cost_ledger.inference_key row with
-  | Raw_observation _, _ | _, None -> Ok entries
-  | (Resolved_delta | Resolved_attempt_delta _), Some key ->
-    if row.ts_unix < since || row.ts_unix > until then Ok entries
-    else if has_padded_identity fields then
-      Error "A settled inference in the Goal window has an ambiguous padded identity"
-    else
-      let claim = match row.task_id with
-        | Some id when Task_ids.mem id task_ids -> Linked (reading ~task_id:id ~fields row)
-        | Some _ | None -> Outside_tasks
-      in
-      Ok (add_claim key claim entries)
+  let decoded =
+    let* fields = cost_fields json in
+    let* row = Result.map_error Cost_ledger.decode_error_to_string (Cost_ledger.of_json json) in
+    Ok (fields, row)
+  in
+  match decoded with
+  | Error detail ->
+    (match json with
+     | `Assoc fields when outside_window ~since ~until fields -> Ok entries
+     | _ -> Error detail)
+  | Ok (_, row) when row.ts_unix < since || row.ts_unix > until -> Ok entries
+  | Ok (fields, row) ->
+    match row.usage_projection, Cost_ledger.inference_key row with
+    | Raw_observation _, _ | (Resolved_delta | Resolved_attempt_delta _), None -> Ok entries
+    | (Resolved_delta | Resolved_attempt_delta _), Some key ->
+      if has_padded_identity fields then
+        Error "A settled inference in the Goal window has an ambiguous padded identity"
+      else
+        let claim = match row.task_id with
+          | Some id when Task_ids.mem id task_ids -> Linked (reading ~task_id:id ~fields row)
+          | Some _ | None -> Outside_tasks
+        in
+        Ok (add_claim key claim entries)
 
 type totals = {
   with_tokens : Task_ids.t;

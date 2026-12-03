@@ -92,6 +92,7 @@ def exercise(binary, base):
          settled("manual", source="manual_cli", trace_id=None,
                  keeper_turn_id=None, agent_core_turn_ordinal=None),
          settled("late", timestamp="2026-12-02T12:01:01Z"),
+         {"timestamp": "2026-12-02T11:59:59Z"},
          settled("missing", usage_missing=True, input_tokens=None, output_tokens=None, cost_usd=None),
          settled("bad", input_tokens=-1, cost_usd=0))
     observed = report()["current_linked_task_usage"]

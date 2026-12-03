@@ -14,7 +14,8 @@ let confirmed_receipt config ~goal_id =
     | Unavailable problem -> Error (Goal_store.unavailable_to_string problem)
     | Uninitialized -> Error ("Goal does not exist: " ^ goal_id)
     | Available state ->
-      let same_key (g : Goal_store.goal) = String.equal (String.trim g.id) goal_id in
+      let same_key (g : Goal_store.goal) =
+        String.equal (Workspace_goal_index.normalize_link_id g.id) goal_id in
       (match List.filter same_key state.goals with
        | [g] when String.equal g.id goal_id -> Ok g
        | [] -> Error ("Goal does not exist: " ^ goal_id)

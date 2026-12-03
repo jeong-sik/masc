@@ -1321,7 +1321,7 @@ describe('workspaces/runtime', () => {
     expect(nameReads).toEqual(expected)
   })
 
-  it('reconciles a runtime param write in the selected workspace after changing config tabs', async () => {
+  it('reconciles a pending runtime param write after tabs change and the workspace view remounts', async () => {
     registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
     selectWorkspace('alpha')
     const path = '/ws/alpha/api/v1/runtime/params'
@@ -1354,7 +1354,8 @@ describe('workspaces/runtime', () => {
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${RuntimeWorkspace} subroute="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const config = () => html`<${RuntimeWorkspace} subroute="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`
+    render(config(), container)
     const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
       (e) => e.textContent?.trim() === label,
     )!
@@ -1373,6 +1374,11 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(posts).toEqual([{ url: `${path}/set`, body: { param_key: key, value: 'user_only:42' } }]))
     await act(() => button('runtime.toml').click())
     await act(() => button('실시간 파라미터').click())
+    await act(() => render(null, container))
+    await act(() => render(config(), container))
+    await act(() => button('실시간 파라미터').click())
+    expect(readPaths).toEqual([path])
+    expect(observedCurrent()).toBeUndefined()
     finishWrite()
 
     await vi.waitFor(() => expect(observedCurrent()).toBe('user_only:42'))

@@ -1,3 +1,4 @@
+import { signal } from '@preact/signals'
 import { html } from 'htm/preact'
 import { useEffect, useId, useRef, useState } from 'preact/hooks'
 import { clearRuntimeParam, fetchRuntimeParams, setRuntimeParam, type RuntimeParam } from '../../api/dashboard-runtime'
@@ -5,6 +6,32 @@ import { authSession, canAccessAdmin, isEpochCurrent } from '../../core'
 
 type ParamValue = string | number | boolean
 type ParamEdit = { kind: 'set'; key: string; value: ParamValue } | { kind: 'clear'; key: string }
+type ParamWrite =
+  | { readonly kind: 'pending'; readonly epoch: number }
+  | { readonly kind: 'settled'; readonly epoch: number; readonly error: string | null }
+
+// A write can finish after the operator leaves this workspace view. A panel
+// opened during that write waits for the reply before reading the active value.
+const currentWrite = signal<ParamWrite | null>(null)
+
+function canAccessParams(epoch: number): boolean {
+  return isEpochCurrent(epoch) && canAccessAdmin(authSession.peek())
+}
+
+async function writeParam(epoch: number, edit: ParamEdit): Promise<void> {
+  const running = currentWrite.peek()
+  if (!canAccessParams(epoch) || (running?.epoch === epoch && running.kind === 'pending')) return
+  const owner: ParamWrite = { kind: 'pending', epoch }
+  currentWrite.value = owner
+  let failure: string | null = null
+  try {
+    if (edit.kind === 'set') await setRuntimeParam(edit.key, edit.value)
+    else await clearRuntimeParam(edit.key)
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error)
+  }
+  if (currentWrite.peek() === owner) currentWrite.value = { kind: 'settled', epoch, error: failure }
+}
 
 function displayValue(value: unknown): string {
   if (typeof value === 'string') return value
@@ -40,61 +67,62 @@ function parseValue(param: RuntimeParam, draft: string): ParamValue | undefined 
 
 export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
   const id = useId()
-  const lifetime = useRef<AbortController | null>(null)
-  const pending = useRef(false)
-  const [rows, setRows] = useState<readonly RuntimeParam[] | null>(null)
+  const request = useRef<AbortController | null>(null)
+  const activeWrite = currentWrite.value
+  const write = activeWrite?.epoch === epoch ? activeWrite : null
+  const seenWrite = useRef(write)
+  const [observation, setObservation] = useState<{ write: ParamWrite | null; rows: readonly RuntimeParam[] } | null>(null)
   const [key, setKey] = useState('')
   const [draft, setDraft] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [reading, setReading] = useState(false)
   const [feedback, setFeedback] = useState<{ kind: 'error' | 'status'; text: string } | null>(null)
+  const busy = reading || write?.kind === 'pending'
+  const rows = observation?.write === write ? observation.rows : null
   const selected = rows?.find((param) => param.key === key) ?? rows?.[0]
   const draftText = draft ?? displayValue(selected?.current)
   const draftedValue = selected ? parseValue(selected, draftText) : undefined
 
-  const run = async (edit?: ParamEdit) => {
-    const signal = lifetime.current?.signal
-    const active = () => isEpochCurrent(epoch) && canAccessAdmin(authSession.peek())
-    if (!signal || signal.aborted || pending.current || !active()) return
-    pending.current = true
-    setBusy(true)
+  const read = async (report?: Extract<ParamWrite, { kind: 'settled' }>) => {
+    if (!canAccessParams(epoch) || write?.kind === 'pending') return
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    const { signal } = controller
+    setReading(true)
     setFeedback(null)
-    let writeError: string | null = null
     try {
-      if (edit) {
-        try {
-          if (edit.kind === 'set') await setRuntimeParam(edit.key, edit.value)
-          else await clearRuntimeParam(edit.key)
-        } catch (error) {
-          writeError = error instanceof Error ? error.message : String(error)
-        }
-        if (signal.aborted || !active()) return
-        setRows(null)
-      }
       const current = await fetchRuntimeParams(signal)
-      if (signal.aborted || !active()) return
-      setRows(current)
+      if (signal.aborted || !canAccessParams(epoch)) return
+      setObservation({ write, rows: current })
       setDraft(null)
-      if (writeError !== null) setFeedback({ kind: 'error', text: `현재값을 다시 읽었습니다. ${writeError}` })
-      else if (edit) setFeedback({ kind: 'status', text: '서버에서 현재값을 다시 읽었습니다.' })
+      if (report) {
+        setFeedback(report.error === null
+          ? { kind: 'status', text: '서버에서 현재값을 다시 읽었습니다.' }
+          : { kind: 'error', text: `현재값을 다시 읽었습니다. ${report.error}` })
+      }
     } catch (error) {
-      if (signal.aborted || !active()) return
+      if (signal.aborted || !canAccessParams(epoch)) return
       const detail = error instanceof Error ? error.message : String(error)
       setFeedback({
         kind: 'error',
-        text: edit ? `변경 요청 뒤 현재값을 읽지 못했습니다. ${writeError ?? ''} ${detail}`.trim() : detail,
+        text: report ? `변경 요청 뒤 현재값을 읽지 못했습니다. ${report.error ?? ''} ${detail}`.trim() : detail,
       })
     } finally {
-      pending.current = false
-      if (!signal.aborted && active()) setBusy(false)
+      if (!signal.aborted && canAccessParams(epoch)) setReading(false)
     }
   }
 
   useEffect(() => {
-    const controller = new AbortController()
-    lifetime.current = controller
-    void run()
-    return () => controller.abort()
-  }, [])
+    const report = write !== seenWrite.current && write?.kind === 'settled' ? write : undefined
+    seenWrite.current = write
+    if (write?.kind === 'pending') {
+      setFeedback(null)
+      setReading(false)
+    } else {
+      void read(report)
+    }
+    return () => request.current?.abort()
+  }, [epoch, write])
 
   const type = selected?.meta?.value_type ?? typeof selected?.current
   const isNumber = type === 'int' || type === 'float' || type === 'number'
@@ -108,7 +136,7 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
     <section class="flex min-w-0 flex-col gap-3 px-4 py-4 sm:px-6" aria-labelledby=${`${id}-title`}>
       <div class="flex flex-wrap items-center gap-2">
         <h2 id=${`${id}-title`} class="text-base font-semibold">실시간 파라미터</h2>
-        <button type="button" class="btn-ghost" disabled=${busy} onClick=${() => void run()}>현재값 새로고침</button>
+        <button type="button" class="btn-ghost" disabled=${busy} onClick=${() => void read()}>현재값 새로고침</button>
       </div>
       ${feedback && html`<p role=${feedback.kind === 'error' ? 'alert' : 'status'}>${feedback.text}</p>`}
       ${busy && html`<p role="status">서버 응답을 기다리는 중입니다.</p>`}
@@ -133,7 +161,9 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
         </div>
         <form class="flex flex-col gap-2" onSubmit=${(event: Event) => {
           event.preventDefault()
-          if (changed && draftedValue !== undefined) void run({ kind: 'set', key: selected.key, value: draftedValue })
+          if (!busy && changed && draftedValue !== undefined) {
+            void writeParam(epoch, { kind: 'set', key: selected.key, value: draftedValue })
+          }
         }}>
           ${editable && html`
             <label for=${`${id}-value`}>새 값</label>
@@ -164,7 +194,7 @@ export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
             ${editable && html`<button type="submit" class="btn-primary" disabled=${busy || !changed}>저장</button>`}
             ${selected.has_override && html`
               <button type="button" class="btn-ghost" disabled=${busy}
-                onClick=${() => void run({ kind: 'clear', key: selected.key })}>기본값 복원</button>
+                onClick=${() => void writeParam(epoch, { kind: 'clear', key: selected.key })}>기본값 복원</button>
             `}
           </div>
         </form>

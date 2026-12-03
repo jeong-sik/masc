@@ -912,10 +912,13 @@ let find_snapshot ?id ~config ~keeper turn_ref =
     let wanted_turn = Ids.Turn_ref.absolute_turn turn_ref in
     let wanted_capture = Option.map Keeper_reply_capture.id_to_json id in
     let may_match entry =
-      match wanted_capture, entry with
-      | Some capture, Dated_jsonl.Parsed (`Assoc fields) ->
-        List.exists (fun (key, value) -> String.equal key "reply_capture_id" && value = capture) fields
-      | None, _ | Some _, _ -> true
+      match entry with
+      | Dated_jsonl.Malformed_json _ -> true
+      | Dated_jsonl.Parsed json ->
+        (match wanted_capture, json with
+         | Some capture, `Assoc fields ->
+           List.exists (fun (key, value) -> String.equal key "reply_capture_id" && value = capture) fields
+         | _ -> true)
     in
     match
       Dated_jsonl.find_latest_entry_result store (fun entry ->

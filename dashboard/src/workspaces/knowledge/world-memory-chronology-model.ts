@@ -31,6 +31,8 @@ export interface WorldMemoryChronicleEvent {
   readonly seq: number | null
   readonly category: string | null
   readonly currentClaimId: string | null
+  /** Claim identity recorded on this change, even if it has since been retracted. */
+  readonly recordedClaimId?: string | null
   readonly relation?: WorldMemoryChronicleRelation
 }
 
@@ -137,6 +139,7 @@ function claimEvent(
     key: seq === null ? `${kind}:row:${index}` : `${kind}:seq:${seq}`,
     kind, timestampSec, factId, claimLabel, summary, authorKeeper, seq,
     previousClaimText: kind === 'updated' && afterText !== null && beforeText !== afterText ? beforeText : null,
+    recordedClaimId: targetId,
     category: current?.category ?? null,
     currentClaimId: current?.claimId ?? null,
   }

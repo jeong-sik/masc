@@ -92,6 +92,7 @@ const PromptCaptureIndexBlockSchema = Schema.Struct({
 
 const PromptCaptureIndexEntrySchema = Schema.Struct({
   turn_ref: Schema.String,
+  ordinary_memory_ids: Schema.optional(Schema.NullOr(Schema.Array(Schema.String.pipe(Schema.pattern(/^sha256:[a-f0-9]{64}$/))))),
   trace_id: Schema.String,
   absolute_turn: Schema.Int,
   captured_at: Schema.Number,

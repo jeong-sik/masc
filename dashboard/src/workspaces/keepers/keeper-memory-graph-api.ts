@@ -32,7 +32,39 @@ export interface RichOrdinaryMemoryFact {
   readonly basis: KeeperFactBasis
   readonly merged_from: readonly string[]
   readonly retrieved_count: number
+  readonly searchTurns?: readonly MemorySearchTurn[]
   readonly revised_from: readonly string[]
+}
+
+export interface MemorySearchTurn {
+  readonly turn_ref: string
+  readonly recorded_at: number
+  readonly count: number
+}
+
+type MemorySearchHistory = 'available' | 'partial' | 'absent' | 'unavailable'
+
+function searchHistoryStatus(raw: unknown): MemorySearchHistory | null {
+  if (!isRecord(raw) || raw.source !== 'keeper_memory_search' || raw.scope !== 'current_decision_log') return null
+  switch (raw.status) {
+    case 'available': case 'partial': case 'absent': case 'unavailable': return raw.status
+    default: return null
+  }
+}
+
+function decodeSearchTurns(raw: unknown): readonly MemorySearchTurn[] | undefined {
+  if (raw === undefined) return undefined
+  if (!Array.isArray(raw)) throw new Error('기억 검색의 턴 기록을 읽을 수 없습니다.')
+  const seen = new Set<string>()
+  return raw.map(row => {
+    if (!isRecord(row) || typeof row.turn_ref !== 'string' || !row.turn_ref.trim() || seen.has(row.turn_ref)
+        || typeof row.recorded_at !== 'number' || !Number.isFinite(row.recorded_at)
+        || typeof row.count !== 'number' || !Number.isSafeInteger(row.count) || row.count < 1) {
+      throw new Error('기억 검색의 턴 기록이 올바르지 않습니다.')
+    }
+    seen.add(row.turn_ref)
+    return { turn_ref: row.turn_ref, recorded_at: row.recorded_at, count: row.count }
+  })
 }
 
 export type RichOrdinaryMemoryBranch =
@@ -49,6 +81,7 @@ export type RichOrdinaryMemoryBranch =
 
 export interface KeeperMemoryFactsGraphData {
   readonly keeper: string
+  readonly searchHistory: MemorySearchHistory | null
   readonly ordinary: RichOrdinaryMemoryBranch
   readonly source_bound: SourceBoundMemoryBranch
   readonly events_unreadable_lines: number
@@ -265,6 +298,7 @@ function decodeSourceBoundBranch(raw: unknown): SourceBoundMemoryBranch {
 
 export function decodeKeeperMemoryFactsGraph(raw: unknown, keeper: string): KeeperMemoryFactsGraphData {
   const rec = isRecord(raw) ? raw : {}
+  if (rec.keeper !== undefined && rec.keeper !== keeper) throw new Error('요청한 키퍼와 기억 기록의 소유자가 다릅니다.')
   const ordRaw = rec.ordinary
   let ordinary: RichOrdinaryMemoryBranch
   if (!isRecord(ordRaw)) {
@@ -287,6 +321,7 @@ export function decodeKeeperMemoryFactsGraph(raw: unknown, keeper: string): Keep
             basis: decodeFactBasis(f.basis),
             merged_from: asStringArray(f.merged_from),
             retrieved_count: ev ? (asNum(ev.retrieved_count) ?? 0) : 0,
+            searchTurns: decodeSearchTurns(ev?.search_turns),
             revised_from: ev ? asStringArray(ev.revised_from) : [],
           }
         })
@@ -312,6 +347,7 @@ export function decodeKeeperMemoryFactsGraph(raw: unknown, keeper: string): Keep
 
   return {
     keeper: asStr(rec.keeper) ?? keeper,
+    searchHistory: searchHistoryStatus(rec.search_history),
     ordinary,
     source_bound: decodeSourceBoundBranch(rec.source_bound),
     events_unreadable_lines: asNum(rec.events_unreadable_lines) ?? 0,
@@ -429,6 +465,7 @@ export function decodeKeeperMemoryJournalGraph(raw: unknown, keeper: string): Ke
   if (!isRecord(raw) || !Array.isArray(raw.entries) || !raw.entries.every(isRecord)) {
     throw new Error('메모리 저널 응답에 유효한 entries가 없습니다.')
   }
+  if (raw.keeper !== undefined && raw.keeper !== keeper) throw new Error('요청한 키퍼와 기억 저널의 소유자가 다릅니다.')
   const factCategories = new Map<string, string>()
   const collectFactCats = (arr: unknown) => {
     if (!Array.isArray(arr)) return

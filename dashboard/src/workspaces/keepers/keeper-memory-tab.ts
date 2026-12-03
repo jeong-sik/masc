@@ -20,9 +20,10 @@ import { RefreshButton } from '../../components/primitives/refresh-button'
 import { TargetLockedAction } from '../../components/primitives/target-locked-action'
 import { UPlotChart, type UPlotBrushRange, type UPlotSeriesSpec } from '../../components/primitives/uplot-chart'
 import { activeWorkspaceId, authSession, currentSessionEpoch, isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../../core/observer'
 import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
-import { canAccessKeeperPrivateContent, isOperatorKeeper, isPersonKeeper } from './keeper-access'
+import { canAccessKeeperChat, canAccessKeeperPrivateContent, isOperatorKeeper, isPersonKeeper } from './keeper-access'
 import {
   buildCategoryDistribution,
   buildKeeperCategoryGraphLayout,
@@ -34,6 +35,8 @@ import {
 } from '../knowledge/memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from '../knowledge/memory-graph-view'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
+import { KeeperMemoryReading } from './keeper-memory-reading'
+import { fetchKeeperPromptCapturesApi } from './keeper-prompt-api'
 import {
   FactClaim,
   FactDigest,
@@ -55,6 +58,7 @@ import {
   type RichOrdinaryMemoryFact,
 } from './keeper-memory-graph-api'
 import {
+  keeperMemoryEvidenceChanged,
   postKeeperMemoryAct,
   postKeeperMemoryRetractions,
 } from './keepers-api'
@@ -146,6 +150,15 @@ function MemoryActionNotice({ state, pending }: {
 
 function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: string }) {
   const { keeperName, postcardId } = props
+  const [diveOpen, setDiveOpen] = useState(Boolean(postcardId))
+  const returnToReading = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!diveOpen && returnToReading.current) {
+      if (returnToReading.current.isConnected) returnToReading.current.focus()
+      returnToReading.current = null
+    }
+  }, [diveOpen])
+  useEffect(() => { if (postcardId) setDiveOpen(true) }, [postcardId])
   const personalLink = postcardId && personalMemoryIdPattern.test(postcardId) ? postcardId : undefined
   const postcardSelection = useMemo(() => signal<string | null>(postcardId ?? null), [postcardId])
   const factsRead = useKeeperRead(useCallback(
@@ -153,6 +166,9 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   ))
   const internalsRead = useKeeperRead(useCallback(
     (signal: AbortSignal) => fetchKeeperMemoryInternalsLive(keeperName, signal), [keeperName],
+  ), false, diveOpen)
+  const capturesRead = useKeeperRead(useCallback(
+    (signal: AbortSignal) => fetchKeeperPromptCapturesApi(keeperName, 100, signal), [keeperName],
   ))
   const journalRead = useKeeperRead(useCallback(
     (signal: AbortSignal) => fetchKeeperMemoryJournalGraph(keeperName, 150, signal), [keeperName],
@@ -161,6 +177,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   const { data: internals } = internalsRead
   const { data: journal } = journalRead
   const [search, setSearch] = useState('')
+  const [readingSearch, setReadingSearch] = useState('')
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null)
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
   const [focusFactReq, setFocusFactReq] = useState<MemoryGraphFocusRequest | null>(null)
@@ -195,10 +212,35 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   const { refresh: refreshFacts } = factsRead
   const { refresh: refreshInternals } = internalsRead
   const { refresh: refreshJournal } = journalRead
+  const { refresh: refreshCaptures } = capturesRead
   const loadAll = useCallback(
-    () => Promise.all([refreshFacts(), refreshInternals(), refreshJournal()]),
-    [refreshFacts, refreshInternals, refreshJournal],
+    () => Promise.all([refreshFacts(), refreshJournal(), refreshCaptures(), ...(diveOpen ? [refreshInternals()] : [])]),
+    [refreshFacts, refreshInternals, refreshJournal, refreshCaptures, diveOpen],
   )
+
+  useEffect(() => {
+    const epoch = currentSessionEpoch()
+    let active = true
+    let pending = false
+    let running = false
+    const refresh = async () => {
+      pending = true
+      if (running) return
+      running = true
+      try {
+        while (pending && active && isEpochCurrent(epoch)) {
+          pending = false
+          await loadAll()
+        }
+      } finally { running = false }
+    }
+    const offFrame = subscribeObserverFrames(frame => {
+      if (keeperMemoryEvidenceChanged(frame.event, frame.data, keeperName)) void refresh()
+    })
+    const offReconnect = subscribeObserverReconnect(() => { void refresh() })
+    const offResync = subscribeObserverResync(reason => { if (reason === 'observer_resync_required') void refresh() })
+    return () => { active = false; offFrame(); offReconnect(); offResync() }
+  }, [keeperName, loadAll])
 
   useEffect(() => () => {
     actRequest.current?.abort()
@@ -206,8 +248,8 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   }, [])
 
   const graphFacts = useMemo(
-    () => (facts && facts.ordinary.state === 'present' ? toKeeperGraphFacts(facts.ordinary.facts) : []),
-    [facts],
+    () => (diveOpen && facts && facts.ordinary.state === 'present' ? toKeeperGraphFacts(facts.ordinary.facts) : []),
+    [diveOpen, facts],
   )
 
   const categoryBuckets = useMemo(
@@ -216,7 +258,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   )
 
   const categoryGraphLayout = useMemo(() => {
-    if (!facts || facts.ordinary.state !== 'present') return null
+    if (!diveOpen || !facts || facts.ordinary.state !== 'present') return null
     return buildKeeperCategoryGraphLayout({
       keeper: keeperName,
       revision: facts.ordinary.revision,
@@ -226,11 +268,11 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       categoryFilter,
       searchQuery: search,
     })
-  }, [facts, keeperName, graphFacts, internals, categoryFilter, search])
+  }, [diveOpen, facts, keeperName, graphFacts, internals, categoryFilter, search])
 
   const mergePipelineLayout = useMemo(() => {
     const act = journal?.activity
-    if (!act) return null
+    if (!diveOpen || !act) return null
     const mergedCats = new Map(journal.factCategories)
     for (const f of graphFacts) mergedCats.set(f.memoryId, normalizeCategory(f.category))
     const liveFactIds = facts && facts.ordinary.state === 'present'
@@ -246,11 +288,11 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
         ? [...act.notes, `알 수 없는 활동 이벤트 ${act.dropped_unknown_events}건이 제외되었습니다.`]
         : act.notes,
     })
-  }, [journal, facts, graphFacts, keeperName, brushRange])
+  }, [diveOpen, journal, facts, graphFacts, keeperName, brushRange])
 
   const mergeVelocityData = useMemo(
-    () => buildKeeperMergeVelocityData(journal?.activity?.events ?? []),
-    [journal],
+    () => buildKeeperMergeVelocityData(diveOpen ? journal?.activity?.events ?? [] : []),
+    [diveOpen, journal],
   )
 
   const visibleActivityEvents = useMemo(() => {
@@ -462,17 +504,54 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       <div class="kp-card-head">
         <h3>Memory OS · ${keeperName}</h3>
         <div class="kp-pill-row kp-mem-toolbar">
+          <button type="button" class="btn-ghost" aria-expanded=${diveOpen}
+            onClick=${() => setDiveOpen(!diveOpen)}>${diveOpen ? '기억 읽기로' : 'Dive · 상세'}</button>
           <input
             type="search"
             class="kp-input kp-mem-search"
             placeholder="Claim / Category / Path 필터…"
             aria-label="메모리 검색"
-            value=${search}
-            onInput=${(e: Event) => setSearch((e.currentTarget as HTMLInputElement).value)}
+            value=${diveOpen ? search : readingSearch}
+            onInput=${(e: Event) => (diveOpen ? setSearch : setReadingSearch)((e.currentTarget as HTMLInputElement).value)}
           />
           <${RefreshButton} onRefresh=${loadAll} />
         </div>
       </div>
+
+      <div hidden=${diveOpen}>
+        ${!diveOpen && html`<${KeeperReadNotice} label="기억별 턴 캡처" read=${capturesRead} />
+          <${KeeperReadNotice} label="메모리 사실" read=${factsRead} />
+          <${KeeperReadNotice} label="기억 변화 저널" read=${journalRead} />
+          ${facts?.ordinary.state === 'read_error' && html`<p class="ap-error" role="alert">${facts.ordinary.read_error}</p>`}`}
+        <${KeeperMemoryReading} keeper=${keeperName} query=${readingSearch}
+          facts=${facts} journal=${journal} captures=${capturesRead.data}
+          canReadChat=${!diveOpen && canAccessKeeperChat(props.ownership, authSession.value)}
+          dive=${(id: string) => {
+            returnToReading.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            setSearch('')
+            setCategoryFilter(null)
+            setFocusFactReq(prev => ({ rawId: id, seq: (prev?.seq ?? 0) + 1 }))
+            setDiveOpen(true)
+          }} />
+      </div>
+
+      ${diveOpen && html`
+      ${categoryGraphLayout && html`
+        <${MemoryGraphView}
+          primaryLayout=${categoryGraphLayout}
+          mergeLayout=${mergePipelineLayout}
+          availableCategories=${categoryBuckets.map((b) => ({ category: b.category, count: b.total, pendingMolt: b.pendingMolt }))}
+          activeCategoryFilter=${categoryFilter}
+          primarySearchQuery=${search}
+          onCategoryFilterChange=${setCategoryFilter}
+          focusRequest=${focusFactReq}
+          onSelectForRetract=${selectFactForRetract}
+          brushRange=${brushRange}
+          brushAppliesTo="merge"
+          onClearBrush=${() => setBrushRange(null)}
+          testIdPrefix="keeper-mg"
+        />
+      `}
 
       <!-- Memory OS Internals (4 Sections) -->
       <${KeeperReadNotice} label="Memory OS 내부 상태" read=${internalsRead} />
@@ -634,23 +713,6 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
           onBrushRange=${setBrushRange}
           brushHint="드래그 범위 필터 · 핀치 확대 · 좌우 스와이프"
           emptyLabel="관측된 병합 활동 틱이 없습니다."
-        />
-      `}
-
-      ${categoryGraphLayout && html`
-        <${MemoryGraphView}
-          primaryLayout=${categoryGraphLayout}
-          mergeLayout=${mergePipelineLayout}
-          availableCategories=${categoryBuckets.map((b) => ({ category: b.category, count: b.total, pendingMolt: b.pendingMolt }))}
-          activeCategoryFilter=${categoryFilter}
-          primarySearchQuery=${search}
-          onCategoryFilterChange=${setCategoryFilter}
-          focusRequest=${focusFactReq}
-          onSelectForRetract=${selectFactForRetract}
-          brushRange=${brushRange}
-          brushAppliesTo="merge"
-          onClearBrush=${() => setBrushRange(null)}
-          testIdPrefix="keeper-mg"
         />
       `}
 
@@ -934,6 +996,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
           </div>
         `}
       </section>
+      `}
     </div>
   `
 }

@@ -16,7 +16,7 @@ import {
   WorldMemoryKeeperLanes, WorldMemoryTimeSlices,
   type WorldMemoryKeeperLanePosition, type WorldMemoryTimeSlicePosition,
 } from './world-memory-time-views'
-import type { WorldClaimRow, WorldDiffViewModel } from './types'
+import { hasPartialWorldHistory, type WorldClaimRow, type WorldDiffViewModel } from './types'
 
 type ChronicleKind = WorldMemoryChronicleEvent['kind']
 export type WorldMemoryChronologyView = 'list' | 'lanes' | 'slices'
@@ -382,14 +382,15 @@ export function WorldMemoryHistoryCoverage({ coverage }: {
 }) {
   const { number } = chronologyFormatsByLanguage[currentUiLang()]
   if (!coverage) return null
-  const { retainedFromSequence, missingEvidenceCount } = coverage
+  const { retainedFromSequence, missingEvidenceCount, unparseableTimestamps = 0 } = coverage
   const retained = retainedFromSequence !== null && retainedFromSequence > 1
   const missing = missingEvidenceCount !== null && missingEvidenceCount > 0
-  if (!retained && !missing) return null
+  if (!retained && !missing && unparseableTimestamps === 0) return null
   return html`
     <p class="wc-coverage">
       ${retained && html`보존 로그 시작 r${number.format(retainedFromSequence)}. `}
-      ${missing && html`이 기간에 원문 근거가 없는 변경 ${number.format(missingEvidenceCount)}건.`}
+      ${missing && html`이 기간에 원문 근거가 없는 변경 ${number.format(missingEvidenceCount)}건. `}
+      ${unparseableTimestamps > 0 && html`시각을 확인할 수 없는 변경 ${number.format(unparseableTimestamps)}건은 기간 조회에서 제외됐습니다.`}
     </p>
   `
 }
@@ -407,6 +408,7 @@ export function WorldMemoryChronology({
   const filter = draft.window === window ? draft.filter : EMPTY_FILTER
   const events = chronology?.events ?? EMPTY_EVENTS
   const hasMissingEvidence = (diff?.historyCoverage?.missingEvidenceCount ?? 0) > 0
+  const partialHistory = hasPartialWorldHistory(diff?.historyCoverage)
   const choices = useMemo(() => {
     const categories = new Set<string>()
     const kinds = new Set<ChronicleKind>()
@@ -473,7 +475,7 @@ export function WorldMemoryChronology({
           <h4 class="wc-title" ref=${heading} tabIndex=${-1}>기억의 연대기</h4>
           ${status === 'ready' && events.length > 0 && html`
             <p class="wc-header-detail">
-              최근 ${WINDOW_LABELS[window]}의 ${hasMissingEvidence ? '확인 가능한 변경 기록' : '변경 기록'} <strong>${formats.number.format(events.length)}건</strong>
+              최근 ${WINDOW_LABELS[window]}의 ${partialHistory ? '확인 가능한 변경 기록' : '변경 기록'} <strong>${formats.number.format(events.length)}건</strong>
             </p>
           `}
         </div>
@@ -507,7 +509,7 @@ export function WorldMemoryChronology({
       ${status === 'ready' && (events.length === 0
         ? html`<p class="wc-empty" role="status">${hasMissingEvidence
           ? '이 기간에 기록된 변경의 원문 근거를 확인할 수 없습니다.'
-          : '이 기간에 기록된 변경이 없습니다.'}</p>`
+          : partialHistory ? '날짜가 확인된 변경 중 이 기간에 해당하는 기록이 없습니다.' : '이 기간에 기록된 변경이 없습니다.'}</p>`
         : html`
           <div class="wc-controls">
             <div class="wc-period wc-views" role="group" aria-label="연대기 보기">

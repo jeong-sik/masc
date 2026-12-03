@@ -118,7 +118,7 @@ describe('memory postcards', () => {
       resetRouterForTests(`#/keepers/${targetKeeper}/memory?postcard=${encodeURIComponent(id)}`)
     link(fact.memory_id, 'different-keeper')
     const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
-    expect((view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement).open).toBe(false)
+    expect(view.queryByTestId('personal-memory-disclosure')).toBeNull()
     link(fact.memory_id)
     await view.findByRole('button', { name: '엽서 그리기' })
     fireEvent.click(view.getByRole('button', { name: '엽서 닫기' }))

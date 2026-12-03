@@ -3074,6 +3074,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.stubGlobal('fetch', mockFetch)
 
     const mem = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
+    fireEvent.click(mem.getByRole('button', { name: 'Dive · 상세' }))
     await waitFor(() => {
       expect(mem.container.querySelector('[data-branch="read_error"]')?.textContent).toContain('corrupted ordinary snapshot')
       expect(mem.container.querySelector('[data-branch="absent"]')?.textContent).toContain('present: false')
@@ -3972,6 +3973,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         memory_digest: { present: false }, librarian_molt: {} })
     }))
     const view = render(html`<${KeeperMemoryTab} keeperName=${keeper} ownership=${{ kind: 'operator' }} />`)
+    fireEvent.click(view.getByRole('button', { name: 'Dive · 상세' }))
     const facts = within(await view.findByRole('region', { name: 'Ordinary Memory Facts' }))
     await facts.findByText('Keeper fact body')
     expect(view.getByRole('heading', { name: 'Memory Journal (—)' })).toBeTruthy()
@@ -4452,6 +4454,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     chat.unmount()
 
     const mem = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
+    fireEvent.click(mem.getByRole('button', { name: 'Dive · 상세' }))
     await waitFor(() => {
       expect(mem.container.textContent).toContain('permission denied on events.jsonl')
       expect(mem.container.textContent).toContain('compaction crc mismatch')
@@ -4785,6 +4788,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
     ))
     const memView = render(html`<${KeeperMemoryTab} keeperName="code-reviewer-sister" ownership=${{ kind: 'operator' }} />`)
+    fireEvent.click(memView.getByRole('button', { name: 'Dive · 상세' }))
     const memDisclosure = memView.container.querySelector('[data-testid="memory-tools-disclosure"]') as HTMLDetailsElement | null
     expect(memDisclosure).not.toBeNull()
     expect(memDisclosure?.open).toBe(false)

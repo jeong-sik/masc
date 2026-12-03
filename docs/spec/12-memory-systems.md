@@ -224,6 +224,16 @@ unreadable event sources, unreadable snapshots, and undecodable event lines
 without including heat totals. Keeper fact changes remain visible with null
 retrieval fields when their event source could not be fully observed.
 
+The Keeper Memory reader groups statements across the last 10 or 100 captured
+turns. The capture index's `ordinary_memory_ids` lists the ordinary facts whose
+bodies fit in the assembled input. A missing or null list marks an older,
+unmeasured capture. On current facts, `events.search_turns` counts delivered
+`keeper_memory_search` results by their recorded `turn_ref`. The response's
+`search_history` reports coverage of the active decision log. Selecting a
+turn reads its stored conversation through `turn-transcript` with that exact
+Keeper and turn reference. The World reader groups public changes by memory
+identity and opens the existing relationship views through Dive.
+
 ## Shared Wiki System
 
 MASC provides a workspace-shared Wiki under `<base-path>/.masc/wiki/` (`lib/tool_wiki.ml`, `lib/wiki_page.ml`, and `lib/wiki_lint.ml`,

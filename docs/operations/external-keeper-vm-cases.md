@@ -270,7 +270,7 @@ SMOLVM_BIN=/absolute/path/to/smolvm
 SMOLVM_STATE_DIR=/absolute/path/to/smolvm-state
 SOURCE=keeper-smoke-source
 RESTORED=keeper-smoke-restored
-CHECKPOINT=/absolute/path/to/keeper-smoke.smol
+CHECKPOINT=/absolute/path/to/keeper-smoke.smolcheckpoint
 
 "$SMOLVM_BIN" machine checkpoint --state-dir "$SMOLVM_STATE_DIR" \
   --name "$SOURCE" --output "$CHECKPOINT"

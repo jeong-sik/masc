@@ -12,9 +12,6 @@ inside the final returned line and next_offset intentionally skips that \
 line's unseen remainder rather than continuing byte-for-byte. Before Edit, \
 Read the target region so old_string matches current bytes."""
 
-# Closed: the runtime handler reads exactly these five, and an unread key on a
-# read is a silent no-op the caller cannot see. Edit is closed too
-# (masc#31573); Write and Grep stay open, as they were.
 additional_properties = false
 
 [[params]]
@@ -58,3 +55,8 @@ name = "endpoint"
 type = "string"
 min_length = 1
 description = "Name of a registered SSH endpoint to read from for this one call: the file is read in this Keeper's folder there, and files do not follow between endpoints. Omit to read in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."
+
+[[params]]
+name = "include_source"
+type = "boolean"
+description = "For a file in your own workspace, also return source_path and source_sha256 for keeper_memory_write. The digest covers the entire file even when reading a line range. Files above the memory source size limit are refused in this mode."

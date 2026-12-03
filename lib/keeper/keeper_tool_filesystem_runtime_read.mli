@@ -30,6 +30,12 @@ val read_window_fetch_bytes :
 val read_line_window_of_args :
   Yojson.Safe.t -> (read_line_window, string) result
 
+val include_source_of_args : Yojson.Safe.t -> (bool, string) result
+(** An explicit request for the relative path and digest of the complete file
+    read from the Keeper's own tree. Ordinary reads only fetch their window. *)
+
+val keeper_source_required : string
+
 val string_opt_nonempty : string -> Yojson.Safe.t -> string option
 
 val resolve_read_file_cwd :

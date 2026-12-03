@@ -213,6 +213,67 @@ let test_wire_limit_means_lines () =
     (String.length content >= 9 && String.sub content 0 9 = "line-001\n")
 ;;
 
+let test_read_observes_one_whole_file_while_returning_its_window () =
+  setup @@ fun ~config ~meta ~playground ->
+  let source_path = "repos/masc/service.toml" in
+  let file = Filename.concat playground source_path in
+  let fields = ["file_path", `String "service.toml"; "cwd", `String "repos/masc";
+                "offset", `Int 2; "limit", `Int 1] in
+  let request options =
+    Keeper_tool_descriptor.translate_input ~public:"Read" (`Assoc (fields @ options))
+    |> read ~config ~meta in
+  let digest raw = "sha256:" ^ Agent_core_sha256.(to_hex (digest_string raw)) in
+  let observe bytes =
+    write_file file bytes;
+    let raw = request ["include_source", `Bool true] in
+    if not (parse_ok raw) then Alcotest.fail raw;
+    Alcotest.(check (option string)) "only the requested line" (Some "region=west\r\n")
+      (parse_string "content" raw);
+    Alcotest.(check (option string)) "path can be passed back without cwd" (Some source_path)
+      (parse_string "source_path" raw);
+    Alcotest.(check (option string)) "whole file including bytes outside the window" (Some (digest bytes))
+      (parse_string "source_sha256" raw) in
+  observe "before\nregion=west\r\n\xff";
+  observe "after\nregion=west\r\n\x00";
+  List.iter (fun options ->
+    let raw = request options in
+    if not (parse_ok raw) then Alcotest.fail raw;
+    Alcotest.(check (option string)) "ordinary reads return no file digest" None (parse_string "source_sha256" raw))
+    [[]; ["include_source", `Bool false]];
+  let limit = Masc.Keeper_memory_file.max_bytes in
+  let prefix = "head\nregion=west\r\n" in
+  let at_limit = prefix ^ String.make (limit - String.length prefix) 'a' in
+  observe at_limit;
+  write_file file (at_limit ^ "b");
+  let oversized = request ["include_source", `Bool true] in
+  Alcotest.(check bool) "no prefix is admitted as a whole-file identity" false (parse_ok oversized);
+  Alcotest.(check (option string)) "oversize returns no digest" None (parse_string "source_sha256" oversized);
+  let ordinary = request [] in
+  if not (parse_ok ordinary) then Alcotest.fail ordinary
+;;
+
+let test_read_refuses_unavailable_or_malformed_source_observations () =
+  setup @@ fun ~config ~meta ~playground ->
+  let path = "repos/masc/data.txt" in
+  write_file (Filename.concat playground path) "text";
+  let args fields = `Assoc (("path", `String path) :: fields) in
+  let keeper args = Keeper_tool_filesystem_runtime.handle_read_file_with_outcome
+    ~turn_sandbox_factory:None ~config ~meta ~args in
+  let owned args = Keeper_tool_filesystem_runtime.handle_owned_read_file_with_outcome
+    ~ownership_root:(Unix.realpath playground) ~args in
+  let refused result =
+    match result.Masc.Keeper_tool_execution.disposition with
+    | Tool_result.Failed Tool_result.Policy_rejection -> ()
+    | _ -> Alcotest.failf "expected source request refusal, got %s" result.raw_output in
+  List.iter (fun handler ->
+    refused (handler (args ["include_source", `Null]));
+    refused (handler (args ["include_source", `Bool true; "include_source", `Bool false])))
+    [keeper; owned];
+  refused (owned (args ["include_source", `Bool true]));
+  write_file (Filename.concat playground path) "\xff";
+  refused (keeper (args ["include_source", `Bool true]))
+;;
+
 let test_offset_window_mid_file () =
   setup
   @@ fun ~config ~meta ~playground ->
@@ -622,6 +683,10 @@ let () =
         ; Alcotest.test_case "non-object Read arguments are rejected" `Quick
             test_non_object_read_arguments_are_rejected
         ; Alcotest.test_case "wire limit means lines" `Quick test_wire_limit_means_lines
+        ; Alcotest.test_case "Read can bind a line window to the whole file" `Quick
+            test_read_observes_one_whole_file_while_returning_its_window
+        ; Alcotest.test_case "Read refuses unavailable or malformed source requests" `Quick
+            test_read_refuses_unavailable_or_malformed_source_observations
         ; Alcotest.test_case "offset window mid file" `Quick test_offset_window_mid_file
         ; Alcotest.test_case "tail window reaches EOF" `Quick test_tail_window_reaches_eof
         ; Alcotest.test_case

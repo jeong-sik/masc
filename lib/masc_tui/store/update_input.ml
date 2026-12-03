@@ -1999,7 +1999,6 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
             | Nav.Keepers -> (
                 match printable_char with
                 | Some "*" -> Update_actions.open_wardrobe_gift_windows m
-                | Some "%" -> Update_actions.toggle_shop_receipts m
                 | Some "A"
                   when (m.nav.pane_index >= 1 || Model.is_zoomed_active m)
                        && Option.is_some (Model.selected_keeper_name m)
@@ -2014,6 +2013,7 @@ let dispatch_contextual_hotkey ~now (m : Model.t)
                             Nav.Keeper_memory ->
                     Update_actions.execute_action ~now m
                       Keymap.Open_personal_memory
+                | Some "%" -> Update_actions.toggle_shop_receipts m
                 | Some _ | None -> (m, []))
             | Nav.Knowledge -> (
                 match printable_char with

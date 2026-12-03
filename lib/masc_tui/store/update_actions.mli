@@ -16,6 +16,8 @@ val open_setup_account_key_modal :
     field filled with [integration_default]. Opened from the account overlay,
     it returns there. *)
 
+val toggle_shop_receipts : Model.t -> Model.t * Cmd.t list
+
 val send_personal_memory_retraction :
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 (** Send the open confirmation: its exact [memory_id] with the typed reason,
@@ -44,5 +46,3 @@ val active_wardrobe_target :
 (** The wardrobe the Keepers work tab shows, if any. *)
 
 val open_wardrobe_gift_windows : Model.t -> Model.t * Cmd.t list
-
-val toggle_shop_receipts : Model.t -> Model.t * Cmd.t list

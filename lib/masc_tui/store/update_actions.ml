@@ -1849,6 +1849,10 @@ let open_wardrobe_gift_windows (m : Model.t) =
   | Some target -> (m, [ Cmd.Open_keeper_gift_windows target.keeper ])
   | None -> (m, [])
 
+let board_recovery_keeper (m : Model.t) =
+  Option.bind (board_work_keeper m) (fun keeper ->
+    if Board_recovery.shown ~keeper m.knowledge.board_recovery then Some keeper else None)
+
 let toggle_shop_receipts (m : Model.t) =
   match active_wardrobe_target m with
   | None -> m, []
@@ -1860,10 +1864,6 @@ let toggle_shop_receipts (m : Model.t) =
       let next = { m with work = { m.work with receipt_book = Some book } } in
       next, [Cmd.Http_get { epoch = m.epoch;
         req = Cmd.Get_shop_receipts { target; generation = m.work.receipt_generation + 1 } }]
-
-let board_recovery_keeper (m : Model.t) =
-  Option.bind (board_work_keeper m) (fun keeper ->
-    if Board_recovery.shown ~keeper m.knowledge.board_recovery then Some keeper else None)
 
 let set_board_recovery (m : Model.t) board_recovery =
   { m with knowledge = { m.knowledge with board_recovery } }

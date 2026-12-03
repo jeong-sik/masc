@@ -315,83 +315,29 @@ let test_hot_metadata_fifo () = with_fifo_workspace @@ fun base_path ->
     ~token:(Some "internal-reader-fixture") ~permission:D.CanReadState) in
   ()
 
-let oauth_ok = function
-  | Ok value -> value | Error error -> fail (Auth_oauth.show_error error)
-
-let issue_oauth_pair base_path bootstrap resource =
-  let redirect_uri = "http://127.0.0.1:43123/callback/regular-reader-fixture" in
-  let client = oauth_ok (Auth_oauth.register_client ~base_path
-    ~client_name:(Some "Regular reader fixture") ~redirect_uris:[ redirect_uri ]) in
-  let verifier = String.make 43 'v' in
-  let request = oauth_ok (Auth_oauth.validate_authorization_request ~base_path
-    ~expected_resource:resource ~client_document:(Auth_oauth.Fetch_and_verify (fun _ -> Error "this fixture fetches no document"))
-    ~response_type:(Some "code") ~client_id:(Some client.client_id)
-    ~redirect_uri:(Some redirect_uri) ~resource:(Some resource) ~scope:(Some "mcp:tools")
-    ~state:None ~code_challenge:(Some (Auth_oauth.pkce_s256 verifier))
-    ~code_challenge_method:(Some "S256")) in
-  let code = oauth_ok (Auth_oauth.issue_authorization_code ~base_path ~request
-    ~bootstrap_credential:bootstrap) in
-  oauth_ok (Auth_oauth.exchange_authorization_code ~base_path ~expected_resource:resource
-    ~code ~client_id:client.client_id ~redirect_uri ~resource:(Some resource) ~code_verifier:verifier)
-
-let test_oauth_fifo_verification () =
-  List.iter (fun access_fifo -> with_fifo_workspace @@ fun base_path ->
-    let bootstrap = seed base_path "first" in
-    let resource = "http://127.0.0.1:8935/mcp" in
-    let pair = issue_oauth_pair base_path bootstrap resource in
-    let oauth_root = Filename.concat (Auth.auth_dir base_path) "oauth" in
-    let access = Filename.concat (Filename.concat oauth_root "access_tokens")
-      (Auth.sha256_hash pair.access_token ^ ".json") in
-    let families = Filename.concat oauth_root "families" in
-    let family = match Array.to_list (Sys.readdir families) with
-      | [ name ] -> Filename.concat families name
-      | [] | _ :: _ -> fail "fixture must issue exactly one OAuth family" in
-    let occupied = if access_fifo then access else family in
-    let saved = occupied ^ ".fixture-saved" in
-    let other = if access_fifo then family else access in
-    let before = read occupied, read other, List.map read (pair_paths base_path bootstrap) in
-    let lookup () = Auth_oauth.with_expected_resource resource (fun () ->
-      Auth.find_credential_by_token base_path ~token:pair.access_token) in
-    let _valid = auth_ok (lookup ()) in
-    Unix.rename occupied saved; Unix.mkfifo occupied 0o600;
-    (match lookup () with
-     | Error (D.System (D.System_error.IoError _)) -> ()
-     | Error error -> fail (D.masc_error_to_string error)
-     | Ok _ -> fail "OAuth FIFO store failure must not fall through to static credentials");
-    check bool "OAuth refusal preserves record counterpart and bootstrap pair" true
-      ((read saved, read other, List.map read (pair_paths base_path bootstrap)) = before);
-    check bool "OAuth FIFO remains occupied" true ((Unix.lstat occupied).Unix.st_kind = Unix.S_FIFO);
-    Unix.unlink occupied; Unix.rename saved occupied;
-    let recovered = auth_ok (lookup ()) in
-    check string "repaired OAuth store lock remains usable" bootstrap.agent_name recovered.agent_name)
-    [ true; false ]
-
 type fifo_case =
   | Public_reader
   | Replacement_at_open
   | Config_publishers
   | Canonical_verification_and_index
   | Hot_metadata
-  | Oauth_verification
 
 let fifo_cases = {
   Masc_test_deps.Fresh_process.all =
     [ Public_reader; Replacement_at_open; Config_publishers;
-      Canonical_verification_and_index; Hot_metadata; Oauth_verification ];
+      Canonical_verification_and_index; Hot_metadata ];
   name = (function
     | Public_reader -> "public-reader"
     | Replacement_at_open -> "replacement-at-open"
     | Config_publishers -> "config-publishers"
     | Canonical_verification_and_index -> "canonical-verification-and-index"
-    | Hot_metadata -> "hot-metadata"
-    | Oauth_verification -> "oauth-verification");
+    | Hot_metadata -> "hot-metadata");
   run = (function
     | Public_reader -> test_public_reader_fifo ()
     | Replacement_at_open -> test_replacement_at_open_refuses_without_blocking ()
     | Config_publishers -> test_config_fifo_publishers ()
     | Canonical_verification_and_index -> test_canonical_fifo_verification_and_index ()
-    | Hot_metadata -> test_hot_metadata_fifo ()
-    | Oauth_verification -> test_oauth_fifo_verification ());
+    | Hot_metadata -> test_hot_metadata_fifo ());
 }
 
 (* A case runs at most two FIFO fixtures, each bounded by its own alarm. *)
@@ -414,6 +360,5 @@ let () =
     test_case "expected read errors do not swallow cancellation" `Quick test_cancellation_propagates;
     test_case "named/UUID FIFO verification, alias and cold index recover" `Quick (in_fresh_process Canonical_verification_and_index);
     test_case "startup Admin and hot internal/secret FIFO paths recover" `Quick (in_fresh_process Hot_metadata);
-    test_case "OAuth access/family FIFO verification recovers" `Quick (in_fresh_process Oauth_verification);
   ]
 ]

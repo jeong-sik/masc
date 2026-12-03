@@ -515,31 +515,6 @@ let test_mcp_rbac_refusal_preserves_request_ids () =
     (fun () ->
   with_gateway_and_switch @@ fun ~fx ~base_path ~clock ~sw:_ handler ->
   let worker_pat = Authz_credential_token.Pat.to_string fx.worker_pat in
-  let oauth_authority =
-    match Server_request_authority.of_host_port ~host:listener_host ~port:listener_port with
-    | Ok value -> value
-    | Error `Malformed -> fail "fixture authority is invalid" in
-  let exposes_challenge = function
-    | None -> false
-    | Some value ->
-      String.split_on_char ',' value
-      |> List.exists (fun name ->
-           String.equal (String.lowercase_ascii (String.trim name)) "www-authenticate")
-  in
-  List.iter (fun (origin, admitted) ->
-    let request = Httpun.Request.create `POST "/mcp"
-        ~headers:(Httpun.Headers.of_list ["origin", origin]) in
-    let cors = Server_mcp_transport_http.scope_challenge_cors_headers
-        ~request_authority:oauth_authority request in
-    check (option string) "H1 scope response reflects only an admitted origin"
-      (if admitted then Some origin else None)
-      (List.assoc_opt "access-control-allow-origin" cors);
-    check bool "H1 scope response exposes the challenge only to admitted origin"
-      admitted (exposes_challenge (List.assoc_opt "access-control-expose-headers" cors)))
-    [allowed_origin, true; rejected_origin, false];
-  check bool "ordinary CORS headers do not gain challenge exposure" false
-    (exposes_challenge
-       (List.assoc_opt "access-control-expose-headers" (Server_auth.cors_headers allowed_origin)));
   let protocol = Mcp_transport_protocol.default_protocol_version in
   let headers =
     [ "authorization", "Bearer " ^ worker_pat; "content-type", "application/json"

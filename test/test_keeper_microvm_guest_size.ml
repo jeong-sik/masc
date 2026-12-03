@@ -401,7 +401,7 @@ let adoption_labels = function
 ;;
 
 let shim_config_host_dir image =
-  Keeper_sandbox_microvm.shim_config_host_dir ~base_path:"/workspace" ~image
+  Masc.Keeper_sandbox_microvm.shim_config_host_dir ~base_path:"/workspace" ~image
 ;;
 
 let booted ?(policy_port = None) ?(image = "keeper:1") ?(image_name = "base")

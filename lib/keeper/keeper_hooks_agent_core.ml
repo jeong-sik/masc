@@ -316,6 +316,11 @@ let observe_refused_call ~tool_name ~duration_ms ~error =
           ; duration_ms
           }))
 
+let named_endpoint_for_log ~tool_name input =
+  Keeper_tool_call_endpoint.named_by_logged_call ~tool_name input
+  |> Option.map Observability_redact.redact_preview
+;;
+
 let make_hooks
     ?preview
     ?(tool_reach = fun (_ : string) -> None)
@@ -886,10 +891,7 @@ let make_hooks
            the log_call row and the trajectory entry below share the value
            so downstream views can join the two stores on a single key. *)
         let execution_id = Keeper_tool_call_log.invocation_execution_id ~invocation in
-        let endpoint =
-          Keeper_tool_call_endpoint.named_by_logged_call ~tool_name input
-          |> Option.map Observability_redact.redact_preview
-        in
+        let endpoint = named_endpoint_for_log ~tool_name input in
         let tool_observation =
           Option.map
             (fun attribute ->
@@ -1233,6 +1235,7 @@ let make_hooks
              Keeper_tool_call_log.log_call
                ~keeper_name:meta.name
                ~tool_name ~input ~output_text:error
+               ?endpoint:(named_endpoint_for_log ~tool_name input)
                ~wire_outcome
                ?disposition
                ?board_action_evidence

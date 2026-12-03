@@ -1331,10 +1331,12 @@ let log_call
         | None, None, Tool_result.Unknown -> None
       in
       let action_radius_field =
-        match execution_completed with
-        | None -> []
-        | Some success ->
-          let error = if success then None else Some safe_output in
+        match execution_completed, endpoint with
+        | None, None -> []
+        | None, Some _ | Some _, (Some _ | None) ->
+          let error =
+            if execution_completed = Some false then Some safe_output else None
+          in
           (* A named endpoint needs its path even when the arguments are too
              large to retain as a JSON object. The fields are redacted and
              bounded before selecting the action radius. *)

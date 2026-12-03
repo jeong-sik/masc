@@ -2203,8 +2203,11 @@ let test_named_endpoint_survives_the_production_tool_log () =
           let post = match hooks.Agent_core.Hooks.post_tool_use with
             | Some post -> post
             | None -> fail "actual production post-tool owner absent" in
+          let post_failure = match hooks.Agent_core.Hooks.post_tool_use_failure with
+            | Some post -> post
+            | None -> fail "actual production failed-tool owner absent" in
           let path = "repos/masc/fixture.ml" in
-          let record ~turn ?endpoint content =
+          let record ~turn ?endpoint ?failure_stage content =
             let invocation = Agent_core.Tool_contract.Invocation.create
                 ~tool_use_id:(string_of_int turn) ~turn
                 ~completion:Agent_core.Tool_contract.Continue_after_success
@@ -2213,10 +2216,16 @@ let test_named_endpoint_survives_the_production_tool_log () =
             let input = `Assoc
                 ([ "path", `String path; "content", `String content ]
                  @ Option.to_list (Option.map (fun name -> "endpoint", `String name) endpoint)) in
-            ignore (post (Agent_core.Hooks.PostToolUse
-              { invocation; tool_name = "Write"; input;
-                output = Ok Agent_core.Types.{content = "ok"; content_blocks = None; _meta = None};
-                result_bytes = 2; duration_ms = 1. }));
+            (match failure_stage with
+             | None ->
+               ignore (post (Agent_core.Hooks.PostToolUse
+                 { invocation; tool_name = "Write"; input;
+                   output = Ok Agent_core.Types.{content = "ok"; content_blocks = None; _meta = None};
+                   result_bytes = 2; duration_ms = 1. }))
+             | Some stage ->
+               ignore (post_failure (Agent_core.Hooks.PostToolUseFailure
+                 { invocation; tool_name = "Write"; input; stage; duration_ms = 1.;
+                   error = "fixture only" })));
             match Masc.Keeper_tool_call_log.read_recent ~keeper_name ~n:1 () with
             | Ok [ row ] -> row
             | Ok _ -> fail "expected one durable tool row"
@@ -2241,6 +2250,18 @@ let test_named_endpoint_survives_the_production_tool_log () =
             (match (Change.classify_all [ large ]).unreadable_rows with
              | [ row ] -> row.ur_location = Some location
                           && row.ur_reason = Change.Input_exceeded_log_budget
+             | [] | _ :: _ :: _ -> false);
+          let refused = record ~turn:4 ~endpoint:"build-box"
+              ~failure_stage:Agent_core.Hooks.Validation_before_execution "small" in
+          check bool "validation refusal retains requested scope and its failed outcome" true
+            (match (Change.classify_all [ refused ]).changes with
+             | [ row ] -> row.location = location && not row.succeeded
+             | [] | _ :: _ :: _ -> false);
+          let cancelled = record ~turn:5 ~endpoint:"build-box"
+              ~failure_stage:Agent_core.Hooks.Cancelled_during_execution "small" in
+          check bool "an unsettled result has scope without an invented verdict" true
+            (match (Change.classify_all [ cancelled ]).unreadable_rows with
+             | [ row ] -> row.ur_location = Some location
              | [] | _ :: _ :: _ -> false)))))
 ;;
 

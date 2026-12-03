@@ -12,9 +12,9 @@
     into a [read_file_target]: a name in the keeper tree, or a path under a
     declared endpoint root. [check_read_file_target] applies the host
     containment check to the first kind.
-    [read_authority_for_call] captures the read authority of a remote_ssh
-    keeper that has none, and [read_sandbox_raw_prefix] reads the first bytes
-    of a file through the sandbox backend.
+    [read_sandbox_raw_prefix] reads the first bytes of a file through the
+    sandbox backend. Where a read reaches is settled by
+    {!Keeper_tool_call_endpoint.read_route}.
     [handle_read_file] runs one Read for a read authority and returns its tool
     outcome. [handle_read_file_with_outcome] and
     [handle_read_file_with_authority] fix that argument.

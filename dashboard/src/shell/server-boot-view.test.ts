@@ -30,6 +30,7 @@ describe('ServerBootPill', () => {
     expect(pill()?.getAttribute('data-boot')).toBe('booting')
 
     for (const next of [
+      { kind: 'not_ready' },
       { kind: 'settling' },
       { kind: 'degraded' },
       { kind: 'unreachable', reason: 'Failed to fetch' },

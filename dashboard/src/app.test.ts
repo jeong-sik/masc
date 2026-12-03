@@ -7,6 +7,7 @@ import { App, RECONNECT_EVERY_MS, shouldBootstrapCommandPaletteShortcut } from '
 import { authSession, registerWorkspaceTargets, resetAuthStateForTests, selectWorkspace } from './core/auth'
 import { resetObserverStateForTests } from './core/observer'
 import { serverBoot } from './core/server-boot'
+import { SERVER_BOOT_POLL_MS } from './core/server-boot-watch'
 import { currentRoute, navigate, resetRouterForTests } from './routes/router'
 import { WORKSPACE_LOADERS, getWorkspaceComponent, preloadWorkspace } from './workspaces/registry'
 import {
@@ -540,6 +541,23 @@ describe('the gate while the server cannot be reached', () => {
     await passTime(0)
     expect(serverBoot.peek()).toEqual({ kind: 'serving' })
     expect(healthReads).toBe(2)
+  })
+
+  it('keeps reconnect available for a responding account server and rechecks auth when ready', async () => {
+    answerReadiness = async () => jsonResponse({ ready: false }, 503)
+    await passTime(SERVER_BOOT_POLL_MS)
+    const prompt = within(gate('unavailable') as HTMLElement)
+    expect(prompt.getByRole('heading', { name: 'MASC 서버가 아직 준비되지 않았습니다' })).toBeTruthy()
+    expect(prompt.getByRole('button', { name: '다시 연결' })).toBeTruthy()
+    expect(gate('booting')).toBeNull()
+
+    answerHealth = signedOut
+    answerReadiness = async () => jsonResponse({ ready: true })
+    await passTime(SERVER_BOOT_POLL_MS)
+    await passTime(0)
+    expect(serverBoot.peek()).toEqual({ kind: 'serving' })
+    expect(healthReads).toBe(2)
+    expect(gate('auth-required')).not.toBeNull()
   })
 
   it('tries again on its own and leaves once the server answers', async () => {

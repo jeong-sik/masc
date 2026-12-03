@@ -281,7 +281,9 @@ function ServerUnreachableGate({ reason }: { readonly reason: string }): VNode {
   return html`
     <section class="ap-gate" role="alert" data-testid="route-gate-unavailable">
       <div class="ap-card">
-        <h1 class="ap-card-title">MASC 서버에 연결할 수 없습니다</h1>
+        <h1 class="ap-card-title">
+          ${boot?.kind === 'not_ready' ? 'MASC 서버가 아직 준비되지 않았습니다' : 'MASC 서버에 연결할 수 없습니다'}
+        </h1>
         <p class="ap-muted">${reason}</p>
         <p class="ap-muted" data-testid="route-gate-unavailable-retry">
           연결될 때까지 ${RECONNECT_EVERY_MS / 1000}초마다 다시 시도합니다.

@@ -1548,7 +1548,12 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
             model := next_model;
             if next_model != prev_model then
               scheduler :=
-                Frame_scheduler.mark_dirty ~pace:(msg_pace msg) !scheduler;
+                (match msg with
+                 | Msg.Http_reply { reply = Msg.Reply_keeper_row { result = Ok _; _ }; _ }
+                   when Nav.equal_workspace next_model.nav.workspace Nav.Keepers ->
+                     Frame_scheduler.mark_observation !scheduler
+                 | _ -> Frame_scheduler.mark_dirty ~pace:(msg_pace msg) !scheduler)
+                [@warning "-4"];
             if cmds <> [] then Cmd_executor.execute_all executor cmds
           end
         in

@@ -39,7 +39,9 @@ type telemetry = {
 type t = {
   dirty : bool;
   pace : pace;
-  last_present_ns : int64 option;
+  observation_pending : bool;
+  last_attempt_ns : int64 option;
+  observation_output_ns : int64 option;
   extra_deadline_ns : int64 option;
   window_capacity : int;
   front_samples : sample list;
@@ -60,7 +62,9 @@ let create ?(window_capacity = 60) () =
   {
     dirty = true;
     pace = Pace_interactive;
-    last_present_ns = None;
+    observation_pending = false;
+    last_attempt_ns = None;
+    observation_output_ns = None;
     extra_deadline_ns = None;
     window_capacity = max 1 window_capacity;
     front_samples = [];
@@ -86,6 +90,9 @@ let mark_dirty ?(pace = Pace_interactive) t =
   let next_pace = if t.dirty then faster_pace t.pace pace else pace in
   { t with dirty = true; pace = next_pace }
 
+let mark_observation t =
+  { (mark_dirty ~pace:Pace_animation t) with observation_pending = true }
+
 let set_extra_deadline extra_deadline_ns t = { t with extra_deadline_ns }
 let is_dirty t = t.dirty
 let current_pace t = t.pace
@@ -108,7 +115,12 @@ let decide ~now_ns ~output_behind t =
   else if output_behind then
     Skip_backpressure { retry_at_ns = add_saturating now_ns backpressure_retry_ns }
   else
-    match t.last_present_ns with
+    let previous =
+      match t.observation_pending, t.observation_output_ns with
+      | true, (Some _ as output) -> output
+      | false, _ | true, None -> t.last_attempt_ns
+    in
+    match previous with
     | None -> Render_now
     | Some last_ns ->
         let due_ns = add_saturating last_ns (interval_ns t.pace) in
@@ -148,11 +160,18 @@ let record_rendered ~now_ns ~render_us ~diff_us ~dirty_cells ~bytes_emitted t =
   let front_samples, back_samples, sample_count, sum_render_us, sum_diff_us =
     push_sample t { render_us; diff_us }
   in
+  let observation_output_ns =
+    if bytes_emitted > 0 then Some now_ns
+    else if t.observation_pending then None
+    else t.observation_output_ns
+  in
   {
     t with
     dirty = false;
     pace = Pace_animation;
-    last_present_ns = Some now_ns;
+    observation_pending = false;
+    last_attempt_ns = Some now_ns;
+    observation_output_ns;
     front_samples;
     back_samples;
     sample_count;

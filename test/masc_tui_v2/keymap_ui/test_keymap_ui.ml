@@ -1107,6 +1107,30 @@ let test_json_tree_structured () =
   Alcotest.(check bool) "structured multi-color rendering (>= 3 distinct fg)" true
     (List.length !row1_colors >= 3)
 
+let test_json_tree_viewport_and_scroll_bound () =
+  let json = `Assoc [
+    "nested", `List [`Assoc ["wide", `String "한글"]; `List []];
+    "credentials", `Assoc ["one", `String "private one"; "two", `String "private two"];
+    "tail", `Int 42;
+  ] in
+  List.iter (fun max_depth ->
+    Alcotest.(check int) "default fold count"
+      (List.length (Json_tree.flatten ~max_depth json))
+      (Json_tree.line_count ~max_depth json)) [min_int; 0; 1; 2; max_int];
+  let cols = 35 and rows = 6 in
+  let rect = Rect.make ~x:2 ~y:1 ~w:29 ~h:2 in
+  let collapsed = ["$.nested"] and expanded = ["$"; "$.credentials"] in
+  let lines = Json_tree.flatten ~max_depth:0 ~collapsed ~expanded json in
+  List.iter (fun scroll ->
+    let expected = Cell_grid.create ~cols ~rows and actual = Cell_grid.create ~cols ~rows in
+    ignore (Json_tree.draw expected ~rect ~theme:Theme.default ~scroll lines : int);
+    Json_tree.draw_viewport actual ~rect ~theme:Theme.default ~scroll ~max_depth:0
+      ~collapsed ~expanded json;
+    for i = 0 to cols * rows - 1 do
+      Alcotest.(check bool) "same cell at the scroll position" true
+        (Cell_grid.cell_equal (Cell_grid.get_linear expected i) (Cell_grid.get_linear actual i))
+    done) [min_int; 2; List.length lines - rect.h; max_int]
+
 (* --- 8. Markdown OSC 8 Links & Code Highlighting --- *)
 
 let test_markdown_osc8_and_fence () =
@@ -3184,6 +3208,8 @@ let () =
         [
           Alcotest.test_case "Json_tree structured coloring, folding & redaction"
             `Quick test_json_tree_structured;
+          Alcotest.test_case "Json_tree viewport and scroll bound match the full tree"
+            `Quick test_json_tree_viewport_and_scroll_bound;
           Alcotest.test_case "Json_tree preserves LLM token telemetry & masks value secrets"
             `Quick test_json_tree_telemetry_vs_secrets;
           Alcotest.test_case "Markdown OSC 8 links & fenced code" `Quick

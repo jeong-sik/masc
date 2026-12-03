@@ -11699,11 +11699,7 @@ let keeper_tab_max_scroll ~embedded (m : Model.t) ~name ~tab =
             | None -> 0
             | Some tr ->
                 let tree_h = max 1 (trace_body_h - 3) in
-                let lines =
-                  Masc_tui_ui.Json_tree.flatten ~max_depth:4 ~redact_secrets:true
-                    tr.raw
-                in
-                max 0 (List.length lines - tree_h))
+                max 0 (Masc_tui_ui.Json_tree.line_count ~max_depth:4 tr.raw - tree_h))
         | Keeper_context_store.Trace_context
         | Keeper_context_store.Trace_tool_calls ->
             0)

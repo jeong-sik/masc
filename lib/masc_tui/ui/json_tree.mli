@@ -61,6 +61,10 @@ val flatten :
     Nodes in [collapsed], or at depth [>= max_depth] unless listed in
     [expanded], render as compact summaries ([{N keys}] / [[N items]]). *)
 
+val line_count : max_depth:int -> Yojson.Safe.t -> int
+(** Number of rows produced by [flatten ~max_depth] with the default folds.
+    Only the document structure is needed to find the scroll bound. *)
+
 val draw :
   Cell_grid.t ->
   rect:Rect.t ->
@@ -71,3 +75,11 @@ val draw :
   int
 (** Paint flattened JSON tree lines directly onto [Cell_grid.t] with theme
     syntax coloring and geometric fold indicators. Returns total line count. *)
+
+val draw_viewport :
+  Cell_grid.t -> rect:Rect.t -> theme:Theme.t -> ?scroll:int -> ?max_depth:int ->
+  ?collapsed:string list -> ?expanded:string list -> ?redact_secrets:bool ->
+  Yojson.Safe.t -> unit
+(** Paint one page of the JSON tree. Scrolling past the end displays the last
+    page. Traversal stops when the requested page fills. A displayed container
+    still counts its immediate children for its summary. *)

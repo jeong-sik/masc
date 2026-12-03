@@ -20,11 +20,11 @@ let read_timeout_s = 30.0
 
 let server_of (settings : Settings.t) : Http_exchange.server = { base_uri = settings.server; token = settings.token }
 
-(* An exception a fiber raises would fail the worker's switch and stop
+(* An exception a run raises would fail the worker's switch and stop
    every other read and run, with the window still up. It goes to the
    screen instead (cancellation goes on as it is). Http_exchange lets an
    exception raised while a connection closes reach its caller; this is
-   where it lands. *)
+   where a run's lands. A read's comes back from Server_reads as Raised. *)
 let guarded ~on_error work () =
   match work () with
   | () -> ()
@@ -56,11 +56,8 @@ let chat ~sw env store ~post ~server ~keeper (request : Chat_screen.request) =
   let reply reply = post (Chat_reply { keeper; reply }) in
   match request with
   | Read_history { cursor } ->
-    Eio.Fiber.fork ~sw
-      (guarded
-         ~on_error:(fun problem -> reply (History { cursor; page = Error (No_answer (Unreachable problem)) }))
-         (fun () ->
-           reply (History { cursor; page = Server_reads.history_page env ~timeout_s:read_timeout_s server ~keeper ~cursor })))
+    Eio.Fiber.fork ~sw (fun () ->
+        reply (History { cursor; page = Server_reads.history_page env ~timeout_s:read_timeout_s server ~keeper ~cursor }))
   | Send { text } -> (
     let request_id = Request_id.make (Eio.Stdenv.secure_random env) in
     let request = Stream_request.make ~keeper ~request_id ~message:text in
@@ -96,10 +93,7 @@ let run env ~getenv ~config ~records ~commands ~answers =
           post (Saved_records (Operation_store.load store))
         | Error problem -> post (Connected (Error problem)))
       | Read_roster server ->
-        Eio.Fiber.fork ~sw
-          (guarded
-             ~on_error:(fun problem -> post (Roster (Error (No_answer (Unreachable problem)))))
-             (fun () -> post (Roster (Server_reads.roster env ~timeout_s:read_timeout_s server))))
+        Eio.Fiber.fork ~sw (fun () -> post (Roster (Server_reads.roster env ~timeout_s:read_timeout_s server)))
       | Chat { server; keeper; request } -> chat ~sw env store ~post ~server ~keeper request
       | Quit -> raise Quit_requested
     in

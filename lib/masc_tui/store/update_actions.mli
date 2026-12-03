@@ -9,6 +9,8 @@ val execute_action :
 val execute_slash :
   now:Clock.Mono.t -> Model.t -> Slash.parsed -> Model.t * Cmd.t list
 
+val toggle_shop_receipts : Model.t -> Model.t * Cmd.t list
+
 val send_personal_memory_retraction :
   now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 (** Send the open confirmation: its exact [memory_id] with the typed reason,
@@ -31,5 +33,3 @@ val step_settings_pane_lr :
   now:Clock.Mono.t -> Model.t -> Keymap.move_dir -> Model.t * Cmd.t list
 
 val missing_composer_choice : now:Clock.Mono.t -> Model.t -> Model.t
-
-val toggle_shop_receipts : Model.t -> Model.t * Cmd.t list

@@ -11107,12 +11107,10 @@ let keeper_wardrobe_fixture () =
   let account : Wire_wardrobe.account = {
     balance_milli = 25; equipment = Keeper_portrait_look.bare; owned = [];
     catalog = [{ item; price_milli = Some 100 }] } in
-  let model = { model with work = { model.work with wardrobe_generation = 2;
-    wardrobe = Some (target, Observed.known ~observed_at:t0 (Wire_wardrobe.Ready account)) }} in
   keeper, target, model, item, account
 
 let test_shop_receipts_follow_the_buyer () =
-  let _, target, model, item, _ = keeper_wardrobe_fixture () in
+  let _, target, model, item, account = keeper_wardrobe_fixture () in
   let row seq id amount =
     `Assoc [ "seq", `Int seq; "at", `String "2026-12-03T14:00:00Z";
              "item", `String id; "amount_milli", `String amount ] in
@@ -11123,7 +11121,8 @@ let test_shop_receipts_follow_the_buyer () =
   Alcotest.(check bool) "another buyer or repeated receipt is refused" true
     (Result.is_error (decode "someone-else" [free]) && Result.is_error (decode target.keeper [paid; paid]));
   let press m c = Update.step ~now:t1 m (Msg.Key_event (char_key c)) in
-  let model = { model with work = { model.work with preview_item = Some item }} in
+  let model = { model with work = { model.work with preview_item = Some item;
+    wardrobe = Some (target, Observed.known ~observed_at:t0 (Wire_wardrobe.Ready account)) }} in
   let open_book model =
     let opened, commands = press model "%" in
     let gets = List.filter_map (function
@@ -11170,6 +11169,8 @@ let test_shop_receipts_follow_the_buyer () =
 
 let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   let keeper, target, model, item, account = keeper_wardrobe_fixture () in
+  let model = { model with work = { model.work with wardrobe_generation = 2;
+    wardrobe = Some (target, Observed.known ~observed_at:t0 (Wire_wardrobe.Ready account)) }} in
   let step model = Update.step ~now:t1 model (Msg.Key_event (char_key ">")) in
   let preview, commands = step model in
   Alcotest.(check bool) "trial chooses an unowned item" true (preview.work.preview_item = Some item);

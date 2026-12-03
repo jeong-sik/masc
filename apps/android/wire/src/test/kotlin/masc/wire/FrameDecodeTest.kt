@@ -21,6 +21,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import masc.wire.generated.ChatBatchBound
 import masc.wire.generated.CustomName
 import masc.wire.generated.Frame
 import masc.wire.generated.InteractiveOutcome
@@ -160,6 +161,12 @@ class FrameDecodeTest {
         assertTrue(args.delta.isNotEmpty())
         val replaced = assertIs<Frame.Custom>(cases.frame("custom KEEPER_TOOL_CALL_ARGS_REPLACED")).value
         assertEquals(CustomName.KeeperToolCallArgsReplaced, replaced.name)
+
+        val batch = assertIs<Frame.Custom>(cases.frame("projected masc.KEEPER_CHAT_BATCH_BOUND")).value
+        assertEquals(CustomName.KeeperChatBatchBound, batch.name)
+        val binding = WireJson.decodeFromJsonElement(ChatBatchBound.serializer(), batch.value)
+        assertEquals("op-2", binding.operationId)
+        assertEquals("op-1", binding.executionId)
 
         val connected = assertIs<Frame.Custom>(cases.frame("projected masc.KEEPER_CONNECTED")).value
         assertEquals(CustomName.KeeperConnected, connected.name)

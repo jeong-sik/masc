@@ -1064,6 +1064,36 @@ public struct ToolCallArgsReplaced: Equatable, Sendable, WireValue, WireWritable
     }
 }
 
+public struct ChatBatchBound: Equatable, Sendable, WireValue, WireWritable {
+    public let operationId: String
+    public let executionId: String
+
+    public init(
+        operationId: String,
+        executionId: String
+    ) {
+        self.operationId = operationId
+        self.executionId = executionId
+    }
+
+    public init(wire: JSONValue) throws(WireDecodingError) {
+        try wire.requireObject()
+        self.operationId = try wire.required("operation_id")
+        self.executionId = try wire.required("execution_id")
+    }
+
+    public func encode() throws(WireEncodingError) -> Data {
+        try WireWriter.encode(self)
+    }
+
+    func writeWire(to writer: WireWriter) throws(WireEncodingError) -> WireWriter.Node {
+        try writer.object([
+            ("operation_id", .some(self.operationId)),
+            ("execution_id", .some(self.executionId)),
+        ])
+    }
+}
+
 public struct ToolCallEnd: Equatable, Sendable, WireValue, WireWritable {
     public let timestamp: Int
     public let toolCallId: String

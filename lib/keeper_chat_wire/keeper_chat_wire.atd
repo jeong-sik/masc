@@ -249,6 +249,12 @@ type tool_call_args_replaced = {
   snapshot : string;
 }
 
+(* The accepted chat operation and the execution it joined. *)
+type chat_batch_bound = {
+  operation_id : string;
+  execution_id : string;
+}
+
 type tool_call_end = {
   inherit frame_base;
   tool_call_id <json name="toolCallId"> : string;

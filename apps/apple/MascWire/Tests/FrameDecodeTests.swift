@@ -166,6 +166,14 @@ private func frame(_ cases: [FixtureCase], _ name: String) throws -> Frame {
     }
     #expect(replaced.name == .keeperToolCallArgsReplaced)
 
+    guard case .custom(let batch) = try frame(cases, "projected masc.KEEPER_CHAT_BATCH_BOUND") else {
+        Issue.record("not CUSTOM"); return
+    }
+    #expect(batch.name == .keeperChatBatchBound)
+    let binding = try ChatBatchBound(wire: batch.value)
+    #expect(binding.operationId == "op-2")
+    #expect(binding.executionId == "op-1")
+
     guard case .custom(let connected) = try frame(cases, "projected masc.KEEPER_CONNECTED") else {
         Issue.record("not CUSTOM"); return
     }

@@ -311,6 +311,13 @@ settlements with retained evidence, including after restarting. A disconnect
 before the terminal leaves the grant outstanding. An acknowledged settlement
 removes the worker's journal entry. The authority retains its receipt.
 
+A worker that receives a denial or loses the claim acknowledgement discards
+its unused local intent. A grant already recorded by the authority continues
+to count against the account limit. Workers check the entire acknowledgement
+shape, so deploy compatible workers before changing the authority's response
+fields. Recovery retries each retained settlement before a new claim. Each
+exchange has its own control timeout.
+
 The authority keeps its call ledger in `provider-dispatch.sqlite3` and a
 separate commit witness in `provider-dispatch-witness.sqlite3`. Every changed
 grant, settlement or delegation advances a unique revision in both files in

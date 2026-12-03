@@ -63,17 +63,25 @@ let bind_with ~post config ~account =
      | Error _ -> Log.Runtime.warn "Pending generation settlements could not all be confirmed");
     let* call = unavailable (Journal.prepare ~dir scope ~request:request_sha256) in
     let binding = proof scope call in
-    let* status, body = unavailable (post Claim (fields (("key_sha256",digest call.key) :: binding))) in
     let fresh = `Assoc ["disposition",`String "send_once";
                         "receipt",fields (("state","outstanding") :: binding)] in
-    if status = 201 && same body fresh then
+    let decline reason =
+      (* No generation can follow this return. An unacknowledged grant stays
+         at the authority and has no local terminal to recover. *)
+      (match Journal.forget ~dir call with
+       | Ok () -> ()
+       | Error _ -> Log.Runtime.warn "Could not remove an unused dispatch intent");
+      Error reason
+    in
+    match post Claim (fields (("key_sha256",digest call.key) :: binding)) with
+    | Ok (201, body) when same body fresh ->
       Ok (fun ~evidence ->
         let terminal = digest evidence in
         let* () = Journal.record_terminal ~dir call ~digest:terminal ~evidence in
         settle ~post ~dir scope call terminal)
-    else if status = 429 && same body (fields ["error","at_capacity"]) then
-      let* () = unavailable (Journal.forget ~dir call) in Error Gate.At_capacity
-    else Error (Gate.Denied "Dispatch authority did not grant a fresh matching call"))
+    | Ok (429, body) when same body (fields ["error","at_capacity"]) -> decline Gate.At_capacity
+    | Ok _ -> decline (Gate.Denied "Dispatch authority did not grant a fresh matching call")
+    | Error reason -> decline (Gate.Unavailable reason))
 ;;
 
 let service_token file =

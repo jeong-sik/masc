@@ -267,9 +267,17 @@ let workers f =
       ~headers:["content-type","application/json"] ~body_sha256:(S.Digest.to_hex (digest "{}")))
   in
   let outstanding () = List.length (ok (S.outstanding ~root:coordinator ~authority ~account)) in
-  f ~left:(attempt left) ~right:(attempt right) ~post ~outstanding
+  let left_rows () =
+    let db = Sqlite3.db_open ~mode:`READONLY (Filename.concat left "generation-dispatch.sqlite3") in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) @@ fun () ->
+    let count = Sqlite3.prepare db "SELECT count(*) FROM dispatch_calls" in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize count : Sqlite3.Rc.t)) @@ fun () ->
+    check bool "read worker journal" true (Sqlite3.step count = Sqlite3.Rc.ROW);
+    Sqlite3.column_int count 0
+  in
+  f ~left:(attempt left) ~right:(attempt right) ~post ~outstanding ~left_rows
 
-let worker_recovery () = workers @@ fun ~left ~right ~post ~outstanding ->
+let worker_recovery () = workers @@ fun ~left ~right ~post ~outstanding ~left_rows ->
   let deliveries = ref 0 and settlements = ref 0 in
   let uncertain op body = match op with
     | Worker.Settle -> incr settlements; Error "connection lost before acknowledgement"
@@ -285,6 +293,7 @@ let worker_recovery () = workers @@ fun ~left ~right ~post ~outstanding ->
   check int "transport loss / EOF alone did not settle" 1 (outstanding ());
   Gate.terminal (Some first) ~evidence:{|{"done":true,"done_reason":"stop"}|};
   check int "terminal is durable while acknowledgement is unavailable" 1 !settlements;
+  check int "lost settlement retains the worker row for recovery" 1 (left_rows ());
   check int "unsettled authority remains full" 1 (outstanding ());
   let replayed = ref 0 in
   let recovered op body = (match op with Worker.Settle -> incr replayed | Claim -> ()); post op body in
@@ -293,10 +302,11 @@ let worker_recovery () = workers @@ fun ~left ~right ~post ~outstanding ->
   check int "reopened worker delivered only the prior settlement" 1 !replayed;
   Gate.terminal (Some next) ~evidence:{|{"done":true,"done_reason":"stop"}|};
   check int "both terminals confirmed" 0 (outstanding ());
+  check int "confirmed terminals leave no worker rows" 0 (left_rows ());
   check int "one physical send per fresh call" 2 !deliveries
 
 let worker_ambiguous_claims () =
-  List.iter (fun alter -> workers @@ fun ~left ~right ~post ~outstanding ->
+  List.iter (fun alter -> workers @@ fun ~left ~right ~post ~outstanding ~left_rows ->
     let altered op body = match post op body with
       | Ok (201,answer) -> alter answer
       | other -> other in
@@ -307,7 +317,8 @@ let worker_ambiguous_claims () =
       (Gate.claim (left ~post) = Error Gate.At_capacity);
     check bool "independent worker sees the same hold" true
       (Gate.claim (right ~post) = Error Gate.At_capacity);
-    check int "authority retains the outstanding grant" 1 (outstanding ()))
+    check int "authority retains the outstanding grant" 1 (outstanding ());
+    check int "unsent calls retain no local keys" 0 (left_rows ()))
     [ (fun _ -> Error "lost claim acknowledgement")
     ; (fun answer -> Ok (200,answer))
     ; (fun answer -> Ok (201,`Assoc (("disposition",`String "send_once") :: Yojson.Safe.Util.to_assoc answer)))

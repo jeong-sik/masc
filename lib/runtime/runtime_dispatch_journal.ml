@@ -1,5 +1,7 @@
 (* The authorization key never leaves the worker until it has terminal evidence.
    A prepared row alone has no recovery action that could send a generation. *)
+module Sqlite3 = Masc_sqlite3.Sqlite3
+
 type call = { id : string; request : string; key : string }
 type scope = { origin : string; authority : string; account : string }
 

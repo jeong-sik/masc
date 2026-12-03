@@ -19,6 +19,7 @@ import { canAccessKeeperPrivateContent, keeperOwnershipKey } from './keeper-acce
 import {
   decodeProviderInputPart,
   decodeProviderInputSnapshot,
+  keeperProviderInputManifestPath,
   type ProviderInputPart,
   type ProviderInputSnapshot,
 } from '../../api/dashboard-provider-input'
@@ -2879,12 +2880,14 @@ export function fetchKeeperProviderInputApi(
   signal?: AbortSignal,
 ): Promise<Result<ProviderInputSnapshot, ApiError>> {
   return apiGet<ProviderInputSnapshot>(
-    `/api/v1/keepers/${encodeURIComponent(keeper)}/provider-input?turn_ref=${encodeURIComponent(turnRef)}`,
+    keeperProviderInputManifestPath(keeper, turnRef),
     {
       signal,
       decode: (raw) => {
         const snapshot = decodeProviderInputSnapshot(raw)
-        if (snapshot === null) throw new Error('provider-input manifest does not match masc.provider-input-manifest.v1')
+        if (snapshot === null || snapshot.keeper !== keeper || snapshot.turnRef !== turnRef) {
+          throw new Error('provider-input manifest does not match the requested keeper and turn')
+        }
         return snapshot
       },
     },
@@ -2896,10 +2899,12 @@ export function fetchKeeperProviderInputPartApi(
   keeper: string,
   turnRef: string,
   part: ProviderInputPart,
+  signal?: AbortSignal,
 ): Promise<Result<string, ApiError>> {
   return apiGet<string>(
     `/api/v1/keepers/${encodeURIComponent(keeper)}/provider-input/part?turn_ref=${encodeURIComponent(turnRef)}&index=${part.index}`,
     {
+      signal,
       decode: (raw) => {
         const text = decodeProviderInputPart(raw, { keeper, turnRef, part })
         if (text === null) throw new Error(`provider-input part ${part.index} does not match the manifest`)

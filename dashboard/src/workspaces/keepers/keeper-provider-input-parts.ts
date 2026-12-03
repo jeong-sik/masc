@@ -1,0 +1,81 @@
+import { html } from 'htm/preact'
+import { useEffect, useRef, useState } from 'preact/hooks'
+import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
+import { fetchKeeperProviderInputPartApi } from './keepers-api'
+import { KeeperInputPartContent } from './keeper-input-part-content'
+
+type PartText =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'failed'; readonly why: string }
+
+function partLabel(part: ProviderInputPart): string {
+  switch (part.kind) {
+    case 'system_prompt':
+      return '시스템 프롬프트'
+    case 'tool_schema':
+      return `도구 정의 · ${part.name}`
+    case 'message':
+      switch (part.role) {
+        case 'system': return '시스템 메시지'
+        case 'developer': return '개발자 메시지'
+        case 'user': return '사용자 메시지'
+        case 'assistant': return '모델 메시지'
+        case 'tool': return '도구 결과'
+        default: return `메시지 · ${part.role}`
+      }
+  }
+}
+
+export function KeeperProviderInputParts({ snapshot }: { readonly snapshot: ProviderInputSnapshot }) {
+  const inFlight = useRef(new Map<number, AbortController>())
+  const [texts, setTexts] = useState<ReadonlyMap<number, PartText>>(new Map())
+  useEffect(() => () => {
+    for (const controller of inFlight.current.values()) controller.abort()
+  }, [])
+
+  const loadPart = async (part: ProviderInputPart) => {
+    if (inFlight.current.has(part.index) || texts.get(part.index)?.kind === 'text') return
+    const controller = new AbortController()
+    inFlight.current.set(part.index, controller)
+    setTexts((current) => new Map(current).set(part.index, { kind: 'loading' }))
+    const result = await fetchKeeperProviderInputPartApi(snapshot.keeper, snapshot.turnRef, part, controller.signal)
+    if (controller.signal.aborted) return
+    inFlight.current.delete(part.index)
+    setTexts((current) => new Map(current).set(part.index, result.ok
+      ? { kind: 'text', text: result.value }
+      : { kind: 'failed', why: result.error.message }))
+  }
+
+  return html`
+    <ol class="kpt-provider-parts" role="list" aria-label="저장된 입력 순서">
+      ${snapshot.parts.map((part) => {
+        const state = texts.get(part.index)
+        return html`
+          <li key=${part.index}>
+            <details
+              data-testid="keeper-prompt-part"
+              onToggle=${(event: Event) => {
+                if ((event.currentTarget as HTMLDetailsElement).open) void loadPart(part)
+              }}
+            >
+              <summary class="kpt-provider-part-summary">
+                <span class="tnum kpt-provider-part-index" aria-hidden="true">${String(part.index + 1).padStart(2, '0')}</span>
+                <span class="kpt-provider-part-label">${partLabel(part)}</span>
+                <span class="tnum kpt-provider-part-size">${part.bytes.toLocaleString('en-US')} B</span>
+              </summary>
+              ${state?.kind === 'loading' && html`<p class="kpt-note" role="status">불러오는 중…</p>`}
+              ${state?.kind === 'failed' && html`
+                <div class="ap-error" role="alert">
+                  읽지 못했어요: ${state.why}
+                  <button class="btn-ghost" type="button" onClick=${() => void loadPart(part)}>다시 시도</button>
+                </div>
+              `}
+              ${state?.kind === 'text' && html`<${KeeperInputPartContent} part=${part} text=${state.text} />`}
+            </details>
+          </li>
+        `
+      })}
+    </ol>
+  `
+}

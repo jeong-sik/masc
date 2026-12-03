@@ -2729,3 +2729,132 @@ details[open] > .kp-sub-summary::before {
   font-size: var(--fs-12);
   color: var(--fg-2);
 }
+
+/* The answer, its generating call, and the retained request parts. */
+.kp-reply-evidence-actions {
+  display: flex;
+}
+
+.kp-reply-evidence-trigger {
+  border: 0;
+  background: transparent;
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  font-weight: 600;
+  min-height: 2rem;
+  padding: 0 var(--sp-1);
+  text-underline-offset: 0.25em;
+  cursor: pointer;
+}
+
+.kp-reply-evidence-trigger:hover,
+.kp-reply-evidence-trigger[aria-expanded="true"] {
+  color: var(--fg-1);
+  text-decoration: underline;
+}
+
+.kp-reply-evidence-trigger:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.kp-reply-evidence:focus-within {
+  border-left-color: var(--line-1);
+  box-shadow: none;
+}
+
+.kp-reply-evidence .kp-companion-head h2,
+.kp-reply-evidence h3 {
+  margin: 0;
+  color: var(--fg-1);
+  font-weight: 650;
+  font-size: var(--fs-13);
+}
+
+.kp-reply-evidence .kp-companion-body {
+  gap: var(--sp-4);
+  padding: var(--sp-4);
+}
+
+.kp-reply-evidence-quote {
+  margin: 0;
+  padding: var(--sp-3) var(--sp-4);
+  background: var(--bg-2);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+}
+
+.kp-reply-evidence-quote figcaption {
+  margin-bottom: var(--sp-1);
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+.kp-reply-evidence-quote blockquote {
+  margin: 0;
+  color: var(--fg-1);
+  line-height: 1.55;
+}
+
+.kp-reply-evidence-status {
+  margin: 0;
+  color: var(--fg-2);
+  line-height: 1.55;
+}
+
+.kp-reply-evidence-retry {
+  align-self: flex-start;
+}
+
+.kp-reply-evidence-call {
+  display: grid;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.kp-reply-evidence-model {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-1) var(--sp-2);
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  overflow-wrap: anywhere;
+}
+
+.kp-reply-evidence-model strong {
+  color: var(--fg-1);
+  font-size: var(--fs-20);
+}
+
+.kp-reply-evidence-reference {
+  color: var(--fg-2);
+  font-size: var(--fs-12);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.kp-reply-evidence-reference summary {
+  cursor: pointer;
+}
+
+.kp-reply-evidence-input-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+  color: var(--fg-3);
+  font-size: var(--fs-11);
+}
+
+@media (max-width: 767px) {
+  .kp-reply-evidence-trigger {
+    min-height: 44px;
+    touch-action: manipulation;
+  }
+
+  .kp-chat-shell[data-companion-open="true"][data-reply-evidence-open="true"] {
+    grid-template-rows: minmax(0, 1fr) 54%;
+  }
+}

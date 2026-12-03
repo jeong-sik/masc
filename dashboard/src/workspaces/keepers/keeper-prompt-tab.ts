@@ -34,6 +34,7 @@ import { turnContextWindow } from '../../lib/turn-context-window'
 import { canAccessKeeperChat, canAccessKeeperPrivateContent, isOperatorKeeper, isPersonKeeper } from './keeper-access'
 import type { KeeperOwnership } from './types'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
+import { KeeperProviderInputParts } from './keeper-provider-input-parts'
 import type { TurnRecordRow, TurnRecordsResponse } from '../../api/dashboard-turn-records'
 import { computePromptCacheSegments } from './keeper-debug-companion'
 import {
@@ -260,17 +261,6 @@ function formatBytes(n: number): string {
 function formatSignedBytes(delta: number): string {
   if (delta === 0) return '0 B'
   return `${delta > 0 ? '+' : ''}${delta.toLocaleString('en-US')} B`
-}
-
-function partLabel(part: ProviderInputPart): string {
-  switch (part.kind) {
-    case 'system_prompt':
-      return 'System prompt'
-    case 'message':
-      return `message · ${part.role}`
-    case 'tool_schema':
-      return `tool · ${part.name}`
-  }
 }
 
 function providerSummary(obs: Observed<ProviderInputSnapshot>): string {
@@ -1055,52 +1045,20 @@ function PromptDiffView({
   `
 }
 
-function ProviderParts({ keeper, turnRef, provider }: { readonly keeper: string; readonly turnRef: string; readonly provider: ProviderInputSnapshot }) {
-  const held = useRef(new Map<number, PartText>())
-  const [texts, setTexts] = useState<ReadonlyMap<number, PartText>>(held.current)
-  const put = (index: number, value: PartText) => {
-    held.current = new Map(held.current).set(index, value)
-    setTexts(held.current)
-  }
-  const open = async (part: ProviderInputPart) => {
-    const current = held.current.get(part.index)
-    if (current !== undefined && current.kind !== 'failed') return
-    put(part.index, { kind: 'loading' })
-    const res = await fetchKeeperProviderInputPartApi(keeper, turnRef, part)
-    put(part.index, res.ok ? { kind: 'text', text: res.value } : { kind: 'failed', why: res.error.message })
-  }
-  return html`
-    <div class="kpt-stack-col">
-      <div class="kpt-note">${provider.wire.provider}/${provider.wire.model} · ${provider.wire.httpCodec} · ${provider.runtimeProfile}</div>
-      <div class="kpt-note">이 턴의 마지막 요청이에요. 도구를 쓴 턴이면 도구 결과 뒤 라운드라서 블록을 다 싣지 않았을 수 있어요.</div>
-      ${provider.parts.map((part) => {
-        const state = texts.get(part.index)
-        return html`
-          <details
-            key=${part.index}
-            data-testid="keeper-prompt-part"
-            onToggle=${(e: Event) => {
-              if ((e.currentTarget as HTMLDetailsElement).open) void open(part)
-            }}
-          >
-            <summary class="kpt-block-summary">
-              <span class="mono kpt-block-title">#${part.index} ${partLabel(part)}</span>
-              <span class="kpt-note">${part.bytes.toLocaleString('en-US')} bytes</span>
-            </summary>
-            ${state?.kind === 'loading' && html`<div class="kp-empty">불러오는 중…</div>`}
-            ${state?.kind === 'failed' && html`<div class="ap-error" role="alert">읽지 못했어요: ${state.why}</div>`}
-            ${state?.kind === 'text' && html`<pre class="mono kpt-pre">${state.text}</pre>`}
-          </details>
-        `
-      })}
-    </div>
-  `
-}
-
 function ProviderView({ keeper, turnRef, obs }: { readonly keeper: string; readonly turnRef: string; readonly obs: Observed<ProviderInputSnapshot> }) {
   switch (obs.kind) {
     case 'value':
-      return html`<${ProviderParts} key=${turnRef} keeper=${keeper} turnRef=${turnRef} provider=${obs.data} />`
+      return html`
+        <div class="kpt-stack-col">
+          <div class="kpt-note">${obs.data.wire.provider}/${obs.data.wire.model} · ${obs.data.wire.httpCodec} · ${obs.data.runtimeProfile}</div>
+          <div class="kpt-note">
+            ${obs.data.replyRequest === null
+              ? '이 턴의 요청 스냅샷이에요. 최종 답변을 만든 호출인지는 확인할 수 없어요.'
+              : '최종 답변을 생성한 호출의 입력 기록이에요.'}
+          </div>
+          <${KeeperProviderInputParts} key=${`${keeper}:${turnRef}:${obs.data.wire.bodySha256}`} snapshot=${obs.data} />
+        </div>
+      `
     case 'loading':
       return html`<div class="kp-empty">불러오는 중…</div>`
     case 'absent':

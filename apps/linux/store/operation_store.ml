@@ -1,0 +1,68 @@
+open Masc_desktop_chat
+
+type t = { folder : Eio.Fs.dir_ty Eio.Path.t }
+
+let make folder = { folder }
+let extension = ".json"
+let record_perm = 0o600
+
+(* BLAKE2b-256 written as hex. *)
+let hash_hex_length = 64
+
+let file_name ~request_id = Digest.BLAKE256.to_hex (Digest.BLAKE256.string request_id) ^ extension
+
+let is_lower_hex byte = (byte >= '0' && byte <= '9') || (byte >= 'a' && byte <= 'f')
+
+let is_record_file_name name =
+  String.ends_with ~suffix:extension name
+  &&
+  let stem = String.sub name 0 (String.length name - String.length extension) in
+  String.length stem = hash_hex_length && String.for_all is_lower_hex stem
+
+let save t (record : Chat_operation.record) =
+  File_write.replace ~perm:record_perm t.folder
+    (file_name ~request_id:record.request_id)
+    (Stored_record_j.string_of_stored_record
+       { keeper = record.keeper; request_id = record.request_id; body = record.body; accepted = record.accepted })
+
+let remove t ~request_id =
+  match Eio.Path.unlink Eio.Path.(t.folder / file_name ~request_id) with
+  | () -> Ok ()
+  | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> Ok ()
+  | exception (Eio.Io _ as error) -> Error (Printexc.to_string error)
+
+type loaded = {
+  records : Chat_operation.record list;
+  unreadable : string list;
+}
+
+(* Exactly one JSON value of the record's shape, under the name its request
+   id makes. *)
+let read_record ~name contents : Chat_operation.record option =
+  match Yojson.Safe.from_string contents with
+  | exception Yojson.Json_error _ -> None
+  | _ -> (
+    match Stored_record_j.stored_record_of_string contents with
+    | exception Atdgen_runtime.Oj_run.Error _ -> None
+    | exception Yojson.Json_error _ -> None
+    | stored when file_name ~request_id:stored.request_id = name ->
+      Some { keeper = stored.keeper; request_id = stored.request_id; body = stored.body; accepted = stored.accepted }
+    | _ -> None)
+
+let load t =
+  match Eio.Path.read_dir t.folder with
+  | exception Eio.Io (Eio.Fs.E (Eio.Fs.Not_found _), _) -> Ok { records = []; unreadable = [] }
+  | exception (Eio.Io _ as error) -> Error (Printexc.to_string error)
+  | names ->
+    let load_one loaded name =
+      match Eio.Path.load Eio.Path.(t.folder / name) with
+      | exception (Eio.Io _ as error) -> Error (Printexc.to_string error)
+      | contents -> (
+        match read_record ~name contents with
+        | Some record -> Ok { loaded with records = loaded.records @ [ record ] }
+        | None -> Ok { loaded with unreadable = loaded.unreadable @ [ name ] })
+    in
+    List.fold_left
+      (fun acc name -> Result.bind acc (fun loaded -> load_one loaded name))
+      (Ok { records = []; unreadable = [] })
+      (List.filter is_record_file_name names)

@@ -462,7 +462,7 @@ describe('streamKeeperMessage', () => {
     })
   })
 
-  it('surfaces 401 errors directly without dev-token refresh retries', async () => {
+  it('surfaces 401 errors directly without retries', async () => {
     const fetchMock = vi.fn((url: string) => {
       if (url === '/api/v1/keepers/chat/stream') {
         return Promise.resolve(new Response(

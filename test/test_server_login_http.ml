@@ -2678,10 +2678,23 @@ let dashboard_bridge_rbac_and_sse_matrix () =
         "anonymous GET /api/v1/dashboard/shell is 401"
         401
         (send (fresh_browser ()) router ~meth:"GET" ~path:"/api/v1/dashboard/shell").status;
+      let booting = send a_member router ~meth:"GET" ~path:"/api/v1/dashboard/shell" in
       Alcotest.(check int)
         "Worker GET /api/v1/dashboard/shell passes auth (503 engine_starting)"
         503
-        (send a_member router ~meth:"GET" ~path:"/api/v1/dashboard/shell").status;
+        booting.status;
+      Alcotest.(check (option string))
+        "the 503 carries the typed server_booting code"
+        (Some "server_booting")
+        (match member "code" booting with
+         | Some (`String code) -> Some code
+         | _ -> None);
+      Alcotest.(check bool)
+        "the 503 names the boot step"
+        true
+        (match member "step" booting with
+         | Some (`String (_ : string)) -> true
+         | _ -> false);
       Alcotest.(check int)
         "Admin GET /api/v1/dashboard/shell passes auth (503 engine_starting)"
         503

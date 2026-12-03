@@ -498,8 +498,8 @@ supports-image-input = true
       }
   in
   let postcard_claim = "I wrapped the brass lantern in cobalt-blue paper." in
-  let postcard ?(candidates = [endpoint_target]) generate_endpoint =
-    Keeper_generate_image.render_postcard ~base_path:base_dir ~keeper:meta.name
+  let postcard ?(authority = Keeper_generate_image.Operator) ?(candidates = [endpoint_target]) generate_endpoint =
+    Keeper_generate_image.render_postcard ~authority ~base_path:base_dir ~keeper:meta.name
       ~claim:postcard_claim ~candidates ~generate_endpoint
       ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env) ()
   in
@@ -534,6 +534,12 @@ supports-image-input = true
     (postcard ~candidates:[endpoint_target; endpoint_target] unavailable =
      Error Keeper_generate_image.Generator_unavailable);
   check int "only one candidate received the claim" 1 !postcard_calls;
+  let forged_authority =
+    Keeper_generate_image.Personal (Runtime_account_access.Operator_call, rt_openai)
+  in
+  check bool "personal action cannot borrow the operator provider" true
+    (postcard ~authority:forged_authority unavailable = Error Keeper_generate_image.Generator_unavailable);
+  check int "refused authority never invokes provider" 1 !postcard_calls;
   let exec =
     Keeper_generate_image.handle_with_outcome
       ~base_path:base_dir
@@ -618,7 +624,7 @@ supports-image-input = true
          unreadable_tool_uses = []; stop_reason = Agent_core.Types.EndTurn;
          content = [ reply ]; usage = None; telemetry = None }
   in
-  (match Keeper_generate_image.render_postcard
+  (match Keeper_generate_image.render_postcard ~authority:Operator
            ~candidates:[in_turn_target] ~complete_in_turn:postcard_in_turn
            ~base_path:base_dir ~keeper:meta.name ~claim:postcard_claim
            ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env) () with

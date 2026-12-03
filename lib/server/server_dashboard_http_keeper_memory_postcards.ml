@@ -82,7 +82,7 @@ let handle_get state reqd target =
         Http.Response.bytes ~status:`OK ~headers ~content_type:mime_type bytes reqd)
 
 type renderer =
-  base_path:string -> keeper:string -> claim:string -> unit ->
+  authority:Keeper_generate_image.postcard_authority -> base_path:string -> keeper:string -> claim:string -> unit ->
   (string * string, Renderer.postcard_error) result
 
 (* Reserve only simultaneous requests for the same edition in this process.
@@ -100,21 +100,76 @@ let with_generation key reqd run =
   else Fun.protect run ~finally:(fun () ->
     Mutex.protect generating_lock (fun () -> Hashtbl.remove generating key))
 
-let generate ~render ~reauthorize ~base_path ~keepers_dir reqd target store version_id (fact : Types.fact) =
+type provider_failure =
+  | Not_permitted
+  | Personal_generator_unavailable
+  | Provider_account_busy
+  | Render_failed of Renderer.postcard_error
+
+let ( let* ) = Result.bind
+
+(* Resolve the credential only for a fresh draw, using the latest admission
+   for the original request. Keep the person's account call locked while its
+   credential is loaded and used, as for a direct turn of this Keeper. *)
+let render_for_owner ~render ~base_path ~keeper ~claim (caller : Auth_gate.authenticated) state =
+  let render authority =
+    render ~authority ~base_path ~keeper ~claim () |> Result.map_error (fun e -> Render_failed e)
+  in
+  match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper, caller.principal with
+  | Some Authz_keeper_state.Operator, _ when Server_auth_context.is_admin_session caller ->
+    render Renderer.Operator
+  | Some (Authz_keeper_state.Person (owner, keeper_id)), Authz_types.Principal.Human user_id
+    when Authz_types.User_id.equal user_id owner ->
+    let* person =
+      match Runtime_account_access.current_multi_account_zone (),
+            Authz_principal_state.find_membership state.principals user_id with
+      | Some (zone, _), Some membership ->
+        Ok Server_setup_account_login.{ zone; user_id; namespace = membership.account_home_namespace }
+      | _ -> Error Not_permitted
+    in
+    let* runtime_id, account =
+      Server_preview_keeper_turn.assigned person keeper_id
+      |> Result.map_error (fun _ -> Personal_generator_unavailable)
+    in
+    let id = Authz_types.Runtime_id.to_string runtime_id in
+    let request = Runtime_account_access.Keeper_turn
+      { owner; keeper_id; channel = Authz_types.Channel.Direct
+      ; stored_scope = Authz_types.Authorization_scope.all; pat = caller.pat_binding; runtime_id = id } in
+    let* () = Runtime_account_access.admit request |> Result.map_error (fun _ -> Not_permitted) in
+    Runtime_account_call.one_call_of account ~busy:Provider_account_busy (fun in_call ->
+      let* prepared =
+        Server_setup_account_login.person_runtime in_call person ~base_path
+          ~binding:(Runtime_account_runtime.Runtime id)
+        |> Result.map_error (fun _ -> Personal_generator_unavailable)
+      in
+      match render (Renderer.Personal (request, prepared.runtime)) with
+      | Error (Render_failed Renderer.Generator_unavailable) -> Error Personal_generator_unavailable
+      | result -> result)
+  | _ -> Error Not_permitted
+
+let generate ~render ~reauthorize ~base_path ~keepers_dir reqd target store version_id =
+  let draw caller authz (fact : Types.fact) =
+    match render_for_owner ~render ~base_path ~keeper:target.keeper ~claim:fact.claim caller authz with
+    | Error Not_permitted -> error reqd `Forbidden "generation_not_permitted"
+    | Error Personal_generator_unavailable -> error reqd `Service_unavailable "personal_generator_unavailable"
+    | Error Provider_account_busy -> error reqd `Conflict "provider_account_busy"
+    | Error (Render_failed Renderer.Generator_unavailable) -> error reqd `Service_unavailable "generator_unavailable"
+    | Error (Render_failed Renderer.Equipment_unavailable) -> error reqd `Service_unavailable "equipment_unavailable"
+    | Error (Render_failed Renderer.Generation_failed) -> error reqd `Bad_gateway "generation_failed"
+    | Error (Render_failed Renderer.Invalid_image) -> error reqd `Bad_gateway "invalid_generated_image"
+    | Ok (mime_type, bytes) ->
+      reauthorize (fun _caller _state ->
+        with_current ~keepers_dir reqd target (fun _ ->
+          inventory reqd (Store.add store ~version_id ~mime_type ~bytes)))
+  in
   with_generation (base_path, target.keeper, target.memory_id, version_id) reqd (fun () ->
     match Store.list store with
     | Error reason -> store_error reqd reason
-    | Ok gallery when List.mem version_id gallery.versions -> inventory reqd (Ok gallery)
-    | Ok _ ->
-      match render ~base_path ~keeper:target.keeper ~claim:fact.claim () with
-      | Error Renderer.Generator_unavailable -> error reqd `Service_unavailable "generator_unavailable"
-      | Error Renderer.Equipment_unavailable -> error reqd `Service_unavailable "equipment_unavailable"
-      | Error Renderer.Generation_failed -> error reqd `Bad_gateway "generation_failed"
-      | Error Renderer.Invalid_image -> error reqd `Bad_gateway "invalid_generated_image"
-      | Ok (mime_type, bytes) ->
-        reauthorize (fun () ->
-          with_current ~keepers_dir reqd target (fun _ ->
-            inventory reqd (Store.add store ~version_id ~mime_type ~bytes))))
+    | Ok gallery ->
+      with_current ~keepers_dir reqd target (fun fact ->
+        reauthorize (fun caller authz ->
+          if List.mem version_id gallery.versions then inventory reqd (Ok gallery)
+          else draw caller authz fact)))
 
 let handle_post ?render ~reauthorize state reqd target body =
   let config = Mcp_server.workspace_config state in
@@ -125,16 +180,18 @@ let handle_post ?render ~reauthorize state reqd target body =
     | Error Workspace.Invalid_workspace_precondition -> error reqd `Bad_request "invalid_workspace_precondition"
     | Error Workspace.Workspace_precondition_failed -> error reqd `Conflict "workspace_precondition_failed"
     | Ok (`Assoc [ "version_id", `String version_id ]) when Store.is_version_id version_id ->
-      with_store config reqd target (fun store keepers_dir fact ->
+      (* Header admission can precede delivery of the complete request body. *)
+      reauthorize (fun _caller _state ->
+       with_store config reqd target (fun store keepers_dir _ ->
         match target.view with
         | Selected -> inventory reqd (Store.select store ~version_id)
         | Image _ -> error reqd `Method_not_allowed "method_not_allowed"
         | Gallery ->
-          let configured_renderer ~base_path ~keeper ~claim () =
+          let configured_renderer ~authority ~base_path ~keeper ~claim () =
             Renderer.render_postcard ?net:state.Mcp_server.net ?clock:state.clock
-              ~base_path ~keeper ~claim ()
+              ~authority ~base_path ~keeper ~claim ()
           in
           let render = Option.value render ~default:configured_renderer in
           generate ~render ~reauthorize ~base_path:config.base_path ~keepers_dir
-            reqd target store version_id fact)
+            reqd target store version_id))
     | Ok _ -> error reqd `Bad_request "invalid_version_id"

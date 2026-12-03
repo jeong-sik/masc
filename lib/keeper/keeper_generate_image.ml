@@ -422,10 +422,10 @@ let classify_official_failure (failure : Fusion_official_client.failure)
   | Fusion_official_client.Acp_failure _ ->
     Terminal_no_failover Tool_result.Runtime_failure
 
-let unseal_agent_core (runtime : Runtime_instance.t) =
+let unseal_agent_core ~account (runtime : Runtime_instance.t) =
   match runtime.Runtime_instance.execution with
   | Runtime_execution.Agent_core sealed ->
-    Runtime_account_access.authorize_api sealed
+    Runtime_account_access.authorize_api_for account sealed
     |> Result.map_error (fun r ->
       pre_dispatch_error (Runtime_account_access.refusal_to_string r))
   | Runtime_execution.Claude_code _
@@ -452,6 +452,7 @@ let run_single_target
     ~clock
     ?generate_endpoint
     ?complete_in_turn
+    ?(account = Runtime_account_access.Operator_call)
     ?(portrait : Fusion_official_client.image_input option)
     (req : request)
     (target : Runtime_agent.image_generator_target)
@@ -528,24 +529,24 @@ let run_single_target
   in
   match target with
   | Runtime_agent.Runtime_images_endpoint { runtime; dialect } ->
-    let* config = unseal_agent_core runtime in
+    let* config = unseal_agent_core ~account runtime in
     call_endpoint ~config ~dialect
   | Runtime_agent.Derived_sibling_images_endpoint
       { source_runtime; model_id; provider_id; request_path; dialect; _ } ->
-    let* base = unseal_agent_core source_runtime in
+    let* base = unseal_agent_core ~account source_runtime in
     let config =
       sibling_provider_config base ~model_id ~provider_id ~request_path ()
     in
     call_endpoint ~config ~dialect
   | Runtime_agent.Derived_sibling_in_turn
       { source_runtime; model_id; provider_id; contract; _ } ->
-    let* base = unseal_agent_core source_runtime in
+    let* base = unseal_agent_core ~account source_runtime in
     let config = sibling_provider_config base ~model_id ~provider_id () in
     call_in_turn ~config ~contract
   | Runtime_agent.Runtime_in_turn { runtime; contract } ->
     (match runtime.Runtime_instance.execution, contract with
      | _, Llm_provider.Capabilities.Endpoint_images_api dialect ->
-       let* config = unseal_agent_core runtime in
+       let* config = unseal_agent_core ~account runtime in
        call_endpoint ~config ~dialect
      | _, Llm_provider.Capabilities.No_image_output ->
        Error
@@ -558,7 +559,7 @@ let run_single_target
          | Llm_provider.Capabilities.In_turn_openai_chat_modalities
          | Llm_provider.Capabilities.In_turn_codex_item
          | Llm_provider.Capabilities.In_turn_acp_chunk ) ) ->
-       let* config = unseal_agent_core runtime in
+       let* config = unseal_agent_core ~account runtime in
        call_in_turn ~config ~contract
      | ( ( Runtime_execution.Codex_app_server _
          | Runtime_execution.Acp _
@@ -922,19 +923,21 @@ let postcard_bytes ~net ~clock (image : Llm_provider.Image_gen.generated_image) 
          | None -> Error Invalid_image)
       | Some _ | None -> Error Invalid_image)
 
-(* A personal observation can contain another person's words. HTTP image
-   requests have no machine tools. The ACP adapter runs in an empty workspace
-   with denied tools or the image-only host grant. General official clients
-   that read local files would cross the authorized observation's boundary. *)
+type postcard_authority =
+  | Operator
+  | Personal of Runtime_account_access.request * Runtime_instance.t
+
+(* Only the supplied data reaches HTTP image providers. Official clients can
+   read the host or start operator-scoped tools under their own authority. *)
 let private_postcard_target = function
   | Runtime_agent.Runtime_images_endpoint _
   | Runtime_agent.Derived_sibling_images_endpoint _
   | Runtime_agent.Derived_sibling_in_turn _ -> true
   | Runtime_agent.Runtime_in_turn { runtime; _ } ->
     match runtime.Runtime_instance.execution with
-    | Runtime_execution.Agent_core _ | Runtime_execution.Acp _ -> true
-    | Runtime_execution.Claude_code _ | Runtime_execution.Codex_app_server _
-    | Runtime_execution.Antigravity_cli _ -> false
+    | Runtime_execution.Agent_core _ -> true
+    | Runtime_execution.Acp _ | Runtime_execution.Claude_code _
+    | Runtime_execution.Codex_app_server _ | Runtime_execution.Antigravity_cli _ -> false
 
 let configured_postcard_targets () =
   let runtimes, media = Runtime.runtimes_and_media () in
@@ -944,22 +947,56 @@ let configured_postcard_targets () =
   | Some id ->
     List.filter (fun t -> String.equal id (Runtime_agent.image_generator_target_label t)) targets
 
+let postcard_target ~keeper ~candidates = function
+  | Operator ->
+    let targets = match candidates with
+      | Some targets -> targets
+      | None -> configured_postcard_targets ()
+    in
+    List.find_opt private_postcard_target targets |> Option.map (fun target ->
+      (* Authorize the binding whose credential will be unsealed. A derived
+         model label is a dispatch destination, not a registered account. *)
+      let runtime = match target with
+        | Runtime_agent.Runtime_images_endpoint {runtime; _}
+        | Runtime_agent.Runtime_in_turn {runtime; _} -> runtime
+        | Runtime_agent.Derived_sibling_images_endpoint {source_runtime; _}
+        | Runtime_agent.Derived_sibling_in_turn {source_runtime; _} -> source_runtime
+      in
+      let runtime_id = runtime.Runtime_instance.id in
+      Runtime_account_access.Operator_keeper_turn { keeper_name = keeper; runtime_id }, target)
+  | Personal ((Runtime_account_access.Keeper_turn binding as account), runtime)
+    when String.equal binding.runtime_id runtime.Runtime_instance.id ->
+    (match Runtime_account_access.person_keeper_of_engine_name keeper with
+     | Ok (owner, keeper_id)
+       when Authz_types.User_id.equal owner binding.owner &&
+            Authz_types.Keeper_id.equal keeper_id binding.keeper_id ->
+       (* Only direct image output on the assigned personal HTTP runtime.
+          An image sibling or host fallback would spend on another binding. *)
+       Runtime_agent.image_generator_candidates_of ~runtimes:[runtime]
+         ~media:Runtime_schema.empty_media_overrides ~requested_runtime_id:runtime.id ()
+       |> List.find_map (function
+           | (Runtime_agent.Runtime_images_endpoint _ | Runtime_agent.Runtime_in_turn _) as target
+             when private_postcard_target target -> Some (account, target)
+           | Runtime_agent.Runtime_images_endpoint _ | Runtime_agent.Runtime_in_turn _
+           | Runtime_agent.Derived_sibling_images_endpoint _
+           | Runtime_agent.Derived_sibling_in_turn _ -> None)
+     | Ok _ | Error _ -> None)
+  | Personal ((Runtime_account_access.Keeper_turn _ | Runtime_account_access.Own_account _
+              | Runtime_account_access.Operator_call | Runtime_account_access.Operator_keeper_turn _), _) ->
+    None
+
 (* The postcard caller owns private storage and does not receive provider
    error bodies, revised prompts, or public chat attachment references. *)
 let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
-    ~base_path ~keeper ~claim () =
+    ~base_path ~keeper ~authority ~claim () =
   let net = match net with Some _ -> net | None -> Eio_context.get_net_opt () in
   let clock = match clock with Some _ -> clock | None -> Eio_context.get_clock_opt () in
   match net, clock with
   | None, _ | _, None -> Error Generator_unavailable
   | Some net, Some clock ->
-    let targets = match candidates with
-      | Some targets -> targets
-      | None -> configured_postcard_targets ()
-    in
-    match List.find_opt private_postcard_target targets with
+    match postcard_target ~keeper ~candidates authority with
     | None -> Error Generator_unavailable
-    | Some target ->
+    | Some (account, target) ->
       let* equipment =
         Candle_equipment.read_persisted ~now:Time_compat.now ~base_path ~keeper
         |> Result.map_error (fun _ -> Equipment_unavailable)
@@ -983,7 +1020,7 @@ let render_postcard ?candidates ?generate_endpoint ?complete_in_turn ?net ?clock
       in
       (* An explicit generate action sends this memory to one provider. *)
       Eio.Switch.run @@ fun sw ->
-      match run_single_target ~base_dir:base_path ~sw ~net ~clock ?generate_endpoint
+      match run_single_target ~base_dir:base_path ~sw ~net ~clock ~account ?generate_endpoint
               ?complete_in_turn ?portrait:reference request target with
       | Error {kind = Pre_dispatch_failover; _} -> Error Generator_unavailable
       | Error {kind = Terminal_no_failover _; _} -> Error Generation_failed

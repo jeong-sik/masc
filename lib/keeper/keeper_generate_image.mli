@@ -70,6 +70,13 @@ type postcard_error =
   | Invalid_image
   | Equipment_unavailable
 
+type postcard_authority =
+  | Operator
+  | Personal of Runtime_account_access.request * Runtime_instance.t
+(** Personal rendering takes the admitted Keeper turn and its owner-assigned
+    runtime inside the account's call. Operator rendering resolves the host
+    image runtime and authorizes it for the registered Operator Keeper. *)
+
 val render_postcard
   :  ?candidates:Runtime_agent.image_generator_target list
   -> ?generate_endpoint:endpoint_generate_fn
@@ -78,6 +85,7 @@ val render_postcard
   -> ?clock:float Eio.Time.clock_ty Eio.Resource.t
   -> base_path:string
   -> keeper:string
+  -> authority:postcard_authority
   -> claim:string
   -> unit
   -> (string * string, postcard_error) result

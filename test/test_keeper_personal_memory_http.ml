@@ -130,7 +130,7 @@ let observation () =
 ;;
 
 (* One ordinary and one personal fact, written by the Keeper's Memory writer. *)
-let seed (config : Workspace.config) =
+let seed ?(name = keeper_name) (config : Workspace.config) =
   let writers =
     match Keeper_memory_writers.find ~base_path:config.base_path with
     | Some writers -> writers
@@ -138,7 +138,7 @@ let seed (config : Workspace.config) =
   in
   let remember claim basis =
     match
-      Librarian_writers.write writers keeper_name ~by:Librarian_effects.Keeper ~trace:"turn-1"
+      Librarian_writers.write writers name ~by:Librarian_effects.Keeper ~trace:"turn-1"
         (Remember { claim; category = Types.Preference; basis })
     with
     | Written (_ : Librarian_log.commit) -> ()
@@ -476,9 +476,12 @@ let test_memory_postcards () =
   let png_b = Base64.decode_exn
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" in
   let mutate = request ~router ~headers:(Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
-  let render ?(target = target) ?(claim = personal_claim) id bytes during =
+  let render ?(target = target) ?(claim = personal_claim) ?refuse_on id bytes during =
     let drawn = ref false in
-    let render ~base_path:base ~keeper ~claim:resolved_claim () =
+    let render ~authority ~base_path:base ~keeper ~claim:resolved_claim () =
+      (match authority with
+       | Keeper_generate_image.Operator -> ()
+       | Keeper_generate_image.Personal _ -> fail "operator Keeper rendered on a personal runtime");
       check string "workspace" base_path base;
       check string "keeper" keeper_name keeper;
       check string "selected memory" claim resolved_claim;
@@ -488,12 +491,28 @@ let test_memory_postcards () =
     in
     let result = exchange
         ~handler:(fun reqd ->
-          Cards.handle_post ~render ~reauthorize:(fun f -> f ()) state
-            (Http_reqd.of_httpun reqd) target (body id))
+          let reqd = Http_reqd.of_httpun reqd in
+          let checks = ref 0 in
+          let reauthorize f =
+            incr checks;
+            if refuse_on = Some !checks then
+              Http.Response.bytes ~status:`Forbidden ~content_type:"text/plain" "denied" reqd
+            else
+              let headers = Httpun.Headers.of_list (Masc_test_rbac_fixture.admin_headers ~unsafe:true fx) in
+              let original = Httpun.Request.create ~headers `POST path in
+              Server_auth_gate_wrappers.authorize_keeper_subpath ~scope:Server_auth_context.Private_mutate
+                ~keeper:keeper_name original reqd f
+          in
+          Cards.handle_post ~render ~reauthorize state reqd target (body id))
         ("POST " ^ path ^ " HTTP/1.1\r\nHost: 127.0.0.1:8935\r\nContent-Length: 0\r\n\r\n") in
-    check bool "renderer called" true !drawn;
+    check bool "renderer called only after admission" (refuse_on = None || refuse_on = Some 3) !drawn;
     result
   in
+  List.iter (fun refuse_on ->
+    check int "revoked request is refused" 403
+      (fst (render ~refuse_on third png_b Fun.id));
+    check int "revoked request has no saved image" 404
+      (fst (get ~router ~headers:admin (image third)))) [1; 2; 3];
   let selected raw =
     Yojson.Safe.Util.(json_body raw |> member "selected_version_id" |> to_string_option)
   in
@@ -534,6 +553,25 @@ let test_memory_postcards () =
   check int "admin cannot generate for person Keeper" 403 (fst (mutate ~body:(body first) "POST" person_path));
   check int "person owner's missing memory" 404
     (fst (get ~router ~headers:(Masc_test_rbac_fixture.worker_headers fx) person_path));
+  Eio.Switch.run (fun sw ->
+    let name = "person-postcard" in
+    let config = Mcp_server.workspace_config state in
+    Masc_test_deps.ensure_memory_writer ~sw ~config name;
+    seed ~name config;
+    let owner_post = request ~router ~headers:(Masc_test_rbac_fixture.worker_headers ~unsafe:true fx) in
+    let status, raw = owner_post ~body:(body first) "POST" person_path in
+    check int "no owned runtime, no draw" 503 status;
+    check string "no operator credential fallback" "personal_generator_unavailable"
+      Yojson.Safe.Util.(json_body raw |> member "error" |> to_string);
+    let module Store = Keeper_memory_postcard_store in
+    let store = require_ok (fun _ -> "invalid person memory") (Store.scope ~base_path ~keeper:name ~memory_id) in
+    let existing = require_ok (fun _ -> "cannot read gallery") (Store.list store) in
+    check (list string) "unconfigured owner produced no edition" [] existing.versions;
+    ignore (require_ok (fun _ -> "cannot seed a saved image")
+      (Store.add store ~version_id:first ~mime_type:"image/png" ~bytes:png_a));
+    check int "owner can replay existing edition without provider" 200 (fst (owner_post ~body:(body first) "POST" person_path));
+    check int "owner can select existing edition without provider" 200
+      (fst (owner_post ~body:(body first) "POST" (person_path ^ "/selected"))));
   let retract () =
     let reason = Option.get (Tui_wire.reason_of_input "removed while drawing") in
     let request : Tui_wire.retraction_request =

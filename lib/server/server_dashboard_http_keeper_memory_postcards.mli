@@ -9,11 +9,12 @@ val keeper : target -> string
 val handle_get : Mcp_server.server_state -> Http_reqd.t -> target -> unit
 
 type renderer =
-  base_path:string -> keeper:string -> claim:string -> unit ->
+  authority:Keeper_generate_image.postcard_authority -> base_path:string -> keeper:string -> claim:string -> unit ->
   (string * string, Keeper_generate_image.postcard_error) result
 
 val handle_post :
-  ?render:renderer -> reauthorize:((unit -> unit) -> unit) ->
+  ?render:renderer -> reauthorize:((Auth_gate.authenticated -> Authz_state.t -> unit) -> unit) ->
   Mcp_server.server_state -> Http_reqd.t -> target -> string -> unit
 (** Generation, including retries, names a client-generated version UUID.
-    Reauthorize the original request after rendering and before storing bytes. *)
+    Reauthorize after the request body arrives, on admission to rendering and
+    before storing a completed edition. *)

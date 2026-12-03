@@ -1549,8 +1549,10 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
             if next_model != prev_model then
               scheduler :=
                 (match msg with
-                 | Msg.Http_reply { reply = Msg.Reply_keeper_row { result = Ok _; _ }; _ }
-                   when Nav.equal_workspace next_model.nav.workspace Nav.Keepers ->
+                 | Msg.Http_reply { reply = Msg.Reply_keeper_row { keeper; started_at; result = Ok _; _ }; _ }
+                   when Nav.equal_workspace next_model.nav.workspace Nav.Keepers
+                        && Fleet_store.installed_keeper_row ~keeper ~started_at
+                             ~before:prev_model.fleet next_model.fleet ->
                      Frame_scheduler.mark_observation !scheduler
                  | _ -> Frame_scheduler.mark_dirty ~pace:(msg_pace msg) !scheduler)
                 [@warning "-4"];

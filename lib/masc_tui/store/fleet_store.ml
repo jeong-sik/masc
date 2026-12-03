@@ -1364,6 +1364,13 @@ let current_keeper_row_read ~keeper ~started_at t =
   current_roster_read ~started_at t &&
   started_after ~started_at (Option.map fst (String_map.find_opt keeper t.roster_read_order.named))
 
+let installed_keeper_row ~keeper ~started_at ~before after =
+  let named t = String_map.find_opt keeper t.roster_read_order.named in
+  match named after with
+  | Some (at, _) as installed ->
+      Clock.Mono.equal at started_at && not (Option.equal ( == ) (named before) installed)
+  | None -> false
+
 (* A known member can move between the readable and unreadable lists. *)
 let replace_roster_member name_of keeper replacement rows =
   let matches row = String.equal (name_of row) keeper in

@@ -410,6 +410,24 @@ let test_named_row_updates_extras_and_supply () =
      | Some (Wire_fleet.Candle_ready s) -> Some s.circulating_milli
      | None | Some (Candle_off | Candle_disabled _) -> None)
 
+let test_named_row_deadline_admission () =
+  let at ms = Clock.Mono.after_ms t0 ms in
+  let full = roster_body ~total:1 [keeper_record "alpha" "old"] |> fields [ready 10] in
+  let start, _ = receive (on_workspace Nav.Keepers) (roster_response (at 2) full) in
+  let named = roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "new"] |> fields [ready 10] in
+  let installed ms (before : Model.t) (after : Model.t) =
+    Fleet_store.installed_keeper_row ~keeper:"alpha" ~started_at:(at ms) ~before:before.fleet after.fleet
+  in
+  let stale, _ = Update.step ~now:(at 3) start
+      (Msg.Http_reply { epoch = start.epoch; reply = row_response (at 1) named }) in
+  Alcotest.(check bool) "the outer clock can advance without publishing a row" true (stale != start);
+  Alcotest.(check bool) "stale reply does not start the faster frame" false (installed 1 start stale);
+  let accepted, _ = receive stale (row_response (at 4) named) in
+  Alcotest.(check bool) "the accepted named reply starts the faster frame" true (installed 4 stale accepted);
+  let changed_projection = roster_body ~name:"alpha" ~total:1 [keeper_record "alpha" "new"] in
+  let pending, _ = receive accepted (row_response (at 5) changed_projection) in
+  Alcotest.(check bool) "requiring a full roster does not publish a named row" false (installed 5 accepted pending)
+
 let test_gate_candle_projection_changes () =
   let t n = Clock.Mono.after_ms t0 n in
   let rich who = keeper_record who "admin" |> fields ["candle_balance_milli", `Int 9] in
@@ -658,6 +676,7 @@ let () =
           Alcotest.test_case "turns start before the first Observer or roster reply" `Quick
             test_turns_arrive_before_the_first_observer;
           Alcotest.test_case "row extras and workspace Candle follow request order" `Quick test_named_row_updates_extras_and_supply;
+          Alcotest.test_case "named row deadline admission" `Quick test_named_row_deadline_admission;
           Alcotest.test_case "older administrator answers cannot restore balances" `Quick test_gate_candle_projection_changes;
           Alcotest.test_case "legacy full answers only retain supplied balances" `Quick test_unscoped_gate_uses_only_the_balances_it_supplies;
           Alcotest.test_case "missing rows recover the fleet count" `Quick test_missing_members_wait_for_full;

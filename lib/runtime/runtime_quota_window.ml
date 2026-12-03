@@ -14,6 +14,7 @@ type scope =
   | Credential_env of string
   | Credential_file of string
   | Official_client_home of string * string
+  | Person_api_key of Authz_types.Provider_account_id.t
 
 (* Two facts, not one duration. [Until] is the provider's own reset time.
    [Observed] is a spent quota that stated no reset. It rests the scope for
@@ -209,6 +210,7 @@ let scope_to_string = function
   | Credential_env name -> "env:" ^ name
   | Credential_file path -> "file:" ^ path
   | Official_client_home (client, home) -> "official:" ^ client ^ ":home:" ^ home
+  | Person_api_key account -> "person-api:" ^ Authz_types.Provider_account_id.to_string account
 
 (* Preserve the IDs already persisted by provider Usage history. These name
    credential locations, not the provider accounts whose secrets occupy them. *)
@@ -221,18 +223,14 @@ let scope_equal left right =
   | Credential_file a, Credential_file b -> String.equal a b
   | Official_client_home (a_client, a_home), Official_client_home (b_client, b_home) ->
     String.equal a_client b_client && String.equal a_home b_home
+  | Person_api_key a, Person_api_key b -> Authz_types.Provider_account_id.equal a b
   | (Provider_row _ | Credential_env _ | Credential_file _
-    | Official_client_home _), _ -> false
+    | Official_client_home _ | Person_api_key _), _ -> false
 ;;
 
 let official_client_home = function
   | Official_client_home (_client, home) -> Some home
-  | Provider_row _ | Credential_env _ | Credential_file _ -> None
-;;
-
-let credential_path = function
-  | Credential_file path | Official_client_home (_, path) -> Some path
-  | Provider_row _ | Credential_env _ -> None
+  | Provider_row _ | Credential_env _ | Credential_file _ | Person_api_key _ -> None
 ;;
 
 type source =
@@ -241,12 +239,19 @@ type source =
   | Source_file of string
   | Source_official_client_home of { client : string; home : string }
 
-let source = function
-  | Provider_row row -> Source_provider_row row
-  | Credential_env name -> Source_env name
-  | Credential_file path -> Source_file path
-  | Official_client_home (client, home) -> Source_official_client_home { client; home }
+type owner =
+  | Credential_at of source
+  | Person_api_key_of of Authz_types.Provider_account_id.t
+
+let owner = function
+  | Provider_row row -> Credential_at (Source_provider_row row)
+  | Credential_env name -> Credential_at (Source_env name)
+  | Credential_file path -> Credential_at (Source_file path)
+  | Official_client_home (client, home) -> Credential_at (Source_official_client_home { client; home })
+  | Person_api_key account -> Person_api_key_of account
 ;;
+
+let scope_of_person_api_key account = Person_api_key account
 
 let official_client_scope ~client ~env_name ~default_subdir account_home =
   let selected =

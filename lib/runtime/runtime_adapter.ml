@@ -1141,7 +1141,7 @@ let validate_provider_routing_filter (provider : Runtime_schema.provider)
             provider.id model_id provider.protocol))
 ;;
 
-let provider_config_from_declared_provider ?(person_api = false) ?binding_max_context ?keep_alive ?num_ctx ?repeat_penalty
+let provider_config_from_declared_provider ?person_account ?binding_max_context ?keep_alive ?num_ctx ?repeat_penalty
     ?max_tokens
     ?repeat_last_n ?return_progress
     ?max_concurrent_requests
@@ -1276,12 +1276,14 @@ let provider_config_from_declared_provider ?(person_api = false) ?binding_max_co
            spec
        in
        let* api_key, admission =
-         if person_api
-         then
+         match person_account with
+         | Some provider_account_id ->
            Ok
              ( Llm_provider.Secret.empty
-             , Runtime_credential_selection.person_key_admission ~provider_id:provider.id )
-         else
+             , Runtime_credential_selection.person_key_admission
+                 ~provider_id:provider.id
+                 ~provider_account_id )
+         | None ->
            materialize_credentials_from_declaration
              ~provider_id:provider.id
              ~declaration
@@ -1291,13 +1293,11 @@ let provider_config_from_declared_provider ?(person_api = false) ?binding_max_co
        in
        let default_headers = Provider_binding.default_headers_for_kind kind in
        let custom_headers =
-         if person_api
-         then []
-         else
-           match provider.headers with
-           | None -> []
-           | Some headers ->
-             List.filter (fun (key, _) -> not (is_auth_header_key key)) headers
+         match person_account, provider.headers with
+         | Some (_ : Authz_types.Provider_account_id.t), (None | Some _) -> []
+         | None, None -> []
+         | None, Some headers ->
+           List.filter (fun (key, _) -> not (is_auth_header_key key)) headers
        in
        (* TOML-declared custom headers override generated non-auth headers by
           key. Auth is carried only by [api_key] and is merged by AGENT_CORE at HTTP
@@ -1431,7 +1431,7 @@ let apply_binding_effort (binding : Runtime_schema.binding) (spec : Runtime_sche
 ;;
 
 (* Materialize the exact HTTP binding and its credential authority together. *)
-let materialize_provider_binding_with ~person_api ~construction (cfg : Runtime_schema.config) (binding : Runtime_schema.binding)
+let materialize_provider_binding_with ~person_account ~construction (cfg : Runtime_schema.config) (binding : Runtime_schema.binding)
     : (provider_materialization, string) result =
   match Runtime_schema.model_of_id cfg binding.model_id with
   | None -> Error (Printf.sprintf "model not found: %s" binding.model_id)
@@ -1447,7 +1447,7 @@ let materialize_provider_binding_with ~person_api ~construction (cfg : Runtime_s
           verbatim instead of collapsing to a generic "resolution failed" that
           hid which provider/protocol was unmapped. *)
        provider_config_from_declared_provider
-         ~person_api
+         ?person_account
          ~declarations
          ?binding_max_context:binding.max_context
          ?keep_alive:binding.keep_alive
@@ -1466,7 +1466,7 @@ let materialize_provider_binding_with ~person_api ~construction (cfg : Runtime_s
 ;;
 
 let materialize_provider_binding ~construction cfg binding =
-  materialize_provider_binding_with ~person_api:false ~construction cfg binding
+  materialize_provider_binding_with ~person_account:None ~construction cfg binding
 ;;
 
 (* The official-client executions spawn the path
@@ -1992,7 +1992,11 @@ let materialize_person_execution
                   ; credential_admission = Some selected.credential_admission
                   ; has_catalog_model_row = selected.has_catalog_model_row
                   })
-               (materialize_provider_binding_with ~person_api:true ~construction clean_cfg binding)
+               (materialize_provider_binding_with
+                  ~person_account:(Some provider_account_id)
+                  ~construction
+                  clean_cfg
+                  binding)
            | ( ( Runtime_schema.Antigravity_cli_runtime
                | Runtime_schema.Acp_runtime
                | Runtime_schema.Vertex_gemini_api )

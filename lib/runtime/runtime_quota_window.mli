@@ -176,10 +176,6 @@ val scope_equal : scope -> scope -> bool
 val official_client_home : scope -> string option
 (** The home path of an official-client quota scope, if [scope] names one. *)
 
-val credential_path : scope -> string option
-(** The file or client home whose location owns this quota. Used to exclude
-    personal storage from operator usage. Row and environment scopes have no path. *)
-
 (** Where a scope's credential lives, for the admin account read. It names a
     reference (a row id, an environment variable, a file, a client home),
     never the secret it holds. *)
@@ -189,7 +185,20 @@ type source =
   | Source_file of string  (** the key file path *)
   | Source_official_client_home of { client : string; home : string }
 
-val source : scope -> source
+(** Who a scope's quota belongs to. A person's API key lives in that person's
+    account store, not at a place the runtime config names, so it is its own
+    case. A file or a client home under the person account root also belongs
+    to a person; only {!Runtime_account_access.is_person_home} can tell. *)
+type owner =
+  | Credential_at of source
+  | Person_api_key_of of Authz_types.Provider_account_id.t
+
+val owner : scope -> owner
+
+val scope_of_person_api_key : Authz_types.Provider_account_id.t -> scope
+(** Quota charged to one person's API key on a template provider. Two people
+    on the same template, or an operator row with the template's id, never
+    share this scope (RFC operator-quota-under-accounts §4.1). *)
 
 val scope_of_key_file : string -> scope
 (** Quota charged to the key at this file location. *)

@@ -1,8 +1,10 @@
 type distribution = Debian | Ubuntu | Other
+type searxng_binding = { host_ip : Ipaddr.t option; host_port : int option }
+type searxng_bindings = (searxng_binding list, unit) result
 type searxng_container =
   | Searxng_absent
-  | Searxng_stopped
-  | Searxng_running
+  | Searxng_stopped of { container_id : string; bindings : searxng_bindings }
+  | Searxng_running of searxng_bindings
   | Searxng_paused
   | Searxng_restarting
   | Searxng_unusable of string
@@ -15,7 +17,7 @@ type action_effect = Open_official_installer of { url : string; argv : string li
   | Install_official_cli of Runtime_official_cli_install.client
   | Build_without_rosetta of { user_config : string }
   | Run_searxng of { config_dir : string; address : searxng_address }
-  | Start_existing_searxng
+  | Start_existing_searxng of { container_id : string }
 type apple_builder = Builder_unchecked | Needs_missing_rosetta of { user_config : string option }
                    | Needs_default_kernel
 type action = { id : string; label : string; detail : string;
@@ -121,6 +123,57 @@ let searxng_address_of_url url =
      | Ok (_ : Ipaddr.V4.t) | Error (`Msg (_ : string)) -> None)
   | (Some _ | None), (Some _ | None), (Some _ | None), (_ : string) -> None
 
+let searxng_binding_matches ~allow_wildcard address binding =
+  match Option.bind binding.host_ip Ipaddr.to_v4, binding.host_port with
+  | Some host, Some port ->
+    port = address.port
+    && (Ipaddr.V4.compare host address.host = 0
+        || (allow_wildcard && Ipaddr.V4.compare host Ipaddr.V4.any = 0))
+  | Some _, None | None, (Some _ | None) -> false
+
+(* Starting authorizes a publication only on the configured address. A
+   running wildcard can already serve the address without a Docker action. *)
+let searxng_can_start address = function
+  | Ok (_ :: _ as bindings) ->
+    List.for_all (searxng_binding_matches ~allow_wildcard:false address) bindings
+  | Ok [] | Error () -> false
+
+let searxng_binding_conflict address = function
+  | Searxng_stopped { bindings; _ } when not (searxng_can_start address bindings) ->
+    Some bindings
+  | Searxng_running (Ok bindings)
+    when not (List.exists (searxng_binding_matches ~allow_wildcard:true address) bindings) ->
+    Some (Ok bindings)
+  | Searxng_running (Error ()) -> Some (Error ())
+  | Searxng_absent | Searxng_stopped _ | Searxng_running (Ok _)
+  | Searxng_paused | Searxng_restarting | Searxng_unusable _ -> None
+
+let searxng_binding_text binding =
+  let host = match binding.host_ip with
+    | Some (Ipaddr.V4 host) -> Ipaddr.V4.to_string host
+    | Some (Ipaddr.V6 host) -> "[" ^ Ipaddr.V6.to_string host ^ "]"
+    | None -> "Docker's default host" in
+  let port = match binding.host_port with
+    | Some port -> string_of_int port
+    | None -> "(no fixed host port)" in
+  host ^ ":" ^ port
+
+let searxng_binding_issue ~url container =
+  let render url address =
+    searxng_binding_conflict address container
+    |> Option.map (fun bindings ->
+      let existing = match bindings with
+        | Ok [] -> "has no host mapping"
+        | Ok bindings ->
+          "has a host mapping of "
+          ^ String.concat ", " (List.map searxng_binding_text bindings)
+        | Error () -> "has an unreadable host mapping" in
+      Printf.sprintf
+        "Docker container %s %s for %d/tcp. The workspace configures %s. Check docker inspect %s and use the matching address or set up a container with the intended binding."
+        searxng_container_name existing searxng_container_port url searxng_container_name)
+  in
+  Option.bind url (fun url -> Option.bind (searxng_address_of_url url) (render url))
+
 let searxng_pull = ["docker"; "pull"; searxng_image]
 (* [--cap-drop ALL --security-opt no-new-privileges]: the entrypoint chowns
    its mounts (failures on this read-only one are ignored noise) and execs
@@ -135,15 +188,8 @@ let searxng_run ~config_dir ~address =
    "--publish"; Printf.sprintf "%s:%d:%d" (Ipaddr.V4.to_string address.host)
                   address.port searxng_container_port;
    "--volume"; config_dir ^ ":/etc/searxng:ro"; searxng_image]
-let searxng_start = ["docker"; "start"; searxng_container_name]
-
-(* A stopped container keeps the publish address, mount and image it was
-   created with, so it is started and nothing about it is decided here. A
-   paused one is refused by [docker start], a restarting one is already
-   running as far as Docker says, and an unusable one cannot be started: they
-   have no effect, so none can be named. *)
 let searxng_run_steps ~config_dir ~address = [searxng_pull; searxng_run ~config_dir ~address]
-let searxng_start_steps = [searxng_start]
+let searxng_start_steps ~container_id = [["docker"; "start"; container_id]]
 
 let open_action ~host ~id ~label ~detail ~source_url url =
   let argv = match host with
@@ -324,15 +370,12 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
      start. *)
   | Searxng {config_dir; url}, (Macos _ | Linux _) ->
     (match Option.bind url searxng_address_of_url, searxng_container with
-     | None, (Searxng_absent | Searxng_stopped | Searxng_running | Searxng_paused
-             | Searxng_restarting | Searxng_unusable _) -> []
-     | Some (_ : searxng_address),
-       (Searxng_running | Searxng_paused | Searxng_restarting | Searxng_unusable _) -> []
-     | Some (_ : searxng_address), Searxng_stopped ->
+     | Some address, Searxng_stopped {container_id; bindings}
+       when searxng_can_start address bindings ->
        [{id = "searxng_docker_start_existing"; label = "Start the SearXNG container";
          detail = Printf.sprintf "Starts the existing %s container as Docker created it: the address it is published on, the directory it mounts and the image it runs are the ones it already has, and nothing is written. Docker must be running." searxng_container_name;
          source_url = searxng_docker_source; requires_admin = false;
-         action_effect = Start_existing_searxng;
+         action_effect = Start_existing_searxng {container_id};
          writes = None}]
      | Some address, Searxng_absent ->
        [{id = "searxng_docker_run"; label = "Run SearXNG in a Docker container";
@@ -341,7 +384,11 @@ let rec catalog ?model_dir ?(apple_builder=Builder_unchecked)
                     (Ipaddr.V4.to_string address.host) address.port;
          source_url = searxng_docker_source; requires_admin = false;
          action_effect = Run_searxng {config_dir; address};
-         writes = Some (searxng_settings_path config_dir)}])
+         writes = Some (searxng_settings_path config_dir)}]
+     | None, (Searxng_absent | Searxng_stopped _ | Searxng_running _ | Searxng_paused
+             | Searxng_restarting | Searxng_unusable _) -> []
+     | Some _, (Searxng_stopped _ | Searxng_running _ | Searxng_paused
+               | Searxng_restarting | Searxng_unusable _) -> [])
   | Pdf_tools, Macos _ ->
     [commands ~id:"poppler_install" ~label:"Install PDF inspection tools with Homebrew"
        ~detail:"Install Poppler through the existing Homebrew package manager. Homebrew must already be installed; MASC does not install Homebrew or developer tools. Both PDF commands are checked after installation."
@@ -428,9 +475,9 @@ let effect_json = function
       "settings_file",`String (searxng_settings_path config_dir);
       "argv_steps",`List (List.map (fun argv -> `List (List.map (fun s -> `String s) argv))
                             (searxng_run_steps ~config_dir ~address))]
-  | Start_existing_searxng -> `Assoc ["kind",`String "start_existing_searxng";
+  | Start_existing_searxng {container_id} -> `Assoc ["kind",`String "start_existing_searxng";
       "argv_steps",`List (List.map (fun argv -> `List (List.map (fun s -> `String s) argv))
-                            searxng_start_steps)]
+                            (searxng_start_steps ~container_id))]
 let to_json actions = `Assoc ["schema",`String "masc.prerequisite_actions.v1";
   "actions",`List (List.map (fun action -> `Assoc [
     "id",`String action.id; "label",`String action.label; "detail",`String action.detail;
@@ -590,10 +637,10 @@ let execute ~run action =
     (match write_searxng_settings config_dir with
      | Error reason -> Failed {step=1; reason}
      | Ok () -> commands Commands_completed_recheck_required 2 (searxng_run_steps ~config_dir ~address))
-  | Start_existing_searxng ->
+  | Start_existing_searxng {container_id} ->
     (* No settings are written for a mount the container may not have, so its
        one step is numbered from 1. *)
-    commands Commands_completed_recheck_required 1 searxng_start_steps
+    commands Commands_completed_recheck_required 1 (searxng_start_steps ~container_id)
 let outcome_to_json outcome =
   let status, fields = match outcome with
     | External_step_pending -> "external_step_pending", []

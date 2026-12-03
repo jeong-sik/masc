@@ -171,6 +171,7 @@ let seed_process_settings ~base_path =
 type operation =
   | Edit of Web_search_setup.change list
   | Initialize_searxng of string
+  | Check_searxng
 
 type initialization_write = Stored | Revision_changed
 
@@ -181,6 +182,14 @@ let observed_searxng_address (observation : Web_search_setup.observation) =
     (match observation.settings.searxng_url with
      | None -> Ok None
      | Some raw -> Web_search_provider.parse_address raw)
+
+let check_searxng_connection ~refuse observation =
+  match Result.bind observation observed_searxng_address with
+  | Error message -> refuse message
+  | Ok url ->
+    Masc.Searxng_runtime_dependency.check_connection ~url ()
+    |> Yojson.Safe.to_string |> print_endline;
+    0
 
 (* Recheck the condition after a confirmed revision conflict. Each writer
    saves only against the source used to decide that the address was unset. *)
@@ -217,11 +226,14 @@ let initialize_searxng ~refuse ~observe ~store raw =
             ]));
     0
 
+let observe_locally ~runtime_config_path =
+  Web_search_setup.observe ~runtime_config_path
+  |> Result.map_error Web_search_setup.error_message
+
 let initialize_searxng_locally ~refuse ~runtime_config_path url =
   let observe () =
-    Web_search_setup.observe ~runtime_config_path
+    observe_locally ~runtime_config_path
     |> Result.map (fun observation -> observation.Web_search_setup.revision, observation)
-    |> Result.map_error Web_search_setup.error_message
   in
   let store expected_revision change =
     match Web_search_setup.apply ~runtime_config_path ~expected_revision [ change ] with
@@ -239,15 +251,17 @@ let initialize_searxng_locally ~refuse ~runtime_config_path url =
   in
   initialize_searxng ~refuse ~observe ~store url
 
+let observe_through_server ~clock server =
+  let module Remote = Masc_cli_runtime_config_remote in
+  let open Result.Syntax in
+  let* source = Remote.fetch ~clock server in
+  Web_search_setup.observe_text ~runtime_config_path:source.Remote.path source.Remote.text
+  |> Result.map (fun observation -> source, observation)
+  |> Result.map_error Web_search_setup.error_message
+
 let initialize_searxng_through_server ~clock ~refuse server url =
   let module Remote = Masc_cli_runtime_config_remote in
-  let observe () =
-    let open Result.Syntax in
-    let* source = Remote.fetch ~clock server in
-    Web_search_setup.observe_text ~runtime_config_path:source.Remote.path source.Remote.text
-    |> Result.map (fun observation -> source, observation)
-    |> Result.map_error Web_search_setup.error_message
-  in
+  let observe () = observe_through_server ~clock server in
   let store source change =
     let open Result.Syntax in
     let* edited =
@@ -280,6 +294,8 @@ let run_locally ~refuse ~base_path operation =
   else
     match operation with
     | Initialize_searxng url -> initialize_searxng_locally ~refuse ~runtime_config_path url
+    | Check_searxng ->
+      check_searxng_connection ~refuse (observe_locally ~runtime_config_path)
     | Edit changes ->
       (match Web_search_setup.observe ~runtime_config_path with
        | Error error -> refuse (Web_search_setup.error_message error)
@@ -356,18 +372,20 @@ let run_through_server ~clock ~refuse ~base_path server changes =
           0))
 
 let run
-    ~base_path ~port ~searxng_url ~searxng_url_if_unset ~provider ~provider_order ~fallbacks ~timeout_sec
-    ~cache_ttl_sec ~unset =
+    ~base_path ~port ~searxng_url ~searxng_url_if_unset ~check_searxng ~provider ~provider_order
+    ~fallbacks ~timeout_sec ~cache_ttl_sec ~unset =
   let refuse message = prerr_endline message; 1 in
   let operation =
     let open Result.Syntax in
     let* changes =
       changes ~searxng_url ~provider ~provider_order ~fallbacks ~timeout_sec ~cache_ttl_sec ~unset
     in
-    match searxng_url_if_unset, changes with
-    | None, _ -> Ok (Edit changes)
-    | Some url, [] -> Ok (Initialize_searxng url)
-    | Some _, _ :: _ ->
+    match check_searxng, searxng_url_if_unset, changes with
+    | true, None, [] -> Ok Check_searxng
+    | true, _, _ -> Error "--check-searxng cannot be combined with changes."
+    | false, None, _ -> Ok (Edit changes)
+    | false, Some url, [] -> Ok (Initialize_searxng url)
+    | false, Some _, _ :: _ ->
       Error "--searxng-url-if-unset cannot be combined with other changes."
   in
   match operation with
@@ -385,6 +403,9 @@ let run
              `Done
                (match operation with
                 | Edit changes -> run_through_server ~clock ~refuse ~base_path server changes
+                | Check_searxng ->
+                  check_searxng_connection ~refuse
+                    (observe_through_server ~clock server |> Result.map snd)
                 | Initialize_searxng url -> initialize_searxng_through_server ~clock ~refuse server url))
        in
        (match route with

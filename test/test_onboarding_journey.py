@@ -3341,9 +3341,8 @@ class SearchChoicesAgainstTheBinary(unittest.TestCase):
     """The wizard's two search choices, as the real binary answers them.
 
     Docker is a script on PATH that answers `info` and `inspect` as the case
-    says, so the catalog is the binary's own and no container is touched. The
-    address `127.0.0.1:8888` is the binary's fixed probe; a case that needs it
-    silent is skipped on a computer where something answers there.
+    says, so the catalog is the binary's own and no container is touched. A
+    case that needs a silent endpoint skips when the saved test address answers.
     """
 
     ADDRESS = ('127.0.0.1', 8888)
@@ -3363,11 +3362,18 @@ class SearchChoicesAgainstTheBinary(unittest.TestCase):
         login.start()
         self.addCleanup(login.stop)
 
-    def docker(self, info_ok=True, inspect=None, others_ok=True):
-        """`inspect` is what `docker inspect` prints, or None for no such container."""
+    def docker(self, info_ok=True, inspect=None, others_ok=True, binding=None):
+        """`inspect` is Docker's lifecycle state, or None for no such container."""
         lines = ['#!/bin/sh', 'echo "$@" >> ' + shlex.quote(str(self.record)), 'case "$1" in',
                  '  info) exit ' + ('0' if info_ok else '1') + ' ;;']
-        lines.append('  inspect) exit 1 ;;' if inspect is None else '  inspect) echo ' + inspect + '; exit 0 ;;')
+        if inspect is None:
+            lines.append('  inspect) exit 1 ;;')
+        else:
+            host, port = self.ADDRESS if binding is None else binding
+            mapping = [dict(HostIp=host, HostPort=str(port))]
+            container = dict(id='a' * 64, status=inspect, configured=mapping,
+                             published=mapping if inspect == 'running' else None)
+            lines.append("  inspect) printf '%s\\n' " + shlex.quote(json.dumps(container)) + '; exit 0 ;;')
         lines.append("  *) " + ("exit 0" if others_ok else "echo 'docker: refused' >&2; exit 1") + " ;;")
         lines.append('esac')
         script = self.tools / 'docker'
@@ -3421,6 +3427,23 @@ class SearchChoicesAgainstTheBinary(unittest.TestCase):
         self.docker(inspect='running')
         readiness, action_id = self.plan()
         self.assertEqual((readiness.docker, readiness.container, action_id), (True, 'running', None))
+
+    def test_execute_rechecks_the_binding_from_the_current_container(self):
+        self.save_address()
+        self.docker(inspect='exited')
+        _, action_id = self.plan()
+        self.assertEqual(action_id, 'searxng_docker_start_existing')
+        self.docker(inspect='exited', binding=('127.0.0.2', 18888))
+        self.record.write_text('')
+        with self.environment():
+            result = subprocess.run(
+                [str(BINARY), 'prerequisite-actions', 'searxng', '--base-path', str(self.base),
+                 '--execute', action_id], capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('127.0.0.2:18888', result.stderr)
+        self.assertIn('http://127.0.0.1:8888', result.stderr)
+        self.assertEqual([line.split()[0] for line in self.record.read_text().splitlines()],
+                         ['info', 'inspect'])
 
     def test_docker_that_does_not_answer_is_not_ready(self):
         self.docker(info_ok=False)

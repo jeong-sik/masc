@@ -445,7 +445,7 @@ let test_whisper_offers_a_package_and_a_model () =
       ; "/somewhere/cache/whisper/ggml-large-v3-turbo.bin"
       ]
       publish
-  | P.Run_commands _ | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng ->
+  | P.Run_commands _ | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
     fail "the model step must fetch beside the path and then publish"
 
 (* Offering a download with nowhere to write would produce a command that
@@ -454,7 +454,7 @@ let test_without_a_directory_the_model_is_a_page_not_a_command () =
   let actions = whisper (mac 26) P.Other in
   match (find "whisper_model_page" actions).action_effect with
   | P.Open_official_installer _ -> ()
-  | P.Run_commands _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng ->
+  | P.Run_commands _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
     fail "with no directory there is no download command to offer"
 
 (* Homebrew is the only route this catalog can name a command for. Naming an
@@ -472,7 +472,7 @@ let test_linux_gets_instructions_rather_than_a_guessed_package () =
         (fun id ->
           match (find id actions).action_effect with
           | P.Open_official_installer _ -> ()
-          | P.Run_commands _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng ->
+          | P.Run_commands _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
             fail "no package name is guessed for whisper.cpp on Linux")
         [ "whisper_cli_build_instructions"; "whisper_model_page" ])
     [ P.Debian; P.Ubuntu; P.Other ]
@@ -488,12 +488,12 @@ let test_the_recorder_is_named_where_the_package_manager_is_known () =
       | P.Run_commands steps ->
         check (list (list string)) "the package, installed"
           [ [ "apt-get"; "install"; "-y"; "sox" ] ] steps
-      | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng ->
+      | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
         fail "a known package manager can name the package")
     [ P.Debian; P.Ubuntu ];
   match (find "sox_project_page" (whisper (S.Linux S.X64) P.Other)).action_effect with
   | P.Open_official_installer _ -> ()
-  | P.Run_commands _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng ->
+  | P.Run_commands _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
     fail "an unknown distribution gets a link, not a guessed package"
 
 (* Transcribing a file and making one are different halves, and only the first
@@ -506,7 +506,7 @@ let test_hearing_names_the_recorder_not_only_the_transcriber () =
   | P.Run_commands steps ->
     check (list (list string)) "the formula that carries rec and play"
       [ [ "brew"; "install"; "sox" ] ] steps
-  | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng ->
+  | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
     fail "Homebrew can name this one"
 
 
@@ -534,7 +534,7 @@ let test_linux_with_a_cache_gets_the_same_download () =
       ; "/var/cache/whisper/ggml-large-v3-turbo.bin"
       ]
       publish
-  | P.Run_commands _ | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng ->
+  | P.Run_commands _ | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
     fail "linux with a cache directory must get the download too"
 
 let apple_catalog apple_builder =
@@ -559,7 +559,7 @@ let test_a_builder_without_rosetta_offers_the_two_ways_past_it () =
    | P.Run_commands steps ->
      check (list (list string)) "Apple's installer, which shows its license to the operator"
        [["softwareupdate";"--install-rosetta"]] steps
-   | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng ->
+   | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
      fail "installing Rosetta is not the installer page");
   let without = find "apple_container_build_without_rosetta"
       (apple_catalog (needs_rosetta (Some "/Users/u/.config/container/config.toml"))) in
@@ -579,7 +579,7 @@ let test_a_builder_without_a_default_kernel_offers_to_install_it () =
    | P.Run_commands steps ->
      check (list (list string)) "Apple's recommended kernel, set as the default"
        [["container";"system";"kernel";"set";"--recommended"]] steps
-   | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng ->
+   | P.Open_official_installer _ | P.Install_official_cli _ | P.Build_without_rosetta _ | P.Run_searxng _ | P.Start_existing_searxng _ ->
      fail "the kernel action is not a command")
 
 let rec remove_tree path =
@@ -661,6 +661,25 @@ module R = Masc.Searxng_runtime_dependency
 (* A workspace whose web_search.searxng_url names this computer, which is the
    only address a start can serve. *)
 let local_url = "http://127.0.0.1:8888"
+let searxng_id = String.make 64 'a'
+let loopback_mapping =
+  { P.host_ip = Some (Ipaddr.V4 Ipaddr.V4.localhost); host_port = Some 8888 }
+let stopped_searxng = P.Searxng_stopped { container_id = searxng_id; bindings = Ok [loopback_mapping] }
+let running_searxng = P.Searxng_running (Ok [loopback_mapping])
+let binding host port = `Assoc ["HostIp", `String host; "HostPort", `String port]
+let local_mapping = `List [binding "127.0.0.1" "8888"]
+
+let docker_with_searxng ?(configured = local_mapping) ?(published = local_mapping) status = function
+  | "docker" :: "info" :: _ -> Ok "29.4.3"
+  | "docker" :: "inspect" :: _ ->
+    (match status with
+     | Some status ->
+       Ok (Yojson.Safe.to_string (`Assoc
+         ["id", `String searxng_id; "status", `String status;
+          "configured", configured; "published", published]))
+     | None -> Error ())
+  | _ -> Error ()
+
 let searxng ?(url = Some local_url) ~config_dir () = P.Searxng {config_dir; url}
 let searxng_actions ?(container = P.Searxng_absent) ?url host config_dir =
   P.catalog ~searxng_container:container ~host ~distribution:P.Other (searxng ?url ~config_dir ())
@@ -693,11 +712,12 @@ let test_searxng_plan_follows_the_container () =
        check bool "settings mounted read-only" true
          (String_util.contains_substring json "/work/.masc/searxng:/etc/searxng:ro")
      | _ -> fail "one action for an absent container");
-    (match searxng_actions ~container:P.Searxng_stopped host "/work/.masc/searxng" with
+    (match searxng_actions ~container:stopped_searxng host "/work/.masc/searxng" with
      | [action] ->
        check string "id" "searxng_docker_start_existing" action.id;
-       check bool "starts the container by name" true
-         (String_util.contains_substring (Yojson.Safe.to_string (P.to_json [action])) "\"docker\",\"start\",\"masc-searxng\"");
+       check bool "starts the inspected container by ID" true
+         (String_util.contains_substring (Yojson.Safe.to_string (P.to_json [action]))
+            ("\"docker\",\"start\",\"" ^ searxng_id ^ "\""));
        (* The container keeps what it was created with, so the plan names no
           file it will not write and no address it did not choose. *)
        check (option string) "a stopped container's start writes nothing" None action.writes;
@@ -711,7 +731,7 @@ let test_searxng_plan_follows_the_container () =
     List.iter (fun (what, container) ->
       check int (what ^ " has no action to offer") 0
         (List.length (searxng_actions ~container host "/work/.masc/searxng")))
-      [ "a running container", P.Searxng_running; "a paused container", P.Searxng_paused
+      [ "a running container", running_searxng; "a paused container", P.Searxng_paused
       ; "a restarting container", P.Searxng_restarting
       ; "a dead container", P.Searxng_unusable "dead" ])
     [mac 26; S.Linux S.X64];
@@ -729,12 +749,12 @@ let test_searxng_is_started_only_where_the_workspace_says_it_answers () =
   List.iter (fun container ->
     check int "without web_search.searxng_url there is nothing to start" 0
       (List.length (searxng_actions ~url:None ~container host dir)))
-    [P.Searxng_absent; P.Searxng_stopped];
+    [P.Searxng_absent; stopped_searxng];
   List.iter (fun url ->
     check int (url ^ " is not an address a container here serves") 0
       (List.length (searxng_actions ~url:(Some url) host dir));
     check int (url ^ ": a stopped container is not started for it either") 0
-      (List.length (searxng_actions ~url:(Some url) ~container:P.Searxng_stopped host dir)))
+      (List.length (searxng_actions ~url:(Some url) ~container:stopped_searxng host dir)))
     [ "https://127.0.0.1:8888"; "http://localhost:8888"; "http://192.168.0.10:8888"
     ; "http://127.0.0.1"; "http://[::1]:8888"; "http://search.example:8888"
     ; "http://127.0.0.1:8888/searxng" ]
@@ -823,24 +843,20 @@ let test_searxng_stops_at_the_first_failing_step () =
   check int "no docker step ran" 0 (List.length !calls)
 
 let test_searxng_readiness_reads_docker_container_and_endpoint () =
-  let run_up status = fun argv ->
-    match argv with
-    | "docker" :: "info" :: _ -> Ok "29.4.3"
-    | "docker" :: "inspect" :: _ -> (match status with Some s -> Ok (s ^ "\n") | None -> Error ())
-    | _ -> Error () in
+  let run_up status = docker_with_searxng status in
   let answers = fun _ -> Ok (Some 200, {|{"query":"masc","results":[],"unresponsive_engines":[]}|}) in
   let check_of ?(run = run_up (Some "running")) ?(get = answers) () =
     R.observe ~run ~get ~url:(Some local_url) () in
   let endpoint (c : R.check) = Option.map (fun (probe : R.probe) -> probe.endpoint) c.probe in
   let c = check_of () in
   check bool "docker" true c.docker;
-  check bool "running" true (c.container = P.Searxng_running);
+  check bool "running" true (c.container = running_searxng);
   check bool "an empty result list still answers" true (endpoint c = Some R.Answers);
   check bool "available" true (R.available c);
   check bool "an exited container is stopped" true
-    ((check_of ~run:(run_up (Some "exited")) ()).container = P.Searxng_stopped);
+    ((check_of ~run:(run_up (Some "exited")) ()).container = stopped_searxng);
   check bool "a created container is stopped: docker start runs it" true
-    ((check_of ~run:(run_up (Some "created")) ()).container = P.Searxng_stopped);
+    ((check_of ~run:(run_up (Some "created")) ()).container = stopped_searxng);
   check bool "a paused container is not one that start can run" true
     ((check_of ~run:(run_up (Some "paused")) ()).container = P.Searxng_paused);
   check bool "a restarting container is its own state" true
@@ -880,7 +896,7 @@ let test_searxng_readiness_reads_docker_container_and_endpoint () =
   check bool "and there is no probe" true (Option.is_none unset.probe);
   check bool "an instance at no address is not available" false (R.available unset);
   check bool "Docker is still asked: the catalog plans from the container" true
-    (unset.docker && unset.container = P.Searxng_running);
+    (unset.docker && unset.container = running_searxng);
   let unusable = R.to_json (check_of ~run:(run_up (Some "dead")) ()) in
   check bool "the container word is a closed one" true
     (Yojson.Safe.Util.member "container" unusable = `String "unusable");
@@ -905,15 +921,48 @@ let test_searxng_readiness_reads_docker_container_and_endpoint () =
   check bool "unavailable is spelled out" true
     (Yojson.Safe.Util.member "status" (R.to_json (check_of ~get:(fun _ -> Error "x") ())) = `String "unavailable")
 
+let test_searxng_plans_from_the_inspected_binding () =
+  let host = S.Linux S.X64 and dir = "/work/.masc/searxng" in
+  let url = Some "http://127.0.0.2:18888" in
+  let observe ?configured ?published status =
+    R.observe ~url ~run:(docker_with_searxng ?configured ?published (Some status))
+      ~get:(fun _ -> Error "unreachable") () in
+  let plan (check : R.check) = searxng_actions ~container:check.container ~url host dir in
+  let issue check = Yojson.Safe.Util.member "container_binding_issue" (R.to_json check) in
+  let exact = binding "127.0.0.2" "18888" in
+  let stopped = observe ~configured:(`List [exact]) ~published:`Null "exited" in
+  check (list string) "the matching stopped container is startable" ["searxng_docker_start_existing"]
+    (List.map (fun (action : P.action) -> action.id) (plan stopped));
+  check bool "matching stopped report has no conflict" true (issue stopped = `Null);
+  List.iter (fun (what, configured, existing) ->
+    let stopped = observe ~configured ~published:`Null "exited" in
+    check int (what ^ ": no start is offered") 0 (List.length (plan stopped));
+    let issue = Yojson.Safe.Util.to_string (issue stopped) in
+    check bool (what ^ ": names both bindings") true
+      (String_util.contains_substring issue existing
+       && String_util.contains_substring issue "http://127.0.0.2:18888"))
+    [ "old port", `List [binding "127.0.0.2" "8888"], "127.0.0.2:8888"
+    ; "different loopback", `List [binding "127.0.0.1" "18888"], "127.0.0.1:18888"
+    ; "wildcard adds exposure", `List [exact; binding "0.0.0.0" "8888"], "0.0.0.0:8888"
+    ; "default host can be changed", `List [binding "" "18888"], "Docker's default host"
+    ; "no mapping", `Null, "no host mapping"
+    ; "malformed mapping", `String "unexpected", "unreadable host mapping" ];
+  let running = observe ~configured:(`List [exact]) ~published:local_mapping "running" in
+  check bool "running checks the effective mapping" true
+    (String_util.contains_substring (Yojson.Safe.Util.to_string (issue running)) "127.0.0.1:8888");
+  let running = observe ~configured:`Null ~published:(`List [binding "0.0.0.0" "18888"]) "running" in
+  check bool "running wildcard covers local endpoint without a start" true
+    (issue running = `Null && plan running = [])
+
 let test_searxng_starts_a_stopped_container_and_writes_nothing () =
   let dir = Filename.temp_dir "masc-searxng-" "" in
   Fun.protect ~finally:(fun () -> remove_tree dir) @@ fun () ->
   let config_dir = Filename.concat dir "searxng" in
-  let action = List.hd (searxng_actions ~container:P.Searxng_stopped (mac 26) config_dir) in
+  let action = List.hd (searxng_actions ~container:stopped_searxng (mac 26) config_dir) in
   let calls = ref [] in
   check bool "commands finished needs a recheck" true
     (P.execute ~run:(fun argv -> calls := argv :: !calls; Ok ()) action = P.Commands_completed_recheck_required);
-  check (list (list string)) "docker start and nothing else" [["docker";"start";"masc-searxng"]] (List.rev !calls);
+  check (list (list string)) "docker start and nothing else" [["docker";"start";searxng_id]] (List.rev !calls);
   check bool "no settings directory was made for a mount it may not have" false (Sys.file_exists config_dir);
   match P.execute ~run:(fun _ -> Error P.Did_not_finish) action with
   | P.Failed {step; _} -> check int "the start is step 1: no file was step 1" 1 step
@@ -1108,6 +1157,8 @@ let () = run "prerequisite actions" ["user-selected plans",[
     test_a_searxng_address_is_http_on_this_computer_with_a_port;
   test_case "readiness reads docker, container and endpoint" `Quick
     test_searxng_readiness_reads_docker_container_and_endpoint;
+  test_case "the plan and readiness use the inspected container binding" `Quick
+    test_searxng_plans_from_the_inspected_binding;
   test_case "a container that is starting is waited for, within a bound" `Quick
     test_searxng_waits_for_a_container_that_is_still_starting;
   test_case "a stopped container is started and nothing is written" `Quick

@@ -13,6 +13,7 @@ val run
   -> port:int
   -> searxng_url:string option
   -> searxng_url_if_unset:string option
+  -> check_searxng:bool
   -> provider:string option
   -> provider_order:string option
   -> fallbacks:string option
@@ -26,6 +27,10 @@ val run
     [searxng_url_if_unset] is used alone and prints a JSON receipt. It checks
     for an address in the source revision the writer commits against. After a
     revision conflict it decides once again from the latest revision.
+
+    [check_searxng] is used alone and checks whether the saved address answers
+    a JSON search. It prints [masc.searxng_connection.v1], even if the address
+    is unset or unreachable. It does not edit runtime.toml or inspect Docker.
 
     When the process that holds the lease of [base_path] announces [port] as
     the workspace server and is ready, the state is the text it holds and the

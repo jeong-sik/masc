@@ -9,6 +9,10 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 IMAGE="${MASC_SEARXNG_IMAGE:-searxng/searxng:latest}"
 CONTAINER="${MASC_SEARXNG_CONTAINER:-masc-searxng}"
 HOST="${MASC_SEARXNG_HOST:-127.0.0.1}"
+case "$HOST" in
+  \[*\]) HOST="${HOST#\[}"; HOST="${HOST%\]}" ;;
+  localhost) HOST=127.0.0.1 ;;
+esac
 PORT="${MASC_SEARXNG_PORT:-8888}"
 CONTAINER_PORT="${MASC_SEARXNG_CONTAINER_PORT:-8080}"
 TIMEOUT_SEC="${MASC_SEARXNG_SMOKE_TIMEOUT_SEC:-10}"
@@ -32,6 +36,7 @@ Environment:
                             global, so a per-workspace directory would leave a
                             second workspace starting the first one's container.
   MASC_SEARXNG_PORT         Host port. Defaults to 8888.
+  MASC_SEARXNG_HOST         Docker bind address. Defaults to 127.0.0.1.
   MASC_SEARXNG_CONTAINER    Container name. Defaults to masc-searxng.
   MASC_SEARXNG_IMAGE        Docker image. Defaults to searxng/searxng:latest.
 EOF
@@ -64,10 +69,62 @@ require_docker() {
   command -v docker >/dev/null 2>&1 || die "docker is required"
 }
 
+format_host() {
+  case "$1" in
+    *:*) printf '[%s]' "$1" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
+same_host() {
+  [[ "$1" == "$2" ]] && return 0
+  [[ "$1" == *:* || "$2" == *:* ]] || return 1
+  command -v python3 >/dev/null 2>&1 || return 1
+  # Docker can compress IPv6 or report an IPv4-mapped address as IPv4.
+  python3 -I - "$1" "$2" <<'PY'
+from ipaddress import ip_address
+import sys
+
+def address(text):
+    value = ip_address(text)
+    mapped = getattr(value, "ipv4_mapped", None)
+    return value if mapped is None else mapped
+
+try:
+    sys.exit(0 if address(sys.argv[1]) == address(sys.argv[2]) else 1)
+except ValueError:
+    sys.exit(1)
+PY
+}
+
 searxng_url() {
-  # 127.0.0.1 and not localhost: localhost may resolve to ::1 first, where a
-  # different program can answer on the same port (#43181 item 7).
-  printf '%s\n' "http://127.0.0.1:$PORT"
+  local peer="$HOST"
+  case "$HOST" in
+    0.0.0.0) peer=127.0.0.1 ;;
+    ::) peer=::1 ;;
+    *:*)
+      if [[ "$HOST" != *[!0:]* ]] && same_host "$HOST" "::"; then
+        peer=::1
+      elif [[ "$HOST" == *:[fF][fF][fF][fF]:* ]] && same_host "$HOST" "0.0.0.0"; then
+        peer=127.0.0.1
+      fi
+      ;;
+  esac
+  printf 'http://%s:%s\n' "$(format_host "$peer")" "$PORT"
+}
+
+fixed_port() {
+  local text="$1"
+  case "$text" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "${#text}" -le 5 ] && [ "$((10#$text))" -gt 0 ] && [ "$((10#$text))" -le 65535 ] || return 1
+  printf '%d\n' "$((10#$text))"
+}
+
+resolve_ports() {
+  PORT="$(fixed_port "$PORT")" || die "MASC_SEARXNG_PORT must specify a fixed TCP port (1–65535)"
+  CONTAINER_PORT="$(fixed_port "$CONTAINER_PORT")" || die "MASC_SEARXNG_CONTAINER_PORT must specify a TCP port (1–65535)"
 }
 
 generate_secret() {
@@ -118,19 +175,55 @@ container_running() {
   [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null || true)" = "true" ]
 }
 
+require_binding() {
+  local field="$1" format inspection bind_host bind_port container_id matched=false
+  format="{{println .Id}}{{with $field}}{{range (index . \"$CONTAINER_PORT/tcp\")}}{{.HostIp}}|{{.HostPort}}{{println}}{{end}}{{end}}"
+  inspection="$(docker inspect --type container --format "$format" "$CONTAINER")" ||
+    die "could not inspect the Docker binding for $CONTAINER"
+  {
+    IFS= read -r container_id
+    case "$container_id" in ''|*[!a-f0-9]*) die "could not identify Docker container $CONTAINER" ;; esac
+    [ "${#container_id}" -eq 64 ] || die "could not identify Docker container $CONTAINER"
+
+    # Starting a container activates every configured binding for this port.
+    while IFS='|' read -r bind_host bind_port; do
+      if [[ "$bind_port" == "$PORT" ]] && same_host "$bind_host" "$HOST"; then
+        matched=true
+        if [[ "$field" == ".NetworkSettings.Ports" ]]; then
+          break
+        fi
+      elif [[ "$field" == ".HostConfig.PortBindings" ]]; then
+        die "$CONTAINER is configured to publish $CONTAINER_PORT/tcp at $(format_host "${bind_host:-Docker default host}"):${bind_port:-Docker-selected port}." \
+            "Start requires only $(format_host "$HOST"):$PORT. Check docker inspect $CONTAINER."
+      fi
+    done
+  } <<<"$inspection"
+  if [[ "$matched" == true ]]; then
+    printf '%s\n' "$container_id"
+    return 0
+  fi
+  die "$CONTAINER does not map $(format_host "$HOST"):$PORT to $CONTAINER_PORT/tcp. Check docker inspect $CONTAINER and set MASC_SEARXNG_HOST and MASC_SEARXNG_PORT to its binding."
+}
+
 cmd_start() {
+  local inspected_container_id
   CONFIG_DIR="$(config_dir)"
   require_docker
-  ensure_settings
+  resolve_ports
 
   if container_exists; then
     if container_running; then
+      require_binding .NetworkSettings.Ports >/dev/null
+      ensure_settings
       echo "[searxng-local] container already running: $CONTAINER"
     else
-      docker start "$CONTAINER" >/dev/null
+      inspected_container_id="$(require_binding .HostConfig.PortBindings)"
+      ensure_settings
+      docker start "$inspected_container_id" >/dev/null
       echo "[searxng-local] started existing container: $CONTAINER"
     fi
   else
+    ensure_settings
     # Hardening measured 2026-10-17 on the pinned image: boots, /healthz
     # 200, /search answers, with both flags. The entrypoint chowns its mounts
     # (ignored noise on this read-only one) and execs granian as the same uid.
@@ -140,18 +233,19 @@ cmd_start() {
       --restart unless-stopped \
       --cap-drop ALL \
       --security-opt no-new-privileges:true \
-      -p "$HOST:$PORT:$CONTAINER_PORT" \
+      -p "$(format_host "$HOST"):$PORT:$CONTAINER_PORT" \
       -v "$CONFIG_DIR:/etc/searxng:ro" \
       "$IMAGE" >/dev/null
     echo "[searxng-local] started new container: $CONTAINER"
   fi
 
-  echo "[searxng-local] save the address for masc: masc web-search-setup --searxng-url $(searxng_url)"
+  printf '[searxng-local] save the address for masc: masc web-search-setup --searxng-url %q\n' "$(searxng_url)"
   echo "[searxng-local] run: $REPO_ROOT/scripts/searxng-local.sh smoke"
 }
 
 cmd_status() {
   require_docker
+  resolve_ports
 
   if ! container_exists; then
     echo "[searxng-local] container missing: $CONTAINER"
@@ -163,12 +257,14 @@ cmd_status() {
     --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'
 
   if container_running; then
+    require_binding .NetworkSettings.Ports >/dev/null
     curl -fsS --max-time "$TIMEOUT_SEC" "$(searxng_url)/healthz" >/dev/null
     echo "[searxng-local] healthz ok: $(searxng_url)"
   fi
 }
 
 cmd_smoke() {
+  resolve_ports
   local query="${*:-Tortoise Glass Museum}"
   local payload
   payload="$(

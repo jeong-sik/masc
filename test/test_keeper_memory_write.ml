@@ -2889,6 +2889,24 @@ let test_source_write_checks_observed_bytes_before_commit () =
     | Error detail -> Alcotest.fail detail)
 ;;
 
+let test_exact_memory_answers_do_not_build_a_ranking_index () =
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "exact-only-search" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let claims = ["release region west"; "release region east"] in
+  replace_current_facts ~keepers_dir ~keeper_id:meta.name (List.map fact claims);
+  let index = Masc.Keeper_memory_search_index.db_path ~keepers_dir ~keeper_id:meta.name in
+  let search query =
+    Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+      ~args:(`Assoc ["query", `String query; "source", `String "current"])
+    |> Yojson.Safe.from_string |> match_texts in
+  Alcotest.(check (list string)) "whole phrase keeps store order" claims (search "release region");
+  Alcotest.(check bool) "no ranking database was created" false (Sys.file_exists index);
+  Alcotest.(check (list string)) "mixed terms still find both facts"
+    (List.sort String.compare claims) (List.sort String.compare (search "west east"))
+;;
+
 let test_fragment_contract_is_whitespace_split_substring_matching () =
   with_temp_dir
   @@ fun base_path ->
@@ -4173,6 +4191,8 @@ let () =
             "all ranks complete queries across stores"
             `Quick
             test_all_ranks_complete_queries_before_fragments_across_stores
+        ; tool_case "whole-query answers need no ranking index" `Quick
+            test_exact_memory_answers_do_not_build_a_ranking_index
         ; tool_case
             "fragment matching contract is explicit"
             `Quick

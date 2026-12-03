@@ -144,42 +144,45 @@ let answering_with_rank ~rank_fn ~claim_of ~query items =
   if String.equal query ""
   then items, []
   else (
-    let scores =
-      match rank_fn () with
-      | Ok ranked ->
-        List.fold_left
-          (fun acc (position, score) -> IntMap.add position score acc)
-          IntMap.empty ranked
-      | Error error ->
-        if Atomic.compare_and_set ranking_failure_logged false true
-        then
-          Log.Keeper.warn
-            "keeper_memory_search answers in store order; the ranking index failed \
-             (logged once per process): %s"
-            (Keeper_memory_search_index.error_to_string error);
-        IntMap.empty
-    in
-    let score (position, _) = IntMap.find_opt position scores in
-    let best_first a b =
-      match score a, score b with
-      | Some x, Some y -> Float.compare x y
-      | Some _, None -> -1
-      | None, Some _ -> 1
-      | None, None -> 0
-    in
-    let ordered tier = List.stable_sort best_first tier |> List.map snd in
     let whole_query, rest =
       List.partition
         (fun (_, item) -> String_util.contains_query_term_ci (claim_of item) query)
         (List.mapi (fun position item -> position, item) items)
     in
-    ( List.map snd whole_query
-    , ordered
-        (List.filter
-           (fun ((_, item) as entry) ->
-              Option.is_some (score entry)
-              || String_util.contains_all_query_terms_ci (claim_of item) query)
-           rest) ))
+    match rest with
+    | [] -> items, []
+    | _ :: _ ->
+      let scores =
+        match rank_fn () with
+        | Ok ranked ->
+          List.fold_left
+            (fun acc (position, score) -> IntMap.add position score acc)
+            IntMap.empty ranked
+        | Error error ->
+          if Atomic.compare_and_set ranking_failure_logged false true
+          then
+            Log.Keeper.warn
+              "keeper_memory_search answers in store order; the ranking index failed \
+               (logged once per process): %s"
+              (Keeper_memory_search_index.error_to_string error);
+          IntMap.empty
+      in
+      let score (position, _) = IntMap.find_opt position scores in
+      let best_first a b =
+        match score a, score b with
+        | Some x, Some y -> Float.compare x y
+        | Some _, None -> -1
+        | None, Some _ -> 1
+        | None, None -> 0
+      in
+      let ordered tier = List.stable_sort best_first tier |> List.map snd in
+      ( List.map snd whole_query
+      , ordered
+          (List.filter
+             (fun ((_, item) as entry) ->
+                Option.is_some (score entry)
+                || String_util.contains_all_query_terms_ci (claim_of item) query)
+             rest) ))
 ;;
 
 let answering ~claim_of ~query items =

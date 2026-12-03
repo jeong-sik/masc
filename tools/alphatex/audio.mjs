@@ -1,5 +1,7 @@
+import * as alphaTab from '@coderline/alphatab'
 import { openSync, writeSync, closeSync, readFileSync, unlinkSync } from 'node:fs'
-import { createAudioExporter } from './engine.mjs'
+import { createAudioExporter, createMidiAudioExporter } from './engine.mjs'
+import { importMidiSource, midiSourcePattern, tempoEvent } from './midi-source.mjs'
 
 export function waveHeader(dataBytes, sampleRate) {
   if (dataBytes > 0xffffffff - 36) throw new Error('audio exceeds the RIFF WAVE size limit')
@@ -23,6 +25,55 @@ export function exportWave(source, path, { soundfontPath, tracks, cancelled = ()
   const sampleRate = 44100
   const soundfont = soundfontPath ? readFileSync(soundfontPath) : undefined
   const exporter = createAudioExporter(source, { soundfont, tracks, sampleRate })
+  return writeExporterWave(exporter, path, { sampleRate, cancelled, maxBytes })
+}
+
+export function exportMidiWave(midiBytes, path, { soundfontPath, pattern, cancelled = () => false, maxBytes } = {}) {
+  const sampleRate = 44100
+  const source = importMidiSource(midiBytes)
+  const performance = midiSourcePattern(source, { pattern })
+  if (performance.timing.kind !== 'ppq') {
+    throw new Error('MIDI audio export requires PPQ timing')
+  }
+  const midi = new alphaTab.midi.MidiFile()
+  midi.division = performance.timing.ppq
+  const handler = new alphaTab.midi.AlphaSynthMidiFileHandler(midi)
+  // General MIDI starts every channel on program 0 so AlphaSynth does not render
+  // NaN samples when a file plays before emitting a Program Change.
+  for (let channel = 0; channel < 16; channel++) {
+    handler.addProgramChange(0, 0, channel, 0)
+  }
+  let sawTempo = false
+  for (const event of performance.events) {
+    if (event.kind === 'meta') {
+      if (event.type === 0x51) {
+        midi.addEvent(new alphaTab.midi.TempoChangeEvent(event.tick, tempoEvent(event).micros))
+        sawTempo = true
+      } else if (event.type === 0x58 && event.data.length === 4) {
+        midi.addEvent(new alphaTab.midi.TimeSignatureEvent(
+          event.track, event.tick, event.data[0], event.data[1], event.data[2], event.data[3]))
+      }
+      continue
+    }
+    if (event.kind !== 'channel') continue
+    const [status, d1 = 0, d2 = 0] = event.bytes
+    const kind = status & 0xf0
+    const channel = status & 0x0f
+    if (kind === 0x90 || kind === 0x80) {
+      const Event = kind === 0x90 && (d2 & 0x7f) > 0 ? alphaTab.midi.NoteOnEvent : alphaTab.midi.NoteOffEvent
+      midi.addEvent(new Event(event.track, event.tick, channel, d1 & 0x7f, d2 & 0x7f))
+    } else if (kind === 0xb0) {
+      handler.addControlChange(event.track, event.tick, channel, d1 & 0x7f, d2 & 0x7f)
+    } else if (kind === 0xc0) {
+      handler.addProgramChange(event.track, event.tick, channel, d1 & 0x7f)
+    } else if (kind === 0xe0) {
+      handler.addBend(event.track, event.tick, channel, ((d2 & 0x7f) << 7) | (d1 & 0x7f))
+    }
+  }
+  if (!sawTempo) handler.addTempo(0, 120)
+  handler.finishTrack(0, performance.ticks)
+  const soundfont = soundfontPath ? readFileSync(soundfontPath) : undefined
+  const exporter = createMidiAudioExporter(midi, { soundfont, sampleRate })
   return writeExporterWave(exporter, path, { sampleRate, cancelled, maxBytes })
 }
 

@@ -23,7 +23,7 @@ export function MusicOpenButton({ name, bytes, epoch, fallbackExtension, label =
     },
     [epoch, name],
   )
-  if (available !== 'installed' || epoch !== currentSessionEpoch()) return null
+  if (available !== 'active' || epoch !== currentSessionEpoch()) return null
   const open = async () => {
     if (flight.current) return
     const owner = new AbortController()

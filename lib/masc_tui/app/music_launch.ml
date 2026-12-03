@@ -25,6 +25,30 @@ let executable () =
         (Printf.sprintf "%s is not installed; run scripts/install-alphatex.sh"
            executable_name)
 
+let lane_executable ~base_path ~executable ~selected
+    (cap : Masc_tui_protocol.Wire_music.capabilities) =
+  let admitted (id, incarnation) =
+    (* Native Lane v1 uses the instance id as the guarded incarnation,
+       as do the existing TUI operator actions. *)
+    String.equal id incarnation
+    && Option.fold ~none:true ~some:(String.equal id) selected in
+  match cap.revision with
+  | None -> Error "Install the Music Studio companion on the MASC server"
+  | Some _ when not (List.exists admitted cap.lanes) ->
+      Error "Music Studio Lane is unavailable. Check Runtime → Addons & Browser"
+  | Some revision ->
+      (try
+         if not (String.equal cap.base_path (Unix.realpath base_path)
+                 && String.equal cap.masc_root (Unix.realpath (Common.masc_dir_from_base_path ~base_path)))
+         then Error "The connected server and local Music Studio use different workspaces"
+         else
+           let path = Unix.realpath executable in
+           if String.equal (Filename.basename path) "viewer.mjs"
+              && String.equal (Filename.basename (Filename.dirname path)) revision
+           then Ok path
+           else Error "The local Music Studio companion differs from the server revision"
+       with Unix.Unix_error (err, fn, _) -> Error (fn ^ ": " ^ Unix.error_message err))
+
 let args ~base_path launch =
   let roots () =
     let music_dir =
@@ -58,6 +82,9 @@ let args ~base_path launch =
         "--cell-height";
         string_of_int height;
       ]
+
+let midi_audio_args ~midi_path ~wav_path =
+  [ "--midi-file"; midi_path; "--audio"; wav_path ]
 
 let is_regular_file path =
   match Unix.stat path with
@@ -97,7 +124,7 @@ let with_score_bundle sources k =
 
 let with_launch ~cell_pixels program k =
   match program with
-  | Cmd.Music_workbench -> k (Workbench cell_pixels)
+  | Cmd.Music_lane _ | Cmd.Music_workbench -> k (Workbench cell_pixels)
   | Cmd.Music_open_file path ->
       if is_regular_file path then k (Studio_file (path, cell_pixels))
       else Error (Printf.sprintf "Music file not found: %s" path)
@@ -168,7 +195,7 @@ let replay_stderr text =
     | () -> ()
     | exception Sys_error _ -> ())
 
-let spawn ~executable ~args ~stderr_path =
+let spawn_with_stdio ~stdin_fd ~stdout_fd ~executable ~args ~stderr_path =
   let flags = [ Unix.O_WRONLY; Unix.O_TRUNC; Unix.O_CLOEXEC ] in
   match Unix.openfile stderr_path flags 0o600 with
   | exception Unix.Unix_error (error, fn, _) ->
@@ -180,7 +207,7 @@ let spawn ~executable ~args ~stderr_path =
           match
             Unix.create_process executable
               (Array.of_list (executable :: args))
-              Unix.stdin Unix.stdout stderr_fd
+              stdin_fd stdout_fd stderr_fd
           with
           | exception Unix.Unix_error (error, fn, _) ->
               Error (unix_error_message error fn)
@@ -193,7 +220,7 @@ let rec wait child =
   | exception Unix.Unix_error (error, fn, _) ->
       Error (unix_error_message error fn)
 
-let run ~executable args =
+let run_with_stdio ~stdin_fd ~stdout_fd ~executable args =
   match Filename.temp_file "masc-alphatex-" ".err" with
   | exception Sys_error detail -> Error detail
   | stderr_path ->
@@ -201,7 +228,10 @@ let run ~executable args =
         ~finally:(fun () -> remove_quietly stderr_path)
         (fun () ->
           let outcome =
-            Result.bind (spawn ~executable ~args ~stderr_path) wait
+            Result.bind
+              (spawn_with_stdio ~stdin_fd ~stdout_fd ~executable ~args
+                 ~stderr_path)
+              wait
           in
           let text = read_stderr stderr_path in
           replay_stderr text;
@@ -218,3 +248,20 @@ let run ~executable args =
                 (with_detail
                    (Printf.sprintf "%s ended on signal %d" executable_name signal)
                    text))
+
+let run ~executable args =
+  run_with_stdio ~stdin_fd:Unix.stdin ~stdout_fd:Unix.stdout ~executable args
+
+let render_midi_wav ~executable ~midi_path ~wav_path =
+  if not (is_regular_file midi_path) then
+    Error (Printf.sprintf "MIDI file not found: %s" midi_path)
+  else
+    match Unix.openfile "/dev/null" [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0o600 with
+    | exception Unix.Unix_error (error, fn, _) ->
+        Error (unix_error_message error fn)
+    | devnull ->
+        Fun.protect
+          ~finally:(fun () -> close_quietly devnull)
+          (fun () ->
+            run_with_stdio ~stdin_fd:devnull ~stdout_fd:devnull ~executable
+              (midi_audio_args ~midi_path ~wav_path))

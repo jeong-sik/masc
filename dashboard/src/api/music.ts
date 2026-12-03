@@ -1,4 +1,3 @@
-import { signal } from '@preact/signals'
 import { useEffect } from 'preact/hooks'
 import {
   activeWorkspaceId,
@@ -9,10 +8,30 @@ import {
   sessionEpoch,
 } from '../core/auth'
 import { apiGet, apiMutate } from '../core/transport'
+import { resourceCache, type FetchReason } from '../core/resource-cache'
+import { extractObserverTopics, subscribeObserverFrames, subscribeObserverReconnect, subscribeObserverResync } from '../core/observer'
 
-type Installation = 'loading' | 'installed' | 'absent' | 'unavailable'
-const receipt = signal<{ epoch: number; state: Installation; revision?: string } | null>(null)
-let pending: { epoch: number; promise: Promise<void> } | null = null
+type Installation = 'loading' | 'active' | 'inactive' | 'absent' | 'unavailable'
+type MusicLane = { instance_id: string; incarnation: string }
+type Capability = { state: 'absent' | 'inactive' } | { state: 'active'; revision: string; lane: MusicLane }
+const capabilityKey = 'music:capabilities'
+const laneTopics = ['lanes', 'lane_addon', 'lane_addon_exports_changed']
+
+function decodeCapability(raw: unknown): Capability {
+  if (!raw || typeof raw !== 'object') throw new Error('Music capability is unreadable')
+  const wire = raw as Record<string, unknown>
+  if (wire.protocol !== 1 || !Array.isArray(wire.lanes)) throw new Error('Music Lane capability is unreadable')
+  if (wire.installed === false && wire.lanes.length === 0) return { state: 'absent' }
+  if (wire.installed !== true || typeof wire.revision !== 'string' || !/^[0-9a-f]{64}$/.test(wire.revision))
+    throw new Error('Music companion revision is unreadable')
+  if (wire.lanes.length === 0) return { state: 'inactive' }
+  const lane: unknown = wire.lanes[0]
+  if (wire.lanes.length !== 1 || !lane || typeof lane !== 'object'
+      || !('instance_id' in lane) || typeof lane.instance_id !== 'string' || !lane.instance_id
+      || !('incarnation' in lane) || typeof lane.incarnation !== 'string' || !lane.incarnation)
+    throw new Error('Music Lane identity is unreadable')
+  return { state: 'active', revision: wire.revision, lane: { instance_id: lane.instance_id, incarnation: lane.incarnation } }
+}
 
 function isLocalMusicOrigin(): boolean {
   const configured = workspaceTargets.value.find((t) => t.id === activeWorkspaceId.value)?.baseUrl
@@ -24,43 +43,47 @@ function isLocalMusicOrigin(): boolean {
   }
 }
 
-export function refreshMusicInstallation(epoch: number): Promise<void> {
-  if (!canAccessAdmin(authSession.peek()) || !isLocalMusicOrigin()) return Promise.resolve()
-  if (pending?.epoch === epoch) return pending.promise
-  const promise = apiGet<{ installed: boolean; protocol: number; revision?: string }>(
-    '/api/v1/music/capabilities',
-  )
-    .then((res) => {
-      if (epoch !== currentSessionEpoch()) return
-      if (!res.ok || typeof res.value?.installed !== 'boolean' || res.value.protocol !== 1) {
-        receipt.value = { epoch, state: 'unavailable' }
-      } else if (!res.value.installed) {
-        receipt.value = { epoch, state: 'absent' }
-      } else if (typeof res.value.revision === 'string' && /^[0-9a-f]{64}$/.test(res.value.revision)) {
-        receipt.value = { epoch, state: 'installed', revision: res.value.revision }
-      } else receipt.value = { epoch, state: 'unavailable' }
-    })
-    .finally(() => {
-      if (pending?.epoch === epoch) pending = null
-    })
-  pending = { epoch, promise }
-  return promise
+export async function refreshMusicInstallation(epoch: number, reason: FetchReason = 'manual'): Promise<void> {
+  if (epoch !== currentSessionEpoch() || !canAccessAdmin(authSession.peek()) || !isLocalMusicOrigin()) return
+  await resourceCache.fetch<Capability>(capabilityKey, (signal) => apiGet('/api/v1/music/capabilities', {
+    signal, decode: decodeCapability,
+  }), { topics: laneTopics, reason })
 }
 
-export function useMusicInstallation(): Installation {
+export function useMusicInstallation(observeLifecycle = false): Installation {
   const epoch = sessionEpoch.value
-  const session = authSession.value
-  const local = canAccessAdmin(session) && isLocalMusicOrigin()
+  const local = canAccessAdmin(authSession.value) && isLocalMusicOrigin()
   useEffect(() => {
-    if (local && receipt.peek()?.epoch !== epoch) void refreshMusicInstallation(epoch)
-  }, [epoch, local])
-  const seen = receipt.value
-  return local ? (seen?.epoch === epoch ? seen.state : 'loading') : 'unavailable'
+    if (!local) return
+    void refreshMusicInstallation(epoch, 'mount')
+    if (!observeLifecycle) return
+    const refresh = () => { void refreshMusicInstallation(epoch, 'manual') }
+    const unsubscribe = subscribeObserverFrames((frame) => {
+      if (extractObserverTopics(frame).some((topic) => laneTopics.includes(topic)))
+        void refreshMusicInstallation(epoch, 'sse')
+    })
+    const reconnect = subscribeObserverReconnect(refresh)
+    const resync = subscribeObserverResync(refresh)
+    return () => { unsubscribe(); reconnect(); resync() }
+  }, [epoch, local, observeLifecycle])
+  const seen = resourceCache.observe<Capability>(capabilityKey).value
+  if (!local) return 'unavailable'
+  if (seen.kind === 'loading') return 'loading'
+  return seen.kind === 'value' ? seen.data.state : 'unavailable'
+}
+
+function activeCapability() {
+  const current = resourceCache.observe<Capability>(capabilityKey).value
+  return current.kind === 'value' && current.data.state === 'active' ? current.data : undefined
 }
 
 export function musicRevision(): string | undefined {
-  const current = receipt.value
-  return current?.epoch === currentSessionEpoch() ? current.revision : undefined
+  return activeCapability()?.revision
+}
+
+export function isActiveMusicLane(row: MusicLane): boolean {
+  const lane = activeCapability()?.lane
+  return lane?.instance_id === row.instance_id && lane.incarnation === row.incarnation
 }
 
 type Reply<T> = { ok: true; value: T } | { ok: false; code: string; error: string }

@@ -23,10 +23,21 @@ val executable_name : string
 val executable : unit -> (string, string) result
 (** The viewer's absolute path. [Error] says it is not installed. *)
 
+val lane_executable :
+  base_path:string -> executable:string -> selected:string option ->
+  Masc_tui_protocol.Wire_music.capabilities -> (string, string) result
+(** Resolve the immutable local executable only if the server admitted a live
+    incarnation in this exact workspace and reported the same installed revision.
+    With [selected = None] the caller requested the workspace Lane via [/music]. *)
+
 val args : base_path:string -> launch -> string list
 (** The viewer's command-line arguments. Projects and recorded takes live
     under the workspace's [.masc/music] directory, so one workspace always
     reopens the same library. *)
+
+val midi_audio_args : midi_path:string -> wav_path:string -> string list
+(** Read-only MIDI synthesis arguments ([--midi-file] and [--audio]) with no
+    workspace [--project-root] or [--session-root]. *)
 
 val with_launch :
   cell_pixels:(int * int) option ->
@@ -48,3 +59,9 @@ val run : executable:string -> string list -> (unit, string) result
     this process's stderr, under a [masc-alphatex stderr:] line. After a
     non-zero exit or a signal the last non-blank line of it, at most 200 bytes,
     also ends the [Error] text. *)
+
+val render_midi_wav :
+  executable:string -> midi_path:string -> wav_path:string -> (unit, string) result
+(** Synthesize [midi_path] to a new WAV file at [wav_path] headlessly
+    (stdin/stdout on [/dev/null]) without opening the project editor or
+    touching any workspace library. *)

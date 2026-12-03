@@ -339,6 +339,8 @@ JZZ and JZZ MIDI SMF are MIT-licensed; their notices ship with the pinned packag
 
 Run `scripts/install-alphatex.sh` to install the optional Studio companion.
 The TUI and the Dashboard server discover `masc-alphatex` on their own PATH.
+To attach the Music Studio Lane, prepare its workspace package and save the operator declaration as described in the [Music Studio Lane installation guide](../../addons/music-studio/README.md).
+
 For a remote Dashboard, install it on the server. The music workspace is
 `<base-path>/.masc/music/projects`.
 

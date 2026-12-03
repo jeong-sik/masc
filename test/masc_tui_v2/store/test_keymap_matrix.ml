@@ -4974,6 +4974,24 @@ let test_pillar2_scroll_bounds_all_surfaces () =
   let _, msx_subscribe = step msx_base (mk_key Keymap.Input.Enter) in
   Alcotest.(check bool) "Enter uses the same subscription for the selected live MSX source" true
     (requests_machine ~epoch:msx_base.epoch ~source:Wire_machine_stream.Msx msx_subscribe);
+  let music_row : Wire_runtime.addon_instance =
+    { (List.hd many_addons.instances) with addon_id = "music-studio";
+      config_declaration_id = Some "music-studio" } in
+  let music_model row =
+    { m_ab_base with runtime = Runtime_store.apply_lane_addons ~observed_at:t0
+        { many_addons with instances = [row] } m_ab_base.runtime } in
+  let opens_studio m =
+    let _, cmds = step m (mk_key Keymap.Input.Enter) in
+    has_cmd (function Cmd.Open_terminal_program (Cmd.Music_lane id) ->
+      String.equal id music_row.instance_id | _ -> false) cmds in
+  let studio = music_model music_row in
+  Alcotest.(check bool) "Enter opens the selected declared Music Studio" true (opens_studio studio);
+  Alcotest.(check bool) "Retained Music Studio cannot launch" false
+    (opens_studio (music_model { music_row with runtime_presence = Wire_runtime.Addon_retained }));
+  Alcotest.(check bool) "An unrelated manual attachment cannot open the editor" false
+    (opens_studio (music_model { music_row with config_declaration_id = None }));
+  Alcotest.(check bool) "Worker cannot enter the operator's Studio" false
+    (opens_studio { studio with auth_session = Rbac.worker_session });
   let retained_addons =
     {
       many_addons with

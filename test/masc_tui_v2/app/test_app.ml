@@ -5131,6 +5131,9 @@ let test_music_launch_args () =
   Alcotest.(check (list string)) "midi import"
     ("--midi-file" :: "/tmp/a.mid" :: roots)
     (Music_launch.args ~base_path (Music_launch.Import_midi "/tmp/a.mid"));
+  Alcotest.(check (list string)) "read-only midi audio synthesis takes no library roots"
+    [ "--midi-file"; "/tmp/a.mid"; "--audio"; "/tmp/a.wav" ]
+    (Music_launch.midi_audio_args ~midi_path:"/tmp/a.mid" ~wav_path:"/tmp/a.wav");
   Alcotest.(check (list string)) "score view takes no library roots"
     [ "--bundle"; "/tmp/s.json"; "--index"; "2"; "--cell-width"; "9";
       "--cell-height"; "18" ]
@@ -5160,6 +5163,51 @@ let test_music_launch_args () =
        (fun _ -> Ok ()));
   refused (Cmd.Score_view { sources = [ "\\title \"a\"" ]; index = 1 })
     ~cell_pixels:None
+
+let test_music_lane_admission () =
+  let module Wire = Masc_tui_protocol.Wire_music in
+  let base_path = Filename.temp_dir "masc-music-lane" "" |> Unix.realpath in
+  let masc_root = Common.masc_dir_from_base_path ~base_path in
+  let revision = "test-revision" in
+  let bundle = Filename.concat base_path revision in
+  let executable = Filename.concat bundle "viewer.mjs" in
+  Fun.protect ~finally:(fun () -> rm_rf base_path)
+    (fun () ->
+      Unix.mkdir masc_root 0o700; Unix.mkdir bundle 0o700;
+      Out_channel.with_open_bin executable (fun _ -> ());
+      let cap = match Wire.decode_capabilities
+          (`Assoc ["protocol", `Int 1; "installed", `Bool true; "revision", `String revision;
+                   "workspace", `Assoc ["base_path", `String base_path; "masc_root", `String masc_root];
+                   "lanes", `List [`Assoc ["instance_id", `String "one"; "incarnation", `String "one"]]]) with
+        | Ok cap -> cap | Error reason -> Alcotest.fail reason in
+      let admits ?selected cap =
+        Result.is_ok (Music_launch.lane_executable ~base_path ~executable ~selected cap) in
+      Alcotest.(check bool) "slash opens authorized workspace" true (admits cap);
+      Alcotest.(check bool) "selected exact incarnation" true (admits ~selected:"one" cap);
+      Alcotest.(check bool) "reattached Lane" false (admits ~selected:"old" cap);
+      Alcotest.(check bool) "stopped Lane" false (admits {cap with lanes = []});
+      Alcotest.(check bool) "stale incarnation" false
+        (admits ~selected:"one" {cap with lanes = ["one", "replacement"]});
+      Alcotest.(check bool) "different workspace" false (admits {cap with masc_root = base_path});
+      Alcotest.(check bool) "different installed revision" false (admits {cap with revision = Some "old"});
+      Alcotest.(check bool) "no installed companion" false (admits {cap with revision = None});
+      let play_cmd =
+        Cmd.Play_media
+          {
+            epoch = Epoch.initial;
+            source = `Local "/tmp/a.mid";
+            mime_type = Some "audio/midi";
+            label = "a.mid";
+          }
+      in
+      Alcotest.(check bool) "read session may play a MIDI attachment" true
+        (Rbac_policy.is_cmd_allowed Rbac.worker_session play_cmd);
+      Alcotest.(check bool) "read session cannot open the write-capable MIDI importer" false
+        (Rbac_policy.is_cmd_allowed Rbac.worker_session
+           (Cmd.Open_terminal_program (Cmd.Music_import_midi "/tmp/a.mid")));
+      Alcotest.(check bool) "admin session may open the MIDI importer through Lane admission" true
+        (Rbac_policy.is_cmd_allowed Rbac.admin_session
+           (Cmd.Open_terminal_program (Cmd.Music_import_midi "/tmp/a.mid"))))
 
 let test_music_launch_score_bundle () =
   let sources = [ "\\title \"newest\""; "\\title \"older\"" ] in
@@ -5267,6 +5315,7 @@ let () =
       ( "music_launch"
       , [ Alcotest.test_case "viewer arguments and missing MIDI input" `Quick
             test_music_launch_args;
+          Alcotest.test_case "live Lane and local workspace admission" `Quick test_music_lane_admission;
           Alcotest.test_case "score bundle lives only while the viewer runs" `Quick
             test_music_launch_score_bundle;
           Alcotest.test_case "viewer exit, signal and stderr detail" `Quick

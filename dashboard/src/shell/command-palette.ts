@@ -586,7 +586,7 @@ export function CommandPalette(): VNode | null {
   })
 
   const commands = useMemo(
-    () => buildPaletteCommands(session, music === 'installed'),
+    () => buildPaletteCommands(session, music === 'active'),
     // Recompute on any AuthSession change or theme/contrast/userPrefs changes.
     [session, music, activeTheme.value, activeContrast.value, userPrefs.value],
   )

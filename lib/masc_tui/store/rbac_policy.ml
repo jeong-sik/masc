@@ -467,6 +467,7 @@ let route_access_of_slash_command_id : Slash.command_id -> Rbac.route_access =
   | Slash.Cmd_skill
   | Slash.Cmd_preset
   | Slash.Cmd_lane
+  | Slash.Cmd_music
   | Slash.Cmd_browser ->
       Rbac.Admin_only
   | Slash.Cmd_account
@@ -477,7 +478,6 @@ let route_access_of_slash_command_id : Slash.command_id -> Rbac.route_access =
   | Slash.Cmd_lang
   | Slash.Cmd_help
   | Slash.Cmd_stop
-  | Slash.Cmd_music
   | Slash.Cmd_restart
   | Slash.Cmd_quit ->
       Rbac.Always_public
@@ -1221,12 +1221,18 @@ let rec is_cmd_allowed session = function
   | Cmd.Render_memory_diagram _
   | Cmd.Cancel_memory_diagram
   | Cmd.Open_external_url _
-  | Cmd.Open_terminal_program _
+  | Cmd.Open_terminal_program (Cmd.Score_view _)
   | Cmd.Stop_media_playback
   | Cmd.Start_local_server
   | Cmd.Restart_tui
   | Cmd.Quit _ ->
       true
+  | Cmd.Open_terminal_program
+      ( Cmd.Music_lane _
+      | Cmd.Music_workbench
+      | Cmd.Music_open_file _
+      | Cmd.Music_import_midi _ ) ->
+      Rbac.is_allowed session Rbac.Admin_only
 
 let rec filter_cmd session = function
   | Cmd.Batch cmds -> (

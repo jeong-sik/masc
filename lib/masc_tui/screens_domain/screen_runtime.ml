@@ -7410,7 +7410,12 @@ let render_addons_browser ~(model : Model.t) ~cache ~(rect : Rect.t)
            (H.make_badge ~glyph:observer_glyph ~tone:observer_tone observer_label)
          ~hotkey:
            (Say.resolve lang
-              (Say.make
+              (if Rbac.is_allowed model.auth_session Rbac.Admin_only
+                  && Option.is_some (Option.bind (Runtime_store.selected_addon_instance rt)
+                                       Wire_music.studio_instance)
+               then Say.make ~ko:"[Enter] Music Studio 열기 · [O] 관측"
+                      ~en:"[Enter] Open Music Studio · [O] Observe"
+               else Say.make
                  ~ko:"[n] 연결 · [e] 액션 · [c] 응답/실행 · [O] 관측 · [D] 슬라이스 · [x] 분리"
                  ~en:"[n] Attach · [e] Action · [c] Ask/Act · [O] Obs · [D] Slice · [x] Detach"))
          (Say.resolve lang (Say.make ~ko:"애드온 레인" ~en:"Addon Lanes")))

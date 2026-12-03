@@ -1,0 +1,18 @@
+id = "music-studio"
+revision = "0.1.0"
+title = "Music Studio"
+ui_category = "voice_media"
+runtime = "host_process"
+contributions = ["observe"]
+# The installer supplies the absolute interpreter, companion and project root.
+command = ["python3", "server.py"]
+
+[world.outputs.library]
+lanes = ["music/library"]
+
+[resources]
+max_reply_bytes = 262144
+
+[interface]
+presentation = '''{"description":"Music Studio projects and saved MIDI edits","readings":[{"lane_id":"music/library","path":["total"],"label":"Projects","format":"number"}]}'''
+binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

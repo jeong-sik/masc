@@ -4767,11 +4767,16 @@ let enter_plan (m : Model.t) : enter_plan =
                         };
                     ]
               | Some (Wire_runtime.Catalog_issue _) | None -> Enter_noop)
-          | Nav.Runtime_addons_browser
-            when Model.pane_focused m 0
-                 && Rbac.is_allowed m.auth_session Rbac.Machine_play ->
-              (match Runtime_store.selected_live_machine m.runtime with
-              | Some (source, instance_id) -> Enter_open_machine_stream { source; instance_id }
+          | Nav.Runtime_addons_browser when Model.pane_focused m 0 ->
+              (match Option.bind (Runtime_store.selected_addon_instance m.runtime)
+                       Wire_music.studio_instance with
+              | Some id when Rbac.is_allowed m.auth_session Rbac.Admin_only ->
+                  Enter_dispatch [Cmd.Open_terminal_program (Cmd.Music_lane id)]
+              | Some _ -> Enter_noop
+              | None when Rbac.is_allowed m.auth_session Rbac.Machine_play ->
+                  (match Runtime_store.selected_live_machine m.runtime with
+                  | Some (source, instance_id) -> Enter_open_machine_stream { source; instance_id }
+                  | None -> Enter_noop)
               | None -> Enter_noop)
           | Nav.Runtime_connectors | Nav.Runtime_addons_browser -> Enter_noop)
       | Nav.Infra -> (

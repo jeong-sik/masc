@@ -150,7 +150,15 @@ let setup_exporter_at ~endpoint ~probe_interval ~sw (env : Eio_unix.Stdenv.base)
     init ();
     let stop = Atomic.make false in
     let config =
-      Opentelemetry_client_cohttp_eio.Config.make ~url:endpoint ()
+      (* Upstream prefers its raw base environment value to [~url].
+         Pass the resolved base as signal fallbacks, while preserving
+         explicit per-signal environment overrides. *)
+      let base = Host_address.trim_trailing_slashes endpoint in
+      Opentelemetry_client_cohttp_eio.Config.make
+        ~url_traces:(base ^ "/v1/traces")
+        ~url_metrics:(base ^ "/v1/metrics")
+        ~url_logs:(base ^ "/v1/logs")
+        ()
     in
     Opentelemetry_client_cohttp_eio.setup ~sw ~stop ~config env;
     Atomic.set current_export_stop stop;

@@ -320,11 +320,12 @@ def issue_operator_pat(binary, base, port, env):
     """A PAT of the workspace's local operator from `masc mcp-config`. Issued
     before the server starts, the command bootstraps the workspace offline."""
     name = "MASC_HARNESS_PAT"
-    config = subprocess.check_output([str(binary), "mcp-config", "--base-path", str(base), "--host", "127.0.0.1",
-                                      "--port", str(port), "--client", "env", "--client-env", name],
-                                     cwd=base, env=env, text=True, stderr=subprocess.DEVNULL, timeout=90)
+    issued = subprocess.run([str(binary), "mcp-config", "--base-path", str(base), "--host", "127.0.0.1",
+                             "--port", str(port), "--client", "env", "--client-env", name],
+                            cwd=base, env=env, text=True, capture_output=True, timeout=90)
+    require(issued.returncode == 0, "masc mcp-config failed: " + issued.stderr.strip())
     prefix = "export " + name + "='"
-    tokens = [line[len(prefix):-1] for line in config.splitlines()
+    tokens = [line[len(prefix):-1] for line in issued.stdout.splitlines()
               if line.startswith(prefix) and line.endswith("'")]
     require(len(tokens) == 1 and tokens[0].startswith("mpat_"), "masc mcp-config printed no PAT")
     return tokens[0]
@@ -333,8 +334,9 @@ def issue_operator_pat(binary, base, port, env):
 def operator_session_cookie(binary, base, port, env):
     """`/health?full=1` needs CanAdmin, which no PAT carries: the operator
     session from `masc login` reads it. A GET needs no CSRF token."""
-    subprocess.run([str(binary), "login", "--base-path", str(base), "--port", str(port)],
-                   cwd=base, env=env, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
+    login = subprocess.run([str(binary), "login", "--base-path", str(base), "--port", str(port)],
+                           cwd=base, env=env, text=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=90)
+    require(login.returncode == 0, "masc login failed: " + login.stderr.strip())
     return "__Host-masc_session=" + (base / ".masc/auth/local-operator.session").read_text().strip()
 
 

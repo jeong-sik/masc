@@ -12,31 +12,22 @@ module State = Provider_admission_state
 let state : Slot_scheduler.t State.t ref = ref State.empty
 let state_mutex = Stdlib.Mutex.create ()
 
-let key_of_config (config : Provider_config.t) =
+let endpoint_key (config : Provider_config.t) =
   State.key
     ~kind:(Provider_config.string_of_provider_kind config.kind)
     ~base_url:config.base_url
     ~secret:(Secret.identity config.api_key)
 ;;
 
+let key_of_config (config : Provider_config.t) =
+  match config.admission_account with
+  | Some account -> State.account_key account
+      ~kind:(Provider_config.string_of_provider_kind config.kind) ~base_url:config.base_url
+  | None -> endpoint_key config
+;;
+
 let same_endpoint left right =
   State.key_equal (key_of_config left) (key_of_config right)
-;;
-
-let apply_transition transition =
-  Stdlib.Mutex.protect state_mutex (fun () ->
-    let next, output = transition !state in
-    state := next;
-    output)
-;;
-
-let resolve_existing ~key ~allowance =
-  Stdlib.Mutex.protect state_mutex (fun () ->
-    match State.resolve_existing key ~declared:allowance !state with
-    | None -> None
-    | Some (next, resolution) ->
-      state := next;
-      Some resolution)
 ;;
 
 let allowance_to_string (allowance : State.allowance) =
@@ -53,35 +44,22 @@ let allowance_to_string (allowance : State.allowance) =
    have no precedence between them, so neither may run under the other's.
    The disagreement is a configuration error, raised here: before the permit
    is taken and therefore before any provider I/O. *)
-let reject_conflict = function
+let reject_conflict (config : Provider_config.t) = function
   | None -> ()
   | Some (conflict : State.conflict) ->
     invalid_arg
       (Printf.sprintf
          "Provider_admission: conflicting admission allowances for %s %s: one \
-          config declares %s, another declares %s. The endpoint identity (kind, \
-          base_url, api-key identity) admits one allowance; make the declarations \
-          agree or give them different identities."
-         conflict.kind
-         (Complete_common.sanitize_url_for_log conflict.base_url)
+          config declares %s, another declares %s. Configs sharing admission \
+          capacity must agree on its allowance."
+         (Provider_config.string_of_provider_kind config.kind)
+         (Complete_common.sanitize_url_for_log config.base_url)
          (allowance_to_string conflict.authoritative)
          (allowance_to_string conflict.declared))
 ;;
 
-let entry_for ~key ~(allowance : State.allowance) =
-  let resolution =
-    match resolve_existing ~key ~allowance with
-    | Some resolution -> resolution
-    | None ->
-      let candidate =
-        Slot_scheduler.create
-          ~max_slots:allowance.max
-          ~priority_run_limit:allowance.priority_run_limit
-      in
-      apply_transition (State.install key ~declared:allowance ~candidate)
-  in
-  reject_conflict resolution.conflict;
-  resolution.scheduler
+let new_scheduler (allowance : State.allowance) =
+  Slot_scheduler.create ~max_slots:allowance.max ~priority_run_limit:allowance.priority_run_limit
 ;;
 
 (* max >= 1 and a declared run limit >= 1 are enforced by
@@ -92,89 +70,103 @@ let allowance_of_config (config : Provider_config.t) ~max : State.allowance =
   { max; priority_run_limit = config.admission_priority_run_limit }
 ;;
 
+type disagreement_reason =
+  | Different_allowances
+  | Different_account_assignments of (string * Provider_config.Admission_account.t option) list
+
 type allowance_disagreement =
-  { kind : string
+  { reason : disagreement_reason
+  ; kind : string
   ; base_url : string
   ; declarations : (string * State.allowance) list
   }
 
 type published_allowances = (State.key * State.allowance) list
 
-(* Groups the admitted configs by endpoint identity in the order they are
-   given; an identity whose configs declare more than one allowance is a
-   disagreement. *)
+(* A physical endpoint may have several model bindings, and a named account
+   may span several physical endpoints. Both declarations must be coherent
+   before any scheduler is published. Preserve labels and their source order. *)
+let group_by key_of declarations =
+  List.fold_left
+    (fun groups ((_, config, _) as declaration) ->
+      let key = key_of config in
+      let rec add = function
+        | [] -> [ key, [ declaration ] ]
+        | (other, rows) :: rest when State.key_equal key other ->
+          (other, declaration :: rows) :: rest
+        | group :: rest -> group :: add rest
+      in
+      add groups)
+    [] declarations
+  |> List.map (fun (key, rows) -> key, List.rev rows)
+;;
+
 let allowances_of_configs labelled =
-  let groups =
-    List.fold_left
-      (fun groups (label, (config : Provider_config.t)) ->
-         match config.max_concurrent_requests with
-         | None -> groups
-         | Some max ->
-           let key = key_of_config config in
-           let declaration = label, allowance_of_config config ~max in
-           let rec add = function
-             | [] -> [ key, config, [ declaration ] ]
-             | (group_key, first, declarations) :: rest
-               when State.key_equal group_key key ->
-               (group_key, first, declarations @ [ declaration ]) :: rest
-             | group :: rest -> group :: add rest
-           in
-           add groups)
-      []
+  let admitted =
+    List.filter_map
+      (fun (label, (config : Provider_config.t)) ->
+        Option.map (fun max -> label, config, allowance_of_config config ~max)
+          config.max_concurrent_requests)
       labelled
   in
-  let agrees declarations =
-    match declarations with
-    | [] -> true
-    | (_, first) :: rest ->
-      List.for_all (fun (_, allowance) -> State.allowance_equal allowance first) rest
+  let disagreement reason (config : Provider_config.t) rows =
+    { reason
+    ; kind = Provider_config.string_of_provider_kind config.kind
+    ; base_url = Complete_common.sanitize_url_for_log config.base_url
+    ; declarations = List.map (fun (label, _, allowance) -> label, allowance) rows
+    }
   in
-  match
-    List.filter_map
-      (fun (_, (config : Provider_config.t), declarations) ->
-         if agrees declarations
-         then None
-         else
-           Some
-             { kind = Provider_config.string_of_provider_kind config.kind
-             ; base_url = Complete_common.sanitize_url_for_log config.base_url
-             ; declarations
-             })
-      groups
-  with
+  let account_conflicts =
+    if List.exists (fun (_, (c : Provider_config.t), _) -> Option.is_some c.admission_account) admitted
+    then
+      group_by endpoint_key admitted
+      |> List.filter_map (function
+        | _, ((_, (first : Provider_config.t), _) :: rest as rows)
+          when List.exists (fun (_, (c : Provider_config.t), _) ->
+            not (Option.equal Provider_config.Admission_account.equal
+                   first.admission_account c.admission_account)) rest ->
+          let owners = List.map (fun (label, (c : Provider_config.t), _) ->
+            label, c.admission_account) rows in
+          Some (disagreement (Different_account_assignments owners) first rows)
+        | _ -> None)
+    else []
+  in
+  let groups = group_by key_of_config admitted in
+  let allowance_conflicts =
+    List.filter_map (function
+      | _, ((_, config, first) :: rest as rows)
+        when List.exists (fun (_, _, allowance) -> not (State.allowance_equal allowance first)) rest ->
+        Some (disagreement Different_allowances config rows)
+      | _ -> None) groups
+  in
+  match account_conflicts @ allowance_conflicts with
   | [] ->
-    Ok
-      (List.filter_map
-         (fun (key, _, declarations) ->
-            match declarations with
-            | (_, allowance) :: _ -> Some (key, allowance)
-            | [] -> None)
-         groups)
-  | disagreements -> Error disagreements
+    let allowances groups =
+      List.filter_map (function
+        | key, (_, _, allowance) :: _ -> Some (key, allowance)
+        | _, [] -> None) groups
+    in
+    let named = List.filter (fun (_, (config : Provider_config.t), _) ->
+      Option.is_some config.admission_account) admitted in
+    Ok (allowances groups @ allowances (group_by endpoint_key named))
+  | errors -> Error errors
 ;;
 
 (* The registry entry and its scheduler change under one hold of the
    registry mutex, so two loads publishing at once leave every scheduler on
    the allowance the registry records. *)
 let publish (published : published_allowances) =
-  List.iter
-    (fun (key, (allowance : State.allowance)) ->
-       let candidate =
-         Slot_scheduler.create
-           ~max_slots:allowance.max
-           ~priority_run_limit:allowance.priority_run_limit
-       in
-       Stdlib.Mutex.protect state_mutex (fun () ->
-         let next, publication = State.publish key ~declared:allowance ~candidate !state in
-         state := next;
-         match publication with
-         | State.Published_new _ | State.Published_unchanged _ -> ()
-         | State.Published_changed scheduler ->
-           Slot_scheduler.reconfigure
-             scheduler
-             ~max_slots:allowance.max
-             ~priority_run_limit:allowance.priority_run_limit))
-    published
+  let prepared = List.map (fun (key, allowance) ->
+    key, allowance, new_scheduler allowance) published in
+  Stdlib.Mutex.protect state_mutex (fun () ->
+    state := List.fold_left (fun current (key, (allowance : State.allowance), candidate) ->
+      let next, change = State.publish key ~declared:allowance ~candidate current in
+      (match change with
+       | State.Published_new _ | State.Published_unchanged _ -> ()
+       | State.Published_changed scheduler ->
+         Slot_scheduler.reconfigure scheduler ~max_slots:allowance.max
+           ~priority_run_limit:allowance.priority_run_limit);
+      next) !state prepared)
 ;;
 
 type wait_outcome = Slot_scheduler.wait_end =
@@ -222,18 +214,74 @@ let on_queue_for ?clock (config : Provider_config.t) =
             })
 ;;
 
+(* The account queue owns shared capacity. Its physical endpoint also keeps
+   its original ceiling for callers using an older or ungrouped binding. *)
+type pool =
+  { primary : Slot_scheduler.t
+  ; endpoint : Slot_scheduler.t option
+  }
+
+let pool_for (config : Provider_config.t) ~max =
+  let allowance = allowance_of_config config ~max in
+  let resolve key current =
+    let next, resolution =
+      match State.resolve_existing key ~declared:allowance current with
+      | Some existing -> existing
+      | None -> State.install key ~declared:allowance ~candidate:(new_scheduler allowance) current
+    in
+    reject_conflict config resolution.conflict;
+    next, resolution.scheduler
+  in
+  let primary_key = key_of_config config in
+  let physical_key = Option.map (fun _ -> endpoint_key config) config.admission_account in
+  let rec choose () =
+    let original = Stdlib.Mutex.protect state_mutex (fun () -> !state) in
+    let after_primary, primary = resolve primary_key original in
+    let next, endpoint = match physical_key with
+      | None -> after_primary, None
+      | Some key ->
+        let next, endpoint = resolve key after_primary in
+        next, Some endpoint
+    in
+    (* Lookups keep the same immutable registry. Only installing a new pool
+       needs a write. A concurrent installer wins both halves together. *)
+    if next == original || Stdlib.Mutex.protect state_mutex (fun () ->
+      if !state != original then false else (state := next; true))
+    then { primary; endpoint }
+    else choose ()
+  in
+  choose ()
+;;
+
+let other_scheduler pool acquired =
+  if acquired == pool.primary then pool.endpoint else Some pool.primary
+;;
+
+type 'a acquisition = Done of 'a | Wait_on of Slot_scheduler.t
+
+let run_with_pool pool ~acquire f =
+  let rec run scheduler =
+    match acquire scheduler (fun () ->
+      match other_scheduler pool scheduler with
+      | None -> Done (f ())
+      | Some other when Slot_scheduler.try_acquire other ->
+        Done (Fun.protect ~finally:(fun () -> Slot_scheduler.release other) f)
+      | Some other -> Wait_on other) with
+    | Done result -> result
+    | Wait_on blocked -> run blocked
+  in
+  run pool.primary
+;;
+
 let with_admission ~(config : Provider_config.t) f =
   match config.max_concurrent_requests with
   | None -> f ()
   | Some max ->
-    let scheduler =
-      entry_for ~key:(key_of_config config) ~allowance:(allowance_of_config config ~max)
+    let acquire scheduler work =
+      Slot_scheduler.with_permit ?on_queue:(on_queue_for config)
+        ~admission_class:config.admission_class scheduler work
     in
-    Slot_scheduler.with_permit
-      ?on_queue:(on_queue_for config)
-      ~admission_class:config.admission_class
-      scheduler
-      f
+    run_with_pool (pool_for config ~max) ~acquire f
 ;;
 
 type permit_wait = Slot_scheduler.permit_wait =
@@ -245,17 +293,13 @@ let with_admission_until ?wait ~clock ~deadline_at ~(config : Provider_config.t)
   match config.max_concurrent_requests with
   | None -> Ok (f ())
   | Some max ->
-    let scheduler =
-      entry_for ~key:(key_of_config config) ~allowance:(allowance_of_config config ~max)
+    let acquire scheduler work =
+      match Slot_scheduler.with_permit_until ?wait ?on_queue:(on_queue_for ~clock config)
+              ~clock ~deadline_at ~admission_class:config.admission_class scheduler work with
+      | Ok acquired -> acquired
+      | Error `Permit_wait_expired -> Done (Error `Permit_wait_expired)
     in
-    Slot_scheduler.with_permit_until
-      ?wait
-      ?on_queue:(on_queue_for ~clock config)
-      ~clock
-      ~deadline_at
-      ~admission_class:config.admission_class
-      scheduler
-      f
+    run_with_pool (pool_for config ~max) ~acquire (fun () -> Ok (f ()))
 ;;
 
 type deadline_expiry =
@@ -280,24 +324,23 @@ let with_admission_and_work_until ?wait ~clock ~deadline_at ~config f =
 
 type seat =
   | Unadmitted
-  | Held of
-      { scheduler : Slot_scheduler.t
-      ; returned : bool Atomic.t
-      }
+  | Held of { pool : pool; returned : bool Atomic.t }
 
-let held scheduler = Held { scheduler; returned = Atomic.make false }
+let held pool = Held { pool; returned = Atomic.make false }
+
+let release_pool pool =
+  Option.iter Slot_scheduler.release pool.endpoint;
+  Slot_scheduler.release pool.primary
+;;
 
 let release_seat = function
   | Unadmitted -> ()
-  | Held { scheduler; returned } ->
-    if Atomic.compare_and_set returned false true then Slot_scheduler.release scheduler
+  | Held { pool; returned } ->
+    if Atomic.compare_and_set returned false true then release_pool pool
 ;;
 
-let scheduler_of (config : Provider_config.t) =
-  match config.max_concurrent_requests with
-  | None -> None
-  | Some max ->
-    Some (entry_for ~key:(key_of_config config) ~allowance:(allowance_of_config config ~max))
+let pool_of (config : Provider_config.t) =
+  Option.map (fun max -> pool_for config ~max) config.max_concurrent_requests
 ;;
 
 type seat_source =
@@ -310,10 +353,31 @@ type seat_source =
 (* A source with every permit held: the queue to stand in, the class to
    stand as, and the endpoint a wait reports, when it is one. *)
 type full_source =
-  { queue : Slot_scheduler.t
+  { pool : pool
+  ; blocked : Slot_scheduler.t
   ; queue_class : Admission_class.t
   ; reported_endpoint : Provider_config.t option
   }
+
+(* Try the other half without waiting while holding the first. A candidate
+   waiting on a legacy endpoint leaves the shared account available to others. *)
+let finish_acquire pool acquired =
+  match other_scheduler pool acquired with
+  | None -> Ok ()
+  | Some scheduler when Slot_scheduler.try_acquire scheduler -> Ok ()
+  | Some scheduler ->
+    Slot_scheduler.release acquired;
+    Error scheduler
+;;
+
+let rec wait_for_pool full blocked =
+  Slot_scheduler.acquire_held
+    ?on_queue:(Option.bind full.reported_endpoint (fun config -> on_queue_for config))
+    ~admission_class:full.queue_class blocked;
+  match finish_acquire full.pool blocked with
+  | Ok () -> held full.pool
+  | Error next -> wait_for_pool full next
+;;
 
 (* Every source is full, so the request waits in each queue at once. The
    first wait granted keeps its seat. A wait granted after it, in the moment
@@ -322,11 +386,7 @@ type full_source =
 let wait_for_first_seat first_full rest_full =
   let won = Atomic.make None in
   let wait (owner, full) () =
-    Slot_scheduler.acquire_held
-      ?on_queue:(Option.bind full.reported_endpoint (fun config -> on_queue_for config))
-      ~admission_class:full.queue_class
-      full.queue;
-    let seat = held full.queue in
+    let seat = wait_for_pool full full.blocked in
     if Atomic.compare_and_set won None (Some seat)
     then owner, seat
     else (
@@ -344,26 +404,22 @@ let wait_for_first_seat first_full rest_full =
 
 (* A seat taken at once, or the full source to wait on. *)
 let ask_now (owner, source) =
+  let ask pool queue_class reported_endpoint =
+    let acquired =
+      if Slot_scheduler.try_acquire pool.primary then finish_acquire pool pool.primary
+      else Error pool.primary
+    in
+    match acquired with
+    | Ok () -> Ok (owner, held pool)
+    | Error blocked -> Error (owner, { pool; blocked; queue_class; reported_endpoint })
+  in
   match source with
-  | Endpoint_seats (config : Provider_config.t) ->
-    (match scheduler_of config with
+  | Endpoint_seats config ->
+    (match pool_of config with
      | None -> Ok (owner, Unadmitted)
-     | Some scheduler ->
-       if Slot_scheduler.try_acquire scheduler
-       then Ok (owner, held scheduler)
-       else
-         Error
-           ( owner
-           , { queue = scheduler
-             ; queue_class = config.admission_class
-             ; reported_endpoint = Some config
-             } ))
+     | Some pool -> ask pool config.admission_class (Some config))
   | Scheduler_seats { scheduler; admission_class } ->
-    if Slot_scheduler.try_acquire scheduler
-    then Ok (owner, held scheduler)
-    else
-      Error
-        (owner, { queue = scheduler; queue_class = admission_class; reported_endpoint = None })
+    ask { primary = scheduler; endpoint = None } admission_class None
 ;;
 
 let take_first_seat first rest =
@@ -394,10 +450,11 @@ let try_first_seat sources =
 ;;
 
 let seat_is_of_endpoint seat (config : Provider_config.t) =
-  match seat, scheduler_of config with
+  match seat, pool_of config with
   | Unadmitted, None -> true
-  | Held { scheduler; returned = _ }, Some endpoint -> scheduler == endpoint
-  | Unadmitted, Some (_ : Slot_scheduler.t) | Held _, None -> false
+  | Held { pool; _ }, Some target ->
+    pool.primary == target.primary && Option.equal ( == ) pool.endpoint target.endpoint
+  | Unadmitted, Some _ | Held _, None -> false
 ;;
 
 let snapshot_for ~(config : Provider_config.t) =

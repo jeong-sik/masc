@@ -70,6 +70,7 @@ type capabilities =
 
 val connect_timeout_s_key : string
 val exact_body_timeout_s_key : string
+val admission_account_key : string
 val admission_priority_run_limit_key : string
 val store_key : string
 val truncation_key : string
@@ -229,6 +230,7 @@ type provider =
         this provider, including connection, response headers and the full
         response body. [None] declares no body deadline. This does not replace
         [connect_timeout_s] or ordinary Keeper per-call body deadlines. *)
+  ; admission_account : Llm_provider.Provider_config.Admission_account.t option
   ; admission_priority_run_limit : int option
     (** [admission-priority-run-limit]: how many admission permits in a row
         this provider account may hand to [Priority] requests (the judgment

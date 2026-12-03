@@ -289,19 +289,27 @@ let to_diagnostic_text ~(config_path : string) : load_failure -> string = functi
           limit
     in
     Printf.sprintf
-      "%s: runtimes on one provider account declare different admission \
-       allowances. An account admits requests under one %s and %s, so give \
-       every runtime on it the same values:\n%s"
+      "%s: provider admission declarations disagree. Bindings on one endpoint and \
+       credential must agree on admission-account. Bindings sharing capacity \
+       must agree on %s and %s:\n%s"
       config_path
       max_concurrent_key
       Runtime_schema.admission_priority_run_limit_key
       (disagreements
        |> List.map (fun (disagreement : Llm_provider.Provider_admission.allowance_disagreement) ->
          Printf.sprintf "  %s account at %s:" disagreement.kind disagreement.base_url
-         :: List.map
-              (fun (runtime_id, allowance) ->
-                 Printf.sprintf "    %s: %s" runtime_id (allowance_text allowance))
-              disagreement.declarations
+         :: (match disagreement.reason with
+             | Llm_provider.Provider_admission.Different_allowances ->
+               List.map (fun (id, allowance) ->
+                 Printf.sprintf "    %s: %s" id (allowance_text allowance))
+                 disagreement.declarations
+             | Llm_provider.Provider_admission.Different_account_assignments owners ->
+               List.map (fun (id, account) ->
+                 Printf.sprintf "    %s: %s = %s" id Runtime_schema.admission_account_key
+                   (match account with
+                    | None -> "(endpoint credential)"
+                    | Some name -> Llm_provider.Provider_config.Admission_account.to_string name))
+                 owners)
          |> String.concat "\n")
        |> String.concat "\n")
   | Official_client_seats_disagree disagreements ->

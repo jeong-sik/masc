@@ -91,6 +91,7 @@ type capabilities =
     [headers] is retained for per-provider HTTP header injection. *)
 let connect_timeout_s_key = "connect-timeout-s"
 let exact_body_timeout_s_key = "exact-body-timeout-s"
+let admission_account_key = "admission-account"
 let admission_priority_run_limit_key = "admission-priority-run-limit"
 let store_key = "store"
 let truncation_key = "truncation"
@@ -281,6 +282,7 @@ type provider =
         a target that reaches plan admission without one is refused there
         (Missing_deadline). This does not replace [connect_timeout_s] or
         ordinary Keeper per-call body deadlines. *)
+  ; admission_account : Llm_provider.Provider_config.Admission_account.t option
   ; admission_priority_run_limit : int option
     (** [admission-priority-run-limit]: how many admission permits in a row
         this provider account may hand to [Priority] requests (the judgment

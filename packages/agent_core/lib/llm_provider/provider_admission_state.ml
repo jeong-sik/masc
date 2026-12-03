@@ -1,15 +1,24 @@
-type key =
+type endpoint =
   { kind : string
   ; base_url : string
   ; secret : Secret.identity option
   }
 
-let key ~kind ~base_url ~secret = { kind; base_url; secret }
+type key =
+  | Endpoint of endpoint
+  | Account of { id : Provider_config.Admission_account.t; kind : string; base_url : string }
+
+let key ~kind ~base_url ~secret = Endpoint { kind; base_url; secret }
+let account_key id ~kind ~base_url = Account { id; kind; base_url }
 
 let key_equal left right =
-  String.equal left.kind right.kind
-  && String.equal left.base_url right.base_url
-  && Option.equal Secret.equal_identity left.secret right.secret
+  match left, right with
+  | Account a, Account b -> Provider_config.Admission_account.equal a.id b.id
+  | Endpoint a, Endpoint b ->
+    String.equal a.kind b.kind
+    && String.equal a.base_url b.base_url
+    && Option.equal Secret.equal_identity a.secret b.secret
+  | Account _, Endpoint _ | Endpoint _, Account _ -> false
 ;;
 
 type allowance =
@@ -47,29 +56,20 @@ type 'scheduler t = 'scheduler entry list
 
 let empty = []
 
-let conflict_for entry ~declared =
-  if entry.published || allowance_equal entry.declared declared
-  then None, entry
-  else
-    ( Some
-        { kind = entry.key.kind
-        ; base_url = entry.key.base_url
-        ; authoritative = entry.declared
-        ; declared
-        }
-    , entry )
-;;
-
 let resolve_existing key ~declared state =
-  let rec loop before = function
-    | [] -> None
-    | entry :: after when key_equal key entry.key ->
-      let conflict, entry = conflict_for entry ~declared in
-      let state = List.rev_append before (entry :: after) in
-      Some (state, { scheduler = entry.scheduler; conflict })
-    | entry :: after -> loop (entry :: before) after
-  in
-  loop [] state
+  List.find_map (fun entry ->
+    if not (key_equal key entry.key) then None
+    else
+      let conflict =
+        if entry.published || allowance_equal entry.declared declared then None
+        else
+          let kind, base_url = match entry.key with
+            | Endpoint endpoint -> endpoint.kind, endpoint.base_url
+            | Account account -> account.kind, account.base_url
+          in
+          Some { kind; base_url; authoritative = entry.declared; declared }
+      in
+      Some (state, { scheduler = entry.scheduler; conflict })) state
 ;;
 
 let install key ~declared ~candidate state =

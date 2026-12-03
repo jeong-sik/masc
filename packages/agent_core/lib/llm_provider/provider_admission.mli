@@ -8,9 +8,10 @@
     {!Slot_scheduler}, waiting while the endpoint is saturated instead of
     dispatching a request the provider will reject.
 
-    Identity is [(kind, base_url, api-key identity)] — the unit a provider
-    accounts concurrency against. Configs with different API keys are
-    different accounts and are admitted independently.
+    A declared [admission_account] identifies shared upstream capacity across
+    keys, URLs, and wire protocols. Each capped request also respects its
+    physical [(kind, base_url, api-key identity)] scheduler, including when
+    an older binding still uses that scheduler. Both scopes are process-local.
 
     No declaration ([max_concurrent_requests = None]) means no admission:
     dispatch behavior is unchanged. AGENT_CORE never selects a limit from provider
@@ -62,11 +63,15 @@ val with_admission : config:Provider_config.t -> (unit -> 'a) -> 'a
     from an older config is admitted under the published allowance instead
     of raising. An identity never published keeps the rule above. *)
 
-(** Configs that name one endpoint identity with more than one allowance;
-    each declaration is the caller's label with what it declared.
-    [base_url] is sanitized for logs. *)
+(** Why declarations in the same catalog cannot be published together. *)
+type disagreement_reason =
+  | Different_allowances
+  | Different_account_assignments of (string * Provider_config.Admission_account.t option) list
+
+(** Each declaration carries its caller's label. [base_url] is sanitized for logs. *)
 type allowance_disagreement =
-  { kind : string
+  { reason : disagreement_reason
+  ; kind : string
   ; base_url : string
   ; declarations : (string * Provider_admission_state.allowance) list
   }

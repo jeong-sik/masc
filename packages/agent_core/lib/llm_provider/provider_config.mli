@@ -27,6 +27,13 @@ type provider_kind = Provider_kind.t =
     Gemini codec with OAuth bearer tokens; Gemini Developer API uses its key. *)
 type auth_scheme = Provider_default | Bearer_token
 
+module Admission_account : sig
+  type t [@@deriving show, eq]
+
+  val of_string : string -> (t, string) result
+  val to_string : t -> string
+end
+
 type credential_refresh_error = Credential_unavailable | Invalid_credential_response
 type credential_source =
   | Static_credential
@@ -292,7 +299,7 @@ type t =
     (** Per-endpoint bound on concurrent in-flight completion dispatches.
       [None] applies no bound. [Some n] admits at most [n] concurrent
       dispatches process-wide for this endpoint identity
-      [(kind, base_url, api-key identity)]; excess dispatches wait for a
+      (the named [admission_account], or the endpoint and credential); excess dispatches wait for a
       permit (see {!Provider_admission}). Must be [>= 1] when declared;
       {!Complete.complete} rejects the request otherwise.
 
@@ -300,6 +307,8 @@ type t =
       never selects one from provider kind, URL, model, or process
       environment.
       @since 0.216.0 *)
+  ; admission_account : Admission_account.t option
+    (** Public name of the upstream capacity shared by this binding. *)
   ; admission_priority_run_limit : int option
     (** How many permits in a row this endpoint identity may hand to
       [Priority] requests while a [Standard] request waits (see
@@ -365,6 +374,7 @@ val make
   -> ?previous_response_id:string
   -> ?connect_timeout_s:float
   -> ?max_concurrent_requests:int
+  -> ?admission_account:Admission_account.t
   -> ?admission_priority_run_limit:int
   -> ?admission_class:Admission_class.t
   -> unit

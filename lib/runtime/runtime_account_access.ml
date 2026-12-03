@@ -956,6 +956,7 @@ let strip_api_credentials (config : Llm_provider.Provider_config.t) =
   { config with
     Llm_provider.Provider_config.api_key = Llm_provider.Secret.empty
   ; headers = []
+  ; admission_account = None
   ; credential_source = Llm_provider.Provider_config.Static_credential
   }
 ;;
@@ -1098,8 +1099,9 @@ let same_api_admission_endpoint left right =
     (raw_api_config left) (raw_api_config right)
 ;;
 
-let api_admission_snapshot sealed =
-  Llm_provider.Provider_admission.snapshot_for ~config:(raw_api_config sealed)
+let api_admission_snapshot = function
+  | Host_api config -> Llm_provider.Provider_admission.snapshot_for ~config
+  | Person_api _ -> None (* The authorized key determines this caller's pool. *)
 ;;
 
 type native_refusal =

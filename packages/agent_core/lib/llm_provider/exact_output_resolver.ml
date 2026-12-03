@@ -823,11 +823,13 @@ let load_resolver_snapshot
          let* () =
            validate_model_path ~target_ref:target.target_ref kind target.model_id
          in
-         let max_concurrent_requests, admission_priority_run_limit =
+         let admission_account, max_concurrent_requests, admission_priority_run_limit =
            match target.wire with
-           | Catalog_provider_wire -> None, None
+           | Catalog_provider_wire -> None, None, None
            | Binding_wire { config = binding; _ } ->
-             binding.PC.max_concurrent_requests, binding.PC.admission_priority_run_limit
+             binding.PC.admission_account,
+             binding.PC.max_concurrent_requests,
+             binding.PC.admission_priority_run_limit
          in
          (* A binding answers with the policy its ordinary requests run on: its
             own deployment declaration first, else the frozen catalog row.
@@ -873,6 +875,7 @@ let load_resolver_snapshot
              ?model_anthropic_thinking_control_override:anthropic_thinking_control
              ~reasoning_uncontrolled
              ?connect_timeout_s:target.connect_timeout_s
+             ?admission_account
              ?max_concurrent_requests
              ?admission_priority_run_limit
              ()

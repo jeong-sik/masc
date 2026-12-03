@@ -5,6 +5,8 @@ type key
 val key :
   kind:string -> base_url:string -> secret:Secret.identity option -> key
 
+val account_key : Provider_config.Admission_account.t -> kind:string -> base_url:string -> key
+
 val key_equal : key -> key -> bool
 
 (** What one config declares for its endpoint identity: the permit count

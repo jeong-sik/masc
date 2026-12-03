@@ -623,68 +623,64 @@ let test_concurrent_owned_writers_share_uncached_preparation () =
 ;;
 
 let test_owner_cancellation_wakes_waiter () =
-  Eio_main.run
-  @@ fun _env ->
-  with_eio_guard
-  @@ fun () ->
+  Eio_main.run @@ fun env ->
+  with_eio_guard @@ fun () ->
   KF.clear_dir_cache ();
   let base = temp_dir () in
-  Fun.protect
-    ~finally:(fun () -> cleanup_dir base)
-    (fun () ->
-       let contended = Filename.concat base "contended" in
-       let path = Filename.concat contended "request.json" in
-       let hook = blocking_hook base in
-       let owner_result, resolve_owner_result = Eio.Promise.create () in
-       let waiter_started, resolve_waiter_started = Eio.Promise.create () in
-       let waiter_result, resolve_waiter_result = Eio.Promise.create () in
-       let waiter_prepared = Atomic.make false in
-       Eio.Switch.run
-       @@ fun sw ->
-       Eio.Fiber.fork ~sw (fun () ->
-         let outcome =
-           try
-             match
-               KF.For_testing.save_json_durable_atomic
-                 ~before_stage:(fun _ -> ())
-                 ~before_directory_fsync:
-                   (block_once hook (fun () ->
-                      raise (Eio.Cancel.Cancelled (Failure "synthetic owner cancel"))))
-                 path
-                 (`Assoc [])
-             with
-             | Ok () -> fail "faulted owner unexpectedly succeeded"
-             | Error error -> Owner_error error
-           with
-           | Eio.Cancel.Cancelled _ -> Owner_cancelled
-         in
-         Eio.Promise.resolve resolve_owner_result outcome);
-       Eio.Promise.await hook.entered;
-       Eio.Fiber.fork ~sw (fun () ->
-         Eio.Promise.resolve resolve_waiter_started ();
-         let result =
-           KF.For_testing.save_json_durable_atomic
-             ~before_stage:(function
-               | KF.Directory_prepare -> Atomic.set waiter_prepared true
-               | _ -> ())
-             path
-             (`Assoc [])
-         in
-         Eio.Promise.resolve resolve_waiter_result result);
-       Fun.protect
-         ~finally:(fun () -> release_blocking_hook hook)
-         (fun () ->
-            Eio.Promise.await waiter_started;
-            release_blocking_hook hook;
-            (match Eio.Promise.await owner_result with
-             | Owner_cancelled -> ()
-             | Owner_error error ->
-               failf
-                 "owner cancellation was converted to an error: %s"
-                 (KF.durable_write_error_to_string error));
-            require_durable_ok "waiter takeover" (Eio.Promise.await waiter_result);
-            check bool "cancelled owner permits waiter retry" true
-              (Atomic.get waiter_prepared)))
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let check_interruption label ?(cancel_owner = false) interruption =
+    let directory = Filename.concat base label in
+    let path = Filename.concat directory "request.bin" in
+    let hook = blocking_hook base in
+    let parked, signal_parked = Eio.Promise.create () in
+    let owner_scope, signal_scope = Eio.Promise.create () in
+    let preparations = Atomic.make 0 in
+    Eio.Switch.run @@ fun sw ->
+    with_blocking_hook_release hook @@ fun () ->
+    Eio.Time.with_timeout_exn env#clock coordination_watchdog_seconds @@ fun () ->
+    let owner = Eio.Fiber.fork_promise ~sw (fun () ->
+      match Eio.Cancel.sub (fun scope ->
+        Eio.Promise.resolve signal_scope scope;
+        KF.For_testing.save_bytes_durable_atomic_stats ~ownership_root:base ~before_stage:ignore
+          ~before_directory_fsync:(block_once hook (fun () -> raise interruption)) path "owner") with
+      | exception cause -> check bool (label ^ " owner receives its original exception") true (cause == interruption)
+      | Error error -> fail (KF.durable_write_error_to_string error)
+      | Ok _ -> fail "interrupted owner reported a durable write") in
+    Eio.Promise.await hook.entered;
+    let waiter = Eio.Fiber.fork_promise ~sw (fun () ->
+      require_directory_lease "parked waiter takes over" (KDD.For_testing.ensure ~ownership_root:base
+        ~after_validation:ignore ~before_claim:ignore
+        ~before_wait:(fun () -> ignore (Eio.Promise.try_resolve signal_parked ()))
+        ~before_prepare:(fun () -> Atomic.incr preparations) ~before_directory_fsync:ignore directory);
+      require_durable_ok "waiter writes after takeover" (KF.save_bytes_durable_atomic ~ownership_root:base path "waiter")) in
+    Eio.Promise.await parked;
+    if cancel_owner then Eio.Cancel.cancel (Eio.Promise.await owner_scope) Synthetic_observer_cancel;
+    release_blocking_hook hook;
+    Eio.Promise.await_exn owner;
+    Eio.Promise.await_exn waiter;
+    check int (label ^ " waiter prepares the directory once") 1 (Atomic.get preparations);
+    check string (label ^ " waiter bytes") "waiter" (In_channel.with_open_bin path In_channel.input_all)
+  in
+  let cancelled = Eio.Cancel.Cancelled Synthetic_owner_failure in
+  check_interruption "direct" cancelled;
+  check_interruption "cleanup" ~cancel_owner:true (Fun.Finally_raised cancelled);
+  let frames = Printexc.get_callstack 8 in
+  check_interruption "break" (Eio.Exn.Multiple [Sys.Break, frames; Failure "cleanup", frames]);
+  let check_release label primary cleanup expected =
+    let dir = Filename.concat base label in
+    let ensure ~prepare ?after_claims_removed () =
+      KDD.For_testing.ensure ~ownership_root:base ~after_validation:ignore ~before_claim:ignore
+        ~before_prepare:prepare ~before_directory_fsync:ignore ?after_claims_removed dir
+    in
+    (match ensure ~prepare:(fun () -> raise primary)
+             ~after_claims_removed:(fun () -> raise cleanup) () with
+     | exception exn -> check bool label true (exn == expected)
+     | Ok _ | Error _ -> fail (label ^ " returned after an interruption"));
+    require_directory_lease "the interrupted claim was released" (ensure ~prepare:ignore ())
+  in
+  let secondary = Fun.Finally_raised (Eio.Cancel.Cancelled Synthetic_observer_cancel) in
+  check_release "cleanup-interrupts" (Failure "preparation") secondary secondary;
+  check_release "primary-interrupted-first" cancelled secondary cancelled
 ;;
 
 (* An ordinary owner failure is shared with whoever is already parked on that
@@ -1043,6 +1039,46 @@ let check_preserves_raw_backtrace ~label ~expected_backtrace observed_backtrace 
      && String.equal (String.sub observed 0 (String.length expected)) expected)
 ;;
 
+let test_bytes_stats_interruption_at_rename () =
+  Eio_main.run @@ fun _env ->
+  with_eio_guard @@ fun () ->
+  let base = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base) @@ fun () ->
+  let path = Filename.concat base "checkpoint.bin" in
+  let before = "previous bytes" and after = "replacement bytes" in
+  let frames = Printexc.get_callstack 16 in
+  let exercise stage ~renamed interruption =
+    let write fault =
+      require_durable_ok "seed previous file" (KF.save_bytes_durable_atomic ~ownership_root:base path before);
+      let outcome =
+        match KF.For_testing.save_bytes_durable_atomic_stats ~ownership_root:base
+          ~before_stage:(fun current -> if current = stage then Printexc.raise_with_backtrace fault frames)
+          path after with
+        | result -> `Returned result
+        | exception cause -> `Raised (cause, Printexc.get_raw_backtrace ())
+      in
+      check string "visible file after interruption" (if renamed then after else before)
+        (In_channel.with_open_bin path In_channel.input_all);
+      outcome
+    in
+    (match write (Unix.Unix_error (Unix.ENOSPC, "fsync", path)) with
+     | `Returned (Error error) ->
+       check bool "ordinary error retains the failed stage" true (error.stage = stage);
+       check bool "ordinary error reports whether rename took place" renamed error.renamed
+     | `Returned (Ok _) -> fail "failed write returned file stats"
+     | `Raised (cause, _) -> fail (Printexc.to_string cause));
+    match write interruption with
+    | `Raised (cause, observed) ->
+      check bool "the entire exception leaves the writer" true (cause == interruption);
+      check_preserves_raw_backtrace ~label:"write interruption" ~expected_backtrace:frames observed
+    | `Returned (Error error) -> fail (KF.durable_write_error_to_string error)
+    | `Returned (Ok _) -> fail "interrupted write returned file stats"
+  in
+  exercise KF.Atomic_rename ~renamed:false (Fun.Finally_raised (Eio.Cancel.Cancelled Exit));
+  exercise KF.Parent_directory_fsync_after_rename ~renamed:true
+    (Eio.Exn.Multiple [Sys.Break, frames; Failure "cleanup", frames])
+;;
+
 let test_durable_commit_observer_failure_is_typed () =
   KF.clear_dir_cache ();
   let base = temp_dir () in
@@ -1382,6 +1418,10 @@ let () =
             "pressure observer preserves post-rename error"
             `Quick
             test_pressure_observer_failure_preserves_post_rename_error
+        ; test_case
+            "byte writer preserves interruption and file contents across rename"
+            `Quick
+            test_bytes_stats_interruption_at_rename
         ; test_case
             "pressure observer preserves post-unlink error"
             `Quick

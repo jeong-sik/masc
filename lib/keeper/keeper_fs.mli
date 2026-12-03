@@ -72,10 +72,9 @@ type durable_commit_outcome =
     non-blocking, and perform no I/O or Eio operation.
 
     A normally returning callback produces [Committed], after which pending
-    cooperative cancellation is checked as usual. An observer exception,
-    including [Eio.Cancel.Cancelled], produces
-    [Committed_but_observer_failed] with its raw backtrace instead of escaping
-    through the pre-commit write-failure channel. The caller owns any
+    cooperative cancellation is checked as usual. A direct [Eio.Cancel.Cancelled]
+    raised by the observer propagates. Other observer exceptions produce
+    [Committed_but_observer_failed] with their raw backtrace. The caller owns any
     identity-bound reconciliation required by that outcome. *)
 val save_bytes_durable_atomic_observed
   :  on_durable_commit:(unit -> unit)
@@ -86,7 +85,10 @@ val save_bytes_durable_atomic_observed
   -> (durable_commit_outcome, durable_write_error) result
 
 (** Strict durable atomic write of the supplied immutable byte string.
-    The payload is written exactly, without parsing or re-encoding. It provides
+    An interruption during a write stage propagates, including when wrapped by
+    cleanup or concurrent failures. If rename already ran, the new file can be
+    visible even when the write is interrupted. The payload is written
+    exactly, without parsing or re-encoding. It provides
     equivalent semantics through the same core transaction and completion
     check without installing an observer. *)
 val save_bytes_durable_atomic
@@ -132,8 +134,9 @@ val save_json_durable_atomic
     consecutive pieces, which are appended to the file in order; the live
     canonical checkpoints measured 2026-09-16 were 111MB and 107MB, so a source
     that joined them would allocate that whole document again on every save.
-    [encoded_source] must be a pure closure; an exception it raises becomes a
-    [Payload_encode] failure. This keeps large checkpoint encodes from monopolizing the Eio
+    [encoded_source] must be a pure closure. An ordinary encoder exception
+    becomes a [Payload_encode] failure. Interruptions propagate as they do for
+    {!save_bytes_durable_atomic}. This keeps large checkpoint encodes from monopolizing the Eio
     scheduler while preserving the same atomic publication and ownership
     contract; blocking filesystem operations still run in a systhread.
 

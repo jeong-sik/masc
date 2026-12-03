@@ -347,7 +347,7 @@ let claim components =
        | _ :: _ -> Own_preparations owned))
 ;;
 
-let release ~completion owned =
+let release ?after_claims_removed ~completion owned =
   let removal =
     try
       with_prepare_lock (fun () ->
@@ -358,9 +358,10 @@ let release ~completion owned =
                Directory_key_table.remove preparations key
              | Some _ | None -> ())
           owned);
+      Option.iter (fun observe -> observe ()) after_claims_removed;
       Ok ()
     with
-    | exn -> Error (exn, Printexc.get_raw_backtrace ()) (* cancel-guard-ok: with_prepare_lock runs in a systhread, no Eio suspension *)
+    | exn -> Error (exn, Printexc.get_raw_backtrace ())
   in
   List.iter (fun (_, preparation) -> finish preparation completion) owned;
   removal
@@ -414,17 +415,21 @@ let capture_operation f =
   | exn -> Error (Operation_failed (exn, Printexc.get_raw_backtrace ()))
 ;;
 
-let propagate_cancellation outcome =
-  Eio_guard.check_if_ready ();
-  match outcome with
-  | Error (Operation_failed ((Eio.Cancel.Cancelled _ as exn), backtrace)) ->
+let reraise_interrupted_preparation = function
+  | Operation_failed (exn, backtrace) when Llm_provider.Reserved_exn.contains_reserved exn ->
     Printexc.raise_with_backtrace exn backtrace
-  | (Ok _ | Error (Directory_chain_failed _ | Operation_failed _)) as outcome -> outcome
+  | Directory_chain_failed _ | Operation_failed _ -> ()
+;;
+
+let check_interruption outcome =
+  Result.iter_error reraise_interrupted_preparation outcome;
+  Eio_guard.check_if_ready ();
+  outcome
 ;;
 
 let completion_of_outcome = function
   | Ok () -> Prepared
-  | Error (Operation_failed (Eio.Cancel.Cancelled _, _)) -> Retry
+  | Error (Operation_failed (exn, _)) when Llm_provider.Reserved_exn.contains_reserved exn -> Retry
   | Error ((Directory_chain_failed _ | Operation_failed _) as failure) -> Failed failure
 ;;
 
@@ -504,12 +509,11 @@ let validate_current_lease keys target =
          |> Option.map (fun token -> { key = target; token })
        in
        let observation =
-         try Ok (Eio_guard.run_in_systhread ~label:"durable-dir-cached-chain" (fun () ->
-           observe_cached_owned_chain cache keys)) with
-         | Eio.Cancel.Cancelled _ as exn -> raise exn
-         | exn -> Error (Operation_failed (exn, Printexc.get_raw_backtrace ()))
+         capture_operation (fun () ->
+           Ok (Eio_guard.run_in_systhread ~label:"durable-dir-cached-chain" (fun () ->
+             observe_cached_owned_chain cache keys)))
+         |> check_interruption
        in
-       Eio_guard.check_if_ready ();
        (match observation with
         | Error _ as error -> error
         | Ok Cached_chain_current ->
@@ -538,17 +542,22 @@ let rec ensure_with
           ~after_validation
           ~before_claim
           ~before_wait
+          ?after_claims_removed
           ~before_prepare
           ~before_directory_fsync
           ?ownership_root
           dir
   =
+  let retry () =
+    ensure_with ~after_validation ~before_claim ~before_wait ?after_claims_removed
+      ~before_prepare ~before_directory_fsync ?ownership_root dir
+  in
   match directory_chain ?ownership_root dir with
   | Error error -> Error (Directory_chain_failed error)
   | Ok (root, components, target, follow) ->
    (match
       validate_current_lease (root :: components) target
-      |> propagate_cancellation
+      |> check_interruption
     with
     | Error _ as error -> error
     | Ok (Some lease) -> Ok lease
@@ -560,44 +569,23 @@ let rec ensure_with
           match ensure_root ~follow root with
           | Ok () -> Ok ()
           | Error error -> Error (Directory_chain_failed error)))
-      |> propagate_cancellation
+      |> check_interruption
     with
     | Error _ as error -> error
     | Ok () ->
       before_claim ();
       (match claim components with
        | Already_durable ->
-         ensure_with
-           ~after_validation
-           ~before_claim
-           ~before_wait
-           ~before_prepare
-           ~before_directory_fsync
-           ?ownership_root
-           dir
+         retry ()
        | Await_preparation preparation ->
          (match await_preparation ~before_wait preparation with
           | Prepared | Retry ->
-            ensure_with
-              ~after_validation
-              ~before_claim
-              ~before_wait
-              ~before_prepare
-              ~before_directory_fsync
-              ?ownership_root
-              dir
+            retry ()
           | Failed failure -> Error failure)
        | Observe_completion completion ->
          (match completion with
           | Prepared | Retry ->
-            ensure_with
-              ~after_validation
-              ~before_claim
-              ~before_wait
-              ~before_prepare
-              ~before_directory_fsync
-              ?ownership_root
-              dir
+            retry ()
           | Failed failure -> Error failure)
        | Own_preparations owned ->
          let outcome =
@@ -607,37 +595,34 @@ let rec ensure_with
          let completion = completion_of_outcome outcome in
          let cleanup =
            if Eio_guard.is_eio_fiber ()
-           then Eio.Cancel.protect (fun () -> release ~completion owned)
-           else release ~completion owned
+           then Eio.Cancel.protect (fun () -> release ?after_claims_removed ~completion owned)
+           else release ?after_claims_removed ~completion owned
          in
          (match cleanup, outcome with
-          | Ok (), (Error _ as outcome) -> propagate_cancellation outcome
+          | Ok (), (Error _ as outcome) -> check_interruption outcome
           | Ok (), Ok () ->
             Eio_guard.check_if_ready ();
-            ensure_with
-              ~after_validation
-              ~before_claim
-              ~before_wait
-              ~before_prepare
-              ~before_directory_fsync
-              ?ownership_root
-              dir
+            retry ()
           | Error (cleanup_exn, cleanup_backtrace), Ok () ->
-            propagate_cancellation
+            check_interruption
               (Error (Operation_failed (cleanup_exn, cleanup_backtrace)))
-          | Error (cleanup_exn, _), Error failure ->
+          | Error (cleanup_exn, cleanup_backtrace), Error failure ->
+            reraise_interrupted_preparation failure;
+            if Llm_provider.Reserved_exn.contains_reserved cleanup_exn then
+              Printexc.raise_with_backtrace cleanup_exn cleanup_backtrace;
             Log.Keeper.warn
               "filesystem_runtime: directory preparation ownership cleanup failed: %s"
               (Printexc.to_string cleanup_exn);
-            propagate_cancellation (Error failure))))
+            Eio_guard.check_if_ready ();
+            Error failure)))
 ;;
 
 let ensure = ensure_with ~after_validation:(fun () -> ()) ~before_claim:(fun () -> ())
-  ~before_wait:(fun () -> ())
+  ~before_wait:(fun () -> ()) ?after_claims_removed:None
 
 module For_testing = struct
-  let ensure ~after_validation ~before_claim ?(before_wait = fun () -> ())
+  let ensure ~after_validation ~before_claim ?(before_wait = fun () -> ()) ?after_claims_removed
       ~before_prepare ~before_directory_fsync ?ownership_root dir =
-    ensure_with ~after_validation ~before_claim ~before_wait
+    ensure_with ~after_validation ~before_claim ~before_wait ?after_claims_removed
       ~before_prepare ~before_directory_fsync ?ownership_root dir
 end

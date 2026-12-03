@@ -1958,7 +1958,7 @@ let backend ~store ~artifact_store () = match !override with
                   | Ok release -> Format.asprintf "%a" Eio.Process.pp_status release.exit_status
                   | Error error -> Lane_addon_native_worker.error_to_string error);
               } in
-               match Lane_addon_native_worker.start ~sw ~clock ~admission ~launcher ~contract ~command
+               match Lane_addon_native_worker.start ~sw ~clock ~installation_id ~admission ~launcher ~contract ~command
                  ?env
                  ~grace_seconds:Process_eio.child_exit_grace_seconds ~cwd:Eio.Path.(fs / package.directory)
                  ~artifact_store:store ~on_created:(fun worker ->
@@ -2018,7 +2018,7 @@ let backend ~store ~artifact_store () = match !override with
             await_exit=(fun () -> Format.asprintf "%a" Eio.Process.pp_status (Lane_addon_worker.await_exit worker)) } in
           let* clock = Option.to_result ~none:(Lifecycle.Worker_failed "container clock is unavailable") clock in
           Lane_addon_worker.start ~sw ~clock ~control_timeout_sec ~mgr:Posix_spawn_process_mgr.mgr
-            ~instance_id ~package ?state_owner ~on_engine ~is_live_instance ~scope
+            ~installation_id ~instance_id ~package ?state_owner ~on_engine ~is_live_instance ~scope
             ~on_created:(fun worker -> on_created (wrap worker)) ~artifact_store:store ?sampling_handler ()
           |> Result.map wrap |> Result.map_error Lane_addon_worker.start_failure);
       acquire=Lane_addon_sources.acquire;
@@ -3759,6 +3759,43 @@ let change_declaration_file ~access (authority : Lane_addon_config.authority) =
   | (Lane_addon_sources.Keeper _ | Unauthenticated), Lane_addon_config.Operator_marked ->
       Error marked_file_is_operator_only
 
+(* Attach leaves one LaneAddon line whether it attaches or not. A manual
+   Attach has no declaration, so it names no installation; a declared one
+   names its installation. A declared Attach that fails is not logged here:
+   it is retried every beat and already shows as the declaration's issue. *)
+let installation_field (configuration : configuration_owner option) = match configuration with
+  | Some owner -> `String owner.id
+  | None -> `Null
+
+let log_attached ~configuration ~(package : package) ~run_id ~instance_id =
+  Log.LaneAddon.emit Log.Info
+    ~details:(`Assoc [
+      "event", `String "attach";
+      "outcome", `String "attached";
+      "installation_id", installation_field configuration;
+      "instance_id", `String instance_id;
+      "package_id", `String package.id;
+      "run_id", `String run_id ])
+    (Printf.sprintf "attached %s as instance %s%s" package.id instance_id
+       (match configuration with
+        | Some owner -> " for installation " ^ owner.id
+        | None -> " by manual Attach"))
+
+let log_manual_attach_refused ~manifest_path ~run_id error =
+  let level, outcome, reason = match error with
+    | Request_rejected reason -> Log.Warn, "rejected", reason
+    | Runtime_failed reason -> Log.Error, "failed", reason in
+  let optional = function Some text -> `String text | None -> `Null in
+  Log.LaneAddon.emit level
+    ~details:(`Assoc [
+      "event", `String "attach";
+      "outcome", `String outcome;
+      "installation_id", `Null;
+      "manifest_path", optional manifest_path;
+      "run_id", optional run_id;
+      "reason", `String reason ])
+    (Printf.sprintf "manual Attach %s: %s" outcome reason)
+
 let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~source_access ~visibility ~max_exact_in_flight =
   (* An image that is not on the host is not a worker that failed. Creating one
      would fail the same way on every attempt and leave an instance behind each
@@ -3802,6 +3839,7 @@ let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~source_access ~
     ~instance_id:e.instance_id ~package ~binding in
   let* () = persist m e in
   Hashtbl.add m.entries e.instance_id e;
+  log_attached ~configuration ~package ~run_id ~instance_id:e.instance_id;
   wake e; run ~sw ~read_browser_document:(read_browser_document m)
     (backend ~store:m.store ~artifact_store:m.artifact_store ()) m e;
   Ok (entry_json e)
@@ -4534,6 +4572,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ~config ~ope
              | _ -> delivery in
            let* fields = runtime_result (object_ published) in Ok (`Assoc (("delivery", delivery) :: fields)))
   | Attach ->
+      let attempt () =
       let* path = request_result (text args "manifest_path") in let* run_id = request_result (text args "run_id") in
       let* binding = match List.assoc_opt "binding" args with Some (`Assoc _ as value) -> Ok value
         | _ -> Error (Request_rejected "binding requires an object") in
@@ -4574,7 +4613,14 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ~config ~ope
       let* () = request_result (Lane_addon_sources.authorize ~workspace:config.Workspace.base_path ~access:source_access binding) in
       (* A manual Attach has no declaration to name a count. *)
       runtime_result (attach_entry ~sw m ~run_id ~package ~binding ~configuration:None ~source_access ~visibility
-        ~max_exact_in_flight:Lane_addon_config.one_exact_at_a_time))
+        ~max_exact_in_flight:Lane_addon_config.one_exact_at_a_time)) in
+      let attached = attempt () in
+      (match attached with
+       | Ok _ -> ()
+       | Error error ->
+           let given name = match List.assoc_opt name args with Some (`String text) -> Some text | Some _ | None -> None in
+           log_manual_attach_refused ~manifest_path:(given "manifest_path") ~run_id:(given "run_id") error);
+      attached
   | Observe ->
       let* e = request_result (find m args) in
       if e.stopping then Error (Request_rejected "instance is stopping or detached")

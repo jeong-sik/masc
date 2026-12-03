@@ -284,6 +284,36 @@ let with_fixture ?acquire ?observe_step ?(msx_worker=false) f =
                       (fun ~invoke:_ ~detach -> run (); detach ())
                   else run ())))))))
 
+(* An Attach leaves one LaneAddon line whether it attaches or is refused, so
+   an operator can find either in the system log later. *)
+let test_attach_and_its_refusal_are_logged () = with_fixture (fun _ _ config dir _ ->
+  let attach_entries () =
+    Log.Ring.recent ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+    |> List.filter (fun (entry : Log.Ring.entry) ->
+      String.equal entry.module_name "LaneAddon"
+      && member "event" entry.details = `String "attach") in
+  let before = List.length (attach_entries ()) in
+  let id = attach config dir "good" in
+  (match dispatch config Runtime.Attach
+     ["manifest_path", `String (Filename.concat dir "missing.toml");
+      "run_id", `String "refused-run"; "binding", `Assoc []] with
+   | Error (_ : string) -> ()
+   | Ok _ -> fail "missing manifest was attached");
+  let logged = attach_entries () |> List.filteri (fun index _ -> index >= before) in
+  check (list string) "one attached line, then one rejected line"
+    ["attached"; "rejected"]
+    (List.map (fun (entry : Log.Ring.entry) -> text "outcome" entry.details) logged);
+  match logged with
+  | [attached; rejected] ->
+      check string "the attached line names its instance" id (text "instance_id" attached.details);
+      check bool "a manual Attach names no installation" true
+        (member "installation_id" attached.details = `Null);
+      check string "the rejected line keeps the run it was asked for" "refused-run"
+        (text "run_id" rejected.details);
+      check bool "the rejected line is a warning" true (rejected.level = Log.Warn);
+      detach config id
+  | [] | [_] | _ :: _ :: _ :: _ -> fail "expected exactly two attach lines")
+
 let test_hang_error_coalescing_and_primary_progress () = with_fixture (fun env sw config dir state ->
   let clock = Eio.Stdenv.clock env in
   let blocked = attach config dir "hang" in
@@ -2600,6 +2630,7 @@ let test_a_consumer_refused_during_a_call_captures_again () =
   await_phase clock config producer "detached")
 
 let () = run "Lane Add-on runtime" ["optional extension", [
+  test_case "Attach and its refusal are logged" `Quick test_attach_and_its_refusal_are_logged;
   test_case "a declared read keeps the last observation" `Quick test_a_declared_read_keeps_the_last_observation;
   test_case "a host port still observes after a declared read" `Quick
     test_a_host_port_still_observes_after_a_declared_read;

@@ -20,7 +20,7 @@ val phase : t -> phase
 val process_identity : t -> Lane_addon_lifecycle.resource option
 (** The actual connected child, available before discovery; not signal authority. *)
 val start : sw:Eio.Switch.t -> clock:_ Eio.Time.clock ->
-  grace_seconds:float -> admission:Native_addon_lease.t -> launcher:string ->
+  grace_seconds:float -> installation_id:string -> admission:Native_addon_lease.t -> launcher:string ->
   contract:Lane_addon_worker_protocol.contract -> command:command ->
   ?cwd:Eio.Fs.dir_ty Eio.Path.t -> ?env:string array ->
   ?artifact_store:Lane_addon_store.t ->
@@ -33,7 +33,9 @@ val start : sw:Eio.Switch.t -> clock:_ Eio.Time.clock ->
     retain this exact handle or request stop while initialization is blocked.
     Cancellation of startup or an operation requests background cleanup and
     propagates. No retry.
-    Call and lifecycle operations run on the host owner's Eio domain. *)
+    Call and lifecycle operations run on the host owner's Eio domain.
+    The child's stderr is a pipe this worker reads to its end; each line is
+    kept in the system log under [installation_id] and the instance ID. *)
 val request_stop : t -> unit
 (** Non-blocking revocation and stop request, including from [on_created]. *)
 val stop : t -> (release, error) result

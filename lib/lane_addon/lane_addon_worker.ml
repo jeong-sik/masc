@@ -293,7 +293,7 @@ let stop t =
     Protocol.close t.protocol;
     Ok ()
 
-let start ~sw ~clock ~control_timeout_sec ~mgr ~instance_id ~(package : package) ?state_owner
+let start ~sw ~clock ~control_timeout_sec ~mgr ~installation_id ~instance_id ~(package : package) ?state_owner
     ?(docker_command = "docker") ?(container_command = "container") ?(on_engine = fun _ -> Ok ()) ?(is_live_instance = fun _ -> true) ?scope ?(on_created = fun _ -> ()) ?artifact_store ?sampling_handler () =
   let* () = if String.trim instance_id = "" then Error (Invalid_package "instance_id must be non-blank")
     else Ok () in
@@ -440,23 +440,18 @@ let start ~sw ~clock ~control_timeout_sec ~mgr ~instance_id ~(package : package)
       if not (String.equal inspected_id id) then
         Error (engine_error runtime ~operation:"inspect" "container ID changed")
       else
-        (* Drain package stderr asynchronously with a fixed-size buffer so a
-           chatty container never deadlocks on a full OS pipe while still
-           allocating bounded host memory. *)
+        (* The container runs with no engine log driver, so this pipe is the
+           only place its stderr goes. Each line is kept in the system log
+           under this installation; the read never stops, so a chatty
+           container cannot fill the OS pipe and block. *)
         let stderr_r, stderr_w = Eio.Process.pipe ~sw mgr in
         stderr_source := Some stderr_r;
+        let origin = { Lane_addon_worker_output.installation_id; instance_id;
+                       worker = Container runtime } in
         Eio.Fiber.fork_daemon ~sw (fun () ->
-          let buf = Cstruct.create 4096 in
-          let rec drain () =
-            match Eio.Flow.single_read stderr_r buf with
-            | 0 -> ()
-            | (_ : int) -> drain ()
-            | exception (End_of_file | Eio.Io _ | Unix.Unix_error _ | Invalid_argument _) ->
-              ()
-          in
           Fun.protect
             ~finally:(fun () -> close_quietly stderr_r)
-            drain;
+            (fun () -> Lane_addon_worker_output.drain origin stderr_r);
           `Stop_daemon);
         let protocol_error error = Protocol_failed (Agent_core.Error.to_string error) in
         let* client =

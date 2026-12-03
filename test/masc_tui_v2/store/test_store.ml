@@ -1164,7 +1164,7 @@ let test_identity_check_waits_for_a_starting_server () =
     (waiting.incidents = probing.incidents);
   let initial_wait, _ = health ~ms:0 (Model.initial ()) (Error (starting_refusal ())) in
   ignore (check_health ~ms:1_000 initial_wait true "health can first report startup" : Model.t);
-  let manual, manual_cmds = Update.step ~now:(at 500) waiting (char_key "r") in
+  let manual, manual_cmds = Update.step ~now:(at 500) waiting (Msg.Key_event (char_key "r")) in
   Alcotest.(check bool) "manual refresh owns a new health request" true
     (has_get_health manual_cmds && not (Epoch.equal manual.epoch waiting.epoch));
   let in_flight = check_health ~ms:1_000 manual false "manual refresh consumes the previous timer" in

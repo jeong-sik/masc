@@ -6,6 +6,8 @@ import { html } from 'htm/preact'
 import { render } from 'preact'
 import { act } from 'preact/test-utils'
 import { describe, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { makeSignedInSession } from '../../test-support/auth-session'
 
 // Counts fence enhancement without loading a diagram renderer.
 const enhanceRichCode = vi.hoisted(() => vi.fn(() => () => {}))
@@ -49,4 +51,40 @@ describe('MarkdownContent linkRewrites', () => {
     expect(link()?.hasAttribute('title')).toBe(false)
     render(null, container)
   })
+})
+
+it('hydrates standalone external links through the member session and restores the link when that session changes', async () => {
+  const container = document.createElement('div')
+  const source = 'https://example.org/guide'
+  const title = 'A guide <b>with plain text metadata</b>'
+  const imageId = 'a'.repeat(64)
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(String(input)).toBe('/api/v1/dashboard/link-previews')
+    expect(new Headers(init?.headers).get('x-masc-csrf-token')).toBe('csrf-preview')
+    expect(JSON.parse(String(init?.body))).toEqual({ urls: [source] })
+    return Response.json({ previews: { [source]: { title, image_preview_id: imageId } } })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-preview' })
+  const text = `[Guide](${source}#login)\n\nSome [inline context](https://example.org/inline).`
+  try {
+    act(() => { render(html`<${MarkdownContent} text=${text} document />`, container) })
+    const card = () => container.querySelector('a.masc-link-preview')
+    await vi.waitFor(() => expect(card()).not.toBeNull())
+    expect(card()?.getAttribute('href')).toBe(`${source}#login`)
+    expect(card()?.querySelector('strong')?.textContent).toBe(title)
+    expect(card()?.querySelector('b')).toBeNull()
+    expect(card()?.querySelector('img')?.getAttribute('src')).toBe(`/api/v1/dashboard/link-preview-image?id=${imageId}`)
+    act(() => {
+      authSession.value = makeSignedInSession({ role: 'worker', contentAccess: 'shared_read_only' })
+      bumpSessionEpoch()
+    })
+    expect(card()).toBeNull()
+    expect(container.querySelector('a')?.textContent).toBe('Guide')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  } finally {
+    act(() => { render(null, container) })
+    resetAuthStateForTests()
+    vi.unstubAllGlobals()
+  }
 })

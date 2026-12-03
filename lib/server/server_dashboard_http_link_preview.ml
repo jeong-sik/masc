@@ -331,17 +331,10 @@ let fetch_preview ~clock ~net url =
                            ~favicon_url:(default_favicon_url normalized_url)
                            ~cache_state:"miss" ())
                     else
-                      (* Byte slicing a UTF-8 body can split a multibyte
-                         character at max_html_chars, and the partial byte
-                         kills downstream decoding (#7690 shape). utf8_prefix
-                         clamps to the previous character boundary and passes
-                         shorter bodies through unchanged. *)
-                      let body =
-                        String_util.utf8_prefix ~max_bytes:max_html_chars
-                          response.body
-                      in
                       let extracted =
-                        extract_html_preview_fields ~url:final_url body
+                        Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+                          extract_html_preview_fields ~url:final_url response.body)
+                        |> Pool_work.submit
                       in
                       let canonical_url =
                         match extracted.canonical_url with

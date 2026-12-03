@@ -213,6 +213,30 @@ describe('memory postcards', () => {
     expect(view.queryByRole('button', { name: '같은 요청 다시 시도' })).toBeNull()
   })
 
+  it.each([
+    ['generation_outcome_unknown', 409], ['invalid_generated_image', 502],
+  ] as const)('starts a new edition only on explicit draw after %s', async (code, status) => {
+    const saved = '10a7f580-8c29-424b-9b4b-bcdc564468cb'
+    const requests: string[] = []
+    serve((url, init) => {
+      if (url !== collection) return json({}, 404)
+      if (init?.method !== 'POST') return json(inventory([saved], saved))
+      const { version_id } = JSON.parse(String(init.body))
+      requests.push(version_id)
+      return requests.length === 1 ? json({ error: code }, status) : json(inventory([saved, version_id], saved))
+    })
+    const view = openMemory()
+    fireEvent.click(within((await view.findByText(fact.claim)).closest('tr')!).getByRole('button', { name: '엽서' }))
+    fireEvent.click(await view.findByRole('button', { name: '다시 그리기' }))
+    await view.findByText('이 요청의 엽서를 확인할 수 없습니다. 다시 그리기를 누르면 새 요청을 보냅니다.')
+    expect(requests).toHaveLength(1)
+    expect(view.queryByRole('button', { name: '같은 요청 다시 시도' })).toBeNull()
+    expect(view.getByRole('img').getAttribute('src')).toBe(`${collection}/${saved}/image`)
+    fireEvent.click(view.getByRole('button', { name: '다시 그리기' }))
+    await waitFor(() => expect(requests).toHaveLength(2))
+    expect(requests[1]).not.toBe(requests[0])
+  })
+
   it('refreshes the gallery when the chosen edition is no longer available', async () => {
     const saved = '10a7f580-8c29-424b-9b4b-bcdc564468cb'
     const preview = '657ac617-0408-44c6-801c-a1263ad9faa0'

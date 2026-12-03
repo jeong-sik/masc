@@ -517,33 +517,29 @@ let handle_close ~reader ~tool_name ~start_time args : Tool_result.result =
     match Result.bind (Board_dispatch.get_post ~reader ~post_id) authorize with
     | Error e -> Board_tool_format.error_of_board_error ~tool_name ~start_time e
     | Ok () ->
-    match Json_util.optional_nonblank_string args "successor_id" with
-    | Error message ->
-      Tool_result.make_err ~tool_name ~class_:Tool_result.Workflow_rejection ~start_time message
-    | Ok successor_id ->
-      let summary = get_string args "summary" "" in
-      let successor =
-        match successor_id with
-        | Some id -> Board.Successor id
-        | None -> Board.No_successor
-      in
-      (match
-         Board_dispatch.set_closed
-           ~authorize
-           ~post_id
-           ~closed_by:(Board.Agent_id.to_string closed_by)
-           ~successor
-           ~summary
-           ()
-       with
-       | Ok () ->
-         Tool_result.make_ok
-           ~tool_name
-           ~start_time
-           ~data:(`String (Printf.sprintf "Closed post %s" post_id))
-           ()
-       | Error error ->
-         post_state_change_error ~failure_prefix:"Close" ~tool_name ~start_time error))
+    let summary = get_string args "summary" "" in
+    let successor =
+      match get_string_opt args "successor_id" with
+      | Some id -> Board.Successor id
+      | None -> Board.No_successor
+    in
+    match
+      Board_dispatch.set_closed
+        ~authorize
+        ~post_id
+        ~closed_by:(Board.Agent_id.to_string closed_by)
+        ~successor
+        ~summary
+        ()
+    with
+    | Ok () ->
+      Tool_result.make_ok
+        ~tool_name
+        ~start_time
+        ~data:(`String (Printf.sprintf "Closed post %s" post_id))
+        ()
+    | Error error ->
+      post_state_change_error ~failure_prefix:"Close" ~tool_name ~start_time error)
 ;;
 
 (** Reopen a closed post (task-1758/#39356). The author or a configured

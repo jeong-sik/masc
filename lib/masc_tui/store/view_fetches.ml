@@ -1523,8 +1523,9 @@ let fetches_for_workspace ~force (m : Model.t) =
                 | Observed.Loading current
                 | Observed.Value { reading = Observed.Reading current; _ }
                   when Epoch.equal current.epoch m.epoch -> []
-                | Observed.Loading _ | Observed.Value _ | Observed.Failed _
-                | Observed.Absent | Observed.Unreported ->
+                | Observed.Value
+                    { reading = (Observed.Idle | Observed.Reading _ | Observed.Read_failed _); _ }
+                | Observed.Loading _ | Observed.Failed _ | Observed.Absent | Observed.Unreported ->
                     [] |> add_if (needs_fetch ~force page)
                             (Cmd.Get_connector_names { connector = c.connector_id; scope }))
           in

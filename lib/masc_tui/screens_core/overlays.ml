@@ -4894,8 +4894,11 @@ let render_inline_action_modal grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
                           Say.resolve lang
                             (Say.make ~ko:"목록을 읽지 못함" ~en:"Names unavailable") ^ " · " ^ manual
                       | Observed.Absent | Observed.Unreported
-                      | Observed.Value { data = { mappings = []; _ }; _ } -> manual
-                      | Observed.Value { data = page; _ } ->
+                      | Observed.Value
+                          { data = { mappings = []; _ };
+                            reading = (Observed.Idle | Observed.Reading _); _ } -> manual
+                      | Observed.Value
+                          { data = page; reading = (Observed.Idle | Observed.Reading _); _ } ->
                           let id = Model.modal_field_value ~key:"channel" modal in
                           let shown =
                             match List.find_opt (fun (name : Wire_runtime.connector_name_mapping) ->

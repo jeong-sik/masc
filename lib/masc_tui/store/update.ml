@@ -89,8 +89,10 @@ let reconcile_connector_picker ~(before : Model.t) ~(after : Model.t) cmds =
         | Observed.Loading read
         | Observed.Value { reading = Observed.Reading read; _ }
           when Epoch.equal read.epoch after.epoch -> cmds
-        | Observed.Loading _ | Observed.Value _ | Observed.Absent | Observed.Failed _
-        | Observed.Unreported ->
+        | Observed.Value
+            { freshness = (Observed.Fresh | Observed.Stale);
+              reading = (Observed.Idle | Observed.Reading _ | Observed.Read_failed _); _ }
+        | Observed.Loading _ | Observed.Absent | Observed.Failed _ | Observed.Unreported ->
             let already_requested =
               (function
                 | Cmd.Http_get { req = Cmd.Get_connector_names requested; _ } ->

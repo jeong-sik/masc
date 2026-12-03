@@ -774,7 +774,7 @@ export function AddonsTab(props: WorkspaceViewProps) {
                     </span>
                   `}
                 </span>
-                <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
+                <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)', flexShrink: 0, whiteSpace: 'nowrap' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
                   미리보기
                 </button>
               </div>

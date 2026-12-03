@@ -486,25 +486,46 @@ that shows numbers, type `0`).
 - **SearXNG (not marked).** It needs no key. SearXNG asks other search engines
   for its results, and they can refuse a server's requests, so it can answer
   with few or no results. On the arm64 Mac it was measured on (2026-10-14), one
-  engine answered and two refused. What the row does depends on what is there:
-  - *No container, Docker answers:* it pulls a pinned image (about 380 MB on
-    disk), starts a container named `masc-searxng` on `127.0.0.1:8888` with
-    `--restart unless-stopped`, writes its settings under
-    `<workspace>/.masc/searxng/`, waits until a JSON search is answered, and
-    then writes `web_search.searxng_url`.
-  - *A stopped `masc-searxng` container:* it runs `docker start` and nothing
-    else, with no pull and nothing written, and then writes `web_search.searxng_url`.
-  - *A SearXNG that already answers at `http://127.0.0.1:8888`:* the row only
-    writes the address. It is shown whether or not Docker runs.
+  engine answered and two refused. masc starts SearXNG at the address
+  `web_search.searxng_url` names, and keeps no address of its own. The row is
+  shown only while Docker answers:
+  - *The workspace names no address:* setup offers `http://127.0.0.1:8888`.
+    Confirming the row saves it as `web_search.searxng_url` first. Then setup
+    starts SearXNG there. If no `masc-searxng` container exists, setup pulls
+    a pinned image (about 380 MB on disk), writes the settings under
+    `~/.local/share/masc-searxng/` (under `$XDG_DATA_HOME` when that is set),
+    and starts the container with `--restart unless-stopped`. If the container
+    is stopped, setup runs `docker start` and writes nothing. If the container
+    is running, setup uses it. Setup waits until a JSON search is answered. If
+    the start fails, the address stays saved, and setup prints the command
+    that removes it.
+  - *The workspace names an address on this computer:* the row starts the
+    container there and changes no setting. The address must be `http` on a
+    `127.0.0.0/8` address with its port written out and no path, for example
+    `http://127.0.0.1:9191`. The container is published on that address and
+    port. An address that already answers needs no row.
 
-  The address replaces a `web_search.searxng_url` set there. SearXNG is then
-  tried before the providers that need a key, and behind a provider named in
-  `web_search.provider`. An explicit `web_search.provider_order` outranks both.
-  In every other case the row is not shown: with Docker not running and nothing
-  answering, or with a `masc-searxng` container that is running without
-  answering JSON, paused, restarting, or in a state Docker will not start from.
-  For the container cases the setup prints the Docker command to run next
-  (`docker logs`, `docker unpause` or `docker inspect`).
+  A container keeps the address it was created with. After you save another
+  address, remove the old container with `docker rm -f masc-searxng`, and the
+  row then offers a fresh one there.
+
+  With its address saved, SearXNG is tried before the providers that need a
+  key, and behind a provider named in `web_search.provider`. An explicit
+  `web_search.provider_order` outranks both.
+
+  Besides when Docker is not running, the row is not shown in these cases, and
+  setup prints what it found:
+  - A `masc-searxng` container is paused, restarting, or in a state Docker
+    will not start from. Setup names the Docker command to run next
+    (`docker unpause`, `docker logs` or `docker inspect`).
+  - A `masc-searxng` container is running and does not answer at the saved
+    address. Setup points to `docker logs`.
+  - The saved address does not answer and is not on this computer, so there
+    is nothing to start for it.
+
+  masc does not look for an instance at an address that is not saved. To use
+  a SearXNG you run some other way, save its address with
+  `masc web-search-setup --searxng-url`.
 - **ego lite (not marked).** When `ego-browser` answers on `PATH` or in
   `~/.local/bin`, where ego lite's onboarding puts it, one more row connects
   your [ego lite](https://lite.ego.app/). Confirming it runs
@@ -520,8 +541,9 @@ that shows numbers, type `0`).
 
 Quick setup lists every row with the command for each and whether it would be
 marked. It only looks: it runs the programs' `--version` and `gh auth status`,
-asks Docker about the `masc-searxng` container and the local address for an
-answer, and installs and writes nothing. To run them later:
+asks Docker about the `masc-searxng` container, asks the saved SearXNG
+address, when there is one, for an answer, and installs and writes nothing.
+To run them later:
 
 ```bash
 # ego lite row: a task space in your ego lite
@@ -530,9 +552,9 @@ masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
 masc web-search-setup --base-path "$HOME/masc-workspace"
 # z.ai row: z.ai is tried first for web search (reads ZAI_API_KEY from the server's environment)
 masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
-# SearXNG row: start the container (searxng_docker_start_existing for a stopped one), then save its address
-masc prerequisite-actions searxng --execute searxng_docker_run --base-path "$HOME/masc-workspace"
+# SearXNG row: save the address, then start the container there (searxng_docker_start_existing for a stopped one)
 masc web-search-setup --searxng-url http://127.0.0.1:8888 --base-path "$HOME/masc-workspace"
+masc prerequisite-actions searxng --execute searxng_docker_run --base-path "$HOME/masc-workspace"
 # GitHub row, with a login: gives imp the login gh already has (token on standard input)
 gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"
 # GitHub row, without a login: a one-time code you approve

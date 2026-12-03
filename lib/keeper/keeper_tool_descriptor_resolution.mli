@@ -19,12 +19,6 @@ val public_names_for_allowed_internal_names : string list -> string list
     of letting turn setup query the MCP catalog directly. *)
 val capability_has : Tool_capability.kind -> string -> bool
 
-(** Reject endpoint selection on Edit and Write before input preparation or
-    execution. Execute, Read and Grep settle the endpoint of their own call
-    ({!Keeper_tool_call_endpoint}); the write path cannot route one yet. *)
-val validate_file_endpoint
-  : Keeper_tool_descriptor.t -> Yojson.Safe.t -> (unit, Tool_result.result) result
-
 val prepare_model_input_for_descriptor :
   tool_name:string ->
   Keeper_tool_descriptor.t ->

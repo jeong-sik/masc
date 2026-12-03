@@ -468,6 +468,10 @@ let translate_read_file input =
    whole-file overwrite (masc#31573). Translation is closed to match: only the
    declared patch fields reach the runtime, so even a validation-bypassing
    caller cannot smuggle extra members through this path.
+   [endpoint] is forwarded as written: the write handler settles the endpoint
+   of the call ({!Keeper_tool_call_endpoint.write_route}), and dropping it
+   here would turn an edit on another endpoint into an edit of the Keeper's
+   own file.
    [cwd] joins here, syntactically, the way Read resolves it: a relative
    [file_path] reads against [cwd] and an absolute one ignores it. The joined
    string faces the runtime's containment and gates exactly as a directly
@@ -503,7 +507,7 @@ let translate_edit_file input =
       (fun (k, v) ->
          match k with
          | "file_path" -> out := ("path", join_cwd v) :: !out
-         | "old_string" | "new_string" | "replace_all" -> out := (k, v) :: !out
+         | "old_string" | "new_string" | "replace_all" | "endpoint" -> out := (k, v) :: !out
          | "cwd" -> ()
          | _ -> ())
       fields;

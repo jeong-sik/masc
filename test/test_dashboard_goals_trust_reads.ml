@@ -50,22 +50,22 @@ let get_ok to_string = function
   | Error error -> fail (to_string error)
 ;;
 
-let assign config ~task_id ~assignee =
+let set_task_status config ~task_id task_status =
   let backlog = get_ok Fun.id (Workspace_backlog.read_backlog_r config) in
-  let claimed_at = Masc_domain.now_iso () in
   Workspace_backlog.write_backlog config
     { backlog with
       tasks =
         List.map
           (fun (task : Masc_domain.task) ->
              if String.equal task.id task_id
-             then
-               { task with
-                 task_status = Masc_domain.Claimed { assignee; claimed_at }
-               }
+             then { task with task_status }
              else task)
           backlog.tasks
     }
+;;
+
+let assign config ~task_id ~assignee =
+  set_task_status config ~task_id (Masc_domain.Claimed { assignee; claimed_at = Masc_domain.now_iso () })
 ;;
 
 let test_reads_trust_once_for_assigned_keepers_only () =
@@ -147,25 +147,79 @@ let with_goal_events f =
 let test_pulse_summary_keeps_current_goal_counts () =
   with_goal_events @@ fun config goal ->
   let open Yojson.Safe.Util in
-  let task = get_ok Workspace.add_task_error_to_string
-    (Workspace.add_task_with_result ~goal_id:goal.id config ~title:"Linked"
-       ~priority:3 ~description:"Task detail belongs to the full tree") in
-  assign config ~task_id:task.task_id ~assignee:"keeper-a";
-  let full = Dashboard_goals.dashboard_goals_tree_json ~config in
-  let pulse = Dashboard_goals.dashboard_goals_tree_for_view ~config Pulse_summary in
-  let row doc = doc |> member "tree" |> to_list |> List.hd in
+  let other, _, _ = get_ok Goal_store.write_error_to_string
+    (Goal_store.upsert_goal_with_events ~actor:"test" config ~title:"Other"
+       ~measure:(Goal_measure_fixture.done_when "1") ~procedure:"separate" ()) in
+  List.iter (write_keeper config) ["alpha"; "beta"];
+  let unreadable_keeper = "invalid-meta" in
+  write_file (Keeper_types_profile.keeper_meta_path config unreadable_keeper) "{}";
+  check bool "the invalid metadata file is listed" true
+    (List.mem unreadable_keeper (get_ok Fun.id (Keeper_meta_store.keeper_names_result config)));
+  let task goal_id title status =
+    let created = get_ok Workspace.add_task_error_to_string
+      (Workspace.add_task_with_result ~goal_id config ~title ~priority:3 ~description:"detail") in
+    set_task_status config ~task_id:created.task_id status
+  in
+  let now = Masc_domain.now_iso () in
+  task goal.id "Finished" (Masc_domain.Done { assignee = "beta"; completed_at = now; notes = None });
+  task goal.id "In verification" (Masc_domain.AwaitingVerification
+    { assignee = "alpha"; started_at = now; submitted_at = now; verification_id = "verify-pulse" });
+  task other.id "Other work" (Masc_domain.InProgress { assignee = unreadable_keeper; started_at = now });
+  Fun.protect ~finally:Keeper_approval_queue.For_testing.reset_runtime_state @@ fun () ->
+  ignore (get_ok Keeper_approval_queue_result.install_error_to_string
+    (Keeper_approval_queue.install_persistence ~base_path:config.base_path));
+  let submit ?goal_id tool_name =
+    ignore (get_ok Keeper_approval_queue_result.storage_error_to_string
+      (Keeper_approval_queue.submit_pending ~origin:Keeper_approval_origin.unavailable
+         ~keeper_name:"alpha" ~tool_name ~input:(`Assoc []) ~call_summary:None
+         ~base_path:config.base_path ?goal_id ()))
+  in
+  submit ~goal_id:goal.id "goal-request";
+  submit "workspace-request";
+  let receipts = ref [] and trusts = ref [] in
+  let read_receipts config names =
+    receipts := names :: !receipts;
+    Keeper_execution_receipt.latest_json_by_keeper config names
+  in
+  let read_trust ~config ~(meta : Keeper_meta_contract.keeper_meta) =
+    trusts := meta.name :: !trusts;
+    Keeper_runtime_trust_snapshot.snapshot_json ~config ~meta
+  in
+  let project = Dashboard_goals.dashboard_goals_tree_for_view_with_activity_readers
+    ~read_receipts ~read_trust ~config in
+  let full = project Full_tree in
+  check (list (list string)) "full reads receipts for the registered assignees" [["alpha"; "beta"]] !receipts;
+  check (list string) "full reads both linked Keepers' trust" ["alpha"; "beta"] (List.sort String.compare !trusts);
+  receipts := []; trusts := [];
+  let pulse = project Pulse_summary in
+  let find id doc = doc |> member "tree" |> to_list
+    |> List.find (fun row -> row |> member "id" |> to_string = id) in
+  let row = find goal.id in
   let same field = check bool field true (member field (row full) = member field (row pulse)) in
   List.iter same ["id"; "title"; "phase"; "task_summary"; "pending_approval_count";
                   "linked_keeper_names"; "updated_at"; "children"];
-  check int "the linked Task counts even without its detail" 1
+  check int "both linked Tasks count" 2
     (row pulse |> member "task_summary" |> member "total" |> to_int);
+  check int "the completed Task counts" 1 (row pulse |> member "task_summary" |> member "done" |> to_int);
+  check int "the submitted Task awaits verification" 1
+    (row pulse |> member "task_summary" |> member "awaiting_verification" |> to_int);
+  check (list string) "completed and submitted performers are linked Keepers" ["alpha"; "beta"]
+    (row pulse |> member "linked_keeper_names" |> to_list |> List.map to_string);
+  check (list string) "an assignee without valid Keeper metadata is excluded" []
+    (find other.id pulse |> member "linked_keeper_names" |> to_list |> List.map to_string);
+  check int "only the Goal's approval counts" 1 (row pulse |> member "pending_approval_count" |> to_int);
+  check int "the other Goal has no approval" 0 (find other.id pulse |> member "pending_approval_count" |> to_int);
+  check int "the workspace summary includes the unscoped request" 2
+    (pulse |> member "summary" |> member "pending_approvals" |> to_int);
   check bool "approval queue observation" true
     (member "approval_queue_state" full = member "approval_queue_state" pulse);
   check bool "pending approval total" true
     (member "pending_approvals" (member "summary" full) = member "pending_approvals" (member "summary" pulse));
-  check int "full tree retains the linked Task" 1 (row full |> member "tasks" |> to_list |> List.length);
+  check int "full tree retains the linked Tasks" 2 (row full |> member "tasks" |> to_list |> List.length);
   check bool "summary omits Task detail" false (List.mem_assoc "tasks" (to_assoc (row pulse)));
-  check bool "summary omits review evidence" false (List.mem_assoc "criterion_review" (to_assoc (row pulse)))
+  check bool "summary omits review evidence" false (List.mem_assoc "criterion_review" (to_assoc (row pulse)));
+  check (pair (list (list string)) (list string)) "Pulse skips Keeper receipts and runtime trust"
+    ([], []) (!receipts, !trusts)
 ;;
 
 let phase_row ~goal_id ~ts phase =
@@ -174,6 +228,16 @@ let phase_row ~goal_id ~ts phase =
     ; "event_type", `String "goal_phase"
     ; "payload", `Assoc ["phase", `String phase; "actor", `String "test"]
     ]
+;;
+
+let test_pulse_preserves_authoritative_link_errors () =
+  with_goal_events @@ fun config _goal ->
+  write_file (Workspace_goal_index.goal_task_links_path config) "{invalid";
+  let full = Dashboard_goals.dashboard_goals_tree_json ~config in
+  let pulse = Dashboard_goals.dashboard_goals_tree_for_view ~config Pulse_summary in
+  check string "Pulse reports the authoritative source failure" "goal_task_links_unavailable"
+    Yojson.Safe.Util.(pulse |> member "error_code" |> to_string);
+  check bool "both views return the same error" true (Yojson.Safe.equal full pulse)
 ;;
 
 let write_events config rows =
@@ -290,7 +354,12 @@ let () =
       , [ test_case "reads trust once, for assigned Keepers only" `Quick
             test_reads_trust_once_for_assigned_keepers_only
         ] )
-    ; ("pulse", [test_case "keeps counts from the same Goal and Task links" `Quick test_pulse_summary_keeps_current_goal_counts])
+    ; ( "pulse"
+      , [ test_case "keeps linked counts without Keeper activity reads" `Quick
+            test_pulse_summary_keeps_current_goal_counts
+        ; test_case "preserves authoritative link errors" `Quick
+            test_pulse_preserves_authoritative_link_errors
+        ] )
     ; ( "event_reads"
       , [ test_case "preserves rows and diagnoses each malformed row once" `Quick
             test_event_capture_preserves_rows_and_diagnostics

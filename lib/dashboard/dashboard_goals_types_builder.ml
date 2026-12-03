@@ -22,6 +22,12 @@ type build_context = {
   goal_task_index : (string, string list) Hashtbl.t;
 }
 
+type goal_links = {
+  linked_tasks : Masc_domain.task list;
+  linked_approvals : Yojson.Safe.t list;
+  linked_keepers : string list;
+}
+
 let approval_goal_ids approval_json =
   let ids = Json_util.get_string_list approval_json "goal_ids" in
   let all_ids =
@@ -32,21 +38,14 @@ let approval_goal_ids approval_json =
   String_set.of_list all_ids
 ;;
 
-(* Goals are flat: every goal is a root, so [children] is always empty. The
-   field stays on the node because the JSON shape and its consumers are
-   unchanged.
-   Pre-indexing [all_tasks], [pending_approvals], [keeper_metas], and
-   [latest_receipts] once when [build_tree context] is partially applied
-   turns forest construction from O(G * (T + A + K)) into
-   O((T + A + K) log (G + K)). *)
-let build_tree context =
+let select_goal_links ~tasks ~pending_approvals ~keeper_metas ~goal_task_index =
   let tasks_by_goal_id =
     let rev_map =
       List.fold_left
         (fun acc (task : Masc_domain.task) ->
            let goal_ids =
              Option.value
-               (Hashtbl.find_opt context.goal_task_index task.id)
+               (Hashtbl.find_opt goal_task_index task.id)
                ~default:[]
              |> String_set.of_list
            in
@@ -59,7 +58,7 @@ let build_tree context =
              goal_ids
              acc)
         String_map.empty
-        context.all_tasks
+        tasks
     in
     String_map.map List.rev rev_map
   in
@@ -76,7 +75,7 @@ let build_tree context =
              (approval_goal_ids approval_json)
              acc)
         String_map.empty
-        context.pending_approvals
+        pending_approvals
     in
     String_map.map List.rev rev_map
   in
@@ -85,7 +84,33 @@ let build_tree context =
       (fun acc (meta : Keeper_meta_contract.keeper_meta) ->
          String_set.add meta.name acc)
       String_set.empty
-      context.keeper_metas
+      keeper_metas
+  in
+  fun goal ->
+    let linked_tasks =
+      Option.value
+        (String_map.find_opt goal.Goal_store.id tasks_by_goal_id)
+        ~default:[]
+    in
+    let linked_approvals =
+      Option.value
+        (String_map.find_opt goal.Goal_store.id approvals_by_goal_id)
+        ~default:[]
+    in
+    let direct_task_keeper_names =
+      linked_tasks
+      |> List.filter_map (fun (task : Masc_domain.task) ->
+             match task_assignee task with
+             | Some assignee when String_set.mem assignee keeper_name_set ->
+               Some assignee
+             | Some _ | None -> None)
+    in
+    { linked_tasks; linked_approvals; linked_keepers = dedupe_sort direct_task_keeper_names }
+
+let build_tree context =
+  let links_for =
+    select_goal_links ~tasks:context.all_tasks ~pending_approvals:context.pending_approvals
+      ~keeper_metas:context.keeper_metas ~goal_task_index:context.goal_task_index
   in
   let latest_receipts_by_keeper =
     List.fold_left
@@ -100,26 +125,10 @@ let build_tree context =
       context.latest_receipts
   in
   fun goal ->
-    let children = [] in
-    let linked_tasks =
-      Option.value
-        (String_map.find_opt goal.Goal_store.id tasks_by_goal_id)
-        ~default:[]
-    in
-    let direct_pending_approvals =
-      Option.value
-        (String_map.find_opt goal.Goal_store.id approvals_by_goal_id)
-        ~default:[]
-    in
-    let direct_task_keeper_names =
-      linked_tasks
-      |> List.filter_map (fun (task : Masc_domain.task) ->
-             match task_assignee task with
-             | Some assignee when String_set.mem assignee keeper_name_set ->
-               Some assignee
-             | Some _ | None -> None)
-    in
-    let direct_linked_keeper_names = dedupe_sort direct_task_keeper_names in
+    let { linked_tasks
+        ; linked_approvals = direct_pending_approvals
+        ; linked_keepers = direct_linked_keeper_names
+        } = links_for goal in
     let direct_receipt_refs =
       direct_linked_keeper_names
       |> List.filter_map (fun keeper_name ->
@@ -227,7 +236,7 @@ let build_tree context =
     in
     {
       goal;
-      children;
+      children = [];
       tasks = linked_tasks;
       last_activity_at;
       stagnation_seconds;

@@ -704,6 +704,7 @@ type t =
       workspace_sha256 : string option;
     }
   | Voice_cmd of voice_cmd
+  | Open_keeper_gift_windows of string
   | Copy_clipboard of string
   | Render_memory_diagram of {
       epoch : Epoch.t;

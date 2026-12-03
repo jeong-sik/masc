@@ -5552,6 +5552,9 @@ let rec execute t = function
   | Cmd.Update_workspace_guard { instance_id; workspace_sha256 } ->
       update_workspace_guard t ~instance_id ~workspace_sha256
   | Cmd.Voice_cmd vc -> Voice_runner.dispatch t.voice_runner (voice_cmd_of_store vc)
+  | Cmd.Open_keeper_gift_windows keeper ->
+      let path = Wire_wardrobe.gift_windows_dashboard_path ~keeper in
+      execute t (Cmd.Open_external_url (Http_client.build_url (current_endpoint t) ~path))
   | Cmd.Copy_clipboard text ->
       let epoch = Atomic.get t.stream_epoch in
       fork_safe t (fun () ->

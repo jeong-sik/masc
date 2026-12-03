@@ -314,6 +314,7 @@ let has_get_health cmds =
       | Cmd.Http_put _ | Cmd.Http_delete _
       | Cmd.Http_post_stream _
       | Cmd.Sync_streams _
+      | Cmd.Open_keeper_gift_windows _
       | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
       | Cmd.Voice_cmd _
       | Cmd.Copy_clipboard _
@@ -334,6 +335,7 @@ let has_sync_streams cmds =
       | Cmd.Http_post _
       | Cmd.Http_put _ | Cmd.Http_delete _
       | Cmd.Http_post_stream _
+      | Cmd.Open_keeper_gift_windows _
       | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
       | Cmd.Voice_cmd _
       | Cmd.Copy_clipboard _
@@ -355,6 +357,7 @@ let has_quit cmds =
       | Cmd.Http_put _ | Cmd.Http_delete _
       | Cmd.Http_post_stream _
       | Cmd.Sync_streams _
+      | Cmd.Open_keeper_gift_windows _
       | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
       | Cmd.Voice_cmd _
       | Cmd.Copy_clipboard _
@@ -552,6 +555,7 @@ let test_three_channel_separation () =
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
         | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
@@ -585,6 +589,7 @@ let test_three_channel_separation () =
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
         | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
@@ -1295,6 +1300,7 @@ let test_workspace_mismatch_recovery () =
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server
         | Cmd.Restart_tui
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _
         | Cmd.Reset_bearer_token_to_default
         | Cmd.Quit _ ->
@@ -1859,6 +1865,7 @@ let test_verifier_regressions () =
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
         | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
@@ -2150,6 +2157,7 @@ let test_verifier_regressions () =
     | Cmd.Http_put _ | Cmd.Http_delete _
     | Cmd.Http_post_stream _
     | Cmd.Sync_streams _
+    | Cmd.Open_keeper_gift_windows _
     | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
     | Cmd.Voice_cmd _
     | Cmd.Copy_clipboard _
@@ -2332,6 +2340,7 @@ let test_verifier_regressions () =
     | Cmd.Http_put _ | Cmd.Http_delete _
     | Cmd.Http_post_stream _
     | Cmd.Sync_streams _
+    | Cmd.Open_keeper_gift_windows _
     | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
     | Cmd.Voice_cmd _
     | Cmd.Copy_clipboard _
@@ -2429,6 +2438,7 @@ let test_verifier_regressions () =
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
         | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
@@ -2565,6 +2575,7 @@ let test_round1_settings_and_overlay_transitions () =
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
         | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
@@ -2669,6 +2680,7 @@ let test_round2_store_regressions () =
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
         | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
@@ -2978,6 +2990,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
             String.equal (Cmd.get_request_path req) expected
         | Cmd.Batch _ | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _ | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _ | Cmd.Start_local_server
@@ -3443,6 +3456,7 @@ let test_v25_data_pipeline_and_settings_2pane () =
             String.equal (Cmd.get_request_path req) "/api/v1/runtime/metrics"
         | Cmd.Batch _ | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _ | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _ | Cmd.Start_local_server
@@ -4162,6 +4176,7 @@ let test_p0_actions_settings_safety_and_wired_cmds () =
         | Cmd.Http_post { req; _ } -> Some req
         | Cmd.Batch _ | Cmd.Http_get _ | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _ | Cmd.Render_memory_diagram _
         | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _
@@ -7157,6 +7172,7 @@ let test_p1_work_inbox_ask_approval_sync () =
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
         | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
@@ -7211,6 +7227,7 @@ let test_p1_work_inbox_ask_approval_sync () =
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
         | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Render_memory_diagram _ | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _ | Cmd.Export_artifact _ | Cmd.Upload_attachment_file _ | Cmd.Paste_clipboard_image _ | Cmd.Fetch_inspector_image _ | Cmd.Export_attachment _ | Cmd.Play_media _ | Cmd.Stop_media_playback | Cmd.Open_memory_postcard _ | Cmd.Open_external_url _
@@ -8831,6 +8848,7 @@ let test_memory_explorer_store_fetches_reading_and_sse () =
         | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _
         | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
         | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _
@@ -9820,6 +9838,7 @@ let test_failure_is_asked_again_for_a_new_question () =
             String.equal keeper "beta"
         | Cmd.Http_get _ | Cmd.Batch _ | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
         | Cmd.Http_post_stream _ | Cmd.Sync_streams _
+        | Cmd.Open_keeper_gift_windows _
         | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _
         | Cmd.Copy_clipboard _ | Cmd.Render_memory_diagram _
         | Cmd.Cancel_memory_diagram | Cmd.Fetch_artifact_and_copy _
@@ -10870,6 +10889,7 @@ let sent_get req cmds =
       | Cmd.Http_put _ | Cmd.Http_delete _
       | Cmd.Http_post_stream _
       | Cmd.Sync_streams _
+      | Cmd.Open_keeper_gift_windows _
       | Cmd.Set_bearer_token _ | Cmd.Reset_bearer_token_to_default | Cmd.Update_workspace_guard _
       | Cmd.Voice_cmd _
       | Cmd.Copy_clipboard _
@@ -11108,6 +11128,18 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
     catalog = [{ item; price_milli = Some 100 }] } in
   let model = { model with work = { model.work with wardrobe_generation = 2;
     wardrobe = Some (target, Observed.known ~observed_at:t0 (Wire_wardrobe.Ready account)) }} in
+  let gift_commands m =
+    let _, commands = Update.step ~now:t1 m (Msg.Key_event (char_key "*")) in
+    Cmd.flatten commands |> List.filter_map (function
+      | Cmd.Open_keeper_gift_windows keeper -> Some keeper
+      | _ -> None)
+  in
+  Alcotest.(check (list string)) "open this Keeper’s gift windows" [keeper] (gift_commands model);
+  Alcotest.(check (list string)) "other tabs do not open gift windows" []
+    (gift_commands { model with fleet = Fleet_store.set_keeper_dive_tab Nav.Keeper_memory model.fleet });
+  Alcotest.(check string) "gallery address stays on the configured dashboard"
+    "/dashboard#/keepers/sample%20keeper/portrait-candle?gift-windows=1"
+    (Wire_wardrobe.gift_windows_dashboard_path ~keeper:"sample keeper");
   let step model = Update.step ~now:t1 model (Msg.Key_event (char_key ">")) in
   let preview, commands = step model in
   Alcotest.(check bool) "trial chooses an unowned item" true (preview.work.preview_item = Some item);
@@ -28858,6 +28890,7 @@ let rec sent_get_paths (cmd : Cmd.t) =
   | Cmd.Batch cmds -> List.concat_map sent_get_paths cmds
   | Cmd.Http_get { req; _ } -> [ Cmd.get_request_path req ]
   | Cmd.Http_post _ | Cmd.Http_put _ | Cmd.Http_delete _
+  | Cmd.Open_keeper_gift_windows _
   | Cmd.Http_post_stream _ | Cmd.Sync_streams _ | Cmd.Set_bearer_token _
   | Cmd.Reset_bearer_token_to_default
   | Cmd.Update_workspace_guard _ | Cmd.Voice_cmd _ | Cmd.Copy_clipboard _

@@ -686,6 +686,7 @@ type t =
       workspace_sha256 : string option;
     }
   | Voice_cmd of voice_cmd
+  | Open_keeper_gift_windows of string
   | Copy_clipboard of string
   | Render_memory_diagram of {
       epoch : Epoch.t;
@@ -1543,6 +1544,7 @@ let rec flatten_one acc = function
     | Http_delete _
     | Http_post_stream _
     | Sync_streams _
+    | Open_keeper_gift_windows _
     | Set_bearer_token _
     | Reset_bearer_token_to_default
     | Update_workspace_guard _

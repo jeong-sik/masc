@@ -238,6 +238,7 @@ let test_shutdown_signals_child_and_closes_held_pipes () =
     ; from_server = (stdout_r :> Eio.Flow.source_ty Eio.Std.r)
     ; write_mutex=Eio.Mutex.create ()
     ; transport_state=Atomic.make Lsp_process_manager.Open
+    ; reader_state=Atomic.make Lsp_process_manager.Reading
     }
   in
   Lsp_process_manager.shutdown lsp_proc;

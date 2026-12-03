@@ -7,6 +7,26 @@
 type transport_state = Open | Closed
 exception Closed_transport
 
+(** Why a process's response reader stopped. *)
+type reader_stop =
+  | Output_ended
+      (** The server's stdout reached end of file: the server exited, or
+          closed it. *)
+  | Reader_failed of string
+      (** Anything else: output it could not read, a released session,
+          cancellation. The text is the exception's. *)
+
+(** Whether a response reader still reads this process's output. The router
+    sets [Stopped] once, under its pending-table lock, before it rejects the
+    requests it held: a request registered after that would wait for an
+    answer nothing reads. *)
+type reader_state =
+  | Reading
+  | Stopped of reader_stop
+
+(** A lent session's release handle. Only {!shutdown} resolves it. *)
+type borrowed
+
 (** What runs the language server, and what {!shutdown} must end. The router
     and the pool only read and write {!lsp_process.to_server} and
     {!lsp_process.from_server}, and never close them. *)
@@ -19,14 +39,11 @@ type session =
       }
       (** A child on this host whose three pipes this module opened. Ending
           it signals the child and closes them. *)
-  | Borrowed of
-      { released : unit Eio.Promise.t
-      ; release : unit Eio.Promise.u
-      }
+  | Borrowed of borrowed
       (** A server that runs elsewhere, whose stdin and stdout someone else
           lends for a while (a sandbox stdio session). Nothing here may close
-          them. Ending it resolves [release], which stops the reader that
-          {!read_until_released} runs; the lender then closes the flows. *)
+          them. Ending it stops the reader that {!read_until_released} runs;
+          the lender then closes the flows. *)
 
 type lsp_process = {
   lang_id : string;
@@ -35,6 +52,7 @@ type lsp_process = {
   from_server : Eio.Flow.source_ty Eio.Std.r;  (** the server's stdout *)
   write_mutex : Eio.Mutex.t;
   transport_state : transport_state Atomic.t;
+  reader_state : reader_state Atomic.t;
 }
 
 type spawn_error =

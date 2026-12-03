@@ -2,11 +2,11 @@
     and LSP server processes.
 
     Internal helpers ([build_request], [build_notification], [resolve_pending],
-    [reject_for_process], [answer_server_request]) are intentionally not
+    [stop_reading], [answer_server_request]) are intentionally not
     exposed. {!Lsp_jsonrpc} reads each message the server sends. *)
 
 (** Why the response reader stopped. *)
-type reader_stop =
+type reader_stop = Lsp_process_manager.reader_stop =
   | Output_ended
       (** The server's stdout reached end of file: the server exited, or
           closed it. *)
@@ -56,7 +56,10 @@ val send_request : t ->
 
 (** Like {!send_request}, also returning a cancel-safe cleanup thunk that
     removes the pending table entry when the caller abandons the wait on
-    timeout or cancellation. *)
+    timeout or cancellation.
+
+    A process whose reader has stopped gets nothing written: the promise is
+    already [Error (Disconnected _)] with the reader's stop. *)
 val send_request_cancellable : t ->
   Lsp_process_manager.lsp_process ->
   method_:string ->

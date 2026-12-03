@@ -15,6 +15,7 @@ type failure =
       ; after_sec : float
       }
   | Server_output_ended
+  | Server_write_failed of { reason : string }
   | Server_disconnected of { reason : string }
   | Server_answered_error of { message : string }
 
@@ -35,6 +36,7 @@ let pp_failure fmt = function
   | Request_timed_out { what; stage = Awaiting_answer; after_sec } ->
     Fmt.pf fmt "%s timed out after %.0fs" what after_sec
   | Server_output_ended -> Fmt.string fmt "the server's output ended"
+  | Server_write_failed { reason } -> Fmt.pf fmt "writing to the server failed: %s" reason
   | Server_disconnected { reason } -> Fmt.string fmt reason
   | Server_answered_error { message } -> Fmt.string fmt message
 ;;
@@ -92,7 +94,10 @@ type source =
       { proc_mgr : Eio_unix.Process.mgr_ty Eio.Resource.t
       ; commands : Lsp_process_manager.servers (* which command starts each language *)
       }
-  | Holds_borrowed
+  | Holds_borrowed of
+      { key : Lsp_process_manager.language * string
+      ; proc : Lsp_process_manager.lsp_process
+      }
 
 type t =
   { sw : Eio.Switch.t
@@ -128,7 +133,13 @@ let create ~sw ~clock ~source =
    [spawn_locked]. *)
 let with_table t f = Eio.Mutex.use_rw ~protect:true t.table_mutex f
 let find t key = with_table t (fun () -> Hashtbl.find_opt t.servers key)
-let install t key proc = with_table t (fun () -> Hashtbl.replace t.servers key proc)
+(* Under the table lock, which [forget] also takes after the reader records
+   its stop: a process is either refused here or forgotten after. *)
+let install t key (proc : Lsp_process_manager.lsp_process) =
+  with_table t (fun () ->
+    match Atomic.get proc.reader_state with
+    | Lsp_process_manager.Stopped stop -> Error stop
+    | Lsp_process_manager.Reading -> Ok (Hashtbl.replace t.servers key proc))
 
 (* The response reader calls this when the server's stdout ends. Without it a
    dead server stays in the table and every later question waits out
@@ -232,8 +243,8 @@ let transmit t proc ~timeout ~what f =
   | Eio.Time.Timeout ->
     Lsp_process_manager.shutdown proc;
     Error (Request_timed_out { what; stage = Writing; after_sec = timeout })
-  | Eio.Io _ as exn -> Error (Server_disconnected { reason = Printexc.to_string exn })
-  | End_of_file -> Error (Server_disconnected { reason = "Language server closed its input" })
+  | Eio.Io _ as exn -> Error (Server_write_failed { reason = Printexc.to_string exn })
+  | End_of_file -> Error (Server_write_failed { reason = "the server closed its input" })
   | Lsp_process_manager.Closed_transport ->
     Error (Server_disconnected { reason = "Language server transport is closed" })
 ;;
@@ -315,7 +326,9 @@ let initialize_and_install t ~key ~lang_id ~workspace_root proc =
         match sent with
         | Error failure -> Error (Server_failed {lang_id;failure})
         | Ok () ->
-        install t key proc;
+        match install t key proc with
+        | Error stop -> Error (Server_failed { lang_id; failure = failure_of_stop stop })
+        | Ok () ->
         installed := true;
         Log.Server.info "LSP pool started %s for %s" lang_id workspace_root;
         Ok proc)
@@ -339,17 +352,20 @@ let ensure t ~language ~workspace_root =
   let lang_id = Lsp_process_manager.lang_id_of_language language in
   let key = language, workspace_root in
   match t.source with
-  | Holds_borrowed ->
+  | Holds_borrowed { key = lent_key; proc = lent } ->
     (match find t key with
      | Some proc -> Ok proc
      | None ->
-       Error
-         (Server_failed
-            { lang_id
-            ; failure =
-                Server_disconnected
-                  { reason = "the borrowed session holds no server for this language and root" }
-            }))
+       (* The lent server was installed and then forgotten: say why its
+          reader stopped rather than that nothing is here. *)
+       let failure =
+         match Atomic.get lent.Lsp_process_manager.reader_state with
+         | Lsp_process_manager.Stopped stop when lent_key = key -> failure_of_stop stop
+         | Lsp_process_manager.Stopped _ | Lsp_process_manager.Reading ->
+           Server_disconnected
+             { reason = "the borrowed session holds no live server for this language and root" }
+       in
+       Error (Server_failed { lang_id; failure }))
   | Spawns { proc_mgr; commands } ->
     let command, _argv = commands language in
     if not (Executable_path.path_has_executable command)
@@ -493,14 +509,15 @@ let with_pool ~clock ~proc_mgr ~servers f =
       (fun () -> f t))
 ;;
 
-let with_borrowed ~clock ~language ~workspace_root proc f =
+let with_borrowed ~clock ~language ~workspace_root ~to_server ~from_server f =
+  let lang_id = Lsp_process_manager.lang_id_of_language language in
+  let key = language, workspace_root in
+  let proc = Lsp_process_manager.borrowed ~lang_id ~to_server ~from_server in
   Eio.Switch.run (fun sw ->
-    let t = create ~sw ~clock ~source:Holds_borrowed in
+    let t = create ~sw ~clock ~source:(Holds_borrowed { key; proc }) in
     Fun.protect
       ~finally:(fun () -> Eio.Cancel.protect (fun () -> close t))
       (fun () ->
-        let lang_id = Lsp_process_manager.lang_id_of_language language in
-        let key = language, workspace_root in
         match initialize_and_install t ~key ~lang_id ~workspace_root proc with
         | Error error -> Error error
         | Ok _installed -> Ok (f t)))

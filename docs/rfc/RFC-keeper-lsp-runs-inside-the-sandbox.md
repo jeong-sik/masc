@@ -184,7 +184,8 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
      - sandbox 세션에서는 `processId` 를 `null` 로 보낸다. `initialize` 의 호스트 pid 는 guest 나 endpoint 에 없으므로 보내지 않는다. 서버의 수명은 호스트 부모가 아니라 stdio 의 끝이 정한다: 세션 callback 이 끝나면 relay 가 shim 을 취소하고 세션이 닫힌다(행 위). masc 서버가 죽거나 carrier 가 끊기면 stdin 이 닫혀 guest·endpoint 의 언어 서버도 stdin EOF 로 끝난다. shim 이 세션 budget 으로도 끝낸다(D2: 그 안에 질문이 끝난다).
   3. `didOpen`
   4. Python `references` 는 그 버전의 `publishDiagnostics` 를 기다린다(`lsp_workspace_pool.mli:100-113`)
-  5. 질문 → `didClose` → `shutdown` → `exit`
+  5. 질문 → `didClose`
+- `shutdown`·`exit` 는 보내지 않는다. `shutdown` 에 답하지 않는 서버는 이미 답을 받은 질문을 요청 기한까지 붙잡는다. 호스트 pool 도 보낸 적이 없다.
 - callback 에서 돌아오면 세션이 닫힌다. 그때 서버가 살아 있으면 relay 가 shim 을 취소한다(`keeper_sandbox_remote_stdio.mli:37-41`).
 - 세션 budget 은 `Shell_timeout` 의 `Io` 값이다(기본 30초, `lib/config/env_config_sandbox.ml:411`). media reader 와 같은 값이다. 새 숫자를 만들지 않는다.
   - 운영자는 `MASC_KEEPER_SHELL_TIMEOUT_IO_SEC` 로 이 값을 바꿀 수 있다(`:415-417`). 바꾸면 Execute 의 `Io` 와 같이 바뀐다.
@@ -195,6 +196,7 @@ related: ["effect-mode-stays-inside-the-keeper-root"]
     - `Session_budget_expired`: shim trailer 의 `timed_out = true`(`exec_ssh_protocol.mli:270`) 또는 `Host_timeout`(`keeper_sandbox_remote_stdio.mli:9`).
     - `Request_timed_out`: 요청 기한이 먼저 왔다.
     - `Server_exited`: 서버가 budget 전에 stdout 을 닫았다.
+  - 서버 쪽이 먼저 끝난 실패(stdout 이 끝났거나 stdin 쓰기가 실패했다)만 shim trailer 로 가른다. trailer 의 `shim_error` 가 있으면 `Shim_failed` 다. shim 이 상자를 세우지 못했거나(#56621 의 `read_roots entry 1 cannot be granted`) 출력을 다 넘기지 못했다. masc 가 먼저 세션을 떠난 실패(오류 답, 요청 기한)는 trailer 로 바꾸지 않는다.
   - lease 전 명령이 `#!` 줄의 interpreter 를 확인하지 못하면(D3) 세션을 연다. 도구 결과에 「interpreter 를 확인하지 못함」을 남긴다. 그 세션이 127 로 끝나면 `Server_exited` 다.
   - `Server_unavailable` 을 따로 두는 이유: 실행 파일이 없으면 셸은 127 로 끝나고 stdout 이 닫힌다. 세션 안에서 보면 `Server_exited` 와 같다. 실행 파일은 있는데 `#!/usr/bin/env node` 의 `node` 가 없어도 `env` 가 127 로 끝나 똑같이 보인다. D8 은 이미지마다 깔린 서버가 다를 수 있어서 이 경우가 흔하다.
   - 도구 결과에는 실패 종류와 걸린 시간을 남긴다. 걸린 시간은 Gate 를 기다린 시간과 세션 시간을 나눠 적는다. 「서버가 없다」, 「서버가 죽었다」, 「시간이 모자랐다」를 Keeper 와 운영자가 나눠 읽는다.

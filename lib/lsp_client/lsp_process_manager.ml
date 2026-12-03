@@ -9,6 +9,19 @@
 type transport_state = Open | Closed
 exception Closed_transport
 
+type reader_stop =
+  | Output_ended
+  | Reader_failed of string
+
+type reader_state =
+  | Reading
+  | Stopped of reader_stop
+
+type borrowed =
+  { released : unit Eio.Promise.t
+  ; release : unit Eio.Promise.u
+  }
+
 type session =
   | Host_process of
       { proc : Eio_unix.Process.ty Eio.Std.r
@@ -16,10 +29,7 @@ type session =
       ; stdout_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
       ; stderr_r : [ Eio.Flow.source_ty | Eio.Resource.close_ty ] Eio.Std.r
       }
-  | Borrowed of
-      { released : unit Eio.Promise.t
-      ; release : unit Eio.Promise.u
-      }
+  | Borrowed of borrowed
 
 type lsp_process =
   { lang_id : string
@@ -28,6 +38,7 @@ type lsp_process =
   ; from_server : Eio.Flow.source_ty Eio.Std.r
   ; write_mutex : Eio.Mutex.t
   ; transport_state : transport_state Atomic.t
+  ; reader_state : reader_state Atomic.t
   }
 
 exception Session_released
@@ -40,6 +51,7 @@ let borrowed ~lang_id ~to_server ~from_server =
   ; from_server
   ; write_mutex = Eio.Mutex.create ()
   ; transport_state = Atomic.make Open
+  ; reader_state = Atomic.make Reading
   }
 ;;
 
@@ -710,7 +722,8 @@ let spawn
         Ok { lang_id; session = Host_process { proc; stdin_w; stdout_r; stderr_r };
           to_server = (stdin_w :> Eio.Flow.sink_ty Eio.Std.r);
           from_server = (stdout_r :> Eio.Flow.source_ty Eio.Std.r);
-          write_mutex=Eio.Mutex.create (); transport_state=Atomic.make Open }
+          write_mutex=Eio.Mutex.create (); transport_state=Atomic.make Open;
+          reader_state=Atomic.make Reading }
       with
       | Eio.Cancel.Cancelled _ as e -> raise e
       | exn -> Error (Process_error (Printexc.to_string exn)))

@@ -36,13 +36,13 @@ type fixture = { root : string; endpoint : Remote.t }
 
 let payload_pid fixture = Filename.concat fixture.root "payload.pid"
 
-let with_fixture f =
+let with_fixture ?(shim_config = "") f =
   let dir = Unix.realpath (Filename.temp_dir "lsp-sandbox-session-" "") in
   let base_path = Filename.concat dir "host" and remote_root = Filename.concat dir "remote" in
   Unix.mkdir base_path 0o700; Unix.mkdir remote_root 0o700;
   let config = Filename.concat dir "shim.conf" in
-  save config (Printf.sprintf "remote_root=%s\nscratch_root=%s\nenv_allowlist=CAPTURED\n"
-    remote_root remote_root);
+  save config (Printf.sprintf "remote_root=%s\nscratch_root=%s\nenv_allowlist=CAPTURED\n%s"
+    remote_root remote_root shim_config);
   Unix.chmod config 0o644;
   let endpoint = Remote.of_container_exec ~base_path ~keeper_name:"lsp-fixture"
       ~remote_root ~gh_config_dir:(Filename.concat remote_root "gh") ~injected_env:[]
@@ -69,7 +69,7 @@ let with_runtime f =
     Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 25.0 (fun () -> f (Eio.Stdenv.clock env)))
 
 (* Modes: [answer] answers, [silent] never answers, [exit] exits 3 on
-   [initialize]. In [answer] it asks the client [workspace/configuration]
+   [initialize], [exit-later] exits 4 on [initialized]. In [answer] it asks the client [workspace/configuration]
    after [initialized] and answers a question only once that reply came. It
    sends [publishDiagnostics] for the opened version after a quiet window,
    and refuses [references] if a request arrived inside the window: a client
@@ -154,11 +154,13 @@ while True:
     if method == "initialize":
         if mode == "exit":
             sys.exit(3)
-        if msg["params"].get("processId") is not None:
+        if "processId" not in msg["params"] or msg["params"]["processId"] is not None:
             send(dict(id=msg["id"], error=dict(code=-32600, message="processId is not null")))
         else:
             send(dict(id=msg["id"], result=dict(capabilities={})))
     elif method == "initialized":
+        if mode == "exit-later":
+            sys.exit(4)
         send(dict(id="cfg", method="workspace/configuration",
                   params=dict(items=[dict(section="python")])))
     elif method == "textDocument/didOpen":
@@ -196,6 +198,7 @@ let describe = function
     Printf.sprintf "the server exited (exit %s, signal %s)"
       (Option.fold ~none:"none" ~some:string_of_int exit)
       (Option.fold ~none:"none" ~some:string_of_int signal)
+  | Session.Shim_failed { shim_error } -> "the shim failed: " ^ shim_error
   | Session.Question_failed error -> Fmt.str "%a" Lsp_questions.pp_error error
 
 let ask ?(timeout_sec = 15.0) fixture clock ~mode ~question =
@@ -238,22 +241,52 @@ let test_silent_server_ends_at_the_budget () =
   (match ask ~timeout_sec:2.0 fixture clock ~mode:"silent" ~question:Lsp_questions.Definition with
    | Error Session.Session_budget_expired -> ()
    | Error (( Session.Not_prepared _ | Session.Session_failed _ | Session.Server_exited _
-            | Session.Question_failed _ ) as failure) ->
+            | Session.Shim_failed _ | Session.Question_failed _ ) as failure) ->
      failf "a server that never answers ended otherwise: %s" (describe failure)
    | Ok _ -> fail "a server that never answers produced an answer");
   assert_server_gone fixture
 
+(* [exit] dies while [initialize] waits for its answer. [exit-later] dies
+   after answering it, while masc writes [initialized] and the question: the
+   write may fail, or a request may be written after the reader saw the end.
+   Either way the session's record names the exit, at once. *)
+let assert_exited fixture clock ~mode ~status =
+  (match ask fixture clock ~mode ~question:Lsp_questions.Definition with
+   | Error (Session.Server_exited { exit; signal }) ->
+     check (option int) (mode ^ ": the exit status is the server's") (Some status) exit;
+     check (option int) (mode ^ ": no signal stopped it") None signal
+   | Error (( Session.Not_prepared _ | Session.Session_failed _ | Session.Session_budget_expired
+            | Session.Shim_failed _ | Session.Question_failed _ ) as failure) ->
+     failf "%s: a server that exits first ended otherwise: %s" mode (describe failure)
+   | Ok _ -> failf "%s: a server that exited produced an answer" mode);
+  assert_server_gone fixture
+
 let test_server_that_exits_first () =
   with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
-  (match ask fixture clock ~mode:"exit" ~question:Lsp_questions.Definition with
-   | Error (Session.Server_exited { exit; signal }) ->
-     check (option int) "the exit status is the server's" (Some 3) exit;
-     check (option int) "no signal stopped it" None signal
+  assert_exited fixture clock ~mode:"exit" ~status:3;
+  assert_exited fixture clock ~mode:"exit-later" ~status:4
+
+let contains ~sub text =
+  let n = String.length sub and m = String.length text in
+  let rec at i = i + n <= m && (String.sub text i n = sub || at (i + 1)) in
+  at 0
+
+(* The production failure of #56621: the Effect box cannot grant a read root,
+   so the shim refuses before the server starts. masc sees the server's side
+   end -- its output, or a write -- and the session's record says the shim
+   refused, not that a server exited with no status. *)
+let test_shim_refusal_is_not_a_server_exit () =
+  with_fixture ~shim_config:"read_roots=/nonexistent-masc-lsp-fixture-root\n" @@ fun fixture ->
+  with_runtime @@ fun clock ->
+  (match ask fixture clock ~mode:"answer" ~question:Lsp_questions.Definition with
+   | Error (Session.Shim_failed { shim_error }) ->
+     check bool "the shim names the read root it could not grant" true
+       (contains ~sub:"read_roots" shim_error)
    | Error (( Session.Not_prepared _ | Session.Session_failed _ | Session.Session_budget_expired
-            | Session.Question_failed _ ) as failure) ->
-     failf "a server that exits first ended otherwise: %s" (describe failure)
-   | Ok _ -> fail "a server that exited produced an answer");
-  assert_server_gone fixture
+            | Session.Server_exited _ | Session.Question_failed _ ) as failure) ->
+     failf "a refused box ended otherwise: %s" (describe failure)
+   | Ok _ -> fail "a refused box produced an answer");
+  check bool "the server never started" false (Sys.file_exists (payload_pid fixture))
 
 let () =
   match Array.to_list Sys.argv with
@@ -269,5 +302,7 @@ let () =
         test_case "a silent server ends at the session budget" `Quick
           test_silent_server_ends_at_the_budget;
         test_case "a server that exits first is Server_exited" `Quick
-          test_server_that_exits_first]]
+          test_server_that_exits_first;
+        test_case "a shim that refuses the box is Shim_failed" `Quick
+          test_shim_refusal_is_not_a_server_exit]]
   | _ -> failwith "expected real masc_exec_shim binary path"

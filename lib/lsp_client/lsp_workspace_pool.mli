@@ -41,10 +41,13 @@ type failure =
       (** The server's stdout reached end of file before the answer: the
           server exited or closed it. Where it ran under a sandbox session,
           the session's own record says which. *)
+  | Server_write_failed of { reason : string }
+      (** Writing to the server's stdin failed: the server, or whatever
+          carried its stdin, closed it. *)
   | Server_disconnected of { reason : string }
       (** The pool stopped talking to the process for another reason: its
-          stdout held output that could not be read, a write found the
-          transport closed, or the pool retired the process. *)
+          stdout held output that could not be read, or the pool retired the
+          process and a write found the transport closed. *)
   | Server_answered_error of { message : string }
       (** The server answered the request without a result: a JSON-RPC
           error, or a reply with neither a result nor a well-formed error. *)
@@ -85,23 +88,26 @@ val with_pool
   -> (t -> 'a)
   -> 'a
 
-(** [with_borrowed ~clock ~language ~workspace_root proc f] runs [f] with a
-    pool that holds only [proc], a process over lent flows
-    ({!Lsp_process_manager.borrowed}). The pool reads its output and runs
-    [initialize] ([processId] is [null]: the server does not run where this
-    process does) and [initialized], then calls [f].
+(** [with_borrowed ~clock ~language ~workspace_root ~to_server ~from_server f]
+    runs [f] with a pool that holds one server, reached through flows someone
+    else lends: [to_server] is its stdin, [from_server] its stdout. The pool
+    reads the output and runs [initialize] ([processId] is [null]: the server
+    does not run where this process does) and [initialized], then calls [f].
 
     The pool starts no server of its own. {!ensure} for another language or
-    root, or after [proc] has disconnected, fails with [Server_disconnected].
+    root fails with [Server_disconnected]; for this one after the server's
+    output ended, with [Server_output_ended].
 
-    On return, whether [f] returned or raised, [proc] is shut down: its reader
-    stops and no flow is closed, so the lender may then close them. [Error] is
-    a failed [initialize]; [f] is not called then. *)
+    On return, whether [f] returned or raised, the reader stops and no flow is
+    closed, so the lender may then close them. [Error] is a failed
+    [initialize], or a server whose output ended before it was installed; [f]
+    is not called then. *)
 val with_borrowed
   :  clock:float Eio.Time.clock_ty Eio.Resource.t
   -> language:Lsp_process_manager.language
   -> workspace_root:string
-  -> Lsp_process_manager.lsp_process
+  -> to_server:Eio.Flow.sink_ty Eio.Std.r
+  -> from_server:Eio.Flow.source_ty Eio.Std.r
   -> (t -> 'a)
   -> ('a, error) result
 

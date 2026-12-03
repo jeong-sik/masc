@@ -12,8 +12,10 @@
     [shutdown] would hold an answered question until the request deadline,
     and closing the session stops the server either way.
 
-    Paths, the file's text and the workspace root are read here as given;
-    resolving them on the sandbox side is layer A3. So is the Gate:
+    [Stdio_request.prepare] maps the cwd ([workspace_root]) to its sandbox
+    path. The [rootUri], the document URI and the file's text are still the
+    host's here; resolving them on the sandbox side is layer A3. So is the
+    Gate:
     [on_dispatch] runs under the endpoint lease before any request byte is
     written, and declining it sends nothing. *)
 
@@ -22,21 +24,28 @@ type 'e failure =
       (** The endpoint cannot run this session (Docker, no interactive stdin,
           an invalid budget). Nothing was sent. *)
   | Session_failed of 'e Keeper_sandbox_remote_stdio.failure
-      (** The session did not run, or its carrier failed. [Host_timeout] is
-          reported as [Session_budget_expired] instead. *)
+      (** The session did not run, or its carrier failed. A spent whole-call
+          budget ([Host_timeout], or the guest's [Budget_spent]) is reported
+          as [Session_budget_expired] instead. *)
   | Session_budget_expired
       (** The shim stopped the server at the session budget, or the host
-          gave up waiting for the carrier. *)
+          spent its whole-call budget on the carrier. *)
   | Server_exited of
       { exit : int option
       ; signal : int option
       }
-      (** The server's output ended before the answer, and the shim saw it
-          end on its own: [exit] or [signal] as the trailer reports it. *)
+      (** The server's side ended before the answer (its output ended or a
+          write to it failed), and the shim saw it end on its own: [exit] or
+          [signal] as the trailer reports it. *)
+  | Shim_failed of { shim_error : string }
+      (** The server's side ended before the answer, and the shim reports
+          its own failure: it refused to set up the box (a read root it
+          cannot grant, an environment or scratch it cannot make) or could
+          not deliver all output. The server may never have started. *)
   | Question_failed of Lsp_questions.error
       (** The question failed for a reason the session's record does not
           change: an error answer, a request deadline, unreadable output, an
-          unreadable file. *)
+          unreadable file, or no session record at all. *)
 
 val ask :
   endpoint:Keeper_sandbox_remote.t ->

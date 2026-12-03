@@ -1,4 +1,5 @@
 open Masc_tui_core
+open Masc_tui_keymap
 open Masc_tui_term
 open Masc_tui_ui
 open Masc_tui_protocol
@@ -992,6 +993,92 @@ let render_full ~model ~cols ~rows =
       grid
   in
   (grid, cursor)
+
+let test_operator_account_viewport () =
+  let cols, rows = 90, 20 in
+  let usage_window index : Wire_runtime.usage_window =
+    { limit_id = None; kind = Window_provider_label (Printf.sprintf "win%02d" index);
+      role = Role_gates_model_calls; source = None; utilization = Util_percent 12;
+      resets_at_unix = None; observed_at_unix = 0.0 }
+  in
+  let account index : Wire_runtime.account_usage =
+    { scope = "credential"; scope_id = Printf.sprintf "operator-%02d" index;
+      credential_source = Source_env "OPERATOR_TEST_KEY"; runtime_ids = [];
+      credential_state = Some Credential_configured; providers = [];
+      state = Account_reported (List.init 24 usage_window); cost_state = Format_val.Unreported }
+  in
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
+  let model =
+    { initial with nav = { initial.nav with overlay = Some Nav.Account };
+      runtime = Runtime_store.apply_usage_windows ~observed_at:Clock.Mono.zero
+          { since_unix = 0.0; accounts = List.init 24 account } initial.runtime }
+  in
+  let press key model =
+    fst (Update.step ~now:Clock.Mono.zero model
+           (Msg.Key_event { key; mods = Keymap.Input.no_mods }))
+  in
+  let render model = render_full ~model ~cols ~rows |> fst |> grid_all_text in
+  let last = press (Keymap.Input.Char "G") model in
+  assert_contains ~label:"selected operator account fits" ~needle:"operator-23" (render last);
+  let detail = press Keymap.Input.Enter last in
+  assert_contains ~label:"detail begins at the first usage window" ~needle:"win00" (render detail);
+  let end_detail = press (Keymap.Input.Char "G") detail in
+  let text = render end_detail in
+  assert_contains ~label:"last usage window can be reached" ~needle:"win23" text;
+  assert_contains ~label:"operator identity stays visible while scrolling" ~needle:"operator-23" text;
+  let back = press Keymap.Input.Escape end_detail in
+  assert_contains ~label:"closing detail restores its selected row" ~needle:"operator-23" (render back)
+
+let test_short_account_overlay_draws_the_selected_group () =
+  (* #56813: at this height the sections above the own-account list and the
+     operator section used to spend every body line, so g selected an own
+     account the overlay never drew. The cursor's group now keeps a row. *)
+  let cols, rows = 90, 16 in
+  let operator index : Wire_runtime.account_usage =
+    { scope = "credential"; scope_id = Printf.sprintf "operator-%02d" index;
+      credential_source = Source_env "OPERATOR_TEST_KEY"; runtime_ids = [];
+      credential_state = Some Credential_configured; providers = [];
+      state = Account_reported []; cost_state = Format_val.Unreported }
+  in
+  let own index : Wire_account.provider_account =
+    { provider_account_id = Printf.sprintf "own-%02d" index; integration_id = "claude";
+      kind = Provider_login; removal = None; replacement = None }
+  in
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
+  let model =
+    { initial with nav = { initial.nav with overlay = Some Nav.Account };
+      account = Account_store.apply_provider_accounts ~observed_at:Clock.Mono.zero
+          { provider_accounts = List.init 6 own; runtimes = [] } initial.account;
+      runtime = Runtime_store.apply_usage_windows ~observed_at:Clock.Mono.zero
+          { since_unix = 0.0; accounts = List.init 24 operator } initial.runtime }
+  in
+  let press key model =
+    fst (Update.step ~now:Clock.Mono.zero model
+           (Msg.Key_event { key; mods = Keymap.Input.no_mods }))
+  in
+  let rec press_n n key model = if n <= 0 then model else press_n (n - 1) key (press key model) in
+  let selected_id model =
+    match
+      Account_store.selected_row ~rows:(Operator_accounts.visible_rows model) model.account
+    with
+    | Some (Account_store.Own_account id) | Some (Account_store.Operator_account id) -> id
+    | None -> Alcotest.fail "the account overlay has no selected row"
+  in
+  let check_visible ~label ~expected model =
+    Alcotest.(check string) (label ^ ": selected row") expected (selected_id model);
+    let text = render_full ~model ~cols ~rows |> fst |> grid_all_text in
+    assert_contains ~label:(label ^ ": selected row is drawn") ~needle:expected text
+  in
+  let first_own = press (Keymap.Input.Char "g") model in
+  check_visible ~label:"g selects the first own account" ~expected:"own-00" first_own;
+  let last_own = press_n 5 (Keymap.Input.Char "j") first_own in
+  check_visible ~label:"the last own account" ~expected:"own-05" last_own;
+  let first_operator = press (Keymap.Input.Char "j") last_own in
+  check_visible ~label:"j crosses into the operator group" ~expected:"operator-00" first_operator;
+  let last_operator = press (Keymap.Input.Char "G") first_operator in
+  check_visible ~label:"G selects the last operator account" ~expected:"operator-23" last_operator;
+  let back_to_own = press (Keymap.Input.Char "g") last_operator in
+  check_visible ~label:"g pages back to the own group" ~expected:"own-00" back_to_own
 
 (* ---------- Tests ---------- *)
 
@@ -4481,6 +4568,10 @@ let () =
             `Quick test_layer2_pulse_honesty_degradation_and_waiting_verifications;
           Alcotest.test_case "compact 3-row auto-fold and expand triggers" `Quick
             test_compact_chrome_auto_fold;
+          Alcotest.test_case "account viewport follows selected rows and scrolls detail" `Quick
+            test_operator_account_viewport;
+          Alcotest.test_case "short account overlay draws the selected group" `Quick
+            test_short_account_overlay_draws_the_selected_group;
           Alcotest.test_case "footer never overflows across 80/90/140/180 KO & EN" `Quick
             test_footer_never_overflows;
           Alcotest.test_case "freshness pills and 90x28 sub-tab fit" `Quick

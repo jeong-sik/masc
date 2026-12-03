@@ -1013,27 +1013,27 @@ let dispatch_account_overlay_key ~now (m : Model.t)
           Some (Update_actions.execute_action ~now m Keymap.Refresh)
     | Keymap.Input.Char "j" when is_printable_key norm ->
         Some
-          ( { m with account = Account_store.move_selection ~delta:1 m.account }
+          ( { m with account = Operator_accounts.move ~delta:1 m }
           , [] )
     | Keymap.Input.Char "k" when is_printable_key norm ->
         Some
           ( {
               m with
-              account = Account_store.move_selection ~delta:(-1) m.account;
+              account = Operator_accounts.move ~delta:(-1) m;
             }
           , [] )
     | Keymap.Input.Char "g" when is_printable_key norm ->
         Some
           ( {
               m with
-              account = Account_store.move_selection ~delta:(-100000) m.account;
+              account = Operator_accounts.move ~delta:(-100000) m;
             }
           , [] )
     | Keymap.Input.Char "G" when is_printable_key norm ->
         Some
           ( {
               m with
-              account = Account_store.move_selection ~delta:100000 m.account;
+              account = Operator_accounts.move ~delta:100000 m;
             }
           , [] )
     | Keymap.Input.Char "?" when is_printable_key norm ->
@@ -1049,7 +1049,10 @@ let dispatch_account_overlay_key ~now (m : Model.t)
     | Keymap.Input.Char "u" when is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
-               match Account_store.selected_provider_account m.account with
+               match
+                 Account_store.selected_provider_account
+                   ~rows:(Operator_accounts.visible_rows m) m.account
+               with
                | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
                    Update_nav.open_inline_modal m
                      (Nav.Ma_provider_key_replace_form
@@ -1070,7 +1073,10 @@ let dispatch_account_overlay_key ~now (m : Model.t)
     | Keymap.Input.Char "d" when is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
-               match Account_store.selected_provider_account m.account with
+               match
+                 Account_store.selected_provider_account
+                   ~rows:(Operator_accounts.visible_rows m) m.account
+               with
                | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
                    Update_nav.open_inline_modal m
                      (Nav.Ma_provider_key_remove_confirm
@@ -1091,7 +1097,10 @@ let dispatch_account_overlay_key ~now (m : Model.t)
     | Keymap.Input.Char "v" when is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
-               match Account_store.selected_provider_account m.account with
+               match
+                 Account_store.selected_provider_account
+                   ~rows:(Operator_accounts.visible_rows m) m.account
+               with
                | Some { provider_account_id; integration_id; _ } ->
                    Update_nav.open_inline_modal m
                      (Nav.Ma_provider_verify_form
@@ -1161,6 +1170,16 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                           ~en:"No active CLI login session to poll")
                        m
                    , [] )))
+    | Keymap.Input.Enter when not (norm.mods.ctrl || norm.mods.alt) ->
+        Option.map
+          (fun account -> ({ m with account }, []))
+          (Account_store.open_operator_detail
+             ~rows:(Operator_accounts.visible_rows m) m.account)
+    | Keymap.Input.Escape when not (norm.mods.ctrl || norm.mods.alt) ->
+        Option.map
+          (fun account -> ({ m with account }, []))
+          (Account_store.close_operator_detail
+             ~rows:(Operator_accounts.visible_rows m) m.account)
     | Keymap.Input.Char _
     | Keymap.Input.Enter
     | Keymap.Input.Tab

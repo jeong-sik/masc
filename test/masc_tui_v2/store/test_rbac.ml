@@ -1121,6 +1121,243 @@ let test_dual_mode_keepers_and_account_flows () =
   Alcotest.(check bool) "403 latches own_provider_forbidden" true
     (Option.is_some m_403.account.own_provider_forbidden)
 
+(* -------------------------------------------------------------------------- *)
+(* 6. Operator accounts in the account overlay (RFC                           *)
+(*    operator-quota-under-accounts §4.3)                                     *)
+(* -------------------------------------------------------------------------- *)
+
+let operator_account ~scope_id ~runtime_ids : Wire_runtime.account_usage =
+  {
+    scope = "credential";
+    scope_id;
+    credential_source = Wire_runtime.Source_env "OPERATOR_TEST_KEY";
+    runtime_ids;
+    credential_state = Some Wire_runtime.Credential_configured;
+    providers = [ { id = "kimi"; display_name = "Kimi" } ];
+    state = Wire_runtime.Account_not_reported_since_start;
+    cost_state = Format_val.Unreported;
+  }
+
+let roster_keeper ~name ~runtime_id : Wire_fleet.keeper_summary =
+  {
+    name;
+    group = None;
+    company = "core";
+    health = Wire_fleet.Keeper_healthy;
+    paused = false;
+    keepalive_running = true;
+    activation_mode = Wire_fleet.Activation_autonomous;
+    runtime_id;
+    model_id = None;
+    current_task_id = None;
+    context = Observed.unreported;
+    total_turns = Observed.unreported;
+    last_turn_at_unix = None;
+    active_turn = None;
+  }
+
+let setup_integration ~id ~configured_runtime_ids :
+    Wire_runtime.setup_integration =
+  {
+    id;
+    display_name = id;
+    protocol = None;
+    origin = "builtin";
+    setup_support = "supported";
+    enabled = true;
+    credential_kind = None;
+    configured_runtime_ids;
+  }
+
+let test_operator_accounts_in_account_overlay () =
+  let enter = key_of Keymap.Input.Enter in
+  let esc = key_of Keymap.Input.Escape in
+  let overlay_open (m : Model.t) =
+    Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Account)
+  in
+  (* A worker neither asks for nor lists the operator accounts. *)
+  let m_worker, cmds_worker =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.worker_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  Alcotest.(check bool) "worker account overlay does not ask for operator accounts"
+    false
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) cmds_worker);
+  Alcotest.(check bool) "worker cannot read operator accounts" false
+    (Operator_accounts.readable m_worker);
+  (* An admin's overlay asks for the accounts and what the detail joins. *)
+  let m_admin, cmds_admin =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  Alcotest.(check bool) "admin [@] opens the account overlay" true (overlay_open m_admin);
+  Alcotest.(check bool) "admin overlay asks for accounts, lanes and setup inventory" true
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) cmds_admin
+    && has_get_req (function Cmd.Get_runtime_resolved -> true | _ -> false) cmds_admin
+    && has_get_req (function Cmd.Get_setup_inventory -> true | _ -> false) cmds_admin);
+  let first = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let second = operator_account ~scope_id:"env:SECOND" ~runtime_ids:[ "rt-b" ] in
+  let m =
+    {
+      m_admin with
+      runtime =
+        Runtime_store.apply_usage_windows ~observed_at:t0
+          { since_unix = 0.0; accounts = [ first; second ] }
+          m_admin.runtime;
+    }
+  in
+  let rows = Operator_accounts.visible_rows m in
+  Alcotest.(check int) "both operator accounts are rows" 2 (List.length rows);
+  let selected (m : Model.t) =
+    Account_store.selected_row ~rows:(Operator_accounts.visible_rows m) m.account
+  in
+  let is_row expected = function
+    | Some row -> Account_store.equal_account_row row expected
+    | None -> false
+  in
+  Alcotest.(check bool) "cursor starts on the first operator account" true
+    (is_row (Account_store.Operator_account "env:FIRST") (selected m));
+  let m_j, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "j")) in
+  Alcotest.(check bool) "[j] moves to the second operator account" true
+    (is_row (Account_store.Operator_account "env:SECOND") (selected m_j));
+  Alcotest.(check bool) "no own provider account is selected on an operator row" true
+    (Option.is_none
+       (Account_store.selected_provider_account
+          ~rows:(Operator_accounts.visible_rows m_j) m_j.account));
+  let m_detail, _ = Update.step ~now:t0 m_j (Msg.Key_event enter) in
+  Alcotest.(check (option string)) "[Enter] opens the selected account's detail"
+    (Some "env:SECOND")
+    (Account_store.operator_detail
+       ~rows:(Operator_accounts.visible_rows m_detail) m_detail.account);
+  let m_back, _ = Update.step ~now:t0 m_detail (Msg.Key_event esc) in
+  Alcotest.(check (option string)) "[Esc] closes the detail" None
+    (Account_store.operator_detail
+       ~rows:(Operator_accounts.visible_rows m_back) m_back.account);
+  Alcotest.(check bool) "[Esc] on the detail keeps the overlay and the row" true
+    (overlay_open m_back
+    && is_row (Account_store.Operator_account "env:SECOND") (selected m_back));
+  let m_closed, _ = Update.step ~now:t0 m_back (Msg.Key_event esc) in
+  Alcotest.(check bool) "[Esc] on the list closes the overlay" false (overlay_open m_closed);
+  (* Keepers reach an account through its runtime or a lane that lists it. *)
+  let keepers =
+    [
+      roster_keeper ~name:"direct" ~runtime_id:"rt-a";
+      roster_keeper ~name:"through-lane" ~runtime_id:"lane-b";
+      roster_keeper ~name:"elsewhere" ~runtime_id:"rt-x";
+    ]
+  in
+  let lanes : Wire_runtime.failover_lane list =
+    [ { id = "lane-b"; declared = true; runtime_ids = [ "rt-x"; "rt-b" ] } ]
+  in
+  Alcotest.(check (list string)) "a Keeper on the account's runtime" [ "direct" ]
+    (Operator_accounts.keepers_of ~keepers ~lanes first);
+  Alcotest.(check (list string)) "a Keeper on a lane that lists the runtime"
+    [ "through-lane" ]
+    (Operator_accounts.keepers_of ~keepers ~lanes second);
+  (* The login email comes from the integration that configures the runtime. *)
+  let inventory : Wire_runtime.setup_inventory =
+    {
+      default_runtime_id = None;
+      integrations =
+        [
+          setup_integration ~id:"claude" ~configured_runtime_ids:[ "rt-a" ];
+          setup_integration ~id:"codex" ~configured_runtime_ids:[ "rt-c" ];
+        ];
+      account_emails =
+        [
+          {
+            integration_id = "claude";
+            account = Wire_runtime.Account_read { email = "op@example.invalid"; plan = [ "max" ] };
+          };
+          {
+            integration_id = "codex";
+            account = Wire_runtime.Account_not_read { cause = "no login" };
+          };
+        ];
+    }
+  in
+  Alcotest.(check int) "one login for the account's integration" 1
+    (List.length (Operator_accounts.logins_of ~inventory first));
+  Alcotest.(check int) "no login for an account no integration configures" 0
+    (List.length (Operator_accounts.logins_of ~inventory second))
+
+let test_operator_account_dropped_by_a_refresh () =
+  (* #56813: a refresh that drops the operator account under the cursor makes
+     the overlay highlight the first own account. [v] used to read the dropped
+     operator cursor and refuse; it now verifies the highlighted account. *)
+  let m_admin, _ =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  let own : Wire_account.provider_account =
+    {
+      provider_account_id = "own-a";
+      integration_id = "claude";
+      kind = Wire_account.Provider_login;
+      removal = None;
+      replacement = None;
+    }
+  in
+  let first = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let second = operator_account ~scope_id:"env:SECOND" ~runtime_ids:[ "rt-b" ] in
+  let with_operators accounts (m : Model.t) =
+    {
+      m with
+      runtime =
+        Runtime_store.apply_usage_windows ~observed_at:t0
+          { since_unix = 0.0; accounts } m.runtime;
+    }
+  in
+  let m =
+    with_operators [ first; second ]
+      {
+        m_admin with
+        account =
+          Account_store.apply_provider_accounts ~observed_at:t0
+            { provider_accounts = [ own ]; runtimes = [] } m_admin.account;
+      }
+  in
+  let press key m = fst (Update.step ~now:t0 m (Msg.Key_event key)) in
+  let rows (m : Model.t) = Operator_accounts.visible_rows m in
+  let selected (m : Model.t) = Account_store.selected_row ~rows:(rows m) m.account in
+  let is_row expected m =
+    Option.equal Account_store.equal_account_row (Some expected) (selected m)
+  in
+  let on_second = press (char_key "j") (press (char_key "j") m) in
+  Alcotest.(check bool) "[j][j] reaches the second operator account" true
+    (is_row (Account_store.Operator_account "env:SECOND") on_second);
+  let dropped = with_operators [ first ] on_second in
+  Alcotest.(check bool) "the overlay highlights the first own account" true
+    (is_row (Account_store.Own_account "own-a") dropped);
+  Alcotest.(check (option string)) "keys act on the highlighted own account"
+    (Some "own-a")
+    (Option.map
+       (fun (acc : Wire_account.provider_account) -> acc.provider_account_id)
+       (Account_store.selected_provider_account ~rows:(rows dropped) dropped.account));
+  let verifying = press (char_key "v") dropped in
+  Alcotest.(check bool) "[v] opens the verify form for the highlighted account" true
+    (match verifying.inline_modal with
+     | Some { Model.kind = Nav.Ma_provider_verify_form { provider_account_id; _ }; _ } ->
+         String.equal provider_account_id "own-a"
+     | Some _ | None -> false);
+  (* The overlay draws the list once a refresh drops the open detail's
+     account, so [Esc] closes the overlay instead of a hidden detail. *)
+  let detail = press (key_of Keymap.Input.Enter) on_second in
+  Alcotest.(check (option string)) "[Enter] opens the second account's detail"
+    (Some "env:SECOND")
+    (Account_store.operator_detail ~rows:(rows detail) detail.account);
+  let detail_dropped = with_operators [ first ] detail in
+  Alcotest.(check bool) "the dropped account's detail is not drawn" false
+    (Operator_accounts.detail_open detail_dropped);
+  Alcotest.(check (option string)) "no detail is open once its account is dropped" None
+    (Account_store.operator_detail ~rows:(rows detail_dropped) detail_dropped.account);
+  let escaped = press (key_of Keymap.Input.Escape) detail_dropped in
+  Alcotest.(check bool) "[Esc] closes the overlay" false
+    (Option.equal Nav.equal_overlay escaped.nav.overlay (Some Nav.Account))
+
 let () =
   Alcotest.run "masc_tui_v2_rbac"
     [
@@ -1147,5 +1384,9 @@ let () =
       , [
           Alcotest.test_case "dual-mode Keepers (Fleet + Fleet_personal) & account flows"
             `Quick test_dual_mode_keepers_and_account_flows;
+          Alcotest.test_case "operator accounts in the account overlay" `Quick
+            test_operator_accounts_in_account_overlay;
+          Alcotest.test_case "operator account dropped by a refresh" `Quick
+            test_operator_account_dropped_by_a_refresh;
         ] );
     ]

@@ -22,6 +22,21 @@ type token_editor = {
 
 let empty_token_editor = { active = false; draft = ""; error = None }
 
+type account_row =
+  | Own_account of string
+  | Operator_account of string
+
+let equal_account_row a b =
+  match (a, b) with
+  | Own_account x, Own_account y -> String.equal x y
+  | Operator_account x, Operator_account y -> String.equal x y
+  | Own_account _, Operator_account _ | Operator_account _, Own_account _ ->
+      false
+
+type cursor =
+  | On_row of account_row
+  | Operator_detail of string
+
 type t = {
   token_source : token_source;
   token_editor : token_editor;
@@ -30,7 +45,7 @@ type t = {
   integrations : Wire_account.person_integrations_snapshot Observed.t;
   own_provider_forbidden : string option;
   last_verification : (string * Wire_account.account_verify_response) option;
-  selected_account_idx : int;
+  cursor : cursor option;
   scroll_offset : int;
 }
 
@@ -43,7 +58,7 @@ let empty =
     integrations = Observed.unreported;
     own_provider_forbidden = None;
     last_verification = None;
-    selected_account_idx = 0;
+    cursor = None;
     scroll_offset = 0;
   }
 
@@ -172,13 +187,11 @@ let integrations_list t =
   | None -> []
 
 let apply_provider_accounts ~observed_at (snap : Wire_account.provider_accounts_snapshot) t =
-  let count = List.length snap.provider_accounts in
   {
     t with
     provider_accounts =
       Observed.settle (Observed.answer ~observed_at snap) t.provider_accounts;
     own_provider_forbidden = None;
-    selected_account_idx = clamp_idx count t.selected_account_idx;
   }
 
 let apply_integrations ~observed_at (snap : Wire_account.person_integrations_snapshot) t =
@@ -206,7 +219,7 @@ let purge_own_provider_data t =
     integrations = Observed.unreported;
     own_provider_forbidden = None;
     last_verification = None;
-    selected_account_idx = 0;
+    cursor = None;
     scroll_offset = 0;
   }
 
@@ -217,10 +230,31 @@ let mark_stale t =
     integrations = Observed.invalidate t.integrations;
   }
 
-let selected_provider_account t =
-  let rows = accounts_list t in
-  if rows = [] then None
-  else List.nth_opt rows (clamp_idx (List.length rows) t.selected_account_idx)
+let row_of_cursor = function
+  | On_row row -> row
+  | Operator_detail scope_id -> Operator_account scope_id
+
+(* A refresh can drop the stored cursor's row from [rows]. The overlay then
+   highlights the first row, so every key handler reads this same cursor
+   instead of the stored one. *)
+let effective_cursor ~rows t =
+  match t.cursor with
+  | Some cursor when List.exists (equal_account_row (row_of_cursor cursor)) rows
+    ->
+      Some cursor
+  | Some (On_row _ | Operator_detail _) | None -> (
+      match rows with row :: _ -> Some (On_row row) | [] -> None)
+
+let selected_row ~rows t = Option.map row_of_cursor (effective_cursor ~rows t)
+
+let selected_provider_account ~rows t =
+  match selected_row ~rows t with
+  | Some (Own_account id) ->
+      List.find_opt
+        (fun (acc : Wire_account.provider_account) ->
+          String.equal acc.provider_account_id id)
+        (accounts_list t)
+  | Some (Operator_account _) | None -> None
 
 let runtimes_for_account ~provider_account_id t =
   match Observed.to_option t.provider_accounts with
@@ -242,9 +276,40 @@ let integration_by_id ~integration_id t =
       String.equal it.integration_id integration_id)
     (integrations_list t)
 
-let move_selection ~delta t =
-  let count = List.length (accounts_list t) in
-  if count <= 0 then { t with selected_account_idx = 0; scroll_offset = 0 }
+let index_of_row ~rows row =
+  let rec go i = function
+    | [] -> None
+    | r :: rest -> if equal_account_row r row then Some i else go (i + 1) rest
+  in
+  go 0 rows
+
+let move_selection ~rows ~delta t =
+  let count = List.length rows in
+  if count <= 0 then { t with cursor = None; scroll_offset = 0 }
   else
-    let next_idx = clamp_idx count (t.selected_account_idx + delta) in
-    { t with selected_account_idx = next_idx }
+    let current =
+      match selected_row ~rows t with
+      | Some row -> Option.value (index_of_row ~rows row) ~default:0
+      | None -> 0
+    in
+    match List.nth_opt rows (clamp_idx count (current + delta)) with
+    | Some row -> { t with cursor = Some (On_row row); scroll_offset = 0 }
+    | None -> { t with cursor = None }
+
+let open_operator_detail ~rows t =
+  match effective_cursor ~rows t with
+  | Some (Operator_detail _) -> Some t
+  | Some (On_row (Operator_account scope_id)) ->
+      Some { t with cursor = Some (Operator_detail scope_id); scroll_offset = 0 }
+  | Some (On_row (Own_account _)) | None -> None
+
+let close_operator_detail ~rows t =
+  match effective_cursor ~rows t with
+  | Some (Operator_detail scope_id) ->
+      Some { t with cursor = Some (On_row (Operator_account scope_id)); scroll_offset = 0 }
+  | Some (On_row _) | None -> None
+
+let operator_detail ~rows t =
+  match effective_cursor ~rows t with
+  | Some (Operator_detail scope_id) -> Some scope_id
+  | Some (On_row _) | None -> None

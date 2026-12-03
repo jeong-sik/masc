@@ -499,7 +499,6 @@ const DASHBOARD_BOOTSTRAP_WARM_PATHS = new Set([
   '/api/v1/dashboard/project-snapshot',
   '/api/v1/dashboard/execution',
   '/api/v1/dashboard/planning',
-  '/api/v1/dashboard/briefing',
 ])
 
 /**
@@ -520,7 +519,7 @@ const DASHBOARD_BOOTSTRAP_WARM_PATHS = new Set([
  * Baseline measured 2026-08-13 against a live server: initial routes carried
  * 1,741,479 of the 2,132,911 bytes one refresh cycle transfers (81.6%).
  * Expanded in 2026-09 to cover execution, config, keeper-memory-health, tasks history,
- * workspace, briefing, planning, and tool-metrics where server-side
+ * workspace, planning, and tool-metrics where server-side
  * weak ETags and 304 fast-paths eliminate repetitive JSON transfer and deserialization.
  * Condition 2 costs 49,743 of those bytes (2.3%); condition 1 excludes dynamic
  * non-repeatable routes that no caching strategy could recover.
@@ -544,7 +543,6 @@ const BROWSER_REVALIDATED_PATHS = new Set([
   '/api/v1/dashboard/keeper-memory-health',
   '/api/v1/dashboard/tasks/history',
   '/api/v1/dashboard/workspace',
-  '/api/v1/dashboard/briefing',
   '/api/v1/dashboard/planning',
   '/api/v1/tool-metrics',
 ])
@@ -802,22 +800,6 @@ function bootstrapInitializingPayload(path: string): unknown | null {
           done: 0,
           cancelled: 0,
         },
-      }
-    case '/api/v1/dashboard/briefing':
-      return {
-        generated_at: generatedAt,
-        summary: {
-          workspace_health: 'initializing',
-        },
-        incidents: [],
-        recommended_actions: [],
-        command_focus: {},
-        operator_targets: { keepers: [], available_actions: [] },
-        attention_queue: [],
-        sessions: [],
-        agent_briefs: [],
-        keeper_briefs: [],
-        internal_signals: [],
       }
     default:
       return null

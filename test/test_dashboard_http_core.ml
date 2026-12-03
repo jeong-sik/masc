@@ -4765,34 +4765,7 @@ let test_cached_dashboard_reads_send_the_kept_bytes () =
           ; "/api/v1/keepers/fixture-keeper/tool-stats"
           ; "/api/v1/workspace/tree"
           ; "/api/v1/workspace/children?path=fixture-dir"
-          ];
-        (* Mission's captured owner/private query cache retains JSON rather than
-           a second encoded route page. Its actual authenticated HTTP reads must
-           still retain the observed body and validator without installing their
-           actor-local rows into the default workspace publication. *)
-        let module Mission = Server_dashboard_mission_observation in
-        let owner = Mission.owner_for_scope ~state (Lib.Mcp_server.workspace_scope state) in
-        let original = Mission.publication owner in
-        let prepared = ref 0 in
-        let (first_status, first_headers, first_body),
-            (second_status, second_headers, second_body) =
-          Dashboard_cache.For_testing.with_payload_prepared_hook
-            (fun _ -> incr prepared)
-            (fun () ->
-              let read () = tools_h1_wire_response ~router ~headers:authorized
-                  "/api/v1/dashboard/briefing" in
-              let first = read () in first, read ()) in
-        check int "Mission answers" 200 first_status;
-        check int "Mission answers again" 200 second_status;
-        check int "Mission reads do not construct another encoded route cache" 0 !prepared;
-        check string "Mission retains its observed response bytes" first_body second_body;
-        check (option string) "Mission retains its validator"
-          (List.assoc_opt "etag" first_headers) (List.assoc_opt "etag" second_headers);
-        check string "Mission HTTP retains its captured workspace instance"
-          (Server_observer_scope.instance_id (Lib.Mcp_server.workspace_scope state))
-          Yojson.Safe.Util.(Yojson.Safe.from_string first_body |> member "observer_instance_id" |> to_string);
-        check bool "actor-local reads leave canonical source rows untouched" true
-          ((Mission.publication owner).source == original.source)))
+          ]))
 
 (* Exact parsed queries must own distinct cached responses. Exercise the real
    router and response cache, including the echoed query and retained rows. *)

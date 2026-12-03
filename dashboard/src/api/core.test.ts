@@ -435,7 +435,6 @@ describe('post', () => {
     expect(readCacheMode('/api/v1/dashboard/tasks/history')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/tasks/history?limit=50')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/workspace')).toBe('no-cache')
-    expect(readCacheMode('/api/v1/dashboard/briefing')).toBe('no-cache')
     expect(readCacheMode('/api/v1/dashboard/planning')).toBe('no-cache')
     expect(readCacheMode('/api/v1/tool-metrics')).toBe('no-cache')
   })
@@ -907,30 +906,6 @@ describe('get bootstrap warm-up mapping', () => {
     expect(data.generated_at).toBeDefined()
     expect(data.goals).toEqual([])
     expect(data.task_backlog?.todo).toBe(0)
-  })
-
-  it('maps briefing not-initialized 5xx to empty briefing payload', async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      new Response('{"error":"not initialized"}', {
-        status: 500,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    )
-    vi.stubGlobal('fetch', fetchMock)
-
-    const data = await get<{
-      generated_at?: string
-      summary?: { workspace_health?: string }
-      incidents?: unknown[]
-      command_focus?: Record<string, unknown>
-      operator_targets?: { keepers?: unknown[] }
-    }>('/api/v1/dashboard/briefing')
-
-    expect(data.generated_at).toBeDefined()
-    expect(data.summary?.workspace_health).toBe('initializing')
-    expect(data.incidents).toEqual([])
-    expect(data.command_focus).toEqual({})
-    expect(data.operator_targets?.keepers).toEqual([])
   })
 
   it('passes through valid 2xx responses on bootstrap paths', async () => {

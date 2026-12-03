@@ -1016,19 +1016,6 @@ let add_routes ~sw ~clock router =
   |> Server_route.get Server_route.Public_read "/api/v1/dashboard/tasks/history" (fun state req reqd ->
          handle_dashboard_task_history state req reqd
        )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/briefing" (fun state req reqd ->
-         let context = mission_http_request ~state req in
-         let prepared = dashboard_briefing_http_prepared ~sw ~clock context in
-         Server_cached_read_http.respond_prepared ~request:req reqd prepared
-       )
-  |> Server_route.get Server_route.Public_read "/api/v1/dashboard/health-line" (fun state req reqd ->
-         let context = mission_http_request ~state req in
-         let json =
-           Executor_pool_ref.submit_or_inline ~name:__FUNCTION__ (fun () ->
-               dashboard_health_line_for_request ~sw ~clock context)
-         in
-         Http.Response.json_value ~request:req json reqd
-       )
   |> Server_route.get Server_route.Public_read "/api/v1/dashboard/tools" (fun state req reqd ->
            let request = req in
            let keeper =

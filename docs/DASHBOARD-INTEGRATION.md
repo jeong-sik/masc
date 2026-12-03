@@ -85,7 +85,6 @@ status: reference
   - log viewer
 
 ## Additional Dashboard Read Models
-- `GET /api/v1/dashboard/briefing`
 - `GET /api/v1/dashboard/execution`
 - `GET /api/v1/dashboard/gate`
 - `GET /api/v1/dashboard/goals`

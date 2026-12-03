@@ -17,7 +17,7 @@ status: runbook
 - supported-platform installation: macOS ARM64/x64와 Linux ARM64/x64의 같은 후보 산출물 설치 검증
 - declared essential behavior: 고정된 core flow와 변경 표면의 실제 동작 검사; 고정된 profile 버전·suite 목록·hash를 receipt에 기록
 - artifact install smoke: 설치 경로에서 binary를 실행하고 version·isolated boot·`/health` 확인
-- public API smoke: MCP `initialize`·`tools/list`, `masc_status`, dashboard briefing·project-snapshot raw captures
+- public API smoke: MCP `initialize`·`tools/list`, `masc_status`, dashboard project-snapshot raw captures
 - raw evidence: 실행 결과와 headers/body/json 정규화본·`server.log`, checksums와 배포 묶음
 
 이 후보의 RC는 `config/release-behavior.json`에 고정된 `release-essential-v2`를 실행합니다.

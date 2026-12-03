@@ -1358,6 +1358,140 @@ let test_operator_account_dropped_by_a_refresh () =
   Alcotest.(check bool) "[Esc] closes the overlay" false
     (Option.equal Nav.equal_overlay escaped.nav.overlay (Some Nav.Account))
 
+let test_operator_account_key_in_account_overlay () =
+  let enter = key_of Keymap.Input.Enter in
+  let form_open (m : Model.t) =
+    Option.equal Nav.equal_overlay m.nav.overlay
+      (Some (Nav.Inline_action Nav.Setup_account_key_form))
+  in
+  let overlay_open (m : Model.t) =
+    Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Account)
+  in
+  let field (m : Model.t) key =
+    Option.map (fun modal -> Model.modal_field_value ~key modal) m.inline_modal
+  in
+  let m_admin, _ =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  let keyed = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let login =
+    {
+      (operator_account ~scope_id:"client:claude" ~runtime_ids:[ "rt-c" ]) with
+      credential_source =
+        Wire_runtime.Source_official_client_home
+          { client = "claude"; home = "/operator/claude" };
+      credential_state = Some Wire_runtime.Credential_client_managed;
+    }
+  in
+  let m =
+    {
+      m_admin with
+      runtime =
+        Runtime_store.apply_usage_windows ~observed_at:t0
+          { since_unix = 0.0; accounts = [ keyed; login ] }
+          m_admin.runtime;
+    }
+  in
+  let m, _ =
+    Update.step ~now:t0 m
+      (Msg.Http_reply
+         {
+           epoch = m.epoch;
+           reply =
+             Msg.Reply_runtime_config_raw
+               (Ok
+                  {
+                    Wire_runtime.source_revision = "rev-operator-1";
+                    source_text = None;
+                    assignments = [];
+                  });
+         })
+  in
+  (* [u] on a keyed account opens the admin key form for its provider. *)
+  let m_form, form_cmds = Update.step ~now:t0 m (Msg.Key_event (char_key "u")) in
+  Alcotest.(check bool) "[u] on an operator account opens the setup key form" true
+    (form_open m_form);
+  Alcotest.(check (option string)) "the form names the account's provider"
+    (Some "kimi") (field m_form "setup_key_integration");
+  Alcotest.(check bool) "the form returns to the account overlay" true
+    (Option.equal Nav.equal_overlay m_form.nav.return_overlay (Some Nav.Account));
+  Alcotest.(check bool) "opening the form sends no key" false
+    (has_cmd
+       (function Cmd.Http_post { req = Cmd.Post_setup_account_key _; _ } -> true | _ -> false)
+       form_cmds);
+  let m_filled =
+    match m_form.inline_modal with
+    | None -> Alcotest.fail "setup key form missing"
+    | Some modal ->
+        let fields =
+          List.map
+            (fun (f : Model.modal_form_field) ->
+              if String.equal f.key "setup_key_secret" then
+                { f with value = "test-operator-key" }
+              else f)
+            modal.fields
+        in
+        { m_form with inline_modal = Some { modal with fields } }
+  in
+  let m_sent, sent_cmds = Update.step ~now:t0 m_filled (Msg.Key_event enter) in
+  Alcotest.(check bool) "submitting puts the key on the provider at the read revision"
+    true
+    (has_cmd
+       (function
+         | Cmd.Http_post
+             {
+               req =
+                 Cmd.Post_setup_account_key
+                   {
+                     integration_id = "kimi";
+                     key = "test-operator-key";
+                     source_revision = "rev-operator-1";
+                   };
+               _;
+             } ->
+             true
+         | _ -> false)
+       sent_cmds);
+  Alcotest.(check bool) "submitting returns to the account overlay" true
+    (overlay_open m_sent);
+  (* A saved key rereads the operator accounts. *)
+  let _, saved_cmds =
+    Update.step ~now:t0 m_sent
+      (Msg.Http_reply
+         {
+           epoch = m_sent.epoch;
+           reply =
+             Msg.Reply_setup_account_key
+               { integration_id = "kimi"; result = Ok () };
+         })
+  in
+  Alcotest.(check bool) "a saved key rereads the operator accounts" true
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) saved_cmds);
+  (* A login account has no key to put. *)
+  let m_login, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "j")) in
+  let m_login_u, login_cmds =
+    Update.step ~now:t0 m_login (Msg.Key_event (char_key "u"))
+  in
+  Alcotest.(check bool) "[u] on a login account opens no form" true
+    (overlay_open m_login_u && Option.is_none m_login_u.inline_modal);
+  Alcotest.(check bool) "[u] on a login account sends no key" false
+    (has_cmd
+       (function Cmd.Http_post { req = Cmd.Post_setup_account_key _; _ } -> true | _ -> false)
+       login_cmds);
+  (* A worker has no operator row, so [u] stays on its own accounts. *)
+  let m_worker, _ =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.worker_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  let m_worker_u, _ =
+    Update.step ~now:t0 m_worker (Msg.Key_event (char_key "u"))
+  in
+  Alcotest.(check bool) "a worker's [u] opens no setup key form" false
+    (form_open m_worker_u)
+
 let () =
   Alcotest.run "masc_tui_v2_rbac"
     [
@@ -1388,5 +1522,7 @@ let () =
             test_operator_accounts_in_account_overlay;
           Alcotest.test_case "operator account dropped by a refresh" `Quick
             test_operator_account_dropped_by_a_refresh;
+          Alcotest.test_case "operator account key from the account overlay" `Quick
+            test_operator_account_key_in_account_overlay;
         ] );
     ]

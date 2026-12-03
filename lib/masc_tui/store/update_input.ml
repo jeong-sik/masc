@@ -961,6 +961,32 @@ let dispatch_account_overlay_key ~now (m : Model.t)
         if is_clear_key then m
         else { m with account = Account_store.disarm_clear_token m.account }
       in
+      (* An operator account's key goes through the admin Setup route
+         ([/api/v1/setup/credential]) for one provider; RFC
+         operator-quota-under-accounts §4.3. *)
+      let open_operator_key_form (acct : Wire_runtime.account_usage) =
+        let warn ~ko ~en =
+          (Model.with_toast ~now ~level:Model.Toast_warning (Say.make ~ko ~en) m, [])
+        in
+        match
+          Rbac_policy.decide_inline_action m.auth_session Nav.Setup_account_key_form
+        with
+        | Rbac.Denied reason ->
+            ( Model.with_toast ~now ~level:Model.Toast_warning
+                (Rbac.deny_reason_say reason) m
+            , [] )
+        | Rbac.Allowed -> (
+            match Operator_accounts.key_target acct with
+            | Operator_accounts.Key_for_provider provider_id ->
+                Update_actions.open_setup_account_key_modal m
+                  ~integration_default:provider_id ()
+            | Operator_accounts.Key_by_login ->
+                warn ~ko:"로그인 계정에는 API 키를 넣지 않습니다"
+                  ~en:"A login account takes no API key"
+            | Operator_accounts.Key_without_provider ->
+                warn ~ko:"이 계정에는 키를 넣을 provider 가 없습니다"
+                  ~en:"This account names no provider to put a key on")
+      in
       let require_ma_own_provider f =
         match Rbac.decide m.auth_session Rbac.Manage_own_provider with
         | Rbac.Allowed -> f ()
@@ -1046,30 +1072,33 @@ let dispatch_account_overlay_key ~now (m : Model.t)
         Some
           (require_ma_own_provider (fun () ->
                Update_nav.open_inline_modal m Nav.Ma_provider_key_add_form))
-    | Keymap.Input.Char "u" when is_printable_key norm ->
-        Some
-          (require_ma_own_provider (fun () ->
-               match
-                 Account_store.selected_provider_account
-                   ~rows:(Operator_accounts.visible_rows m) m.account
-               with
-               | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
-                   Update_nav.open_inline_modal m
-                     (Nav.Ma_provider_key_replace_form
-                        { provider_account_id; integration_id })
-               | Some { kind = Wire_account.Provider_login; _ } ->
-                   ( Model.with_toast ~now ~level:Model.Toast_warning
-                       (Say.make
-                          ~ko:"로그인 계정은 API 키 교체를 지원하지 않습니다 ([l] 재로그인)"
-                          ~en:"Login accounts cannot rotate API keys (use [l] to re-login)")
-                       m
-                   , [] )
-               | None ->
-                   ( Model.with_toast ~now ~level:Model.Toast_warning
-                       (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
-                          ~en:"No provider account selected")
-                       m
-                   , [] )))
+    | Keymap.Input.Char "u" when is_printable_key norm -> (
+        match Operator_accounts.selected m with
+        | Some acct -> Some (open_operator_key_form acct)
+        | None ->
+            Some
+              (require_ma_own_provider (fun () ->
+                   match
+                     Account_store.selected_provider_account
+                       ~rows:(Operator_accounts.visible_rows m) m.account
+                   with
+                   | Some { provider_account_id; integration_id; kind = Wire_account.Provider_key _; _ } ->
+                       Update_nav.open_inline_modal m
+                         (Nav.Ma_provider_key_replace_form
+                            { provider_account_id; integration_id })
+                   | Some { kind = Wire_account.Provider_login; _ } ->
+                       ( Model.with_toast ~now ~level:Model.Toast_warning
+                           (Say.make
+                              ~ko:"로그인 계정은 API 키 교체를 지원하지 않습니다 ([l] 재로그인)"
+                              ~en:"Login accounts cannot rotate API keys (use [l] to re-login)")
+                           m
+                       , [] )
+                   | None ->
+                       ( Model.with_toast ~now ~level:Model.Toast_warning
+                           (Say.make ~ko:"선택된 프로바이더 계정이 없습니다"
+                              ~en:"No provider account selected")
+                           m
+                       , [] ))))
     | Keymap.Input.Char "d" when is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->

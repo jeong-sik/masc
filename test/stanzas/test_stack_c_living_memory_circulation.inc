@@ -12,6 +12,7 @@
   masc_core
   masc_types
   masc_string_util
+  masc_test_deps
   fs_compat
   eio
   eio_main

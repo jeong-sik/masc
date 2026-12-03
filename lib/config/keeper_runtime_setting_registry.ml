@@ -856,7 +856,7 @@ let all =
       ~consumers:
         [ "Server_bootstrap_http.resolve_host"; "Server_keeper_oauth loopback redirect" ]
       ~category:Transport
-      "Address the HTTP server binds, and commands reach it at, when --host is not given"
+      "Address the HTTP server binds when --host is not given"
   ; shipped_setting
       ~range:(int_range ~min:1 ())
       ~effective:

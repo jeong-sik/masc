@@ -1412,8 +1412,8 @@ let front_door_cmd_exit
   in
   (* Routing only constructs an unused TUI argv. Resolve the workspace's saved
      endpoint only after the interactive journey has chosen its workspace: an
-     explicit --host is compared with the address a server takes without one,
-     and the workspace's runtime.toml is not read here. *)
+     explicit --host is compared with MASC_HOST or the address this build
+     ships, and the workspace's runtime.toml is not read here. *)
   let default_host = Env_config.Transport.host () in
   match Workspace_connection.resolve ~base_path:None ~cli:requested_port
           ~environment:(Env_config_core.raw_value_opt Env_config_core.http_port_env_key) with
@@ -2506,7 +2506,8 @@ let keeper_create_host =
      any socket opens because local-operator Admin credentials are strictly \
      loopback-only. Without it, the host is found as the server finds the \
      address it binds: MASC_HOST, [transport] host of the workspace's \
-     runtime.toml, then the runtime.toml this masc build carries."
+     runtime.toml, then the runtime.toml this masc build carries. A server \
+     bound to 0.0.0.0 is reached on 127.0.0.1."
   in
   resolved_host Arg.(value & opt (some string) None & info [ "host" ] ~docv:"HOST" ~doc)
 
@@ -3201,7 +3202,7 @@ let setup_cmd_exit base_path port no_tui sandbox_profile microvm_backend network
     ~resume_models:(fun ~expected_imp_directory ->
       Masc_cli_model_resume.run ~expected_imp_directory ~base_path ~port)
     ~start_keeper:(fun () ->
-      keeper_lifecycle_post ~action:`Boot ~base_path ~host:"127.0.0.1" ~port
+      keeper_lifecycle_post ~action:`Boot ~base_path ~host:Host_address.loopback_peer ~port
         ~keeper_name:"imp"
         ~declaration:(`Assoc ["name", `String "imp"]))
 

@@ -251,8 +251,12 @@ let prepare_server ~base_path ~port ~owned =
             in
             (match Upgrade.replacement_readiness ~run_dir ~base_path ~port with
              | Ok Upgrade.Replacement_can_start ->
+               (* Setup binds the loopback peer whatever [transport] host
+                  says: every step after this one (sign-in, model resume,
+                  the imp start) dials 127.0.0.1. *)
                (match Masc_server_lifecycle.start
-                        ~masc_bin:Sys.executable_name ~flags:[] ~base_path ~host:"127.0.0.1" ~port
+                        ~masc_bin:Sys.executable_name ~flags:[] ~base_path
+                        ~host:Host_address.loopback_peer ~port
                         ~env:(Config_dir_resolver.environment_for_workspace
                           ~cwd:(Sys.getcwd ()) ~base_path ~env:(Unix.environment ())) with
                 | Error message -> fail message
@@ -441,8 +445,8 @@ let run_with_selection ~network_mode ~base_path ~port ~initialize ~prepare_image
             try Unix.access path [Unix.X_OK]; true
             with Unix.Unix_error _ -> false
           in
-          match Masc_front_door.decide ~interactive:true ~host:"127.0.0.1"
-            ~default_host:"127.0.0.1" ~deployment_flags_present:false ~port
+          match Masc_front_door.decide ~interactive:true ~host:Host_address.loopback_peer
+            ~default_host:Host_address.loopback_peer ~deployment_flags_present:false ~port
             ~base_path:(Some base_path) ~executable_name:Sys.argv.(0)
             ~path_env:(Sys.getenv_opt "PATH") ~is_executable with
           | Masc_front_door.Open_tui { argv; _ } ->

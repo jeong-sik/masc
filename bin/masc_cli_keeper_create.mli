@@ -42,7 +42,10 @@ val target_origin : host:string -> port:int -> (string, string) result
     loopback HTTP origin ([127.0.0.1], [localhost], or [::1]) with no userinfo,
     path, query, or fragment because Operator Keeper creation requires an
     active Admin session and local-operator credentials are never sent off
-    loopback. Refusals end with ["Nothing was created."]. *)
+    loopback. A server bound to [0.0.0.0] is dialed on
+    {!Host_address.loopback_peer}, as [masc restart] dials it; [::] is refused,
+    since an IPv6 wildcard leaves 127.0.0.1 at its port to whichever process
+    binds it. Refusals end with ["Nothing was created."]. *)
 
 val declaration_of_flags : flags -> (Yojson.Safe.t, string) result
 (** The [keeper_up] declaration these flags describe, or the one sentence the

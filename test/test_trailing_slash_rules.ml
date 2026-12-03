@@ -5,9 +5,8 @@
     Paths keep their root, because ["/"] there names a directory and ["")
     names nothing.
 
-    Four copies of the URL rule existed before this suite (in
-    [Masc_network_defaults], [Env_config_core], [Transport_read_model]
-    and [Tool_local_runtime_probe]); two of them were byte-identical. The
+    Four copies of the URL rule existed before this suite; two of them were
+    byte-identical. The
     copies are gone, and these cases are what made collapsing them safe:
     they pin the behaviour the survivor has to keep, including the empty
     and all-slash inputs where the two rules visibly disagree. *)

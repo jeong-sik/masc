@@ -11,10 +11,13 @@ import {
 } from '../../api/dashboard-runtime'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
+import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../../core'
 import { announceRuntimeTomlWriteUncertain, runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
+import { currentRoute, navigate } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import { buildLaneUnifiedDiff } from './lane-toml-editor'
+import { RuntimeParamsPanel } from './runtime-params-panel'
 
 interface RuntimeSource extends RuntimeTomlCurrentSource {
   generation: number
@@ -31,8 +34,44 @@ export function RuntimeConfigTab() {
   const session = authSession.value
   const epoch = sessionEpoch.value
   return canAccessAdmin(session)
-    ? html`<${RuntimeTomlEditor} key=${epoch} epoch=${epoch} />`
+    ? html`<${RuntimeConfiguration} key=${epoch} epoch=${epoch} />`
     : html`<p class="ap-muted">워크스페이스 관리자 권한으로 런타임 설정을 열 수 있습니다.</p>`
+}
+
+type ConfigSection = 'toml' | 'params'
+
+function RuntimeConfiguration({ epoch }: { epoch: number }) {
+  const route = currentRoute.value
+  const configIsActive = route.workspace === 'runtime' && route.subroute === 'config'
+  const openParams = configIsActive && route.query.section === 'params'
+  const [section, setSection] = useState<ConfigSection>(openParams ? 'params' : 'toml')
+  const [opened, setOpened] = useState({ toml: !openParams, params: openParams })
+  useEffect(() => {
+    if (!configIsActive) return
+    const next = openParams ? 'params' : 'toml'
+    setSection(next)
+    setOpened((previous) => previous[next] ? previous : { ...previous, [next]: true })
+  }, [configIsActive, openParams])
+
+  return html`
+    <div class="px-4 pt-4 sm:px-6">
+      <${SegmentedControl}
+        ariaLabel="런타임 설정"
+        value=${section}
+        options=${[{ value: 'toml', label: 'runtime.toml' }, { value: 'params', label: '실시간 파라미터' }]}
+        onChange=${(next: ConfigSection) => {
+          setSection(next)
+          setOpened((previous) => previous[next] ? previous : { ...previous, [next]: true })
+          if (configIsActive) navigate(next === 'params' ? '/runtime/config?section=params' : '/runtime/config')
+        }} />
+    </div>
+    ${opened.toml && html`
+      <div hidden=${section !== 'toml'}><${RuntimeTomlEditor} epoch=${epoch} /></div>
+    `}
+    ${opened.params && html`
+      <div hidden=${section !== 'params'}><${RuntimeParamsPanel} epoch=${epoch} /></div>
+    `}
+  `
 }
 
 function RuntimeTomlEditor({ epoch }: { epoch: number }) {

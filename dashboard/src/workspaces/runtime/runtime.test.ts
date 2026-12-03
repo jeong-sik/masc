@@ -1248,15 +1248,18 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('바인딩 해제 실패'))
   })
 
-  it('requests Discord server names when server binding is selected and reuses the fresh list', async () => {
-    const serverReads: string[] = []
+  it('reads the target scopes separately and discards the previous scope’s target', async () => {
+    const nameReads: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.startsWith('/api/v1/gate/connector/names?')) {
-        serverReads.push(url)
+        nameReads.push(url)
+        const scope = new URLSearchParams(url.split('?')[1]).get('scope')
         return jsonResponse({
-          connector_id: 'discord', kind: 'server', has_more: false,
-          mappings: [{ id: '2002', name: 'luna server' }],
+          connector_id: 'discord', kind: scope, has_more: false,
+          mappings: scope === 'channel'
+            ? [{ id: '1001', name: 'luna channel' }]
+            : [{ id: '2002', name: 'luna server' }],
         })
       }
       if (url.startsWith('/api/v1/gate/connectors')) {
@@ -1293,16 +1296,90 @@ describe('workspaces/runtime', () => {
     const serverOption = () => container.querySelector('select[aria-label="서버 선택"] option[value="2002"]')
 
     await act(() => bind.click())
-    expect(serverReads).toEqual([])
+    const channelPicker = await vi.waitFor(() => {
+      const picker = container.querySelector<HTMLSelectElement>('select[aria-label="채널 선택"]')
+      expect(picker?.querySelector('option[value="1001"]')).not.toBeNull()
+      expect(picker).not.toBeNull()
+      return picker!
+    })
+    await act(() => {
+      channelPicker.value = '1001'
+      channelPicker.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="채널 ID"]')?.value).toBe('1001')
+    const channelPath = '/api/v1/gate/connector/names?name=discord&scope=channel&limit=500'
+    expect(nameReads).toEqual([channelPath])
     await selectServer()
     await vi.waitFor(() => expect(serverOption()).not.toBeNull())
-    const expected = ['/api/v1/gate/connector/names?name=discord&scope=server&limit=500']
-    expect(serverReads).toEqual(expected)
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="서버 ID"]')?.value).toBe('')
+    const expected = [channelPath, '/api/v1/gate/connector/names?name=discord&scope=server&limit=500']
+    expect(nameReads).toEqual(expected)
 
     await act(() => bind.click())
     await selectServer()
     expect(serverOption()).not.toBeNull()
-    expect(serverReads).toEqual(expected)
+    expect(nameReads).toEqual(expected)
+  })
+
+  it('reconciles a runtime param write in the selected workspace after changing config tabs', async () => {
+    registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
+    selectWorkspace('alpha')
+    const path = '/ws/alpha/api/v1/runtime/params'
+    const key = 'discord.trigger_policy'
+    const readPaths: string[] = []
+    const posts: { url: string; body: unknown }[] = []
+    let current = 'mention_only'
+    let finishWrite = () => {}
+    const writeDone = new Promise<void>((resolve) => { finishWrite = resolve })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.endsWith('/api/v1/runtime/params')) {
+        readPaths.push(url)
+        return jsonResponse({ parameters: [{
+          key, current, default: 'mention_only', has_override: current !== 'mention_only',
+          meta: { value_type: 'enum', description: 'Policy', choices: ['all', 'mention_only'] },
+        }] })
+      }
+      if (url.endsWith('/runtime/params/set') || url.endsWith('/runtime/params/clear')) {
+        const body = JSON.parse(String(init?.body))
+        posts.push({ url, body })
+        if (url.endsWith('/set')) {
+          await writeDone
+          current = body.value
+          return jsonResponse({ error: 'response lost' }, 502)
+        }
+        current = 'mention_only'
+        return jsonResponse({ ok: true })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="config" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    const button = (label: string) => Array.from(container.querySelectorAll('button')).find(
+      (e) => e.textContent?.trim() === label,
+    )!
+    const observedCurrent = () => Array.from(container.querySelectorAll('dt')).find(
+      (e) => e.textContent === '현재값',
+    )?.nextElementSibling?.textContent
+    await act(() => button('실시간 파라미터').click())
+    await vi.waitFor(() => expect(observedCurrent()).toBe('mention_only'))
+
+    await act(() => {
+      const input = container.querySelector<HTMLInputElement>('input[list]')!
+      input.value = 'user_only:42'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await act(() => button('저장').click())
+    await vi.waitFor(() => expect(posts).toEqual([{ url: `${path}/set`, body: { param_key: key, value: 'user_only:42' } }]))
+    await act(() => button('runtime.toml').click())
+    await act(() => button('실시간 파라미터').click())
+    finishWrite()
+
+    await vi.waitFor(() => expect(observedCurrent()).toBe('user_only:42'))
+    await act(() => button('기본값 복원').click())
+    await vi.waitFor(() => expect(observedCurrent()).toBe('mention_only'))
+    expect(posts[1]).toEqual({ url: `${path}/clear`, body: { param_key: key } })
+    expect(readPaths).toEqual([path, path, path])
   })
 
   it('handles Browser Lane HTTP 503 unattached state gracefully on Addons tab', async () => {

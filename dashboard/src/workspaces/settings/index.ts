@@ -924,6 +924,12 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
       <section class="set-card-b set-inspector" aria-label="속성 인스펙터">
         ${(activeCategory?.id === 'general' && !effectiveSearchQuery) && html`<${AppearancePanel} />`}
+        ${(target === 'runtime' && activeCategory?.id === 'voice' && !effectiveSearchQuery) && html`
+          <nav class="flex flex-wrap gap-2" aria-label="연동 설정">
+            <a class="btn-ghost" href="#/runtime/tools?section=connectors">커넥터 및 바인딩</a>
+            <a class="btn-ghost" href="#/runtime/config?section=params">실시간 파라미터</a>
+          </nav>
+        `}
 
         <div class="wka-h set-inspector-head">
           <h3>

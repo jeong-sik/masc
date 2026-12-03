@@ -1,0 +1,174 @@
+import { html } from 'htm/preact'
+import { useEffect, useId, useRef, useState } from 'preact/hooks'
+import { clearRuntimeParam, fetchRuntimeParams, setRuntimeParam, type RuntimeParam } from '../../api/dashboard-runtime'
+import { authSession, canAccessAdmin, isEpochCurrent } from '../../core'
+
+type ParamValue = string | number | boolean
+type ParamEdit = { kind: 'set'; key: string; value: ParamValue } | { kind: 'clear'; key: string }
+
+function displayValue(value: unknown): string {
+  if (typeof value === 'string') return value
+  return JSON.stringify(value) ?? '—'
+}
+
+function parseValue(param: RuntimeParam, draft: string): ParamValue | undefined {
+  const type = param.meta?.value_type ?? typeof param.current
+  switch (type) {
+    case 'bool':
+    case 'boolean':
+      if (draft === 'true') return true
+      if (draft === 'false') return false
+      return undefined
+    case 'enum':
+    case 'string':
+      return draft
+    case 'int':
+    case 'float':
+    case 'number': {
+      if (draft.trim() === '') return undefined
+      const value = Number(draft)
+      if (!Number.isFinite(value) || (type === 'int' && !Number.isSafeInteger(value))) return undefined
+      const min = param.meta?.min_value
+      const max = param.meta?.max_value
+      if ((min !== undefined && value < min) || (max !== undefined && value > max)) return undefined
+      return value
+    }
+    default:
+      return undefined
+  }
+}
+
+export function RuntimeParamsPanel({ epoch }: { epoch: number }) {
+  const id = useId()
+  const lifetime = useRef<AbortController | null>(null)
+  const pending = useRef(false)
+  const [rows, setRows] = useState<readonly RuntimeParam[] | null>(null)
+  const [key, setKey] = useState('')
+  const [draft, setDraft] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [feedback, setFeedback] = useState<{ kind: 'error' | 'status'; text: string } | null>(null)
+  const selected = rows?.find((param) => param.key === key) ?? rows?.[0]
+  const draftText = draft ?? displayValue(selected?.current)
+  const draftedValue = selected ? parseValue(selected, draftText) : undefined
+
+  const run = async (edit?: ParamEdit) => {
+    const signal = lifetime.current?.signal
+    const active = () => isEpochCurrent(epoch) && canAccessAdmin(authSession.peek())
+    if (!signal || signal.aborted || pending.current || !active()) return
+    pending.current = true
+    setBusy(true)
+    setFeedback(null)
+    let writeError: string | null = null
+    try {
+      if (edit) {
+        try {
+          if (edit.kind === 'set') await setRuntimeParam(edit.key, edit.value)
+          else await clearRuntimeParam(edit.key)
+        } catch (error) {
+          writeError = error instanceof Error ? error.message : String(error)
+        }
+        if (signal.aborted || !active()) return
+        setRows(null)
+      }
+      const current = await fetchRuntimeParams(signal)
+      if (signal.aborted || !active()) return
+      setRows(current)
+      setDraft(null)
+      if (writeError !== null) setFeedback({ kind: 'error', text: `현재값을 다시 읽었습니다. ${writeError}` })
+      else if (edit) setFeedback({ kind: 'status', text: '서버에서 현재값을 다시 읽었습니다.' })
+    } catch (error) {
+      if (signal.aborted || !active()) return
+      const detail = error instanceof Error ? error.message : String(error)
+      setFeedback({
+        kind: 'error',
+        text: edit ? `변경 요청 뒤 현재값을 읽지 못했습니다. ${writeError ?? ''} ${detail}`.trim() : detail,
+      })
+    } finally {
+      pending.current = false
+      if (!signal.aborted && active()) setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    lifetime.current = controller
+    void run()
+    return () => controller.abort()
+  }, [])
+
+  const type = selected?.meta?.value_type ?? typeof selected?.current
+  const isNumber = type === 'int' || type === 'float' || type === 'number'
+  const isBool = type === 'bool' || type === 'boolean'
+  const choices = selected?.meta?.choices
+  const editable = isBool || isNumber || type === 'enum' || type === 'string'
+  const changed = draft !== null && draftedValue !== undefined && draftedValue !== selected?.current
+  const invalid = draft !== null && draftedValue === undefined
+
+  return html`
+    <section class="flex min-w-0 flex-col gap-3 px-4 py-4 sm:px-6" aria-labelledby=${`${id}-title`}>
+      <div class="flex flex-wrap items-center gap-2">
+        <h2 id=${`${id}-title`} class="text-base font-semibold">실시간 파라미터</h2>
+        <button type="button" class="btn-ghost" disabled=${busy} onClick=${() => void run()}>현재값 새로고침</button>
+      </div>
+      ${feedback && html`<p role=${feedback.kind === 'error' ? 'alert' : 'status'}>${feedback.text}</p>`}
+      ${busy && html`<p role="status">서버 응답을 기다리는 중입니다.</p>`}
+      ${rows?.length === 0 && html`<p class="ap-muted">등록된 파라미터가 없습니다.</p>`}
+      ${selected && html`
+        <div class="flex flex-col gap-2">
+          <label for=${`${id}-key`}>파라미터</label>
+          <select id=${`${id}-key`} class="ap-select mono" disabled=${busy} value=${selected.key}
+            onChange=${(event: Event) => {
+              setKey((event.currentTarget as HTMLSelectElement).value)
+              setDraft(null)
+              setFeedback(null)
+            }}>
+            ${rows?.map((param) => html`<option key=${param.key} value=${param.key}>${param.key}</option>`)}
+          </select>
+          ${selected.meta?.description && html`<p class="ap-muted">${selected.meta.description}</p>`}
+          <dl class="flex flex-wrap gap-4">
+            <div><dt>현재값</dt><dd class="mono break-all">${displayValue(selected.current)}</dd></div>
+            <div><dt>설정된 기본값</dt><dd class="mono break-all">${displayValue(selected.default)}</dd></div>
+            ${selected.has_override && html`<div><dt>적용 중</dt><dd>실시간 변경값</dd></div>`}
+          </dl>
+        </div>
+        <form class="flex flex-col gap-2" onSubmit=${(event: Event) => {
+          event.preventDefault()
+          if (changed && draftedValue !== undefined) void run({ kind: 'set', key: selected.key, value: draftedValue })
+        }}>
+          ${editable && html`
+            <label for=${`${id}-value`}>새 값</label>
+            ${isBool ? html`
+              <select id=${`${id}-value`} class="ap-select" disabled=${busy} value=${draftText}
+                onChange=${(event: Event) => setDraft((event.currentTarget as HTMLSelectElement).value)}>
+                <option value="true">true</option>
+                <option value="false">false</option>
+              </select>
+            ` : html`
+              <input id=${`${id}-value`} class="ap-input mono" disabled=${busy}
+                type=${isNumber ? 'number' : 'text'} value=${draftText}
+                aria-invalid=${invalid ? 'true' : undefined}
+                aria-describedby=${invalid ? `${id}-invalid` : undefined}
+                min=${selected.meta?.min_value} max=${selected.meta?.max_value}
+                step=${isNumber ? (type === 'int' ? 1 : 'any') : undefined}
+                list=${choices?.length ? `${id}-choices` : undefined}
+                onInput=${(event: Event) => setDraft((event.currentTarget as HTMLInputElement).value)} />
+              ${invalid && html`<p id=${`${id}-invalid`} class="ap-field-error">허용 범위의 ${type === 'int' ? '정수' : '숫자'}를 입력하세요.</p>`}
+              ${choices && choices.length > 0 && html`
+                <datalist id=${`${id}-choices`}>
+                  ${choices.map((choice) => html`<option key=${choice} value=${choice} />`)}
+                </datalist>
+              `}
+            `}
+          `}
+          <div class="flex flex-wrap gap-2">
+            ${editable && html`<button type="submit" class="btn-primary" disabled=${busy || !changed}>저장</button>`}
+            ${selected.has_override && html`
+              <button type="button" class="btn-ghost" disabled=${busy}
+                onClick=${() => void run({ kind: 'clear', key: selected.key })}>기본값 복원</button>
+            `}
+          </div>
+        </form>
+      `}
+    </section>
+  `
+}

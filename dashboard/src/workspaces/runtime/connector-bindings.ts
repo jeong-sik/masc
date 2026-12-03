@@ -99,29 +99,29 @@ export function bindRequestBody(form: BindForm): Record<string, string> {
 
 // What the server picker offers. `truncated` is the route saying that its page
 // did not reach the end of the list.
-export type ServerChoices =
+export type TargetChoices =
   | { readonly kind: 'loading' }
-  | { readonly kind: 'read'; readonly servers: readonly GateConnectorNameMapping[]; readonly truncated: boolean }
+  | { readonly kind: 'read'; readonly mappings: readonly GateConnectorNameMapping[]; readonly truncated: boolean }
   | { readonly kind: 'unreadable'; readonly error: string }
 
 // The largest page the route gives (`min 500` in handle_gate_connector_names).
-const SERVER_LIST_LIMIT = 500
+const TARGET_LIST_LIMIT = 500
 
-export function connectorServersPath(connectorId: string): string {
-  return `/api/v1/gate/connector/names?name=${encodeURIComponent(connectorId)}&scope=server&limit=${SERVER_LIST_LIMIT}`
+export function connectorTargetNamesPath(connectorId: string, targetKind: TargetKind): string {
+  return `/api/v1/gate/connector/names?name=${encodeURIComponent(connectorId)}&scope=${targetKind}&limit=${TARGET_LIST_LIMIT}`
 }
 
-export function serverChoicesOf(observed: Observed<GateConnectorNames>): ServerChoices {
+export function targetChoicesOf(observed: Observed<GateConnectorNames>): TargetChoices {
   switch (observed.kind) {
     case 'loading':
+    case 'unreported':
       return { kind: 'loading' }
     case 'value':
-      return { kind: 'read', servers: observed.data.mappings, truncated: observed.data.has_more }
+      return { kind: 'read', mappings: observed.data.mappings, truncated: observed.data.has_more }
     case 'failed':
       return { kind: 'unreadable', error: observed.error.message }
     case 'absent':
-    case 'unreported':
-      return { kind: 'unreadable', error: observed.reason ?? '서버 목록 응답이 없음' }
+      return { kind: 'unreadable', error: observed.reason ?? '대상 목록 응답이 없음' }
   }
 }
 
@@ -149,35 +149,35 @@ const INPUT_STYLE = {
   borderRadius: 'var(--radius-sm)',
 }
 
-// Why the picker is missing or incomplete. The id field takes any server id in
-// every case, so this only says what the list could not give.
-function ServerListNote({ servers }: { readonly servers: ServerChoices }) {
+function TargetListNote({ choices, label }: { readonly choices: TargetChoices; readonly label: string }) {
   const style = { flexBasis: '100%', fontSize: 'var(--fs-11)' }
-  switch (servers.kind) {
+  switch (choices.kind) {
     case 'loading':
-      return html`<span style=${{ ...style, color: 'var(--fg-muted)' }}>서버 목록 불러오는 중… 서버 id 를 직접 입력해도 됩니다.</span>`
+      return html`<span role="status" style=${{ ...style, color: 'var(--fg-muted)' }}>${label} 목록을 읽는 중입니다. ID를 직접 입력할 수 있습니다.</span>`
     case 'unreadable':
-      return html`<span class="ap-error" role="alert" style=${style}>서버 목록을 읽지 못함: ${servers.error}. 서버 id 를 직접 입력하세요.</span>`
+      return html`<span class="ap-error" role="alert" style=${style}>${label} 목록을 읽지 못했습니다. ${choices.error} ID를 직접 입력할 수 있습니다.</span>`
     case 'read':
-      if (servers.servers.length === 0) return html`<span style=${{ ...style, color: 'var(--fg-muted)' }}>읽은 서버가 없음. 서버 id 를 직접 입력하세요.</span>`
-      if (servers.truncated) return html`<span style=${{ ...style, color: 'var(--fg-muted)' }}>목록은 앞의 ${servers.servers.length}개만 불러옴. 없는 서버는 서버 id 를 직접 입력하세요.</span>`
+      if (choices.mappings.length === 0) return html`<span style=${{ ...style, color: 'var(--fg-muted)' }}>기록된 ${label} 이름이 없습니다. ID를 직접 입력하세요.</span>`
+      if (choices.truncated) return html`<span style=${{ ...style, color: 'var(--fg-muted)' }}>목록에 없으면 ID를 직접 입력하세요.</span>`
       return null
   }
 }
 
 export function ConnectorBindForm(
-  { form, servers, onChange, onSubmit, onCancel }: {
+  { form, choices, submitting, onChange, onSubmit, onCancel }: {
     readonly form: BindForm
-    // Read only for a Discord form that binds a server.
-    readonly servers: ServerChoices
+    readonly choices: TargetChoices | null
+    readonly submitting: boolean
     readonly onChange: (next: BindForm) => void
     readonly onSubmit: (ev: Event) => void
     readonly onCancel: () => void
   },
 ) {
-  const text = (value: string, placeholder: string, set: (value: string) => BindForm) => html`
+  const label = form.targetKind === 'server' ? '서버' : '채널'
+  const text = (value: string, placeholder: string, label: string, set: (value: string) => BindForm) => html`
     <input
       type="text"
+      aria-label=${label}
       placeholder=${placeholder}
       value=${value}
       onInput=${(e: Event) => onChange(set((e.target as HTMLInputElement).value))}
@@ -192,29 +192,34 @@ export function ConnectorBindForm(
         <select
           aria-label="바인딩 대상 종류"
           value=${form.targetKind}
-          onChange=${(e: Event) => onChange({ ...form, targetKind: (e.target as HTMLSelectElement).value as TargetKind })}
+          onChange=${(e: Event) => {
+            const targetKind = (e.currentTarget as HTMLSelectElement).value
+            if ((targetKind === 'channel' || targetKind === 'server') && targetKind !== form.targetKind) {
+              onChange({ ...form, targetKind, targetId: '' })
+            }
+          }}
           style=${INPUT_STYLE}
         >
           <option value="channel">채널</option>
           <option value="server">서버 전체</option>
         </select>
       `}
-      ${form.withTargets && form.targetKind === 'server' && servers.kind === 'read' && servers.servers.length > 0 && html`
+      ${choices?.kind === 'read' && choices.mappings.length > 0 && html`
         <select
-          aria-label="서버 선택"
-          value=${servers.servers.find((server) => server.id === form.targetId.trim())?.id ?? ''}
+          aria-label=${`${label} 선택`}
+          value=${choices.mappings.find((target) => target.id === form.targetId.trim())?.id ?? ''}
           onChange=${(e: Event) => {
             const id = (e.target as HTMLSelectElement).value
             if (id !== '') onChange({ ...form, targetId: id })
           }}
           style=${INPUT_STYLE}
         >
-          <option value="">서버 고르기…</option>
-          ${servers.servers.map((server) => html`<option key=${server.id} value=${server.id}>${server.name} (${server.id})</option>`)}
+          <option value="">${label} 고르기…</option>
+          ${choices.mappings.map((target) => html`<option key=${target.id} value=${target.id}>${target.name} (${target.id})</option>`)}
         </select>
       `}
-      ${text(form.targetId, form.targetKind === 'server' ? 'server(guild) id' : 'channel_id', (targetId) => ({ ...form, targetId }))}
-      ${text(form.keeperName, 'keeper_name', (keeperName) => ({ ...form, keeperName }))}
+      ${text(form.targetId, form.targetKind === 'server' ? 'server(guild) id' : 'channel_id', `${label} ID`, (targetId) => ({ ...form, targetId }))}
+      ${text(form.keeperName, 'keeper_name', '연결할 Keeper', (keeperName) => ({ ...form, keeperName }))}
       ${form.withTargets && html`
         <select
           aria-label="트리거"
@@ -227,7 +232,7 @@ export function ConnectorBindForm(
         >
           ${TRIGGER_CHOICES.map((choice) => html`<option key=${choice.value} value=${choice.value}>${choice.label}</option>`)}
         </select>
-        ${form.trigger === 'user_only' && text(form.triggerUserId, 'Discord user id', (triggerUserId) => ({ ...form, triggerUserId }))}
+        ${form.trigger === 'user_only' && text(form.triggerUserId, 'Discord user id', 'Discord 사용자 ID', (triggerUserId) => ({ ...form, triggerUserId }))}
         <select
           aria-label="멘션 없는 글"
           value=${form.unmentioned}
@@ -237,9 +242,11 @@ export function ConnectorBindForm(
           ${(Object.keys(UNMENTIONED_TEXT) as Unmentioned[]).map((value) => html`<option key=${value} value=${value}>${UNMENTIONED_TEXT[value].choice}</option>`)}
         </select>
       `}
-      <button type="submit" class="btn-primary" disabled=${!canSubmitBind(form)}>바인딩</button>
+      <button type="submit" class="btn-primary" disabled=${submitting || !canSubmitBind(form)}>
+        ${submitting ? '바인딩 중…' : '바인딩'}
+      </button>
       <button type="button" class="btn-ghost" onClick=${onCancel}>취소</button>
-      ${form.withTargets && form.targetKind === 'server' && html`<${ServerListNote} servers=${servers} />`}
+      ${choices && html`<${TargetListNote} choices=${choices} label=${label} />`}
     </form>
   `
 }

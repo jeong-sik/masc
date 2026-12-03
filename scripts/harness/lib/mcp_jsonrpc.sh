@@ -14,20 +14,6 @@ MCP_LAST_TIME_TOTAL=""
 
 _HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-mcp_default_auth_token() {
-  # Contract harnesses use MCP_TOKEN as the canonical workspace-local token.
-  # MCP_AUTH_TOKEN and MASC_ADMIN_TOKEN are legacy aliases accepted only for
-  # older callers. Do not fall back to MASC_TOKEN: it can belong to a different
-  # base path and mask a broken bootstrap path.
-  if [[ -n "${MCP_TOKEN:-}" ]]; then
-    printf '%s' "$MCP_TOKEN"
-  elif [[ -n "${MCP_AUTH_TOKEN:-}" ]]; then
-    printf '%s' "$MCP_AUTH_TOKEN"
-  elif [[ -n "${MASC_ADMIN_TOKEN:-}" ]]; then
-    printf '%s' "$MASC_ADMIN_TOKEN"
-  fi
-}
-
 mcp_mktemp_file() {
   local prefix="$1"
   local suffix="${2:-}"
@@ -42,14 +28,27 @@ mcp_mktemp_file() {
   printf '%s\n' "$path"
 }
 
-# Write the bearer token to a temp file so curl can read the Authorization
-# header via -H @file instead of exposing the token in argv. Caller must remove
-# the file when done.
+# Writes the request's credential headers to a fresh temp file and prints its
+# path, so curl reads them with -H @file instead of argv. The token argument,
+# or else MCP_TOKEN, goes out as a bearer. Without either, the lines of
+# MCP_SESSION_HEADER_FILE (the operator session's Cookie, Origin and CSRF
+# token) are copied. Never both: the server refuses two credentials. Do not
+# fall back to MASC_TOKEN: it can belong to a different base path and mask a
+# broken bootstrap path. Prints nothing when there is no credential. Caller
+# must remove the file when done.
 _mcp_auth_header_file() {
-  local token="${1:-}"
+  local token="${1:-${MCP_TOKEN:-}}"
   local f
+  if [[ -z "$token" && -z "${MCP_SESSION_HEADER_FILE:-}" ]]; then
+    return 0
+  fi
   f="$(mktemp "${TMPDIR:-/tmp}/mcp-auth-header.XXXXXX")" || return 1
-  printf 'Authorization: Bearer %s\n' "$token" > "$f"
+  if [[ -n "$token" ]]; then
+    printf 'Authorization: Bearer %s\n' "$token" > "$f"
+  elif ! cat "$MCP_SESSION_HEADER_FILE" > "$f"; then
+    rm -f "$f"
+    return 1
+  fi
   printf '%s\n' "$f"
 }
 
@@ -221,10 +220,6 @@ mcp_jsonrpc_call() {
       "$timeout_sec"
     return 0
   fi
-  if [[ -z "$token" ]]; then
-    token="$(mcp_default_auth_token)"
-  fi
-
   local attempt=1
   local max_attempts="${CURL_RETRY_COUNT:-1}"
   local retry_delay="${CURL_RETRY_DELAY_SEC:-1}"
@@ -236,10 +231,8 @@ mcp_jsonrpc_call() {
     read -r -a extra_args <<< "${MCP_CURL_EXTRA_ARGS}"
   fi
 
-  local auth_header_file=""
-  if [[ -n "$token" ]]; then
-    auth_header_file="$(_mcp_auth_header_file "$token")" || auth_header_file=""
-  fi
+  local auth_header_file
+  auth_header_file="$(_mcp_auth_header_file "$token")" || auth_header_file=""
 
   while :; do
     local body_file stderr_file resp_file headers_file

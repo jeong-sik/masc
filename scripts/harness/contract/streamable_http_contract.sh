@@ -8,14 +8,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/../lib/mcp_jsonrpc.sh"
 
 tmpdir="$(mktemp -d)"
-AUTH_HEADER_FILE=""
-AUTH_TOKEN="$(mcp_default_auth_token)"
-if [ -n "$AUTH_TOKEN" ]; then
-  AUTH_HEADER_FILE="$tmpdir/auth.header"
-  printf 'Authorization: Bearer %s\n' "$AUTH_TOKEN" > "$AUTH_HEADER_FILE"
-fi
+AUTH_HEADER_FILE="$(_mcp_auth_header_file)"
 cleanup() {
   rm -rf "$tmpdir"
+  rm -f "$AUTH_HEADER_FILE"
 }
 trap cleanup EXIT
 

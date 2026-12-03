@@ -200,28 +200,33 @@ let apple_endpoint_route endpoint =
     @ ["injected_env", `List (List.map (fun (key, value) ->
       `List [`String key; `String value]) (Keeper_sandbox_remote.injected_env endpoint))])
 
+(* The profile is written, not read from [meta]: an authority built from an
+   SSH declaration for a Keeper of another profile is refused when it is
+   used ({!with_read_authority_endpoint}). *)
+let ssh_read_authority ~(config : Workspace.config) ~(meta : keeper_meta) declaration =
+  let* endpoint = Keeper_sandbox_ssh.create ~base_path:config.base_path ~keeper_name:meta.name ~endpoint:declaration () in
+  let* endpoint = ready ~access:Keeper_sandbox_remote.Read_only endpoint in
+  Ok {base_path=config.base_path;keeper=meta.name;profile=Remote_ssh;
+    endpoint;declaration=Some declaration;microvm_scope=None;apple_revision=None}
+
 let capture_read_authority ~(config : Workspace.config) ~(meta : keeper_meta) () =
-  let capture endpoint declaration apple_revision =
-    let microvm_scope = match meta.sandbox_profile with
-      | Micro_vm -> Some (meta.microvm_backend, meta.network_mode)
-      | Docker | Remote_ssh -> None in
+  let capture endpoint apple_revision =
     Some {base_path=config.base_path;keeper=meta.name;profile=meta.sandbox_profile;
-      endpoint;declaration;microvm_scope;apple_revision} in
+      endpoint;declaration=None;microvm_scope=Some (meta.microvm_backend, meta.network_mode);
+      apple_revision} in
   match meta.sandbox_profile with
   | Docker -> Ok None
   | Remote_ssh ->
     let* declaration = Keeper_sandbox_ssh.resolve_endpoint ~base_path:config.base_path ~keeper_name:meta.name in
-    let* endpoint = Keeper_sandbox_ssh.create ~base_path:config.base_path ~keeper_name:meta.name ~endpoint:declaration () in
-    let* endpoint = ready ~access:Keeper_sandbox_remote.Read_only endpoint in
-    Ok (capture endpoint (Some declaration) None)
+    Result.map Option.some (ssh_read_authority ~config ~meta declaration)
   | Micro_vm ->
     (match meta.microvm_backend with
      | Some Keeper_microvm_backend.Apple_container ->
        Keeper_turn_sandbox_runtime.with_apple_snapshot_endpoint ~config ~meta
-         (fun ~revision endpoint -> Ok (capture endpoint None (Some revision)))
+         (fun ~revision endpoint -> Ok (capture endpoint (Some revision)))
      | None | Some (Keeper_microvm_backend.Nerdctl_kata | Keeper_microvm_backend.Microsandbox) ->
        let* endpoint = attached_guest_endpoint ~config ~meta () in
-       Ok (capture endpoint None None))
+       Ok (capture endpoint None))
 
 let with_read_authority_endpoint ?timeout_sec authority ~(config : Workspace.config) ~(meta : keeper_meta) use =
   if not (String.equal authority.base_path config.base_path && String.equal authority.keeper meta.name

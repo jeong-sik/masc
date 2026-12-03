@@ -415,34 +415,9 @@ let handle_tool_execute_typed
     | Error detail ->
       Error (Tool_result.Policy_rejection, error_json ~fields:[ "typed", `Bool true ] detail)
     | Ok requested ->
-      (match meta.sandbox_profile, requested with
-       | Remote_ssh, _ ->
-         (match
-            Keeper_sandbox_ssh.resolve_call_endpoint
-              ~base_path:config.base_path
-              ~keeper_name:meta.name
-              ~requested
-          with
-          | Ok endpoint -> Ok (Some endpoint)
-          | Error (Keeper_sandbox_ssh.Endpoint_unavailable detail) ->
-            Error (Tool_result.Dependency_unavailable, error_json detail)
-          | Error (Keeper_sandbox_ssh.Endpoint_refused detail) ->
-            Error (Tool_result.Policy_rejection, error_json detail))
-       | (Docker | Micro_vm), None -> Ok None
-       | (Docker | Micro_vm), Some requested ->
-         (* A turn runs on one sandbox profile, and the cwd and the dispatch
-            below are that profile's. Naming an SSH endpoint from a Docker or
-            microVM Keeper is a later layer (RFC
-            a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call). *)
-         Error
-           ( Tool_result.Policy_rejection
-           , error_json
-               (Printf.sprintf
-                  "endpoint_requires_remote_ssh_sandbox: keeper %s runs sandbox_profile=%s, and only a keeper whose own sandbox is remote_ssh can name endpoint %s"
-                  meta.name
-                  (Keeper_types_profile_sandbox.sandbox_profile_to_string
-                     meta.sandbox_profile)
-                  requested) ))
+      Keeper_tool_call_endpoint.resolve ~config ~meta ~requested
+      |> Result.map_error (fun (refusal : Keeper_tool_call_endpoint.refusal) ->
+        refusal.class_, error_json refusal.detail)
   in
   match endpoint with
   | Error (class_, payload) -> Keeper_tool_execution.failure

@@ -47,6 +47,15 @@ https_port = 8938
 # binds.
 # http_base_url = "https://masc.example.com"
 
+[lane_addons]
+# Seconds each control command against a Lane Add-on's container engine may
+# take: the engine identity read, image inspection, container start, stop and
+# cleanup. A command still running then fails, and an engine whose identity
+# read fails is reported as unreachable. At least 1. A workspace runtime.toml
+# without this key uses the value in the runtime.toml the server binary
+# carries. Read at boot.
+control_command_timeout_sec = 5.0
+
 [skills]
 # The Skill resource read bound is not configured here: it is the Skill file
 # cap (1 MiB, Skill_source_config.skill_file_max_bytes). keeper_skill returns

@@ -1,7 +1,7 @@
 import type { KeeperGroupName } from '../lib/keeper-group'
 import type { GoalCriterionReviewProjection } from './goal-criterion-review'
 import type { KeeperActivationMode } from '../lib/keeper-activation-mode'
-import type { GoalProof, Agent, BoardPost, StopCause, ExecutionSignalTruth, EvidenceSourceCore, TrustDisposition } from './core'
+import type { GoalProof, BoardPost, StopCause, TrustDisposition } from './core'
 import type {
   KeeperApprovalQueueState,
   PendingConfirmSummary,
@@ -372,8 +372,6 @@ export interface ServerBuildIdentity {
 }
 
 type DashboardExecutionTone = 'ok' | 'warn' | 'bad'
-type DashboardExecutionWorkerState = 'working' | 'watching' | 'quiet' | 'offline'
-type DashboardExecutionContinuityState = 'healthy' | 'warning' | 'critical'
 type DashboardExecutionQueueKind = 'operation' | 'keeper'
 
 export interface DashboardExecutionSummary {
@@ -413,52 +411,6 @@ export interface DashboardExecutionQueueItem {
   top_handoff?: DashboardExecutionHandoff | null
   intervene_handoff?: DashboardExecutionHandoff | null
   command_handoff?: DashboardExecutionHandoff | null
-}
-
-export interface DashboardExecutionWorkerSupportBrief {
-  name: string
-  keeper_name?: string | null
-  keeper_id?: string | null
-  status?: Agent['status'] | string
-  tone?: DashboardExecutionTone
-  state: DashboardExecutionWorkerState
-  note: string
-  focus: string
-  last_signal_at?: string | null
-  last_signal_age_sec?: number | null
-  signal_truth?: ExecutionSignalTruth
-  evidence_source?: EvidenceSourceCore
-  active_task_count?: number
-  emoji?: string
-  korean_name?: string | null
-  model?: string | null
-  recent_output_preview?: string | null
-}
-
-export interface DashboardExecutionContinuityBrief {
-  name: string
-  keeper_id?: string | null
-  status?: string
-  tone?: DashboardExecutionTone
-  state: DashboardExecutionContinuityState
-  note: string
-  focus: string
-  last_signal_at?: string | null
-  turn_count?: number
-  context_ratio?: number | null
-  continuity?: string | null
-  lifecycle?: string | null
-  model?: string | null
-  emoji?: string
-  korean_name?: string | null
-  recent_input_preview?: string | null
-  recent_output_preview?: string | null
-  recent_tool_names?: string[]
-  latest_tool_names?: string[]
-  latest_tool_call_count?: number | null
-  tool_audit_source?: string | null
-  tool_audit_at?: string | null
-  last_proactive_preview?: string | null
 }
 
 export interface DashboardExecutionResponse {

@@ -90,25 +90,17 @@ export function isCrashedPhase(phase: string | null | undefined): boolean {
 }
 
 /** Structural subset of `Keeper` accepted by `isKeeperOffline`.
- *  The predicate only reads `phase` and `status`, so callers that
- *  receive narrower snapshot shapes (e.g. `OperatorKeeperSnapshot`,
- *  which has no `phase` field) can pass them in directly. When
- *  `phase` is absent the switch falls through to the status-token
- *  check — the more conservative answer than only matching the
- *  literal `'offline'` token.
- *
- *  Audit finding B5 (2026-05-19): two callsites used a local
- *  `normalizeStatus(keeper.status) !== 'offline'` which only catches
- *  one of the three off-tokens (`offline | inactive | unbooted`).
- *  Routing them through this predicate closes the undercount. */
+ *  The predicate reads the lifecycle phase (`lifecycle_phase`, else
+ *  `phase`) and the health axis (`health`, else
+ *  `diagnostic.health_state`), so a caller holding a narrower row can
+ *  pass it in directly. A row with neither phase field is offline only
+ *  when its health says so. */
 export interface KeeperOfflineInput {
   lifecycle_phase?: Keeper['lifecycle_phase'] | string | null
   phase?: Keeper['phase'] | string | null
   /** Keeper health, one axis published in two placements: the keeper brief
    *  row carries it top-level, the execution route nests it under
-   *  `diagnostic`. `Keeper['diagnostic']` types `health_state` as a closed
-   *  union while operator snapshots keep an untyped record, so both read
-   *  `unknown` and narrow below. */
+   *  `diagnostic`. Both placements read `unknown` and narrow below. */
   health?: unknown
   diagnostic?: { health_state?: unknown } | null
 }

@@ -1,11 +1,6 @@
 import { parseKeeperActivationMode } from './lib/keeper-activation-mode'
 import { isRecord, asString, asNumber, asBoolean, asStringArray, toIsoTimestamp } from './components/common/normalize'
-import {
-  parseTaskStatus,
-  parseExecutionTone,
-  parseSignalTruth,
-  parseEvidenceSource,
-} from './lib/core-parsers'
+import { parseTaskStatus, parseExecutionTone } from './lib/core-parsers'
 import { normalizeKeeperTrust } from './keeper-store-normalize'
 import { normalizeStopCause } from './lib/stop-cause'
 import { parseAgentStatus } from './lib/agent-status'
@@ -14,28 +9,7 @@ import {
   KEEPER_RUNTIME_SOURCES,
 } from './types/dashboard-execution'
 import { MENTION_DELIVERY_STATUSES } from './types/core'
-import type {
-  Agent, Task, Message, ServerStatus,
-  DashboardExecutionSummary, DashboardExecutionHandoff,
-  DashboardExecutionQueueItem,
-  DashboardExecutionWorkerSupportBrief,
-  DashboardExecutionContinuityBrief,
-  DashboardConfigResolution,
-  DashboardConfigResolutionItem,
-  DashboardFleetPressureHealth,
-  DashboardFleetSafetyHealth,
-  DashboardKeeperReactionLedgerHealth,
-  DashboardKeeperReactionLedgerPendingKeeper,
-  DashboardPausedKeeperDetail,
-  DashboardPausedKeeperReadError,
-  DashboardPausedKeepersHealth,
-  DashboardRuntimeDiagnostic,
-  DashboardRuntimeResolution,
-  KeeperRuntimeResolved,
-  KeeperRuntimeField,
-  KeeperRuntimeSource,
-  OperatorAttentionItem, OperatorRecommendedAction,
-} from './types'
+import type { Agent, Task, Message, ServerStatus, DashboardExecutionHandoff, DashboardExecutionQueueItem, DashboardConfigResolution, DashboardConfigResolutionItem, DashboardFleetPressureHealth, DashboardFleetSafetyHealth, DashboardKeeperReactionLedgerHealth, DashboardKeeperReactionLedgerPendingKeeper, DashboardPausedKeeperDetail, DashboardPausedKeeperReadError, DashboardPausedKeepersHealth, DashboardRuntimeDiagnostic, DashboardRuntimeResolution, KeeperRuntimeResolved, KeeperRuntimeField, KeeperRuntimeSource } from './types'
 
 // --- Data fetchers ---
 
@@ -191,18 +165,6 @@ export function normalizeExecutionTone(value: unknown): DashboardExecutionQueueI
   return parseExecutionTone(value)
 }
 
-export function normalizeExecutionSummary(raw: unknown): DashboardExecutionSummary | null {
-  if (!isRecord(raw)) return null
-  return {
-    active_operations: asNumber(raw.active_operations),
-    worker_alerts: asNumber(raw.worker_alerts),
-    continuity_alerts: asNumber(raw.continuity_alerts),
-    priority_items: asNumber(raw.priority_items),
-    done_tasks: asNumber(raw.done_tasks),
-    keepers: asNumber(raw.keepers),
-  }
-}
-
 export function normalizeExecutionHandoff(raw: unknown): DashboardExecutionHandoff | null {
   if (!isRecord(raw)) return null
   const surface = asString(raw.surface)
@@ -263,74 +225,6 @@ export function normalizeExecutionQueueItem(raw: unknown): DashboardExecutionQue
     top_handoff: normalizeExecutionHandoff(raw.top_handoff),
     intervene_handoff: normalizeExecutionHandoff(raw.intervene_handoff),
     command_handoff: normalizeExecutionHandoff(raw.command_handoff),
-  }
-}
-
-export function normalizeExecutionWorkerSupportBrief(raw: unknown): DashboardExecutionWorkerSupportBrief | null {
-  if (!isRecord(raw)) return null
-  const name = asString(raw.name)
-  const note = asString(raw.note)
-  const focus = asString(raw.focus)
-  const state = asString(raw.state)
-  if (!name || !note || !focus || (state !== 'working' && state !== 'watching' && state !== 'quiet' && state !== 'offline')) {
-    return null
-  }
-  const signalTruth = parseSignalTruth(asString(raw.signal_truth))
-  const evidenceSource = parseEvidenceSource(asString(raw.evidence_source))
-  return {
-    name,
-    keeper_name: asString(raw.keeper_name) ?? null,
-    keeper_id: asString(raw.keeper_id) ?? null,
-    status: asString(raw.status),
-    tone: normalizeExecutionTone(raw.tone),
-    state,
-    note,
-    focus,
-    last_signal_at: asString(raw.last_signal_at) ?? null,
-    last_signal_age_sec: asNumber(raw.last_signal_age_sec) ?? null,
-    signal_truth: signalTruth,
-    evidence_source: evidenceSource,
-    active_task_count: asNumber(raw.active_task_count),
-    emoji: asString(raw.emoji),
-    korean_name: asString(raw.korean_name),
-    model: asString(raw.model) ?? null,
-    recent_output_preview: asString(raw.recent_output_preview) ?? null,
-  }
-}
-
-export function normalizeExecutionContinuityBrief(raw: unknown): DashboardExecutionContinuityBrief | null {
-  if (!isRecord(raw)) return null
-  const name = asString(raw.name)
-  const note = asString(raw.note)
-  const focus = asString(raw.focus)
-  const state = asString(raw.state)
-  if (!name || !note || !focus || (state !== 'healthy' && state !== 'warning' && state !== 'critical')) {
-    return null
-  }
-  return {
-    name,
-    keeper_id: asString(raw.keeper_id) ?? null,
-    status: asString(raw.status),
-    tone: normalizeExecutionTone(raw.tone),
-    state,
-    note,
-    focus,
-    last_signal_at: asString(raw.last_signal_at) ?? null,
-    turn_count: asNumber(raw.turn_count),
-    context_ratio: asNumber(raw.context_ratio) ?? null,
-    continuity: asString(raw.continuity) ?? null,
-    lifecycle: asString(raw.lifecycle) ?? null,
-    model: asString(raw.model) ?? null,
-    emoji: asString(raw.emoji),
-    korean_name: asString(raw.korean_name),
-    recent_input_preview: asString(raw.recent_input_preview) ?? null,
-    recent_output_preview: asString(raw.recent_output_preview) ?? null,
-    recent_tool_names: asStringArray(raw.recent_tool_names) ?? [],
-    latest_tool_names: asStringArray(raw.latest_tool_names) ?? [],
-    latest_tool_call_count: asNumber(raw.latest_tool_call_count) ?? null,
-    tool_audit_source: asString(raw.tool_audit_source) ?? null,
-    tool_audit_at: asString(raw.tool_audit_at) ?? null,
-    last_proactive_preview: asString(raw.last_proactive_preview) ?? null,
   }
 }
 
@@ -759,41 +653,6 @@ function normalizeDashboardFleetSafetyHealth(raw: Record<string, unknown>): Dash
     paused_keepers_health: pausedKeepersHealth,
     keeper_fleet_safety: fleetSafety,
     keeper_reaction_ledger: reactionLedger,
-  }
-}
-
-export function normalizeAttentionItem(raw: unknown): OperatorAttentionItem | null {
-  if (!isRecord(raw)) return null
-  const kind = asString(raw.kind)
-  const summary = asString(raw.summary)
-  const targetType = asString(raw.target_type)
-  if (!kind || !summary || !targetType) return null
-  return {
-    kind,
-    severity: asString(raw.severity) ?? 'unknown',
-    summary,
-    target_type: targetType,
-    target_id: asString(raw.target_id) ?? null,
-    actor: asString(raw.actor) ?? null,
-    evidence: raw.evidence,
-  }
-}
-
-export function normalizeRecommendedAction(raw: unknown): OperatorRecommendedAction | null {
-  if (!isRecord(raw)) return null
-  const actionType = asString(raw.action_type)
-  const targetType = asString(raw.target_type)
-  const reason = asString(raw.reason)
-  if (!actionType || !targetType || !reason) return null
-  return {
-    action_type: actionType,
-    target_type: targetType,
-    target_id: asString(raw.target_id) ?? null,
-    severity: asString(raw.severity) ?? 'unknown',
-    reason,
-    confirm_required: asBoolean(raw.confirm_required),
-    suggested_payload: isRecord(raw.suggested_payload) ? raw.suggested_payload : undefined,
-    preview: raw.preview,
   }
 }
 

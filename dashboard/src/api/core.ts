@@ -1,11 +1,7 @@
 // MASC Dashboard — HTTP infrastructure, auth, and generic fetchers
 // All fetch calls go through this module for consistent auth and typing
 
-import type {
-  OperatorActionRequest,
-  OperatorActionResult,
-  OperatorDigest,
-} from '../types'
+import type { OperatorActionRequest, OperatorActionResult } from '../types'
 import { sanitizeDashboardActorName } from '../lib/dashboard-actor'
 import { credentiallessRequest, noteRefusal, replayedRefusal } from './credentialless-refusal'
 import { isAbortError } from '../lib/async-state'
@@ -63,10 +59,6 @@ export function isLoopbackHostname(hostname: string): boolean {
     && Number.isInteger(second) && second >= 0 && second <= 0xffff
 }
 
-export function isRemoteAccess(): boolean {
-  return !isLoopbackHostname(window.location.hostname)
-}
-
 export function currentDashboardActor(): string {
   const meta = getStoredTokenMeta()
   const managedActor = getStoredToken() && meta?.source === 'dev'
@@ -115,7 +107,6 @@ export function dashboardCredentialOwnerIsCurrent(owner: DashboardCredentialOwne
 }
 
 type HeaderOptions = {
-  includeActor?: boolean
   actorName?: string | null
 }
 
@@ -130,7 +121,7 @@ export function authHeaders(options: HeaderOptions = {}): Record<string, string>
     ? sanitizeDashboardActorName(options.actorName)
     : resolvedImplicitActor
   if (token) headers['Authorization'] = `${BEARER_PREFIX}${token}`
-  if (options.includeActor !== false && agent) {
+  if (agent) {
     headers['X-MASC-Agent'] = agent
   }
   return headers
@@ -875,7 +866,6 @@ export type AbortableRequestOptions = {
 
 export type GetOptions = AbortableRequestOptions & {
   timeoutMs?: number
-  includeActorHeader?: boolean
   extraHeaders?: Record<string, string>
   /** Keep the GET deadline and caller abort connected through JSON consumption; defaults to true. */
   consumeWithinTimeout?: boolean
@@ -1039,7 +1029,7 @@ async function getRequest<T>(path: string, opts: GetOptions, anonymous: boolean)
   const consumeWithinTimeout = opts.consumeWithinTimeout ?? true
   const headers: Record<string, string> = anonymous
     ? {}
-    : { ...authHeaders({ includeActor: opts.includeActorHeader }), ...opts.extraHeaders }
+    : { ...authHeaders(), ...opts.extraHeaders }
   const cache = readCacheMode(path)
   const timeoutMs = opts.timeoutMs ?? DEFAULT_GET_TIMEOUT_MS
 
@@ -1111,7 +1101,7 @@ export async function getWithResponse<T>(
 ): Promise<{ readonly data: T; readonly headers: Headers }> {
   const consumeWithinTimeout = opts.consumeWithinTimeout ?? true
   const headers: Record<string, string> = {
-    ...authHeaders({ includeActor: opts.includeActorHeader }),
+    ...authHeaders(),
     ...opts.extraHeaders,
   }
   const cache = readCacheMode(path)
@@ -1310,22 +1300,4 @@ export async function runOperatorAction(
   )
   const { parseOperatorActionResult } = await import('./schemas/operator-action')
   return parseOperatorActionResult(raw)
-}
-
-export function fetchOperatorDigest(options: {
-  targetType?: 'workspace'
-  targetId?: string
-  includeWorkers?: boolean
-  signal?: AbortSignal
-} = {}): Promise<OperatorDigest> {
-  const params = new URLSearchParams()
-  if (options.targetType) params.set('target_type', options.targetType)
-  if (options.targetId) params.set('target_id', options.targetId)
-  if (options.includeWorkers != null) params.set('include_workers', options.includeWorkers ? 'true' : 'false')
-  const query = params.toString()
-  return get(`/api/v1/operator/digest${query ? `?${query}` : ''}`, {
-    includeActorHeader: false,
-    signal: options.signal,
-    consumeWithinTimeout: true,
-  })
 }

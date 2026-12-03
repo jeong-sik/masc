@@ -54,14 +54,14 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     let pendingDraw: AbortController | null = null
     let checkTimer: ReturnType<typeof setTimeout> | undefined
     let currentRevision: string | null = null
-    let attempted: string | null = null
+    let attempt: { revision: string; state: 'posted' | 'uncertain' } | null = null
     const current = () => !lifetime.signal.aborted && isEpochCurrent(epoch)
     function later() {
       clearTimeout(checkTimer)
       checkTimer = setTimeout(() => { void refresh() }, 3000)
     }
     async function draw(revision: string) {
-      attempted = revision
+      attempt = { revision, state: 'posted' }
       const controller = new AbortController()
       pendingDraw = controller
       setView({ kind: 'drawing' })
@@ -82,7 +82,11 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
         }
         else if (reason === 'generation_in_progress') later()
         else if (reason === 'generation_outcome_unknown') setView({ kind: 'unknown' })
-        else setView(failure(result.error))
+        else if (result.error.kind === 'network' || result.error.kind === 'timeout') {
+          // The server may have accepted the draw before the response was lost.
+          attempt = { revision, state: 'uncertain' }
+          void refresh()
+        } else setView(failure(result.error))
       }
     }
     async function refresh() {
@@ -107,17 +111,19 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
         pendingDraw = null
         currentRevision = revision
         failedImage.current = null
-        attempted = null
+        attempt = null
       }
       switch (metadata.state) {
         case 'empty': setView({ kind: 'empty' }); break
         case 'ready':
           pendingDraw?.abort()
           pendingDraw = null
+          if (attempt?.state === 'uncertain') attempt = { ...attempt, state: 'posted' }
           if (failedImage.current !== metadata.revision) setView({ kind: 'ready', revision: metadata.revision })
           break
         case 'missing':
-          if (attempted !== metadata.revision) void draw(metadata.revision)
+          if (attempt?.revision !== metadata.revision) void draw(metadata.revision)
+          else if (attempt.state === 'uncertain') setView({ kind: 'unknown' })
           break
         case 'in_progress':
           setView({ kind: 'drawing' })
@@ -128,7 +134,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     }
     retry.current = () => {
       failedImage.current = null
-      attempted = null
+      if (attempt?.state !== 'uncertain') attempt = null
       setView({ kind: 'loading' })
       void refresh()
     }

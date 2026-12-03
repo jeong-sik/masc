@@ -256,11 +256,12 @@ let test_person_side_table () =
               "unknown keeper gets None (no TOML assignment fallback)"
               None
               (Runtime.runtime_id_for_keeper "kp-ghost");
-            (* Entrypoint 2: get_runtime_by_id builds person runtime, creates dirs, hides operator runtimes. *)
+            (* Entrypoint 2: get_runtime_by_id builds person runtime and creates dirs.
+               #55931: the host table stays readable for Operator Keepers. *)
             Alcotest.(check bool)
-              "operator runtime hidden in multi-account"
+              "host get_runtime_by_id finds the operator runtime"
               true
-              (Option.is_none (Runtime.get_runtime_by_id "operator.first"));
+              (Option.is_some (Runtime.get_runtime_by_id "operator.first"));
             let rt1 =
               match Runtime.get_runtime_by_id runtime_id_str with
               | Some rt -> rt
@@ -282,7 +283,9 @@ let test_person_side_table () =
               "missing person home dir created on lookup"
               true
               (Sys.file_exists expected_home && Sys.is_directory expected_home);
-            (* Entrypoint 3: resolve_assignment resolves person runtime & misses operator runtime. *)
+            (* Entrypoint 3: resolve_assignment resolves the person runtime, and an
+               operator runtime as a host assignment (#55931). A person Keeper's
+               own lookup never reaches it; see resolve_assignment_for_keeper below. *)
             (match Runtime.resolve_assignment runtime_id_str with
              | `Lane lane ->
                Alcotest.(check (list string))
@@ -292,9 +295,13 @@ let test_person_side_table () =
              | `Unavailable _ | `Missing ->
                Alcotest.fail "resolve_assignment failed for person runtime");
             (match Runtime.resolve_assignment "operator.first" with
-             | `Missing -> ()
-             | `Lane _ | `Unavailable _ ->
-               Alcotest.fail "operator runtime must not resolve in multi-account");
+             | `Lane lane ->
+               Alcotest.(check (list string))
+                 "operator runtime resolves as a host assignment"
+                 [ "operator.first" ]
+                 (Runtime_lane.ordered_candidates lane)
+             | `Unavailable _ | `Missing ->
+               Alcotest.fail "operator runtime must resolve as a host assignment");
             (* Entrypoint 4 + candidate_backpressure preservation across reload. *)
             Runtime_candidate_backpressure.note_rate_limit
               ~candidate:rt1.candidate_backpressure
@@ -422,6 +429,107 @@ let test_person_side_table () =
               "http_read_of_runtime returns None for person runtime"
               true
               (Option.is_none (Runtime_provider_usage_read.http_read_of_runtime rt3));
+            (* RFC operator-quota-under-accounts §4.1: the operator's own scope
+               still records while the process serves several accounts. *)
+            let operator_scope =
+              Runtime_quota_window.scope_of_claude_code_home (Some operator_home)
+            in
+            Runtime_provider_usage_window.record
+              ~scope:operator_scope
+              ~observed_at:1_700_000_200.0
+              report;
+            Alcotest.(check int) "operator usage reaches the history sink" 1 !observer_calls;
+            Alcotest.(check bool)
+              "recorded_scopes holds the operator scope"
+              true
+              (List.exists
+                 (Runtime_quota_window.scope_equal operator_scope)
+                 (Runtime_provider_usage_window.recorded_scopes ()));
+            (* A restart reads the operator's stored reports back too. *)
+            let restored_scope = Runtime_quota_window.scope_of_credential ~provider_id:"metered" None in
+            Runtime_provider_usage_window.restore
+              ~scope:restored_scope
+              ~now:1_700_000_300.0
+              [ 1_700_000_250.0, report ];
+            Alcotest.(check bool)
+              "restore holds the operator's stored report"
+              true
+              (List.exists
+                 (Runtime_quota_window.scope_equal restored_scope)
+                 (Runtime_provider_usage_window.recorded_scopes ()));
+            (* An operator HTTP runtime keeps its usage read: the read still
+               asks [authorize_api] for the operator's key. usage-read needs a
+               declared credential; the variable is unset, which builds the
+               runtime with an empty key. *)
+            (match
+               Runtime_toml.parse_string
+                 {|
+[providers.metered]
+protocol = "openai-compatible-http"
+endpoint = "https://127.0.0.1/v1"
+
+[providers.metered.credentials]
+type = "env"
+key = "MASC_SIDE_TABLE_METERED_KEY"
+
+[providers.metered.usage-read]
+shape = "kimi-coding-usages"
+url = "https://127.0.0.1/coding/v1/usages"
+
+[models.selected]
+api-name = "selected-model"
+max-context = 8192
+
+[metered.selected]
+
+[runtime]
+default = "metered.selected"
+|}
+             with
+             | Error errors ->
+               Alcotest.failf "operator HTTP fixture must parse: %s"
+                 (String.concat "; "
+                    (List.map
+                       (fun (e : Runtime_toml.parse_error) -> e.path ^ ": " ^ e.message)
+                       errors))
+             | Ok cfg ->
+               (match cfg.Runtime_schema.bindings with
+                | [ binding ] ->
+                  (match Runtime_instance.of_binding cfg binding with
+                   | Error reason ->
+                     Alcotest.failf "operator HTTP runtime: %s"
+                       (Runtime_config_error.string_of_drop_reason reason)
+                   | Ok operator_http ->
+                     Alcotest.(check bool)
+                       "an operator HTTP runtime keeps its usage read"
+                       true
+                       (Option.is_some (Runtime_provider_usage_read.http_read_of_runtime operator_http)))
+                | [] | _ :: _ :: _ -> Alcotest.fail "operator HTTP fixture holds one binding"));
+            (* The admin accounts read shows the operator's own credential
+               state and the usage recorded above. *)
+            let accounts =
+              Server_dashboard_runtime_resolved_json.build_accounts
+                ~generated_at_iso:"2026-12-03T00:00:00Z"
+              |> Yojson.Safe.Util.member "provider_usage_windows"
+              |> Yojson.Safe.Util.to_list
+            in
+            let field name row = Yojson.Safe.Util.(row |> member name |> to_string) in
+            let lists_runtime id row =
+              List.exists
+                (fun runtime_id -> String.equal (Yojson.Safe.Util.to_string runtime_id) id)
+                Yojson.Safe.Util.(row |> member "runtime_ids" |> to_list)
+            in
+            (match List.find_opt (lists_runtime "operator.first") accounts with
+             | None -> Alcotest.fail "the accounts read lists the operator runtime"
+             | Some row ->
+               Alcotest.(check string)
+                 "the operator's credential state is its own, not person_scoped"
+                 "client_managed"
+                 (field "credential_state" row));
+            Alcotest.(check bool)
+              "the accounts read shows the operator's recorded usage"
+              true
+              (List.exists (fun row -> String.equal (field "state" row) "reported") accounts);
             (* Stopped/uncertain authz zone must fail closed without falling back to cached entries. *)
             Out_channel.with_open_gen
               [ Open_append; Open_binary ]

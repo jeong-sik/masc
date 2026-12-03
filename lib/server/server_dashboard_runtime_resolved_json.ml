@@ -45,7 +45,7 @@ let credential_state_rank = function
 let runtime_credential_state (rt : Runtime_instance.t) : credential_state =
   match rt.execution with
   | Runtime_execution.Agent_core sealed ->
-    if Runtime_account_access.is_person_api sealed || Runtime_account_access.is_multi_account ()
+    if Runtime_account_access.is_person_api sealed
     then Credential_person_scoped
     else (
       match Runtime_account_access.api_credential_kind sealed with
@@ -65,7 +65,6 @@ let runtime_credential_state (rt : Runtime_instance.t) : credential_state =
             | Runtime_credential_selection.Required_file -> Credential_missing)))
   | Runtime_execution.Claude_code _ ->
     if Runtime_execution.is_person_execution rt.execution
-       || Runtime_account_access.is_multi_account ()
     then Credential_person_scoped
     else (
       (* [Runtime_adapter.claude_code_execution] already validated and captured
@@ -83,12 +82,10 @@ let runtime_credential_state (rt : Runtime_instance.t) : credential_state =
   | Runtime_execution.Antigravity_cli _
   | Runtime_execution.Acp _ ->
     if Runtime_execution.is_person_execution rt.execution
-       || Runtime_account_access.is_multi_account ()
     then Credential_person_scoped
     else Credential_client_managed
   | Runtime_execution.Codex_app_server _ ->
     if Runtime_execution.is_person_execution rt.execution
-       || Runtime_account_access.is_multi_account ()
     then Credential_person_scoped
     else (
       match rt.provider.credentials with
@@ -444,38 +441,60 @@ let usage_window_json ({ window; source; observed_at } : Usage.recorded) : Yojso
    are numbered per response and two documents are two responses. *)
 type usage_scope = {
   scope : Runtime_quota_window.scope;
+  credential_source : Runtime_quota_window.source;
   providers : (string * string) list;
   credential_states : credential_state list;
   runtime_ids : string list;
 }
 
+(* The accounts read lists the operator's accounts, each with where its
+   credential lives. A person's scope (a key in the person's account store,
+   or a file or home under the person root) is not one of them, whether it
+   came with a runtime or from the table. *)
+let operator_source scope =
+  if Usage.is_person_scope scope
+  then None
+  else
+    match Runtime_quota_window.owner scope with
+    | Credential_at source -> Some source
+    | Person_api_key_of (_ : Authz_types.Provider_account_id.t) -> None
+;;
+
 let usage_scopes (runtimes : Runtime_instance.t list) =
   let add groups (rt : Runtime_instance.t) =
     let scope = Runtime_instance.quota_scope_of_runtime rt in
-    let provider : Runtime_schema.provider = rt.provider in
-    let cred_state = runtime_credential_state rt in
-    let named (id, _) = String.equal id provider.id in
-    let entry = provider.id, provider.display_name in
-    match List.find_opt (fun known -> Runtime_quota_window.scope_equal known.scope scope) groups with
-    | Some _ ->
-      List.map
-        (fun known ->
-           if Runtime_quota_window.scope_equal known.scope scope
-           then
-             { known with
-               providers =
-                 (if List.exists named known.providers then known.providers
-                  else known.providers @ [ entry ])
-             ; credential_states = cred_state :: known.credential_states
-             ; runtime_ids =
-                 (if List.mem rt.id known.runtime_ids then known.runtime_ids
-                  else known.runtime_ids @ [ rt.id ])
-             }
-           else known)
-        groups
-    | None ->
-      groups
-      @ [ { scope; providers = [ entry ]; credential_states = [ cred_state ]; runtime_ids = [ rt.id ] } ]
+    match operator_source scope with
+    | None -> groups
+    | Some credential_source ->
+      let provider : Runtime_schema.provider = rt.provider in
+      let cred_state = runtime_credential_state rt in
+      let named (id, _) = String.equal id provider.id in
+      let entry = provider.id, provider.display_name in
+      (match List.find_opt (fun known -> Runtime_quota_window.scope_equal known.scope scope) groups with
+       | Some _ ->
+         List.map
+           (fun known ->
+              if Runtime_quota_window.scope_equal known.scope scope
+              then
+                { known with
+                  providers =
+                    (if List.exists named known.providers then known.providers
+                     else known.providers @ [ entry ])
+                ; credential_states = cred_state :: known.credential_states
+                ; runtime_ids =
+                    (if List.mem rt.id known.runtime_ids then known.runtime_ids
+                     else known.runtime_ids @ [ rt.id ])
+                }
+              else known)
+           groups
+       | None ->
+         groups
+         @ [ { scope
+             ; credential_source
+             ; providers = [ entry ]
+             ; credential_states = [ cred_state ]
+             ; runtime_ids = [ rt.id ]
+             } ])
   in
   let configured = List.fold_left add [] runtimes in
   let unconfigured =
@@ -487,13 +506,17 @@ let usage_scopes (runtimes : Runtime_instance.t list) =
       String.compare (Runtime_quota_window.scope_to_string a) (Runtime_quota_window.scope_to_string b))
   in
   configured
-  @ List.map
-      (fun scope -> { scope; providers = []; credential_states = []; runtime_ids = [] })
+  @ List.filter_map
+      (fun scope ->
+         Option.map
+           (fun credential_source ->
+              { scope; credential_source; providers = []; credential_states = []; runtime_ids = [] })
+           (operator_source scope))
       unconfigured
 ;;
 
-let credential_source_json (scope : Runtime_quota_window.scope) : Yojson.Safe.t =
-  match Runtime_quota_window.source scope with
+let credential_source_json (source : Runtime_quota_window.source) : Yojson.Safe.t =
+  match source with
   | Source_provider_row provider -> `Assoc [ "kind", `String "provider_row"; "provider", `String provider ]
   | Source_env name -> `Assoc [ "kind", `String "env"; "name", `String name ]
   | Source_file path -> `Assoc [ "kind", `String "file"; "path", `String path ]
@@ -501,7 +524,9 @@ let credential_source_json (scope : Runtime_quota_window.scope) : Yojson.Safe.t 
     `Assoc [ "kind", `String "official_client_home"; "client", `String client; "home", `String home ]
 ;;
 
-let usage_scope_json ~label { scope; providers; credential_states; runtime_ids } : Yojson.Safe.t =
+let usage_scope_json ~label { scope; credential_source; providers; credential_states; runtime_ids }
+  : Yojson.Safe.t
+  =
   let state, windows, report_fields =
     match Usage.state ~scope with
     | Not_reported_since_start -> "not_reported_since_start", [], []
@@ -513,7 +538,7 @@ let usage_scope_json ~label { scope; providers; credential_states; runtime_ids }
   `Assoc
     ([ "scope", `String label
     ; "scope_id", `String (Server_provider_usage_history.scope_id scope)
-    ; "credential_source", credential_source_json scope
+    ; "credential_source", credential_source_json credential_source
     ; "runtime_ids", `List (List.map (fun id -> `String id) runtime_ids)
     ; "credential_state", `String (credential_state_to_wire (best_credential_state credential_states))
     ; ( "providers"

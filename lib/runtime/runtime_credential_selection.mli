@@ -33,8 +33,13 @@ val quota_scope : admission -> Runtime_quota_window.scope
 (** Non-secret credential admission for a person-owned HTTP API key account.
     Reads no key file, environment variable, or operator declaration at
     materialization time; authorization injects the person's key on demand
-    per request. *)
-val person_key_admission : provider_id:string -> admission
+    per request. Its quota scope is that person's account, so a refusal or a
+    cooldown on one person's key does not rest another person on the same
+    template provider. *)
+val person_key_admission
+  :  provider_id:string
+  -> provider_account_id:Authz_types.Provider_account_id.t
+  -> admission
 
 val require_key : materialized -> (Llm_provider.Secret.t, string) result
 (** Fresh discovery requires an explicit or declared credential contract.

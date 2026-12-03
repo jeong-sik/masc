@@ -165,20 +165,18 @@ val scope_to_string : scope -> string
 
 val scope_id : scope -> string
 (** Opaque public ID shared by Setup groups, Runtime and Usage history. It
-    preserves the existing history digest. The scope names a credential
-    reference, client home or fallback provider row, not an authenticated
-    provider account; replacing credentials in place does not change this ID.
-    This is a correlation label, never an authentication or mutation token. *)
+    preserves the existing history digest. An operator scope names a
+    credential reference, client home or fallback provider row, not an
+    authenticated provider account; replacing credentials in place does not
+    change this ID. A person's API key scope names the person's provider
+    account. This is a correlation label, never an authentication or
+    mutation token. *)
 
 val scope_equal : scope -> scope -> bool
 (** Whether two scopes name the same quota owner. *)
 
 val official_client_home : scope -> string option
 (** The home path of an official-client quota scope, if [scope] names one. *)
-
-val credential_path : scope -> string option
-(** The file or client home whose location owns this quota. Used to exclude
-    personal storage from operator usage. Row and environment scopes have no path. *)
 
 (** Where a scope's credential lives, for the admin account read. It names a
     reference (a row id, an environment variable, a file, a client home),
@@ -189,7 +187,20 @@ type source =
   | Source_file of string  (** the key file path *)
   | Source_official_client_home of { client : string; home : string }
 
-val source : scope -> source
+(** Who a scope's quota belongs to. A person's API key lives in that person's
+    account store, not at a place the runtime config names, so it is its own
+    case. A file or a client home under the person account root also belongs
+    to a person; only {!Runtime_account_access.is_person_home} can tell. *)
+type owner =
+  | Credential_at of source
+  | Person_api_key_of of Authz_types.Provider_account_id.t
+
+val owner : scope -> owner
+
+val scope_of_person_api_key : Authz_types.Provider_account_id.t -> scope
+(** Quota charged to one person's API key on a template provider. Two people
+    on the same template, or an operator row with the template's id, never
+    share this scope (RFC operator-quota-under-accounts §4.1). *)
 
 val scope_of_key_file : string -> scope
 (** Quota charged to the key at this file location. *)

@@ -5,4 +5,4 @@
  (names test_operation_store test_settings)
  (package masc-desktop)
  (modules :standard)
- (libraries masc_desktop_store masc_desktop_chat eio eio_posix unix uri yojson alcotest))
+ (libraries masc_desktop_store masc_desktop_chat eio eio_posix unix uri alcotest))

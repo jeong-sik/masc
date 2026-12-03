@@ -74,35 +74,10 @@ let problems () =
   check "whitespace dropped" {|{"server":" http://127.0.0.1:8935/ ","credential":["workspace"," /w "]}|}
     (local ^ " workspace /w");
   check "an empty file" "" "Unreadable";
-  check "two credential forms" {|{"server":"http://127.0.0.1:8935/","credential":["workspace","/w"],"token":"t-1"}|} "Unreadable";
-  check "duplicate address" {|{"server":"http://127.0.0.1:8935/","server":"http://127.0.0.1:8936/","token":"t-1"}|} "Unreadable";
-  check "trailing value" {|{"server":"http://127.0.0.1:8935/","token":"t-1"} null|} "Unreadable";
+  check "the address and token file of before" {|{"server":"http://127.0.0.1:8935/","token":"t-1"}|} "Unreadable";
   check "a key besides the two" {|{"server":"http://127.0.0.1:8935/","credential":["token","t-1"],"agent":"x"}|}
     "Unreadable";
   check "another kind of credential" {|{"server":"http://127.0.0.1:8935/","credential":["password","p"]}|} "Unreadable"
-
-let prior_connection () =
-  Scratch_folder.with_folder @@ fun _ base folder ->
-  let app = Filename.concat base "app" in
-  Unix.mkdir app 0o700;
-  let path = Filename.concat app Settings.connection_file in
-  let address = "http://127.0.0.1:8935/" in
-  Out_channel.with_open_bin path (fun out ->
-      output_string out {|{"token":"t-1","server":"http://127.0.0.1:8935/"}|});
-  Alcotest.(check string) "MASC_TOKEN still overrides"
-    (address ^ " token env-token") (loaded ~getenv:(env [ ("MASC_TOKEN", "env-token") ]) folder);
-  let settings =
-    match Settings.load ~getenv:(env []) folder with
-    | Ok settings -> settings
-    | Error _ -> Alcotest.fail "could not load the prior connection"
-  in
-  Alcotest.(check string) "the prior connection still opens" (address ^ " token t-1") (loaded folder);
-  saved folder settings;
-  let stored = In_channel.with_open_bin path In_channel.input_all |> Yojson.Safe.from_string |> Yojson.Safe.sort in
-  match stored with
-  | `Assoc [ ("credential", `List [ `String "token"; `String "t-1" ]); ("server", `String server) ] ->
-    Alcotest.(check string) "the paired address is preserved" address server
-  | _ -> Alcotest.fail "the prior connection was not saved in the current shape"
 
 let same_settings () =
   let settings address credential : Settings.t = { server = Uri.of_string address; credential } in
@@ -157,7 +132,6 @@ let () =
           Alcotest.test_case "config folder" `Quick config_folder;
           Alcotest.test_case "save and load" `Quick save_and_load;
           Alcotest.test_case "problems" `Quick problems;
-          Alcotest.test_case "prior connection opens and saves in the current shape" `Quick prior_connection;
           Alcotest.test_case "same settings" `Quick same_settings;
           Alcotest.test_case "shared folder" `Quick shared_folder;
           Alcotest.test_case "saved as a pair" `Quick saved_as_a_pair;

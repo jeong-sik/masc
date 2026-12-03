@@ -80,22 +80,13 @@ let parse_credential = function
 
 let ( let* ) = Result.bind
 
+(* With -j-strict-fields the generated reader reports a key it does not
+   know with failwith, not Oj_run.Error; nothing else runs inside it. *)
 let decoded contents =
-  let unreadable = Error (Unreadable "connection.json must contain one server address and one credential") in
-  match Yojson.Safe.from_string contents with
-  | exception Yojson.Json_error _ -> unreadable
-  | `Assoc members ->
-    (* The reader takes one value and accepts repeated fields. Check the
-       two supported records before letting it decode their values. *)
-    (match List.map fst members |> List.sort String.compare with
-    | [ "credential"; "server" ] | [ "server"; "token" ] -> (
-      match Connection_j.connection_of_string contents with
-      | exception (Atdgen_runtime.Oj_run.Error _ | Yojson.Json_error _ | Failure _) -> unreadable
-      | { server; credential = Some credential; token = None } -> Ok (server, credential)
-      | { server; credential = None; token = Some token } -> Ok (server, Token token)
-      | { credential = Some _; token = Some _; _ } | { credential = None; token = None; _ } -> unreadable)
-    | _ -> unreadable)
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> unreadable
+  match Connection_j.connection_of_string contents with
+  | connection -> Ok connection
+  | exception (Atdgen_runtime.Oj_run.Error message | Yojson.Json_error message | Failure message) ->
+    Error (Unreadable message)
 
 let load ~getenv folder =
   let env_token = Option.bind (getenv "MASC_TOKEN") nonblank in
@@ -103,21 +94,19 @@ let load ~getenv folder =
   match saved with
   | None -> Error No_server
   | Some contents -> (
-    let* address, credential = decoded contents in
+    let* (connection : Connection_t.connection) = decoded contents in
     let* server =
-      match nonblank address with
+      match nonblank connection.server with
       | Some address -> parse_server address
       | None -> Error No_server
     in
     match env_token with
     | Some token -> Ok { server; credential = Token token }
     | None -> (
-      match parse_credential credential with
+      match parse_credential connection.credential with
       | Ok credential -> Ok { server; credential }
       | Error problem -> Error (Bad_credential { server; problem })))
 
 let save folder t =
-  let connection : Connection_t.connection =
-    { server = Uri.to_string t.server; credential = Some t.credential; token = None }
-  in
+  let connection : Connection_t.connection = { server = Uri.to_string t.server; credential = t.credential } in
   File_write.replace ~perm:file_perm folder connection_file (Connection_j.string_of_connection connection ^ "\n")

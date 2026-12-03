@@ -86,7 +86,6 @@ type input =
 
 type command =
   | Post of { since_seq : int option; after_ms : int }
-  | Close_stream
   | Look_up of { after_ms : int }
   | Show of W.frame
   | Reload_history
@@ -195,7 +194,7 @@ let receive t (received : Received_frame.t) attempt =
         (* Byte equality, as the server compares ids. *)
         if String.equal operation_id t.record.request_id then
           ({ t with record = { t.record with accepted = true } }, [ Show received.frame ])
-        else finish t (Other_operation operation_id) ~after:[ Close_stream ]
+        else finish t (Other_operation operation_id) ~after:[]
       | Run_started { metadata = None; _ } -> (t, [ Show received.frame ])
       | Run_finished _ -> run_ended t attempt received.frame
       | Run_error _ ->
@@ -226,7 +225,7 @@ let handle t input =
   (* A POST is open. *)
   | Streaming attempt, Frame received -> receive t received attempt
   | Streaming attempt, Unrecognized_frame unrecognized -> skip t unrecognized attempt
-  | Streaming _, Malformed_event error -> finish t (Malformed error) ~after:[ Close_stream; Reload_history ]
+  | Streaming _, Malformed_event error -> finish t (Malformed error) ~after:[ Reload_history ]
   | Streaming attempt, Disconnected ->
     (* A stream that brought a journal frame made progress, so the count
        starts again. *)

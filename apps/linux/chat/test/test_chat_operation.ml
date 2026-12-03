@@ -21,7 +21,6 @@ let pp_command ppf = function
     Format.fprintf ppf "Post(since=%s, after=%d)"
       (Option.fold ~none:"none" ~some:string_of_int since_seq)
       after_ms
-  | Close_stream -> Format.pp_print_string ppf "Close_stream"
   | Look_up { after_ms } -> Format.fprintf ppf "Look_up(after=%d)" after_ms
   | Show frame -> Format.fprintf ppf "Show %s" (Keeper_chat_wire_j.string_of_frame frame)
   | Reload_history -> Format.pp_print_string ppf "Reload_history"
@@ -55,7 +54,7 @@ let shown commands =
   List.filter_map
     (function
       | C.Show frame -> Some frame
-      | Post _ | Close_stream | Look_up _ | Reload_history | Sign_in | End _ -> None)
+      | Post _ | Look_up _ | Reload_history | Sign_in | End _ -> None)
     commands
 
 let frame_of (received : Received_frame.t) = received.frame
@@ -341,7 +340,7 @@ let resume_refused_again_and_again () =
           List.filter
             (function
               | C.Look_up _ -> true
-              | Post _ | Close_stream | Show _ | Reload_history | Sign_in | End _ -> false)
+              | Post _ | Show _ | Reload_history | Sign_in | End _ -> false)
             sent
         in
         let operation, _ = C.handle operation (Looked_up { known = true }) in
@@ -377,13 +376,13 @@ let other_operation () =
       {|{"type":"RUN_STARTED","timestamp":1,"threadId":"keeper:imp","runId":"r","protocolVersion":"1.0","metadata":{"masc":{"operationId":"op-2","state":"Succeeded","queuedCount":0}}}|}
   in
   let operation, sent = C.handle operation (Frame { position = None; frame = other }) in
-  check_commands "ends" [ Close_stream; End (Other_operation "op-2") ] sent;
+  check_commands "ends" [ End (Other_operation "op-2") ] sent;
   Alcotest.(check bool) "not accepted" false operation.record.accepted
 
 let malformed_event () =
   let operation, _ = C.submit (new_record ()) in
   let error = Received_frame.Bad_position "x" in
-  check_commands "ends" [ Close_stream; Reload_history; End (Malformed error) ]
+  check_commands "ends" [ Reload_history; End (Malformed error) ]
     (snd (C.handle operation (Malformed_event error)))
 
 (* A frame a newer server added draws nothing, yet moves the journal on:

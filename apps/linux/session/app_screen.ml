@@ -14,6 +14,10 @@ type t = {
   waiting : (string * Chat_screen.request) list;
 }
 
+let connection t = t.connection
+let roster t = t.roster
+let selected t = t.selected
+let notice t = t.notice
 let default_server = "http://127.0.0.1:8935"
 
 let start () =

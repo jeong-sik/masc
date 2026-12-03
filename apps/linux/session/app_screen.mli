@@ -11,17 +11,18 @@ type connection =
       (** The connect form: the address to show in it, and why it is shown. *)
   | Connected of Settings.t
 
-type t = {
-  connection : connection;
-  roster : (Masc_desktop_net.Server_reads.roster, Masc_desktop_net.Server_reads.failure) result option;
-      (** The latest Keeper list read; [None] before the first comes. *)
-  chats : (string * Chat_screen.t) list;  (** By Keeper, in the order opened. *)
-  selected : string option;  (** The Keeper whose chat is shown. *)
-  notice : string option;  (** A problem of the window, not of one chat. *)
-  waiting : (string * Chat_screen.request) list;
-      (** By Keeper, the requests the chats made while not connected,
-          oldest first; they go with the next connection. *)
-}
+type t
+
+val connection : t -> connection
+
+val roster : t -> (Masc_desktop_net.Server_reads.roster, Masc_desktop_net.Server_reads.failure) result option
+(** The latest Keeper list read; [None] before the first comes. *)
+
+val selected : t -> string option
+(** The Keeper whose chat is shown. *)
+
+val notice : t -> string option
+(** A problem of the window, not of one chat. *)
 
 val default_server : string
 (** [http://127.0.0.1:8935], masc's own address (docs/INSTALL.md), as the

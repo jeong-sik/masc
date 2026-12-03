@@ -432,14 +432,15 @@ export function WorldMemoryChronology({
   const showSelectedDetail = !pinnedRelation && selectedEvent && (view !== 'list' || !days.some((day) => day.events.includes(selectedEvent)))
   const detailTitle = selectedChange ? '선택한 변경' : '선택한 기억의 관련 변경'
   const filteredChronology = useMemo(() => chronology && { ...chronology, events: matches }, [chronology, matches])
-  const selectedDetail = showSelectedDetail && html`
-    <section class="wc-chosen" aria-label=${detailTitle}>
-      <h5>${detailTitle}</h5>
+  const detail = (selectedEvent: WorldMemoryChronicleEvent, outsideFilters = false) => html`
+    <section class="wc-chosen" aria-label=${detailTitle} aria-current=${outsideFilters ? 'true' : undefined}>
+      <h5>${outsideFilters ? `${detailTitle} · 현재 필터 밖` : detailTitle}</h5>
       <ul class="wc-entries" role="list">
         <${ChronicleEntry} event=${selectedEvent} onOpenEventClaim=${onOpenEventClaim} showDate=${true} />
       </ul>
     </section>
   `
+  const selectedDetail = showSelectedDetail && detail(selectedEvent)
 
   const setFilter = (next: Filter) => setDraft({ window, filter: next })
   const changeWindow = (next: TimeWindow) => {
@@ -481,14 +482,7 @@ export function WorldMemoryChronology({
       ${status === 'loading' && html`<p class="wc-empty" role="status">변경 기록을 불러오는 중입니다.</p>`}
       ${status === 'failed' && html`<p class="wc-empty" role="status">변경 기록을 불러오지 못했습니다.</p>`}
       ${status === 'unavailable' && html`<p class="wc-empty" role="status">변경 기록을 확인할 수 없습니다.</p>`}
-      ${status === 'ready' && filteredDate && html`
-        <section class="wc-chosen" aria-label="선택한 변경">
-          <h5>선택한 변경 · 현재 필터 밖</h5>
-          <ul class="wc-entries" role="list">
-            <${ChronicleEntry} event=${filteredDate} onOpenEventClaim=${onOpenEventClaim} showDate=${true} selected=${true} />
-          </ul>
-        </section>
-      `}
+      ${status === 'ready' && filteredDate && detail(filteredDate, true)}
       ${status === 'ready' && selectedRecord && !selectedEvent && !pinnedRelation && !filteredDate && html`
         <p class="wc-coverage" role="status">선택한 변경${selectedRecord.seq === null ? '' : ` (r${NUMBER.format(selectedRecord.seq)})`}이 현재 조회 결과에 없습니다.</p>
       `}

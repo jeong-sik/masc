@@ -121,6 +121,9 @@ let interrupted_stream () = fixture (fun root ->
     match fst (run ~expect_reads:0 ~chunks:complete transport) with
     | Ok (Client.Executed true) -> ()
     | _ -> Alcotest.fail "complete terminal event lost its verdict") [eof; disconnected];
+  (match fst (run ~expect_reads:0 ~chunks:(samples @ [final false]) disconnected) with
+   | Ok (Client.Executed false) -> ()
+   | _ -> Alcotest.fail "a failed terminal verdict must remain failed");
   let body = ok (read id) in
   (match fst (run ~expect_reads:0 ~chunks:[] (buffered 303 body)) with
    | Ok (Client.Previously_submitted receipt) ->

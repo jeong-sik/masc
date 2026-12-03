@@ -119,13 +119,21 @@ function decodeBrowserTabsResponse(raw: unknown): readonly BrowserTabRow[] {
   return expectOptionalRecordArrayField<BrowserTabRow>(rec, 'tabs', ctx)
 }
 
+type PackageCatalogEntry = PackageCatalogPayload['entries'][number]
+function catalogPackages(payload: PackageCatalogPayload): Extract<PackageCatalogEntry, { kind: 'package' }>[] {
+  return payload.entries.filter((entry): entry is Extract<PackageCatalogEntry, { kind: 'package' }> => entry.kind === 'package')
+}
+function catalogIssues(payload: PackageCatalogPayload): Extract<PackageCatalogEntry, { kind: 'issue' }>[] {
+  return payload.entries.filter((entry): entry is Extract<PackageCatalogEntry, { kind: 'issue' }> => entry.kind === 'issue')
+}
+
+/** Installed packages only: the route takes no directory, so a member with a
+ * read token never enumerates workspace folder names (#56655). */
 interface PackageCatalogPayload {
-  readonly directory: string
-  readonly parent: string | null
+  readonly root: string
   readonly entries: readonly (
-    | { readonly kind: 'folder'; readonly path: string }
     | { readonly kind: 'issue'; readonly path: string; readonly message: string }
-    | { readonly kind: 'package'; readonly manifest_path: string; readonly title: string; readonly revision: string; readonly description: string | null }
+    | { readonly kind: 'package'; readonly manifest_path: string; readonly id: string; readonly title: string; readonly revision: string; readonly description: string | null }
   )[]
 }
 
@@ -229,14 +237,13 @@ export function AddonsTab(props: WorkspaceViewProps) {
     setBrowserState({ kind: 'ready', data: res.value })
   }
 
-  const loadCatalog = async (directory?: string) => {
+  const loadCatalog = async () => {
     if (!hasAddonMemberAccess()) return
     catalogAbortRef.current?.abort()
     const ctrl = new AbortController()
     catalogAbortRef.current = ctrl
     const startEpoch = currentSessionEpoch()
-    const query = directory ? `?directory=${encodeURIComponent(directory)}` : ''
-    const res = await apiGet<PackageCatalogPayload>(`/api/v1/lane-addons/package-catalog${query}`, {
+    const res = await apiGet<PackageCatalogPayload>('/api/v1/lane-addons/package-catalog', {
       signal: ctrl.signal,
       decode: decodePackageCatalogPayload,
     })
@@ -691,33 +698,28 @@ export function AddonsTab(props: WorkspaceViewProps) {
       ${catalog && html`
         <div class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
           <div class="wka-h">
-            <h3>패키지 카탈로그 (${catalog.directory})</h3>
-            ${catalog.parent && html`
-              <button type="button" class="btn-ghost" onClick=${() => void loadCatalog(catalog.parent!)}>↑ 상위</button>
-            `}
+            <h3>설치된 패키지 (${catalogPackages(catalog).length})</h3>
           </div>
           <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
-            ${(catalog.entries ?? []).map((entry, idx) => {
-              if (entry.kind === 'folder') {
-                return html`
-                  <button key=${`f-${idx}`} type="button" class="btn-ghost" style=${{ justifyContent: 'flex-start' }} onClick=${() => void loadCatalog(entry.path)}>
-                    📁 ${entry.path}
-                  </button>
-                `
-              }
-              if (entry.kind === 'issue') {
-                return html`<div key=${`i-${idx}`} style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>⚠ ${entry.path}: ${entry.message}</div>`
-              }
-              return html`
-                <div key=${entry.manifest_path} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
-                  <span style=${{ fontSize: 'var(--fs-12)' }}>${entry.title}</span>
-                  <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
-                    미리보기
-                  </button>
-                </div>
-              `
-            })}
+            ${catalogPackages(catalog).map((entry) => html`
+              <div key=${entry.manifest_path} style=${{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 'var(--sp-2)', padding: 'var(--sp-1) var(--sp-2)', background: 'var(--bg-2)', borderRadius: 'var(--radius-sm)' }}>
+                <span style=${{ fontSize: 'var(--fs-12)', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+                  <span class="mono">${entry.id} @ ${entry.revision}</span>
+                  <span style=${{ color: 'var(--fg-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>${entry.title}</span>
+                </span>
+                <button type="button" class="btn-ghost" style=${{ padding: 'var(--sp-0) var(--sp-1)', fontSize: 'var(--fs-11)' }} onClick=${() => void handlePreviewManifest(entry.manifest_path)}>
+                  미리보기
+                </button>
+              </div>
+            `)}
+            ${catalogPackages(catalog).length === 0 ? html`<div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>설치된 패키지가 없습니다.</div>` : ''}
           </div>
+          ${catalogIssues(catalog).length > 0 && html`
+            <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)', borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)' }}>
+              <div style=${{ fontSize: 'var(--fs-11)', fontWeight: 600 }}>거절된 매니페스트 (${catalogIssues(catalog).length})</div>
+              ${catalogIssues(catalog).map((entry, idx) => html`<div key=${`i-${idx}`} style=${{ fontSize: 'var(--fs-11)', color: 'var(--err-fg)' }}>⚠ ${entry.path}: ${entry.message}</div>`)}
+            </div>
+          `}
           ${preview && html`
             <div style=${{ borderTop: '1px solid var(--line-1)', paddingTop: 'var(--sp-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
               <div style=${{ fontSize: 'var(--fs-12)', fontWeight: 600 }}>${preview.package.title} (${preview.execution.kind})</div>

@@ -873,7 +873,7 @@ let addon_preview_matches_active (m : Model.t) manifest_path =
   match Runtime_store.selected_addon_catalog_entry m.runtime with
   | Some (Wire_runtime.Catalog_package { manifest_path = cur; _ }) ->
       String.equal cur manifest_path
-  | Some (Wire_runtime.Catalog_folder _ | Wire_runtime.Catalog_issue _) | None
+  | Some (Wire_runtime.Catalog_issue _) | None
     ->
       true
 
@@ -9114,7 +9114,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                   req = Cmd.Get_addon_package_preview { manifest_path };
                 };
             ]
-        | Some (Wire_runtime.Catalog_folder _ | Wire_runtime.Catalog_issue _)
+        | Some (Wire_runtime.Catalog_issue _)
         | None ->
             []
       in

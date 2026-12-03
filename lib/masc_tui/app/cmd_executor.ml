@@ -1390,7 +1390,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_oauth_attached_tools _
   | Cmd.Get_oauth_attempt_status _
   | Cmd.Get_github_identity _
-  | Cmd.Get_addon_package_catalog _
+  | Cmd.Get_addon_package_catalog
   | Cmd.Get_addon_package_preview _
   | Cmd.Get_connector_names _
   | Cmd.Get_keeper_turn_flow _
@@ -2699,7 +2699,7 @@ let rec execute_get t ~epoch req =
                 }
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_addon_package_catalog _ ->
+        | Cmd.Get_addon_package_catalog ->
             let reply =
               Msg.Reply_addon_package_catalog
                 (fetch_and_decode_get t ~path

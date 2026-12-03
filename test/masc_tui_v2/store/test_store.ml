@@ -277,7 +277,7 @@ let has_get_health cmds =
               | Cmd.Get_board_quarantines _
               | Cmd.Get_keeper_personal_memory _
               | Cmd.Get_github_identity _
-              | Cmd.Get_addon_package_catalog _
+              | Cmd.Get_addon_package_catalog
               | Cmd.Get_addon_package_preview _
               | Cmd.Get_connector_names _
               | Cmd.Get_keeper_turn_flow _

@@ -3353,8 +3353,6 @@ let move_selection ?now_unix ?(pane_index = 0) ?viewport_rows ?max_detail_scroll
                 else
                   List.filter
                     (function
-                      | Wire_runtime.Catalog_folder { path } ->
-                          contains_ci ~needle:q path
                       | Wire_runtime.Catalog_issue { path; message } ->
                           contains_ci ~needle:q path
                           || contains_ci ~needle:q message
@@ -3678,7 +3676,6 @@ let filtered_addon_catalog_entries t =
       else
         List.filter
           (function
-            | Wire_runtime.Catalog_folder { path } -> contains_ci ~needle:q path
             | Wire_runtime.Catalog_issue { path; message } ->
                 contains_ci ~needle:q path || contains_ci ~needle:q message
             | Wire_runtime.Catalog_package

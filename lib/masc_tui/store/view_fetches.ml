@@ -1533,14 +1533,14 @@ let fetches_for_workspace ~force (m : Model.t) =
                     in
                     if not needed then []
                     else [ Cmd.Get_addon_package_preview { manifest_path } ]
-                | Some (Wire_runtime.Catalog_folder _ | Wire_runtime.Catalog_issue _)
+                | Some (Wire_runtime.Catalog_issue _)
                 | None ->
                     []
               in
               ([]
               |> add_if
                    (needs_fetch ~force m.runtime.addon_package_catalog)
-                   (Cmd.Get_addon_package_catalog { directory = None }))
+                   Cmd.Get_addon_package_catalog)
               @ preview_req
           in
           ([]

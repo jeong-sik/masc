@@ -198,7 +198,7 @@ type get_request =
       (** The private personal-Memory read of one Keeper. It is sent only when
           the operator opens or reloads the view. *)
   | Get_github_identity of { keeper : string }
-  | Get_addon_package_catalog of { directory : string option }
+  | Get_addon_package_catalog
   | Get_addon_package_preview of { manifest_path : string }
   | Get_connector_names of { connector : string; scope : string }
   (* Wave 4 Layer 1: Per-Turn Flow, Checkpoints, Operator Note *)

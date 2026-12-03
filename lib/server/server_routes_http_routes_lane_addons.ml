@@ -154,18 +154,22 @@ let get_inspect = (fun state request reqd ->
       respond request reqd result)
 
 let package_catalog_payload state fields =
-  let* directory = match fields with
-    | [] -> Ok None
-    | ["directory",path] when String.trim path <> "" -> Ok (Some path)
-    | _ -> Error "package catalog accepts one nonblank directory or no parameters" in
+  (* The catalog is the installed package list and takes no directory: the
+     route is Read_auth, so a caller-chosen folder would let every member
+     enumerate workspace folder names (#56655). *)
+  let* () = match fields with
+    | [] -> Ok ()
+    | _ -> Error "package catalog takes no parameters" in
   let config = Mcp_server.workspace_config state in
+  let base_path = config.Workspace.workspace_path in
   Eio_unix.run_in_systhread (fun () ->
-    Lane_addon_catalog.discover ~base_path:config.Workspace.workspace_path ~directory
+    Lane_addon_catalog.discover ~base_path ~root:(Config_dir_resolver.packages_dir ~base_path)
       ~load_package:(fun ~path ->
         Lane_addon_manifest.load ~path
         |> Result.map_error Lane_addon_manifest.error_to_string
-        |> Result.map (fun (package : Lane_addon_types.package) -> Lane_addon_catalog.{title=package.title;
-          revision=package.revision; description=package.presentation.description; ui_category=package.ui_category})))
+        |> Result.map (fun (package : Lane_addon_types.package) -> Lane_addon_catalog.{id=package.id;
+          title=package.title; revision=package.revision; description=package.presentation.description;
+          ui_category=package.ui_category})))
   |> Result.map Lane_addon_catalog.to_json
 
 let package_preview_payload state fields =

@@ -560,9 +560,12 @@ Seven 1st-class sub-tabs (`[` / `]`, and Left Navigation Sidebar `b`):
    cannot decode fails the connector read, and a binding store the server cannot
    read is shown as unreadable, not as empty.
 7. **Addons & Browser (Operator)**: dedicated 2-pane operator cockpit (`Tab`
-   switches panes; press **`p`** to toggle the **Package Catalog** browser backed
-   by `/api/v1/lane-addons/package-catalog` & `/api/v1/lane-addons/package-preview`
-   with `Enter` directory browse & package preview):
+   switches panes; press **`p`** to toggle the **Package Catalog** backed by
+   `/api/v1/lane-addons/package-catalog` & `/api/v1/lane-addons/package-preview`.
+   The catalog lists the installed packages under the workspace packages folder,
+   one line per package as `id @ revision`, with refused manifests grouped after
+   them; it takes no directory, never lists workspace folders, and `Enter` loads
+   the package preview):
    - **Left pane — Addon Lanes**: `GET /api/v1/lane-addons` table (`Addon`,
      `Presence` `LIVE`/`RETAINED`, `Phase`, `Exec`, `Obs#/Rows`, `Decl`) with
      bottom detail & operator status strip (`instance_id`, `host_requests`,

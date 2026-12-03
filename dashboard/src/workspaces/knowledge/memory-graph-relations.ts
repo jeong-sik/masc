@@ -6,6 +6,13 @@ import type { GraphEdgePath, GraphNodeBox } from './memory-graph-model'
 
 const RELATIONS_PER_PAGE = 4
 const NUMBER = new Intl.NumberFormat('ko-KR')
+const REPLACEMENT_DATE = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium' })
+
+type ReplacementRevision = NonNullable<GraphEdgePath['replacementRevision']>
+export interface ReplacementRecords {
+  readonly dateFor: (revision: ReplacementRevision) => Date | undefined
+  readonly onOpen: (revision: ReplacementRevision) => void
+}
 
 export function GraphPageControls({ label, count, page, pageSize, onPage }: {
   readonly label: string
@@ -161,11 +168,12 @@ export function OffscreenMemoryRelations({ currentId, edges, visibleEdges, nodes
   `
 }
 
-function RelationshipLane({ direction, relations, label, onFollow }: {
+function RelationshipLane({ direction, relations, label, onFollow, replacement }: {
   readonly direction: Direction
   readonly relations: readonly Relation[]
   readonly label: (edge: GraphEdgePath) => string
   readonly onFollow: (target: GraphNodeBox) => void
+  readonly replacement?: ReplacementRecords
 }) {
   const sectionRef = useRef<HTMLElement>(null)
   useLayoutEffect(() => {
@@ -192,28 +200,41 @@ function RelationshipLane({ direction, relations, label, onFollow }: {
           <span class="mg-flow-arrow-wide">→</span>
         `}</span>
       </h4>
-      <ul>${relations.slice(start, start + RELATIONS_PER_PAGE).map(({ edge, target }) => html`
-        <li key=${edge.id}>
-          <button type="button" class="mg-link-btn mg-relation" onClick=${() => onFollow(target)}>
-            <span class="mg-relation-kind">${label(edge)}</span>
-            <span>${target.fullClaim}</span>
-          </button>
-          ${edge.reason && html`<p class="mg-relation-reason">${edge.reason}</p>`}
-        </li>
-      `)}</ul>
+      <ul>${relations.slice(start, start + RELATIONS_PER_PAGE).map(({ edge, target }) => {
+        const revision = edge.replacementRevision
+        const date = revision && replacement?.dateFor(revision)
+        return html`
+          <li key=${edge.id}>
+            <button type="button" class="mg-link-btn mg-relation" onClick=${() => onFollow(target)}>
+              <span class="mg-relation-kind">${label(edge)}</span>
+              <span>${target.fullClaim}</span>
+            </button>
+            ${edge.reason && html`<p class="mg-relation-reason">${edge.reason}</p>`}
+            ${revision && replacement && html`
+              <button type="button" class="mg-replacement-record" onClick=${() => replacement.onOpen(revision)}>
+                <span>대체 기록</span>
+                ${date ? html`<time dateTime=${date.toISOString()}>${REPLACEMENT_DATE.format(date)}</time>`
+                  : html`<span class="mono">r${NUMBER.format(revision.seq)}</span>`}
+                <span aria-hidden="true">↗</span>
+              </button>
+            `}
+          </li>
+        `
+      })}</ul>
       <${GraphPageControls} label=${`${title} 페이지`} count=${relations.length}
         page=${page} pageSize=${RELATIONS_PER_PAGE} onPage=${setPage} />
     </section>
   `
 }
 
-export function MemoryRelationshipFlow({ current, edges, nodeById, label, onFollow, readingOrder = false, children }: {
+export function MemoryRelationshipFlow({ current, edges, nodeById, label, onFollow, readingOrder = false, replacement, children }: {
   readonly current: GraphNodeBox
   readonly edges: readonly GraphEdgePath[]
   readonly nodeById: ReadonlyMap<string, GraphNodeBox>
   readonly label: (edge: GraphEdgePath) => string
   readonly onFollow: (target: GraphNodeBox) => void
   readonly readingOrder?: boolean
+  readonly replacement?: ReplacementRecords
   readonly children: ComponentChildren
 }) {
   const lanes = useMemo(() => {
@@ -238,10 +259,10 @@ export function MemoryRelationshipFlow({ current, edges, nodeById, label, onFoll
       <div class="mg-flow-main">
         ${readingOrder && currentMemory}
         ${lanes.incoming.length > 0 && html`<${RelationshipLane} key="incoming" direction="incoming" relations=${lanes.incoming}
-          label=${label} onFollow=${onFollow} />`}
+          label=${label} onFollow=${onFollow} replacement=${replacement} />`}
         ${!readingOrder && currentMemory}
         ${lanes.outgoing.length > 0 && html`<${RelationshipLane} key="outgoing" direction="outgoing" relations=${lanes.outgoing}
-          label=${label} onFollow=${onFollow} />`}
+          label=${label} onFollow=${onFollow} replacement=${replacement} />`}
       </div>
       ${lanes.conflict.length > 0 && html`<${RelationshipLane} key="conflict" direction="conflict" relations=${lanes.conflict}
         label=${label} onFollow=${onFollow} />`}

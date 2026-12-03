@@ -2,7 +2,7 @@ import { html } from 'htm/preact'
 import type { ComponentChildren } from 'preact'
 import { useState } from 'preact/hooks'
 import { KeeperBadge } from '../../components/keeper-badge'
-import type { MemoryGraphLayout } from './memory-graph-model'
+import type { WorldMemoryTopology } from './memory-graph-model'
 import type { indexWorldMemoryBundles } from './world-memory-bundles'
 import type { indexWorldMemoryParticipation } from './world-memory-participation'
 
@@ -63,17 +63,19 @@ export function reconcileWorldMemoryScope(
   }
 }
 
+export function hasWorldMemoryFilter(scope: WorldMemoryScope): boolean {
+  return scope.categories.size > 0 || scope.bundles.size > 0 || scope.keepers.size > 0 || scope.pinnedOnly
+}
+
 export function projectWorldMemoryScope(
-  layout: MemoryGraphLayout,
+  layout: Pick<WorldMemoryTopology, 'nodes'>,
   scope: WorldMemoryScope,
   bundles: BundleIndex,
   participation: ParticipationIndex,
 ) {
   const keeperIds = [...scope.keepers]
   const commonOnly = scope.commonOnly && keeperIds.length > 1
-  const hasFilter = scope.categories.size > 0 || scope.bundles.size > 0
-    || keeperIds.length > 0 || scope.pinnedOnly
-  if (!hasFilter) return null
+  if (!hasWorldMemoryFilter(scope)) return null
 
   const matched = new Set<string>()
   const visibleBundles = new Set<string>()

@@ -624,7 +624,7 @@ let add_routes ~sw ~clock router =
            let source = Server_timing.measure timing Server_timing.Cache_lookup (fun () ->
              dashboard_execution_task_source ~sw ~clock view context) in
            (match source with
-            | Prepare_shared_planning prepare ->
+            | Prepare_shared_view prepare ->
               let prepared = Server_timing.measure timing Server_timing.Cache_compute prepare in
               Server_cached_read_http.respond_prepared ~request:req reqd prepared
                 ~extra_headers:(Server_timing.extra_header timing)

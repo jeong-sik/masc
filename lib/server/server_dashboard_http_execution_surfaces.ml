@@ -226,6 +226,7 @@ type execution_owner = {
   publication_mu : Stdlib.Mutex.t;
   generation : int ref;
   default_light_http : execution_http_state ref;
+  tasks_http : Server_cached_read_http.prepared_view;
   planning_http : Server_cached_read_http.prepared_view;
   next_ticket : int ref;
   last_publication : last_publication ref;
@@ -255,6 +256,7 @@ let create_execution_owner binding =
     cache_identity = execution_publication_epoch ^ ":" ^ identity;
     publication_mu = Stdlib.Mutex.create (); generation = ref (next_execution_generation ());
     default_light_http = ref Empty; next_ticket = ref 0;
+    tasks_http = Server_cached_read_http.create_view (Server_execution_task_view.project Tasks);
     planning_http = Server_cached_read_http.create_view (Server_execution_task_view.project Planning);
     last_publication = ref No_publication; completion_listeners = Atomic.make [];
     next_deadline_unix = ref None; retained_read = ref None;
@@ -1907,11 +1909,16 @@ let start_execution_trust_refresh_loop ~state ~sw ~clock =
 
 type execution_task_source =
   | Project_per_request of Yojson.Safe.t
-  | Prepare_shared_planning of (unit -> Server_cached_read_http.prepared_http)
+  | Prepare_shared_view of (unit -> Server_cached_read_http.prepared_http)
 
 type selected_task_json =
   | One_read of Yojson.Safe.t
-  | Parameterized_planning of { json : Yojson.Safe.t; key : string; revision : int * int }
+  | Retained_view of {
+      json : Yojson.Safe.t;
+      key : string;
+      revision : int * int;
+      view : Server_cached_read_http.prepared_view;
+    }
 
 type _ execution_delivery =
   | Full_payload : execution_http_response execution_delivery
@@ -2091,13 +2098,18 @@ let cached_dashboard_execution_http_response (type result)
            ~payload_preparation:Dashboard_cache.Http_encodings cache_key ~ttl ~clock
            ~timeout_sec compute_with_generation in
        if Dashboard_cache.is_timeout_envelope json then One_read (decorate_timeout json)
-       else (match view with
-         | Planning when not force ->
+       else
+         let shared = match view with
+           | Tasks -> Some owner.tasks_http
+           | Planning -> Some owner.planning_http
+           | Assigned _ -> None in
+         (match shared with
+         | Some view when not force ->
            (match Json_util.assoc_member_opt "tasks" json, Json_util.assoc_member_opt "error" json with
             | Some (`List _), (None | Some `Null) ->
-              Parameterized_planning { json; key = cache_key; revision = generation, publication_ticket }
+              Retained_view { json; key = cache_key; revision = generation, publication_ticket; view }
             | _ -> One_read json)
-         | Tasks | Assigned _ | Planning -> One_read json)
+         | Some _ | None -> One_read json)
      | Full_payload ->
        let payload = Dashboard_cache.get_or_compute_payload_with_timeout
            ~preparation:Dashboard_cache.Http_encodings cache_key ~ttl ~clock ~timeout_sec
@@ -2109,19 +2121,18 @@ let cached_dashboard_execution_http_response (type result)
 
 let dashboard_execution_task_source ~sw ~clock view context =
   let selected = cached_dashboard_execution_http_response ~delivery:(Task_projection view) ~sw ~clock context in
-  let json = match selected with One_read json | Parameterized_planning { json; _ } -> json in
+  let json = match selected with One_read json | Retained_view { json; _ } -> json in
   let scoped = with_execution_observer_instance ~owner:context.owner json in
-  match view with
-  | Server_execution_task_view.Tasks | Assigned _ -> Project_per_request scoped
-  | Planning ->
-    let observed = Dashboard_projection_cache.with_current_keeper_observations ~config:context.config scoped in
-    (match selected with
-     | Parameterized_planning { json; key; revision }
-       when observed == json
-            && current_execution_http_revision ~owner:context.owner () = revision
-            && Option.exists (fun cached -> cached == json) (Dashboard_cache.peek key) ->
-       Prepare_shared_planning (fun () -> Server_cached_read_http.prepare_view context.owner.planning_http json)
-     | Parameterized_planning _ | One_read _ -> Project_per_request observed)
+  let observed = match view with
+    | Server_execution_task_view.Tasks | Assigned _ -> scoped
+    | Planning -> Dashboard_projection_cache.with_current_keeper_observations ~config:context.config scoped in
+  match selected with
+  | Retained_view { json; key; revision; view }
+    when observed == json
+         && current_execution_http_revision ~owner:context.owner () = revision
+         && Option.exists (fun cached -> cached == json) (Dashboard_cache.peek key) ->
+    Prepare_shared_view (fun () -> Server_cached_read_http.prepare_view view json)
+  | Retained_view _ | One_read _ -> Project_per_request observed
 ;;
 
 let dashboard_execution_http_response ~sw ~clock context =

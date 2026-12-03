@@ -71,12 +71,15 @@ jobs:
       # as a uid with no account (RFC keeper-lsp-runs-inside-the-sandbox A4).
       - name: Find the language servers on the guest PATH
         if: matrix.image == 'ocaml'
+        shell: bash
         run: |
           payload_path=$(python3 -I -c 'import sys, tomllib
           with open(sys.argv[1], "rb") as f:
               print(":".join(tomllib.load(f)["images"][sys.argv[2]]["path"]))' \
             config/sandbox-images.toml ocaml)
           echo "payload PATH: $payload_path"
+          proof="$RUNNER_TEMP/sandbox-image/proof"
+          mkdir -p "$proof"
           docker run --rm --read-only --network none --cap-drop ALL \
             --security-opt no-new-privileges --user 60123:60123 \
             --tmpfs /tmp:rw,mode=1777 --entrypoint /usr/bin/env "$image_tag" \
@@ -91,7 +94,20 @@ jobs:
               for c in ocamllsp marksman typescript-language-server clangd node; do
                 "$c" --version </dev/null || { echo "did not start: $c"; status=1; }
               done
-              exit "$status"'
+              exit "$status"' 2>&1 | tee "$proof/language-servers.log"
+          python3 -I - "$proof" "$payload_path" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          proof = Path(sys.argv[1])
+          receipt = {
+              "scope": "OCaml image language-server discovery and startup",
+              "guest_path": sys.argv[2],
+              "output": (proof / "language-servers.log").read_text(),
+          }
+          (proof / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n")
+          PY
       - name: Export the verified image
         env:
           IMAGE_ARCH: ${{ matrix.platform.arch }}

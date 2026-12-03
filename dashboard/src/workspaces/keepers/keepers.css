@@ -3009,6 +3009,22 @@ details[open] > .kp-sub-summary::before {
   cursor: pointer;
 }
 
+.kp-reply-evidence-reference p,
+.kp-reply-evidence-reference dl {
+  margin: var(--sp-2) 0 0;
+}
+
+.kp-reply-evidence-reference dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--sp-1) var(--sp-3);
+}
+
+.kp-reply-evidence-reference dd {
+  margin: 0;
+  color: var(--fg-1);
+}
+
 .kp-reply-evidence-memory.kpt-automatic-formation {
   display: grid;
   margin: 0;

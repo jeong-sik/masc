@@ -665,11 +665,18 @@ let open_custom_inline_modal ~(kind : Nav.inline_action_kind) (m : Model.t)
       error = None;
     }
   in
+  (* A form opened from the account overlay returns to it, as
+     [Update_nav.open_inline_modal] does. *)
+  let return_overlay =
+    if Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Account) then
+      Some Nav.Account
+    else None
+  in
   let nav =
     {
       m.nav with
       overlay = Some (Nav.Inline_action kind);
-      return_overlay = None;
+      return_overlay;
       filter_focused = false;
       sidebar_focused = false;
       modal_edit_cursor = String.length (Model.modal_active_field_value modal);

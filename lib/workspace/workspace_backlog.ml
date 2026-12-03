@@ -325,13 +325,33 @@ let publish_under_backlog_lease config ~action publish =
 (* Who hears that the task backlog or its Goal links committed, with the
    workspace that holds them. Installed by the dataset feed; a commit with
    no listener installed announces nothing. *)
-let committed_observer : (base_path:string -> unit) Atomic.t =
-  Atomic.make (fun ~base_path:_ -> ())
+type committed_observer =
+  | Workspace of (base_path:string -> unit)
+  | Task_directory of (base_path:string -> committed_tasks_dir:string option -> unit)
 
-let install_committed_observer observer = Atomic.set committed_observer observer
+let committed_observer = Atomic.make (Workspace (fun ~base_path:_ -> ()))
 
-let announce_committed (config : Workspace_utils_backend_setup.config) =
-  (Atomic.get committed_observer) ~base_path:config.base_path
+let install_committed_observer observer = Atomic.set committed_observer (Workspace observer)
+let install_scoped_committed_observer observer = Atomic.set committed_observer (Task_directory observer)
+
+let committed_tasks_directory config written =
+  try
+    let dir = Unix.realpath (tasks_dir config) in
+    let primary = Filename.concat dir (Filename.basename (backlog_path config)) in
+    let stats = Unix.lstat primary in
+    if stats.st_kind = Unix.S_REG && stats.st_nlink = 1
+       && File_version_cache.same_version written (File_version_cache.version_of_stats stats)
+    then Some dir else None
+  with Unix.Unix_error _ -> None
+
+let notify_committed config file_version =
+  match Atomic.get committed_observer with
+  | Workspace observe -> observe ~base_path:config.base_path
+  | Task_directory observe ->
+    let committed_tasks_dir = Option.bind file_version (committed_tasks_directory config) in
+    observe ~base_path:config.base_path ~committed_tasks_dir
+
+let announce_committed config = notify_committed config None
 
 let encode_backlog backlog =
   let json = backlog_to_yojson backlog in
@@ -444,7 +464,7 @@ let write_backlog_result ?after_commit config backlog =
        Atomic.set value.awaiting_read (Some version);
        File_version_cache.keep_replacement backlog_cache primary_path version value
      | None, _ | Some _, None -> invalidate_backlog_cache config);
-    announce_committed config;
+    notify_committed config file_version;
     let mutation_observer_error =
       try
         (Atomic.get Workspace_hooks.on_task_mutation_fn) ();

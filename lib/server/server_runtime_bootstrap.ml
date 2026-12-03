@@ -508,7 +508,8 @@ let create_server_state ~sw ~base_path ?input_base_path ~clock ~mono_clock ~net
   Server_keeper_cost_broadcast.install ~sw ~clock ~config;
   Server_runtime_metrics.install ~sw ~clock ~config;
   Server_turn_preview_broadcast.install ~sw ~clock;
-  Workspace_dataset_event.install_store_observers ();
+  Workspace_dataset_event.install_store_observers
+    ~before_backlog_announce:Server_dashboard_http.invalidate_task_linked_goals ();
   Server_lane_inventory.install ();
   Server_memory_health_broadcast.install ~sw ~mono_clock ~config;
   Server_dashboard_http_keeper_memory_health.install ~sw ();

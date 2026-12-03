@@ -834,22 +834,55 @@ let goal_tree_scope_current state (scope : Mcp_server.workspace_scope) =
    tree after generation 2's had been served. *)
 let goals_tree_filled = High_water_marks.create ()
 
-let goal_cache_scope ~(config : Workspace.config) =
-  let root = Workspace.masc_dir config in
-  let root = try "resolved:" ^ Unix.realpath root
-    with Unix.Unix_error _ -> "unresolved:" ^ root in
-  Printf.sprintf "%S:%S" config.base_path root
+let goal_cache_namespace = "goal_projection:"
+let indirect_goal_cache_prefix = goal_cache_namespace ^ "indirect:"
 
-let goals_tree_key ~scope generation = Printf.sprintf "goals_tree:%s:%d" scope generation
+(* Cache keys can reach HTTP timeout diagnostics. An aliased task directory
+   can be outside the workspace whose path the reader already knows. *)
+let goal_cache_prefix tasks_dir = goal_cache_namespace ^ Auth.sha256_hash tasks_dir ^ ":"
+
+let invalidate_task_linked_goals ~base_path:_ ~committed_tasks_dir =
+  match committed_tasks_dir with
+  | None -> Dashboard_cache.invalidate_prefix goal_cache_namespace
+  | Some dir ->
+    Dashboard_cache.invalidate_prefix (goal_cache_prefix ("resolved:" ^ dir));
+    Dashboard_cache.invalidate_prefix indirect_goal_cache_prefix
+
+let goal_source_path path =
+  try "resolved:" ^ Unix.realpath path
+  with Unix.Unix_error _ -> "unresolved:" ^ path
+
+let indirect_backlog_file path =
+  match Unix.lstat path with
+  | stats -> stats.st_kind <> Unix.S_REG
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+  | exception Unix.Unix_error _ -> true
+
+let goal_cache_scope ~(config : Workspace.config) =
+  (* A backlog can also be read through a symlink at the primary or recovery
+     filename. Its writer can live outside this reader's task directory. *)
+  let primary = Workspace_backlog.backlog_path config in
+  let recovery = Workspace_backlog.backlog_recovery_path config in
+  let tasks =
+    if indirect_backlog_file primary || indirect_backlog_file recovery then
+      let paths = Printf.sprintf "%S:%S" (goal_source_path primary) (goal_source_path recovery) in
+      indirect_goal_cache_prefix ^ Auth.sha256_hash paths ^ ":"
+    else goal_cache_prefix (goal_source_path (Workspace.tasks_dir config)) in
+  Printf.sprintf "%s%S:%S" tasks config.base_path (goal_source_path (Workspace.masc_dir config))
+
+let goal_detail_cache_key ~config ~goal_id =
+  Printf.sprintf "%s:detail:%S:%d" (goal_cache_scope ~config) goal_id
+    (Goal_projection_generation.current ())
 
 let cached_goals_view_payload ~(config : Workspace.config) view =
-  let scope = goals_view_scope (goal_cache_scope ~config) view in
+  let scope = goal_cache_scope ~config ^ ":" ^ goals_view_scope "tree" view in
   let generation = Goal_projection_generation.current () in
-  let key = goals_tree_key ~scope generation in
+  let key_for generation = Printf.sprintf "%s:%d" scope generation in
+  let key = key_for generation in
   (match High_water_marks.find goals_tree_filled scope with
    | Some filled when filled <> generation ->
      Dashboard_cache.seed_stale_from_if_missing key
-       ~from:(goals_tree_key ~scope filled)
+       ~from:(key_for filled)
        ~stale_for:Server_dashboard_http_core_cache.standard_cache_ttl_s
    | Some _ | None -> ());
   Dashboard_cache.get_or_compute_payload

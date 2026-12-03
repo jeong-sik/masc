@@ -355,9 +355,19 @@ let announce_dashboard_observation ~scope topic =
 let announce_lane_addon ~instance_id ~visibility =
   announce_with_fields [ "visibility", visibility ] (Lane_addons { instance_id })
 
-let install_store_observers () =
+let install_store_observers ?before_backlog_announce () =
   Repo_store.install_written_observer (fun ~base_path:_ -> announce Repositories);
-  Workspace_backlog.install_committed_observer (fun ~base_path:_ -> announce Backlog);
+  (match before_backlog_announce with
+   | None -> Workspace_backlog.install_committed_observer (fun ~base_path:_ -> announce Backlog)
+   | Some invalidate ->
+     Workspace_backlog.install_scoped_committed_observer (fun ~base_path ~committed_tasks_dir ->
+       (match invalidate ~base_path ~committed_tasks_dir with
+        | () -> ()
+        | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+        | exception exn ->
+          Log.TaskState.warn "backlog change observer failed before announcement for %s: %s"
+            base_path (Printexc.to_string exn));
+       announce Backlog));
   Keeper_oauth_pending.install_change_observer (fun ~base_path:_ ~keeper ->
     announce (Keeper_oauth_attempts { keeper }));
   Workspace_agent_record.install_rows_changed_observer (fun _ -> announce Clients)

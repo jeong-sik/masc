@@ -1000,10 +1000,7 @@ let add_routes ~sw ~clock router =
            respond_public_read_json_value ~status:`Bad_request req reqd
              (Keeper_api_types.error_json ~ok:false "goal_id query param is required")
          else
-           let cache_key =
-             Printf.sprintf "goal_detail:%s:%s:%d" (goal_cache_scope ~config) goal_id
-               (Goal_projection_generation.current ())
-           in
+           let cache_key = goal_detail_cache_key ~config ~goal_id in
            respond_cached_read ~request:req ~reqd ~cache_key ~ttl:standard_cache_ttl_s
              (Pool_work.cpu ~name:__FUNCTION__ (fun () -> dashboard_goal_detail_http_json ~config ~goal_id))
        )

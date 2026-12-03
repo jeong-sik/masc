@@ -172,6 +172,13 @@ val goal_tree_scope_current : Mcp_server.server_state -> Mcp_server.workspace_sc
 val goal_cache_scope : config:Workspace.config -> string
 (** Cache scope including the current canonical Goal store root. *)
 
+val goal_detail_cache_key : config:Workspace.config -> goal_id:string -> string
+
+val invalidate_task_linked_goals : base_path:string -> committed_tasks_dir:string option -> unit
+(** Drop the Goal trees and details read from the committed task directory
+    or an indirect backlog file. Without a verified directory, drop all
+    Goal projections. *)
+
 val cached_pulse_goals_payload : config:Workspace.config -> Dashboard_cache.cached_payload
 val cached_work_goals_payload : config:Workspace.config -> Dashboard_cache.cached_payload
 val cached_goals_tree_payload :

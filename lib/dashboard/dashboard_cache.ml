@@ -1119,13 +1119,13 @@ let get_or_compute_entry key ~ttl produce =
     clear_timeout_circuit key;
     entry
 
-let peek_entry key =
-  let ts = now () in
-  let map = Atomic.get table in
+let peek_entry_in map ~ts key =
   match SMap.find_opt key map with
   | Some (Ready entry) when entry.stale_until > ts -> Some entry
   | Some (Computing { stale = Some stale_entry; _ }) -> Some stale_entry
   | Some (Computing { stale = None;_}) | None | Some (Ready _) -> None
+
+let peek_entry key = peek_entry_in (Atomic.get table) ~ts:(now ()) key
 
 let peek_payload key =
   Option.bind (peek_entry key) (fun entry -> peek_cached_payload entry.payload)
@@ -1337,23 +1337,19 @@ let seed_stale_if_missing key ~stale_for value =
   end
 
 let seed_stale_from_if_missing key ~from ~stale_for =
-  match peek_entry from with
-  | None -> ()
-  | Some source ->
-    (* The source's prepared bytes and entity tag travel with it: the seed
-       is the same page, so it is neither serialized nor hashed again. *)
-    let ts = now () in
-    let inserted =
-      atomic_update table (fun map ->
-          match SMap.find_opt key map with
-          | Some _ -> (false, map)
-          | None ->
-              let map = maybe_evict ~incoming_key:key map in
-              (true, SMap.add key
-                (Ready { source with expires_at = ts; stale_until = ts +. stale_for })
-                map))
-    in
-    if inserted then clear_timeout_circuit key
+  (* Copy from the same table snapshot in which the seed is inserted. A
+     concurrent store invalidation removes the source, including on retry. *)
+  let ts = now () in
+  let inserted =
+    atomic_update table (fun map ->
+      match SMap.find_opt key map, peek_entry_in map ~ts from with
+      | None, Some source ->
+        let map = maybe_evict ~incoming_key:key map in
+        true, SMap.add key
+          (Ready { source with expires_at = ts; stale_until = ts +. stale_for }) map
+      | Some _, _ | None, None -> false, map)
+  in
+  if inserted then clear_timeout_circuit key
 
 let invalidate key =
   atomic_update table (fun map -> ((), SMap.remove key map));

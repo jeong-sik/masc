@@ -1,6 +1,6 @@
 import stringWidth from 'string-width'
 import { barAt, beatText, meterSegments } from './meter-bars.mjs'
-import { bold, cyan, dim, green, inverse, magenta, yellow, cellSegments, fitLine } from './terminal-style.mjs'
+import { bold, accent, muted as mutedInk, green, playheadInk, selection, magenta, attention, cellSegments, fitLine } from './terminal-style.mjs'
 
 export const pitchName = n => ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'][n % 12] + (Math.floor(n / 12) - 1)
 const drumNames = new Map([[35,'Kick'],[36,'Kick'],[37,'Stick'],[38,'Snare'],[39,'Clap'],[40,'Snare'],
@@ -43,10 +43,10 @@ export function trackList(all, track, active, muted, solo, height, inspector) {
   const start = Math.min(Math.max(0, all.length - capacity), Math.max(0, selected - Math.floor(capacity / 2)))
   const rows = all.slice(start, start + capacity).map((t, i) => {
     const here = i + start === selected
-    return [[here ? '› ' : '  ', here ? [bold, cyan] : []],
-      [String(start + i + 1).padStart(2) + ' ', [dim]],
-      [muted(t) ? 'M' : ' ', muted(t) ? [yellow] : []], [solo(t) ? 'S ' : '  ', solo(t) ? [green] : []],
-      [t.name, here ? active ? [bold, inverse] : [bold, cyan] : []]]
+    return [[here ? '› ' : '  ', here ? [bold, accent] : []],
+      [String(start + i + 1).padStart(2) + ' ', [mutedInk]],
+      [muted(t) ? 'M' : ' ', muted(t) ? [attention] : []], [solo(t) ? 'S ' : '  ', solo(t) ? [green] : []],
+      [t.name, here ? active ? [bold, selection] : [bold, accent] : []]]
   })
   if (capacity !== height) rows.push('', ...inspector)
   return rows
@@ -69,13 +69,13 @@ export function pianoRows({ track, width, height, pitch, tick, step, time, playh
       nextLabel = x + label.length + 1
     }
   }
-  const result = [[['Bar'.padEnd(gutter), [dim]], [ruler.join(''), [bold, cyan]]]]
+  const result = [[['Bar'.padEnd(gutter), [mutedInk]], [ruler.join(''), [bold, accent]]]]
   const col = at => Math.floor((at - first) / step)
   const play = playhead !== null ? col(playhead) : -1, cursor = col(tick)
   const marks = beat.map((onBeat, i) => {
     const at = first + i * step, inside = loop && at >= loopStart && at < loopEnd
     return [i === play ? '▼' : i === cursor ? '◆' : inside && (i === col(loopStart) || i === col(loopEnd - 1)) ? '┃'
-      : inside ? '━' : measure[i] ? '╋' : onBeat ? '┬' : '─', i === play ? [bold, green] : i === cursor ? [bold, magenta] : inside ? [yellow] : [dim]]
+      : inside ? '━' : measure[i] ? '╋' : onBeat ? '┬' : '─', i === play ? [bold, playheadInk] : i === cursor ? [bold, selection] : inside ? [attention] : [mutedInk]]
   })
   result.push([[' '.repeat(gutter), []], ...cellSegments(marks)])
   const lanes = Math.max(1, Math.min(128, height - result.length))
@@ -83,16 +83,16 @@ export function pianoRows({ track, width, height, pitch, tick, step, time, playh
   const visible = (track?.notes ?? []).filter(n => n.tick < first + span && n.tick + n.duration > first)
   for (let row = 0; row < lanes; row++) {
     const key = top - row
-    const cells = beat.map((onBeat, x) => [measure[x] ? '│' : onBeat ? '┆' : key % 12 === 0 ? '·' : ' ', [dim]])
+    const cells = beat.map((onBeat, x) => [measure[x] ? '│' : onBeat ? '┆' : key % 12 === 0 ? '·' : ' ', [mutedInk]])
     for (const n of visible) if (n.pitch === key) {
       const from = Math.max(0, col(n.tick)), end = Math.min(count, Math.ceil((n.tick + n.duration - first) / step))
       const selected = n.pitch === pitch && n.tick <= tick && tick < n.tick + n.duration
-      for (let x = from; x < end; x++) cells[x] = [x === col(n.tick) ? '■' : '━', selected ? [bold, magenta] : [cyan]]
+      for (let x = from; x < end; x++) cells[x] = [x === col(n.tick) ? '■' : '━', selected ? [bold, selection] : [accent]]
     }
-    if (play >= 0 && play < count) cells[play] = [cells[play][0] === '■' ? '■' : '│', [green]]
-    if (key === pitch && cursor >= 0 && cursor < count) cells[cursor] = ['◆', [bold, magenta]]
+    if (play >= 0 && play < count) cells[play] = [cells[play][0] === '■' ? '■' : '│', [playheadInk]]
+    if (key === pitch && cursor >= 0 && cursor < count) cells[cursor] = ['◆', [bold, selection]]
     const label = track?.channel === 9 ? drumNames.get(key) ?? String(key) : pitchName(key)
-    result.push([[label.padStart(gutter - 2) + '  ', key === pitch ? [bold, magenta] : key % 12 === 0 ? [bold] : [dim]], ...cellSegments(cells)])
+    result.push([[label.padStart(gutter - 2) + '  ', key === pitch ? [bold, magenta] : key % 12 === 0 ? [bold] : [mutedInk]], ...cellSegments(cells)])
   }
   return result
 }
@@ -103,7 +103,7 @@ export function studioFrame(view, { title, transport, trackHeader, editorHeader,
   function panes(left, right) {
     if (!view.sidebar) return fit(right)
     const rail = fitLine(left, view.sidebar + 1)
-    return rail + ' '.repeat(Math.max(0, view.sidebar - stringWidth(rail))) + '\x1b[2m │ \x1b[0m' + fitLine(right, view.editor + 1)
+    return rail + ' '.repeat(Math.max(0, view.sidebar - stringWidth(rail))) + fitLine([[' │ ', [mutedInk]]], 4) + fitLine(right, view.editor + 1)
   }
   const listOnly = trackFocus && !view.sidebar
   frame.push(listOnly ? fit(trackHeader) : panes(trackHeader, editorHeader))

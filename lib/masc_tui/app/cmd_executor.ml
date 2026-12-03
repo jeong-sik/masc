@@ -439,6 +439,7 @@ type t = {
   in_tmux : bool;
   term_program : string option;
   editor_handoff : editor_handoff;
+  music_theme : unit -> Theme.t * Color.depth;
   pending_editor : pending_editor option Atomic.t;
   pending_runtime_editor : (bool -> unit) option Atomic.t;
   runtime_editor_busy : bool Atomic.t;
@@ -672,7 +673,9 @@ let remove_midi_temp_quietly path =
 
 let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     ?voice_backend ?in_tmux ?term_program
-    ?(editor_handoff = noop_editor_handoff) ?(on_editor_ready = fun () -> ())
+    ?(editor_handoff = noop_editor_handoff)
+    ?(music_theme = fun () -> Theme.of_preset cli.Cli_args.theme, Palette.color_depth_of_level (Palette.stdout_color_level ()))
+    ?(on_editor_ready = fun () -> ())
     ~on_quit ~on_restart () =
   let in_tmux = match in_tmux with Some b -> b | None -> detect_in_tmux () in
   let term_program =
@@ -762,6 +765,7 @@ let create ~sw ~io ~worker ~clock ~cli ~bus ?credential ?bearer_token
     in_tmux;
     term_program;
     editor_handoff;
+    music_theme;
     pending_editor;
     pending_runtime_editor;
     runtime_editor_busy = Atomic.make false;
@@ -4734,13 +4738,14 @@ let run_editor_roundtrip t ~suffix ?reference initial =
           Error (Masc_cli_editor.Form_unreadable (Printexc.to_string ex)))
 
 let run_terminal_program t ~executable args =
+  let theme = t.music_theme () in
   Atomic.set t.editor_active true;
   Fun.protect
     ~finally:(fun () -> Atomic.set t.editor_active false)
     (fun () ->
       t.editor_handoff.pause_terminal ();
       match
-        Eio_unix.run_in_systhread (fun () -> Music_launch.run ~executable args)
+        Eio_unix.run_in_systhread (fun () -> Music_launch.run ~theme ~executable args)
       with
       | res ->
           t.editor_handoff.resume_terminal ();

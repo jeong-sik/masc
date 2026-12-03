@@ -4,7 +4,7 @@ const clock = (seconds) => {
     + '.' + String(ms % 1000).padStart(3, '0')
 }
 
-export function audioEditor(host, actions) {
+export function audioEditor(host, palette, actions) {
   host.innerHTML = `
     <div class="ms-audio-heading"><div><h3>Sample Editor</h3><span data-a="format"></span></div>
       <div class="ms-group"><button data-a="undo" aria-label="오디오 실행 취소" title="실행 취소">↶</button><button data-a="redo" aria-label="오디오 다시 실행" title="다시 실행">↷</button></div></div>
@@ -66,7 +66,8 @@ export function audioEditor(host, actions) {
     const step = magnitude * ([1, 2, 5].find(v => v >= unitsPerLabel / magnitude) ?? 10)
     const gridFrames = step * (showFrames ? 1 : audio.sampleRate)
     const labels = []
-    ctx.fillStyle = '#314049'
+    const colors = palette()
+    ctx.fillStyle = colors.grid
     for (let mark = Math.ceil(visible.startFrame / gridFrames) * gridFrames; mark <= visible.endFrame; mark += gridFrames) {
       const at = x(mark)
       ctx.fillRect(Math.round(at), 0, 1, h)
@@ -77,9 +78,9 @@ export function audioEditor(host, actions) {
       labels.push(label)
     }
     el.ruler.replaceChildren(...labels)
-    ctx.fillStyle = '#42525a'
+    ctx.fillStyle = colors.beat
     ctx.fillRect(0, center, w, 1)
-    ctx.fillStyle = '#76cbb023'
+    ctx.fillStyle = colors.selection
     ctx.fillRect(x(selection.startFrame), 0, x(selection.endFrame) - x(selection.startFrame), h)
     // The companion reports the extrema of equal source-time bins. Reduce all
     // bins covered by each pixel so narrow transients survive a zoomed-out view.
@@ -95,16 +96,21 @@ export function audioEditor(host, actions) {
         hi = Math.max(hi, peaks[j][1])
       }
       const y = amplitude => center - clamp(amplitude, -1, 1) * center * .91
-      ctx.fillStyle = '#64737b'
+      ctx.fillStyle = colors.muted
       ctx.fillRect(px, y(hi), 1, Math.max(1, y(lo) - y(hi)))
       if (frame >= edit.startFrame && frame < edit.endFrame) {
         const level = gain * fade(frame - edit.startFrame, edit.fadeInFrames)
           * fade(edit.endFrame - 1 - Math.floor(frame), edit.fadeOutFrames)
-        ctx.fillStyle = frame >= selection.startFrame && frame < selection.endFrame ? '#a1e0c7' : '#79acae'
-        ctx.fillRect(px, y(hi * level), 1, Math.max(1, y(lo * level) - y(hi * level)))
+        const top = y(hi * level), bottom = y(lo * level)
+        ctx.fillStyle = colors.accent
+        ctx.fillRect(px, top, 1, Math.max(1, bottom - top))
+        // Separate overlapping envelopes even when the host accent and source have similar luminance.
+        ctx.fillStyle = colors.surface
+        if (Math.abs(top - y(hi)) >= 2) ctx.fillRect(px, Math.max(top, y(hi)) - 1, 1, 1)
+        if (Math.abs(bottom - y(lo)) >= 2) ctx.fillRect(px, Math.min(bottom, y(lo)), 1, 1)
       }
     }
-    ctx.fillStyle = '#b3ebcf'
+    ctx.fillStyle = colors.accent
     for (const f of [selection.startFrame, selection.endFrame]) {
       const at = x(f)
       if (at < 0 || at > w) continue
@@ -333,6 +339,7 @@ export function audioEditor(host, actions) {
     if (zoomRequest) void showRange({ startFrame: 0, endFrame: audio.frames })
   }
   return {
+    repaint: draw,
     open(metadata) {
       stop()
       audio = metadata

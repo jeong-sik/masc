@@ -1427,6 +1427,8 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
            let executor =
              Cmd_executor.create ~sw:work_sw ~io ~worker ~clock ~cli ~bus
                ~in_tmux ~term_program ~editor_handoff
+               ~music_theme:(fun () -> Theme.of_preset !model.theme_preset,
+                 (Presenter.capabilities presenter).color_depth)
                ~on_editor_ready:(fun () -> Wake_bell.ring bell Wake_bell.Ui_bus)
                ~on_quit ~on_restart ()
            in

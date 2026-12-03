@@ -195,7 +195,36 @@ let replay_stderr text =
     | () -> ()
     | exception Sys_error _ -> ())
 
-let spawn_with_stdio ~stdin_fd ~stdout_fd ~executable ~args ~stderr_path =
+(* A previous companion can ignore this environment entry. The active host
+   resolves TOML overrides and projects colors exactly as its presenter does. *)
+let viewer_environment ((theme : Masc_tui_core.Theme.t), depth) =
+  let module Color = Masc_tui_term.Color in
+  let level, color, raster = match (depth : Color.depth) with
+    | Truecolor -> "rgb", Fun.id, Fun.id
+    | Ansi256 -> "ansi256", Color.rgb_to_ansi256, Color.ansi256_to_rgb
+    | Ansi16 ->
+        let observed = Masc_tui_term.Palette.current () in
+        let raster index =
+          Option.bind observed (fun p -> Masc_tui_term.Palette.ansi p index)
+          |> Option.map Masc_tui_term.Palette.to_packed_rgb
+          |> Option.value ~default:(Color.ansi16_to_rgb index) in
+        "ansi16", Color.rgb_to_ansi16, raster in
+  let colors =
+    ["surface", theme.surface_0; "text", theme.text_primary; "muted", theme.text_muted;
+     "accent", theme.accent; "active", theme.status_active; "ok", theme.status_ok;
+     "attention", theme.status_attention; "critical", theme.status_critical;
+     "ai", theme.status_ai; "selection_bg", theme.selection_bg; "selection_fg", theme.selection_fg] in
+  let score = ["paper", theme.surface_0; "ink", theme.text_primary;
+               "staff", theme.text_muted; "accent", theme.accent]
+      |> List.map (fun (key, rgb) -> key, `Int (raster (color rgb))) in
+  let palette = `Assoc (("depth", `String level) :: ("score", `Assoc score) ::
+      List.map (fun (key, rgb) -> key, `Int (color rgb)) colors) in
+  let prefix = "MASC_TUI_MUSIC_PALETTE=" in
+  let inherited = Unix.environment () |> Array.to_list
+      |> List.filter (fun entry -> not (String.starts_with ~prefix entry)) in
+  Array.of_list ((prefix ^ Yojson.Safe.to_string palette) :: inherited)
+
+let spawn_with_stdio ~theme ~stdin_fd ~stdout_fd ~executable ~args ~stderr_path =
   let flags = [ Unix.O_WRONLY; Unix.O_TRUNC; Unix.O_CLOEXEC ] in
   match Unix.openfile stderr_path flags 0o600 with
   | exception Unix.Unix_error (error, fn, _) ->
@@ -205,9 +234,11 @@ let spawn_with_stdio ~stdin_fd ~stdout_fd ~executable ~args ~stderr_path =
         ~finally:(fun () -> close_quietly stderr_fd)
         (fun () ->
           match
-            Unix.create_process executable
-              (Array.of_list (executable :: args))
-              stdin_fd stdout_fd stderr_fd
+            let argv = Array.of_list (executable :: args) in
+            match theme with
+            | None -> Unix.create_process executable argv stdin_fd stdout_fd stderr_fd
+            | Some theme -> Unix.create_process_env executable argv (viewer_environment theme)
+                              stdin_fd stdout_fd stderr_fd
           with
           | exception Unix.Unix_error (error, fn, _) ->
               Error (unix_error_message error fn)
@@ -220,7 +251,7 @@ let rec wait child =
   | exception Unix.Unix_error (error, fn, _) ->
       Error (unix_error_message error fn)
 
-let run_with_stdio ~stdin_fd ~stdout_fd ~executable args =
+let run_with_stdio ?theme ~stdin_fd ~stdout_fd ~executable args =
   match Filename.temp_file "masc-alphatex-" ".err" with
   | exception Sys_error detail -> Error detail
   | stderr_path ->
@@ -229,7 +260,7 @@ let run_with_stdio ~stdin_fd ~stdout_fd ~executable args =
         (fun () ->
           let outcome =
             Result.bind
-              (spawn_with_stdio ~stdin_fd ~stdout_fd ~executable ~args
+              (spawn_with_stdio ~theme ~stdin_fd ~stdout_fd ~executable ~args
                  ~stderr_path)
               wait
           in
@@ -249,8 +280,8 @@ let run_with_stdio ~stdin_fd ~stdout_fd ~executable args =
                    (Printf.sprintf "%s ended on signal %d" executable_name signal)
                    text))
 
-let run ~executable args =
-  run_with_stdio ~stdin_fd:Unix.stdin ~stdout_fd:Unix.stdout ~executable args
+let run ?theme ~executable args =
+  run_with_stdio ?theme ~stdin_fd:Unix.stdin ~stdout_fd:Unix.stdout ~executable args
 
 let render_midi_wav ~executable ~midi_path ~wav_path =
   if not (is_regular_file midi_path) then

@@ -49,8 +49,12 @@ val with_launch :
     not a regular file, or a score is asked for without measured cell sizes.
     [k] is not called then. A score's bundle file exists only while [k] runs. *)
 
-val run : executable:string -> string list -> (unit, string) result
+val run :
+  ?theme:(Masc_tui_core.Theme.t * Masc_tui_term.Color.depth) ->
+  executable:string -> string list -> (unit, string) result
 (** Run the viewer on this process's stdin and stdout and wait for it to exit.
+    [theme] supplies the current semantic colors projected to the host terminal
+    depth in the child environment. Omitting it preserves the normal environment.
     Blocks until then, so call it from a system thread. [Error] is a failed
     spawn, a non-zero exit, or a signal.
 

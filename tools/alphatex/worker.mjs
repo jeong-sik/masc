@@ -1,3 +1,4 @@
+import { scoreColors } from './terminal-style.mjs'
 import { parentPort } from 'node:worker_threads'
 import { importMidiSource } from './midi-source.mjs'
 import { renderScore, midiForScore } from './engine.mjs'
@@ -9,7 +10,7 @@ parentPort.on('message', job => {
   try {
     let result
     switch (job.kind) {
-      case 'render': result = renderScore(job.source, job.options); break
+      case 'render': result = renderScore(job.source, { ...job.options, displayColors: scoreColors }); break
       case 'audio': result = exportWave(job.source, job.path, {
         ...job.options, cancelled: () => Atomics.load(new Int32Array(job.cancel), 0) !== 0,
       }); break

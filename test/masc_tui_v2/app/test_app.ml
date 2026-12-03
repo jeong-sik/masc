@@ -5275,6 +5275,21 @@ let with_stderr_in_file f =
   (result, text)
 
 let test_music_launch_run () =
+  let parent = Sys.getenv_opt "MASC_TUI_MUSIC_PALETTE" in
+  let receipt = Filename.temp_file "masc-music-palette" ".json" in
+  Fun.protect ~finally:(fun () -> Sys.remove receipt) (fun () ->
+    let theme = Theme.of_preset Theme.Paper_light in
+    let result = Music_launch.run ~theme:(theme, Masc_tui_term.Color.Truecolor) ~executable:"/bin/sh"
+        ["-c"; {|printf '%s' "$MASC_TUI_MUSIC_PALETTE" > "$1"|}; "probe"; receipt] in
+    Alcotest.(check (result unit string)) "palette reaches the interactive child" (Ok ()) result;
+    let payload = Yojson.Safe.from_file receipt in
+    let open Yojson.Safe.Util in
+    Alcotest.(check int) "resolved surface" theme.surface_0 (member "surface" payload |> to_int);
+    Alcotest.(check int) "selection ink" theme.selection_fg (member "selection_fg" payload |> to_int);
+    Alcotest.(check int) "score page uses resolved paper" theme.surface_0
+      (member "score" payload |> member "paper" |> to_int);
+    Alcotest.(check (option string)) "handoff keeps the parent environment"
+      parent (Sys.getenv_opt "MASC_TUI_MUSIC_PALETTE"));
   let sh script = Music_launch.run ~executable:"/bin/sh" [ "-c"; script ] in
   let result, logged =
     with_stderr_in_file (fun () ->

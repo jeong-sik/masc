@@ -298,6 +298,7 @@ val create :
   ?in_tmux:bool ->
   ?term_program:string option ->
   ?editor_handoff:editor_handoff ->
+  ?music_theme:(unit -> Masc_tui_core.Theme.t * Masc_tui_term.Color.depth) ->
   ?on_editor_ready:(unit -> unit) ->
   on_quit:(Exit_reason.t -> unit) ->
   on_restart:(unit -> unit) ->

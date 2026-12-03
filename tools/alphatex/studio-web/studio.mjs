@@ -1,4 +1,4 @@
-import { pianoRoll, pitchName, arrangementView, trackColor } from './piano-roll.mjs'
+import { pianoRoll, pitchName, arrangementView, trackColor, studioPalette } from './piano-roll.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -424,7 +424,9 @@ export function mountStudio(host, bridge) {
       }
     })()
   }
-  const arrangement = arrangementView(ui.tracks, ui.ruler, {
+  let colors = studioPalette(host)
+  const palette = () => colors
+  const arrangement = arrangementView(ui.tracks, ui.ruler, palette, {
     choose: chooseTrack,
     seek,
     mix: (id, action) => {
@@ -435,7 +437,7 @@ export function mountStudio(host, bridge) {
       refreshSound()
     },
   })
-  const roll = pianoRoll(ui.roll, {
+  const roll = pianoRoll(ui.roll, palette, {
     add: (t, p) => addNote({ tick: t, pitch: p, duration: step(), velocity: 96 }),
     select: (i, audition = true) => {
       if (busy) return
@@ -542,7 +544,7 @@ export function mountStudio(host, bridge) {
       n = t.notes[selected]
     roll.draw({
       ppq: song.ppq,
-      color: trackColor(all().indexOf(t)),
+      trackIndex: all().indexOf(t),
       beats: span(),
       first,
       high,
@@ -561,7 +563,7 @@ export function mountStudio(host, bridge) {
     ui.insert.disabled = busy || !writable()
   }
   function drawScore() {
-    if (view !== 'score' || !score || !song) return
+    if (inspecting || view !== 'score' || !score || !song) return
     const i = song.tracks.findIndex((t) => t.id === selectedTrack)
     const index = song.tracks[i]?.index
     if (score.tracks[index]) {
@@ -874,7 +876,7 @@ export function mountStudio(host, bridge) {
     if (result.kind === 'audio' && !waveEditor) {
       const { audioEditor } = await import('./audio-editor.mjs')
       if (!active() || signal?.aborted) return
-      waveEditor = audioEditor(ui.audio, {
+      waveEditor = audioEditor(ui.audio, palette, {
         error: fail,
         change: audioEdit => { if (!busy) commit({ audioEdit }) },
         undo: () => undo(past, future),
@@ -1134,6 +1136,23 @@ export function mountStudio(host, bridge) {
     }
   })
   resize.observe(ui.score)
+  function repaintTheme() {
+    if (!active()) return
+    colors = studioPalette(host)
+    arrangement.repaint()
+    roll.repaint()
+    waveEditor?.repaint()
+    drawScore()
+  }
+  // Applying unrelated Dashboard preferences can reassign the same theme attributes.
+  const theme = new MutationObserver(changes => {
+    if (changes.some(change => change.oldValue !== change.target.getAttribute(change.attributeName))) repaintTheme()
+  })
+  theme.observe(document.documentElement, {
+    attributeOldValue: true, attributeFilter: ['data-theme', 'data-theme-preset', 'data-accent', 'data-contrast'],
+  })
+  const contrast = window.matchMedia?.('(prefers-contrast: more)')
+  contrast?.addEventListener('change', repaintTheme)
   render()
   void library()
   const project = bridge.project ?? bridge.lastProject
@@ -1151,6 +1170,8 @@ export function mountStudio(host, bridge) {
     libraryRequest?.abort()
     owner++
     resize.disconnect()
+    theme.disconnect()
+    contrast?.removeEventListener('change', repaintTheme)
     arrangement.close()
     window.removeEventListener('beforeunload', beforeUnload)
     endPreview()

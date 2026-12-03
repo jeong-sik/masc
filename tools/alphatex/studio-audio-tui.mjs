@@ -7,7 +7,7 @@ import { checkedAudioEdit } from './studio-audio.mjs'
 import { openPlayback } from './playback.mjs'
 import { TerminalScreen } from './terminal-screen.mjs'
 import { StatusReader } from './status-reader.mjs'
-import { bold, cyan, dim, green, inverse, yellow, cellSegments, fitLine } from './terminal-style.mjs'
+import { bold, accent, muted, playheadInk, selection, attention, cellSegments, fitLine } from './terminal-style.mjs'
 
 const fields = [
   ['startFrame', 'Start'], ['endFrame', 'End'], ['gainDb', 'Gain'],
@@ -69,13 +69,13 @@ function waveform(audio, edit, width, height) {
     const sourceTop = amplitudeRow(max), sourceBottom = amplitudeRow(min)
     const top = amplitudeRow(max * level), bottom = amplitudeRow(min * level)
     for (let row = 0; row < height; row++) {
-      if (inside && row >= top && row <= bottom) rows[row].push(['█', [cyan]])
-      else rows[row].push([row >= sourceTop && row <= sourceBottom ? '░' : row === center ? '─' : ' ', [dim]])
+      if (inside && row >= top && row <= bottom) rows[row].push(['█', [accent]])
+      else rows[row].push([row >= sourceTop && row <= sourceBottom ? '░' : row === center ? '─' : ' ', [muted]])
     }
     const fading = inside && (at < edit.startFrame + edit.fadeInFrames || at >= edit.endFrame - edit.fadeOutFrames)
     const mark = x === start && x === end ? '◆' : x === start ? '╞' : x === end ? '╡'
       : fading ? '┄' : inside ? '━' : ' '
-    markers.push([mark, fading ? [yellow] : [cyan]])
+    markers.push([mark, fading ? [attention] : [accent]])
   }
   return [...rows.map(cellSegments), cellSegments(markers)]
 }
@@ -111,19 +111,19 @@ export async function viewStudioAudio(project, { projectRoot, output, signal, em
     if (reading !== null) { screen.present(reading); return }
     const width = columns(), rows = stdout.rows || 24
     const lines = [
-      [['Music › Studio', [bold, cyan]], [' / Audio  ', [dim]], [project.title, [bold]], [dirty() ? '  ● unsaved' : '', [yellow]]],
+      [['Music › Studio', [bold, accent]], [' / Audio  ', [muted]], [project.title, [bold]], [dirty() ? '  ● unsaved' : '', [attention]]],
       `${audio.channels} ch · ${audio.sampleRate} Hz · ${time(audio.frames, audio.sampleRate)} · ${audio.frames} source frames`,
-      [['Waveform', [bold]], [`    0 s → ${time(audio.frames, audio.sampleRate)}`, [dim]]],
+      [['Waveform', [bold]], [`    0 s → ${time(audio.frames, audio.sampleRate)}`, [muted]]],
       ...waveform(audio, edit, width, Math.max(1, Math.min(11, rows - 10))),
     ]
     const position = playback?.frame
     if (position !== undefined) {
       const x = clamp(Math.floor(position * width / audio.frames), 0, width - 1)
-      lines.push([[' '.repeat(x) + '▲', [green, bold]]])
+      lines.push([[' '.repeat(x) + '▲', [playheadInk, bold]]])
     } else lines.push('')
     const visibleFields = width < 74 ? [fields[field]] : fields
     lines.push(visibleFields.flatMap(([name, label]) => [
-      [label + ' ', name === fields[field][0] ? [inverse] : [dim]],
+      [label + ' ', name === fields[field][0] ? [selection] : [muted]],
       [String(edit[name]) + (name === 'gainDb' ? ' dB' : '') + '   ', name === fields[field][0] ? [bold] : []],
     ]))
     lines.push(`Range  ${time(edit.startFrame, audio.sampleRate)} → ${time(edit.endFrame, audio.sampleRate)}    Length  ${time(edit.endFrame - edit.startFrame, audio.sampleRate)}`)

@@ -3046,7 +3046,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const saves: unknown[] = []
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.endsWith('/dashboard/execution?light=true')) {
+      if (url.endsWith(`/dashboard/execution?light=true&view=tasks&assignee=${keeper}`)) {
         return json({ tasks: [{ id: 't-1', title: 'Inspect local cache', assignee: keeper }] })
       }
       if (url.includes('/infra/sandboxes')) {
@@ -3113,7 +3113,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
   ])('qualifies Keeper matches in the workspace sample (stale=$stale, partial=$partial, match=$matching)', async ({ stale, partial, matching }) => {
     const keeper = 'hermes'
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
-      if (String(input).endsWith('/dashboard/execution?light=true')) return Response.json({
+      if (String(input).endsWith(`/dashboard/execution?light=true&view=tasks&assignee=${keeper}`)) return Response.json({
         tasks: [{ id: 't-sample', title: 'Retained review', assignee: matching ? keeper : 'other' }],
         task_counts: { total: partial ? 25 : 1, shown: 1 },
         projection_diagnostics: {

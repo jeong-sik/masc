@@ -3393,7 +3393,7 @@ export function fetchKeeperItemsApi(
 // ── Work & Sandbox ───────────────────────────────────────────────────────
 
 export function fetchKeeperLinkedTasksApi(keeper: string, signal?: AbortSignal): Promise<Result<KeeperLinkedTasksData, ApiError>> {
-  return apiGet<KeeperLinkedTasksData>('/api/v1/dashboard/execution?light=true', {
+  return apiGet<KeeperLinkedTasksData>(`/api/v1/dashboard/execution?light=true&view=tasks&assignee=${encodeURIComponent(keeper)}`, {
     signal,
     decode: (raw) => {
       if (!isRecord(raw) || !Array.isArray(raw.tasks)) throw new Error('작업 목록 응답에 tasks가 없습니다.')

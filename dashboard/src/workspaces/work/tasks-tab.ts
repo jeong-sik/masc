@@ -151,7 +151,7 @@ function loadTaskSources(reason: FetchReason) {
     resourceCache.fetch(planningKey, (signal) =>
       apiGet('/api/v1/dashboard/planning', { signal, decode: decodePlanningTasks }), options),
     resourceCache.fetch(executionKey, (signal) =>
-      apiGet('/api/v1/dashboard/execution?light=true', { signal, decode: decodeExecutionTasks }), options),
+      apiGet('/api/v1/dashboard/execution?light=true&view=tasks', { signal, decode: decodeExecutionTasks }), options),
   ])
 }
 

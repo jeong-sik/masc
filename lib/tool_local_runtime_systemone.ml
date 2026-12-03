@@ -57,8 +57,8 @@ let url_of_backend backend =
   let config = Runtime.source_config () in
   let endpoint =
     match backend with
-    | Local -> Runtime_ollama_address.local config
-    | Cloud -> Runtime_ollama_address.cloud config
+    | Local -> Tool_local_runtime_ollama.local config
+    | Cloud -> Tool_local_runtime_ollama.cloud config
   in
   Result.map url_of_endpoint endpoint
 

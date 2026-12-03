@@ -57,25 +57,6 @@ module Executor : sig
       recommended count. *)
 end
 
-(** {1 Ollama} *)
-
-module Ollama : sig
-  (** Official Ollama host environment variable ([OLLAMA_HOST]), matching
-      {!Llm_provider.Discovery.ollama_host_env_var}.
-      Ref: https://docs.ollama.com/faq *)
-  val host_env_var : string
-
-  (** Call-time reader of {!host_env_var}. A bare [host:port] becomes
-      [http://host:port], a value without a port gets Ollama's 11434, and a
-      wildcard or localhost host becomes the loopback peer. [Ok None] when the
-      variable is unset or blank: the caller then reads [providers.ollama] in
-      runtime.toml. A value that is set but is not an address is an [Error],
-      never a reason to read the next source. *)
-  val resolve_server_url :
-    ?getenv:(string -> string option) -> unit -> (string option, string) result
-  val default_model : string
-end
-
 (** {1 Voice bridge} *)
 
 module Voice : sig

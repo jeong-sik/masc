@@ -2330,18 +2330,18 @@ let test_repo_runtime_toml_names_the_ollama_addresses () =
   let no_env _ = None in
   let ollama_host value = function "OLLAMA_HOST" -> Some value | _ -> None in
   check (result string string) "local Ollama is [providers.ollama]"
-    (Ok "http://127.0.0.1:11434") (Runtime_ollama_address.local ~getenv:no_env cfg);
+    (Ok "http://127.0.0.1:11434") (Tool_local_runtime_ollama.local ~getenv:no_env cfg);
   check (result string string) "OLLAMA_HOST names the local Ollama first"
     (Ok "http://10.0.0.5:11434")
-    (Runtime_ollama_address.local ~getenv:(ollama_host "10.0.0.5") cfg);
+    (Tool_local_runtime_ollama.local ~getenv:(ollama_host "10.0.0.5") cfg);
   check (result string string) "Ollama Cloud is [providers.ollama_cloud]"
-    (Ok "https://ollama.com/v1") (Runtime_ollama_address.cloud cfg);
+    (Ok "https://ollama.com/v1") (Tool_local_runtime_ollama.cloud cfg);
   check bool "a malformed OLLAMA_HOST is refused, not replaced" true
-    (Result.is_error (Runtime_ollama_address.local ~getenv:(ollama_host ":abc") cfg));
+    (Result.is_error (Tool_local_runtime_ollama.local ~getenv:(ollama_host ":abc") cfg));
   check bool "an undeclared provider names no address" true
-    (Result.is_error (Runtime_ollama_address.declared_endpoint cfg "no_such_provider"));
+    (Result.is_error (Tool_local_runtime_ollama.declared_endpoint cfg "no_such_provider"));
   check bool "no loaded configuration names no address" true
-    (Result.is_error (Runtime_ollama_address.local ~getenv:no_env None))
+    (Result.is_error (Tool_local_runtime_ollama.local ~getenv:no_env None))
 ;;
 
 let test_repo_runtime_toml_vendor_ssot_alignment () =

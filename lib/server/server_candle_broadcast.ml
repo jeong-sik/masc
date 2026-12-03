@@ -9,3 +9,8 @@ let announce events =
 ;;
 
 let install () = Candle_ledger.install_append_observer announce
+
+let start_shop_receipts ~sw ~base_path =
+  Candle_shop_receipts.start ~sw ~base_path
+    ~on_change:(fun () -> Workspace_dataset_event.announce Candle_shop_receipts)
+;;

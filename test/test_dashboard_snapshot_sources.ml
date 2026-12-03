@@ -48,7 +48,7 @@ let test_actual_writes_keep_independent_and_trailing_read_debt () =
                     (match Dashboard_snapshot.tools_for_config config with
                      | Some prepared -> Eio.Stream.add tool_notices prepared.json
                      | None -> fail "Tools completion preceded its component installation")
-                  | Ok (Repositories | Candle_ledger | Backlog | Verification_requests | Harness_verdicts | Goals
+                  | Ok (Repositories | Candle_ledger | Candle_shop_receipts | Backlog | Verification_requests | Harness_verdicts | Goals
                       | Runtime_config | Connectors | Keeper_metrics _ | Skill_activations _
                       | Skill_catalog | Clients | Account_emails | Provider_usage | Provider_standing
                       | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
@@ -136,7 +136,7 @@ let test_host_disk_commit_republishes_shell_before_announcing () =
                       | Skill_catalog | Clients | Account_emails | Provider_usage | Provider_standing
                       | Keeper_costs | Runtime_probe | Runtime_metrics | Lanes
                       | Machine_live _ | Play_room _ | Lane_addons _ | Browser_observation _
-                      | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Candle_ledger
+                      | Keeper_oauth_attempts _ | Memory_health _ | World_memory | Play_seats | Candle_ledger | Candle_shop_receipts
                       | Dashboard_observation _) | Error _ -> ())
                 | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> ()) ();
             Eio.Switch.on_release sw (fun () -> Sse.unsubscribe_external id);

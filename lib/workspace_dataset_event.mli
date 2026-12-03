@@ -39,7 +39,10 @@ type dataset =
   | Repositories
       (** The repository catalog, read by [GET /api/v1/repositories]. *)
   | Candle_ledger
-      (** A committed Candle ledger batch changed economy projections. *)
+      (** A Candle ledger append attempt invalidated economy reads. *)
+  | Candle_shop_receipts
+      (** The validated receipt projection changed its pages or availability.
+          The notification is workspace-wide and carries no buyer or receipt. *)
   | Backlog
       (** The task backlog and the Goal task links, at their commit
           boundary. The TUI's Work, Verification, Goal, Planning, tool
@@ -149,6 +152,7 @@ module Kind : sig
   type t =
     | Repositories
     | Candle_ledger
+    | Candle_shop_receipts
     | Backlog
     | Verification_requests
     | Keeper_metrics

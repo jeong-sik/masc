@@ -81,12 +81,56 @@ let test_ledger_appends_announce_their_keepers () =
           (List.rev !heard)))
 ;;
 
+let test_receipt_projection_has_its_own_event () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = Filename.temp_dir "candle-receipt-events-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.clear_fs (); Fs_compat.remove_tree base_path) (fun () ->
+    Eio.Switch.run @@ fun sw ->
+    let ledger_events = ref 0 and receipts = Eio.Stream.create max_int in
+    let id = "candle-receipt-events" in
+    Sse.subscribe_external ~id ~callback:(fun (sse : Sse.external_event) ->
+      match sse.ext_payload with
+      | `Assoc fields when List.assoc_opt "type" fields = Some (`String Workspace_dataset_event.event_type) ->
+        (match Workspace_dataset_event.of_fields fields with
+         | Ok Candle_ledger -> incr ledger_events
+         | Ok Candle_shop_receipts -> Eio.Stream.add receipts fields
+         | _ -> ())
+      | _ -> ()) ();
+    Eio.Switch.on_release sw (fun () ->
+      Sse.unsubscribe_external id;
+      Candle_ledger.install_append_observer (fun _ -> ()));
+    Server_candle_broadcast.install ();
+    Server_candle_broadcast.start_shop_receipts ~sw ~base_path;
+    let take_receipt_event () =
+      Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () -> Eio.Stream.take receipts)
+    in
+    let cold = take_receipt_event () in
+    check string "cold projection names the receipt dataset" "candle_shop_receipts"
+      (Yojson.Safe.Util.(to_string (List.assoc "dataset" cold)));
+    check int "building the initial receipt index does not wake ledger readers" 0 !ledger_events;
+    let item = Option.get (Keeper_portrait_item.of_id "crown") in
+    let batch =
+      [ event (E.Half_life_set Candle_decay.Off)
+      ; event (E.Purchased { keeper = "private-buyer"; item; amount_milli = 0; equipped = false }) ]
+    in
+    (match Candle_ledger.update ~base_path (fun _ -> Ok (batch, ())) with
+     | Ok () -> ()
+     | Error error -> fail (Candle_ledger.update_error_to_string Fun.id error));
+    let changed = take_receipt_event () in
+    check int "one append and index publication wake ledger readers only once" 1 !ledger_events;
+    check (list string) "a workspace receipt notification contains no private purchase details"
+      [ "dataset"; "ts_unix"; "type" ] (List.sort String.compare (List.map fst changed)))
+;;
+
 let () =
   run "candle_ledger_announce"
     [ ( "touched"
       , [ test_case "names the rows events move" `Quick test_keepers_touched_names_the_moved_rows ] )
     ; ( "append"
       , [ test_case "ledger appends announce their Keepers" `Quick
-            test_ledger_appends_announce_their_keepers ] )
+            test_ledger_appends_announce_their_keepers
+        ; test_case "receipt readiness is distinct from a ledger append" `Quick
+            test_receipt_projection_has_its_own_event ] )
     ]
 ;;

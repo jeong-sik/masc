@@ -7,6 +7,7 @@ import { KeeperMemoryTab } from './keeper-memory-tab'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { KeeperPersonalMemory } from './keeper-personal-memory'
 import { memoryPostcardsPath } from './keeper-memory-postcards-api'
+import type { KeeperOwnership } from './types'
 
 const keeper = 'lumen'
 const facts = ['a', 'b'].map((digit, i) => ({
@@ -25,9 +26,9 @@ const inventory = (ids: string[] = [], selected: string | null = null) => ({
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
 
-function openMemory() {
+function openMemory(ownership: KeeperOwnership = { kind: 'operator' }) {
   const view = render(html`<${KeeperPersonalMemory}
-    keeperName=${keeper} ownership=${{ kind: 'operator' }} onRetracted=${vi.fn()} />`)
+    keeperName=${keeper} ownership=${ownership} onRetracted=${vi.fn()} />`)
   const disclosure = view.getByTestId('personal-memory-disclosure') as HTMLDetailsElement
   disclosure.open = true
   fireEvent(disclosure, new Event('toggle'))
@@ -192,6 +193,46 @@ describe('memory postcards', () => {
     await view.findByRole('img')
     expect(ids).toHaveLength(2)
     expect(ids[1]).toBe(ids[0])
+  })
+
+  it('keeps the gallery readable when a personal Keeper owner cannot draw', async () => {
+    const ownerAccountId = 'acct-person-postcards'
+    authSession.value = makeSignedInSession({ role: 'worker', accountId: ownerAccountId })
+    const saved = '10a7f580-8c29-424b-9b4b-bcdc564468cb'
+    serve((url, init) => {
+      if (url !== collection) return json({}, 404)
+      if (init?.method === 'POST') return json({ error: 'generation_not_permitted' }, 403)
+      return json(inventory([saved], saved))
+    })
+    const view = openMemory({ kind: 'person', ownerAccountId })
+    fireEvent.click(within((await view.findByText(fact.claim)).closest('tr')!).getByRole('button', { name: '엽서' }))
+    fireEvent.click(await view.findByRole('button', { name: '다시 그리기' }))
+
+    await view.findByText('이 Keeper의 엽서를 그릴 권한이 없습니다.')
+    expect(view.getByRole('img').getAttribute('src')).toBe(`${collection}/${saved}/image`)
+    expect(view.queryByRole('button', { name: '같은 요청 다시 시도' })).toBeNull()
+  })
+
+  it('refreshes the gallery when the chosen edition is no longer available', async () => {
+    const saved = '10a7f580-8c29-424b-9b4b-bcdc564468cb'
+    const preview = '657ac617-0408-44c6-801c-a1263ad9faa0'
+    let versionGone = false
+    serve((url, init) => {
+      if (url === `${collection}/selected` && init?.method === 'POST') {
+        versionGone = true
+        return json({ error: 'version_not_found' }, 404)
+      }
+      if (url === collection) return json(inventory(versionGone ? [saved] : [saved, preview], saved))
+      return json({}, 404)
+    })
+    const view = openMemory()
+    fireEvent.click(within((await view.findByText(fact.claim)).closest('tr')!).getByRole('button', { name: '엽서' }))
+    fireEvent.input(await view.findByRole('combobox'), { target: { value: preview } })
+    fireEvent.click(await view.findByRole('button', { name: '이 판본 보관' }))
+
+    await view.findByText('이 판본을 찾을 수 없습니다.')
+    expect((await view.findByRole('img')).getAttribute('src')).toBe(`${collection}/${saved}/image`)
+    expect(view.getAllByRole('option')).toHaveLength(1)
   })
 
   it.each(['memory', 'account'] as const)('discards late writes after a change of %s', async change => {

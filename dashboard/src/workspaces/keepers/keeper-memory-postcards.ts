@@ -73,33 +73,48 @@ export function KeeperMemoryPostcards({ keeper, fact, onClose, onAccessLost }: {
         if (action === 'draw' && unansweredDraws.get(path) === id) unansweredDraws.delete(path)
         read.accept(result.value)
         setPreviewId(id)
-      } else if (result.error.kind === 'unauthorized' || result.error.kind === 'forbidden' || result.error.kind === 'not_found') {
+        return
+      }
+      const { kind, code, message } = result.error
+      const reason = code ?? message
+      if (action === 'draw' && kind === 'forbidden' && reason === 'generation_not_permitted') {
+        if (unansweredDraws.get(path) === id) unansweredDraws.delete(path)
+        setError('이 Keeper의 엽서를 그릴 권한이 없습니다.')
+        return
+      }
+      if (action === 'select' && kind === 'not_found' && reason === 'version_not_found') {
+        setPreviewId(null)
+        setError('이 판본을 찾을 수 없습니다.')
+        void read.refresh()
+        return
+      }
+      if (kind === 'unauthorized' || kind === 'forbidden' || kind === 'not_found') {
         unansweredDraws.delete(path)
         onAccessLost()
-      } else {
-        switch (result.error.code ?? result.error.message) {
-          case 'generator_unavailable':
-            setError('이미지 생성 런타임을 사용할 수 없습니다. 런타임 설정을 확인한 뒤 다시 시도하세요.')
-            break
-          case 'personal_generator_unavailable':
-            setError('이 Keeper에 연결된 개인 계정에서 이미지를 생성할 수 없습니다. 할당된 런타임의 이미지 출력을 확인하세요.')
-            break
-          case 'provider_account_busy':
-            setError('연결된 이미지 생성 계정이 사용 중입니다. 잠시 뒤 같은 요청을 다시 시도하세요.')
-            break
-          case 'equipment_unavailable':
-            setError('Keeper의 장비를 읽을 수 없습니다. 장비를 확인한 뒤 다시 시도하세요.')
-            break
-          case 'generation_failed':
-          case 'invalid_generated_image':
-            setError('이미지 생성 런타임에서 엽서 그림을 받지 못했습니다. 다시 시도하세요.')
-            break
-          case 'generation_in_progress':
-            setError('이 판본을 그리고 있습니다. 잠시 뒤 같은 요청을 다시 확인하세요.')
-            break
-          default:
-            setError(result.error.message)
-        }
+        return
+      }
+      switch (reason) {
+        case 'generator_unavailable':
+          setError('이미지 생성 런타임을 사용할 수 없습니다. 런타임 설정을 확인한 뒤 다시 시도하세요.')
+          break
+        case 'personal_generator_unavailable':
+          setError('이 Keeper에 연결된 개인 계정에서 이미지를 생성할 수 없습니다. 할당된 런타임의 이미지 출력을 확인하세요.')
+          break
+        case 'provider_account_busy':
+          setError('연결된 이미지 생성 계정이 사용 중입니다. 잠시 뒤 같은 요청을 다시 시도하세요.')
+          break
+        case 'equipment_unavailable':
+          setError('Keeper의 장비를 읽을 수 없습니다. 장비를 확인한 뒤 다시 시도하세요.')
+          break
+        case 'generation_failed':
+        case 'invalid_generated_image':
+          setError('이미지 생성 런타임에서 엽서 그림을 받지 못했습니다. 다시 시도하세요.')
+          break
+        case 'generation_in_progress':
+          setError('이 판본을 그리고 있습니다. 잠시 뒤 같은 요청을 다시 확인하세요.')
+          break
+        default:
+          setError(message)
       }
     } finally {
       active.current = null

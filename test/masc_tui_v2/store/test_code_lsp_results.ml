@@ -144,12 +144,15 @@ let test_enter_only_shows_a_place_outside_the_tree () =
 let char_key s : Keymap.Input.key_event =
   { key = Keymap.Input.Char s; mods = { ctrl = false; alt = false; shift = false } }
 
-let lsp_questions cmds =
+let lsp_attempts cmds =
   List.filter_map
     (function
-      | Cmd.Http_get { req = Cmd.Get_lsp_question attempt; _ } -> Some attempt.request
+      | Cmd.Http_get { req = Cmd.Get_lsp_question attempt; _ } -> Some attempt
       | _ -> None)
     (Cmd.flatten cmds)
+
+let lsp_questions cmds =
+  List.map (fun (attempt : Wire_infra.lsp_attempt) -> attempt.request) (lsp_attempts cmds)
 
 let picked (p : Infra_store.name_pick) = (p.name, p.occurrence)
 
@@ -205,6 +208,31 @@ let test_q_outside_a_keeper_tree_lists_nothing () =
     (Option.is_none m.infra.code.name_picker);
   Alcotest.(check int) "and nothing is asked" 0 (List.length (lsp_questions cmds))
 
+let test_picker_distinguishes_repeated_questions () =
+  let open_picker m = fst (step m (char_key "q")) in
+  let ask_definition m =
+    let m, cmds = step m (char_key "d") in
+    match lsp_attempts cmds with
+    | [ attempt ] -> (m, attempt)
+    | _ -> Alcotest.fail "the picker should dispatch exactly one question"
+  in
+  let m, first = file_model (Wire_infra.Ws_keeper "alpha") |> open_picker |> ask_definition in
+  let pick_second = fst (step (open_picker m) (key Keymap.Input.Down)) in
+  let m, middle = ask_definition pick_second in
+  let m, latest = m |> open_picker |> ask_definition in
+  Alcotest.(check bool) "the original question repeats after a different one" true
+    (Wire_infra.equal_lsp_request first.request latest.request
+     && not (Wire_infra.equal_lsp_request first.request middle.request));
+  let m, _ = reply m (answered first [ place "lib/old.ml" 3 ]) in
+  Alcotest.(check bool) "the earlier successful reply is ignored" false
+    (Observed.is_value m.infra.code.lsp_answer);
+  let m, _ = reply m (rejected first) in
+  Alcotest.(check bool) "the earlier failure is ignored" false
+    (Observed.is_failed m.infra.code.lsp_answer);
+  let m, _ = reply m (answered latest [ place "lib/current.ml" 7 ]) in
+  Alcotest.(check bool) "the current reply fills the pane" true
+    (Observed.is_value m.infra.code.lsp_answer)
+
 let test_file_refresh_closes_a_picker_from_the_old_revision () =
   let scope = Wire_infra.Ws_keeper "alpha" in
   let m, _ = step (file_model scope) (char_key "q") in
@@ -249,6 +277,8 @@ let () =
           Alcotest.test_case "names on a line" `Quick test_names_on_a_line;
           Alcotest.test_case "q then d asks about the picked name" `Quick
             test_q_then_d_asks_about_the_picked_name;
+          Alcotest.test_case "repeated picker questions use distinct attempts" `Quick
+            test_picker_distinguishes_repeated_questions;
           Alcotest.test_case "q outside a Keeper tree lists nothing" `Quick
             test_q_outside_a_keeper_tree_lists_nothing;
           Alcotest.test_case "file refresh invalidates the old name picker" `Quick

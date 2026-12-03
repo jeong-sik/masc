@@ -1337,6 +1337,7 @@ let replay_approved_effect_with_receipt_using
            ?continuation_channel
            ?gate_context
            ~gate_grant:grant
+           ~replay_gate_input:request.input
            ~args
            ())
      | Some Replay_execute ->

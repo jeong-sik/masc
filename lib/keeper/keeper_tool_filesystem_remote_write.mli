@@ -23,7 +23,7 @@ type authorize_declared_root =
   -> content_source:Keeper_write_content.t
   -> content:string
   -> patch:patch_request option
-  -> Keeper_gate.decision
+  -> (Keeper_gate.decision, unit) result
 
 type declared_root_writes =
   | Refuse_declared_roots
@@ -37,6 +37,9 @@ type declared_root_writes =
           [allowed_paths] declared the root. [Deferred] answers with the
           deferred receipt and writes nothing. Only an OpenSSH endpoint
           declares roots; a guest endpoint's refused path stays refused. *)
+  | Replay_declared_root of authorize_declared_root
+      (** Execute only the approved declared-root effect. The Keeper-tree
+          route cannot satisfy a replay. An approval mismatch is [Error ()]. *)
 
 val handle :
   declared_root_writes:declared_root_writes ->

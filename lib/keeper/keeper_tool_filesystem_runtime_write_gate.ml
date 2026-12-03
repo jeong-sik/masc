@@ -110,6 +110,12 @@ let replay_args_of_gate_input input =
     (approved_write_of_gate_input input)
 ;;
 
+let replay_input_matches ~approved input =
+  String.equal
+    (Keeper_approval_request_fingerprint.request_fingerprint approved)
+    (Keeper_approval_request_fingerprint.request_fingerprint input)
+;;
+
 (* What a write approval is about, in one line: the path it would write. The
    submitting handler states it from the target it resolved; replay states it
    from [approved_write_of_gate_input]. *)
@@ -234,15 +240,29 @@ let declared_root_write_gate_input
       ~replace_all ()
 ;;
 
-let declared_root_writes ~config ~meta ?continuation_channel ?gate_context ?gate_grant () =
-  Keeper_tool_filesystem_remote_write.Authorize_declared_roots
-    (fun ~endpoint ~requested_target ~mode ~content_source ~content ~patch ->
-      let input =
-        declared_root_write_gate_input ~endpoint ~requested_target ~mode ~content_source
-          ~content ~patch
-      in
+let declared_root_writes ~config ~meta ?continuation_channel ?gate_context ?gate_grant
+      ?replay_gate_input () =
+  let authorize ~endpoint ~requested_target ~mode ~content_source ~content ~patch =
+    let input =
+      declared_root_write_gate_input ~endpoint ~requested_target ~mode ~content_source
+        ~content ~patch
+    in
+    let decide () =
       decide_file_write ~config ~meta ?continuation_channel ?gate_context ?gate_grant
-        ~requested_target ~input ())
+        ~requested_target ~input ()
+    in
+    match replay_gate_input with
+    | None -> Ok (decide ())
+    | Some approved when not (replay_input_matches ~approved input) -> Error ()
+    | Some _ ->
+      (match decide () with
+       | (Keeper_gate.Allow { source = One_shot_resolution _; _ }
+         | Keeper_gate.Unavailable _) as decision -> Ok decision
+       | Keeper_gate.Allow _ | Keeper_gate.Deferred _ -> Error ())
+  in
+  match replay_gate_input with
+  | None -> Keeper_tool_filesystem_remote_write.Authorize_declared_roots authorize
+  | Some _ -> Keeper_tool_filesystem_remote_write.Replay_declared_root authorize
 ;;
 
 let confined_write_is_keeper_playground

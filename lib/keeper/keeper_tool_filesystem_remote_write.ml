@@ -209,11 +209,12 @@ type authorize_declared_root =
   -> content_source:Keeper_write_content.t
   -> content:string
   -> patch:patch_request option
-  -> Keeper_gate.decision
+  -> (Keeper_gate.decision, unit) result
 
 type declared_root_writes =
   | Refuse_declared_roots
   | Authorize_declared_roots of authorize_declared_root
+  | Replay_declared_root of authorize_declared_root
 
 (* Where a remote write lands. A name in the keeper's tree is internal and
    needs no decision; an endpoint path under a declared root is outside the
@@ -230,6 +231,13 @@ type remote_target =
       ; endpoint_config : Exec_ssh_endpoint.t
       ; authorize : authorize_declared_root
       }
+
+let approval_input_drifted ~target =
+  Keeper_tool_execution.failure ~class_:Tool_result.Policy_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    (error_json ~fields:[ "path", `String target; "code", `String "approval_input_drifted" ]
+       "The current write no longer matches the approved endpoint effect.")
+;;
 
 let handle_content_with_endpoint
       ~declared_root_writes
@@ -311,7 +319,8 @@ let handle_content_with_endpoint
         match keeper_tree, declared_root_writes with
         | (Ok _ as tree_target), _ -> tree_target
         | (Error _ as refused), Refuse_declared_roots -> refused
-        | (Error _ as refused), Authorize_declared_roots authorize ->
+        | (Error _ as refused),
+          (Authorize_declared_roots authorize | Replay_declared_root authorize) ->
           (* The endpoint this write runs on is the one whose roots decide it
              and whose configuration the Gate is shown, so the decision cannot
              name one host while the bytes go to another. *)
@@ -324,9 +333,11 @@ let handle_content_with_endpoint
            | Keeper_sandbox_remote.Microvm _ | Keeper_sandbox_remote.Docker_exec _ ->
              refused)
       in
-      (match resolved with
-       | Error refused -> refused
-       | Ok remote_target ->
+      (match resolved, declared_root_writes with
+       | Error refused, _ -> refused
+       | Ok (Keeper_tree_target { target; _ }), Replay_declared_root _ ->
+         approval_input_drifted ~target
+       | Ok remote_target, _ ->
          let target, remote_path =
            match remote_target with
            | Keeper_tree_target { target; remote_path; _ } -> target, remote_path
@@ -418,9 +429,10 @@ let handle_content_with_endpoint
                   ~content:body
                   ~patch
               with
-              | Keeper_gate.Allow authorization ->
+              | Error () -> approval_input_drifted ~target
+              | Ok (Keeper_gate.Allow authorization) ->
                 Keeper_tool_execution.with_gate_authorization authorization (run_write ())
-              | Keeper_gate.Deferred { operation; approval_id; reason; audit_receipts } ->
+              | Ok (Keeper_gate.Deferred { operation; approval_id; reason; audit_receipts }) ->
                 Keeper_gate_deferred_payload.create
                   ~operation
                   ~approval_id
@@ -429,7 +441,7 @@ let handle_content_with_endpoint
                   ~context:(`Assoc [ "path", `String target ])
                   ()
                 |> Keeper_gate_deferred_payload.to_execution
-              | Keeper_gate.Unavailable reason ->
+              | Ok (Keeper_gate.Unavailable reason) ->
                 Keeper_tool_execution.failure
                   ~class_:Tool_result.Dependency_unavailable
                   (error_json

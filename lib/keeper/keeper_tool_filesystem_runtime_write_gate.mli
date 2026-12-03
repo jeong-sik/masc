@@ -36,6 +36,8 @@ val approved_write_of_gate_input : Yojson.Safe.t -> (approved_write, string) res
 
 val replay_args_of_gate_input : Yojson.Safe.t -> (Yojson.Safe.t, string) result
 
+val replay_input_matches : approved:Yojson.Safe.t -> Yojson.Safe.t -> bool
+
 val write_call_summary : requested_target:string -> string option
 
 val gate_operation : string
@@ -75,6 +77,7 @@ val declared_root_writes :
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?gate_context:(unit -> Keeper_gate_types.causal_context) ->
   ?gate_grant:Keeper_gate.cycle_grant ->
+  ?replay_gate_input:Yojson.Safe.t ->
   unit -> Keeper_tool_filesystem_remote_write.declared_root_writes
 
 val confined_write_is_keeper_playground :

@@ -456,7 +456,7 @@ let handle_declared f ~decision args =
       , content
       , Option.is_some patch )
       :: !asked;
-    decision
+    Ok decision
   in
   let result =
     Keeper_tool_filesystem_remote_write.handle_with_endpoint
@@ -813,19 +813,25 @@ let test_declared_payload_does_not_write_through_a_later_link () =
    the input from the endpoint configuration current then, so the same name
    pointing at another host is another input and needs its own approval. *)
 let test_another_host_behind_the_name_is_another_gate_input () =
-  let input host =
+  let input ?(target = "/app/out.txt") ?(content = "x") host =
     Keeper_tool_filesystem_runtime.declared_root_write_gate_input
       ~endpoint:(endpoint_config ~host)
-      ~requested_target:"/app/out.txt"
+      ~requested_target:target
       ~mode:Keeper_tool_write_mode.Overwrite
-      ~content_source:(Keeper_write_content.Text "x")
-      ~content:"x"
+      ~content_source:(Keeper_write_content.Text content)
+      ~content
       ~patch:None
   in
+  let original = input "host-a.invalid" in
+  let matches = Keeper_tool_filesystem_runtime.replay_input_matches ~approved:original in
   check bool "the same endpoint gives the same input" true
-    (Yojson.Safe.equal (input "host-a.invalid") (input "host-a.invalid"));
+    (matches (input "host-a.invalid"));
   check bool "another host gives another input" false
-    (Yojson.Safe.equal (input "host-a.invalid") (input "host-b.invalid"));
+    (matches (input "host-b.invalid"));
+  check bool "a different target cannot consume the approval" false
+    (matches (input ~target:"/app/other.txt" "host-a.invalid"));
+  check bool "a different body cannot consume the approval" false
+    (matches (input ~content:"revised content" "host-a.invalid"));
   let repinned =
     Keeper_tool_filesystem_runtime.declared_root_write_gate_input
       ~endpoint:
@@ -839,7 +845,7 @@ let test_another_host_behind_the_name_is_another_gate_input () =
       ~patch:None
   in
   check bool "another pinned host key gives another input" false
-    (Yojson.Safe.equal (input "host-a.invalid") repinned);
+    (matches repinned);
   match Keeper_tool_filesystem_runtime.approved_write_of_gate_input (input "host-a.invalid") with
   | Error error -> fail error
   | Ok approved ->
@@ -1016,7 +1022,7 @@ let test_edit_and_write_reach_the_endpoint_the_call_names () =
          asked :=
            (endpoint.Exec_ssh_endpoint.name, endpoint.Exec_ssh_endpoint.host, requested_target)
            :: !asked;
-         allow)
+         Ok allow)
   in
   let far_data =
     [ "path", `String "/opt/far-data/out.txt"; "mode", `String "overwrite"; "content", `String "x" ]

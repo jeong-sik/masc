@@ -61,6 +61,7 @@ val handle_owned_read_file_with_outcome :
     module cannot reproduce exactly, so a caller replays nothing instead of
     downgrading the approved semantics. *)
 val replay_args_of_gate_input : Yojson.Safe.t -> (Yojson.Safe.t, string) result
+val replay_input_matches : approved:Yojson.Safe.t -> Yojson.Safe.t -> bool
 
 type approved_write =
   { target : string  (** the resolved path the approval names *)
@@ -146,6 +147,7 @@ val handle_file_write_with_outcome :
   ?continuation_channel:Keeper_continuation_channel.t ->
   ?gate_context:(unit -> Keeper_gate.causal_context) ->
   ?gate_grant:Keeper_gate.cycle_grant ->
+  ?replay_gate_input:Yojson.Safe.t ->
   ?prepared_edit:prepared_edit ->
   ?prepared_write:prepared_write ->
   args:Yojson.Safe.t ->

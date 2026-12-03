@@ -231,13 +231,15 @@ let test_decode_live_query () =
 let hello_com =
   "\xb4\x09\xba\x11\x01\xcd\x21\xb4\x00\xcd\x16\x09\xc0\x74\xf8\xcd\x20HI$"
 
-(* lea ax, ax: an instruction the core does not implement. Cpu86 raises after
-   fetching the opcode and the modrm byte and leaves IP past them, so the next
-   run starts at the next instruction; past the image memory is zero, and
-   00 00 (add [bx+si], al) runs fine. One copy per run attempt -- the load's
-   boot, then one step -- makes every attempt fault at its first instruction
-   and [steps] never move. *)
-let fault_com = "\x8d\xc0\x8d\xc0"
+(* LOADALL (0F 05): an instruction the core does not implement, the same one
+   test_dos_lane_autosave uses. Cpu86 raises Unsupported and leaves IP on the
+   instruction, so every run attempt -- the load's boot, then one step --
+   faults at its first instruction and [steps] never move. The earlier
+   lea ax, ax (8D C0) stopped faulting once the core's default CPU became an
+   80286: that encoding is an INT 6 there, which the guest's vector handles,
+   so the boot ran on instead of faulting. When the core learns LOADALL, any
+   other opcode it raises on takes its place. *)
+let fault_com = "\x0f\x05"
 
 let who = "live-test"
 let dos_ok what = function

@@ -13,6 +13,69 @@ let auth_mode ~(config : Workspace.config) =
   | exception Auth.Auth_config_error { file; reason } -> Unreadable (file ^ ": " ^ reason)
 ;;
 
+(* Where the published access is multi-account, a holder is a person or an
+   invited player the authorization log knows, not a legacy credential file:
+   an Admin who loaded the machine holds it under its User_id, and a player
+   under the name of its Player credential. Neither has a file, so the file
+   check alone read every account holder as gone and let any caller take the
+   controller from them. *)
+type account_presence =
+  | Not_multi_account
+  | Account_zone_uncertain of string
+  | Account_holder_present
+  | Account_holder_expired
+  | Account_holder_absent
+
+let not_revoked (state : Authz_state.t) subject =
+  match Authz_state.revocation state subject with
+  | Authz_records.Revocation_state.Not_pending -> true
+  | Authz_records.Revocation_state.Pending -> false
+;;
+
+let account_presence holder =
+  match Runtime_account_access.current_multi_account_zone () with
+  | None -> Not_multi_account
+  | Some (zone, now_ms) ->
+    (match Authz_zone.read zone with
+     | Error uncertain -> Account_zone_uncertain (Authz_zone.uncertain_to_string uncertain)
+     | Ok trusted ->
+       let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+       let person_active =
+         match Authz_types.User_id.of_string holder with
+         | Error (_ : Authz_id.error) -> false
+         | Ok user_id ->
+           Authz_principal_state.is_active state.Authz_state.principals user_id
+           && not_revoked state (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
+       in
+       if person_active
+       then Account_holder_present
+       else (
+         match Authz_types.Player_name.of_string holder with
+         | Error (_ : Authz_id.error) -> Account_holder_absent
+         | Ok player_name ->
+           let credentials = state.Authz_state.player_credentials in
+           let active =
+             Authz_player_credential_state.active_for_name credentials ~now_ms:(now_ms ())
+               player_name
+             |> List.exists (fun (credential_id, (_ : Authz_player_credential_state.credential)) ->
+               not_revoked state (Authz_records.Subject.Player_credential credential_id))
+           in
+           let open_but_ended =
+             Authz_player_credential_state.bindings credentials
+             |> List.exists (fun (_, (credential : Authz_player_credential_state.credential)) ->
+               Authz_types.Player_name.equal credential.player_name player_name
+               &&
+               match credential.status with
+               | Authz_player_credential_state.Open -> true
+               | Authz_player_credential_state.Revoked -> false)
+           in
+           if active
+           then Account_holder_present
+           else if open_but_ended
+           then Account_holder_expired
+           else Account_holder_absent))
+;;
+
 let credential_departure ~transaction ~(config : Workspace.config) ~now holder =
   let credential =
     try Ok (Auth.load_credential config.base_path holder) with
@@ -39,7 +102,16 @@ let credential_departure ~transaction ~(config : Workspace.config) ~now holder =
     (match auth_mode ~config with
      | Enforced ->
        (match Auth.credential_exists_in_transaction transaction holder with
-        | Ok false -> Some Machine_controller_contract.No_credential
+        | Ok false ->
+          (match account_presence holder with
+           | Not_multi_account | Account_holder_absent ->
+             Some Machine_controller_contract.No_credential
+           | Account_holder_present -> None
+           | Account_holder_expired -> Some Machine_controller_contract.Credential_expired
+           | Account_zone_uncertain detail ->
+             Log.Auth.warn "DOS controller departure cannot read the account zone for %s: %s"
+               holder detail;
+             None)
         | Ok true -> None
         | Error error ->
           Log.Auth.warn "DOS controller departure cannot check credential file for %s: %s"

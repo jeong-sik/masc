@@ -14,6 +14,7 @@ KEEP_LOG_FILE="${KEEP_LOG_FILE:-0}"
 BOOT_WAIT_SEC="${BOOT_WAIT_SEC:-45}"
 STOP_WAIT_SEC="${STOP_WAIT_SEC:-10}"
 SERVER_PID=""
+AUTH_HEADER_FILE=""
 
 status_code() {
   local header_file="$1"
@@ -132,7 +133,7 @@ cleanup() {
   rm -f "${READY_JSON:-}" "${HEALTH_JSON:-}" "${INIT_HEADERS:-}" \
     "${INIT_BODY:-}" "${INIT_JSON:-}" "${NOTIFY_HEADERS:-}" \
     "${NOTIFY_BODY:-}" "${TOOLS_HEADERS:-}" "${TOOLS_BODY:-}" \
-    "${TOOLS_JSON:-}"
+    "${TOOLS_JSON:-}" "${AUTH_HEADER_FILE:-}"
   if [[ "$KEEP_BASE_PATH" != "1" ]]; then
     rm -rf "$BASE_PATH"
   fi
@@ -181,6 +182,18 @@ env \
   bash "$RUN_LOCAL_SCRIPT" --target-dir "$BASE_PATH" --host 127.0.0.1 --port "$PORT" \
   --bootstrap-only >"$LOG_FILE" 2>&1
 
+# The fresh workspace is multi-account: without a credential /health carries
+# no paths or startup and /mcp answers 401. The operator PAT reads both.
+if ! SERVER_EXE="$(harness_find_server_exe "$ROOT_DIR" "${SERVER_EXE:-}")" \
+  || ! OPERATOR_PAT="$(harness_issue_operator_pat "$SERVER_EXE" "$PORT" "$BASE_PATH")"; then
+  echo "FAIL: could not issue the operator PAT for ${BASE_PATH}" >&2
+  harness_print_log_tail "$LOG_FILE"
+  exit 1
+fi
+AUTH_HEADER_FILE="$(harness_mktemp_file "masc-run-local-auth" ".headers")"
+printf 'Authorization: Bearer %s\n' "$OPERATOR_PAT" >"$AUTH_HEADER_FILE"
+unset OPERATOR_PAT
+
 (
   env \
     -u MASC_BASE_PATH \
@@ -198,7 +211,7 @@ if ! wait_for_ready "$BASE_URL" "$READY_JSON"; then
   exit 1
 fi
 
-curl -fsS --max-time 5 "${BASE_URL}/health" >"$HEALTH_JSON"
+curl -fsS --max-time 5 -H "@$AUTH_HEADER_FILE" "${BASE_URL}/health" >"$HEALTH_JSON"
 if ! assert_health_contract "$HEALTH_JSON" "$EXPECTED_BASE" "$EXPECTED_CONFIG"; then
   echo "FAIL: health contract mismatch for run-local fresh boot" >&2
   cat "$HEALTH_JSON" >&2 || true
@@ -208,6 +221,7 @@ fi
 
 curl -sS -D "$INIT_HEADERS" -o "$INIT_BODY" \
   -X POST "$MCP_URL" \
+  -H "@$AUTH_HEADER_FILE" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"run-local-fresh-boot","version":"1.0"}}}'
@@ -236,6 +250,7 @@ PROTOCOL_VERSION="$(header_value "$INIT_HEADERS" "Mcp-Protocol-Version")"
 
 curl -sS -D "$NOTIFY_HEADERS" -o "$NOTIFY_BODY" \
   -X POST "$MCP_URL" \
+  -H "@$AUTH_HEADER_FILE" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -H "Mcp-Session-Id: ${SESSION_ID}" \
@@ -256,6 +271,7 @@ esac
 
 curl -sS -D "$TOOLS_HEADERS" -o "$TOOLS_BODY" \
   -X POST "$MCP_URL" \
+  -H "@$AUTH_HEADER_FILE" \
   -H 'Content-Type: application/json' \
   -H 'Accept: application/json, text/event-stream' \
   -H "Mcp-Session-Id: ${SESSION_ID}" \

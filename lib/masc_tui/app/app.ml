@@ -600,17 +600,30 @@ module Work_task_presentation = struct
                                 && visible before && visible after) ->
         { t with requested = None }
     | Some (_, shown) when moved_by_key ->
-        let requested =
-          match selected before, selected after with
-          | Some old, Some id when not (String.equal old id || String.equal shown id) -> Some id
-          | Some _, _ | None, _ -> None
-        in
-        { t with requested }
+        let current = selected after in
+        if Option.equal String.equal t.requested current then t
+        else
+          (match current with
+           | Some id when not (String.equal shown id)
+               && not (Option.equal String.equal (selected before) current) ->
+               { t with requested = current }
+           | Some _ | None -> { t with requested = None })
     | Some _ ->
         if not (selection_inputs_changed before.work after.work)
            || Option.equal String.equal t.requested (selected after)
         then t else { t with requested = None }
 end
+
+let poll_frame_output ~presenter ~work_selection ~presented_run_next ~scheduler () =
+  (* The writer publishes loss before it releases its in-flight frame. *)
+  let behind = Terminal_out.behind () in
+  if Terminal_out.take_lost () then begin
+    work_selection := Work_task_presentation.empty;
+    presented_run_next := None;
+    Presenter.invalidate presenter;
+    scheduler := Frame_scheduler.mark_dirty ~pace:Frame_scheduler.Pace_interactive !scheduler
+  end;
+  behind
 
 let mark_updated_frame ~(before : Model.t) ~(after : Model.t) msg scheduler =
   (match msg with
@@ -1521,6 +1534,7 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                  executor);
 
         let presented_run_next = ref None in
+        let output_behind = poll_frame_output ~presenter ~work_selection ~presented_run_next ~scheduler in
         let pending_run_next = ref [] in
         let same_queue_action (a : Update_nav.queue_run_next) (b : Update_nav.queue_run_next) =
           String.equal a.keeper b.keeper
@@ -1606,16 +1620,12 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
             in
             let next_model, cmds =
               if drawer_run_next then begin
+                let behind = output_behind () in
                 let painted = !presented_run_next in
                 presented_run_next := None;
-                let lost = Terminal_out.take_lost () in
-                if lost then begin
-                  work_selection := Work_task_presentation.empty;
-                  Presenter.invalidate presenter
-                end;
                 match painted, Update_nav.queue_run_next_target !model with
                 | Some (epoch, shown), Some current
-                  when not lost && not (Terminal_out.behind ())
+                  when not behind
                        && Epoch.equal epoch !model.epoch
                        && same_queue_action shown current
                        && not (List.exists
@@ -1778,16 +1788,6 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                   Frame_scheduler.mark_dirty
                     ~pace:Frame_scheduler.Pace_interactive !scheduler;
 
-              (* Recover from lost terminal writes by forcing full repaint. *)
-              if Terminal_out.take_lost () then begin
-                work_selection := Work_task_presentation.empty;
-                presented_run_next := None;
-                Presenter.invalidate presenter;
-                scheduler :=
-                  Frame_scheduler.mark_dirty
-                    ~pace:Frame_scheduler.Pace_interactive !scheduler
-              end;
-
               (* 3. Drain input events first, then bounded 3 ms Ui_bus batch,
                     then any async-fetched $EDITOR handoff ready for the UI loop. *)
               let drain_deadline_ns = Int64.add now_ns drain_budget_ns in
@@ -1883,9 +1883,9 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
 
                 (* 5. Frame pacing & differential CSI 2026 presentation. *)
                 sync_resize_and_resume ~now:now_after ();
-                let output_behind = Terminal_out.behind () in
+                let behind = output_behind () in
                 (match
-                   Frame_scheduler.decide ~input_ready ~now_ns:now_after_ns ~output_behind
+                   Frame_scheduler.decide ~input_ready ~now_ns:now_after_ns ~output_behind:behind
                      !scheduler
                  with
                 | Frame_scheduler.Render_now ->
@@ -2076,9 +2076,9 @@ let run ~(cli : Cli_args.config) ~(render_frame : render_frame) () =
                   then Eio.Fiber.yield ()
                   else
                     let sleep_now_ns = Clock.Mono.to_ns (Clock.Mono.now ()) in
-                    let output_behind = Terminal_out.behind () in
+                    let behind = output_behind () in
                     let (Frame_scheduler.Next_deadline_ns deadline_ns) =
-                      Frame_scheduler.next_deadline ~input_ready ~now_ns:sleep_now_ns ~output_behind !scheduler
+                      Frame_scheduler.next_deadline ~input_ready ~now_ns:sleep_now_ns ~output_behind:behind !scheduler
                     in
                     let deadline_ns =
                       earliest_opt deadline_ns

@@ -80,10 +80,10 @@ let notify_write_lost () =
 
 let rec writer () =
   Semaphore.Binary.acquire wake;
-  (try
-     Fun.protect
-       ~finally:(fun () -> Atomic.set writing false)
-       (fun () ->
+  Atomic.set writing true;
+  let retry =
+    Fun.protect ~finally:(fun () -> Atomic.set writing false) (fun () ->
+       try
          let write_payload payload =
            let stall_limit_s =
              if Atomic.get shutting_down then shutdown_stall_limit_s
@@ -98,9 +98,8 @@ let rec writer () =
            | Error _ -> notify_write_lost ()
          in
          let rec take () =
-           Atomic.set writing true;
            match Atomic.exchange queued [] with
-           | [] -> Atomic.set writing false
+           | [] -> ()
            | [ single ] ->
                write_payload single;
                take ()
@@ -108,15 +107,17 @@ let rec writer () =
                write_payload (String.concat "" (List.rev chunks));
                take ()
          in
-         take ())
-   with
-   | Eio.Cancel.Cancelled _ as ex -> raise ex
-   | Thread.Exit -> raise Thread.Exit
-   | ex ->
-       ignore ex;
-       Atomic.set writing false;
-       notify_write_lost ();
-       Thread.delay 0.05);
+         take ();
+         false
+       with
+       | Eio.Cancel.Cancelled _ as ex -> raise ex
+       | Thread.Exit -> raise Thread.Exit
+       | ex ->
+           ignore ex;
+           notify_write_lost ();
+           true)
+  in
+  if retry then Thread.delay 0.05;
   writer ()
 
 let start () =

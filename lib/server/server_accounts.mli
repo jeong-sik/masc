@@ -22,8 +22,9 @@
     the HTTPS port, the base URL).
 
     {b The table.} The routes this module registers are everything the
-    server answers. Every route is judged by [Auth_gate.decide], through
-    [Server_auth_gate_wrappers] or in its own self-authenticated handler.
+    server answers. Public routes such as liveness dispatch directly. Protected
+    routes use [Server_auth_gate_wrappers] to call [Auth_gate.decide].
+    Self-authenticated routes apply their own protocol checks in the handler.
     {!run} makes the table with {!Server_account_table.make} before it
     listens.
 

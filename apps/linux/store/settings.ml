@@ -25,15 +25,34 @@ let state_folder ~getenv =
   xdg_folder ~getenv ~variable:"XDG_STATE_HOME" ~default_under_home:(Filename.concat ".local" "state")
   |> Result.map (fun base -> Filename.concat (Filename.concat base app_folder) "operations")
 
+type credential = Connection_t.credential =
+  | Workspace of string
+  | Token of string
+
 type t = {
   server : Uri.t;
-  token : string;
+  credential : credential;
 }
+
+let same_credential a b =
+  match (a, b) with
+  | Workspace a, Workspace b | Token a, Token b -> String.equal a b
+  | Workspace _, Token _ | Token _, Workspace _ -> false
+
+let same a b = Uri.equal a.server b.server && same_credential a.credential b.credential
+
+type credential_problem =
+  | Blank_workspace
+  | Relative_workspace of string
+  | Blank_token
 
 type problem =
   | No_server
   | Bad_server of string
-  | No_token of Uri.t
+  | Bad_credential of {
+      server : Uri.t;
+      problem : credential_problem;
+    }
   | Unreadable of string
 
 let read_contents folder name =
@@ -48,27 +67,46 @@ let parse_server text =
   | Some ("http" | "https"), Some host when host <> "" -> Ok uri
   | (Some _ | None), (Some _ | None) -> Error (Bad_server text)
 
+let parse_credential = function
+  | Workspace folder -> (
+    match nonblank folder with
+    | None -> Error Blank_workspace
+    | Some folder when Filename.is_relative folder -> Error (Relative_workspace folder)
+    | Some folder -> Ok (Workspace folder))
+  | Token token -> (
+    match nonblank token with
+    | None -> Error Blank_token
+    | Some token -> Ok (Token token))
+
 let ( let* ) = Result.bind
 
-let load_pair ~env_token contents =
-  let unreadable = Error (Unreadable "connection.json must contain one server address and one Worker token") in
-  match Yojson.Safe.from_string contents with
-  | `Assoc [ ("server", `String address); ("token", `String token) ]
-  | `Assoc [ ("token", `String token); ("server", `String address) ] ->
-    let* server = match nonblank address with Some address -> parse_server address | None -> Error No_server in
-    (match (env_token, nonblank token) with
-     | Some token, _ | None, Some token -> Ok { server; token }
-     | None, None -> Error (No_token server))
-  | exception Yojson.Json_error _ -> unreadable
-  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Assoc _ -> unreadable
+(* With -j-strict-fields the generated reader reports a key it does not
+   know with failwith, not Oj_run.Error; nothing else runs inside it. *)
+let decoded contents =
+  match Connection_j.connection_of_string contents with
+  | connection -> Ok connection
+  | exception (Atdgen_runtime.Oj_run.Error message | Yojson.Json_error message | Failure message) ->
+    Error (Unreadable message)
 
 let load ~getenv folder =
   let env_token = Option.bind (getenv "MASC_TOKEN") nonblank in
   let* saved = read_contents folder connection_file in
   match saved with
-  | Some contents -> load_pair ~env_token contents
   | None -> Error No_server
+  | Some contents -> (
+    let* (connection : Connection_t.connection) = decoded contents in
+    let* server =
+      match nonblank connection.server with
+      | Some address -> parse_server address
+      | None -> Error No_server
+    in
+    match env_token with
+    | Some token -> Ok { server; credential = Token token }
+    | None -> (
+      match parse_credential connection.credential with
+      | Ok credential -> Ok { server; credential }
+      | Error problem -> Error (Bad_credential { server; problem })))
 
 let save folder t =
-  let contents = `Assoc [ ("server", `String (Uri.to_string t.server)); ("token", `String t.token) ] in
-  File_write.replace ~perm:file_perm folder connection_file (Yojson.Safe.to_string contents ^ "\n")
+  let connection : Connection_t.connection = { server = Uri.to_string t.server; credential = t.credential } in
+  File_write.replace ~perm:file_perm folder connection_file (Connection_j.string_of_connection connection ^ "\n")

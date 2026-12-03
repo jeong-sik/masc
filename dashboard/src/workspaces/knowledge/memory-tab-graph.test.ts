@@ -126,11 +126,12 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       const number = String(index).padStart(2, '0')
       return { claim_id: `wf-${number}`, claim: `Bundle ${number}`, category: 'fact', stage: 'canonical' }
     })
+    let snapshotClaims = claims
     const envelope = { schema_version: 1, instance_id: 'world', generated_at_unix: 1_796_200_000 }
     globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input), window.location.origin)
       if (url.pathname === '/api/v1/memory/world') return jsonResponse({ ...envelope, data: {
-        source: 'world_memory_db', ledger_state: 'available', claims,
+        source: 'world_memory_db', ledger_state: 'available', claims: snapshotClaims,
       } })
       return jsonResponse({ ...envelope, data: { scope: { kind: 'world' }, revisions: [] } })
     })
@@ -165,6 +166,26 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(document.activeElement).toBe(trigger)
     fireEvent.click(trigger)
     expect(choices().getByRole('button', { name: /^Bundle 00/, pressed: true })).toBeDefined()
+
+    let toggle = view.getByRole('button', { name: /선택한 항목만/ })
+    fireEvent.click(toggle)
+    fireEvent.click(choices().getByRole('button', { name: /^Bundle 00/, pressed: true }))
+    expect(document.activeElement).toBe(toggle)
+    fireEvent.click(toggle)
+    expect(view.queryByRole('button', { name: /선택한 항목만/ })).toBeNull()
+    expect(document.activeElement).toBe(view.getByRole('searchbox', { name: '기억 묶음 검색' }))
+
+    fireEvent.click(choices().getByRole('button', { name: /^Bundle 00/, pressed: false }))
+    toggle = view.getByRole('button', { name: /선택한 항목만/ })
+    fireEvent.click(toggle)
+    snapshotClaims = claims.slice(0, 2)
+    container.querySelector<HTMLButtonElement>('[data-label="새로고침"]')!.click()
+    await vi.waitFor(() => expect(view.queryByRole('searchbox', { name: '기억 묶음 검색' })).toBeNull())
+    toggle.focus()
+    fireEvent.click(toggle)
+    expect(view.queryByRole('button', { name: /선택한 항목만/ })).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
   })
 
   it('shows Librarian status without offering recovery on a shared-source server', async () => {

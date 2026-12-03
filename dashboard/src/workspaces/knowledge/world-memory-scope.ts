@@ -130,7 +130,7 @@ interface ScopeOption {
 
 const SCOPE_OPTIONS_PER_PAGE = 8
 
-function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggle, onClose }: {
+function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggle, onClose, onFocusTrigger }: {
   readonly group: ScopeChoice
   readonly id: string
   readonly label: string
@@ -138,11 +138,13 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
   readonly selection: ReadonlySet<string>
   readonly onToggle: (id: string) => void
   readonly onClose: () => void
+  readonly onFocusTrigger: () => void
 }) {
   const [query, setQuery] = useState('')
   const [selectedOnly, setSelectedOnly] = useState(false)
   const [page, setPage] = useState(0)
   const selectedToggle = useRef<HTMLButtonElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
   const term = query.trim().normalize().toLowerCase()
   const selectedFilter = selectedOnly ? selection : null
   const matches = useMemo(() => {
@@ -152,7 +154,8 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
   }, [options, term, selectedFilter])
   const activePage = Math.min(page, Math.max(0, Math.ceil(matches.length / SCOPE_OPTIONS_PER_PAGE) - 1))
   const offset = activePage * SCOPE_OPTIONS_PER_PAGE
-  const showSearch = options.length > SCOPE_OPTIONS_PER_PAGE || query !== ''
+  const hasMultiplePages = options.length > SCOPE_OPTIONS_PER_PAGE
+  const showSearch = hasMultiplePages || query !== ''
   const showSelected = selectedOnly || (showSearch && selection.size > 0)
 
   return html`
@@ -165,7 +168,7 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
       ${(showSearch || showSelected) && html`
         <div class="mg-world-scope-tools">
           ${showSearch && html`
-            <input class="mg-search-input" type="search" aria-label=${`${label} 검색`}
+            <input ref=${searchInput} class="mg-search-input" type="search" aria-label=${`${label} 검색`}
               placeholder=${`${label} 검색`} value=${query} onInput=${(event: Event) => {
                 setQuery((event.currentTarget as HTMLInputElement).value)
                 setPage(0)
@@ -173,6 +176,10 @@ function WorldMemoryScopeOptions({ group, id, label, options, selection, onToggl
           `}
           ${showSelected && html`
             <button ref=${selectedToggle} type="button" class="mg-cat-chip" aria-pressed=${selectedOnly} onClick=${() => {
+              if (selectedOnly && (!hasMultiplePages || selection.size === 0)) {
+                if (hasMultiplePages) searchInput.current?.focus({ preventScroll: true })
+                else onFocusTrigger()
+              }
               setSelectedOnly(!selectedOnly)
               setQuery('')
               setPage(0)
@@ -220,6 +227,9 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
     }
   }, [open, props.categories, props.bundles, props.keepers])
   const hasSelection = projection !== null || scope.pinned.size > 0
+  const focusOpenGroup = () => {
+    if (open !== null) groupButtons.current[open]?.focus({ preventScroll: true })
+  }
 
   return html`
     <section class="mg-world-scope" aria-label="월드 메모리 탐색 범위">
@@ -259,8 +269,9 @@ export function WorldMemoryScopePanel(props: ScopePanelProps) {
             const selection = toggleWorldMemorySelection(scope[group], id)
             onChange({ ...scope, [group]: selection, commonOnly: scope.commonOnly && (group !== 'keepers' || selection.size > 1) })
           }}
+          onFocusTrigger=${focusOpenGroup}
           onClose=${() => {
-            groupButtons.current[currentGroup.id]?.focus({ preventScroll: true })
+            focusOpenGroup()
             setOpen(null)
           }} />
       `}

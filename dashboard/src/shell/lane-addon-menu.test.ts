@@ -86,7 +86,12 @@ describe('startLaneAddonMenu', () => {
   it('publishes groups from GET /api/v1/lane-addons and re-reads only on a new epoch', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const payload = {
-      configuration: { declarations: [declaration({ id: 'memory', ui_category: 'memory_judgment', title: 'Librarian' })] },
+      configuration: {
+        directory: '/x',
+        complete: true,
+        issues: [],
+        declarations: [declaration({ id: 'memory', ui_category: 'memory_judgment', title: 'Librarian' })],
+      },
       instances: [],
     }
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
@@ -101,6 +106,7 @@ describe('startLaneAddonMenu', () => {
     expect(String(spy.mock.calls[0]?.[0])).toContain('/api/v1/lane-addons')
     expect(laneAddonMenu.value.groups.map((g) => g.category)).toEqual(['memory_judgment'])
     expect(laneAddonMenu.value.groups[0]?.entries[0]?.installationId).toBe('memory')
+    expect(laneAddonMenu.value.groups[0]?.entries[0]?.title).toBe('Librarian')
     // A second start in the same epoch neither re-reads nor resets the menu.
     startLaneAddonMenu()
     expect(laneAddonMenu.value.kind).toBe('value')
@@ -179,5 +185,28 @@ describe('startLaneAddonMenu', () => {
     startLaneAddonMenu()
     expect(spy).not.toHaveBeenCalled()
     expect(laneAddonMenu.value).toEqual({ kind: 'value', groups: [] })
+  })
+
+  it('rejects an invalid declaration even when the menu reads before the Add-ons tab', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const payload = {
+      configuration: {
+        directory: '/x',
+        complete: true,
+        issues: [],
+        declarations: [declaration({ application: { kind: 'unexpected' } })],
+      },
+      instances: [],
+    }
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } }),
+    )
+    startLaneAddonMenu()
+    await vi.waitFor(() => {
+      expect(resourceCache.observe('runtime:lane-addons').value).toMatchObject({
+        kind: 'failed',
+        error: { message: expect.stringContaining('unexpected') },
+      })
+    })
   })
 })

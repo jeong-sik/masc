@@ -16,6 +16,7 @@
 import { signal, type ReadonlySignal } from '@preact/signals'
 import { apiGet, authSession, canAccessMemberWorkspace, resourceCache, sessionEpoch } from '../core'
 import { expectWireRecord } from '../lib/wire-decode'
+import { decodeLaneAddonsPayload } from '../workspaces/runtime/addon-configuration'
 
 /** Mirrors `Lane_addon_category.t` on the server; the wire form is the string. */
 export const LANE_ADDON_CATEGORIES = [
@@ -211,7 +212,7 @@ export function startLaneAddonMenu(): void {
   void resourceCache
     .fetch<unknown>(
       'runtime:lane-addons',
-      (signal) => apiGet<unknown>('/api/v1/lane-addons', { signal }),
+      (signal) => apiGet('/api/v1/lane-addons', { signal, decode: decodeLaneAddonsPayload }),
       { ttlMs: 15_000, topics: ['lane_addon', 'lane_addon_exports_changed'], reason: 'mount' },
     )
     .catch(() => {

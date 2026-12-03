@@ -2,7 +2,7 @@
 ; temporary directory.
 
 (tests
- (names test_operation_store)
+ (names test_operation_store test_settings)
  (package masc-desktop)
  (modules :standard)
  (libraries masc_desktop_store masc_desktop_chat eio eio_main unix uri alcotest))

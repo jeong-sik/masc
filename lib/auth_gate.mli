@@ -32,18 +32,16 @@
     the Keeper a person makes is theirs (plan D1-5), with
     [Manage_own_keeper] in the scope of a PAT.
 
-    {b Kinds.} [Always_public] and [Public_read Open_when_strict] need no
-    credential: multi-account mode is strict, and the A4d routes stay open
-    under strict auth. Every other kind needs one,
-    except the routes of a browser login, which judge the request themselves
-    ([Self_authenticated Browser_session]): the start and the callback of a
-    login run before the browser has a session. The MCP endpoint of a person
-    ([Self_authenticated Person_mcp]) and the multi-account dashboard bridge
-    ([Self_authenticated Multi_account_dashboard]) judge themselves as well:
-    each calls {!decide} for the access tier or tool that the request names. The OAuth routes and the
-    loopback dev token are not served in multi-account mode. A credential that
-    is presented is authenticated on every kind, so a revoked or legacy one is
-    refused even where none is needed. *)
+    {b Route handling.} The HTTP router passes [Always_public] and
+    [Self_authenticated] requests directly to their handlers. Browser login
+    and external OAuth callbacks check their own protocol state. The person
+    MCP and multi-account dashboard handlers call {!decide} for the access
+    tier or tool named by the request.
+
+    When {!decide} judges an optional-credential route ([Always_public] or
+    [Public_read Open_when_strict]), it admits an anonymous request and
+    authenticates any credential supplied. For a handler-owned decision it
+    returns [Judged_by_route]. *)
 
 (** What authenticated the request. *)
 type binding =

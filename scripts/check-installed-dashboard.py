@@ -1,23 +1,42 @@
 #!/usr/bin/env python3
 """Check the running installed binary and its actual public dashboard bytes."""
 import argparse
+from contextlib import closing
 import hashlib
 from html.parser import HTMLParser
+from http.client import HTTPConnection
 import json
 from pathlib import Path
-import urllib.request
 import urllib.error
+import urllib.parse
+import urllib.request
 import os
+import subprocess
 import sys
 import time
 
+
+def loopback_port(value):
+    try:
+        port = urllib.parse.urlsplit(value).port
+    except ValueError:
+        port = None
+    if not port or value.rstrip("/") != f"http://127.0.0.1:{port}":
+        raise argparse.ArgumentTypeError("Use a local server at http://127.0.0.1:PORT.")
+    return port
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--binary", type=Path, required=True)
-parser.add_argument("--base-url", required=True)
+parser.add_argument("--base-url", dest="port", type=loopback_port, metavar="HTTP_URL", required=True)
+parser.add_argument("--base-path", type=Path, required=True,
+                    help="Workspace of the running server; its local operator reads /health?full=1")
 parser.add_argument("--expected-source", help="Require the installed and running source commit")
 parser.add_argument("--exercise-corruption", action="store_true",
                     help="Corrupt and restore files; use only on an isolated install-smoke fixture")
 args = parser.parse_args()
+port = args.port
+base_url = f"http://127.0.0.1:{port}"
 binary = args.binary.resolve(strict=True)
 receipt = json.loads((binary.parent / "release.json").read_text())
 if args.expected_source is not None and receipt["source_commit"] != args.expected_source:
@@ -26,22 +45,41 @@ files = {entry["path"]: entry for entry in receipt["files"]}
 
 
 def get(route):
-    with urllib.request.urlopen(args.base_url + route, timeout=10) as response:
+    with urllib.request.urlopen(base_url + route, timeout=10) as response:
         return response.read()
 
 
+def operator_session():
+    """`/health?full=1` needs CanAdmin, which no PAT has: sign in as the local
+    operator with `masc login`. A GET needs no CSRF token."""
+    subprocess.run([str(binary), "login", "--base-path", str(args.base_path), "--port", str(port)],
+                   check=True, stdout=subprocess.DEVNULL, timeout=90)
+    session = (args.base_path / ".masc/auth/local-operator.session").read_text().strip()
+    return {"Cookie": "__Host-masc_session=" + session}
+
+
+def full_health():
+    # The operator session stays on the same loopback origin as masc login.
+    with closing(HTTPConnection("127.0.0.1", port, timeout=10)) as connection:
+        connection.request("GET", "/health?full=1", headers=operator)
+        with connection.getresponse() as response:
+            if response.status != 200:
+                raise SystemExit(f"installed server refused full health (HTTP {response.status})")
+            return json.load(response)
+
+
 def get_dashboard():
-    with urllib.request.urlopen(args.base_url + "/dashboard", timeout=10) as response:
+    with urllib.request.urlopen(base_url + "/dashboard", timeout=10) as response:
         return response.read(), response.status, dict(response.headers.items())
 
 
 readiness = json.loads(get("/health/ready"))
 if not isinstance(readiness, dict) or readiness.get("ready") is not True:
     raise SystemExit("installed server is not ready for dashboard verification")
-health = json.loads(get("/health?full=1"))
+operator = operator_session()
+health = full_health()
 if not isinstance(health, dict) or "build" not in health:
-    raise SystemExit("server answered the public health probe, which names no build; "
-                     "run this check against a loopback install without strict auth")
+    raise SystemExit("server answered the public health probe, which names no build")
 if health["build"]["binary_commit"] != receipt["source_commit"]:
     raise SystemExit("running binary commit differs from installed receipt")
 if Path(health["build"]["executable_path"]).resolve() != binary:
@@ -117,7 +155,7 @@ def primed():
     # restored files settle enough to be cached.
     time.sleep(0.2)
     for _ in range(2):
-        surface = json.loads(get("/health?full=1"))["dashboard_surface"]
+        surface = full_health()["dashboard_surface"]
         if surface["status"] != "ok":
             raise SystemExit("intact installed release health is not ok: " + json.dumps(surface, sort_keys=True))
 
@@ -130,7 +168,7 @@ def unavailable(case):
             raise SystemExit("invalid installed binding did not return 503")
     else:
         raise SystemExit("invalid installed binding served dashboard bytes")
-    surface = json.loads(get("/health?full=1"))["dashboard_surface"]
+    surface = full_health()["dashboard_surface"]
     if surface["status"] != "unavailable" or surface["installed_release"]["status"] != "unavailable":
         print(f"dashboard_surface after {case}: {json.dumps(surface, sort_keys=True)}", file=sys.stderr)
         raise SystemExit(f"invalid installed binding lacks unavailable evidence ({case})")

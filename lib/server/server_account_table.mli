@@ -4,8 +4,9 @@
 
 (** The route table of the account server ({!Server_accounts}).
 
-    Every route is judged by [Auth_gate.decide], through
-    [Server_auth_gate_wrappers] or in its own self-authenticated handler.
+    Access follows the route registration. Public handlers dispatch directly,
+    protected routes use [Server_auth_gate_wrappers], and self-authenticated
+    handlers own their credential checks.
 
     The type is abstract and {!make} is its only maker. The ingress of the
     table ({!Server_http_ingress.serve_table}) takes this type, so it cannot

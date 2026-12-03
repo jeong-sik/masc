@@ -572,6 +572,34 @@ let test_pricing_and_formatting_are_nonfunctional () =
     (evidence first = evidence formatted)
 ;;
 
+(* A long-context tier and a 12-hour cache-write price are prices like the
+   base rate: each one changes the auditable evidence and leaves the generation
+   alone, so evidence never hides a price the cost estimate reads. *)
+let test_long_context_and_12h_prices_are_evidence () =
+  let priced extra =
+    snapshot (target_catalog ~model_extra:("output_per_million = 2.0\n" ^ extra) ())
+  in
+  let tier threshold =
+    Printf.sprintf
+      "long_context_threshold_tokens = %d\n\
+       long_input_per_million = 2.0\n\
+       long_output_per_million = 4.0\n"
+      threshold
+  in
+  let base = priced "" in
+  let pairs =
+    [ "long-context tier", base, priced (tier 4096)
+    ; "long-context threshold", priced (tier 4096), priced (tier 2048)
+    ; "12h cache write", base, priced "cache_write_12h_multiplier = 2.5\n"
+    ]
+  in
+  List.iter
+    (fun (label, left, right) ->
+       check bool (label ^ " changes catalog evidence") true (evidence left <> evidence right);
+       check string (label ^ " leaves generation unchanged") (generation left) (generation right))
+    pairs
+;;
+
 (* The preset vocabulary is closed: [Capability_preset.of_string] is an exact
    match on the canonical labels, and [Capability_manifest] rejects any other
    [base] at parse time instead of defaulting. So a former short label is not an
@@ -1011,6 +1039,10 @@ let () =
             "pricing and formatting nonfunctional"
             `Quick
             test_pricing_and_formatting_are_nonfunctional
+        ; test_case
+            "long-context and 12h prices are evidence"
+            `Quick
+            test_long_context_and_12h_prices_are_evidence
         ; test_case
             "model preset vocabulary is closed"
             `Quick

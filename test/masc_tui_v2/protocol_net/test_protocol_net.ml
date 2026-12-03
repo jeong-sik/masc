@@ -2975,6 +2975,38 @@ let test_v25_data_pipeline_decoders () =
     (Some 0.5) (List.hd error_only_cost.hourly_buckets).total_cost_usd;
   Alcotest.(check (option (float 0.01))) "error-only unpriced model leaves complete fleet cost"
     (Some 0.5) (Observed.to_option error_only_cost.fleet_cost_usd);
+  let error_only_priced =
+    expect_ok "error-only priced model is spend"
+      (Wire_runtime.decode_models_metrics ~observed_at:t0
+         (parse_json
+            {|{
+              "models": [
+                {
+                  "model_id": "priced",
+                  "entry_count": 1,
+                  "success_count": 1,
+                  "total_cost_usd": 0.5,
+                  "buckets": [
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 1, "total_cost_usd": 0.5 }
+                  ]
+                },
+                {
+                  "model_id": "error-only-priced",
+                  "entry_count": 1,
+                  "success_count": 0,
+                  "error_count": 1,
+                  "total_cost_usd": 0.25,
+                  "buckets": [
+                    { "ts_start": 1795253600.0, "entry_count": 1, "success_count": 0, "error_count": 1, "total_cost_usd": 0.25 }
+                  ]
+                }
+              ]
+            }|}))
+  in
+  Alcotest.(check (option (float 0.01))) "error-only priced model adds to the bucket cost"
+    (Some 0.75) (List.hd error_only_priced.hourly_buckets).total_cost_usd;
+  Alcotest.(check (option (float 0.01))) "error-only priced model adds to the fleet cost"
+    (Some 0.75) (Observed.to_option error_only_priced.fleet_cost_usd);
   let rm_unavail =
     expect_ok "decode_runtime_metrics unavailable"
       (Wire_runtime.decode_runtime_metrics ~observed_at:t0

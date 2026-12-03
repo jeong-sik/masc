@@ -544,8 +544,18 @@ let canonical_catalog_evidence catalog model_entries target_declarations =
           (Binding.catalog_anthropic_thinking_control model.anthropic_thinking_control)
       ; "input_per_million=" ^ option_price model.input_per_million
       ; "output_per_million=" ^ option_price model.output_per_million
+      ; "long_context="
+        ^ (match model.long_context with
+           | None -> "none"
+           | Some (tier : Model_catalog.long_context_pricing) ->
+             Printf.sprintf
+               "threshold=%d,input=%s,output=%s"
+               tier.threshold_tokens
+               (option_price (Some tier.input_per_million))
+               (option_price (Some tier.output_per_million)))
       ; "cache_write_multiplier=" ^ option_price model.cache_write_multiplier
       ; "cache_write_1h_multiplier=" ^ option_price model.cache_write_1h_multiplier
+      ; "cache_write_12h_multiplier=" ^ option_price model.cache_write_12h_multiplier
       ; "cache_read_multiplier=" ^ option_price model.cache_read_multiplier
       ])
   in

@@ -21,6 +21,7 @@ import coding_eval_inputs as inputs
 
 DATASET = "princeton-nlp/SWE-bench_Verified"
 SCHEMA = "masc.swebench_verified.case.v1"
+COHORT_EVIDENCE_SCHEMA = "masc.swebench_verified.cohort_evidence.v1"
 WORKER_FIELDS = ("instance_id", "repo", "base_commit", "problem_statement")
 RECEIPT_FIELDS = (
     "case_id", "run_index", "run_id", "operation_id", "provider", "model",
@@ -99,16 +100,26 @@ def viewer_rows(revision, offset, length):
     return data["num_rows_total"], rows
 
 
-@lru_cache(maxsize=1)
-def pinned_worker_table(revision):
-    # The viewer can expose only a newer revision or truncate a long issue.
-    # In that case read the named commit with the dataset publisher's client.
+def load_pinned_table(revision):
+    # The datasets Hub-name loader may use its latest cached version on a
+    # connection error. A full commit with the Hub snapshot client selects
+    # that commit both online and offline; datasets then opens a local tree.
+    if not full_commit(revision):
+        raise ValueError("expected a full dataset commit")
     try:
         from datasets import load_dataset
+        from huggingface_hub import snapshot_download
     except ImportError as error:
-        raise ValueError("the viewer could not serve the pinned rows; the preparation host needs "
-                         "the Hugging Face datasets package for revision-based loading") from error
-    return load_dataset(DATASET, split="test", revision=revision).select_columns(list(WORKER_FIELDS))
+        raise ValueError("loading a pinned dataset snapshot requires datasets and huggingface_hub") from error
+    snapshot = Path(snapshot_download(repo_id=DATASET, repo_type="dataset", revision=revision)).resolve()
+    if snapshot.name != revision or not (snapshot / "README.md").is_file():
+        raise ValueError("the requested dataset snapshot and its split metadata are unavailable")
+    return load_dataset(str(snapshot), name="default", split="test", verification_mode="basic_checks")
+
+
+@lru_cache(maxsize=1)
+def pinned_worker_table(revision):
+    return load_pinned_table(revision).select_columns(list(WORKER_FIELDS))
 
 
 def published_cases(revision, offset, durations):
@@ -230,7 +241,7 @@ def read_patch(playground):
         os.close(root)
 
 
-def require_settlement(run, op):
+def require_settlement(run, op, *, states=("Succeeded",)):
     request = read_json(run / "msg-request.json")
     admission = read_json(run / "msg-submit.json")
     final = read_json(run / "operation-final.json")
@@ -238,8 +249,15 @@ def require_settlement(run, op):
             or request.get("name") != "coding-eval-" + run.name
             or not isinstance(request.get("message"), str) or not request["message"]
             or not isinstance(op, str) or not op or admission.get("operation_id") != op
-            or final.get("operation_id") != op or final.get("state") != "Succeeded"):
-        raise ValueError("prediction lacks matching Keeper admission and successful settlement")
+            or final.get("operation_id") != op or final.get("state") not in states):
+        raise ValueError("episode lacks matching Keeper admission and terminal settlement")
+
+
+def require_failed_usage_settlement(run, episode):
+    if episode["usage_scope"] == "settled_keeper_turn":
+        if episode["status"] != "provider_error":
+            raise ValueError("unsettled episode cannot claim settled Keeper usage")
+        require_settlement(run, episode["operation_id"], states=("Failed", "Cancelled"))
 
 
 def message_identity(run):
@@ -259,6 +277,7 @@ def finish(run, playground, episode):
         except (OSError, ValueError) as error:
             state, reason = "patch_unavailable", str(error)
     elif receipt["status"] in ("provider_error", "timeout", "transport_error"):
+        require_failed_usage_settlement(run, receipt)
         state = "episode_failed"
     else:
         raise ValueError("unknown Keeper episode status")
@@ -268,8 +287,11 @@ def finish(run, playground, episode):
     publish(run / "evidence.json", inputs.encode(receipt) + b"\n")
 
 
-def cohort_lines(out, frozen, case_ids, provider, model, repeat, counts):
-    label = "masc/" + quote(provider, safe="") + "/" + quote(model, safe="")
+def model_label(provider, model):
+    return "masc/" + quote(provider, safe="") + "/" + quote(model, safe="")
+
+
+def cohort_episodes(out, frozen, case_ids, provider, model, repeat):
     for case_id in case_ids:
         identity = dict(provider=provider, model=model, case_id=case_id, run_index=repeat,
                         experiment_digest=frozen["experiment_digest"], memory_mode=frozen["inputs"]["memory_mode"])
@@ -289,15 +311,36 @@ def cohort_lines(out, frozen, case_ids, provider, model, repeat, counts):
         if state == "episode_failed":
             if row["status"] not in ("provider_error", "timeout", "transport_error"):
                 raise ValueError(f"invalid failure status for {run_id}")
+            require_failed_usage_settlement(run, row)
         elif row["status"] != "ok":
             raise ValueError(f"submission without a completed episode for {run_id}")
         else:
             require_settlement(run, row["operation_id"])
-        counts[state] += 1
-        yield inputs.encode(dict(instance_id=case_id, model_name_or_path=label, model_patch=patch)) + b"\n"
+        yield row
 
 
-def export(out):
+def prediction_line(row, label):
+    return inputs.encode(dict(instance_id=row["case_id"], model_name_or_path=label,
+                              model_patch=row["submission"]["model_patch"])) + b"\n"
+
+
+def episode_evidence_line(row):
+    return inputs.encode(row) + b"\n"
+
+
+def cohort_evidence_path(predictions):
+    return predictions.with_suffix(".evidence.json")
+
+
+def cohort_lines(out, frozen, case_ids, provider, model, repeat, counts, evidence_digest):
+    label = model_label(provider, model)
+    for row in cohort_episodes(out, frozen, case_ids, provider, model, repeat):
+        counts[row["submission"]["state"]] += 1
+        evidence_digest.update(episode_evidence_line(row))
+        yield prediction_line(row, label)
+
+
+def frozen_study(out):
     plan_path = out / "swebench-plan.json"
     frozen = read_json(out / "experiment.json")
     study = read_json(plan_path)
@@ -305,18 +348,28 @@ def export(out):
     if (experiment != inputs.digest_bytes(inputs.encode(frozen["inputs"]))
             or frozen["inputs"]["swebench_plan"] != inputs.file_identity(plan_path, "swebench-plan.json")):
         raise ValueError("the SWE-bench plan does not match the frozen experiment")
+    return frozen, study
+
+
+def export(out):
+    frozen, study = frozen_study(out)
     cohorts = []
     directory = out / "swebench-predictions"
     for provider, model in study["models"]:
         for repeat in range(1, study["repeats"] + 1):
             counts = Counter()
+            evidence_digest = hashlib.sha256()
             name = inputs.digest_bytes(inputs.encode([provider, model, repeat])) + ".jsonl"
-            digest = publish(directory / name,
-                             cohort_lines(out, frozen, study["case_ids"], provider, model, repeat, counts))
+            predictions = directory / name
+            digest = publish(predictions, cohort_lines(
+                out, frozen, study["case_ids"], provider, model, repeat, counts, evidence_digest))
+            evidence = dict(schema=COHORT_EVIDENCE_SCHEMA, file=name, experiment_digest=frozen["experiment_digest"],
+                            predictions_sha256=digest, episode_evidence_sha256=evidence_digest.hexdigest())
+            publish(cohort_evidence_path(predictions), inputs.encode(evidence) + b"\n")
             cohorts.append(dict(provider=provider, model=model, repeat=repeat, file=name,
                                 sha256=digest, submissions=dict(counts)))
     index = {"dataset": DATASET, "revision": study["revision"], "split": study["split"],
-             "instance_ids": study["case_ids"], "experiment_digest": experiment,
+             "instance_ids": study["case_ids"], "experiment_digest": frozen["experiment_digest"],
              "cohorts": cohorts, "official_verdict": None}
     # The index is the completion marker, published only after every cohort.
     publish(directory / "index.json", inputs.encode(index) + b"\n")

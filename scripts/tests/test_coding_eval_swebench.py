@@ -12,12 +12,13 @@ import sys
 import tempfile
 import tomllib
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/harness/lib"))
 import coding_eval_inputs as inputs
 import coding_eval_swebench as bench
+import coding_eval_swebench_grade as grading
 
 
 REVISION = "a" * 40
@@ -272,6 +273,193 @@ run_one configured fixture "$case_dir" 3 "$request"
             keeper = tomllib.load(stream)["keeper"]
         self.assertEqual(keeper["network_mode"], "none")
         self.assertEqual(keeper["tools"]["attached_allow"], [])
+
+    def export_grading_fixture(self, *, missing_price=True):
+        digest, cases = self.freeze(3)
+        for i, case in enumerate(cases):
+            identity = dict(provider="configured", model="fixture", case_id=case["instance_id"], run_index=1,
+                            memory_mode="off", experiment_digest=digest)
+            run_id = "run-" + inputs.digest_bytes(inputs.encode(identity))
+            run, playground = self.out / "runs" / run_id, self.root / "playgrounds" / run_id
+            playground.mkdir(parents=True)
+            op = f"op_fixture_{i}"
+            save(run / "msg-request.json", dict(name="coding-eval-" + run_id, message=case["problem_statement"]))
+            save(run / "msg-submit.json", dict(operation_id=op))
+            save(run / "operation-final.json", dict(operation_id=op, state="Failed" if i == 2 else "Succeeded"))
+            if i != 2:
+                (playground / "prediction.patch").write_text(f"fixture change {i}\n")
+            row = dict.fromkeys(bench.RECEIPT_FIELDS)
+            row.update(identity, run_id=run_id, status="provider_error" if i == 2 else "ok", operation_id=op,
+                       duration_ms=(i + 1) * 10, started_at=1, recorded_at=2,
+                       usage_scope="settled_keeper_turn", input_tokens=(5, 7, 11)[i], output_tokens=(2, 3, 4)[i],
+                       cost_usd=(0, None if missing_price else 0, 1 if missing_price else 0)[i], tool_calls=[])
+            bench.finish(run, playground, row)
+        with redirect_stdout(StringIO()):
+            bench.export(self.out)
+        return next((self.out / "swebench-predictions").glob("*.jsonl"))
+
+    def fixture_grader(self, *, solve=True, fail_first=False):
+        attempts = []
+
+        def data(binding, path):
+            path.write_bytes(inputs.encode(binding["instance_ids"]))
+            return inputs.file_identity(path, path.name)
+
+        def evaluator(checkout, attempt, selected, predictions, run_id, ids, workers, lock_fd):
+            attempts.append(attempt)
+            records = [json.loads(line) for line in predictions.read_bytes().splitlines()]
+            self.assertEqual([record["instance_id"] for record in records], ids)
+            self.assertEqual(json.loads(selected.read_text()), ids)
+            logs = attempt / "logs/evaluation" / run_id
+            self.assertFalse(logs.exists())
+            save(logs / "run.json", dict(dataset=str(selected), split="test", task_repo=None))
+            groups = dict(submitted=ids, completed=ids[:2], incomplete=[], empty_patch=ids[2:],
+                          resolved=ids[:1] if solve else [], unresolved=ids[1:2] if solve else ids[:2],
+                          error=[], infra_failure=[], ambiguous_failure=[])
+            official = dict(schema_version=2, total_instances=len(ids))
+            for key, values in groups.items():
+                official[key + "_ids"] = values
+                if key != "incomplete":
+                    official[key + "_instances"] = len(values)
+            save(logs / "results.json", official)
+            if fail_first and len(attempts) == 1:
+                raise subprocess.CalledProcessError(1, "fixture-grader")
+
+        return attempts, patch.object(grading, "pinned_dataset", data), patch.object(grading, "run_official", evaluator)
+
+    def test_grading_bundle_and_all_episode_cost_per_resolution(self):
+        predictions = self.export_grading_fixture()
+        destination = self.root / "grading"
+        attempts, data, run = self.fixture_grader(fail_first=True)
+        with data, run:
+            with self.assertRaises(subprocess.CalledProcessError):
+                grading.grade(predictions, self.root, destination, 1)
+            self.assertFalse((destination / "bundle").exists())
+            receipt = grading.grade(predictions, self.root, destination, 1)
+            self.assertEqual(grading.grade(predictions, self.root, destination, 1), receipt)
+            with self.assertRaises(ValueError):
+                grading.grade(predictions, self.root, destination, 2)
+        self.assertEqual(len(set(attempts)), 2)
+        result = grading.report(self.out, receipt.parent)
+        self.assertEqual((result["planned"], result["outcomes"]["resolved"], result["outcomes"]["empty_patch"]),
+                         (3, 1, 1))
+        self.assertEqual(result["resolved_fraction"], 1 / 3)
+        self.assertEqual(result["metrics"]["duration_ms"]["per_resolved"], 60)
+        self.assertEqual(result["metrics"]["input_tokens"]["per_resolved"], 23)
+        self.assertEqual(result["metrics"]["output_tokens"]["per_resolved"], 9)
+        self.assertEqual(result["metrics"]["cost_usd"],
+                         dict(measured_episodes=2, known_subtotal=1, total=None, per_resolved=None))
+        (receipt.parent / "results.json").write_text("{}")
+        with self.assertRaises(ValueError):
+            grading.report(self.out, receipt.parent)
+
+    def test_zero_resolutions_and_prediction_or_outcome_mismatch(self):
+        predictions = self.export_grading_fixture(missing_price=False)
+        attempts, data, run = self.fixture_grader(solve=False)
+        with data, run:
+            bundle = grading.grade(predictions, self.root, self.root / "grading", 1).parent
+        result = grading.report(self.out, bundle)
+        self.assertEqual(result["resolved_fraction"], 0)
+        self.assertEqual(result["metrics"]["cost_usd"]["total"], 0)
+        self.assertTrue(all(m["per_resolved"] is None for m in result["metrics"].values()))
+        upstream = bench.read_json(bundle / "results.json")
+        ids = result["cohort"]["instance_ids"]
+        upstream.update(resolved_instances=1, resolved_ids=[ids[2]])
+        with self.assertRaises(ValueError):
+            grading.official_outcomes(upstream, ids, {ids[2]})
+        predictions.write_bytes(predictions.read_bytes().replace(b"fixture change", b"other change"))
+        with self.assertRaises(ValueError):
+            grading.grade(predictions, self.root, self.root / "grading", 1)
+        self.assertEqual(len(attempts), 1)
+
+    def test_grading_cannot_join_changed_episode_measurements(self):
+        predictions = self.export_grading_fixture()
+        _, data, run = self.fixture_grader()
+        with data, run:
+            bundle = grading.grade(predictions, self.root, self.root / "grading", 1).parent
+        evidence = next((self.out / "runs").glob("*/evidence.json"))
+        observed = bench.read_json(evidence)
+        save(evidence, {**observed, "duration_ms": observed["duration_ms"] + 1})
+        with self.assertRaisesRegex(ValueError, "Keeper episode evidence differs"):
+            grading.report(self.out, bundle)
+
+    def test_settled_usage_requires_the_matching_terminal_operation(self):
+        predictions = self.export_grading_fixture()
+        _, data, run = self.fixture_grader()
+        with data, run:
+            bundle = grading.grade(predictions, self.root, self.root / "grading", 1).parent
+        failed = next(path for path in (self.out / "runs").glob("*/evidence.json")
+                      if bench.read_json(path)["status"] == "provider_error")
+        save(failed.parent / "operation-final.json", dict(operation_id="other-operation", state="Failed"))
+        with self.assertRaisesRegex(ValueError, "matching Keeper admission and terminal settlement"):
+            grading.report(self.out, bundle)
+
+    def test_export_adds_grading_evidence_to_an_older_index_without_rewriting_it(self):
+        predictions = self.export_grading_fixture()
+        companion = bench.cohort_evidence_path(predictions)
+        index_path = predictions.parent / "index.json"
+        original = {path: path.read_bytes() for path in (index_path, predictions, companion)}
+        companion.unlink()
+        with self.assertRaisesRegex(ValueError, "rerun export"):
+            grading.cohort_binding(predictions)
+        with redirect_stdout(StringIO()):
+            bench.export(self.out)
+        for path, content in original.items():
+            self.assertEqual(path.read_bytes(), content)
+        self.assertEqual(grading.cohort_binding(predictions)[0]["episode_evidence_sha256"],
+                         bench.read_json(companion)["episode_evidence_sha256"])
+
+    def test_dataset_projection_uses_the_requested_revision_and_order(self):
+        library = MagicMock()
+        hub = MagicMock()
+        snapshot = self.root / "snapshots" / REVISION
+        snapshot.mkdir(parents=True)
+        (snapshot / "README.md").write_text("fixture split metadata")
+        hub.snapshot_download.return_value = str(snapshot)
+        table = library.load_dataset.return_value
+        table.__len__.return_value = 3
+        table.__getitem__.return_value = ["one", "two", "three"]
+        table.select.return_value.to_parquet.side_effect = lambda p: Path(p).write_bytes(b"fixture")
+        binding = dict(instance_ids=["three", "one"], split="test", revision=REVISION)
+        path = self.root / "selected.parquet"
+        with patch.dict(sys.modules, {"datasets": library, "huggingface_hub": hub}):
+            self.assertEqual(grading.pinned_dataset(binding, path), inputs.file_identity(path, path.name))
+            hub.snapshot_download.assert_called_once_with(repo_id=bench.DATASET, repo_type="dataset", revision=REVISION)
+            library.load_dataset.assert_called_once_with(str(snapshot.resolve()), name="default",
+                                                        split="test", verification_mode="basic_checks")
+            hub.snapshot_download.return_value = str(snapshot.parent / ("f" * 40))
+            with self.assertRaises(ValueError):
+                bench.load_pinned_table(REVISION)
+            self.assertEqual(library.load_dataset.call_count, 1)
+        table.select.assert_called_once_with([2, 0])
+
+    def test_grader_process_imports_the_archived_commit_and_receives_the_selection(self):
+        origin = self.root / "upstream"
+        package = origin / "swebench"
+        harness = package / "harness"
+        harness.mkdir(parents=True)
+        marker = package / "__init__.py"
+        marker.write_text("source = 'pinned'\n")
+        (harness / "__init__.py").write_text("")
+        (harness / "run_evaluation.py").write_text(
+            "import json, pathlib, sys, swebench\n"
+            "pathlib.Path('invoked.json').write_text(json.dumps([swebench.source, *sys.argv[1:]]))\n")
+        git = ["git", "-C", str(origin), "-c", "commit.gpgSign=false", "-c", "core.hooksPath=/dev/null",
+               "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+        subprocess.run(git + ["init", "--quiet", "--template="], check=True)
+        subprocess.run(git + ["add", "swebench"], check=True)
+        subprocess.run(git + ["commit", "--quiet", "-m", "fixture grader"], check=True)
+        commit = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+        marker.write_text("source = 'modified working tree'\n")
+        attempt = self.root / "grade attempt"
+        attempt.mkdir()
+        ids = ["sample__math-1", "sample__math-3"]
+        data, predictions = attempt / "selected.parquet", attempt / "predictions.jsonl"
+        with patch.object(grading, "GRADER_COMMIT", commit), (attempt / "lock").open("a+b") as lock:
+            grading.run_official(origin, attempt, data, predictions, "fixture-run", ids, 1, lock.fileno())
+        self.assertEqual(bench.read_json(attempt / "invoked.json"),
+                         ["pinned", "--dataset_name", str(data), "--split", "test", "--predictions_path",
+                          str(predictions), "--instance_ids", *ids, "--run_id", "fixture-run", "--max_workers", "1"])
 
 
 if __name__ == "__main__":

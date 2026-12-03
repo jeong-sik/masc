@@ -192,8 +192,9 @@ earlier run is not graded after a new admission failure.
 The same driver accepts issues from a pinned revision of the public Verified
 test split. Preparation reads the issue number, repository, base commit and
 problem statement. The dataset viewer must attest the exact revision and
-return complete worker fields. When it cannot, the preparation host uses the
-Hugging Face `datasets` package to load the pinned revision. The grader's
+return complete worker fields. When it cannot, the preparation host opens a
+Hugging Face Hub snapshot of the exact commit as a local dataset. The same
+snapshot loader supplies the grading data and checks the test split. The grader's
 reference patches, hints and test lists stay out of the prepared case.
 
 For one reproducible example, set `study` to an absolute experiment directory.
@@ -233,32 +234,50 @@ JSONL and SHA-256 for each model and repeat. To regenerate the export from
 retained receipts, run `python3 scripts/harness/lib/coding_eval_swebench.py
 export --out "$study/run"`. This command only reads and writes artifacts.
 
-On the separate Linux grading host, take the predictions directory from the
-run and use the official grader at commit
-`02e7a74ffd0b707aab73d203fe87bdc7c76afc8e`. For the single-instance example
-above, set `pred` to that directory and `grade` to an absolute grading
-directory. The local Parquet file supplies the exact grading tests from the
-selected dataset revision. The run ID binds the experiment, repeat and patch
-file digest to the upstream evaluation cache.
+### Grading and cost per resolved issue
+
+Transfer the predictions directory, including each cohort's evidence digest
+file, to a separate Linux grading host with
+Docker, Hugging Face `datasets` and the dependencies of the official SWE-bench
+grader. Set `pred` to the transferred directory, `grader` to an upstream Git
+checkout containing commit `02e7a74ffd0b707aab73d203fe87bdc7c76afc8e` and
+`grade` to a private output directory for this cohort. The example selects
+the first model/repeat in the index. For an earlier export that lacks the
+evidence digest files, rerun the file-only export from the original experiment
+before transferring the directory.
 
 ```bash
-set -e
-mkdir -p "${grade:?}"
-cd "$grade"
-curl -fsSL "https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/resolve/c104f840cc67f8b6eec6f759ebc8b2693d585d4a/data/test-00000-of-00001.parquet" -o verified.parquet
-printf '%s  %s\n' a45b1fe4e2f0c8390b2b2938ac83e92ed5979000856808f3679c07812e9e6dcd verified.parquet | sha256sum -c -
 file=$(jq -er '.cohorts[0].file' "${pred:?}/index.json")
-sha=$(jq -er '.cohorts[0].sha256' "$pred/index.json")
-printf '%s  %s\n' "$sha" "$pred/$file" | sha256sum -c -
-run_id=$(jq -er '[.experiment_digest, (.cohorts[0].repeat|tostring), .cohorts[0].sha256] | join("-")' "$pred/index.json")
-python -m swebench.harness.run_evaluation --dataset_name "$grade/verified.parquet" \
-  --split test --instance_ids astropy__astropy-12907 --predictions_path "$pred/$file" \
-  --run_id "$run_id" --max_workers 1
+python3 scripts/harness/lib/coding_eval_swebench_grade.py grade \
+  --predictions "$pred/$file" --grader-checkout "${grader:?}" --out "${grade:?}" --max-workers 1
 ```
 
-For a larger cohort pass all instance IDs from its index, including empty
-predictions. The official report supplies the resolved count. A one-instance
-result applies to that instance. [Official evaluation guide](https://www.swebench.com/SWE-bench/guides/evaluation/) · [Pinned dataset](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/tree/c104f840cc67f8b6eec6f759ebc8b2693d585d4a)
+The command verifies the predictions, selects all planned instances from the
+pinned dataset revision and runs the upstream evaluator from an archive of the
+specified commit. Each attempt receives a fresh grading cache. A completed
+retry reuses the published bundle. Private reference tests and full grading
+logs stay on the grading host. The portable `bundle/` contains the upstream
+`results.json` and a `grade.json` receipt identifying the grader, selected data,
+predictions, ordered Keeper episode receipts and result digests. [Official report format](https://github.com/SWE-bench/SWE-bench/blob/02e7a74ffd0b707aab73d203fe87bdc7c76afc8e/swebench/harness/reporting.py)
+
+Return those two files to the original experiment host. Set `bundle` to their
+directory and run the file-only report.
+
+```bash
+python3 scripts/harness/lib/coding_eval_swebench_grade.py report \
+  --out "$study/run" --grade "${bundle:?}"
+```
+
+The report verifies the original Keeper receipts and their prediction bytes.
+It records a digest of the ordered episode IDs, statuses and measurements.
+Its resolution rate uses every selected issue, including empty patches and
+grading errors. For elapsed milliseconds, scoped Keeper input/output tokens and
+USD, it sums all attempts and divides by the number the official grader
+resolved. Each measure includes its known subtotal and measured-episode count.
+Partial coverage leaves its total and per-resolved value unknown. Zero solves
+also leaves per-resolved values unknown. Elapsed time sums Keeper episode
+durations. Grader compute and calls outside the Keeper episode have separate
+costs. A one-instance result applies to that instance. [Evaluation guide](https://www.swebench.com/SWE-bench/guides/evaluation/)
 
 The fixture suite exercises preparation, a two-commit checkout, a simulated
 Keeper success and admission failure, patch capture and export through

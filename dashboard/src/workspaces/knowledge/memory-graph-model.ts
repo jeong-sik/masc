@@ -220,6 +220,7 @@ export interface GraphEdgePath {
   readonly kind: GraphEdgeKind
   readonly label: string
   readonly reason?: string
+  readonly replacementRevision?: { readonly seq: number; readonly factId: string }
   readonly dashed: boolean
   readonly tone: GraphTone
   readonly pathD: string
@@ -1401,6 +1402,9 @@ export function buildWorldSynthesisGraphLayout(input: WorldSynthesisSnapshot & {
       kind: e.kind,
       label: labelForWorldEdgeKind(e.kind),
       reason: e.reason || undefined,
+      ...(e.kind === 'supersedes' && e.createdSeq !== null && Number.isSafeInteger(e.createdSeq) && e.createdSeq > 0
+        ? { replacementRevision: { seq: e.createdSeq, factId: e.fromFactId } }
+        : {}),
       dashed: isConflict,
       tone: isConflict ? 'err' : e.kind === 'synthesizes_from' ? 'brass' : 'info',
       ...geom,

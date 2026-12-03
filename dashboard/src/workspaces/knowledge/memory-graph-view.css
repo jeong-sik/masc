@@ -1037,6 +1037,8 @@
   pointer-events: none;
 }
 
+.mg-atlas-edge-label--replacement { fill: var(--atlas-lilac); }
+
 .mg-shell--atlas .mg-inspector {
   border: 0;
   border-block-start: 1px solid var(--atlas-rule);

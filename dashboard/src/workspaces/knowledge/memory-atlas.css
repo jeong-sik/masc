@@ -499,7 +499,17 @@
 }
 
 .mg-atlas-line--gold { border-color: var(--atlas-gold); }
+.mg-atlas-line--replacement {
+  block-size: 2px;
+  border: 0;
+  background: linear-gradient(to right, var(--atlas-lilac) 0 53%, transparent 53% 70%, var(--atlas-lilac) 70% 84%, transparent 84%);
+}
 .mg-atlas-line--conflict { border-color: var(--atlas-pink); border-block-start-style: dashed; }
+
+@media (forced-colors: active) {
+  .mg-atlas-line--replacement { border-block-start: 2px dotted CanvasText; }
+}
+
 .mg-atlas-line--people {
   width: 0.61rem;
   height: 0.61rem;

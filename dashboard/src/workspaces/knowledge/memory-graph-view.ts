@@ -30,7 +30,7 @@ import {
   viewportWithinTerritory,
 } from './memory-atlas-overview'
 import { prepareMemoryGraph } from './memory-graph-scene'
-import { GraphPageControls, MemoryRelationshipFlow, OffscreenMemoryRelations } from './memory-graph-relations'
+import { GraphPageControls, MemoryRelationshipFlow, OffscreenMemoryRelations, type ReplacementRecords } from './memory-graph-relations'
 import type { WorldMemoryScope } from './world-memory-scope'
 import {
   generateMemoryMermaid,
@@ -75,6 +75,7 @@ export interface MemoryGraphViewProps {
     readonly onChange: (claimId: string | null) => void
     readonly onReveal: (claimId: string) => void
     readonly inspectorDates?: ComponentChildren
+    readonly replacement?: ReplacementRecords
     readonly context?: {
       readonly content: ComponentChildren
       readonly onClear: () => void
@@ -95,6 +96,8 @@ export interface MemoryGraphViewProps {
   readonly testIdPrefix?: string
 }
 
+const ATLAS_REPLACEMENT_DATE = new Intl.DateTimeFormat('ko-KR', { month: 'short', day: 'numeric' })
+const ATLAS_REPLACEMENT_DASH = '9 3 2 3'
 const MIN_ZOOM = 0.45
 const MAX_ZOOM = 2.0
 const ZOOM_STEP = 0.2
@@ -926,6 +929,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const sharedClaimId = props.worldSelection?.claimId ?? null
   const selectionContext = props.worldSelection?.context
   const replyContext = props.worldSelection?.replyContext
+  const replacementDate = props.worldSelection?.replacement?.dateFor
   const focusSelectedView = () => shellRef.current?.querySelector<HTMLButtonElement>('.mg-header [role="tab"][aria-selected="true"]')
     ?.focus({ preventScroll: true })
   const selectedNodeId = props.worldSelection
@@ -1754,14 +1758,18 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       if (edge.fromId === selectedNode.id || edge.toId === selectedNode.id) direct.push(edge)
       else background.push(edge)
     }
-    // Keep a recorded conflict visible even when another kind shares its path.
-    direct.sort((a, b) => Number(a.kind === 'contradicts') - Number(b.kind === 'contradicts'))
+    // Keep the conflict or replacement trace legible when multiple relationships share a path.
+    const paintOrder = (edge: GraphEdgePath) => edge.kind === 'contradicts' ? 2 : edge.kind === 'supersedes' ? 1 : 0
+    direct.sort((a, b) => paintOrder(a) - paintOrder(b))
     return {
       edges: background.concat(direct),
       direct,
-      labels: planAtlasEdgeLabels(direct, visibleBounds, sceneIndex.visibleNodes),
+      labels: planAtlasEdgeLabels(direct, visibleBounds, sceneIndex.visibleNodes, ({ replacementRevision }) => {
+        const date = replacementRevision && replacementDate?.(replacementRevision)
+        return date && ATLAS_REPLACEMENT_DATE.format(date)
+      }),
     }
-  }, [isAtlas, atlasOverview, sceneIndex, selectedNode, visibleScene.edges, visibleBounds])
+  }, [isAtlas, atlasOverview, sceneIndex, selectedNode, visibleScene.edges, visibleBounds, replacementDate])
   const overviewPaths = useMemo(
     () => atlasOverview ? atlasOverviewPaths(visibleScene, zoom, props.highlightedClaimIds, overviewProjection) : null,
     [atlasOverview, visibleScene, zoom, props.highlightedClaimIds, overviewProjection],
@@ -2082,10 +2090,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     `}
                     ${overviewPaths && html`
                       <g class="mg-atlas-overview" aria-hidden="true">
-                        ${overviewPaths.edges.map(({ key, tone, path, dashed, count, width }) => html`
-                          <path key=${key} d=${path} class=${`mg-edge--${tone} mg-atlas-overview-links`}
+                        ${overviewPaths.edges.map(({ key, kind, tone, path, dashed, count, width }) => html`
+                          <path key=${key} d=${path} class=${`mg-edge--${kind === 'supersedes' ? 'stalled' : tone} mg-atlas-overview-links`}
                             data-relations=${count} style=${{ strokeWidth: width }}
-                            stroke-dasharray=${dashed ? '3 3' : undefined} />
+                            stroke-dasharray=${kind === 'supersedes' ? ATLAS_REPLACEMENT_DASH : dashed ? '3 3' : undefined} />
                         `)}
                         ${overviewPaths.nodes.map(({ key, tone, path, context }) => html`
                           <path key=${key} d=${path} class=${`mg-atlas-territory--${tone} mg-atlas-overview-marks ${context ? 'is-context' : ''}`} />
@@ -2102,19 +2110,22 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     ${!atlasOverview && (atlasRelationships?.edges ?? visibleScene.edges).map((edge) => {
                       const isActive = selectedNode !== null && (edge.fromId === selectedNode.id || edge.toId === selectedNode.id)
                       const isDimmed = selectedNode !== null && !isActive
+                      const replacement = isAtlas && edge.kind === 'supersedes'
+                      const tone = replacement ? 'stalled' : edge.tone
+                      const dash = replacement ? ATLAS_REPLACEMENT_DASH : edge.dashed ? '6 4' : undefined
                       const label = !isDependencyMap || isActive ? edge.label : ''
                       const displayLabel = label.length > 14 ? `${label.slice(0, 13)}…` : label
                       return html`
                         <g key=${edge.id} data-testid="mg-edge">
                           ${isAtlas && isActive && html`
-                            <path aria-hidden="true" d=${edge.pathD} class=${`mg-atlas-link-light mg-edge--${edge.tone}`}
-                              stroke-dasharray=${edge.dashed ? '6 4' : undefined} />
+                            <path aria-hidden="true" d=${edge.pathD} class=${`mg-atlas-link-light mg-edge--${tone}`}
+                              stroke-dasharray=${dash} />
                           `}
                           <path
                             d=${edge.pathD}
-                            class=${`mg-edge-path mg-edge--${edge.tone} ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
-                            stroke-dasharray=${edge.dashed ? '6 4' : undefined}
-                            marker-end=${edge.kind === 'contradicts' ? undefined : `url(#mg-arrow-${prefix}-${edge.tone})`}
+                            class=${`mg-edge-path mg-edge--${tone} ${isActive ? 'is-active' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
+                            stroke-dasharray=${dash}
+                            marker-end=${edge.kind === 'contradicts' ? undefined : `url(#mg-arrow-${prefix}-${tone})`}
                           />
                           ${!isAtlas && displayLabel && html`
                             <g transform=${`translate(${edge.labelX}, ${edge.labelY})`} opacity=${isDimmed ? 0.25 : 1}>
@@ -2132,7 +2143,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       const label = atlasRelationships.labels.get(edge.id)
                       return label && html`
                         <text key=${edge.id} x=${edge.labelX} y=${edge.labelY + ATLAS_EDGE_LABEL_BASELINE}
-                          text-anchor="middle" class="mg-atlas-edge-label">${label}</text>
+                          text-anchor="middle" class=${edge.kind === 'supersedes'
+                            ? 'mg-atlas-edge-label mg-atlas-edge-label--replacement' : 'mg-atlas-edge-label'}>${label}</text>
                       `
                     })}
 
@@ -2246,7 +2258,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
               ${showAtlasIndex ? null : isAtlas ? html`
                 <div class="mg-legend mg-atlas-legend" aria-label="지도 기호">
-                  <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--blue" /> 구체화 · 대체</span>
+                  <span class="mg-legend-item"><i class="mg-atlas-line" /> 구체화</span>
+                  <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--replacement" /> 대체</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--gold" /> 종합</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--conflict" /> 충돌</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--people" /> 여러 Keeper 기여</span>
@@ -2329,7 +2342,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
           </div>
 
           <${MemoryRelationshipFlow} key=${selectedNode.id} current=${selectedNode} edges=${relatedEdges}
-            nodeById=${nodeById} label=${relationLabel} onFollow=${followNode} readingOrder=${atlasContext}>
+            nodeById=${nodeById} label=${relationLabel} onFollow=${followNode} readingOrder=${atlasContext}
+            replacement=${atlasContext ? props.worldSelection?.replacement : undefined}>
             ${atlasContext
               ? html`<h4 class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</h4>`
               : html`<p class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</p>`}

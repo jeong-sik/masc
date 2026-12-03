@@ -35,3 +35,16 @@ it('admits only readable selected labels, prioritizing conflict and warning text
     ['long', '보완하는기억관계가있어요🔗…'],
   ])
 })
+
+it('keeps a replacement label readable when its recorded date would be clipped', () => {
+  const replacement: GraphEdgePath = {
+    id: 'replacement', fromId: 'before', toId: 'after', kind: 'supersedes',
+    label: '대체', labelX: 90, labelY: 45, pathD: '', dashed: false, tone: 'info',
+  }
+  const viewport = { left: 0, top: 0, right: 180, bottom: 100 }
+  const dated = () => '12월 2일'
+  const noNode = () => []
+  expect(planAtlasEdgeLabels([replacement], viewport, noNode, dated).get(replacement.id)).toBe('대체 · 12월 2일')
+  expect(planAtlasEdgeLabels([replacement], { ...viewport, right: 125 }, noNode, dated).get(replacement.id)).toBe('12월 2일')
+  expect(planAtlasEdgeLabels([replacement], { ...viewport, right: 110 }, noNode, dated).get(replacement.id)).toBe('대체')
+})

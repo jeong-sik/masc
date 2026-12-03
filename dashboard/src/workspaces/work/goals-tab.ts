@@ -307,7 +307,8 @@ export function GoalsTab(props: WorkspaceViewProps) {
     return Promise.all([refreshGoalList(reason), refreshVerificationList(reason)])
   }, [epoch, canReadMember])
 
-  useEffect(() => {
+  // Dispatch the authorized reads before the tab's first paint.
+  useLayoutEffect(() => {
     void loadData('mount')
   }, [loadData])
 

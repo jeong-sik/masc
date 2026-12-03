@@ -33,8 +33,18 @@ let committed_tool_events ~operation_id ~resumed_from tool_calls =
     (tool_delivery_key ~operation_id ~resumed_from)
 
 let persist ~base_dir ~keeper_name ~operation_id ~resumed_from ~settlement
-    ~tool_calls ?surface ?conversation_id ?blocks ?turn_ref ?stream_lifecycle () =
+    ~tool_calls ?surface ?conversation_id ?blocks ?turn_ref ?reply_capture ?stream_lifecycle () =
   let open Result.Syntax in
+  let* () =
+    match reply_capture, settlement, turn_ref with
+    | None, _, _ -> Ok ()
+    | Some (receipt : Keeper_reply_capture.t), Reply _, Some row_turn
+      when Ids.Turn_ref.equal receipt.turn_ref row_turn -> Ok ()
+    | Some _, Reply _, (Some _ | None) ->
+      Error "reply capture does not match the assistant row's turn"
+    | Some _, (Runtime_deferred | Request_failed _), _ ->
+      Error "reply capture requires a terminal assistant reply"
+  in
   let delivery_key = Keeper_chat_delivery_identity.Operation operation_id in
   let* tool_delivery_key = tool_delivery_key ~operation_id ~resumed_from in
   let tools_only () = match tool_calls with
@@ -52,7 +62,7 @@ let persist ~base_dir ~keeper_name ~operation_id ~resumed_from ~settlement
   | Reply content ->
     terminal (fun tool_calls ->
       Keeper_chat_store.append_assistant_message_once ~base_dir ~keeper_name ~delivery_key
-        ~content ?surface ?conversation_id ~tool_calls ?blocks ?turn_ref ?stream_lifecycle ())
+        ~content ?surface ?conversation_id ~tool_calls ?blocks ?turn_ref ?reply_capture ?stream_lifecycle ())
   | Request_failed { content; failure_kind } ->
     terminal (fun tool_calls ->
       Keeper_chat_store.append_request_failure_once ~base_dir ~keeper_name ~delivery_key

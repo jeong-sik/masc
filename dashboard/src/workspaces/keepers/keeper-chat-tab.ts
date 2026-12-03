@@ -100,6 +100,7 @@ import { KeeperTurnElapsed, OpenWorkSince, useNowMs } from './turn-elapsed'
 import {
   dedupeHistoryToolRows,
   extractDelegateCardInfo,
+  findRecordedOperationReply,
   findToolCallIndex,
   formatElapsedCompact,
   formatTurnActivityLabel,
@@ -174,6 +175,7 @@ import type {
 } from './types'
 
 import type { DebugCompanionFocusTurn } from './keeper-debug-companion'
+import type { ReplyEvidenceTarget } from './keeper-reply-evidence'
 
 const LazyKeeperDebugCompanion = lazy(async () => ({
   default: (await import('./keeper-debug-companion')).KeeperDebugCompanion,
@@ -670,7 +672,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
     readonly keeperName: string
     readonly epoch: number
     readonly messageId: string
-    readonly turnRef: string | null
+    readonly target: ReplyEvidenceTarget
     readonly preview: string
     readonly time: Date | null
   } | null>(null)
@@ -681,6 +683,24 @@ function KeeperChatView(props: KeeperChatTabProps) {
     && replyEvidence.keeperName === keeper.name
     && replyEvidence.epoch === discordEpoch
     ? replyEvidence : null
+  useEffect(() => {
+    if (activeReplyEvidence?.target.kind !== 'pending') return
+    const live = scopedMessages.find((entry) =>
+      entry.id === activeReplyEvidence.messageId && entry.deliveryProvenance === undefined)
+    const turnRef = activeReplyEvidence.target.turnRef ?? live?.turnRef
+    if (turnRef === undefined) return
+    const operationId = live?.replyOperationId ?? activeReplyEvidence.target.operationId
+    const recorded = findRecordedOperationReply(scopedMessages, operationId, turnRef)
+    if (recorded === null) return
+    setReplyEvidence((current) => current !== activeReplyEvidence ? current : {
+      ...current,
+      target: { kind: 'reply', replyId: recorded.id, turnRef },
+      preview: summarizeCompact(parseChatMessageBlocks(recorded).bodyText, 200),
+      time: chatInstant(recorded.ts),
+    })
+  }, [activeReplyEvidence, scopedMessages])
+  const evidenceMessageId = activeReplyEvidence?.target.kind === 'reply'
+    ? activeReplyEvidence.target.replyId : activeReplyEvidence?.messageId
   const sidePanelOpen = companionOpen || activeReplyEvidence !== null
   const companionFocusSeqRef = useRef(0)
   useEffect(() => {
@@ -689,7 +709,9 @@ function KeeperChatView(props: KeeperChatTabProps) {
   }, [keeper.name, discordEpoch])
   const closeReplyEvidence = useCallback(() => {
     setReplyEvidence(null)
-    replyEvidenceTrigger.current?.focus({ preventScroll: true })
+    const trigger = replyEvidenceTrigger.current
+    if (trigger?.isConnected) trigger.focus({ preventScroll: true })
+    else composerRef.current?.focus({ preventScroll: true })
   }, [])
   const closeCompanion = useCallback(() => {
     setCompanionOpen(false)
@@ -1914,6 +1936,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               ...candidate.assistant,
               content: (recovered.ok ? recovered.value.text : '') || candidate.assistant.content,
               replyOperationId: (recovered.ok ? recovered.value.executionId : null) ?? candidate.assistant.replyOperationId,
+              turnRef: (recovered.ok ? recovered.value.turnRef : null) ?? candidate.assistant.turnRef,
               deliveryState: state === 'Succeeded' && replyRecovered
                 ? 'Cut_recovered' : observation?.delivery ?? 'Confirming_delivery',
               cutStream: !terminal || (state === 'Succeeded' && !replyRecovered),
@@ -1934,7 +1957,8 @@ function KeeperChatView(props: KeeperChatTabProps) {
               const entries = previous.entries.map((entry) => entry.id === user.id
                 ? { ...entry, deliveryState: user.deliveryState, errorDetail: user.errorDetail }
                 : entry.id === assistant.id
-                  ? { ...entry, ...assistant, content: assistant.content || entry.content, toolCalls: entry.toolCalls }
+                  ? { ...entry, ...assistant, content: assistant.content || entry.content,
+                    turnRef: assistant.turnRef ?? entry.turnRef, toolCalls: entry.toolCalls }
                   : entry)
               return { keeperName: keeper.name, entries: projectPendingSubmission(entries, operationId, projected) }
             })
@@ -2422,12 +2446,13 @@ function KeeperChatView(props: KeeperChatTabProps) {
     const recovered = await recoverCutReplyFromJournal(targetKeeper, operationId, { ownership: keeper.ownership })
     if (!stillActive()) return
     if (recovered.ok) {
-      const { state, text, executionId, failureDetail } = recovered.value
+      const { state, text, executionId, turnRef, failureDetail } = recovered.value
       const observed = acceptedReplyState(state)
       updateAssistantEntry(assistantId, (m) => ({
         ...m,
         content: text || m.content,
         replyOperationId: executionId ?? m.replyOperationId,
+        turnRef: turnRef ?? m.turnRef,
         deliveryState: state === 'Succeeded' ? 'Cut_recovered' : observed.delivery,
         cutStream: state === 'Queued' || state === 'Running',
         errorDetail: failureDetail ?? observed.detail ?? undefined,
@@ -3779,7 +3804,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
                       && (msg.kind === undefined || msg.kind === 'chat' || msg.kind === 'autonomous')
                       && (msg.deliveryState === undefined || msg.deliveryState === 'Delivered' || msg.deliveryState === 'Cut_recovered')
                       && !msg.errorDetail
-                    const isEvidenceOpen = activeReplyEvidence?.messageId === msg.id
+                    const isEvidenceOpen = evidenceMessageId === msg.id
                     const showThinking = Boolean(blocks.thinkingText && blockPrefs.thinking !== 'hidden')
                     const showTools = blocks.toolBlocks.length > 0 && blockPrefs.tools !== 'hidden'
                     const showMemory = blocks.memoryItems.length > 0 && blockPrefs.internal === 'shown'
@@ -3978,20 +4003,28 @@ function KeeperChatView(props: KeeperChatTabProps) {
                               type="button"
                               class="kp-reply-evidence-trigger"
                               data-testid="chat-reply-evidence"
+                              ref=${isEvidenceOpen ? replyEvidenceTrigger : undefined}
                               aria-expanded=${isEvidenceOpen}
                               aria-controls=${isEvidenceOpen ? replyEvidenceId : undefined}
-                              onClick=${(event: MouseEvent) => {
+                              onClick=${() => {
                                 if (isEvidenceOpen) {
                                   closeReplyEvidence()
                                   return
                                 }
-                                replyEvidenceTrigger.current = event.currentTarget as HTMLButtonElement
+                                const turnRef = msg.turnRef ?? null
+                                const operationId = msg.replyOperationId ?? msg.operationId
+                                let target: ReplyEvidenceTarget = { kind: 'turn', turnRef }
+                                if (msg.deliveryProvenance?.transcript_slot.kind === 'terminal_result') {
+                                  target = { kind: 'reply', replyId: msg.id, turnRef }
+                                } else if (msg.deliveryProvenance === undefined && operationId !== undefined) {
+                                  target = { kind: 'pending', operationId, turnRef }
+                                }
                                 closeCompanion()
                                 setReplyEvidence({
                                   keeperName: keeper.name,
                                   epoch: discordEpoch,
                                   messageId: msg.id,
-                                  turnRef: msg.turnRef ?? null,
+                                  target,
                                   preview: summarizeCompact(blocks.bodyText, 200),
                                   time: chatInstant(msg.ts),
                                 })
@@ -4323,7 +4356,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
               key=${activeReplyEvidence.messageId}
               id=${replyEvidenceId}
               keeperName=${activeReplyEvidence.keeperName}
-              turnRef=${activeReplyEvidence.turnRef}
+              target=${activeReplyEvidence.target}
               replyPreview=${activeReplyEvidence.preview}
               replyTime=${activeReplyEvidence.time}
               onClose=${closeReplyEvidence}

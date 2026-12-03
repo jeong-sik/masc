@@ -1,7 +1,7 @@
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { ProviderInputPart, ProviderInputSnapshot, ReplyProviderInputPart } from '../../api/dashboard-provider-input'
-import { fetchKeeperProviderInputPartApi } from './keepers-api'
+import { fetchKeeperProviderInputPartApi, fetchKeeperReplyEvidencePartApi } from './keepers-api'
 import { KeeperInputPartContent } from './keeper-input-part-content'
 
 type PartText =
@@ -57,16 +57,17 @@ function partLabel(part: ProviderInputPart): string {
   }
 }
 
-export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, onOpenSourceTurn }: {
+export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, replyId, onOpenSourceTurn }: {
   readonly snapshot: ProviderInputSnapshot
   readonly showReplyEvidence?: boolean
+  readonly replyId?: string
   readonly onOpenSourceTurn?: (turnRef: string) => void
 }) {
   const inFlight = useRef(new Map<number, AbortController>())
   const [texts, setTexts] = useState<ReadonlyMap<number, PartText>>(new Map())
   const [openPartIndices, setOpenPartIndices] = useState<ReadonlySet<number>>(new Set())
   const capturedReply = showReplyEvidence && snapshot.replyRequest !== null
-    ? { keeper: snapshot.keeper, turnRef: snapshot.turnRef, onOpenSourceTurn }
+    ? { keeper: snapshot.keeper, turnRef: snapshot.turnRef, replyId, onOpenSourceTurn }
     : undefined
   const automaticMemory = capturedReply ? snapshot.automaticMemoryDigest : null
   const automaticWorld = capturedReply ? snapshot.automaticWorldRecall : null
@@ -79,9 +80,11 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
     const controller = new AbortController()
     inFlight.current.set(part.index, controller)
     setTexts((current) => new Map(current).set(part.index, { kind: 'loading' }))
-    const result = await (capturedReply && part.kind === 'message' && part.role === 'tool'
-      ? fetchKeeperProviderInputPartApi(snapshot.keeper, snapshot.turnRef, part, controller.signal, true)
-      : fetchKeeperProviderInputPartApi(snapshot.keeper, snapshot.turnRef, part, controller.signal))
+    const result = replyId !== undefined
+      ? await fetchKeeperReplyEvidencePartApi(snapshot.keeper, replyId, snapshot.turnRef, part, controller.signal)
+      : await (capturedReply && part.kind === 'message' && part.role === 'tool'
+        ? fetchKeeperProviderInputPartApi(snapshot.keeper, snapshot.turnRef, part, controller.signal, true)
+        : fetchKeeperProviderInputPartApi(snapshot.keeper, snapshot.turnRef, part, controller.signal))
     if (controller.signal.aborted) return
     inFlight.current.delete(part.index)
     setTexts((current) => new Map(current).set(part.index, result.ok

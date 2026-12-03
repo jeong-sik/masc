@@ -13,8 +13,11 @@ val captured_search_tool_use_id :
 val handle_get :
   Mcp_server.server_state -> Httpun.Request.t -> Http_reqd.t -> string -> unit
 (** The mounted Keeper route validates workspace and Keeper read authority
-    before calling this handler. A tool lookup reads the named result and its
-    owning assistant message. An [origin=automatic_digest] lookup reads the
+    before calling this handler. An optional [reply_id] requires an exact
+    captured reply on the supplied [turn_ref]. Successful exact responses
+    echo [reply_id], while turn-only responses keep their existing shape.
+    A tool lookup reads the named result and its owning assistant message.
+    An [origin=automatic_digest] lookup reads the
     bound carrier and resolves its emitted facts together. An
     [origin=world_fact] lookup verifies a captured World Memory by-ID exchange
     and returns the observed fact version from the captured result.

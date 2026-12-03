@@ -961,6 +961,21 @@ export function hasSettledOperation(
   )
 }
 
+export function findRecordedOperationReply(
+  entries: readonly ChatTranscriptEntry[],
+  operationId: string,
+  turnRef: string,
+): ChatTranscriptEntry | null {
+  let match: ChatTranscriptEntry | null = null
+  for (const entry of entries) {
+    if (entry.role !== 'assistant' || entry.turnRef !== turnRef
+      || operationReceiptId(entry, 'terminal_result') !== operationId) continue
+    if (match !== null) return null
+    match = entry
+  }
+  return match
+}
+
 /**
  * Merges a refreshed latest history head page into the existing transcript
  * without relying on wall-clock `ts` comparisons (which scramble same-second

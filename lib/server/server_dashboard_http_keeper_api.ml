@@ -549,6 +549,10 @@ let handle_keeper_get_subroutes state req request reqd =
     Prompt_reads.handle_provider_input_part_get state req reqd name
   | Some Route.(Keeper (Reply_memory_formation, name)) ->
     Server_dashboard_http_keeper_memory_formation.handle_get state req reqd name
+  | Some Route.(Keeper (Reply_evidence, name)) ->
+    Prompt_reads.handle_reply_evidence_get state req reqd name
+  | Some Route.(Keeper (Reply_evidence_part, name)) ->
+    Prompt_reads.handle_reply_evidence_part_get state req reqd name
   | Some Route.(Keeper (Provider_input, name)) ->
     Prompt_reads.handle_provider_input_manifest_get state req reqd name
   | Some Route.(Keeper (Cache_outcome, name)) ->

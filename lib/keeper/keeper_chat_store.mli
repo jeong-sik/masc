@@ -255,6 +255,9 @@ type chat_message = Keeper_chat_types.chat_message = {
           on inbound user lines (no turn yet) and rows written before this
           field.  A malformed persisted value is reported as a persistence
           read drop and reads as [None]; the row stays valid. *)
+  reply_capture : Keeper_reply_capture.availability option;
+      (** Producer receipt on a durable terminal assistant row. [None] means
+          no receipt was written or its metadata could not be trusted. *)
   failure_kind : Keeper_request_failure.Failure_kind.t option;
       (** Closed typed failure classification for [Request_failure] rows.
           [None] on non-failure rows, legacy failure rows, or rows whose
@@ -431,7 +434,9 @@ val append_assistant_message_result :
     for the exact typed delivery slot. A malformed persisted provenance row is
     an explicit [Error], never treated as absence. Duplicate provenance/tool
     ordinals quarantine their whole delivery key, and one canonical
-    [execution_id] cannot authorize a different delivery or tool ordinal. *)
+    [execution_id] cannot authorize a different delivery or tool ordinal.
+    A supplied capture receipt must name the row's exact turn. A duplicate
+    append leaves the first committed receipt intact. *)
 val append_assistant_message_once :
   base_dir:string ->
   keeper_name:string ->
@@ -442,6 +447,7 @@ val append_assistant_message_once :
   ?tool_calls:tool_call list ->
   ?blocks:chat_block list ->
   ?turn_ref:Ids.Turn_ref.t ->
+  ?reply_capture:Keeper_reply_capture.t ->
   ?stream_lifecycle:stream_lifecycle_event list ->
   unit ->
   (append_once_result, string) result
@@ -738,6 +744,11 @@ val strict_decode_error_to_string : strict_decode_error -> string
 type captured_row
 val load_captured_result : select:(chat_message -> bool) -> base_dir:string -> keeper_name:string ->
   (captured_row list, strict_decode_error) result
+val load_captured_with_source_result :
+  select:(chat_message -> bool) -> base_dir:string -> keeper_name:string ->
+  (captured_row list * Keeper_chat_history_page.source option, strict_decode_error) result
+(** Strict captured rows with the identity of the file they came from. The
+    source is absent only when the file was missing. *)
 val captured_row_message : captured_row -> chat_message
 val captured_row_same_source : captured_row -> captured_row -> bool
 (** Exact original row bytes, independent of later redaction changes. *)

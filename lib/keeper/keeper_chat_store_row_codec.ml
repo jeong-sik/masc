@@ -154,6 +154,7 @@ let is_allowed_row_field = function
   | "audio"
   | "blocks"
   | "turn_ref"
+  | "reply_capture"
   | "failure_kind"
   | "stream_lifecycle"
   | "approval_lifecycle"
@@ -269,7 +270,7 @@ let check_passive_quote quote =
 let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_call_id
     ?execution_id ?tool_call_name ?surface ?conversation_id ?external_message_id ?workspace_id
     ?speaker
-    ?audio ?blocks ?mentions ?turn_ref ?failure_kind
+    ?audio ?blocks ?mentions ?turn_ref ?reply_capture ?failure_kind
     ?stream_lifecycle ?approval_lifecycle ?provenance ?(disposition = Conversation)
     ?passive_quote ()
     : string =
@@ -349,6 +350,9 @@ let encode_line ~(role : Role.t) ~content ~ts ?message_id ?attachments ?tool_cal
     @ audio_fields audio
     @ blocks_fields blocks
     @ Json_util.string_field_if_present "turn_ref" (Option.map Ids.Turn_ref.to_string turn_ref)
+    @ (match reply_capture with
+       | None -> []
+       | Some receipt -> [ ("reply_capture", Keeper_reply_capture.availability_to_json receipt) ])
     @ (match role, failure_kind with
        | Role.Request_failure, Some kind ->
          [ ("failure_kind", `String (Keeper_request_failure.Failure_kind.to_wire kind)) ]

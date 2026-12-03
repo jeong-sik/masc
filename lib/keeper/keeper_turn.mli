@@ -15,7 +15,10 @@ type tool_result = Keeper_types_profile.tool_result
     tool result's [data] is dropped downstream, so encoding it there and
     decoding it back would be a JSON round trip inside one process. *)
 type dispatch =
-  | Turn_settled of tool_result
+  | Turn_settled of
+      { result : tool_result
+      ; reply_capture : Keeper_reply_capture.t option
+      }
   | Turn_failed of
       { result : tool_result
       ; failure : Keeper_request_failure.t

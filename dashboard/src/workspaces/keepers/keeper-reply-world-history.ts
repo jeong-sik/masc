@@ -28,14 +28,15 @@ interface FactHistory {
 interface HistorySource {
   readonly endpoint: string
   readonly turnRef: string
+  readonly replyId?: string
   readonly index: number
   readonly fact: CapturedWorldFactVersion & { readonly claim: string }
 }
 
-function decodeHistory(raw: unknown, { turnRef, index, fact }: HistorySource): FactHistory {
+function decodeHistory(raw: unknown, { turnRef, replyId, index, fact }: HistorySource): FactHistory {
   const mismatch = () => new Error('world memory history does not match the selected capture')
   const version = decodeCapturedWorldFactVersion(raw)
-  if (!isRecord(raw) || raw.schema !== 'masc.reply-world-fact-history.v1' || raw.turn_ref !== turnRef || raw.index !== index
+  if (!isRecord(raw) || raw.schema !== 'masc.reply-world-fact-history.v1' || raw.turn_ref !== turnRef || raw.reply_id !== replyId || raw.index !== index
     || version === null || version.factId !== fact.factId || version.revision !== fact.revision
     || version.updatedSeq !== fact.updatedSeq || !Array.isArray(raw.events)) throw mismatch()
   const { status } = raw
@@ -105,20 +106,20 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
   const [read, setRead] = useState<HistoryRead>({ kind: 'loading' })
   const [attempt, setAttempt] = useState(0)
   const answerEvent = useRef<HTMLLIElement>(null)
-  const { endpoint, index, turnRef, fact } = source
+  const { endpoint, index, turnRef, replyId, fact } = source
 
   useEffect(() => {
     const controller = new AbortController()
     const query = new URLSearchParams({ view: 'history', fact_id: fact.factId })
     void apiGet(`${endpoint}&${query}`, {
       signal: controller.signal,
-      decode: raw => decodeHistory(raw, { endpoint, index, turnRef, fact }),
+      decode: raw => decodeHistory(raw, { endpoint, index, turnRef, replyId, fact }),
     }).then(result => {
       if (controller.signal.aborted) return
       setRead(result.ok ? { kind: 'ready', history: result.value } : { kind: 'failed', retryable: result.error.retryable })
     })
     return () => controller.abort()
-  }, [endpoint, index, turnRef, fact, attempt])
+  }, [endpoint, index, turnRef, replyId, fact, attempt])
 
   if (read.kind === 'loading') return html`<p class="kpt-formation-note" role="status">형성 기록을 불러오는 중…</p>`
   if (read.kind === 'failed') return html`
@@ -172,7 +173,7 @@ function WorldHistoryReadout({ source }: { readonly source: HistorySource }) {
             </div>
             ${change && html`<${WorldWordingChange} previous=${change} next=${event} captured=${fact.claim} />`}
             ${sourceAvailable && keeperId !== null && html`
-              <${WorldPromotionSource} endpoint=${endpoint} turnRef=${turnRef} index=${index}
+              <${WorldPromotionSource} endpoint=${endpoint} turnRef=${turnRef} replyId=${replyId} index=${index}
                 fact=${fact} eventSeq=${seq} keeper=${keeperId} />`}
           </li>
         `

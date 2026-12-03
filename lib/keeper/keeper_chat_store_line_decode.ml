@@ -85,6 +85,7 @@ type scanned_row_fields =
   ; mutable audio : Yojson.Safe.t option
   ; mutable blocks : Yojson.Safe.t option
   ; mutable turn_ref : Yojson.Safe.t option
+  ; mutable reply_capture : Yojson.Safe.t option
   ; mutable failure_kind : Yojson.Safe.t option
   ; mutable stream_lifecycle : Yojson.Safe.t option
   ; mutable approval_lifecycle : Yojson.Safe.t option
@@ -116,6 +117,7 @@ let scan_row_fields fields =
     ; audio = None
     ; blocks = None
     ; turn_ref = None
+    ; reply_capture = None
     ; failure_kind = None
     ; stream_lifecycle = None
     ; approval_lifecycle = None
@@ -160,6 +162,8 @@ let scan_row_fields fields =
        | "audio" -> if Option.is_none acc.audio then acc.audio <- Some value
        | "blocks" -> if Option.is_none acc.blocks then acc.blocks <- Some value
        | "turn_ref" -> if Option.is_none acc.turn_ref then acc.turn_ref <- Some value
+       | "reply_capture" ->
+         if Option.is_none acc.reply_capture then acc.reply_capture <- Some value
        | "failure_kind" ->
          if Option.is_none acc.failure_kind then acc.failure_kind <- Some value
        | "stream_lifecycle" ->
@@ -581,10 +585,45 @@ let parse_json_decoded ~file_path json : parsed_line =
         Result.bind disposition (fun disposition ->
           Result.map (fun quote -> disposition, quote) passive_quote)
       in
-      let strict_decode_error =
-        match row_kind, strict_decode_error with
-        | Error detail, None -> Some (Invalid_row_contract detail)
-        | Error _, Some _ | Ok _, (Some _ | None) -> strict_decode_error
+      let reply_capture_result =
+        match scanned.reply_capture with
+        | None -> Ok None
+        | Some json ->
+          let is_conversation = match row_kind with
+            | Ok (Conversation, _) -> true
+            | Ok ((Passive_row | Reaction_row _), _) | Error _ -> false in
+          let is_terminal_result =
+            Option.exists (fun (provenance : Keeper_chat_delivery_identity.delivery_provenance) ->
+              Keeper_chat_delivery_identity.transcript_slot_equal
+                provenance.transcript_slot Keeper_chat_delivery_identity.Terminal_result)
+              delivery_provenance
+          in
+          if not (is_conversation && is_terminal_result && Option.is_some turn_ref
+                  && Option.exists (Role.equal Role.Assistant) parsed_role)
+          then Error "reply capture belongs to a terminal assistant row with a turn"
+          else
+            let keys = List.map fst fields in
+            if List.length keys <> List.length (List.sort_uniq String.compare keys)
+            then Error "reply capture row contains duplicate fields"
+            else
+              match Keeper_reply_capture.availability_of_json json with
+              | Ok receipt -> Ok (Some receipt)
+              | Error _ -> Error "invalid reply capture metadata"
+      in
+      let reply_capture, strict_decode_error =
+        let strict_decode_error =
+          match row_kind, strict_decode_error with
+          | Error detail, None -> Some (Invalid_row_contract detail)
+          | Error _, Some _ | Ok _, (Some _ | None) -> strict_decode_error
+        in
+        match reply_capture_result with
+        | Ok receipt -> receipt, strict_decode_error
+        | Error detail ->
+          report_persistence_read_drop ~reason:Read_drop_reason.Invalid_payload ~path:file_path ~detail;
+          let strict_decode_error = match strict_decode_error with
+            | Some _ -> strict_decode_error
+            | None -> Some (Invalid_row_contract detail) in
+          None, strict_decode_error
       in
       let delivery_execution_identity_valid =
         match delivery_provenance with
@@ -683,7 +722,7 @@ let parse_json_decoded ~file_path json : parsed_line =
                      { id; role; content; ts; attachments; tool_call_id; execution_id;
                        tool_call_name; surface; conversation_id;
                        external_message_id; workspace_id; speaker; audio; blocks;
-                       mentions; turn_ref; failure_kind; stream_lifecycle;
+                       mentions; turn_ref; reply_capture; failure_kind; stream_lifecycle;
                        approval_lifecycle; delivery_provenance; disposition;
                        passive_quote })
       in

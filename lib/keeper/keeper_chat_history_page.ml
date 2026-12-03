@@ -138,6 +138,8 @@ let stat_fingerprint (stat : Unix.stats) =
   Printf.sprintf "%d:%d:%d:%h:%h"
     stat.st_dev stat.st_ino stat.st_size stat.st_mtime stat.st_ctime
 
+let source_of_stats stats = Present (stat_fingerprint stats)
+
 let inspect_source ~path =
   try
     let opened =
@@ -156,7 +158,7 @@ let inspect_source ~path =
           let named = Unix.stat path in
           if not (String.equal (stat_fingerprint opened) (stat_fingerprint named))
           then Error Stale_cursor
-          else Ok (Present (stat_fingerprint opened)))
+          else Ok (source_of_stats opened))
   with
   | Unix.Unix_error (Unix.ENOENT, _, _) -> Error Stale_cursor
   | Unix.Unix_error (error, operation, argument) ->

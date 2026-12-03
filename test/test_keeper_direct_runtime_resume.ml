@@ -930,13 +930,41 @@ let test_server_transcript_deferral_preserves_final_slot ~native () =
       (List.exists (fun (row : Keeper_chat_store.chat_message) ->
         Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Assistant) pending);
     let terminal = Server_keeper_operation_transcript.Reply "Final answer after alternate runtime" in
-    persist (Some resumed_checkpoint) terminal [tool "exec-after-retry"];
-    persist (Some resumed_checkpoint) terminal [tool "exec-after-retry"];
+    let turn_ref = Ids.Turn_ref.make ~trace_id:"original-session" ~absolute_turn:5 in
+    let other_turn = Ids.Turn_ref.make ~trace_id:"original-session" ~absolute_turn:6 in
+    let id = Keeper_reply_capture.mint_id () in
+    let capture : Keeper_reply_capture.t = { turn_ref; availability = Captured id } in
+    let persist_terminal ~turn_ref ~capture settlement =
+      Server_keeper_operation_transcript.persist ~base_dir ~keeper_name ~operation_id
+        ~resumed_from:(Some resumed_checkpoint) ~settlement
+        ~tool_calls:[tool "exec-after-retry"] ~turn_ref ~reply_capture:capture ()
+    in
+    let check_rejected message = function
+      | Error _ -> ()
+      | Ok () -> fail message
+    in
+    check_rejected "mismatched turn accepted" (persist_terminal ~turn_ref:other_turn ~capture terminal);
+    check_rejected "deferred tools accepted a terminal receipt"
+      (persist_terminal ~turn_ref ~capture Server_keeper_operation_transcript.Runtime_deferred);
+    check_rejected "failure accepted an assistant receipt"
+      (persist_terminal ~turn_ref ~capture
+         (Server_keeper_operation_transcript.Request_failed { content = "failure"; failure_kind = None }));
+    check int "rejected receipts write no resumed tool or terminal rows"
+      (List.length pending) (List.length (Keeper_chat_store.load_all ~base_dir ~keeper_name));
+    persist_terminal ~turn_ref ~capture terminal |> require "first terminal reply";
+    persist_terminal ~turn_ref:other_turn ~capture:{ turn_ref = other_turn; availability = Storage_failed }
+      (Server_keeper_operation_transcript.Reply "Uncommitted retry text")
+    |> require "already committed terminal reply";
     let rows = Keeper_chat_store.load_all ~base_dir ~keeper_name in
     let answers = List.filter (fun (row : Keeper_chat_store.chat_message) ->
         Keeper_chat_store.Role.equal row.role Keeper_chat_store.Role.Assistant) rows in
     check (list string) "reload retains exactly the final answer" ["Final answer after alternate runtime"]
       (List.map (fun (row : Keeper_chat_store.chat_message) -> row.content) answers);
+    (match answers with
+     | [ { turn_ref = Some committed_turn; reply_capture = Some (Captured committed_id); _ } ] ->
+       check bool "terminal row retains first turn" true (Ids.Turn_ref.equal turn_ref committed_turn);
+       check bool "terminal row retains first capture" true (Keeper_reply_capture.equal_id id committed_id)
+     | _ -> fail "terminal capture was absent or changed on retry");
     let executions = List.filter_map (fun (row : Keeper_chat_store.chat_message) ->
       Option.map Ids.Execution_id.to_string row.execution_id) rows in
     check (list string) "pre/post retry tool evidence survives ordinal zero on each attempt"
@@ -945,6 +973,59 @@ let test_server_transcript_deferral_preserves_final_slot ~native () =
       ~resumed_from:(Some resumed_checkpoint) ~settlement:Server_keeper_operation_transcript.Runtime_deferred
       ~tool_calls:[tool "exec-before-retry"] () with
     | Error _ -> () | Ok () -> fail "old effect was allowed under a new attempt provenance")
+
+let test_reply_capture_metadata_stays_private_and_unambiguous () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs env#fs;
+  let base_dir = Filename.temp_file "terminal-reply-capture-" "" in
+  Unix.unlink base_dir; Unix.mkdir base_dir 0o700;
+  Fun.protect ~finally:(fun () -> remove base_dir) (fun () ->
+    let keeper_name = "transcript-proof" in
+    let operation_id = Keeper_chat_delivery_identity.Request_id.of_string "first-reply"
+      |> require "delivery ID" in
+    let turn_ref = Ids.Turn_ref.make ~trace_id:"original-session" ~absolute_turn:2 in
+    let id = Keeper_reply_capture.mint_id () in
+    let reply_capture : Keeper_reply_capture.t = { turn_ref; availability = Captured id } in
+    Server_keeper_operation_transcript.persist ~base_dir ~keeper_name ~operation_id
+      ~resumed_from:None ~settlement:(Reply "visible reply") ~tool_calls:[]
+      ~turn_ref ~reply_capture () |> require "first reply";
+    let path = Keeper_chat_store.chat_path ~base_dir ~keeper_name in
+    let fields = match Yojson.Safe.from_string (In_channel.with_open_bin path In_channel.input_all) with
+      | `Assoc fields -> fields
+      | _ -> fail "terminal row was not an object" in
+    let without_receipt = List.remove_assoc "reply_capture" fields in
+    let row name fields =
+      Yojson.Safe.to_string (`Assoc (("id", `String name) :: List.remove_assoc "id" fields))
+    in
+    let variants =
+      [ "valid", fields
+      ; "legacy", without_receipt
+      ; "unobserved", ("reply_capture", Keeper_reply_capture.availability_to_json Unobserved) :: without_receipt
+      ; "storage-failed", ("reply_capture", Keeper_reply_capture.availability_to_json Storage_failed) :: without_receipt
+      ; "invalid", ("reply_capture", `String "future") :: without_receipt
+      ; "ambiguous", ("turn_ref", Ids.Turn_ref.to_yojson turn_ref) :: fields
+      ; "duplicate", ("reply_capture", Keeper_reply_capture.availability_to_json Unobserved) :: fields
+      ]
+    in
+    write path (String.concat "\n" (List.map (fun (name, fields) -> row name fields) variants) ^ "\n");
+    let rows = Keeper_chat_store.load_all ~base_dir ~keeper_name in
+    check (list string) "all visible replies remain readable"
+      (List.map fst variants) (List.map (fun (row : Keeper_chat_store.chat_message) -> row.id) rows);
+    (match List.filter_map (fun (row : Keeper_chat_store.chat_message) ->
+       Option.map (fun capture -> row.id, capture) row.reply_capture) rows with
+     | [ ("valid", Captured retained); ("unobserved", Unobserved); ("storage-failed", Storage_failed) ] ->
+       check bool "only the original capture can attest" true (Keeper_reply_capture.equal_id retained id)
+     | _ -> fail "malformed or duplicate metadata was trusted");
+    (match Keeper_chat_store.load_captured_result ~select:(fun _ -> true) ~base_dir ~keeper_name with
+     | Error { cause = Keeper_chat_store.Invalid_row_contract _; _ } -> ()
+     | Error _ | Ok _ -> fail "strict capture read must report malformed provenance");
+    match Keeper_chat_store.to_json_array rows with
+    | `List rows ->
+      List.iter (function
+        | `Assoc fields ->
+          check bool "ordinary history keeps the receipt private" false (List.mem_assoc "reply_capture" fields)
+        | _ -> fail "history row was not an object") rows
+    | _ -> fail "history was not a list")
 
 (* The live commit events and the persisted rows must name the same key and the
    same positions: ordinals count the whole call list, and a call without an
@@ -1010,6 +1091,8 @@ let () = run "direct runtime continuation" [
     (test_server_transcript_deferral_preserves_final_slot ~native:false);
     test_case "native Gate preserves original and resumed tool ordinals across reload" `Quick
     (test_server_transcript_deferral_preserves_final_slot ~native:true);
+    test_case "reply capture metadata stays private and unambiguous" `Quick
+      test_reply_capture_metadata_stays_private_and_unambiguous;
     test_case "live commit events carry the append's key and positions" `Quick
     (test_committed_tool_events_match_the_append_ownership ~native:false);
     test_case "live commit events under a native continuation key" `Quick

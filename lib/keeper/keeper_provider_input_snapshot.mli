@@ -85,6 +85,8 @@ type t =
     (** [Some] binds this capture to the native journal request that generated
         the Keeper's finalized visible reply for [turn_ref]. [None] leaves
         this row as a serialization observation only. *)
+  ; reply_capture_id : Keeper_reply_capture.id option
+    (** Identity of the saved observation. Older snapshots have no identity. *)
   ; automatic_memory_digest : ordinary_digest option
     (** [None] means this row has no exact evidence of fresh ordinary facts
         from an automatic digest. It makes no claim about historical replay. *)
@@ -157,8 +159,9 @@ val write_best_effort :
   system_prompt:string ->
   messages:Agent_core.Types.message list ->
   tools:Agent_core.Tool.t list ->
-  unit
-(** Persist one immutable snapshot. Payload preparation uses the shared CPU
+  Keeper_reply_capture.id option
+(** Persist one immutable snapshot. Returns its identity only when the native
+    reply request was bound and the archive append succeeded. Payload preparation uses the shared CPU
     pool; each artifact reuse miss uses the shared IO pool for its content
     addressing and strict durable reuse, using the already prepared digest.
     A cold, changed or evicted blob still
@@ -178,6 +181,15 @@ val read_manifest :
 (** The row for exactly [turn_ref] and the kind, byte count and SHA-256 of
     each part. The digests come from the row's artifact markers; no blob is
     read. *)
+
+val read_reply_manifest :
+  config:Workspace.config ->
+  keeper:string ->
+  turn_ref:Ids.Turn_ref.t ->
+  id:Keeper_reply_capture.id ->
+  (manifest, read_error) result
+(** Resolve only the immutable snapshot named on the delivered reply.
+    Other snapshots of the same turn never satisfy this read. *)
 
 val read_part :
   config:Workspace.config ->

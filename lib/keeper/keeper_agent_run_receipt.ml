@@ -322,6 +322,7 @@ let finalize
      of computing its own answer, which is how the two surfaces came to
      disagree (#37376). *)
   ({ result = final_result
+   ; reply_capture = None
    ; degraded_retry_applied
    ; degraded_retry_deferred
    ; spend

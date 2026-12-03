@@ -7,9 +7,12 @@ let problem =
     (fun ppf -> function
       | Settings.No_server -> Format.pp_print_string ppf "No_server"
       | Bad_server text -> Format.fprintf ppf "Bad_server %S" text
-      | No_token -> Format.pp_print_string ppf "No_token"
+      | No_token server -> Format.fprintf ppf "No_token %s" (Uri.to_string server)
       | Unreadable message -> Format.fprintf ppf "Unreadable %S" message)
-    ( = )
+    (fun a b ->
+      match (a, b) with
+      | Settings.No_token a, Settings.No_token b -> Uri.equal a b
+      | (No_server | Bad_server _ | No_token _ | Unreadable _), _ -> a = b)
 
 let loaded ?(getenv = env []) folder =
   Result.map (fun (t : Settings.t) -> (Uri.to_string t.server, t.token)) (Settings.load ~getenv folder)
@@ -50,9 +53,11 @@ let problems () =
   write Settings.server_file "ftp://x/\n";
   Alcotest.(check (result (pair string string) problem)) "not http" (Error (Bad_server "ftp://x/")) (loaded folder);
   write Settings.server_file "http://127.0.0.1:8935/\n";
-  Alcotest.(check (result (pair string string) problem)) "no token" (Error No_token) (loaded folder);
+  let saved = Uri.of_string "http://127.0.0.1:8935/" in
+  Alcotest.(check (result (pair string string) problem)) "no token, with the saved address" (Error (No_token saved))
+    (loaded folder);
   write Settings.token_file "\n";
-  Alcotest.(check (result (pair string string) problem)) "a blank token" (Error No_token) (loaded folder)
+  Alcotest.(check (result (pair string string) problem)) "a blank token" (Error (No_token saved)) (loaded folder)
 
 (* A folder the group or others can enter is not used for the token. *)
 let shared_folder () =

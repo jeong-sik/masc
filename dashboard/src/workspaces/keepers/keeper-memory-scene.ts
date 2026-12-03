@@ -158,10 +158,9 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       })
       if (!current() || controller.signal.aborted || currentRevision !== frame.revision) return
       pendingDraw = null
-      if (document.hidden) {
-        attempted = null
-        return
-      }
+      // A hidden tab keeps the attempt: the pinned read on return settles the
+      // outcome, and a same-edition miss then waits for the viewer's Retry.
+      if (document.hidden) return
       if (result.ok && result.value.state === 'ready' && result.value.revision === frame.revision
         && result.value.moment === frame.moment && result.value.source_revision === frame.source_revision) {
         showPainting(result.value)

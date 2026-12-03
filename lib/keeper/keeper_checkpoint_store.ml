@@ -13,7 +13,7 @@
 include Keeper_checkpoint_store_history_files
 include Keeper_checkpoint_store_decode
 include Keeper_checkpoint_store_summary
-include Keeper_checkpoint_store_lineage
+include Keeper_checkpoint_store_proofs
 include Keeper_checkpoint_store_load
 include Keeper_checkpoint_store_session
 include Keeper_checkpoint_store_canonical
@@ -64,7 +64,7 @@ module For_testing = struct
     in
     save_agent_core_classified_typed
       ~write_canonical:write_canonical_durably
-      ~save_lineage:(Save_for_keeper keeper_name) ~payload_writer:(Checkpoint_payload_writer.Measured on_payload) ~session_dir ~history_retained ~boundary ckpt
+      ~save_owner:(Save_for_keeper keeper_name) ~payload_writer:(Checkpoint_payload_writer.Measured on_payload) ~session_dir ~history_retained ~boundary ckpt
     |> Result.map (fun outcome -> outcome, !bytes)
     |> Result.map_error save_agent_core_error_to_string
 
@@ -190,12 +190,8 @@ module For_testing = struct
       ~write_canonical:(fun ~ownership_root path bytes ->
         Keeper_fs.For_testing.save_bytes_durable_atomic_stats
           ~before_stage ~ownership_root path bytes)
-      ~save_lineage:(Save_for_keeper keeper_name) ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary ckpt
+      ~save_owner:(Save_for_keeper keeper_name) ~payload_writer:Checkpoint_payload_writer.Unmeasured ~session_dir ~history_retained ~boundary ckpt
     |> Result.map_error save_agent_core_error_to_string
   ;;
 
-  let default_max_retained_lineage_bytes = default_max_retained_lineage_bytes
-  let default_max_retained_lineage_bytes_per_keeper = default_max_retained_lineage_bytes_per_keeper
-  let with_written_lineage_limits = with_written_lineage_limits
-  let with_per_keeper_lineage_limit = with_per_keeper_lineage_limit
 end

@@ -498,8 +498,8 @@ masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
 masc web-search-setup --base-path "$HOME/masc-workspace"
 # z.ai 줄: 웹 검색에서 z.ai 를 먼저 시도(서버 환경의 ZAI_API_KEY 를 읽음)
 masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
-# SearXNG 줄: 주소를 저장하고 그 주소에 컨테이너를 시작(멈춘 컨테이너는 searxng_docker_start_existing)
-masc web-search-setup --searxng-url http://127.0.0.1:8888 --base-path "$HOME/masc-workspace"
+# SearXNG 줄: 주소가 비어 있으면 채우고 저장된 주소에서 컨테이너를 시작(멈춘 컨테이너는 searxng_docker_start_existing)
+masc web-search-setup --searxng-url-if-unset http://127.0.0.1:8888 --base-path "$HOME/masc-workspace"
 masc prerequisite-actions searxng --execute searxng_docker_run --base-path "$HOME/masc-workspace"
 # GitHub 줄, 로그인이 있을 때: gh 에 이미 있는 로그인을 imp 에게 줌(토큰은 표준 입력)
 gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"

@@ -552,8 +552,8 @@ masc browser-lane-setup --mode ego --base-path "$HOME/masc-workspace"
 masc web-search-setup --base-path "$HOME/masc-workspace"
 # z.ai row: z.ai is tried first for web search (reads ZAI_API_KEY from the server's environment)
 masc web-search-setup --provider zai --base-path "$HOME/masc-workspace"
-# SearXNG row: save the address, then start the container there (searxng_docker_start_existing for a stopped one)
-masc web-search-setup --searxng-url http://127.0.0.1:8888 --base-path "$HOME/masc-workspace"
+# SearXNG row: fill the address if unset, then start the container there (searxng_docker_start_existing for a stopped one)
+masc web-search-setup --searxng-url-if-unset http://127.0.0.1:8888 --base-path "$HOME/masc-workspace"
 masc prerequisite-actions searxng --execute searxng_docker_run --base-path "$HOME/masc-workspace"
 # GitHub row, with a login: gives imp the login gh already has (token on standard input)
 gh auth token | masc keeper-github set-token --keeper imp --base-path "$HOME/masc-workspace"

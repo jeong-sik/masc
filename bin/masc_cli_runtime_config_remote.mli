@@ -41,6 +41,19 @@ val store :
   (saved, string) result
 (** Save [edited] over [source] with the revision and path it was read at. *)
 
+type store_error =
+  | Changed_on_server
+  | Not_stored of string
+  | Unanswered of string
+
+val store_source :
+  clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> server -> source -> edited:string ->
+  (saved, store_error) result
+(** The same save with its typed outcome, for edits that can safely make a
+    fresh decision on a confirmed revision conflict. *)
+
+val store_error_message : store_error -> string
+
 (** What voice-local-setup decides its changes against. *)
 type voice_ground =
   { revision : string

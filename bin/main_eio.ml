@@ -2058,6 +2058,12 @@ let web_search_setup_cmd =
              ~doc:"Address of a SearXNG instance, http or https with a host. Written as \
                    web_search.searxng_url, which also admits the searxng provider.")
   in
+  let searxng_url_if_unset =
+    Arg.(value & opt (some string) None
+         & info [ "searxng-url-if-unset" ] ~docv:"URL"
+             ~doc:"Save this SearXNG address only if the workspace has none. Use on its \
+                   own. Prints a JSON receipt with the address kept or saved.")
+  in
   let provider =
     Arg.(value & opt (some string) None
          & info [ "provider" ] ~docv:"NAME"
@@ -2111,15 +2117,16 @@ let web_search_setup_cmd =
               environment of the process that starts the server."
          ])
     Term.(
-      const (fun base_path port searxng_url provider provider_order fallbacks timeout_sec
+      const (fun base_path port searxng_url searxng_url_if_unset provider provider_order fallbacks timeout_sec
                  cache_ttl_sec unset ->
         let base_path = Env_config.normalize_masc_base_path_input base_path in
         Masc_cli_web_search_setup.run ~base_path ~port
-          ~searxng_url ~provider ~provider_order ~fallbacks ~timeout_sec ~cache_ttl_sec
+          ~searxng_url ~searxng_url_if_unset ~provider ~provider_order ~fallbacks ~timeout_sec ~cache_ttl_sec
           ~unset)
       $ base_path
       $ port
       $ searxng_url
+      $ searxng_url_if_unset
       $ provider
       $ provider_order
       $ fallbacks

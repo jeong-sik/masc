@@ -1,6 +1,8 @@
-(** One level of local workspace packages; discovery never starts a worker.
-    Filesystem operations are blocking: call from a system thread in Eio. *)
+(** The packages installed under the workspace packages folder; discovery never
+    starts a worker. Filesystem operations are blocking: call from a system
+    thread in Eio. *)
 type metadata = {
+  id : string;
   title : string;
   revision : string;
   description : string option;
@@ -9,21 +11,22 @@ type metadata = {
 (** Current manifest metadata, including its optional primary navigation
     category. Unknown declared categories remain package issues. *)
 type entry =
-  | Folder of string
   | Package of { manifest_path : string; metadata : metadata }
   | Issue of { path : string; message : string }
-type t = { directory : string; parent : string option; entries : entry list }
+type t = { root : string; entries : entry list }
 
 val discover :
-  base_path:string -> directory:string option ->
+  base_path:string -> root:string ->
   load_package:(path:string -> (metadata, string) result) -> (t, string) result
-(** [None] starts at the workspace root; relative directories are workspace
-    relative. Loads only lane.toml in this directory and its immediate children.
-    Paths are canonicalized and checked inside the workspace before calling
-    the loader. This is a path check, not an atomic filesystem sandbox: the
-    loader opens independently, so a concurrent writer can replace a checked
-    manifest or ancestor before that open, as in the existing preview path.
-    Unreadable/invalid entries remain issues, not empty-success placeholders.
-    A package directory remains navigable by its manifest's parent directory. *)
+(** Lists the immediate children of [root], the workspace packages folder, and
+    nothing else: a folder whose lane.toml loads is one Package row carrying the
+    package id and revision; a folder whose manifest cannot be read or is refused
+    is one Issue row. The catalog never enumerates workspace folders. A missing
+    [root] is an empty catalog. The root must resolve inside the workspace, and
+    manifests must resolve inside that root before the loader is called. This
+    is a path check, not an atomic filesystem sandbox: the loader
+    opens independently, so a concurrent writer can replace a checked manifest
+    or ancestor before that open, as in the existing preview path.
+    Unreadable/invalid manifests remain issues, not empty-success placeholders. *)
 val to_json : t -> Yojson.Safe.t
 val of_json : Yojson.Safe.t -> (t, string) result

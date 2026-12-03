@@ -7222,7 +7222,7 @@ let render_addons_browser ~(model : Model.t) ~cache ~(rect : Rect.t)
     let entries = Runtime_store.filtered_addon_catalog_entries rt in
     let dir_sub =
       match Observed.to_option rt.addon_package_catalog with
-      | Some cat -> Some cat.directory
+      | Some cat -> Some cat.root
       | None -> None
     in
     let cat_inner =
@@ -7260,7 +7260,7 @@ let render_addons_browser ~(model : Model.t) ~cache ~(rect : Rect.t)
               };
               {
                 id = "name";
-                header = Say.make ~ko:"패키지 / 폴더" ~en:"Package / Folder";
+                header = Say.make ~ko:"패키지 @ 리비전" ~en:"Package @ Revision";
                 priority = 0;
                 min_width = 16;
                 max_width = None;
@@ -7282,25 +7282,8 @@ let render_addons_browser ~(model : Model.t) ~cache ~(rect : Rect.t)
             List.mapi
               (fun idx entry ->
                 match entry with
-                | Wire_runtime.Catalog_folder { path } ->
-                    {
-                      Table.id = Printf.sprintf "dir:%d:%s" idx path;
-                      cells =
-                        [
-                          ( "kind"
-                          , Table.Badge
-                              {
-                                glyph = None;
-                                text = "DIR";
-                                tone = Theme.Status_active;
-                              } );
-                          ("cat", Table.text_cell "folder");
-                          ("name", Table.text_cell path);
-                          ("desc", Table.text_cell "[Enter] browse");
-                        ];
-                    }
                 | Wire_runtime.Catalog_package
-                    { manifest_path; title; revision; description; ui_category } ->
+                    { manifest_path; id; title; revision; description; ui_category } ->
                     let cat_s = Option.value ~default:"addon" ui_category in
                     let desc_s =
                       Option.value ~default:manifest_path description
@@ -7320,9 +7303,11 @@ let render_addons_browser ~(model : Model.t) ~cache ~(rect : Rect.t)
                           , Table.text_cell
                               ~fg:(Color.of_rgb theme.text_secondary) cat_s );
                           ( "name"
+                          , Table.text_cell (Printf.sprintf "%s @ %s" id revision) );
+                          ( "desc"
                           , Table.text_cell
-                              (Printf.sprintf "%s @ %s" title revision) );
-                          ("desc", Table.text_cell (H.sanitize_single_line desc_s));
+                              (H.sanitize_single_line
+                                 (Printf.sprintf "%s · %s" title desc_s)) );
                         ];
                     }
                 | Wire_runtime.Catalog_issue { path; message } ->
@@ -7423,12 +7408,6 @@ let render_addons_browser ~(model : Model.t) ~cache ~(rect : Rect.t)
                        (Say.resolve lang
                           (Say.make ~ko:"[Enter] 패키지 미리보기 조회"
                              ~en:"Press [Enter] to load package preview")))))
-      | Some (Wire_runtime.Catalog_folder { path }) ->
-          H.draw_empty_notice ~grid ~rect:rc ~theme
-            (Printf.sprintf "Folder: %s · %s" path
-               (Say.resolve lang
-                  (Say.make ~ko:"[Enter] 디렉터리 열기"
-                     ~en:"Press [Enter] to browse directory")))
       | Some (Wire_runtime.Catalog_issue { path; message }) ->
           H.draw_empty_notice ~grid ~rect:rc ~theme
             (Printf.sprintf "%s · %s" path message)

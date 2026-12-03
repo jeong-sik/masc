@@ -105,7 +105,7 @@ val lane_addon_slice_path : ?run_id:string -> ?lane_id:string -> unit -> string
 val lane_addon_asks_path : ?include_resolved:bool -> unit -> string
 val lane_addon_ask_answer_path : string
 val lane_addon_operator_path : string
-val lane_addon_package_catalog_path : ?directory:string -> unit -> string
+val lane_addon_package_catalog_path : unit -> string
 val lane_addon_package_preview_path : manifest_path:string -> string
 val mcp_clients_path : string
 
@@ -1477,11 +1477,12 @@ val decode_fusion_board_evidence :
 val decode_fusion_config_options :
   Yojson.Safe.t -> (fusion_config_options, string) result
 
+(* Installed packages only: no folder rows, no parent to walk to (#56655). *)
 type addon_catalog_entry =
-  | Catalog_folder of { path : string }
   | Catalog_issue of { path : string; message : string }
   | Catalog_package of {
       manifest_path : string;
+      id : string;
       title : string;
       revision : string;
       description : string option;
@@ -1489,8 +1490,7 @@ type addon_catalog_entry =
     }
 
 type addon_package_catalog = {
-  directory : string;
-  parent : string option;
+  root : string;
   entries : addon_catalog_entry list;
 }
 

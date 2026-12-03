@@ -805,6 +805,17 @@ pids=16
 max_reply_bytes=4096
 |} title
 let write_file path text = Out_channel.with_open_bin path (fun out -> output_string out text)
+(* Packages live under the workspace packages folder, one folder per package;
+   the catalog never lists the workspace root itself (#56655). *)
+let install_package ~base_path id title =
+  let packages = Config_dir_resolver.packages_dir ~base_path in
+  (try Unix.mkdir (Filename.dirname packages) 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  (try Unix.mkdir packages 0o700 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
+  let folder = Filename.concat packages id in
+  Unix.mkdir folder 0o700;
+  let manifest = Filename.concat folder "lane.toml" in
+  write_file manifest (package_manifest title);
+  manifest
 
 let test_auth_refusals_preserve_next_authenticated_post () =
   with_gateway @@ fun ~fx ~base_path:_ ~clock handler ->
@@ -830,8 +841,11 @@ let get_h2 ~clock ~handler ?token path =
 let query path key value = path ^ "?" ^ Uri.encoded_of_query [key,[value]]
 
 let test_package_h2_read_auth_and_payloads () = with_gateway (fun ~fx ~base_path ~clock handler ->
-  let manifest = Filename.concat base_path "lane.toml" in
-  write_file manifest (package_manifest "HTTP2 package");
+  let packages = Config_dir_resolver.packages_dir ~base_path in
+  let manifest = install_package ~base_path "catalog-fixture" "HTTP2 package" in
+  (* A folder without a manifest and the workspace root are not catalog rows. *)
+  Unix.mkdir (Filename.concat packages "notes") 0o700;
+  write_file (Filename.concat base_path "lane.toml") (package_manifest "Workspace root must not appear");
   let token = Authz_credential_token.Pat.to_string fx.worker_pat in
   List.iter (fun path ->
     check int "catalog and preview require a token" 401 (get_h2 ~clock ~handler path).status;
@@ -839,14 +853,24 @@ let test_package_h2_read_auth_and_payloads () = with_gateway (fun ~fx ~base_path
     [catalog_path;query preview_path "manifest_path" manifest];
   let catalog = get_h2 ~clock ~handler ~token catalog_path in
   check int "authenticated H2 catalog" 200 catalog.status;
+  let entries = Yojson.Safe.Util.(Yojson.Safe.from_string catalog.body |> member "entries" |> to_list) in
+  check int "catalog lists the installed package and nothing else" 1 (List.length entries);
+  check string "catalog row carries the package id" "catalog-fixture"
+    Yojson.Safe.Util.(List.hd entries |> member "id" |> to_string);
+  check string "catalog row carries the revision" "1"
+    Yojson.Safe.Util.(List.hd entries |> member "revision" |> to_string);
   check string "catalog title is parsed from manifest" "HTTP2 package"
-    Yojson.Safe.Util.(Yojson.Safe.from_string catalog.body |> member "entries" |> to_list |> List.hd |> member "title" |> to_string);
-  let preview = get_h2 ~clock ~handler ~token (query preview_path "manifest_path" "lane.toml") in
+    Yojson.Safe.Util.(List.hd entries |> member "title" |> to_string);
+  check string "catalog root is the packages folder" (Unix.realpath packages)
+    Yojson.Safe.Util.(Yojson.Safe.from_string catalog.body |> member "root" |> to_string);
+  (* The preview reads the installed package's manifest; the root copy is never a catalog row. *)
+  let preview = get_h2 ~clock ~handler ~token (query preview_path "manifest_path" manifest) in
   check int "authenticated H2 preview" 200 preview.status;
   check string "preview title is parsed from manifest" "HTTP2 package"
     Yojson.Safe.Util.(Yojson.Safe.from_string preview.body |> member "package" |> member "title" |> to_string);
   List.iter (fun path -> check int "same strict query contract" 400 (get_h2 ~clock ~handler ~token path).status)
-    [catalog_path ^ "?unknown=x";catalog_path ^ "?directory=.&directory=.";preview_path;preview_path ^ "?manifest_path=lane.toml&unexpected=x"])
+    [catalog_path ^ "?unknown=x";catalog_path ^ "?directory=.&directory=.";catalog_path ^ "?directory=.";
+     catalog_path ^ "?directory=" ^ base_path;preview_path;preview_path ^ "?manifest_path=lane.toml&unexpected=x"])
 
 let git root args =
   let command = "git -C " ^ Filename.quote root ^ " " ^ String.concat " " (List.map Filename.quote args) ^ " >/dev/null 2>&1" in
@@ -859,6 +883,8 @@ let prepare_linked_workspace root =
   let active = Filename.concat root "active-checkout" in
   git root ["worktree";"add";"-b";"active-fixture";active];
   write_file (Filename.concat active "lane.toml") (package_manifest "Active branch package");
+  ignore (install_package ~base_path:root "linked" "Main checkout package");
+  ignore (install_package ~base_path:active "linked" "Active branch package");
   active
 let test_package_active_worktree_payloads () =
   with_gateway ~prepare_workspace:prepare_linked_workspace (fun ~fx ~base_path ~clock handler ->
@@ -868,8 +894,21 @@ let test_package_active_worktree_payloads () =
     check string "workspace config retains linked checkout" active (Unix.realpath config.workspace_path);
     check string "workspace config shares main state root" (Unix.realpath base_path) config.base_path;
     let catalog = Server_routes_http_routes_lane_addons.package_catalog_payload state [] |> Result.get_ok in
-    check string "catalog starts at active checkout" active Yojson.Safe.Util.(member "directory" catalog |> to_string);
+    let packages = Unix.realpath (Config_dir_resolver.packages_dir ~base_path) in
+    check string "catalog root is the shared installed packages folder" packages
+      Yojson.Safe.Util.(member "root" catalog |> to_string);
+    let installed = Yojson.Safe.Util.(member "entries" catalog |> to_list |> List.hd) in
+    check string "catalog lists the package carried by the Lane manager" "Main checkout package"
+      Yojson.Safe.Util.(member "title" installed |> to_string);
+    check bool "a caller-chosen folder is refused before any read" true
+      (Result.is_error (Server_routes_http_routes_lane_addons.package_catalog_payload state ["directory", base_path]));
     let preview fields = Server_routes_http_routes_lane_addons.package_preview_payload state fields in
+    let installed_manifest = Yojson.Safe.Util.(member "manifest_path" installed |> to_string) in
+    let installed_preview = preview ["manifest_path", installed_manifest] |> Result.get_ok in
+    check string "the catalog's shared package opens in preview" "Main checkout package"
+      Yojson.Safe.Util.(member "package" installed_preview |> member "title" |> to_string);
+    check bool "another absolute path in the main checkout is refused" true
+      (Result.is_error (preview ["manifest_path", Filename.concat base_path "lane.toml"]));
     let result = preview ["manifest_path","lane.toml"] |> Result.get_ok in
     check string "relative preview reads active branch metadata" "Active branch package"
       Yojson.Safe.Util.(member "package" result |> member "title" |> to_string);
@@ -885,8 +924,8 @@ let test_package_active_worktree_payloads () =
       (get_h2 ~clock ~handler ~token (query catalog_path "directory" base_path)).status;
     let response = get_h2 ~clock ~handler ~token catalog_path in
     check int "H2 serves linked worktree catalog" 200 response.status;
-    check string "H2 active directory equals H1 payload" active
-      Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "directory" |> to_string);
+    check string "H2 installed packages folder equals H1 payload" packages
+      Yojson.Safe.Util.(Yojson.Safe.from_string response.body |> member "root" |> to_string);
     let response = get_h2 ~clock ~handler ~token (query preview_path "manifest_path" "lane.toml") in
     check int "H2 accepts active-worktree preview" 200 response.status;
     check string "H2 active preview title" "Active branch package"

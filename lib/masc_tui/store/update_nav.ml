@@ -4745,18 +4745,9 @@ let enter_plan (m : Model.t) : enter_plan =
                     | None -> Enter_toggle_zoom
                   else Enter_toggle_zoom)
           | Nav.Runtime_addons_browser when m.runtime.addon_catalog_mode -> (
+              (* The catalog lists installed packages only; there is no folder
+                 to walk into (#56655). *)
               match Runtime_store.selected_addon_catalog_entry m.runtime with
-              | Some (Wire_runtime.Catalog_folder { path }) ->
-                  Enter_dispatch
-                    [
-                      Cmd.Http_get
-                        {
-                          epoch = m.epoch;
-                          req =
-                            Cmd.Get_addon_package_catalog
-                              { directory = Some path };
-                        };
-                    ]
               | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
                   Enter_dispatch
                     [
@@ -11329,7 +11320,7 @@ let runtime_detail_max_scroll (m : Model.t) =
                   List.length (addon_catalog_preview_lines ~width:rc.w preview)
                 in
                 max 0 (total - max 1 rc.h))
-      | Some (Wire_runtime.Catalog_folder _ | Wire_runtime.Catalog_issue _)
+      | Some (Wire_runtime.Catalog_issue _)
       | None ->
           0)
   | Nav.Runtime_efficiency_spend
@@ -15082,9 +15073,7 @@ let apply_move (m : Model.t) dir =
                       | Some (Wire_runtime.Catalog_package { manifest_path; _ })
                         ->
                           Some manifest_path
-                      | Some
-                          ( Wire_runtime.Catalog_folder _
-                          | Wire_runtime.Catalog_issue _ )
+                      | Some (Wire_runtime.Catalog_issue _)
                       | None ->
                           None
                     in
@@ -15520,7 +15509,6 @@ let apply_move (m : Model.t) dir =
                             ]
                         | Some
                             ( Wire_runtime.Catalog_package _
-                            | Wire_runtime.Catalog_folder _
                             | Wire_runtime.Catalog_issue _ )
                         | None ->
                             []

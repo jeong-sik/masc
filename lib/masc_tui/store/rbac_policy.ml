@@ -133,7 +133,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_lane_addons
   | Cmd.Get_lane_addon_asks _
   | Cmd.Get_lane_addon_declaration _
-  | Cmd.Get_addon_package_catalog _
+  | Cmd.Get_addon_package_catalog
   | Cmd.Get_addon_package_preview _
   | Cmd.Get_lane_addon_action_status _
   | Cmd.Get_lane_addon_slice _

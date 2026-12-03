@@ -5073,12 +5073,8 @@ let fusion_config_path = "/api/v1/runtime/config/fusion"
 let fusion_board_post_path ~post_id =
   "/api/v1/board/" ^ percent_encode post_id
 
-let lane_addon_package_catalog_path ?directory () =
-  match directory with
-  | Some d when not (String.equal (String.trim d) "") ->
-      "/api/v1/lane-addons/package-catalog?directory="
-      ^ percent_encode (String.trim d)
-  | Some _ | None -> "/api/v1/lane-addons/package-catalog"
+(* The catalog is the installed package list; it takes no directory (#56655). *)
+let lane_addon_package_catalog_path () = "/api/v1/lane-addons/package-catalog"
 
 let lane_addon_package_preview_path ~manifest_path =
   "/api/v1/lane-addons/package-preview?manifest_path="
@@ -5705,19 +5701,19 @@ let decode_fusion_config_options json =
   Ok { enabled; default_preset; staged_judge_group_size; presets }
 
 type addon_catalog_entry =
-  | Catalog_folder of { path : string }
   | Catalog_issue of { path : string; message : string }
   | Catalog_package of {
       manifest_path : string;
+      id : string;
       title : string;
       revision : string;
       description : string option;
       ui_category : string option;
     }
 
+(* Installed packages only: no folder rows, no parent to walk to (#56655). *)
 type addon_package_catalog = {
-  directory : string;
-  parent : string option;
+  root : string;
   entries : addon_catalog_entry list;
 }
 
@@ -5739,15 +5735,13 @@ type addon_package_preview = {
 let decode_addon_catalog_entry json =
   let* kind = required_nonblank_string json "kind" in
   match kind with
-  | "folder" ->
-      let* path = required_nonblank_string json "path" in
-      Ok (Catalog_folder { path })
   | "issue" ->
       let* path = required_nonblank_string json "path" in
       let* message = required_string_field json "message" in
       Ok (Catalog_issue { path; message })
   | "package" ->
       let* manifest_path = required_nonblank_string json "manifest_path" in
+      let* id = required_nonblank_string json "id" in
       let* title = required_nonblank_string json "title" in
       let* revision =
         match optional_nonblank_string json "revision" with
@@ -5759,21 +5753,20 @@ let decode_addon_catalog_entry json =
       let* ui_category = optional_nonblank_string json "ui_category" in
       Ok
         (Catalog_package
-           { manifest_path; title; revision; description; ui_category })
+           { manifest_path; id; title; revision; description; ui_category })
   | other -> Error (Printf.sprintf "unknown package catalog entry kind %S" other)
 
 let decode_addon_package_catalog json =
   let* _, body = unwrap_v2_or_raw json in
-  let* directory =
-    match optional_string_field body "directory" with
-    | Ok (Some d) -> Ok d
+  let* root =
+    match optional_nonblank_string body "root" with
+    | Ok (Some r) -> Ok r
     | Ok None -> Ok ""
     | Error _ as err -> err
   in
-  let* parent = optional_nonblank_string body "parent" in
   let* items = required_list_field body "entries" in
   let* entries = decode_list "entries" decode_addon_catalog_entry items in
-  Ok { directory; parent; entries }
+  Ok { root; entries }
 
 let decode_addon_package_preview json =
   let* _, body = unwrap_v2_or_raw json in

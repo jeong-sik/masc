@@ -1382,7 +1382,7 @@ let open_addon_attach_modal ?manifest_path ?run_id (m : Model.t) =
     | None when m.runtime.addon_catalog_mode -> (
         match Runtime_store.selected_addon_catalog_entry m.runtime with
         | Some (Wire_runtime.Catalog_package { manifest_path; _ }) -> Some manifest_path
-        | Some (Wire_runtime.Catalog_folder _ | Wire_runtime.Catalog_issue _) | None -> None)
+        | Some (Wire_runtime.Catalog_issue _) | None -> None)
     | None -> None
   in
   let fields =
@@ -7159,7 +7159,6 @@ and execute_action ~now (m : Model.t) action =
                           with
                           | Some (Wire_runtime.Catalog_package { manifest_path; _ }) ->
                               Some manifest_path
-                          | Some (Wire_runtime.Catalog_folder { path; _ })
                           | Some (Wire_runtime.Catalog_issue { path; _ }) ->
                               Some path
                           | None -> None

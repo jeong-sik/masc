@@ -190,7 +190,7 @@ type get_request =
   | Get_board_quarantines of { keeper : string; generation : int }
   | Get_keeper_personal_memory of { keeper : string; generation : int }
   | Get_github_identity of { keeper : string }
-  | Get_addon_package_catalog of { directory : string option }
+  | Get_addon_package_catalog
   | Get_addon_package_preview of { manifest_path : string }
   | Get_connector_names of { connector : string; scope : string }
   | Get_keeper_turn_flow of {
@@ -940,8 +940,7 @@ let get_request_path = function
       Wire_personal_memory.path ~keeper
   | Get_github_identity { keeper } ->
       Wire_keeper_context.github_identity_path ~keeper
-  | Get_addon_package_catalog { directory } ->
-      Wire_runtime.lane_addon_package_catalog_path ?directory ()
+  | Get_addon_package_catalog -> Wire_runtime.lane_addon_package_catalog_path ()
   | Get_addon_package_preview { manifest_path } ->
       Wire_runtime.lane_addon_package_preview_path ~manifest_path
   | Get_connector_names { connector; scope } ->
@@ -1712,7 +1711,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_workspace_memory_context
   | Get_keeper_memory_journal _
   | Get_github_identity _
-  | Get_addon_package_catalog _
+  | Get_addon_package_catalog
   | Get_addon_package_preview _
   | Get_connector_names _
   | Get_keeper_turn_flow _

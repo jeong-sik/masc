@@ -123,7 +123,6 @@ val respond_mcp_error :
   ?data:Yojson.Safe.t ->
   ?id:Yojson.Safe.t ->
   deps:Server_mcp_transport_http_types.deps ->
-  request_authority:Server_request_authority.authority ->
   Httpun.Request.t ->
   Http_reqd.t ->
   session_id:string ->
@@ -131,7 +130,7 @@ val respond_mcp_error :
   code:Mcp_error_code.t ->
   string ->
   unit
-(** [respond_mcp_error ?extra_headers ?data ?id ~deps ~request_authority request reqd
+(** [respond_mcp_error ?extra_headers ?data ?id ~deps request reqd
     ~session_id ~protocol_version ~code msg] writes a single JSON-RPC
     2.0 error response derived from a typed {!Mcp_error_code.t}. This
     is the {b SSOT} for transport-boundary error envelopes;
@@ -185,14 +184,13 @@ val record_mcp_auth_reject :
   Server_mcp_transport_http_types.auth_failure ->
   unit
 
-(** [respond_mcp_auth_error ~deps ~request_authority ~endpoint request
+(** [respond_mcp_auth_error ~deps ~endpoint request
     reqd ~session_id ~protocol_version failure] records the reject
     (see {!record_mcp_auth_reject}) and writes the standard
     [Auth_error] JSON-RPC envelope via {!respond_mcp_error}. The
     httpun MCP handlers' single reject path. *)
 val respond_mcp_auth_error :
   deps:Server_mcp_transport_http_types.deps ->
-  request_authority:Server_request_authority.authority ->
   endpoint:string ->
   Httpun.Request.t ->
   Http_reqd.t ->

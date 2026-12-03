@@ -65,6 +65,7 @@ type execute_input = {
   cwd : string option;
   timeout_sec : float option;
   background : bool;
+  endpoint : string option;
 }
 (** [cwd] applies to the command. [timeout_sec] is the caller's explicit
     execution boundary. Absence is not unbounded: this module leaves the
@@ -73,7 +74,10 @@ type execute_input = {
     which every dispatch route applies. [background] is the caller's
     [run_in_background]: the dispatcher starts the command on the server and
     returns at once. The command, [cwd] and [timeout_sec] mean the same in
-    both modes. *)
+    both modes. [endpoint] is the registered SSH endpoint the caller named
+    for this one call, trimmed and non-empty; [None] is the Keeper's own
+    sandbox. Whether the name is declared, and whether this Keeper may use
+    it, is the dispatcher's question, not this module's. *)
 
 type validation_error =
   | Empty_argv
@@ -101,6 +105,14 @@ val of_json : Yojson.Safe.t -> (execute_input, string) result
     shell. Both together and any other field are rejected here; the refusal
     lists the accepted fields. No compatibility normalization is applied at
     parse time. *)
+
+val requested_endpoint : Yojson.Safe.t -> (string option, string) result
+(** The [endpoint] field alone, read the way {!of_json} reads it. The
+    dispatcher resolves the endpoint before the cwd, and the cwd before the
+    rest of the arguments are parsed, so it asks for this field first. An
+    argument object {!of_json} would refuse for another reason still answers
+    here; that refusal is {!of_json}'s. Arguments that are not an object name
+    no endpoint and answer [Ok None] for the same reason. *)
 
 val requests_background : Yojson.Safe.t -> bool
 (** [true] iff {!of_json} accepts the arguments and they set

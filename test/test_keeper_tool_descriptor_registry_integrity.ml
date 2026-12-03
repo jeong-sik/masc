@@ -1794,6 +1794,39 @@ let test_public_name_projection_uses_descriptor_resolution () =
        [ "tool_execute"; "tool_search_files" ])
 ;;
 
+let test_file_endpoints_are_rejected_before_dispatch () =
+  let file_path = "file_path", `String "notes.txt" in
+  List.iter
+    (fun (name, fields) ->
+       let descriptor =
+         match Descriptor.find_public name with
+         | Some descriptor -> descriptor
+         | None -> Alcotest.failf "missing %s descriptor" name
+       in
+       let prepare fields =
+         Resolution.prepare_model_input_for_descriptor ~tool_name:name descriptor
+           ~input:(`Assoc fields)
+       in
+       Alcotest.(check bool) (name ^ " accepts no endpoint") true
+         (Result.is_ok (prepare fields));
+       let input = ("endpoint", `String "build-box") :: fields in
+       let check_rejected : type value. (value, Tool_result.result) result -> unit = function
+         | Error (Tool_result.Failed failure) ->
+           Alcotest.(check bool) (name ^ " rejects the route before any effect") true
+             (failure.class_ = Policy_rejection && failure.effect_disposition = Proven_pre_effect)
+         | Error (Tool_result.Completed _ | Tool_result.Deferred _) ->
+           Alcotest.failf "%s did not return a rejected tool result" name
+         | Ok _ -> Alcotest.failf "%s accepted an endpoint" name
+       in
+       check_rejected (prepare input);
+       check_rejected (Resolution.validate_file_endpoint descriptor (`Assoc input)))
+    [ "Read", [ file_path ]
+    ; "Write", [ file_path; "content", `String "body" ]
+    ; "Edit", [ file_path; "old_string", `String "old"; "new_string", `String "new" ]
+    ; "Grep", [ "pattern", `String "body" ]
+    ]
+;;
+
 (* Verify keeper descriptors project from name → descriptor
    via [descriptors_for_internal] with the expected [runtime_handler].
 
@@ -2414,6 +2447,10 @@ let () =
             "public names project through descriptor resolution"
             `Quick
             test_public_name_projection_uses_descriptor_resolution
+        ; test_case
+            "file tools reject unsupported endpoint selection"
+            `Quick
+            test_file_endpoints_are_rejected_before_dispatch
 
         ; test_case
             "ollama probe schema declares the bounds it enforces"

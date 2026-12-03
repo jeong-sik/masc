@@ -182,15 +182,40 @@ let gate_operation = Keeper_gate.tool_execute_gate_operation
    name the directory the operator approved. Owning the upsert here keeps the
    producer and its inverse [replay_args_of_gate_input] pinned by the same
    round-trip test (#26143). *)
-let execute_gate_input ~input ~cwd ~sandbox_profile ~sandbox_target ~network_mode =
-  `Assoc
-    [ "schema", `String "masc.keeper_gate.request.v1"
-    ; "input", Keeper_tool_execute_input.assoc_upsert "cwd" (`String cwd) input
-    ; "cwd", `String cwd
-    ; "sandbox_profile", `String sandbox_profile
-    ; "sandbox_target", `String sandbox_target
-    ; "network_mode", `String (Keeper_types_profile_sandbox.network_mode_to_string network_mode)
+(* [sandbox_target] names an SSH route by its host alone, and one host can
+   carry several accounts, each declared as its own endpoint. The declaration
+   says which account and which root the approval was granted for, as the
+   write Gate's input does ([Keeper_tool_filesystem_runtime_write_gate]). A
+   route that is not SSH adds nothing, so its input is what it was. *)
+let ssh_endpoint_gate_fields = function
+  | None -> []
+  | Some (endpoint : Exec_ssh_endpoint.t) ->
+    [ ( "endpoint"
+      , `Assoc
+          [ "name", `String endpoint.name
+          ; "config_toml", `String (Exec_ssh_endpoint.to_toml endpoint)
+          ] )
     ]
+;;
+
+let execute_gate_input
+      ~input
+      ~cwd
+      ~sandbox_profile
+      ~sandbox_target
+      ~ssh_endpoint
+      ~network_mode
+  =
+  `Assoc
+    ([ "schema", `String "masc.keeper_gate.request.v1"
+     ; "input", Keeper_tool_execute_input.assoc_upsert "cwd" (`String cwd) input
+     ; "cwd", `String cwd
+     ; "sandbox_profile", `String sandbox_profile
+     ; "sandbox_target", `String sandbox_target
+     ; ( "network_mode"
+       , `String (Keeper_types_profile_sandbox.network_mode_to_string network_mode) )
+     ]
+     @ ssh_endpoint_gate_fields ssh_endpoint)
 ;;
 
 (* Inverse of [execute_gate_input]. The producer owns the argument schema and
@@ -200,8 +225,8 @@ let execute_gate_input ~input ~cwd ~sandbox_profile ~sandbox_target ~network_mod
    Unlike the write path, nothing is reconstructed: the approved tool
    arguments were stored verbatim under [input], because the Gate request
    wraps them with execution context rather than re-encoding them. The
-   surrounding [cwd]/[sandbox_*]/[network_mode] fields describe where the approval was
-   granted; the handler re-derives them from the current turn, and a
+   surrounding [cwd]/[sandbox_*]/[endpoint]/[network_mode] fields describe where the
+   approval was granted; the handler re-derives them from the current turn, and a
    divergence there fails the canonical-input match rather than silently
    executing somewhere else. *)
 let replay_args_of_gate_input input =
@@ -381,14 +406,48 @@ let handle_tool_execute_typed
       ()
   =
   let inline_ceiling_bytes = Tool_output.inline_ceiling_bytes result_projection in
-  let endpoint = match meta.sandbox_profile with
-    | Remote_ssh -> Keeper_sandbox_ssh.resolve_endpoint
-        ~base_path:config.base_path ~keeper_name:meta.name |> Result.map Option.some
-    | Docker | Micro_vm -> Ok None in
+  (* The endpoint this call runs on is settled here, once. The cwd, the Gate
+     input and the dispatch below all read this value: runtime.toml is read
+     again by every resolution, so resolving twice could approve one account
+     and run on another. A deferred run keeps it too. *)
+  let endpoint =
+    match Keeper_tool_execute_typed_input.requested_endpoint args with
+    | Error detail ->
+      Error (Tool_result.Policy_rejection, error_json ~fields:[ "typed", `Bool true ] detail)
+    | Ok requested ->
+      (match meta.sandbox_profile, requested with
+       | Remote_ssh, _ ->
+         (match
+            Keeper_sandbox_ssh.resolve_call_endpoint
+              ~base_path:config.base_path
+              ~keeper_name:meta.name
+              ~requested
+          with
+          | Ok endpoint -> Ok (Some endpoint)
+          | Error (Keeper_sandbox_ssh.Endpoint_unavailable detail) ->
+            Error (Tool_result.Dependency_unavailable, error_json detail)
+          | Error (Keeper_sandbox_ssh.Endpoint_refused detail) ->
+            Error (Tool_result.Policy_rejection, error_json detail))
+       | (Docker | Micro_vm), None -> Ok None
+       | (Docker | Micro_vm), Some requested ->
+         (* A turn runs on one sandbox profile, and the cwd and the dispatch
+            below are that profile's. Naming an SSH endpoint from a Docker or
+            microVM Keeper is a later layer (RFC
+            a-keeper-keeps-its-sandbox-and-names-another-endpoint-per-call). *)
+         Error
+           ( Tool_result.Policy_rejection
+           , error_json
+               (Printf.sprintf
+                  "endpoint_requires_remote_ssh_sandbox: keeper %s runs sandbox_profile=%s, and only a keeper whose own sandbox is remote_ssh can name endpoint %s"
+                  meta.name
+                  (Keeper_types_profile_sandbox.sandbox_profile_to_string
+                     meta.sandbox_profile)
+                  requested) ))
+  in
   match endpoint with
-  | Error detail -> Keeper_tool_execution.failure
-      ~class_:Tool_result.Dependency_unavailable
-      ~effect_disposition:Tool_result.Proven_pre_effect (error_json detail)
+  | Error (class_, payload) -> Keeper_tool_execution.failure
+      ~class_
+      ~effect_disposition:Tool_result.Proven_pre_effect payload
   | Ok endpoint ->
   (* The Keeper's root where the command runs: on the ssh endpoint or in the
      microVM guest. Execute reports its cwd in that namespace. *)
@@ -442,6 +501,16 @@ let handle_tool_execute_typed
              ~class_:Tool_result.Policy_rejection
              ~effect_disposition:Tool_result.Proven_pre_effect
              (error_json ~fields (typed_validation_error_text e))
+         | Ok () when Keeper_shell_tool_command.requests_named_endpoint_delegation input ->
+           Keeper_tool_execution.failure
+             ~class_:Tool_result.Policy_rejection
+             ~effect_disposition:Tool_result.Proven_pre_effect
+             (error_json
+                ~fields:
+                  ([ "typed", `Bool true
+                   ; "code", `String "endpoint_does_not_support_delegated_tool"
+                   ] @ model_location_fields)
+                "A named SSH endpoint runs a process. Call the Keeper tool directly.")
          | Ok () ->
         (* Everything above ran on the caller's turn: the endpoint, the cwd
            jail and the typed input are checked before a deferred call is
@@ -717,12 +786,23 @@ let handle_tool_execute_typed
           Keeper_types_profile_sandbox.sandbox_profile_to_string
             dispatch_bundle.sandbox_profile
         in
+        (* The declaration the SSH target was built from, when the route that
+           was actually resolved is SSH. *)
+        let gate_ssh_endpoint =
+          match dispatch_sandbox with
+          | Masc_exec.Sandbox_target.Ssh _ -> endpoint
+          | Masc_exec.Sandbox_target.Host
+          | Masc_exec.Sandbox_target.Docker _
+          | Masc_exec.Sandbox_target.Micro_vm _
+          | Masc_exec.Sandbox_target.Delegated _ -> None
+        in
         let gate_input =
           execute_gate_input
             ~input:typed_args
             ~cwd
             ~sandbox_profile:sandbox_profile_label
             ~sandbox_target:(sandbox_target_label dispatch_sandbox)
+            ~ssh_endpoint:gate_ssh_endpoint
             ~network_mode:dispatch_bundle.network_mode
         in
         if Option.fold ~none:false

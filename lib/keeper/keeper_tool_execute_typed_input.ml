@@ -22,6 +22,7 @@ type execute_input = {
   cwd : string option;
   timeout_sec : float option;
   background : bool;
+  endpoint : string option;
 }
 
 type validation_error =
@@ -195,6 +196,28 @@ let source_of_fields ~path fields =
   | false, false -> result_errorf "%s.argv or %s.command is required" path path
 ;;
 
+(* A name the registry is asked for as written. A blank one names nothing, and
+   reading it as "the Keeper's own endpoint" would run the command somewhere
+   the caller did not say. *)
+let endpoint_of_fields ~path fields =
+  let open Result.Syntax in
+  let* endpoint = optional_string ~path fields "endpoint" in
+  match Option.map String.trim endpoint with
+  | None -> Ok None
+  | Some "" -> result_errorf "%s.endpoint must name an endpoint; omit it to run on the Keeper's own" path
+  | Some name -> Ok (Some name)
+;;
+
+(* Read before anything else is known about the call, so it answers only what
+   it is asked. A call that is not an object named no endpoint; [of_json]
+   refuses that call later, where the refusal can say where it would have
+   run. *)
+let requested_endpoint (json : Yojson.Safe.t) =
+  match json with
+  | `Assoc fields -> endpoint_of_fields ~path:"$" fields
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Ok None
+;;
+
 let of_json (json : Yojson.Safe.t) =
   let open Result.Syntax in
   let* fields = assoc_fields ~path:"$" json in
@@ -202,7 +225,15 @@ let of_json (json : Yojson.Safe.t) =
     reject_unknown_fields
       ~path:"$"
       ~allowed:
-        [ "argv"; "command"; "shell"; "cwd"; "timeout_sec"; "intent"; "run_in_background" ]
+        [ "argv"
+        ; "command"
+        ; "shell"
+        ; "cwd"
+        ; "timeout_sec"
+        ; "intent"
+        ; "run_in_background"
+        ; "endpoint"
+        ]
       fields
   in
   let* intent = match member fields "intent" with
@@ -216,8 +247,9 @@ let of_json (json : Yojson.Safe.t) =
   (* DET-OK: an omitted run_in_background is the schema's declared default
      ([run_in_background] in config/tools/tool_execute.toml), not a guess. *)
   let background = Option.value background ~default:false in
+  let* endpoint = endpoint_of_fields ~path:"$" fields in
   let* source = source_of_fields ~path:"$" fields in
-  Ok { source; cwd; timeout_sec; intent; background }
+  Ok { source; cwd; timeout_sec; intent; background; endpoint }
 ;;
 
 let requests_background json =
@@ -266,7 +298,7 @@ let check_exec ~argv ~cwd =
     check_cwd cwd
 ;;
 
-let validate { source; cwd; timeout_sec = _; intent = _; background = _ } =
+let validate { source; cwd; timeout_sec = _; intent = _; background = _; endpoint = _ } =
   let open Result.Syntax in
   let* () = check_cwd cwd in
   match source with
@@ -345,7 +377,7 @@ let command_to_shell ~sandbox ~cwd { shell; text } =
 
 let to_shell_ir_unvalidated
       ?(sandbox = Masc_exec.Sandbox_target.host ())
-      { source; cwd; timeout_sec = _; intent = _; background = _ }
+      { source; cwd; timeout_sec = _; intent = _; background = _; endpoint = _ }
   =
   (* An argv whose program is a
      shell with [-c] is a command line wearing an argv costume: it takes the

@@ -21,6 +21,16 @@ open Masc_exec
 
 let reserved_command = "masc"
 
+let is_reserved_program name = String.equal name reserved_command
+
+let requests_named_endpoint_delegation
+      ({ endpoint; source; _ } : Keeper_tool_execute_typed_input.execute_input)
+  =
+  match endpoint, source with
+  | Some _, Argv (program :: _) -> is_reserved_program program
+  | Some _, (Argv [] | Command _) | None, _ -> false
+;;
+
 (* How the caller reaches a tool.  Deliberately the shape of the runtime's
    own dispatch, so the injecting module passes its handler unchanged. *)
 type dispatch =
@@ -214,7 +224,7 @@ let split_words (words : string list) : (string * string list) option =
 let rec contains_masc (ir : Shell_ir.t) =
   match ir with
   | Shell_ir.Simple simple ->
-    String.equal (Exec_program.to_string simple.Shell_ir.bin) reserved_command
+    is_reserved_program (Exec_program.to_string simple.Shell_ir.bin)
     (* A substitution's child stages are command positions too: [$(masc …)]
        names the reserved word exactly as a bare stage does. *)
     || List.exists contains_masc
@@ -297,11 +307,7 @@ and rewrite_ir ~(lookup : string -> Keeper_tool_descriptor.t option)
       let simple =
         { simple with Shell_ir.args; env = List.combine names values }
       in
-      if
-        not
-          (String.equal
-             (Exec_program.to_string simple.Shell_ir.bin)
-             reserved_command)
+      if not (is_reserved_program (Exec_program.to_string simple.Shell_ir.bin))
       then Ok (Shell_ir.Simple simple)
       else if simple.Shell_ir.env <> []
       then Error "a masc stage carries no environment prefix; pass tool arguments as words"

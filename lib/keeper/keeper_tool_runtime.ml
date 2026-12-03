@@ -721,8 +721,11 @@ let handle_in_process ctx descriptor args =
    found inside a shell line dispatches through the same routing as a
    direct call, without a forward reference or a module cycle. *)
 let rec handle ?prepared_edit ?prepared_write ctx ~descriptor ~args =
-  match descriptor.Keeper_tool_descriptor.executor with
-  | Filesystem -> handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args
-  | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) descriptor args
-  | In_process -> handle_in_process ctx descriptor args
+  match Keeper_tool_descriptor_resolution.validate_file_endpoint descriptor args with
+  | Error result -> Some (Keeper_tool_execution.of_tool_result result)
+  | Ok () ->
+    (match descriptor.Keeper_tool_descriptor.executor with
+     | Filesystem -> handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args
+     | Shell_ir -> handle_shell_ir ctx ~dispatch:(handle ctx) descriptor args
+     | In_process -> handle_in_process ctx descriptor args)
 ;;

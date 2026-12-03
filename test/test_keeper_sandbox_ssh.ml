@@ -453,6 +453,291 @@ remote_endpoint = "build-box"
     fail "expected SSH target"
 ;;
 
+(* One call names where it runs. The Keeper's own endpoint is the answer when
+   the call names nothing; any other registered endpoint resolves by name,
+   with no list of Keepers allowed to use it. The two refusals are a name the
+   registry does not declare and a private account the Keeper is not on, and
+   both are decided from files alone. *)
+let save_call_endpoint_home ~base_path name home =
+  let path = Filename.concat base_path (".masc/config/keepers/" ^ name ^ ".toml") in
+  save path
+    (Printf.sprintf
+       "[keeper]\ninstructions = \"remote test keeper\"\nsandbox_profile = \"remote_ssh\"\nremote_endpoint = %S\n"
+       home)
+;;
+
+let call_endpoint_fixture () =
+  let base_path = temp_dir () in
+  let keepers_dir = Filename.concat base_path ".masc/config/keepers" in
+  Fs_compat.mkdir_p keepers_dir;
+  save_call_endpoint_home ~base_path "keeper-a" "build-box";
+  save_call_endpoint_home ~base_path "keeper-b" "solo-box";
+  (* [Exec_ssh_endpoint.to_toml] renders one endpoint with its parent
+     tables, and a file that repeats [exec] does not parse, so these
+     endpoints in one file are written as leaf tables. *)
+  let table (endpoint : Exec_ssh_endpoint.t) =
+    Printf.sprintf
+      "[exec.ssh.endpoints.%s]\nhost = %S\nuser = %S\nport = %d\nremote_root = %S\nprivate_home = %b\n"
+      endpoint.name
+      endpoint.host
+      endpoint.user
+      endpoint.port
+      endpoint.remote_root
+      endpoint.private_home
+  in
+  save
+    (Filename.concat base_path ".masc/config/runtime.toml")
+    (String.concat
+       "\n"
+       (List.map
+          table
+          [ endpoint
+          ; { endpoint with name = "mac-builder"; host = "mac.example"; user = "builder" }
+          ; { endpoint with name = "solo-box"; host = "solo.example"; private_home = true }
+          ; { endpoint with name = "solo-alias"; host = "SOLO.EXAMPLE" }
+          ; { endpoint with
+              name = "other-port"
+            ; host = "solo.example"
+            ; port = endpoint.port + 1
+            }
+          ]));
+  base_path
+;;
+
+let resolved_call_endpoint ~base_path ~keeper_name ~requested =
+  Keeper_sandbox_ssh.resolve_call_endpoint ~base_path ~keeper_name ~requested
+  |> Result.map (fun (endpoint : Exec_ssh_endpoint.t) -> endpoint.name, endpoint.user)
+  |> Result.map_error (function
+    | Keeper_sandbox_ssh.Endpoint_unavailable detail -> "unavailable: " ^ detail
+    | Keeper_sandbox_ssh.Endpoint_refused detail -> "refused: " ^ detail)
+;;
+
+let test_named_endpoint_refuses_delegation_before_preflight () =
+  with_eio @@ fun ~clock:_ ->
+  let base_path = call_endpoint_fixture () in
+  let config = Workspace.default_config base_path in
+  let meta =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "keeper-a" ]) with
+    | Error detail -> fail detail
+    | Ok meta ->
+      { meta with
+        Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh
+      }
+  in
+  let ssh_bin = Filename.concat base_path "fake-ssh" in
+  let started = Filename.concat base_path "fake-ssh-started" in
+  save ssh_bin (Printf.sprintf "#!/bin/sh\ntouch %s\nexit 1\n" (shell_quote started));
+  Unix.chmod ssh_bin 0o700;
+  Keeper_sandbox_ssh.For_testing.set_ssh_bin_override (Some ssh_bin);
+  Fun.protect
+    ~finally:(fun () -> Keeper_sandbox_ssh.For_testing.set_ssh_bin_override None)
+    (fun () ->
+      let rewrites = ref 0 in
+      let shell_ir_rewrite _ =
+        incr rewrites;
+        Error "the current turn's rewrite was reached"
+      in
+      let queued = ref false in
+      let defer _ =
+        queued := true;
+        Keeper_tool_execution.deferred_data `Null
+      in
+      let run ?defer fields =
+        let argv = `List [ `String "masc"; `String "lane"; `String "status" ] in
+        Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
+          ~turn_sandbox_factory:None ~config ~meta ?defer ~shell_ir_rewrite
+          ~result_projection:Tool_output.default_model_projection
+          ~args:(`Assoc (("argv", argv) :: fields)) ()
+      in
+      let named = [ "endpoint", `String "mac-builder" ] in
+      let check_named result =
+        check bool "policy rejection before any effect" true
+          (result.Keeper_tool_execution.disposition = Tool_result.Failed Tool_result.Policy_rejection
+           && result.failure_effect_disposition = Tool_result.Proven_pre_effect);
+        let payload = Yojson.Safe.from_string result.raw_output in
+        check (option string) "explicit route refusal"
+          (Some "endpoint_does_not_support_delegated_tool")
+          (Json_util.get_string payload "code")
+      in
+      with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "true" (fun () ->
+        check_named (run named);
+        check_named (run ~defer (("run_in_background", `Bool true) :: named)));
+      check bool "no SSH preflight process started" false (Sys.file_exists started);
+      check bool "no background job queued" false !queued;
+      check int "the named calls skipped the current turn's rewrite" 0 !rewrites;
+      with_env "MASC_KEEPER_SANDBOX_PREFLIGHT_ENABLED" "false" (fun () -> ignore (run []));
+      check int "the unqualified call still reaches the current turn's rewrite" 1 !rewrites)
+;;
+
+(* The endpoint a call names is where the call runs from the first thing the
+   handler says about it: a refusal reports this Keeper's root on the named
+   endpoint, not on its own. What decides the endpoint is refused before
+   anything connects, as the caller's mistake when the caller wrote it and as
+   a dependency failure when the Keeper's own declaration is missing. *)
+let test_a_named_endpoint_is_where_the_call_runs () =
+  with_eio @@ fun ~clock:_ ->
+  let base_path = call_endpoint_fixture () in
+  let config = Workspace.default_config base_path in
+  let runtime_toml = Filename.concat base_path ".masc/config/runtime.toml" in
+  let far_root = "/Users/builder/masc" in
+  save
+    runtime_toml
+    (In_channel.with_open_bin runtime_toml In_channel.input_all
+     ^ Printf.sprintf
+         "\n[exec.ssh.endpoints.far-root]\nhost = \"far.example\"\nuser = \"masc\"\nremote_root = %S\n"
+         far_root);
+  let meta_of ?(sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh) name =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
+    | Error detail -> fail detail
+    | Ok meta -> { meta with Keeper_meta_contract.sandbox_profile }
+  in
+  let dispatched = ref 0 in
+  let previous = !(Keeper_tool_execute_runtime.For_testing.dispatch_override) in
+  Fun.protect
+    ~finally:(fun () -> Keeper_tool_execute_runtime.For_testing.dispatch_override := previous)
+    (fun () ->
+      Keeper_tool_execute_runtime.For_testing.dispatch_override := Some (fun () ->
+        incr dispatched;
+        fail "a refused call reached shell dispatch");
+      let refuse ~meta ~class_ fields =
+        let result =
+          Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
+            ~turn_sandbox_factory:None ~config ~meta
+            ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
+            ~result_projection:Tool_output.default_model_projection
+            ~args:(`Assoc fields) ()
+        in
+        (match result.disposition with
+         | Tool_result.Failed actual ->
+           check string ("refusal class: " ^ result.raw_output)
+             (Tool_result.tool_failure_class_to_string class_)
+             (Tool_result.tool_failure_class_to_string actual)
+         | Tool_result.Completed _ | Tool_result.Deferred _ -> fail "the call was not refused");
+        check bool "refused before any effect" true
+          (result.failure_effect_disposition = Tool_result.Proven_pre_effect);
+        check int "no shell dispatch" 0 !dispatched;
+        result.raw_output
+      in
+      let policy = Tool_result.Policy_rejection in
+      let location =
+        refuse ~meta:(meta_of "keeper-a") ~class_:policy
+          [ "argv", `List []; "endpoint", `String "far-root" ]
+        |> Yojson.Safe.from_string
+        |> Yojson.Safe.Util.member "execution_location"
+      in
+      check string "a refusal names this Keeper's root on the named endpoint"
+        (Keeper_sandbox_remote.keeper_root ~remote_root:far_root ~keeper_name:"keeper-a")
+        (Yojson.Safe.Util.member "playground_root" location |> Yojson.Safe.Util.to_string);
+      let uname fields = ("argv", `List [ `String "uname" ]) :: fields in
+      check bool "an unregistered name is the caller's refusal" true
+        (contains "remote_ssh_endpoint_unknown"
+           (refuse ~meta:(meta_of "keeper-a") ~class_:policy
+              (uname [ "endpoint", `String "nowhere" ])));
+      List.iter
+        (fun sandbox_profile ->
+          check bool "only a remote_ssh Keeper names an endpoint" true
+            (contains "endpoint_requires_remote_ssh_sandbox"
+               (refuse ~meta:(meta_of ~sandbox_profile "keeper-a") ~class_:policy
+                  (uname [ "endpoint", `String "far-root" ]))))
+        [ Keeper_types_profile_sandbox.Docker; Keeper_types_profile_sandbox.Micro_vm ];
+      save
+        (Filename.concat base_path ".masc/config/keepers/keeper-c.toml")
+        "[keeper]\ninstructions = \"remote test keeper\"\nsandbox_profile = \"remote_ssh\"\n";
+      check bool "a Keeper with no endpoint of its own is a dependency failure" true
+        (contains "remote_ssh_endpoint_missing"
+           (refuse ~meta:(meta_of "keeper-c") ~class_:Tool_result.Dependency_unavailable
+              (uname [ "endpoint", `String "far-root" ]))))
+;;
+
+let test_a_call_names_another_registered_endpoint () =
+  let base_path = call_endpoint_fixture () in
+  let resolved = result (pair string string) string in
+  check resolved "no name is the Keeper's own endpoint" (Ok ("build-box", "masc"))
+    (resolved_call_endpoint ~base_path ~keeper_name:"keeper-a" ~requested:None);
+  check resolved "a registered name resolves for any Keeper" (Ok ("mac-builder", "builder"))
+    (resolved_call_endpoint ~base_path ~keeper_name:"keeper-a" ~requested:(Some "mac-builder"));
+  check resolved "the Keeper's own name is the Keeper's own endpoint" (Ok ("build-box", "masc"))
+    (resolved_call_endpoint ~base_path ~keeper_name:"keeper-a" ~requested:(Some "build-box"));
+  check resolved "another Keeper's shared endpoint resolves" (Ok ("build-box", "masc"))
+    (resolved_call_endpoint ~base_path ~keeper_name:"keeper-b" ~requested:(Some "build-box"));
+  check resolved "a private_home endpoint resolves for the Keeper it is home to"
+    (Ok ("solo-box", "masc"))
+    (resolved_call_endpoint ~base_path ~keeper_name:"keeper-b" ~requested:(Some "solo-box"))
+;;
+
+let test_a_call_cannot_name_an_unknown_or_private_endpoint () =
+  let base_path = call_endpoint_fixture () in
+  let refusal ~keeper_name requested =
+    match resolved_call_endpoint ~base_path ~keeper_name ~requested:(Some requested) with
+    | Ok (name, _) -> failf "endpoint %s unexpectedly resolved as %s" requested name
+    | Error message -> message
+  in
+  let starts_with ~prefix message =
+    String.length message >= String.length prefix
+    && String.equal prefix (String.sub message 0 (String.length prefix))
+  in
+  check bool "an undeclared name is the caller's refusal" true
+    (starts_with
+       ~prefix:"refused: remote_ssh_endpoint_unknown: endpoint nowhere "
+       (refusal ~keeper_name:"keeper-a" "nowhere"));
+  check bool "another Keeper's private_home is the caller's refusal" true
+    (starts_with
+       ~prefix:"refused: remote_ssh_endpoint_private_home: endpoint solo-box "
+       (refusal ~keeper_name:"keeper-a" "solo-box"));
+  (* A Keeper with no endpoint of its own has nothing to compare a
+     private_home declaration against, so a named endpoint cannot stand in
+     for the missing one. *)
+  save
+    (Filename.concat base_path ".masc/config/keepers/keeper-c.toml")
+    "[keeper]\ninstructions = \"remote test keeper\"\nsandbox_profile = \"remote_ssh\"\n";
+  check bool "a Keeper without its own endpoint is unavailable, not refused" true
+    (starts_with
+       ~prefix:"unavailable: remote_ssh_endpoint_missing: "
+       (refusal ~keeper_name:"keeper-c" "mac-builder"))
+;;
+
+(* Naming opens no private account the Keeper does not already run on, and
+   it takes nothing away either: a call that names nothing resolves as it did
+   before, whatever other Keepers declare. *)
+let test_a_private_account_stays_private_under_another_name () =
+  let base_path = call_endpoint_fixture () in
+  let resolve ~keeper_name ~requested =
+    Keeper_sandbox_ssh.resolve_call_endpoint ~base_path ~keeper_name ~requested
+  in
+  let check_resolves message ~expected = function
+    | Ok (selected : Exec_ssh_endpoint.t) -> check string message expected selected.name
+    | Error
+        (Keeper_sandbox_ssh.Endpoint_refused detail
+        | Keeper_sandbox_ssh.Endpoint_unavailable detail) -> failf "%s: %s" message detail
+  in
+  let check_refused message = function
+    | Error (Keeper_sandbox_ssh.Endpoint_refused _) -> ()
+    | Ok _ | Error (Keeper_sandbox_ssh.Endpoint_unavailable _) -> fail message
+  in
+  check_resolves "a Keeper on the account can use another name for it" ~expected:"solo-alias"
+    (resolve ~keeper_name:"keeper-b" ~requested:(Some "solo-alias"));
+  check_resolves "a different port is another account" ~expected:"other-port"
+    (resolve ~keeper_name:"keeper-a" ~requested:(Some "other-port"));
+  check_refused "a private account stays private under another name"
+    (resolve ~keeper_name:"keeper-a" ~requested:(Some "solo-alias"));
+  (* A second Keeper declared onto the account already runs there. Neither
+     loses its own endpoint, and each may use either name. *)
+  save_call_endpoint_home ~base_path "keeper-c" "solo-alias";
+  check_resolves "a second Keeper on the account leaves the first one's own endpoint"
+    ~expected:"solo-box"
+    (resolve ~keeper_name:"keeper-b" ~requested:None);
+  check_resolves "a Keeper on the account can use its private name" ~expected:"solo-box"
+    (resolve ~keeper_name:"keeper-c" ~requested:(Some "solo-box"));
+  (* Another Keeper's declaration that does not load decides nothing here. *)
+  save (Filename.concat base_path ".masc/config/keepers/keeper-c.toml") "[keeper\n";
+  check_resolves "another Keeper's broken declaration leaves the own endpoint"
+    ~expected:"solo-box"
+    (resolve ~keeper_name:"keeper-b" ~requested:None);
+  check_resolves "another Keeper's broken declaration leaves a named shared endpoint"
+    ~expected:"mac-builder"
+    (resolve ~keeper_name:"keeper-b" ~requested:(Some "mac-builder"))
+;;
+
 (* Unchanged bytes are parsed once: the second read answers with the list
    the first one built. An edit is read by the next call, and so is a return
    to the earlier bytes. *)
@@ -666,6 +951,16 @@ let () =
               test_cancellation_kills_local_ssh
           ; test_case "Shell IR target resolves endpoint" `Quick
               test_shell_ir_target_resolves_endpoint
+          ; test_case "a named endpoint is where the call runs" `Quick
+              test_a_named_endpoint_is_where_the_call_runs
+          ; test_case "a call names another registered endpoint" `Quick
+              test_a_call_names_another_registered_endpoint
+          ; test_case "a call cannot name an unknown or private endpoint" `Quick
+              test_a_call_cannot_name_an_unknown_or_private_endpoint
+          ; test_case "a private account stays private under another name" `Quick
+              test_a_private_account_stays_private_under_another_name
+          ; test_case "a named endpoint refuses delegated tools before preflight" `Quick
+              test_named_endpoint_refuses_delegation_before_preflight
           ; test_case "unsafe typed destination rejected before side effects"
               `Quick test_destination_validation_before_side_effects
           ; test_case "registry reading is not execution readiness" `Quick

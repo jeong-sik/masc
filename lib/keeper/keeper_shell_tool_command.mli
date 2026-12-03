@@ -41,6 +41,10 @@ val args_json_of_words :
   (Yojson.Safe.t, string) result
 (** Map positional words to the descriptor schema's required fields. *)
 
+val requests_named_endpoint_delegation : Keeper_tool_execute_typed_input.execute_input -> bool
+(** A bare reserved command on a named endpoint would delegate back to the
+    current Keeper turn. The Execute boundary refuses it before dispatch. *)
+
 val refuse_reserved_command : Masc_exec.Shell_ir.t -> (Masc_exec.Shell_ir.t, string) result
 (** The shell surface of a lane that has no turn: it refuses a line naming the
     reserved word and passes everything else through.

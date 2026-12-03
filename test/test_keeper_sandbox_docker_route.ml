@@ -1027,6 +1027,7 @@ let test_replay_network_drift_rejected_before_always_allow () =
   let approved = Keeper_tool_execute_runtime.execute_gate_input
     ~input:args ~cwd:playground ~sandbox_profile:"docker"
     ~sandbox_target:"docker:alpine:test"
+    ~ssh_endpoint:None
     ~network_mode:Keeper_types_profile_sandbox.Network_none in
   let factory = Keeper_sandbox_factory.create ~config ~meta
     ~default_network_override:Keeper_types_profile_sandbox.Network_inherit () in
@@ -1211,7 +1212,7 @@ let test_execute_names_the_frozen_microvm_backend () =
   let drifted =
     Keeper_tool_execute_runtime.execute_gate_input
       ~input:args ~cwd:playground ~sandbox_profile:"microvm"
-      ~sandbox_target:"microvm:drifted" ~network_mode:frozen.network_mode
+      ~sandbox_target:"microvm:drifted" ~ssh_endpoint:None ~network_mode:frozen.network_mode
   in
   let factory = Keeper_sandbox_factory.create ~config ~meta:frozen () in
   let override = Keeper_tool_execute_runtime.For_testing.dispatch_override in
@@ -2983,7 +2984,7 @@ let test_execute_blocks_file_redirect_before_docker () =
     "typed boundary error"
     (Some
        "$.cmd is not a supported typed Execute field; accepted: argv, command, \
-        shell, cwd, timeout_sec, intent, run_in_background")
+        shell, cwd, timeout_sec, intent, run_in_background, endpoint")
     (parse_string_field raw "error");
   Alcotest.(check bool) "docker was not invoked" false
     (Sys.file_exists log_path)

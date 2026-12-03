@@ -19,6 +19,11 @@ val public_names_for_allowed_internal_names : string list -> string list
     of letting turn setup query the MCP catalog directly. *)
 val capability_has : Tool_capability.kind -> string -> bool
 
+(** Reject endpoint selection on file tools before input preparation or execution.
+    Endpoint selection belongs to Execute until the file tools can route it. *)
+val validate_file_endpoint
+  : Keeper_tool_descriptor.t -> Yojson.Safe.t -> (unit, Tool_result.result) result
+
 val prepare_model_input_for_descriptor :
   tool_name:string ->
   Keeper_tool_descriptor.t ->

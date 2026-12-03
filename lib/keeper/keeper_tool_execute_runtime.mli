@@ -26,8 +26,8 @@ val handle_tool_execute :
         it runs as a host program named [masc], which is not the effect the
         caller asked for (#32730).  A lane with no turn to look a tool up in
         passes {!Keeper_shell_tool_command.refuse_reserved_command}, which
-        answers rather than omits.  A closure rather than a module reference,
-        so this runtime never names the module that supplies it. *)
+        answers rather than omits. A named SSH endpoint refuses a standalone
+        reserved command before reaching the caller's rewrite. *)
   result_projection:Tool_output.model_projection ->
     (** The projection this call's result crosses on its way to the model,
         resolved for the lane running it
@@ -50,11 +50,16 @@ val execute_gate_input :
   cwd:string ->
   sandbox_profile:string ->
   sandbox_target:string ->
+  ssh_endpoint:Exec_ssh_endpoint.t option ->
   network_mode:Keeper_types_profile_sandbox.network_mode ->
   Yojson.Safe.t
 (** The Gate input an execute submits: the tool arguments with the resolved
     [cwd] upserted into them, wrapped with the [cwd], sandbox profile, target,
-    and configured network mode the approval is granted under. This is the producer
+    and configured network mode the approval is granted under. [ssh_endpoint]
+    is the declaration of the SSH endpoint the command runs on, [None] on any
+    other route: [sandbox_target] names an SSH route by host alone, so the
+    declaration is what tells two accounts on one host apart, and an approval
+    replayed after the declaration changed no longer matches. This is the producer
     side of the contract {!replay_args_of_gate_input} decodes; tests build
     their stored-approval fixtures through it so the two cannot drift. *)
 
@@ -102,8 +107,8 @@ val handle_tool_execute_with_outcome :
         it runs as a host program named [masc], which is not the effect the
         caller asked for (#32730).  A lane with no turn to look a tool up in
         passes {!Keeper_shell_tool_command.refuse_reserved_command}, which
-        answers rather than omits.  A closure rather than a module reference,
-        so this runtime never names the module that supplies it. *)
+        answers rather than omits. A named SSH endpoint refuses a standalone
+        reserved command before reaching the caller's rewrite. *)
   result_projection:Tool_output.model_projection ->
     (** The projection this call's result crosses on its way to the model,
         resolved for the lane running it

@@ -561,6 +561,7 @@ let execute_gate_input ~cwd argv =
     ~cwd
     ~sandbox_profile:"docker"
     ~sandbox_target:"docker:masc-keeper-sandbox:local"
+    ~ssh_endpoint:None
     ~network_mode:Keeper_types_profile_sandbox.Network_none
 ;;
 

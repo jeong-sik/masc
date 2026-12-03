@@ -710,7 +710,10 @@ let provider root args =
 let meta () =
   let meta = value (Masc_test_deps.meta_of_json_fixture
       (`Assoc ["name", `String keeper; "trace_id", `String "survival-process-fixture"])) in
-  {meta with sandbox_profile=Profile.Micro_vm; microvm_backend=Some backend; network_mode}
+  (* A booting meta names its image: the guest mounts that image's shim
+     config (RFC guest-shim-config-follows-its-image D4). *)
+  {meta with sandbox_profile=Profile.Micro_vm; microvm_backend=Some backend; network_mode;
+             sandbox_image=Some "base"}
 
 (* Generate an actual shortened-name collision under this test-owned root. *)
 let colliding_fixture_bases root =

@@ -18,7 +18,7 @@ const declaration = (overrides: Record<string, unknown>) => ({
   enabled: true,
   instance_id: 'inst',
   title: 'Add-on',
-  application: { kind: 'valid' },
+  application: { kind: 'applied', instance_id: 'inst' },
   ...overrides,
 })
 
@@ -115,7 +115,12 @@ describe('startLaneAddonMenu', () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
         JSON.stringify({
-          configuration: { declarations: [declaration({ id: 'memory', ui_category: 'memory_judgment' })] },
+          configuration: {
+            directory: '/x',
+            complete: true,
+            issues: [],
+            declarations: [declaration({ id: 'memory', ui_category: 'memory_judgment' })],
+          },
           instances: [],
         }),
         { status: 200, headers: { 'content-type': 'application/json' } },
@@ -159,7 +164,12 @@ describe('startLaneAddonMenu', () => {
 
     finishRead(new Response(
       JSON.stringify({
-        configuration: { declarations: [declaration({ id: 'memory', ui_category: 'memory_judgment' })] },
+        configuration: {
+          directory: '/x',
+          complete: true,
+          issues: [],
+          declarations: [declaration({ id: 'memory', ui_category: 'memory_judgment' })],
+        },
         instances: [],
       }),
       { status: 200, headers: { 'content-type': 'application/json' } },

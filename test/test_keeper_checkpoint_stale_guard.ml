@@ -2881,13 +2881,16 @@ let test_a_save_after_a_load_for_save_encodes_only_the_new_messages () =
     (bytes_per_document_byte < most_bytes_a_save_onto_the_head_may_allocate_per_document_byte)
 ;;
 
-(* A turn's produced checkpoint begins with the messages its load for a save
-   proved, so its exact snapshot is digested from that proof: the reference a
-   full digest names, for a small part of the allocation. The measured
-   snapshot runs before the full digest, which would leave every message's
-   encoding in the process's table. Another Keeper's longer proof is tried
-   first and refused at its first message. A value no kept proof covers gets
-   the same reference from a full digest. *)
+(* After a restart a turn's load proof is over stored bytes, so the first
+   exact snapshot it covers is digested in full and confirms it. The turn's
+   save onto the head keeps that confirmation in its proof, and the next
+   turn's load of the head it wrote inherits it, so that turn's snapshot
+   encodes only its new message: the reference a full digest names, for a
+   small part of the allocation. The measured snapshot runs before the full
+   digest, which would leave every message's encoding in the process's
+   table. Another Keeper's longer proof is tried first and refused at its
+   first message. A value no kept proof covers gets the same reference from a
+   full digest. *)
 let most_bytes_an_exact_snapshot_onto_a_proof_may_allocate_per_document_byte = 0.25
 
 let full_content_digest (cp : Agent_core.Checkpoint.t) =
@@ -2923,11 +2926,16 @@ let test_an_exact_snapshot_of_a_turn_encodes_only_the_new_messages () =
     "another Keeper's longer history";
   Keeper_checkpoint_store.forget_turn_proofs
     ~session_root:(Filename.dirname session_dir) ~keeper_name:kept_keeper;
-  let loaded = load_for_save_or_fail ~keeper_name:kept_keeper ~session_dir ~session_id:sid "load" in
-  let produced = append loaded ~turn_count:2 "turn two" in
+  let first_load = load_for_save_or_fail ~keeper_name:kept_keeper ~session_dir ~session_id:sid "load after the restart" in
+  let second = append first_load ~turn_count:2 "turn two" in
+  let confirming = snapshot_sha256 ~session_id:sid second "the first snapshot after the restart" in
+  check string "the confirming snapshot names the full digest" (full_content_digest second) confirming;
+  save_kept_ok ~keeper_name:kept_keeper ~session_dir second "save turn 2";
+  let loaded = load_for_save_or_fail ~keeper_name:kept_keeper ~session_dir ~session_id:sid "load turn 3" in
+  let produced = append loaded ~turn_count:3 "turn three" in
   let document_bytes = float_of_int (String.length (Agent_core.Checkpoint.to_string produced)) in
   let before = Gc.allocated_bytes () in
-  let snapshot = snapshot_sha256 ~session_id:sid produced "the produced checkpoint" in
+  let snapshot = snapshot_sha256 ~session_id:sid produced "the next turn's checkpoint" in
   let allocated = Gc.allocated_bytes () -. before in
   check string "the reference names the full digest" (full_content_digest produced) snapshot;
   check bool
@@ -2935,7 +2943,7 @@ let test_an_exact_snapshot_of_a_turn_encodes_only_the_new_messages () =
     true
     (allocated /. document_bytes
      < most_bytes_an_exact_snapshot_onto_a_proof_may_allocate_per_document_byte);
-  let uncovered = append (load_or_fail ~session_dir ~session_id:sid "read-only load") ~turn_count:2 "turn two" in
+  let uncovered = append (load_or_fail ~session_dir ~session_id:sid "read-only load") ~turn_count:3 "turn three" in
   check string "a value no proof covers names the same digest" (full_content_digest uncovered)
     (snapshot_sha256 ~session_id:sid uncovered "the uncovered checkpoint")
 ;;

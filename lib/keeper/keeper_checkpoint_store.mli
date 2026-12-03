@@ -518,7 +518,10 @@ val exact_snapshot_messages : exact_checkpoint_snapshot -> Agent_core.Types.mess
     digest of the value, which the checkpoint codec's encoding gives. A value
     that begins with every message of a kept proof (the head a Keeper's turn
     loaded for its saves or last saved) is digested from that proof, so only
-    the messages after the proven ones are encoded. *)
+    the messages after the proven ones are encoded, once this build has
+    confirmed the proof is over its own encoding. The first value an
+    unconfirmed proof covers is digested in full and confirms it. Either way
+    the reference is the fresh encoding's. *)
 val exact_snapshot_of_value :
   expected_session_id:Keeper_id.Trace_id.t -> Agent_core.Checkpoint.t ->
   (exact_checkpoint_snapshot, checkpoint_ref_load_error) result

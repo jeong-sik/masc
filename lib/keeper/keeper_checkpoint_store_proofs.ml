@@ -43,6 +43,10 @@ let kept_proofs () =
       (Agent_core.Checkpoint_objects.proof_message_count left))
 ;;
 
+let confirm_kept_proof ~was confirmed =
+  update (String_map.map (fun kept -> if kept.proof == was then { kept with proof = confirmed } else kept))
+;;
+
 let keep_turn_proof ~canonical_path ~keeper_name proof =
   match summary_key canonical_path with
   | None -> ()

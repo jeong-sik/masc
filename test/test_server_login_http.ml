@@ -3183,6 +3183,31 @@ let dashboard_bridge_rbac_and_sse_matrix () =
       (match Authz_keeper.register_operator t.routes.R.zone ~author:Authz_records.Author.Local_operator op_engine with
        | Ok () -> ()
        | Error err -> Alcotest.fail (Authz_keeper.error_detail err));
+      let peers browser ?(headers = []) () =
+        send browser router ~meth:"GET"
+          ~path:Server_account_dashboard_bridge.direct_request_peers_path ~headers
+      in
+      Alcotest.(check int) "anonymous direct request peers are denied" 401
+        (peers (fresh_browser ()) ()).status;
+      Alcotest.(check int) "service credentials cannot discover private peers" 403
+        (peers (fresh_browser ()) ~headers:svc_headers ()).status;
+      let check_peers label expected reply =
+        Alcotest.(check int) label 200 reply.status;
+        Alcotest.(check (option string)) "private peers do not enter a browser cache"
+          (Some "private, no-store") (List.assoc_opt "cache-control" reply.headers);
+        Alcotest.(check bool) "peer response contains only the schema and private Keeper names"
+          true (Yojson.Safe.from_string reply.body =
+            `Assoc
+              [ "schema", `String "masc.keeper_direct_request_peers.v1"
+              ; "keepers", `List (List.map (fun name -> `String name) expected)
+              ])
+      in
+      check_peers "owner lists only their Person Keeper" [ "member-owned-keeper" ]
+        (peers a_member ());
+      check_peers "Admin session lists only authorized Operator Keepers" [ "op-fleet-keeper" ]
+        (peers admin ());
+      check_peers "Admin PAT cannot list Operator Keepers" []
+        (peers (fresh_browser ()) ~headers:pat_headers ());
       let trusted_with_op =
         match Z.read t.routes.R.zone with
         | Ok trusted -> trusted

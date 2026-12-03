@@ -1,6 +1,7 @@
 (* See the interface. *)
 
 let observer_events_path = "/api/v1/auth/events"
+let direct_request_peers_path = "/api/v1/keeper-relationships/direct-request-peers"
 let dashboard_access = Server_route.Self_authenticated Route_access.Multi_account_dashboard
 
 type access_tier =
@@ -220,6 +221,21 @@ let with_authorized ?(forbid_query_token = false) ~login ~tier request reqd f =
       | Ok auth -> f gate_req auth))
 ;;
 
+let handle_direct_request_peers ~login request reqd =
+  with_authorized ~forbid_query_token:true ~login ~tier:Member_read request reqd
+    (fun _gate_request { caller; state } ->
+       let keepers =
+         Server_auth_context.visible_keeper_names ~state caller
+         |> List.map (fun name -> `String name)
+       in
+       Server_auth.respond_no_store_json_value
+         ~cors:(Server_auth.admitted_cors_headers request) request reqd
+         (`Assoc
+            [ "schema", `String "masc.keeper_direct_request_peers.v1"
+            ; "keepers", `List keepers
+            ]))
+;;
+
 let with_engine_after_auth ~engine_state reqd f =
   match engine_state () with
   | None -> Server_auth_gate_wrappers.respond_engine_starting reqd
@@ -428,6 +444,10 @@ let handle_observer_events ~sw ~clock ~login ~engine_state request reqd =
 
 let add_routes ~sw ~clock ~login ~engine_state router =
   router
+  |> Server_route.get
+       dashboard_access
+       direct_request_peers_path
+       (handle_direct_request_peers ~login)
   |> Server_route.get
        dashboard_access
        observer_events_path

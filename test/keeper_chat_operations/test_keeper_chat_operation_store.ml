@@ -595,6 +595,262 @@ let test_batch_claim_freezes_inputs_and_settles_members () =
   check bool "follower cannot execute again" true (Id.equal next.operation_id third)
 ;;
 
+let with_request_index path f =
+  let index = match store_ok (Store.open_request_index ~path) with
+    | Some index -> index
+    | None -> fail "test operation store was not present"
+  in
+  Fun.protect ~finally:(fun () -> store_ok (Store.close_request_index index)) (fun () -> f index)
+;;
+
+let rec settle_index slices index ~scan_limit =
+  if slices = 0 then fail "index did not settle across the available test ranges"
+  else
+    match store_ok (Store.advance_request_history_index index ~scan_limit) with
+    | Store.Index_advance_ready index -> index
+    | Store.Index_advance_behind { index; _ } -> settle_index (slices - 1) index ~scan_limit
+    | Store.Index_advance_changed -> fail "source changed during a same-file advance"
+;;
+
+let test_direct_request_history_pages_original_admissions () =
+  with_store "direct-request-history" @@ fun path store ->
+  let lead = id "request-a" and member = id "request-z" in
+  let admit ~at operation_id source =
+    ignore (store_ok (Store.submit store ~now:at ~operation_id ~source
+      ~input:(input "private request input")) : Store.admission)
+  in
+  let keeper_source sender =
+    `Assoc ["sender_keeper", `String sender; "tag", `String "source-evidence"]
+  in
+  admit ~at:2. lead (keeper_source "sender");
+  let earlier_spelling = "\t SeNDer\012\r\n" in
+  admit ~at:2. member (keeper_source earlier_spelling);
+  admit ~at:3. (id "other-peer") (keeper_source "another");
+  admit ~at:4. (id "named-caller")
+    (`Assoc ["submitted_by", `String "sender"; "sender_keeper", `Null]);
+  let validate_source source =
+    if source = keeper_source "sender" || source = keeper_source earlier_spelling
+    then Ok ()
+    else Error (Store.Integrity_error "no sender authority")
+  in
+  with_request_index path @@ fun initial ->
+  let index = ref initial in
+  let read_result ?before ~limit () =
+    index := settle_index 5 !index ~scan_limit:4;
+    Store.read_covered_request_history !index ~sender:"sender" ~validate_source ~before ~limit
+  in
+  let read ?before ~limit () =
+    match store_ok (read_result ?before ~limit ()) with
+    | Store.Covered_page page -> page
+    | Store.Covered_behind | Store.Covered_source_changed -> fail "stable history was unavailable"
+  in
+  let entries (page : Store.request_history_page) =
+    List.map (fun (entry : Store.request_history_entry) ->
+      ( Id.to_string entry.cursor.operation_id
+      , Operation.State_name.to_wire entry.state
+      , entry.completed_at )) page.entries
+  in
+  let rows = list (triple string string (option (float 0.))) in
+  let first = read ~limit:1 () in
+  check rows "same-time admissions use the original id as tiebreaker"
+    ["request-z", "Queued", None] (entries first);
+  let next = match first.next_cursor with
+    | Some cursor -> cursor
+    | None -> fail "the older same-time request was lost"
+  in
+  ignore (store_ok (Store.move_queued_to_end store ~operation_id:lead) : Operation.t);
+  let second = read ~before:next ~limit:1 () in
+  check rows "queue reorder leaves the cursor stable"
+    ["request-a", "Queued", None] (entries second);
+  check bool "named caller and other peer did not create a page" true
+    (Option.is_none second.next_cursor);
+  ignore (store_ok (Store.move_queued_to_front store ~now:6. ~operation_id:lead) : Operation.t);
+  let batch _ _ = Ok (Some { Store.members = [lead; member]; input = input "shared input" }) in
+  ignore (store_ok (Store.claim_next ~batch store ~now:7.) : Operation.t option);
+  check rows "both original requests report execution from the batch leader"
+    ["request-z", "Running", None; "request-a", "Running", None] (read ~limit:3 () |> entries);
+  ignore (store_ok (Store.succeed_running store ~now:8. ~operation_id:lead ~outcome_ref:"turn:shared")
+    : Operation.t);
+  check rows "both original requests report the durable settlement"
+    ["request-z", "Succeeded", Some 8.; "request-a", "Succeeded", Some 8.]
+    (read ~limit:3 () |> entries);
+  let absent_path = path ^ ".absent" in
+  check bool "absent receiver store is empty" true
+    (Option.is_none (store_ok (Store.open_request_index ~path:absent_path)));
+  check bool "read does not create the absent database" false (Sys.file_exists absent_path);
+  admit ~at:9. (id "unverified-source") (`Assoc ["sender_keeper", `String "sender"]);
+  match read_result ~limit:2 () with
+  | Error (Store.Integrity_error "no sender authority") -> ()
+  | Error error -> fail (Store.error_to_string error)
+  | Ok _ -> fail "a raw sender candidate bypassed typed validation"
+;;
+
+let history_source sender =
+  `Assoc ["sender_keeper", `String sender]
+;;
+
+let indexed_validator sender = function
+  | `Assoc ["sender_keeper", `String stored]
+    when String.equal sender (String.lowercase_ascii (String.trim stored)) -> Ok ()
+  | _ -> Error (Store.Integrity_error "request source did not establish the sender")
+;;
+
+let indexed_rows (page : Store.request_history_page) =
+  List.map (fun (entry : Store.request_history_entry) ->
+    ( Id.to_string entry.cursor.operation_id
+    , Operation.State_name.to_wire entry.state
+    , entry.completed_at )) page.entries
+;;
+
+let index_read index ~sender ~before ~limit =
+  store_ok (Store.read_covered_request_history index ~sender
+    ~validate_source:(indexed_validator sender) ~before ~limit)
+;;
+
+let indexed_page index ~sender ~before ~limit =
+  match index_read index ~sender ~before ~limit with
+  | Store.Covered_page page -> page
+  | Store.Covered_behind -> fail "source requires an index advance"
+  | Store.Covered_source_changed -> fail "source changed during a same-file read"
+;;
+
+let test_indexed_request_history_catches_up_across_reorder_and_admission () =
+  let submit store ~now ~sender operation_id =
+    ignore (store_ok (Store.submit store ~now ~operation_id:(id operation_id)
+      ~source:(history_source sender) ~input:(input "private input")) : Store.admission)
+  in
+  with_store "indexed-request-history" @@ fun path store ->
+  submit store ~now:10. ~sender:"peer" "original-a";
+  submit store ~now:10. ~sender:"  PeER\n" "original-z";
+  submit store ~now:14. ~sender:"other" "different-peer";
+  with_request_index path @@ fun index ->
+  let check_behind index ~sender =
+    let validate_source _ = fail "a read with incomplete coverage decoded a candidate" in
+    match store_ok (Store.read_covered_request_history index ~sender ~validate_source
+      ~before:None ~limit:2) with
+    | Store.Covered_behind -> ()
+    | Store.Covered_page _ | Store.Covered_source_changed ->
+      fail "a read with incomplete coverage returned a page or lost its generation"
+  in
+  check_behind index ~sender:"peer";
+  check_behind index ~sender:"absent-peer";
+  let index =
+    match store_ok (Store.advance_request_history_index index ~scan_limit:1) with
+    | Store.Index_advance_behind { index; through_sequence; observed_next_sequence } ->
+      check bool "partial indexes carry explicit incomplete coverage" true
+        (through_sequence < observed_next_sequence);
+      index
+    | Store.Index_advance_ready _ | Store.Index_advance_changed ->
+      fail "one sequence slice was incorrectly presented as a complete history"
+  in
+  check_behind index ~sender:"peer";
+  ignore (store_ok (Store.move_queued_to_end store ~operation_id:(id "original-z")) : Operation.t);
+  submit store ~now:6. ~sender:"peer" "late-and-backdated";
+  let rows = list (triple string string (option (float 0.))) in
+  let index = settle_index 10 index ~scan_limit:1 in
+  let first = indexed_page index ~sender:"peer" ~before:None ~limit:2 in
+  check rows "ordered by admission time and original ID, independent of sequence"
+    ["original-z", "Queued", None; "original-a", "Queued", None] (indexed_rows first);
+  let cursor = match first.next_cursor with Some cursor -> cursor | None -> fail "page cursor missing" in
+  let older = indexed_page index ~sender:"peer" ~before:(Some cursor) ~limit:2 in
+  check rows "late backdated request is present in the older page"
+    ["late-and-backdated", "Queued", None] (indexed_rows older);
+  let running = match store_ok (Store.claim_next store ~now:15.) with
+    | Some row -> row
+    | None -> fail "fixture had no queued request"
+  in
+  check bool "the first actual queue request starts" true (Id.equal running.operation_id (id "original-a"));
+  let active = indexed_page index ~sender:"peer" ~before:None ~limit:2 in
+  check rows "current status is read even with no sequence changes"
+    ["original-z", "Queued", None; "original-a", "Running", None] (indexed_rows active);
+  ignore (store_ok (Store.succeed_running store ~now:16. ~operation_id:running.operation_id
+    ~outcome_ref:"turn:direct-request") : Operation.t);
+  let settled = indexed_page index ~sender:"peer" ~before:None ~limit:2 in
+  check rows "eventual settlement is read from the keeper operation journal"
+    ["original-z", "Queued", None; "original-a", "Succeeded", Some 16.] (indexed_rows settled);
+  submit store ~now:20. ~sender:"peer" "after-coverage";
+  check_behind index ~sender:"peer";
+  check_behind index ~sender:"absent-peer";
+  let current = settle_index 2 index ~scan_limit:1 in
+  let current = indexed_page current ~sender:"peer" ~before:None ~limit:2 in
+  check rows "only the next advance makes the new admission visible"
+    ["after-coverage", "Queued", None; "original-z", "Queued", None] (indexed_rows current)
+;;
+
+let test_indexed_request_history_isolates_unreadable_source_rows () =
+  with_store "indexed-request-source-damage" @@ fun path store ->
+  let submit ~now operation_id sender =
+    ignore (store_ok (Store.submit store ~now ~operation_id:(id operation_id)
+      ~source:(history_source sender) ~input:(input "request")) : Store.admission)
+  in
+  let damage_source sql =
+    let db = Sqlite3.db_open path in
+    Fun.protect ~finally:(fun () -> check bool "close fixture writer" true (close_database db))
+      (fun () -> check bool "damage one fixture source" true (Sqlite3.Rc.is_success (Sqlite3.exec db sql)))
+  in
+  submit ~now:1. "damaged-before-index" "unknown-peer";
+  submit ~now:2. "healthy-request" "peer";
+  submit ~now:3. "damaged-after-index" "other-peer";
+  damage_source "UPDATE operations SET source_json = '{' WHERE operation_id = 'damaged-before-index'";
+  with_request_index path @@ fun index ->
+  let index = settle_index 4 index ~scan_limit:1 in
+  let healthy () = indexed_page index ~sender:"peer" ~before:None ~limit:2 in
+  let rows = list (triple string string (option (float 0.))) in
+  check rows "healthy neighbor remains visible" ["healthy-request", "Queued", None] (indexed_rows (healthy ()));
+  let unknown = indexed_page index ~sender:"unknown-peer" ~before:None ~limit:2 in
+  check rows "an unreadable source establishes no sender" [] (indexed_rows unknown);
+  let other = indexed_page index ~sender:"other-peer" ~before:None ~limit:2 in
+  check rows "the later-damaged request was covered" ["damaged-after-index", "Queued", None] (indexed_rows other);
+  damage_source "UPDATE operations SET source_json = '{' WHERE operation_id = 'damaged-after-index'";
+  (match Store.read_covered_request_history index ~sender:"other-peer" ~before:None ~limit:2
+           ~validate_source:(indexed_validator "other-peer") with
+   | Error (Store.Integrity_error _) -> ()
+   | Error error -> fail (Store.error_to_string error)
+   | Ok _ -> fail "an indexed request lost its source evidence without a refusal");
+  check rows "the affected sender does not block a different sender"
+    ["healthy-request", "Queued", None] (indexed_rows (healthy ()))
+;;
+
+let test_indexed_request_history_rejects_recreated_same_path_before_empty_answer () =
+  let submit store n sender =
+    ignore (store_ok (Store.submit store ~now:(float_of_int n)
+      ~operation_id:(id (Printf.sprintf "operation-%d" n))
+      ~source:(history_source sender) ~input:(input "private input")) : Store.admission)
+  in
+  with_store "indexed-request-purge" @@ fun path store ->
+  submit store 1 "peer-old";
+  with_request_index path @@ fun first ->
+  let index = settle_index 2 first ~scan_limit:8 in
+  let empty = indexed_page index ~sender:"peer-new" ~before:None ~limit:1 in
+  check bool "old generation has no records for the new peer" true (empty.entries = []);
+  store_ok (Store.close store);
+  Unix.unlink path;
+  let replacement = store_ok (Store.open_or_create ~path) in
+  Fun.protect
+    ~finally:(fun () -> store_ok (Store.close replacement))
+    (fun () ->
+      List.iter (fun n -> submit replacement n "peer-new") [1; 2; 3; 4];
+      (match index_read index ~sender:"peer-new" ~before:None ~limit:1 with
+       | Store.Covered_source_changed -> ()
+       | Store.Covered_page _ | Store.Covered_behind ->
+         fail "an index returned a result from a replaced journal");
+      (match store_ok (Store.advance_request_history_index first ~scan_limit:8) with
+       | Store.Index_advance_changed -> ()
+       | Store.Index_advance_ready _ | Store.Index_advance_behind _ ->
+         fail "an older value could index the replacement journal");
+      store_ok (Store.close_request_index index);
+      with_request_index path (fun next ->
+        let current = settle_index 2 next ~scan_limit:8 in
+        let page = indexed_page current ~sender:"peer-new" ~before:None ~limit:1 in
+        check (list (triple string string (option (float 0.)))) "the replacement's regrown sequence includes new records"
+          ["operation-4", "Queued", None] (indexed_rows page);
+        store_ok (Store.close_request_index next);
+        match index_read current ~sender:"peer-new" ~before:None ~limit:1 with
+        | Store.Covered_source_changed -> ()
+        | Store.Covered_page _ | Store.Covered_behind ->
+          fail "a closed pin still authorized reads through a newer view"))
+;;
+
 let test_batch_restart_and_commit_failure () =
   with_store "batch-restart" @@ fun path store ->
   let first = id "restart-batch-first" and second = id "restart-batch-second" in
@@ -691,18 +947,29 @@ let test_concurrent_writer_is_waited_out_not_fenced () =
    Linux this passes with or without the fix. *)
 let test_inspections_beside_the_owner_never_fence_its_writes () =
   with_store "inspections-beside-owner" @@ fun path store ->
+  with_request_index path @@ fun index ->
   let stop = Atomic.make false in
   let inspector =
     Domain.spawn (fun () ->
-      let rec inspect count =
+      let rec inspect index count =
         if Atomic.get stop
         then count
         else (
           (* Only the Owner's admissions are under test here. *)
-          match Store.inspect_pending_inputs ~path with
-          | Ok _ | Error _ -> inspect (count + 1))
+          ignore (Store.inspect_pending_inputs ~path);
+          match Store.advance_request_history_index index ~scan_limit:7 with
+          | Ok (Store.Index_advance_ready index) ->
+            (match Store.read_covered_request_history index ~sender:"concurrent-peer"
+              ~validate_source:(indexed_validator "concurrent-peer") ~before:None ~limit:2 with
+             | Ok (Store.Covered_page _ | Store.Covered_behind) | Error _ -> ()
+             | Ok Store.Covered_source_changed -> fail "journal generation changed during an ordinary read");
+            inspect index (count + 1)
+          | Ok (Store.Index_advance_behind { index; _ }) ->
+            inspect index (count + 1)
+          | Error _ -> inspect index (count + 1)
+          | Ok Store.Index_advance_changed -> fail "journal generation changed during ordinary writes")
       in
-      inspect 0)
+      inspect index 0)
   in
   let admissions =
     Fun.protect
@@ -713,7 +980,7 @@ let test_inspections_beside_the_owner_never_fence_its_writes () =
             store
             ~now:(float_of_int index)
             ~operation_id:(id (Printf.sprintf "kmsg-beside-inspection-%d" index))
-            ~source:(source "operator")
+            ~source:(history_source "concurrent-peer")
             ~input:(input "hello")))
   in
   let inspections = Domain.join inspector in
@@ -910,6 +1177,14 @@ let () =
             test_operations_beginning_with_passes_over_unreadable_rows
         ; test_case "interactive admission preserves cohort order atomically" `Quick test_interactive_admission_prioritizes_cohort_atomically
         ; test_case "batch atomic dispatch and identity settlement" `Quick test_batch_claim_freezes_inputs_and_settles_members
+        ; test_case "direct request history preserves identity across paging and settlement" `Quick
+            test_direct_request_history_pages_original_admissions
+        ; test_case "indexed request history catches up during queue changes" `Quick
+            test_indexed_request_history_catches_up_across_reorder_and_admission
+        ; test_case "indexed request history isolates unreadable sources" `Quick
+            test_indexed_request_history_isolates_unreadable_source_rows
+        ; test_case "indexed request history retires a replaced journal even for an empty pair" `Quick
+            test_indexed_request_history_rejects_recreated_same_path_before_empty_answer
         ; test_case "batch restart and failed commit" `Quick test_batch_restart_and_commit_failure
         ; test_case "priority preserves other producers, replay and running boundary" `Quick
           test_priority_keeps_other_producers_and_survives_reopen

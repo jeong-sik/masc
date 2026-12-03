@@ -4,6 +4,9 @@
 
 val operation_columns : string
 val operation : Sqlite3.stmt -> (Keeper_chat_operation.t, Keeper_chat_sqlite.Store_error.t) result
+val operation_state_name :
+  Sqlite3.stmt -> int ->
+  (Keeper_chat_operation.State_name.t, Keeper_chat_sqlite.Store_error.t) result
 
 val semantic_columns : string
 val semantic : Sqlite3.stmt -> (Keeper_semantic_execution.t, Keeper_chat_sqlite.Store_error.t) result

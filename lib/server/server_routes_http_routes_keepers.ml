@@ -48,6 +48,7 @@ let with_subpath_keeper_or_admin ~scope ~path ~permission handler request reqd =
 ;;
 
 let add_routes ~sw ~clock router =
+  let direct_request_index = Server_keeper_direct_request_index.create ~sw in
   router
   (* Bulk keeper directive — operator can pause/resume/wakeup N keepers in
      one round-trip with a single batch cache invalidate at the end. The
@@ -232,7 +233,8 @@ let add_routes ~sw ~clock router =
        match Keeper_chat_operations.get_route path with
        | Some route ->
          let handle state _agent_name req reqd =
-           Keeper_chat_operations.handle_get state req reqd route
+           Keeper_chat_operations.handle_get ~direct_request_index ~credential_request:request
+             state req reqd route
          in
          (match keeper_name_of_subpath path with
           | Some keeper ->

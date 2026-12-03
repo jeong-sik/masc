@@ -4,9 +4,12 @@ module Operation_id = Operation.Operation_id
 module Owner = Keeper_owner
 module Registry = Keeper_owner_registry
 module Public_error = Server_keeper_chat_public_error
+module Direct_history = Keeper_direct_request_history
+module Direct_request_index = Server_keeper_direct_request_index
 
 type get_route =
   | Operation_list of { keeper_name : string }
+  | Direct_requests of { keeper_name : string }
   | Operation_exact of
       { keeper_name : string
       ; raw_operation_id : string
@@ -19,7 +22,7 @@ type get_route =
    /trajectory?include_thinking already put behind CanAdmin: same data, same
    gate (server_dashboard_http_keeper_get_route.ml, permission). *)
 let get_permission = function
-  | Operation_list _ | Operation_exact _ -> Masc_domain.CanReadState
+  | Operation_list _ | Operation_exact _ | Direct_requests _ -> Masc_domain.CanReadState
   | Chat_events _ | Turn_events _ -> Masc_domain.CanAdmin
 ;;
 
@@ -56,6 +59,8 @@ let get_route path =
     Some (Operation_list { keeper_name })
   | [ "api"; "v1"; "keepers"; keeper_name; "chat"; "operations"; raw_operation_id ] ->
     Some (Operation_exact { keeper_name; raw_operation_id })
+  | [ "api"; "v1"; "keepers"; keeper_name; "chat"; "direct-requests" ] ->
+    Some (Direct_requests { keeper_name })
   | [ "api"; "v1"; "keepers"; keeper_name; "chat"; "events" ] ->
     Some (Chat_events { keeper_name })
   | [ "api"; "v1"; "keepers"; keeper_name; "turns"; raw_turn_ref; "events" ] ->
@@ -198,6 +203,137 @@ let operation_id raw =
 
 let base_path state =
   (Mcp_server.workspace_config state).Workspace.base_path
+;;
+
+let direct_request_cursor_to_wire ~receiver ~peer (cursor : Direct_history.cursor) =
+  `List
+    [ `Int 1; `String receiver; `String peer; `Float cursor.created_at
+    ; `String (Operation_id.to_string cursor.operation_id)
+    ]
+  |> Yojson.Safe.to_string
+  |> Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet
+;;
+
+let direct_request_cursor_of_wire ~receiver ~peer wire =
+  let invalid () = Error (invalid_input "invalid direct request history cursor") in
+  match Base64.decode ~pad:false ~alphabet:Base64.uri_safe_alphabet wire with
+  | Error (`Msg _) -> invalid ()
+  | Ok decoded ->
+    (match Yojson.Safe.from_string decoded with
+     | `List [ `Int 1; `String target; `String sender; `Float created_at; `String raw_id ]
+       when String.equal target receiver && String.equal sender peer
+            && Float.is_finite created_at && created_at >= 0. ->
+       (match Operation_id.of_string raw_id with
+        | Ok operation_id -> Ok { Direct_history.created_at; operation_id }
+        | Error _ -> invalid ())
+     | _ | exception Yojson.Json_error _ -> invalid ())
+;;
+
+let direct_request_page_size = 40
+
+let direct_request_pair_forbidden () =
+  public_error Public_error.Operation_forbidden "direct request pair is outside private access"
+;;
+
+let direct_requests_page_of_request ~receiver ~can_read ~can_publish ~read request =
+  let ( let* ) = Result.bind in
+  let* peer =
+    match Server_utils.query_param request "peer" with
+    | Some peer when Keeper_config.validate_name peer -> Ok peer
+    | Some _ | None -> Error (invalid_input "a Keeper name is required in peer")
+  in
+  if not (can_read receiver && can_read peer) then
+    Error (direct_request_pair_forbidden ())
+  else
+    let* sender =
+      match Keeper_identity.Keeper_id.of_string peer with
+      | Some sender -> Ok sender
+      | None -> Error (invalid_input "a Keeper name is required in peer")
+    in
+    let* before =
+      match Server_utils.query_param request "cursor" with
+      | None -> Ok None
+      | Some raw ->
+        direct_request_cursor_of_wire ~receiver ~peer raw |> Result.map Option.some
+    in
+    let observed = read ~sender ~before ~limit:direct_request_page_size in
+    let* () =
+      if can_publish ~receiver ~peer then Ok () else Error (direct_request_pair_forbidden ())
+    in
+    let* result =
+      observed
+      |> Result.map_error (fun error ->
+        unavailable Public_error.Store_unreadable (Keeper_chat_operation_store.error_to_string error))
+    in
+    match result with
+    | Direct_request_index.Indexing ->
+      Ok (`Accepted, `Assoc
+        [ "schema", `String "masc.keeper_direct_request_indexing.v1"
+        ; "receiver", `String receiver
+        ; "peer", `String peer
+        ])
+    | Direct_request_index.Page page ->
+      let entry_json (entry : Direct_history.entry) =
+        `Assoc
+          [ "operation_id", `String (Operation_id.to_string entry.cursor.operation_id)
+          ; "created_at", `Float entry.cursor.created_at
+          ; "state", `String (Operation.State_name.to_wire entry.state)
+          ; "settled_at", (match entry.completed_at with Some at -> `Float at | None -> `Null)
+          ]
+      in
+      let cursor_json =
+        match page.next_cursor with
+        | Some cursor -> `String (direct_request_cursor_to_wire ~receiver ~peer cursor)
+        | None -> `Null
+      in
+      Ok (`OK, `Assoc
+        [ "schema", `String "masc.keeper_direct_requests.v1"
+        ; "receiver", `String receiver
+        ; "peer", `String peer
+        ; "requests", `List (List.map entry_json page.entries)
+        ; "next_cursor", cursor_json
+        ])
+;;
+
+let can_publish_direct_requests credential_request ~receiver ~peer =
+  let module Ctx = Server_auth_context in
+  match Ctx.current (), Runtime_account_access.current_multi_account_zone (),
+        Server_request_authority.current () with
+  | Some { caller = admitted; state = _ }, Some (zone, now_ms), Some request_authority ->
+    (match Authz_zone.read zone with
+     | Error (_ : Authz_zone.uncertain) -> false
+     | Ok trusted ->
+       let request = Server_auth_gate_wrappers.gate_request ~request_authority credential_request in
+       match Auth_gate.decide trusted ~now_ms:(now_ms ()) Route_access.Read_auth request with
+       | Ok (Auth_gate.Authenticated current) ->
+         let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+         Authz_types.Principal.equal admitted.principal current.principal
+         && admitted.binding = current.binding
+         && Ctx.can_read_keeper_private ~state current ~keeper:receiver
+         && Ctx.can_read_keeper_private ~state current ~keeper:peer
+       | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) | Error _ -> false)
+  | (None, _, _) | (_, None, _) | (_, _, None) -> false
+;;
+
+let respond_direct_requests ~direct_request_index ~credential_request state request reqd ~receiver =
+  let can_read =
+    match Server_auth_context.current () with
+    | None -> fun _ -> false
+    | Some { caller; state } ->
+      fun keeper -> Server_auth_context.can_read_keeper_private ~state caller ~keeper
+  in
+  let scope = Mcp_server.workspace_scope state in
+  let read ~sender ~before ~limit =
+    Direct_request_index.read direct_request_index ~state ~scope ~receiver ~sender ~before ~limit
+  in
+  let respond ?status body =
+    Server_auth.respond_no_store_json_value ~cors:(Server_auth.admitted_cors_headers request)
+      ?status request reqd body
+  in
+  let can_publish = can_publish_direct_requests credential_request in
+  match direct_requests_page_of_request ~receiver ~can_read ~can_publish ~read request with
+  | Ok (status, body) -> respond ~status body
+  | Error error -> respond ~status:error.status (error_json error)
 ;;
 
 let running_batch_json ~base_path ~keeper_name =
@@ -457,7 +593,7 @@ let events_page_of_rows ~path ~redact_text query rows =
   |> events_page_of_page ~redact_text query
 ;;
 
-let handle_get state request reqd = function
+let handle_get ~direct_request_index ~credential_request state request reqd = function
   | Turn_events { keeper_name; raw_turn_ref } ->
     let query =
       let open Result.Syntax in
@@ -658,6 +794,8 @@ let handle_get state request reqd = function
                | `Assoc fields -> `Assoc (fields @ ["preparation_wait",preparation_wait])
                | json -> json in
              Server_auth.respond_json_value_with_cors request reqd json)))
+  | Direct_requests { keeper_name } ->
+    respond_direct_requests ~direct_request_index ~credential_request state request reqd ~receiver:keeper_name
   | Operation_list { keeper_name } ->
     let state_filter = Server_utils.query_param request "state" in
     (match parse_after_sequence request with
@@ -817,6 +955,11 @@ let handle_mutation state request reqd route body =
 ;;
 
 module For_testing = struct
+  let direct_requests_page_of_request ~receiver ~can_read ~can_publish ~read request =
+    direct_requests_page_of_request ~receiver ~can_read ~can_publish ~read request
+    |> Result.map_error (fun error -> error.status, error.code)
+  ;;
+
   let public_operation_json = public_operation_json
   let absent_operation_response = absent_operation_response
 

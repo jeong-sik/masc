@@ -43,6 +43,13 @@ let test_exact_routes () =
      check string "exact keeper" "alpha" keeper_name;
      check string "exact operation" "kmsg-1" raw_operation_id
    | Some _ | None -> fail "exact operation route did not match");
+  (match Api.get_route "/api/v1/keepers/alpha/chat/direct-requests" with
+   | Some (Api.Direct_requests { keeper_name }) -> check string "direct request receiver" "alpha" keeper_name
+   | Some _ | None -> fail "direct request route did not match");
+  (match Api.get_route "/api/v1/keepers/alpha/chat/operations/history" with
+   | Some (Api.Operation_exact { raw_operation_id; _ }) ->
+     check string "existing exact operation ID" "history" raw_operation_id
+   | Some _ | None -> fail "direct request history took an existing operation ID");
   (match Api.get_route "/api/v1/keepers/alpha/chat/events" with
    | Some (Api.Chat_events { keeper_name }) ->
      check string "events keeper" "alpha" keeper_name
@@ -132,6 +139,148 @@ let field name = function
      | Some value -> value
      | None -> fail ("missing field " ^ name))
   | _ -> fail "body is not an object"
+;;
+
+let direct_requests_request query =
+  Httpun.Request.create `GET ("/api/v1/keepers/receiver/chat/direct-requests?" ^ query)
+;;
+
+let allow_direct_request_response ~receiver:_ ~peer:_ = true
+
+let direct_requests_body = function
+  | Ok (`OK, body) -> body
+  | Ok (status, _) -> failf "unexpected direct request HTTP status %d" (Httpun.Status.to_code status)
+  | Error (_, code) -> fail ("unexpected direct request HTTP error: " ^ code)
+;;
+
+let check_direct_requests_indexing ~peer = function
+  | Ok (`Accepted, `Assoc fields) ->
+    check (list string) "indexing contains only public pair identity and schema"
+      ["peer"; "receiver"; "schema"] (List.sort String.compare (List.map fst fields));
+    check bool "the indexing envelope identifies the requested direction" true
+      (List.assoc "schema" fields = `String "masc.keeper_direct_request_indexing.v1"
+       && List.assoc "receiver" fields = `String "receiver"
+       && List.assoc "peer" fields = `String peer)
+  | Ok (status, _) -> failf "expected a direct request indexing envelope, got HTTP %d" (Httpun.Status.to_code status)
+  | Error (_, code) -> fail ("expected indexing, got " ^ code)
+;;
+
+let test_direct_request_history_checks_both_keepers_before_reading () =
+  let no_read ~sender:_ ~before:_ ~limit:_ = fail "unauthorized history opened the store" in
+  let can_publish ~receiver:_ ~peer:_ = fail "a refused request reached the response check" in
+  List.iter
+    (fun can_read ->
+      match
+        Api.For_testing.direct_requests_page_of_request ~receiver:"receiver" ~can_read ~can_publish ~read:no_read
+          (direct_requests_request "peer=sender")
+      with
+      | Error (`Forbidden, "operation_forbidden") -> ()
+      | Error (_, code) -> fail ("unexpected public error: " ^ code)
+      | Ok _ -> fail "an unauthorized direction returned a page")
+    [String.equal "receiver"; String.equal "sender"; (fun _ -> false)];
+  match
+    Api.For_testing.direct_requests_page_of_request ~receiver:"receiver" ~can_read:(fun _ -> true)
+      ~can_publish ~read:no_read (direct_requests_request "peer=..%2Fother")
+  with
+  | Error (`Bad_request, "invalid_input") -> ()
+  | Error (_, code) -> fail ("unexpected public error: " ^ code)
+  | Ok _ -> fail "invalid peer name returned a page"
+;;
+
+let test_direct_request_history_publishes_bounded_metadata_and_pair_cursor () =
+  let module H = Keeper_direct_request_history in
+  let module Index = Server_keeper_direct_request_index in
+  let module Operation = Keeper_owner.Chat_operation in
+  let operation_id =
+    match Operation.Operation_id.of_string "kmsg-recorded" with
+    | Ok id -> id
+    | Error detail -> fail detail
+  in
+  let cursor : H.cursor = { created_at = 101.125; operation_id } in
+  let read ~sender ~before ~limit =
+    check string "peer is passed as the typed sender" "sender"
+      (Keeper_identity.Keeper_id.to_string sender);
+    check bool "page is bounded" true (limit > 0);
+    match before with
+    | None ->
+      let entry : H.entry = { cursor; state = Operation.State_name.Succeeded; completed_at = Some 105. } in
+      Ok (Index.Page { entries = [entry]; next_cursor = Some cursor })
+    | Some before ->
+      check bool "page retains the original admission time and operation ID" true (before = cursor);
+      Ok (Index.Page { entries = []; next_cursor = None })
+  in
+  let serve ?(receiver = "receiver") ~read query =
+    Api.For_testing.direct_requests_page_of_request ~receiver ~can_read:(fun _ -> true)
+      ~can_publish:allow_direct_request_response ~read
+      (direct_requests_request query)
+  in
+  let first = serve ~read "peer=sender" |> direct_requests_body in
+  check bool "direction is explicit on the wire" true
+    (field "peer" first = `String "sender" && field "receiver" first = `String "receiver");
+  (match field "requests" first with
+   | `List [`Assoc fields] ->
+     check (list string) "only safe metadata is returned"
+       ["created_at"; "operation_id"; "settled_at"; "state"]
+       (List.map fst fields |> List.sort String.compare);
+     check bool "status and terminal time come from the recorded row" true
+       (List.assoc "state" fields = `String "Succeeded"
+        && List.assoc "settled_at" fields = `Float 105.)
+   | _ -> fail "expected one request");
+  let token =
+    match field "next_cursor" first with `String token -> token | _ -> fail "cursor missing"
+  in
+  let query = "peer=sender&cursor=" ^ token in
+  let indexing ~sender:_ ~before ~limit:_ =
+    check bool "indexing receives the existing verified cursor" true (before = Some cursor);
+    Ok Index.Indexing
+  in
+  serve ~read:indexing query |> check_direct_requests_indexing ~peer:"sender";
+  let next = serve ~read query |> direct_requests_body in
+  check bool "exhaustion is an empty page and a null cursor" true
+    (field "requests" next = `List [] && field "next_cursor" next = `Null);
+  let no_read ~sender:_ ~before:_ ~limit:_ = fail "mismatched cursor opened the store" in
+  List.iter
+    (fun (receiver, query) ->
+      match serve ~receiver ~read:no_read query with
+      | Error (`Bad_request, "invalid_input") -> ()
+      | Error (_, code) -> fail ("unexpected public error: " ^ code)
+      | Ok _ -> fail "invalid cursor was accepted")
+    [ "receiver", "peer=other&cursor=" ^ token
+    ; "other", "peer=sender&cursor=" ^ token
+    ; "receiver", "peer=sender&cursor=!"
+    ]
+;;
+
+let test_direct_request_history_rechecks_authority_after_the_read () =
+  let module Index = Server_keeper_direct_request_index in
+  let run_with_revocation label result revoked =
+    let revoked_after_admission = ref None in
+    let can_read keeper = !revoked_after_admission <> Some keeper in
+    let can_publish ~receiver ~peer =
+      check string "response checks the original receiver" "receiver" receiver;
+      check string "response checks the original peer" "sender" peer;
+      check bool "response check follows the pending read" true (Option.is_some !revoked_after_admission);
+      can_read receiver && can_read peer
+    in
+    let read ~sender:_ ~before:_ ~limit:_ =
+      revoked_after_admission := Some revoked;
+      result
+    in
+    match
+      Api.For_testing.direct_requests_page_of_request ~receiver:"receiver" ~can_read ~can_publish ~read
+        (direct_requests_request "peer=sender")
+    with
+    | Error (`Forbidden, "operation_forbidden") -> ()
+    | Error (_, code) -> failf "%s returned %s after revocation" label code
+    | Ok _ -> failf "%s was disclosed after revocation" label
+  in
+  let ready = Index.Page { entries = []; next_cursor = None } in
+  List.iter
+    (fun revoked ->
+      run_with_revocation "ready page" (Ok ready) revoked;
+      run_with_revocation "indexing response" (Ok Index.Indexing) revoked;
+      run_with_revocation "store error" (Error (Keeper_chat_operation_store.Store_unavailable "fixture")) revoked)
+    ["receiver"; "sender"]
 ;;
 
 let seqs body =
@@ -707,6 +856,108 @@ let rec rm_rf path =
     else Sys.remove path
 ;;
 
+let test_direct_request_index_reads_durable_history () =
+  let module History = Keeper_direct_request_history in
+  let module Index = Server_keeper_direct_request_index in
+  let module Store = Keeper_chat_operation_store in
+  let store_ok = function
+    | Ok result -> result
+    | Error error -> fail (Store.error_to_string error)
+  in
+  Eio_main.run (fun env ->
+    let previous_fs = Fs_compat.get_fs_opt () in
+    Fs_compat.set_fs (Eio.Stdenv.fs env);
+    let base_path = temp_base "keeper-direct-request-index" in
+    Fun.protect ~finally:(fun () ->
+      rm_rf base_path;
+      match previous_fs with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ())
+      (fun () ->
+        Eio.Switch.run (fun sw ->
+          let state = Mcp_server.For_testing.create_state ~base_path in
+          let scope = Mcp_server.workspace_scope state in
+          let receiver = "receiver" in
+          let index = Index.create ~sw in
+          let read ~sender ~before ~limit = Index.read index ~state ~scope ~receiver ~sender ~before ~limit in
+          let serve ?(can_read = fun _ -> true) query =
+            Api.For_testing.direct_requests_page_of_request ~receiver ~can_read
+              ~can_publish:allow_direct_request_response ~read
+              (direct_requests_request query)
+          in
+          let initial = serve "peer=sender" |> direct_requests_body in
+          check bool "an absent ledger returns an authoritative empty page" true
+            (field "requests" initial = `List [] && field "next_cursor" initial = `Null);
+          let path = store_ok (History.storage_path ~config:scope.config ~receiver) in
+          check bool "an empty read did not create a ledger" false (Sys.file_exists path);
+          Fs_compat.mkdir_p (Filename.dirname path);
+          let store = store_ok (Store.open_or_create ~path) in
+          Fun.protect ~finally:(fun () -> store_ok (Store.close store)) (fun () ->
+            let continuation_channel =
+              match Keeper_continuation_channel.keeper ~keeper_name:"sender" with
+              | Ok channel -> channel
+              | Error detail -> fail detail
+            in
+            let source =
+              match Keeper_chat_operation_payload.source_to_json ~submitted_by:"sender"
+                ~thread_id:"keeper:receiver" ~continuation_channel ~surface:Surface_ref.Agent
+                ~channel:"agent" ~channel_user_id:"" ~channel_user_name:"" ~channel_workspace_id:""
+                ~conversation_id:None ~external_message_id:None ~workspace_id:None ~extra_mentions:[]
+                ~sender_keeper:(Keeper_identity.Keeper_id.of_string "sender")
+                ~user_row_origin:Keeper_chat_store.Needs_append with
+              | Ok source -> source
+              | Error detail -> fail detail
+            in
+            let submit n =
+              let operation_id =
+                match Keeper_chat_operation.Operation_id.of_string (Printf.sprintf "recorded-%02d" n) with
+                | Ok id -> id
+                | Error detail -> fail detail
+              in
+              ignore (store_ok (Store.submit store ~now:(100. +. float_of_int n) ~operation_id ~source
+                ~input:(`Assoc ["text", `String "private request body"])) : Store.admission)
+            in
+            let requests body = match field "requests" body with
+              | `List entries -> entries
+              | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `Assoc _ ->
+                fail "requests is not a list"
+            in
+            let clock = Eio.Stdenv.clock env in
+            let rec wait_ready query =
+              match serve query with
+              | Ok (`Accepted, _) -> Eio.Time.sleep clock 0.001; wait_ready query
+              | outcome -> direct_requests_body outcome
+            in
+            let ready query = Eio.Time.with_timeout_exn clock 5.0 (fun () -> wait_ready query) in
+            List.init 41 Fun.id |> List.iter submit;
+            serve "peer=sender" |> check_direct_requests_indexing ~peer:"sender";
+            (match serve ~can_read:(String.equal receiver) "peer=sender" with
+             | Error (`Forbidden, "operation_forbidden") -> ()
+             | Error (_, code) -> fail ("unexpected permission error: " ^ code)
+             | Ok _ -> fail "a receiver-only caller learned the index state");
+            let first = ready "peer=sender" in
+            let first_rows = requests first in
+            check int "the real journal serves one bounded page" 40 (List.length first_rows);
+            (match first_rows with
+             | first :: _ ->
+               check bool "the real typed source supplies the latest matching request" true
+                 (field "operation_id" first = `String "recorded-40"
+                  && field "state" first = `String "Queued")
+             | [] -> fail "first page was empty");
+            let cursor = match field "next_cursor" first with
+              | `String cursor -> cursor
+              | _ -> fail "the real journal did not produce a cursor"
+            in
+            let query = "peer=sender&cursor=" ^ cursor in
+            submit 41;
+            serve query |> check_direct_requests_indexing ~peer:"sender";
+            let next = ready query in
+            check bool "the same cursor keeps its page after catch-up" true
+              (List.map (field "operation_id") (requests next) = [`String "recorded-00"]
+               && field "next_cursor" next = `Null);
+            let no_match = serve "peer=other" |> direct_requests_body in
+            check bool "complete coverage for an unmatched peer is an empty page" true
+              (requests no_match = [] && field "next_cursor" no_match = `Null)))))
+;;
+
 let test_public_operation_source_integrity_tracks_actual_redaction () =
   let base_path = temp_base "keeper-source-integrity" in
   Fun.protect ~finally:(fun () -> rm_rf base_path) (fun () ->
@@ -1143,6 +1394,14 @@ let () =
         ; test_case "operation source identity records actual redaction" `Quick
             test_public_operation_source_integrity_tracks_actual_redaction
         ; test_case "exact operation routes" `Quick test_exact_routes
+        ; test_case "private access for both direct request endpoints" `Quick
+            test_direct_request_history_checks_both_keepers_before_reading
+        ; test_case "direct requests expose metadata and a pair-scoped cursor" `Quick
+            test_direct_request_history_publishes_bounded_metadata_and_pair_cursor
+        ; test_case "direct requests recheck private access before publication" `Quick
+            test_direct_request_history_rechecks_authority_after_the_read
+        ; test_case "direct request indexing serves typed durable history after catch-up" `Quick
+            test_direct_request_index_reads_durable_history
         ; test_case "unknown routes do not match" `Quick test_unknown_routes_do_not_match
         ; test_case "mutation bodies are closed" `Quick test_mutation_bodies_are_closed
         ; test_case "owner errors preserve only public facts" `Quick test_owner_error_has_safe_public_response

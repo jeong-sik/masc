@@ -53,7 +53,7 @@ let run transport ~body ~on_event (operation, commands) =
     let input =
       match pull () with
       | Some input -> input
-      | None -> C.Disconnected
+      | None -> C.Disconnected Stream_ended
     in
     match handle operation input with
     | operation, Keep_reading -> read pull operation

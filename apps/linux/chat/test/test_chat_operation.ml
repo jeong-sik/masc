@@ -136,7 +136,7 @@ let resume_after_any_cut () =
         let head = take cut response in
         let operation, before = feed operation head in
         let since = max_seq head in
-        let operation, resumed = C.handle operation Disconnected in
+        let operation, resumed = C.handle operation (Disconnected Stream_ended) in
         check_commands (label ^ " resume") [ Post { since_seq = Some since; after_ms = first_retry } ] resumed;
         let operation, after = feed operation (replay response ~since) in
         let sent = before @ after in
@@ -172,7 +172,7 @@ let frame_already_shown () =
 let first_post_closed_without_frames () =
   let operation, _ = C.submit (new_record ()) in
   check_commands "sent again" [ Post { since_seq = Some 0; after_ms = first_retry } ]
-    (snd (C.handle operation Disconnected))
+    (snd (C.handle operation (Disconnected Stream_ended)))
 
 (* A server that is down is tried again with the TUI's steps, and a journal
    frame starts the steps again. *)
@@ -182,7 +182,7 @@ let tries_wait_longer () =
   let operation, delays =
     List.fold_left
       (fun (operation, delays) _ ->
-        let operation, sent = C.handle operation Disconnected in
+        let operation, sent = C.handle operation (Disconnected Stream_ended) in
         (operation, delays @ [ List.hd sent ]))
       (operation, []) (List.init 7 Fun.id)
   in
@@ -191,9 +191,9 @@ let tries_wait_longer () =
     delays;
   let operation, _ = feed operation (take 3 response) in
   let since = C.resume_seq operation in
-  let operation, first = C.handle operation Disconnected in
-  let operation, second = C.handle operation Disconnected in
-  let _, third = C.handle operation Disconnected in
+  let operation, first = C.handle operation (Disconnected Stream_ended) in
+  let operation, second = C.handle operation (Disconnected Stream_ended) in
+  let _, third = C.handle operation (Disconnected Stream_ended) in
   check_commands "progress starts again"
     [ Post { since_seq = Some since; after_ms = 1000 }; Post { since_seq = Some since; after_ms = 1000 };
       Post { since_seq = Some since; after_ms = 2000 } ]
@@ -240,9 +240,9 @@ let lookups () =
   check_commands "never accepted, unknown" [ End Not_sent ]
     (snd (C.handle unknown (Looked_up Unknown)));
   let front, _ = C.restore (new_record ~accepted:true ()) in
-  let front, a = C.handle front (Looked_up No_answer) in
-  let front, b = C.handle front (Looked_up No_answer) in
-  let front, c = C.handle front (Looked_up No_answer) in
+  let front, a = C.handle front (Looked_up (No_answer (Unavailable 503))) in
+  let front, b = C.handle front (Looked_up (No_answer (Unavailable 503))) in
+  let front, c = C.handle front (Looked_up (No_answer (Unavailable 503))) in
   let _, d = C.handle front (Looked_up Known) in
   check_commands "asked again with growing waits"
     [ Look_up { after_ms = 1000 }; Look_up { after_ms = 2000 }; Look_up { after_ms = 4000 };
@@ -271,7 +271,7 @@ let replay_of_shown_frames_only () =
   let response = frames_of "one_turn.sse" in
   let operation, _ = feed (fst (C.submit (new_record ()))) (take 6 response) in
   let since = C.resume_seq operation in
-  let operation, post = C.handle operation Disconnected in
+  let operation, post = C.handle operation (Disconnected Stream_ended) in
   check_commands "resume" [ Post { since_seq = Some since; after_ms = first_retry } ] post;
   let run_end = List.nth response (List.length response - 1) in
   let _, sent = feed operation [ List.hd response; List.nth response 5; run_end ] in
@@ -283,7 +283,7 @@ let replay_broken_before_first_frame () =
   let operation, _ = C.restore (new_record ~accepted:true ()) in
   let operation, _ = C.handle operation (Looked_up Known) in
   check_commands "sent again" [ Post { since_seq = Some 0; after_ms = first_retry } ]
-    (snd (C.handle operation Disconnected))
+    (snd (C.handle operation (Disconnected Stream_ended)))
 
 (* The ends the server writes when it closes a run have no position; a cut
    between them and the run's end makes the resume send them again. *)
@@ -291,7 +291,7 @@ let item_end_not_shown_again () =
   let response = frames_of "cancelled_after_cut_turn.sse" in
   let cut = List.length response - 1 in
   let operation, before = feed (fst (C.submit (new_record ()))) (take cut response) in
-  let operation, _ = C.handle operation Disconnected in
+  let operation, _ = C.handle operation (Disconnected Stream_ended) in
   let _, after = feed operation (replay response ~since:(C.resume_seq operation)) in
   let ends frames = List.filter (fun frame -> Option.is_some (C.ended_item frame)) frames in
   let expected = ends (List.map frame_of response) in
@@ -315,7 +315,7 @@ let run_error_before_run_started () =
   let not_taken, _ = C.submit (new_record ()) in
   let not_taken, a = C.handle not_taken (Frame refusal) in
   check_commands "asks" [ Show refusal.frame; Look_up { after_ms = first_retry } ] a;
-  let not_taken, b = C.handle not_taken Disconnected in
+  let not_taken, b = C.handle not_taken (Disconnected Stream_ended) in
   check_commands "no POST open" [] b;
   check_commands "unknown: not sent" [ End Not_sent ] (snd (C.handle not_taken (Looked_up Unknown)));
   let taken, _ = C.submit (new_record ()) in
@@ -356,7 +356,7 @@ let http_refusals () =
   let first, _ = C.submit (new_record ()) in
   check_commands "first POST refused" [ End Not_sent ] (snd (C.handle first Refused));
   let resumed, _ = C.submit (new_record ()) in
-  let resumed, _ = C.handle resumed Disconnected in
+  let resumed, _ = C.handle resumed (Disconnected Stream_ended) in
   check_commands "resume refused" [ Look_up { after_ms = 2000 } ] (snd (C.handle resumed Refused))
 
 (* Row 8: a refused token goes to sign-in and keeps the record. *)
@@ -399,7 +399,7 @@ let unrecognized_frame () =
   let operation, again = C.handle operation (Unrecognized_frame unknown) in
   check_commands "its replay adds nothing" [] again;
   check_commands "resumes from it" [ Post { since_seq = Some seq; after_ms = first_retry } ]
-    (snd (C.handle operation Disconnected))
+    (snd (C.handle operation (Disconnected Stream_ended)))
 
 let () =
   Alcotest.run "chat_operation"

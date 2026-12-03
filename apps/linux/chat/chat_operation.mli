@@ -89,6 +89,18 @@ type phase =
           app restores it. *)
   | Ended of ending
 
+(** Why a POST or the lookup brought no answer. The operation waits and
+    asks again the same way for each; the screen says which. *)
+type interruption =
+  | Stream_ended  (** The answer's body ended before the run's end. *)
+  | Went_quiet  (** No bytes for the transport's idle limit. *)
+  | Unavailable of int
+      (** 408, 429 or 5xx, or a lookup 404 that names no operation (the
+          server answers so while its Keeper owners start or stop). *)
+  | Unreachable of string
+      (** No HTTP answer: the connection failed or broke. The transport's
+          own words, for the screen; nothing branches on them. *)
+
 (** What [GET /api/v1/keepers/:k/chat/operations/:id] answered. A type of
     its own, so a lookup cannot answer with a frame or a broken stream. *)
 type lookup =
@@ -96,9 +108,7 @@ type lookup =
   | Unknown
       (** 404 with the unknown_operation error naming this Keeper and this
           operation. *)
-  | No_answer
-      (** No connection, 408, 429, 5xx, or a 404 that names no operation
-          (the server answers so while its Keeper owners start or stop). *)
+  | No_answer of interruption
   | Token_refused  (** 401. *)
   | Lookup_refused  (** Another 4xx: the server will not say. *)
 
@@ -108,9 +118,7 @@ type input =
       (** A frame a newer server added: its position counts as shown, and
           nothing is drawn. *)
   | Malformed_event of Received_frame.stream_error
-  | Disconnected
-      (** The POST ended without the run's end: the server closed the stream,
-          the connection broke, or the server answered 408, 429 or 5xx. *)
+  | Disconnected of interruption  (** The POST ended without the run's end. *)
   | Unauthorized  (** 401 on the POST. *)
   | Refused
       (** Another 4xx on the POST: sending the same request again gets the

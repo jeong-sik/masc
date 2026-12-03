@@ -35,7 +35,7 @@ let stream_input ~status ~content_type : Chat_operation.input option =
   match of_status status with
   | Success -> if is_event_stream content_type then None else Some Refused
   | Unauthorized -> Some Unauthorized
-  | Unavailable -> Some Disconnected
+  | Unavailable -> Some (Disconnected (Unavailable status))
   | Refused -> Some Refused
 
 let error_schema = "masc.keeper_chat_operation.error.v1"
@@ -85,8 +85,8 @@ let lookup ~keeper ~request_id ~status ~body : Chat_operation.lookup =
   match of_status status with
   | Success -> Known
   | Unauthorized -> Token_refused
-  | Unavailable -> No_answer
+  | Unavailable -> No_answer (Unavailable status)
   | Refused ->
     if status = not_found then
-      if confirms_absence ~keeper ~request_id body then Unknown else No_answer
+      if confirms_absence ~keeper ~request_id body then Unknown else No_answer (Unavailable status)
     else Lookup_refused

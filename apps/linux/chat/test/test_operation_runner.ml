@@ -128,7 +128,7 @@ let restore_with_lookups () =
   let script =
     {
       (new_script ()) with
-      lookups = [ C.No_answer; No_answer; Known ];
+      lookups = [ C.No_answer (Unavailable 503); No_answer (Unavailable 503); Known ];
       posts = [ as_inputs response ];
     }
   in

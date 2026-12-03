@@ -20,6 +20,7 @@ if mode == "descendant":
         while True: signal.pause()
 with open(os.path.join(root,"spawned"),"w") as output:
     json.dump({"pid":os.getpid(),"cwd":os.getcwd(),"env":os.getenv("MASC_NATIVE_TEST")},output)
+print("native stderr " + mode, file=sys.stderr, flush=True)
 schema = {"type":"object","properties":{"value":{"type":"integer"}},
     "required":["value"],"additionalProperties":False}
 for line in sys.stdin:
@@ -78,6 +79,19 @@ let await_release clock worker =
     | Some (Error (Native.Cleanup_unconfirmed _)) | None ->
         Eio.Time.sleep clock 0.005;loop ()
     | Some (Error _) -> fail "native cleanup failed" in loop ()
+(* The LaneAddon entries kept for one installation, oldest first, once
+   [count] of them are in the log ring. *)
+let stderr_entries clock ~installation_id ~count =
+  let entries () =
+    Log.Ring.recent ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+    |> List.filter (fun (entry : Log.Ring.entry) ->
+      String.equal entry.module_name "LaneAddon"
+      && Yojson.Safe.Util.(member "installation_id" entry.details) = `String installation_id) in
+  Eio.Time.with_timeout_exn clock 10. (fun () ->
+    let rec loop () =
+      let found = entries () in
+      if List.length found >= count then found else (Eio.Time.sleep clock 0.01; loop ()) in
+    loop ())
 let assert_released worker (receipt : Native.release) =
   check bool "release has no live foreground group" false
     (Posix_spawn_detached.group_id_has_members receipt.pid);
@@ -89,7 +103,7 @@ let assert_released worker (receipt : Native.release) =
 let native_lifecycle () = with_fixture (fun env sw root ->
   let clock = Eio.Stdenv.clock env in
   let cwd = Eio.Path.(Eio.Stdenv.fs env / root) in
-  let worker = require (Native.start ~sw ~clock ~grace_seconds:0.02
+  let worker = require (Native.start ~sw ~clock ~grace_seconds:0.02 ~installation_id:"native-lifecycle-installation"
     ~admission:(admission root "native-lifecycle") ~launcher:!launcher ~contract:(contract ()) ~command:(command root "descendant")
     ~cwd ~env:(Array.append (Unix.environment ()) [|"MASC_NATIVE_TEST=present"|]) ()) in
   wait_for clock (marker root "child");
@@ -105,6 +119,16 @@ let native_lifecycle () = with_fixture (fun env sw root ->
   check bool "native export uses shared output middleware" true
     (reply.structured_content = Some (`Assoc ["value",`Int 5]));
   check string "refused call never entered the actual subprocess" "increment\n" (read root "calls");
+  let logged = stderr_entries clock ~installation_id:"native-lifecycle-installation" ~count:1 in
+  check (list string) "native stderr line is kept under its installation"
+    ["native-lifecycle-installation: native stderr descendant"]
+    (List.map (fun (entry : Log.Ring.entry) -> entry.message) logged);
+  check (list string) "native stderr entry names its instance and worker"
+    ["native-lifecycle"; "host_process"]
+    (match logged with
+     | [entry] -> Yojson.Safe.Util.[member "instance_id" entry.details |> to_string;
+                                     member "worker" entry.details |> to_string]
+     | [] | _ :: _ :: _ -> []);
   Native.request_stop worker;
   ignore (Native.stop worker : (Native.release,Native.error) result);
   let receipt = await_release clock worker in
@@ -122,7 +146,7 @@ let discovery_stop () = with_fixture (fun env sw root ->
     check int "discovery publishes no exports" 0 (List.length (Native.exported_tools worker));
     Native.request_stop worker) in
   check bool "stop interrupts blocked discovery" true
-    (match Native.start ~sw ~clock ~grace_seconds:0.02 ~admission:(admission root "native-discovery") ~launcher:!launcher
+    (match Native.start ~sw ~clock ~grace_seconds:0.02 ~installation_id:"fixture-installation" ~admission:(admission root "native-discovery") ~launcher:!launcher
       ~contract:(contract ()) ~command:(command root "discovery")
       ~on_created:(fun worker -> Eio.Promise.resolve set_created worker;Ok ()) () with
       | Error Native.Stopped -> true | _ -> false);
@@ -132,7 +156,7 @@ let discovery_stop () = with_fixture (fun env sw root ->
 
 let cancelled_call () = with_fixture (fun env sw root ->
   let clock = Eio.Stdenv.clock env in
-  let worker = require (Native.start ~sw ~clock ~grace_seconds:0.02
+  let worker = require (Native.start ~sw ~clock ~grace_seconds:0.02 ~installation_id:"fixture-installation"
     ~admission:(admission root "native-call-cancel") ~launcher:!launcher ~contract:(contract ()) ~command:(command root "tool") ()) in
   let cancelled = ref false in
   ignore (Eio.Fiber.first
@@ -150,7 +174,7 @@ let cancelled_call () = with_fixture (fun env sw root ->
    nothing, so the native worker keeps serving it and its exports. *)
 let queued_cancelled_call () = with_fixture (fun env sw root ->
   let clock = Eio.Stdenv.clock env in
-  let worker = require (Native.start ~sw ~clock ~grace_seconds:0.02
+  let worker = require (Native.start ~sw ~clock ~grace_seconds:0.02 ~installation_id:"fixture-installation"
     ~admission:(admission root "native-queued-cancel") ~launcher:!launcher ~contract:(contract ()) ~command:(command root "tool") ()) in
   let blocked = Eio.Fiber.fork_promise ~sw (fun () ->
     Native.call_exported_tool worker ~name:"increment" ~arguments:(`Assoc ["value",`Int 4])) in
@@ -172,7 +196,7 @@ let queued_cancelled_call () = with_fixture (fun env sw root ->
 
 let cancelled_finalizer () = with_fixture (fun env sw root ->
   let clock=Eio.Stdenv.clock env in
-  let worker=require (Native.start ~sw ~clock ~grace_seconds:0.02
+  let worker=require (Native.start ~sw ~clock ~grace_seconds:0.02 ~installation_id:"fixture-installation"
     ~admission:(admission root "native-finalizer-cancel") ~launcher:!launcher
     ~contract:(contract ()) ~command:(command root "normal") ()) in
   let entered,enter=Eio.Promise.create () in
@@ -206,7 +230,7 @@ let cancelled_start () = with_fixture (fun env sw root ->
   let cancelled = ref false in
   ignore (Eio.Fiber.first
     (fun () -> try
-      ignore (Native.start ~sw ~clock ~grace_seconds:0.02 ~admission:(admission root "native-start-cancel") ~launcher:!launcher
+      ignore (Native.start ~sw ~clock ~grace_seconds:0.02 ~installation_id:"fixture-installation" ~admission:(admission root "native-start-cancel") ~launcher:!launcher
         ~contract:(contract ()) ~command:(command root "discovery")
         ~on_created:(fun worker -> Eio.Promise.resolve set_created worker;Ok ()) ());
       fail "blocked start unexpectedly returned"
@@ -234,7 +258,7 @@ let cancelled_owner () = with_fixture (fun env sw root ->
     Eio.Switch.fail owner_sw Owner_cancelled;
     check bool "already-cancelled owner is refused before scheduling" true
       (try
-        ignore (Native.start ~sw:owner_sw ~clock ~grace_seconds:0.02
+        ignore (Native.start ~sw:owner_sw ~clock ~grace_seconds:0.02 ~installation_id:"fixture-installation"
           ~admission:claim ~launcher:!launcher ~contract:(contract ()) ~command:(command root "normal") ());
         false
        with Eio.Cancel.Cancelled _ -> true);
@@ -245,11 +269,11 @@ let cancelled_owner () = with_fixture (fun env sw root ->
 
 let replacement_preserves_receipt () = with_fixture (fun env sw root ->
   let clock = Eio.Stdenv.clock env in
-  let first = require (Native.start ~sw ~clock ~grace_seconds:0.02
+  let first = require (Native.start ~sw ~clock ~grace_seconds:0.02 ~installation_id:"fixture-installation"
     ~admission:(admission root "first") ~launcher:!launcher ~contract:(contract ())
     ~command:(command root "normal") ()) in
   let released = require (Native.stop first) in
-  let second = require (Native.start ~sw ~clock ~grace_seconds:0.02
+  let second = require (Native.start ~sw ~clock ~grace_seconds:0.02 ~installation_id:"fixture-installation"
     ~admission:(admission root "second") ~launcher:!launcher ~contract:(contract ())
     ~command:(command root "normal") ()) in
   check int "historical receipt stays bound to original child" released.pid
@@ -265,7 +289,7 @@ let failed_retirement_still_reaps () = with_fixture (fun env sw root ->
   let clock = Eio.Stdenv.clock env in
   let claim = admission root "retirement-failure" in
   let created = ref None in
-  let result = Native.start ~sw ~clock ~grace_seconds:0.02 ~admission:claim
+  let result = Native.start ~sw ~clock ~grace_seconds:0.02 ~installation_id:"fixture-installation" ~admission:claim
     ~launcher:!launcher ~contract:(contract ()) ~command:(command root "normal")
     ~on_created:(fun worker ->
       created := Some worker;
@@ -304,7 +328,7 @@ let blocked_validation_still_stops () = with_fixture (fun env sw root ->
     let created,set_created = Eio.Promise.create () in
     Eio.Switch.check sw;
     let starting = Eio.Fiber.fork_promise ~sw (fun () ->
-      Native.start ~sw ~clock ~grace_seconds:0.02 ~admission:claim ~launcher:!launcher
+      Native.start ~sw ~clock ~grace_seconds:0.02 ~installation_id:"fixture-installation" ~admission:claim ~launcher:!launcher
         ~contract:(contract ()) ~command:(command root "validation_gate")
         ~on_created:(fun worker -> Eio.Promise.resolve set_created worker;Ok ()) ()) in
     let worker = Eio.Promise.await created in

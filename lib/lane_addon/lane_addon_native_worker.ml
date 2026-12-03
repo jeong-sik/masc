@@ -112,7 +112,11 @@ let call_exported_tool ?on_result ?(on_dispatch = fun () -> ()) ?finalize_result
     Protocol.call_exported_tool ?on_result ~on_dispatch:(fun () -> dispatched := true; on_dispatch ())
       ?finalize_result ?authorize ?principal t.protocol ~name ~arguments)
 
-let start ~sw ~clock ~grace_seconds ~admission ~launcher ~contract ~command ?cwd ?env
+let close_quietly flow =
+  try Eio.Flow.close flow with
+  | Eio.Io _ | Unix.Unix_error _ | Invalid_argument _ -> ()
+
+let start ~sw ~clock ~grace_seconds ~installation_id ~admission ~launcher ~contract ~command ?cwd ?env
     ?artifact_store ?(on_created = fun _ -> Ok ()) () =
   let instance_id = Native_addon_lease.instance_id admission in
   let* () = if String.trim launcher="" || String.contains launcher '\000' then
@@ -180,8 +184,21 @@ let start ~sw ~clock ~grace_seconds ~admission ~launcher ~contract ~command ?cwd
           if Eio.Promise.is_resolved stop_requested then failure := Some Stopped
           else
             let mgr = Posix_spawn_process_mgr.foreground_mgr ~clock ~grace_seconds in
-            match Agent_core.Mcp.connect ~sw:process_sw ~mgr ~command:launcher
-              ~args:arguments ?cwd ?env ~max_response_bytes:contract.max_reply_bytes () with
+            (* The child's stderr would otherwise be the server's own, which
+               the next server start truncates. The reader holds the owner
+               switch so it keeps reading until the child's last write end
+               closes, after the process switch is gone. *)
+            let stderr_r, stderr_w = Eio.Process.pipe ~sw mgr in
+            let origin = { Lane_addon_worker_output.installation_id; instance_id;
+                           worker = Host_process } in
+            Eio.Fiber.fork_daemon ~sw (fun () ->
+              Fun.protect ~finally:(fun () -> close_quietly stderr_r)
+                (fun () -> Lane_addon_worker_output.drain origin stderr_r);
+              `Stop_daemon);
+            match Fun.protect ~finally:(fun () -> close_quietly stderr_w) (fun () ->
+              Agent_core.Mcp.connect ~sw:process_sw ~mgr ~command:launcher
+                ~args:arguments ?cwd ?env ~max_response_bytes:contract.max_reply_bytes
+                ~stderr:(stderr_w :> Eio.Flow.sink_ty Eio.Resource.t) ()) with
             | Error error -> failure := Some (Start_failed (Agent_core.Error.to_string error))
             | Ok connected ->
                 client := Some connected;

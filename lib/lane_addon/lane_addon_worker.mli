@@ -42,6 +42,7 @@ val start :
   clock:_ Eio.Time.clock ->
   control_timeout_sec:float ->
   mgr:_ Eio.Process.mgr ->
+  installation_id:string ->
   instance_id:string ->
   package:Lane_addon_types.package ->
   ?state_owner:Lane_addon_worker_state.owner ->

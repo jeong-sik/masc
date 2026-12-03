@@ -162,6 +162,11 @@ elif action == "start":
     cid = args[-1]
     mode = load(cid)["mode"]
     (root / (cid + ".pid")).write_text(str(os.getpid()))
+    if mode == "stderr":
+        sys.stderr.write("container stderr line\r\n")
+        sys.stderr.write("x" * 5000 + "\n\n")
+        sys.stderr.write("last line without newline")
+        sys.stderr.flush()
     for line in sys.stdin:
         request = json.loads(line)
         if "id" not in request: continue
@@ -388,8 +393,8 @@ let apple_engine_a = Masc.Lane_addon_lifecycle.Apple_app_root "/fixture/app-root
 let sources mode = `Assoc [ "mode", `String mode ]
 let observe worker mode = Worker.observe worker ~binding:(`Assoc []) ~sources:(sources mode)
 let control_timeout_sec = 1.
-let start ?state_owner ?(instance_id = Random_id.uuid_v7 ()) env sw dir docker mode =
-  Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+let start ?state_owner ?(installation_id = "fixture-installation") ?(instance_id = Random_id.uuid_v7 ()) env sw dir docker mode =
+  Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id
     ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id
     ~package:{ (package dir mode) with state_storage =
       (match state_owner with None -> Types.Ephemeral | Some _ -> Types.Persistent) }
@@ -412,7 +417,7 @@ let start_apple ?state_owner ?(instance_id = Random_id.uuid_v7 ()) env sw dir co
     state_storage = (match state_owner with None -> Types.Ephemeral | Some _ -> Types.Persistent);
     execution = Types.Container {(container base) with runtime=Types.Apple_container;
       resources=apple_resources base} } in
-  Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+  Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
     ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id ~package ?state_owner
     ~container_command:command ()
 
@@ -527,6 +532,45 @@ let test_persistent_state_has_one_writer_and_survives_detach () =
       (Sys.file_exists (Filename.concat dir (Worker.container_id replacement ^ ".json")));
     check bool "recovery retains named state" true (Sys.file_exists volume))
 
+(* The LaneAddon entries kept for one installation, oldest first, once
+   [count] of them are in the log ring. *)
+let stderr_entries clock ~installation_id ~count =
+  let entries () =
+    Log.Ring.recent ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+    |> List.filter (fun (entry : Log.Ring.entry) ->
+      String.equal entry.module_name "LaneAddon"
+      && Yojson.Safe.Util.(member "installation_id" entry.details) = `String installation_id) in
+  Eio.Time.with_timeout_exn clock 10. (fun () ->
+    let rec loop () =
+      let found = entries () in
+      if List.length found >= count then found else (Eio.Time.sleep clock 0.01; loop ()) in
+    loop ())
+
+let test_container_stderr_is_kept_per_installation () = with_fixture (fun env sw dir docker ->
+  let worker = unwrap (start ~installation_id:"stderr-installation" ~instance_id:"stderr-instance"
+    env sw dir docker "stderr") in
+  let clock = Eio.Stdenv.clock env in
+  let running = stderr_entries clock ~installation_id:"stderr-installation" ~count:2 in
+  check int "a line still open while the worker runs is not logged yet" 2 (List.length running);
+  unwrap (Worker.stop worker);
+  ignore (Worker.await_exit worker : Eio.Process.exit_status);
+  let logged = stderr_entries clock ~installation_id:"stderr-installation" ~count:3 in
+  let detail name (entry : Log.Ring.entry) =
+    Yojson.Safe.Util.(member name entry.details) in
+  check (list string) "each stderr line is one entry, after its installation"
+    ["stderr-installation: container stderr line";
+     "stderr-installation: " ^ String.make Masc.Lane_addon_worker_output.max_line_bytes 'x';
+     "stderr-installation: last line without newline"]
+    (List.map (fun (entry : Log.Ring.entry) -> entry.message) logged);
+  check (list int) "bytes past the line bound are counted, not kept"
+    [0; 5000 - Masc.Lane_addon_worker_output.max_line_bytes; 0]
+    (List.map (fun entry -> Yojson.Safe.Util.to_int (detail "dropped_bytes" entry)) logged);
+  check bool "every entry names the instance, the engine and the stream" true
+    (List.for_all (fun entry ->
+       detail "instance_id" entry = `String "stderr-instance"
+       && detail "worker" entry = `String "docker"
+       && detail "stream" entry = `String "stderr") logged))
+
 let test_structured_observation_and_exact_removal () = with_fixture (fun env sw dir docker ->
   let first = unwrap (start env sw dir docker "good") in
   let second = unwrap (start env sw dir docker "good") in
@@ -555,7 +599,7 @@ let test_host_result_continuations_cross_the_real_worker_port () = with_fixture 
   let host_package mode = {(package dir mode) with
     exact_outputs=[{Types.name="author"; schema=`Assoc ["type", `String "object"];
       request_schema=Types.Package_schema_only}]} in
-  let start_host mode instance_id = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+  let start_host mode instance_id = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
     ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id ~package:(host_package mode) ~docker_command:docker () in
   check bool "missing result control port refuses initialization" true
     (Result.is_error (start_host "host_missing" "missing-host-port"));
@@ -659,7 +703,7 @@ let test_hanging_observation_is_optional_and_detachable () = with_fixture (fun e
 let test_initialize_can_be_detached () = with_fixture (fun env sw dir docker ->
   let created, resolver = Eio.Promise.create () in
   let starting = Eio.Fiber.fork_promise ~sw (fun () ->
-    Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+    Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
       ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:"starting-test"
       ~package:(package dir "hang_initialize") ~docker_command:docker
       ~on_created:(Eio.Promise.resolve resolver) ()) in
@@ -791,7 +835,7 @@ let test_recovery_control_command_times_out () = with_fixture (fun env _sw dir d
 let test_failed_create_receipt_cleans_only_owned_container () = with_fixture (fun env sw dir docker ->
   let other = unwrap (start env sw dir docker "good") in
   let notified = ref false in
-  let result = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+  let result = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
       ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:"receipt-lost"
       ~package:(package dir "lost_create_response") ~docker_command:docker
       ~on_created:(fun _ -> notified := true) () in
@@ -998,7 +1042,7 @@ let test_an_unreadable_engine_identity_is_not_the_recorded_one () =
 
 let test_the_engine_is_recorded_before_the_first_create () = with_fixture (fun env sw dir docker ->
   let seen = ref None in
-  let worker = unwrap (Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+  let worker = unwrap (Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
     ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:"record-first" ~package:(package dir "good")
     ~docker_command:docker
     ~on_engine:(fun engine -> seen := Some (engine, container_files dir); Ok ()) ()) in
@@ -1006,7 +1050,7 @@ let test_the_engine_is_recorded_before_the_first_create () = with_fixture (fun e
     (!seen = Some (docker_engine_a, 0));
   unwrap (Worker.stop worker);
   check int "a start whose engine cannot be recorded creates nothing" 0
-    (match Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+    (match Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
        ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:"record-fails" ~package:(package dir "good")
        ~docker_command:docker ~on_engine:(fun _ -> Error "disk full") () with
      | Error (Worker.Lifecycle (Masc.Lane_addon_lifecycle.Persistence_failed _)) -> container_files dir
@@ -1041,7 +1085,7 @@ let relabel path labels =
     :: List.remove_assoc "Config" (read_container path))))
 
 let start_writer ?is_live_instance env sw dir docker ~owner instance_id =
-  Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+  Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
     ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id
     ~package:{ (package dir "good") with state_storage = Types.Persistent }
     ~state_owner:owner ~docker_command:docker ?is_live_instance ()
@@ -1149,7 +1193,7 @@ let test_an_apple_dead_predecessor_is_cleared_from_the_writer_slot () =
       | _ -> fail "expected a fixture container" in
     write path (Yojson.Safe.to_string stopped);
     let base = package dir "good" in
-    let fresh = unwrap (Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+    let fresh = unwrap (Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
       ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:"new-writer"
       ~package:{base with state_storage=Types.Persistent;
                 execution=Types.Container {(container base) with runtime=Types.Apple_container;
@@ -1170,7 +1214,7 @@ let test_an_apple_dead_predecessor_is_cleared_from_the_writer_slot () =
 
 
 let start_scoped ?state_owner env sw dir docker ?scope instance_id =
-  Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+  Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
     ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id
     ~package:{ (package dir "good") with state_storage =
       (match state_owner with None -> Types.Ephemeral | Some _ -> Types.Persistent) }
@@ -1242,7 +1286,7 @@ let test_created_identity_precedes_blocked_inspection () = with_fixture (fun env
   let allocated, resolver = Eio.Promise.create () in
   let starting = Eio.Fiber.fork_promise ~sw (fun () ->
     try Eio.Switch.run (fun owner_sw ->
-      Worker.start ~sw:owner_sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+      Worker.start ~sw:owner_sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
         ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:"inspect-test"
         ~package:(package dir "hang_inspect") ~docker_command:docker
         ~on_created:(fun worker -> Eio.Promise.resolve resolver (worker, owner_sw)) ())
@@ -1262,7 +1306,7 @@ let test_created_identity_precedes_blocked_inspection () = with_fixture (fun env
 let test_world_action_artifact_ingress () = with_fixture (fun env sw dir docker ->
   let store = Masc.Lane_addon_store.create ~root:(Filename.concat dir "evidence-store") in
   let read_only = unwrap (Worker.start ~sw ~clock:(Eio.Stdenv.clock env)
-    ~control_timeout_sec ~mgr:(Eio.Stdenv.process_mgr env)
+    ~control_timeout_sec ~installation_id:"fixture-installation" ~mgr:(Eio.Stdenv.process_mgr env)
     ~instance_id:"artifact-observer" ~package:(package dir "artifacts")
     ~artifact_store:store ~docker_command:docker ()) in
   check bool "observation artifacts do not require an action port" false (Option.is_some (Worker.action_schema read_only));
@@ -1280,7 +1324,7 @@ let test_world_action_artifact_ingress () = with_fixture (fun env sw dir docker 
   let package = { (package dir "artifacts") with action_tool = Some "lane_act";
     contributions = [Types.Observe; Types.Act] } in
   let worker = unwrap (Worker.start ~sw ~clock:(Eio.Stdenv.clock env)
-    ~control_timeout_sec ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id
+    ~control_timeout_sec ~installation_id:"fixture-installation" ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id
     ~package ~artifact_store:store ~docker_command:docker ()) in
   check bool "actual MCP action schema is discoverable" true (Option.is_some (Worker.action_schema worker));
   let output = unwrap (observe worker "good") in
@@ -1346,7 +1390,7 @@ let test_native_package_never_reaches_container_control () = with_fixture (fun e
     (is_refused (Worker.inspect_image ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
       ~mgr:(Eio.Stdenv.process_mgr env) ~package:native ~docker_command:docker ()));
   check bool "native execution is never coerced into a container" true
-    (is_refused (Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+    (is_refused (Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
       ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:"native-container-boundary"
       ~package:native ~docker_command:docker
       ~on_engine:(fun _ -> recorded := true;Ok ()) ()));
@@ -1390,7 +1434,7 @@ let test_required_image_label_is_read_from_the_resolved_image () = with_fixture 
     | Types.Host_process _ -> fail "the fixture package runs in a container" in
   let inspect package = Worker.inspect_image ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
       ~mgr:(Eio.Stdenv.process_mgr env) ~package ~docker_command:docker () in
-  let start_labeled () = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+  let start_labeled () = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
       ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:(Random_id.uuid_v7 ())
       ~package:labeled ~docker_command:docker () in
   let created () = Array.exists (fun file -> Filename.check_suffix file ".json") (Sys.readdir dir) in
@@ -1482,7 +1526,7 @@ let test_declared_sampling_requires_exact_host_callback () = with_fixture (fun e
       ~instance_id:"sampling-worker" ~route:"fixture-route" ~invoke () with
     | Ok handler -> handler | Error detail -> fail detail in
   let start_model model_access sampling_handler =
-    Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+    Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
       ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:"sampling-worker"
       ~package:{(package dir "sampling") with model_access} ~docker_command:docker ?sampling_handler () in
   check bool "required model handler cannot be omitted" true
@@ -1490,7 +1534,7 @@ let test_declared_sampling_requires_exact_host_callback () = with_fixture (fun e
   check bool "ordinary observer cannot be given model access" true
     (Result.is_error (start_model Types.Model_disabled (Some sampling_handler)));
   check bool "broker for another worker is rejected before container creation" true
-    (Result.is_error (Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+    (Result.is_error (Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
       ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:"different-worker"
       ~package:{(package dir "sampling") with model_access=Types.Host_sampling}
       ~docker_command:docker ~sampling_handler ()));
@@ -2612,7 +2656,7 @@ let test_relative_store_root ~sequence () =
         (require (Store.read_blob (Store.create ~root) reference))))
 
 let test_exported_tools_follow_worker_lifetime () = with_fixture (fun env sw dir docker ->
-  let start_export mode = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+  let start_export mode = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
     ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:(Random_id.uuid_v7 ())
     ~package:{ (package dir mode) with exported_tools = ["machine_step"] }
     ~docker_command:docker () in
@@ -2637,7 +2681,7 @@ let test_exported_tools_follow_worker_lifetime () = with_fixture (fun env sw dir
   check bool "ambiguous advertised export fails startup" true (Result.is_error (start_export "duplicate_exports")))
 
 let test_selected_hooks_bound_actual_dispatch () = with_fixture (fun env sw dir docker ->
-  let start mode hooks = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec
+  let start mode hooks = Worker.start ~sw ~clock:(Eio.Stdenv.clock env) ~control_timeout_sec ~installation_id:"fixture-installation"
     ~mgr:(Eio.Stdenv.process_mgr env) ~instance_id:(Random_id.uuid_v7 ())
     ~package:{(package dir mode) with exported_tools=["machine_step"];tool_hooks=hooks}
     ~docker_command:docker () in
@@ -2783,6 +2827,7 @@ let () = run "Lane Add-on worker" [ "lifecycle", [
   test_case "engine identity comes from the info command" `Quick test_engine_identity_comes_from_the_info_command;
   test_case "Apple engine identity is the service root" `Quick test_apple_engine_identity_is_the_service_app_root;
   test_case "engine identity parsing has no default" `Quick test_engine_identity_parsing_has_no_default;
+  test_case "container stderr is kept per installation" `Quick test_container_stderr_is_kept_per_installation;
   test_case "Apple container names fit the engine" `Quick test_apple_container_names_fit_the_engine;
   test_case "a blank label reads as no label" `Quick test_a_blank_label_reads_as_no_label;
   test_case "start is refused before create when the engine is unreachable" `Quick

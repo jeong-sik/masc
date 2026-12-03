@@ -1958,7 +1958,7 @@ let backend ~store ~artifact_store () = match !override with
                   | Ok release -> Format.asprintf "%a" Eio.Process.pp_status release.exit_status
                   | Error error -> Lane_addon_native_worker.error_to_string error);
               } in
-               match Lane_addon_native_worker.start ~sw ~clock ~admission ~launcher ~contract ~command
+               match Lane_addon_native_worker.start ~sw ~clock ~installation_id ~admission ~launcher ~contract ~command
                  ?env
                  ~grace_seconds:Process_eio.child_exit_grace_seconds ~cwd:Eio.Path.(fs / package.directory)
                  ~artifact_store:store ~on_created:(fun worker ->
@@ -2018,7 +2018,7 @@ let backend ~store ~artifact_store () = match !override with
             await_exit=(fun () -> Format.asprintf "%a" Eio.Process.pp_status (Lane_addon_worker.await_exit worker)) } in
           let* clock = Option.to_result ~none:(Lifecycle.Worker_failed "container clock is unavailable") clock in
           Lane_addon_worker.start ~sw ~clock ~control_timeout_sec ~mgr:Posix_spawn_process_mgr.mgr
-            ~instance_id ~package ?state_owner ~on_engine ~is_live_instance ~scope
+            ~installation_id ~instance_id ~package ?state_owner ~on_engine ~is_live_instance ~scope
             ~on_created:(fun worker -> on_created (wrap worker)) ~artifact_store:store ?sampling_handler ()
           |> Result.map wrap |> Result.map_error Lane_addon_worker.start_failure);
       acquire=Lane_addon_sources.acquire;

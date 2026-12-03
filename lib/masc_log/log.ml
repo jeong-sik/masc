@@ -1698,6 +1698,7 @@ module TaskState = Make(struct let name = "TaskState" end)
 module KeeperExec = Make(struct let name = "KeeperExec" end)
 module Harness = Make(struct let name = "Harness" end)
 module Candle = Make(struct let name = "Candle" end)
+module LaneAddon = Make(struct let name = "LaneAddon" end)
 
 (* Logging-consistency migration (refactor/logging-consistency-harness):
    modules added so that former top-level [Log.info ~ctx:"<name>"] call sites

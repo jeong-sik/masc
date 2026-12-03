@@ -382,6 +382,9 @@ module TaskState : LOGGER
 module KeeperExec : LOGGER
 module Harness : LOGGER
 module Candle : LOGGER
+module LaneAddon : LOGGER
+(** Lane Add-on workers and their lifecycle. A worker's own stderr lines
+    carry [installation_id] and [instance_id] in their details. *)
 
 (** {2 Logging-consistency migration modules}
 

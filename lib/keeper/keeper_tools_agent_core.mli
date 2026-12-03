@@ -168,9 +168,6 @@ type tool_bundle =
             ([microvm_remote_requires_turn_sandbox_factory]). *)
   }
 
-(** Per-keeper tool usage view from [Keeper_registry]. *)
-val tool_usage_for_keeper : string -> (string * Keeper_types.tool_call_entry) list
-
 (** Record an internal keeper tool call in the telemetry registry. *)
 val record_keeper_internal_tool_call
   :  tool_name:string

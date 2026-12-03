@@ -143,14 +143,6 @@ type tool_bundle =
   ; turn_sandbox_factory : Keeper_sandbox_factory.t option
   }
 
-(** Tool usage now lives in Keeper_registry (per-entry tool_usage Hashtbl).
-    These public functions expose the registry view without re-exporting
-    the entry record type. *)
-
-let tool_usage_for_keeper keeper_name : (string * Keeper_types.tool_call_entry) list =
-  Keeper_registry_lookup.tool_usage_of_by_name keeper_name
-;;
-
 let record_keeper_internal_tool_call ~tool_name ~disposition ~duration_ms =
   Tool_registry.record_call
     ~source:Agent_internal

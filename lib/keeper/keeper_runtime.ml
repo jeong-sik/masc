@@ -130,10 +130,6 @@ let autoboot_exclusion_reason_to_string = function
 let autoboot_exclusion_reason_to_yojson reason =
   `String (autoboot_exclusion_reason_to_string reason)
 
-let autoboot_exclusion_reason_opt_to_yojson = function
-  | Some reason -> autoboot_exclusion_reason_to_yojson reason
-  | None -> `Null
-
 type autoboot_exclusion = {
   keeper_name : string;
   reason : autoboot_exclusion_reason;

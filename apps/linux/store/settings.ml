@@ -34,7 +34,7 @@ type t = {
 type problem =
   | No_server
   | Bad_server of string
-  | No_token
+  | No_token of Uri.t
   | Unreadable of string
 
 let read_file folder name =
@@ -61,7 +61,7 @@ let load ~getenv folder =
   in
   match token with
   | Some token -> Ok { server; token }
-  | None -> Error No_token
+  | None -> Error (No_token server)
 
 let save folder t =
   let* () = File_write.replace ~perm:file_perm folder server_file (Uri.to_string t.server ^ "\n") in

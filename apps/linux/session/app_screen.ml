@@ -96,13 +96,15 @@ let answer t (answer : Worker.answer) =
   match answer with
   | Settings_loaded (Ok settings) -> connected t settings
   | Settings_loaded (Error problem) ->
-    let problem =
+    (* The form shows the saved address when there is one. *)
+    let problem, server_text =
       match problem with
-      | No_server | No_token -> None
-      | Bad_server text -> Some (Printf.sprintf "저장된 서버 주소 %S 를 읽지 못했어요." text)
-      | Unreadable message -> Some (Printf.sprintf "설정 파일을 읽지 못했어요: %s" message)
+      | No_server -> (None, default_server)
+      | No_token server -> (None, Uri.to_string server)
+      | Bad_server text -> (Some (Printf.sprintf "저장된 서버 주소 %S 를 읽지 못했어요." text), default_server)
+      | Unreadable message -> (Some (Printf.sprintf "설정 파일을 읽지 못했어요: %s" message), default_server)
     in
-    ({ t with connection = Disconnected { problem; server_text = default_server } }, [])
+    ({ t with connection = Disconnected { problem; server_text } }, [])
   | Connected (Ok settings) -> connected t settings
   | Connected (Error message) -> (disconnected ~problem:(Printf.sprintf "설정을 저장하지 못했어요: %s" message) t, [])
   | Saved_records (Ok loaded) ->

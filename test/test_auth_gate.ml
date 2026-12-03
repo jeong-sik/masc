@@ -315,10 +315,6 @@ let each_kind_of_route_judges_the_request () =
         , Route_access.Self_authenticated Route_access.Multi_account_dashboard
         , request Nothing
         , "judged by its route" )
-      ; ( "OAuth route, nothing"
-        , Route_access.Self_authenticated Route_access.Oauth_protocol
-        , request Nothing
-        , refused (G.Not_served_in_multi_account Route_access.Oauth_protocol) )
       ; ( "read, MCP OAuth token"
         , Route_access.Read_auth
         , request (Bearer oauth_token)

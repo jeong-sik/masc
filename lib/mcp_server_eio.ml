@@ -22,10 +22,6 @@ type tool_profile = Mcp_server_eio_types.tool_profile =
   | Operator_remote
   | Seat
 
-type sender = Mcp_server_eio_types.sender =
-  | Admitted of Auth.request_principal
-  | Unadmitted
-
 type eio_net = [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
 
 (** {1 Eio Context Wrappers} *)
@@ -120,7 +116,6 @@ let handle_request
       ?otel_transport_context
       ~sender
       ?auth_token
-      ?(internal_keeper_runtime = false)
       state
       request_str
   =
@@ -159,7 +154,6 @@ let handle_request
     ?otel_transport_context
     ~sender
     ?auth_token
-    ~internal_keeper_runtime
     state
     request_str
 ;;
@@ -167,9 +161,8 @@ let handle_request
 let run_stdio ~zone ?auth_token ~sw ~env state =
   let handle_request ~clock ~sw ~mcp_session_id state request_str =
     (* The stdio door authenticates each request against the multi-account
-       authorization zone (scoped PAT or Service credential). Neither [Auth_off]
-       nor [Anonymous] exists on stdio, and PAT/Service tokens never carry
-       [Admin]. *)
+       authorization zone (scoped PAT or Service credential). PAT and Service
+       tokens never carry [Admin]. *)
     let authorization =
       match auth_token with
       | None ->
@@ -240,7 +233,7 @@ let run_stdio ~zone ?auth_token ~sw ~env state =
     in
     match authorization with
     | Ok principal ->
-      handle_request ~clock ~sw ?mcp_session_id ~sender:(Admitted principal) ?auth_token
+      handle_request ~clock ~sw ?mcp_session_id ~sender:principal ?auth_token
         state request_str
     | Error (code, message) ->
       (match rejection ~code ~message with

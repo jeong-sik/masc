@@ -7,12 +7,12 @@
    [emit_transition] over it.
 
    Dependency direction: Keeper -> Turn, never the reverse. This module has zero
-   Keeper_* references. The implementation uses the standard library and ppx_tla.
+   Keeper_* references. The implementation uses only the standard library and
+   the Rocq-extracted [Turn_fsm_laws] module.
 
-   Formal contract: specs/keeper-turn-fsm/KeeperTurnFSM.tla. The [@tla.*] /
-   [@@deriving tla] / [@@fsm_guard] annotations bind each state and the
-   transition matrix to that spec, so this library can be tlc-checked
-   independently of the driver. *)
+   Formal contract: proofs/turn_fsm/TurnFsmLaws.v, extracted to Turn_fsm_laws.
+   State classification and the transition matrix delegate directly to the
+   proved Rocq definitions without ppx_tla preprocessing. *)
 
 type cancel_reason =
   | Cancelled_supervisor_stop
@@ -37,50 +37,32 @@ type failure_reason =
     }
 
 type _ turn_state =
-  | Idle : [`Idle] turn_state [@tla.idle]
-  | Phase_gating : [`Phase_gating] turn_state [@tla.active]
-  | Runtime_routing : [`Runtime_routing] turn_state [@tla.active]
-  | Awaiting_provider : [`Awaiting_provider] turn_state [@tla.active]
-  | Streaming : [`Streaming] turn_state [@tla.active]
-  | Awaiting_tool_result : [`Awaiting_tool_result] turn_state [@tla.symbol "awaiting_tool"] [@tla.active]
-  | Completing : [`Completing] turn_state [@tla.active]
-  | Done : [`Done] turn_state [@tla.terminal]
-  | Failed : failure_reason -> [`Failed] turn_state [@tla.terminal]
-  | Cancelled : cancel_reason -> [`Cancelled] turn_state [@tla.terminal]
+  | Idle : [`Idle] turn_state
+  | Phase_gating : [`Phase_gating] turn_state
+  | Runtime_routing : [`Runtime_routing] turn_state
+  | Awaiting_provider : [`Awaiting_provider] turn_state
+  | Streaming : [`Streaming] turn_state
+  | Awaiting_tool_result : [`Awaiting_tool_result] turn_state
+  | Completing : [`Completing] turn_state
+  | Done : [`Done] turn_state
+  | Failed : failure_reason -> [`Failed] turn_state
+  | Cancelled : cancel_reason -> [`Cancelled] turn_state
 
-module Tla_symbol = struct
-  type t =
-    | Idle [@tla.idle]
-    | Phase_gating [@tla.active]
-    | Runtime_routing [@tla.active]
-    | Awaiting_provider [@tla.active]
-    | Streaming [@tla.active]
-    | Awaiting_tool_result [@tla.symbol "awaiting_tool"] [@tla.active]
-    | Completing [@tla.active]
-    | Done [@tla.terminal]
-    | Failed of failure_reason [@tla.terminal]
-    | Cancelled of cancel_reason [@tla.terminal]
-  [@@deriving tla]
-end
+let to_tla_symbol : type a. a turn_state -> string = function
+  | Idle -> "idle"
+  | Phase_gating -> "phase_gating"
+  | Runtime_routing -> "runtime_routing"
+  | Awaiting_provider -> "awaiting_provider"
+  | Streaming -> "streaming"
+  | Awaiting_tool_result -> "awaiting_tool"
+  | Completing -> "completing"
+  | Done -> "done"
+  | Failed _ -> "failed"
+  | Cancelled _ -> "cancelled"
 
-let tla_symbol_variant : type a. a turn_state -> Tla_symbol.t = function
-  | Idle -> Tla_symbol.Idle
-  | Phase_gating -> Tla_symbol.Phase_gating
-  | Runtime_routing -> Tla_symbol.Runtime_routing
-  | Awaiting_provider -> Tla_symbol.Awaiting_provider
-  | Streaming -> Tla_symbol.Streaming
-  | Awaiting_tool_result -> Tla_symbol.Awaiting_tool_result
-  | Completing -> Tla_symbol.Completing
-  | Done -> Tla_symbol.Done
-  | Failed reason -> Tla_symbol.Failed reason
-  | Cancelled reason -> Tla_symbol.Cancelled reason
+type any_state = Any : _ turn_state -> any_state
 
-let to_tla_symbol state = Tla_symbol.to_tla_symbol (tla_symbol_variant state)
-
-let all_symbols = Tla_symbol.all_symbols
-let active_symbols = Tla_symbol.active_symbols
-let terminal_symbols = Tla_symbol.terminal_symbols
-let idle_symbols = Tla_symbol.idle_symbols
+let any_state_tla_symbol (Any s) = to_tla_symbol s
 
 module Laws = Turn_fsm_laws
 
@@ -113,27 +95,56 @@ let is_active state = Laws.is_active (state_to_laws state)
 let is_terminal state = Laws.is_terminal (state_to_laws state)
 let is_idle state = Laws.is_idle (state_to_laws state)
 
-(* Verify once at module load that [ppx_tla] [@tla.idle]/[@tla.active]/
-   [@tla.terminal] constructor classifications match [Turn_fsm_laws] across
-   every [turn_state] constructor shape. *)
+let canonical_state_shapes : any_state list =
+  [ Any Idle
+  ; Any Phase_gating
+  ; Any Runtime_routing
+  ; Any Awaiting_provider
+  ; Any Streaming
+  ; Any Awaiting_tool_result
+  ; Any Completing
+  ; Any Done
+  ; Any (Failed (Failure_runtime_error ""))
+  ; Any (Cancelled Cancelled_supervisor_stop)
+  ]
+
+let all_symbols = List.map any_state_tla_symbol canonical_state_shapes
+
+let active_symbols =
+  List.filter_map
+    (fun (Any s) -> if is_active s then Some (to_tla_symbol s) else None)
+    canonical_state_shapes
+
+let terminal_symbols =
+  List.filter_map
+    (fun (Any s) -> if is_terminal s then Some (to_tla_symbol s) else None)
+    canonical_state_shapes
+
+let idle_symbols =
+  List.filter_map
+    (fun (Any s) -> if is_idle s then Some (to_tla_symbol s) else None)
+    canonical_state_shapes
+
+(* Verify once at module load that [canonical_state_shapes] produces 10 distinct
+   symbols cleanly partitioned by [Turn_fsm_laws] into idle / active / terminal
+   with zero overlap and zero unclassified shapes. *)
 let () =
-  let check_class : type a. a turn_state -> unit =
-   fun state ->
-    let tla = tla_symbol_variant state in
-    assert (Bool.equal (is_idle state) (Tla_symbol.is_idle tla));
-    assert (Bool.equal (is_active state) (Tla_symbol.is_active tla));
-    assert (Bool.equal (is_terminal state) (Tla_symbol.is_terminal tla))
-  in
-  check_class Idle;
-  check_class Phase_gating;
-  check_class Runtime_routing;
-  check_class Awaiting_provider;
-  check_class Streaming;
-  check_class Awaiting_tool_result;
-  check_class Completing;
-  check_class Done;
-  check_class (Failed (Failure_runtime_error ""));
-  check_class (Cancelled Cancelled_supervisor_stop)
+  assert (List.length all_symbols = 10);
+  assert (List.length (List.sort_uniq String.compare all_symbols) = 10);
+  assert (
+    List.length idle_symbols
+    + List.length active_symbols
+    + List.length terminal_symbols
+    = List.length all_symbols);
+  List.iter
+    (fun (Any s) ->
+      let count =
+        (if is_idle s then 1 else 0)
+        + (if is_active s then 1 else 0)
+        + (if is_terminal s then 1 else 0)
+      in
+      assert (count = 1))
+    canonical_state_shapes
 
 let cancel_reason_label = function
   | Cancelled_supervisor_stop -> "supervisor_stop"
@@ -255,10 +266,6 @@ type transition_context = {
   stop_signaled_before : bool;
   stop_signaled_after : bool;
 }
-
-type any_state = Any : _ turn_state -> any_state
-
-let any_state_tla_symbol (Any s) = to_tla_symbol s
 
 type transition_violation = {
   from_state : any_state;

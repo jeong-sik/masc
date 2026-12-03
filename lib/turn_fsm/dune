@@ -1,11 +1,9 @@
 (include_subdirs no)
 
-;; The pure state machine uses the standard library. ppx_tla generates its
-;; state metadata at preprocessing time. Keeper emission is in the masc library.
+;; The pure state machine uses only the standard library and the Rocq-extracted
+;; [Turn_fsm_laws] module. Keeper emission is in the masc library.
 
 (library
  (name masc_turn)
  (public_name masc.masc_turn)
- (wrapped false)
- (preprocess
-  (pps ppx_tla)))
+ (wrapped false))

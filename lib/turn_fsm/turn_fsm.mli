@@ -4,9 +4,9 @@
     emission (that glue lives in [Keeper_turn_fsm], which [include]s this module).
     Dependency direction is Keeper -> Turn, never the reverse.
 
-    Formal contract: [specs/keeper-turn-fsm/KeeperTurnFSM.tla]. The [@tla.*] /
-    [@@deriving tla] annotations bind states + the transition matrix to that
-    spec. *)
+    Formal contract: [proofs/turn_fsm/TurnFsmLaws.v], extracted to
+    [Turn_fsm_laws]. State classification and the transition matrix delegate
+    directly to the proved Rocq definitions without PPX preprocessing. *)
 
 type cancel_reason =
   | Cancelled_supervisor_stop
@@ -38,16 +38,16 @@ type failure_reason =
 
 (** Turn FSM states.  See [docs/spec/04-turn-lifecycle.md]. *)
 type _ turn_state =
-  | Idle : [`Idle] turn_state [@tla.idle]
-  | Phase_gating : [`Phase_gating] turn_state [@tla.active]
-  | Runtime_routing : [`Runtime_routing] turn_state [@tla.active]
-  | Awaiting_provider : [`Awaiting_provider] turn_state [@tla.active]
-  | Streaming : [`Streaming] turn_state [@tla.active]
-  | Awaiting_tool_result : [`Awaiting_tool_result] turn_state [@tla.symbol "awaiting_tool"] [@tla.active]
-  | Completing : [`Completing] turn_state [@tla.active]
-  | Done : [`Done] turn_state [@tla.terminal]
-  | Failed : failure_reason -> [`Failed] turn_state [@tla.terminal]
-  | Cancelled : cancel_reason -> [`Cancelled] turn_state [@tla.terminal]
+  | Idle : [`Idle] turn_state
+  | Phase_gating : [`Phase_gating] turn_state
+  | Runtime_routing : [`Runtime_routing] turn_state
+  | Awaiting_provider : [`Awaiting_provider] turn_state
+  | Streaming : [`Streaming] turn_state
+  | Awaiting_tool_result : [`Awaiting_tool_result] turn_state
+  | Completing : [`Completing] turn_state
+  | Done : [`Done] turn_state
+  | Failed : failure_reason -> [`Failed] turn_state
+  | Cancelled : cancel_reason -> [`Cancelled] turn_state
 
 val cancel_reason_label : cancel_reason -> string
 val failure_reason_label : failure_reason -> string
@@ -74,11 +74,12 @@ type transition_action =
   | SupervisorRequestsStop
   | HonorStopSignal
   | TerminalStutter
-(** Runtime image of [KeeperTurnFSM.tla] [Next] actions. *)
+(** Runtime image of the proved [Turn_fsm_laws.transition_action] set. *)
 
-(** Every [transition_action] constructor. Exposed so the TLA+ parity guard can
-    walk the set; [transition_action_label] is exhaustive, so a new constructor
-    fails to compile there before it can be missed here. *)
+(** Every [transition_action] constructor, sourced from the proved
+    [Turn_fsm_laws.all_transition_actions] enumeration;
+    [transition_action_label] is exhaustive, so a new constructor fails to
+    compile there before it can be missed here. *)
 val all_transition_actions : transition_action list
 
 val transition_action_label : transition_action -> string
@@ -87,8 +88,8 @@ type transition_context = {
   stop_signaled_before : bool;
   stop_signaled_after : bool;
 }
-(** Orthogonal stop-signal state for a transition.  Mirrors the TLA+ variable
-    [stop_signaled] in [specs/keeper-turn-fsm/KeeperTurnFSM.tla]. *)
+(** Orthogonal stop-signal state for a transition.  Mirrors the
+    [stop_signaled] state carried by [proofs/turn_fsm/TurnFsmLaws.v]. *)
 
 type any_state = Any : _ turn_state -> any_state
 val any_state_tla_symbol : any_state -> string
@@ -97,11 +98,11 @@ type transition_violation = {
   from_state : any_state;
   to_state : any_state;
 }
-(** An edge [classify_transition] finds no [Next] action for. *)
+(** An edge [classify_transition] finds no allowed action for. *)
 
 val transition_violation_reason : string
 (** The reason logs give for every [transition_violation]: the edge is not
-    in [KeeperTurnFSM.tla] [Next]. *)
+    in the proved turn-FSM transition relation. *)
 
 val classify_transition :
   ?ctx:transition_context ->
@@ -109,7 +110,7 @@ val classify_transition :
   to_state:_ turn_state ->
   unit ->
   transition_action option
-(** Return the TLA+ action represented by an OCaml state edge, if the
+(** Return the transition action represented by an OCaml state edge, if the
     edge is allowed by the keeper-turn FSM contract. *)
 
 val assert_transition_allowed :

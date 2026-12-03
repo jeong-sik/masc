@@ -291,6 +291,13 @@ let await clock predicate =
   let rec loop () =
     if predicate () then () else (Eio.Time.sleep clock 0.001; loop ())
   in loop ()
+(* The LaneAddon detach lines the system log keeps for one instance. *)
+let detach_lines id =
+  Log.Ring.recent ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+  |> List.filter (fun (entry : Log.Ring.entry) ->
+    String.equal entry.module_name "LaneAddon"
+    && member "event" entry.details = `String "detach"
+    && member "instance_id" entry.details = `String id)
 let await_ready clock config id =
   await clock (fun () -> number "observation_seq" (instance config id) > 0)
 let await_detached clock config id =
@@ -573,11 +580,17 @@ let test_deleted_declaration_retains_history () =
     ignore (reconcile config directory);
     await_detached clock config id;
     check (list string) "deleting a declaration stops its worker" [id] (stops state);
+    check (list string) "the confirmed release leaves one line naming its installation"
+      ["observer"]
+      (List.map (fun (entry : Log.Ring.entry) -> text "installation_id" entry.details)
+         (detach_lines id));
     let retained = dispatch config Runtime.Slice ["run_id", `String "declared-world"] in
     check bool "deleting configuration preserves retained observations" true
       (values "rows" retained |> List.exists (fun value -> text "id" value = row));
     ignore (reconcile config directory);
-    check int "absence does not create a replacement" 1 (List.length (starts state)))
+    check int "absence does not create a replacement" 1 (List.length (starts state));
+    check int "a later pass does not repeat the detach line" 1
+      (List.length (detach_lines id)))
 
 let test_duplicate_toml_keys_preserve_applied_workers () =
   with_fixture (fun env _ config directory packages state ->
@@ -678,6 +691,11 @@ mode = "persistent"
     await_detached clock config old_id;
     check bool "the persisted exact container was recovered" true
       (List.mem (Recovery_completed (old_id, Some container_id)) !(state.events));
+    (* One line from the live Detach above, one from this recovery. *)
+    check (list string) "a recovered release is logged under its installation too"
+      ["observer"; "observer"]
+      (List.map (fun (entry : Log.Ring.entry) -> text "installation_id" entry.details)
+         (detach_lines old_id));
     ignore (reconcile config directory);
     let replacement = declared_instance config "observer" |> text "instance_id" in
     check bool "restart uses a fresh instance after cleanup" true (replacement <> old_id);

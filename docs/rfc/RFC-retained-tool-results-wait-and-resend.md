@@ -47,9 +47,9 @@ related: ["tool-results-age-out-of-context", "uncollected-provider-turn-is-not-r
 
 ### 3.1 receipt 하나의 일생
 
-1. ACP host 가 도구를 실행하고 결과를 vendor 에 돌려준다. 같은 결과를 receipt 파일로 남긴다(`retain_host_result_with_delivery`, `keeper_client_tool_outbox.mli:71-77`). 실행 중인 턴의 receipt 는 producer lease 가 잡혀 있어서 다른 읽기가 건너뛴다(`mli:59-68`).
-2. 턴이 `Completed` 로 끝나야 그 턴이 읽은 receipt 를 정리한다(`settle_after_turn`, `mli:370-374`). checkpoint, 넘김(yield), 입력 대기, 취소, 실패는 남긴다.
-3. 남은 receipt 는 다음 실행이 전부 읽는다(`load ~viewer:Unowned_only`). 그리고 한 개의 System 메시지로 모델에 싣는다(`developer_context`, `keeper_client_tool_outbox.ml:518-531`).
+1. ACP host 가 도구를 실행하고 결과를 vendor 에 돌려준다. 같은 결과를 receipt 파일로 남긴다(`retain_host_result_with_delivery`). 실행 중인 턴의 receipt 는 그 producer 가 서버 메모리에 아직 살아 있어서 다른 읽기가 건너뛴다(`start_host_producer`).
+2. 턴이 `Completed` 로 끝나야 그 턴이 읽은 receipt 를 정리한다(`settle_after_turn`). checkpoint, 넘김(yield), 입력 대기, 취소, 실패는 남긴다.
+3. 남은 receipt 는 다음 실행이 전부 읽는다(`load ~viewer:Unowned_only`). 그리고 한 개의 System 메시지로 모델에 싣는다(`developer_context`).
 
 ### 3.2 queue 의 행은 outbox 의 사본이다
 

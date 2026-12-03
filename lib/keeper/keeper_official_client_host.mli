@@ -874,8 +874,8 @@ val dynamic_tools :
 (** Project Agent Core tools onto one official-client turn.
 
     [Some result_scope] is the real runtime's enclosing switch. Its producers
-    hold exact kernel liveness leases so their results do not wake or enter a
-    concurrent consumer before the runtime drains. [None] is for prevalidation
+    stay live until that switch drains, so their results do not wake or enter a
+    concurrent consumer before then. [None] is for prevalidation
     or a standalone projection; every real runtime passes its actual switch.
     This scope does not acknowledge results or permit tool replay.
 

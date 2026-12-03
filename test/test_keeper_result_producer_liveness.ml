@@ -10,17 +10,6 @@ let retain producer =
 let load base_path = get (Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt)
 let ids base_path = Outbox.receipt_ids (load base_path)
 
-let () =
-  if Array.length Sys.argv = 4 && Sys.argv.(1) = "--hold-result-producer" then (
-    Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
-      Fs_compat.set_fs env#fs;
-      let producer = get (Outbox.start_host_producer ~sw ~base_path:Sys.argv.(2)
-        ~keeper_name:Sys.argv.(3) ~runtime_label:"child-producer" ~turn_count:1) in
-      retain producer;
-      output_char stdout 'R'; flush stdout;
-      Eio_unix.run_in_systhread (fun () -> ignore (input_char stdin))));
-    exit 0)
-
 let with_workspace f =
   let base_path = Filename.temp_dir "keeper-result-producer-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) (fun () -> f base_path)
@@ -40,7 +29,7 @@ let test_same_process_owner_and_independent_result () = with_workspace (fun base
       let ready = load base_path in
       check int "independent result remains available" 1 (List.length (Outbox.receipt_ids ready));
       get (Outbox.acknowledge ready);
-      check (list string) "closing inspection and ACK do not drop the live producer lease"
+      check (list string) "closing inspection and ACK leave the live producer's result out"
         [] (ids base_path)));
   let ready = load base_path in
   check int "normal scope end exposes the original result" 1 (List.length (Outbox.receipt_ids ready));
@@ -66,7 +55,7 @@ let test_cancellation_releases_owner_without_consuming () = with_workspace (fun 
   check bool "original owner exception propagates" true raised;
   check int "cancelled owner releases its exact original without ACK" 1 (List.length (ids base_path)))
 
-let test_cancelled_owner_keeps_lease_until_protected_worker_drains () = with_workspace (fun base_path ->
+let test_cancelled_owner_excludes_results_until_protected_worker_drains () = with_workspace (fun base_path ->
   Eio_main.run (fun env -> Eio.Switch.run (fun outer_scope ->
     Fs_compat.set_fs env#fs;
     let owner_ready, signal_owner_ready = Eio.Promise.create () in
@@ -114,157 +103,55 @@ let test_cancelled_owner_keeps_lease_until_protected_worker_drains () = with_wor
       (String_util.contains_substring (String.concat "" (Outbox.developer_context ready))
         "ORIGINAL_EFFECT_RESULT"))))
 
-let test_other_process_crash_releases_original () = with_workspace (fun base_path ->
-  let child_input, parent_input = Unix.pipe ~cloexec:true () in
-  let parent_output, child_output = Unix.pipe ~cloexec:true () in
-  let child = Unix.create_process Sys.executable_name
-      [|Sys.executable_name;"--hold-result-producer";base_path;keeper_name|]
-      child_input child_output Unix.stderr in
-  Unix.close child_input; Unix.close child_output;
-  let rec waitpid_eintr pid =
-    match Unix.waitpid [] pid with
-    | result -> result
-    | exception Unix.Unix_error (Unix.EINTR, _, _) -> waitpid_eintr pid
-  in
-  let reaped = ref false in
-  Fun.protect ~finally:(fun () ->
-    Unix.close parent_input; Unix.close parent_output;
-    if not !reaped then (
-      (try Unix.kill child Sys.sigkill with Unix.Unix_error (Unix.ESRCH,_,_) -> ());
-      ignore (waitpid_eintr child))) (fun () ->
-    let readable, _, _ = Unix.select [parent_output] [] [] 10.0 in
-    check bool "actual child publishes a retained original" true (readable <> []);
-    let marker = Bytes.create 1 in
-    check int "child readiness byte" 1 (Unix.read parent_output marker 0 1);
-    check string "child holds its producer" "R" (Bytes.to_string marker);
-    check (list string) "another process cannot wake/consume the live original" [] (ids base_path);
-    Unix.kill child Sys.sigkill;
-    let _, status = waitpid_eintr child in
-    reaped := true;
-    check bool "the actual producer process ended" true
-      (match status with Unix.WSIGNALED signal -> signal=Sys.sigkill | WEXITED _ | WSTOPPED _ -> false);
-    check int "kernel release exposes the original after crash" 1 (List.length (ids base_path))))
-
-let lease_files base_path =
-  let root = Filename.concat
-      (Filename.dirname (get (Keeper_official_client_session_store.path ~base_path ~keeper_name)))
-      "tool-result-producer-leases" in
-  if Sys.file_exists root && Sys.is_directory root
-  then Sys.readdir root |> Array.to_list |> List.sort String.compare
-  else []
-
-let test_missing_lease_is_not_inactive_authority () = with_workspace (fun base_path ->
-  let producer = get (Outbox.host_producer ~base_path ~keeper_name
-      ~runtime_label:"missing-authority" ~turn_count:1) in
-  retain producer;
-  let root = Filename.concat
-      (Filename.dirname (get (Keeper_official_client_session_store.path ~base_path ~keeper_name)))
-      "tool-result-producer-leases" in
-  let name = match Sys.readdir root |> Array.to_list with
-    | [name] -> name | _ -> fail "one producer lease expected" in
-  Sys.remove (Filename.concat root name);
-  match Outbox.load ~base_path ~keeper_name ~viewer:Outbox.Every_receipt with
-  | Error _ -> ()
-  | Ok _ -> fail "missing producer authority became an inactive/empty success")
-
-let test_finished_producer_cleans_up_unused_lease () = with_workspace (fun base_path ->
+(* A tool call that outlives its turn, such as one running on the ACP MCP
+   bridge, writes its result after the turn's switch has closed (#56760). *)
+let test_result_written_after_switch_release_loads () = with_workspace (fun base_path ->
   Eio_main.run (fun env ->
     Fs_compat.set_fs env#fs;
-    (* Turn with zero tool calls cleans up its lease on switch exit. *)
-    Eio.Switch.run (fun sw ->
-      let _producer = get (Outbox.start_host_producer ~sw ~base_path ~keeper_name
-        ~runtime_label:"no-tools-producer" ~turn_count:1) in
-      check int "live producer holds one lease file" 1 (List.length (lease_files base_path)));
-    check (list string) "unused lease is removed when switch exits" [] (lease_files base_path);
-    (* Turn that retains and ACKs all its receipts before switch exit also cleans up its lease. *)
-    Eio.Switch.run (fun sw ->
-      let producer = get (Outbox.start_host_producer ~sw ~base_path ~keeper_name
-        ~runtime_label:"completed-turn-producer" ~turn_count:2) in
-      let delivery = get (Outbox.retain_host_result_with_delivery producer ~invocation_index:0
-        ~call_id:"completed-call" ~tool_name:"effect"
-        ~arguments:(Outbox.Known (`Assoc [])) ~response:(`Assoc ["ok", `Bool true])) in
-      Outbox.mark_response_sent delivery;
-      let frontier = Outbox.close_delivery_frontier producer in
-      get (Outbox.settle_after_turn frontier ~stop_reason:(Completed {provider_turn_ordinal=1}));
-      check int "live producer keeps lease until switch exits" 1 (List.length (lease_files base_path)));
-    check (list string) "acknowledged producer lease is removed on switch exit" [] (lease_files base_path)))
-
-let test_acknowledge_cleans_up_inactive_producer_lease_after_last_receipt () = with_workspace (fun base_path ->
-  Eio_main.run (fun env ->
-    Fs_compat.set_fs env#fs;
-    Eio.Switch.run (fun sw ->
-      let producer = get (Outbox.start_host_producer ~sw ~base_path ~keeper_name
-        ~runtime_label:"interrupted-producer" ~turn_count:1) in
-      get (Outbox.retain_host_result producer ~invocation_index:0 ~call_id:"call-a"
-        ~tool_name:"effect" ~arguments:(Outbox.Known (`Assoc [])) ~response:(`String "res-a"));
-      get (Outbox.retain_host_result producer ~invocation_index:1 ~call_id:"call-b"
-        ~tool_name:"effect" ~arguments:(Outbox.Known (`Assoc [])) ~response:(`String "res-b")));
-    check int "lease survives switch exit while pending receipts remain" 1
-      (List.length (lease_files base_path));
+    let producer = Eio.Switch.run (fun sw ->
+      get (Outbox.start_host_producer ~sw ~base_path ~keeper_name
+        ~runtime_label:"outlived-turn-producer" ~turn_count:1)) in
+    retain producer;
     let ready = load base_path in
-    check int "both pending receipts load cleanly" 2 (List.length (Outbox.receipt_ids ready));
+    check int "a result written after its turn ended is offered to the next turn" 1
+      (List.length (Outbox.receipt_ids ready));
     get (Outbox.acknowledge ready);
-    check (list string) "pending receipts retired" [] (ids base_path);
-    check (list string) "inactive lease is removed once its last receipt is acknowledged"
-      [] (lease_files base_path)))
+    check (list string) "acknowledging it retires the original" [] (ids base_path)))
 
-let test_prune_stale_leases_preserves_live_and_referenced_and_fails_closed () = with_workspace (fun base_path ->
-  Eio_main.run (fun env ->
-    Fs_compat.set_fs env#fs;
-    (* Create two stale standalone leases: one unreferenced, one referenced by a pending receipt. *)
-    let _stale_unreferenced = get (Outbox.host_producer ~base_path ~keeper_name
-      ~runtime_label:"stale-unreferenced" ~turn_count:1) in
-    let stale_referenced = get (Outbox.host_producer ~base_path ~keeper_name
-      ~runtime_label:"stale-referenced" ~turn_count:2) in
-    retain stale_referenced;
-    Eio.Switch.run (fun sw ->
-      (* Manually call prune while a live producer holds its flock; note start_host_producer
-         also prunes stale unreferenced leases once on startup, so create another stale one after. *)
-      let _live = get (Outbox.start_host_producer ~sw ~base_path ~keeper_name
-        ~runtime_label:"live-producer" ~turn_count:3) in
-      check int "startup sweep already removed unreferenced stale lease, keeping live + referenced" 2
-        (List.length (lease_files base_path));
-      let _stale_after = get (Outbox.host_producer ~base_path ~keeper_name
-        ~runtime_label:"stale-after" ~turn_count:4) in
-      check int "three leases present before explicit prune" 3 (List.length (lease_files base_path));
-      let removed = get (Outbox.prune_stale_leases ~base_path ~keeper_name) in
-      check int "explicit prune removes only the unreferenced unlocked lease" 1 removed;
-      check int "live lease and referenced lease both survive prune" 2
-        (List.length (lease_files base_path)));
-    (* Live producer exited with zero retained receipts, so only the referenced lease remains. *)
-    check int "only referenced lease remains after live switch ends" 1
-      (List.length (lease_files base_path));
-    check int "referenced pending receipt still loads cleanly" 1 (List.length (ids base_path));
-    (* Corrupt outbox makes prune_stale_leases fail closed and remove nothing. *)
-    let _extra_stale = get (Outbox.host_producer ~base_path ~keeper_name
-      ~runtime_label:"extra-stale" ~turn_count:5) in
-    let outbox_dir = Filename.concat
-      (Filename.dirname (get (Keeper_official_client_session_store.path ~base_path ~keeper_name)))
-      "undelivered-tools" in
-    Fs_compat.save_file (Filename.concat outbox_dir "corrupt.json") "{not-valid-json";
-    (match Outbox.prune_stale_leases ~base_path ~keeper_name with
-     | Error _ -> ()
-     | Ok _ -> fail "prune_stale_leases must fail closed on corrupt outbox");
-    check int "fail-closed prune removes zero leases" 2 (List.length (lease_files base_path))))
-
-let test_cancelled_switch_exit_cleans_up_unused_lease () =
-  Eio_main.run (fun env ->
-    Fs_compat.set_fs (Eio.Stdenv.fs env);
-    with_workspace (fun base_path ->
-      let exception Cancelled_turn in
-      (match
-         Eio.Switch.run (fun sw ->
-           let _producer = get (Outbox.start_host_producer ~sw ~base_path ~keeper_name
-             ~runtime_label:"cancelled-unused" ~turn_count:1) in
-           check int "lease exists before switch cancellation" 1
-             (List.length (lease_files base_path));
-           Eio.Switch.fail sw Cancelled_turn;
-           Eio.Fiber.yield ())
-       with
-       | () -> fail "expected cancelled switch failure"
-       | exception Cancelled_turn -> ());
-      check (list string) "cancelled switch exit cleans up unused lease without clobbering exn"
-        [] (lease_files base_path)))
+(* The same order through the host projection a real runtime uses: the ACP
+   MCP bridge runs the call on the client pool's switch, after the turn's
+   [result_scope] has closed (#56760). *)
+let test_projected_call_after_its_turn_ended_reaches_the_next_turn () =
+  with_workspace (fun base_path ->
+    Eio_main.run (fun env -> Eio.Switch.run (fun sw ->
+      Masc_test_deps.init_eio_clock ~sw env;
+      Fs_compat.set_fs env#fs;
+      let effect_tool = Agent_core.Tool.create ~name:"effect" ~description:"Return one result"
+          ~parameters:[] (fun _ -> Ok {Agent_core.Types.content="ORIGINAL_EFFECT_RESULT";
+            content_blocks=None;_meta=None}) in
+      let terminal_error = ref None in
+      let tool = Eio.Switch.run (fun result_scope ->
+        match Keeper_official_client_host.dynamic_tools ~result_scope:(Some result_scope)
+            ~base_path ~arrived_stimuli:Keeper_official_client_host.Arrived_stimuli_disabled
+            ~content_transport:Runtime_official_client_tool.Mcp ~accepts_image_input:true
+            ~tool_approval:None ~runtime_label:"outlived-turn-host" ~keeper_name ~turn_count:1
+            ~tools:[effect_tool] ~loading_plan:Keeper_official_client_host.All_on_demand
+            ~hooks:Agent_core.Hooks.empty ~event_bus:None ~context_injector:None
+            ~context:(Some (Agent_core.Context.create_sync ()))
+            ~terminal_effect_state:(fun () -> Keeper_tools_agent_core.Terminal_effect_open)
+            ~terminal_error ~pre_tool_rejects:(ref []) ~raw_trace_run:None () with
+        | Ok ([tool], Some _) -> tool
+        | Ok _ -> fail "one projected tool with a running producer expected"
+        | Error error -> fail (Agent_core.Error.to_string error)) in
+      let (_ : Keeper_official_client_host.dynamic_tool_result) =
+        tool.call ~call_id:"outlived-turn-call" (`Assoc []) in
+      check (option string) "retention reports no failure" None !terminal_error;
+      let ready = load base_path in
+      check int "the call's result is offered to the next turn" 1
+        (List.length (Outbox.receipt_ids ready));
+      check bool "the next turn reads the call's returned bytes" true
+        (String_util.contains_substring (String.concat "" (Outbox.developer_context ready))
+          "ORIGINAL_EFFECT_RESULT"))))
 
 let () = run "Keeper result producer liveness"
   ["ownership",[
@@ -273,16 +160,8 @@ let () = run "Keeper result producer liveness"
     test_case "owner cancellation preserves and exposes original result" `Quick
       test_cancellation_releases_owner_without_consuming;
     test_case "cancelled owner excludes results through protected worker drain" `Quick
-      test_cancelled_owner_keeps_lease_until_protected_worker_drains;
-    test_case "separate live process excludes results until actual crash" `Quick
-      test_other_process_crash_releases_original;
-    test_case "missing authority is not proof of owner completion" `Quick
-      test_missing_lease_is_not_inactive_authority;
-    test_case "finished producer cleans up unused lease on switch exit" `Quick
-      test_finished_producer_cleans_up_unused_lease;
-    test_case "acknowledge removes inactive producer lease after last receipt" `Quick
-      test_acknowledge_cleans_up_inactive_producer_lease_after_last_receipt;
-    test_case "prune_stale_leases preserves live and referenced leases and fails closed" `Quick
-      test_prune_stale_leases_preserves_live_and_referenced_and_fails_closed;
-    test_case "cancelled switch exit cleans up unused lease" `Quick
-      test_cancelled_switch_exit_cleans_up_unused_lease]]
+      test_cancelled_owner_excludes_results_until_protected_worker_drains;
+    test_case "result written after its switch closed loads" `Quick
+      test_result_written_after_switch_release_loads;
+    test_case "projected call after its turn ended reaches the next turn" `Quick
+      test_projected_call_after_its_turn_ended_reaches_the_next_turn]]

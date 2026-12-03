@@ -62,6 +62,20 @@ _mcp_auth_header_file() {
   printf '%s\n' "$f"
 }
 
+_mcp_operator_curl() {
+  curl --disable --noproxy '*' --max-redirs 0 "$@"
+}
+
+# Use the same token argument as _mcp_auth_header_file. Only an operator
+# session needs the direct transport to its admitted local origin.
+mcp_curl_command() {
+  if [[ -z "${1:-${MCP_TOKEN:-}}" && -n "${MCP_SESSION_HEADER_FILE:-}" ]]; then
+    printf '%s\n' _mcp_operator_curl
+  else
+    printf '%s\n' curl
+  fi
+}
+
 mcp_print_log_tail() {
   local log_file="${1:-${HARNESS_LOG_FILE:-}}"
   local lines="${2:-${HARNESS_LOG_TAIL_LINES:-120}}"
@@ -236,12 +250,10 @@ mcp_jsonrpc_call() {
   local status=0
   local stderr_text=""
   local cumulative_time="0"
-  local -a curl_command=(curl)
+  local curl_command
+  curl_command="$(mcp_curl_command "$token")"
   local -a extra_args=()
-  if [[ -z "$token" && -n "${MCP_SESSION_HEADER_FILE:-}" ]]; then
-    # The operator session is valid only at its admitted local origin.
-    curl_command+=(--disable --noproxy '*' --max-redirs 0)
-  elif [[ -n "${MCP_CURL_EXTRA_ARGS:-}" ]]; then
+  if [[ "$curl_command" == curl && -n "${MCP_CURL_EXTRA_ARGS:-}" ]]; then
     read -r -a extra_args <<< "${MCP_CURL_EXTRA_ARGS}"
   fi
 
@@ -260,7 +272,7 @@ mcp_jsonrpc_call() {
 
     headers_file="$(mcp_mktemp_file "masc-jsonrpc-headers")"
     local -a cmd=(
-      "${curl_command[@]}" -sS --max-time "$timeout_sec"
+      "$curl_command" -sS --max-time "$timeout_sec"
       -X POST "$endpoint"
       -o "$resp_file"
       -D "$headers_file" -w '%{time_total}'

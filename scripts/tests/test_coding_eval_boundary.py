@@ -200,6 +200,55 @@ mcp_jsonrpc_call 2 ping '{}' '' fixture-token >/dev/null
             self.assertNotIn("--ipv4", operator)
             self.assertIn("--ipv4", bearer)
 
+    def test_mcp_handshake_uses_transport_for_the_selected_credential(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.driver(root, '''export TMPDIR="$2"
+unset MCP_TOKEN
+MCP_URL=http://127.0.0.1:32100/mcp
+MCP_SESSION_HEADER_FILE="$2/session.headers"
+printf '%s\\n' 'Origin: http://127.0.0.1:32100' 'Cookie: fixture' > "$MCP_SESSION_HEADER_FILE"
+curl() {
+  local direct=false response_headers="" credential="" request=""
+  if [[ "$1" == --disable ]]; then
+    [[ "$2" == --noproxy && "$3" == '*' && "$4" == --max-redirs && "$5" == 0 ]] || return 1
+    direct=true
+    shift 5
+  fi
+  while [[ "$#" -gt 0 ]]; do
+    case "$1" in
+      -D) response_headers="$2"; shift ;;
+      -H)
+        if [[ "$2" == @* ]]; then credential="$(<"${2#@}")"; fi
+        shift ;;
+      -d) request="$2"; shift ;;
+    esac
+    shift
+  done
+  jq -cn --argjson direct "$direct" --arg credential "$credential" --argjson request "$request" \\
+    '{direct:$direct, credential:$credential, method:$request.method}' >> "$TMPDIR/handshake.jsonl"
+  if [[ -n "$response_headers" ]]; then
+    printf 'HTTP/1.1 200 OK\\r\\nMcp-Session-Id: fixture-mcp\\r\\n\\r\\n' > "$response_headers"
+  fi
+}
+initialize_mcp_session
+MCP_TOKEN=fixture-token initialize_mcp_session
+MCP_SESSION_HEADER_FILE=""
+initialize_mcp_session
+[[ "$MCP_SESSION_ID" == fixture-mcp ]]
+''')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [json.loads(row) for row in (root / "handshake.jsonl").read_text().splitlines()]
+            self.assertEqual(calls, [
+                {"direct": direct, "credential": credential, "method": method}
+                for direct, credential in (
+                    (True, "Origin: http://127.0.0.1:32100\nCookie: fixture"),
+                    (False, "Authorization: Bearer fixture-token"),
+                    (False, ""),
+                )
+                for method in ("initialize", "notifications/initialized")
+            ])
+
     def test_on_demand_memory_is_visible_only_in_the_admitted_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -9,6 +9,7 @@ source "${SCRIPT_DIR}/../lib/mcp_jsonrpc.sh"
 
 tmpdir="$(mktemp -d)"
 AUTH_HEADER_FILE="$(_mcp_auth_header_file)"
+AUTH_CURL_COMMAND="$(mcp_curl_command)"
 cleanup() {
   rm -rf "$tmpdir"
   rm -f "$AUTH_HEADER_FILE"
@@ -16,13 +17,15 @@ cleanup() {
 trap cleanup EXIT
 
 curl_with_retry() {
+  local curl_command="$1"
+  shift
   local attempt=1
   local max_attempts="${CURL_RETRY_COUNT:-1}"
   local retry_delay="${CURL_RETRY_DELAY_SEC:-1}"
   local timeout_sec="${CURL_TIMEOUT_SEC:-25}"
 
   while true; do
-    if curl --max-time "$timeout_sec" "$@"; then
+    if "$curl_command" --max-time "$timeout_sec" "$@"; then
       return 0
     fi
     local status=$?
@@ -60,17 +63,19 @@ post_with_accept_auth() {
   local header_file="$3"
   local body_file="$4"
   local auth_header="${5:-__DEFAULT_AUTH__}"
+  local curl_command=curl
   local -a extra_headers=(
     -H 'Content-Type: application/json'
     -H "Accept: $accept_header"
   )
   if [ "$auth_header" = "__DEFAULT_AUTH__" ] && [ -n "$AUTH_HEADER_FILE" ]; then
     extra_headers+=( -H "@$AUTH_HEADER_FILE" )
+    curl_command="$AUTH_CURL_COMMAND"
   elif [ "$auth_header" != "__NO_AUTH__" ] && [ -n "$auth_header" ]; then
     extra_headers+=( -H "Authorization: $auth_header" )
   fi
 
-  curl_with_retry -sS -D "$header_file" -o "$body_file" \
+  curl_with_retry "$curl_command" -sS -D "$header_file" -o "$body_file" \
     -X POST "$MCP_URL" \
     "${extra_headers[@]}" \
     -d "$body"
@@ -99,7 +104,7 @@ post_with_session() {
     extra_headers+=( -H "@$AUTH_HEADER_FILE" )
   fi
 
-  curl_with_retry -sS -D "$header_file" -o "$body_file" \
+  curl_with_retry "$AUTH_CURL_COMMAND" -sS -D "$header_file" -o "$body_file" \
     -X POST "$MCP_URL" \
     "${extra_headers[@]}" \
     -d "$body"
@@ -123,7 +128,7 @@ get_with_session() {
   fi
 
   set +e
-  curl_with_retry -sS -D "$header_file" -o "$body_file" --max-time 2 \
+  curl_with_retry "$AUTH_CURL_COMMAND" -sS -D "$header_file" -o "$body_file" --max-time 2 \
     "$MCP_URL" \
     "${extra_headers[@]}"
   local curl_status=$?
@@ -149,7 +154,7 @@ delete_with_session() {
     extra_headers+=( -H "@$AUTH_HEADER_FILE" )
   fi
 
-  curl_with_retry -sS -D "$header_file" -o "$body_file" \
+  curl_with_retry "$AUTH_CURL_COMMAND" -sS -D "$header_file" -o "$body_file" \
     -X DELETE "$MCP_URL" \
     "${extra_headers[@]}"
 }

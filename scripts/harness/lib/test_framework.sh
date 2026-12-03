@@ -23,7 +23,7 @@ _HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "${_HARNESS_DIR}/lib/mcp_jsonrpc.sh"
 
 initialize_mcp_session() {
-  local headers_file body_file auth_header_file=""
+  local headers_file body_file auth_header_file="" curl_command
   headers_file="$(mcp_mktemp_file "masc-init-headers")"
   body_file="$(mcp_mktemp_file "masc-init-body")"
   # Self-clearing, same idiom as mcp_jsonrpc.sh: a RETURN trap set in a
@@ -32,6 +32,7 @@ initialize_mcp_session() {
   # an unbound-variable abort under set -u.
   trap 'rm -f "${headers_file:-}" "${body_file:-}" "${auth_header_file:-}"; trap - RETURN' RETURN
   auth_header_file="$(_mcp_auth_header_file)" || return 1
+  curl_command="$(mcp_curl_command)"
   local -a init_headers=(
     -H 'Content-Type: application/json'
     -H 'Accept: application/json, text/event-stream'
@@ -40,7 +41,7 @@ initialize_mcp_session() {
     init_headers+=( -H "@$auth_header_file" )
   fi
 
-  if curl -sS -m "$CURL_TIMEOUT_SEC" -D "$headers_file" -o "$body_file" -X POST "$MCP_URL" \
+  if "$curl_command" -sS -m "$CURL_TIMEOUT_SEC" -D "$headers_file" -o "$body_file" -X POST "$MCP_URL" \
     "${init_headers[@]}" \
     -d '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","clientInfo":{"name":"contract-harness","version":"1.0"},"capabilities":{}}}' \
     >/dev/null 2>&1; then
@@ -64,7 +65,7 @@ initialize_mcp_session() {
       if [ -n "$auth_header_file" ]; then
         initialized_headers+=( -H "@$auth_header_file" )
       fi
-      curl -sS -m "$CURL_TIMEOUT_SEC" -X POST "$MCP_URL" \
+      "$curl_command" -sS -m "$CURL_TIMEOUT_SEC" -X POST "$MCP_URL" \
         "${initialized_headers[@]}" \
         -d '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}' \
         >/dev/null 2>&1 || true

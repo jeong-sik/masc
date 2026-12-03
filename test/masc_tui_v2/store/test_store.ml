@@ -26765,6 +26765,16 @@ let test_slash_popup_navigation_stays_with_its_query () =
         | _ -> None)
       (Cmd.flatten cmds)
   in
+  List.iter
+    (fun (text, cursor, expected) ->
+      let _, cmds = press (draft text cursor) Keymap.Input.Enter in
+      Alcotest.(check bool) "an untouched highlight keeps the typed Keeper"
+        true (lifecycle cmds = [ (expected, Wire_fleet.Keeper_shutdown) ]))
+    [ ("/down\talpha-dev", 8, "alpha-dev");
+      ("/down  alpha-new", 9, "alpha-new") ];
+  let bare_keeper, _ = press (draft "/keeper\t" 8) Keymap.Input.Enter in
+  Alcotest.(check bool) "Enter opens the Keeper palette for a bare command"
+    true (Option.equal Nav.equal_overlay bare_keeper.nav.overlay (Some Nav.Palette));
   let wake_choice = next (draft "/wake " 6) Keymap.Input.Down in
   let _, picked_cmds = press wake_choice Keymap.Input.Enter in
   Alcotest.(check bool) "Enter accepts an intentional Keeper choice in the same menu" true

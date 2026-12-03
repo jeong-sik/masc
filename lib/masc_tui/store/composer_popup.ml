@@ -71,6 +71,26 @@ let command_popup_enter ~navigated trimmed =
       match Slash.parse trimmed with Ok _ -> Submit_draft | Error _ -> Use_choice)
   | None, true -> Use_choice
 
+let argument_popup_enter (menu : menu) ~trimmed ~full_text =
+  if menu.navigated then full_text
+  else
+    match Slash.completion_prefix trimmed with
+    | Slash.Command_word _ ->
+        if Result.is_ok (Slash.parse trimmed) then trimmed else full_text
+    | Slash.Command_argument { argument; _ } ->
+        (* The menu only saw the text before the caret. Enter keeps the
+           rest of the draft unless the operator moved the highlight. *)
+        if not (String.equal argument menu.query) then trimmed
+        else
+          let folded = String.lowercase_ascii argument in
+          let exact item =
+            match item.kind with
+            | Popup_slash_arg { arg; _ } ->
+                String.equal (String.lowercase_ascii arg) folded
+            | Popup_slash_cmd _ | Popup_mention _ -> false
+          in
+          if List.exists exact menu.items then trimmed else full_text
+
 let slash_spec_requires_arg (spec : Slash.spec) =
   match spec.id with
   | Slash.Cmd_btw | Slash.Cmd_attach | Slash.Cmd_page | Slash.Cmd_ctl | Slash.Cmd_gate

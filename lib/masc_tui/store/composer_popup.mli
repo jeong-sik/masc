@@ -49,5 +49,11 @@ val command_popup_enter : navigated:bool -> string -> command_popup_enter
     user picked an item, a draft with arguments, or one that parses as a
     whole command, is submitted as written. *)
 
+val argument_popup_enter :
+  menu -> trimmed:string -> full_text:string -> string
+(** The draft to submit for an argument choice. An untouched highlight keeps
+    a valid bare command, an exact argument and any text beyond the caret. A choice the
+    operator navigated to submits its completed text. *)
+
 val resolve : Model.t -> t
 val apply : candidate -> Model.t -> Model.t

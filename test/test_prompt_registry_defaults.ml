@@ -1381,13 +1381,22 @@ let () =
                 | _ -> fail "empty primary prompt must refuse"
                 | exception Invalid_argument _ -> ()
               in
-              replace "";
-              refuses ();
-              refuses ();
               let warnings () =
                 Log.Ring.recent ~since_seq:cursor ~module_filter:"Keeper" ()
                 |> List.filter (fun entry -> entry.Log.Ring.level = Log.Warn)
               in
+              replace (markdown_fixture "keeper" "Rules {{missing}}");
+              (match Lib.Keeper_prompt.system_prompt_body () with
+               | _ -> fail "unresolved primary prompt must refuse"
+               | exception Invalid_argument reason ->
+                   check string "unresolved variable is reported"
+                     "missing or invalid prompt keeper: Unresolved variables in template: missing"
+                     reason);
+              check int "a nonempty invalid prompt emits no empty-body warning" 0
+                (List.length (warnings ()));
+              replace "";
+              refuses ();
+              refuses ();
               (match warnings () with
                | [ entry ] ->
                  check string "warning describes the observed refusal condition"

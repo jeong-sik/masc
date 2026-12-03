@@ -44,15 +44,11 @@ import {
 import { DataTable, RefreshButton, SplitHandle, UPlotChart, useSplitSize, type DataTableColumn, type UPlotSeriesSpec } from '../../components/primitives'
 import { KeeperBadge } from '../../components/keeper-badge'
 import {
-  parseGateConnectorNamesResponse,
-  type GateConnectorNames,
-} from '../../api/schemas/gate-connector-names'
-import {
   parseGateConnectorsResponse,
   type GateConnectorsResponse,
 } from '../../api/schemas/gate-connectors'
 import { GateConnectorStatus } from './gate-connector-status'
-import { ConnectorBindForm, ConnectorBindingRows, bindRequestBody, canSubmitBind, connectorTargetNamesPath, emptyBindForm, targetChoicesOf, type BindForm, type TargetKind } from './connector-bindings'
+import { ConnectorBindForm, ConnectorBindingRows, bindRequestBody, canSubmitBind, emptyBindForm, type BindForm } from './connector-bindings'
 import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -75,20 +71,6 @@ type ToolsSubSection = 'catalog' | 'skills' | 'connectors' | 'oauth' | 'clients'
 
 const fetchGateConnectors = (signal: AbortSignal) =>
   apiGet<GateConnectorsResponse>('/api/v1/gate/connectors', { signal, decode: parseGateConnectorsResponse })
-
-const connectorTargetNamesKey = (connectorId: string, scope: TargetKind) =>
-  `runtime:gate-connector-names:${scope}:${connectorId}`
-const fetchConnectorTargetNames = (connectorId: string, scope: TargetKind) => (signal: AbortSignal) =>
-  apiGet<GateConnectorNames>(connectorTargetNamesPath(connectorId, scope), {
-    signal,
-    decode: (raw) => {
-      const page = parseGateConnectorNamesResponse(raw)
-      if (page.connector_id !== connectorId || page.kind !== scope) {
-        throw new Error('Connector names response does not match the requested connector and scope')
-      }
-      return page
-    },
-  })
 
 type OAuthTarget = { readonly keeper: string; readonly epoch: number }
 
@@ -319,10 +301,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const [bindSubmitting, setBindSubmitting] = useState(false)
   const bindingRequest = useRef<BindForm | null>(null)
   const bindEpoch = useRef(epoch)
-  const activeBind = section === 'connectors' && canAdminTools ? bindTarget : null
-  const picker = activeBind?.withTargets ? activeBind : null
-  const pickerConnectorId = picker?.connectorId
-  const pickerScope = picker?.targetKind
+  const activeBind = section === 'connectors' && canAdminTools && bindEpoch.current === epoch ? bindTarget : null
 
   // Keeper OAuth state (real keeper selector + auto popup/poll + GitHub device flow + client app drawer)
   const [keeperOptions, setKeeperOptions] = useState<readonly string[]>([])
@@ -406,15 +385,6 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     setBindSubmitting(false)
     setBindTarget(null)
   }, [canAdminTools, epoch])
-
-  useEffect(() => {
-    if (pickerConnectorId === undefined || pickerScope === undefined
-      || !isEpochCurrent(epoch) || !canAccessAdmin(authSession.peek())) return
-    void resourceCache.fetch(
-      connectorTargetNamesKey(pickerConnectorId, pickerScope),
-      fetchConnectorTargetNames(pickerConnectorId, pickerScope),
-    )
-  }, [pickerConnectorId, pickerScope, epoch])
 
   const sinceHours = win === '24h' ? 24 : win === '7d' ? 168 : 720
   const bucket = win === '24h' ? 'hour' : 'day'
@@ -1232,7 +1202,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
           ${activeBind && html`
             <${ConnectorBindForm}
               form=${activeBind}
-              choices=${picker && targetChoicesOf(resourceCache.observe<GateConnectorNames>(connectorTargetNamesKey(picker.connectorId, picker.targetKind)).value)}
+              epoch=${epoch}
               submitting=${bindSubmitting}
               onChange=${setBindTarget}
               onSubmit=${handleConnectorBind}

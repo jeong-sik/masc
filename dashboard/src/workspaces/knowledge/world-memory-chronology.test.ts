@@ -1,11 +1,40 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/preact'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/preact'
 import { html } from 'htm/preact'
 import { afterEach, expect, it, vi } from 'vitest'
+import { initUserPrefs, updateUserPrefs, userPrefs } from '../../lib/user-prefs'
 import { decodeWorldDiff } from './types'
 import { WorldMemoryChronology } from './world-memory-chronology'
 import type { WorldMemoryChronicleEvent, WorldMemoryChronology as ChronologyData } from './world-memory-chronology-model'
 
 afterEach(cleanup)
+
+it('uses the current UI language for existing chronology dates', async () => {
+  const previous = userPrefs.peek().language
+  const disposePrefs = initUserPrefs()
+  const date = new Date('2026-12-02T18:00:00.000Z')
+  const timestampSec = date.getTime() / 1000
+  const event: WorldMemoryChronicleEvent = {
+    key: 'added:seq:1', kind: 'added', seq: 1, timestampSec, factId: 'fact', currentClaimId: 'fact',
+    claimLabel: 'Recorded evidence', previousClaimText: null, summary: null, authorKeeper: 'atlas', category: 'fact',
+  }
+  const chronology = { events: [event], rangeStartSec: timestampSec, rangeEndSec: timestampSec }
+  const label = (language: string) => new Intl.DateTimeFormat(language, { dateStyle: 'full' }).format(date)
+  try {
+    updateUserPrefs({ language: 'ko' })
+    const view = render(html`<${WorldMemoryChronology} chronology=${chronology} diff=${null} window="24h" status="ready" view="list"
+      onWindowChange=${vi.fn()} onOpenEventClaim=${vi.fn()} onViewChange=${vi.fn()} onSelectEvent=${vi.fn()}
+      selectedChange=${null} selectedClaimId=${null} />`)
+    const element = screen.getByLabelText(label('ko'))
+    const day = element.getAttribute('datetime')
+    await act(() => { updateUserPrefs({ language: 'en' }) })
+    expect(screen.getByLabelText(label('en'))).toBe(element)
+    expect(element.getAttribute('datetime')).toBe(day)
+    expect(view.container.querySelector(`time[datetime="${date.toISOString()}"]`)).not.toBeNull()
+  } finally {
+    updateUserPrefs({ language: previous })
+    disposePrefs()
+  }
+})
 
 it('pins the exact selected revision on the pooled time axis only while it is available', () => {
   const start = Date.parse('2026-12-02T00:00:00Z') / 1000

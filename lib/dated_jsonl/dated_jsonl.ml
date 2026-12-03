@@ -689,127 +689,58 @@ let open_regular_input_result path =
                    Ok (input_channel_of_descriptor descriptor))))))
 ;;
 
-(** Read the last [n] non-empty lines from an open file. Each byte is inspected
-    at most once while walking backwards. The loop stops after the chunk that
-    contains the [n]th physical non-empty line, so it overscans by at most one
-    8 KB chunk. Chunks are concatenated exactly once. *)
-(* Segment [buffer] on ['\n'] exactly as [String.split_on_char] does — the final
-   segment is always emitted, empty or not — without allocating anything. *)
-let fold_newline_segments buffer f init =
-  let len = Bytes.length buffer in
-  let rec loop start index acc =
-    if index >= len then f acc start len
-    else if Bytes.get buffer index = '\n' then
-      loop (index + 1) (index + 1) (f acc start index)
-    else loop start (index + 1) acc
-  in
-  loop 0 0 init
-
 type tail_row =
   { offset : int
   ; line : string
   }
 
-let rec segment_has_content buffer index stop =
+let rec substring_has_content s index stop =
   index < stop
-  && (not (trim_whitespace (Bytes.get buffer index))
-      || segment_has_content buffer (index + 1) stop)
+  && (not (trim_whitespace (String.unsafe_get s index))
+      || substring_has_content s (index + 1) stop)
 
-(* Cut the last [max_lines] non-empty segments out of [buffer].
-
-   The previous shape was [Bytes.to_string |> String.split_on_char |>
-   List.filter |> List.length |> List.filteri]. That copies the whole tail into
-   a string, then allocates a string for every segment including the ones about
-   to be dropped, then builds three lists over them. One dashboard read tails 36
-   stores at up to 2000 lines of ~520B each, so those copies are tens of MB of
-   short-lived allocation per request.
-
-   That matters beyond this reader: profiling one wide read showed the CPU
-   dominated by [caml_stw_empty_minor_heap] and the surrounding barrier frames,
-   and OCaml 5 stops *every* domain for each minor collection. Allocation here
-   is paid by every fiber in the process, not just this one.
-
-   Two scans over the buffer allocate nothing; only surviving lines become
-   strings. *)
-let last_non_empty_rows buffer ~base ~max_lines =
-  let count =
-    fold_newline_segments buffer
-      (fun total start stop ->
-         if segment_has_content buffer start stop then total + 1 else total)
-      0
-  in
-  let skip = max 0 (count - max_lines) in
-  let _, reversed =
-    fold_newline_segments buffer
-      (fun (seen, acc) start stop ->
-         if not (segment_has_content buffer start stop) then (seen, acc)
-         else if seen < skip then (seen + 1, acc)
-         else
-           ( seen + 1
-           , { offset = base + start; line = Bytes.sub_string buffer start (stop - start) }
-             :: acc ))
-      (0, [])
-  in
-  List.rev reversed
-
+(* Walk from EOF until the start of the oldest requested nonblank row.
+   [suffix] holds the pieces of one row that crosses a read boundary, in
+   file order. The row's start determines its offset even when its end was
+   read in an earlier chunk. *)
 let load_tail_rows_from_channel input ~max_lines =
   if max_lines <= 0
   then []
   else
-    let file_len = in_channel_length input in
-    if file_len = 0
-    then []
-    else begin
-      let chunk_size =
-        let scaled =
-          if max_lines >= 256 then 65536
-          else max 8192 (max_lines * 256)
-        in
-        min file_len scaled
+    let chunk_size = if max_lines >= 256 then 65536 else max 8192 (max_lines * 256) in
+    let rec read_before position suffix remaining rows =
+      let base = max 0 (position - chunk_size) in
+      seek_in input base;
+      let chunk = really_input_string input (position - base) in
+      let fragment start stop =
+        if start = 0 && stop = String.length chunk
+        then chunk
+        else String.sub chunk start (stop - start)
       in
-      let chunks = ref [] in
-      let non_empty_line_count = ref 0 in
-      let current_line_is_non_empty = ref false in
-      let position = ref file_len in
-      while !position > 0 && !non_empty_line_count < max_lines do
-        let read_start = max 0 (!position - chunk_size) in
-        let read_len = !position - read_start in
-        seek_in input read_start;
-        let chunk = Bytes.create read_len in
-        really_input input chunk 0 read_len;
-        chunks := chunk :: !chunks;
-        for index = read_len - 1 downto 0 do
-          match Bytes.get chunk index with
-          | '\n' ->
-            if !current_line_is_non_empty then incr non_empty_line_count;
-            current_line_is_non_empty := false
-          | character ->
-            if not (trim_whitespace character)
-            then current_line_is_non_empty := true
-        done;
-        position := read_start
-      done;
-      let combined =
-        match !chunks with
-        | [ single ] -> single
-        | many ->
-          let total_bytes =
-            List.fold_left (fun total chunk -> total + Bytes.length chunk) 0 many
+      let rec scan stop suffix remaining rows =
+        let delimiter = String.rindex_from_opt chunk (stop - 1) '\n' in
+        match delimiter with
+        | None when base > 0 ->
+          let suffix = if stop = 0 then suffix else fragment 0 stop :: suffix in
+          read_before base suffix remaining rows
+        | None | Some _ ->
+          let start = match delimiter with Some i -> i + 1 | None -> 0 in
+          let remaining, rows =
+            if substring_has_content chunk start stop || List.exists line_is_non_empty suffix
+            then
+              let first = fragment start stop in
+              let line = match suffix with [] -> first | _ -> String.concat "" (first :: suffix) in
+              remaining - 1, { offset = base + start; line } :: rows
+            else remaining, rows
           in
-          let buf = Bytes.create total_bytes in
-          let _next_offset =
-            List.fold_left
-              (fun offset chunk ->
-                 let length = Bytes.length chunk in
-                 Bytes.blit chunk 0 buf offset length;
-                 offset + length)
-              0
-              many
-          in
-          buf
+          match delimiter with
+          | Some i when remaining > 0 -> scan i [] remaining rows
+          | Some _ | None -> rows
       in
-      last_non_empty_rows combined ~base:!position ~max_lines
-    end
+      scan (String.length chunk) suffix remaining rows
+    in
+    let length = in_channel_length input in
+    if length = 0 then [] else read_before length [] max_lines []
 ;;
 
 let tail_lines rows = List.map (fun row -> row.line) rows
@@ -973,11 +904,6 @@ type scan_state =
     (** The pieces, in file order, of the line that ends at the previous
         step's read. None of them holds a newline. *)
   }
-
-let rec substring_has_content s index stop =
-  index < stop
-  && (not (trim_whitespace (String.unsafe_get s index))
-      || substring_has_content s (index + 1) stop)
 
 let scan_step ?(lower_bound = 0) input ~chunk_size ~decode { scan_position = position; read_size; unfinished_line } =
   let decode_if_non_empty line acc =

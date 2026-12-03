@@ -13,36 +13,10 @@ let test_rank_contract () =
   check int "snapshot_not_ready" 1 Health_status.(rank (of_string "snapshot_not_ready"));
   check int "ok" 0 Health_status.(rank (of_string "ok"))
 
-let test_dashboard_compat_uses_health_status_ssot () =
-  let blocked = Dashboard_utils.health_level_of_string "blocked" in
-  check int "blocked rank" 3 (Dashboard_utils.severity_rank_of_health_level blocked);
-  check bool "blocked critical" true (Dashboard_utils.is_health_critical blocked);
-  check bool "blocked at risk" true (Dashboard_utils.is_health_at_risk blocked);
-  check string "blocked label" "blocked" (Dashboard_utils.string_of_health_level blocked);
-  let unknown = Dashboard_utils.health_level_of_string "future_status" in
-  check int "unknown rank" 2 (Dashboard_utils.severity_rank_of_health_level unknown);
-  check bool "unknown warning" true (Dashboard_utils.is_health_warning unknown);
-  check string "unknown label" "unknown" (Dashboard_utils.string_of_health_level unknown)
-
 let test_max_string_canonicalizes_through_ssot () =
   check string "stronger right" "timeout" (Health_status.max_string "warning" "timeout");
   check string "tie keeps left canonical" "blocked" (Health_status.max_string "blocked" "error");
   check string "unknown beats ok" "unknown" (Health_status.max_string "ok" "new_status")
-
-(* A serialized agent_status is ranked by decoding it. The string ranker this
-   replaced had an arm for "idle" — a spelling agent_status_to_string never
-   emits — while [Inactive] fell through to the catch-all and ranked 0, the
-   same as garbage. *)
-let test_serialized_agent_status_ranks_through_the_wire () =
-  List.iter
-    (fun status ->
-       let raw = Masc_domain.agent_status_to_string status in
-       check int
-         (Printf.sprintf "%s ranks the same through the wire" raw)
-         (Masc_domain.agent_status_rank status)
-         (Dashboard_utils.status_rank raw))
-    Masc_domain.all_agent_statuses;
-  check int "a non-status string ranks 0" 0 (Dashboard_utils.status_rank "idle")
 
 (* Every status word the producers in #27560 emit. `of_string_opt` answering
    [None] means that module speaks a vocabulary this type never declared, so
@@ -104,8 +78,8 @@ let test_failing_outranks_degraded () =
 let test_initializing_is_not_at_risk () =
   (* server_dashboard_http_core and operator_digest both emit "initializing"
      as workspace_health. Undeclared, it fell to Unknown, which ranks 2 — the
-     same rung as Degraded — so is_health_at_risk (rank >= 2) reported a
-     booting workspace as at risk in the briefing (#27560). *)
+     same rung as Degraded — so a booting workspace ranked as a troubled one
+     (#27560). *)
   Alcotest.(check bool)
     "a booting workspace is not at risk"
     false
@@ -153,10 +127,6 @@ let () =
             test_empty_ledger_is_not_unreachable;
           test_case "max string" `Quick test_max_string_canonicalizes_through_ssot;
         ] );
-      ( "dashboard compat",
-        [
-          test_case "dashboard wrappers use SSOT" `Quick test_dashboard_compat_uses_health_status_ssot;
-        ] );
       ( "producer vocabulary",
         [
           test_case "membership is declared" `Quick test_producer_vocabulary_membership;
@@ -166,10 +136,5 @@ let () =
           test_case "undeclared word is distinguishable" `Quick
             test_unknown_word_is_distinguishable;
           test_case "idle is not ok" `Quick test_idle_is_not_ok;
-        ] );
-      ( "agent_status rank",
-        [
-          test_case "serialized status ranks through the wire" `Quick
-            test_serialized_agent_status_ranks_through_the_wire;
         ] );
     ]

@@ -43,22 +43,6 @@ let agent_status_to_string = function
 (* Alias for dashboard compatibility *)
 let string_of_agent_status = agent_status_to_string
 
-(** [agent_status] has only nullary constructors, so a list literal is safe.
-    Adding a 5th constructor will fail compilation in [agent_status_to_string]
-    (the witness). *)
-let all_agent_statuses = [ Active; Busy; Listening; Inactive ]
-
-(* Presence ordering for operator surfaces: the agent doing work outranks the
-   one merely holding a session, which outranks the one only listening. A
-   fifth constructor breaks compilation here instead of silently ranking 0,
-   which is what happens when the ordering is written over the serialized
-   strings instead. *)
-let agent_status_rank = function
-  | Busy -> 4
-  | Active -> 3
-  | Listening -> 2
-  | Inactive -> 1
-
 let agent_status_of_string_opt s = List.find_opt (fun v -> String.equal (agent_status_to_string v) s) all_of_agent_status
 
 (** [agent_status_of_string_r s] — explicit-failure parser.  Prefer this

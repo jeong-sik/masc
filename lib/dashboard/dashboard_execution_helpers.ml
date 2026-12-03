@@ -48,9 +48,6 @@ let latest_iso_timestamp values =
 let string_list_of_field key json =
   member_assoc key json |> Dashboard_utils.string_list_of_json
 
-(** Status/health predicates — re-exported from Dashboard_utils (SSOT). *)
-
-
 let execution_tool_preview_limit = 8
 
 let cap_string_list ?(limit = execution_tool_preview_limit) values =

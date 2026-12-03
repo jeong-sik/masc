@@ -53,7 +53,7 @@ TUI 와 Dashboard 가 키퍼 `health` 를 읽는 요청은 둘 다 `/api/v1/gate
   - `pulse-model.ts:589`: `degraded` 면 `warn`, 그 밖의 장애는 전부 `critical`.
   - `store-normalizers.ts:596`: `ok` `degraded` `blocked`.
   - `shell-state.ts:367`: `critical` `degraded` `error`.
-- 서버 안에서도 문자열로 되읽는다. `Health_status.of_string`·`of_string_opt` 호출이 5곳이다(`server_health_rollup.ml:103`·`:169`, `server_routes_http_runtime.ml:1092`·`:1095`, `dashboard_utils.ml:56`).
+- 서버 안에서도 문자열로 되읽는다. `Health_status.of_string`·`of_string_opt` 호출이 4곳이다(`server_health_rollup.ml:103`·`:169`, `server_routes_http_runtime.ml:1095`·`:1098`).
 
 ### 1.3 같은 낱말이 갈리는 곳
 
@@ -89,7 +89,7 @@ D1 의 표가 「서버가 안 내보냄」으로 가린 낱말은 TUI 의 `keep
 
 ### D3. 서버 안의 되읽기
 
-`Server_health_rollup` 은 구성 요소가 문자열로 낸 상태를 `Health_status.of_string_opt` 로 분류한다. 구성 요소가 `Health_status.t` 값을 넘기면 §1.4 의 사고가 구조적으로 끝난다. 다만 5곳 모두 JSON 을 거쳐 들어오는 값이라 고치려면 JSON 경계를 다시 그려야 한다. 그래서 D1·D2 를 먼저 하고, 그 뒤에도 같은 사고(낱말 누락)가 한 번이라도 더 나오면 한다. 나오지 않으면 하지 않는다.
+`Server_health_rollup` 은 구성 요소가 문자열로 낸 상태를 `Health_status.of_string_opt` 로 분류한다. 구성 요소가 `Health_status.t` 값을 넘기면 §1.4 의 사고가 구조적으로 끝난다. 다만 4곳 모두 JSON 을 거쳐 들어오는 값이라 고치려면 JSON 경계를 다시 그려야 한다. 그래서 D1·D2 를 먼저 하고, 그 뒤에도 같은 사고(낱말 누락)가 한 번이라도 더 나오면 한다. 나오지 않으면 하지 않는다.
 
 ## 4. 하지 않는 것
 

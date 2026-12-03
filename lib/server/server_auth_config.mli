@@ -6,7 +6,8 @@
 
 type raw =
   { allow_anonymous_mutations : string option
-  ; loopback_dev_mutation_origins : string option
+  ; loopback_dev_mutation_origins : string
+        (** Comma-separated origins; blank names none. *)
   }
 
 type resolve_error =
@@ -22,7 +23,10 @@ type resolve_error =
 type t
 
 val read_env : unit -> raw
-(** Read the two HTTP authorization environment inputs once. *)
+(** Read the two HTTP authorization inputs once: [MASC_ALLOW_ANONYMOUS_MUTATIONS]
+    from the environment, and the origins from
+    {!Env_config_runtime.Transport.dev_mutation_origins}, which falls back to
+    runtime.toml and then to the shipped config/runtime.toml. *)
 
 val resolve : raw -> (t, resolve_error) result
 (** Parse the complete policy. Missing and blank boolean values use the current

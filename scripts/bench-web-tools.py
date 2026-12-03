@@ -4,6 +4,8 @@
 Captures, per run, into one JSON evidence file:
   - provider_direct: SearXNG / DuckDuckGo HTML / Bing RSS reachability,
     latency, and result counts measured against the real endpoints.
+    SearXNG is probed at --searxng-url, the address web_search.searxng_url
+    names; without it the probe is recorded as skipped.
     When OLLAMA_API_KEY is present, the Ollama cloud web_search endpoint
     is probed with the same auth and body shape the server uses.
   - mcp_tool: masc web search/fetch calls against the running MASC server
@@ -19,7 +21,8 @@ Stdlib only. Every failure is recorded as data, never swallowed:
 each probe result carries either measurements or an "error" field.
 
 Usage:
-  python3 scripts/bench-web-tools.py -o artifacts/web-tools/web-tools-bench.json
+  python3 scripts/bench-web-tools.py -o artifacts/web-tools/web-tools-bench.json \
+    --searxng-url http://127.0.0.1:8888
 """
 
 from __future__ import annotations
@@ -43,7 +46,6 @@ from mcp_http_wire import response_for
 
 import masc_base_path  # noqa: E402
 
-SEARXNG_URL = os.environ.get("MASC_SEARXNG_URL", "http://localhost:8888")
 MCP_URL = os.environ.get("MASC_MCP_URL", "http://localhost:8935/mcp")
 HEALTH_URL = os.environ.get("MASC_HEALTH_URL", "http://localhost:8935/health")
 BROWSER_UA = (
@@ -87,8 +89,8 @@ def probe(fn, *args) -> dict[str, Any]:
         return {"error": f"{type(exn).__name__}: {exn}"}
 
 
-def probe_searxng(query: str) -> dict[str, Any]:
-    url = f"{SEARXNG_URL}/search?q={urllib.parse.quote(query)}&format=json"
+def probe_searxng(base: str, query: str) -> dict[str, Any]:
+    url = f"{base.rstrip('/')}/search?q={urllib.parse.quote(query)}&format=json"
     status, _, body, ms = http(url)
     record: dict[str, Any] = {
         "query": query,
@@ -344,6 +346,11 @@ def probe_mcp(url: str) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-o", "--output", required=True, help="evidence JSON path")
+    parser.add_argument(
+        "--searxng-url",
+        help="base address of the SearXNG to probe, as web_search.searxng_url names it; "
+        "without it the SearXNG probe is recorded as skipped",
+    )
     args = parser.parse_args()
 
     health = probe(lambda: dict(json.loads(http(HEALTH_URL)[2])))
@@ -357,7 +364,9 @@ def main() -> None:
         if "error" not in health
         else health,
         "provider_direct": {
-            "searxng": [probe(probe_searxng, q) for q in QUERIES],
+            "searxng": [probe(probe_searxng, args.searxng_url, q) for q in QUERIES]
+            if args.searxng_url
+            else {"skipped": "--searxng-url not given"},
             "duckduckgo_html": probe(probe_ddg_html, QUERIES[0]),
             "bing_rss": probe(probe_bing_rss, QUERIES[0]),
             "ollama": [probe(probe_ollama, ollama_key, q) for q in QUERIES]

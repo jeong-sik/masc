@@ -4,7 +4,7 @@ open Wire_common
 
 let ( let* ) = Result.bind
 
-let planning_path = "/api/v1/dashboard/planning"
+let planning_path = "/api/v1/dashboard/planning?view=work"
 let execution_tasks_path = "/api/v1/dashboard/execution?light=true&view=planning"
 let goals_path = "/api/v1/dashboard/goals"
 let goal_confirmation_path = "/api/v1/goals/confirmation"

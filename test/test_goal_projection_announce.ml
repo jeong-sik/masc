@@ -59,10 +59,15 @@ let changes_heard stream =
 let test_every_source_announces_after_dropping_planning () =
   with_workspace @@ fun config ->
   let key = Server_dashboard_http.planning_cache_key ~base_path:config.base_path in
-  let prime () = ignore (Server_dashboard_http.cached_planning_payload ~config) in
+  let work_key = Server_dashboard_http_core_cache.work_planning_cache_key ~base_path:config.base_path in
+  let prime () =
+    ignore (Server_dashboard_http.cached_planning_payload ~config);
+    ignore (Server_dashboard_http.cached_work_planning_payload ~config) in
   let planning_dropped what =
     check bool (what ^ " drops the planning cache") true
-      (Option.is_none (Dashboard_cache.peek key))
+      (Option.is_none (Dashboard_cache.peek key));
+    check bool (what ^ " drops the Work planning cache") true
+      (Option.is_none (Dashboard_cache.peek work_key))
   in
   observing ~config @@ fun stream ->
   prime ();
@@ -74,6 +79,19 @@ let test_every_source_announces_after_dropping_planning () =
   in
   planning_dropped "a Goal write";
   check bool "a Goal write announces" true (changes_heard stream > 0);
+  let open Yojson.Safe.Util in
+  let full = (Server_dashboard_http.cached_planning_payload ~config).json in
+  let work = (Server_dashboard_http.cached_work_planning_payload ~config).json in
+  let first page = page |> member "goals" |> index 0 in
+  let full_goal = first full and work_goal = first work in
+  List.iter (fun (key, value) ->
+      check bool ("Work retains the Goal's " ^ key) true (member key work_goal = value))
+    (to_assoc (Goal_store.goal_to_yojson goal));
+  check bool "Work carries the same criterion state" true
+    (member "state" (member "criterion_review" full_goal) = member "state" (member "criterion_review" work_goal));
+  check bool "Work carries the same Task counts" true (member "task_backlog" full = member "task_backlog" work);
+  check bool "the full read carries verification" true (List.mem_assoc "verification" (to_assoc full_goal));
+  check bool "the Work read omits verification evidence" false (List.mem_assoc "verification" (to_assoc work_goal));
   prime ();
   (match Goal_verification.mark_proof_pending config ~goal_id:goal.id
            ~criterion:(Goal_store.criterion_of_goal goal) with

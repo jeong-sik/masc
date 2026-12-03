@@ -22,6 +22,7 @@ val planning_cache_prefix : string
     drops them all: the task mutation hook does not name its workspace. *)
 
 val planning_cache_key : base_path:string -> string
+val work_planning_cache_key : base_path:string -> string
 
 val invalidate_board_projections : unit -> unit
 (** Drop every cached board projection. Called on each board write so the

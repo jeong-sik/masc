@@ -82,7 +82,7 @@ it.each([
   const initial: [number, number] = [planning, execution]
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
-    const index = url === '/api/v1/dashboard/planning' ? 0 : url.startsWith('/api/v1/dashboard/execution?') ? 1 : null
+    const index = url === '/api/v1/dashboard/planning?view=work' ? 0 : url.startsWith('/api/v1/dashboard/execution?') ? 1 : null
     if (index === null) return Response.json({ items: [], schedules: [] })
     reads[index]++
     const status = reads[index] === 1 ? initial[index] : onRetry

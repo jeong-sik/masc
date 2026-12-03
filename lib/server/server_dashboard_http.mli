@@ -145,6 +145,11 @@ val cached_planning_payload :
   config:Workspace.config -> Dashboard_cache.cached_payload
 (** Read the cached planning projection. *)
 
+val cached_work_planning_payload :
+  config:Workspace.config -> Dashboard_cache.cached_payload
+(** Current goals with their criterion verdicts and the Task backlog counts
+    used by the Work clients. Both planning views share mutation invalidation. *)
+
 val install_goal_projection_observer : unit -> unit
 (** After Goal rows, audit events, the verification ledger or the measurement
     store commit: drop the workspace's planning projection, then announce

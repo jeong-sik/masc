@@ -218,6 +218,11 @@ class CodingBoundary(unittest.TestCase):
 CONFIG_DIR="$2/config"
 EXPERIMENT_DIGEST=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 assert_experiment_inputs() { :; }
+run_fixture_episode() {
+  local request
+  request="$(jq -c '{id, timeout_sec, prompt, test_files:["check.sh"], worker_check:null}' "$3/case.json")" || return 1
+  run_one "$@" "$request"
+}
 '''
         return subprocess.run(["bash", "-c", setup + script, "coding-boundary-fixture", str(ROOT), str(root)],
                               capture_output=True, text=True)
@@ -456,7 +461,7 @@ PY
 tool_error_text() { printf '%s' 'fixture publication error'; }
 keeper_tool_call_names() { printf '%s' '[]'; }
 stop_keeper_best_effort() { :; }
-run_one ollama org-model "$2/case" 1
+run_fixture_episode ollama org-model "$2/case" 1
 assert_experiment_inputs
 ''')
                 self.assertEqual(result.returncode == 0, accepted, result.stderr)
@@ -496,8 +501,8 @@ jq -cn --arg first_alias "$(model_alias_of ollama org/model)" --arg second_alias
                 receipt.parent.mkdir(parents=True)
                 receipt.write_text(json.dumps({"run_id": run_id, "provider": "ollama", "model": model,
                     "case_id": "case", "run_index": 1, "experiment_digest": "a" * 64, "memory_mode": "off"}))
-            resumed = self.driver(root, '''run_one ollama org/model "$2/case" 1
-run_one ollama org-model "$2/case" 1
+            resumed = self.driver(root, '''run_fixture_episode ollama org/model "$2/case" 1
+run_fixture_episode ollama org-model "$2/case" 1
 ''')
             self.assertEqual(resumed.returncode, 0, resumed.stderr)
             self.assertIn("skip " + observed["first_run"], resumed.stderr)
@@ -518,7 +523,7 @@ run_one ollama org-model "$2/case" 1
                 with self.subTest(field=key, changed=changed):
                     data = json.dumps({**original, key: changed})
                     receipt.write_text(data)
-                    refused = self.driver(root, 'run_one ollama org/model "$2/case" 1\n')
+                    refused = self.driver(root, 'run_fixture_episode ollama org/model "$2/case" 1\n')
                     self.assertNotEqual(refused.returncode, 0, refused.stdout + refused.stderr)
                     self.assertIn("run receipt identity differs", refused.stderr)
                     self.assertNotIn("skip " + run_id, refused.stderr)

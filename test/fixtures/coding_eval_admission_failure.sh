@@ -29,4 +29,4 @@ fi
 coding_keeper_up() { printf '%s' '{"ok":false,"error":"controlled admission failure"}' > "$3"; return 1; }
 keeper_tool_call_names() { printf '[]'; }
 stop_keeper_best_effort() { :; }
-run_one fixture model "${case_dir}" 1
+run_one fixture model "${case_dir}" 1 "$(jq -c '. + {test_files:[],worker_check:null}' "${case_dir}/case.json")"

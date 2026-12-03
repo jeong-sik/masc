@@ -13,21 +13,7 @@ let can_edit_runtime auth_session =
 
 (* --- 1. Sub-Tab 1: Quotas & Credits (Signal-First, Strictly Observation-Only) --- *)
 
-let compact_window_label = function
-  | Wire_runtime.Window_five_hour -> "5h"
-  | Wire_runtime.Window_seven_day -> "7d"
-  | Wire_runtime.Window_duration_minutes m ->
-      if m >= 1440 && m mod 1440 = 0 then Printf.sprintf "%dd" (m / 1440)
-      else if m >= 60 && m mod 60 = 0 then Printf.sprintf "%dh" (m / 60)
-      else Printf.sprintf "%dm" m
-  | Wire_runtime.Window_provider_label s -> (
-      match Wire_runtime.classify_window_provider_label s with
-      | Wire_runtime.Window_label_session -> "sess"
-      | Wire_runtime.Window_label_weekly -> "7d"
-      | Wire_runtime.Window_label_daily -> "24h"
-      | Wire_runtime.Window_label_monthly -> "30d"
-      | Wire_runtime.Window_label_other raw ->
-          Grapheme.truncate_to_width ~max_width:6 (H.sanitize_single_line raw))
+let compact_window_label = Usage_window_text.compact_label
 
 let is_window_exhausted (w : Wire_runtime.usage_window) =
   match w.utilization with
@@ -116,18 +102,7 @@ let collect_subscription_windows (accounts : Wire_runtime.account_usage list) =
         ws)
     accounts
 
-let window_used_pct (w : Wire_runtime.usage_window) =
-  match w.utilization with
-  | Wire_runtime.Util_fraction f ->
-      Some (Float.max 0.0 (Float.min 100.0 (f *. 100.0)))
-  | Wire_runtime.Util_percent p ->
-      Some (Float.max 0.0 (Float.min 100.0 (float_of_int p)))
-  | Wire_runtime.Util_credit_unlimited
-  | Wire_runtime.Util_credit_overage _ -> None
-  | Wire_runtime.Util_usd _
-  | Wire_runtime.Util_credit_balance _
-  | Wire_runtime.Util_credit_retracted ->
-      None
+let window_used_pct = Usage_window_text.used_pct
 
 let draw_subscription_windows ~grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
     ~bp ~lang ~now_unix ~(rt : Runtime_store.t) ~hidden_unusable_n

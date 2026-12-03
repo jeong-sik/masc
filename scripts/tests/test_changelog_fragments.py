@@ -362,6 +362,40 @@ class FoldedTests(unittest.TestCase):
         self.assertIn("2 fragment(s) already folded", res.stdout)
         self.assertIn("1 not folded", res.stdout)
 
+    def test_old_format_requires_all_entries_in_one_release_before_delete(self) -> None:
+        fragment = self.frag_dir / "42.md"
+        fragment.write_text("### Fixed\n\n- Restore output (RC 17, #42).\n"
+                            "### Added\n\n- For #42 expose progress.\n")
+        before = ("## [0.2.0]\n\n### Fixed\n- Restore output (RC 17, #42).\n"
+                  "## [0.1.0]\n\n### Added\n- For #42 expose progress.\n")
+        self.changelog.write_text(before)
+        partial = self.folded("--delete")
+        self.assertEqual(partial.returncode, 0, partial.stderr)
+        self.assertTrue(fragment.exists())
+
+        self.changelog.write_text(before.replace("## [0.1.0]\n", ""))
+        complete = self.folded("--strict")
+        self.assertEqual(complete.returncode, 3, complete.stdout + complete.stderr)
+        self.assertIn("42.md", complete.stdout)
+        self.assertIn("## [0.2.0]", complete.stdout)
+        self.assertTrue(fragment.exists())
+        cleaned = self.folded("--delete")
+        self.assertEqual(cleaned.returncode, 0, cleaned.stderr)
+        self.assertFalse(fragment.exists())
+
+    def test_old_fold_preserves_different_literal_text(self) -> None:
+        fragment = self.frag_dir / "42.md"
+        fragment.write_text("### Fixed\n\n- In #42 the output is `a  b`.\n")
+        self.changelog.write_text("## [Unreleased]\n\n## [0.2.0]\n\n### Fixed\n"
+                                  "- In #42 the output is `a b`.\n")
+        cleaned = self.folded("--delete")
+        self.assertEqual(cleaned.returncode, 0, cleaned.stderr)
+        self.assertTrue(fragment.exists())
+        assembled = _run_cli("assemble", "--into", "0.2.0", cwd=self.root)
+        self.assertEqual(assembled.returncode, 0, assembled.stderr)
+        self.assertIn("the output is `a  b`.", self.changelog.read_text())
+        self.assertIn("the output is `a b`.", self.changelog.read_text())
+
     def test_strict_exits_3_while_any_remain_and_zero_after_delete(self) -> None:
         strict = self.folded("--strict")
         self.assertEqual(strict.returncode, 3, strict.stderr)

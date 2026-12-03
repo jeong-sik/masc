@@ -116,6 +116,8 @@ OWNER_CITE = re.compile(r"\(#([1-9][0-9]*)(?:, [^)]*)?\)\s*[.!]?\s*$")
 
 # {section heading: [bullet text]}; a bullet keeps its continuation lines.
 Sections = dict[str, list[str]]
+EntryLocation = tuple[int, str]  # 1-based line and release heading
+ReleaseEntries = dict[tuple[str, str], EntryLocation]
 
 
 class FragmentError(Exception):
@@ -300,10 +302,6 @@ def parse_body(body: list[str]) -> tuple[list[str], list[tuple[str, list[str]]]]
     return preamble, [(name, ["\n".join(b) for b in bullets]) for name, bullets in sections]
 
 
-def normalize(text: str) -> str:
-    return " ".join(text.split())
-
-
 def entries_to_fold(path: pathlib.Path, sections: Sections,
                     already_written: set[tuple[str, str]]) -> Sections:
     # Older fragments may cite their owner anywhere in a bullet. Preserve
@@ -314,7 +312,7 @@ def entries_to_fold(path: pathlib.Path, sections: Sections,
         for bullet in bullets:
             owner = OWNER_CITE.search(bullet)
             if ((owner is None or owner.group(1) != path.stem)
-                    and (heading, normalize(bullet)) not in already_written):
+                    and (heading, bullet) not in already_written):
                 bullet = f"{bullet} (#{path.stem})"
             result[heading].append(bullet)
     return result
@@ -351,7 +349,7 @@ def assemble(directory: pathlib.Path, changelog: pathlib.Path,
             )
         moved_preamble, moved = parse_body(unrel_body)
     preamble, existing = parse_body(body)
-    already_written = {(heading, normalize(bullet))
+    already_written = {(heading, bullet)
                        for heading, bullets in existing + moved for bullet in bullets}
     release_fragments = [entries_to_fold(path, sections, already_written)
                          for path, sections in fragments if not is_exempt(sections)]
@@ -378,9 +376,8 @@ def assemble(directory: pathlib.Path, changelog: pathlib.Path,
                     merged[name], seen[name] = [], set()
                     order.append(name)
                 for bullet in bullets:
-                    key = normalize(bullet)
-                    if key not in seen[name]:
-                        seen[name].add(key)
+                    if bullet not in seen[name]:
+                        seen[name].add(bullet)
                         merged[name].append(bullet)
 
         # Headings follow the vocabulary order; a heading outside it keeps its
@@ -403,7 +400,7 @@ def assemble(directory: pathlib.Path, changelog: pathlib.Path,
         # only while nothing real arrives.
         merged = {name: list(bullets) for name, bullets in existing}
         order = [name for name, _ in existing]
-        seen = {name: {normalize(b) for b in bullets} for name, bullets in existing}
+        seen = {name: set(bullets) for name, bullets in existing}
         new_order: list[str] = []
         sources = [{name: bullets} for name, bullets in moved]
         sources += release_fragments
@@ -413,9 +410,8 @@ def assemble(directory: pathlib.Path, changelog: pathlib.Path,
                     merged[name], seen[name] = [], set()
                     new_order.append(name)
                 for bullet in bullets:
-                    key = normalize(bullet)
-                    if key not in seen[name]:
-                        seen[name].add(key)
+                    if bullet not in seen[name]:
+                        seen[name].add(bullet)
                         merged[name].append(bullet)
         rank = {name: i for i, name in enumerate(SECTIONS)}
         new_order.sort(key=lambda name: rank.get(name, len(rank)))
@@ -583,16 +579,21 @@ def commit_fragment(sha: str, number: int) -> Sections | None:
         return None
 
 
-def recorded_merge_fragment(sha: str, number: int, entries: set[tuple[str, str]]) -> bool:
+def copied_fragment_location(fragment: Sections, releases: list[ReleaseEntries]) -> EntryLocation | None:
+    """Locate a complete verbatim fold under its headings in one release."""
+    keys = [(heading, bullet)
+            for heading, bullets in fragment.items() for bullet in bullets]
+    for entries in releases:
+        if all(key in entries for key in keys):
+            return entries[keys[0]]
+    return None
+
+
+def recorded_merge_fragment(sha: str, number: int, releases: list[ReleaseEntries]) -> bool:
     fragment = commit_fragment(sha, number)
     if fragment is None:
         return False
-    # Older folds copied the original entry verbatim even when its citation
-    # was in prose. Compare the complete entries from that PR's own file.
-    return is_exempt(fragment) or all(
-        (heading, normalize(bullet)) in entries
-        for heading, bullets in fragment.items() for bullet in bullets
-    )
+    return is_exempt(fragment) or copied_fragment_location(fragment, releases) is not None
 
 
 def _disk_has_exempt_fragment(directory: pathlib.Path, number: int) -> bool:
@@ -789,8 +790,8 @@ def release_coverage(
     report = "release-coverage" if changelog is None and directory is None else "release-coverage preview"
     changelog_text = (changelog.read_text(encoding="utf-8") if changelog is not None
                       else git_show(head, CHANGELOG))
-    _, release_lines, _ = split_section(changelog_text.splitlines(), version)
-    cited, entries = index_entries(release_lines)
+    before, release_lines, _ = split_section(changelog_text.splitlines(), version)
+    cited, entries = index_entries([before[-1], *release_lines])
     left, tree_exempt, legacy_exempt = release_tree_fragments(head)
     missing_prs: list[tuple[int, str, str]] = []
     for number, sha, subject in merged:
@@ -939,12 +940,13 @@ def missing(
     return 0
 
 
-def index_entries(lines: list[str]) -> tuple[dict[int, tuple[int, str]], set[tuple[str, str]]]:
+def index_entries(lines: list[str]) -> tuple[dict[int, EntryLocation], list[ReleaseEntries]]:
     """Index terminal owner citations and the full text of release entries."""
     section = "(top)"
     heading = ""
     owners: dict[int, tuple[int, str]] = {}
-    entries: set[tuple[str, str]] = set()
+    releases: list[ReleaseEntries] = []
+    entries: ReleaseEntries | None = None
     bullet: list[str] = []
     for lineno, line in enumerate([*lines, ""], 1):
         line = line.rstrip()
@@ -954,15 +956,20 @@ def index_entries(lines: list[str]) -> tuple[dict[int, tuple[int, str]], set[tup
                 match = OWNER_CITE.search(bullet[-1])
                 if match:
                     owners.setdefault(int(match.group(1)), (lineno - 1, section))
-                entries.add((heading, normalize(" ".join(bullet))))
+                if entries is not None:
+                    entries.setdefault((heading, "\n".join(bullet)), (lineno - 1, section))
                 bullet = []
             if line.startswith("## "):
                 section, heading = line, ""
+                entries = None
+                if line.startswith("## ["):
+                    entries = {}
+                    releases.append(entries)
             elif line.startswith("### "):
                 heading = line[4:]
         if starts_bullet or bullet:
             bullet.append(line)
-    return owners, entries
+    return owners, releases
 
 
 def folded(directory: pathlib.Path, changelog: pathlib.Path,
@@ -973,8 +980,9 @@ def folded(directory: pathlib.Path, changelog: pathlib.Path,
     squash leaves main's fragment files behind: their entries are already in
     CHANGELOG.md, so folding the fragments again would duplicate them. A
     fragment counts as folded when its number owns a CHANGELOG entry — a
-    terminal "(#N)" citation — which a passing mention never is."""
-    owners, _ = index_entries(changelog.read_text(encoding="utf-8").splitlines())
+    terminal "(#N)" citation — or when its complete entries were copied into
+    the corresponding headings of one release."""
+    owners, releases = index_entries(changelog.read_text(encoding="utf-8").splitlines())
     stale: list[tuple[pathlib.Path, int, int, str]] = []
     kept = 0
     for path in fragment_paths(directory):
@@ -982,6 +990,13 @@ def folded(directory: pathlib.Path, changelog: pathlib.Path,
         if match is None:
             continue  # `check` is the mode that refuses a misnamed file
         owner = owners.get(int(match.group(1)))
+        if owner is None:
+            try:
+                fragment = parse_fragment(path)
+            except FragmentError:
+                fragment = None  # check reports invalid input; keep this file.
+            if fragment is not None and not is_exempt(fragment):
+                owner = copied_fragment_location(fragment, releases)
         if owner is None:
             kept += 1
             continue

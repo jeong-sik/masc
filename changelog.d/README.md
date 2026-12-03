@@ -33,7 +33,9 @@ file, so merging one does not make the other conflict.
   fragments that release already folded first (below).
 - `python3 scripts/changelog-fragments.py folded` lists fragments whose pull
   request already owns an entry in `CHANGELOG.md` — a terminal `(#<number>)`
-  citation, which a passing mention inside another entry never is. A release
+  citation, which a passing mention inside another entry never is. For older
+  citation formats it also checks that **all** the fragment’s entries were
+  copied under the corresponding headings in a single release section. A release
   that folds on its own branch and lands back on main as a squash leaves
   main's fragment files behind; assembling them again would duplicate their
   entries, so `bump-version.sh` refuses to fold while any remain.

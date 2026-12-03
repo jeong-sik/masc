@@ -190,6 +190,7 @@ type api_error_code =
   | Workspace_mismatch
   | Workspace_precondition_failed
   | Server_booting
+  | Authorization_zone_uncertain
   | Validation_failed
   | Store_unavailable
   | Other_code of string

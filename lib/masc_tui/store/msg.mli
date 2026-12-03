@@ -22,12 +22,22 @@ type http_error =
     }
   | Decode_error of string
 
+type startup_probe_error = {
+  error : http_error;
+  retry_after_s : float option;
+}
+
+val startup_probe_error : ?retry_after_s:float -> http_error -> startup_probe_error
+
 val http_error_summary : http_error -> Say.t
 
 val server_starting_of_error : http_error -> Server_boot.step option option
 (** [Some step] when the server refused the request with [server_booting]
     because it is still starting; [step] is the boot step the refusal names,
     [None] if it names none this build knows. [None] for every other error. *)
+
+val is_authorization_zone_uncertain : http_error -> bool
+(** [true] for the typed 503 refusal from an unavailable account store. *)
 
 val http_error_detail : http_error -> string
 
@@ -62,7 +72,7 @@ type 'a personal_memory_answer =
 
 type http_reply =
   (* Auth & Fleet & Pulse *)
-  | Reply_auth_whoami of (Wire_common.auth_whoami, http_error) result
+  | Reply_auth_whoami of (Wire_common.auth_whoami, startup_probe_error) result
   | Reply_auth_provider_accounts of
       (Wire_account.provider_accounts_snapshot, http_error) result
   | Reply_auth_integrations of
@@ -839,7 +849,7 @@ type t =
   | Tick of { wall_unix : float }
   | Server_health_result of {
       epoch : Epoch.t;
-      result : (Wire_common.server_health, http_error) result;
+      result : (Wire_common.server_health, startup_probe_error) result;
     }
   | Server_start_result of (unit, string) result
   | Http_reply of { epoch : Epoch.t; reply : http_reply }

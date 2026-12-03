@@ -1114,9 +1114,6 @@ let test_chat_stream_409_from_another_instance () =
     | [ { Drafts.state = Drafts.Failed_retryable _; _ } ] -> true
     | _ -> false)
 
-(* The identity check of a server that is still starting: the gate names the
-   boot step, no incident is recorded, and the health is asked again a second
-   later while the session still waits. *)
 let test_identity_check_waits_for_a_starting_server () =
   let probing =
     Model.initial
@@ -1133,92 +1130,164 @@ let test_identity_check_waits_for_a_starting_server () =
     in
     match Wire_common.decode_api_error json with
     | Ok api_error ->
-      Msg.Http_error
-        { status = 503; body = Yojson.Safe.to_string json; api_error = Some api_error }
+        Msg.Http_error
+          { status = 503; body = Yojson.Safe.to_string json; api_error = Some api_error }
     | Error detail -> Alcotest.fail detail
   in
-  let whoami_error m err =
-    Update.step ~now:t0 m
-      (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_auth_whoami (Error err) })
+  let at n = Clock.Mono.after_ms t0 n in
+  let identity ~ms ?retry_after_s (m : Model.t) result =
+    let result = Result.map_error (fun err -> Msg.startup_probe_error ?retry_after_s err) result in
+    Update.step ~now:(at ms) m
+      (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_auth_whoami result })
   in
-  let tick ~after_ms m =
-    Update.step ~now:(Clock.Mono.after_ms t0 after_ms) m (Msg.Tick { wall_unix = 1.0 })
+  let health ~ms ?retry_after_s (m : Model.t) result =
+    let result = Result.map_error (fun err -> Msg.startup_probe_error ?retry_after_s err) result in
+    Update.step ~now:(at ms) m
+      (Msg.Server_health_result { epoch = m.epoch; result })
   in
-  let gated, _ = whoami_error probing (starting_refusal ~step:"starting_executors" ()) in
-  let starting_reason step =
-    Say.resolve gated.lang (Observed.refusal_reason (Observed.Server_starting step))
+  let tick ~ms m = Update.step ~now:(at ms) m (Msg.Tick { wall_unix = 1.0 }) in
+  let step (m : Model.t) = Option.bind m.server_starting (fun state -> state.step) in
+  let check_health ~ms model expected label =
+    let next, cmds = tick ~ms model in
+    Alcotest.(check bool) label expected (has_get_health cmds);
+    next
   in
-  Alcotest.(check bool) "the gate names the boot step it is waiting on" true
-    (Rbac.equal_auth_session gated.auth_session
-       (Rbac.Auth_unavailable
-          { reason = starting_reason (Some Server_boot.Starting_executors) }));
-  Alcotest.(check bool) "a server that is starting has not failed: no incident" true
-    (gated.incidents = probing.incidents);
-  let unnamed, _ = whoami_error probing (starting_refusal ()) in
-  Alcotest.(check bool) "a refusal that names no known step still says it is starting" true
-    (Rbac.equal_auth_session unnamed.auth_session
-       (Rbac.Auth_unavailable { reason = starting_reason None }));
-  let failed, _ =
-    whoami_error probing (Msg.Http_error { status = 500; body = "boom"; api_error = None })
+  let check_identity cmds =
+    Alcotest.(check bool) "health success checks identity" true
+      (List.exists
+         (function Cmd.Http_get { req = Cmd.Get_auth_whoami; _ } -> true | _ -> false)
+         cmds)
   in
-  Alcotest.(check bool) "any other failure still records an incident" true
-    (failed.incidents <> probing.incidents);
-  Alcotest.(check bool) "and does not schedule a look" true
-    (Option.is_none failed.server_starting_seen_mono);
-  let other_failure = Msg.Http_error { status = 500; body = "boom"; api_error = None } in
-  let failed_after_wait, _ = whoami_error gated other_failure in
-  let _, failed_cmds = tick ~after_ms:1_000 failed_after_wait in
-  Alcotest.(check bool) "ordinary whoami failure ends an earlier startup wait" false
-    (has_get_health failed_cmds);
-  let health_failed, _ =
-    Update.step ~now:t0 gated
-      (Msg.Server_health_result { epoch = gated.epoch; result = Error other_failure })
+  let refusal = starting_refusal ~step:"starting_executors" () in
+  let waiting, _ = identity ~ms:0 probing (Error refusal) in
+  let expected_step = Some Server_boot.Starting_executors in
+  Alcotest.(check bool) "records the reported startup phase" true (step waiting = expected_step);
+  Alcotest.(check bool) "startup does not record a connection incident" true
+    (waiting.incidents = probing.incidents);
+  let initial_wait, _ = health ~ms:0 (Model.initial ()) (Error (starting_refusal ())) in
+  ignore (check_health ~ms:1_000 initial_wait true "health can first report startup" : Model.t);
+  let advertised, _ = identity ~ms:0 ~retry_after_s:5.0 probing (Error refusal) in
+  let advertised = check_health ~ms:4_999 advertised false "waits for advertised startup delay" in
+  let advertised = check_health ~ms:5_000 advertised true "starts probe at advertised deadline" in
+  let limited = Msg.Http_error { status = 429; body = ""; api_error = None } in
+  let rate_limited, _ = health ~ms:5_010 ~retry_after_s:8.0 advertised (Error limited) in
+  let rate_limited = check_health ~ms:13_009 rate_limited false "waits for advertised 429 delay" in
+  ignore (check_health ~ms:13_010 rate_limited true "checks once the 429 delay elapses" : Model.t);
+  let zero_wait, _ = identity ~ms:0 ~retry_after_s:0.0 probing (Error refusal) in
+  let zero_wait = check_health ~ms:999 zero_wait false "zero boot hint respects minimum cadence" in
+  let polled = check_health ~ms:1_000 zero_wait true "zero boot hint retries after one second" in
+  let expired_wait, _ = health ~ms:1_000 ~retry_after_s:0.0 polled (Error limited) in
+  let expired_wait =
+    check_health ~ms:1_999 expired_wait false "expired 429 hint respects minimum cadence"
   in
-  let _, health_failed_cmds = tick ~after_ms:1_000 health_failed in
-  Alcotest.(check bool) "ordinary health failure ends an earlier startup wait" false
-    (has_get_health health_failed_cmds);
-  Alcotest.(check bool) "the refusal keeps when the server said it is starting" true
-    (Option.is_some gated.server_starting_seen_mono);
-  let early, early_cmds = tick ~after_ms:500 gated in
-  Alcotest.(check bool) "no look before a second has passed" false
-    (has_get_health early_cmds);
-  Alcotest.(check bool) "the wait is kept" true
-    (Option.is_some early.server_starting_seen_mono);
-  let due, due_cmds = tick ~after_ms:1_000 gated in
-  Alcotest.(check bool) "a second later the health is asked again" true
-    (has_get_health due_cmds);
-  Alcotest.(check bool) "once" true (Option.is_none due.server_starting_seen_mono);
-  let _, again_cmds = tick ~after_ms:2_000 due in
-  Alcotest.(check bool) "a refusal schedules the next look, not the tick" false
-    (has_get_health again_cmds);
-  let public_boot_health =
+  let polled =
+    check_health ~ms:2_000 expired_wait true "expired 429 hint retries after one second"
+  in
+  let short_wait, _ = health ~ms:2_000 ~retry_after_s:0.25 polled (Error limited) in
+  let short_wait =
+    check_health ~ms:2_999 short_wait false "subsecond 429 hint respects minimum cadence"
+  in
+  ignore (check_health ~ms:3_000 short_wait true "short 429 hint retries after one second" : Model.t);
+  let manual, manual_cmds = Update.step ~now:(at 500) waiting (Msg.Key_event (char_key "r")) in
+  Alcotest.(check bool) "manual refresh owns a new health request" true
+    (has_get_health manual_cmds && not (Epoch.equal manual.epoch waiting.epoch));
+  let in_flight = check_health ~ms:1_000 manual false "manual refresh consumes the previous timer" in
+  let manual_wait, _ = health ~ms:1_100 in_flight (Error refusal) in
+  ignore
+    (check_health ~ms:2_100 manual_wait true "startup refusal after manual refresh retries"
+      : Model.t);
+  let unavailable = Msg.Http_error { status = 500; body = ""; api_error = None } in
+  let unrelated_failure, _ = identity ~ms:0 probing (Error unavailable) in
+  Alcotest.(check bool) "failure before startup was observed records an incident" true
+    (unrelated_failure.incidents <> probing.incidents);
+  ignore (check_health ~ms:1_000 unrelated_failure false "no unscoped background retry" : Model.t);
+  let early = check_health ~ms:500 waiting false "retry does not run early" in
+  let due = check_health ~ms:1_000 early true "startup schedules the first health retry" in
+  ignore (check_health ~ms:2_000 due false "in-flight health check is sent once" : Model.t);
+  let offline, recovery = health ~ms:2_100 due (Error (Msg.Transport Health.Connect_refused)) in
+  Alcotest.(check bool) "a stopped listener returns to offline recovery" true
+    (offline.freshness.server_offline && Option.is_none offline.server_starting
+     && List.exists (function Cmd.Start_local_server -> true | _ -> false) recovery);
+  let timed_out, _ = health ~ms:2_100 due (Error (Msg.Transport Health.Timeout)) in
+  let health_again = check_health ~ms:3_100 timed_out true "health timeout schedules another check" in
+  let public_health =
     match Wire_common.decode_server_health
             (`Assoc [ "server", `String "masc"; "version", `String "fixture"
-                    ; "account_mode", `String "multi_account" ]) with
-    | Ok health -> health
+                    ; "account_mode", `String "multi_account"; "ready", `Bool true ]) with
+    | Ok value -> value
     | Error detail -> Alcotest.fail detail
   in
-  let reprobe, health_cmds =
-    Update.step ~now:(Clock.Mono.after_ms t0 1_000) due
-      (Msg.Server_health_result { epoch = due.epoch; result = Ok public_boot_health })
+  let reprobe, health_cmds = health ~ms:3_105 health_again (Ok public_health) in
+  check_identity health_cmds;
+  Alcotest.(check bool) "boot phase survives health and timeout" true (step reprobe = expected_step);
+  (* #56957: a protocol failure answers the same way on the next try, so it
+     leaves the startup wait through the ordinary error path. *)
+  let body_limit =
+    Msg.Transport (Health.Protocol_error "response body exceeded 65536 byte limit")
   in
-  Alcotest.(check bool) "public health during boot asks whoami again" true
-    (List.exists (function Cmd.Http_get { req = Cmd.Get_auth_whoami; _ } -> true | _ -> false)
-       health_cmds);
-  let refused_again, _ =
-    Update.step ~now:(Clock.Mono.after_ms t0 1_000) reprobe
-      (Msg.Http_reply
-         { epoch = reprobe.epoch; reply = Msg.Reply_auth_whoami (Error (starting_refusal ())) })
+  let ended ~before (after : Model.t) =
+    Option.is_none after.server_starting
+    && Option.is_none (Update_session.server_starting_retry_deadline after)
+    && after.incidents <> before.Model.incidents
   in
-  let _, continuing_cmds = tick ~after_ms:2_000 refused_again in
-  Alcotest.(check bool) "a fresh starting refusal schedules the next probe" true
-    (has_get_health continuing_cmds);
-  let signed_in = { gated with auth_session = Rbac.admin_session } in
-  let settled, settled_cmds = tick ~after_ms:1_000 signed_in in
-  Alcotest.(check bool) "a session that no longer waits is left alone" false
-    (has_get_health settled_cmds);
-  Alcotest.(check bool) "and the wait is dropped" true
-    (Option.is_none settled.server_starting_seen_mono)
+  let broken_health, _ = health ~ms:2_100 due (Error body_limit) in
+  Alcotest.(check bool) "a health protocol failure ends the startup wait with an incident" true
+    (ended ~before:due broken_health);
+  ignore (check_health ~ms:3_100 broken_health false "a health protocol failure is not retried"
+          : Model.t);
+  let broken_identity, _ = identity ~ms:3_110 reprobe (Error body_limit) in
+  Alcotest.(check bool) "an identity protocol failure ends the startup wait with an incident" true
+    (ended ~before:reprobe broken_identity);
+  ignore (check_health ~ms:4_110 broken_identity false "an identity protocol failure is not retried"
+          : Model.t);
+  let accounts_failure =
+    let body = {|{"code":"authorization_zone_uncertain","error":"The server cannot read its accounts right now. Try again later."}|} in
+    match Wire_common.decode_api_error (Yojson.Safe.from_string body) with
+    | Ok api_error -> Msg.Http_error { status = 503; body; api_error = Some api_error }
+    | Error detail -> Alcotest.fail detail
+  in
+  let account_failure_visible (m : Model.t) =
+    match m.auth_session with
+    | Rbac.Auth_unavailable { reason } ->
+        String.equal reason (Msg.http_error_detail accounts_failure)
+    | Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_in _ | Rbac.Signed_out _ -> false
+  in
+  let fresh = Model.initial () in
+  let generic_health_failure, _ = health ~ms:0 fresh (Error unavailable) in
+  Alcotest.(check bool) "an initial generic 5xx records an incident while probing" true
+    (generic_health_failure.auth_session = Rbac.Probing_health
+     && generic_health_failure.incidents <> fresh.incidents);
+  let fresh_unavailable, _ = health ~ms:0 fresh (Error accounts_failure) in
+  Alcotest.(check bool) "first health reports the typed account failure in the auth gate" true
+    (ended ~before:fresh fresh_unavailable
+     && account_failure_visible fresh_unavailable
+     && fresh_unavailable.nav.overlay = Some (Nav.System_gate Nav.Auth_gate));
+  let account_unavailable, _ = identity ~ms:3_110 reprobe (Error accounts_failure) in
+  Alcotest.(check bool) "account store refusal ends the startup wait and keeps its reason" true
+    (ended ~before:reprobe account_unavailable && account_failure_visible account_unavailable);
+  ignore (check_health ~ms:4_110 account_unavailable false "account store refusal has no startup retry"
+          : Model.t);
+  let transient_identity, _ = identity ~ms:3_110 reprobe (Error unavailable) in
+  let retried = check_health ~ms:4_110 transient_identity true "identity 5xx schedules another check" in
+  let before_sign_in, health_cmds = health ~ms:4_115 retried (Ok public_health) in
+  check_identity health_cmds;
+  let signin : Wire_common.auth_whoami =
+    { principal = { kind = Rbac.Human; id = "operator" }
+    ; role = Rbac.Admin
+    ; binding = { kind = Rbac.Session; id = "session" } }
+  in
+  let settled, _ = identity ~ms:4_120 before_sign_in (Ok signin) in
+  Alcotest.(check bool) "identity success signs in and settles startup" true
+    (Rbac.is_authenticated settled.auth_session && Option.is_none settled.server_starting);
+  ignore (check_health ~ms:5_120 settled false "signed-in session stops retrying" : Model.t);
+  let denied = Msg.Http_error { status = 401; body = ""; api_error = None } in
+  let refused, _ = identity ~ms:4_120 before_sign_in (Error denied) in
+  Alcotest.(check bool) "sign-in refusal settles startup" true
+    (Option.is_none refused.server_starting);
+  ignore (check_health ~ms:5_120 refused false "sign-in refusal stops retrying" : Model.t);
+  let reset, _ = Update_session.revert_runtime_token_to_default ~now:(at 500) waiting in
+  Alcotest.(check bool) "credential reset clears startup evidence for the prior epoch" true
+    (Option.is_none reset.server_starting)
 
 (* 4. 409 workspace_mismatch recovery without loop *)
 let test_workspace_mismatch_recovery () =
@@ -1357,7 +1426,7 @@ let test_workspace_mismatch_recovery () =
   (* Repeated 409 on the re-handshake itself must halt cleanly with 0 streams *)
   let m_loop, cmds_loop =
     Update.step ~now:t1 m2
-      (Msg.Server_health_result { epoch = e2; result = Error mismatch })
+      (Msg.Server_health_result { epoch = e2; result = Error (Msg.startup_probe_error mismatch) })
   in
   Alcotest.(check bool) "anti-loop stops further Get_health" false
     (has_get_health cmds_loop);
@@ -21056,7 +21125,7 @@ let test_timeout_detail_retryable_and_update_parity () =
   in
   let m_health, health_cmds =
     Update.step ~now:t0 m0
-      (Msg.Server_health_result { epoch = m0.epoch; result = Error td_err })
+      (Msg.Server_health_result { epoch = m0.epoch; result = Error (Msg.startup_probe_error td_err) })
   in
   Alcotest.(check bool) "health Timeout_detail does not mark server_offline"
     false m_health.freshness.server_offline;
@@ -32713,13 +32782,14 @@ let () =
                        epoch = m_busy.epoch;
                        result =
                          Error
-                           (Msg.Workspace_mismatch
-                              {
-                                expected_instance = Some "inst-old";
-                                observed_instance = Some "inst-new";
-                                observed_workspace_sha256 = None;
-                                message = "server restarted with new instance";
-                              });
+                           (Msg.startup_probe_error
+                              (Msg.Workspace_mismatch
+                                 {
+                                   expected_instance = Some "inst-old";
+                                   observed_instance = Some "inst-new";
+                                   observed_workspace_sha256 = None;
+                                   message = "server restarted with new instance";
+                                 }));
                      })
               in
               Alcotest.(check bool) "epoch incremented on new instance_id" true

@@ -43,12 +43,21 @@ val maybe_recheck_auth : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
 (** Re-probe the current server identity after an unexpected 403/401 on an
     authenticated session, subject to a cooldown. *)
 
+val recover_server_starting :
+  now:Clock.Mono.t -> Msg.startup_probe_error -> Model.t -> (Model.t * Cmd.t list) option
+(** Schedule a health retry for a startup refusal, or for a failure that
+    waiting can still end while that server starts: a timeout, a dropped
+    connection, retryable 5xx or 429. Use the advertised delay when it
+    exceeds the minimum retry interval. Authorization-zone, protocol and
+    decode errors go to the normal health or identity handler. *)
+
 val server_starting_retry_deadline : Model.t -> Clock.Mono.t option
-(** Next health retry after a starting-server refusal, or [None] when the
-    session has no pending startup retry. *)
+(** Next health retry during startup, or [None] when no retry is scheduled. *)
+
+val mark_starting_check_in_flight : Model.t -> Model.t
+(** Consume a scheduled retry when a health or identity check is dispatched,
+    including a manual refresh of the same server. *)
 
 val retry_server_starting : now:Clock.Mono.t -> Model.t -> Model.t * Cmd.t list
-(** One second after the identity check was refused because the server is
-    starting, ask the server's health again while the session still waits on
-    it. The answer decides the next step: a session, or another refusal that
-    schedules the next look. Does nothing in any other state. *)
+(** Dispatch a due health check once. Keep the observed startup step through
+    that check and the subsequent identity probe. *)

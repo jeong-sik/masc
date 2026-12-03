@@ -31,6 +31,7 @@ let api_error_other_code = function
       | Wire_common.Workspace_mismatch
       | Wire_common.Workspace_precondition_failed
       | Wire_common.Server_booting
+      | Wire_common.Authorization_zone_uncertain
       | Wire_common.Validation_failed
       | Wire_common.Sandbox_probe_pending | Wire_common.Store_unavailable ->
           None)
@@ -532,64 +533,42 @@ let apply_http_reply ~now (m : Model.t) reply =
           }
       in
       apply_auth_session_transition ~now ~next_session m
-  | Msg.Reply_auth_whoami (Error (Msg.Workspace_mismatch _ as err)) ->
+  | Msg.Reply_auth_whoami (Error { error = Msg.Workspace_mismatch _ as err; _ }) ->
       record_http_incident ~now ~source:Health.Source_client_http
         ~context:(Say.make ~ko:"서버 신원 확인" ~en:"Server identity check")
         err m
   | Msg.Reply_auth_whoami
       (Error
-         ((Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as err)) ->
-      let auth_methods = Rbac.auth_methods_of_session m.auth_session in
-      let starting = Msg.server_starting_of_error err in
-      let detail =
-        match starting with
-        | Some step ->
-            Say.resolve m.lang
-              (Observed.refusal_reason (Observed.Server_starting step))
-        | None -> Msg.http_error_detail err
-      in
-      let next_session =
-        match err with
-        | Msg.Http_error { status = 401; _ } ->
-            Rbac.Signed_out
-              { auth_methods; reason = Rbac.Signed_out (Some detail) }
-        | Msg.Http_error { status = 403; _ } ->
-            Rbac.Signed_out
-              { auth_methods; reason = Rbac.Forbidden_credential detail }
-        | Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _
-        | Msg.Workspace_mismatch _ ->
-            Rbac.Auth_unavailable { reason = detail }
-      in
-      let m1, inc_cmds =
-        match err, starting with
-        | Msg.Http_error { status = (401 | 403); _ }, _ -> (m, [])
-        | ( ( Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _
-            | Msg.Workspace_mismatch _ ),
-            Some _ ) ->
-            (* A server that is starting has not failed: nothing to record. *)
-            (m, [])
-        | ( ( Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _
-            | Msg.Workspace_mismatch _ ),
-            None ) ->
-            let summary =
-              Say.concat ~sep:": "
-                [
-                  Say.make ~ko:"서버 신원 확인" ~en:"Server identity check";
-                  Msg.http_error_summary err;
-                ]
-            in
-            let incidents, _ =
-              Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix
-                ~source:Health.Source_client_http ~summary ~detail
-                ~status:Health.Resolved m.incidents
-            in
-            ({ m with incidents }, [])
-      in
-      let next, trans_cmds =
-        apply_auth_session_transition ~now ~next_session m1
-      in
-      ( { next with server_starting_seen_mono = Option.map (fun _ -> now) starting }
-      , inc_cmds @ trans_cmds )
+         ({ error = (Msg.Transport _ | Msg.Http_error _ | Msg.Decode_error _) as err; _ }
+           as failure)) -> (
+      match Update_session.recover_server_starting ~now failure m with
+      | Some recovery -> recovery
+      | None ->
+          let auth_methods = Rbac.auth_methods_of_session m.auth_session in
+          let detail = Msg.http_error_detail err in
+          let next_session, incidents =
+            match err with
+            | Msg.Http_error { status = 401; _ } ->
+                ( Rbac.Signed_out { auth_methods; reason = Rbac.Signed_out (Some detail) }
+                , m.incidents )
+            | Msg.Http_error { status = 403; _ } ->
+                ( Rbac.Signed_out { auth_methods; reason = Rbac.Forbidden_credential detail }
+                , m.incidents )
+            | Msg.Http_error _ | Msg.Decode_error _ | Msg.Transport _
+            | Msg.Workspace_mismatch _ ->
+                let summary =
+                  Say.concat ~sep:": "
+                    [ Say.make ~ko:"서버 신원 확인" ~en:"Server identity check"
+                    ; Msg.http_error_summary err ]
+                in
+                let incidents, _ =
+                  Incidents.push ~occurred_at_unix:m.freshness.last_wall_unix
+                    ~source:Health.Source_client_http ~summary ~detail
+                    ~status:Health.Resolved m.incidents
+                in
+                (Rbac.Auth_unavailable { reason = detail }, incidents)
+          in
+          apply_auth_session_transition ~now ~next_session { m with incidents })
   | Msg.Reply_auth_provider_accounts (Ok snap) ->
       ( {
           m with

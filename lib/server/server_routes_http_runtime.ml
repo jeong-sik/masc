@@ -2286,7 +2286,8 @@ let readiness_handler request reqd =
     Server_cached_read_http.respond_prepared ~request reqd prepared
   else
     Server_cached_read_http.respond_prepared_status
-      ~status:`Service_unavailable ~request reqd prepared
+      ~status:`Service_unavailable ~extra_headers:Server_auth.not_initialized_headers
+      ~request reqd prepared
 ;;
 
 let board_comment_request_of_query ~offset ~limit =

@@ -698,6 +698,7 @@ type api_error_code =
   | Workspace_mismatch
   | Workspace_precondition_failed
   | Server_booting
+  | Authorization_zone_uncertain
   | Validation_failed
   | Store_unavailable
   | Other_code of string
@@ -721,6 +722,7 @@ let api_error_code_of_string = function
   | "workspace_mismatch" | "workspace_changed" -> Workspace_mismatch
   | "workspace_precondition_failed" -> Workspace_precondition_failed
   | "server_booting" -> Server_booting
+  | "authorization_zone_uncertain" -> Authorization_zone_uncertain
   | "validation_failed" -> Validation_failed
   | "store_unavailable" -> Store_unavailable
   | other -> Other_code other
@@ -735,6 +737,7 @@ let api_error_code_to_string = function
   | Workspace_mismatch -> "workspace_mismatch"
   | Workspace_precondition_failed -> "workspace_precondition_failed"
   | Server_booting -> "server_booting"
+  | Authorization_zone_uncertain -> "authorization_zone_uncertain"
   | Validation_failed -> "validation_failed"
   | Store_unavailable -> "store_unavailable"
   | Other_code s -> s

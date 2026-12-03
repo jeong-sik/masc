@@ -293,6 +293,12 @@ type image_inspector_state = {
   fetched : inspector_fetched_image Observed.t;
 }
 
+type server_starting = {
+  step : Server_boot.step option;
+  retry_at : Clock.Mono.t option;
+      (** [None] while the health or identity check is in flight. *)
+}
+
 type t = {
   epoch : Epoch.t;
   viewport : viewport;
@@ -309,10 +315,9 @@ type t = {
   server_identity : server_identity;
   auth_session : Rbac.auth_session;
   last_auth_recheck_mono : Clock.Mono.t option;
-  server_starting_seen_mono : Clock.Mono.t option;
-      (** When the server last refused the identity check because it is still
-          starting. [Update_session.retry_server_starting] asks again one second
-          later. *)
+  server_starting : server_starting option;
+      (** Startup reported by the current server, kept until the identity
+          check settles or the connection scope changes. *)
   attention : Attention.t;
   incidents : Incidents.t;
   drafts : Drafts.t;

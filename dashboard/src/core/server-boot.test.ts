@@ -101,8 +101,7 @@ describe('core/server-boot-watch', () => {
       throw new TypeError('Failed to fetch')
     })
     expect(await probeServerBoot(down as unknown as typeof fetch)).toEqual({
-      kind: 'unreachable',
-      reason: 'Failed to fetch',
+      boot: { kind: 'unreachable', reason: 'Failed to fetch' },
     })
     expect(down).toHaveBeenCalledWith('/health/ready', expect.objectContaining({ cache: 'no-store' }))
   })

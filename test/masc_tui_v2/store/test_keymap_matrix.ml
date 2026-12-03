@@ -3562,7 +3562,7 @@ let test_journeys_tab_multipane_dives_safety () =
       (Msg.Server_health_result
          {
            epoch = m_mod.epoch;
-           result = Error (Msg.Transport Health.Connect_refused);
+           result = Error (Msg.startup_probe_error (Msg.Transport Health.Connect_refused));
          })
   in
   Alcotest.(check bool) "R12 Server_offline clears inline_modal" true

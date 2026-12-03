@@ -125,9 +125,9 @@ val is_health_body_ready : string -> bool
 val fetch_health_with_anon_fallback :
   fetch:
     (Http_client.endpoint ->
-    (Masc_tui_protocol.Wire_common.server_health, Msg.http_error) result) ->
+    (Masc_tui_protocol.Wire_common.server_health, Msg.startup_probe_error) result) ->
   Http_client.endpoint ->
-  (Masc_tui_protocol.Wire_common.server_health, Msg.http_error) result
+  (Masc_tui_protocol.Wire_common.server_health, Msg.startup_probe_error) result
 (** Probe [/health] using [ep]. If an authenticated probe fails with HTTP 401
     or 403, retry [/health] once anonymously ([credential = No_credential])
     without mutating the caller's stored endpoint so [Public_health] resolves

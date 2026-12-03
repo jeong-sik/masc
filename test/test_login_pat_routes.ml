@@ -422,6 +422,11 @@ let a_stopped_zone_lists_nothing () =
     let expected = R.zone_uncertain uncertain in
     Alcotest.(check int) "the list of a stopped zone" (code expected) (code answer);
     Alcotest.(check string)
+      "the unavailable account store has a stable refusal code"
+      "authorization_zone_uncertain"
+      (Yojson.Safe.Util.member "code" (Yojson.Safe.from_string answer.R.body)
+       |> Yojson.Safe.Util.to_string);
+    Alcotest.(check string)
       "with the refusal of a zone that cannot be trusted"
       expected.R.body
       answer.R.body)

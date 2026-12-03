@@ -265,6 +265,11 @@ type image_inspector_state = {
   fetched : inspector_fetched_image Observed.t;
 }
 
+type server_starting = {
+  step : Server_boot.step option;
+  retry_at : Clock.Mono.t option;
+}
+
 type t = {
   epoch : Epoch.t;
   viewport : viewport;
@@ -281,7 +286,7 @@ type t = {
   server_identity : server_identity;
   auth_session : Rbac.auth_session;
   last_auth_recheck_mono : Clock.Mono.t option;
-  server_starting_seen_mono : Clock.Mono.t option;
+  server_starting : server_starting option;
   attention : Attention.t;
   incidents : Incidents.t;
   drafts : Drafts.t;
@@ -820,7 +825,7 @@ let initial ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_ko)
       };
     auth_session;
     last_auth_recheck_mono = None;
-    server_starting_seen_mono = None;
+    server_starting = None;
     attention = Attention.empty;
     incidents = Incidents.empty;
     drafts = Drafts.empty;

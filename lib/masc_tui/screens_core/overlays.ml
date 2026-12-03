@@ -5562,12 +5562,29 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             ]
         end
     | Nav.Auth_gate ->
-        let title =
-          Say.resolve lang (Rbac.auth_gate_title model.auth_session)
+        let title, badge, detail, remediation =
+          match model.server_starting with
+          | Some { step; _ } ->
+              let detail =
+                match step with
+                | Some step -> Server_boot.progress step
+                | None ->
+                    Say.make ~ko:"서버 응답을 기다리는 중입니다."
+                      ~en:"Waiting for the server to respond."
+              in
+              ( Say.make ~ko:"서버 시작 중" ~en:"Server starting"
+              , Say.make ~ko:"연결 대기" ~en:"Waiting"
+              , detail
+              , Say.make ~ko:"서버가 준비되면 자동으로 연결합니다."
+                  ~en:"The TUI will connect when the server is ready." )
+          | None ->
+              ( Rbac.auth_gate_title model.auth_session
+              , Rbac.session_badge ~compact:true model.auth_session
+              , Rbac.auth_gate_detail model.auth_session
+              , Rbac.auth_gate_remediation model.auth_session )
         in
-        let badge_text =
-          Say.resolve lang (Rbac.session_badge ~compact:true model.auth_session)
-        in
+        let title = Say.resolve lang title in
+        let badge_text = Say.resolve lang badge in
         let inner =
           Card.draw ~cache grid ~rect:modal_r ~theme
             {
@@ -5584,10 +5601,12 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
             }
         in
         let mode_str =
-          match model.auth_session with
-          | Rbac.Probing_health | Rbac.Probing_identity _ ->
+          match model.server_starting, model.auth_session with
+          | Some _, _ ->
+              Say.resolve lang (Say.make ~ko:"시작 중" ~en:"starting")
+          | None, (Rbac.Probing_health | Rbac.Probing_identity _) ->
               Say.resolve lang (Say.make ~ko:"확인 중" ~en:"probing")
-          | Rbac.Signed_in _ | Rbac.Signed_out _ | Rbac.Auth_unavailable _ ->
+          | None, (Rbac.Signed_in _ | Rbac.Signed_out _ | Rbac.Auth_unavailable _) ->
               Say.resolve lang (Say.make ~ko:"다중 계정" ~en:"multi-account")
         in
         let scope_info =
@@ -5600,10 +5619,9 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
               Printf.sprintf "Mode: %s" mode_str
         in
         let detail_line =
-          Say.resolve lang (Rbac.auth_gate_detail model.auth_session)
-        in
-        let remediation_line =
-          Say.resolve lang (Rbac.auth_gate_remediation model.auth_session)
+          match model.server_starting with
+          | Some _ -> (attn_st, Say.resolve lang detail)
+          | None -> (crit_st, Glyph.to_utf8 Glyph.Locked ^ " " ^ Say.resolve lang detail)
         in
         let token_lines =
           if model.account.token_editor.active then
@@ -5655,8 +5673,8 @@ let render_system_gate grid ~cache ~(rect : Rect.t) ~(theme : Theme.t)
         draw_lines inner ~rail_tone:(Some Theme.Status_attention)
           ([
              (anchor_st, scope_info);
-             (crit_st, Glyph.to_utf8 Glyph.Locked ^ " " ^ detail_line);
-             (whisper_st, remediation_line);
+             detail_line;
+             (whisper_st, Say.resolve lang remediation);
            ]
           @ token_lines)
     | Nav.Media_viewer when Option.is_some model.image_inspector -> (

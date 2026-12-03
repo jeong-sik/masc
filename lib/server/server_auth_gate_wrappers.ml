@@ -64,11 +64,11 @@ let respond_engine_starting reqd =
   in
   let headers =
     Httpun.Headers.of_list
-      [ "content-type", "application/json; charset=utf-8"
-      ; "cache-control", "no-store"
-      ; "retry-after", "1"
-      ; "content-length", string_of_int (String.length body)
-      ]
+      ([ "content-type", "application/json; charset=utf-8"
+       ; "cache-control", "no-store"
+       ; "content-length", string_of_int (String.length body)
+       ]
+       @ Server_auth.not_initialized_headers)
   in
   Http_reqd.respond_with_string reqd (Httpun.Response.create ~headers `Service_unavailable) body
 ;;

@@ -813,7 +813,9 @@ let test_unified_bootstrap_and_demotion_cleanup () =
              epoch = m1.epoch;
              reply =
                Msg.Reply_auth_whoami
-                 (Error (Msg.Http_error { status; body = "err"; api_error = None }));
+                 (Error
+                    (Msg.startup_probe_error
+                       (Msg.Http_error { status; body = "err"; api_error = None })));
            })
     in
     Alcotest.(check bool) (label ^ " session") true (expect_pred m_err.auth_session);

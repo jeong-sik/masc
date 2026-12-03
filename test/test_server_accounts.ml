@@ -1369,9 +1369,13 @@ let test_serves_its_table_alone () =
          ready and a decision can rest on the zone, and nothing of the
          process: the whole answer is compared. The listener answers before
          the engine is ready, and the server is not ready before it. *)
-      let probe ~moment path expected_status expected =
-        let status, body = request ~net ~port ~meth:"GET" path in
+      let probe ~moment ?retry_after path expected_status expected =
+        let status, headers, body = exchange ~net ~port ~meth:"GET" path in
         Alcotest.(check int) (Printf.sprintf "GET %s %s" path moment) expected_status status;
+        Alcotest.(check (option string))
+          (Printf.sprintf "Retry-After of %s %s" path moment)
+          retry_after
+          (header "retry-after" headers);
         Alcotest.(check string)
           (Printf.sprintf "the whole answer of %s %s" path moment)
           expected
@@ -1379,7 +1383,7 @@ let test_serves_its_table_alone () =
       in
       let before = "before the engine is ready" in
       probe ~moment:before Server_health_paths.liveness 200 {|{"live":true}|};
-      probe ~moment:before Server_health_paths.readiness 503 {|{"ready":false}|};
+      probe ~moment:before ~retry_after:"1" Server_health_paths.readiness 503 {|{"ready":false}|};
       Eio.Promise.resolve engine_is_ready ();
       probe
         ~moment:"once the engine is ready"

@@ -132,6 +132,17 @@
 }
 
 .wk-comparison-claim:hover { border-color: var(--wk-link); }
+.wk-comparison-claim[aria-current='true'] strong { color: var(--atlas-blue, var(--info-fg)); }
+.wk-comparison-claim[aria-current='true'] .wk-comparison-claim-category::before {
+  display: inline-block;
+  width: 0.39rem;
+  aspect-ratio: 1;
+  margin-inline-end: 0.4rem;
+  border-radius: 50%;
+  background: var(--atlas-blue, var(--info-fg));
+  box-shadow: 0 0 0.4rem var(--atlas-blue, var(--info-fg));
+  content: '';
+}
 .wk-comparison-claim strong { font-size: 0.88rem; overflow-wrap: anywhere; }
 .wk-comparison-claim-category, .wk-comparison-open { color: var(--wk-link); font-size: 0.74rem; }
 .wk-comparison-claim-category { font-family: var(--font-mono); }

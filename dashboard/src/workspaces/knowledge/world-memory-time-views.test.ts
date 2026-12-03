@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/pre
 import { html } from 'htm/preact'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WorldMemoryChronicleEvent, WorldMemoryChronology } from './world-memory-chronology-model'
-import { WorldMemoryKeeperLanes, WorldMemoryTimeSlices, type WorldMemoryTimeSlicePosition } from './world-memory-time-views'
+import { WorldMemoryKeeperLanes, WorldMemoryTimeSlices, type WorldMemoryKeeperLanePosition, type WorldMemoryTimeSlicePosition } from './world-memory-time-views'
 
 const from = Date.parse('2026-11-25T00:00:00Z') / 1000
 const hour = 3600
@@ -71,6 +71,65 @@ describe('World Memory time views', () => {
     expect(within(lanes).queryByText('keeper-00')).toBeNull()
     const evidence = screen.getByRole('region', { name: 'keeper-12 변경 기록' })
     expect(within(evidence).getByRole('button', { name: /변경 12/ }).getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('reopens the manually browsed Keeper page and exact group after using another time view', () => {
+    const position = { current: {} as WorldMemoryKeeperLanePosition }
+    const otherKeepers = Array.from({ length: 12 }, (_, index) => {
+      const keeper = `keeper-${String(index).padStart(2, '0')}`
+      return change(keeper, `변경 ${index}`, from, keeper, keeper)
+    })
+    const events = [changes.latest, changes.near, changes.morning].map((event) => ({ ...event, authorKeeper: 'keeper-12' }))
+    const data = { ...chronology, events: [...events, ...otherKeepers] }
+    const select = vi.fn()
+    const view = (claimId: string, window: '24h' | '7d' = '24h') => html`<${WorldMemoryKeeperLanes}
+      chronology=${data} window=${window} selectedEventKey=${null} selectedClaimId=${claimId}
+      position=${position} onSelectEvent=${select} />`
+    const lanes = () => screen.getByRole('region', { name: 'Keeper와 변경 시각' })
+    const group = () => within(lanes()).getByRole('button', { name: 'keeper-12, 인접 변경 2건' })
+    const evidence = () => screen.getByRole('region', { name: 'keeper-12 변경 기록' })
+
+    const rendered = render(view('keeper-00'))
+    const pages = screen.getByRole('navigation', { name: 'Keeper 레인 페이지' })
+    fireEvent.click(within(pages).getByRole('button', { name: '다음' }))
+    fireEvent.click(group())
+    rendered.rerender(html`<${WorldMemoryTimeSlices} chronology=${data} window="24h"
+      selectedEventKey=${null} selectedClaimId="keeper-00" onSelectEvent=${select} />`)
+    rendered.rerender(view('keeper-00'))
+
+    expect(within(lanes()).queryByText('keeper-00')).toBeNull()
+    expect(group().getAttribute('aria-pressed')).toBe('true')
+    expect(within(evidence()).queryByText('배포 보고서')).toBeNull()
+    fireEvent.click(within(evidence()).getByRole('button', { name: /검증 근거/ }))
+    expect(select).toHaveBeenCalledWith(events[2])
+
+    rendered.rerender(view('keeper-00', '7d'))
+    expect(within(lanes()).getByText('keeper-00')).toBeTruthy()
+    expect(within(lanes()).queryByText('keeper-12')).toBeNull()
+    rendered.rerender(view('keeper-01'))
+    expect(within(lanes()).getByText('keeper-01')).toBeTruthy()
+    expect(within(lanes()).queryByText('keeper-12')).toBeNull()
+  })
+
+  it('does not restore a remembered group from an unrelated history snapshot with reused row keys', () => {
+    const position = { current: {} as WorldMemoryKeeperLanePosition }
+    const first = { ...changes.near, key: 'updated:row:0', authorKeeper: 'z-original' }
+    const second = { ...changes.morning, key: 'updated:row:1', authorKeeper: 'z-original' }
+    const control = change('updated:row:2', '독립 변경', from, 'a-control', null)
+    const view = (events: readonly WorldMemoryChronicleEvent[]) => html`<${WorldMemoryKeeperLanes}
+      chronology=${{ ...chronology, events }} window="24h" selectedEventKey=${null} selectedClaimId=${null}
+      position=${position} onSelectEvent=${vi.fn()} />`
+    const group = () => screen.getByRole('button', { name: 'z-original, 인접 변경 2건' })
+
+    const rendered = render(view([first, second, control]))
+    fireEvent.click(group())
+    expect(group().getAttribute('aria-pressed')).toBe('true')
+    rendered.rerender(html`<div />`)
+    rendered.rerender(view([{ ...first, claimLabel: '새 기록 1' }, { ...second, claimLabel: '새 기록 2' }, control]))
+
+    expect(group().getAttribute('aria-pressed')).toBe('false')
+    expect(screen.getByRole('region', { name: 'a-control 변경 기록' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'z-original 변경 기록' })).toBeNull()
   })
 
   it('clears an opened group and returns focus to the lane when refreshed history reuses row keys', () => {

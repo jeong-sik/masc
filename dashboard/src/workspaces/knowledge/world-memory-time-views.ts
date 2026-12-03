@@ -166,6 +166,23 @@ interface LaneMark {
   readonly changes: DatedChange[]
 }
 
+interface KeeperLaneBrowse {
+  readonly events: readonly Change[]
+  readonly window: TimeWindow
+  readonly eventKey: string | null
+  readonly claimId: string | null
+  readonly page: number | null
+  readonly mark: LaneMark | null
+}
+
+export interface WorldMemoryKeeperLanePosition {
+  browse?: KeeperLaneBrowse
+}
+
+interface KeeperLanesProps extends TimeViewProps {
+  readonly position?: { readonly current: WorldMemoryKeeperLanePosition }
+}
+
 function groupByKeeper(dated: readonly DatedChange[]): KeeperRow[] {
   const groups = new Map<string | null, DatedChange[]>()
   for (const event of dated) {
@@ -224,7 +241,7 @@ function TimeTicks({ domain }: { readonly domain: DateDomain }) {
   `
 }
 
-export function WorldMemoryKeeperLanes(props: TimeViewProps) {
+export function WorldMemoryKeeperLanes(props: KeeperLanesProps) {
   const { dated, domain, undated } = useTimeData(props.chronology)
   const lanes = useMemo(() => groupByKeeper(dated), [dated])
   const laneScroll = useRef<HTMLDivElement>(null)
@@ -235,21 +252,25 @@ export function WorldMemoryKeeperLanes(props: TimeViewProps) {
     changes.some((event) => changeSelected(event, { selectedEventKey, selectedClaimId }))),
   [lanes, anchor, selectedEventKey, selectedClaimId])
   const selected = lanes[selectedLaneIndex]
-  const [draft, setDraft] = useState<{
-    readonly window: TimeWindow
-    readonly anchor: string | null
-    readonly page: number
-  } | null>(null)
-  const [explicitMark, setExplicitMark] = useState<{
-    readonly mark: LaneMark
-    readonly window: TimeWindow
-    readonly anchor: string | null
-  } | null>(null)
-  const activeMark = explicitMark?.window === props.window && explicitMark.anchor === anchor ? explicitMark.mark : null
+  const [draft, setDraft] = useState<KeeperLaneBrowse | null>(() => {
+    const saved = props.position?.current.browse
+    if (!saved) return null
+    // The page number belongs to this event set. A remembered group still
+    // needs to match the current lane's exact records after any refresh.
+    return saved.events === props.chronology.events ? saved : { ...saved, page: null }
+  })
+  const browsing = draft?.window === props.window && draft.eventKey === selectedEventKey
+    && draft.claimId === selectedClaimId ? draft : null
+  const activeMark = browsing?.mark ?? null
   const total = Math.ceil(lanes.length / PAGE_SIZE)
   const targetPage = Math.floor(Math.max(0, selectedLaneIndex) / PAGE_SIZE)
-  const userPaged = draft?.window === props.window && draft.anchor === anchor
-  const page = Math.min(userPaged ? draft.page : targetPage, Math.max(0, total - 1))
+  const page = Math.min(browsing?.page ?? targetPage, Math.max(0, total - 1))
+  const rememberBrowse = (page: number | null, mark: LaneMark | null) => {
+    const next = { events: props.chronology.events, window: props.window,
+      eventKey: selectedEventKey, claimId: selectedClaimId, page, mark }
+    setDraft(next)
+    if (props.position) props.position.current.browse = next
+  }
   const visibleLanes = useMemo(() => domain === null ? [] : lanes
     .slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
     .map((lane) => ({ lane, marks: buildLaneMarks(lane, domain) })), [lanes, domain, page])
@@ -310,7 +331,7 @@ export function WorldMemoryKeeperLanes(props: TimeViewProps) {
                         }}
                         onBlur=${() => { focusedMark.current = null }}
                         onClick=${() => {
-                          if (count !== null) setExplicitMark({ mark, window: props.window, anchor })
+                          if (count !== null) rememberBrowse(browsing?.page ?? null, mark)
                           else props.onSelectEvent(first)
                         }}>${count}</button>
                     `
@@ -322,10 +343,7 @@ export function WorldMemoryKeeperLanes(props: TimeViewProps) {
         </div>
         <${ChangeKindLegend} dated=${dated} />
         <${PageControls} page=${page} total=${total} label="Keeper 레인 페이지"
-          onPage=${(next: number) => {
-            setExplicitMark(null)
-            setDraft({ window: props.window, anchor, page: next })
-          }} />
+          onPage=${(next: number) => rememberBrowse(next, null)} />
         ${keeper && html`<${ChangeList} key=${currentBucket?.first.key ?? keeper.lane.keeper}
           title=${`${keeperLabel(keeper.lane.keeper)} 변경 기록`} events=${exactChanges} props=${props} />`}
       `}

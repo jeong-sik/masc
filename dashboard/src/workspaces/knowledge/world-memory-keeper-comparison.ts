@@ -12,6 +12,7 @@ interface KeeperComparisonProps {
   readonly edges: readonly WorldMemoryEdge[]
   readonly participation: ReturnType<typeof indexWorldMemoryParticipation>
   readonly visibleClaimIds?: ReadonlySet<string>
+  readonly selectedClaimId: string | null
   readonly state: WorldMemoryKeeperComparisonState
   readonly onChange: (update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => void
   readonly onOpenClaim: (claimId: string) => void
@@ -28,16 +29,18 @@ export interface WorldMemoryKeeperComparisonState {
 
 const PAGE_SIZE = 12
 
-function ClaimCard({ claim, pair, onOpenClaim }: {
+function ClaimCard({ claim, pair, selectedClaimId, onOpenClaim }: {
   readonly claim: WorldClaimRow | undefined
   readonly pair: KeeperPair
+  readonly selectedClaimId: string | null
   readonly onOpenClaim: (claimId: string) => void
 }) {
   if (!claim) return null
   const proposer = claim.provenance?.kind === 'proposed_by' ? asNonEmptyString(claim.provenance.keeperId) : null
   const contributors = new Set(claim.supportingKeepers.map(asNonEmptyString))
   return html`
-    <button type="button" class="wk-comparison-claim" onClick=${() => onOpenClaim(claim.claimId)}>
+    <button type="button" class="wk-comparison-claim" aria-current=${claim.claimId === selectedClaimId ? 'true' : undefined}
+      onClick=${() => onOpenClaim(claim.claimId)}>
       <span class="wk-comparison-claim-category">${claim.category ?? 'fact'}</span>
       <strong>${claim.claim}</strong>
       <span class="wk-comparison-roles">
@@ -55,10 +58,11 @@ function ClaimCard({ claim, pair, onOpenClaim }: {
   `
 }
 
-function ClaimRelation({ record, claims, pair, onOpenClaim }: {
+function ClaimRelation({ record, claims, pair, selectedClaimId, onOpenClaim }: {
   readonly record: WorldMemoryKeeperRelation
   readonly claims: ReadonlyMap<string, WorldClaimRow>
   readonly pair: KeeperPair
+  readonly selectedClaimId: string | null
   readonly onOpenClaim: (claimId: string) => void
 }) {
   const directed = record.kind === 'directed'
@@ -68,11 +72,11 @@ function ClaimRelation({ record, claims, pair, onOpenClaim }: {
   return html`
     <li class=${`wk-comparison-record wk-comparison-record--${kind}`}>
       <div class="wk-comparison-path">
-        <${ClaimCard} claim=${claims.get(leftId)} pair=${pair} onOpenClaim=${onOpenClaim} />
+        <${ClaimCard} claim=${claims.get(leftId)} pair=${pair} selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />
         <span class="wk-comparison-relation" aria-label=${directed ? `출처에서 결과로 ${labelForWorldEdgeKind(kind)}` : '두 주장 사이의 충돌'}>
           <b aria-hidden="true">${directed ? '→' : '↔'}</b> ${labelForWorldEdgeKind(kind)}
         </span>
-        <${ClaimCard} claim=${claims.get(rightId)} pair=${pair} onOpenClaim=${onOpenClaim} />
+        <${ClaimCard} claim=${claims.get(rightId)} pair=${pair} selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />
       </div>
       ${record.reason && html`<p class="wk-comparison-reason">${record.reason}</p>`}
     </li>
@@ -80,7 +84,7 @@ function ClaimRelation({ record, claims, pair, onOpenClaim }: {
 }
 
 export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
-  const { participation, edges, visibleClaimIds, claims, onOpenClaim, onChange, state } = props
+  const { participation, edges, visibleClaimIds, claims, selectedClaimId, onOpenClaim, onChange, state } = props
   const { pair, evidenceView, page } = state
   const [first, second] = pair
   const firstAvailable = participation.byKeeper.has(first) ? first : ''
@@ -149,10 +153,12 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
             ${activeView === 'shared'
               ? evidence.sharedClaimIds.slice(start, end).map((claimId) => html`
                   <li key=${claimId} class="wk-comparison-record">
-                    <${ClaimCard} claim=${claimById.get(claimId)} pair=${pair} onOpenClaim=${onOpenClaim} />
+                    <${ClaimCard} claim=${claimById.get(claimId)} pair=${pair}
+                      selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />
                   </li>`)
               : evidence.relations.slice(start, end).map((record, index) => html`
-                  <${ClaimRelation} key=${start + index} record=${record} claims=${claimById} pair=${pair} onOpenClaim=${onOpenClaim} />`)}
+                  <${ClaimRelation} key=${start + index} record=${record} claims=${claimById} pair=${pair}
+                    selectedClaimId=${selectedClaimId} onOpenClaim=${onOpenClaim} />`)}
           </ul>
           ${records > PAGE_SIZE && html`
             <div class="wk-comparison-pages" role="group" aria-label="관계 근거 페이지">

@@ -8,8 +8,11 @@ import {
   type WorldMemoryChronicleEvent,
   type WorldMemoryChronology as WorldMemoryChronologyData,
 } from './world-memory-chronology-model'
-import { WorldMemoryKeeperLanes, WorldMemoryTimeSlices, type WorldMemoryTimeSlicePosition } from './world-memory-time-views'
-import type { WorldDiffViewModel } from './types'
+import {
+  WorldMemoryKeeperLanes, WorldMemoryTimeSlices,
+  type WorldMemoryKeeperLanePosition, type WorldMemoryTimeSlicePosition,
+} from './world-memory-time-views'
+import type { WorldClaimRow, WorldDiffViewModel } from './types'
 
 type ChronicleKind = WorldMemoryChronicleEvent['kind']
 export type WorldMemoryChronologyView = 'list' | 'lanes' | 'slices'
@@ -78,6 +81,23 @@ function recordDate(timestampSec: number | null): Date | null {
   if (timestampSec === null) return null
   const date = new Date(timestampSec * 1000)
   return Number.isFinite(date.getTime()) ? date : null
+}
+
+export function WorldMemorySelectionCaption({ claim, event }: {
+  readonly claim?: WorldClaimRow
+  readonly event?: WorldMemoryChronicleEvent
+}) {
+  const date = event ? recordDate(event.timestampSec) : null
+  const title = event
+    ? event.claimLabel ?? event.summary ?? event.factId ?? KIND_LABELS[event.kind]
+    : claim?.claim
+  return html`
+    <span class="mg-selection-point" aria-hidden="true"></span>
+    <span class="mg-selection-label">${event ? '변경' : '기억'}</span>
+    <strong title=${title}>${title}</strong>
+    ${date ? html`<time dateTime=${date.toISOString()}>${dayKey(date)} ${RECORD_TIME.format(date)}</time>`
+      : event && html`<span class="mg-selection-label">시각 미상</span>`}
+  `
 }
 
 interface ChronicleDay {
@@ -244,6 +264,7 @@ export function WorldMemoryChronology({
 }: ChronologyProps) {
   const [draft, setDraft] = useState<{ readonly window: TimeWindow; readonly filter: Filter }>({ window, filter: EMPTY_FILTER })
   const slicePosition = useRef<WorldMemoryTimeSlicePosition>({})
+  const lanePosition = useRef<WorldMemoryKeeperLanePosition>({})
   const filter = draft.window === window ? draft.filter : EMPTY_FILTER
   const events = chronology?.events ?? EMPTY_EVENTS
   const hasMissingEvidence = (diff?.historyCoverage?.missingEvidenceCount ?? 0) > 0
@@ -355,7 +376,7 @@ export function WorldMemoryChronology({
           ${view === 'lanes' && filteredChronology && html`
             <${WorldMemoryKeeperLanes} chronology=${filteredChronology} window=${window}
               selectedEventKey=${selectedEvent?.key ?? null} selectedClaimId=${selectedChange ? null : selectedClaimId}
-              onSelectEvent=${onSelectEvent} />
+              onSelectEvent=${onSelectEvent} position=${lanePosition} />
           `}
           ${view === 'slices' && filteredChronology && html`
             <${WorldMemoryTimeSlices} chronology=${filteredChronology} window=${window}

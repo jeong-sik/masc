@@ -157,8 +157,11 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     expect(entry(older.claim_text)?.querySelector('details')?.textContent).toContain(older.before_text)
     expect(entry(newer.claim_text)?.querySelector('details')).toBeNull()
     entry(older.claim_text)!.querySelector<HTMLButtonElement>('button')!.click()
+    const context = () => container.querySelector('[aria-label="현재 선택"]')
     await vi.waitFor(() => {
       expect(container.querySelector('[data-testid="mg-inspector"]')?.textContent).toContain(newer.claim_text)
+      expect(context()?.querySelector('strong')?.textContent).toBe(older.claim_text)
+      expect(context()?.querySelector('time')?.getAttribute('datetime')).toBe(new Date(older.recorded_at).toISOString())
     })
     container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!.click()
     await vi.waitFor(() => expect(selected()?.textContent).toContain('r22'))
@@ -183,6 +186,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(chronology()?.textContent).toContain('선택한 변경이 현재 조회 결과에 없습니다.')
     })
     expect(selected()).toBeNull()
+    context()?.querySelector('button')?.click()
+    await vi.waitFor(() => expect(context()).toBeNull())
+    expect(document.activeElement).toBe(container.querySelector('[data-testid="mg-tab-chronology"]'))
   })
 
   it('returns from the map to the same filtered chronology page', async () => {
@@ -442,6 +448,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       const inspector = container.querySelector('[data-testid="mg-inspector"]')
       expect(inspector?.textContent).toContain('wf-1')
       expect(document.activeElement).toBe(inspector?.querySelector('.mg-inspector-claim'))
+      expect(endpoints[0]?.getAttribute('aria-current')).toBe('true')
+      expect(endpoints[1]?.getAttribute('aria-current')).toBeNull()
     })
   })
 

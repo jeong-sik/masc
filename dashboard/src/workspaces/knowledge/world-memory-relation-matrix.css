@@ -14,6 +14,7 @@
 }
 
 .wm-matrix-heading p,
+.wm-matrix-context,
 .wm-matrix-key,
 .wm-matrix-conflicts {
   margin: 0.45rem 0 0;

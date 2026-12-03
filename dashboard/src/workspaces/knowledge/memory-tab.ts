@@ -47,13 +47,13 @@ import {
 } from './memory-graph-model'
 import { MemoryGraphView, type MemoryGraphFocusRequest } from './memory-graph-view'
 import { indexWorldMemoryBundles } from './world-memory-bundles'
-import { WorldMemoryCategoryExplorer } from './world-memory-category-explorer'
+import { WorldMemoryCategoryExplorer, type WorldMemoryCategoryPosition } from './world-memory-category-explorer'
 import {
-  WorldMemoryChronology, WorldMemoryHistoryCoverage, WorldMemoryPeriodPicker,
+  WorldMemoryChronology, WorldMemoryHistoryCoverage, WorldMemoryPeriodPicker, WorldMemorySelectionCaption,
   type WorldMemoryChronologySelection, type WorldMemoryChronologyView,
 } from './world-memory-chronology'
-import { buildWorldMemoryChronology, type WorldMemoryChronicleEvent } from './world-memory-chronology-model'
-import { WorldMemoryRelationMatrix } from './world-memory-relation-matrix'
+import { buildWorldMemoryChronology, sameChronicleRecord, type WorldMemoryChronicleEvent } from './world-memory-chronology-model'
+import { WorldMemoryRelationMatrix, type WorldMemoryMatrixPosition } from './world-memory-relation-matrix'
 import { WorldMemoryKeeperComparison, type WorldMemoryKeeperComparisonState } from './world-memory-keeper-comparison'
 import { indexWorldMemoryParticipation } from './world-memory-participation'
 import {
@@ -174,6 +174,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [keeperComparison, setKeeperComparison] = useState<WorldMemoryKeeperComparisonState | null>(null)
   const [focusClaimReq, setFocusClaimReq] = useState<MemoryGraphFocusRequest | null>(null)
   const [chronologyView, setChronologyView] = useState<WorldMemoryChronologyView>('list')
+  const browsePosition = useMemo(() => ({
+    categories: { current: null as WorldMemoryCategoryPosition | null },
+    matrix: { current: null as WorldMemoryMatrixPosition | null },
+  }), [epoch])
   const [memorySelection, setMemorySelection] = useState<{
     readonly claimId: string | null
     readonly dated: WorldMemoryChronologySelection | null
@@ -373,11 +377,24 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     return ids
   }, [chronology])
   const selectedClaimId = memorySelection.claimId
+  const selectedClaim = selectedClaimId === null ? undefined : world?.claims.find((claim) => claim.claimId === selectedClaimId)
+  const selectedDatedEvent = useMemo(() => {
+    const selection = memorySelection.dated
+    if (!selection) return undefined
+    const { event, snapshot } = selection
+    if (event.seq === null && snapshot !== diffData) return event
+    return chronology?.events.find((current) => sameChronicleRecord(event, current)) ?? event
+  }, [memorySelection.dated, chronology, diffData])
+  const selectionContext = selectedClaim || selectedDatedEvent ? {
+    content: html`<${WorldMemorySelectionCaption} claim=${selectedClaim} event=${selectedDatedEvent} />`,
+    onClear: () => setMemorySelection({ claimId: null, dated: null }),
+  } : undefined
   const chronologyStatus = diffObs.kind === 'value' ? 'ready'
     : diffObs.kind === 'failed' ? 'failed'
       : diffObs.kind === 'absent' || diffObs.kind === 'unreported' ? 'unavailable' : 'loading'
   const chronologyPane = html`
     <${WorldMemoryChronology}
+      key=${epoch}
       chronology=${chronology}
       diff=${diffData}
       window=${activeWin}
@@ -616,21 +633,22 @@ export function MemoryTab(_props: WorkspaceViewProps) {
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
           chronologyPane=${chronologyPane}
-          worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim }}
+          worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim, context: selectionContext }}
           matrixPane=${fullWorldGraph && html`
             <div class="wc-matrix-period">
               <${WorldMemoryHistoryCoverage} coverage=${diffData?.historyCoverage} />
               <${WorldMemoryPeriodPicker} window=${activeWin} onWindowChange=${setTimeWindow} />
             </div>
             ${changedClaimIds !== null ? html`
-              <${WorldMemoryRelationMatrix} layout=${fullWorldGraph} changedClaimIds=${changedClaimIds}
+              <${WorldMemoryRelationMatrix} key=${epoch} layout=${fullWorldGraph} changedClaimIds=${changedClaimIds}
+                window=${activeWin} position=${browsePosition.matrix}
                 selectedClaimId=${selectedClaimId} onSelectClaim=${selectWorldClaim} />
             ` : html`<p class="wc-empty" role="status">${chronologyStatus === 'loading'
               ? '이 기간의 변경 기록을 불러오는 중입니다.' : '이 기간의 변경 기록을 확인할 수 없습니다.'}</p>`}
           `}
           categoryPane=${world && html`
-            <${WorldMemoryCategoryExplorer} claims=${world.claims} categories=${worldCategories}
-              selectedClaimId=${selectedClaimId} onOpenClaim=${openGraphClaim} />
+            <${WorldMemoryCategoryExplorer} key=${epoch} claims=${world.claims} categories=${worldCategories}
+              position=${browsePosition.categories} selectedClaimId=${selectedClaimId} onOpenClaim=${openGraphClaim} />
           `}
           scopeControls=${html`
             <${WorldMemoryScopePanel}
@@ -652,6 +670,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                     edges=${worldEdges}
                     participation=${worldParticipation}
                     visibleClaimIds=${graphProjection?.visible}
+                    selectedClaimId=${selectedClaimId}
                     state=${keeperComparison}
                     onChange=${(update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => {
                       setKeeperComparison((current) => current && update(current))

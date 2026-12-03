@@ -72,6 +72,10 @@ export interface MemoryGraphViewProps {
     readonly claimId: string | null
     readonly onChange: (claimId: string | null) => void
     readonly onReveal: (claimId: string) => void
+    readonly context?: {
+      readonly content: ComponentChildren
+      readonly onClear: () => void
+    }
   }
   readonly pinnedClaimIds?: ReadonlySet<string>
   readonly onTogglePinnedClaim?: (id: string) => void
@@ -860,6 +864,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const preparedGraph = overviewTab ? null : prepareMemoryGraph(activeGraphLayout)
   const isAtlas = activeGraphLayout.mode === 'world'
   const sharedClaimId = props.worldSelection?.claimId ?? null
+  const selectionContext = props.worldSelection?.context
   const selectedNodeId = props.worldSelection
     ? (sharedClaimId === null ? null : preparedGraph?.nodeIdsByRawId.get(sharedClaimId) ?? null)
     : localSelectedNodeId
@@ -1727,7 +1732,16 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       <header class="mg-header">
         <div class="mg-heading">
           <h3 class="mg-title">${isAtlas ? props.chronologyPane ? '월드 메모리' : '월드 메모리 지도' : activeGraphLayout.title}</h3>
-          <span class="mg-subtitle mono">${activeGraphLayout.subtitle}</span>
+          ${selectionContext ? html`
+            <div class="mg-selection-context" role="group" aria-label="현재 선택">
+              ${selectionContext.content}
+              <button type="button" aria-label="선택한 기억 또는 변경 지우기"
+                onClick=${() => {
+                  selectionContext.onClear()
+                  shellRef.current?.querySelector<HTMLButtonElement>('.mg-header [role="tab"][aria-selected="true"]')
+                    ?.focus({ preventScroll: true })
+                }}>×</button>
+            </div>` : html`<span class="mg-subtitle mono">${activeGraphLayout.subtitle}</span>`}
         </div>
 
         <div class=${`mg-segmented${props.chronologyPane ? ' mg-segmented--world' : ''}${props.matrixPane ? ' mg-segmented--matrix' : ''}`} role="tablist" aria-label="메모리 시각화 모드">

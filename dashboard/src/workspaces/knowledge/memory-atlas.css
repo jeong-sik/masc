@@ -41,19 +41,70 @@
   border-block-end: 1px solid var(--atlas-rule);
 }
 
-.mg-shell--world-explorer .mg-heading { padding-block-end: 0.65rem; }
+.mg-shell--world-explorer .mg-heading { flex: 1 1 20rem; padding-block-end: 0.65rem; }
 .mg-shell--world-explorer .mg-title {
   font-size: clamp(2rem, 5.1cqi, 4.3rem);
   font-weight: 695;
   line-height: 0.99;
   letter-spacing: -0.067em;
 }
-.mg-shell--world-explorer .mg-subtitle {
+.mg-shell--world-explorer .mg-heading > :is(.mg-subtitle, .mg-selection-context) {
   margin-block-start: 0.48rem;
+  block-size: 1.5rem;
+  line-height: 1.5rem;
   color: var(--fg-2);
   font-variant-numeric: tabular-nums;
   font-size: 0.78rem;
 }
+
+.mg-selection-context {
+  display: flex;
+  align-items: center;
+  gap: clamp(0.28rem, 0.8cqi, 0.62rem);
+  padding-inline: 0.24rem;
+  min-width: 0;
+}
+
+.mg-selection-point {
+  flex: 0 0 0.39rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: var(--atlas-blue);
+  box-shadow: 0 0 0.4rem color-mix(in oklch, var(--atlas-blue) 85%, transparent);
+}
+
+.mg-selection-context strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 580;
+}
+
+.mg-selection-label, .mg-selection-context time {
+  flex: none;
+  color: var(--fg-2);
+  white-space: nowrap;
+  font-size: 0.7rem;
+}
+
+.mg-selection-context time { font-family: var(--font-mono); }
+
+.mg-selection-context button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 1.5rem;
+  block-size: 1.5rem;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--fg-2);
+  cursor: pointer;
+  font-size: 1rem;
+}
+
+.mg-selection-context button:hover { color: var(--fg-1); }
 
 .mg-shell--world-explorer :is(.mg-segmented--world, .mg-world-renderers) {
   gap: 0.25rem clamp(0.35rem, 1.55cqi, 1.4rem);

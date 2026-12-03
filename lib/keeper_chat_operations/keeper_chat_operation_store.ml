@@ -1,4 +1,5 @@
 module Operation = Keeper_chat_operation
+module Rows = Keeper_chat_operation_stored_row
 module Reducer = Keeper_chat_operation_reducer
 module Id = Operation.Operation_id
 module Semantic = Keeper_semantic_execution
@@ -10,8 +11,6 @@ open Transaction
 let semantic_is_running = function
   | Semantic.Running | Semantic.Preparing_checkpoint _ | Semantic.Resuming_runtime_retry _ | Semantic.Resuming_gate _ -> true
   | Semantic.Preparing | Semantic.Ready | Semantic.Preparation_wait _ | Semantic.Suspended _ | Semantic.Recovering _ | Semantic.Settled _ -> false
-
-let scope_key id = Yojson.Safe.to_string (Keeper_execution_scope_id.to_json id)
 
 type t =
   { db : Sqlite3.db
@@ -293,153 +292,11 @@ let ensure_open store =
   else Ok ()
 ;;
 
-let canonical_json field value =
-  Operation.canonical_json_string value
-  |> Result.map_error (fun detail -> Invalid_input (field ^ ": " ^ detail))
-;;
-
-let validate_digest field value =
-  let rec lowercase_hex index =
-    if index = String.length value
-    then true
-    else
-      match value.[index] with
-      | '0' .. '9' | 'a' .. 'f' -> lowercase_hex (index + 1)
-      | _ -> false
-  in
-  if String.length value = 64 && lowercase_hex 0
-  then Ok value
-  else Error (Integrity_error (field ^ " is not lowercase SHA-256 hex"))
-;;
-
-let json_of_stored field stored =
-  try
-    let parsed = Yojson.Safe.from_string stored in
-    match Operation.canonical_json_string parsed with
-    | Error detail -> Error (Integrity_error (field ^ ": " ^ detail))
-    | Ok canonical when String.equal canonical stored -> Ok parsed
-    | Ok _ -> Error (Integrity_error (field ^ " is not canonical JSON"))
-  with
-  | Yojson.Json_error detail -> Error (Integrity_error (field ^ ": " ^ detail))
-;;
-
-let text_option stmt index =
-  match Sqlite3.column stmt index with
-  | Sqlite3.Data.NULL -> None
-  | Sqlite3.Data.TEXT value -> Some value
-  | NONE | INT _ | FLOAT _ | BLOB _ -> None
-;;
-
-let float_option stmt index =
-  match Sqlite3.column stmt index with
-  | Sqlite3.Data.NULL -> None
-  | Sqlite3.Data.FLOAT value -> Some value
-  | Sqlite3.Data.INT value -> Some (Int64.to_float value)
-  | NONE | TEXT _ | BLOB _ -> None
-;;
-
-let required_option field = function
-  | Some value -> Ok value
-  | None -> Error (Integrity_error (field ^ " is missing"))
-;;
-
-let decode_operation stmt =
-  let* operation_id =
-    Id.of_string (Sqlite3.column_text stmt 0)
-    |> Result.map_error (fun detail -> Integrity_error detail)
-  in
-  let* admission_digest =
-    validate_digest "admission_digest" (Sqlite3.column_text stmt 1)
-  in
-  let* execution_digest =
-    validate_digest "execution_digest" (Sqlite3.column_text stmt 2)
-  in
-  let sequence = Sqlite3.column_int64 stmt 3 in
-  if Int64.compare sequence 0L < 0
-  then Error (Integrity_error "sequence is negative")
-  else
-    let* source = json_of_stored "source_json" (Sqlite3.column_text stmt 4) in
-    let* input =
-      match text_option stmt 5 with
-      | None -> Ok None
-      | Some stored -> json_of_stored "input_json" stored |> Result.map Option.some
-    in
-    let* () = match input with
-      | None -> Ok ()
-      | Some input ->
-          let* actual = Operation.execution_digest input
-            |> Result.map_error (fun detail -> Integrity_error detail) in
-          if String.equal actual execution_digest then Ok ()
-          else Error (Integrity_error "input_json does not match execution_digest")
-    in
-    let state_name = Sqlite3.column_text stmt 6 in
-    let created_at = Sqlite3.column_double stmt 7 in
-    let started_at = float_option stmt 8 in
-    let completed_at = float_option stmt 9 in
-    let outcome_ref = text_option stmt 10 in
-    let failure_kind = text_option stmt 11 in
-    let failure_detail = text_option stmt 12 in
-    let* () =
-      Operation.validate_timestamp ~field:"created_at" created_at
-      |> Result.map_error (fun detail -> Integrity_error detail)
-    in
-    let* () = List.fold_left (fun result (field, value) ->
-      let* () = result in
-      match value with
-      | None -> Ok ()
-      | Some value -> Operation.validate_timestamp ~field value
-          |> Result.map_error (fun detail -> Integrity_error detail))
-      (Ok ()) ["started_at", started_at; "completed_at", completed_at] in
-    let* state =
-      match state_name with
-      | "queued" -> Ok Operation.Queued
-      | "running" ->
-        let* started_at = required_option "started_at" started_at in
-        Ok (Operation.Running { started_at })
-      | "succeeded" ->
-        let* completed_at = required_option "completed_at" completed_at in
-        let* outcome_ref = required_option "outcome_ref" outcome_ref in
-        Ok (Operation.Succeeded { completed_at; outcome_ref })
-      | "failed" ->
-        let* completed_at = required_option "completed_at" completed_at in
-        let* kind = required_option "failure_kind" failure_kind in
-        let* kind =
-          Operation.failure_kind_of_string kind
-          |> Result.map_error (fun detail -> Integrity_error detail)
-        in
-        let* detail = required_option "failure_detail" failure_detail in
-        Ok
-          (Operation.Failed
-             { completed_at
-             ; failure = { kind; detail; outcome_ref }
-             })
-      | "cancelled" ->
-        let* completed_at = required_option "completed_at" completed_at in
-        Ok (Operation.Cancelled { completed_at })
-      | value -> Error (Integrity_error (Printf.sprintf "unknown state %S" value))
-    in
-    Ok
-      { Operation.operation_id
-      ; batch_membership = None
-      ; admission_digest
-      ; execution_digest
-      ; sequence
-      ; source
-      ; input
-      ; state
-      ; created_at
-      }
-;;
-
-let select_columns =
-  "operation_id, admission_digest, execution_digest, sequence, source_json, input_json, state, created_at, started_at, completed_at, outcome_ref, failure_kind, failure_detail"
-;;
-
 let get_with_db db operation_id =
   with_statement
     db
     ~operation:"lookup operation"
-    ("SELECT " ^ select_columns ^ " FROM operations WHERE operation_id = ?")
+    ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE operation_id = ?")
     (fun stmt ->
        let* () = bind_text db stmt ~operation:"bind operation id" 1 (Id.to_string operation_id) in
        let rc = Sqlite3.step stmt in
@@ -447,7 +304,7 @@ let get_with_db db operation_id =
        then Ok None
        else if rc = Sqlite3.Rc.ROW
        then
-         let* operation = decode_operation stmt in
+         let* operation = Rows.operation stmt in
          let rc = Sqlite3.step stmt in
          if rc = Sqlite3.Rc.DONE
          then Ok (Some operation)
@@ -462,10 +319,7 @@ let batch_execution_with_db db operation_id =
       let rc = Sqlite3.step stmt in
       if rc = Sqlite3.Rc.DONE then Ok None
       else if rc = Sqlite3.Rc.ROW then
-          let* execution_id = Id.of_string (Sqlite3.column_text stmt 0)
-            |> Result.map_error (fun detail -> Integrity_error detail) in
-          let* input_digest = validate_digest "batch admitted digest" (Sqlite3.column_text stmt 1) in
-          Ok (Some { Operation.execution_id; input_digest })
+        Rows.batch_membership stmt |> Result.map Option.some
       else Error (Store_unavailable (sqlite_error db "read batch membership" rc)))
 ;;
 let project_batch_with_db db (operation : Operation.t) =
@@ -492,13 +346,13 @@ let get store operation_id =
 let list_failed store =
   let* () = ensure_open store in
   with_statement store.db ~operation:"read durable failed operations"
-    ("SELECT " ^ select_columns ^ " FROM operations WHERE state = 'failed' ORDER BY sequence")
+    ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'failed' ORDER BY sequence")
     (fun stmt ->
       let rec read acc =
         let rc = Sqlite3.step stmt in
         if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
         else if rc = Sqlite3.Rc.ROW then
-          let* operation = decode_operation stmt in
+          let* operation = Rows.operation stmt in
           read (operation :: acc)
         else Error (Store_unavailable (sqlite_error store.db "read durable failed operations" rc)) in
       read [])
@@ -524,7 +378,7 @@ let operations_beginning_with store ~prefix ~counted =
   let operation = "read operations by id beginning" in
   let prefix = Id.to_string prefix in
   let counted_id ~stored_id ~stored_source =
-    match json_of_stored "source_json" stored_source with
+    match Rows.json_of_stored "source_json" stored_source with
     | Error (Integrity_error (_ : string)) -> Ok None
     | Error
         (( Invalid_input _ | Unknown_operation _ | Not_queued _ | Not_running _
@@ -576,16 +430,9 @@ let batch_operations store ~operation_id =
         let rec read acc =
           let rc = Sqlite3.step stmt in
           if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
-          else if rc = Sqlite3.Rc.ROW then let* id = Id.of_string (Sqlite3.column_text stmt 0)
-              |> Result.map_error (fun detail -> Integrity_error detail) in
-              let* original_input = match text_option stmt 1 with None -> Ok None
-                | Some json -> json_of_stored "batch original input" json |> Result.map Option.some in
-              let* digest = validate_digest "batch admitted digest" (Sqlite3.column_text stmt 2) in
-              let* () = match original_input with
-                | None -> Ok ()
-                | Some input -> let* actual = Operation.execution_digest input |> Result.map_error (fun detail -> Integrity_error detail) in
-                  if actual = digest then Ok () else Error (Integrity_error "batch original input digest mismatch") in
-              read ((id, original_input, digest) :: acc)
+          else if rc = Sqlite3.Rc.ROW then
+            let* member = Rows.batch_member stmt in
+            read (member :: acc)
           else Error (Store_unavailable (sqlite_error store.db "read ordered batch" rc)) in read []) in
     List.fold_left (fun result (id, original_input, digest) -> let* acc = result in
       let* operation = get store id in match operation with
@@ -623,7 +470,7 @@ let queued_inventory db =
        then Error (Store_unavailable (sqlite_error db operation rc))
        else
          let count = Sqlite3.column_int64 stmt 0 in
-         let oldest = float_option stmt 1 in
+         let oldest = Rows.float_option stmt 1 in
          let rc = Sqlite3.step stmt in
          if rc <> Sqlite3.Rc.DONE
          then Error (Store_unavailable (sqlite_error db (operation ^ " completion") rc))
@@ -769,30 +616,17 @@ let validate_schema db =
   Ok ()
 ;;
 
-let decode_semantic stmt =
-  let identity = "semantic execution " ^ Sqlite3.column_text stmt 0 in
-  let* json = json_of_stored identity (Sqlite3.column_text stmt 3) in
-  let* execution = Semantic.of_json json
-    |> Result.map_error (fun error ->
-      Integrity_error (identity ^ ": " ^ Semantic.error_to_string error)) in
-  if scope_key execution.id <> Sqlite3.column_text stmt 0
-     || execution.revision <> Sqlite3.column_int64 stmt 1
-     || Semantic.phase_name execution.phase <> Sqlite3.column_text stmt 2 then
-    Error (Integrity_error (identity ^ ": index and record disagree"))
-  else Ok execution
-;;
-
 let validate_saved_state db =
   let* () = validate_schema db in
   let operation = "validate saved semantic executions" in
   with_statement db ~operation
-    "SELECT scope_key, revision, phase, record_json FROM semantic_executions ORDER BY scope_key"
+    ("SELECT " ^ Rows.semantic_columns ^ " FROM semantic_executions ORDER BY scope_key")
     (fun stmt ->
       let rec loop () =
         let rc = Sqlite3.step stmt in
         if rc = Sqlite3.Rc.DONE then Ok ()
         else if rc = Sqlite3.Rc.ROW then
-          let* _execution = decode_semantic stmt in
+          let* _execution = Rows.semantic stmt in
           loop ()
         else Error (Store_unavailable (sqlite_error db operation rc))
       in
@@ -903,13 +737,13 @@ let close store =
 
 let semantic_get_with_db db id =
   with_statement db ~operation:"lookup semantic execution"
-    "SELECT scope_key, revision, phase, record_json FROM semantic_executions WHERE scope_key = ?"
+    ("SELECT " ^ Rows.semantic_columns ^ " FROM semantic_executions WHERE scope_key = ?")
     (fun stmt ->
-      let* () = bind_text db stmt ~operation:"bind semantic identity" 1 (scope_key id) in
+      let* () = bind_text db stmt ~operation:"bind semantic identity" 1 (Rows.scope_key id) in
       let rc = Sqlite3.step stmt in
       if rc = Sqlite3.Rc.DONE then Ok None
       else if rc = Sqlite3.Rc.ROW then
-          let* current = decode_semantic stmt in
+          let* current = Rows.semantic stmt in
           let* () = expect_done db stmt ~operation:"complete semantic lookup" in
           Ok (Some current)
       else Error (Store_unavailable (sqlite_error db "lookup semantic execution" rc)))
@@ -917,14 +751,14 @@ let semantic_get_with_db db id =
 
 let read_semantic_rows db ~operation ~where ~keep =
   with_statement db ~operation
-    ("SELECT scope_key, revision, phase, record_json FROM semantic_executions" ^ where
+    ("SELECT " ^ Rows.semantic_columns ^ " FROM semantic_executions" ^ where
      ^ " ORDER BY scope_key")
     (fun stmt ->
       let rec loop acc =
         let rc = Sqlite3.step stmt in
         if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
         else if rc = Sqlite3.Rc.ROW then
-            let* execution = decode_semantic stmt in
+            let* execution = Rows.semantic stmt in
             loop (if keep execution then execution :: acc else acc)
         else Error (Store_unavailable (sqlite_error db operation rc))
       in loop [])
@@ -988,31 +822,15 @@ let outstanding_semantic_rows db =
   |> Result.map List.rev
 ;;
 
-let decode_input_checkpoint stmt =
-  let* trace_id = Keeper_id.Trace_id.of_string (Sqlite3.column_text stmt 0)
-    |> Result.map_error (fun detail -> Integrity_error ("input checkpoint trace: " ^ detail)) in
-  let turn_count = Sqlite3.column_int64 stmt 1 in
-  if turn_count < 0L || turn_count > Int64.of_int max_int then
-    Error (Integrity_error "input checkpoint turn is outside the host integer range")
-  else Keeper_checkpoint_ref.of_persisted ~trace_id ~turn_count:(Int64.to_int turn_count)
-    ~sha256:(Sqlite3.column_text stmt 2)
-    |> Result.map_error (function
-      | Keeper_checkpoint_ref.Negative_turn_count turn ->
-        Integrity_error (Printf.sprintf "input checkpoint trace %s has negative turn %d"
-          (Keeper_id.Trace_id.to_string trace_id) turn)
-      | Keeper_checkpoint_ref.Invalid_sha256 digest ->
-        Integrity_error (Printf.sprintf "input checkpoint trace %s has invalid SHA-256 %S"
-          (Keeper_id.Trace_id.to_string trace_id) digest))
-
 let input_checkpoint_with_db db ~trace_id =
   with_statement db ~operation:"read current input checkpoint"
-    "SELECT trace_id, turn_count, sha256 FROM input_checkpoints WHERE trace_id = ?" (fun stmt ->
+    ("SELECT " ^ Rows.input_checkpoint_columns ^ " FROM input_checkpoints WHERE trace_id = ?") (fun stmt ->
       let* () = bind_text db stmt ~operation:"bind input checkpoint trace" 1
         (Keeper_id.Trace_id.to_string trace_id) in
       let rc = Sqlite3.step stmt in
       if rc = Sqlite3.Rc.DONE then Ok None
       else if rc = Sqlite3.Rc.ROW then
-        let* reference = decode_input_checkpoint stmt in
+        let* reference = Rows.input_checkpoint stmt in
         let* () = expect_done db stmt ~operation:"finish input checkpoint lookup" in
         Ok (Some reference)
       else Error (Store_unavailable (sqlite_error db "read input checkpoint" rc)))
@@ -1032,12 +850,12 @@ let input_predecessor_matches observed = function
 
 let input_checkpoint_rows db =
   with_statement db ~operation:"inspect input checkpoints"
-    "SELECT trace_id, turn_count, sha256 FROM input_checkpoints ORDER BY trace_id" (fun stmt ->
+    ("SELECT " ^ Rows.input_checkpoint_columns ^ " FROM input_checkpoints ORDER BY trace_id") (fun stmt ->
       let rec read acc =
         let rc = Sqlite3.step stmt in
         if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
         else if rc = Sqlite3.Rc.ROW then
-          let* reference = decode_input_checkpoint stmt in read (reference::acc)
+          let* reference = Rows.input_checkpoint stmt in read (reference::acc)
         else Error (Store_unavailable (sqlite_error db "inspect input checkpoints" rc))
       in read [])
 
@@ -1230,11 +1048,8 @@ let read_batch_member_inputs db =
         let rc = Sqlite3.step stmt in
         if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
         else if rc = Sqlite3.Rc.ROW then
-          let* input = json_of_stored "batch original input" (Sqlite3.column_text stmt 0) in
-          let* digest = validate_digest "batch admitted digest" (Sqlite3.column_text stmt 1) in
-          let* actual = Operation.execution_digest input |> Result.map_error (fun detail -> Integrity_error detail) in
-          if actual = digest then read (input :: acc)
-          else Error (Integrity_error "batch original input digest mismatch")
+          let* input = Rows.retained_batch_input stmt in
+          read (input :: acc)
         else Error (Store_unavailable (sqlite_error db "inspect durable batch member inputs" rc))
       in read [])
 ;;
@@ -1282,7 +1097,7 @@ let inspect_store_with ~scope ~path =
         if String.equal integrity "ok" then Ok () else Error (Integrity_error integrity) in
     let* chat_operations =
       with_statement db ~operation:"inspect durable operations"
-        ("SELECT " ^ select_columns ^ " FROM operations"
+        ("SELECT " ^ Rows.operation_columns ^ " FROM operations"
          ^ (match scope with Pending_inputs -> " WHERE state IN ('queued', 'running')"
             | Outstanding_integrity_audit | All_durable_records -> "") ^ " ORDER BY sequence")
         (fun stmt ->
@@ -1290,7 +1105,7 @@ let inspect_store_with ~scope ~path =
             let rc = Sqlite3.step stmt in
             if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
             else if rc = Sqlite3.Rc.ROW then
-              let* operation = decode_operation stmt in
+              let* operation = Rows.operation stmt in
               let* operation = project_batch_with_db db operation in
               let keep = match scope with
                 | All_durable_records -> true
@@ -1426,9 +1241,9 @@ let next_sequence db =
 ;;
 
 let insert_queued db operation =
-  let* source_json = canonical_json "source" operation.Operation.source in
-  let* input = required_option "queued input" operation.input in
-  let* input_json = canonical_json "input" input in
+  let* source_json = Rows.canonical_json "source" operation.Operation.source in
+  let* input = Rows.required_option "queued input" operation.input in
+  let* input_json = Rows.canonical_json "input" input in
   with_statement
     db
     ~operation:"insert queued operation"
@@ -1455,12 +1270,12 @@ type batch_selector = Operation.t -> Operation.t list -> (batch_plan option, str
 let prioritize_admission db select (incoming : Operation.t) =
   let* executions = semantic_rows db ~active_only:false in
   let* queued = with_statement db ~operation:"read admission queue"
-    ("SELECT " ^ select_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
+    ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
     (fun stmt ->
       let rec read rows =
         let rc = Sqlite3.step stmt in
         if rc = Sqlite3.Rc.DONE then Ok (List.rev rows)
-        else if rc = Sqlite3.Rc.ROW then let* row = decode_operation stmt in read (row :: rows)
+        else if rc = Sqlite3.Rc.ROW then let* row = Rows.operation stmt in read (row :: rows)
         else Error (Store_unavailable (sqlite_error db "read admission queue" rc)) in
       read []) in
   let rec fresh rows = function
@@ -1509,10 +1324,10 @@ let submit ?priority store ~now ~operation_id ~source ~input =
     Operation.execution_digest input
     |> Result.map_error (fun detail -> Invalid_input detail)
   in
-  let* source_json = canonical_json "source" source in
-  let* source = json_of_stored "source" source_json in
-  let* input_json = canonical_json "input" input in
-  let* input = json_of_stored "input" input_json in
+  let* source_json = Rows.canonical_json "source" source in
+  let* source = Rows.json_of_stored "source" source_json in
+  let* input_json = Rows.canonical_json "input" input in
+  let* input = Rows.json_of_stored "input" input_json in
   let inserted = ref None in
   let transaction =
     with_transaction store (fun () ->
@@ -1657,13 +1472,13 @@ let blocked_queued_scopes db ~now =
 let claimable_queued_with_db db ~now =
   let* blocked = blocked_queued_scopes db ~now in
   with_statement db ~operation:"read claimable original operations"
-    ("SELECT " ^ select_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
+    ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
     (fun statement ->
       let rec read () =
         let rc = Sqlite3.step statement in
         if rc = Sqlite3.Rc.DONE then Ok None
         else if rc = Sqlite3.Rc.ROW then
-          let* operation = decode_operation statement in
+          let* operation = Rows.operation statement in
           if Scope_set.mem
               (Keeper_execution_scope_id.direct_operation operation.operation_id) blocked
           then read () else Ok (Some operation)
@@ -1716,12 +1531,12 @@ let freeze_batch_with_db db ~select (head : Operation.t) =
   if Option.is_some existing || scoped head then Ok { head with batch_membership = existing }
   else
     let* queued = with_statement db ~operation:"read batch candidates"
-      ("SELECT " ^ select_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
+      ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
       (fun stmt ->
         let rec read acc =
           let rc = Sqlite3.step stmt in
           if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
-          else if rc = Sqlite3.Rc.ROW then let* operation = decode_operation stmt in
+          else if rc = Sqlite3.Rc.ROW then let* operation = Rows.operation stmt in
               read (operation :: acc)
           else Error (Store_unavailable (sqlite_error db "read batch candidates" rc)) in read []) in
     (* A continuation remains a queued turn in FIFO order even though it
@@ -1756,8 +1571,8 @@ let freeze_batch_with_db db ~select (head : Operation.t) =
             && List.map (fun (operation : Operation.t) -> operation.operation_id) selected = plan.members
             && List_util.is_prefix ~equal:member_is_candidate plan.members candidates -> Ok ()
         | _ -> Error (Invalid_input "batch must contain its head and contiguous fresh members in queue order") in
-      let* input_json = canonical_json "batch input" plan.input in
-      let* input = json_of_stored "batch input" input_json in
+      let* input_json = Rows.canonical_json "batch input" plan.input in
+      let* input = Rows.json_of_stored "batch input" input_json in
       let* execution_digest = Operation.execution_digest input |> Result.map_error (fun detail -> Invalid_input detail) in
       let* () = List.fold_left (fun result (position, (operation : Operation.t)) ->
         let* () = result in
@@ -1767,8 +1582,8 @@ let freeze_batch_with_db db ~select (head : Operation.t) =
             let* () = bind_text db stmt ~operation:"bind batch owner" 2 (Id.to_string head.operation_id) in
             let* () = bind_int64 db stmt ~operation:"bind position" 3 (Int64.of_int position) in
             let* () = bind_text db stmt ~operation:"bind frozen digest" 4 operation.execution_digest in
-            let* input = required_option "batch member input" operation.input in
-            let* original = canonical_json "batch member input" input in
+            let* input = Rows.required_option "batch member input" operation.input in
+            let* original = Rows.canonical_json "batch member input" input in
             let* () = bind_text db stmt ~operation:"bind frozen original" 5 original in
             expect_done db stmt ~operation:"freeze batch member")) (Ok ()) (List.mapi (fun i operation -> i, operation) selected) in
       let* () = with_statement db ~operation:"freeze batch input"
@@ -1864,12 +1679,12 @@ let list_queued store ~after_sequence ~limit =
       | None ->
         Printf.sprintf
           "SELECT %s FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence LIMIT %d"
-          select_columns
+          Rows.operation_columns
           limit
       | Some _ ->
         Printf.sprintf
           "SELECT %s FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) AND sequence > ? ORDER BY sequence LIMIT %d"
-          select_columns
+          Rows.operation_columns
           limit
     in
     with_statement store.db ~operation:"list queued operations" sql (fun stmt ->
@@ -1884,7 +1699,7 @@ let list_queued store ~after_sequence ~limit =
         then Ok (List.rev operations)
         else if rc = Sqlite3.Rc.ROW
         then
-          let* operation = decode_operation stmt in
+          let* operation = Rows.operation stmt in
           let* operation = project_batch_with_db store.db operation in
           loop (operation :: operations)
         else Error (Store_unavailable (sqlite_error store.db "list queued operations" rc))
@@ -1898,8 +1713,8 @@ let edit_queued store ~operation_id ~input =
     Operation.execution_digest input
     |> Result.map_error (fun detail -> Invalid_input detail)
   in
-  let* input_json = canonical_json "input" input in
-  let* input = json_of_stored "input" input_json in
+  let* input_json = Rows.canonical_json "input" input in
+  let* input = Rows.json_of_stored "input" input_json in
   let* expected =
     let* operation = operation_or_unknown store.db operation_id in
     Reducer.apply operation (Edit_queued { input; execution_digest })
@@ -1991,13 +1806,13 @@ let move_queued_to_front store ~now ~operation_id =
       Error (Invalid_input "message is waiting for input, approval, reconciliation, or provider retry; priority cannot make it runnable")
       else Ok () in
     let* queued = with_statement store.db ~operation:"read queue order"
-      ("SELECT " ^ select_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
+      ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
       (fun stmt ->
         let rec read rows =
           let rc = Sqlite3.step stmt in
           if rc = Sqlite3.Rc.DONE then Ok (List.rev rows)
           else if rc = Sqlite3.Rc.ROW then
-            let* row = decode_operation stmt in read (row :: rows)
+            let* row = Rows.operation stmt in read (row :: rows)
           else Error (Store_unavailable (sqlite_error store.db "read queue order" rc)) in
         read []) in
     match queued with
@@ -2050,13 +1865,13 @@ let move_queued_priority_cohort_to_front store ~now ~operation_id ~predecessors 
       then Error (Invalid_input "priority predecessors include the target operation")
       else Ok () in
     let* queued = with_statement store.db ~operation:"read queue order"
-      ("SELECT " ^ select_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
+      ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM operation_batch_members b WHERE b.operation_id = operations.operation_id AND b.execution_id <> b.operation_id) ORDER BY sequence")
       (fun stmt ->
         let rec read rows =
           let rc = Sqlite3.step stmt in
           if rc = Sqlite3.Rc.DONE then Ok (List.rev rows)
           else if rc = Sqlite3.Rc.ROW then
-            let* row = decode_operation stmt in read (row :: rows)
+            let* row = Rows.operation stmt in read (row :: rows)
           else Error (Store_unavailable (sqlite_error store.db "read queue order" rc)) in
         read []) in
     let* () =
@@ -2115,8 +1930,8 @@ type semantic_admission = Semantic_created of Semantic.t | Semantic_existing of 
 
 let semantic_error_to_string = function
   | Semantic_store_error error -> error_to_string error
-  | Admission_conflict id -> "semantic admission conflict: " ^ scope_key id
-  | Sources_owned ids -> "selected sources already belong to: " ^ String.concat ", " (List.map scope_key ids)
+  | Admission_conflict id -> "semantic admission conflict: " ^ Rows.scope_key id
+  | Sources_owned ids -> "selected sources already belong to: " ^ String.concat ", " (List.map Rows.scope_key ids)
   | Invalid_execution error -> Semantic.error_to_string error
 ;;
 let semantic_store_result result = Result.map_error (fun error -> Semantic_store_error error) result
@@ -2134,14 +1949,14 @@ let with_semantic_transaction store f =
   in_transaction store ~begin_operation:"begin semantic operation transaction"
     ~store_error:(fun error -> Semantic_store_error error) f
 ;;
-let semantic_canonical execution = canonical_json "semantic execution" (Semantic.to_json execution)
+let semantic_canonical execution = Rows.canonical_json "semantic execution" (Semantic.to_json execution)
 
 let insert_semantic db execution =
   let* bytes = semantic_canonical execution in
   with_statement db ~operation:"persist semantic admission"
     "INSERT INTO semantic_executions(scope_key, revision, phase, record_json) VALUES (?, ?, ?, ?)"
     (fun stmt ->
-      let* () = bind_text db stmt ~operation:"bind execution identity" 1 (scope_key execution.id) in
+      let* () = bind_text db stmt ~operation:"bind execution identity" 1 (Rows.scope_key execution.id) in
       let* () = bind_int64 db stmt ~operation:"bind execution revision" 2 execution.revision in
       let* () = bind_text db stmt ~operation:"bind execution phase" 3 (Semantic.phase_name execution.phase) in
       let* () = bind_text db stmt ~operation:"bind initialized frame and membership" 4 bytes in
@@ -2159,7 +1974,7 @@ let update_semantic store ~expected next =
       let* () = bind_int64 db stmt ~operation:"bind next revision" 1 next.revision in
       let* () = bind_text db stmt ~operation:"bind next phase" 2 (Semantic.phase_name next.phase) in
       let* () = bind_text db stmt ~operation:"bind next execution record" 3 bytes in
-      let* () = bind_text db stmt ~operation:"bind expected identity" 4 (scope_key expected.id) in
+      let* () = bind_text db stmt ~operation:"bind expected identity" 4 (Rows.scope_key expected.id) in
       let* () = bind_int64 db stmt ~operation:"bind expected revision" 5 expected.revision in
       let* () = bind_text db stmt ~operation:"bind expected exact record" 6 expected_bytes in
       let* () = expect_done db stmt ~operation:"CAS semantic execution" in
@@ -2197,8 +2012,8 @@ let direct_execution_with_db db (operation : Operation.t) =
       then Ok () else Error (Integrity_error "direct continuation operation digest changed") in
     let* () = match operation.input, execution.Semantic.input with
       | Some input, Some saved when String.equal execution.input_sha256 operation.execution_digest ->
-        let* input = canonical_json "operation continuation input" input in
-        let* saved = canonical_json "semantic continuation input" saved in
+        let* input = Rows.canonical_json "operation continuation input" input in
+        let* saved = Rows.canonical_json "semantic continuation input" saved in
         if String.equal input saved then Ok ()
         else Error (Integrity_error "direct continuation input differs from operation")
       | None, None when Operation.is_terminal operation.state && Semantic.is_terminal execution -> Ok ()
@@ -3032,7 +2847,7 @@ let apply_direct_native_call_with_db store ~now ~operation_id ~execution_digest 
       let* execution = match current, change with
         | Some execution, _ -> Ok execution
         | None, Keeper_native_call.Bind _ ->
-          let* input = required_option "native operation input" operation.input in
+          let* input = Rows.required_option "native operation input" operation.input in
           let* created = Semantic.create ~id:(Keeper_execution_scope_id.direct_operation operation_id)
               ~input ~sources:[] ~now
             |> Result.map_error (fun error -> Invalid_input (Semantic.error_to_string error)) in
@@ -3353,13 +3168,13 @@ type restart_native_call =
 
 let running_operations_with_db db =
   with_statement db ~operation:"read interrupted direct operations"
-    ("SELECT " ^ select_columns ^ " FROM operations WHERE state = 'running'")
+    ("SELECT " ^ Rows.operation_columns ^ " FROM operations WHERE state = 'running'")
     (fun statement ->
       let rec read acc =
         let rc = Sqlite3.step statement in
         if rc = Sqlite3.Rc.DONE then Ok (List.rev acc)
         else if rc = Sqlite3.Rc.ROW then
-          let* operation = decode_operation statement in read (operation :: acc)
+          let* operation = Rows.operation statement in read (operation :: acc)
         else Error (Store_unavailable (sqlite_error db "read interrupted direct operations" rc)) in
       read [])
 

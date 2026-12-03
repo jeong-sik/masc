@@ -204,12 +204,26 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
         else Operator_accounts.section_lines model
       in
       let operator_detail = operator_lines <> [] && Operator_accounts.detail_open model in
+      let selected =
+        Account_store.selected_row ~rows:(Operator_accounts.visible_rows model) model.account
+      in
+      let selected_own_rows =
+        match selected with
+        | Some (Account_store.Own_account _)
+          when not editing && not model.account.clear_token_armed
+               && Rbac.is_allowed session Rbac.Manage_own_provider -> 1
+        | Some (Account_store.Own_account _ | Account_store.Operator_account _) | None -> 0
+      in
       let main_bottom =
         if operator_detail then inner.y
-        else Int.max inner.y (body_bottom - Int.min 3 (List.length operator_lines))
+        else
+          let operator_budget = Int.max 0 (body_bottom - inner.y - selected_own_rows) in
+          body_bottom - Int.min operator_budget (Int.min 3 (List.length operator_lines))
       in
       let y = ref inner.y in
-      let line_ok () = !y < main_bottom in
+      (* Reserve the selected personal row before drawing session details,
+         capabilities, and integrations into the same viewport. *)
+      let line_ok () = !y < main_bottom - selected_own_rows in
       let next_line () = y := !y + 1 in
       (* Section 1: Identity & Session *)
       if line_ok () then begin
@@ -513,7 +527,8 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                    line);
               next_line ()
           | Some _ | None -> ());
-          (* Provider accounts list *)
+          (* Provider accounts list, including any row reserved above. *)
+          let line_ok () = !y < main_bottom in
           if line_ok () then begin
             match model.account.provider_accounts with
             | Observed.Loading _ ->
@@ -545,11 +560,6 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                   next_line ()
                 end
                 else
-                  let selected =
-                    Account_store.selected_row
-                      ~rows:(Operator_accounts.visible_rows model)
-                      model.account
-                  in
                   let is_selected (acc : Wire_account.provider_account) =
                     match selected with
                     | Some row ->

@@ -154,6 +154,50 @@ let test_canonical_keeper_commit_keeps_its_reader_scope () =
           | Some _ | None -> false) [first; second])))
 ;;
 
+let test_scheduled_turn_retires_schedule_cache_before_notice () =
+  with_workspace (fun env state ->
+    let base_path = (Mcp_server.workspace_config state).base_path in
+    let keeper_name = "scheduled-keeper" in
+    let occurrence_id = "schedule-due:fixture" in
+    let stimulus : Keeper_event_queue.stimulus =
+      { post_id = occurrence_id
+      ; urgency = Keeper_event_queue.Normal
+      ; arrived_at = 1234.5
+      ; payload = Schedule_due
+          { occurrence_id; schedule_instance_id = "fixture-instance"
+          ; schedule_id = "fixture-schedule"; due_at = 1200.0
+          ; payload_digest = "fixture-digest"; title = None
+          ; message = "Scheduled test wake"; result_delivery = None }
+      }
+    in
+    Keeper_reaction_ledger.record_event_queue_stimulus ~base_path ~keeper_name stimulus;
+    Keeper_reaction_ledger.record_event_queue_turn_started ~base_path ~keeper_name stimulus;
+    let keys = List.map
+      (fun active_only ->
+        Server_dashboard_http_core_cache.scheduled_automation_cache_key ~base_path ~active_only)
+      [false; true] in
+    List.iter (fun key -> ignore (Dashboard_cache.get_or_compute key ~ttl:60.0
+      (Pool_work.cpu ~name:__FUNCTION__ (fun () -> `String "before turn finished")))) keys;
+    let delivered = Eio.Stream.create 1 in
+    Eio.Switch.run (fun sw ->
+      subscribe ~sw (fun event ->
+        match observation event with
+        | Some { topic = `Scheduled_automation; scope = `Workspace } ->
+            Eio.Stream.add delivered
+              (List.for_all (fun key -> Option.is_none (Dashboard_cache.peek key)) keys)
+        | Some _ | None -> ());
+      Broadcast.install ~state ~sw ~mono_clock:(Eio.Stdenv.mono_clock env);
+      Server_keeper_event_queue_broadcast.install ~sw;
+      Eio.Switch.on_release sw (fun () ->
+        let ignore_write ~base_path:_ ~keeper_name:_ = () in
+        Keeper_event_queue_persistence.install_state_change_observer ignore_write;
+        Keeper_reaction_ledger.install_state_change_observer ignore_write);
+      Keeper_reaction_ledger.record_event_queue_turn_finished ~base_path ~keeper_name
+        ~disposition:Keeper_reaction_ledger.Turn_disposition.Failed stimulus;
+      check bool "both schedule lists are retired when the workspace notice arrives"
+        true (Eio.Stream.take delivered)))
+;;
+
 let () = run "dashboard commit observation"
   ["production paths", [
     test_case "leaf commit retires the dependent REST cache" `Quick
@@ -163,5 +207,7 @@ let () = run "dashboard commit observation"
     test_case "real activity and sample commits wake their readers" `Quick
       test_actual_activity_and_runtime_sample_wake_their_readers;
     test_case "canonical Keeper row retains its scope" `Quick
-      test_canonical_keeper_commit_keeps_its_reader_scope]]
+      test_canonical_keeper_commit_keeps_its_reader_scope;
+    test_case "scheduled turn completion wakes readers after cache invalidation" `Quick
+      test_scheduled_turn_retires_schedule_cache_before_notice]]
 ;;

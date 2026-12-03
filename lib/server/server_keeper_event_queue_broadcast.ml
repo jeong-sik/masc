@@ -29,6 +29,7 @@ let install ~sw =
        evidence; a reader woken by the announcement must not get the list
        cached before this write (RFC-0480 §3.4). *)
     Server_dashboard_http_core_cache.invalidate_scheduled_automation ~base_path;
+    Dashboard_observation_commit.written ~base_path ~scope:`Workspace `Scheduled_automation;
     Stdlib.Mutex.protect pending_mu (fun () ->
       Hashtbl.replace pending (base_path, keeper_name) ();
       if Eio.Stream.is_empty wake then Eio.Stream.add wake ())

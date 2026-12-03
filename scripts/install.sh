@@ -322,9 +322,10 @@ endpoint_is_local() {
 # Best-effort, unauthenticated liveness probe of a local server's healthcheck.
 # Exit 0 means the server answered. A closed loopback port refuses at
 # once, so this does not wait out the timeout for servers that are simply down.
+# Each healthcheck is one target, so curl's URL globbing is disabled.
 probe_local_reachable() {
   local idx="$1"
-  curl -fsS --max-time "$MASC_INSTALL_LOCAL_PROBE_TIMEOUT_S" \
+  curl --globoff -fsS --max-time "$MASC_INSTALL_LOCAL_PROBE_TIMEOUT_S" \
     "${PROVIDER_PING_URLS[$idx]}" >/dev/null 2>&1
 }
 
@@ -362,7 +363,7 @@ provider_availability_label() {
           echo "local"
         else
           local status
-          if status=$(curl -sS --max-time "$MASC_INSTALL_LOCAL_PROBE_TIMEOUT_S" \
+          if status=$(curl --globoff -sS --max-time "$MASC_INSTALL_LOCAL_PROBE_TIMEOUT_S" \
             -o /dev/null -w '%{http_code}' \
             "${PROVIDER_PING_URLS[$idx]}" 2>/dev/null); then
             case "$status" in
@@ -638,7 +639,7 @@ ping_provider() {
   local http_status
   if [ -z "$key_var" ]; then
     # A transfer cut off by --max-time after a 2xx header did not answer.
-    http_status=$(curl -sS -o /dev/null -w '%{http_code}' \
+    http_status=$(curl --globoff -sS -o /dev/null -w '%{http_code}' \
       --max-time "$MASC_INSTALL_PUBLIC_PING_TIMEOUT_S" \
       "$ping_url" 2>/dev/null) || http_status=000
     report_ping_status "$idx" "$ping_url" "${http_status:-000}" ""
@@ -653,7 +654,7 @@ ping_provider() {
 
   # Feed the bearer header through an anonymous fd so the key is not written to
   # disk and does not appear in curl's process arguments.
-  http_status=$(curl -sS -o /dev/null -w '%{http_code}' \
+  http_status=$(curl --globoff -sS -o /dev/null -w '%{http_code}' \
     --max-time "$MASC_INSTALL_AUTH_PING_TIMEOUT_S" \
     -H @<(printf 'Authorization: Bearer %s\n' "$key") \
     "$ping_url" 2>/dev/null) || http_status=000

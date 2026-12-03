@@ -443,6 +443,31 @@ if provider_ping_possible 0 ""; then echo false-success; else echo check-unavail
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('check-unavailable', result.stdout)
 
+    def test_healthcheck_checks_the_declared_url_once(self):
+        fixture = '''
+PROVIDER_ENDPOINTS=(http://127.0.0.1:1)
+PROVIDER_PING_URLS=(https://status.invalid/ready)
+curl() {
+  local arg literal=0
+  for arg in "$@"; do
+    if [ "$arg" = --globoff ]; then literal=1; fi
+  done
+  [ "$literal" -eq 1 ] && [ "${!#}" = https://status.invalid/ready ] || return 1
+  printf 200
+}
+report_ping_status() { printf '%s\n' "$3"; }
+'''
+        for command, expected in (
+            ('probe_local_reachable 0', ''),
+            ('provider_availability_label 0', 'reachable'),
+            ('ping_provider 0 ""', '200'),
+            ('PROVIDER_KEYS=(FIXTURE_KEY)\nping_provider 0 fixture', '200'),
+        ):
+            with self.subTest(command=command):
+                result, _ = run_shell(fixture + command + '\n')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), expected)
+
     def test_conflicting_flags_fail_before_download(self):
         for args, message in [
             (["--provider", "one", "--no-wizard"], "--provider requires"),

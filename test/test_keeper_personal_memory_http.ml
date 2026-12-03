@@ -1578,6 +1578,74 @@ let test_exact_reply_request_evidence () =
     [ first, "older-request"; second, "later-request" ]
 ;;
 
+let test_reply_evidence_follows_transcript_changes () =
+  with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker ->
+  let module Chat = Keeper_chat_store in
+  let turn_ref = Ids.Turn_ref.make ~trace_id:"receipt-cache" ~absolute_turn:1 in
+  let delivery value =
+    Keeper_chat_delivery_identity.Operation
+      (require_ok Fun.id (Keeper_chat_delivery_identity.Request_id.of_string value))
+  in
+  let row_id = function
+    | Chat.Appended { row_id } | Already_present { row_id } -> row_id
+  in
+  let reply =
+    Chat.append_assistant_message_once ~base_dir:base_path ~keeper_name
+      ~delivery_key:(delivery "assistant") ~content:"answer" ~turn_ref
+      ~reply_capture:{ Keeper_reply_capture.turn_ref; availability = Unobserved } ()
+    |> require_ok Fun.id |> row_id
+  in
+  let user =
+    Chat.append_user_message_once ~base_dir:base_path ~keeper_name
+      ~delivery_key:(delivery "user") ~content:"question" ()
+    |> require_ok Fun.id |> row_id
+  in
+  let target =
+    Uri.with_query'
+      (Uri.of_string ("/api/v1/keepers/" ^ keeper_name ^ "/reply-evidence"))
+      [ "reply_id", reply ] |> Uri.to_string
+  in
+  let status label expected = check int label expected (fst (get ~router ~headers:admin target)) in
+  let path = Chat.chat_path ~base_dir:base_path ~keeper_name in
+  let original = Fs_compat.load_file path in
+  let replace contents = require_ok Fun.id (Fs_compat.save_file_atomic path contents) in
+  let append contents =
+    Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0o600 path
+      (fun channel -> Out_channel.output_string channel contents)
+  in
+  let user_fields =
+    String.split_on_char '\n' original
+    |> List.find_map (fun line ->
+      if line = "" then None
+      else match Yojson.Safe.from_string line with
+        | `Assoc fields when List.assoc_opt "id" fields = Some (`String user) -> Some fields
+        | _ -> None)
+    |> Option.get
+  in
+  let duplicate = `Assoc (("id", `String reply) :: List.remove_assoc "id" user_fields) in
+  status "the first exact read describes the stored reply" 200;
+  status "the same reply can be reopened" 200;
+  check int "a warmed receipt does not confer authorization" 403
+    (fst (get ~router ~headers:worker target));
+  append (Yojson.Safe.to_string duplicate ^ "\n");
+  status "the same ID on a new user row makes the transcript ambiguous" 503;
+  replace original;
+  status "a replacement removes the ambiguity" 200;
+  append "{\"id\":";
+  status "an incomplete tail invalidates a verified reply" 503;
+  replace original;
+  status "a repaired file can be reopened" 200;
+  append "{\"unexpected\":true}\n";
+  status "an unrelated invalid complete row invalidates a verified reply" 503;
+  replace original;
+  status "the verified reply returns once the original data is restored" 200;
+  Chat.purge_transcript path ~remove:Unix.unlink;
+  status "purging a verified reply removes it" 404;
+  check bool "evidence lookup does not recreate a purged transcript" false (Sys.file_exists path);
+  replace original;
+  status "a new transcript is read after recreation" 200
+;;
+
 let () =
   run "Keeper personal memory read"
     [ ( "route"
@@ -1588,6 +1656,8 @@ let () =
         ; test_case "another workspace is refused" `Quick
             test_another_workspace_is_refused
         ; test_case "exact reply request evidence" `Quick test_exact_reply_request_evidence
+        ; test_case "exact reply evidence follows transcript changes" `Quick
+            test_reply_evidence_follows_transcript_changes
         ; test_case "exact reply memory formation" `Quick test_reply_memory_formation
         ; test_case "exact automatic reply memory formation" `Quick test_automatic_reply_memory_formation
         ; test_case "exact captured World fact" `Quick test_world_fact_reply_evidence

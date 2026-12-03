@@ -24,6 +24,8 @@ val inspect_source : path:string -> (source, error) result
     Only ENOENT is absence; unreadable and non-regular paths are errors. *)
 val source_is_present : source -> bool
 val source_fingerprint : source -> string
+val source_of_stats : Unix.stats -> source
+(** Identity from an already verified regular-file descriptor. *)
 
 type row = { offset : int; line : string }
 type page = { rows : row list; next_cursor : cursor option }

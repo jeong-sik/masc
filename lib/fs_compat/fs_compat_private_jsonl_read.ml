@@ -215,17 +215,20 @@ let read_private_jsonl_locked_with_io ~io ~missing path read =
     path read
 ;;
 
-let read_private_jsonl_rows_locked_with_io ~io path =
+let complete_rows bytes =
   let open Private_jsonl_rows in
-  read_private_jsonl_locked_with_io ~io ~missing:Rows_missing path (fun fd ->
-    let bytes = read_fd_chunks fd in
-    let end_offset = String.length bytes in
-    let rows_end =
-      match String.rindex_opt bytes '\n' with
-      | Some newline -> newline + 1
-      | None -> 0
-    in
-    Rows_present { rows = String.sub bytes 0 rows_end; rows_end; end_offset })
+  let end_offset = String.length bytes in
+  let rows_end =
+    match String.rindex_opt bytes '\n' with
+    | Some newline -> newline + 1
+    | None -> 0
+  in
+  Rows_present { rows = String.sub bytes 0 rows_end; rows_end; end_offset }
+;;
+
+let read_private_jsonl_rows_locked_with_io ~io path =
+  read_private_jsonl_locked_with_io ~io ~missing:Private_jsonl_rows.Rows_missing path (fun fd ->
+    complete_rows (read_fd_chunks fd))
 ;;
 
 let read_private_jsonl_rows_locked_result path =
@@ -288,6 +291,27 @@ let private_jsonl_fold_outcome ~read_error = function
   | Private_file_failed error -> Private_file_failed (read_error error)
   | Private_file_failed_with_cleanup_failure {error;cleanup_failure} ->
     Private_file_failed_with_cleanup_failure {error=read_error error;cleanup_failure}
+;;
+
+let read_private_jsonl_rows_with_source_locked_result path =
+  let open Private_jsonl_fold in
+  read_private_jsonl_locked_with_io
+    ~io:private_jsonl_transaction_unix_io
+    ~missing:(Ok (Private_jsonl_rows.Rows_missing, None))
+    path
+    (fun fd ->
+      let before = Unix.fstat fd in
+      let bytes = read_fd_chunks fd in
+      if String.length bytes <> before.Unix.st_size
+         || not (same_file_snapshot before (Unix.fstat fd))
+      then Error Snapshot_changed
+      else
+        match Unix.stat path with
+        | current when same_file_snapshot before current ->
+          Ok (complete_rows bytes, Some before)
+        | _ -> Error Snapshot_changed
+        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error Snapshot_changed)
+  |> private_jsonl_fold_outcome ~read_error:(fun error -> Read_error error)
 ;;
 
 let fold_private_jsonl_locked_result path ~init ~f =

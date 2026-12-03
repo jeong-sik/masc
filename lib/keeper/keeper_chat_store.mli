@@ -744,6 +744,11 @@ val strict_decode_error_to_string : strict_decode_error -> string
 type captured_row
 val load_captured_result : select:(chat_message -> bool) -> base_dir:string -> keeper_name:string ->
   (captured_row list, strict_decode_error) result
+val load_captured_with_source_result :
+  select:(chat_message -> bool) -> base_dir:string -> keeper_name:string ->
+  (captured_row list * Keeper_chat_history_page.source option, strict_decode_error) result
+(** Strict captured rows with the identity of the file they came from. The
+    source is absent only when the file was missing. *)
 val captured_row_message : captured_row -> chat_message
 val captured_row_same_source : captured_row -> captured_row -> bool
 (** Exact original row bytes, independent of later redaction changes. *)

@@ -44,6 +44,10 @@ val load_observation :
 val load_captured_result : select:(chat_message -> bool) -> base_dir:string -> keeper_name:string ->
   (captured_row list, strict_decode_error) result
 
+val load_captured_with_source_result :
+  select:(chat_message -> bool) -> base_dir:string -> keeper_name:string ->
+  (captured_row list * Keeper_chat_history_page.source option, strict_decode_error) result
+
 val load_all_result :
   base_dir:string -> keeper_name:string ->
   (chat_message list, strict_decode_error) result

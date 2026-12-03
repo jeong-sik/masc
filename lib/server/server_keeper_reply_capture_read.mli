@@ -18,4 +18,7 @@ val resolve :
 (** Missing or ineligible rows and rows outside [expected_turn] yield [Not_found].
     An unreadable or ambiguous transcript or capture yields [Unavailable].
     A retained reply whose exact request is unavailable still describes its own
-    evidence status. This lookup never selects another capture for its turn. *)
+    evidence status. Repeated reads can reuse the verified row identity while
+    the transcript file is unchanged. Every read resolves the retained
+    provider capture independently. This lookup never selects another
+    capture for its turn. *)

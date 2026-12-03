@@ -66,7 +66,8 @@ let body_or_content_arg args =
 let post_acknowledgement (post : Board.post) =
   match Board.post_to_yojson post with
   | `Assoc fields ->
-    `Assoc (fields |> List.remove_assoc "body" |> List.remove_assoc "meta")
+    let fields = fields |> List.remove_assoc "body" |> List.remove_assoc "meta" in
+    `Assoc (("created_at_iso", `String (Board_tool_format.format_timestamp_absolute post.created_at)) :: fields)
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as other ->
     other
 ;;
@@ -676,7 +677,9 @@ let with_thread_position json fields =
    (2026-11-02T00:00Z to 11-09T10:30Z). *)
 let comment_acknowledgement (comment : Board.comment) =
   match Board.comment_to_yojson comment with
-  | `Assoc fields -> `Assoc (List.remove_assoc "content" fields)
+  | `Assoc fields ->
+    `Assoc (("created_at_iso", `String (Board_tool_format.format_timestamp_absolute comment.created_at))
+            :: List.remove_assoc "content" fields)
   | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _) as other ->
     other
 ;;

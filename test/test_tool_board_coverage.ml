@@ -2344,7 +2344,7 @@ let test_post_create_accepts_automation_rejects_system () =
   with_eio @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   cleanup ();
-  let ok_auto, _body_auto = dispatch "masc_board_post"
+  let ok_auto, body_auto = dispatch "masc_board_post"
     (make_args
        [
          ("content", `String "automation attempt");
@@ -2353,6 +2353,12 @@ let test_post_create_accepts_automation_rejects_system () =
        ])
   in
   Alcotest.(check bool) "automation accepted" true ok_auto;
+  let receipt = parse_create_response_json body_auto in
+  let stored = stored_post_json receipt in
+  Alcotest.(check string) "post receipt gives the stored UTC creation time"
+    (Board_tool_format.format_timestamp_absolute
+       Yojson.Safe.Util.(stored |> member "created_at" |> to_number))
+    Yojson.Safe.Util.(receipt |> member "created_at_iso" |> to_string);
   let ok_sys, body_sys = dispatch "masc_board_post"
     (make_args
        [
@@ -4317,6 +4323,9 @@ let test_comment_add_does_not_repeat_the_text () =
   Alcotest.(check bool) "nor any of the text" false (contains message "word200");
   let written = parse_create_response_json message in
   let open Yojson.Safe.Util in
+  Alcotest.(check string) "comment receipt gives UTC for the acknowledged timestamp"
+    (Board_tool_format.format_timestamp_absolute (member "created_at" written |> to_number))
+    (member "created_at_iso" written |> to_string);
   Alcotest.(check bool) "no content member" true (member "content" written = `Null);
   Alcotest.(check string) "its post" post_id (written |> member "post_id" |> to_string);
   Alcotest.(check string) "its author" "writer-a" (written |> member "author" |> to_string);

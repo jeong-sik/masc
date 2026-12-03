@@ -366,7 +366,6 @@ let with_installation f =
           f
             { router =
                 Server_login_http.add_routes
-                  ~reads_shared_source:false
                   routes
                   (Http.Router.create ())
             ; routes
@@ -2628,7 +2627,7 @@ let with_unified_router ~t ~sw ?state f =
                (Server_routes_http_runtime.multi_account_health_handler
                   ~base_path:t.base
                   ~login:t.routes)
-          |> Server_login_http.add_routes ~reads_shared_source:false t.routes
+          |> Server_login_http.add_routes t.routes
           |> Server_login_http.add_person_routes t.routes ~env:t.env ~base_path:t.base
           |> Server_account_dashboard_bridge.add_routes
                ~sw
@@ -4278,7 +4277,7 @@ let send_async ~clock browser router ~meth ~path ?(headers = []) ?(body = "") ()
 ;;
 
 (* Unified L3 RBAC matrix covering D1, D2, D3, D4, and #55931 Keeper subpath privacy:
-   - D1: /auth/session always reports reads_shared_source=false; /api/v1/shared/* is 404.
+   - D1: GET /auth/session answers 200; /api/v1/shared/* is 404.
    - D2: Admin issues/lists/revokes Player credentials (mplay_...) via /api/v1/play/invites;
          Player is strictly denied 403 on workspace/whoami/POST /mcp/POST /mcp/operator/
          GET /health?full=1 and admitted on POST /mcp/play.
@@ -4352,15 +4351,9 @@ let unified_rbac_d1_d2_d3_d4_matrix () =
             | _ -> Alcotest.failf "no Admin PAT token in %S" admin_pat_reply.body
           in
           let admin_pat_headers = [ "Authorization", "Bearer " ^ admin_pat ] in
-          (* D1: /auth/session always reports reads_shared_source=false; /api/v1/shared/* is 404. *)
+          (* D1: GET /auth/session answers 200; /api/v1/shared/* is 404. *)
           let sess_reply = send worker1 router ~meth:"GET" ~path:"/auth/session" in
           Alcotest.(check int) "GET /auth/session" 200 sess_reply.status;
-          Alcotest.(check (option bool))
-            "reads_shared_source is always false (D1)"
-            (Some false)
-            (Option.bind (member "reads_shared_source" sess_reply) (function
-               | `Bool b -> Some b
-               | _ -> None));
           Alcotest.(check int)
             "deleted /api/v1/shared/board/posts returns 404"
             404

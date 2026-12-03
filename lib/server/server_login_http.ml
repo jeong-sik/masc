@@ -165,9 +165,8 @@ let logout t request reqd =
   with_browser request reqd (fun browser -> with_body reqd (fun (_ : string) -> respond reqd (R.logout t browser)))
 ;;
 
-let session t ~reads_shared_source request reqd =
-  with_browser request reqd (fun browser ->
-    respond reqd (R.session t ~reads_shared_source browser))
+let session t request reqd =
+  with_browser request reqd (fun browser -> respond reqd (R.session t browser))
 ;;
 
 let register t request reqd =
@@ -291,14 +290,14 @@ let github_callback_path = "/auth/github/callback"
 let local_login_path = Login_routes.local_login_path
 let local_login_links_path = Login_routes.local_login_links_path
 
-let add_routes ~reads_shared_source t router =
+let add_routes t router =
   router
   |> Server_route.post access "/auth/oidc/start" (start t R.Google)
   |> Server_route.get access google_callback_path (callback t R.Google)
   |> Server_route.post access "/auth/github/start" (start t R.Github)
   |> Server_route.get access github_callback_path (callback t R.Github)
   |> Server_route.post access "/auth/logout" (logout t)
-  |> Server_route.get access "/auth/session" (session t ~reads_shared_source)
+  |> Server_route.get access "/auth/session" (session t)
   |> Server_route.post access allowlist_path (register t)
   |> Server_route.get access allowlist_path (list_allowlist t)
   |> Server_route.prefix_delete access allowlist_entry_prefix (remove t)

@@ -64,7 +64,6 @@ let failed_login_json ~status ~detail =
     [ "status", `String status
     ; "authenticated", `Bool false
     ; "evidence_source", `String "configured_executable_self_report"
-    ; "identity_verified", `Bool false
     ; "detail", `String detail
     ]
 ;;
@@ -179,7 +178,6 @@ let probe_codex ~mgr ~clock ~process_cwd ~runtime ~runtime_id ~model
                | Runtime_codex_app_server.Api_key | Runtime_codex_app_server.Amazon_bedrock
                | Runtime_codex_app_server.Chatgpt _ -> true)
            ; "evidence_source", `String "configured_executable_self_report"
-           ; "identity_verified", `Bool false
            ; "auth_method", `String (Runtime_codex_app_server.authentication_to_string measured.subscription)
            ; "subscription_type", (match measured.subscription with
                | Runtime_codex_app_server.Chatgpt {plan_type; _} -> `String plan_type
@@ -263,7 +261,6 @@ let probe_claude ~mgr ~clock ~cwd ~process_cwd ~runtime_id ~model
            [ "status", `String "ready"
            ; "authenticated", `Bool true
            ; "evidence_source", `String "configured_executable_self_report"
-           ; "identity_verified", `Bool false
            ; "auth_method", `String (Runtime_claude_code.authentication_to_string measured.authentication)
            ; "subscription_type", Json_util.string_opt_to_json measured.subscription_type
            ; "api_provider", `String (Runtime_claude_code.api_provider_to_string measured.api_provider)

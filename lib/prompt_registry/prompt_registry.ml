@@ -614,21 +614,10 @@ let file_value_of_key key =
    match, so [Re.Group.get] cannot raise here, and the list operations are
    pure. The previous blanket [try] could only fold asynchronous exceptions
    into a stringly error. *)
-let render_template ?template_variables ~template ~vars () : (string, string) result =
+let render_template ~template_variables ~template ~vars : (string, string) result =
   let vars = List.map (fun (name, value) -> (String.trim name, value)) vars in
   let missing =
-    let effective_variables = extract_variables template in
-    let declared_variables =
-      match template_variables with
-      | Some variables ->
-          variables
-          |> List.map String.trim
-          |> List.filter (fun name -> name <> "")
-      | None -> []
-    in
-    List.sort_uniq String.compare
-      (effective_variables @ declared_variables)
-    |> List.filter (fun name -> not (List.mem_assoc name vars))
+    List.filter (fun name -> not (List.mem_assoc name vars)) template_variables
   in
   if missing <> [] then
     Error
@@ -854,7 +843,7 @@ let render_resolved_prompt_template ?(required_variables = []) key resolved vars
       Error (Printf.sprintf "Prompt '%s' omits required template variables: %s"
         key (String.concat ", " missing))
     else
-      render_template ~template_variables ~template:resolved.effective ~vars ()
+      render_template ~template_variables ~template:resolved.effective ~vars
 
 let resolve_and_render_prompt_template ?required_variables key vars =
   match prompt_file_values key with

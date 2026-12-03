@@ -25,7 +25,7 @@ type save_owner =
    round. *)
 let save_outcome_after_write
     ~session_dir ~canonical_path ~save_owner ~written_file ~known
-    ~history_retained ~boundary ~payload_writer ~(plan : Objects.plan) ckpt
+    ~history_retained ~boundary ~payload_writer ~(plan : Objects.plan) ~plan_route ckpt
   =
   let identity = canonical_identity_of_stats written_file in
   publish_summary ~canonical_path (summary_of_head ~identity ~objects:Objects_seen plan.head);
@@ -42,45 +42,12 @@ let save_outcome_after_write
        { relation = save_relation ~known ~incoming:ckpt.turn_count
        ; turn_count = ckpt.turn_count
        ; canonical_bytes = identity.size
+       ; plan_route
        ; checkpoint = ckpt
        })
 
 let write_canonical_durably ~ownership_root path head_bytes =
   Keeper_fs.save_bytes_durable_atomic_stats ~ownership_root path head_bytes
-
-(* Why a save planned from every message instead of onto the stored head.
-   [No_stored_head]: the session has no head this binary reads, because the
-   trace's first save or a superseded version is being replaced.
-   [No_proof]: there is a head, but no proof of it is kept for this save. *)
-type full_plan_reason =
-  | No_stored_head
-  | No_proof
-  | Onto_refused of Objects.onto_refusal
-  | Onto_unencodable
-  | Onto_unreadable
-
-(* How a save was planned. A Keeper's saves are planned onto the stored head
-   from the proof of the turn's last load or save, so the counter of the
-   other route tells how often they encode the whole history again. *)
-type plan_route =
-  | Planned_onto_head
-  | Planned_in_full of full_plan_reason
-
-let plan_route_labels = function
-  | Planned_onto_head -> [ "route", "onto_head" ]
-  | Planned_in_full reason ->
-    [ "route", "full"
-    ; ( "reason"
-      , match reason with
-        | No_stored_head -> "no_stored_head"
-        | No_proof -> "no_proof"
-        | Onto_refused Objects.Onto_not_proven -> "not_proven"
-        | Onto_refused Objects.Onto_objects_absent -> "objects_absent"
-        | Onto_refused (Objects.Onto_rewrites_closed_turns _) -> "rewrites_closed_turns"
-        | Onto_unencodable -> "unencodable"
-        | Onto_unreadable -> "unreadable" )
-    ]
-;;
 
 (* Pure CPU phase of a save: transcript structural validation, save planning,
    and one drop-unencodable recovery retry run in a single Domain_pool job so
@@ -218,8 +185,6 @@ let save_agent_core_classified_typed
              | Plan_structurally_invalid structural -> Error (Structurally_invalid structural)
              | Plan_unencodable error -> Error (Checkpoint_unencodable error)
              | Plan_ready { payload; plan; recovered_from; route } ->
-               Otel_metric_store.inc_counter Keeper_metrics.(to_string CheckpointSavePlans)
-                 ~labels:(plan_route_labels route) ();
                Option.iter
                  (fun (expected, got) ->
                    Log.Keeper.warn
@@ -248,7 +213,8 @@ let save_agent_core_classified_typed
                    | Ok written_file ->
                      save_outcome_after_write
                        ~session_dir ~canonical_path ~save_owner ~written_file
-                       ~known ~history_retained ~boundary ~payload_writer ~plan payload))))
+                       ~known ~history_retained ~boundary ~payload_writer ~plan
+                       ~plan_route:route payload))))
      with
      | Ok (Stale_noop { incoming_turn_count; known_turn_count } as outcome) ->
        (match validate_on_pool ckpt with

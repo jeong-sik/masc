@@ -7,7 +7,8 @@
     beside that location, and [with_session_lock] does the same with the error
     as text. [save_agent_core_outcome] says whether a save installed a
     checkpoint ([Saved], with its [save_relation] to the turn count already on
-    disk) or found a later turn there and wrote nothing ([Stale_noop]).
+    disk and the [plan_route] it was planned by) or found a later turn there
+    and wrote nothing ([Stale_noop]).
     [save_agent_core_error] names why a save failed;
     [save_agent_core_error_to_string] and [checkpoint_load_error_to_string]
     render the errors. [archive_agent_core_history_best_effort] saves a
@@ -19,14 +20,44 @@ open Keeper_checkpoint_store_decode
 
 type save_agent_core_relation = [ `Cold | `Forward | `Equal ]
 
+(** Why a Keeper save planned from every message instead of onto the stored
+    head. [No_stored_head]: the session has no head this binary reads, as
+    for a trace's first save or the replacement of a superseded version.
+    [No_proof]: there is a head, but no proof of it is kept for this save. *)
+type full_plan_reason =
+  | No_stored_head
+  | No_proof
+  | Onto_refused of Agent_core.Checkpoint_objects.onto_refusal
+  | Onto_unencodable
+  | Onto_unreadable
+
+(** How a save was planned: onto the stored head from a kept proof, so only
+    the messages after the proven ones were encoded, or from every message. *)
+type plan_route =
+  | Planned_onto_head
+  | Planned_in_full of full_plan_reason
+
+(** [no_stored_head], [no_proof], [not_proven], [objects_absent],
+    [rewrites_closed_turns], [unencodable] or [unreadable]. *)
+val full_plan_reason_label : full_plan_reason -> string
+
+(** [onto_head], or [full:] followed by {!full_plan_reason_label}. *)
+val plan_route_label : plan_route -> string
+
 type save_agent_core_outcome =
   | Saved of
       { relation : save_agent_core_relation
       ; turn_count : int
       ; canonical_bytes : int
+      ; plan_route : plan_route
       ; checkpoint : Agent_core.Checkpoint.t
       }
   | Stale_noop of { incoming_turn_count : int; known_turn_count : int }
+
+(** The [canonical_bytes=], [plan=] and [outcome=] fields of a
+    [checkpoint_save] log line, in that order and space-separated. A save
+    that wrote nothing names [unknown] bytes and [plan=none]. *)
+val save_result_log_fields : (save_agent_core_outcome, 'e) result -> string
 
 val save_relation :
   known:'a option -> incoming:'a -> [> `Cold | `Equal | `Forward ]

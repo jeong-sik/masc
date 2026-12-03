@@ -10,14 +10,46 @@ open Keeper_checkpoint_store_summary
 
 type save_agent_core_relation = [ `Cold | `Forward | `Equal ]
 
+type full_plan_reason =
+  | No_stored_head
+  | No_proof
+  | Onto_refused of Objects.onto_refusal
+  | Onto_unencodable
+  | Onto_unreadable
+
+type plan_route =
+  | Planned_onto_head
+  | Planned_in_full of full_plan_reason
+
+let full_plan_reason_label = function
+  | No_stored_head -> "no_stored_head"
+  | No_proof -> "no_proof"
+  | Onto_refused Objects.Onto_not_proven -> "not_proven"
+  | Onto_refused Objects.Onto_objects_absent -> "objects_absent"
+  | Onto_refused (Objects.Onto_rewrites_closed_turns _) -> "rewrites_closed_turns"
+  | Onto_unencodable -> "unencodable"
+  | Onto_unreadable -> "unreadable"
+
+let plan_route_label = function
+  | Planned_onto_head -> "onto_head"
+  | Planned_in_full reason -> "full:" ^ full_plan_reason_label reason
+
 type save_agent_core_outcome =
   | Saved of
       { relation : save_agent_core_relation
       ; turn_count : int
       ; canonical_bytes : int
+      ; plan_route : plan_route
       ; checkpoint : Agent_core.Checkpoint.t
       }
   | Stale_noop of { incoming_turn_count : int; known_turn_count : int }
+
+let save_result_log_fields = function
+  | Ok (Saved { canonical_bytes; plan_route; _ }) ->
+    Printf.sprintf "canonical_bytes=%d plan=%s outcome=saved" canonical_bytes
+      (plan_route_label plan_route)
+  | Ok (Stale_noop _) -> "canonical_bytes=unknown plan=none outcome=stale_noop"
+  | Error _ -> "canonical_bytes=unknown plan=none outcome=error"
 
 let save_relation ~known ~incoming =
   match known with

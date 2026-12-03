@@ -6,11 +6,16 @@
 
 import { html } from 'htm/preact'
 import { Suspense } from 'preact/compat'
+import { useMemo } from 'preact/hooks'
 import './work.css'
 import { sessionEpoch } from '../../core/auth'
+import { observerConnected } from '../../core/observer'
 import { createPreloadableLazy } from '../../lib/lazy-component'
+import { currentRoute } from '../../routes/router'
 import { registerSubroutePreloader } from '../registry'
 import { GoalsTab } from './goals-tab'
+import { useWorkTaskSources } from './task-sources'
+import type { TasksTabProps } from './tasks-tab'
 import {
   normalizeWorkSubroute,
   type WorkSubroute,
@@ -19,7 +24,7 @@ import {
 } from './types'
 
 const musicTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./music-tab')).MusicTab)
-const tasksTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./tasks-tab')).TasksTab)
+const tasksTab = createPreloadableLazy<TasksTabProps>(async () => (await import('./tasks-tab')).TasksTab)
 const inboxTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./inbox-tab')).InboxTab)
 const candleTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./candle-tab')).CandleTab)
 
@@ -48,15 +53,24 @@ export { GoalsTab }
 
 export function WorkWorkspace(props: WorkspaceViewProps) {
   const activeTab = normalizeWorkSubroute(props.subroute)
+  const tasksSelected = activeTab === 'tasks'
+  const epoch = sessionEpoch.value
+  // A fresh Observer handshake invalidates reads that preceded it. Choose one
+  // owner for this visit. The tab still reads on mount when the stream is offline.
+  const readsOwnedByWorkspace = useMemo(
+    () => tasksSelected && currentRoute.peek().query.view !== 'schedules' && observerConnected.peek(),
+    [tasksSelected, epoch],
+  )
+  useWorkTaskSources(readsOwnedByWorkspace)
 
   return html`
     <section class="wk-root" aria-label="Work workspace">
       <div class="wk-body">
-        ${activeTab === 'goals' && html`<${GoalsTab} key=${sessionEpoch.value} ...${props} />`}
+        ${activeTab === 'goals' && html`<${GoalsTab} key=${epoch} ...${props} />`}
         ${activeTab !== 'goals' && html`
           <${Suspense} fallback=${null}>
-            ${activeTab === 'music' && html`<${musicTab.Component} key=${sessionEpoch.value} ...${props} />`}
-            ${activeTab === 'tasks' && html`<${tasksTab.Component} ...${props} />`}
+            ${activeTab === 'music' && html`<${musicTab.Component} key=${epoch} ...${props} />`}
+            ${activeTab === 'tasks' && html`<${tasksTab.Component} ...${props} readsOwnedByWorkspace=${readsOwnedByWorkspace} />`}
             ${activeTab === 'inbox' && html`<${inboxTab.Component} ...${props} />`}
             ${activeTab === 'candle' && html`<${candleTab.Component} ...${props} />`}
           <//>

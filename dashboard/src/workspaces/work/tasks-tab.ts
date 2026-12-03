@@ -59,18 +59,14 @@ import {
 } from './schedule-view'
 import {
   asNonEmptyString,
-  asSafeInt,
   callMcpToolViaCore,
   checkTaskGoalLinkable,
   computeTaskFilterCounts,
-  decodeGoalItem,
   decodeVerificationRequestItem,
-  decodeTaskItem,
   filterTasksByChip,
   isRecord,
   readWorkspacePrecondition,
   toExpectedWorkspaceBody,
-  type GoalItem,
   type TaskFilterChip,
   type TaskHistoryPageData,
   type TaskItem,
@@ -79,28 +75,16 @@ import {
   type WorkspaceViewProps,
 } from './types'
 
-interface PlanningTasks {
-  readonly tasks: readonly TaskItem[]
-  readonly goals: readonly GoalItem[]
-}
-
-interface ExecutionTasks {
-  readonly tasks: readonly TaskItem[]
-  readonly omitted: number
-  readonly retained: boolean
-}
+import {
+  executionKey, loadTaskSources, planningKey, useWorkTaskSources, workReadCoalesceMs,
+  type ExecutionTasks, type PlanningTasks,
+} from './task-sources'
 
 interface TaskReadOwner {
   readonly epoch: number
   readonly taskId: string
 }
 
-const planningKey = 'work:tasks:planning'
-const executionKey = 'work:tasks:execution'
-const taskTopics = [
-  'task', 'tasks', 'task_updated', 'planning', 'backlog',
-  'verification', 'verification_requests', 'goal_projection_changed',
-]
 const scheduleTopics = [
   'schedules', 'schedule_store_changed', 'scheduled_automation_changed', 'scheduled_automation',
 ]
@@ -108,55 +92,6 @@ const keeperQueueTopic = 'keeper_event_queue_changed'
 // Retained attempts can belong to a Keeper other than the current target.
 // Invalidate the registered reads even when the schedule view is absent.
 const scheduleReadTopics = [...scheduleTopics, keeperQueueTopic]
-
-function decodeTasks(raw: unknown): TaskItem[] {
-  if (!isRecord(raw) || !Array.isArray(raw.tasks)) {
-    throw new Error('태스크 목록 응답 형식이 잘못되었습니다.')
-  }
-  const tasks: TaskItem[] = []
-  for (const row of raw.tasks) {
-    const task = decodeTaskItem(row)
-    if (task) tasks.push(task)
-  }
-  return tasks
-}
-
-function decodePlanningTasks(raw: unknown): PlanningTasks {
-  if (!isRecord(raw) || (!Array.isArray(raw.goals) && !Array.isArray(raw.tasks))) {
-    const detail = isRecord(raw) && raw.ok === false ? asNonEmptyString(raw.reason) : null
-    throw new Error(detail ?? '계획 목록 응답 형식이 잘못되었습니다.')
-  }
-  const tasks = Array.isArray(raw.tasks) ? decodeTasks(raw) : []
-  const goals: GoalItem[] = []
-  if (Array.isArray(raw.goals)) {
-    for (const row of raw.goals) {
-      const goal = decodeGoalItem(row)
-      if (goal.ok) goals.push(goal.value)
-    }
-  }
-  return { tasks, goals }
-}
-
-function decodeExecutionTasks(raw: unknown): ExecutionTasks {
-  const tasks = decodeTasks(raw)
-  const counts = isRecord(raw) && isRecord(raw.task_counts) ? raw.task_counts : null
-  const diagnostics = isRecord(raw) && isRecord(raw.projection_diagnostics) ? raw.projection_diagnostics : null
-  const total = asSafeInt(counts?.total)
-  const shown = asSafeInt(counts?.shown)
-  const omitted = total !== null && shown !== null ? Math.max(0, total - shown) : 0
-  return { tasks, omitted, retained: diagnostics?.cache_state === 'stale' }
-}
-
-function loadTaskSources(reason: FetchReason) {
-  if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve([])
-  const options = { ttlMs: 10_000, topics: taskTopics, reason }
-  return Promise.all([
-    resourceCache.fetch(planningKey, (signal) =>
-      apiGet('/api/v1/dashboard/planning', { signal, decode: decodePlanningTasks }), options),
-    resourceCache.fetch(executionKey, (signal) =>
-      apiGet('/api/v1/dashboard/execution?light=true&view=tasks', { signal, decode: decodeExecutionTasks }), options),
-  ])
-}
 
 function sourceAlert(label: string, observation: Observed<unknown>) {
   switch (observation.kind) {
@@ -253,7 +188,11 @@ function taskStatusTone(status: TaskStatus): 'ok' | 'info' | 'warn' | 'err' | 's
   }
 }
 
-export function TasksTab(props: WorkspaceViewProps) {
+export interface TasksTabProps extends WorkspaceViewProps {
+  readonly readsOwnedByWorkspace?: boolean
+}
+
+export function TasksTab(props: TasksTabProps) {
   const epoch = sessionEpoch.value
   const schedulePayloadRef = useRef<HTMLDivElement>(null)
   const routeViewParam = currentRoute.value.query.view
@@ -386,10 +325,7 @@ export function TasksTab(props: WorkspaceViewProps) {
   }, [scheduleCacheKey, scheduleUrl])
   const loadSchedulesRef = useRef(loadSchedules)
   loadSchedulesRef.current = loadSchedules
-  useEffect(() => {
-    if (!canReadMember) return
-    void loadTaskSources('mount')
-  }, [epoch, canReadMember])
+  useWorkTaskSources(!props.readsOwnedByWorkspace)
   useEffect(() => {
     if (!canReadMember) return
     void loadSchedules('mount')
@@ -449,52 +385,41 @@ export function TasksTab(props: WorkspaceViewProps) {
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
-    let pendingTaskReload = false
     let pendingScheduleReload = false
     let pendingVerifReload = false
-    const scheduleReload = (taskChanged: boolean, scheduleChanged: boolean, verificationsChanged: boolean) => {
-      pendingTaskReload ||= taskChanged
+    const scheduleReload = (scheduleChanged: boolean, verificationsChanged: boolean) => {
       pendingScheduleReload ||= scheduleChanged
       pendingVerifReload ||= verificationsChanged
       if (timer) return
       timer = setTimeout(() => {
         timer = null
         if (!isEpochCurrent(epoch) || !canAccessMemberWorkspace(authSession.peek())) return
-        if (pendingTaskReload) void loadTaskSources('sse')
         if (pendingScheduleReload) {
           void loadSchedulesRef.current('sse')
           void scheduleDetailLoader.current('sse')
         }
         if (pendingVerifReload) setVerifRefreshTick((t) => t + 1)
-        pendingTaskReload = false
         pendingScheduleReload = false
         pendingVerifReload = false
-      }, 450)
+      }, workReadCoalesceMs)
     }
     const unsub = subscribeObserverFrames((frame) => {
       if (!isEpochCurrent(epoch)) return
       const topics = extractObserverTopics(frame)
-      const data = isRecord(frame.data) ? frame.data : null
-      const payload = isRecord(data?.payload) ? data.payload : data
-      const executionInvalidated = topics.includes('execution_snapshot') && payload?.execution_invalidated === true
-      if (executionInvalidated) resourceCache.invalidateTopic('tasks')
-      const taskChanged = executionInvalidated || topics.some((t) => taskTopics.includes(t))
       const scheduleChanged = topics.some((t) => scheduleTopics.includes(t))
         || (schedulesVisible.current && topics.includes(keeperQueueTopic))
-      if (!taskChanged && !scheduleChanged) return
-      scheduleReload(taskChanged, scheduleChanged,
-        topics.includes('verification') || topics.includes('verification_requests'))
+      const verificationsChanged = topics.includes('verification') || topics.includes('verification_requests')
+      if (scheduleChanged || verificationsChanged) scheduleReload(scheduleChanged, verificationsChanged)
     })
     const invalidateSources = () => {
       if (!isEpochCurrent(epoch)) return
-      resourceCache.invalidateTopic('tasks')
       resourceCache.invalidateTopic('schedules')
     }
     const unsubResync = subscribeObserverResync((reason) => {
       invalidateSources()
-      if (reason === 'observer_resync_required') scheduleReload(true, true, true)
+      if (reason === 'observer_resync_required') scheduleReload(true, true)
     })
-    const unsubReconnect = subscribeObserverReconnect(() => scheduleReload(true, true, true))
+    const unsubReconnect = subscribeObserverReconnect(() => scheduleReload(true, true))
     return () => {
       unsub()
       unsubResync()

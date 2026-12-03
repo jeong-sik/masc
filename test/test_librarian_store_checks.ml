@@ -259,17 +259,24 @@ let test_formation_uses_only_the_captured_generation () =
   let older = captured store in
   let older_bytes = file_bytes (snapshot_path place) in
   let store = direct 140. store (remember updated_claim) in
-  (match older () with
-   | Ok { coverage = Retained
-        ; events = [ { kind = Revised; at = 130.; cause = Librarian_read
-                     ; slot = Some "fixture.librarian"; units = [ Turn turn ] } ] } ->
-     let expected = Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:1 in
-     check string "only the cited first unit is linked"
-       (Ids.Turn_ref.to_string expected) (Ids.Turn_ref.to_string turn)
-   | Ok _ | Error _ -> fail "the old capture did not retain its exact revision and source unit");
-  (match captured store () with
-   | Ok { events = [ { kind = Revised; _ }; { kind = Reobserved; at = 140.; _ } ]; _ } -> ()
-   | Ok _ | Error _ -> fail "the later capture did not add the actual reobservation");
+  let formation capture =
+    match capture () with
+    | Ok formation -> formation
+    | Error _ -> fail "expected recorded formation"
+  in
+  let revised : Formation.event =
+    { kind = Revised; at = 130.; cause = Librarian_read; slot = Some "fixture.librarian"
+    ; units = [ Turn (Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:1) ]
+    }
+  in
+  let reobserved : Formation.event =
+    { kind = Reobserved; at = 140.; cause = Direct; slot = None; units = [] }
+  in
+  let original = formation older in
+  check bool "the historical capture only links its cited first unit" true
+    (original.coverage = Formation.Retained && original.events = [ revised ]);
+  check bool "the later capture adds the actual reobservation" true
+    ((formation (captured store)).events = [ revised; reobserved ]);
   let predecessor = "deployment also uses a 30 ms deadline" in
   let store = direct 141. store (remember predecessor) in
   let merge_id =
@@ -307,17 +314,18 @@ let test_formation_uses_only_the_captured_generation () =
     Store.commit_read store ~at ~question:merge_question ~slot:"fixture.librarian" merge_plan
     |> committed
   in
-  (match captured store () with
-   | Ok { events = [ { kind = Revised; _ }; { kind = Reobserved; _ }
-                   ; { kind = Merged; at = 145.; units = [ Turn turn ]; _ } ]; _ } ->
-     check int "the merge links to its own source" 3 (Ids.Turn_ref.absolute_turn turn)
-   | Ok _ | Error _ -> fail "an existing target must keep its history and one merge event");
+  let merged : Formation.event =
+    { kind = Merged; at = 145.; cause = Librarian_read; slot = Some "fixture.librarian"
+    ; units = [ Turn (Ids.Turn_ref.make ~trace_id:trace ~absolute_turn:3) ]
+    }
+  in
+  check bool "an existing target keeps its history and the merge's source" true
+    ((formation (captured store)).events = [ revised; reobserved; merged ]);
   let journal_path = log_path place in
   let complete_journal = file_bytes journal_path in
   append_raw journal_path {|{"line":"committed","cause":|};
-  (match older () with
-   | Ok _ -> ()
-   | Error _ -> fail "an unterminated journal fragment is outside the committed history");
+  check bool "an unterminated fragment is outside the committed history" true
+    ((formation older).events = [ revised ]);
   append_raw journal_path "\n";
   (match older () with
    | Error Journal_unreadable -> ()

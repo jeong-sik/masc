@@ -245,8 +245,9 @@ Dashboard에서는 **Monitoring → Lane Add-ons → Install package**에서 man
 
 ```sh
 cp -R /absolute/path/to/masc/addons/output-statistics ./output-statistics
+cp /absolute/path/to/masc/addons/protocol.py ./protocol.py
 docker build -f output-statistics/Dockerfile \
-  -t masc-lane-output-statistics:0.1.0 output-statistics
+  -t masc-lane-output-statistics:0.1.0 .
 ```
 
 같은 설정 디렉터리에 `output-statistics.toml`을 만듭니다.

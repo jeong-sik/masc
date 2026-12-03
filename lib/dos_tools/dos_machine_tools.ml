@@ -1161,7 +1161,10 @@ let handle_screen ~tool_name ~start_time ~base_path args =
   then of_lane ~base_path ~tool_name ~start_time ~extra (off_domain Dos_lane.screen)
   else
     match capture_png () with
-    | Error (Lane e) -> of_lane ~base_path ~tool_name ~start_time ~extra (Error e)
+    (* No [extra] on a refusal: the core and the INT trail describe a machine,
+       and with none loaded they turned the plain No_machine refusal into a
+       JSON envelope ([reject_data_of_fields]). *)
+    | Error (Lane e) -> of_lane ~base_path ~tool_name ~start_time (Error e)
     | Error (Encode message) -> image_capture_failed ~tool_name ~start_time message
     | Ok { observation; width; height; png } ->
       of_lane ~base_path ~tool_name ~start_time

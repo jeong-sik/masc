@@ -1423,13 +1423,15 @@ let test_a_holder_departs_with_its_credential () =
 
 (* A credential listing that fails is not an empty list: nobody can say who
    sits at the machine, so a pass is refused as [Seats_unknown] and nothing
-   raises out of the gate. *)
+   raises out of the gate. The listing is made to fail on one record, a
+   directory where a credential file belongs, so the credential transaction
+   itself still opens: a file in place of the whole agents directory is
+   refused earlier, by the transaction's own directory setup, and the gate is
+   never reached. *)
 let test_a_pass_is_refused_when_the_credentials_do_not_list () =
   with_workspace (fun base_path ->
-    let agents = Filename.dirname (Auth.credential_file base_path "minsu") in
-    if Sys.file_exists agents then Fs_compat.remove_tree agents;
-    Fs_compat.mkdir_p (Filename.dirname agents);
-    Out_channel.with_open_bin agents (fun oc -> output_string oc "not a directory");
+    let record = Auth.credential_file base_path "minsu" in
+    Fs_compat.mkdir_p record;
     match Auth.with_credential_transaction base_path (fun transaction ->
       Keeper_machine_controller_authority.pass_refusal ~transaction
         ~config:(Workspace.default_config base_path) ~target:(Ok (Some "minsu"))) with

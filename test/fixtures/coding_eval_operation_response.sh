@@ -14,7 +14,7 @@ curl() {
 source "${repo}/scripts/harness_coding_eval.sh" --models fixture:model --out "${proof_dir}/out" --memory-mode off
 TARGET_DIR="${proof_dir}/target"
 CONFIG_DIR="${proof_dir}/config"
-export PORT=0 MCP_TOKEN=fixture-only
+export PORT=0 MCP_SESSION_HEADER_FILE="${proof_dir}/operator.headers"
 EXPERIMENT_DIGEST="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 assert_experiment_inputs() { :; }
 # Controlled transport fixtures do not exercise the Docker grader.

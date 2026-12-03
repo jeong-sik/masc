@@ -71,6 +71,7 @@ source "${ROOT_DIR}/scripts/harness/lib/coding_eval_evidence.sh"
 
 cleanup() {
   harness_stop_server "${SERVER_PID}" 10
+  [[ -z "${MCP_SESSION_HEADER_FILE:-}" ]] || rm -f "${MCP_SESSION_HEADER_FILE}"
 }
 trap cleanup EXIT
 
@@ -284,18 +285,14 @@ start_live_server() {
     echo "coding eval failed: port ${PORT} already has a listener" >&2
     return 1
   fi
-  # Issue the operator PAT before the server starts: `masc mcp-config` then
+  # Sign the local operator in before the server starts: `masc login` then
   # bootstraps the workspace offline, and the server reads that auth store at
-  # boot. The PAT's Manage_own_keeper covers the keeper routes this harness
-  # changes.
-  local issued_token
-  if ! issued_token="$(harness_issue_operator_pat \
-    "${SERVER_EXE}" "${PORT}" "${TARGET_DIR}")"; then
-    echo "coding eval failed: could not issue the operator PAT" >&2
+  # boot. masc_keeper_up and the tool-approval-mode route need Admin, which
+  # the operator session holds and a PAT never does.
+  if ! harness_login_operator "${SERVER_EXE}" "${PORT}" "${TARGET_DIR}"; then
+    echo "coding eval failed: could not sign in as the local operator" >&2
     exit 1
   fi
-  MCP_TOKEN="${issued_token}"
-  export MCP_TOKEN
 
   # Launch the executable recorded in experiment.json. run-local builds again
   # and may replace that binary after the experiment inputs have been frozen.
@@ -313,6 +310,14 @@ start_live_server() {
   if ! harness_wait_for_health "${PORT}" 180 || ! kill -0 "${SERVER_PID}" 2>/dev/null; then
     harness_print_log_tail "${SERVER_LOG}" 120
     echo "coding eval failed: server did not become healthy on port ${PORT}" >&2
+    exit 1
+  fi
+  unset MCP_TOKEN
+  MCP_SESSION_HEADER_FILE="$(harness_mktemp_file "masc-coding-eval-operator" ".headers")"
+  export MCP_SESSION_HEADER_FILE
+  if ! harness_write_operator_session_headers "${PORT}" "${TARGET_DIR}" "${MCP_SESSION_HEADER_FILE}"; then
+    harness_print_log_tail "${SERVER_LOG}" 120
+    echo "coding eval failed: the operator session was refused on port ${PORT}" >&2
     exit 1
   fi
 
@@ -455,7 +460,7 @@ capture_last_prompt() {
   local capture_path="${run_dir}/last-prompt.json"
   if ! curl -fsS -m 20 \
     "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-captures?limit=1" \
-    -H "Authorization: Bearer ${MCP_TOKEN}" > "${index_path}"; then
+    -H "@${MCP_SESSION_HEADER_FILE}" > "${index_path}"; then
     return 1
   fi
   local latest_turn_ref
@@ -466,7 +471,7 @@ capture_last_prompt() {
   if ! curl -fsS -m 20 --get \
     --data-urlencode "turn_ref=${latest_turn_ref}" \
     "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/prompt-capture" \
-    -H "Authorization: Bearer ${MCP_TOKEN}" > "${capture_path}"; then
+    -H "@${MCP_SESSION_HEADER_FILE}" > "${capture_path}"; then
     return 1
   fi
   python3 "${ROOT_DIR}/scripts/harness/lib/coding_eval_memory.py" \
@@ -510,7 +515,7 @@ apply_live_probe() {
   if [[ "${MEMORY_MODE}" == "verified" ]]; then
     curl -fsS -m 20 -X POST \
       "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/operator-note" \
-      -H "Authorization: Bearer ${MCP_TOKEN}" \
+      -H "@${MCP_SESSION_HEADER_FILE}" \
       -H 'Content-Type: application/json' \
       -d "$(jq -cn --arg text "${note}" '{text:$text}')" \
       > "${run_dir}/operator-note-response.json"
@@ -715,7 +720,7 @@ run_one() {
     # product's explicit per-keeper, process-lifetime "stop asking in this
     # chat" stance; the durable Keeper_gate still decides external effects,
     # where the profile's always_allow answers.
-    if ! curl -fsS -m 20 -X POST       "http://127.0.0.1:${PORT}/api/v1/keepers/tool-approval-mode"       -H "Authorization: Bearer ${MCP_TOKEN}" -H 'Content-Type: application/json'       -d "$(jq -cn --arg name "${keeper_name}" '{name:$name, mode:"yolo"}')"       >/dev/null 2>&1; then
+    if ! curl -fsS -m 20 -X POST       "http://127.0.0.1:${PORT}/api/v1/keepers/tool-approval-mode"       -H "@${MCP_SESSION_HEADER_FILE}" -H 'Content-Type: application/json'       -d "$(jq -cn --arg name "${keeper_name}" '{name:$name, mode:"yolo"}')"       >/dev/null 2>&1; then
       finish_status="transport_error"
       error_text="tool-approval-mode yolo set failed for ${keeper_name}"
     fi
@@ -885,7 +890,7 @@ run_one() {
   local accounted_usage
   if [[ "${operation_settled}" == true ]] && accounted_usage="$(
     curl -fsS -m 10 "http://127.0.0.1:${PORT}/api/v1/keepers/${keeper_name}/config" \
-      -H "Authorization: Bearer ${MCP_TOKEN}" | jq -cse --arg name "${keeper_name}" '
+      -H "@${MCP_SESSION_HEADER_FILE}" | jq -cse --arg name "${keeper_name}" '
         def amount: type == "number" and isfinite and . >= 0;
         def count: amount and floor == . and . <= 9007199254740991;
         select(length == 1) | .[0] | select(.name == $name and .metrics.total_turns == 1)

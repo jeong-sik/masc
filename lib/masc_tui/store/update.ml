@@ -650,12 +650,12 @@ let step_raw ~now (m : Model.t) = function
               true, { m with drafts }
           | Cmd.Upload_for_board { upload_id } ->
               (match m.inline_modal with
-               | Some ({ kind = Nav.Board_new_post; _ } as modal) ->
+               | Some modal when Nav.equal_inline_action_kind modal.kind Nav.Board_new_post ->
                    (match Drafts.finish_board_upload ~upload_id result modal.board_attachments with
                     | Some board_attachments ->
                         true, { m with inline_modal = Some { modal with board_attachments } }
                     | None -> false, m)
-               | _ -> false, m)
+               | Some _ | None -> false, m)
           | Cmd.Upload_for_discord_reply { upload_id } ->
               Update_nav.finish_discord_reply_upload ~upload_id result m
         in

@@ -404,13 +404,11 @@ let decode_auth_methods json =
   | Some (`Assoc _ as obj) ->
       let* google = optional_bool_field obj "google" in
       let* github = optional_bool_field obj "github" in
-      let* dev_token = optional_bool_field obj "dev_token" in
       let* local_operator = optional_bool_field obj "local_operator" in
       Ok
         {
           Rbac.google = Option.value ~default:false google;
           github = Option.value ~default:false github;
-          dev_token = Option.value ~default:false dev_token;
           local_operator = Option.value ~default:false local_operator;
         }
   | Some bad -> field_type_error "auth_methods" "an object or null" bad

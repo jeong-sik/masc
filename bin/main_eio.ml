@@ -2320,7 +2320,7 @@ let runtime_token_sample_cmd =
   in
   let request_id =
     Arg.(value & opt (some string) None & info [ "request-id" ] ~docv:"UUIDV7"
-           ~doc:"Submit once under this ID to the running workspace server. A repeated submission prints the original receipt and exits 3.")
+           ~doc:"Submit once under this ID to the running workspace server. A repeated submission or a receipt recovered after interruption prints the receipt and exits 3.")
   in
   let run base_path port scenario_path runtime_ids request_id =
     Masc_cli_runtime_sample.run ~base_path ~port ~request_id

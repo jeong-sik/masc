@@ -393,22 +393,18 @@ let with_client f =
       Masc_http_client.with_scoped_pool ~sw ~env (fun () -> f ~clock:(Eio.Stdenv.clock env))))
 
 module Sample = Masc.Runtime_token_sample
-module Receipt = Masc.Runtime_sample_receipt
+module Sample_client = Masc.Runtime_sample_client
 
-type sample_result = Executed of bool | Previously_submitted of Receipt.t
-type sample_stream = Awaiting_manifest | Receiving_rows | Ended of bool
-
-let parse_receipt id body =
-  try Receipt.of_json ~expected:id (Yojson.Safe.from_string body)
-  with Yojson.Json_error _ -> Error "The workspace returned an unreadable sample receipt."
-
-let sample_receipt ~clock server id =
+let receipt_body ~clock server id =
   let open Result.Syntax in
   let* status, body = get_with_session_refresh ~clock ~url:(server.origin ^ Sample.receipt_url id) server in
   match status with
-  | 200 -> parse_receipt id body
+  | 200 -> Ok body
   | 404 -> Error "The workspace has no recorded sample for this request ID."
   | _ -> Error (Printf.sprintf "The workspace could not read the sample receipt (HTTP %d)." status)
+
+let sample_receipt ~clock server id =
+  Result.bind (receipt_body ~clock server id) (Sample_client.parse_receipt id)
 
 let sample ~clock server ~request_id ~request ~emit =
   let open Result.Syntax in
@@ -420,50 +416,11 @@ let sample ~clock server ~request_id ~request ~emit =
     if status = 200 then Ok ()
     else Error (Printf.sprintf "The workspace server did not confirm the local operator session (HTTP %d)." status)
   in
-  let decoder = Sse_wire.create_decoder () in
-  let stream = ref Awaiting_manifest in
-  let run_id = `String (Receipt.id_to_string request_id) in
-  let exception Invalid_sample_stream in
-  let receive chunk =
-    List.iter (fun (name, (frame : Sse_wire.frame)) ->
-      match name, Yojson.Safe.from_string frame.data with
-      | Some "sample", (`Assoc fields as row) when List.assoc_opt "run_id" fields = Some run_id ->
-        (match !stream, List.assoc_opt "kind" fields, List.assoc_opt "status" fields with
-         | Awaiting_manifest, Some (`String "manifest"), None -> stream := Receiving_rows
-         | Receiving_rows, None, Some (`String _) -> ()
-         | (Awaiting_manifest | Receiving_rows | Ended _), _, _ -> raise Invalid_sample_stream);
-        emit row
-      | Some "finished", `Bool success ->
-        (match !stream with
-         | Receiving_rows -> stream := Ended success
-         | Awaiting_manifest | Ended _ -> raise Invalid_sample_stream)
-      | _ -> raise Invalid_sample_stream)
-      (Sse_wire.feed_named decoder chunk)
-  in
   checked server ~refused:Result.error (fun () ->
-    try
-      match Masc_http_client.request_stream ~clock ~idle_timeout_sec:Float.infinity
-        ~retention:Masc_http_client.Pool.Discard_body ~method_:`POST
-        ~url:(server.origin ^ Sample.path)
-        ~headers:(("accept", "text/event-stream") :: server.headers)
-        ~body:(Yojson.Safe.to_string (Sample.to_json ~request_id request))
-        ~on_chunk:receive () with
-      | Ok (Streamed _) ->
-        (match !stream with
-         | Ended success -> Ok (Executed success)
-         | Awaiting_manifest | Receiving_rows -> Error "The workspace server did not return the sample's final result.")
-      | Ok (Buffered { status = 303; body; _ }) ->
-        let* receipt = parse_receipt request_id body in
-        if Receipt.matches_input receipt (Sample.input_digest request) then Ok (Previously_submitted receipt)
-        else Error "The workspace returned a receipt for different sample input."
-      | Ok (Buffered response) ->
-        let reason =
-          try match Yojson.Safe.from_string response.body with
-            | `Assoc fields -> (match List.assoc_opt "error" fields with Some (`String detail) -> " " ^ detail | _ -> "")
-            | _ -> ""
-          with Yojson.Json_error _ -> "" in
-        Error (Printf.sprintf "The workspace did not accept the sample (HTTP %d).%s" response.status reason)
-      | Error failure ->
-        Error ("No final sample response arrived. " ^ Masc_http_client.failure_to_string failure)
-    with Invalid_sample_stream | Yojson.Json_error _ ->
-      Error "The workspace server returned an invalid sample stream.")
+    Sample_client.submit ~request_id ~request ~emit ~lookup:(receipt_body ~clock server)
+      ~post:(fun ~body ~on_chunk ->
+        Masc_http_client.request_stream ~clock ~idle_timeout_sec:Float.infinity
+          ~retention:Masc_http_client.Pool.Discard_body ~method_:`POST
+          ~url:(server.origin ^ Sample.path)
+          ~headers:(("accept", "text/event-stream") :: server.headers)
+          ~body ~on_chunk ()))

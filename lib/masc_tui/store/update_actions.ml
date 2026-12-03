@@ -3304,6 +3304,7 @@ let rec execute_slash ~now (m : Model.t) cmd =
                 | Cmd.Export_attachment _
                 | Cmd.Play_media _
                 | Cmd.Stop_media_playback
+                | Cmd.Open_memory_postcard _
                 | Cmd.Open_external_url _
                 | Cmd.Open_editor_escape_hatch _
                 | Cmd.Open_terminal_program _
@@ -6409,6 +6410,7 @@ and execute_action ~now (m : Model.t) action =
                   | Cmd.Export_attachment _
                   | Cmd.Play_media _
                   | Cmd.Stop_media_playback
+                  | Cmd.Open_memory_postcard _
                   | Cmd.Open_external_url _
                   | Cmd.Open_editor_escape_hatch _
                   | Cmd.Open_terminal_program _
@@ -7216,6 +7218,13 @@ and execute_action ~now (m : Model.t) action =
               };
           ] )
       in
+      match Model.personal_memory_focused m with
+      | Some view ->
+          (match Personal_memory_store.selected view with
+           | None -> m, []
+           | Some fact ->
+               m, [ Cmd.Open_memory_postcard { keeper = view.keeper; memory_id = fact.memory_id } ])
+      | None ->
       match m.nav.overlay with
       | Some (Nav.Settings _) -> (
           match m.config.target with

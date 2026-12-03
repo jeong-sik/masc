@@ -744,6 +744,7 @@ type t =
       label : string;
     }
   | Stop_media_playback
+  | Open_memory_postcard of { keeper : string; memory_id : string }
   | Open_external_url of string
   | Open_editor_escape_hatch of editor_target
   | Open_terminal_program of terminal_program
@@ -1556,6 +1557,7 @@ let rec flatten_one acc = function
     | Export_attachment _
     | Play_media _
     | Stop_media_playback
+    | Open_memory_postcard _
     | Open_external_url _
     | Open_editor_escape_hatch _
     | Open_terminal_program _

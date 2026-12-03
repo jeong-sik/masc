@@ -6175,6 +6175,10 @@ let rec execute t = function
                        result = Ok ();
                      };
                }))
+  | Cmd.Open_memory_postcard { keeper; memory_id } ->
+      let path = "/dashboard#/keepers/" ^ Wire_common.percent_encode keeper
+                 ^ "/memory?postcard=" ^ Wire_common.percent_encode memory_id in
+      execute t (Cmd.Open_external_url (Http_client.build_url (current_endpoint t) ~path))
   | Cmd.Open_external_url url ->
       if is_safe_external_url url then
         fork_safe t (fun () ->

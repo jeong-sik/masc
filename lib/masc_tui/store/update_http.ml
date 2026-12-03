@@ -8499,6 +8499,7 @@ let apply_http_reply ~now (m : Model.t) reply =
                 | Cmd.Export_attachment _
                 | Cmd.Play_media _
                 | Cmd.Stop_media_playback
+                | Cmd.Open_memory_postcard _
                 | Cmd.Open_external_url _
                 | Cmd.Open_editor_escape_hatch _
                 | Cmd.Open_terminal_program _

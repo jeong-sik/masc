@@ -319,6 +319,7 @@ let find_render_cmd cmds =
       | Cmd.Export_attachment _
       | Cmd.Play_media _
       | Cmd.Stop_media_playback
+      | Cmd.Open_memory_postcard _
       | Cmd.Open_external_url _
       | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
       | Cmd.Start_local_server
@@ -350,6 +351,7 @@ let has_cancel_diagram_cmd cmds =
       | Cmd.Export_attachment _
       | Cmd.Play_media _
       | Cmd.Stop_media_playback
+      | Cmd.Open_memory_postcard _
       | Cmd.Open_external_url _
       | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
       | Cmd.Start_local_server
@@ -541,6 +543,7 @@ let test_store_diagram_keybindings_and_scope_safety () =
       | Cmd.Export_attachment _
       | Cmd.Play_media _
       | Cmd.Stop_media_playback
+        | Cmd.Open_memory_postcard _
         | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server
@@ -1260,6 +1263,7 @@ let test_visibility_enter_refresh_and_resize () =
       | Cmd.Export_attachment _
       | Cmd.Play_media _
       | Cmd.Stop_media_playback
+        | Cmd.Open_memory_postcard _
         | Cmd.Open_external_url _
         | Cmd.Open_editor_escape_hatch _ | Cmd.Open_terminal_program _
         | Cmd.Start_local_server

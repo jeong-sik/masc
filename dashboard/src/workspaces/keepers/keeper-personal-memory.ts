@@ -9,7 +9,7 @@
  * page load a remote image or link.
  */
 
-import { signal } from '@preact/signals'
+import { signal, type Signal } from '@preact/signals'
 import { html } from 'htm/preact'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { InlineSpinner } from '../../components/common/inline-spinner'
@@ -21,8 +21,9 @@ import type { ApiError } from '../../core/transport'
 import { pushShellToast } from '../../shell/shell-state'
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { KeeperOwnership } from './types'
+import { KeeperMemoryPostcards } from './keeper-memory-postcards'
 import { FactDigest, FactSeen } from './keeper-memory-fact-cells'
-import { fetchKeeperPersonalMemoryApi, type PersonalMemoryFact } from './keeper-personal-memory-api'
+import { fetchKeeperPersonalMemoryApi, personalMemoryIdPattern, type PersonalMemoryFact } from './keeper-personal-memory-api'
 import { KeeperReadNotice, useKeeperRead } from './keeper-read'
 import { postKeeperMemoryRetractions } from './keepers-api'
 
@@ -76,13 +77,17 @@ function isPreWriteRefusal(error: ApiError): boolean {
   }
 }
 
-export function KeeperPersonalMemory({ keeperName, ownership, onRetracted }: {
+export function KeeperPersonalMemory({ keeperName, ownership, initialPostcardId, postcardSelection, onRetracted }: {
   readonly keeperName: string
   readonly ownership?: KeeperOwnership
+  readonly initialPostcardId?: string
+  readonly postcardSelection?: Signal<string | null>
   readonly onRetracted: () => void
 }) {
-  const [open, setOpen] = useState(false)
-  const opened = useRef(false)
+  const epoch = sessionEpoch.value
+  const link = useRef(initialPostcardId)
+  const [open, setOpen] = useState(initialPostcardId !== undefined)
+  const opened = useRef(open)
   const ownerMounted = useRef(false)
   useEffect(() => {
     ownerMounted.current = true
@@ -138,6 +143,11 @@ export function KeeperPersonalMemory({ keeperName, ownership, onRetracted }: {
       open=${open}
       onToggle=${(e: Event) => {
         const next = (e.currentTarget as HTMLDetailsElement).open
+        if (!next) {
+          link.current = undefined
+          const picked = postcardSelection?.peek()
+          if (postcardSelection && picked && personalMemoryIdPattern.test(picked)) postcardSelection.value = null
+        }
         opened.current = next
         setOpen(next)
       }}
@@ -147,9 +157,11 @@ export function KeeperPersonalMemory({ keeperName, ownership, onRetracted }: {
         <span aria-hidden="true">${open ? '▾' : '▸'}</span>
       </summary>
       <div class="ap-disclosure-body">
-        ${open && html`<${PersonalMemoryList}
-          key=${keeperName}
+        ${open && canAccessKeeperPrivateContent(ownership, authSession.value) && html`<${PersonalMemoryList}
+          key=${JSON.stringify([epoch, keeperName])}
           keeperName=${keeperName}
+          initialPostcardId=${link.current}
+          selection=${postcardSelection}
           retraction=${currentRetraction}
           retract=${retract}
           onRetracted=${onRetracted}
@@ -184,8 +196,10 @@ interface RetractTarget {
   readonly revision: number
 }
 
-function PersonalMemoryList({ keeperName, retraction, retract, onRetracted }: {
+function PersonalMemoryList({ keeperName, initialPostcardId, selection, retraction, retract, onRetracted }: {
   readonly keeperName: string
+  readonly initialPostcardId?: string
+  readonly selection?: Signal<string | null>
   readonly retraction: Retraction | null
   readonly retract: (id: string, reason: string) => Promise<void>
   readonly onRetracted: () => void
@@ -195,6 +209,9 @@ function PersonalMemoryList({ keeperName, retraction, retract, onRetracted }: {
   ))
   const refresh = read.refresh
   const [target, setTarget] = useState<RetractTarget | null>(null)
+  const postcardSelection = useMemo(() => selection ?? signal<string | null>(initialPostcardId ?? null), [selection, initialPostcardId])
+  const pickedId = postcardSelection.value
+  const postcardId = pickedId && personalMemoryIdPattern.test(pickedId) ? pickedId : null
   const [reason, setReason] = useState('')
   const [feedback, setFeedback] = useState<RetractFeedback | null>(null)
   const mounted = useRef(false)
@@ -245,12 +262,17 @@ function PersonalMemoryList({ keeperName, retraction, retract, onRetracted }: {
   const writing = retraction?.kind === 'pending'
   const locked = retraction !== null
   const canSelect = read.received && !locked
+  const postcard = canSelect ? facts.find(fact => fact.memory_id === postcardId) : null
+  const onPostcardAccessLost = useCallback(() => {
+    postcardSelection.value = null
+    void refresh()
+  }, [refresh, postcardSelection])
 
   const columns = useMemo<readonly DataTableColumn<PersonalMemoryFact>[]>(() => [
     {
       id: 'account',
       header: 'Account',
-      width: '14rem',
+      width: '16%',
       accessor: (r) => r.account.user_id,
       cell: (r) => html`<span class="kp-wrap-text">${accountLabel(r)}</span>`,
       sortable: true,
@@ -258,7 +280,7 @@ function PersonalMemoryList({ keeperName, retraction, retract, onRetracted }: {
     {
       id: 'conversation',
       header: 'Conversation',
-      width: '16rem',
+      width: '18%',
       cell: (r) => html`<span class="kp-wrap-text">${conversationLabel(r)}</span>`,
     },
     {
@@ -269,7 +291,7 @@ function PersonalMemoryList({ keeperName, retraction, retract, onRetracted }: {
     {
       id: 'evidence',
       header: 'Evidence messages',
-      width: '13rem',
+      width: '12%',
       cell: (r) => html`<span class="kp-wrap-text">${r.evidence_message_ids.join(', ')}</span>`,
     },
     {
@@ -283,15 +305,21 @@ function PersonalMemoryList({ keeperName, retraction, retract, onRetracted }: {
     { id: 'memory_id', header: 'ID', width: '6rem', cell: (r) => html`<${FactDigest} digest=${r.memory_id} />` },
     {
       id: 'act',
-      header: 'Cleanup',
-      width: '6rem',
+      header: '작업',
+      width: '7rem',
       cell: (r) => html`
+        <button type="button" class="btn-ghost btn-compact" disabled=${!canSelect}
+          onClick=${() => {
+            setTarget(null)
+            postcardSelection.value = r.memory_id
+          }}>엽서</button>
         <button
           type="button"
           class="btn-ghost btn-compact"
           disabled=${!canSelect || revision === null}
           onClick=${() => {
             if (!canSelect || revision === null) return
+            postcardSelection.value = null
             setTarget({ fact: r, revision })
             setReason('')
             setFeedback(null)
@@ -301,7 +329,7 @@ function PersonalMemoryList({ keeperName, retraction, retract, onRetracted }: {
         </button>
       `,
     },
-  ], [revision, canSelect])
+  ], [revision, canSelect, postcardSelection])
 
   const confirmRetraction = () => {
     if (!canSelect || !target || revision !== target.revision) return
@@ -348,7 +376,7 @@ function PersonalMemoryList({ keeperName, retraction, retract, onRetracted }: {
               columns=${columns}
               getRowId=${(r: PersonalMemoryFact) => r.memory_id}
               initialSort=${{ id: 'last_seen', desc: true }}
-              selectedRowId=${target?.fact.memory_id ?? null}
+              selectedRowId=${target?.fact.memory_id ?? postcard?.memory_id ?? null}
               estimateRowHeight=${96}
               maxHeight=${360}
               className="kp-mem-facts"
@@ -357,6 +385,16 @@ function PersonalMemoryList({ keeperName, retraction, retract, onRetracted }: {
             />
           `
         : html`<div class="kp-empty">Memory 스냅샷 없음 (present: false)</div>`)}
+      ${read.received && postcardId && !facts.some(fact => fact.memory_id === postcardId) && html`
+        <p role="status">이 엽서에 연결된 기억을 현재 목록에서 찾을 수 없습니다.</p>
+      `}
+      ${postcard && html`<${KeeperMemoryPostcards}
+        key=${postcard.memory_id}
+        keeper=${keeperName}
+        fact=${postcard}
+        onClose=${() => { postcardSelection.value = null }}
+        onAccessLost=${onPostcardAccessLost}
+      />`}
       ${target && html`
         <section class="kp-card" aria-label="개인 기억 철회 확인">
           <div class="kp-card-head"><h3>이 개인 기억을 철회합니다</h3></div>

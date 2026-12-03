@@ -1225,6 +1225,7 @@ let rec is_cmd_allowed session = function
   | Cmd.Copy_clipboard _
   | Cmd.Render_memory_diagram _
   | Cmd.Cancel_memory_diagram
+  | Cmd.Open_memory_postcard _
   | Cmd.Open_external_url _
   | Cmd.Open_terminal_program (Cmd.Score_view _)
   | Cmd.Stop_media_playback
@@ -1270,6 +1271,7 @@ let rec filter_cmd session = function
     | Cmd.Copy_clipboard _
     | Cmd.Render_memory_diagram _
     | Cmd.Cancel_memory_diagram
+    | Cmd.Open_memory_postcard _
     | Cmd.Open_external_url _
     | Cmd.Open_terminal_program _
     | Cmd.Start_local_server

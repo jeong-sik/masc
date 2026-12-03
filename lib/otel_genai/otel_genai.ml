@@ -133,7 +133,7 @@ let with_keeper_turn_span
       ~current_task_id
       f
   =
-  if not Otel_config.enabled
+  if not (Otel_config.enabled ())
   then f (fun () -> None)
   else (
     let attrs =

@@ -94,7 +94,6 @@ type t =
   | LocalDiscoveryFailures
   | ThinkingPersistFailures
   | CheckpointFailures
-  | CheckpointSavePlans  (* counter: checkpoint saves, by plan route and why a save planned in full *)
   | DecisionAuditRingOverflows
   | HitlSummaryOutcomes
   | Agent_coreEnvKeyRejections

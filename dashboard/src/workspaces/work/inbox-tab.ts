@@ -13,6 +13,7 @@ import { html } from 'htm/preact'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
+import { WORK_PLANNING_PATH } from '../../config/constants'
 import {
   activeWorkspaceId,
   authSession,
@@ -284,7 +285,7 @@ const inboxReads = {
   goal_confirmation: {
     key: 'work:inbox:goal-confirmations',
     label: 'Goal 완료 확인',
-    path: '/api/v1/dashboard/planning',
+    path: WORK_PLANNING_PATH,
     topics: ['goal', 'goals', 'planning', 'goal_projection_changed', 'pending_confirms_changed'],
     decode: decodeAwaitingGoals,
   },

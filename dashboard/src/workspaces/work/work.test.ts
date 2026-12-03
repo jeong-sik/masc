@@ -2054,10 +2054,9 @@ describe('workspaces/work', () => {
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return Promise.resolve(jsonResponse({ approval_queue: [], recent_resolved: [] }))
       }
-      if (url.startsWith('/api/v1/dashboard/planning')) {
+      if (url.endsWith('/api/v1/dashboard/planning?view=work')) {
         return Promise.resolve(jsonResponse({
           goals: [{ id: 'g-confirm-1', title: 'Confirm goal stability', phase: 'Awaiting_confirmation', priority: 1 }],
-          tasks: [],
         }))
       }
       return Promise.resolve(jsonResponse({}))

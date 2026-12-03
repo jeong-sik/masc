@@ -486,36 +486,99 @@
   flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
-  padding: var(--sp-2) var(--sp-3);
-  gap: var(--sp-2) var(--sp-4);
-  background: var(--bg-1);
+  gap: 0.5rem 1rem;
+  border-block-end: 1px solid var(--atlas-rule, var(--line-1));
+  padding-block-end: 0.7rem;
+  margin-block-start: -0.35rem;
+  min-inline-size: 0;
   overflow-wrap: anywhere;
 }
 
-.wm-reply-link h3,
+.wm-reply-link:focus-visible { outline-offset: 0.3rem; }
+
+.wm-reply-link-content { min-inline-size: 0; }
+
+.wm-reply-link h4,
 .wm-reply-link p {
   margin: 0;
   font-size: var(--fs-12);
 }
 
-.wm-reply-link h3 {
+.wm-reply-link h4 {
   color: var(--fg-1);
   font-weight: 650;
 }
 
-.wm-reply-link p {
+.wm-reply-link p { color: var(--fg-2); }
+
+.wm-reply-link-versions {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 var(--sp-3);
-  color: var(--fg-2);
+  align-items: center;
+  column-gap: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.wm-reply-link-versions:empty { display: none; }
+
+.wm-reply-link-version {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.wm-reply-link-version::before {
+  content: '';
+  inline-size: 0.38rem;
+  block-size: 0.38rem;
+  border: 1px solid var(--atlas-blue, var(--info-fg));
+  border-radius: 50%;
+}
+
+.wm-reply-link-version--reply::before { background: var(--atlas-blue, var(--info-fg)); }
+
+.wm-reply-link-version + .wm-reply-link-version::after {
+  content: '';
+  position: absolute;
+  inset-inline-start: -0.84rem;
+  inline-size: 0.58rem;
+  border-block-start: 1px solid var(--atlas-rule, var(--line-1));
+}
+
+.wm-reply-link .wm-reply-link-origin {
+  color: var(--fg-1);
+  max-inline-size: 64ch;
+  margin-block-start: 0.2rem;
+  text-wrap: pretty;
 }
 
 .wm-reply-link-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--sp-2);
+  align-items: center;
+  gap: 0.22rem 0.7rem;
 }
 
-@media (max-width: 767px) {
-  .wm-reply-link-actions button { min-height: 44px; }
+.wm-reply-link-actions :is(.btn-ghost, .wm-reply-link-dismiss) {
+  min-block-size: 2.75rem;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0 0.32rem;
+  color: var(--fg-2);
+}
+
+.wm-reply-link-actions .btn-ghost:hover:not(:disabled) {
+  color: var(--fg-1);
+  text-decoration: underline;
+  text-underline-offset: 0.27em;
+}
+
+.wm-reply-link-dismiss { min-inline-size: 2.75rem; cursor: pointer; font-size: 1.1rem; }
+.wm-reply-link-dismiss:hover { color: var(--fg-1); }
+
+@media (forced-colors: active) {
+  .wm-reply-link-version::before { border-color: LinkText; }
+  .wm-reply-link-version--reply::before { forced-color-adjust: none; background: LinkText; }
 }

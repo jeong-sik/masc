@@ -642,6 +642,24 @@
 .mg-atlas-record--empty :is(h4, p) { margin: 0; }
 .mg-atlas-record--empty p { max-width: 27ch; color: var(--fg-2); font-size: 0.9rem; line-height: 1.56; }
 
+.mg-reply-context-link {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 0;
+  border-block-end: 1px solid var(--atlas-rule);
+  padding: 0 0 0.4rem;
+  min-block-size: 2.75rem;
+  background: transparent;
+  color: var(--atlas-blue);
+  text-align: start;
+  cursor: pointer;
+  font-size: 0.78rem;
+}
+
+.mg-reply-context-link strong { font-weight: 620; font-variant-numeric: tabular-nums; }
+.mg-reply-context-link:hover > span:first-child { text-decoration: underline; text-underline-offset: 0.25em; }
+
 .mg-atlas-record .mg-inspector-meta .mono { overflow-wrap: anywhere; }
 .mg-atlas-record .mg-flow .mg-inspector-claim {
   color: var(--atlas-ink);

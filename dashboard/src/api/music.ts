@@ -88,7 +88,7 @@ export function isActiveMusicLane(row: MusicLane): boolean {
   return lane?.instance_id === row.instance_id && lane.incarnation === row.incarnation
 }
 
-type Reply<T> = { ok: true; value: T } | { ok: false; code: string; error: string }
+type Reply<T> = { ok: true; value: T } | { ok: false; code: string; error: string; save_disposition?: 'rejected' | 'unconfirmed' }
 export async function bindMusicStudio(signal?: AbortSignal) {
   const capability = activeMusicCapability()
   const epoch = currentSessionEpoch()
@@ -165,7 +165,9 @@ function bindMusicOperator(lane: MusicLane, lifetime: (signal?: AbortSignal) => 
 async function musicCommand<T>(body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await apiMutate<Reply<T>>('POST', '/api/v1/music/command', body, { signal })
   if (!res.ok) throw Object.assign(new Error(res.error.message), { code: res.error.code ?? res.error.kind, status: res.error.status })
-  if (res.value?.ok === false) throw Object.assign(new Error(res.value.error), { code: res.value.code })
+  if (res.value?.ok === false) throw Object.assign(new Error(res.value.error), {
+    code: res.value.code, studioSaveDisposition: res.value.save_disposition,
+  })
   if (res.value?.ok !== true) throw new Error('Music 응답을 읽을 수 없습니다.')
   return res.value.value
 }

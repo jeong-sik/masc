@@ -50,3 +50,18 @@ it('sends only to the captured private Lane port and requires a confirmed receip
   await expect(fresh.keeperAccess!.set('song', 'music-sensei', false)).rejects.toThrow()
   expect(received).toHaveLength(4)
 })
+
+it('retains the Studio writer disposition and leaves a missing receipt unconfirmed', async () => {
+  const workspace = { base_path: '/workspace', masc_root: '/workspace/.masc' }
+  authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'test-csrf' })
+  let reply: Record<string, unknown> = { ok: false, error: 'Invalid parts', code: 'invalid', save_disposition: 'rejected' }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/health?full=1') return Response.json({ paths: workspace })
+    if (url === '/api/v1/music/command') return Response.json(reply)
+    throw new Error('Unexpected URL ' + url)
+  }))
+  const { command } = await bindMusicStudio()
+  await expect(command({ op: 'save' })).rejects.toMatchObject({ code: 'invalid', studioSaveDisposition: 'rejected' })
+  reply = { ok: false, error: 'Could not confirm save', code: 'unavailable' }
+  await expect(command({ op: 'save' })).rejects.toMatchObject({ code: 'unavailable', studioSaveDisposition: undefined })
+})

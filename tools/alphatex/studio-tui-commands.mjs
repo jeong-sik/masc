@@ -35,7 +35,8 @@ export async function saveStudioFromTui(projectRoot, request) {
   try {
     saved = await studioCommand(projectRoot, request)
   } catch (error) {
-    if (error.studioCode === 'conflict') await record(projectRoot, 'project_save', 'error', 'conflict')
+    if (error.studioCode === 'conflict' && error.studioSaveDisposition !== 'unconfirmed') await record(projectRoot, 'project_save', 'error', 'conflict')
+    else if (error.studioSaveDisposition === 'rejected') await record(projectRoot, 'project_save', 'error', 'save_rejected')
     else await record(projectRoot, 'project_save', 'outcome_unknown', 'receipt_unconfirmed')
     throw error
   }

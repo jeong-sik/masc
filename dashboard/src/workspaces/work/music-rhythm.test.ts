@@ -386,3 +386,14 @@ it('records an unconfirmed save when the writer reply is lost', async () => {
   await vi.waitFor(() => expect(record).toHaveBeenCalledWith('project_save', 'outcome_unknown', 'receipt_unconfirmed'))
   expect(field('save').disabled).toBe(false)
 })
+
+it('uses the writer’s pre-publication refusal when logging a rejected save', async () => {
+  const record = vi.fn(async (_event: string, _outcome: string, _reason: string) => {})
+  const { command, clickNote, key, field } = await editor(source, record)
+  command.mockRejectedValueOnce(Object.assign(new Error('Invalid part'), { code: 'invalid', studioSaveDisposition: 'rejected' }))
+  clickNote(68)
+  key('ArrowUp')
+  field('save').click()
+  await vi.waitFor(() => expect(record).toHaveBeenCalledWith('project_save', 'error', 'save_rejected'))
+  expect(field('save').disabled).toBe(false)
+})

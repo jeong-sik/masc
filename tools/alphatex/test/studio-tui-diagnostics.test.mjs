@@ -49,7 +49,7 @@ test('TUI save, stale save and save-as retain the writer result when diagnostics
   assert.deepEqual(events, [
     [root, 'tui', 'project_save', 'ok', 'saved'],
     [root, 'tui', 'project_save', 'error', 'conflict'],
-    [root, 'tui', 'project_save', 'outcome_unknown', 'receipt_unconfirmed'],
+    [root, 'tui', 'project_save', 'error', 'save_rejected'],
     [root, 'tui', 'project_save', 'ok', 'saved'],
   ])
 })

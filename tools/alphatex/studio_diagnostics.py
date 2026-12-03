@@ -29,7 +29,7 @@ REASONS = {
     "note_drag": {"ok": {"draft_changed"}, "ignored": {"read_only", "unchanged"}, "error": {"invalid_edit"}},
     "track_drag": {"unsupported": {"not_implemented"}},
     "context_menu": {"unsupported": {"not_implemented"}},
-    "project_save": {"ok": {"saved"}, "error": {"conflict"}, "outcome_unknown": {"receipt_unconfirmed"}},
+    "project_save": {"ok": {"saved"}, "error": {"conflict", "save_rejected"}, "outcome_unknown": {"receipt_unconfirmed"}},
 }
 FIELDS = ("surface", "event", "outcome", "reason")
 

@@ -54,7 +54,7 @@ function boundedKind(doc) {
   throw new Error('Open this document in the native arrangement or MIDI2 editor')
 }
 
-export async function nativeCommand(root, request, { readOwned, fork }) {
+export async function nativeCommand(root, request, { readOwned, fork, markSaveEffect }) {
   const name = nativeName(request.id), path = join(root, name)
   let bytes = await readOwned(path)
   const digest = value => createHash('sha256').update(value).digest('hex')
@@ -105,15 +105,15 @@ export async function nativeCommand(root, request, { readOwned, fork }) {
     if (kind === 'midi') return fork(edited, parts)
     if (typeof request.title !== 'string' || !request.title.trim()) throw new Error('Name the new project')
     const filename = 'phrase-' + randomUUID() + '.json'
-    await saveProject(join(root, filename), { ...edited, title: request.title.trim() })
+    await saveProject(join(root, filename), { ...edited, title: request.title.trim() }, null, markSaveEffect)
     return nativeCommand(root, { id: nativeId(filename), op: 'open' }, { readOwned, fork })
   }
   if (request.op === 'save' && kind === 'midi' && parts.length) throw new Error('Save as a Studio project to retain added MIDI parts')
   let nextRevision = revision
   if (request.op === 'save') {
-    try { nextRevision = await saveProject(path, edited, revision) }
+    try { nextRevision = await saveProject(path, edited, revision, markSaveEffect) }
     catch (error) {
-      if (error.code === 'EEXIST' || error.message.startsWith('Project changed on disk;')) throw Object.assign(new Error('Native project changed in another editor'), { studioCode: 'conflict' })
+      if (error.projectConflict) throw Object.assign(new Error('Native project changed in another editor'), { studioCode: 'conflict' })
       throw error
     }
   }

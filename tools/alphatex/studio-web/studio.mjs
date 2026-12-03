@@ -245,7 +245,8 @@ export function mountStudio(host, bridge) {
       return result
     } catch (error) {
       const conflict = error?.code === 'conflict' || error?.code === 'conflict_cas'
-      if (conflict) diagnostic('project_save', 'error', 'conflict')
+      if (conflict && error?.studioSaveDisposition !== 'unconfirmed') diagnostic('project_save', 'error', 'conflict')
+      else if (error?.studioSaveDisposition === 'rejected') diagnostic('project_save', 'error', 'save_rejected')
       else diagnostic('project_save', 'outcome_unknown', 'receipt_unconfirmed')
       throw error
     }

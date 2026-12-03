@@ -480,15 +480,23 @@ describe('MemoryGraphView', () => {
       activeConflicts: [],
     })
 
-    render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} focusRequest=${{ rawId: 'last', seq: 1 }} />`, container)
+    const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1600)
+    const clientHeight = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(460)
+    try {
+      render(html`<${MemoryGraphView} primaryLayout=${primaryLayout} focusRequest=${{ rawId: 'last', seq: 1 }} />`, container)
 
-    await vi.waitFor(() => {
-      const canvas = container.querySelector('[data-testid="mg-svg-canvas"]')
-      expect(canvas?.querySelectorAll('.mg-edge-path.is-active')).toHaveLength(2)
-      expect(Array.from(canvas!.querySelectorAll('.mg-atlas-edge-label'), (label) => label.textContent?.trim()))
-        .toEqual(['구체화'])
-      expect(container.querySelector('[data-testid="mg-inspector"] .mg-relations')?.textContent).toContain('종합')
-    })
+      // Keep both endpoint cards on screen so the label can only be hidden by the middle card.
+      await vi.waitFor(() => {
+        const canvas = container.querySelector('[data-testid="mg-svg-canvas"]')
+        expect(canvas?.querySelectorAll('.mg-edge-path.is-active')).toHaveLength(2)
+        expect(Array.from(canvas!.querySelectorAll('.mg-atlas-edge-label'), (label) => label.textContent?.trim()))
+          .toEqual(['구체화'])
+        expect(container.querySelector('[data-testid="mg-inspector"] .mg-relations')?.textContent).toContain('종합')
+      })
+    } finally {
+      clientWidth.mockRestore()
+      clientHeight.mockRestore()
+    }
   })
 
   it('drills into a searched territory and exposes recorded shared contributors on its cards', async () => {

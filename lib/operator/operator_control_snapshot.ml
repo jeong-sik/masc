@@ -98,8 +98,8 @@ let earlier_deadline left right = match left, right with
   | None, deadline | deadline, None -> deadline
   | Some left, Some right -> Some (Float.min left right)
 
-let keeper_attention_observation config meta =
-  let approval_queue = Keeper_status_bridge.read_approval_queue_attention config meta in
+let keeper_attention_observation ~read_approval_queue config (meta : Keeper_meta_contract.keeper_meta) =
+  let approval_queue = read_approval_queue ~keeper_name:meta.name in
   let attention = Keeper_status_bridge.attention_of_surface config meta
       (Keeper_status_bridge.runtime_blocker_surface_opt config meta) approval_queue in
   let completeness = match approval_queue with
@@ -161,8 +161,8 @@ let keepers_json
      _keeper_snapshot_max_concurrency fibers run simultaneously.
      Without this cap, 9+ keepers doing concurrent file I/O + JSON
      construction can cause memory spikes during dashboard refresh. *)
-  let keeper_runtime_trust_observation =
-    Operator_control_snapshot_trust.fleet_reader ~profile_snapshot ~read_policy ~config
+  let keeper_runtime_trust_observation, read_approval_queue =
+    Operator_control_snapshot_trust.fleet_readers ~profile_snapshot ~read_policy ~config
   in
   let n = List.length names in
   let results = Array.make n Keeper_gone in
@@ -263,7 +263,7 @@ let keepers_json
                       result
                     in
                     let runtime_trust = runtime_trust_observation.json in
-                    let attention_fields, attention_completeness = keeper_attention_observation config meta in
+                    let attention_fields, attention_completeness = keeper_attention_observation ~read_approval_queue config meta in
                     emit_timing_log (Time_compat.now () -. t_work_start);
                     Keeper_row
                       {json = (`Assoc
@@ -406,7 +406,7 @@ let keepers_json
                       result
                     in
                     let runtime_trust = runtime_trust_observation.json in
-                    let attention_fields, attention_completeness = keeper_attention_observation config meta in
+                    let attention_fields, attention_completeness = keeper_attention_observation ~read_approval_queue config meta in
                     let activity_fields, activity_completeness =
                       let t_act = Time_compat.now () in
                       let result =

@@ -5791,6 +5791,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const otherUserPart = { index: 2, kind: 'message', role: 'user', bytes: 23, sha256: '4'.repeat(64) }
     const observedTurns: string[] = []
     const readParts: { turnRef: string; index: number }[] = []
+    const readFormationOrigins: (string | null)[] = []
     const exactTurnReads: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost')
@@ -5853,6 +5854,17 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
         })
       }
       if (url.pathname.endsWith('/provider-input/memory-formation')) {
+        const origin = url.searchParams.get('origin')
+        readFormationOrigins.push(origin)
+        if (origin === 'automatic_digest') return reply({
+          schema: 'masc.reply-automatic-memory-formation.v1', turn_ref: turnRef,
+          part_index: Number(url.searchParams.get('index')), snapshot_revision: 23,
+          facts: [{
+            memory_id: automaticMemoryId, fact_version: automaticFactVersion,
+            claim: 'Retained automatic relay tolerance', status: 'complete',
+            events: [{ kind: 'recorded', at_unix: 1_800_000_100, turn_refs: ['trace#1'] }],
+          }],
+        })
         return reply({
           schema: 'masc.reply-memory-formation.v1', retrieval_id: retrievalId, memory_id: memoryId,
           fact_version: factVersion, status: 'complete',
@@ -5913,7 +5925,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     expect(details?.open).toBe(false)
     expect(userDetails?.open).toBe(false)
     expect(within(automaticDetails!).queryByRole('button', { name: '근거 대화' })).toBeNull()
-    expect(within(automaticDetails!).queryByRole('button', { name: '형성 기록' })).toBeNull()
+    expect(readFormationOrigins).toEqual([])
+    const automaticFormation = await within(automaticDetails!).findByRole('button', { name: '형성 기록' })
+    fireEvent.click(automaticFormation)
+    expect(await within(automaticDetails!).findByRole('list', { name: '자동 기억의 형성 기록' })).toBeTruthy()
+    expect(within(automaticDetails!).getByText('Retained automatic relay tolerance')).toBeTruthy()
+    expect(readFormationOrigins).toEqual(['automatic_digest'])
+    fireEvent.click(automaticFormation)
     expect(details).toBeDefined()
     details!.open = true
     await within(details!).findByText('Current tolerance is 9121µs.')
@@ -5932,6 +5950,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     reopenedPart!.open = true
     fireEvent.click(await within(reopened).findByRole('button', { name: '형성 기록' }))
     fireEvent.click(await within(reopened).findByRole('button', { name: '근거 대화' }))
+    expect(readFormationOrigins).toEqual(['automatic_digest', null])
     const context = await chat.findByRole('tab', { name: 'Context' })
     expect(context.getAttribute('aria-selected')).toBe('true')
     expect(chat.queryByTestId('keeper-reply-evidence')).toBeNull()

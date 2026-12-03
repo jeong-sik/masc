@@ -3,6 +3,8 @@ module Log = Librarian_log
 module Memory = Keeper_memory_os_types
 module Turn_log = Keeper_turn_log
 module Turn_store = Keeper_turn_log_store
+module By_id = Map.Make (String)
+module Id_set = Set_util.StringSet
 
 type unavailable =
   | Snapshot_not_retained
@@ -51,17 +53,24 @@ type tracked =
   | Inconsistent
   | Held of Memory.fact * pending list
 
+type facts_at_revision =
+  { untracked : tracked
+  ; by_id : tracked By_id.t
+  }
+
+let unknown_facts = { untracked = Unknown; by_id = By_id.empty }
+
 type chain =
   { seq : int option
   ; after : Digest.digest
   ; revision : int
   ; boundary : coverage
-  ; tracked : tracked
+  ; facts : facts_at_revision
   }
 
 type anchor =
   | Unseen
-  | Found of coverage * tracked
+  | Found of coverage * facts_at_revision
   | Repeated
 
 type scan = { chain : chain option; gap : bool; anchor : anchor }
@@ -70,30 +79,73 @@ let equal_digest (left : Digest.digest) (right : Digest.digest) =
   String.equal (left :> string) (right :> string)
 ;;
 
-let predecessor_relationship ~memory_id (effects : Librarian_effects.t) =
+type fact_effects =
+  { effects : Librarian_effects.t
+  ; relationship : event_kind option
+  }
+
+let requested_effects requested (effects : Librarian_effects.t) =
+  let update id f by_id =
+    if Id_set.mem id requested
+    then
+      By_id.update id
+        (fun prior ->
+           let prior = Option.value prior ~default:{ effects = Librarian_effects.empty; relationship = None } in
+           Some (f prior))
+        by_id
+    else by_id
+  in
+  let added =
+    List.fold_left
+      (fun by_id fact ->
+         if Memory.is_ordinary fact
+         then update (Memory.memory_id fact)
+             (fun entry -> { entry with effects = { entry.effects with added = fact :: entry.effects.added } })
+             by_id
+         else by_id)
+      By_id.empty effects.added
+  in
+  let removed =
+    List.fold_left
+      (fun by_id ((fact, (removal : Librarian_effects.removal)) as row) ->
+         if not (Memory.is_ordinary fact)
+         then by_id
+         else
+           let by_id = update (Memory.memory_id fact)
+             (fun entry -> { entry with effects = { entry.effects with removed = row :: entry.effects.removed } })
+             by_id
+           in
+           match removal with
+           | Revised_into into | Superseded_by into ->
+             update into (fun entry -> { entry with relationship = Some Revised }) by_id
+           | Merged_into into ->
+             update into
+               (fun entry -> if entry.relationship = Some Revised then entry
+                 else { entry with relationship = Some Merged })
+               by_id
+           | Dropped _ | Retracted _ | Support_lost _ | Molted _ -> by_id)
+      added effects.removed
+  in
+  let touched =
+    List.fold_left
+      (fun by_id id ->
+         update id (fun entry -> { entry with effects = { entry.effects with touched = id :: entry.effects.touched } })
+           by_id)
+      removed effects.touched
+  in
   List.fold_left
-    (fun kind (fact, (removal : Librarian_effects.removal)) ->
-       if Memory.is_ordinary fact
-       then (
-         match removal with
-         | (Revised_into into | Superseded_by into) when String.equal into memory_id -> Some Revised
-         | Merged_into into when String.equal into memory_id && kind <> Some Revised -> Some Merged
-         | Revised_into _ | Superseded_by _ | Merged_into _ | Dropped _ | Retracted _
-         | Support_lost _ | Molted _ -> kind)
-       else kind)
-    None effects.removed
+    (fun by_id ((id, _) as source) ->
+       By_id.update id
+         (Option.map (fun entry -> { entry with effects = { entry.effects with sources = source :: entry.effects.sources } }))
+         by_id)
+    touched effects.sources
 ;;
 
-let pending_event ~memory_id ~kind cause slot (commit : Log.commit) =
+let pending_event ~sources ~kind cause slot (commit : Log.commit) =
   let attributed_units =
     match commit.cause, commit.covers_through with
     | Read { shown; _ }, Through { line; _ } ->
-      let offsets =
-        List.concat_map
-          (fun (id, offsets) -> if String.equal id memory_id then offsets else [])
-          commit.effects.sources
-        |> List.sort_uniq Int.compare
-      in
+      let offsets = List.concat_map snd sources |> List.sort_uniq Int.compare in
       List.map
         (fun offset ->
            let in_range =
@@ -109,20 +161,12 @@ let pending_event ~memory_id ~kind cause slot (commit : Log.commit) =
   { event = { kind; at = commit.at; cause; slot; units = [] }; attributed_units }
 ;;
 
-let follow_fact ~memory_id ~cause ~slot (commit : Log.commit) tracked =
-  let has_id fact = Memory.is_ordinary fact && String.equal (Memory.memory_id fact) memory_id in
-  let effects : Librarian_effects.t =
-    { Librarian_effects.empty with
-      added = List.filter has_id commit.effects.added
-    ; removed = List.filter (fun (fact, _) -> has_id fact) commit.effects.removed
-    ; touched = List.filter (String.equal memory_id) commit.effects.touched
-    }
-  in
+let follow_fact ~cause ~slot (commit : Log.commit) { effects; relationship } tracked =
+  let effects = { effects with added = List.rev effects.added; removed = List.rev effects.removed } in
   let current =
     match tracked with Held (fact, _) -> [ fact ] | Unknown | Absent | Inconsistent -> []
   in
-  let event kind = pending_event ~memory_id ~kind cause slot commit in
-  let relationship = predecessor_relationship ~memory_id commit.effects in
+  let event kind = pending_event ~sources:effects.sources ~kind cause slot commit in
   match Librarian_effects.apply ~at:commit.at current effects with
   | [] when effects.removed <> [] -> Absent
   | [] -> tracked
@@ -135,6 +179,22 @@ let follow_fact ~memory_id ~cause ~slot (commit : Log.commit) tracked =
        Held (fact, event Reobserved :: events)
      | (Held _ | Unknown | Absent | Inconsistent), _ -> tracked)
   | _ :: _ :: _ -> Inconsistent
+;;
+
+let tracked_fact facts id =
+  Option.value (By_id.find_opt id facts.by_id) ~default:facts.untracked
+;;
+
+let follow_facts ~requested ~cause ~slot (commit : Log.commit) facts =
+  let updates = requested_effects requested commit.effects in
+  let by_id =
+    By_id.fold
+      (fun id changes by_id ->
+         let tracked = follow_fact ~cause ~slot commit changes (tracked_fact facts id) in
+         By_id.add id tracked by_id)
+      updates facts.by_id
+  in
+  { facts with by_id }
 ;;
 
 let continues previous (commit : Log.commit) ~same_bytes =
@@ -152,7 +212,7 @@ let continues previous (commit : Log.commit) ~same_bytes =
   && revision_continues
 ;;
 
-let advance ~memory_id scan (commit : Log.commit) =
+let advance ~requested scan (commit : Log.commit) =
   let same_bytes = equal_digest commit.basis commit.after in
   let continuous =
     match scan.chain with
@@ -160,27 +220,34 @@ let advance ~memory_id scan (commit : Log.commit) =
     | Some _ | None -> None
   in
   let gap = Option.is_some scan.chain && Option.is_none continuous in
-  let boundary, tracked =
+  let boundary, facts =
     match continuous with
-    | Some previous -> previous.boundary, previous.tracked
-    | None -> After_journal_gap, Unknown
+    | Some previous -> previous.boundary, previous.facts
+    | None -> After_journal_gap, unknown_facts
   in
-  let boundary, tracked =
+  (* After anchoring, only chain integrity and uniqueness matter. The
+     immutable anchored fact map already contains the requested lifecycles. *)
+  let follow ~cause ~slot =
+    match scan.anchor with
+    | Unseen -> follow_facts ~requested ~cause ~slot commit facts
+    | Found _ | Repeated -> facts
+  in
+  let boundary, facts =
     match commit.cause, same_bytes with
-    | Checkpoint _, _ -> Before_retained_history, Unknown
-    | Adopt _, false -> After_adoption, Unknown
-    | Skip _, false -> After_journal_gap, Inconsistent
+    | Checkpoint _, _ -> Before_retained_history, unknown_facts
+    | Adopt _, false -> After_adoption, unknown_facts
+    | Skip _, false -> After_journal_gap, { unknown_facts with untracked = Inconsistent }
     | (Adopt _ | Skip _ | Direct _ | Read _ | Make_room _ | Molt_and_synthesize _), true ->
-      boundary, tracked
-    | Direct _, false -> boundary, follow_fact ~memory_id ~cause:Direct ~slot:None commit tracked
+      boundary, facts
+    | Direct _, false -> boundary, follow ~cause:Direct ~slot:None
     | Read { slot; _ }, false ->
-      boundary, follow_fact ~memory_id ~cause:Librarian_read ~slot:(Some slot) commit tracked
+      boundary, follow ~cause:Librarian_read ~slot:(Some slot)
     | Make_room { slot; _ }, false ->
-      boundary, follow_fact ~memory_id ~cause:Librarian_make_room ~slot:(Some slot) commit tracked
+      boundary, follow ~cause:Librarian_make_room ~slot:(Some slot)
     | Molt_and_synthesize { slot; _ }, false ->
-      boundary, follow_fact ~memory_id ~cause:Librarian_synthesis ~slot:(Some slot) commit tracked
+      boundary, follow ~cause:Librarian_synthesis ~slot:(Some slot)
   in
-  ( { seq = Some commit.seq; after = commit.after; revision = commit.revision; boundary; tracked }
+  ( { seq = Some commit.seq; after = commit.after; revision = commit.revision; boundary; facts }
   , Option.is_some continuous && same_bytes
   , gap )
 ;;
@@ -191,13 +258,13 @@ let decode codec raw =
   | exception Yojson.Json_error _ -> None
 ;;
 
-let scan_row ~memory_id ~snapshot_sha256 ~snapshot_revision scan raw =
+let scan_row ~requested ~snapshot_sha256 ~snapshot_revision scan raw =
   let observe ~same_snapshot ~gap chain =
     let anchor =
       if Int.equal chain.revision snapshot_revision && equal_digest chain.after snapshot_sha256
       then (
         match scan.anchor with
-        | Unseen -> Found (chain.boundary, chain.tracked)
+        | Unseen -> Found (chain.boundary, chain.facts)
         | Found _ | Repeated -> if same_snapshot then scan.anchor else Repeated)
       else scan.anchor
     in
@@ -209,9 +276,9 @@ let scan_row ~memory_id ~snapshot_sha256 ~snapshot_revision scan raw =
     match decode Librarian_log_codec.of_json raw with
     | Some (Log.Started { snapshot; revision; _ }) ->
       observe ~same_snapshot:false ~gap:(Option.is_some scan.chain)
-        { seq = None; after = snapshot; revision; boundary = Before_retained_history; tracked = Unknown }
+        { seq = None; after = snapshot; revision; boundary = Before_retained_history; facts = unknown_facts }
     | Some (Committed commit) ->
-      let chain, same_snapshot, gap = advance ~memory_id scan commit in
+      let chain, same_snapshot, gap = advance ~requested scan commit in
       observe ~same_snapshot ~gap chain
     | None -> { scan with chain = None; gap = true }
 ;;
@@ -225,11 +292,11 @@ let read_log_line path offset =
   | Ok (Reached_end ()) | Error _ -> None
 ;;
 
-let read_attribution path (start : Turn_store.start) = function
+let read_attribution read_line (start : Turn_store.start) = function
   | Source_offset { turn_log; offset } when Turn_log.Log_id.equal start.id turn_log ->
-    (match read_log_line path offset with
+    (match read_line offset with
      | Some (Turn_log.Closed { turn; _ }) when turn < offset ->
-       (match read_log_line path turn with
+       (match read_line turn with
         | Some (Turn_log.Opened { turn_ref; _ }) -> Turn turn_ref
         | Some (Log_started _ | Closed _ | Reset _) | None -> Unit_unavailable)
      | Some (Reset { at; _ }) -> Reset { at }
@@ -237,43 +304,60 @@ let read_attribution path (start : Turn_store.start) = function
   | Source_offset _ | Invalid_offset -> Unit_unavailable
 ;;
 
-let resolve_units path pending =
-  let to_events read =
-    List.rev_map
-      (fun pending -> { pending.event with units = List.map read pending.attributed_units })
-      pending
+let resolve_units path formations =
+  let assemble read =
+    List.map
+      (fun (claim, unresolved) ->
+         claim,
+         Result.map
+           (fun (coverage, pending) ->
+              let events =
+                List.rev_map
+                  (fun pending -> { pending.event with units = List.map read pending.attributed_units })
+                  pending
+              in
+              { coverage; events })
+           unresolved)
+      formations
   in
-  if List.exists (fun pending -> pending.attributed_units <> []) pending
+  let without_links () = assemble (fun _ -> Unit_unavailable) in
+  let needs_sources (_, unresolved) =
+    match unresolved with
+    | Error _ -> false
+    | Ok (_, pending) -> List.exists (fun pending -> pending.attributed_units <> []) pending
+  in
+  if List.exists needs_sources formations
   then (
     match Turn_store.read_start path with
     | Ok (Some start) ->
-      let events = to_events (read_attribution path start) in
+      let memo = Hashtbl.create 16 in
+      let read_line offset =
+        match Hashtbl.find_opt memo offset with
+        | Some line -> line
+        | None ->
+          let line = read_log_line path offset in
+          Hashtbl.add memo offset line;
+          line
+      in
+      let linked = assemble (read_attribution read_line start) in
       (match Turn_store.read_start path with
-       | Ok (Some after) when Turn_log.Log_id.equal start.id after.id -> events
-       | Ok (Some _ | None) | Error _ -> to_events (fun _ -> Unit_unavailable))
-    | Ok None | Error _ -> to_events (fun _ -> Unit_unavailable))
-  else to_events (fun _ -> Unit_unavailable)
+       | Ok (Some after) when Turn_log.Log_id.equal start.id after.id -> linked
+       | Ok (Some _ | None) | Error _ -> without_links ())
+    | Ok None | Error _ -> without_links ())
+  else without_links ()
 ;;
 
-let resolve ~keepers_dir ~turns_dir ~keeper_id ~memory_id ~fact_version ~snapshot_sha256
-      ~snapshot_revision =
+let read_anchor ~keepers_dir ~keeper_id ~requested ~snapshot_sha256 ~snapshot_revision =
   let path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
   let init = { chain = None; gap = false; anchor = Unseen } in
-  let f = scan_row ~memory_id ~snapshot_sha256 ~snapshot_revision in
-  let resolve_scan = function
+  let f = scan_row ~requested ~snapshot_sha256 ~snapshot_revision in
+  let verify_scan = function
     (* Even a later complete row can have adopted the same observed bytes.
        Without decoding it, the scan cannot establish a unique generation. *)
     | { gap = true; _ } -> Error Journal_unreadable
     | { anchor = Unseen; _ } -> Error Snapshot_not_retained
     | { anchor = Repeated; _ } -> Error Snapshot_ambiguous
-    | { anchor = Found (_, (Absent | Inconsistent)); _ } -> Error Fact_version_unproved
-    | { anchor = Found (coverage, Unknown); _ } -> Ok { coverage; events = [] }
-    | { anchor = Found (_, Held (fact, pending)); _ } ->
-      (match Keeper_tool_memory_runtime.ordinary_fact_version fact with
-       | Some actual when String.equal actual fact_version ->
-         let turn_path = Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id in
-         Ok { coverage = Retained; events = resolve_units turn_path pending }
-       | Some _ | None -> Error Fact_version_unproved)
+    | { anchor = Found (coverage, facts); _ } -> Ok (coverage, facts)
   in
   (* Copy only complete rows under the file lock. JSON decoding and replay run
      on the verified copy after releasing the lock used by the writer. *)
@@ -282,6 +366,36 @@ let resolve ~keepers_dir ~turns_dir ~keeper_id ~memory_id ~fact_version ~snapsho
   | Private_file_succeeded_with_cleanup_failure { value = Missing; _ } -> Error Snapshot_not_retained
   | Private_file_succeeded (Present { value; _ })
   | Private_file_succeeded_with_cleanup_failure { value = Present { value; _ }; _ } ->
-    List.fold_left f init (List.rev value) |> resolve_scan
+    List.fold_left f init (List.rev value) |> verify_scan
   | Private_file_failed _ | Private_file_failed_with_cleanup_failure _ -> Error Journal_unreadable
+;;
+
+let at_anchor (coverage, facts) (memory_id, fact_version) =
+  match tracked_fact facts memory_id with
+  | Absent | Inconsistent -> None, Error Fact_version_unproved
+  | Unknown -> None, Ok (coverage, [])
+  | Held (fact, pending) ->
+    (match Keeper_tool_memory_runtime.ordinary_fact_version fact with
+     | Some actual when String.equal actual fact_version -> Some fact.claim, Ok (Retained, pending)
+     | Some _ | None -> None, Error Fact_version_unproved)
+;;
+
+let resolve_many ~keepers_dir ~turns_dir ~keeper_id ~facts ~snapshot_sha256 ~snapshot_revision =
+  match facts with
+  | [] -> []
+  | _ :: _ ->
+    let requested = List.fold_left (fun ids (id, _) -> Id_set.add id ids) Id_set.empty facts in
+    (match read_anchor ~keepers_dir ~keeper_id ~requested ~snapshot_sha256 ~snapshot_revision with
+     | Error error -> List.map (fun _ -> None, Error error) facts
+     | Ok anchor ->
+       let turn_path = Turn_store.path_for_keepers_dir ~keepers_dir:turns_dir ~keeper_id in
+       List.map (at_anchor anchor) facts |> resolve_units turn_path)
+;;
+
+let resolve ~keepers_dir ~turns_dir ~keeper_id ~memory_id ~fact_version ~snapshot_sha256
+      ~snapshot_revision =
+  match resolve_many ~keepers_dir ~turns_dir ~keeper_id ~facts:[ memory_id, fact_version ]
+          ~snapshot_sha256 ~snapshot_revision with
+  | [ _, formation ] -> formation
+  | [] | _ :: _ :: _ -> Error Fact_version_unproved
 ;;

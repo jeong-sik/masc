@@ -1,8 +1,9 @@
 import { html } from 'htm/preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import { post } from '../../api/core'
+import { DEFAULT_POST_TIMEOUT_MS } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, resolveWorkspaceUrl } from '../../core/auth'
 import { getObserverSseInstanceId, observerSseInstanceId } from '../../core/observer'
+import { apiMutate } from '../../core/transport'
 import { isObserverInstance, OBSERVER_INSTANCE_HEADER, readObserverIdleTimeout } from '../../lib/observer-protocol'
 import { isSseResponse, readSse, scheduleSseRetry } from '../../lib/sse-reader'
 import { isJsonRecord } from '../../lib/wire-decode'
@@ -79,10 +80,13 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     setSending(true)
     setInputStatus(sent + ' 보내는 중…')
     try {
-      await post(path, body)
-      setInputStatus(sent + ' 전달됨')
+      const result = await apiMutate('POST', path, body, { timeoutMs: DEFAULT_POST_TIMEOUT_MS })
+      if (!isEpochCurrent(epoch)) return
+      setInputStatus(result.ok ? sent + ' 전달됨' : sent + ' 실패: ' + result.error.message)
     } catch (error) {
-      setInputStatus(sent + ' 실패: ' + (error instanceof Error ? error.message : String(error)))
+      if (isEpochCurrent(epoch)) {
+        setInputStatus(sent + ' 실패: ' + (error instanceof Error ? error.message : String(error)))
+      }
     } finally {
       inFlight.current = false
       setSending(false)

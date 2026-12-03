@@ -2,20 +2,12 @@
 
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/preact'
 import { html } from 'htm/preact'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { authSession, currentSessionEpoch, registerWorkspaceTargets } from '../../core/auth'
 import { setObserverSseInstanceId } from '../../core/observer'
 import { OBSERVER_IDLE_TIMEOUT_HEADER, OBSERVER_INSTANCE_HEADER } from '../../lib/observer-protocol'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import { MachineSpectator, machineKey, machineStreamSources, type MachineStreamSource } from './machine-spectator'
-
-const post = vi.hoisted(() => vi.fn())
-vi.mock('../../api/core', () => ({ post }))
-
-vi.mock('../../core/auth', () => ({
-  authSession: { peek: () => ({ kind: 'signed_in', role: 'admin' }) },
-  canAccessMemberWorkspace: () => true,
-  isEpochCurrent: () => true,
-  resolveWorkspaceUrl: (url: string) => url,
-}))
 
 vi.mock('../../core/observer', async () => {
   const { signal } = await import('@preact/signals')
@@ -27,13 +19,17 @@ vi.mock('../../core/observer', async () => {
   }
 })
 
+beforeEach(() => {
+  registerWorkspaceTargets([])
+  authSession.value = makeSignedInSession()
+})
+
 afterEach(() => {
   cleanup()
   setObserverSseInstanceId(null)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   vi.useRealTimers()
-  post.mockReset()
 })
 
 // jsdom has no image decoder. The stand-in keeps the PNG byte length so a test
@@ -89,7 +85,7 @@ it.each(machineStreamSources)('draws successive $id frames from one request and 
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(stream.response)
   vi.stubGlobal('fetch', fetchMock)
   const drawImage = capturePixels()
-  const view = render(html`<${MachineSpectator} source=${machine} epoch=${1} />`)
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   const canvas = view.getByLabelText(machine.label + ' 실시간 화면') as HTMLCanvasElement
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
     '/api/v1/machines/stream?machine=' + machine.id,
@@ -129,7 +125,7 @@ it('closes the decoded bitmap when a frame cannot be drawn', async () => {
   const drawImage = capturePixels()
   drawImage.mockImplementationOnce(() => { throw new Error('draw failed') })
   vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close }))
-  const view = render(html`<${MachineSpectator} source=${machine} epoch=${1} />`)
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   stream.push('machine_frame', frame(machine, red, 1))
 
   await waitFor(() => expect(view.getByRole('status').textContent).toBe('화면을 읽지 못했습니다.'))
@@ -147,7 +143,7 @@ it('closes a frame that finishes decoding after the stream disconnects', async (
   const drawImage = capturePixels()
   const decode = vi.fn(() => new Promise<typeof bitmap>(resolve => { finishDecode = resolve }))
   vi.stubGlobal('createImageBitmap', decode)
-  const view = render(html`<${MachineSpectator} source=${machine} epoch=${1} />`)
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   stream.push('machine_frame', frame(machine, red, 1))
   await waitFor(() => expect(decode).toHaveBeenCalledTimes(1))
 
@@ -170,7 +166,7 @@ it('cancels a silent stream and keeps the last frame until the new stream publis
   vi.stubGlobal('fetch', fetchMock)
   const drawImage = capturePixels()
 
-  const view = render(html`<${MachineSpectator} source=${machine} epoch=${1} />`)
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   const canvas = view.getByLabelText(machine.label + ' 실시간 화면') as HTMLCanvasElement
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   const status = () => view.getByRole('status').textContent
@@ -211,9 +207,9 @@ it('cancels a late response after switching sources and rejects a foreign frame'
     .mockResolvedValueOnce(active.response)
   vi.stubGlobal('fetch', fetchMock)
   const drawImage = capturePixels()
-  const view = render(html`<${MachineSpectator} key=${dos.id} source=${dos} epoch=${1} />`)
+  const view = render(html`<${MachineSpectator} key=${dos.id} source=${dos} epoch=${currentSessionEpoch()} />`)
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
-  view.rerender(html`<${MachineSpectator} key=${msx.id} source=${msx} epoch=${1} />`)
+  view.rerender(html`<${MachineSpectator} key=${msx.id} source=${msx} epoch=${currentSessionEpoch()} />`)
   await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
   expect(view.queryByLabelText('DOS 실시간 화면')).toBeNull()
   expect(fetchMock.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
@@ -241,7 +237,7 @@ it.each(['replacement.workspace', null])('stops after EOF when the response auth
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(first.response).mockResolvedValueOnce(foreign.response)
   vi.stubGlobal('fetch', fetchMock)
   const drawImage = capturePixels()
-  const view = render(html`<${MachineSpectator} source=${machine} epoch=${1} />`)
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   const canvas = view.getByLabelText(machine.label + ' 실시간 화면') as HTMLCanvasElement
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
   await advance(0)
@@ -268,7 +264,7 @@ it('keeps the current stream through an observer gap but stops if the shared wor
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(stream.response)
   vi.stubGlobal('fetch', fetchMock)
   const drawImage = capturePixels()
-  const view = render(html`<${MachineSpectator} source=${machine} epoch=${1} />`)
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   const canvas = view.getByLabelText(machine.label + ' 실시간 화면') as HTMLCanvasElement
   await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))
 
@@ -288,7 +284,7 @@ it('requires reopening if the server refuses the expected workspace', async () =
   const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 409 }))
   vi.stubGlobal('fetch', fetchMock)
   const drawImage = capturePixels()
-  const view = render(html`<${MachineSpectator} source=${machineStreamSources[0]} epoch=${1} />`)
+  const view = render(html`<${MachineSpectator} source=${machineStreamSources[0]} epoch=${currentSessionEpoch()} />`)
   await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
   expect(fetchMock.mock.calls[0]?.[1]?.headers).toHaveProperty([OBSERVER_INSTANCE_HEADER], fixtureInstance)
   expect(view.getByRole('status').textContent).toContain('관전을 다시 여세요')
@@ -296,23 +292,43 @@ it('requires reopening if the server refuses the expected workspace', async () =
   expect(fetchMock).toHaveBeenCalledTimes(1)
 })
 
-it.each(machineStreamSources)('sends keys typed on the $id screen to the shared machine', async (machine) => {
+it.each(machineStreamSources)('sends $id input to the workspace showing the stream', async (machine) => {
+  registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
   const stream = machineStream()
   setObserverSseInstanceId(fixtureInstance)
   stream.push('machine_frame', frame(machine, red, 1))
-  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(stream.response))
+  const fetchMock = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(stream.response)
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ error: '다른 사람이 조작 중입니다' }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+  vi.stubGlobal('fetch', fetchMock)
   const drawImage = capturePixels()
-  post.mockResolvedValueOnce({ ok: true }).mockRejectedValueOnce(new Error('다른 사람이 조작 중입니다'))
-  const view = render(html`<${MachineSpectator} source=${machine} epoch=${1} />`)
+  const view = render(html`<${MachineSpectator} source=${machine} epoch=${currentSessionEpoch()} />`)
   await waitFor(() => expect(drawImage).toHaveBeenCalledTimes(1))
   const canvas = view.getByLabelText(machine.label + ' 실시간 화면')
+  const pressUrl = '/ws/alpha/api/v1/' + machine.id + '/press'
+  expect(fetchMock).toHaveBeenNthCalledWith(1,
+    '/ws/alpha/api/v1/machines/stream?machine=' + machine.id, expect.anything())
 
   fireEvent.keyDown(canvas, { key: 'ArrowUp' })
-  await waitFor(() => expect(post).toHaveBeenCalledWith('/api/v1/' + machine.id + '/press', { keys: ['up'] }))
+  expect(fetchMock).toHaveBeenNthCalledWith(2, pressUrl, expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ keys: ['up'] }),
+  }))
   await waitFor(() => expect(view.container.textContent).toContain('up 전달됨'))
   fireEvent.click(view.getByText('Enter'))
+  expect(fetchMock).toHaveBeenNthCalledWith(3, pressUrl, expect.objectContaining({
+    method: 'POST', body: JSON.stringify({ keys: ['return'] }),
+  }))
   await waitFor(() => expect(view.container.textContent).toContain('return 실패: 다른 사람이 조작 중입니다'))
-  expect(post).toHaveBeenCalledTimes(2)
+
+  if (machine.id === 'dos') {
+    fireEvent.click(view.getByText('컨트롤러 놓기'))
+    expect(fetchMock).toHaveBeenNthCalledWith(4, '/ws/alpha/api/v1/dos/pass', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({}),
+    }))
+    await waitFor(() => expect(view.container.textContent).toContain('컨트롤러 놓기 전달됨'))
+  }
 })
 
 it('leaves browser shortcuts and unknown keys alone', () => {

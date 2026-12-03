@@ -11116,6 +11116,25 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
   Alcotest.(check bool) "another workspace cannot advance this Keeper's style" true
     ((Work_store.cycle_wardrobe_style { target with workspace = "/other" } gothic.work).portrait_style
      = gothic.work.portrait_style);
+  let scene m = Update.step ~now:t1 m (Msg.Key_event (char_key "w")) in
+  let chapel, commands = scene gothic in
+  let eclipse, _ = scene chapel in
+  let restored, _ = scene eclipse in
+  Alcotest.(check bool) "scene key preserves style, try-on and wallet and cycles back to portrait" true
+    (chapel.work.wardrobe_scene = Some Keeper_portrait_scene.Chapel
+     && eclipse.work.wardrobe_scene = Some Keeper_portrait_scene.Eclipse
+     && restored.work.wardrobe_scene = None
+     && eclipse.work.preview_item = Some item
+     && eclipse.work.portrait_style = gothic.work.portrait_style
+     && eclipse.work.wardrobe = gothic.work.wardrobe);
+  Alcotest.(check bool) "changing scene sends no transaction" false
+    (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands));
+  Alcotest.(check bool) "changing the style and try-on preserves the scene" true
+    ((style chapel).work.wardrobe_scene = Some Keeper_portrait_scene.Chapel
+     && (fst (step chapel)).work.wardrobe_scene = Some Keeper_portrait_scene.Chapel);
+  Alcotest.(check bool) "another workspace cannot change the current scene" true
+    ((Work_store.cycle_wardrobe_scene { target with workspace = "/other" } chapel.work).wardrobe_scene
+     = chapel.work.wardrobe_scene);
   let after_old_reply, _ = Update.step ~now:t2 preview (Msg.Http_reply {
     epoch = preview.epoch; reply = Msg.Reply_keeper_items { target; generation = 1; result = Ok (Wire_wardrobe.Off (Keeper_portrait_equipment.Ready account.equipment)) } }) in
   Alcotest.(check bool) "old read cannot replace displayed account" true

@@ -858,7 +858,7 @@ let bindings : binding list =
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Cycle_time_window ~key_display:"w"
         ~hint_label:(Say.make ~ko:"기간 창" ~en:"Window")
-        ~help_desc:(Say.make ~ko:"일정 대상 Keeper 전환 / 기억 비교 창(24h|7d|30d) / 도구 호출 기간(24h|7d|14d)" ~en:"Scope Schedules to the selected Keeper / Memory diff window (24h|7d|30d) / Tools window (24h|7d|14d)")
+        ~help_desc:(Say.make ~ko:"옷장 장면 / 일정 대상 Keeper / 기억 비교 창 / 도구 호출 기간 전환" ~en:"Cycle wardrobe scene, schedule Keeper, memory diff window or tools window")
         ~footer_priority:0 (bare_char 'w');
       bind ~scope:Unfocused_nav ~tier:Bare_unfocused ~category:Cat_actions
         ~action:Cycle_view_mode ~key_display:"v"

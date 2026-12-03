@@ -2687,6 +2687,23 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(styled.searchParams.get('expected_equipment')).toBe(expectedOutfit)
       expect(image.getAttribute('src')).not.toBe(autoSrc)
     })
+    for (const [label, scene] of [['예배당', 'chapel'], ['일식', 'eclipse']]) {
+      fireEvent.click(pc.getByRole('button', { name: label }))
+      await waitFor(() => {
+        const img = pc.container.querySelector('img.kp-portrait-preview')!
+        const rendered = new URL(img.getAttribute('data-portrait-url')!, 'http://localhost')
+        expect(rendered.searchParams.get('scene')).toBe(scene)
+        expect(rendered.searchParams.get('size')).toBe('960')
+        expect(rendered.searchParams.get('style')).toBe('gothic')
+        expect(rendered.searchParams.get('preview')).toBe('crown')
+        expect(rendered.searchParams.get('expected_equipment')).toBe(expectedOutfit)
+        const save = pc.getByRole('link', { name: '장면 PNG 저장' })
+        expect(save.getAttribute('href')).toBe(img.getAttribute('src'))
+        expect(save.getAttribute('download')).toBe(`code-reviewer-sister-${scene}-gothic-crown.png`)
+      })
+    }
+    fireEvent.click(pc.getByRole('button', { name: '초상화' }))
+    expect(pc.queryByRole('link', { name: '장면 PNG 저장' })).toBeNull()
     fireEvent.click(pc.getByRole('button', { name: '자동' }))
     await waitFor(() => expect(pc.container.querySelector('img.kp-portrait-preview')?.getAttribute('src')).toBe(autoSrc))
     fireEvent.input(pc.getByRole('combobox', { name: '카탈로그 필터' }), { target: { value: 'back' } })

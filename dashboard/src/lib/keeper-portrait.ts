@@ -1,3 +1,4 @@
+export type KeeperScene = 'chapel' | 'eclipse'
 export type KeeperPortraitStyle = 'classic' | 'gothic' | 'gore'
 
 export const EQUIPMENT_IDS = {

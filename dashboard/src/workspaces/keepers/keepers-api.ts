@@ -59,7 +59,7 @@ import {
   type Observed,
 } from '../../core/resource-cache'
 import { readCandleAccountRevision } from '../../lib/candle-observation'
-import { isKeeperEquipment, isPortraitItem, isPortraitSlot, readKeeperPortrait, type KeeperEquipment, type KeeperPortraitStyle } from '../../lib/keeper-portrait'
+import { isKeeperEquipment, isPortraitItem, isPortraitSlot, readKeeperPortrait, type KeeperEquipment, type KeeperPortraitStyle, type KeeperScene } from '../../lib/keeper-portrait'
 import { recordedToolOutcome } from '../../lib/recorded-tool-outcome'
 
 /**
@@ -268,6 +268,7 @@ export function buildPortraitPreviewUrl(
   previewItemId?: string | null,
   expectedEquipment?: KeeperEquipment | null,
   style?: KeeperPortraitStyle | null,
+  scene?: KeeperScene | null,
 ): string {
   const params = new URLSearchParams({ size: String(size) })
   const trimmedPreview = typeof previewItemId === 'string' ? previewItemId.trim() : ''
@@ -275,6 +276,7 @@ export function buildPortraitPreviewUrl(
     params.set('preview', trimmedPreview)
   }
   if (style != null) params.set('style', style)
+  if (scene != null) params.set('scene', scene)
   if (expectedEquipment) {
     params.set('expected_equipment', JSON.stringify(expectedEquipment))
   }

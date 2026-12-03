@@ -156,6 +156,7 @@
 - A Keeper Task now links to the admitted operation that ran its direct request. Requests on the same Keeper session can be distinguished, and autonomous turns record only the session (#57002).
 - Keeper status keeps the last recorded runtime turn and its timestamp across heartbeats. Unavailable transport attempt details and metrics read errors are reported explicitly. (#57019)
 - The Keeper waiting inventory now shows when an operator needs to start a stopped manual Keeper before its queued events can run. (#57017)
+- HTTP response-cache lookups bind the full credential identity and request using SHA-256. Existing cache entries become cold on upgrade. (#57025)
 
 ### Internal
 
@@ -429,6 +430,7 @@
 - Raw provider usage records carry the admitted Keeper operation ID for a direct request, including reports received before interruption (#56992).
 - Coding evaluations show token subtotals from completed provider responses when a Keeper episode has incomplete usage, including in SWE-bench grading reports (#56996).
 - Exchange files between the host and an individual Keeper. `masc keeper-files NAME` locates the private host folder, and the Keeper can receive input files or return sandbox output through its file transfer tool. (#57000)
+- HTTP provider aliases can share one process-local concurrency allowance across API keys, URLs, and model bindings with `admission-account`. Ordinary and Exact calls share the account queue during a credential rotation. (#57021)
 
 ### Removed
 

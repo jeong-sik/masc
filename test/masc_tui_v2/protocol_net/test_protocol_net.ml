@@ -7893,7 +7893,7 @@ let test_revalidated_get () =
     let port = match Eio.Net.listening_addr listener with
       | `Tcp (_, port) -> port | `Unix _ -> Alcotest.fail "expected loopback" in
     let old = {|W/"first"|} and fresh = {|W/"second"|} in
-    let serve (expected, status, tag, cache_control, body) = Eio.Switch.run @@ fun conn ->
+    let serve ?(before_reply = fun () -> ()) (expected, status, tag, cache_control, body) = Eio.Switch.run @@ fun conn ->
       let rec accept_request () =
         let flow, _ = Eio.Net.accept ~sw:conn listener in
         let reader = Eio.Buf_read.of_flow flow ~max_size:8192 in
@@ -7913,38 +7913,100 @@ let test_revalidated_get () =
             conditional (Some (String.trim value))
           | _ -> conditional found in
       Alcotest.(check (option string)) "sent validator" expected (conditional None);
+      before_reply ();
       Eio.Flow.copy_string (Printf.sprintf
         "HTTP/1.1 %s\r\nETag: %s\r\nCache-Control: %s\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
         status tag cache_control (String.length body) body) flow in
     let modified = "200 OK" and unchanged = "304 Not Modified" in
-    Eio.Fiber.fork ~sw (fun () -> List.iter serve
-      [ None, modified, old, "no-cache", "first";
+    let no_store = "private, no-store" and unavailable = "503 Service Unavailable" in
+    let late, mark_late = Eio.Promise.create () and release, resume = Eio.Promise.create () in
+    let retrying, mark_retrying = Eio.Promise.create () and filled, resume_retry = Eio.Promise.create () in
+    let slow, mark_slow = Eio.Promise.create () in
+    let timed_retry, mark_timed_retry = Eio.Promise.create () in
+    let timeout = 0.6 in
+    Eio.Fiber.fork ~sw (fun () ->
+      List.iter serve [ None, modified, old, "no-cache", "first";
         Some old, unchanged, old, "no-cache", "";
         Some old, unchanged, fresh, "no-cache", "";
         None, modified, fresh, "no-cache", "second";
         Some fresh, "401 Unauthorized", fresh, "no-cache", "{}";
-        Some fresh, modified, fresh, "private, no-store", "private";
-        None, modified, "*", "no-cache", "unvalidated" ]);
+        Some fresh, modified, fresh, no_store, "private";
+        None, modified, "*", "no-cache", "unvalidated";
+        None, modified, old, "no-cache", "old";
+        Some old, unchanged, old, no_store, "";
+        None, unavailable, old, "no-cache", "{}";
+        None, modified, old, "no-cache", "recovered" ];
+      Eio.Fiber.fork ~sw (fun () -> serve (Some old, unchanged, old, no_store, "")
+        ~before_reply:(fun () -> Eio.Promise.resolve mark_late (); Eio.Promise.await release));
+      Eio.Promise.await late;
+      List.iter serve [ Some old, modified, fresh, "no-cache", "replacement";
+        None, unavailable, old, "no-cache", "{}";
+        Some fresh, unchanged, fresh, "no-cache", "";
+        Some fresh, unchanged, old, "no-cache", "" ];
+      Eio.Fiber.fork ~sw (fun () -> serve (None, modified, fresh, "no-cache", "late body")
+        ~before_reply:(fun () -> Eio.Promise.resolve mark_retrying (); Eio.Promise.await filled));
+      Eio.Promise.await retrying;
+      List.iter serve [ None, modified, old, "no-cache", "concurrent";
+        Some old, modified, old, no_store, "uncacheable";
+        None, modified, fresh, "no-cache", "latest" ];
+      Eio.Fiber.fork ~sw (fun () -> serve (None, modified, old, "no-cache", "")
+        ~before_reply:(fun () -> Eio.Promise.resolve mark_slow (); Eio.Fiber.await_cancel ()));
+      Eio.Promise.await slow;
+      let delay () = Eio.Time.sleep env#clock (timeout *. 0.65) in
+      serve ~before_reply:delay (Some fresh, unchanged, old, "no-cache", "");
+      serve ~before_reply:(fun () -> Eio.Promise.resolve mark_timed_retry (); delay ())
+        (None, modified, old, "no-cache", "late"));
     let io = Io_domain.start ~sw ~env in
     let ep = Http_client.make_endpoint ~host:"127.0.0.1" ~port () in
-    let get ?previous () = Http_client.get_revalidated ~io ~clock:env#clock ~timeout_sec:3.
-        ?previous ep ~path:"/tasks" in
+    let slot = Http_client.revalidation_slot () in
+    let get ?(slot = slot) ?(timeout_sec = 3.) () =
+      Http_client.get_revalidated ~io ~clock:env#clock ~timeout_sec ~slot ep ~path:"/tasks" in
     let stored expected = function
-      | Ok (Http_client.Body (body, Some tag)) when String.equal body expected -> tag, body
-      | _ -> Alcotest.fail "expected a changed, cacheable response" in
-    let first = stored "first" (get ()) in
-    (match get ~previous:first () with
-     | Ok (Unchanged body) -> Alcotest.(check string) "validated first body" "first" body
-     | _ -> Alcotest.fail "matching 304 lost the stored response");
-    let second = stored "second" (get ~previous:first ()) in
-    (match get ~previous:second () with
-     | Error (Http_error {status = 401; _}) -> ()
-     | _ -> Alcotest.fail "unauthorized revalidation returned a value");
-    let uncacheable = function
-      | Ok (Http_client.Body (_, None)) -> ()
-      | _ -> Alcotest.fail "expected a body without a reusable validator" in
-    uncacheable (get ~previous:second ());
-    uncacheable (get ());
+      | Ok (Http_client.Body (body, remember)) ->
+        Alcotest.(check string) "fresh body" expected body;
+        remember (Some body)
+      | _ -> Alcotest.fail "expected a fresh response" in
+    let unchanged_body expected = function
+      | Ok (Http_client.Unchanged body) -> Alcotest.(check string) "validated body" expected body
+      | _ -> Alcotest.fail "expected the validated value" in
+    let http_error status = function
+      | Error (Http_client.Http_error error) -> Alcotest.(check int) "HTTP error" status error.status
+      | _ -> Alcotest.fail "expected an HTTP error" in
+    stored "first" (get ());
+    unchanged_body "first" (get ());
+    stored "second" (get ());
+    http_error 401 (get ());
+    stored "private" (get ());
+    stored "unvalidated" (get ());
+    stored "old" (get ());
+    http_error 503 (get ());
+    stored "recovered" (get ());
+    (* The pending 304 belongs to the pre-replacement value. *)
+    let earlier = Eio.Fiber.fork_promise ~sw (fun () -> get ()) in
+    Eio.Promise.await late;
+    stored "replacement" (get ());
+    Eio.Promise.resolve resume ();
+    http_error 503 (Eio.Promise.await_exn earlier);
+    unchanged_body "replacement" (get ());
+    (* While the unconditional request is out, a separate read fills and
+       empties the slot. The late body is for its caller alone. *)
+    let earlier_body = Eio.Fiber.fork_promise ~sw (fun () -> get ()) in
+    Eio.Promise.await retrying;
+    stored "concurrent" (get ());
+    stored "uncacheable" (get ());
+    Eio.Promise.resolve resume_retry ();
+    stored "late body" (Eio.Promise.await_exn earlier_body);
+    stored "latest" (get ());
+    let response_timeout = function
+      | Error (Http_client.Transport (Timeout_detail
+          { phase = Timeout_response; after_sec = Some seconds; path = Some "/tasks" })) -> seconds
+      | _ -> Alcotest.fail "expected a response timeout for the Tasks path" in
+    let first_timeout = 0.15 in
+    Alcotest.(check (float 0.000001)) "first GET keeps its timeout diagnostic" first_timeout
+      (response_timeout (get ~slot:(Http_client.revalidation_slot ()) ~timeout_sec:first_timeout ()));
+    ignore (response_timeout (get ~timeout_sec:timeout ()) : float);
+    Alcotest.(check bool) "the fallback GET exhausted the shared timeout" true
+      (Eio.Promise.is_resolved timed_retry);
     Eio.Switch.fail sw Exit
   with Exit -> ()
 

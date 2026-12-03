@@ -435,7 +435,7 @@ type t = {
   mutable identity_health_epoch : Epoch.t;
   endpoint : Http_client.endpoint Atomic.t;
   mutable planning_task_cache :
-    (Epoch.t * (Http_client.entity_tag * planning_task_page) option Atomic.t) option;
+    (Epoch.t * planning_task_page Http_client.revalidation_slot) option;
   (** The endpoint mutex detaches this slot on an identity or workspace change.
       A read already in flight can finish only into the slot it captured. *)
   stream_epoch : Epoch.t Atomic.t;
@@ -986,7 +986,7 @@ let fetch_planning_tasks ~timeout_sec t ~epoch =
     let slot = match t.planning_task_cache with
       | Some (owner, slot) when Epoch.equal epoch owner -> slot
       | _ ->
-        let slot = Atomic.make None in
+        let slot = Http_client.revalidation_slot () in
         if Epoch.compare epoch (Atomic.get t.stream_epoch) >= 0 then
           t.planning_task_cache <- Some (epoch, slot);
         slot in
@@ -997,21 +997,19 @@ let fetch_planning_tasks ~timeout_sec t ~epoch =
       Ui_bus.publish_snapshot t.bus ~key:(Key_get (epoch, path ^ "#enrich"))
         (Msg.Http_reply { epoch; reply = Msg.Reply_execution_enrichments enrichments })
     | Some ([], None) | None -> () in
-  let previous = Atomic.get slot in
-  match Http_client.get_revalidated ~io:t.io ~clock:t.clock ~timeout_sec ?previous ep ~path with
+  match Http_client.get_revalidated ~io:t.io ~clock:t.clock ~timeout_sec ~slot ep ~path with
   | Error err -> Error (msg_error_of_http err)
   | Ok (Unchanged page) ->
     publish page.enrichments;
     Ok page.tasks
-  | Ok (Body (body, tag)) ->
+  | Ok (Body (body, remember)) ->
     let page = decode_raw_json t body ~decode:(fun json ->
       let enrichments = Result.to_option (Wire_fleet.decode_execution_keeper_enrichments json) in
       publish enrichments;
       Result.map (fun tasks -> { tasks; enrichments }) (Wire_work.decode_execution_tasks json)) in
-    let next = match tag, page with
-      | Some tag, Ok ({ enrichments = Some _; _ } as value) -> Some (tag, value)
-      | _ -> None in
-    ignore (Atomic.compare_and_set slot previous next);
+    remember (match page with
+      | Ok ({ enrichments = Some _; _ } as value) -> Some value
+      | Ok { enrichments = None; _ } | Error _ -> None);
     Result.map (fun page -> page.tasks) page
 
 (* The personal-Memory routes answer private rows, and a failed read carries

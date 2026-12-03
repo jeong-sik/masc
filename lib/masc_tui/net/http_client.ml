@@ -599,9 +599,15 @@ let get_raw ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ep ~path =
   send_raw ~io ~clock ?timeout_sec ?max_body_bytes ?extra_headers ~method_:`GET ep ~path
 
 type entity_tag = string
+
+type 'a saved_response = { version : int; representation : (entity_tag * 'a) option }
+type 'a revalidation_slot = 'a saved_response Atomic.t
+
+let revalidation_slot () = Atomic.make { version = 0; representation = None }
+
 type 'a revalidated =
   | Unchanged of 'a
-  | Body of string * entity_tag option
+  | Body of string * ('a option -> unit)
 
 (* A validator must name one representation. In particular, a wildcard or
    a list from a response must never become an If-None-Match request. *)
@@ -625,24 +631,50 @@ let cacheable headers =
     List.exists (fun directive -> String.equal (String.lowercase_ascii (String.trim directive)) "no-store")
       (String.split_on_char ',' value)) headers)
 
-let get_revalidated ~io ~clock ~timeout_sec ?previous ep ~path =
-  let request tag =
+let get_revalidated ~io ~clock ~timeout_sec ~slot ep ~path =
+  let request ~timeout_sec tag =
     let extra_headers = match tag with None -> [] | Some value -> ["If-None-Match", value] in
     send_response ~io ~clock ~timeout_sec ~extra_headers ~accept_not_modified:(Option.is_some tag)
       ~method_:`GET ep ~path in
-  let body (resp : Masc_http_client.response) =
-    let tag = if resp.status = 200 && cacheable resp.headers then response_entity_tag resp.headers else None in
-    Body (resp.body, tag) in
-  match previous with
-  | None -> Result.map body (request None)
+  (* Even an empty replacement has its own version. A late fallback cannot
+     publish after another read has filled and then emptied the slot. *)
+  let replace held representation =
+    let next = { version = held.version + 1; representation } in
+    ignore (Atomic.compare_and_set slot held next);
+    next
+  in
+  let body held (resp : Masc_http_client.response) =
+    let tag =
+      if resp.status = 200 && cacheable resp.headers then response_entity_tag resp.headers
+      else None
+    in
+    match tag with
+    | Some tag ->
+      let remember value = ignore (replace held (Option.map (fun v -> tag, v) value)) in
+      Body (resp.body, remember)
+    | None ->
+      ignore (replace held None);
+      Body (resp.body, ignore)
+  in
+  let held = Atomic.get slot in
+  match held.representation with
+  | None -> Result.map (body held) (request ~timeout_sec None)
   | Some (tag, value) ->
-    match request (Some tag) with
+    let started = Clock.Mono.now () in
+    match request ~timeout_sec (Some tag) with
     | Error _ as err -> err
     | Ok resp when resp.status = 304 ->
       if cacheable resp.headers && response_entity_tag resp.headers = Some tag
       then Ok (Unchanged value)
-      else Result.map body (request None)
-    | Ok resp -> Ok (body resp)
+      else begin
+        let discarded = replace held None in
+        let remaining = timeout_sec -. Clock.Mono.seconds_since (Clock.Mono.now ()) ~since:started in
+        if timeout_sec > 0. && remaining <= 0. then
+          let expired = Masc_http_client.Pool.Timed_out { after_seconds = timeout_sec } in
+          Error (Transport (transport_error_of_failure ~path (Masc_http_client.Request_failed expired)))
+        else Result.map (body discarded) (request ~timeout_sec:remaining None)
+      end
+    | Ok resp -> Ok (body held resp)
 
 type limited_body_error =
   | Limit_exceeded

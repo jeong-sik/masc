@@ -67,6 +67,16 @@
   alcotest))
 
 (test
+ (name test_code_lsp_results)
+ (modules test_code_lsp_results)
+ (libraries
+  masc_tui_core
+  masc_tui_keymap
+  masc_tui_protocol
+  masc_tui_store
+  alcotest))
+
+(test
  (name test_notice_reads)
  (modules test_notice_reads)
  (libraries

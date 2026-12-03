@@ -4840,6 +4840,16 @@ let enter_plan (m : Model.t) : enter_plan =
                               { scope; path = mt.path; line = max 1 mt.line }
                         | None -> Enter_noop)
                     | Some _ | None -> Enter_noop)
+                | Infra_store.Code_lsp_results -> (
+                    (* A place in the Keeper's tree opens there; one outside
+                       it is only shown. *)
+                    match Infra_store.selected_lsp_location m.infra with
+                    | Some (keeper, location)
+                      when Wire_infra.equal_workspace_scope scope
+                             (Wire_infra.Ws_keeper keeper) ->
+                        Enter_code_jump_match
+                          { scope; path = location.path; line = max 1 location.line }
+                    | Some _ | None -> Enter_noop)
                 | Infra_store.Code_file
                 | Infra_store.Code_git_status
                 | Infra_store.Code_git_branches
@@ -10038,6 +10048,7 @@ let code_right_pane_line_count (m : Model.t) : int =
       | Some f -> List.length (String.split_on_char '\n' f.content)
       | None -> 0)
   | Infra_store.Code_search_results -> 0
+  | Infra_store.Code_lsp_results -> List.length (Infra_store.lsp_hover_lines m.infra)
   | Infra_store.Code_git_status -> (
       match Observed.to_option c.git_status with
       | Some (sc, st) when Wire_infra.equal_workspace_scope sc c.scope ->
@@ -15577,9 +15588,7 @@ let apply_move (m : Model.t) dir =
                     let is_code_search_select =
                       Nav.equal_infra_tab m.infra.active_tab Nav.Infra_code
                       && pane_index = 1
-                      && Infra_store.equal_code_right_mode
-                           m.infra.code.right_mode
-                           Infra_store.Code_search_results
+                      && Infra_store.code_right_pane_selects m.infra
                     in
                     let is_repos_diff_pane =
                       Nav.equal_infra_tab m.infra.active_tab

@@ -175,6 +175,7 @@ type get_request =
   | Get_git_worktrees of { scope : Wire_infra.workspace_scope }
   | Get_git_status of { scope : Wire_infra.workspace_scope }
   | Get_git_blame of { scope : Wire_infra.workspace_scope; path : string }
+  | Get_lsp_question of Wire_infra.lsp_attempt
   | Get_git_log of { scope : Wire_infra.workspace_scope; path : string }
   | Get_git_diff of { scope : Wire_infra.workspace_scope; path : string }
   | Get_workspace_memory_ledger
@@ -926,6 +927,7 @@ let get_request_path = function
   | Get_git_worktrees { scope } -> Wire_infra.git_worktrees_path ~scope ()
   | Get_git_status { scope } -> Wire_infra.git_status_path ~scope ()
   | Get_git_blame { scope; path } -> Wire_infra.git_blame_path ~scope ~path ()
+  | Get_lsp_question attempt -> Wire_infra.lsp_question_path attempt.request
   | Get_git_log { scope; path } -> Wire_infra.git_log_path ~scope ~path ()
   | Get_git_diff { scope; path } -> Wire_infra.git_diff_path ~scope ~path ()
   | Get_workspace_memory_ledger -> Wire_knowledge.workspace_memory_ledger_path
@@ -1575,6 +1577,12 @@ let standard_timeout_sec = 12.0
 let heavy_timeout_sec = 30.0
 let provider_verify_timeout_sec = 125.0
 
+(* The route reads the file in the Keeper's sandbox, runs the server for one
+   question and resolves the answer's paths there: by the server's default
+   shell buckets 15 s (read) + 30 s (session) + 15 s (read). A first
+   question to a cold pyright spends most of the session. *)
+let lsp_question_timeout_sec = 75.0
+
 let timeout_sec_for_get : get_request -> float = function
   (* Standard tier: lightweight state reads and single-entity lookups *)
   | Get_health
@@ -1726,6 +1734,7 @@ let timeout_sec_for_get : get_request -> float = function
   | Get_schedule_history _
   | Get_gate_tool_events _ ->
       heavy_timeout_sec
+  | Get_lsp_question _ -> lsp_question_timeout_sec
 
 let timeout_sec_for_post : post_request -> float = function
   (* Standard tier: quick mutations *)

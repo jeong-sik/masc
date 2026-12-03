@@ -71,7 +71,8 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     let allow_admin = Rbac.can_admin session in
     let allow_read = Rbac.is_allowed session Rbac.Workspace_read in
     if not allow_read then
-      { Infra_store.empty with active_tab = m.infra.active_tab }
+      { Infra_store.empty with active_tab = m.infra.active_tab;
+        lsp_generation = m.infra.lsp_generation }
     else
       let infra =
         if Rbac.is_allowed session Rbac.Infra_operator_read then m.infra
@@ -84,7 +85,8 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
             last_log_seq = None;
           }
       in
-      if allow_admin then infra else { infra with repo_activity = None }
+      if allow_admin then infra
+      else Infra_store.clear_lsp { infra with repo_activity = None }
   in
   let runtime =
     let r1 =

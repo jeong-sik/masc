@@ -1367,6 +1367,7 @@ let get_request_keys ~epoch ~path ~requested_at (req : Cmd.get_request) =
   | Cmd.Get_git_worktrees _
   | Cmd.Get_git_status _
   | Cmd.Get_git_blame _
+  | Cmd.Get_lsp_question _
   | Cmd.Get_git_log _
   | Cmd.Get_git_diff _
   | Cmd.Get_workspace_memory_ledger
@@ -2577,6 +2578,17 @@ let rec execute_get t ~epoch req =
                   result =
                     fetch_and_decode_get t ~path
                       ~decode:Wire_infra.decode_git_blame;
+                }
+            in
+            Msg.Http_reply { epoch; reply }
+        | Cmd.Get_lsp_question attempt ->
+            let reply =
+              Msg.Reply_lsp_question
+                {
+                  attempt;
+                  result =
+                    fetch_and_decode_get t ~path
+                      ~decode:Wire_infra.decode_lsp_answer;
                 }
             in
             Msg.Http_reply { epoch; reply }

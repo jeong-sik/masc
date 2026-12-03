@@ -1657,7 +1657,9 @@ let fetches_for_workspace ~force (m : Model.t) =
           in
           let mode_reqs =
             match m.infra.code.right_mode with
-            | Infra_store.Code_file | Infra_store.Code_search_results -> []
+            | Infra_store.Code_file | Infra_store.Code_search_results
+            | Infra_store.Code_lsp_results ->
+                []
             | Infra_store.Code_git_status -> git_status_reqs
             | Infra_store.Code_git_branches ->
                 let needed =

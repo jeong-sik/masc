@@ -586,6 +586,30 @@ let test_streams_and_d4_elevations () =
       Cmd.Get_git_status { scope = Wire_infra.Ws_project };
     ];
 
+  (* A language server's answer carries a Keeper's files: the operator's
+     only, as the route's CanAdmin is (RFC keeper-lsp-runs-inside-the-sandbox
+     D5). *)
+  let lsp_question =
+    Cmd.Get_lsp_question
+      {
+        generation = 1;
+        request =
+          {
+            keeper = "alpha";
+            question = Wire_infra.Lsp_definition;
+            path = "lib/a.ml";
+            line = 3;
+            symbol = "run";
+            occurrence = 1;
+          };
+      }
+  in
+  check_verdict "lsp question allowed for admin_session" Rbac.Allowed
+    (Rbac_policy.decide_get Rbac.admin_session lsp_question);
+  check_verdict "lsp question denied for worker_session"
+    (Rbac.Denied Rbac.Requires_admin)
+    (Rbac_policy.decide_get Rbac.worker_session lsp_question);
+
   (* Member_read denies Service credentials *)
   List.iter
     (fun req ->

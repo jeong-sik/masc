@@ -47,6 +47,7 @@ module String_set : Set.S with type elt = string
 type code_right_mode =
   | Code_file
   | Code_search_results
+  | Code_lsp_results
   | Code_git_status
   | Code_git_branches
   | Code_git_worktrees
@@ -76,6 +77,11 @@ type code_state = {
   search_result :
     (Wire_infra.workspace_scope * Wire_infra.workspace_search_result) Observed.t;
   search_selected_index : int;
+  lsp_asked : Wire_infra.lsp_request option;
+      (** The question last asked. Only its answer fills [lsp_answer]: one
+          that arrives for an earlier question is dropped. *)
+  lsp_answer : Wire_infra.lsp_answer Observed.t;
+  lsp_selected_index : int;
   git_status :
     (Wire_infra.workspace_scope * Wire_infra.git_status_snapshot) Observed.t;
   git_branches :
@@ -151,6 +157,7 @@ type t = {
   acting_selected_index : int;
   runtime_trace : (string * Wire_infra.runtime_trace_snapshot) Observed.t;
   code : code_state;
+  lsp_generation : int;
   file_peek : file_peek_read option;
       (** The File inspector's read. [None] until one opens. *)
   show_raw_json : bool;
@@ -469,6 +476,30 @@ val apply_git_worktrees :
   Wire_infra.git_worktree_entry list ->
   t ->
   t
+val code_right_pane_selects : t -> bool
+(** Whether Up and Down select a row of the Code right pane (search matches,
+    an answer's places) rather than scroll it. *)
+
+val lsp_hover_lines : t -> string list
+(** The lines of a hover answer, as the results pane draws them. *)
+
+val ask_lsp : Wire_infra.lsp_request -> t -> t * Wire_infra.lsp_attempt
+(** Opens an empty results pane and returns the attempt to send. *)
+
+val lsp_attempt_is_current : Wire_infra.lsp_attempt -> t -> bool
+(** Whether this is the latest attempt, even if the question is repeated. *)
+
+val clear_lsp : t -> t
+(** Clears the dedicated results and invalidates any current attempt. *)
+
+val apply_lsp_answer :
+  observed_at:Clock.Mono.t -> attempt:Wire_infra.lsp_attempt -> Wire_infra.lsp_answer -> t -> t
+(** Fills the results pane for the current attempt only. *)
+
+val selected_lsp_location : t -> (string * Wire_infra.lsp_location) option
+(** The Keeper and the selected place, when that place is in the Keeper's
+    tree. *)
+
 val apply_git_blame :
   observed_at:Clock.Mono.t ->
   scope:Wire_infra.workspace_scope ->

@@ -267,6 +267,7 @@ let has_get_health cmds =
               | Cmd.Get_git_worktrees _
               | Cmd.Get_git_status _
               | Cmd.Get_git_blame _
+              | Cmd.Get_lsp_question _
               | Cmd.Get_git_log _
               | Cmd.Get_git_diff _
               | Cmd.Get_workspace_memory_ledger

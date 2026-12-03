@@ -756,6 +756,10 @@ type http_reply =
       path : string;
       result : (Wire_infra.git_blame_entry list, http_error) result;
     }
+  | Reply_lsp_question of {
+      attempt : Wire_infra.lsp_attempt;
+      result : (Wire_infra.lsp_answer, http_error) result;
+    }
   | Reply_git_log of {
       scope : Wire_infra.workspace_scope;
       path : string;

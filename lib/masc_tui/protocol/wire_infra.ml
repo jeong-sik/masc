@@ -1268,6 +1268,53 @@ let git_blame_path ~scope ~path () =
   with_query "/api/v1/git/blame"
     (scope_query_params scope @ [ "path=" ^ percent_encode path ])
 
+type lsp_question = Lsp_definition | Lsp_hover | Lsp_references
+
+let lsp_question_to_string = function
+  | Lsp_definition -> "definition"
+  | Lsp_hover -> "hover"
+  | Lsp_references -> "references"
+
+type lsp_request = {
+  keeper : string;
+  question : lsp_question;
+  path : string;
+  line : int;
+  symbol : string;
+  occurrence : int;
+}
+
+type lsp_attempt = { request : lsp_request; generation : int }
+
+let equal_lsp_question a b =
+  match (a, b) with
+  | Lsp_definition, Lsp_definition
+  | Lsp_hover, Lsp_hover
+  | Lsp_references, Lsp_references ->
+      true
+  | Lsp_definition, (Lsp_hover | Lsp_references)
+  | Lsp_hover, (Lsp_definition | Lsp_references)
+  | Lsp_references, (Lsp_definition | Lsp_hover) ->
+      false
+
+let equal_lsp_request a b =
+  String.equal a.keeper b.keeper
+  && equal_lsp_question a.question b.question
+  && String.equal a.path b.path && Int.equal a.line b.line
+  && String.equal a.symbol b.symbol
+  && Int.equal a.occurrence b.occurrence
+
+let lsp_question_path r =
+  with_query "/api/v1/lsp/question"
+    [
+      "keeper=" ^ percent_encode r.keeper;
+      "question=" ^ lsp_question_to_string r.question;
+      "path=" ^ percent_encode r.path;
+      "line=" ^ string_of_int r.line;
+      "symbol=" ^ percent_encode r.symbol;
+      "occurrence=" ^ string_of_int r.occurrence;
+    ]
+
 let git_log_path ~scope ~path ?(limit = 50) () =
   with_query "/api/v1/git/log"
     (scope_query_params scope
@@ -1706,6 +1753,38 @@ let decode_git_blame json =
       let* items = optional_list_field body "entries" in
       decode_list "entries" decode_git_blame_entry items
   | _ -> Error "git/blame expected JSON array or object"
+
+type lsp_location = {
+  path : string;
+  in_workspace : bool;
+  line : int;
+  character : int;
+}
+
+type lsp_answer =
+  | Lsp_locations of lsp_location list
+  | Lsp_hover_text of string option
+
+let decode_lsp_location json =
+  let* path = required_nonblank_string json "path" in
+  let* in_workspace = required_bool_field json "in_workspace" in
+  let* line = required_int_field json "line" in
+  let* character = required_int_field json "character" in
+  Ok { path; in_workspace; line; character }
+
+(* The route answers the Keeper tool's own data: [locations] for definition
+   and references, [text] (a string, or null when the server had none) for
+   hover. Anything else is not read as an empty answer. *)
+let decode_lsp_answer json =
+  let* data = required_object_field json "data" in
+  if has_field data "locations" then
+    let* items = required_list_field data "locations" in
+    let* locations = decode_list "locations" decode_lsp_location items in
+    Ok (Lsp_locations locations)
+  else if has_field data "text" then
+    let* text = required_nullable_string_field data "text" in
+    Ok (Lsp_hover_text text)
+  else Error "lsp/question: the answer has neither locations nor text"
 
 let decode_git_log_commit json =
   let* hash = required_nonblank_string json "hash" in

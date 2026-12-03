@@ -51,9 +51,10 @@ function pinned(path: string, moment: number) {
 
 // The compositor moves light over the original painting. A frame starts at a
 // wall-clock phase, so switching scenes does not replay a fixed opening pose.
-function ScenePainting({ path, painting, keeper, scene, label, onError }: {
+function ScenePainting({ path, painting, keeper, scene, label, onLoad, onError }: {
   readonly path: string; readonly painting: Painting; readonly scene: KeeperScene
-  readonly keeper: string; readonly label: string; readonly onError: (revision: string) => void
+  readonly keeper: string; readonly label: string
+  readonly onLoad: (revision: string) => void; readonly onError: (revision: string) => void
 }) {
   const url = resolveWorkspaceUrl(pinned(path + '/' + painting.revision + '/image', painting.moment))
   const phases = useMemo(() => {
@@ -68,7 +69,7 @@ function ScenePainting({ path, painting, keeper, scene, label, onError }: {
   return html`
     <div class="kp-memory-painting" data-scene=${scene} style=${phases}>
       <img class="kp-portrait-preview" src=${url} alt=${`${keeper} · ${label}`} referrerpolicy="no-referrer"
-        onError=${() => onError(painting.revision)} />
+        onLoad=${() => onLoad(painting.revision)} onError=${() => onError(painting.revision)} />
     </div>
     <a class="kp-scene-download" href=${url} download=${`${keeper}-${scene}`}>장면 저장</a>`
 }
@@ -82,12 +83,15 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
   const path = `/api/v1/keepers/${encodeURIComponent(keeper)}/memory-scenes/${scene}`
   const [view, setView] = useState<View>({ kind: 'loading' })
   const failedImage = useRef<string | null>(null)
+  const imageSettled = useRef<(revision: string, loaded: boolean) => void>(() => {})
   const recheck = useRef<() => void>(() => {})
   const retry = useRef<() => void>(() => {})
 
   useLayoutEffect(() => {
     const lifetime = new AbortController()
     const epoch = currentSessionEpoch()
+    let waitingForPainting = false
+    let loadedRevision: string | null = null
     let pendingRead: AbortController | null = null
     let pendingDraw: AbortController | null = null
     let checkTimer: ReturnType<typeof setTimeout> | undefined
@@ -100,11 +104,25 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     let recoveringRetiredMoment = false
     let reanchoringAtBoundary = false
     const current = () => !lifetime.signal.aborted && isEpochCurrent(epoch)
+    function paintingSettled() {
+      waitingForPainting = false
+      if (performance.now() >= rolloverAt) scheduleRollover()
+    }
+    function showPainting(frame: Frame) {
+      painting = frame
+      recoveringRetiredMoment = false
+      waitingForPainting = loadedRevision !== frame.revision
+      setView({ kind: 'ready', painting })
+      if (!waitingForPainting) paintingSettled()
+    }
     function clearPainting(view: View) {
       painting = null
+      loadedRevision = null
+      paintingSettled()
       setView(view)
     }
     function displayDrawing() {
+      waitingForPainting = true
       if (painting?.revision === failedImage.current) painting = null
       setView(painting ? { kind: 'ready', painting } : { kind: 'drawing' })
     }
@@ -117,8 +135,8 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       if (Number.isFinite(rolloverAt) && !document.hidden) {
         rolloverTimer = setTimeout(() => {
           // Let a slow painter finish its pinned moment before starting another.
-          if (pendingDraw === null) void refresh(true)
-        }, Math.max(0, rolloverAt - Date.now()))
+          if (!waitingForPainting && pendingDraw === null) void refresh(true)
+        }, Math.max(0, rolloverAt - performance.now()))
       }
     }
     function recoverRetiredMoment() {
@@ -146,10 +164,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       }
       if (result.ok && result.value.state === 'ready' && result.value.revision === frame.revision
         && result.value.moment === frame.moment && result.value.source_revision === frame.source_revision) {
-        painting = result.value
-        recoveringRetiredMoment = false
-        setView({ kind: 'ready', painting })
-        if (Date.now() >= rolloverAt) scheduleRollover()
+        showPainting(result.value)
       } else if (result.ok) {
         clearPainting({ kind: 'error', message: '요청한 기억 장면의 판본을 확인할 수 없습니다.' })
       } else {
@@ -169,6 +184,8 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       clearTimeout(checkTimer)
       // Observer events that race the capture must not restore the old pin.
       if (newMoment) {
+        clearTimeout(rolloverTimer)
+        rolloverAt = Infinity
         moment = null
         currentRevision = null
         pendingDraw?.abort()
@@ -215,7 +232,7 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
       if (pin === null) {
         reanchoringAtBoundary = false
         moment = metadata.moment
-        rolloverAt = Date.now() + metadata.refresh_after_ms
+        rolloverAt = performance.now() + metadata.refresh_after_ms
         scheduleRollover()
       }
       if (painting?.source_revision !== metadata.source_revision) painting = null
@@ -231,13 +248,14 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
           pendingDraw?.abort()
           pendingDraw = null
           if (failedImage.current !== metadata.revision) {
-            recoveringRetiredMoment = false
-            painting = metadata
-            setView({ kind: 'ready', painting })
+            showPainting(metadata)
           }
           break
         case 'missing':
           if (attempted !== metadata.revision) void draw(metadata)
+          else if (!pendingDraw && waitingForPainting) {
+            clearPainting({ kind: 'error', message: '현재 시점의 그림을 확인할 수 없습니다.' })
+          }
           break
         case 'in_progress': displayDrawing(); later(); break
         case 'outcome_unknown': clearPainting({ kind: 'unknown' }); break
@@ -246,11 +264,12 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     const revalidate = () => { void refresh() }
     function visibility() {
       if (document.hidden) {
+        loadedRevision = null
         clearTimeout(checkTimer)
         clearTimeout(rolloverTimer)
         pendingRead?.abort()
         setView({ kind: 'loading' })
-      } else if (Date.now() >= rolloverAt) {
+      } else if (performance.now() >= rolloverAt && !pendingDraw) {
         void refresh(true)
       } else {
         scheduleRollover()
@@ -275,6 +294,17 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
     const resync = subscribeObserverResync(revalidate)
     window.addEventListener('focus', revalidate)
     document.addEventListener('visibilitychange', visibility)
+    imageSettled.current = (revision, loaded) => {
+      if (!current() || painting?.revision !== revision) return
+      if (loaded) {
+        loadedRevision = revision
+        if (currentRevision === revision) paintingSettled()
+      } else {
+        failedImage.current = revision
+        clearPainting({ kind: 'error', message: '현재 기억의 그림을 불러올 수 없습니다.' })
+        revalidate()
+      }
+    }
     recheck.current = revalidate
     return () => {
       lifetime.abort()
@@ -293,11 +323,9 @@ export function KeeperMemoryScene({ keeper, scene, label, readKey }: {
   switch (view.kind) {
     case 'ready':
       return html`<${ScenePainting} key=${view.painting.source_revision} path=${path} scene=${scene}
-        painting=${view.painting} keeper=${keeper} label=${label} onError=${(revision: string) => {
-          failedImage.current = revision
-          setView({ kind: 'error', message: '현재 기억의 그림을 불러올 수 없습니다.' })
-          recheck.current()
-        }} />`
+        painting=${view.painting} keeper=${keeper} label=${label}
+        onLoad=${(r: string) => imageSettled.current(r, true)}
+        onError=${(r: string) => imageSettled.current(r, false)} />`
     case 'loading': return html`<p role="status">현재 기억을 확인하는 중…</p>`
     case 'drawing': return html`<p role="status">Keeper의 기억으로 ${label} 장면을 그리는 중…</p>`
     case 'empty': return html`<p role="status">장면에 담을 기억이 아직 없습니다.</p>`

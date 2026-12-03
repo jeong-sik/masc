@@ -603,6 +603,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       fireEvent.click(tab.getByRole('button', { name: '예배당' }))
       await flush(0)
       expect(image()?.getAttribute('src')).toContain('moment=' + (midnight - 1000))
+      fireEvent.load(image()!)
       await flush(1000)
       expect(writes).toEqual([midnight - 1000, midnight])
       expect(image()?.getAttribute('src')).toContain('moment=' + (midnight - 1000))
@@ -620,6 +621,59 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(image()?.getAttribute('src')).toContain('moment=' + (midnight + 1800000))
     } finally {
       finish()
+      tab.unmount()
+      vi.useRealTimers()
+    }
+  })
+
+  it.each(['direct response', 'other client'])('presents a slow painting from %s before catching up to the next quarter', async answer => {
+    vi.useFakeTimers()
+    const quarter = Date.UTC(2026, 0, 2, 9, 15)
+    const first = quarter - 1000
+    vi.setSystemTime(first)
+    const keeper = makeRosterKeeper()
+    const writes: number[] = []
+    const captures: number[] = []
+    let finishPost!: () => void
+    const waiting = new Promise<void>(resolve => { finishPost = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://localhost')
+      if (!url.pathname.endsWith('/memory-scenes/chapel')) return Response.json({})
+      const pin = url.searchParams.get('moment')
+      const moment = pin === null ? Date.now() : Number(pin)
+      if (pin === null) captures.push(moment)
+      if (init?.method === 'POST') {
+        writes.push(moment)
+        if (moment === first) {
+          await waiting
+          if (answer === 'other client') return Response.json({ error: 'generation_in_progress' }, { status: 409 })
+        }
+      }
+      return Response.json({ state: writes.includes(moment) ? 'ready' : 'missing',
+        revision: moment.toString(16).padStart(64, '0'), moment, source_revision: 'f'.repeat(64),
+        refresh_after_ms: Math.max(0, moment + 900000 - moment % 900000 - Date.now()) })
+    }))
+    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    const flush = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    try {
+      fireEvent.click(tab.getByRole('button', { name: '예배당' }))
+      await flush(0)
+      await flush(1500)
+      expect(captures).toEqual([first])
+      await act(async () => { finishPost() })
+      await flush(3000)
+      const image = tab.getByRole('img', { name: `${keeper.name} · 예배당` })
+      expect(image.getAttribute('src')).toContain('moment=' + first)
+      await flush(1000)
+      expect(writes).toEqual([first])
+      fireEvent.load(image)
+      await flush(1)
+      expect(captures).toHaveLength(2)
+      expect(captures[1]).toBeGreaterThan(quarter)
+      expect(writes).toEqual(captures)
+      expect(image.getAttribute('src')).toContain('moment=' + captures[1])
+    } finally {
+      finishPost()
       tab.unmount()
       vi.useRealTimers()
     }

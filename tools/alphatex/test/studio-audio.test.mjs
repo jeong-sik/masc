@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { studioCommand } from '../studio-command.mjs'
+import { readWaveMetadata } from '../wave-file.mjs'
 
 function chunk(id, data) {
   const out = Buffer.alloc(8 + data.length + (data.length % 2))
@@ -56,7 +57,7 @@ async function setup(t) {
   t.after(() => rm(root, { recursive: true, force: true }))
   const run = request => studioCommand(root, request)
   const load = bytes => run({ op: 'import', name: '합주.WAV', data: bytes.toString('base64') })
-  return { run, load }
+  return { root, run, load }
 }
 
 test('recording trim, gain and fades render both channels at the original frame boundaries and preserve original bytes', async t => {
@@ -116,6 +117,38 @@ test('WAV exports retain source encoding, channel mask and significant bits, inc
     const data = outputChunk(rendered.data, 'data')
     assert.equal(bits === 32 ? data.readFloatLE() : data.readDoubleLE(), 1.5)
     assert.equal(outputChunk(rendered.data, 'fact').readUInt32LE(), 2)
+  }
+})
+
+test('Studio reads a complete odd final data chunk without a pad and exports a padded WAV', async t => {
+  const { root, run, load } = await setup(t)
+  for (const bits of [8, 24]) {
+    const scale = 2 ** (bits - 1)
+    const canonical = recording([0, scale / 2, -scale / 2], { bits })
+    const raw = Buffer.from(canonical.subarray(0, -1))
+    raw.writeUInt32LE(raw.length - 8, 4)
+    const input = join(root, 'unpadded.wav')
+    await writeFile(input, raw)
+    await assert.rejects(readWaveMetadata(input), /exceeds RIFF bounds/)
+
+    const doc = await load(raw)
+    const id = doc.id
+    assert.equal(doc.audio.frames, 3)
+    const zoom = await run({ op: 'waveform', id, startFrame: 1, endFrame: 3 })
+    assert.deepEqual(zoom.peaks, [[0.5, 0.5], [-0.5, -0.5]])
+    assert.equal((await run({ op: 'export', id, format: 'original' })).data, raw.toString('base64'))
+    const rendered = await run({ op: 'export', id, format: 'wav' })
+    const packed = Buffer.from(rendered.data, 'base64')
+    assert.deepEqual(outputChunk(rendered.data, 'data'), outputChunk(canonical.toString('base64'), 'data'))
+    assert.equal(packed.length % 2, 0)
+    assert.equal(packed.at(-1), 0)
+
+    const missingSample = Buffer.from(raw.subarray(0, -1))
+    missingSample.writeUInt32LE(missingSample.length - 8, 4)
+    await assert.rejects(load(missingSample), /exceeds RIFF bounds/)
+    const missingMiddlePad = Buffer.concat([raw, chunk('JUNK', Buffer.alloc(0))])
+    missingMiddlePad.writeUInt32LE(missingMiddlePad.length - 8, 4)
+    await assert.rejects(load(missingMiddlePad))
   }
 })
 

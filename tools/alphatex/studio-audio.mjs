@@ -3,11 +3,12 @@ import { inspectWaveBuffer, waveBytesAt, waveHandleMetadata } from './wave-file.
 // One min/max pair per column of the whole-file overview. A short source gets
 // one pair per frame; editing and exporting always use original frame indices.
 const overviewColumns = 1024
+const importOptions = { allowUnpaddedFinalData: true }
 const editKeys = ['startFrame', 'endFrame', 'gainDb', 'fadeInFrames', 'fadeOutFrames']
 function invalid(message) { throw Object.assign(new Error(message), { studioCode: 'invalid' }) }
 
 async function sourceFormat(bytes) {
-  const { metadata, formatOffset, formatBytes } = await inspectWaveBuffer(bytes)
+  const { metadata, formatOffset, formatBytes } = await inspectWaveBuffer(bytes, importOptions)
   const { encoding, bitsPerSample, validBits } = metadata
   if (metadata.frames === 0n) invalid('Choose a WAV file with audio frames')
   if (encoding === 'pcm' && ![8, 16, 24, 32].includes(bitsPerSample)) invalid('Use 8, 16, 24 or 32-bit PCM WAV')
@@ -74,7 +75,7 @@ export async function importStudioAudio(bytes) {
 }
 
 export async function zoomStudioAudio(file, startFrame, endFrame, waveform) {
-  const source = await waveHandleMetadata(file, waveform)
+  const source = await waveHandleMetadata(file, waveform, importOptions)
   if (!Number.isSafeInteger(startFrame) || !Number.isSafeInteger(endFrame) ||
       startFrame < 0 || startFrame >= endFrame || endFrame > waveform.frames) invalid('Choose a source frame range inside the WAV')
   const frames = endFrame - startFrame

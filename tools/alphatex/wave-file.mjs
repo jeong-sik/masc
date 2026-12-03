@@ -7,7 +7,7 @@ export async function readWaveMetadata(path, expected = {}, { signal } = {}) {
   signal?.throwIfAborted()
   const file = await open(path, 'r')
   try {
-    return await waveHandleMetadata(file, expected, signal)
+    return await waveHandleMetadata(file, expected, { signal })
   } finally { await file.close() }
 }
 
@@ -24,21 +24,22 @@ export async function waveBytesAt(file, position, length, signal) {
   return bytes
 }
 
-export async function waveHandleMetadata(file, expected = {}, signal) {
+export async function waveHandleMetadata(file, expected = {}, options = {}) {
+  const { signal } = options
   signal?.throwIfAborted()
   const { size } = await file.stat()
   signal?.throwIfAborted()
-  const { metadata } = await inspectWave(size, (pos, len) => waveBytesAt(file, pos, len, signal), expected, signal)
+  const { metadata } = await inspectWave(size, (pos, len) => waveBytesAt(file, pos, len, signal), expected, options)
   return metadata
 }
 
 // The editor already has the imported RIFF bytes. Share every format, bounds,
 // and frame check with the positional file reader used by capture playback.
-export function inspectWaveBuffer(bytes) {
-  return inspectWave(bytes.length, (offset, length) => bytes.subarray(offset, offset + length), {})
+export function inspectWaveBuffer(bytes, options = {}) {
+  return inspectWave(bytes.length, (offset, length) => bytes.subarray(offset, offset + length), {}, options)
 }
 
-async function inspectWave(size, read, expected, signal) {
+async function inspectWave(size, read, expected, { signal, allowUnpaddedFinalData = false }) {
   if (size < 12) throw new Error('Truncated WAV header')
   const header = await read(0, 12)
   if (header.toString('ascii', 0, 4) !== 'RIFF' || header.toString('ascii', 8, 12) !== 'WAVE') {
@@ -54,7 +55,11 @@ async function inspectWave(size, read, expected, signal) {
     const kind = chunk.toString('ascii', 0, 4)
     const length = chunk.readUInt32LE(4)
     const payload = offset + 8
-    const next = payload + length + (length & 1)
+    const payloadEnd = payload + length
+    // Some WAV writers, including Python's wave module, omit the last data
+    // pad. Accept that convention for imports only when all sample bytes fit.
+    const endsAtLastSample = allowUnpaddedFinalData && kind === 'data' && payloadEnd === end
+    const next = endsAtLastSample ? end : payloadEnd + (length & 1)
     if (next > end) throw new Error('WAV chunk exceeds RIFF bounds')
     if (kind === 'fmt ') {
       if (format) throw new Error('Duplicate WAV format chunk')

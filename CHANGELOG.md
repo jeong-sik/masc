@@ -154,6 +154,7 @@
 - Connect SearXNG by HTTP(S) in setup and check saved addresses through the selected MASC workspace. Setup consults Docker only when you choose local provisioning. (#56993)
 - Use the selected MASC port for the setup wizard's web search commands. Report SearXNG address conflicts when provisioning a local container. (#56993)
 - A Keeper Task now links to the admitted operation that ran its direct request. Requests on the same Keeper session can be distinguished, and autonomous turns record only the session (#57002).
+- Keeper status keeps the last recorded runtime turn and its timestamp across heartbeats. Unavailable transport attempt details and metrics read errors are reported explicitly. (#57019)
 
 ### Internal
 
@@ -346,6 +347,7 @@
   leave the rows shown. A jump from search, review or the File inspector puts
   the cursor on the target line, and the cursor's row is highlighted
   (#56961).
+- Repeated Dashboard Work Tasks reads reuse the prepared response and its ETag while the same actor's execution snapshot is current (#57020).
 
 ### Added
 

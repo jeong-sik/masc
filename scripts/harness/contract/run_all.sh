@@ -10,6 +10,19 @@ if ! SERVER_EXE="$(harness_find_server_exe "$ROOT_DIR" "${SERVER_EXE_HINT}")"; t
   SERVER_EXE=""
 fi
 PORT="${PORT:-$(harness_pick_free_port)}"
+if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then
+  echo "FAIL: the contract harness needs a valid local TCP port" >&2
+  exit 2
+fi
+LOCAL_MCP_URL="http://127.0.0.1:${PORT}/mcp"
+# This harness starts the server and creates its operator session. Keep that
+# session on the initialized local MCP endpoint.
+if [[ "${MCP_URL:-$LOCAL_MCP_URL}" != "$LOCAL_MCP_URL" ]]; then
+  echo "FAIL: MCP_URL must match the contract harness's local MCP endpoint" >&2
+  exit 2
+fi
+export MCP_URL="$LOCAL_MCP_URL"
+
 BASE_PATH="${BASE_PATH:-$(harness_mktemp_dir "masc-contract-workspace")}"
 LOG_FILE="${LOG_FILE:-$(harness_mktemp_file "masc-contract-server" ".log")}"
 # The contracts call Init and Admin tools (masc_start), which a PAT never
@@ -20,7 +33,6 @@ KEEP_BASE_PATH="${KEEP_BASE_PATH:-0}"
 KEEP_LOG_FILE="${KEEP_LOG_FILE:-0}"
 STOP_WAIT_SEC="${STOP_WAIT_SEC:-10}"
 
-export MCP_URL="${MCP_URL:-http://127.0.0.1:${PORT}/mcp}"
 export CURL_RETRY_COUNT="${CURL_RETRY_COUNT:-12}"
 export CURL_RETRY_DELAY_SEC="${CURL_RETRY_DELAY_SEC:-1}"
 export CURL_TIMEOUT_SEC="${CURL_TIMEOUT_SEC:-80}"

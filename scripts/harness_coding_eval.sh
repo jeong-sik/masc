@@ -34,6 +34,7 @@ CLI_EXE="${BUILD_DIR}/default/test/coding_eval_report_cli.exe"
 REGISTERED_ASSIGNMENTS=()
 
 SERVER_PID=""
+OWNED_SESSION_HEADER_FILE=""
 LIVE_RUN_DIR=""
 TARGET_DIR=""
 CONFIG_DIR=""
@@ -70,8 +71,8 @@ source "${ROOT_DIR}/scripts/harness/lib/mcp_call.sh"
 source "${ROOT_DIR}/scripts/harness/lib/coding_eval_evidence.sh"
 
 cleanup() {
+  [[ -z "$OWNED_SESSION_HEADER_FILE" ]] || rm -f -- "$OWNED_SESSION_HEADER_FILE"
   harness_stop_server "${SERVER_PID}" 10
-  [[ -z "${MCP_SESSION_HEADER_FILE:-}" ]] || rm -f "${MCP_SESSION_HEADER_FILE}"
 }
 trap cleanup EXIT
 
@@ -313,13 +314,13 @@ start_live_server() {
     exit 1
   fi
   unset MCP_TOKEN
-  MCP_SESSION_HEADER_FILE="$(harness_mktemp_file "masc-coding-eval-operator" ".headers")"
-  export MCP_SESSION_HEADER_FILE
-  if ! harness_write_operator_session_headers "${PORT}" "${TARGET_DIR}" "${MCP_SESSION_HEADER_FILE}"; then
+  OWNED_SESSION_HEADER_FILE="$(harness_mktemp_file "masc-coding-eval-operator" ".headers")" || return 1
+  if ! harness_write_operator_session_headers "${PORT}" "${TARGET_DIR}" "$OWNED_SESSION_HEADER_FILE"; then
     harness_print_log_tail "${SERVER_LOG}" 120
     echo "coding eval failed: the operator session was refused on port ${PORT}" >&2
     exit 1
   fi
+  export MCP_SESSION_HEADER_FILE="$OWNED_SESSION_HEADER_FILE"
 
   MCP_URL="http://127.0.0.1:${PORT}/mcp"
   export MCP_URL

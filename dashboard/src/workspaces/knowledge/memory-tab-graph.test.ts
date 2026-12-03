@@ -297,7 +297,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
 
     const periodPicker = within(view.getByRole('group', { name: '조회 기간' }))
     fireEvent.click(periodPicker.getByRole('button', { name: '7일' }))
-    const mismatchedRow = await view.findByText(differentWindowText)
+    // The reading list stays in the DOM while the dive is open; read the dive's chronology.
+    const mismatchedRow = await within(await view.findByRole('region', { name: '월드 메모리 연대기' }))
+      .findByText(differentWindowText)
     expect(mismatchedRow.closest('.wc-entry')?.getAttribute('aria-current')).toBeNull()
     expect(within(record).getByText(historical).closest('.wc-entry')?.getAttribute('aria-current')).toBe('true')
     expect(within(record).getByText(historical)).toBeDefined()

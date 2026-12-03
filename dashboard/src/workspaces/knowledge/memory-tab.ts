@@ -209,6 +209,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const linkSeq = memoryQuery?.claim_seq
   const routeLink = useMemo(() => readWorldMemoryReplyLink(linkClaim, linkRevision, linkSeq), [linkClaim, linkRevision, linkSeq])
   const consumedLink = useRef<{ readonly link: WorldMemoryReplyLink; readonly epoch: number } | null>(null)
+  const [replyContext, setReplyContext] = useState<typeof consumedLink.current>(null)
+  const replyContextRef = useRef<HTMLElement>(null)
+  const activeReplyLink = canReadMember && replyContext?.epoch === epoch && replyContext.link === routeLink
+    ? replyContext.link : null
   const [section, setSection] = useState<MemorySection>('claims')
   const visibleSection = world === null ? 'diff' : section
   const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
@@ -252,6 +256,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     setKeeperComparison(null)
     setFocusClaimReq(null)
     setMemorySelection(EMPTY_MEMORY_SELECTION)
+    setReplyContext(null)
     setChronologyView('list')
   }, [epoch, canReadMember])
   useEffect(() => {
@@ -417,10 +422,13 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     if (previous && (previous.link !== routeLink || previous.epoch !== epoch || !canReadMember)) {
       consumedLink.current = null
       setFocusClaimReq(null)
+      setReplyContext(null)
       setMemorySelection((selection) => selection.replyLink === previous.link ? EMPTY_MEMORY_SELECTION : selection)
     }
     if (!routeLink || !canReadMember || !hasFreshWorld || !world || consumedLink.current?.link === routeLink) return
-    consumedLink.current = { link: routeLink, epoch }
+    const openedLink = { link: routeLink, epoch }
+    consumedLink.current = openedLink
+    setReplyContext(openedLink)
     // The link's claim and recorded change live on the map, which the dive view shows.
     setDiveEpoch(epoch)
     const claimId = world.claims.some((claim) => claim.claimId === routeLink.claimId) ? routeLink.claimId : null
@@ -552,8 +560,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     }
   }, [memorySelection.dated, periodRelation, chronology, diffData, selectedClaim, world, worldEdges])
   const selectedDatedEvent = datedSelection?.event
-  const activeReplyLink = canReadMember && memorySelection.replyLink === routeLink ? memorySelection.replyLink : undefined
-  const linkedClaim = activeReplyLink && (selectedClaim ?? world?.claims.find((claim) => claim.claimId === activeReplyLink.claimId))
+  const linkedClaim = activeReplyLink ? world?.claims.find((claim) => claim.claimId === activeReplyLink.claimId) : undefined
   const linkedEvent = activeReplyLink && memorySelection.dated?.origin === 'reply-link' ? memorySelection.dated.event : null
   const revealedLinkedEvent = useRef<WorldMemoryChronicleEvent | null>(null)
   const revealLinkedChange = useRef(false)
@@ -566,10 +573,11 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     revealChronology()
   }, [linkedEvent, revealChronology])
   const openLinkedChange = (event: WorldMemoryChronicleEvent) => {
-    if (!activeReplyLink || consumedLink.current?.epoch !== epoch || !isEpochCurrent(epoch)) return
-    setMemorySelection((selection) => selection.replyLink === activeReplyLink ? {
-      claimId: selection.claimId, replyLink: activeReplyLink, dated: { event, snapshot: null, origin: 'reply-link' },
-    } : selection)
+    if (!activeReplyLink || consumedLink.current?.link !== activeReplyLink || !isEpochCurrent(epoch)) return
+    const shouldOpen = revealLinkedChange.current || memorySelection.replyLink === activeReplyLink
+    setMemorySelection((current) => current === memorySelection && shouldOpen ? {
+      claimId: event.currentClaimId, replyLink: activeReplyLink, dated: { event, snapshot: null, origin: 'reply-link' },
+    } : current)
   }
   const clearMemorySelection = () => {
     revealLinkedChange.current = false
@@ -581,6 +589,24 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       linked=${datedSelection?.origin === 'reply-link'} />`,
     onClear: clearMemorySelection,
   } : undefined
+  const replyRail = activeReplyLink ? html`
+    <${WorldMemoryLinkContext} key=${JSON.stringify([epoch, activeReplyLink])} link=${activeReplyLink} claim=${linkedClaim}
+      railRef=${replyContextRef} showCurrentText=${selectedClaimId !== activeReplyLink.claimId || linkedEvent !== null}
+      diff=${linkedClaim && hasFreshWorld && diffObs.kind === 'value' && !diffObs.stale ? diffData : null}
+      claims=${world?.claims ?? []} onStartChange=${() => { revealLinkedChange.current = true }} onOpenChange=${openLinkedChange}
+      onOpenClaim=${() => {
+        if (!linkedClaim) return
+        revealLinkedChange.current = false
+        setMemorySelection((selection) => ({ claimId: linkedClaim.claimId, replyLink: activeReplyLink,
+          dated: selection.replyLink === activeReplyLink ? selection.dated : null }))
+        focusGraphClaim(linkedClaim.claimId)
+      }}
+      onClose=${() => {
+        revealLinkedChange.current = false
+        setReplyContext(null)
+        if (memorySelection.replyLink === activeReplyLink) clearMemorySelection()
+      }} />
+  ` : null
   const chronologyStatus = diffObs.kind === 'value' ? 'ready'
     : diffObs.kind === 'failed' ? 'failed'
       : diffObs.kind === 'absent' || diffObs.kind === 'unreported' ? 'unavailable' : 'loading'
@@ -843,19 +869,6 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       </div>
       ${diving && html`
       <button type="button" class="btn-ghost" ref=${returnButton} onClick=${() => setDiveEpoch(null)}>← 기억 목록으로</button>
-      ${activeReplyLink && html`
-        <${WorldMemoryLinkContext} key=${JSON.stringify([epoch, activeReplyLink])} link=${activeReplyLink} claim=${linkedClaim}
-          diff=${linkedClaim && hasFreshWorld && diffObs.kind === 'value' && !diffObs.stale ? diffData : null}
-          claims=${world?.claims ?? []} onStartChange=${() => { revealLinkedChange.current = true }} onOpenChange=${openLinkedChange}
-          onOpenClaim=${() => {
-            if (!linkedClaim) return
-            revealLinkedChange.current = false
-            setMemorySelection((selection) => ({ ...selection, claimId: linkedClaim.claimId }))
-            focusGraphClaim(linkedClaim.claimId)
-          }}
-          onClose=${clearMemorySelection} />
-      `}
-
       ${worldGraphLayout && worldBundles && worldParticipation && html`
         <${MemoryGraphView}
           primaryLayout=${worldGraphLayout}
@@ -863,7 +876,9 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           chronologyRequest=${chronologyRequest.sequence}
           onSelectView=${() => { revealLinkedChange.current = false }}
           worldSelection=${{ claimId: selectedClaimId, onChange: selectWorldClaim, onReveal: openGraphClaim,
-            context: selectionContext, inspectorDates: claimDates }}
+            context: selectionContext, inspectorDates: claimDates,
+            replyContext: activeReplyLink ? { rail: replyRail, version: activeReplyLink.version?.revision,
+              reveal: () => replyContextRef.current?.focus() } : undefined }}
           matrixPane=${fullWorldGraph && html`
             <div class="wc-matrix-period">
               <${WorldMemoryHistoryCoverage} coverage=${diffData?.historyCoverage} />
@@ -927,6 +942,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
           testIdPrefix="world-mg"
         />
       `}
+      ${!worldGraphLayout && replyRail}
       ${!worldGraphLayout && chronologyPane}
 
       ${(world || diffData) && html`

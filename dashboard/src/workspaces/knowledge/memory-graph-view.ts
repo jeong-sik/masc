@@ -80,6 +80,11 @@ export interface MemoryGraphViewProps {
       readonly content: ComponentChildren
       readonly onClear: () => void
     }
+    readonly replyContext?: {
+      readonly rail: ComponentChildren
+      readonly version?: number
+      readonly reveal: () => void
+    }
   }
   readonly pinnedClaimIds?: ReadonlySet<string>
   readonly onTogglePinnedClaim?: (id: string) => void
@@ -919,6 +924,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   restoreEmptyMapFocus.current = isAtlas && tab === 'categories' && activeGraphLayout.nodes.length === 0
   const sharedClaimId = props.worldSelection?.claimId ?? null
   const selectionContext = props.worldSelection?.context
+  const replyContext = props.worldSelection?.replyContext
   const selectedNodeId = props.worldSelection
     ? (sharedClaimId === null ? null : preparedGraph?.nodeIdsByRawId.get(sharedClaimId) ?? null)
     : localSelectedNodeId
@@ -1840,6 +1846,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
         </div>
       </header>
 
+      ${replyContext?.rail}
       ${!overviewTab && props.scopeControls}
 
       ${chronologyVisited && props.chronologyPane && html`
@@ -1883,7 +1890,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       ${graphVisible && !showAtlasIndex && html`
         <div class=${isAtlas ? 'mg-controls-row mg-atlas-controls' : 'mg-controls-row'}>
           ${isAtlas ? html`<span class="mg-atlas-caption">
-            ${namedTerritory ? html`<strong class="mg-atlas-caption-territory" title=${namedTerritory.label}>${namedTerritory.label}</strong>` : html`
+            ${namedTerritory ? html`기억 묶음 <strong class="mg-atlas-caption-territory" title=${namedTerritory.label}>${namedTerritory.label}</strong>` : html`
               기억 묶음 <strong>${activeGraphLayout.clusters.length.toLocaleString()}</strong>`}
           </span>
           <div class="mg-zoom-bar mg-atlas-selection-actions" role="group" aria-label="선택한 기억 탐색"
@@ -2325,6 +2332,13 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
               ? html`<h4 class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</h4>`
               : html`<p class="mg-inspector-claim" ref=${claimRef} tabindex="-1">${selectedNode.fullClaim}</p>`}
 
+            ${atlasContext && replyContext && html`
+              <button type="button" class="mg-reply-context-link" aria-label="답변에 쓰인 기억 보기" onClick=${replyContext.reveal}>
+                <span>답변에 쓰인 기억</span>
+                ${replyContext.version !== undefined && html`<strong>버전 ${replyContext.version}</strong>`}
+                <span aria-hidden="true">↗</span>
+              </button>
+            `}
             ${selectedNode.keepers.length > 0 && html`
               <div class="mg-cat-chips">
                 ${selectedNode.keepers.map((k) => html`<${KeeperBadge} key=${k} id=${k} size="sm" />`)}

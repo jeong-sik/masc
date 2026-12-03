@@ -47,6 +47,19 @@ describe('MarkdownContent', () => {
     expect(container.textContent).toContain('hello world')
   })
 
+  it('keeps indented block syntax and inline references in the final paragraph', () => {
+    const container = document.createElement('div')
+    const text = '   <div>HTML block</div>\n\n   > Quote\n\nTitle\n=====\n\n[ref]: #part\n\n한글 **bold** [part][ref]'
+    for (const documentMode of [false, true]) {
+      render(h(MarkdownContent, { text, document: documentMode }), container)
+      expect(container.querySelector('.markdown-content > div')?.textContent).toBe('HTML block')
+      expect(container.querySelector('blockquote p')?.textContent).toBe('Quote')
+      expect(container.querySelector('h1')?.textContent).toBe('Title')
+      expect(container.querySelector('p strong')?.textContent).toBe('bold')
+      expect(container.querySelector('p a')?.getAttribute('href')).toBe('#part')
+    }
+  })
+
   it('renders bold text', () => {
     const container = document.createElement('div')
     render(h(MarkdownContent, { text: '**bold**' }), container)

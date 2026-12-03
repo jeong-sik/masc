@@ -7,7 +7,7 @@ import { html } from 'htm/preact'
 import type { JSX } from 'preact'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { decorateColorLiterals } from './color-swatch'
-import { Marked, Renderer, type Tokens } from 'marked'
+import { Marked, Renderer, type TokenizerObject, type Tokens } from 'marked'
 import { enhanceRichCode } from './rich-code-preview'
 import {
   clearEmbedMetadataCache,
@@ -323,7 +323,32 @@ const documentRenderer = {
   },
 }
 
+// In a Marked tokenizer override, false delegates to the original rule and
+// undefined lets the lexer try its next token. A table or setext heading
+// requires a second line. HTML blocks and blockquotes allow leading spaces.
+function multilineBlock(source: string): false | undefined {
+  return source.includes('\n') ? false : undefined
+}
+
+const blockTokenizer: TokenizerObject = {
+  html(source) {
+    return source[0] === '<' || source[0] === ' ' ? false : undefined
+  },
+  blockquote(source) {
+    return source[0] === '>' || source[0] === ' ' ? false : undefined
+  },
+  table: multilineBlock,
+  lheading: multilineBlock,
+  paragraph(source) {
+    if (!source || source.includes('\n')) return false
+    // Higher-priority blocks have already run. Marked's paragraph rule
+    // consumes this entire line, then queues it for full inline tokenization.
+    return { type: 'paragraph', raw: source, text: source, tokens: this.lexer.inline(source) }
+  },
+}
+
 const md = new Marked({ gfm: true, breaks: false }).use({
+  tokenizer: blockTokenizer,
   renderer: documentRenderer,
   extensions: [blockMathExtension, inlineMathExtension, obsidianEmbedExtension],
 })
@@ -512,6 +537,7 @@ const thinkBlock = {
 }
 
 const chatMarkdown = new Marked({ gfm: true, breaks: true }).use({
+  tokenizer: blockTokenizer,
   renderer: documentRenderer,
   extensions: [thinkBlock, blockMathExtension, inlineMathExtension, obsidianEmbedExtension],
 })

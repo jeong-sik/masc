@@ -302,6 +302,7 @@ type post_request =
       integration_id : string;
       key : string;
       source_revision : string;
+      expected_scope_id : string option;
     }
   | Post_ma_setup_account_key of {
       integration_id : string;
@@ -1258,9 +1259,9 @@ let post_request_body = function
   | Post_runtime_lane_delete { lane_id; expected_source_revision } ->
       Wire_runtime.encode_runtime_lane_delete ~lane_id
         ?expected_source_revision ()
-  | Post_setup_account_key { integration_id; key; source_revision } ->
+  | Post_setup_account_key { integration_id; key; source_revision; expected_scope_id } ->
       Wire_runtime.encode_setup_credential ~provider_id:integration_id
-        ~secret:key ~source_revision
+        ~secret:key ~source_revision ?expected_scope_id ()
   | Post_ma_setup_account_key { integration_id; key } ->
       Wire_account.encode_key_register ~integration_id ~key
   | Post_setup_account_verify { provider_account_id; model } ->

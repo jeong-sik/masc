@@ -1,11 +1,12 @@
 type pending = { path : string; mutable retained : bool }
-type error = Invalid_secret | Private_storage_unavailable | Provider_not_http | Configuration_rejected | Configuration_changed
+type error = Invalid_secret | Private_storage_unavailable | Provider_not_http | Configuration_rejected | Configuration_changed | Account_scope_changed
 let error_message = function
   | Invalid_secret -> "Enter one raw API key, not a credential document."
   | Private_storage_unavailable -> "Private credential storage is unavailable. Check the user configuration directory permissions."
   | Provider_not_http -> "Select an existing HTTP provider connection."
   | Configuration_rejected -> "The connection configuration could not be saved; its existing settings were preserved."
   | Configuration_changed -> "Connection settings changed. Refresh before applying an API key."
+  | Account_scope_changed -> "This connection no longer belongs to the selected account. Refresh Accounts before applying an API key."
 let reference_path pending = pending.path
 let retain pending = pending.retained <- true
 let remove_uncommitted pending =
@@ -40,8 +41,10 @@ let save ~secret () =
     with Sys_error _ | Unix.Unix_error _ -> Error Private_storage_unavailable
 exception Provider_rejected
 exception Revision_changed
+exception Scope_changed
 exception Value_left_open
-let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revision pending =
+let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revision
+    ?expected_scope_id pending =
   let edit contents =
     let observed = Runtime.config_observation ~path:runtime_config_path contents in
     if Runtime.config_source_revision_to_string observed.source_revision <> expected_source_revision
@@ -50,7 +53,15 @@ let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revisio
       | Ok config -> config | Error _ -> raise Provider_rejected in
     let provider = List.find_opt (fun (p : Runtime_schema.provider) -> p.id = provider_id) config.providers in
     (match provider with
-     | Some { transport = Runtime_schema.Http _; _ } -> ()
+     | Some { transport = Runtime_schema.Http _; credentials; _ } ->
+       (match expected_scope_id with
+        | None -> ()
+        | Some expected ->
+          let scope =
+            Runtime_credential_selection.current_quota_scope ~provider_id credentials
+          in
+          if not (String.equal expected (Runtime_quota_window.scope_id scope))
+          then raise Scope_changed)
      | Some { transport = Runtime_schema.Cli _; _ } | None -> raise Provider_rejected);
     let table = Runtime_toml_namespace.(path Providers) ("\"" ^ Toml_line_editor.escape_string provider_id ^ "\".credentials") in
     List.fold_left (fun text (key, value) ->
@@ -66,4 +77,5 @@ let apply_to_provider ~runtime_config_path ~provider_id ~expected_source_revisio
   with
   | Provider_rejected -> Error Provider_not_http
   | Revision_changed -> Error Configuration_changed
+  | Scope_changed -> Error Account_scope_changed
   | Value_left_open -> Error Configuration_rejected

@@ -43,7 +43,6 @@ type phase =
       (** Entire request health JSON builder, overlapping its child phases;
           excludes JSON serialization and background full-health refresh. *)
   | Json_serialize
-  | Mcp_http_auth (** HTTP credential admission, before reading the body. *)
   | Mcp_identity (** Canonical actor and internal Keeper verification. *)
   | Mcp_dispatch (** Protocol handler elapsed time; excludes response serialization. *)
   | Custom of string

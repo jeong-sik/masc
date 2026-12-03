@@ -220,7 +220,6 @@ let body_with_canonical_http_actor ~base_path ~auth_token ~principal request bod
 (* Auth-reject metric/log endpoint labels. Built on [profile_label]
    so the label vocabulary cannot drift from the session module's
    profile naming. *)
-let post_endpoint_label profile = "POST " ^ profile_label profile
 let get_endpoint_label profile = "GET " ^ profile_label profile
 let delete_endpoint_label profile = "DELETE " ^ profile_label profile
 
@@ -273,19 +272,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
   let protocol_version = context.protocol_version in
   let origin = context.origin in
   let base_path = context.base_path in
-  let auth_started = Mtime_clock.elapsed_ns () in
-  let auth_result =
-    match profile with
-    | Full | Managed_agent ->
-        deps.verify_mcp_auth ~base_path request
-    | Operator_remote ->
-        deps.verify_operator_mcp_auth ~base_path request
-    | Seat ->
-        deps.verify_seat_mcp_auth ~base_path request
-  in
-  let auth_ms =
-    Int64.to_float (Int64.sub (Mtime_clock.elapsed_ns ()) auth_started) /. 1e6
-  in
+  let principal = deps.principal in
   let open Result.Syntax in
   ignore (
     let* () =
@@ -302,20 +289,6 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
           in
           let response = Httpun.Response.create ~headers `Conflict in
           Http_reqd.respond_with_string reqd response body;
-          Error ()
-    in
-    let* principal =
-      match auth_result with
-      | Ok principal -> Ok principal
-      | Error failure ->
-          respond_mcp_auth_error
-            ~deps
-            ~endpoint:(post_endpoint_label profile)
-            request
-            reqd
-            ~session_id
-            ~protocol_version
-            failure;
           Error ()
     in
     let* () =
@@ -427,11 +400,10 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
       let sw = runtime.sw in
       let clock = runtime.clock in
       Ok (Eio.Fiber.fork ~sw (fun () ->
-                            (* Only immutable admission values (its duration and its
-                               principal) cross the fiber boundary. Buffered responses
-                               report phases, not total request time. *)
+                            (* Only the immutable admitted principal crosses the
+                               fiber boundary. Buffered responses report phases, not
+                               total request time. *)
                             let timing = Server_timing.create () in
-                            Server_timing.record_ms timing Mcp_http_auth auth_ms;
                             let timed_headers headers =
                               Httpun.Headers.of_list
                                 (Server_timing.extra_header timing @ headers)
@@ -605,7 +577,7 @@ let handle_post_mcp ~deps ?(profile = Full) request reqd =
                                       ~protocol_version
                                       "Internal server error")))))))
 
-let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
+let serve_get_mcp ~deps ~profile ~sse_kind ~caller request reqd =
   if not (deps.is_ready ()) then
     respond_not_ready ~deps request reqd
   else
@@ -674,7 +646,7 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
     | Some (_, scope) -> scope.config.base_path
     | None -> deps.get_base_path ()
   in
-  let auth_result = authenticate ~base_path request in
+  let auth_result = caller in
   let last_event_id = Server_mcp_transport_http_headers.get_last_event_id request in
   match validate_mcp_session_profile ~profile session_id with
   | Error msg ->
@@ -1101,31 +1073,14 @@ let serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd =
 
 
 let handle_get_mcp ~deps ?(profile = Full) ?(sse_kind = `Agent_stream) request reqd =
-  let serve authenticate =
-    serve_get_mcp ~deps ~profile ~sse_kind ~authenticate request reqd
+  let serve caller =
+    serve_get_mcp ~deps ~profile ~sse_kind ~caller request reqd
   in
   match profile with
-  | Full | Managed_agent ->
-      serve (match sse_kind with
-        | `Observer -> deps.verify_mcp_observer_stream_auth
-        | `Agent_stream -> deps.verify_mcp_auth)
-  | Operator_remote ->
-      (* Authorize this route before reporting readiness or session errors. *)
-      let authorized_base = deps.get_base_path () in
-      (match deps.verify_operator_mcp_auth ~base_path:authorized_base request with
-       | Error failure ->
-           let session_id = Mcp_session.get_or_generate (get_session_id_any request) in
-           let protocol_version = get_protocol_version_for_session ~session_id request in
-           respond_mcp_auth_error ~deps
-             ~endpoint:(get_endpoint_label profile) request reqd ~session_id
-             ~protocol_version failure
-       | Ok principal ->
-           serve (fun ~base_path request ->
-             if String.equal base_path authorized_base then Ok principal
-             else deps.verify_operator_mcp_auth ~base_path request))
+  | Full | Managed_agent | Operator_remote -> serve (Ok deps.principal)
   | Seat ->
-      serve (fun ~base_path:_ _ ->
-        Error { message = "the seat endpoint offers no server stream"; auth_error_code = None })
+      serve
+        (Error { message = "the seat endpoint offers no server stream"; auth_error_code = None })
 
 let verify_delete_session_owner ~(principal : Auth.request_principal) ~session_id =
   match Session.McpSessionStore.peek session_id with
@@ -1182,29 +1137,8 @@ let handle_delete_mcp ~deps ?(profile = Full) request reqd =
       let response = Httpun.Response.create ~headers `Bad_request in
       Http_reqd.respond_with_string reqd response body
   | None | Some _ ->
-  let base_path = deps.get_base_path () in
-  let auth_result =
-    match profile with
-    | Full | Managed_agent ->
-        deps.verify_mcp_auth ~base_path request
-    | Operator_remote ->
-        deps.verify_operator_mcp_auth ~base_path request
-    | Seat ->
-        deps.verify_seat_mcp_auth ~base_path request
-  in
-  match auth_result with
-  | Error failure ->
-      let session_id = Mcp_session.get_or_generate requested_session_id in
-      let protocol_version = get_protocol_version_for_session ~session_id request in
-      respond_mcp_auth_error
-        ~deps
-        ~endpoint:(delete_endpoint_label profile)
-        request
-        reqd
-        ~session_id
-        ~protocol_version
-        failure
-  | Ok principal -> (
+  let principal = deps.principal in
+  (
       match requested_session_id with
       | Some session_id -> (
           match validate_mcp_session_delete_profile ~profile session_id with

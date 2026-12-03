@@ -37,10 +37,6 @@ import {
   type LaneRunsQuery,
   type LaneRunsResponse,
 } from '../../api/dashboard-exact-lane-runs'
-import {
-  parseProviderUsageHistoryResponse,
-  type ProviderUsageHistoryResponse,
-} from '../../api/provider-usage-history'
 import { runtimeIsAvailable } from './runtime-liveness'
 import type { RuntimeProviderAdmission } from '../../api/schemas/runtime-resolved'
 
@@ -107,10 +103,22 @@ export interface ProviderUsageWindow {
   readonly role: 'gates_model_calls' | 'counts_other_use' | 'unclassified_limit'
 }
 
+/** Where an operator account's credential lives: a reference, never the secret. */
+export type ProviderCredentialSource =
+  | { readonly kind: 'env'; readonly name: string }
+  | { readonly kind: 'file'; readonly path: string }
+  | { readonly kind: 'official_client_home'; readonly client: string; readonly home: string }
+  | { readonly kind: 'provider_row'; readonly provider: string }
+
+/** One operator account of GET /api/v1/runtime/accounts. `scope` is numbered
+ *  per response; `runtime_ids` joins the runtime document and `scope_id` joins
+ *  the usage history. */
 export interface ProviderUsageScope {
   readonly scope: string
-  readonly scope_id?: string
-  readonly credential_state?: RuntimeCredentialState
+  readonly scope_id: string
+  readonly credential_source: ProviderCredentialSource
+  readonly runtime_ids: readonly string[]
+  readonly credential_state: RuntimeCredentialState
   readonly providers: readonly { readonly id: string; readonly display_name: string }[]
   readonly state: 'reported' | 'reported_no_windows' | 'not_reported_since_start'
   readonly observed_at?: number
@@ -157,7 +165,7 @@ export interface RuntimeResolution {
   readonly id: string
   /** Provider display name: prose for people, not a key. */
   readonly provider: string
-  /** The `[providers.<id>]` key; usage scopes name providers by this id. */
+  /** The `[providers.<id>]` key; operator accounts name providers by this id. */
   readonly provider_id: string
   readonly model: string
   readonly effective_max_context: number
@@ -168,8 +176,6 @@ export interface RuntimeResolution {
   readonly is_default: boolean
   readonly credential_state?: RuntimeCredentialState
   readonly quota_rest: RuntimeQuotaRest | null
-  /** Server-emitted quota scope label matching `ProviderUsageScope.scope` when present. */
-  readonly quota_scope?: string | null
   readonly capabilities?: RuntimeCapabilities | null
   readonly supports_image_input?: boolean
   readonly supports_image_output?: boolean
@@ -254,9 +260,15 @@ export interface RuntimeResolvedPayload {
   readonly lanes: readonly RuntimeLaneSnapshot[]
   readonly assignments: readonly RuntimeAssignment[]
   readonly media?: RuntimeMediaOverrides | null
-  readonly provider_usage_windows_since?: number
-  readonly provider_usage_windows?: readonly ProviderUsageScope[]
   readonly provider_admission?: readonly RuntimeProviderAdmission[]
+}
+
+/** GET /api/v1/runtime/accounts: the operator's provider accounts, admin only. */
+export interface RuntimeAccountsPayload {
+  readonly generated_at_iso: string
+  readonly source: string
+  readonly provider_usage_windows_since: number
+  readonly provider_usage_windows: readonly ProviderUsageScope[]
 }
 
 /** GET /api/v1/runtime/resolved decoded at the boundary. A payload the schema
@@ -268,19 +280,6 @@ export async function loadRuntimeResolved(
 ): Promise<Result<RuntimeResolvedPayload, ApiError>> {
   const { parseRuntimeResolvedResponse } = await import('../../api/schemas/runtime-resolved')
   return apiGet('/api/v1/runtime/resolved', { signal, decode: parseRuntimeResolvedResponse })
-}
-
-/** GET /api/v1/dashboard/provider-usage-history decoded at the boundary. The
- *  Quotas and Efficiency tabs share the `runtime:provider-usage-history:<days>`
- *  cache entry, so both load it through this one function. */
-export function loadProviderUsageHistory(
-  days: number,
-  signal: AbortSignal,
-): Promise<Result<ProviderUsageHistoryResponse, ApiError>> {
-  return apiGet(`/api/v1/dashboard/provider-usage-history?days=${days}`, {
-    signal,
-    decode: parseProviderUsageHistoryResponse,
-  })
 }
 
 /** One page of GET /api/v1/dashboard/exact-lane-runs, every run kind decoded. */
@@ -988,12 +987,6 @@ export function maxUtilizationPct(
   return maxPct
 }
 
-export interface PartitionedQuotas {
-  readonly tier1ExhaustedOrCredits: readonly ProviderUsageScope[]
-  readonly tier2ActiveSubscriptions: readonly ProviderUsageScope[]
-  readonly tier3Unreported: readonly ProviderUsageScope[]
-}
-
 /** Provider ids with at least one currently unavailable runtime (active quota
  *  rest, refused credential, or active rate limit). Compared with
  *  `scope.providers[].id`, so it is keyed by `provider_id`, never by the
@@ -1015,19 +1008,16 @@ export interface ScopeQuotaRestSummary {
   readonly totalCount: number
 }
 
-/** Active quota rest summary across all runtimes matching `scope`, prioritizing
- *  `payment_refused` over other causes and skipping expired rests (`until <= nowSec`). */
-export function scopeQuotaRestSummary(
-  scope: ProviderUsageScope,
+/** Active quota rest summary across an account's runtimes (the ones its
+ *  `runtime_ids` name), prioritizing `payment_refused` over other causes and
+ *  skipping expired rests (`until <= nowSec`). */
+export function quotaRestSummary(
   runtimes: readonly RuntimeResolution[],
   nowSec: number = Date.now() / 1000,
 ): ScopeQuotaRestSummary | null {
-  let totalCount = 0
   let restingCount = 0
   let chosen: RuntimeQuotaRest | null = null
   for (const rt of runtimes) {
-    if (!scope.providers.some((p) => p.id === rt.provider_id)) continue
-    totalCount += 1
     if (rt.quota_rest !== null && rt.quota_rest.until > nowSec) {
       restingCount += 1
       if (
@@ -1040,47 +1030,7 @@ export function scopeQuotaRestSummary(
     }
   }
   if (chosen === null) return null
-  return { rest: chosen, restingCount, totalCount }
-}
-
-/** The active quota rest the card of a scope speaks of. `null` when none of
- *  the scope's runtimes currently rests. */
-export function quotaRestOfScope(
-  scope: ProviderUsageScope,
-  runtimes: readonly RuntimeResolution[],
-  nowSec: number = Date.now() / 1000,
-): RuntimeQuotaRest | null {
-  return scopeQuotaRestSummary(scope, runtimes, nowSec)?.rest ?? null
-}
-
-export function partitionQuotaScopes(
-  scopes: readonly ProviderUsageScope[],
-  restingProviders: ReadonlySet<string> = new Set(),
-  nowSec: number = Date.now() / 1000,
-): PartitionedQuotas {
-  const tier1: ProviderUsageScope[] = []
-  const tier2: ProviderUsageScope[] = []
-  const tier3: ProviderUsageScope[] = []
-
-  for (const scope of scopes) {
-    const cls = classifyQuotaScope(scope, nowSec)
-    const isResting = scope.providers.some((p) => restingProviders.has(p.id))
-    const pct = maxUtilizationPct(scope, nowSec)
-
-    if (cls.kind === 'exhausted_zero' || cls.kind === 'amount' || isResting || (pct !== null && pct >= 90)) {
-      tier1.push(scope)
-    } else if (cls.kind === 'subscription_zero' || cls.kind === 'overage') {
-      tier2.push(scope)
-    } else {
-      tier3.push(scope)
-    }
-  }
-
-  return {
-    tier1ExhaustedOrCredits: tier1,
-    tier2ActiveSubscriptions: tier2,
-    tier3Unreported: tier3,
-  }
+  return { rest: chosen, restingCount, totalCount: runtimes.length }
 }
 
 // ── Shared Formatting & Honest Observation Helpers ──

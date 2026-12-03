@@ -153,7 +153,7 @@ let runtime_failed_attempt_json observed : Yojson.Safe.t =
   | Some { Runtime_candidate_backpressure.failed_attempt = None; rate_limit = _ } | None -> `Null
 ;;
 
-let runtime_resolution_json ~now ~scope_label (rt : Runtime_instance.t) : Yojson.Safe.t =
+let runtime_resolution_json ~now (rt : Runtime_instance.t) : Yojson.Safe.t =
   let exact_slot_group =
     Runtime.exact_slot_list_key_of_api_format rt.provider.api_format
   in
@@ -191,7 +191,6 @@ let runtime_resolution_json ~now ~scope_label (rt : Runtime_instance.t) : Yojson
         ; "until", `Float until
         ]
   in
-  let quota_scope_label = scope_label quota_scope in
   (* The provider refused this runtime's credential and no call on it has
      been answered since. It is not a rest: nothing waits on it. It stays
      until a call on the same credential is answered, so a replaced
@@ -279,7 +278,6 @@ let runtime_resolution_json ~now ~scope_label (rt : Runtime_instance.t) : Yojson
     ; "is_default", `Bool rt.binding.is_default
     ; "credential_state", `String (credential_state_to_wire (runtime_credential_state rt))
     ; "quota_rest", quota_rest
-    ; "quota_scope", `String quota_scope_label
     ; ( "credential_refused_at"
       , match credential_refused_at with Some t -> `Float t | None -> `Null )
     ; "rate_limited", `Bool rate_limited
@@ -403,8 +401,9 @@ let dispatchable_lanes ~keeper_names (snapshot : Runtime.dashboard_runtime_resol
   @ List.map (fun lane -> lane, From_assignment) implicit
 ;;
 
-(* Provider-reported usage windows, for operators only
-   ([Runtime_provider_usage_window]). Nothing here says whether a provider is
+(* Provider-reported usage windows ([Runtime_provider_usage_window]), served
+   only by the admin account read [GET /api/v1/runtime/accounts] (RFC
+   operator-quota-under-accounts §4.2). Nothing here says whether a provider is
    available: codex-cli 0.156.0's schema tells clients not to infer recovery
    from percentages or reset times, so the numbers are shown as reported.
 
@@ -440,48 +439,69 @@ let usage_window_json ({ window; source; observed_at } : Usage.recorded) : Yojso
 (* Configured runtimes grouped by quota scope, in first-appearance order: rows
    sharing a credential share one account and so one set of windows. Each
    provider keeps its [display-name] beside its id: the id is the table key a
-   join needs, the name is what the operator wrote to read. *)
+   join needs, the name is what the operator wrote to read. The runtime ids
+   are the join a reader makes to the runtime document: the account labels
+   are numbered per response and two documents are two responses. *)
+type usage_scope = {
+  scope : Runtime_quota_window.scope;
+  providers : (string * string) list;
+  credential_states : credential_state list;
+  runtime_ids : string list;
+}
+
 let usage_scopes (runtimes : Runtime_instance.t list) =
-  let add groups scope (provider : Runtime_schema.provider) (cred_state : credential_state) =
+  let add groups (rt : Runtime_instance.t) =
+    let scope = Runtime_instance.quota_scope_of_runtime rt in
+    let provider : Runtime_schema.provider = rt.provider in
+    let cred_state = runtime_credential_state rt in
     let named (id, _) = String.equal id provider.id in
     let entry = provider.id, provider.display_name in
-    match List.find_opt (fun (known, _, _) -> Runtime_quota_window.scope_equal known scope) groups with
+    match List.find_opt (fun known -> Runtime_quota_window.scope_equal known.scope scope) groups with
     | Some _ ->
       List.map
-        (fun (known, providers, states) ->
-           if Runtime_quota_window.scope_equal known scope
+        (fun known ->
+           if Runtime_quota_window.scope_equal known.scope scope
            then
-             let providers =
-               if List.exists named providers then providers else providers @ [ entry ]
-             in
-             known, providers, cred_state :: states
-           else known, providers, states)
+             { known with
+               providers =
+                 (if List.exists named known.providers then known.providers
+                  else known.providers @ [ entry ])
+             ; credential_states = cred_state :: known.credential_states
+             ; runtime_ids =
+                 (if List.mem rt.id known.runtime_ids then known.runtime_ids
+                  else known.runtime_ids @ [ rt.id ])
+             }
+           else known)
         groups
-    | None -> groups @ [ scope, [ entry ], [ cred_state ] ]
+    | None ->
+      groups
+      @ [ { scope; providers = [ entry ]; credential_states = [ cred_state ]; runtime_ids = [ rt.id ] } ]
   in
-  let configured =
-    List.fold_left
-      (fun groups (rt : Runtime_instance.t) ->
-        add
-          groups
-          (Runtime_instance.quota_scope_of_runtime rt)
-          rt.provider
-          (runtime_credential_state rt))
-      []
-      runtimes
-  in
+  let configured = List.fold_left add [] runtimes in
   let unconfigured =
     List.filter
       (fun scope ->
-         not (List.exists (fun (known, _, _) -> Runtime_quota_window.scope_equal known scope) configured))
+         not (List.exists (fun known -> Runtime_quota_window.scope_equal known.scope scope) configured))
       (Usage.recorded_scopes ())
     |> List.sort (fun a b ->
       String.compare (Runtime_quota_window.scope_to_string a) (Runtime_quota_window.scope_to_string b))
   in
-  configured @ List.map (fun scope -> scope, [], []) unconfigured
+  configured
+  @ List.map
+      (fun scope -> { scope; providers = []; credential_states = []; runtime_ids = [] })
+      unconfigured
 ;;
 
-let usage_scope_json ~scope_label (scope, providers, cred_states) : Yojson.Safe.t =
+let credential_source_json (scope : Runtime_quota_window.scope) : Yojson.Safe.t =
+  match Runtime_quota_window.source scope with
+  | Source_provider_row provider -> `Assoc [ "kind", `String "provider_row"; "provider", `String provider ]
+  | Source_env name -> `Assoc [ "kind", `String "env"; "name", `String name ]
+  | Source_file path -> `Assoc [ "kind", `String "file"; "path", `String path ]
+  | Source_official_client_home { client; home } ->
+    `Assoc [ "kind", `String "official_client_home"; "client", `String client; "home", `String home ]
+;;
+
+let usage_scope_json ~label { scope; providers; credential_states; runtime_ids } : Yojson.Safe.t =
   let state, windows, report_fields =
     match Usage.state ~scope with
     | Not_reported_since_start -> "not_reported_since_start", [], []
@@ -491,9 +511,11 @@ let usage_scope_json ~scope_label (scope, providers, cred_states) : Yojson.Safe.
     | Reported (first, rest) -> "reported", List.map usage_window_json (first :: rest), []
   in
   `Assoc
-    ([ "scope", `String (scope_label scope)
+    ([ "scope", `String label
     ; "scope_id", `String (Server_provider_usage_history.scope_id scope)
-    ; "credential_state", `String (credential_state_to_wire (best_credential_state cred_states))
+    ; "credential_source", credential_source_json scope
+    ; "runtime_ids", `List (List.map (fun id -> `String id) runtime_ids)
+    ; "credential_state", `String (credential_state_to_wire (best_credential_state credential_states))
     ; ( "providers"
       , `List
           (List.map
@@ -507,34 +529,14 @@ let usage_scope_json ~scope_label (scope, providers, cred_states) : Yojson.Safe.
 
 let build_projection ~include_provider_admission ~now ~generated_at_iso ~(config : Workspace.config) : Yojson.Safe.t =
   (* One read of the loaded state: a reload between two reads could pair a
-     default runtime with a list that no longer holds it, and its scope with
-     no label. The default is grouped too; [usage_scopes] adds a provider to a
-     scope once, so it is not counted twice. *)
+     default runtime with a list that no longer holds it. *)
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let default_route = snapshot.rs_default_route in
   let default = snapshot.rs_default_runtime in
   let runtimes = snapshot.rs_runtimes in
-  let scopes = usage_scopes (Option.to_list default @ runtimes) in
   (* The keeper directory is listed once too: the lanes an assignment
      implies and the assignment rows then name the same fleet. *)
   let keeper_names = all_keeper_names ~snapshot ~config in
-  (* This document can be read without authentication in non-strict mode.
-     Keep account homes and credential-file paths in typed internal scopes;
-     expose only response-local, consistent join keys. Every row below is
-     drawn from the same snapshot [scopes] was, so the missing branch is an
-     invariant violation, not a reload race. *)
-  let public_scope_labels =
-    List.mapi (fun index (scope, _, _) -> scope, Printf.sprintf "account:%d" (index + 1)) scopes
-  in
-  let scope_label scope =
-    match
-      List.find_opt
-        (fun (known, _) -> Runtime_quota_window.scope_equal known scope)
-        public_scope_labels
-    with
-    | Some (_, label) -> label
-    | None -> failwith "runtime quota scope missing from resolved projection"
-  in
   let admission_fields =
     if include_provider_admission
     then
@@ -557,9 +559,9 @@ let build_projection ~include_provider_admission ~now ~generated_at_iso ~(config
     ; "default_route", string_opt_json default_route
     ; ( "default_runtime"
       , match default with
-        | Some rt -> runtime_resolution_json ~now ~scope_label rt
+        | Some rt -> runtime_resolution_json ~now rt
         | None -> `Null )
-    ; "runtimes", `List (List.map (runtime_resolution_json ~now ~scope_label) runtimes)
+    ; "runtimes", `List (List.map (runtime_resolution_json ~now) runtimes)
     ; ( "media"
       , `Assoc
           [ "vision_reader", string_opt_json snapshot.rs_media.vision_reader
@@ -567,10 +569,28 @@ let build_projection ~include_provider_admission ~now ~generated_at_iso ~(config
           ] )
     ; "lanes", `List (List.map lane_json (dispatchable_lanes ~keeper_names snapshot))
     ; "assignments", `List (List.map (assignment_json snapshot) keeper_names)
+    ] @ admission_fields)
+;;
+
+(* The admin account read (RFC operator-quota-under-accounts §4.2). The
+   default runtime is grouped too; [usage_scopes] adds a provider and a
+   runtime id to a scope once, so neither is counted twice. *)
+let build_accounts ~generated_at_iso : Yojson.Safe.t =
+  let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
+  let scopes =
+    usage_scopes (Option.to_list snapshot.rs_default_runtime @ snapshot.rs_runtimes)
+  in
+  `Assoc
+    [ "generated_at_iso", `String generated_at_iso
+    ; "source", `String "/api/v1/runtime/accounts"
     ; "provider_usage_windows_since", `Float Usage.recording_since
     ; ( "provider_usage_windows"
-      , `List (List.map (usage_scope_json ~scope_label) scopes) )
-    ] @ admission_fields)
+      , `List
+          (List.mapi
+             (fun index scope ->
+                usage_scope_json ~label:(Printf.sprintf "account:%d" (index + 1)) scope)
+             scopes) )
+    ]
 ;;
 
 let build_at ~now ~generated_at_iso ~config =

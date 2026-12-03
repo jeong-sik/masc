@@ -9,11 +9,8 @@ open Masc_tui_store
 
 let t0 = Clock.Mono.of_ns 10_000_000_000L
 
-let on_workspace ws =
-  let m =
-    Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40
-      ()
-  in
+let on_workspace ?(auth_session = Rbac.admin_session) ws =
+  let m = Model.initial ~auth_session ~cols:140 ~rows:40 () in
   { m with nav = { m.nav with workspace = ws } }
 
 let after_notice dataset (m : Model.t) =
@@ -40,25 +37,26 @@ let reads_runtime_resolved cmds =
       | _ -> false)
     (Cmd.flatten cmds)
 
-(* The Pulse quota strip reads the same balances and standings as Quotas. *)
+(* The Pulse quota strip reads the same standings as Quotas. A usage report
+   moves the account windows, not the runtime document. *)
 let test_provider_notices_read_runtime_resolved () =
+  let standing = Wire_observer.Dataset_provider_standing in
+  Alcotest.(check bool)
+    "Pulse reads runtime/resolved for its quota strip" true
+    (reads_runtime_resolved (after_notice standing (on_workspace Nav.Pulse)));
+  Alcotest.(check bool)
+    "Keepers still reads runtime/resolved" true
+    (reads_runtime_resolved (after_notice standing (on_workspace Nav.Keepers)));
+  Alcotest.(check bool)
+    "Runtime still reads runtime/resolved" true
+    (reads_runtime_resolved (after_notice standing (on_workspace Nav.Runtime)));
   List.iter
-    (fun dataset ->
+    (fun ws ->
       Alcotest.(check bool)
-        "Pulse reads runtime/resolved for its quota strip" true
-        (reads_runtime_resolved (after_notice dataset (on_workspace Nav.Pulse)));
-      Alcotest.(check bool)
-        "Keepers still reads runtime/resolved" true
+        "a usage report leaves runtime/resolved alone" false
         (reads_runtime_resolved
-           (after_notice dataset (on_workspace Nav.Keepers)));
-      Alcotest.(check bool)
-        "Runtime still reads runtime/resolved" true
-        (reads_runtime_resolved
-           (after_notice dataset (on_workspace Nav.Runtime))))
-    [
-      Wire_observer.Dataset_provider_standing;
-      Wire_observer.Dataset_provider_usage;
-    ]
+           (after_notice Wire_observer.Dataset_provider_usage (on_workspace ws))))
+    [ Nav.Pulse; Nav.Keepers; Nav.Runtime ]
 
 let test_the_pulse_plan_reads_runtime_resolved () =
   Alcotest.(check bool)
@@ -70,6 +68,48 @@ let test_the_pulse_plan_reads_runtime_resolved () =
     "a runtime config notice refreshes the Pulse quota strip" true
     (reads_runtime_resolved
        (after_notice Wire_observer.Dataset_runtime_config (on_workspace Nav.Pulse)))
+
+let reads_runtime_accounts cmds =
+  List.exists
+    (function
+      | Cmd.Http_get { req = Cmd.Get_runtime_accounts; _ } -> true
+      | _ -> false)
+    (Cmd.flatten cmds)
+
+(* RFC operator-quota-under-accounts §4.2: the operator's account usage is an
+   admin read. A usage or config notice re-reads it on the views that draw it,
+   for an admin only; a worker's session never asks for it. *)
+let test_usage_notices_read_accounts_for_admins_only () =
+  List.iter
+    (fun dataset ->
+      List.iter
+        (fun ws ->
+          Alcotest.(check bool)
+            "an admin session re-reads the accounts" true
+            (reads_runtime_accounts (after_notice dataset (on_workspace ws)));
+          Alcotest.(check bool)
+            "a worker session never asks for the accounts" false
+            (reads_runtime_accounts
+               (after_notice dataset
+                  (on_workspace ~auth_session:Rbac.worker_session ws))))
+        [ Nav.Pulse; Nav.Runtime ])
+    [ Wire_observer.Dataset_provider_usage; Wire_observer.Dataset_runtime_config ];
+  List.iter
+    (fun ws ->
+      Alcotest.(check bool)
+        "a standing notice leaves the accounts alone" false
+        (reads_runtime_accounts
+           (after_notice Wire_observer.Dataset_provider_standing (on_workspace ws))))
+    [ Nav.Pulse; Nav.Runtime ];
+  Alcotest.(check bool)
+    "a forced Pulse plan reads the accounts for an admin" true
+    (reads_runtime_accounts
+       (View_fetches.fetches_for_current_view ~force:true (on_workspace Nav.Pulse)));
+  Alcotest.(check bool)
+    "a forced Pulse plan asks a worker for no accounts" false
+    (reads_runtime_accounts
+       (View_fetches.fetches_for_current_view ~force:true
+          (on_workspace ~auth_session:Rbac.worker_session Nav.Pulse)))
 
 (* The TUI opens on Pulse, so the Pulse plan used to be the start-up read that
    filled runtime/resolved for other views. Keepers draws the runtime options
@@ -598,6 +638,9 @@ let () =
           Alcotest.test_case
             "provider notices refresh balances and standing" `Quick
             test_provider_notices_read_runtime_resolved;
+          Alcotest.test_case
+            "usage notices re-read the accounts for admins only" `Quick
+            test_usage_notices_read_accounts_for_admins_only;
           Alcotest.test_case "Pulse refreshes runtime/resolved"
             `Quick test_the_pulse_plan_reads_runtime_resolved;
           Alcotest.test_case "Keepers reads runtime/resolved when it has none"

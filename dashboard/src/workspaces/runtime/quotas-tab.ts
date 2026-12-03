@@ -5,9 +5,11 @@
  *   Callable API & Local / Default-Collapsed Unusable) with filter, sort,
  *   search, 24h call & spend stats (/api/v1/runtime/metrics), window burn /
  *   cutoff elapsed analysis, and inspect drawer detail view.
- * - UPlotChart Provider Usage History & 429 Cooldown Band:
- *   GET /api/v1/dashboard/provider-usage-history?days=<timeWindowProviderDays> (strictly 1|7|14)
- *   explicitly handling HTTP 200 { state: "unavailable", reason } per #36.
+ * - Operator accounts (GET /api/v1/runtime/accounts) and their usage history
+ *   (GET /api/v1/dashboard/provider-usage-history?days=<timeWindowProviderDays>,
+ *   strictly 1|7|14, HTTP 200 { state: "unavailable", reason } per #36) are
+ *   Admin reads (operator-accounts-read.ts). Any other session sees one line
+ *   in their place.
  * - Mode-aware Provider Credential & OAuth CRUD (/api/v1/setup/inventory vs /api/v1/auth/provider-accounts),
  *   API key upsert (/api/v1/setup/credential or /api/v1/setup/accounts/key), CLI OAuth login receipt flow
  *   (/api/v1/setup/accounts/login), verify & remove, plus 1-click Re-auth & Open Config Key remediation.
@@ -71,6 +73,16 @@ import {
 import { RuntimeLivenessPanel } from './runtime-liveness-panel'
 import { loadSetupInventory, SETUP_INVENTORY_KEY } from './setup-inventory-read'
 import {
+  canReadOperatorAccounts,
+  loadProviderUsageHistory,
+  loadRuntimeAccounts,
+  OPERATOR_ACCOUNTS_ADMIN_ONLY,
+  readProviderUsageHistory,
+  readRuntimeAccounts,
+  refusedAsNotAdmin,
+  RUNTIME_ACCOUNTS_TOPICS,
+} from './operator-accounts-read'
+import {
   apiUnreportedBadgeLabel,
   apiUnreportedDescription,
   compareQuotaScopes,
@@ -99,11 +111,9 @@ import {
   formatUnixTime,
   formatUsd,
   isWindowResetElapsed,
-  loadProviderUsageHistory,
   loadRuntimeResolved,
   resolveRuntimeMediaCapabilities,
-  restingProviderIds,
-  scopeQuotaRestSummary,
+  quotaRestSummary,
   windowKindLabel,
   type MultiAccountIntegration,
   type MultiAccountIntegrationsResponse,
@@ -111,6 +121,7 @@ import {
   type MultiAccountProviderAccountsResponse,
   type ProviderUsageHistoryPoint,
   type ProviderUsageHistoryResponse,
+  type RuntimeAccountsPayload,
   type RuntimeQuotaRest,
   type RuntimeResolvedPayload,
   type SetupAccountEmail,
@@ -321,6 +332,49 @@ function loadProviderAccounts(reason: 'mount' | 'sse' | 'manual') {
   )
 }
 
+type AccountRowsView =
+  | { readonly kind: 'admin_only' }
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'failed'; readonly message: string }
+  | { readonly kind: 'unread'; readonly text: string }
+  | { readonly kind: 'ready' }
+
+/** The account rows join the accounts read to the runtime document by runtime
+ *  id, so they show once both are read. */
+function accountRowsView(
+  accounts: Observed<RuntimeAccountsPayload>,
+  resolved: Observed<RuntimeResolvedPayload>,
+  adminOnly: boolean,
+): AccountRowsView {
+  if (adminOnly) return { kind: 'admin_only' }
+  if (accounts.kind === 'failed') return { kind: 'failed', message: `운영자 계정 조회 오류: ${accounts.error.message}` }
+  if (resolved.kind === 'failed') return { kind: 'failed', message: `런타임 할당량 조회 오류: ${resolved.error.message}` }
+  if (accounts.kind === 'loading' || resolved.kind === 'loading') return { kind: 'loading' }
+  if (accounts.kind !== 'value') return { kind: 'unread', text: formatObserved(accounts) }
+  if (resolved.kind !== 'value') return { kind: 'unread', text: formatObserved(resolved) }
+  return { kind: 'ready' }
+}
+
+function accountKpiText(view: AccountRowsView, ready: () => string | number): string | number {
+  switch (view.kind) {
+    case 'ready':
+      return ready()
+    case 'admin_only':
+      return '관리자 전용'
+    case 'loading':
+      return '불러오는 중…'
+    case 'failed':
+      return '오류'
+    case 'unread':
+      return view.text
+  }
+}
+
+function accountKpiTone(view: AccountRowsView, readyTone: () => string): string {
+  if (view.kind === 'failed') return 'bad'
+  return view.kind === 'ready' ? readyTone() : ''
+}
+
 export function QuotasTab(props: WorkspaceViewProps) {
   const win = timeWindow.value
   const providerDays = timeWindowProviderDays(win)
@@ -332,8 +386,11 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const canManageProviders = canManagePersonal
 
   const resolvedObs = resourceCache.observe<RuntimeResolvedPayload>('runtime:resolved').value
-  const historyKey = `runtime:provider-usage-history:${providerDays}`
-  const historyObs = resourceCache.observe<ProviderUsageHistoryResponse>(historyKey).value
+  const accountsObs = readRuntimeAccounts()
+  // A 403 means the session lost Admin after it was read: the tab says who may
+  // read the accounts instead of reporting a broken read.
+  const accountsAdminOnly = !canReadOperatorAccounts(session) || refusedAsNotAdmin(accountsObs)
+  const historyObs = readProviderUsageHistory(providerDays)
   const runtimeMetricsObs = resourceCache.observe<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
   const personalAccountsObs = resourceCache.observe<MultiAccountProviderAccountsResponse>(PROVIDER_ACCOUNTS_KEY).value
   const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
@@ -406,11 +463,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
           reason,
         },
       ),
-      resourceCache.fetch<ProviderUsageHistoryResponse>(
-        historyKey,
-        (signal) => loadProviderUsageHistory(providerDays, signal),
-        { ttlMs: 30_000, topics: ['provider_usage'], reason },
-      ),
       loadProviderAccounts(reason),
       resourceCache.fetch<MultiAccountIntegrationsResponse>(
         'runtime:auth-integrations',
@@ -424,6 +476,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
     if (canAccessAdmin(curSession)) {
       jobs.push(
+        loadRuntimeAccounts(reason),
+        loadProviderUsageHistory(providerDays, reason),
         loadSetupInventory(reason),
         resourceCache.fetch<RuntimeMetrics24hSnapshot>(
           'runtime:metrics:24h',
@@ -473,6 +527,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       'provider_accounts',
       'setup_inventory',
       'dataset_invalidation',
+      ...RUNTIME_ACCOUNTS_TOPICS,
     ])
     let timer: ReturnType<typeof setTimeout> | null = null
     const scheduleRefresh = () => {
@@ -527,11 +582,6 @@ export function QuotasTab(props: WorkspaceViewProps) {
     }, delayMs)
     return () => window.clearTimeout(timer)
   }, [restEnds, clockLooks, providerDays, session.kind, epoch, adminLocked])
-  const restingProviders = useMemo(
-    () => restingProviderIds(resolvedData?.runtimes ?? [], nowUnix),
-    [resolvedData, nowUnix],
-  )
-
   const accountEmails = useMemo(
     () => new Map<string, SetupAccountEmail>(
       hostInventoryObs.kind === 'value' && Array.isArray(hostInventoryObs.data.account_emails)
@@ -548,10 +598,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
   const calls24h = summarizeRuntimeCalls(metrics24hData)
 
+  const accountsData = accountsObs.kind === 'value' ? accountsObs.data : null
   const enrichedScopes = useMemo(
     () => enrichQuotaScopes({
-      scopes: resolvedData?.provider_usage_windows ?? [],
-      restingProviders,
+      scopes: accountsData?.provider_usage_windows ?? [],
       accountEmails,
       runtimes: resolvedData?.runtimes ?? [],
       lanes: resolvedData?.lanes ?? [],
@@ -559,7 +609,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       history: historyData,
       nowUnix,
     }),
-    [resolvedData, restingProviders, accountEmails, historyData, nowUnix],
+    [accountsData, resolvedData, accountEmails, historyData, nowUnix],
   )
 
   const filterCounts = useMemo(() => countQuotaFilters(enrichedScopes), [enrichedScopes])
@@ -606,11 +656,15 @@ export function QuotasTab(props: WorkspaceViewProps) {
     [personalAccountsObs],
   )
 
+  const historyAdminOnly = !canReadOperatorAccounts(session) || refusedAsNotAdmin(historyObs)
   const historyState = useMemo(():
+    | { kind: 'admin_only' }
     | { kind: 'loading' }
     | { kind: 'failed'; message: string }
     | { kind: 'unavailable'; reason: string }
     | { kind: 'ready'; data: uPlot.AlignedData; pointsCount: number; unreadable: number; undecodable: number; days: number } => {
+    // The account section above already says who may read: the history adds no line.
+    if (historyAdminOnly) return { kind: 'admin_only' }
     if (historyObs.kind === 'loading') return { kind: 'loading' }
     if (historyObs.kind === 'failed') return { kind: 'failed', message: historyObs.error.message }
     if (historyObs.kind !== 'value') return { kind: 'unavailable', reason: '히스토리 데이터 없음' }
@@ -626,7 +680,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       undecodable: raw.undecodable_points,
       days: raw.days,
     }
-  }, [historyObs])
+  }, [historyObs, historyAdminOnly])
 
   const personIntegrations: readonly MultiAccountIntegration[] = useMemo(
     () => (personIntegObs.kind === 'value' && Array.isArray(personIntegObs.data.integrations)
@@ -664,7 +718,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
         names.set(integ.id, integ.display_name)
       }
     }
-    for (const scope of resolvedData?.provider_usage_windows ?? []) {
+    for (const scope of accountsData?.provider_usage_windows ?? []) {
       for (const p of scope.providers) {
         if (p.id && p.display_name) {
           names.set(p.id, p.display_name)
@@ -672,7 +726,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
       }
     }
     return names
-  }, [resolvedData, integrations, personIntegrations, multiAccounts])
+  }, [accountsData, integrations, personIntegrations, multiAccounts])
 
   const basePausedGrouped = useMemo(
     () => groupRestingRuntimes(resolvedData?.runtimes ?? [], {
@@ -1158,11 +1212,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
     props.onInspect({
       title: `할당량 상세 · ${item.displayName}`,
-      subtitle: `${scope.scope} · ${badge.label}`,
+      subtitle: `${item.credentialSourceLabel} · ${badge.label}`,
       kind: 'quota_scope_detail',
       data: {
         scope: scope.scope,
-        scope_id: scope.scope_id ?? null,
+        scope_id: scope.scope_id,
+        credential_source: scope.credential_source,
         usability: item.usability,
         classification,
         creditHighlights: item.creditHighlights,
@@ -1176,7 +1231,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
             <div style=${{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'var(--sp-2)', flexWrap: 'wrap' }}>
               <div>
                 <div style=${{ fontWeight: 600, fontSize: 'var(--fs-14)', color: 'var(--fg-1)' }}>${item.displayName}</div>
-                <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${scope.scope}</div>
+                <div class="mono" data-testid="quota-detail-credential-source" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${item.credentialSourceLabel}</div>
               </div>
               <span
                 class="mono tnum"
@@ -1364,8 +1419,12 @@ export function QuotasTab(props: WorkspaceViewProps) {
           </section>
 
           <section class="wka-card" style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-2)' }}>
-            <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>연결된 레인 · Keeper</h4>
+            <h4 style=${{ margin: 0, fontSize: 'var(--fs-13)', color: 'var(--fg-1)' }}>이 계정을 쓰는 런타임 · 레인 · Keeper</h4>
             <div style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-2)', display: 'flex', flexDirection: 'column', gap: 'var(--sp-1)' }}>
+              <div>
+                <span style=${{ color: 'var(--fg-3)' }}>런타임 (${impact.runtimeIds.length}): </span>
+                <span class="mono">${impact.runtimeIds.length > 0 ? impact.runtimeIds.join(', ') : '없음'}</span>
+              </div>
               <div>
                 <span style=${{ color: 'var(--fg-3)' }}>레인 (${impact.laneIds.length}): </span>
                 <span class="mono">${impact.laneIds.length > 0 ? impact.laneIds.join(', ') : '없음'}</span>
@@ -1397,7 +1456,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
     // this card is another fact, and the two side by side read as one. A rest
     // that is over on this page's clock is one the panel calls released until
     // the next read drops it, so the card does not call it paused.
-    const restSummary = scopeQuotaRestSummary(scope, item.scopeRuntimes, nowUnix)
+    const restSummary = quotaRestSummary(item.scopeRuntimes, nowUnix)
     const restMeta = restSummary !== null ? quotaRestCauseMeta(restSummary.rest.cause) : null
     const partialRestSuffix =
       restSummary !== null && restSummary.totalCount > 1 && restSummary.restingCount < restSummary.totalCount
@@ -1435,7 +1494,9 @@ export function QuotasTab(props: WorkspaceViewProps) {
               ${scopeVision && html`<span class="mono rt-cap-chip" data-testid=${`scope-${pid}-cap-vision`}>Vision</span>`}
               ${scopeImageGen && html`<span class="mono rt-cap-chip rt-cap-chip--gen" data-testid=${`scope-${pid}-cap-image-gen`}>Image Gen</span>`}
             </div>
-            <div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${scope.scope}</div>
+            ${scope.providers.length > 0 && html`
+              <div class="mono" data-testid="quota-card-credential-source" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)' }}>${item.credentialSourceLabel}</div>
+            `}
             ${accounts.map((line) => html`<div class="mono" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>${line}</div>`)}
             ${restMeta !== null && html`
               <div data-testid="quota-card-rest" style=${{ fontSize: 'var(--fs-11)', color: causeBadgeStyle(restMeta.tone).color }}>
@@ -1613,7 +1674,8 @@ export function QuotasTab(props: WorkspaceViewProps) {
     `
   }
 
-  const totalScopes = (resolvedData?.provider_usage_windows ?? []).length
+  const totalScopes = accountsData?.provider_usage_windows.length ?? 0
+  const rowsView = accountRowsView(accountsObs, resolvedObs, accountsAdminOnly)
   const pausedSummary = pausedGrouped.summary
   const pausedGroups = pausedGrouped.groups
   const presentCauses = KNOWN_CAUSE_FILTERS.filter((c) => (pausedSummary.causeCounts[c] ?? 0) > 0)
@@ -1752,12 +1814,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
           }}
         >
           <div class="ov-kpi-k">사용 가능 Runtime</div>
-          <div class=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : resolvedObs.kind === 'value' ? (filterCounts.usable > 0 ? 'ok' : 'warn') : ''}`}>
-            ${resolvedObs.kind === 'value'
-              ? `${filterCounts.usable} / ${totalScopes}`
-              : formatObserved(resolvedObs)}
+          <div class=${`ov-kpi-v ${accountKpiTone(rowsView, () => (filterCounts.usable > 0 ? 'ok' : 'warn'))}`}>
+            ${accountKpiText(rowsView, () => `${filterCounts.usable} / ${totalScopes}`)}
           </div>
-          ${resolvedObs.kind === 'value' && totalScopes > 0 && html`
+          ${rowsView.kind === 'ready' && totalScopes > 0 && html`
             <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', marginTop: 'var(--sp-0)' }}>
               크레딧 ${filterCounts.credits} · 구독 ${filterCounts.healthy_sub} · API·로컬 ${filterCounts.api_ready}
             </div>
@@ -1775,12 +1835,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
           }}
         >
           <div class="ov-kpi-k">크레딧 · 잔액 보유</div>
-          <div class=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : resolvedObs.kind === 'value' && filterCounts.credits > 0 ? 'ok' : ''}`}>
-            ${resolvedObs.kind === 'value'
-              ? (creditTotals.length > 0 ? creditTotals[0] : filterCounts.credits)
-              : formatObserved(resolvedObs)}
+          <div class=${`ov-kpi-v ${accountKpiTone(rowsView, () => (filterCounts.credits > 0 ? 'ok' : ''))}`}>
+            ${accountKpiText(rowsView, () => creditTotals[0] ?? filterCounts.credits)}
           </div>
-          ${resolvedObs.kind === 'value' && html`
+          ${rowsView.kind === 'ready' && html`
             <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', marginTop: 'var(--sp-0)' }}>
               ${creditTotals.length > 1
                 ? `${filterCounts.credits}개 계정 · ${creditTotals.slice(1).join(' · ')}`
@@ -1800,12 +1858,10 @@ export function QuotasTab(props: WorkspaceViewProps) {
           }}
         >
           <div class="ov-kpi-k">사용 불가 (기본 숨김)</div>
-          <div class=${`ov-kpi-v ${resolvedObs.kind === 'failed' ? 'bad' : resolvedObs.kind === 'value' ? (filterCounts.unusable > 0 ? 'warn' : 'ok') : ''}`}>
-            ${resolvedObs.kind === 'value'
-              ? filterCounts.unusable
-              : formatObserved(resolvedObs)}
+          <div class=${`ov-kpi-v ${accountKpiTone(rowsView, () => (filterCounts.unusable > 0 ? 'warn' : 'ok'))}`}>
+            ${accountKpiText(rowsView, () => filterCounts.unusable)}
           </div>
-          ${resolvedObs.kind === 'value' && html`
+          ${rowsView.kind === 'ready' && html`
             <div class="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', marginTop: 'var(--sp-0)' }}>
               ${totalScopes === 0
                 ? '등록된 런타임 없음'
@@ -2072,18 +2128,26 @@ export function QuotasTab(props: WorkspaceViewProps) {
 
       <!-- Primary Above-the-Fold Section: Usable Runtimes, Usage & Balances -->
       <section style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }} aria-label="제공자별 할당량 현황">
-        ${resolvedObs.kind === 'loading' && html`
+        ${rowsView.kind === 'admin_only' && html`
+          <div class="wka-card dtable-absent" data-testid="quota-accounts-admin-only" role="status">
+            ${OPERATOR_ACCOUNTS_ADMIN_ONLY}
+          </div>
+        `}
+        ${rowsView.kind === 'loading' && html`
           <div class="wka-card dtable-absent">런타임 할당량 불러오는 중…</div>
         `}
-        ${resolvedObs.kind === 'failed' && html`
-          <div class="ap-error" role="alert">런타임 할당량 조회 오류: ${resolvedObs.error.message}</div>
+        ${rowsView.kind === 'failed' && html`
+          <div class="ap-error" role="alert">${rowsView.message}</div>
+        `}
+        ${rowsView.kind === 'unread' && html`
+          <div class="wka-card dtable-absent">${rowsView.text}</div>
         `}
 
-        ${resolvedObs.kind === 'value' && totalScopes === 0 && html`
+        ${rowsView.kind === 'ready' && totalScopes === 0 && html`
           <div class="wka-card dtable-absent">보고된 제공자 할당량 스코프가 없습니다.</div>
         `}
 
-        ${resolvedObs.kind === 'value' && totalScopes > 0 && html`
+        ${rowsView.kind === 'ready' && totalScopes > 0 && html`
           <div
             class="wka-card"
             data-testid="quota-scope-controls"
@@ -2186,7 +2250,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
               </div>
             `
           : html`
-              ${resolvedObs.kind === 'value' && totalScopes > 0 && filterCounts.usable === 0 && html`
+              ${rowsView.kind === 'ready' && totalScopes > 0 && filterCounts.usable === 0 && html`
                 <div class="wka-card dtable-absent" data-testid="quota-no-usable">
                   현재 바로 사용할 수 있는 런타임이 없습니다 (사용 불가 ${filterCounts.unusable}개 숨김 — 아래에서 펼쳐 확인하거나 자격을 등록하세요).
                 </div>

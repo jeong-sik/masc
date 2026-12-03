@@ -235,6 +235,19 @@ let credential_path = function
   | Provider_row _ | Credential_env _ -> None
 ;;
 
+type source =
+  | Source_provider_row of string
+  | Source_env of string
+  | Source_file of string
+  | Source_official_client_home of { client : string; home : string }
+
+let source = function
+  | Provider_row row -> Source_provider_row row
+  | Credential_env name -> Source_env name
+  | Credential_file path -> Source_file path
+  | Official_client_home (client, home) -> Source_official_client_home { client; home }
+;;
+
 let official_client_scope ~client ~env_name ~default_subdir account_home =
   let selected =
     match account_home with

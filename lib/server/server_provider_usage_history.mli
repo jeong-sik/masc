@@ -2,9 +2,15 @@
     identifier is an opaque digest of the quota scope; raw scope material is
     never written to this store or returned by its read API. *)
 
+val read_permission : Masc_domain.permission
+(** The permission both reads of the operator's account usage take: this
+    history and [/api/v1/runtime/accounts]. Admin only (RFC
+    operator-quota-under-accounts §4.2): the usage of the accounts the
+    operator fleet runs on is not shown to other members. *)
+
 val scope_id : Runtime_quota_window.scope -> string
 (** The opaque identity of a quota scope, as both this store and the
-    [provider_usage_windows] rows of [/api/v1/runtime/resolved] name it. One
+    [provider_usage_windows] rows of [/api/v1/runtime/accounts] name it. One
     digest from [Runtime_quota_window.scope_id], so history, current windows
     and Setup groups agree; readers compare it and never recompute it.
     A credential-location scope is not an authenticated provider account ID. *)

@@ -31,7 +31,7 @@ import {
   timeWindow,
   type TimeWindow,
 } from '../../core/time-window'
-import { currentSessionEpoch, sessionEpoch } from '../../core/auth'
+import { authSession, currentSessionEpoch, sessionEpoch } from '../../core/auth'
 import { useLateRead } from '../../core/late-read'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -43,6 +43,11 @@ import { PulseObservabilityPanel } from './pulse-observability-panel'
 import { loadPulseBundle, PULSE_OBSERVER_TOPICS, readPulseBundle } from './pulse-data'
 import { formatUsd } from '../runtime/types'
 import { buildPulseRuntimeUsage } from './pulse-runtime-usage'
+import {
+  canReadOperatorAccounts,
+  OPERATOR_ACCOUNTS_ADMIN_ONLY,
+  refusedAsNotAdmin,
+} from '../runtime/operator-accounts-read'
 import {
   buildAttentionQueue,
   buildCompanyFleetGroups,
@@ -229,6 +234,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
     board: useLateRead(bundle.board),
     goals: useLateRead(bundle.goals),
     runtimeResolved: useLateRead(bundle.runtimeResolved),
+    runtimeAccounts: useLateRead(bundle.runtimeAccounts),
   }
   const [observedAtSec, setObservedAtSec] = useState<number>(() => Math.floor(Date.now() / 1000))
   const [openSparklines, setOpenSparklines] = useState<ReadonlySet<string | null | undefined>>(() => new Set())
@@ -393,14 +399,75 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           ? '확인 중'
           : `${attentionItems.length}건`
 
+  // A 403 means the session lost Admin after it was read: the card says who
+  // may read the accounts instead of reporting a broken read.
+  const accountsAdminOnly =
+    !canReadOperatorAccounts(authSession.value) || refusedAsNotAdmin(bundle.runtimeAccounts)
   const runtimeUsage = useMemo(() => {
-    if (bundle.runtimeResolved.kind !== 'value') return null
+    if (bundle.runtimeAccounts.kind !== 'value' || bundle.runtimeResolved.kind !== 'value') return null
     return buildPulseRuntimeUsage({
+      accounts: bundle.runtimeAccounts.data,
       resolved: bundle.runtimeResolved.data,
       metrics24h: bundle.runtimeMetrics24h.kind === 'value' ? bundle.runtimeMetrics24h.data : null,
       nowSec,
     })
-  }, [bundle.runtimeResolved, bundle.runtimeMetrics24h, nowSec])
+  }, [bundle.runtimeAccounts, bundle.runtimeResolved, bundle.runtimeMetrics24h, nowSec])
+
+  const renderRuntimeUsageBody = () => {
+    if (accountsAdminOnly) {
+      return html`<div class="pulse-empty" data-testid="pulse-runtime-usage-admin-only">${OPERATOR_ACCOUNTS_ADMIN_ONLY}</div>`
+    }
+    if (bundle.runtimeResolved.kind === 'loading' || bundle.runtimeAccounts.kind === 'loading') {
+      return html`<div class="pulse-empty">사용 가능한 런타임 현황 불러오는 중…</div>`
+    }
+    if (bundle.runtimeResolved.kind === 'failed') {
+      return html`<div class="ap-error" role="alert">런타임 현황 조회 실패: ${bundle.runtimeResolved.error.message}</div>`
+    }
+    if (bundle.runtimeAccounts.kind === 'failed') {
+      return html`<div class="ap-error" role="alert">운영자 계정 조회 실패: ${bundle.runtimeAccounts.error.message}</div>`
+    }
+    if (runtimeUsage === null) {
+      const unread = bundle.runtimeAccounts.kind === 'value' ? bundle.runtimeResolved : bundle.runtimeAccounts
+      return html`<div class="pulse-empty">${formatObserved(unread)}</div>`
+    }
+    if (runtimeUsage.items.length === 0) {
+      return html`
+        <div class="pulse-empty">
+          ${runtimeUsage.hiddenUnusableCount > 0
+            ? `현재 바로 사용할 수 있는 런타임이 없습니다 (사용 불가 ${runtimeUsage.hiddenUnusableCount}개 숨김 — Runtime Quotas에서 확인).`
+            : '등록된 런타임 사용량 스코프가 없습니다.'}
+        </div>
+      `
+    }
+    return html`
+      <div class="pulse-rt-grid">
+        ${runtimeUsage.items.map((rt) => html`
+          <button
+            key=${rt.key}
+            type="button"
+            class="pulse-rt-tile"
+            data-testid=${`pulse-rt-tile-${rt.providerId}`}
+            title=${`${rt.name} · ${rt.primaryBadge} · ${rt.detailText}`}
+            onClick=${() => props.onNavigate('/runtime/quotas')}
+          >
+            <div class="pulse-rt-head">
+              <span class="pulse-rt-name">${rt.name}</span>
+              <span class="pulse-pill" data-tone=${rt.tone}>${rt.primaryBadge}</span>
+            </div>
+            ${rt.usagePct !== null && html`
+              <progress
+                class="pulse-rt-bar"
+                data-tone=${rt.barTone}
+                max="100"
+                value=${rt.usagePct}
+              />
+            `}
+            <span class="pulse-rt-meta">${rt.detailText}</span>
+          </button>
+        `)}
+      </div>
+    `
+  }
 
   const worldMemory = bundle.worldMemory.kind === 'value' ? bundle.worldMemory.data : null
 
@@ -452,6 +519,9 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
           <div class="pulse-card-title-group">
             <h2>Available Runtimes · Usage & Balance</h2>
             <${PulseReadWarning} observation=${bundle.runtimeResolved} late=${late.runtimeResolved} />
+            ${!accountsAdminOnly && html`
+              <${PulseReadWarning} observation=${bundle.runtimeAccounts} late=${late.runtimeAccounts} />
+            `}
           </div>
           <div class="pulse-header-meta">
             ${runtimeUsage !== null && html`
@@ -480,48 +550,7 @@ export function PulseWorkspace(props: WorkspaceViewProps) {
             </button>
           </div>
         </div>
-        ${bundle.runtimeResolved.kind === 'loading'
-          ? html`<div class="pulse-empty">사용 가능한 런타임 현황 불러오는 중…</div>`
-          : bundle.runtimeResolved.kind === 'failed'
-            ? html`<div class="ap-error" role="alert">런타임 현황 조회 실패: ${bundle.runtimeResolved.error.message}</div>`
-            : runtimeUsage === null
-              ? html`<div class="pulse-empty">${formatObserved(bundle.runtimeResolved)}</div>`
-              : runtimeUsage.items.length === 0
-                ? html`
-                    <div class="pulse-empty">
-                      ${runtimeUsage.hiddenUnusableCount > 0
-                        ? `현재 바로 사용할 수 있는 런타임이 없습니다 (사용 불가 ${runtimeUsage.hiddenUnusableCount}개 숨김 — Runtime Quotas에서 확인).`
-                        : '등록된 런타임 사용량 스코프가 없습니다.'}
-                    </div>
-                  `
-                : html`
-                    <div class="pulse-rt-grid">
-                      ${runtimeUsage.items.map((rt) => html`
-                        <button
-                          key=${rt.key}
-                          type="button"
-                          class="pulse-rt-tile"
-                          data-testid=${`pulse-rt-tile-${rt.providerId}`}
-                          title=${`${rt.name} · ${rt.primaryBadge} · ${rt.detailText}`}
-                          onClick=${() => props.onNavigate('/runtime/quotas')}
-                        >
-                          <div class="pulse-rt-head">
-                            <span class="pulse-rt-name">${rt.name}</span>
-                            <span class="pulse-pill" data-tone=${rt.tone}>${rt.primaryBadge}</span>
-                          </div>
-                          ${rt.usagePct !== null && html`
-                            <progress
-                              class="pulse-rt-bar"
-                              data-tone=${rt.barTone}
-                              max="100"
-                              value=${rt.usagePct}
-                            />
-                          `}
-                          <span class="pulse-rt-meta">${rt.detailText}</span>
-                        </button>
-                      `)}
-                    </div>
-                  `}
+        ${renderRuntimeUsageBody()}
       </section>
 
       <div class="pulse-grid">

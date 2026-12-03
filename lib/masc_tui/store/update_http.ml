@@ -5728,14 +5728,14 @@ let apply_http_reply ~now (m : Model.t) reply =
               })
             ~source:(Health.Source_keeper keeper) ~ko:"도구 실행 결과 조회"
             ~en:"Tool result fetch" err)
-  | Msg.Reply_provider_usage (Ok uw) ->
+  | Msg.Reply_runtime_accounts (Ok uw) ->
       ( {
           m with
           runtime =
             Runtime_store.apply_usage_windows ~observed_at:now uw m.runtime;
         }
       , [] )
-  | Msg.Reply_provider_usage (Error err) ->
+  | Msg.Reply_runtime_accounts (Error err) ->
       read_err_reply
         ~fail:
           (fun { settle_failed_read } ->

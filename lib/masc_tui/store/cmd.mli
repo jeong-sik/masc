@@ -121,6 +121,8 @@ type get_request =
   | Get_models_metrics of { window_minutes : int; bucket_minutes : int }
   | Get_runtime_metrics
   | Get_runtime_resolved
+  | Get_runtime_accounts
+      (** The operator's accounts and their usage windows. Admin only. *)
   | Get_runtime_config_raw
   | Get_setup_inventory
   | Get_setup_login_status of { login_id : string }

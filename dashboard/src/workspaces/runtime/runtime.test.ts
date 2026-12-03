@@ -45,7 +45,6 @@ import {
   localUtcOffsetMin,
   maxUtilizationPct,
   openViewSseStream,
-  partitionQuotaScopes,
   type ProviderUsageScope,
   type RuntimeResolution,
 } from './types'
@@ -56,6 +55,30 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
+}
+
+type AccountFields = Pick<ProviderUsageScope, 'scope_id' | 'credential_source' | 'runtime_ids' | 'credential_state'>
+
+/** One row of GET /api/v1/runtime/accounts: what a test leaves out reads as a
+ *  configured runtime.toml provider row that no runtime uses. */
+function account(row: Omit<ProviderUsageScope, keyof AccountFields> & Partial<AccountFields>): ProviderUsageScope {
+  const providerId = row.providers[0]?.id ?? row.scope
+  return {
+    scope_id: `scope-${providerId}`,
+    credential_source: { kind: 'provider_row', provider: providerId },
+    runtime_ids: [],
+    credential_state: 'configured',
+    ...row,
+  }
+}
+
+function accountsBody(rows: readonly ProviderUsageScope[]) {
+  return {
+    generated_at_iso: '2026-12-03T00:00:00Z',
+    source: 'runtime.toml',
+    provider_usage_windows_since: 1_700_000_000,
+    provider_usage_windows: rows,
+  }
 }
 
 describe('Models metrics cache-pair decoding', () => {
@@ -329,7 +352,7 @@ describe('workspaces/runtime', () => {
 
   it('partitions 3-tier Quotas with $0 Sub / $0 Exhausted / ? Unreported honesty and handles HTTP 200 unavailable + {1,7,14} clamp', async () => {
     const scopes: ProviderUsageScope[] = [
-      {
+      account({
         scope: 'openai:credit',
         providers: [{ id: 'openai', display_name: 'OpenAI API' }],
         state: 'reported',
@@ -342,8 +365,8 @@ describe('workspaces/runtime', () => {
           source: 'api',
           role: 'gates_model_calls',
         }],
-      },
-      {
+      }),
+      account({
         scope: 'claude:pro',
         providers: [{ id: 'anthropic', display_name: 'Claude Max' }],
         state: 'reported',
@@ -356,13 +379,13 @@ describe('workspaces/runtime', () => {
           source: 'cli',
           role: 'gates_model_calls',
         }],
-      },
-      {
+      }),
+      account({
         scope: 'local:ollama',
         providers: [{ id: 'ollama', display_name: 'Ollama Local' }],
         state: 'not_reported_since_start',
         windows: [],
-      },
+      }),
     ]
 
     expect(classifyQuotaScope(scopes[0]!).badge).toBe('$0 Exhausted')
@@ -370,7 +393,7 @@ describe('workspaces/runtime', () => {
     expect(classifyQuotaScope(scopes[2]!).badge).toBe('? Unreported')
 
     // A spent 100% subscription window whose resets_at has already passed is no longer $0 Exhausted
-    const alreadyResetScope: ProviderUsageScope = {
+    const alreadyResetScope: ProviderUsageScope = account({
       scope: 'claude:reset',
       providers: [{ id: 'anthropic', display_name: 'Claude Reset' }],
       state: 'reported',
@@ -383,14 +406,14 @@ describe('workspaces/runtime', () => {
         source: 'cli',
         role: 'gates_model_calls',
       }],
-    }
+    })
     expect(classifyQuotaScope(alreadyResetScope, 1_700_000_500).badge).toBe('$0 Sub')
     expect(classifyQuotaScope(alreadyResetScope, 1_699_999_500).badge).toBe('$0 Exhausted')
     expect(maxUtilizationPct(alreadyResetScope, 1_700_000_500)).toBeNull()
 
     // A spent reading taken at or after its own reset still refuses: $0 Exhausted,
     // and its utilization still counts for the max bar (server gating_reading).
-    const seenSpentAfterReset: ProviderUsageScope = {
+    const seenSpentAfterReset: ProviderUsageScope = account({
       scope: 'claude:spent-after-reset',
       providers: [{ id: 'anthropic', display_name: 'Claude Spent After Reset' }],
       state: 'reported',
@@ -403,14 +426,9 @@ describe('workspaces/runtime', () => {
         source: 'cli',
         role: 'gates_model_calls',
       }],
-    }
+    })
     expect(classifyQuotaScope(seenSpentAfterReset, 1_700_000_500).badge).toBe('$0 Exhausted')
     expect(maxUtilizationPct(seenSpentAfterReset, 1_700_000_500)).toBe(100)
-
-    const part = partitionQuotaScopes(scopes)
-    expect(part.tier1ExhaustedOrCredits).toHaveLength(1)
-    expect(part.tier2ActiveSubscriptions).toHaveLength(1)
-    expect(part.tier3Unreported).toHaveLength(1)
 
     // Switch timeWindow to '30d' -> MUST clamp provider-usage-history days to 14 (NEVER 30!)
     setTimeWindow('30d')
@@ -427,9 +445,9 @@ describe('workspaces/runtime', () => {
           runtimes: [],
           lanes: [],
           assignments: [],
-          provider_usage_windows: scopes,
         })
       }
+      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody(scopes))
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({
           state: 'unavailable',
@@ -487,9 +505,12 @@ describe('workspaces/runtime', () => {
   it('QuotasTab supports intuitive labels, filter/sort/search, 24h call stats, cutoff elapsed display, and detail inspect drawer', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
     const scopes: ProviderUsageScope[] = [
-      {
+      account({
         scope: 'provider:claude_sub',
         scope_id: 'scope-claude',
+        credential_source: { kind: 'official_client_home', client: 'claude_code', home: '/home/op/.claude-sub' },
+        runtime_ids: ['claude_sub.sonnet'],
+        credential_state: 'client_managed',
         providers: [{ id: 'claude_sub', display_name: 'Claude Sub' }],
         state: 'reported',
         windows: [{
@@ -501,10 +522,12 @@ describe('workspaces/runtime', () => {
           source: 'claude_code.rate_limit_event',
           role: 'gates_model_calls',
         }],
-      },
-      {
+      }),
+      account({
         scope: 'provider:codex_b',
         scope_id: 'scope-codex',
+        credential_source: { kind: 'env', name: 'CODEX_B_API_KEY' },
+        runtime_ids: ['codex_b.gpt'],
         providers: [{ id: 'codex_b', display_name: 'Codex Account B' }],
         state: 'reported',
         windows: [{
@@ -516,14 +539,14 @@ describe('workspaces/runtime', () => {
           source: 'codex.account_rate_limits_read',
           role: 'gates_model_calls',
         }],
-      },
-      {
+      }),
+      account({
         scope: 'provider:vibe_acp',
         scope_id: 'scope-vibe',
         providers: [{ id: 'vibe_acp', display_name: 'Mistral Vibe' }],
         state: 'not_reported_since_start',
         windows: [],
-      },
+      }),
     ]
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -561,9 +584,9 @@ describe('workspaces/runtime', () => {
           ],
           lanes: [{ id: 'pool-a', declared: true, runtime_ids: ['claude_sub.sonnet', 'codex_b.gpt'] }],
           assignments: [{ keeper: 'wkbl-data', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'pool-a' } }],
-          provider_usage_windows: scopes,
         })
       }
+      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody(scopes))
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({
           days: 7,
@@ -693,6 +716,11 @@ describe('workspaces/runtime', () => {
     expect(drawerHost.textContent).toContain('claude_sub.sonnet')
     expect(drawerHost.textContent).toContain('wkbl-data')
     expect(drawerHost.textContent).toContain('pool-a')
+    // The drawer names where the credential lives, never the credential.
+    expect(drawerHost.querySelector('[data-testid="quota-detail-credential-source"]')?.textContent)
+      .toContain('claude_code 로그인 /home/op/.claude-sub')
+    const codexCard = container.querySelector('[data-testid="quota-scope-card-codex_b"]')
+    expect(codexCard?.querySelector('[data-testid="quota-card-credential-source"]')?.textContent).toBe('환경 변수 CODEX_B_API_KEY')
   })
 
   it.each([
@@ -1570,7 +1598,7 @@ describe('workspaces/runtime', () => {
         })
       }
       if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [], provider_usage_windows: [] })
+        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'no history yet' })
@@ -1682,7 +1710,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', setup_support: 'full' }] })
       }
       if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [], provider_usage_windows: [] })
+        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'no history' })
@@ -2033,7 +2061,6 @@ describe('workspaces/runtime', () => {
           runtimes,
           lanes: [],
           assignments: [],
-          provider_usage_windows: [],
         })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -2177,7 +2204,6 @@ describe('workspaces/runtime', () => {
             runtimes: rateLimitedOnly,
             lanes: [],
             assignments: [],
-            provider_usage_windows: [],
           })
         }
         if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -2227,7 +2253,6 @@ describe('workspaces/runtime', () => {
             runtimes: mixedRuntimes,
             lanes: [],
             assignments: [],
-            provider_usage_windows: [],
           })
         }
         if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -2450,16 +2475,10 @@ describe('workspaces/runtime', () => {
           }],
           lanes: [],
           assignments: [],
-          provider_usage_windows: [{
-            scope: 'claude:pro',
-            providers: [{ id: 'anthropic', display_name: 'Claude Max' }],
-            state: 'reported',
-            windows: [],
-          }],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ state: 'unavailable', reason: 'disabled' })
+      if (url.startsWith('/api/v1/runtime/accounts') || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
+        return jsonResponse({ error: 'admin only' }, 403)
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -2469,6 +2488,7 @@ describe('workspaces/runtime', () => {
     await flushUi(30)
     expect(container.querySelector('[data-testid="efficiency-exact-pass-kpi"]')?.textContent).toContain('관리자 전용')
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs'))).toBe(false)
+    expect(container.textContent).toContain('운영자 계정 한도는 admin 만 봅니다')
 
     // 2. Lanes tab skips exact-lane-runs & runtime/config/raw, and shows admin-locked states (also tolerating empty {} probe payload)
     render(null, container)
@@ -2498,6 +2518,11 @@ describe('workspaces/runtime', () => {
       b.textContent?.includes('Open Config Key') || b.textContent?.includes('설정 열기'),
     )
     expect(settingsBtns).toHaveLength(0)
+    // The operator accounts and their history are Admin reads: no tab sent either request.
+    expect(seenUrls.some((u) => u.startsWith('/api/v1/runtime/accounts'))).toBe(false)
+    expect(seenUrls.some((u) => u.startsWith('/api/v1/dashboard/provider-usage-history'))).toBe(false)
+    expect(container.querySelector('[data-testid="quota-accounts-admin-only"]')?.textContent)
+      .toBe('운영자 계정 한도는 admin 만 봅니다')
 
     // 4. Addons tab: Worker reads lane-addons & browser-lane (tolerating omitted wire arrays {})
     //    while Player sees addons-mode-notice with 0 fetches
@@ -2558,7 +2583,6 @@ describe('workspaces/runtime', () => {
           runtimes: [],
           lanes: [],
           assignments: [],
-          provider_usage_windows: [],
         })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -2654,7 +2678,6 @@ describe('workspaces/runtime', () => {
           runtimes: [],
           lanes: [],
           assignments: [],
-          provider_usage_windows: [],
         })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -2808,7 +2831,6 @@ describe('workspaces/runtime', () => {
           runtimes: [],
           lanes: [],
           assignments: [],
-          provider_usage_windows: [],
         })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -2844,9 +2866,9 @@ describe('workspaces/runtime', () => {
           runtimes: [],
           lanes: [],
           assignments: [],
-          provider_usage_windows: [],
         })
       }
+      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody([]))
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'disabled' })
       }
@@ -2897,7 +2919,6 @@ describe('workspaces/runtime', () => {
           runtimes: [],
           lanes: [],
           assignments: [],
-          provider_usage_windows: [],
         })
       }
       if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
@@ -3135,7 +3156,7 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/auth/integrations')) return jsonResponse({ integrations: [] })
       if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-1', content: '' })
       if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [], provider_usage_windows: [] })
+        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'disabled' })
       return jsonResponse({})
@@ -3255,7 +3276,7 @@ describe('workspaces/runtime', () => {
   it('says on the usage card of a resting account that it is paused and why, and on no other card', async () => {
     const nowSec = Math.floor(Date.now() / 1000)
     // A runtime names its provider in words; `provider_id` is what a scope lists.
-    const runtimeRow = (id: string, providerId: string, quotaRest: unknown, quotaScope?: string) => ({
+    const runtimeRow = (id: string, providerId: string, quotaRest: unknown) => ({
       id,
       provider: `Provider of ${id}`,
       provider_id: providerId,
@@ -3266,7 +3287,6 @@ describe('workspaces/runtime', () => {
       is_local: false,
       is_default: false,
       quota_rest: quotaRest,
-      quota_scope: quotaScope,
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -3276,37 +3296,41 @@ describe('workspaces/runtime', () => {
           default_route: 'default',
           default_runtime: null,
           runtimes: [
-            runtimeRow('quota.one', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }, 'account:1'),
+            runtimeRow('quota.one', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }),
             // A second runtime of the same provider carries the same rest.
-            runtimeRow('quota.two', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }, 'account:1'),
+            runtimeRow('quota.two', 'quota_plan', { cause: 'provider_quota_refused', reset_stated: true, until: nowSec + 600 }),
             runtimeRow('payment.one', 'payment_plan', { cause: 'payment_refused', reset_stated: false, until: nowSec + 3600 }),
             runtimeRow('spent.one', 'spent_plan', null),
             // The same provider has a separate account whose rest already ended.
-            runtimeRow('over.one', 'quota_plan', { cause: 'usage_read', reset_stated: true, until: nowSec - 5 }, 'account:4'),
+            runtimeRow('over.one', 'quota_plan', { cause: 'usage_read', reset_stated: true, until: nowSec - 5 }),
           ],
           lanes: [],
           assignments: [],
-          provider_usage_windows: [
-            { scope: 'account:1', providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }], state: 'not_reported_since_start', windows: [] },
-            { scope: 'account:2', providers: [{ id: 'payment_plan', display_name: 'Payment Plan' }], state: 'not_reported_since_start', windows: [] },
-            { scope: 'account:4', providers: [{ id: 'quota_plan', display_name: 'Over Plan' }], state: 'not_reported_since_start', windows: [] },
-            // In Tier 1 by its usage, not by a rest.
-            {
-              scope: 'account:3',
-              providers: [{ id: 'spent_plan', display_name: 'Spent Plan' }],
-              state: 'reported',
-              windows: [{
-                limit_id: '7d',
-                window: { kind: 'seven_day' },
-                utilization: { unit: 'fraction', value: 1 },
-                resets_at: nowSec + 86_400,
-                observed_at: nowSec,
-                source: 'cli',
-                role: 'gates_model_calls',
-              }],
-            },
-          ],
         })
+      }
+      if (url.startsWith('/api/v1/runtime/accounts')) {
+        // Each account lists the runtimes that use it: two accounts of one provider stay apart.
+        return jsonResponse(accountsBody([
+          account({ scope: 'account:1', scope_id: 'scope-quota', runtime_ids: ['quota.one', 'quota.two'], providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }], state: 'not_reported_since_start', windows: [] }),
+          account({ scope: 'account:2', runtime_ids: ['payment.one'], providers: [{ id: 'payment_plan', display_name: 'Payment Plan' }], state: 'not_reported_since_start', windows: [] }),
+          account({ scope: 'account:4', scope_id: 'scope-over', runtime_ids: ['over.one'], providers: [{ id: 'quota_plan', display_name: 'Over Plan' }], state: 'not_reported_since_start', windows: [] }),
+          // In Tier 1 by its usage, not by a rest.
+          account({
+            scope: 'account:3',
+            runtime_ids: ['spent.one'],
+            providers: [{ id: 'spent_plan', display_name: 'Spent Plan' }],
+            state: 'reported',
+            windows: [{
+              limit_id: '7d',
+              window: { kind: 'seven_day' },
+              utilization: { unit: 'fraction', value: 1 },
+              resets_at: nowSec + 86_400,
+              observed_at: nowSec,
+              source: 'cli',
+              role: 'gates_model_calls',
+            }],
+          }),
+        ]))
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'no history' })
@@ -3351,6 +3375,28 @@ describe('workspaces/runtime', () => {
     expect(panel).toContain('가장 빠른 해제 시각 지남')
     expect(panel).not.toContain('가장 빠른 해제 해제됨')
     expect(panel).toContain('해제됨')
+  })
+
+  it('shows the Admin-only line on Quotas, not a broken read, when the server refuses the accounts with 403', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/runtime/resolved')) {
+        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
+      }
+      if (url.startsWith('/api/v1/runtime/accounts') || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
+        return jsonResponse({ error: 'admin only' }, 403)
+      }
+      if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
+    await vi.waitFor(() => {
+      expect(container.querySelector('[data-testid="quota-accounts-admin-only"]')?.textContent)
+        .toBe('운영자 계정 한도는 admin 만 봅니다')
+    })
+    expect(container.textContent).not.toContain('운영자 계정 조회 오류')
+    expect(container.querySelector('[data-testid="provider-usage-unavailable"]')).toBeNull()
   })
 
   it('says a passed soonest release once, as a time that has passed', () => {
@@ -3417,7 +3463,6 @@ describe('workspaces/runtime', () => {
             }],
             lanes: [],
             assignments: [],
-            provider_usage_windows: [],
           })
         }
         if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -3546,7 +3591,7 @@ describe('workspaces/runtime', () => {
         })
       }
       if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [], provider_usage_windows: [] })
+        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], assignments: [] })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'no history yet' })

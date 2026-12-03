@@ -180,6 +180,17 @@ val credential_path : scope -> string option
 (** The file or client home whose location owns this quota. Used to exclude
     personal storage from operator usage. Row and environment scopes have no path. *)
 
+(** Where a scope's credential lives, for the admin account read. It names a
+    reference (a row id, an environment variable, a file, a client home),
+    never the secret it holds. *)
+type source =
+  | Source_provider_row of string  (** the provider row id: inline or no credential *)
+  | Source_env of string  (** the environment variable name *)
+  | Source_file of string  (** the key file path *)
+  | Source_official_client_home of { client : string; home : string }
+
+val source : scope -> source
+
 val scope_of_key_file : string -> scope
 (** Quota charged to the key at this file location. *)
 

@@ -140,59 +140,6 @@ describe('runtime-resolved schema', () => {
     })).toThrow(RuntimeResolvedSchemaDriftError)
   })
 
-  it('decodes provider usage by account scope without turning no report into zero', () => {
-    const base = responseWith(validRuntime)
-    const provider_usage_windows = [
-      { scope: 'provider:claude_one', providers: [{ id: 'claude_one', display_name: 'Claude · one' }], state: 'reported', windows: [{
-        limit_id: null, window: { kind: 'five_hour' }, utilization: { unit: 'fraction', value: 0.67 },
-        resets_at: null, observed_at: 1_100, source: 'claude_code.rate_limit_event', role: 'gates_model_calls',
-      }] },
-      { scope: 'provider:codex_two', providers: [{ id: 'codex_two', display_name: 'Codex · two' }], state: 'not_reported_since_start', windows: [] },
-    ]
-    const parsed = parseRuntimeResolvedResponse({ ...base, provider_usage_windows_since: 1_000, provider_usage_windows })
-    expect(parsed.provider_usage_windows?.[0]?.windows[0]?.utilization).toEqual({ unit: 'fraction', value: 0.67 })
-    expect(parsed.provider_usage_windows?.[1]?.state).toBe('not_reported_since_start')
-    expect(() => parseRuntimeResolvedResponse({ ...base, provider_usage_windows: [{
-      ...provider_usage_windows[0], state: 'available',
-    }] })).toThrow(RuntimeResolvedSchemaDriftError)
-  })
-
-  it.each([20, null])('retains USD usage with its reported cap %s', (limit) => {
-    const utilization = { unit: 'usd', value: 5.125, limit }
-    const parsed = parseRuntimeResolvedResponse({ ...responseWith(validRuntime),
-      provider_usage_windows: [{ scope: 'account:usd', providers: [{ id: 'openrouter', display_name: 'OpenRouter' }],
-        state: 'reported', windows: [{ limit_id: null, window: { kind: 'provider_label', label: 'credit usage' },
-          utilization, resets_at: null, observed_at: 1_100, source: 'openrouter.key', role: 'gates_model_calls' }] }],
-    })
-    expect(parsed.provider_usage_windows?.[0]?.windows[0]?.utilization).toEqual(utilization)
-  })
-
-  it.each([
-    { unit: 'credit_balance', currency: 'USD', total: 100.5, remaining: 74.75 },
-    { unit: 'credit_balance', currency: 'CNY', total: null, remaining: 0 },
-    { unit: 'credit_unlimited' },
-    { unit: 'credit_overage', in_use: true },
-    { unit: 'credit_overage', in_use: false },
-    { unit: 'credit_retracted' },
-  ])('retains a reported Credit balance without inventing usage: %j', (utilization) => {
-    const parsed = parseRuntimeResolvedResponse({ ...responseWith(validRuntime),
-      provider_usage_windows: [{ scope: 'account:credit', providers: [{ id: 'provider', display_name: 'Provider' }],
-        state: 'reported', windows: [{ limit_id: null, window: { kind: 'provider_label', label: 'credit balance' },
-          utilization, resets_at: null, observed_at: 1_100, source: 'provider.credit', role: 'counts_other_use' }] }],
-    })
-    expect(parsed.provider_usage_windows?.[0]?.windows[0]?.utilization).toEqual(utilization)
-  })
-
-  it('rejects an unknown utilization unit instead of treating it as zero Credit', () => {
-    expect(() => parseRuntimeResolvedResponse({ ...responseWith(validRuntime),
-      provider_usage_windows: [{ scope: 'account:credit', providers: [], state: 'reported', windows: [{
-        limit_id: null, window: { kind: 'provider_label', label: 'credit balance' },
-        utilization: { unit: 'credits', total: null, remaining: 0 }, resets_at: null, observed_at: 1_100,
-        source: 'provider.credit', role: 'counts_other_use',
-      }] }],
-    })).toThrow(RuntimeResolvedSchemaDriftError)
-  })
-
   it('keeps the liveness facts the server reports beside quota_rest', () => {
     const liveness = {
       credential_refused_at: 1_794_400_000,
@@ -219,19 +166,11 @@ describe('runtime-resolved schema', () => {
       .toThrow(RuntimeResolvedSchemaDriftError)
   })
 
-  it('keeps the usage scope join key and credential_state', () => {
+  it('keeps a runtime credential_state and reads no account usage from the public runtime document', () => {
     const parsed = parseRuntimeResolvedResponse({ ...responseWith({ ...validRuntime, credential_state: 'configured' }),
-      provider_usage_windows: [{
-        scope: 'account:1',
-        scope_id: 'scope-abc',
-        credential_state: 'missing',
-        providers: [],
-        state: 'not_reported_since_start',
-        windows: [],
-      }],
+      provider_usage_windows: [{ scope: 'account:1', providers: [], state: 'not_reported_since_start', windows: [] }],
     })
     expect(parsed.runtimes[0]?.credential_state).toBe('configured')
-    expect(parsed.provider_usage_windows?.[0]?.scope_id).toBe('scope-abc')
-    expect(parsed.provider_usage_windows?.[0]?.credential_state).toBe('missing')
+    expect('provider_usage_windows' in parsed).toBe(false)
   })
 })

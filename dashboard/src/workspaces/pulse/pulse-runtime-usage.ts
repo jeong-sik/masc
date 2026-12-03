@@ -1,6 +1,8 @@
 /**
  * Pure projection of usable runtimes, usage, and balances for Fleet Pulse.
  * Reuses the Runtime Quotas classifier and usability rules as a single SSOT.
+ * The accounts come from the Admin read GET /api/v1/runtime/accounts, joined
+ * to the runtime document by runtime id.
  */
 
 import {
@@ -18,9 +20,9 @@ import {
   formatCreditBalance,
   formatResetCountdown,
   isWindowResetElapsed,
-  restingProviderIds,
   windowKindLabel,
   type ProviderUsageWindow,
+  type RuntimeAccountsPayload,
   type RuntimeResolvedPayload,
 } from '../runtime/types'
 
@@ -206,16 +208,15 @@ function toPulseItem(item: EnrichedQuotaScope, nowSec: number): PulseRuntimeUsag
 }
 
 export function buildPulseRuntimeUsage(params: {
+  readonly accounts: RuntimeAccountsPayload
   readonly resolved: RuntimeResolvedPayload
   readonly metrics24h: RuntimeMetrics24hSnapshot | null
   readonly nowSec: number
 }): PulseRuntimeUsageSummary {
-  const { resolved, metrics24h, nowSec } = params
-  const scopes = resolved.provider_usage_windows ?? []
-  const resting = restingProviderIds(resolved.runtimes, nowSec)
+  const { accounts, resolved, metrics24h, nowSec } = params
+  const scopes = accounts.provider_usage_windows
   const enriched = enrichQuotaScopes({
     scopes,
-    restingProviders: resting,
     accountEmails: new Map(),
     runtimes: resolved.runtimes,
     lanes: resolved.lanes,

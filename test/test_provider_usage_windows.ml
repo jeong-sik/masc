@@ -85,6 +85,12 @@ let resolved () =
     ~config:(Workspace.default_config (Filename.get_temp_dir_name ()))
 ;;
 
+(* The admin account read: the only document that carries usage windows. *)
+let accounts () =
+  Server_dashboard_runtime_resolved_json.build_accounts
+    ~generated_at_iso:"2026-09-23T00:00:00Z"
+;;
+
 let usage_row json scope_label =
   Yojson.Safe.Util.(json |> member "provider_usage_windows" |> to_list)
   |> List.find_opt (fun row -> Yojson.Safe.Util.(row |> member "scope" |> to_string) = scope_label)
@@ -98,8 +104,16 @@ let runtime_row json id =
   |> List.find (fun row -> Yojson.Safe.Util.(row |> member "id" |> to_string) = id)
 ;;
 
+(* The account label of the row that lists [id] among its runtimes. [json] is
+   an account read: the public runtime document names no account. *)
 let runtime_scope_label json id =
-  Yojson.Safe.Util.(runtime_row json id |> member "quota_scope" |> to_string)
+  let open Yojson.Safe.Util in
+  json |> member "provider_usage_windows" |> to_list
+  |> List.find_opt (fun row ->
+    row |> member "runtime_ids" |> to_list |> List.exists (fun r -> to_string r = id))
+  |> function
+  | Some row -> row |> member "scope" |> to_string
+  | None -> failf "no account row lists runtime %s" id
 ;;
 
 let test_admission_counts_do_not_change_standing () =
@@ -267,7 +281,13 @@ let test_reports_reach_the_resolved_document () =
   with_runtimes @@ fun () ->
   let claude_scope = scope_of "usage_claude.sonnet" in
   let codex_scope = scope_of "usage_codex.sol" in
-  let before = resolved () in
+  let public = resolved () in
+  check bool "the public document carries no usage windows" true
+    (Yojson.Safe.Util.member "provider_usage_windows" public = `Null
+     && Yojson.Safe.Util.member "provider_usage_windows_since" public = `Null);
+  check bool "public runtime rows name no account" true
+    (Yojson.Safe.Util.(runtime_row public "usage_claude.sonnet" |> member "quota_scope") = `Null);
+  let before = accounts () in
   let claude_label = runtime_scope_label before "usage_claude.sonnet" in
   let codex_label = runtime_scope_label before "usage_codex.sol" in
   (* Before any report both scopes are listed, and say so. *)
@@ -295,7 +315,7 @@ let test_reports_reach_the_resolved_document () =
     ~scope:codex_scope
     ~observed_at:1790180200.0
     (decode_ok (Usage.decode_codex_rate_limits_updated (Yojson.Safe.from_string codex_sparse_params)));
-  let after = resolved () in
+  let after = accounts () in
   let claude_row = usage_row after claude_label in
   check string "claude state" "reported" Yojson.Safe.Util.(claude_row |> member "state" |> to_string);
   check (list string) "claude windows as reported"
@@ -334,7 +354,7 @@ let test_reports_reach_the_resolved_document () =
   (* An observation, not a gate: 100 % used leaves the runtime's quota state
      untouched. *)
   check bool "codex runtime is not held back by a usage report" true
-    (Yojson.Safe.Util.(runtime_row after "usage_codex.sol" |> member "quota_rest") = `Null)
+    (Yojson.Safe.Util.(runtime_row (resolved ()) "usage_codex.sol" |> member "quota_rest") = `Null)
 ;;
 
 let test_malformed_window_is_a_typed_error () =
@@ -401,21 +421,28 @@ default = "usage_shared_one.sonnet"
          |> decode_ok
        in
        Usage.record ~scope:old_scope ~observed_at:1790180000.0 report;
-       let first = resolved () in
+       let first = accounts () in
        let shared_label = runtime_scope_label first "usage_shared_one.sonnet" in
        check string "same CLI home has one public account id" shared_label
          (runtime_scope_label first "usage_shared_two.sonnet");
        let shared_row = usage_row first shared_label in
+       check (option string) "the admin account read names the shared home"
+         (Runtime_quota_window.official_client_home old_scope)
+         Yojson.Safe.Util.(
+           shared_row |> member "credential_source" |> member "home" |> to_string_option);
+       check (list string) "the shared row lists both runtimes"
+         [ "usage_shared_one.sonnet"; "usage_shared_two.sonnet" ]
+         Yojson.Safe.Util.(shared_row |> member "runtime_ids" |> to_list |> List.map to_string);
        check (list string) "both provider ids share the reported row"
          [ "usage_shared_one"; "usage_shared_two" ]
          (provider_ids shared_row);
        check bool "first account path is absent from public JSON" false
-         (String_util.contains_substring (Yojson.Safe.to_string first) home_a);
+         (String_util.contains_substring (Yojson.Safe.to_string (resolved ())) home_a);
        load (config home_b home_a);
        let new_scope = scope_of "usage_shared_one.sonnet" in
        check bool "changed home has a different scope" false
          (Runtime_quota_window.scope_equal old_scope new_scope);
-       let after = resolved () in
+       let after = accounts () in
        let fresh_label = runtime_scope_label after "usage_shared_one.sonnet" in
        let retained_label = runtime_scope_label after "usage_shared_two.sonnet" in
        check bool "distinct CLI homes have distinct public account ids" false
@@ -427,7 +454,7 @@ default = "usage_shared_one.sonnet"
        check (list string) "old report belongs only to the unchanged home"
          [ "usage_shared_two" ]
          (provider_ids retained_row);
-       let public_json = Yojson.Safe.to_string after in
+       let public_json = Yojson.Safe.to_string (resolved ()) in
        List.iter
          (fun home ->
             check bool ("account path is absent from public JSON: " ^ home) false
@@ -441,11 +468,11 @@ default = "usage_shared_one.sonnet"
        in
        let before_retirement = unconfigured_count after in
        load (config home_b home_b);
-       let retired = resolved () in
+       let retired = accounts () in
        check int "retired account keeps one unconfigured report"
          (before_retirement + 1) (unconfigured_count retired);
        check bool "retired home path is absent from public JSON" false
-         (String_util.contains_substring (Yojson.Safe.to_string retired) home_a))
+         (String_util.contains_substring (Yojson.Safe.to_string (resolved ())) home_a))
 ;;
 
 let test_default_and_explicit_home_share_scope
@@ -495,7 +522,7 @@ default = %S
        let explicit = scope_of (explicit_id ^ "." ^ model) in
        check bool (client ^ " implicit and explicit same home share scope") true
          (Runtime_quota_window.scope_equal implicit explicit);
-       let json = resolved () in
+       let json = accounts () in
        let implicit_label = runtime_scope_label json (implicit_id ^ "." ^ model) in
        check string "implicit and explicit home have one public account id" implicit_label
          (runtime_scope_label json (explicit_id ^ "." ^ model));
@@ -504,7 +531,7 @@ default = %S
          [ implicit_id; explicit_id ]
          (provider_ids row);
        check bool "default home path is absent from public JSON" false
-         (String_util.contains_substring (Yojson.Safe.to_string json) home))
+         (String_util.contains_substring (Yojson.Safe.to_string (resolved ())) home))
 ;;
 
 let test_codex_default_and_explicit_home_share_scope =
@@ -876,7 +903,7 @@ let test_openrouter_amounts_reach_operator_api () =
         {|{"data":{"limit":20,"limit_remaining":15}}|})) in
     Usage.record ~scope ~observed_at:1790600000.0 report;
     let open Yojson.Safe.Util in
-    let accounts = resolved () |> member "provider_usage_windows" |> to_list in
+    let accounts = accounts () |> member "provider_usage_windows" |> to_list in
     let account = List.find (fun row ->
       String.equal (row |> member "scope_id" |> to_string)
         (Server_provider_usage_history.scope_id scope)) accounts in
@@ -1446,12 +1473,13 @@ default = "cred_configured.m_http"
            | Error msg -> failf "fixture runtime.toml should load: %s" msg
            | Ok () ->
              let doc = resolved () in
+             let acc = accounts () in
              let rt_state id =
                Yojson.Safe.Util.(runtime_row doc id |> member "credential_state" |> to_string)
              in
              let sc_state id =
-               let label = runtime_scope_label doc id in
-               Yojson.Safe.Util.(usage_row doc label |> member "credential_state" |> to_string)
+               let label = runtime_scope_label acc id in
+               Yojson.Safe.Util.(usage_row acc label |> member "credential_state" |> to_string)
              in
              check string "configured HTTP runtime" "configured" (rt_state "cred_configured.m_http");
              check string "missing HTTP runtime" "missing" (rt_state "cred_missing.m_http");
@@ -1465,13 +1493,23 @@ default = "cred_configured.m_http"
              check string "file HTTP scope" "configured" (sc_state "cred_file_http.m_http");
              check string "local Ollama scope" "not_required" (sc_state "ollama.m_local");
              check string "OAuth runtime scope is client managed" "client_managed" (sc_state "cred_oauth.m_oauth");
-             let shared = runtime_scope_label doc "cred_cli.m_cli" in
-             check string "CLI rows using the same home share a quota scope" shared
-               (runtime_scope_label doc "cred_cli_file_ok.m_cli");
-             check string "one configured runtime makes the shared CLI scope configured"
-               "configured" (sc_state "cred_cli.m_cli");
+             (* A Claude CLI row with a key file is charged to that key file
+                (#56432), so it shares the account of the HTTP row reading the
+                same file; the CLI row without one keeps its client home. *)
+             let cli_home = runtime_scope_label acc "cred_cli.m_cli" in
+             let key_file_account = runtime_scope_label acc "cred_file_http.m_http" in
+             check string "a CLI row with a key file shares the key file's account"
+               key_file_account (runtime_scope_label acc "cred_cli_file_ok.m_cli");
+             check string "the key file account names a file source" "file"
+               Yojson.Safe.Util.(
+                 usage_row acc key_file_account |> member "credential_source"
+                 |> member "kind" |> to_string);
+             check bool "the CLI row without a key file keeps its own account" false
+               (String.equal cli_home key_file_account);
+             check string "the CLI home account is client managed" "client_managed"
+               (sc_state "cred_cli.m_cli");
              check bool "the managed-only CLI has a separate account home" false
-               (String.equal shared (runtime_scope_label doc "cred_cli_only.m_cli"));
+               (String.equal cli_home (runtime_scope_label acc "cred_cli_only.m_cli"));
              check string "standalone CLI scope" "client_managed" (sc_state "cred_cli_only.m_cli"))))
 ;;
 

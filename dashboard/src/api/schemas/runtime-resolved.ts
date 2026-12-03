@@ -94,8 +94,8 @@ const RuntimeMediaOverridesSchema = object({
 
 const RuntimeResolutionSchema = object({
   id: string(),
-  // Display name. Joins against usage scopes use provider_id, the
-  // [providers.<id>] key (server_dashboard_runtime_resolved_json.ml).
+  // Display name. provider_id is the [providers.<id>] key
+  // (server_dashboard_runtime_resolved_json.ml).
   provider: string(),
   provider_id: string(),
   model: string(),
@@ -107,7 +107,6 @@ const RuntimeResolutionSchema = object({
   is_default: boolean(),
   credential_state: optional(RuntimeCredentialStateSchema),
   quota_rest: nullable(RuntimeQuotaRestSchema),
-  quota_scope: optional(nullable(string())),
   capabilities: optional(nullable(RuntimeCapabilitiesSchema)),
   supports_image_input: optional(boolean()),
   supports_image_output: optional(boolean()),
@@ -158,50 +157,6 @@ const RuntimeAssignmentSchema = object({
   resolved: ResolvedAssignmentTargetSchema,
 })
 
-const ProviderUsageWindowSchema = object({
-  limit_id: nullable(string()),
-  window: union([
-    object({ kind: literal('five_hour') }),
-    object({ kind: literal('seven_day') }),
-    object({ kind: literal('duration_minutes'), minutes: number() }),
-    object({ kind: literal('provider_label'), label: string() }),
-  ]),
-  utilization: union([
-    object({ unit: literal('fraction'), value: number() }),
-    object({ unit: literal('percent'), value: number() }),
-    object({ unit: literal('usd'), value: number(), limit: nullable(number()) }),
-    object({ unit: literal('credit_balance'), currency: string(), total: nullable(number()), remaining: number() }),
-    object({ unit: literal('credit_unlimited') }),
-    object({ unit: literal('credit_overage'), in_use: boolean() }),
-    object({ unit: literal('credit_retracted') }),
-  ]),
-  resets_at: nullable(number()),
-  observed_at: number(),
-  source: string(),
-  role: union([
-    literal('gates_model_calls'),
-    literal('counts_other_use'),
-    literal('unclassified_limit'),
-  ]),
-})
-
-const ProviderUsageProviderSchema = object({
-  id: string(),
-  display_name: string(),
-})
-
-const ProviderUsageScopeSchema = object({
-  scope: string(),
-  // Join key for provider-usage-history rows; `scope` is a response-local label.
-  scope_id: optional(string()),
-  credential_state: optional(RuntimeCredentialStateSchema),
-  providers: array(ProviderUsageProviderSchema),
-  state: union([literal('reported'), literal('reported_no_windows'), literal('not_reported_since_start')]),
-  observed_at: optional(number()),
-  source: optional(string()),
-  windows: array(ProviderUsageWindowSchema),
-})
-
 const providerAdmissionCount = pipe(number(), integer(), minValue(0))
 
 const RuntimeProviderAdmissionSchema = object({
@@ -229,8 +184,6 @@ const RuntimeResolvedResponseSchema = object({
   lanes: array(RuntimeLaneSchema),
   assignments: array(RuntimeAssignmentSchema),
   media: optional(nullable(RuntimeMediaOverridesSchema)),
-  provider_usage_windows_since: optional(number()),
-  provider_usage_windows: optional(array(ProviderUsageScopeSchema)),
   provider_admission: optional(array(RuntimeProviderAdmissionSchema)),
 })
 
@@ -244,8 +197,6 @@ export type RuntimeFailedAttempt = InferOutput<typeof RuntimeFailedAttemptSchema
 export type RuntimeLaneSnapshot = InferOutput<typeof RuntimeLaneSchema>
 export type ResolvedAssignmentTarget = InferOutput<typeof ResolvedAssignmentTargetSchema>
 export type RuntimeAssignment = InferOutput<typeof RuntimeAssignmentSchema>
-export type ProviderUsageScope = InferOutput<typeof ProviderUsageScopeSchema>
-export type ProviderUsageWindow = InferOutput<typeof ProviderUsageWindowSchema>
 export type RuntimeProviderAdmission = InferOutput<typeof RuntimeProviderAdmissionSchema>
 export type RuntimeResolvedResponse = InferOutput<typeof RuntimeResolvedResponseSchema>
 

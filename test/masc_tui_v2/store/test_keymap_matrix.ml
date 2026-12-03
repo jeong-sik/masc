@@ -684,6 +684,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           {
             scope = "anthropic";
             scope_id = "anth-main";
+            credential_source = Wire_runtime.Source_provider_row "anthropic";
+            runtime_ids = [ "claude-sonnet-4" ];
             credential_state = None;
             providers = [ { id = "anthropic"; display_name = "Anthropic" } ];
             state =
@@ -713,6 +715,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
           {
             scope = "openai";
             scope_id = "oai-credits";
+            credential_source = Wire_runtime.Source_provider_row "openai";
+            runtime_ids = [ "gpt-5" ];
             credential_state = None;
             providers = [ { id = "openai"; display_name = "OpenAI" } ];
             state =
@@ -760,7 +764,6 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             id = "claude-sonnet-4";
             provider_id = "anthropic";
             provider = "anthropic";
-            quota_scope = None;
             model = Some "claude-sonnet-4";
             declared_reasoning_effort = None;
             transport = Some "https";
@@ -774,7 +777,6 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             id = "gpt-5";
             provider_id = "openai";
             provider = "openai";
-            quota_scope = None;
             model = Some "gpt-5";
             declared_reasoning_effort = None;
             transport = Some "https";
@@ -785,7 +787,6 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
             supports_image_output = None;
           };
         ];
-      usage_windows = Some usage_windows;
       media = None;
     }
   in
@@ -879,6 +880,8 @@ let populated_model ?(cols = 140) ?(rows = 40) ?(lang = Say.Lang_en)
   let runtime =
     Runtime_store.empty
     |> Runtime_store.apply_runtime_resolved ~observed_at:t0 runtime_resolved
+    |> Runtime_store.apply_usage_windows ~observed_at:t0
+         (usage_windows)
     |> (fun (rt : Runtime_store.t) ->
          { rt with tools_catalog = Observed.known ~observed_at:t0 tools })
     |> Runtime_store.apply_connectors ~observed_at:t0 connectors
@@ -2615,6 +2618,8 @@ let test_journeys_tab_multipane_dives_safety () =
               {
                 scope = "anthropic";
                 scope_id = Printf.sprintf "anth-%02d" i;
+                credential_source = Wire_runtime.Source_provider_row "anthropic";
+                runtime_ids = [];
                 credential_state = None;
                 providers =
                   [
@@ -4503,7 +4508,6 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         default_route = Some "lane-00";
         lanes = many_lanes;
         runtimes = [];
-        usage_windows = None;
         media = None;
       }
     in
@@ -5146,6 +5150,8 @@ let test_pillar2_scroll_bounds_all_surfaces () =
         {
           scope = Printf.sprintf "qprov-%02d" i;
           scope_id = Printf.sprintf "qacct-%02d" i;
+          credential_source = Wire_runtime.Source_provider_row (Printf.sprintf "qacct-%02d" i);
+          runtime_ids = [];
           credential_state = None;
           providers =
             [
@@ -5202,7 +5208,6 @@ let test_pillar2_scroll_bounds_all_surfaces () =
           };
         ];
       runtimes = [];
-      usage_windows = None;
       media = None;
     }
   in

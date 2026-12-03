@@ -41,6 +41,8 @@ status: reference
   - runtime cost/latency view
 - `GET /api/v1/providers`, `GET /api/v1/runtime/resolved`
   - runtime provider inventory and resolved routing state
+- `GET /api/v1/runtime/accounts`, `GET /api/v1/dashboard/provider-usage-history`
+  - Admin-protected (`CanAdmin`) operator account usage: current windows per account, with where its credential lives (`credential_source`) and the runtimes that use it (`runtime_ids`), and the daily history
 - `GET /api/v1/runtime/config/raw`
   - runtime config inspector read models
 - `GET /api/v1/dashboard/fusion-runs`, `GET /api/v1/dashboard/exact-lane-runs`

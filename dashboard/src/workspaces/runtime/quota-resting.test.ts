@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { partitionQuotaScopes, restingProviderIds, type ProviderUsageScope, type RuntimeResolution } from './types'
+import { quotaRestSummary, restingProviderIds, type RuntimeResolution } from './types'
 
 function runtime(id: string, provider: string, providerId: string, resting: boolean): RuntimeResolution {
   return {
@@ -9,34 +9,16 @@ function runtime(id: string, provider: string, providerId: string, resting: bool
   }
 }
 
-// A subscription scope with room left: only a resting runtime moves it to Tier 1.
-const scope: ProviderUsageScope = {
-  scope: 'provider:claude_one',
-  providers: [{ id: 'claude_one', display_name: 'Claude · one' }],
-  state: 'reported',
-  windows: [{
-    limit_id: null, window: { kind: 'five_hour' },
-    utilization: { unit: 'percent', value: 10 }, resets_at: null, observed_at: 1, source: 's', role: 'gates_model_calls',
-  }],
-}
-
 describe('restingProviderIds', () => {
-  it('keys a resting runtime by provider_id, so a scope whose display name differs still reaches Tier 1', () => {
+  it('keys a resting runtime by provider_id, not by the display name', () => {
     const ids = restingProviderIds([
       runtime('rt-a', 'Claude · one', 'claude_one', true),
       runtime('rt-b', 'Codex · two', 'codex_two', false),
     ])
     expect([...ids]).toEqual(['claude_one'])
-    expect(partitionQuotaScopes([scope], ids).tier1ExhaustedOrCredits).toEqual([scope])
   })
 
-  it('leaves the scope in Tier 2 when no runtime of that provider rests', () => {
-    const ids = restingProviderIds([runtime('rt-a', 'Claude · one', 'claude_one', false)])
-    expect(ids.size).toBe(0)
-    expect(partitionQuotaScopes([scope], ids).tier2ActiveSubscriptions).toEqual([scope])
-  })
-
-  it('promotes providers with credential_refused or active rate_limited to Tier 1, but ignores expired rate limits', () => {
+  it('counts credential_refused and active rate_limited, but ignores expired rate limits', () => {
     const now = 1_794_500_000
     const refused: RuntimeResolution = {
       ...runtime('rt-refused', 'Claude · one', 'claude_one', false),
@@ -54,12 +36,23 @@ describe('restingProviderIds', () => {
     }
 
     expect([...restingProviderIds([refused], now)]).toEqual(['claude_one'])
-    expect(partitionQuotaScopes([scope], restingProviderIds([refused], now), now).tier1ExhaustedOrCredits).toEqual([scope])
-
     expect([...restingProviderIds([activeLimited], now)]).toEqual(['claude_one'])
-    expect(partitionQuotaScopes([scope], restingProviderIds([activeLimited], now), now).tier1ExhaustedOrCredits).toEqual([scope])
-
     expect(restingProviderIds([expiredLimited], now).size).toBe(0)
-    expect(partitionQuotaScopes([scope], restingProviderIds([expiredLimited], now), now).tier2ActiveSubscriptions).toEqual([scope])
+  })
+})
+
+describe('quotaRestSummary', () => {
+  it('counts the resting runtimes among the ones an account lists', () => {
+    const summary = quotaRestSummary(
+      [runtime('rt-a', 'Claude · one', 'claude_one', true), runtime('rt-b', 'Claude · one', 'claude_one', false)],
+      50,
+    )
+    expect(summary?.restingCount).toBe(1)
+    expect(summary?.totalCount).toBe(2)
+    expect(summary?.rest.cause).toBe('provider_quota_refused')
+  })
+
+  it('has nothing to say once every rest has ended', () => {
+    expect(quotaRestSummary([runtime('rt-a', 'Claude · one', 'claude_one', true)], 100)).toBeNull()
   })
 })

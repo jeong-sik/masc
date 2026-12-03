@@ -428,10 +428,9 @@ export function MemoryTab(_props: WorkspaceViewProps) {
       setFocusClaimReq({ rawId: null, seq: ++graphFocusSequence.current })
     }
   }, [epoch, linkedId, linkedKind, linkedTargetAvailable, openGraphClaim])
-  const linkedKeeperCount = linkedKind === 'keeper' && linkedId && graphScope.keepers.size === 1
-    && graphScope.keepers.has(linkedId)
-    ? worldParticipation?.byKeeper.get(linkedId)?.size
-    : undefined
+  const linkedKeeperScope = linkedKind === 'keeper' && linkedId !== undefined && graphScope.keepers.size === 1
+    && graphScope.keepers.has(linkedId) && graphScope.categories.size === 0 && graphScope.bundles.size === 0
+    && !graphScope.pinnedOnly
   const openChronologyClaim = (event: WorldMemoryChronicleEvent) => {
     if (event.currentClaimId === null || !world?.claims.some((claim) => claim.claimId === event.currentClaimId)) return
     selectWorldEvent(event)
@@ -825,12 +824,6 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               position=${browsePosition.categories} selectedClaimId=${selectedClaimId} onOpenClaim=${openGraphClaim} />
           `}
           scopeControls=${html`
-            ${linkedKeeperCount !== undefined && html`
-              <p class="kn-notice" role="status" data-testid="world-memory-linked-keeper">
-                <span>공개 기여 ${linkedKeeperCount}건</span>
-                <a class="btn-ghost" href="#/knowledge/memory">전체 보기</a>
-              </p>
-            `}
             <${WorldMemoryScopePanel}
               scope=${graphScope}
               onChange=${setGraphScope}
@@ -838,6 +831,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               bundles=${worldBundles.bundles}
               keepers=${worldParticipation.keepers}
               projection=${graphProjection}
+              clearKeeperLink=${linkedKeeperScope ? '#/knowledge/memory' : undefined}
               keeperComparison=${world && (worldParticipation.keepers.length > 1 || directRequestAccess === 'available') ? {
                 onToggle: () => setKeeperComparison((current) => {
                   if (current) return null

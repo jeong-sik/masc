@@ -177,13 +177,13 @@ let test_digest_dependency_matrix () =
   List.iter (fun input -> check bool "actual Digest input is admitted" true (affects input))
     [Input.Operator_judgment Operator_judgment.Command_namespace; Input.Tool_host_attention;
      Input.Keeper {keeper = "piano"; change = Input.Event_queue};
-     Input.Store Input.Pending_confirms];
+     Input.Store Input.Pending_confirms; Input.Execution_invalidated];
   List.iter (fun input -> check bool "unread source or own output does not scan Digest" false (affects input))
     [Input.Workspace_agent_signal {agent = "source-agent"};
      Input.Board_attention {keeper = "piano"; source = Keeper_board_attention_change.Partition};
      Input.Workspace_messages {request_id = "source-message"; mention_delivery = Masc_domain.Mention_passive};
      Input.Keeper {keeper = "piano"; change = Input.Turn_preview}; Input.Board;
-     Input.Operator_judgment Operator_judgment.Intervene; Input.Telemetry_sample;
+     Input.Operator_judgment Operator_judgment.Intervene; Input.Telemetry_sample; Input.Transport_state;
      Input.Dataset (Workspace_dataset_event.Dashboard_observation {topic = `Telemetry; scope = `Workspace})]
 ;;
 

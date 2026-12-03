@@ -1236,7 +1236,7 @@ Re-run them on your own root before treating any of them as a target.
 | [`docs/KEEPER-FILE-MODEL.md`](KEEPER-FILE-MODEL.md) | The full Keeper TOML field contract |
 | [`docs/TUI-GUIDE.md`](TUI-GUIDE.md) | Terminal UI surfaces and keys |
 | [`docs/ENV-CONTRACT.md`](ENV-CONTRACT.md) | Environment variables the runtime reads |
-| [`docs/LOCAL-DASHBOARD-AUTH-RUNBOOK.md`](LOCAL-DASHBOARD-AUTH-RUNBOOK.md) | Bearer tokens and dashboard write access |
+| [`docs/guides/sign-in.md`](guides/sign-in.md) | Signing in to the dashboard, the TUI and MCP clients, and Admin requests |
 | [`README.md`](../README.md) | Install, MCP client setup, and the dashboard |
 
 `activation_mode` is the single Keeper activation setting. `manual` never

@@ -244,13 +244,6 @@ let admit_bearer ~base_path ~auth_cfg request ~token :
 let authorize_admitted_bearer ~permission { agent_name; role } =
   Auth.authorize_permission_for_role ~agent_name ~role ~permission
 
-(** Bind OAuth credential lookup to the resource derived from the admitted
-    request authority. Static bearer lookup is unaffected by this scope. *)
-let with_mcp_expected_resource f =
-  let authority = Server_request_authority.current_exn () in
-  Auth_oauth.with_expected_resource (Server_oauth_metadata.resource authority) f
-;;
-
 let mcp_unauthorized ?(reason = Masc_domain.Auth_error.Generic) message =
   Masc_domain.Auth (Masc_domain.Auth_error.Unauthorized { reason; message })
 ;;
@@ -288,13 +281,11 @@ let verify_mcp_auth_unscoped ~permission ~base_path request =
   principal
 
 let verify_mcp_auth ~base_path request =
-  with_mcp_expected_resource (fun () ->
-    verify_mcp_auth_unscoped ~permission:Masc_domain.CanReadState ~base_path request)
+  verify_mcp_auth_unscoped ~permission:Masc_domain.CanReadState ~base_path request
 ;;
 
 let verify_seat_mcp_auth ~base_path request =
-  with_mcp_expected_resource (fun () ->
-    verify_mcp_auth_unscoped ~permission:Masc_domain.CanPlayMachine ~base_path request)
+  verify_mcp_auth_unscoped ~permission:Masc_domain.CanPlayMachine ~base_path request
 ;;
 
 let verify_mcp_observer_stream_auth_unscoped ~base_path request =
@@ -318,8 +309,7 @@ let verify_mcp_observer_stream_auth_unscoped ~base_path request =
   principal
 
 let verify_mcp_observer_stream_auth ~base_path request =
-  with_mcp_expected_resource (fun () ->
-    verify_mcp_observer_stream_auth_unscoped ~base_path request)
+  verify_mcp_observer_stream_auth_unscoped ~base_path request
 ;;
 
 let verify_operator_mcp_auth_unscoped ~base_path request =
@@ -349,8 +339,7 @@ let verify_operator_mcp_auth_unscoped ~base_path request =
     principal
 
 let verify_operator_mcp_auth ~base_path request =
-  with_mcp_expected_resource (fun () ->
-    verify_operator_mcp_auth_unscoped ~base_path request)
+  verify_operator_mcp_auth_unscoped ~base_path request
 ;;
 
 let request_actor_hint request =

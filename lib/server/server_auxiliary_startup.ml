@@ -13,7 +13,6 @@ type component =
   | Execution_refresh
   | Transport_health_refresh
   | Execution_trust_refresh
-  | Mission_refresh
   | Operator_snapshot_refresh
   | Operator_digest_refresh
   | Shell_prewarm
@@ -33,7 +32,6 @@ type starts =
   ; execution_refresh : unit -> unit
   ; transport_health_refresh : unit -> unit
   ; execution_trust_refresh : unit -> unit
-  ; mission_refresh : unit -> unit
   ; operator_snapshot_refresh : unit -> unit
   ; operator_digest_refresh : unit -> unit
   ; shell_prewarm : unit -> unit
@@ -63,10 +61,9 @@ module Components = Map.Make (struct
     | Execution_refresh -> 11
     | Transport_health_refresh -> 12
     | Execution_trust_refresh -> 13
-    | Mission_refresh -> 14
-    | Operator_snapshot_refresh -> 15
-    | Operator_digest_refresh -> 16
-    | Shell_prewarm -> 17
+    | Operator_snapshot_refresh -> 14
+    | Operator_digest_refresh -> 15
+    | Shell_prewarm -> 16
   let compare a b = Int.compare (component_rank a) (component_rank b)
 end)
 
@@ -89,7 +86,6 @@ let component_name = function
   | Execution_refresh -> "execution_refresh"
   | Transport_health_refresh -> "transport_health_refresh"
   | Execution_trust_refresh -> "execution_trust_refresh"
-  | Mission_refresh -> "mission_refresh"
   | Operator_snapshot_refresh -> "operator_snapshot_refresh"
   | Operator_digest_refresh -> "operator_digest_refresh"
   | Shell_prewarm -> "shell_prewarm"
@@ -109,7 +105,6 @@ let bindings starts =
   ; Execution_refresh, starts.execution_refresh
   ; Transport_health_refresh, starts.transport_health_refresh
   ; Execution_trust_refresh, starts.execution_trust_refresh
-  ; Mission_refresh, starts.mission_refresh
   ; Operator_snapshot_refresh, starts.operator_snapshot_refresh
   ; Operator_digest_refresh, starts.operator_digest_refresh
   ; Shell_prewarm, starts.shell_prewarm

@@ -1918,8 +1918,6 @@ let run_auxiliary_startup ~sw ~clock ~mono_clock ~net ~env ~access ~boot_stage
           Server_dashboard_http.start_transport_health_refresh_loop ~state ~sw ~clock)
       ; execution_trust_refresh = (fun () ->
           Server_dashboard_http.start_execution_trust_refresh_loop ~state ~sw ~clock)
-      ; mission_refresh = (fun () ->
-          Server_dashboard_http.start_mission_refresh_loop ~state ~sw ~clock ~mono_clock)
       ; operator_snapshot_refresh = (fun () ->
           Server_dashboard_http.start_operator_snapshot_refresh_loop ~state ~sw ~clock ~mono_clock)
       ; operator_digest_refresh = (fun () ->

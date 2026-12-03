@@ -125,12 +125,6 @@ export async function readPublishedDraft(publication: ArtifactPublication, sent:
   return doc
 }
 
-export function artifactHref(id: string, revision?: number): string {
-  const params = new URLSearchParams({ section: 'artifacts', artifact: id })
-  if (revision !== undefined) params.set('revision', String(revision))
-  return `/dashboard/#/workspace?${params}`
-}
-
 export async function setPublishedArtifactShared(operation: ArtifactShareOperation, workspace: ArtifactWorkspace): Promise<ArtifactShareResult> {
   let raw: unknown
   let conflicted = false

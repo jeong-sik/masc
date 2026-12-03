@@ -29,8 +29,8 @@ let extract_media_refs format content =
   | Markdown -> Media_ref_scan.extract_markdown_media_refs content
 
 let url ?revision id =
-  "/dashboard/#/workspace?section=artifacts&artifact=" ^ id
-  ^ Option.fold ~none:"" ~some:(fun n -> "&revision=" ^ string_of_int n) revision
+  "/dashboard/#/knowledge/artifacts/" ^ id
+  ^ Option.fold ~none:"" ~some:(fun n -> "?revision=" ^ string_of_int n) revision
 
 let fields allowed = function
   | `Assoc fields ->

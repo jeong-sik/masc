@@ -58,7 +58,7 @@ describe('published artifact native wire contract', () => {
     expect(document.revisions[1]!.body._blob.sha256).toBe(artifact.body._blob.sha256)
     expect(document.content).toBe('# 원본\r\nΩ')
     expect(Schema.decodeUnknownSync(ArtifactPublicationSchema)({
-      schema: 'masc.published_artifact.v1', artifact, revision_url: `${artifact.url}&revision=2`,
+      schema: 'masc.published_artifact.v1', artifact, revision_url: `${artifact.url}?revision=2`,
     }).artifact).toEqual(listing.artifacts[0])
   })
 

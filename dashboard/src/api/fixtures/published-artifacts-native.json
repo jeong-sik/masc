@@ -2,7 +2,7 @@
   "artifacts": [
     {
       "id": "artifact-1144068d3af7705e56a40b63986aefd9",
-      "url": "/dashboard/#/workspace?section=artifacts&artifact=artifact-1144068d3af7705e56a40b63986aefd9",
+      "url": "/dashboard/#/knowledge/artifacts/artifact-1144068d3af7705e56a40b63986aefd9",
       "revision": 2,
       "title": "공유 확인 · 밤섬 보고서",
       "summary": "v2도 같은 원문",
@@ -22,7 +22,7 @@
     },
     {
       "id": "artifact-bcb19c9a97041618d0441ae9d6214b84",
-      "url": "/dashboard/#/workspace?section=artifacts&artifact=artifact-bcb19c9a97041618d0441ae9d6214b84",
+      "url": "/dashboard/#/knowledge/artifacts/artifact-bcb19c9a97041618d0441ae9d6214b84",
       "revision": 1,
       "title": "HTML 미리보기 보고서",
       "summary": "형식 구분·미리보기·원문",

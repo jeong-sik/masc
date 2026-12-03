@@ -313,7 +313,7 @@ max_output_tokens = 8192
 
 표가 없으면 `Exact_lane_unconfigured`로 응답합니다. `enabled = false`는
 `Exact_lane_off`입니다. host는 유효한 선택이 있는 패키지에
-`lane_host_requests`와 `lane_host_submit`이 각각 한 번씩 광고되기를 요구하며,
+`lane_host_requests`와 `lane_host_result`가 각각 한 번씩 광고되기를 요구하며,
 이 비공개 도구는 export되지 않습니다. 일반 `lane_observe`만 쓰는 첫 예제에
 이 도구나 모델 slot을 추가하지 마세요.
 

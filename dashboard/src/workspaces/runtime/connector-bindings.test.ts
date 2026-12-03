@@ -8,9 +8,9 @@ import {
 import {
   bindRequestBody,
   canSubmitBind,
-  connectorServersPath,
+  connectorTargetNamesPath,
   emptyBindForm,
-  serverChoicesOf,
+  targetChoicesOf,
   stanceLabel,
   targetLabel,
   unbindRequestBody,
@@ -75,7 +75,7 @@ describe('canSubmitBind', () => {
   })
 })
 
-describe('the server list', () => {
+describe('the target list', () => {
   const names = (has_more: boolean) => ({
     connector_id: 'discord',
     kind: 'server' as const,
@@ -83,22 +83,22 @@ describe('the server list', () => {
     mappings: [{ id: '2002', name: 'luna server' }],
   })
 
-  it('asks for the servers of the connector the form binds', () => {
-    expect(connectorServersPath('discord')).toBe('/api/v1/gate/connector/names?name=discord&scope=server&limit=500')
-    expect(connectorServersPath('a b')).toBe('/api/v1/gate/connector/names?name=a%20b&scope=server&limit=500')
+  it('asks only for names in the chosen connector and scope', () => {
+    expect(connectorTargetNamesPath('discord', 'server')).toBe('/api/v1/gate/connector/names?name=discord&scope=server&limit=500')
+    expect(connectorTargetNamesPath('a b', 'channel')).toBe('/api/v1/gate/connector/names?name=a%20b&scope=channel&limit=500')
   })
 
   it('offers what the server sent and says when the page did not end the list', () => {
-    expect(serverChoicesOf(observedValue(names(false)))).toEqual({ kind: 'read', servers: names(false).mappings, truncated: false })
-    expect(serverChoicesOf(observedValue(names(true)))).toEqual({ kind: 'read', servers: names(true).mappings, truncated: true })
+    expect(targetChoicesOf(observedValue(names(false)))).toEqual({ kind: 'read', mappings: names(false).mappings, truncated: false })
+    expect(targetChoicesOf(observedValue(names(true)))).toEqual({ kind: 'read', mappings: names(true).mappings, truncated: true })
   })
 
   it('keeps a list that could not be read apart from one that is still coming and from an empty one', () => {
     const failure = { kind: 'server' as const, status: 500, code: null, message: 'boom', retryable: false }
-    expect(serverChoicesOf(observedLoading())).toEqual({ kind: 'loading' })
-    expect(serverChoicesOf(observedFailed(failure))).toEqual({ kind: 'unreadable', error: 'boom' })
-    expect(serverChoicesOf(observedAbsent('no names yet'))).toEqual({ kind: 'unreadable', error: 'no names yet' })
-    expect(serverChoicesOf(observedValue({ ...names(false), mappings: [] }))).toEqual({ kind: 'read', servers: [], truncated: false })
+    expect(targetChoicesOf(observedLoading())).toEqual({ kind: 'loading' })
+    expect(targetChoicesOf(observedFailed(failure))).toEqual({ kind: 'unreadable', error: 'boom' })
+    expect(targetChoicesOf(observedAbsent('no names yet'))).toEqual({ kind: 'unreadable', error: 'no names yet' })
+    expect(targetChoicesOf(observedValue({ ...names(false), mappings: [] }))).toEqual({ kind: 'read', mappings: [], truncated: false })
   })
 })
 

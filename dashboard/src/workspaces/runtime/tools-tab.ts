@@ -52,7 +52,8 @@ import {
   type GateConnectorsResponse,
 } from '../../api/schemas/gate-connectors'
 import { GateConnectorStatus } from './gate-connector-status'
-import { ConnectorBindForm, ConnectorBindingRows, bindRequestBody, canSubmitBind, connectorServersPath, emptyBindForm, serverChoicesOf, type BindForm } from './connector-bindings'
+import { ConnectorBindForm, ConnectorBindingRows, bindRequestBody, canSubmitBind, connectorTargetNamesPath, emptyBindForm, targetChoicesOf, type BindForm, type TargetKind } from './connector-bindings'
+import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   decodeToolMetricsSeriesPayload,
@@ -75,11 +76,19 @@ type ToolsSubSection = 'catalog' | 'skills' | 'connectors' | 'oauth' | 'clients'
 const fetchGateConnectors = (signal: AbortSignal) =>
   apiGet<GateConnectorsResponse>('/api/v1/gate/connectors', { signal, decode: parseGateConnectorsResponse })
 
-// The servers a connector has named, for the bind form's server picker. The
-// route needs read auth, so a connector's status never carries them.
-const connectorServersKey = (connectorId: string) => `runtime:gate-connector-servers:${connectorId}`
-const fetchConnectorServers = (connectorId: string) => (signal: AbortSignal) =>
-  apiGet<GateConnectorNames>(connectorServersPath(connectorId), { signal, decode: parseGateConnectorNamesResponse })
+const connectorTargetNamesKey = (connectorId: string, scope: TargetKind) =>
+  `runtime:gate-connector-names:${scope}:${connectorId}`
+const fetchConnectorTargetNames = (connectorId: string, scope: TargetKind) => (signal: AbortSignal) =>
+  apiGet<GateConnectorNames>(connectorTargetNamesPath(connectorId, scope), {
+    signal,
+    decode: (raw) => {
+      const page = parseGateConnectorNamesResponse(raw)
+      if (page.connector_id !== connectorId || page.kind !== scope) {
+        throw new Error('Connector names response does not match the requested connector and scope')
+      }
+      return page
+    },
+  })
 
 type OAuthTarget = { readonly keeper: string; readonly epoch: number }
 
@@ -276,7 +285,14 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   const canAdminTools = canAccessAdmin(session)
   const sseInstanceId = canReadMember ? observerSseInstanceId.value : null
   const epoch = sessionEpoch.value
-  const [section, setSection] = useState<ToolsSubSection>('catalog')
+  const openConnectors = currentRoute.value.query.section === 'connectors'
+  const [section, setSection] = useState<ToolsSubSection>(openConnectors ? 'connectors' : 'catalog')
+  const connectorRouteWasOpen = useRef(openConnectors)
+  useEffect(() => {
+    if (connectorRouteWasOpen.current === openConnectors) return
+    connectorRouteWasOpen.current = openConnectors
+    setSection(openConnectors ? 'connectors' : 'catalog')
+  }, [openConnectors])
   const [search, setSearch] = useState('')
   const [liveSeries, setLiveSeries] = useState<ToolMetricsSeriesPayload | null>(null)
   const [streamLive, setStreamLive] = useState(false)
@@ -300,12 +316,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
   // Connector bind form state
   const [bindTarget, setBindTarget] = useState<BindForm | null>(null)
-  const serverPickerConnectorId = section === 'connectors'
-    && canAdminTools
-    && bindTarget?.withTargets
-    && bindTarget.targetKind === 'server'
-    ? bindTarget.connectorId
-    : null
+  const [bindSubmitting, setBindSubmitting] = useState(false)
+  const bindingRequest = useRef<BindForm | null>(null)
+  const bindEpoch = useRef(epoch)
+  const activeBind = section === 'connectors' && canAdminTools ? bindTarget : null
+  const picker = activeBind?.withTargets ? activeBind : null
+  const pickerConnectorId = picker?.connectorId
+  const pickerScope = picker?.targetKind
 
   // Keeper OAuth state (real keeper selector + auto popup/poll + GitHub device flow + client app drawer)
   const [keeperOptions, setKeeperOptions] = useState<readonly string[]>([])
@@ -383,16 +400,21 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   }, [canAdminTools])
 
   useEffect(() => {
-    if (!canAdminTools) setBindTarget(null)
-  }, [canAdminTools])
+    if (canAdminTools && bindEpoch.current === epoch) return
+    bindEpoch.current = epoch
+    bindingRequest.current = null
+    setBindSubmitting(false)
+    setBindTarget(null)
+  }, [canAdminTools, epoch])
 
   useEffect(() => {
-    if (serverPickerConnectorId === null || !isEpochCurrent(epoch) || !canAccessAdmin(authSession.peek())) return
+    if (pickerConnectorId === undefined || pickerScope === undefined
+      || !isEpochCurrent(epoch) || !canAccessAdmin(authSession.peek())) return
     void resourceCache.fetch(
-      connectorServersKey(serverPickerConnectorId),
-      fetchConnectorServers(serverPickerConnectorId),
+      connectorTargetNamesKey(pickerConnectorId, pickerScope),
+      fetchConnectorTargetNames(pickerConnectorId, pickerScope),
     )
-  }, [serverPickerConnectorId, epoch])
+  }, [pickerConnectorId, pickerScope, epoch])
 
   const sinceHours = win === '24h' ? 24 : win === '7d' ? 168 : 720
   const bucket = win === '24h' ? 'hour' : 'day'
@@ -845,27 +867,37 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
   // Gate connector bind / unbind (D4: Admin-only host-affecting mutations)
   const handleConnectorBind = async (ev: Event) => {
     ev.preventDefault()
-    if (!hasAdminToolsAccess() || !bindTarget || !canSubmitBind(bindTarget)) return
+    if (bindingRequest.current || !hasAdminToolsAccess() || !bindTarget || !canSubmitBind(bindTarget)) return
     const startEpoch = currentSessionEpoch()
     const target = bindTarget
-    const res = await apiMutate<unknown>(
-      'POST',
-      `/api/v1/gate/connector/bind?name=${encodeURIComponent(target.connectorId)}`,
-      bindRequestBody(target),
-    )
-    if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (!res.ok) {
-      setBanner({ kind: 'err', text: `커넥터 바인딩 실패: ${res.error.message}` })
-      return
+    bindingRequest.current = target
+    setBindSubmitting(true)
+    const active = () => mountedRef.current && isEpochCurrent(startEpoch) && bindingRequest.current === target
+    try {
+      const res = await apiMutate<unknown>(
+        'POST',
+        `/api/v1/gate/connector/bind?name=${encodeURIComponent(target.connectorId)}`,
+        bindRequestBody(target),
+      )
+      if (!active()) return
+      if (!res.ok) {
+        setBanner({ kind: 'err', text: `커넥터 바인딩 실패: ${res.error.message}` })
+        return
+      }
+      setBanner(null)
+      pushShellToast(`${target.connectorId} 바인딩 완료.`, 'success')
+      setBindTarget((draft) => draft === target ? null : draft)
+      void resourceCache.fetch<GateConnectorsResponse>(
+        'runtime:gate-connectors',
+        fetchGateConnectors,
+        { reason: 'manual' },
+      )
+    } finally {
+      if (active()) {
+        bindingRequest.current = null
+        setBindSubmitting(false)
+      }
     }
-    setBanner(null)
-    pushShellToast(`${target.connectorId} 바인딩 완료.`, 'success')
-    setBindTarget(null)
-    void resourceCache.fetch<GateConnectorsResponse>(
-      'runtime:gate-connectors',
-      fetchGateConnectors,
-      { reason: 'manual' },
-    )
   }
 
   // The body carries the keeper shown on the row (see unbindRequestBody).
@@ -1197,10 +1229,11 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
       ${section === 'connectors' && canReadMember && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
-          ${canAdminTools && bindTarget && html`
+          ${activeBind && html`
             <${ConnectorBindForm}
-              form=${bindTarget}
-              servers=${serverChoicesOf(resourceCache.observe<GateConnectorNames>(connectorServersKey(bindTarget.connectorId)).value)}
+              form=${activeBind}
+              choices=${picker && targetChoicesOf(resourceCache.observe<GateConnectorNames>(connectorTargetNamesKey(picker.connectorId, picker.targetKind)).value)}
+              submitting=${bindSubmitting}
               onChange=${setBindTarget}
               onSubmit=${handleConnectorBind}
               onCancel=${() => setBindTarget(null)}

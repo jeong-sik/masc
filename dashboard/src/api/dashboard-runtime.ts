@@ -3,7 +3,8 @@
 import { batch } from '@preact/signals'
 import { ApiRequestError, get, type AbortableRequestOptions } from './core'
 import { currentSessionEpoch, isEpochCurrent } from '../core/auth'
-import { apiMutate } from '../core/transport'
+import { apiGet, apiMutate } from '../core/transport'
+import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../lib/runtime-toml-source-generation'
 import { isRecord, asBoolean, asNumber, asNullableString, asRecordArray, asString, asStringArray } from '../components/common/normalize'
 import { decodeCachedInput, type CachedInputMetric } from '../lib/cached-input'
@@ -2319,7 +2320,8 @@ export type RuntimeTomlRequestOptions = { beforeDispatch?: () => void; onCommitt
 
 export async function fetchRuntimeTomlConfig(options: RuntimeTomlRequestOptions & AbortableRequestOptions = {}): Promise<RuntimeTomlConfig> {
   options.beforeDispatch?.()
-  return get<unknown>('/api/v1/runtime/config/raw', { signal: options.signal }).then(normalizeRuntimeTomlConfig)
+  const raw = await getRuntimeViaCore('/api/v1/runtime/config/raw', options.signal)
+  return normalizeRuntimeTomlConfig(raw)
 }
 
 export async function fetchOfficialClientSession(
@@ -2331,6 +2333,17 @@ export async function fetchOfficialClientSession(
   const decoded = decodeOfficialClientSessionResponse(raw)
   if (!decoded) throw new Error('유효하지 않은 official-client session payload')
   return decoded
+}
+
+async function getRuntimeViaCore(path: string, signal?: AbortSignal): Promise<unknown> {
+  const res = await apiGet<unknown>(path, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS })
+  if (res.ok) return res.value
+  throw new ApiRequestError({
+    method: 'GET', path, detail: res.error.message,
+    status: res.error.status ?? undefined,
+    timeout: res.error.kind === 'timeout',
+    errorCode: res.error.code ?? undefined,
+  })
 }
 
 async function postRuntimeViaCore(path: string, body: unknown): Promise<unknown> {
@@ -2660,13 +2673,14 @@ export interface RuntimeParamMeta {
   value_type: string
   min_value?: number
   max_value?: number
+  choices?: readonly string[]
 }
 
 export interface RuntimeParam {
   key: string
   /** What the workspace runs on right now. */
   current: unknown
-  /** What it would be with no override -- the env-backed default. */
+  /** The configured value used when no override is present. */
   default: unknown
   has_override: boolean
   meta: RuntimeParamMeta | null
@@ -2687,11 +2701,16 @@ function decodeRuntimeParamMeta(raw: unknown): RuntimeParamMeta | null {
   if (typeof raw.description !== 'string' || typeof raw.value_type !== 'string') {
     return runtimeParamsDrift('meta is missing description or value_type')
   }
+  const choices = raw.choices
+  if (choices !== undefined && (!Array.isArray(choices) || choices.some((choice) => typeof choice !== 'string'))) {
+    return runtimeParamsDrift('meta choices must be strings')
+  }
   return {
     description: raw.description,
     value_type: raw.value_type,
     ...(typeof raw.min_value === 'number' ? { min_value: raw.min_value } : {}),
     ...(typeof raw.max_value === 'number' ? { max_value: raw.max_value } : {}),
+    ...(choices !== undefined ? { choices } : {}),
   }
 }
 
@@ -2715,21 +2734,30 @@ function decodeRuntimeParam(raw: unknown): RuntimeParam {
   }
 }
 
-export async function fetchRuntimeParams(): Promise<RuntimeParam[]> {
-  const raw = await get<unknown>('/api/v1/runtime/params')
+export async function fetchRuntimeParams(signal?: AbortSignal): Promise<RuntimeParam[]> {
+  const raw = await getRuntimeViaCore('/api/v1/runtime/params', signal)
   if (!isRecord(raw)) return runtimeParamsDrift('expected an object')
   if (!Array.isArray(raw.parameters)) return runtimeParamsDrift('parameters must be an array')
   return raw.parameters.map(decodeRuntimeParam)
+}
+
+async function mutateRuntimeParam(path: string, body: unknown): Promise<void> {
+  const raw = await postRuntimeViaCore(path, body)
+  if (isRecord(raw) && raw.ok === true) return
+  const detail = isRecord(raw) && typeof raw.error === 'string'
+    ? raw.error
+    : 'Runtime parameter write did not return a success receipt'
+  throw new ApiRequestError({ method: 'POST', path, detail })
 }
 
 /** Override one knob. The server validates against the registered bounds.
  * The body field is `param_key` — `Server_runtime_param_request` rejects a
  * body without it as `Missing_param_key`, so `{ key }` never saved anything. */
 export async function setRuntimeParam(key: string, value: unknown): Promise<void> {
-  await postRuntimeViaCore('/api/v1/runtime/params/set', { param_key: key, value })
+  await mutateRuntimeParam('/api/v1/runtime/params/set', { param_key: key, value })
 }
 
-/** Drop the override, so the knob goes back to its env-backed default. */
+/** Drop the override so the configured default takes effect. */
 export async function clearRuntimeParam(key: string): Promise<void> {
-  await postRuntimeViaCore('/api/v1/runtime/params/clear', { param_key: key })
+  await mutateRuntimeParam('/api/v1/runtime/params/clear', { param_key: key })
 }

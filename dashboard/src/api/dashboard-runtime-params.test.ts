@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const getMock = vi.hoisted(() => vi.fn())
+const apiGetMock = vi.hoisted(() => vi.fn())
 const apiMutateMock = vi.hoisted(() => vi.fn())
 
 vi.mock('./core', () => ({
@@ -10,10 +11,11 @@ vi.mock('./core', () => ({
 }))
 
 vi.mock('../core/transport', () => ({
+  apiGet: apiGetMock,
   apiMutate: apiMutateMock,
 }))
 
-import { clearRuntimeParam, setRuntimeParam, fetchRuntimeProviders } from './dashboard-runtime'
+import { clearRuntimeParam, fetchRuntimeParams, setRuntimeParam, fetchRuntimeProviders } from './dashboard-runtime'
 
 // The server admits these bodies with Server_runtime_param_request, whose
 // field is `param_key` (Missing_param_key otherwise). The panel test mocks
@@ -22,11 +24,12 @@ import { clearRuntimeParam, setRuntimeParam, fetchRuntimeProviders } from './das
 describe('runtime param request bodies', () => {
   afterEach(() => {
     getMock.mockReset()
+    apiGetMock.mockReset()
     apiMutateMock.mockReset()
   })
 
   it('setRuntimeParam sends param_key and value', async () => {
-    apiMutateMock.mockResolvedValue({ ok: true, value: {} })
+    apiMutateMock.mockResolvedValue({ ok: true, value: { ok: true } })
     await setRuntimeParam('keeper.hitl.thinking_blocks', 3)
     expect(apiMutateMock).toHaveBeenCalledWith('POST', '/api/v1/runtime/params/set', {
       param_key: 'keeper.hitl.thinking_blocks',
@@ -35,11 +38,29 @@ describe('runtime param request bodies', () => {
   })
 
   it('clearRuntimeParam sends param_key', async () => {
-    apiMutateMock.mockResolvedValue({ ok: true, value: {} })
+    apiMutateMock.mockResolvedValue({ ok: true, value: { ok: true } })
     await clearRuntimeParam('keeper.hitl.thinking_blocks')
     expect(apiMutateMock).toHaveBeenCalledWith('POST', '/api/v1/runtime/params/clear', {
       param_key: 'keeper.hitl.thinking_blocks',
     })
+  })
+
+  it('reads configured defaults and the server’s suggested enum values', async () => {
+    const param = {
+      key: 'discord.trigger_policy',
+      current: 'user_only:1234',
+      default: 'mention_only',
+      has_override: true,
+      meta: { value_type: 'enum', description: 'Trigger', choices: ['mention_only', 'all'] },
+    }
+    apiGetMock.mockResolvedValue({ ok: true, value: { parameters: [param] } })
+    await expect(fetchRuntimeParams()).resolves.toEqual([param])
+    expect(apiGetMock).toHaveBeenCalledWith('/api/v1/runtime/params', expect.any(Object))
+  })
+
+  it('requires an affirmative write receipt', async () => {
+    apiMutateMock.mockResolvedValue({ ok: true, value: { ok: false, error: 'rejected' } })
+    await expect(setRuntimeParam('discord.trigger_policy', 'all')).rejects.toBeInstanceOf(Error)
   })
 })
 

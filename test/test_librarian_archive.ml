@@ -628,6 +628,13 @@ let test_compact_log_preserves_promotions_across_reboot_and_archive_read () =
         check bool "the direct source has no inferred conversation links" true
           (List.for_all (fun (source : Masc.Librarian_lifecycle.world_promotion_source) ->
              source.turn_refs = []) receipt.sources);
+        (match receipt.sources with
+         | [{ formation = Some proof; _ }] ->
+           check string "the checkpoint retained the actual shown claim" held_fact.claim proof.claim;
+           check bool "formation predates the changed version and has no inferred source" true
+             (List.map (fun (event : Masc.Keeper_memory_formation_proof.event) ->
+                event.kind, event.at, event.turn_refs) proof.events = [Revised, 205., []])
+         | [] | _ :: _ -> fail "checkpoint dropped the verified promotion formation");
         check bool "the original commit identity survives the checkpoint" true
           (checkpoint_seq > receipt.journal_seq && receipt.journal_seq = line.seq
            && receipt.journal_basis = line.basis && receipt.journal_after = line.after

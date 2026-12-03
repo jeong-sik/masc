@@ -29,7 +29,11 @@ type unit_source =
   | Reset of { at : float }
   | Unit_unavailable
 
-type event_kind = Materialized | Revised | Merged | Reobserved
+type event_kind = Keeper_memory_formation_proof.kind =
+  | Materialized
+  | Revised
+  | Merged
+  | Reobserved
 
 type event =
   { kind : event_kind
@@ -40,6 +44,27 @@ type event =
   }
 
 type t = { coverage : coverage; events : event list }
+
+let proof_coverage result : Keeper_memory_formation_proof.coverage =
+  match result.coverage with
+  | Before_retained_history | After_adoption | After_journal_gap -> Partial
+  | Retained ->
+    if List.exists
+         (fun event ->
+           List.exists (function Unit_unavailable -> true | Turn _ | Reset _ -> false) event.units)
+         result.events
+    then Partial
+    else Complete
+;;
+
+let proof_event event : Keeper_memory_formation_proof.event =
+  let turn_refs =
+    List.filter_map (function Turn turn -> Some turn | Reset _ | Unit_unavailable -> None)
+      event.units
+    |> List.sort_uniq (fun a b -> String.compare (Ids.Turn_ref.to_string a) (Ids.Turn_ref.to_string b))
+  in
+  { kind = event.kind; at = event.at; turn_refs }
+;;
 
 type attributed_unit =
   | Source_offset of { turn_log : Turn_log.Log_id.t; offset : int }

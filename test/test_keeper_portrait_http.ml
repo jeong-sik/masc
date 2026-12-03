@@ -954,14 +954,14 @@ let test_shop_receipt_history () =
          ; purchase keeper crown 0 ])
        |> List.concat);
     let open Yojson.Safe.Util in
-    let list page = page |> member "receipts" |> to_list in
+    let purchase_rows page = page |> member "receipts" |> to_list in
     let seq row = row |> member "seq" |> to_int in
     let first = receipt_page operator keeper in
     let cursor = first |> member "next_before_seq" |> to_int in
     let second = receipt_page ~before:cursor operator keeper in
-    check int "first page is bounded" 40 (List.length (list first));
+    check int "first page is bounded" 40 (List.length (purchase_rows first));
     check (list int) "the exclusive cursor returns the seven older purchases"
-      [518; 516; 514; 512; 510; 5; 3] (List.map seq (list second));
+      [518; 516; 514; 512; 510; 5; 3] (List.map seq (purchase_rows second));
     check bool "last page has no cursor" true (second |> member "next_before_seq" = `Null);
     check int "invalid cursor is refused before a ledger read" 400
       (get ~router ~headers:operator (path keeper ^ "?before_seq=0")).status;

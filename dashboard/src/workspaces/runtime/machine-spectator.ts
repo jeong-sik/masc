@@ -16,11 +16,11 @@ export const machineStreamSources = [
 
 export type MachineStreamSource = typeof machineStreamSources[number]
 
+type DisplayedFrame = 'empty' | 'live' | 'retained'
+
 type Frame =
   | { readonly kind: 'no_machine' }
-  | { readonly kind: 'changed'; readonly width: number; readonly height: number; readonly png: string }
-
-type DisplayedFrame = 'empty' | 'live' | 'retained'
+  | { readonly kind: 'changed'; readonly png: string }
 
 function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
   if (isJsonRecord(value) && value.source_kind === source.captureKind) {
@@ -28,10 +28,8 @@ function decodeFrame(value: unknown, source: MachineStreamSource): Frame {
     const { state, change_count: count, incarnation, screen } = value
     if (state === 'changed' && typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
       && typeof incarnation === 'string' && incarnation.length > 0 && isJsonRecord(screen)
-      && screen.format === 'png' && typeof screen.png_base64 === 'string'
-      && typeof screen.width === 'number' && Number.isSafeInteger(screen.width) && screen.width > 0
-      && typeof screen.height === 'number' && Number.isSafeInteger(screen.height) && screen.height > 0) {
-      return { kind: state, width: screen.width, height: screen.height, png: screen.png_base64 }
+      && screen.format === 'png' && typeof screen.png_base64 === 'string') {
+      return { kind: state, png: screen.png_base64 }
     }
   }
   throw new Error('머신 화면 응답을 읽을 수 없습니다.')
@@ -44,9 +42,8 @@ async function decodePng(frame: Extract<Frame, { kind: 'changed' }>): Promise<Im
   return createImageBitmap(new Blob([bytes], { type: 'image/png' }))
 }
 
-function drawFrame(canvas: HTMLCanvasElement, frame: Extract<Frame, { kind: 'changed' }>, bitmap: ImageBitmap) {
-  const { width, height } = frame
-  if (bitmap.width !== width || bitmap.height !== height) throw new Error('화면 크기와 픽셀 수가 일치하지 않습니다.')
+function drawFrame(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
+  const { width, height } = bitmap
   const context = canvas.getContext('2d')
   if (!context) throw new Error('화면을 그릴 수 없습니다.')
   if (canvas.width !== width) canvas.width = width
@@ -75,12 +72,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const [inputStatus, setInputStatus] = useState('')
   const [sending, setSending] = useState(false)
   const inFlight = useRef(false)
-  const hasFrame = displayedFrame.value !== 'empty'
-  const canPress = displayedFrame.value === 'live'
 
   // One input at a time: a machine call runs until the guest waits for the next key.
   const sendInput = async (path: string, body: unknown, sent: string) => {
-    if (inFlight.current || !isEpochCurrent(epoch) || displayedFrame.peek() === 'empty') return
+    if (inFlight.current || !isEpochCurrent(epoch)) return
     inFlight.current = true
     setSending(true)
     setInputStatus(sent + ' 보내는 중…')
@@ -100,6 +95,10 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
   const press = (key: string) => {
     if (displayedFrame.peek() !== 'live') return
     void sendInput('/api/v1/' + source.id + '/press', { keys: [key] }, key)
+  }
+
+  const releaseController = () => {
+    if (displayedFrame.peek() !== 'empty') void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기')
   }
 
   useEffect(() => {
@@ -189,7 +188,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             void decodePng(frame).then((bitmap) => {
               try {
                 if (!newest() || !canvas.current) return
-                drawFrame(canvas.current, frame, bitmap)
+                drawFrame(canvas.current, bitmap)
                 displayedFrame.value = 'live'
                 setStatus('실시간 관전')
               } finally {
@@ -216,6 +215,8 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
     return () => { unsubscribe(); controller.abort(); retry?.() }
   }, [source, epoch])
 
+  const hasFrame = displayedFrame.value !== 'empty'
+  const canPress = displayedFrame.value === 'live'
   return html`
     <div>
       <div class="wka-h">
@@ -244,7 +245,7 @@ export function MachineSpectator({ source, epoch }: { source: MachineStreamSourc
             <button key=${key} type="button" class="btn-ghost" disabled=${sending || !canPress} onClick=${() => press(key)}>${label}</button>
           `)}
           ${source.id === 'dos' && html`<button type="button" class="btn-ghost" disabled=${sending}
-            onClick=${() => void sendInput('/api/v1/dos/pass', {}, '컨트롤러 놓기')}>컨트롤러 놓기</button>`}
+            onClick=${releaseController}>컨트롤러 놓기</button>`}
         </div>
         ${canPress && html`
           <div style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-2)' }}>

@@ -11,7 +11,7 @@ byte-sensitive. On 'old_string not found', re-Read the file to get the \
 current text instead of retrying the same string."""
 
 # Closed: the translator pins mode=patch, joins an explicit cwd into the
-# path, and forwards exactly these five keys. An undeclared 'content' key
+# path, and forwards exactly these six keys. An undeclared 'content' key
 # used to flip the call into a whole-file overwrite through translator mode
 # inference — silent, and in the destructive direction (masc#31573).
 additional_properties = false
@@ -47,3 +47,9 @@ description = "Replacement substring. Pass an empty string to delete old_string.
 name = "replace_all"
 type = "boolean"
 description = "Default false. When true, replaces every occurrence of old_string."
+
+[[params]]
+name = "endpoint"
+type = "string"
+min_length = 1
+description = "Name of a registered SSH endpoint to edit on for this one call: the file is edited in this Keeper's folder there, and files do not follow between endpoints. Omit to edit in the Keeper's own sandbox. An unregistered name is refused before anything connects, and only a Keeper whose own sandbox is remote_ssh can name one."

@@ -422,16 +422,6 @@ type digest_observation = Dashboard_projection_read.observation = {
   completeness : Dashboard_projection_read.completeness;
 }
 
-type operator_digest_observer = {
-  observe_digest : 'a.
-    ?actor:string ->
-    ?target_type:string ->
-    ?target_id:string ->
-    ?include_workers:bool ->
-    'a Tool_operator.context ->
-    (digest_observation, string) result;
-}
-
 let operator_snapshot_json_ref : operator_snapshot_fn ref =
   ref { snapshot = (fun ?read_policy:_ ?actor:_ ?view:_ ?include_messages:_ ?include_keepers:_ ?include_summary_fields:_ ?lightweight_summary:_ _ctx ->
     Cached_json `Null) }
@@ -439,26 +429,8 @@ let operator_snapshot_json_ref : operator_snapshot_fn ref =
 let register_operator_snapshot_json fn =
   operator_snapshot_json_ref := fn
 
-let operator_digest_observer_ref : operator_digest_observer ref =
-  ref { observe_digest = (fun ?actor:_ ?target_type:_ ?target_id:_ ?include_workers:_ _ctx ->
-    Error "Operator digest observer is not registered") }
-
-let register_operator_digest_observer fn =
-  operator_digest_observer_ref := fn
-
-let operator_snapshot_json ?read_policy ?actor ?view ?include_messages ?include_keepers ?include_summary_fields ?lightweight_summary ctx =
-  (!operator_snapshot_json_ref).snapshot ?read_policy ?actor ?view ?include_messages ?include_keepers ?include_summary_fields ?lightweight_summary ctx
-  |> function Cached_json json -> json | Observed observation -> observation.json
-
 let operator_snapshot_observation ?actor ?view ?include_messages ?include_keepers ?include_summary_fields ?lightweight_summary ctx =
   match (!operator_snapshot_json_ref).snapshot ~read_policy:Dashboard_projection_read.Current
       ?actor ?view ?include_messages ?include_keepers ?include_summary_fields ?lightweight_summary ctx with
   | Observed observation -> observation
   | Cached_json _ -> invalid_arg "Current Operator Snapshot reader returned cached bytes"
-
-let operator_digest_observation ?actor ?target_type ?target_id ?include_workers ctx =
-  (!operator_digest_observer_ref).observe_digest ?actor ?target_type ?target_id ?include_workers ctx
-
-let operator_digest_json ?actor ?target_type ?target_id ?include_workers ctx =
-  operator_digest_observation ?actor ?target_type ?target_id ?include_workers ctx
-  |> Result.map (fun observation -> observation.json)

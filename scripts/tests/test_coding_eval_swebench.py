@@ -179,7 +179,7 @@ class PublicCodingBoundary(unittest.TestCase):
             bench.export(self.out)
 
     def test_normal_runner_retains_failed_and_settled_episodes(self):
-        digest, (case,) = self.freeze(1, repeats=2)
+        digest, (case,) = self.freeze(1, repeats=3)
         driver = r'''
 source "$1/scripts/harness_coding_eval.sh" --benchmark swebench-verified --models configured:fixture \
   --cases "$2/cases" --out "$2/out"
@@ -189,10 +189,15 @@ CONFIG_DIR="$TARGET_DIR/config"
 EXPERIMENT_DIGEST="$3"
 fixture_root="$2"
 fixture_clock_ns=1000000000
+POLL_INTERVAL_SEC=20
 assert_experiment_inputs() { :; }
 stop_keeper_best_effort() { :; }
-coding_keeper_up() { [[ "$fixture_state" == admitted ]]; }
-coding_eval_clock() { printf '%s 1\n' "$fixture_clock_ns"; }
+coding_keeper_up() { [[ "$fixture_state" != unavailable ]]; }
+coding_eval_clock() { printf '%s %s\n' "$fixture_clock_ns" "$((fixture_clock_ns / 1000000000))"; }
+sleep() {
+  [[ "$1" == 20 && "$fixture_clock_ns" -lt 147000000000 ]] || return 1
+  fixture_clock_ns=$((fixture_clock_ns + 20000000000))
+}
 curl() { :; }
 python3() {
   if [[ "$1" == "$SWEBENCH_TOOL" && "$2" == checkout ]]; then
@@ -207,12 +212,20 @@ call_mcp_tool() {
   local payload
   case "$2" in
     masc_keeper_msg)
-      printf '%s' "$3" > "$fixture_root/received.json"
-      printf 'fixture patch\n' > "${workspace%/*}/prediction.patch"
+      printf '%s' "$3" > "$fixture_root/$fixture_state-request.json"
+      # The wire call itself has a 30-second timeout. An acknowledgment at
+      # 25 seconds leaves the full solving window on an admitted operation.
+      fixture_clock_ns=$((fixture_clock_ns + 25000000000))
       payload='{"operation_id":"op_fixture"}' ;;
     masc_keeper_delegate_status)
       jq -e '.operation_id == "op_fixture"' <<< "$3" > /dev/null || return 1
-      payload='{"operation_id":"op_fixture","state":"Succeeded"}' ;;
+      printf '%s %s\n' "$fixture_state" "$fixture_clock_ns" >> "$fixture_root/polls"
+      if [[ "$fixture_state" == admitted && "$fixture_clock_ns" -eq 127000000000 ]]; then
+        printf 'fixture patch\n' > "${workspace%/*}/prediction.patch"
+        payload='{"operation_id":"op_fixture","state":"Succeeded"}'
+      else
+        payload='{"operation_id":"op_fixture","state":"Running"}'
+      fi ;;
     *) return 1 ;;
   esac
   LAST_TOOL_RAW="$(jq -cn --arg body "$payload" '{result:{content:[{type:"text",text:$body}]}}')"
@@ -224,9 +237,12 @@ run_one configured fixture "$case_dir" 1 "$request"
 run_one configured fixture "$case_dir" 1 "$request"
 fixture_state=admitted
 run_one configured fixture "$case_dir" 2 "$request"
+fixture_clock_ns=1000000000
+fixture_state=expires
+run_one configured fixture "$case_dir" 3 "$request"
 '''
         subprocess.run(["bash", "-c", driver, "fixture", str(ROOT), str(self.root), digest],
-                       capture_output=True, text=True, check=True)
+                       capture_output=True, text=True, check=True, timeout=30)
         with redirect_stdout(StringIO()):
             bench.export(self.out)
         rows = [bench.read_json(file) for file in (self.out / "runs").glob("*/evidence.json")]
@@ -238,10 +254,17 @@ run_one configured fixture "$case_dir" 2 "$request"
         self.assertIsNone(row["request"])
         settled = receipts[2]
         self.assertEqual(settled["status"], "ok")
-        self.assertEqual(settled["duration_ms"], 61000)
+        self.assertEqual(settled["duration_ms"], 126000)
         self.assertEqual(settled["submission"]["model_patch"], "fixture patch\n")
         self.assertEqual(settled["operation_id"], OPERATION)
-        received = self.root / "received.json"
+        expired = receipts[3]
+        self.assertEqual((expired["status"], expired["operation_id"], expired["duration_ms"]),
+                         ("timeout", OPERATION, 146000))
+        self.assertEqual(expired["submission"]["state"], "episode_failed")
+        expected_polls = [f"{state} {seconds}000000000" for state in ("admitted", "expires")
+                          for seconds in (87, 107, 127)]
+        self.assertEqual((self.root / "polls").read_text().splitlines(), expected_polls)
+        received = self.root / "admitted-request.json"
         self.assertEqual(settled["request"], inputs.file_identity(received, "msg-request.json"))
         self.assertIn(case["problem_statement"], bench.read_json(received)["message"])
         profile = self.root / "runtime/config/keepers" / ("coding-eval-" + settled["run_id"] + ".toml")

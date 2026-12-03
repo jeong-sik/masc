@@ -197,8 +197,9 @@ Hugging Face `datasets` package to load the pinned revision. The grader's
 reference patches, hints and test lists stay out of the prepared case.
 
 For one reproducible example, set `study` to an absolute experiment directory.
-The first command only prepares input. The 1,800-second limit is an explicit
-choice for this example.
+The first command only prepares input. The example gives the Keeper 1,800
+seconds to solve the issue from the time MASC acknowledges submission with
+an operation ID. Total episode duration also includes Keeper setup and checkout.
 
 ```bash
 revision=c104f840cc67f8b6eec6f759ebc8b2693d585d4a

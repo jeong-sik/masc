@@ -830,9 +830,6 @@ ${worker_check}"
         '{name:$name, message:$message}')" || return 1
       if [[ "${BENCHMARK}" == swebench-verified ]]; then
         printf '%s' "${message_args}" > "${run_dir}/msg-request.json" || return 1
-        # The solver allowance starts with dispatch after the host checkout.
-        clock_reading="$(coding_eval_clock)" || return 1
-        read -r timeout_start_ns _ <<< "${clock_reading}"
       fi
       if ! call_mcp_tool 4100 "masc_keeper_msg" "${message_args}" 30; then
         finish_status="transport_error"
@@ -852,8 +849,16 @@ ${worker_check}"
         else
           operation_id="$(printf '%s' "${operation_id_json}" | jq -r '.')"
           local now_ns result_json op_state
+          if [[ "${BENCHMARK}" == swebench-verified ]]; then
+            if clock_reading="$(coding_eval_clock)"; then
+              read -r timeout_start_ns _ <<< "${clock_reading}"
+            else
+              finish_status="transport_error"
+              error_text="failed to timestamp the admitted SWE-bench operation"
+            fi
+          fi
           result_json=""
-          while :; do
+          while [[ "${finish_status}" == ok ]]; do
             if ! clock_reading="$(coding_eval_clock)"; then
               finish_status="transport_error"
               error_text="failed to read the clock while polling the Keeper operation"

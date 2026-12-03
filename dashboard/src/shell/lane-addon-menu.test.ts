@@ -140,14 +140,6 @@ describe('startLaneAddonMenu', () => {
     expect(spy).toHaveBeenCalledTimes(1)
   })
 
-  it('publishes no groups while signed out without reading the network', () => {
-    authSession.value = makeSignedOutSession()
-    const spy = vi.spyOn(globalThis, 'fetch')
-    startLaneAddonMenu()
-    expect(spy).not.toHaveBeenCalled()
-    expect(laneAddonMenu.value).toEqual({ kind: 'value', groups: [] })
-  })
-
   it('keeps the menu empty when a member read finishes after the session becomes unavailable', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const epoch = sessionEpoch.value
@@ -179,5 +171,13 @@ describe('startLaneAddonMenu', () => {
     })
     expect(laneAddonMenu.value).toEqual({ kind: 'value', groups: [] })
     expect(fetchAddons).toHaveBeenCalledTimes(1)
+  })
+
+  it('publishes no groups while signed out without reading the network', () => {
+    authSession.value = makeSignedOutSession()
+    const spy = vi.spyOn(globalThis, 'fetch')
+    startLaneAddonMenu()
+    expect(spy).not.toHaveBeenCalled()
+    expect(laneAddonMenu.value).toEqual({ kind: 'value', groups: [] })
   })
 })

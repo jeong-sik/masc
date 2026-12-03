@@ -93,4 +93,4 @@ description = "true returns a request_id at once and runs the command on the ser
 name = "endpoint"
 type = "string"
 min_length = 1
-description = "Name of a registered SSH endpoint that runs this one call. Omit to run in the Keeper's own sandbox. An unregistered name is refused before anything connects."
+description = "Name of a registered SSH endpoint that runs this one call. Omit to run in the Keeper's own sandbox. An unregistered name is refused before anything connects, and so is an argv whose program is masc: that line is a tool call in the Keeper's own turn, so call the tool directly."

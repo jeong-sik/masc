@@ -728,7 +728,9 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
               let due = match book.receipts with
                 | Observed.Loading _ | Value { reading = Reading _; _ } -> false
                 | Value { reading = Read_failed { retryable = false; _ }; _ } -> force
-                | (Value _ | Absent | Failed _ | Unreported) as receipts -> needs_fetch ~force receipts
+                | (Value { reading = (Idle | Read_failed { retryable = true; _ }); _ }
+                  | Absent | Failed _ | Unreported) as receipts ->
+                    needs_fetch ~force receipts
               in
               add_if due
                 (Cmd.Get_shop_receipts { target = book.buyer; generation = m.work.receipt_generation + 1 }) requests

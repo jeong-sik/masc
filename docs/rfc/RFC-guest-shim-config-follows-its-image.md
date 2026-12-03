@@ -8,7 +8,7 @@ author: claude
 supersedes: []
 superseded_by: null
 related: ["keeper-lsp-runs-inside-the-sandbox", "effect-mode-stays-inside-the-keeper-root"]
-implementation_prs: []
+implementation_prs: [56706]
 ---
 
 # RFC guest-shim-config-follows-its-image: microVM guest 의 shim 설정은 그 guest 의 이미지가 정한다

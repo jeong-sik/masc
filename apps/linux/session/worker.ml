@@ -26,7 +26,7 @@ type answer =
 
 let read_timeout_s = 30.0
 
-let server_of (settings : Settings.t) : Http_exchange.server = { base_uri = settings.server; token = settings.token }
+let server_of (settings : Settings.t) : Http_exchange.server = { base_uri = settings.server; credential = Bearer settings.token }
 let store_of records scope = Operation_store.make Eio.Path.(records / Connection_scope.key scope)
 
 (* An exception a run raises would fail the worker's switch and stop

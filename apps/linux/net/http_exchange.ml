@@ -1,11 +1,33 @@
 open Masc_desktop_chat
 
+type credential =
+  | Bearer of string
+  | Session of {
+      cookie : string;
+      csrf : string;
+    }
+
 type server = {
   base_uri : Uri.t;
-  token : string;
+  credential : credential;
 }
 
-let same a b = Uri.equal a.base_uri b.base_uri && String.equal a.token b.token
+type exchange =
+  | Read
+  | Change
+
+let same_credential a b =
+  match (a, b) with
+  | Bearer a, Bearer b -> String.equal a b
+  | Session a, Session b -> String.equal a.cookie b.cookie && String.equal a.csrf b.csrf
+  | Bearer _, Session _ | Session _, Bearer _ -> false
+
+let same a b = Uri.equal a.base_uri b.base_uri && same_credential a.credential b.credential
+
+(* lib/masc_tui/net/http_client.ml session_cookie_name and
+   csrf_header_name. *)
+let session_cookie_name = "__Host-masc_session"
+let csrf_header_name = "x-masc-csrf-token"
 
 (* HTTP/1.1 at most. piaf asks for HTTP/2 over TLS by default, and then
    writes the bare host to :authority beside the Host header below, which
@@ -56,15 +78,43 @@ let default_port uri =
   | Some "https" -> Some 443
   | Some _ | None -> None
 
+let bracketed host = if String.contains host ':' && not (String.starts_with ~prefix:"[" host) then "[" ^ host ^ "]" else host
+
+(* The port the address names when it is not the scheme's own. *)
+let own_port uri =
+  match Uri.port uri with
+  | Some port when Some port <> default_port uri -> Some port
+  | Some _ | None -> None
+
+let authority host uri =
+  match own_port uri with
+  | Some port -> Printf.sprintf "%s:%d" (bracketed host) port
+  | None -> bracketed host
+
 let host_header uri =
-  match (Uri.host uri, Uri.port uri) with
-  | Some host, Some port when Some port <> default_port uri ->
-    let host = if String.contains host ':' && not (String.starts_with ~prefix:"[" host) then "[" ^ host ^ "]" else host in
-    [ ("host", Printf.sprintf "%s:%d" host port) ]
+  match (Uri.host uri, own_port uri) with
+  | Some host, Some _ -> [ ("host", authority host uri) ]
   | (Some _ | None), (Some _ | None) -> []
 
-let headers server ~accept =
-  host_header server.base_uri @ [ ("authorization", "Bearer " ^ server.token); ("accept", accept) ]
+(* masc admits a session cookie only from its own origin, which it reads
+   from the same authority as Host (lib/auth/login_routes.ml local_request
+   and the cookie transport), so the port follows the Host rule. *)
+let origin_header uri =
+  match (Uri.scheme uri, Uri.host uri) with
+  | Some scheme, Some host -> [ ("origin", scheme ^ "://" ^ authority host uri) ]
+  | (Some _ | None), (Some _ | None) -> []
+
+let credential_headers server exchange =
+  match server.credential with
+  | Bearer token -> [ ("authorization", "Bearer " ^ token) ]
+  | Session { cookie; csrf } ->
+    (("cookie", session_cookie_name ^ "=" ^ cookie) :: origin_header server.base_uri)
+    @ (match exchange with
+       | Read -> []
+       | Change -> [ (csrf_header_name, csrf) ])
+
+let headers server ~exchange ~accept =
+  host_header server.base_uri @ credential_headers server exchange @ [ ("accept", accept) ]
 
 let unreachable error = Error (Chat_operation.Unreachable (Piaf.Error.to_string error))
 
@@ -99,7 +149,7 @@ let with_connection (type answer) env server ~timeout_s request (use : (_, Chat_
 let get env server ~timeout_s target =
   with_connection env server ~timeout_s
     (fun client ->
-      match Piaf.Client.get client ~headers:(headers server ~accept:"application/json") target with
+      match Piaf.Client.get client ~headers:(headers server ~exchange:Read ~accept:"application/json") target with
       | Error error -> unreachable error
       | Ok response -> (
         match Piaf.Body.to_string (Piaf.Response.body response) with

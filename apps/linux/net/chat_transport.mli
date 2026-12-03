@@ -1,10 +1,11 @@
-(** chat/stream and the operation lookup against one masc server with a
-    Worker bearer (RFC-native-keeper-chat-clients D3), as an
-    [Operation_runner.transport]. A port of the Swift client's ChatServer. *)
+(** chat/stream and the operation lookup against one masc server with the
+    server's credential (RFC-native-keeper-chat-clients D3), as an
+    [Operation_runner.transport]. A port of the Swift client's ChatServer.
+    The POST is a [Change]: a session sends its CSRF token with it. *)
 
 type server = Http_exchange.server = {
   base_uri : Uri.t;  (** The server's address, base path included. *)
-  token : string;  (** The Worker bearer. *)
+  credential : Http_exchange.credential;
 }
 
 val stream_path : string list

@@ -1,13 +1,30 @@
 (** One HTTP request to the masc server on a connection of its own, shared
     by chat/stream, the operation lookup and the screen's reads. *)
 
+(** What a request shows the server (RFC-native-keeper-chat-clients D3). *)
+type credential =
+  | Bearer of string  (** A token, in [authorization]. *)
+  | Session of {
+      cookie : string;  (** The value of the [__Host-masc_session] cookie. *)
+      csrf : string;  (** The [csrf_token] the sign-in answered with. *)
+    }  (** The local operator's session, from {!Local_login}. *)
+
 type server = {
   base_uri : Uri.t;  (** The server's address, base path included. *)
-  token : string;  (** The Worker bearer. *)
+  credential : credential;
 }
 
+(** Whether a request changes something on the server: masc wants the
+    CSRF token on every such request made with a session cookie. *)
+type exchange =
+  | Read  (** GET. *)
+  | Change  (** POST. *)
+
 val same : server -> server -> bool
-(** The same address and the same token. *)
+(** The same address and the same credential. *)
+
+val session_cookie_name : string
+(** [__Host-masc_session], as the TUI's http_client names it. *)
 
 val client_config : Piaf.Config.t
 (** piaf's defaults with HTTP/1.1 at most: the [host] header of [headers]
@@ -26,10 +43,19 @@ val target : server -> ?query:(string * string) list -> string list -> string
     Query names and values are encoded the same way; the base address's
     own query is dropped. *)
 
-val headers : server -> accept:string -> (string * string) list
-(** The bearer and [accept], and [host] with the port when the address
-    names a port other than its scheme's default: piaf's own Host header
-    drops the port, and masc refuses that with 400. *)
+val host_header : Uri.t -> (string * string) list
+(** [host] with the port when the address names a port other than its
+    scheme's default: piaf's own Host header drops the port, and masc
+    refuses that with 400. Empty otherwise. *)
+
+val origin_header : Uri.t -> (string * string) list
+(** [origin] for the address: its scheme, host and the port as {!host_header}
+    writes it. masc takes a session cookie only from its own origin. *)
+
+val headers : server -> exchange:exchange -> accept:string -> (string * string) list
+(** {!host_header}, the credential and [accept]. A [Bearer] goes in
+    [authorization]. A [Session] sends the cookie and {!origin_header},
+    and the CSRF token in [x-masc-csrf-token] when [exchange] is [Change]. *)
 
 val with_connection :
   Eio_unix.Stdenv.base ->

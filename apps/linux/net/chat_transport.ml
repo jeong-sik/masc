@@ -2,7 +2,7 @@ open Masc_desktop_chat
 
 type server = Http_exchange.server = {
   base_uri : Uri.t;
-  token : string;
+  credential : Http_exchange.credential;
 }
 
 let stream_path = [ "api"; "v1"; "keepers"; "chat"; "stream" ]
@@ -68,7 +68,8 @@ let one input =
 let post env ~timeouts server ~body pull_inputs =
   let clock = Eio.Stdenv.clock env in
   let headers =
-    ("content-type", "application/json") :: Http_exchange.headers server ~accept:Http_answer.event_stream_type
+    ("content-type", "application/json")
+    :: Http_exchange.headers server ~exchange:Change ~accept:Http_answer.event_stream_type
   in
   Http_exchange.with_connection env server ~timeout_s:timeouts.idle_s
     (fun client ->

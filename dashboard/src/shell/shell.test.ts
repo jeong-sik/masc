@@ -563,7 +563,7 @@ describe('Proposal A+ Shell components', () => {
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g-1', keeper_name: 'sangsu', tool_name: 'masc_git_push', sequence: 1, phase: 'human_required', waiting_s: 42 }] })
       if (url.endsWith('/api/v1/dashboard/planning?view=work')) return json({ goals: [
         { id: 'goal-1', title: 'Release v0.83', phase: 'awaiting_confirmation', updated_at: '2026-11-25T00:00:00Z' },
-        { id: 'goal-2', title: 'Active goal', phase: 'active' },
+        { id: 'goal-2', title: 'Active goal', phase: 'executing' },
       ] })
       if (url.includes('/api/v1/verification/requests')) return json({ requests: [{ request_id: 'vr-1', task_id: 't-1', task_title: 'Verify fix', submitted_by: 'dreamer' }] })
       return json({})

@@ -49,6 +49,7 @@ let msg ~ts ?lane ?speaker ~role content : Store.chat_message =
     blocks = None;
     mentions = [];
     turn_ref = None;
+    reply_capture = None;
     failure_kind = None;
     stream_lifecycle = None;
     approval_lifecycle = None;

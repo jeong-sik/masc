@@ -48,6 +48,7 @@ val append_assistant_message_once :
   ?tool_calls:tool_call list ->
   ?blocks:chat_block list ->
   ?turn_ref:Ids.Turn_ref.t ->
+  ?reply_capture:Keeper_reply_capture.t ->
   ?stream_lifecycle:stream_lifecycle_event list ->
   unit ->
   (append_once_result, string) result

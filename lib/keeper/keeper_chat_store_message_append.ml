@@ -34,6 +34,7 @@ let append_terminal_message_once
       ?(tool_calls = [])
       ?blocks
       ?turn_ref
+      ?reply_capture
       ?stream_lifecycle
       ()
   =
@@ -74,6 +75,7 @@ let append_terminal_message_once
            ?conversation_id
            ?blocks
            ?turn_ref
+           ?reply_capture
            ?failure_kind
            ?stream_lifecycle
            ~provenance:
@@ -103,11 +105,19 @@ let append_terminal_message_once
 ;;
 
 let append_assistant_message_once ~base_dir ~keeper_name ~delivery_key ~content
-    ?surface ?conversation_id ?tool_calls ?blocks ?turn_ref ?stream_lifecycle () =
+    ?surface ?conversation_id ?tool_calls ?blocks ?turn_ref ?reply_capture ?stream_lifecycle () =
+  let open Result.Syntax in
+  let* reply_capture =
+    match reply_capture, turn_ref with
+    | None, _ -> Ok None
+    | Some (receipt : Keeper_reply_capture.t), Some row_turn
+      when Ids.Turn_ref.equal receipt.turn_ref row_turn -> Ok (Some receipt.availability)
+    | Some _, (Some _ | None) -> Error "reply capture does not match the assistant row's turn"
+  in
   append_terminal_message_once ~base_dir ~keeper_name ~delivery_key
     ~terminal:(Reply content)
     ~route:(Lazy.from_val { Row_route.surface; conversation_id })
-    ?tool_calls ?blocks ?turn_ref ?stream_lifecycle ()
+    ?tool_calls ?blocks ?turn_ref ?reply_capture ?stream_lifecycle ()
 ;;
 
 let append_request_failure_once ~base_dir ~keeper_name ~delivery_key ~content

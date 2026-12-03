@@ -554,6 +554,9 @@ let test_batch_claim_freezes_inputs_and_settles_members () =
    | Error (Store.Invalid_input _) -> ()
    | Error error -> fail (Store.error_to_string error)
    | Ok _ -> fail "batch skipped an earlier queued message");
+  check_raises "interrupted batch selection reaches the caller" Sys.Break (fun () ->
+    ignore (Store.claim_next ~batch:(fun _ _ -> raise Sys.Break) store ~now:3.));
+  check string "interrupted head remains queued" "queued" (state (get_exn store first));
   let batch head candidates =
     check string "head" (Id.to_string first) (Id.to_string head.Operation.operation_id);
     check int "all ready inputs available" 3 (List.length candidates);
@@ -627,7 +630,15 @@ let test_interactive_admission_prioritizes_cohort_atomically () =
       ~operation_id:(id "rejected-message") ~source:(source "actor") ~input:(input "reject") with
    | Error (Store.Invalid_input _) -> () | _ -> fail "invalid cohort was admitted");
   check bool "cohort rejection rolls back insertion" true
-    (store_ok (Store.get store (id "rejected-message")) = None)
+    (store_ok (Store.get store (id "rejected-message")) = None);
+  let previous = accepted (submit "before-interrupt" "other") in
+  let exception Selector_stopped in
+  check_raises "interrupted priority selection reaches the caller" Selector_stopped (fun () ->
+    ignore (submit ~priority:(fun _ _ -> raise Selector_stopped) "interrupted-message" "actor"));
+  check bool "interrupted admission has no visible row" true
+    (store_ok (Store.get store (id "interrupted-message")) = None);
+  let retried = accepted (submit "interrupted-message" "actor") in
+  check int64 "retry uses the unspent sequence" (Int64.succ previous.sequence) retried.sequence
 ;;
 
 (* A sibling writer holding the database must be waited out (busy_timeout),

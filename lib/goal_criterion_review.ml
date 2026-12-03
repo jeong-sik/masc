@@ -182,7 +182,9 @@ let read_records file =
   | Some _ | None ->
     let* json = Safe_ops.parse_json_off_fiber ~context:file contents in
     let* records = records_of_json json in
-    Atomic.set last_parsed_ledger (Some {file; contents; records});
+    (* Parsing reports repaired bytes on each read of a damaged file. *)
+    if String.is_valid_utf_8 contents then
+      Atomic.set last_parsed_ledger (Some {file; contents; records});
     Ok records
 
 let entry_kind file = Eio_guard.run_in_systhread ~label:"goal-criterion-presence" (fun () ->

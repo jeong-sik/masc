@@ -65,7 +65,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
         {
           name: 'e-masc-the-leader',
           status: 'running',
-          phase: 'failing',
+          phase: 'running',
           health: 'failing',
           paused: false,
           keepalive_running: true,
@@ -159,7 +159,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
           name: 'pr-updater',
           ownership: { kind: 'operator' },
           status: 'running',
-          phase: 'failing',
+          phase: 'running',
           health: 'failing',
           paused: false,
           keepalive_running: true,
@@ -228,7 +228,7 @@ describe('Pulse keeper error detail — typed decode and surfaces', () => {
               {
                 name: 'e-masc-the-leader',
                 status: 'running',
-                phase: 'failing',
+                phase: 'running',
                 health: 'failing',
                 paused: false,
                 keepalive_running: true,

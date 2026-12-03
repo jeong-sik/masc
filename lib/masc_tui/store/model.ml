@@ -5727,7 +5727,8 @@ let format_elapsed_age ~lang ~now_unix ts =
     let dur = Format_val.format_duration_s (Float.max 0.0 (now_unix -. ts)) in
     Say.resolve lang (Say.make ~ko:(dur ^ " 전") ~en:(dur ^ " ago"))
 
-(* The server sends [failing_since] only while the registry phase is Failing.
+(* The server sends [failing_since] only while a Running keeper has a turn or
+   heartbeat failure observation, which is when its health reads failing.
    The roster health decides as the banner's "최근 실패" does, so a reading
    left over from a keeper that is paused or healthy again names nothing. *)
 let keeper_failing_since ~name (m : t) =

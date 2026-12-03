@@ -116,7 +116,6 @@ describe('keeperDisplayStatus', () => {
     it.each([
       ['Crashed', 'crashed'],
       ['Restarting', 'restarting'],
-      ['Failing', 'failing'],
     ] as const)('shows phase %s when status says offline', (phase, expected) => {
       const keeper = makeKeeper({
         status: 'offline',

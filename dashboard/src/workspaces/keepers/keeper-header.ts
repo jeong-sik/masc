@@ -76,7 +76,7 @@ const PURGE_ARTIFACTS: readonly string[] = [
 
 const UNBOOTED_PHASES = new Set(['offline', 'stopped', 'crashed'])
 const UNBOOTED_STATUSES = new Set(['unbooted', 'offline', 'stopped', 'crashed', 'dead'])
-const LIVE_PHASES = new Set(['running', 'failing', 'draining', 'restarting', 'paused'])
+const LIVE_PHASES = new Set(['running', 'draining', 'restarting', 'paused'])
 
 export function isKeeperBooted(keeper: KeeperRosterItem): boolean {
   if (keeper.keepalive_running) return true

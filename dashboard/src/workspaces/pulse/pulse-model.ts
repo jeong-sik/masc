@@ -139,7 +139,6 @@ export function isKeeperActive(keeper: PulseKeeperRow): boolean {
     || p === 'paused'
     || p === 'offline'
     || p === 'crashed'
-    || p === 'failing'
   ) {
     return false
   }

@@ -1137,7 +1137,6 @@ export interface KeeperStatusDetail {
 export type PipelineStage =
   | 'idle'
   | 'offline'
-  | 'failing'
   | 'draining'
   | 'paused'
   | 'crashed'
@@ -1188,7 +1187,6 @@ export interface MetricsWindow {
 export type KeeperPhase =
   | 'Offline'
   | 'Running'
-  | 'Failing'
   | 'Draining'
   | 'Paused'
   | 'Stopped'
@@ -1527,9 +1525,6 @@ export interface Keeper {
 export interface KeeperConditions {
   launch_pending: boolean
   fiber_alive: boolean
-  heartbeat_healthy: boolean
-  turn_healthy: boolean
-  context_handoff_needed: boolean
   operator_paused: boolean
   stop_requested: boolean
   drain_complete: boolean

@@ -9112,7 +9112,7 @@ let test_layer2_keeper_diagnostics_runtime_standings_and_observer () =
            "keepers": [
              {
                "name": "alpha",
-               "phase": "Failing",
+               "phase": "running",
                "failing_since": 1795253000.0,
                "next_action": "Check provider auth",
                "last_failure": { "cause": "HTTP 401 unauthorized", "at_unix": 1795253500.0 },

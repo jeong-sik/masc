@@ -103,7 +103,7 @@ describe('isKeeperOffline', () => {
       expect(isKeeperOffline({ diagnostic: { health_state } })).toBe(false)
     },
   )
-  // Failing phase 의 keeper 는 턴을 계속 돌리고 있다. 턴이 실패할 뿐 멈춘 게 아니다.
+  // health=failing 인 keeper 는 Running 이고 턴을 계속 돌린다. 턴이 실패할 뿐 멈춘 게 아니다.
   it('health=failing 은 턴이 실패하는 것이지 멈춘 것이 아니다', () => {
     expect(isKeeperOffline({ diagnostic: { health_state: 'failing' } })).toBe(false)
   })
@@ -126,7 +126,7 @@ describe('isKeeperOffline', () => {
 // control-plane 의 paused 뿐이다.
 describe('running 판정은 phase 와 health 로만 한다', () => {
   it('running 계열 phase 는 running 이다', () => {
-    for (const phase of ['Running', 'Failing', 'Draining']) {
+    for (const phase of ['Running', 'Draining']) {
       expect(isKeeperRunningExcludingRestarting(k({ phase } as Partial<Keeper>))).toBe(true)
     }
   })
@@ -191,7 +191,7 @@ describe('isKeeperCrashed — audit A1 (2026-05-19)', () => {
   })
   it.each<[Keeper['phase']]>([
     ['Running'], ['Paused'], ['Offline'], ['Stopped'], ['Restarting'],
-    ['Failing'], ['Draining'],
+    ['Draining'],
   ])('phase=%s ⇒ NOT crashed (terminal-failure-only subset)', (phase) => {
     expect(isKeeperCrashed(k({ phase }))).toBe(false)
   })
@@ -212,7 +212,7 @@ describe('isCrashedPhase — SSE-safe casing checker', () => {
       expect(isCrashedPhase(phase)).toBe(true)
     },
   )
-  it.each(['Running', 'running', 'Paused', 'Failing', 'Offline', 'Restarting'])(
+  it.each(['Running', 'running', 'Paused', 'Offline', 'Restarting'])(
     'phase=%s ⇒ NOT crashed',
     (phase) => {
       expect(isCrashedPhase(phase)).toBe(false)
@@ -259,7 +259,7 @@ describe('keeperCanWakeup', () => {
 
 describe('isKeeperRunningExcludingRestarting — RFC-0135 PR-11', () => {
   it.each([
-    ['Running'], ['Failing'], ['Draining'],
+    ['Running'], ['Draining'],
   ])('phase=%s ⇒ running', (phase) => {
     expect(isKeeperRunningExcludingRestarting(k({ status: 'unknown', phase: phase as Keeper['phase'] }))).toBe(true)
   })

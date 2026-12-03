@@ -50,17 +50,7 @@ const KeeperCompositeDecisionStageSchema = string()
 
 const KeeperCompositeRuntimeStateSchema = string()
 
-const KeeperCompositeContextActionsSchema = object({
-  handoff: boolean(),
-})
-
-const KeeperCompositeMeasurementSchema = object({
-  captured: boolean(),
-  context_actions: optional(KeeperCompositeContextActionsSchema),
-})
-
 const KeeperCompositeInvariantsSchema = object({
-  event_priority_monotone: boolean(),
   phase_derivation_agreement: boolean(),
 })
 
@@ -81,9 +71,6 @@ const KeeperPhaseDiagnosisSchema = object({
   conditions: object({
     launch_pending: boolean(),
     fiber_alive: boolean(),
-    heartbeat_healthy: boolean(),
-    turn_healthy: boolean(),
-    context_handoff_needed: boolean(),
     operator_paused: boolean(),
     stop_requested: boolean(),
     restart_requested: boolean(),
@@ -285,7 +272,6 @@ export const KeeperCompositeSnapshotSchema = object({
   turn_phase: KeeperCompositeTurnPhaseSchema,
   decision: object({ stage: KeeperCompositeDecisionStageSchema }),
   runtime: object({ state: KeeperCompositeRuntimeStateSchema }),
-  measurement: KeeperCompositeMeasurementSchema,
   invariants: KeeperCompositeInvariantsSchema,
   fsm_guard_violations: number(),
   fsm_guard_violation_breakdown: fallback(array(FsmGuardViolationBucketSchema), []),

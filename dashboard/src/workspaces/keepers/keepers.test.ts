@@ -3571,7 +3571,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
             name: 'e-masc-the-leader',
             ownership: { kind: 'operator' },
             status: 'active',
-            phase: 'failing',
+            phase: 'running',
             health: 'failing',
             paused: false,
             keepalive_running: true,
@@ -4056,7 +4056,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const header = (keeper: KeeperRosterItem) => html`
       <${KeeperHeader} keeper=${keeper} activeTab="chat" onSelectTab=${vi.fn()} onLifecycleMutated=${vi.fn()} onDeleted=${vi.fn()} />
     `
-    const blocked = makeRosterKeeper({ health: 'failing', phase: 'failing', runtime_blocker_summary: 'provider 429' })
+    const blocked = makeRosterKeeper({ health: 'failing', phase: 'running', runtime_blocker_summary: 'provider 429' })
     const view = render(header(blocked))
     const trigger = () => view.getByRole('button', { name: 'Keeper 런타임 상태 세부정보' })
     expect(trigger().getAttribute('aria-expanded')).toBe('false')

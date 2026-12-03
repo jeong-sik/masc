@@ -22,11 +22,14 @@ type desk = {
 
 type t = {
   connection : connection;
+  renewed_run : (string * string) option;
+      (* A successful roster read can precede a second refusal of the same
+         saved POST. Keep its Keeper and request ID until the run advances. *)
   desks : desk list;  (* One per scope connected, in the order first connected. *)
 }
 
 let default_server = "http://127.0.0.1:8935"
-let start () = ({ connection = Loading; desks = [] }, [ Worker.Load_settings ])
+let start () = ({ connection = Loading; renewed_run = None; desks = [] }, [ Worker.Load_settings ])
 let empty_desk scope = { scope; roster = None; chats = []; selected = None; notice = None; waiting = [] }
 
 let desk_of t scope =
@@ -84,8 +87,8 @@ let connect t ~server_text ~credential =
 
 let disconnect t = (disconnected t, [])
 
-let identify ?(after_refusal = false) t settings =
-  ({ t with connection = Identifying { settings; after_refusal } }, [ Worker.Identify settings ])
+let identify ?(after_refusal = false) ?renewed_run t settings =
+  ({ t with connection = Identifying { settings; after_refusal }; renewed_run }, [ Worker.Identify settings ])
 
 let refresh_roster t =
   match t.connection with
@@ -136,13 +139,15 @@ let act t keeper action =
 type refusal =
   | Not_refused
   | Read_refused
-  | Run_refused  (** The run stopped for sign-in; its record waits on disk. *)
+  | Run_progress of string
+  | Run_refused of string  (** The run stopped for sign-in; its record waits on disk. *)
 
 let refusal : Chat_screen.reply -> refusal = function
-  | Event { event = Sign_in _; request_id = _ } -> Run_refused
+  | Event { event = Sign_in _; request_id } -> Run_refused request_id
+  | Event { event = Show _ | Record_changed _ | Ended _; request_id } -> Run_progress request_id
   | History { page = Error Token_refused; read = _ } -> Read_refused
   | History { page = Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _); read = _ }
-  | Event { event = Show _ | Reload_history | Record_changed _ | Ended _ | Interrupted _; request_id = _ }
+  | Event { event = Reload_history | Interrupted _; request_id = _ }
   | Started _ | Send_refused _ | Store_failed _ | Run_stopped _ ->
     Not_refused
 
@@ -159,13 +164,14 @@ let is_current t server =
    read with it worked (proven), or of a token, goes to the form; so a
    server that refuses a session it has just given gets one sign-in, not
    a loop. *)
-let refused t =
+let refused ?run t =
   let to_form (settings : Settings.t) =
     (disconnected ~problem:(Notice_text.credential_refused settings.credential) t, [])
   in
   match t.connection with
   | Connected { settings = { credential = Workspace _; server = _ } as settings; after_refusal = false; connection = _ } ->
-    identify ~after_refusal:true t settings
+    if Option.is_some run && t.renewed_run = run then to_form settings
+    else identify ~after_refusal:true ?renewed_run:run t settings
   | Connected { settings = { credential = Token _; server = _ } as settings; after_refusal = false; connection = _ }
   | Connected { settings; after_refusal = true; connection = _ } ->
     to_form settings
@@ -236,11 +242,16 @@ let chat_reply t (connection : Worker.connection) keeper reply =
        its records again. *)
     match refusal reply with
     | Not_refused -> (t, commands)
-    | (Read_refused | Run_refused) when is_current t connection.server ->
+    | Run_progress id when is_current t connection.server && t.renewed_run = Some (keeper, id) ->
+      (proven { t with renewed_run = None }, commands)
+    | Run_refused id when is_current t connection.server ->
+      let t, more = refused ~run:(keeper, id) t in
+      (t, commands @ more)
+    | Read_refused when is_current t connection.server ->
       let t, more = refused t in
       (t, commands @ more)
-    | Run_refused when is_shown t connection.scope -> (t, commands @ [ Worker.Load_records connection.scope ])
-    | Read_refused | Run_refused -> (t, commands)
+    | Run_refused _ when is_shown t connection.scope -> (t, commands @ [ Worker.Load_records connection.scope ])
+    | Read_refused | Run_refused _ | Run_progress _ -> (t, commands)
 
 let answer t (answer : Worker.answer) =
   match answer with

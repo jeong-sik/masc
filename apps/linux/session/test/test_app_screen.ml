@@ -335,9 +335,25 @@ let session_refused_signs_in_again () =
   let t, resumed = A.answer t (records second.scope [ { (record "imp" "op-1") with accepted = false } ]) in
   Alcotest.(check (list string)) "the stopped run resumes" [ "run imp op-1" ] (command_names resumed);
   Alcotest.(check (list string)) "with the new session" [ "c-2" ] (chat_tokens resumed);
-  (match resumed with
-   | [ Worker.Chat { request = Run { after_sign_in = Some First_post_refused; _ }; _ } ] -> ()
-   | _ -> Alcotest.fail "the renewed session lost the first POST refusal");
+  let first_post_refused = function
+    | Worker.Chat { request = Run { after_sign_in; _ }; _ } ->
+      after_sign_in = Some Chat_operation.First_post_refused
+    | Chat { request = Read_history _ | Send _; _ }
+    | Load_settings | Connect _ | Identify _ | Load_records _ | Read_roster _ | Quit -> false
+  in
+  Alcotest.(check (list bool)) "the renewed session retains the first POST refusal"
+    [ true ] (List.map first_post_refused resumed);
+  let with_roster, _ = A.answer t (Roster { connection = second; roster = Ok { rows = []; unreadable = [] } }) in
+  let twice_refused, commands =
+    A.answer with_roster (event ~connection:second "imp" "op-1" (Sign_in First_post_refused))
+  in
+  Alcotest.(check bool) "a successful roster cannot restart the same refused POST" true (is_form twice_refused);
+  Alcotest.(check (list string)) "no further login for that POST" [] (command_names commands);
+  let following, _ = A.answer with_roster (event ~connection:second "imp" "op-1" (Ended Finished)) in
+  let following = streaming following "other" "op-2" in
+  let later, commands = A.answer following (event ~connection:second "other" "op-2" (Sign_in First_post_refused)) in
+  Alcotest.(check string) "another expired request can renew the session" "identifying" (state later);
+  Alcotest.(check (list string)) "new login for the later POST" [ "identify" ] (command_names commands);
   let t, none = A.answer t (Roster { connection = first; roster = Error Token_refused }) in
   Alcotest.(check (list string)) "the old session's refusal changes nothing" [] (command_names none);
   Alcotest.(check string) "still connected" "connected" (state t);

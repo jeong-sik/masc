@@ -1226,7 +1226,7 @@ let test_health_anon_fallback_and_explicit_token_override () =
                       , {|{"error":"credential lacks CanReadState"}|} )
                   | None, None ->
                       ( 200
-                      , {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"Multi_account","auth_methods":{"google":false,"github":false,"dev_token":false}}|}
+                      , {|{"ok":true,"live":true,"ready":true,"status":"ok","version":"0.99.0","account_mode":"Multi_account","auth_methods":{"google":false,"github":false}}|}
                       )
                 in
                 Eio.Flow.copy_string

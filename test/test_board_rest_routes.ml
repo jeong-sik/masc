@@ -1959,7 +1959,7 @@ let test_board_reaction_optional_auth_rejects_malformed_credentials () =
     ; "empty internal credential", [ "x-masc-internal-token", " " ]
     ]
 
-let test_dashboard_dev_token_can_vote_as_credential_owner () =
+let test_worker_can_vote_as_credential_owner () =
   with_authenticated_activity_router
     ~prefix:"board-reaction-auth-vote-"
   @@ fun ~fx ~base_path ~config:_ ~state:_ ~sw:_ ~clock:_ ~router ~admin_actor:_ ~admin_get:_ ~admin_post:_ ~worker ~worker_actor ->
@@ -2291,9 +2291,9 @@ let () =
             `Quick
             test_board_reaction_optional_auth_rejects_malformed_credentials
         ; test_case
-            "dashboard dev-token can vote as credential owner"
+            "worker can vote as credential owner"
             `Quick
-            test_dashboard_dev_token_can_vote_as_credential_owner
+            test_worker_can_vote_as_credential_owner
         ; test_case
             "reaction batch answers every id asked about"
             `Quick

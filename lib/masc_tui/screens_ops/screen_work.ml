@@ -1,7 +1,7 @@
 open Masc_tui_core
 open Masc_tui_store
 
-let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
+let render_with_task_selection ~on_selected ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   if Rect.is_empty rect then ()
   else
     match Rbac_policy.decide_work_tab model.auth_session model.work.active_tab with
@@ -16,7 +16,7 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
         | Nav.Work_pipeline ->
             Work_views.render_pipeline ~model ~cache ~rect grid
         | Nav.Work_tasks ->
-            Work_views.render_tasks ~model ~cache ~rect grid
+            Work_views.render_tasks ~on_selected ~model ~cache ~rect grid
         | Nav.Work_schedules ->
             Work_schedules_view.render_schedules ~model ~cache ~rect grid
         | Nav.Work_inbox ->
@@ -25,6 +25,8 @@ let render ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
             Work_candle_view.render_candle_scorecard ~model ~cache ~rect grid
         | Nav.Work_harness ->
             Work_harness_view.render_harness ~model ~cache ~rect grid)
+
+let render = render_with_task_selection ~on_selected:(fun _ -> ())
 
 let render_verification ~req_id ~(model : Model.t) ~cache ~(rect : Rect.t) grid =
   Work_dive.render ~req_id ~model ~cache ~rect grid

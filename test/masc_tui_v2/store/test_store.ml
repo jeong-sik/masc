@@ -6189,6 +6189,30 @@ let test_nav_fix5_keeper_chat_scroll_direction_and_home_bound () =
   Alcotest.(check int) "Single Down right after Home decrements immediately"
     (bound - 1) m_home_dn.fleet.chat_scroll_offset
 
+let test_selected_task_uses_filtered_row_order () =
+  let row id title status goal_link : Wire_work.task =
+    { id; title; status; goal_link; description = None; priority = 1;
+      created_at = None; updated_at = None } in
+  let rows = Wire_work.[
+    row "FIRST" "작업 011" Todo Unlinked;
+    row "other" "Task" (InProgress {assignee = "worker"; started_at = ""}) (Linked "g");
+    row "job-01" "작업 012" (AwaitingVerification
+      {assignee = "worker"; started_at = ""; submitted_at = ""; verification_id = "v"}) Unlinked;
+    row "last" "작업 013" (Done {assignee = "worker"; completed_at = ""; notes = None}) (Linked "g")
+  ] in
+  let base = Work_store.apply_planning ~observed_at:t0 {goals = []; tasks = rows} Work_store.empty in
+  List.iter (fun status ->
+    List.iter (fun query ->
+      let work = {base with task_status_filter = status; filter_query = query} in
+      let matching = Work_store.filtered_tasks work in
+      List.iter (fun i ->
+        let expected = if i < 0 then None else List.nth_opt matching i in
+        let seen = Work_store.selected_task {work with selected_index = i} in
+        Alcotest.(check bool) "selection returns the same stored row or absence" true
+          (Option.equal (==) expected seen)) [-1; 0; 1; 2; 3; 4])
+      [""; " 작업 01 "; "first"; "JOB-01"; "unmatched"])
+    Work_store.[Status_all; Status_active; Status_awaiting_verification; Status_todo; Status_unlinked; Status_done]
+
 let test_nav_fix6_work_inbox_filter_and_split_pane_clamping () =
   let m0 = Model.initial ~auth_session:Rbac.admin_session ~cols:140 ~rows:40 () in
   (* 1. Work_inbox with 3 Attention items moves attention.triage_index *)
@@ -30036,6 +30060,8 @@ let () =
             `Quick test_nav_fix4_knowledge_board_chains_and_wiki_clusters;
           Alcotest.test_case "Fix 5: Keeper Dive Chat Up/Down/Wheel/Home/End scroll direction & tight bound"
             `Quick test_nav_fix5_keeper_chat_scroll_direction_and_home_bound;
+          Alcotest.test_case "Task selection preserves filtered row identity"
+            `Quick test_selected_task_uses_filtered_row_order;
           Alcotest.test_case "Fix 6: Work Inbox triage, unified task filters & split-pane Tab clamping"
             `Quick test_nav_fix6_work_inbox_filter_and_split_pane_clamping;
           Alcotest.test_case "Fix 7: Smooth symmetric viewport scrolling across all stores"

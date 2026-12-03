@@ -62,6 +62,7 @@ val render_pipeline :
   unit
 
 val render_tasks :
+  ?on_selected:(string -> unit) ->
   model:Model.t ->
   cache:Card.Cache.t ->
   rect:Rect.t ->

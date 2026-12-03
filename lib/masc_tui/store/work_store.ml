@@ -885,25 +885,20 @@ let task_matches_status filter (tk : Wire_work.task) =
       | Wire_work.Linked _ -> false)
   | Status_done -> task_is_done tk.status
 
-let filtered_tasks t =
+let task_filter t =
   let q = String.trim t.filter_query in
-  let all_tasks = tasks t in
-  if
-    (match t.task_status_filter with
-    | Status_all -> true
-    | Status_active | Status_awaiting_verification | Status_todo
-    | Status_unlinked | Status_done ->
-        false)
-    && String.equal q ""
-  then all_tasks
-  else
-    List.filter
-      (fun (task : Wire_work.task) ->
-        task_matches_status t.task_status_filter task
-        && (String.equal q ""
-           || contains_ci ~needle:q task.title
-           || contains_ci ~needle:q task.id))
-      all_tasks
+  match t.task_status_filter with
+  | Status_all when String.equal q "" -> None
+  | (Status_all | Status_active | Status_awaiting_verification | Status_todo
+    | Status_unlinked | Status_done) as status ->
+      Some (fun (task : Wire_work.task) ->
+        task_matches_status status task
+        && (String.equal q "" || contains_ci ~needle:q task.title || contains_ci ~needle:q task.id))
+
+let filtered_tasks t =
+  match task_filter t with
+  | None -> tasks t
+  | Some matches -> List.filter matches (tasks t)
 
 let filtered_verifications t =
   let q = String.trim t.filter_query in
@@ -1113,8 +1108,17 @@ let apply_planning ~observed_at (planning : Wire_work.planning_snapshot) t =
       planning = Observed.settle (Observed.answer ~observed_at planning) t.planning }
 
 let selected_task t =
-  let ts = filtered_tasks t in
-  if t.selected_index < 0 then None else List.nth_opt ts t.selected_index
+  if t.selected_index < 0 then None
+  else match task_filter t with
+    | None -> List.nth_opt (tasks t) t.selected_index
+    | Some matches ->
+        let rec nth index = function
+          | [] -> None
+          | task :: rest when matches task ->
+              if index = 0 then Some task else nth (index - 1) rest
+          | _ :: rest -> nth index rest
+        in
+        nth t.selected_index (tasks t)
 
 let selected_verification t =
   let vs = filtered_verifications t in

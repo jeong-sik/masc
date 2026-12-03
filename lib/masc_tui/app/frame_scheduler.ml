@@ -1,5 +1,4 @@
 type pace =
-  | Pace_immediate
   | Pace_interactive
   | Pace_animation
 
@@ -8,7 +7,6 @@ let frame_interval_30fps_ns = 33_333_333L
 let backpressure_retry_ns = 8_000_000L
 
 let interval_ns = function
-  | Pace_immediate -> 0L
   | Pace_interactive -> frame_interval_60fps_ns
   | Pace_animation -> frame_interval_30fps_ns
 
@@ -85,9 +83,7 @@ let create ?(window_capacity = 60) () =
 
 let faster_pace a b =
   match a, b with
-  | Pace_immediate, _ | _, Pace_immediate -> Pace_immediate
-  | Pace_interactive, Pace_interactive
-  | Pace_interactive, Pace_animation | Pace_animation, Pace_interactive -> Pace_interactive
+  | Pace_interactive, _ | _, Pace_interactive -> Pace_interactive
   | Pace_animation, Pace_animation -> Pace_animation
 
 let mark_dirty ?(pace = Pace_interactive) t =
@@ -111,7 +107,7 @@ let earliest_opt a b =
   | None, x | x, None -> x
   | Some x, Some y -> Some (if Int64.compare x y <= 0 then x else y)
 
-let decide ~now_ns ~output_behind t =
+let decide ?(input_ready = fun () -> false) ~now_ns ~output_behind t =
   if not t.dirty then
     match t.extra_deadline_ns with
     | None -> Sleep_idle
@@ -128,7 +124,7 @@ let decide ~now_ns ~output_behind t =
     | None -> Render_now
     | Some last_ns ->
         let due_ns = add_saturating last_ns (interval_ns t.pace) in
-        if Int64.compare now_ns due_ns >= 0 then Render_now
+        if Int64.compare now_ns due_ns >= 0 || input_ready () then Render_now
         else Wait_until { deadline_ns = due_ns }
 
 let push_sample t fresh =
@@ -196,8 +192,8 @@ let record_skipped_backpressure ~now_ns:_ t =
     frames_skipped_backpressure = t.frames_skipped_backpressure + 1;
   }
 
-let next_deadline ~now_ns ~output_behind t =
-  match decide ~now_ns ~output_behind t with
+let next_deadline ?input_ready ~now_ns ~output_behind t =
+  match decide ?input_ready ~now_ns ~output_behind t with
   | Render_now -> Next_deadline_ns (Some now_ns)
   | Skip_backpressure { retry_at_ns } ->
       Next_deadline_ns (earliest_opt (Some retry_at_ns) t.extra_deadline_ns)

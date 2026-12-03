@@ -18,6 +18,9 @@ type t = {
   chats : (string * Chat_screen.t) list;  (** By Keeper, in the order opened. *)
   selected : string option;  (** The Keeper whose chat is shown. *)
   notice : string option;  (** A problem of the window, not of one chat. *)
+  waiting : (string * Chat_screen.request) list;
+      (** By Keeper, the requests the chats made while not connected,
+          oldest first; they go with the next connection. *)
 }
 
 val default_server : string
@@ -32,7 +35,8 @@ val connect : t -> server_text:string -> token:string -> t * Worker.command list
 
 val disconnect : t -> t * Worker.command list
 (** Back to the form. Messages already running go on with the token they
-    started with. *)
+    started with, and their chats take each reply; what a chat asks for
+    then waits for the next connection. *)
 
 val refresh_roster : t -> t * Worker.command list
 

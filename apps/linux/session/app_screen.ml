@@ -11,12 +11,13 @@ type t = {
   chats : (string * Chat_screen.t) list;
   selected : string option;
   notice : string option;
+  waiting : (string * Chat_screen.request) list;
 }
 
 let default_server = "http://127.0.0.1:8935"
 
 let start () =
-  ({ connection = Loading; roster = None; chats = []; selected = None; notice = None }, [ Worker.Load_settings ])
+  ({ connection = Loading; roster = None; chats = []; selected = None; notice = None; waiting = [] }, [ Worker.Load_settings ])
 
 let server_text t =
   match t.connection with
@@ -55,31 +56,49 @@ let opened t keeper =
   | Some chat -> (chat, [])
   | None -> Chat_screen.create ~keeper
 
-let with_chat t keeper change =
+(* A chat's requests go to the worker with the connection's server; made
+   while there is none, they wait for the next. *)
+let route t ~keeper requests =
   match t.connection with
-  | Connected settings ->
-    let chat, opening = opened t keeper in
-    let chat, requests = change chat in
-    (set_chat t keeper chat, commands_for settings ~keeper (opening @ requests))
-  | Loading | Disconnected _ -> (t, [])
+  | Connected settings -> (t, commands_for settings ~keeper requests)
+  | Loading | Disconnected _ -> ({ t with waiting = t.waiting @ List.map (fun request -> (keeper, request)) requests }, [])
+
+(* The chat takes every change, connected or not: a reply of a run that
+   goes on after a disconnect still moves it on. *)
+let with_chat t keeper change =
+  let chat, opening = opened t keeper in
+  let chat, requests = change chat in
+  route (set_chat t keeper chat) ~keeper (opening @ requests)
 
 let select t keeper =
-  let t, commands = with_chat t keeper (fun chat -> (chat, [])) in
-  ({ t with selected = Some keeper }, commands)
+  match t.connection with
+  | Connected _ ->
+    let t, commands = with_chat t keeper (fun chat -> (chat, [])) in
+    ({ t with selected = Some keeper }, commands)
+  | Loading | Disconnected _ -> (t, [])
 
 let act t keeper action =
-  match chat t keeper with
-  | Some _ -> with_chat t keeper action
-  | None -> (t, [])
+  match (t.connection, chat t keeper) with
+  | Connected _, Some _ -> with_chat t keeper action
+  | (Loading | Disconnected _), _ | Connected _, None -> (t, [])
 
-(* Only the reply that brings the refusal goes back to the form; the chat
-   keeps its notice after a new connect. *)
-let refuses_token : Chat_screen.reply -> bool = function
-  | Event { event = Sign_in _; request_id = _ } | History { page = Error Token_refused; read = _ } -> true
+type refusal =
+  | Not_refused
+  | Read_refused
+  | Run_refused  (** The run stopped for sign-in; its record waits on disk. *)
+
+let refusal : Chat_screen.reply -> refusal = function
+  | Event { event = Sign_in _; request_id = _ } -> Run_refused
+  | History { page = Error Token_refused; read = _ } -> Read_refused
   | History { page = Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _); read = _ }
   | Event { event = Show _ | Reload_history | Record_changed _ | Ended _ | Interrupted _; request_id = _ }
   | Started _ | Send_refused _ | Store_failed _ | Run_stopped _ ->
-    false
+    Not_refused
+
+let is_current t server =
+  match t.connection with
+  | Connected settings -> Masc_desktop_net.Http_exchange.same (Worker.server_of settings) server
+  | Loading | Disconnected _ -> false
 
 let token_refused_problem = "토큰이 거절됐어요. 다시 연결해 주세요."
 
@@ -89,8 +108,11 @@ let unreadable_text ({ name; problem } : Operation_store.unreadable) =
   | Under_another_name request_id -> Printf.sprintf "%s(다른 이름에 든 %s 의 기록이에요)" name request_id
   | Not_read message -> Printf.sprintf "%s(읽지 못했어요: %s)" name message
 
+(* What the chats asked for while there was no connection goes now. *)
 let connected t settings =
-  ({ t with connection = Connected settings }, [ Worker.Read_roster (Worker.server_of settings) ])
+  let server = Worker.server_of settings in
+  ( { t with connection = Connected settings; waiting = [] },
+    Worker.Read_roster server :: List.map (fun (keeper, request) -> Worker.Chat { server; keeper; request }) t.waiting )
 
 let answer t (answer : Worker.answer) =
   match answer with
@@ -130,11 +152,24 @@ let answer t (answer : Worker.answer) =
     (t, commands)
   | Saved_records (Error message) ->
     ({ t with notice = Some (Printf.sprintf "저장된 메시지 기록을 읽지 못했어요: %s" message) }, [])
-  | Roster (Error Token_refused) -> (disconnected ~problem:token_refused_problem { t with roster = None }, [])
-  | Roster ((Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _)) as roster) -> ({ t with roster = Some roster }, [])
-  | Chat_reply { keeper; reply } -> (
+  | Roster { server; roster = _ } when not (is_current t server) ->
+    (* A list read for a connection the window has left. *)
+    (t, [])
+  | Roster { roster = Error Token_refused; server = _ } ->
+    (disconnected ~problem:token_refused_problem { t with roster = None }, [])
+  | Roster { roster = (Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _)) as roster; server = _ } ->
+    ({ t with roster = Some roster }, [])
+  | Chat_reply { server; keeper; reply } -> (
     match chat t keeper with
     | None -> (t, [])
-    | Some _ ->
+    | Some _ -> (
       let t, commands = with_chat t keeper (fun chat -> Chat_screen.handle chat reply) in
-      if refuses_token reply then (disconnected ~problem:token_refused_problem t, commands) else (t, commands))
+      (* Only a refusal of the token the window uses sends it back to the
+         form; the chat keeps its notice after a new connect. A run an
+         older token started and the server stopped for sign-in resumes
+         with the one the window has now. *)
+      match (refusal reply, is_current t server, t.connection) with
+      | Not_refused, _, _ -> (t, commands)
+      | (Read_refused | Run_refused), true, _ -> (disconnected ~problem:token_refused_problem t, commands)
+      | Run_refused, false, Connected _ -> (t, commands @ [ Worker.Load_records ])
+      | Read_refused, false, _ | Run_refused, false, (Loading | Disconnected _) -> (t, commands)))

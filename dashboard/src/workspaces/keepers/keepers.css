@@ -850,6 +850,9 @@
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr) clamp(20%, calc(100% - 26rem), 45%);
   }
+  .kp-chat-shell[data-companion-open="true"][data-reply-evidence-open="true"] {
+    grid-template-rows: minmax(0, 1fr) minmax(0, 3fr);
+  }
   .kp-chat-shell[data-companion-open="true"] > .kp-companion-split-handle {
     display: none;
   }
@@ -2922,9 +2925,5 @@ details[open] > .kp-sub-summary::before {
   .kp-reply-evidence-inputs > summary {
     min-height: 44px;
     touch-action: manipulation;
-  }
-
-  .kp-chat-shell[data-companion-open="true"][data-reply-evidence-open="true"] {
-    grid-template-rows: minmax(0, 1fr) minmax(0, 3fr);
   }
 }

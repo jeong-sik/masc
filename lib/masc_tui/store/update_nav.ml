@@ -13553,9 +13553,7 @@ let apply_move (m : Model.t) dir =
         let delta = move_delta dir in
         ( {
             m with
-            account =
-              Account_store.move_selection
-                ~rows:(Operator_accounts.visible_rows m) ~delta m.account;
+            account = Operator_accounts.move ~delta m;
           }
         , [] )
     | Some Nav.Help ->

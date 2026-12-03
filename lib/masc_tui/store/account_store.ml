@@ -300,19 +300,21 @@ let move_selection ~rows ~delta t =
       | None -> 0
     in
     match List.nth_opt rows (clamp_idx count (current + delta)) with
-    | Some row -> { t with cursor = Some (On_row row) }
+    | Some row -> { t with cursor = Some (On_row row); scroll_offset = 0 }
     | None -> { t with cursor = None }
 
 let open_operator_detail ~rows t =
-  match selected_row ~rows t with
-  | Some (Operator_account scope_id) ->
-      Some { t with cursor = Some (Operator_detail scope_id) }
-  | Some (Own_account _) | None -> None
+  match t.cursor, selected_row ~rows t with
+  | Some (Operator_detail current), Some (Operator_account scope_id)
+    when String.equal current scope_id -> Some t
+  | _, Some (Operator_account scope_id) ->
+      Some { t with cursor = Some (Operator_detail scope_id); scroll_offset = 0 }
+  | _, (Some (Own_account _) | None) -> None
 
 let close_operator_detail t =
   match t.cursor with
   | Some (Operator_detail scope_id) ->
-      Some { t with cursor = Some (On_row (Operator_account scope_id)) }
+      Some { t with cursor = Some (On_row (Operator_account scope_id)); scroll_offset = 0 }
   | Some (On_row _) | None -> None
 
 let operator_detail t =

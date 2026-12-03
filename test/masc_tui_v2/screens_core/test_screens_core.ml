@@ -1,4 +1,5 @@
 open Masc_tui_core
+open Masc_tui_keymap
 open Masc_tui_term
 open Masc_tui_ui
 open Masc_tui_protocol
@@ -992,6 +993,41 @@ let render_full ~model ~cols ~rows =
       grid
   in
   (grid, cursor)
+
+let test_operator_account_viewport () =
+  let cols, rows = 90, 20 in
+  let usage_window index : Wire_runtime.usage_window =
+    { limit_id = None; kind = Window_provider_label (Printf.sprintf "win%02d" index);
+      role = Role_gates_model_calls; source = None; utilization = Util_percent 12;
+      resets_at_unix = None; observed_at_unix = 0.0 }
+  in
+  let account index : Wire_runtime.account_usage =
+    { scope = "credential"; scope_id = Printf.sprintf "operator-%02d" index;
+      credential_source = Source_env "OPERATOR_TEST_KEY"; runtime_ids = [];
+      credential_state = Some Credential_configured; providers = [];
+      state = Account_reported (List.init 24 usage_window); cost_state = Format_val.Unreported }
+  in
+  let initial = Model.initial ~auth_session:Rbac.admin_session ~cols ~rows ~lang:Say.Lang_en () in
+  let model =
+    { initial with nav = { initial.nav with overlay = Some Nav.Account };
+      runtime = Runtime_store.apply_usage_windows ~observed_at:Clock.Mono.zero
+          { since_unix = 0.0; accounts = List.init 24 account } initial.runtime }
+  in
+  let press key model =
+    fst (Update.step ~now:Clock.Mono.zero model
+           (Msg.Key_event { key; mods = Keymap.Input.no_mods }))
+  in
+  let render model = render_full ~model ~cols ~rows |> fst |> grid_all_text in
+  let last = press (Keymap.Input.Char "G") model in
+  assert_contains ~label:"selected operator account fits" ~needle:"operator-23" (render last);
+  let detail = press Keymap.Input.Enter last in
+  assert_contains ~label:"detail begins at the first usage window" ~needle:"win00" (render detail);
+  let end_detail = press (Keymap.Input.Char "G") detail in
+  let text = render end_detail in
+  assert_contains ~label:"last usage window can be reached" ~needle:"win23" text;
+  assert_contains ~label:"operator identity stays visible while scrolling" ~needle:"operator-23" text;
+  let back = press Keymap.Input.Escape end_detail in
+  assert_contains ~label:"closing detail restores its selected row" ~needle:"operator-23" (render back)
 
 (* ---------- Tests ---------- *)
 
@@ -4481,6 +4517,8 @@ let () =
             `Quick test_layer2_pulse_honesty_degradation_and_waiting_verifications;
           Alcotest.test_case "compact 3-row auto-fold and expand triggers" `Quick
             test_compact_chrome_auto_fold;
+          Alcotest.test_case "account viewport follows selected rows and scrolls detail" `Quick
+            test_operator_account_viewport;
           Alcotest.test_case "footer never overflows across 80/90/140/180 KO & EN" `Quick
             test_footer_never_overflows;
           Alcotest.test_case "freshness pills and 90x28 sub-tab fit" `Quick

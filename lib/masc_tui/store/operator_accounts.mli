@@ -21,6 +21,11 @@ val visible_rows : Model.t -> Account_store.account_row list
 (** The overlay's rows in order: the person's own provider accounts, then the
     operator accounts. *)
 
+val detail_open : Model.t -> bool
+
+val move : delta:int -> Model.t -> Account_store.t
+(** Move between accounts, or scroll through the open detail. *)
+
 val keepers_of :
   keepers:Wire_fleet.keeper_summary list ->
   lanes:Wire_runtime.failover_lane list ->
@@ -52,6 +57,9 @@ type line = {
 val section_lines : Model.t -> line list
 (** The group's lines: a header, then the account rows, or the open detail.
     [[]] when the session may not read operator accounts. *)
+
+val viewport_lines : height:int -> Model.t -> line list -> line list
+(** Keep the selected row in view, or show the requested part of the detail. *)
 
 val footer_hint : Model.t -> Say.t option
 (** The keys the group adds to the overlay's footer. *)

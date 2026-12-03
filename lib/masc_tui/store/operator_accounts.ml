@@ -207,6 +207,22 @@ let detail_lines (m : Model.t) (acct : Wire_runtime.account_usage) =
   @ [ detail (say m ~ko:"한도:" ~en:"Windows:") ]
   @ windows
 
+let detail_account (m : Model.t) =
+  Option.bind (Account_store.operator_detail m.account) (fun scope_id ->
+      List.find_opt
+        (fun (acct : Wire_runtime.account_usage) -> String.equal acct.scope_id scope_id)
+        (accounts m))
+
+let detail_open m = Option.is_some (detail_account m)
+
+let move ~delta (m : Model.t) =
+  match detail_account m with
+  | None -> Account_store.move_selection ~rows:(visible_rows m) ~delta m.account
+  | Some acct ->
+      let last = Int.max 0 (List.length (detail_lines m acct) - 2) in
+      let scroll_offset = Int.min last (Int.max 0 (m.account.scroll_offset + delta)) in
+      { m.account with scroll_offset }
+
 let section_lines (m : Model.t) =
   if not (readable m) then []
   else
@@ -224,14 +240,7 @@ let section_lines (m : Model.t) =
     | Observed.Value { data = { Wire_runtime.accounts = []; _ }; _ } ->
         status (say m ~ko:"보고된 계정 없음" ~en:"none reported") Tone_muted
     | Observed.Value { data = { Wire_runtime.accounts; _ }; _ } -> (
-        let detail_of =
-          Option.bind (Account_store.operator_detail m.account) (fun scope_id ->
-              List.find_opt
-                (fun (acct : Wire_runtime.account_usage) ->
-                  String.equal acct.scope_id scope_id)
-                accounts)
-        in
-        match detail_of with
+        match detail_account m with
         | Some acct -> header :: detail_lines m acct
         | None ->
             let selected = Account_store.selected_row ~rows:(visible_rows m) m.account in
@@ -251,15 +260,32 @@ let section_lines (m : Model.t) =
                    })
                  accounts)
 
+let viewport_lines ~height (m : Model.t) lines =
+  if height <= 0 then []
+  else
+    match lines with
+    | [] -> []
+    | header :: title :: details when detail_open m ->
+        let pinned = if height >= 3 then [ header; title ] else if height = 2 then [ title ] else [] in
+        let count = height - List.length pinned in
+        let first = Int.min (Int.max 0 (List.length details - 1)) m.account.scroll_offset in
+        pinned @ (details |> List.drop first |> List.take count)
+    | header :: rows ->
+        let pinned = if height >= 2 || rows = [] then [ header ] else [] in
+        let count = height - List.length pinned in
+        let selected = List.find_index (fun line -> line.tone = Tone_selected_row) rows in
+        let first = Int.max 0 (Option.value selected ~default:0 - count + 1) in
+        pinned @ (rows |> List.drop first |> List.take count)
+
 let footer_hint (m : Model.t) =
   if not (readable m) then None
   else
-    match Account_store.operator_detail m.account with
-    | Some _ -> Some (Say.make ~ko:" · [Esc] 목록" ~en:" · [Esc] List")
-    | None -> (
+    if detail_open m then
+      Some (Say.make ~ko:"[j/k] 스크롤 · [Esc] 목록" ~en:"[j/k] Scroll · [Esc] List")
+    else (
         match accounts m with
         | [] -> None
         | _ :: _ ->
             Some
-              (Say.make ~ko:" · [j/k] 계정 · [Enter] 운영자 계정 자세히"
-                 ~en:" · [j/k] Account · [Enter] Operator account detail"))
+              (Say.make ~ko:"[j/k] 계정 · [Enter] 운영자 계정 자세히"
+                 ~en:"[j/k] Account · [Enter] Operator account detail"))

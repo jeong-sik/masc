@@ -199,8 +199,17 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
         Rect.make ~x:content_x ~y:inner.y ~w:content_w
           ~h:(Int.max 0 (body_bottom - inner.y))
       in
+      let operator_lines =
+        if editing || model.account.clear_token_armed then []
+        else Operator_accounts.section_lines model
+      in
+      let operator_detail = operator_lines <> [] && Operator_accounts.detail_open model in
+      let main_bottom =
+        if operator_detail then inner.y
+        else Int.max inner.y (body_bottom - Int.min 3 (List.length operator_lines))
+      in
       let y = ref inner.y in
-      let line_ok () = !y < body_bottom in
+      let line_ok () = !y < main_bottom in
       let next_line () = y := !y + 1 in
       (* Section 1: Identity & Session *)
       if line_ok () then begin
@@ -541,17 +550,19 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                       ~rows:(Operator_accounts.visible_rows model)
                       model.account
                   in
+                  let is_selected (acc : Wire_account.provider_account) =
+                    match selected with
+                    | Some row ->
+                        Account_store.equal_account_row row
+                          (Account_store.Own_account acc.provider_account_id)
+                    | None -> false
+                  in
+                  let selected_index = List.find_index is_selected data.provider_accounts in
+                  let first = Int.max 0 (Option.value selected_index ~default:0 - (main_bottom - !y) + 1) in
                   List.iter
                     (fun (acc : Wire_account.provider_account) ->
                       if line_ok () then begin
-                        let is_sel =
-                          match selected with
-                          | Some row ->
-                              Account_store.equal_account_row row
-                                (Account_store.Own_account
-                                   acc.provider_account_id)
-                          | None -> false
-                        in
+                        let is_sel = is_selected acc in
                         let rbg =
                           Color.of_rgb
                             (if is_sel then theme.selection_bg else theme.surface_2)
@@ -578,13 +589,13 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                              ~style:st txt);
                         next_line ()
                       end)
-                    data.provider_accounts
+                    (List.drop first data.provider_accounts)
           end);
       (* Section 4: Operator accounts, admin only (RFC
          operator-quota-under-accounts §4.3) *)
       List.iter
         (fun (line : Operator_accounts.line) ->
-          if line_ok () then begin
+          if !y < body_bottom then begin
             (match line.tone with
             | Operator_accounts.Tone_header ->
                 Card.draw_hairline ~pad_x ~label:line.text ~focused:false ~bg
@@ -616,7 +627,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                      ~style:warn_st ("  " ^ line.text)));
             next_line ()
           end)
-        (Operator_accounts.section_lines model);
+        (Operator_accounts.viewport_lines ~height:(Int.max 0 (body_bottom - !y)) model operator_lines);
       (* Bottom truthful action bar *)
       if footer_h > 0 then begin
         let fy = Rect.bottom inner - 1 in
@@ -660,7 +671,9 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
         in
         let bar =
           match Operator_accounts.footer_hint model with
-          | Some hint when not editing -> bar ^ Say.resolve lang hint
+          | Some hint when operator_lines <> [] ->
+              let hint = Say.resolve lang hint in
+              if operator_detail then hint else hint ^ " · " ^ bar
           | Some _ | None -> bar
         in
         ignore (put_clipped grid ~clip:f_clip ~x:content_x ~y:fy ~style:acc_st bar)

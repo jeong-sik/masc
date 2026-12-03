@@ -1013,27 +1013,27 @@ let dispatch_account_overlay_key ~now (m : Model.t)
           Some (Update_actions.execute_action ~now m Keymap.Refresh)
     | Keymap.Input.Char "j" when is_printable_key norm ->
         Some
-          ( { m with account = Account_store.move_selection ~rows:(Operator_accounts.visible_rows m) ~delta:1 m.account }
+          ( { m with account = Operator_accounts.move ~delta:1 m }
           , [] )
     | Keymap.Input.Char "k" when is_printable_key norm ->
         Some
           ( {
               m with
-              account = Account_store.move_selection ~rows:(Operator_accounts.visible_rows m) ~delta:(-1) m.account;
+              account = Operator_accounts.move ~delta:(-1) m;
             }
           , [] )
     | Keymap.Input.Char "g" when is_printable_key norm ->
         Some
           ( {
               m with
-              account = Account_store.move_selection ~rows:(Operator_accounts.visible_rows m) ~delta:(-100000) m.account;
+              account = Operator_accounts.move ~delta:(-100000) m;
             }
           , [] )
     | Keymap.Input.Char "G" when is_printable_key norm ->
         Some
           ( {
               m with
-              account = Account_store.move_selection ~rows:(Operator_accounts.visible_rows m) ~delta:100000 m.account;
+              account = Operator_accounts.move ~delta:100000 m;
             }
           , [] )
     | Keymap.Input.Char "?" when is_printable_key norm ->

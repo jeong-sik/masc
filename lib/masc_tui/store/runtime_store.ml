@@ -2333,8 +2333,7 @@ let keeper_spend_rows t : keeper_spend_row list =
                   cost_usd;
                   cost_complete =
                     Option.is_some (Observed.to_option r.total_cost_usd)
-                    && r.cost_unreported_samples = 0
-                    && r.cost_unread_samples = 0;
+                    && r.cost_missing_samples = 0;
                   cost_per_turn_usd =
                     (if r.sample_count > 0 then
                        Some (cost_usd /. Float.of_int r.sample_count)

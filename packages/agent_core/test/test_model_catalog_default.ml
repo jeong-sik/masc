@@ -523,9 +523,9 @@ let test_openai_rows_price_12h_cache_writes () =
       | Some (entry : Model_catalog.model_entry) ->
         (match entry.long_context with
          | Some tier ->
-           check int (model_id ^ " long threshold") 272_000 tier.threshold_tokens;
-           check (float 0.0001) (model_id ^ " long input") expected_input tier.input_per_million;
-           check (float 0.0001) (model_id ^ " long output") expected_output tier.output_per_million
+           Alcotest.check int (model_id ^ " long threshold") 272_000 tier.threshold_tokens;
+           Alcotest.check (float 0.0001) (model_id ^ " long input") expected_input tier.input_per_million;
+           Alcotest.check (float 0.0001) (model_id ^ " long output") expected_output tier.output_per_million
          | None -> failf "%s has no long-context tier" model_id))
     [ "gpt-6.2-sol", 4.0, 15.0
     ; "gpt-6.2-astra", 16.0, 60.0
@@ -537,7 +537,7 @@ let test_openai_rows_price_12h_cache_writes () =
   with
   | None -> fail "openrouter gpt-5.6-sol resolves to no catalog row"
   | Some (entry : Model_catalog.model_entry) ->
-    check (option (float 0.0001)) "OpenRouter 12h support is not invented"
+    Alcotest.check (option (float 0.0001)) "OpenRouter 12h support is not invented"
       None entry.cache_write_12h_multiplier
 ;;
 

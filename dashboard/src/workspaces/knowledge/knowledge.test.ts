@@ -1988,6 +1988,11 @@ describe('workspaces/knowledge', () => {
       reconnectListeners.add(listener)
       return () => { reconnectListeners.delete(listener) }
     })
+    const resyncListeners = new Set<observer.ResyncListener>()
+    vi.spyOn(observer, 'subscribeObserverResync').mockImplementation((listener) => {
+      resyncListeners.add(listener)
+      return () => { resyncListeners.delete(listener) }
+    })
     const fetchedUrls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       fetchedUrls.push(String(input))
@@ -2005,6 +2010,15 @@ describe('workspaces/knowledge', () => {
     for (const listener of reconnectListeners) listener()
     await flushUi()
     expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([2, 2])
+
+    // A dropped stream reads nothing yet: its reconnect will.
+    for (const listener of resyncListeners) listener('observer_eof')
+    await flushUi()
+    expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([2, 2])
+    // A resync the server asks for inside a live stream reads again now.
+    for (const listener of resyncListeners) listener('observer_resync_required')
+    await flushUi()
+    expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([3, 3])
   })
 
   describe('a link to one item, and the list read again', () => {

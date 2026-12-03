@@ -76,6 +76,29 @@ describe('Proposal A+ declarative router & RBAC manifest', () => {
       subroute: 'prompts',
       access: 'member',
     })
+    // An attached Lane Add-on has its own address under the Add-ons tab (#56660).
+    expect(resolveRoute('/runtime/addons/music-studio')).toMatchObject({
+      path: '/runtime/addons/music-studio',
+      workspace: 'runtime',
+      subroute: 'addons',
+      entityId: 'music-studio',
+      access: 'member',
+    })
+    expect(resolveRoute('/runtime/addons/music%20studio/')).toMatchObject({
+      path: '/runtime/addons/music%20studio',
+      entityId: 'music studio',
+    })
+    // Only the Add-ons tab owns an entity segment.
+    expect(resolveRoute('/runtime/quotas/music-studio')).toMatchObject({
+      path: '/runtime/quotas',
+      subroute: 'quotas',
+      entityId: undefined,
+    })
+    expect(resolveRoute('/runtime/unknown/music-studio')).toMatchObject({
+      path: '/runtime/quotas',
+      subroute: 'quotas',
+      entityId: undefined,
+    })
     expect(resolveRoute('/infra/repos')).toMatchObject({
       workspace: 'infra',
       subroute: 'repos',

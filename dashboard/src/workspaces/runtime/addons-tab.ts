@@ -156,10 +156,29 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const addonsObs = resourceCache.observe<LaneAddonsPayload>('runtime:lane-addons').value
   const asksObs = resourceCache.observe<LaneAddonAsksResponse>('runtime:lane-addons-asks').value
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  // A new instance address clears an earlier click choice so the address wins.
+  useEffect(() => {
+    setSelectedId(null)
+  }, [props.entityId])
   const [catalog, setCatalog] = useState<PackageCatalogPayload | null>(null)
   const [preview, setPreview] = useState<PackagePreviewPayload | null>(null)
   const [attachRunId, setAttachRunId] = useState('default')
   const [showPast, setShowPast] = useState(false)
+  // `#/runtime/addons/<installation_id>` names a declaration, not a worker
+  // instance (#56660). Resolve it through `configuration.declarations[]`.
+  const addressedInstanceId = (() => {
+    const installationId = props.entityId
+    if (!installationId || addonsObs.kind !== 'value') return undefined
+    return addonsObs.data?.configuration?.declarations?.find((d) => d.id === installationId)?.instance_id ?? undefined
+  })()
+  // A retained installation named by the address is only listed under past
+  // records, so open that list for it; an attached one returns to the live list.
+  useEffect(() => {
+    if (addressedInstanceId === undefined) return
+    const rows = addonsObs.kind === 'value' && Array.isArray(addonsObs.data?.instances) ? addonsObs.data.instances : []
+    const retained = rows.some((i) => i.instance_id === addressedInstanceId && i.runtime_presence !== 'live')
+    setShowPast(retained)
+  }, [addressedInstanceId, addonsObs.kind])
   const askPromptId = useId()
   const [askAnswersByKey, setAskAnswersByKey] = useState<Readonly<Record<string, string>>>({})
   const [banner, setBanner] = useState<{ kind: 'err'; text: string } | null>(null)
@@ -326,7 +345,12 @@ export function AddonsTab(props: WorkspaceViewProps) {
   const attached = instances.filter((i) => i.runtime_presence === 'live')
   const past = instances.filter((i) => i.runtime_presence !== 'live')
   const listed = showPast ? past : attached
-  const selectedInstance = listed.find((i) => i.instance_id === selectedId) ?? listed[0] ?? null
+  // An explicit click wins; otherwise the address names the instance (#56660).
+  const selectedInstance =
+    listed.find((i) => i.instance_id === selectedId)
+    ?? listed.find((i) => i.instance_id === addressedInstanceId)
+    ?? listed[0]
+    ?? null
   const selectedAttached = selectedInstance?.runtime_presence === 'live'
   const selectedSchema = selectedAttached ? actionSchemaOf(selectedInstance?.action_schema) : null
   const rows = addonsObs.kind === 'value' ? addonsObs.data.rows ?? [] : []
@@ -548,6 +572,16 @@ export function AddonsTab(props: WorkspaceViewProps) {
         <button type="button" class="btn-ghost" aria-pressed=${showPast} onClick=${() => setShowPast(true)}>지난 기록 (${past.length})</button>
       </div>
 
+      ${props.entityId && addonsObs.kind === 'value' && html`
+        ${addressedInstanceId === undefined
+          ? html`<div class="ap-error" role="alert" data-testid="addon-address-missing">
+            주소의 Add-on 설치 <span class="mono">${props.entityId}</span> 를 찾을 수 없습니다. 떨어져 나갔거나 이 워크스페이스의 설치가 아닐 수 있어요.
+          </div>`
+          : html`<div class="dtable-absent" data-testid="addon-address-opened">
+            주소로 연 설치 <span class="mono">${props.entityId}</span>
+          </div>`}
+      `}
+
       ${addonsObs.kind === 'failed'
         ? html`<div class="ap-error" role="alert">Lane-Addons 조회 실패: ${addonsObs.error.message}</div>`
         : listed.length === 0
@@ -564,6 +598,8 @@ export function AddonsTab(props: WorkspaceViewProps) {
                 return html`
                   <button
                     type="button"
+                    data-instance-id=${inst.instance_id}
+                    aria-pressed=${isSel}
                     onClick=${() => setSelectedId(inst.instance_id)}
                     style=${{
                       width: '100%',

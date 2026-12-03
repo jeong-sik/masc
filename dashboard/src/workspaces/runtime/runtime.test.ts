@@ -1341,6 +1341,108 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => expect(container.textContent).toContain('액션 실행'))
   })
 
+  it('opens the Add-on installation named by #/runtime/addons/<installation_id> instead of the first instance', async () => {
+    const declaration = (id: string, instanceId: string | null, title: string, category: string) =>
+      ({ id, source_path: `/cfg/lane-addons/${id}.toml`, enabled: true, instance_id: instanceId, title, ui_category: category, application: { kind: 'valid' } })
+    const instance = (instanceId: string, title: string, presence: 'live' | 'retained' = 'live') =>
+      ({ instance_id: instanceId, addon_id: instanceId, title, revision: 'r1', incarnation: 'i1', run_id: 'run', runtime_presence: presence, phase: { kind: presence === 'live' ? 'attached' : 'retained' }, observation_seq: 1, rows_count: 0, action_schema: null })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons')) {
+        return jsonResponse({
+          configuration: {
+            directory: '/cfg/lane-addons', complete: true, issues: [],
+            declarations: [declaration('librarian', 'worker-a', 'Librarian', 'memory_judgment'), declaration('music-studio', 'worker-b', 'Music Studio', 'voice_media')],
+          },
+          instances: [instance('worker-a', 'Librarian'), instance('worker-b', 'Music Studio')],
+          rows: [], coverage: [],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
+        return jsonResponse({ ok: false, error: 'browser lane addon is not attached' }, 503)
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${RuntimeWorkspace} subroute="addons" entityId="music-studio" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    const opened = await vi.waitFor(() => {
+      const el = container.querySelector('[data-testid="addon-address-opened"]')
+      expect(el).not.toBeNull()
+      return el!
+    }, { timeout: 3000 })
+    expect(opened.textContent).toContain('music-studio')
+    expect(container.querySelector('[data-testid="addon-address-missing"]')).toBeNull()
+    // The addressed instance, not the first one, is the selected detail.
+    await vi.waitFor(() => {
+      expect(container.querySelector('button[data-instance-id="worker-b"]')?.getAttribute('aria-pressed')).toBe('true')
+    })
+    expect(container.querySelector('button[data-instance-id="worker-a"]')?.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('opens the past-records list when the addressed installation is retained', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons')) {
+        return jsonResponse({
+          configuration: {
+            directory: '/cfg/lane-addons', complete: true, issues: [],
+            declarations: [
+              { id: 'live-one', source_path: '/cfg/lane-addons/live.toml', enabled: true, instance_id: 'worker-live', title: 'Live', application: { kind: 'valid' } },
+              { id: 'old-one', source_path: '/cfg/lane-addons/old.toml', enabled: true, instance_id: 'worker-old', title: 'Old', application: { kind: 'valid' } },
+            ],
+          },
+          instances: [
+            { instance_id: 'worker-live', addon_id: 'live-one', title: 'Live', revision: 'r1', incarnation: 'i1', run_id: 'run', runtime_presence: 'live', phase: { kind: 'attached' }, observation_seq: 1, rows_count: 0, action_schema: null },
+            { instance_id: 'worker-old', addon_id: 'old-one', title: 'Old', revision: 'r1', incarnation: 'i0', run_id: 'run', runtime_presence: 'retained', phase: { kind: 'retained' }, observation_seq: 1, rows_count: 0, action_schema: null },
+          ],
+          rows: [], coverage: [],
+        })
+      }
+      if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
+        return jsonResponse({ ok: false, error: 'browser lane addon is not attached' }, 503)
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    render(
+      html`<${RuntimeWorkspace} subroute="addons" entityId="old-one" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    await vi.waitFor(() => {
+      const past = Array.from(container.querySelectorAll('button')).find((b) => b.textContent?.startsWith('지난 기록'))
+      expect(past?.getAttribute('aria-pressed')).toBe('true')
+    }, { timeout: 3000 })
+    await vi.waitFor(() => {
+      expect(container.querySelector('button[data-instance-id="worker-old"]')?.getAttribute('aria-pressed')).toBe('true')
+    })
+    expect(container.querySelector('button[data-instance-id="worker-live"]')).toBeNull()
+  })
+
+  it('shows an address-missing notice when #/runtime/addons/<id> names no declaration', async () => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/lane-addons')) {
+        return jsonResponse({ configuration: { directory: '/cfg/lane-addons', complete: true, issues: [], declarations: [] }, instances: [], rows: [], coverage: [] })
+      }
+      if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
+        return jsonResponse({ ok: false, error: 'browser lane addon is not attached' }, 503)
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+    render(
+      html`<${RuntimeWorkspace} subroute="addons" entityId="gone" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      container,
+    )
+    const missing = await vi.waitFor(() => {
+      const el = container.querySelector('[data-testid="addon-address-missing"]')
+      expect(el).not.toBeNull()
+      return el!
+    }, { timeout: 3000 })
+    expect(missing.textContent).toContain('gone')
+  })
+
   it.each(['receipt received', 'receipt lost', 'rollback failed', 'session expired'] as const)('handles the key registration result (%s) and requires a real host config revision', async outcome => {
     authSession.value = makeSignedInSession({
       accountId: 'user-1',

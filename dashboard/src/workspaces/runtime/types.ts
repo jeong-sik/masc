@@ -665,6 +665,8 @@ export interface LaneAddonsPayload {
       readonly source_path: string
       readonly enabled: boolean
       readonly instance_id: string | null
+      readonly title?: string
+      readonly ui_category?: string
       readonly application: { readonly kind: string; readonly messages?: readonly string[] }
     }[]
   } | null

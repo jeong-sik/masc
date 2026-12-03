@@ -599,8 +599,9 @@ acceptable or connect by SSH to a separately provisioned Linux VM.
 
 For setup, see the [installation guide](INSTALL.md#images-and-the-linuxmicrovm-boundary),
 [SSH endpoint runbook](operations/ssh-endpoints-runbook.md), and
-[isolated jobs guide](guides/keeper-owned-jobs.md). For the underlying
-runtime boundaries, see [Docker's container and VM comparison](https://docs.docker.com/learn/content/what-is-a-container/#containers-versus-virtual-machines)
+[isolated jobs guide](guides/keeper-owned-jobs.md). For BoxLite, CubeSandbox,
+Gondolin, and smolvm, use the [external VM operator manual](operations/external-keeper-vm-cases.md).
+For the underlying runtime boundaries, see [Docker's container and VM comparison](https://docs.docker.com/learn/content/what-is-a-container/#containers-versus-virtual-machines)
 and [Docker Desktop's VM resources](https://docs.docker.com/desktop/settings-and-maintenance/settings/#vm-resources).
 
 ## Sandbox capacity and topologies

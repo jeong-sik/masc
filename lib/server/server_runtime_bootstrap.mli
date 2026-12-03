@@ -274,13 +274,10 @@ val mark_owner_state_ready
 
 (** Whether this process runs the memory lanes on [access]: the Librarian's
     Memory writers, the wake of the Librarian Addon, and the World Memory
-    curator. They know one owner, the operator. They run on the access of a
-    single user, whose Keepers are all the operator's, and not on the access
-    of the multi-account engine, whose Keepers belong to people. There a
-    writer would send a person's turns to the Librarian slot of the
-    installation, and the curator would put each person's facts into the
-    turns of every other person's Keepers (RFC
-    a-person-reads-their-own-and-the-shared, §3.8 and §6 decision 7).
+    curator. They run on {!Runtime_account_access.Multi_account}, the access
+    the unified server, the stdio server and the multi-account preview
+    publish, and not on {!Runtime_account_access.Host_tool}, the access of a
+    host CLI tool.
     Without the writers, {!Keeper_memory_writers.find} answers [None]. *)
 val runs_memory_lanes : Runtime_account_access.published -> bool
 

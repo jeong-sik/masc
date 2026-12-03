@@ -494,9 +494,7 @@ export interface WikiDuplicateCandidate {
   readonly reason: string
 }
 
-/** A row of the page list. A shared source sends only `slug`, `title`, `summary`,
- * `revision` and `tags` (RFC accounts-read-a-running-installation 3.3), so the
- * other columns are `null` there. */
+/** A row of the page list. */
 export interface WikiPageSummary {
   readonly slug: string
   readonly file: string | null

@@ -553,6 +553,46 @@ val get_board_cursor : base_path:string -> string -> float * string option
 val set_board_cursor :
   base_path:string -> string -> float -> string option -> unit
 
+(** Move the board event cursor to [(ts, post_id)] and drop, in the same
+    entry update, every queued Board event whose place [passed] reports as at
+    or before the new cursor. [passed] must be pure: the update may run it
+    again on a newer entry. No-op if not found. *)
+val advance_board_cursor :
+  base_path:string ->
+  string ->
+  passed:(float * string -> bool) ->
+  float ->
+  string ->
+  unit
+
+(** [true] when {!record_board_event_queued} remembered a Board event with the
+    same queue admission identity ([Keeper_event_queue.admission_identity_equal])
+    for this lane and no cursor advance has dropped it since. [false] if the
+    lane is not registered. Only the cursor read asks this. *)
+val board_event_was_queued :
+  base_path:string -> string -> Keeper_event_queue.stimulus -> bool
+
+(** Remember a Board stimulus the lane's queue has just accepted durably
+    ([Stimulus_enqueued] or [Stimulus_already_present]). [cursor_token] is the
+    place its producer gives the event in the cursor's order; the record stays
+    until {!advance_board_cursor} moves the cursor to that place or past it.
+    [None] is an event the cursor read never meets again (a reaction, a vote):
+    nothing is remembered for it. The cursor is not consulted, so an event
+    already behind the cursor is remembered too and leaves at the next advance.
+
+    Call it only after the enqueue returned one of those two results: a refused
+    or failed enqueue leaves no row, and a remembered event would make the
+    cursor read skip an input that was never queued. A lane that is not
+    registered is not remembered, and a stimulus with the same queue admission
+    identity is remembered once. A failed write is logged and costs only the
+    guard, never the delivery. *)
+val record_board_event_queued :
+  base_path:string ->
+  string ->
+  cursor_token:(float * string) option ->
+  Keeper_event_queue.stimulus ->
+  unit
+
 (** Record a tool call for a keeper. No-op if not found. *)
 val record_tool_use :
   base_path:string -> string -> tool_name:string ->

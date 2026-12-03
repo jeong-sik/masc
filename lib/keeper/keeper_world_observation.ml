@@ -1480,16 +1480,29 @@ let collect_board_events_with_cursor_policy
                | Ok sender_kind ->
                  let stimulus = Board_signal.board_signal_stimulus
                      ~sender_kind ~arrived_at:(Time_compat.now ()) ~reason addressed in
-                 (match Keeper_registry_event_queue.enqueue_stimulus_durable_result
-                          ~base_path meta.name stimulus with
-                  | Keeper_registry_event_queue.Stimulus_enqueued
-                  | Keeper_registry_event_queue.Stimulus_already_present -> Ok None
-                  | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
-                    Error
-                      (Delivery_failed
-                         (Keeper_registry_event_queue.shutdown_reserved_detail operation_id))
-                  | Keeper_registry_event_queue.Stimulus_storage_error detail ->
-                    Error (Delivery_failed detail)))
+                 (* This lane's queue already took this event, and a turn may
+                    have consumed the row since, which the queue no longer
+                    remembers. It answers as a row still queued does. *)
+                 if Keeper_registry.board_event_was_queued ~base_path meta.name stimulus
+                 then Ok None
+                 else (
+                   match Keeper_registry_event_queue.enqueue_stimulus_durable_result
+                           ~base_path meta.name stimulus with
+                   | Keeper_registry_event_queue.Stimulus_enqueued
+                   | Keeper_registry_event_queue.Stimulus_already_present ->
+                     Keeper_registry.record_board_event_queued
+                       ~base_path
+                       meta.name
+                       ~cursor_token:
+                         (Keeper_board_attention_candidate.signal_cursor_token signal)
+                       stimulus;
+                     Ok None
+                   | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
+                     Error
+                       (Delivery_failed
+                          (Keeper_registry_event_queue.shutdown_reserved_detail operation_id))
+                   | Keeper_registry_event_queue.Stimulus_storage_error detail ->
+                     Error (Delivery_failed detail)))
              else
                Result.bind
                  (Board_signal.board_observation_of_board_stimulus
@@ -1599,7 +1612,12 @@ let collect_board_events_with_cursor_policy
                (ts, post_id)
                (fst base_cursor, Option.value ~default:"" (snd base_cursor))
              > 0 ->
-        Keeper_registry.set_board_cursor ~base_path meta.name ts (Some post_id)
+        Keeper_registry.advance_board_cursor
+          ~base_path
+          meta.name
+          ~passed:(fun token -> compare_board_cursor_token token (ts, post_id) <= 0)
+          ts
+          post_id
       | Some base_cursor, Some (ts, post_id) ->
         Log.Keeper.debug
           "board cursor not advanced for %s: new=(%f, %s) not greater than base=(%f, %s)"

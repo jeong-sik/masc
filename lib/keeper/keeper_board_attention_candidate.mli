@@ -501,6 +501,17 @@ val record_and_wake :
     successful deferral recovered by worker startup drain. A consumed duplicate
     needs no wake. This function never invokes the model judge. *)
 
+val signal_cursor_token : Board_dispatch.board_signal -> (float * string) option
+(** The place of a signal in a Keeper's Board cursor order, a pair compared
+    with the cursor: the signal's [updated_at] and the post id for a post or a
+    comment, the content time and the post id for an edit. A reaction or a vote
+    has no place, since the replay path never mints them.
+
+    The replay path stamps a comment with the comment's creation time. The live
+    hook stamps it with the post's activity time at that write, which is never
+    earlier. So the place of a live comment signal is at or after the place the
+    replay path gives the same comment. *)
+
 val prune_consumed_behind_cursor :
   base_path:string ->
   keeper_name:string ->

@@ -284,6 +284,15 @@ type lifecycle_reservation_snapshot =
   ; purpose : lifecycle_transaction_purpose
   }
 
+(** A Board event this lane's queue took durably. [queued_cursor_token] is the
+    place its producer gave it in cursor order, a pair compared with
+    [board_cursor_ts] and [board_cursor_post_id]. The record is dropped when
+    the cursor moves to that place or past it. *)
+type board_queued_event =
+  { queued_stimulus : Keeper_event_queue.stimulus
+  ; queued_cursor_token : float * string
+  }
+
 type registry_entry = {
   base_path : string;
       (** Canonical workspace identity from
@@ -358,6 +367,15 @@ type registry_entry = {
           owner. *)
   board_cursor_ts : float;
   board_cursor_post_id : string option;
+  board_queued_events : board_queued_event list;
+      (** Board events this lane's queue took durably, newest first, kept
+          until the cursor moves to their place or past it. In memory like the
+          cursor: a restart starts the cursor at the Board head and this list
+          empty.
+          Only the cursor read asks it, to skip an event whose row was already
+          consumed and so no longer stops the queue from admitting it again.
+          The cursor read drops the events the cursor has passed when it moves
+          the cursor. *)
   tool_usage : Keeper_types.tool_call_entry StringMap.t;
   transition_seq : int;
   waiting_for_inference : bool Atomic.t;

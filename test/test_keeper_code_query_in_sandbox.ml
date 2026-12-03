@@ -581,10 +581,12 @@ let test_the_operators_route_asks_in_the_sandbox () =
   with_fixture @@ fun fixture -> with_runtime @@ fun clock ->
   python_project fixture;
   let route ?(servers = servers "answer") query =
-    Server_lsp_question.answer ~endpoint:fixture.endpoint ~clock ~servers
-      ~config:fixture.config ~meta:fixture.meta
-      ~uri:(Uri.make ~path:"/api/v1/lsp/question"
-              ~query:(List.map (fun (key, value) -> key, [ value ]) query) ())
+    Server_lsp_question.args_of
+      (Uri.make ~path:"/api/v1/lsp/question"
+         ~query:(List.map (fun (key, value) -> key, [ value ]) query) ())
+    |> Result.map (fun args ->
+      Server_lsp_question.answer ~endpoint:fixture.endpoint ~clock ~servers
+        ~config:fixture.config ~meta:fixture.meta ~args)
   in
   let asked =
     [ "keeper", fixture.meta.name; "question", "definition"; "path", "a.py"; "line", "3"
@@ -610,6 +612,81 @@ let test_the_operators_route_asks_in_the_sandbox () =
        check string "and says which" "\"server_unavailable\""
          (Yojson.Safe.to_string (member "failure" (failure_data execution)))
      | Tool_result.Completed () | Tool_result.Deferred () -> fail "a missing server answered")
+
+(* #56931: the route reads its query before the Keeper's guest. A malformed
+   [line] for a Keeper whose guest cannot be reached used to answer 503,
+   because the guest lookup ran first. The handler is driven over HTTP: the
+   fixture Keeper names no SSH endpoint, so its guest is unreachable. *)
+let test_the_route_refuses_a_malformed_query_before_the_guest () =
+  with_fixture @@ fun fixture ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Eio.Switch.run @@ fun sw ->
+  Eio_context.with_test_env ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env)
+    ~mono_clock:(Eio.Stdenv.mono_clock env) ~sw
+  @@ fun () ->
+  (match Keeper_meta_store.replace_snapshot fixture.config fixture.meta with
+   | Ok () -> ()
+   | Error error -> fail error);
+  let state = Mcp_server.For_testing.create_state ~base_path:fixture.config.base_path in
+  let authority =
+    match Server_request_authority.of_host_port ~host:"127.0.0.1" ~port:8935 with
+    | Ok authority -> authority
+    | Error `Malformed -> fail "the loopback request authority did not build"
+  in
+  let status_of query =
+    let target =
+      Uri.to_string
+        (Uri.make ~path:"/api/v1/lsp/question"
+           ~query:(List.map (fun (key, value) -> key, [ value ]) query) ())
+    in
+    Server_request_authority.with_current authority @@ fun () ->
+    let output = Buffer.create 512 in
+    let connection =
+      Httpun.Server_connection.create (fun reqd ->
+        Server_lsp_question.handle state "operator" (Httpun.Reqd.request reqd)
+          (Http_reqd.of_httpun reqd))
+    in
+    let raw = Printf.sprintf "GET %s HTTP/1.1\r\nHost: 127.0.0.1:8935\r\n\r\n" target in
+    let input = Bigstringaf.of_string ~off:0 ~len:(String.length raw) raw in
+    ignore
+      (Httpun.Server_connection.read_eof connection input ~off:0 ~len:(Bigstringaf.length input));
+    let rec drain () =
+      match Httpun.Server_connection.next_write_operation connection with
+      | `Write iovecs ->
+        let written =
+          List.fold_left
+            (fun total (iov : Bigstringaf.t Httpun.IOVec.t) ->
+              Buffer.add_string output (Bigstringaf.substring iov.buffer ~off:iov.off ~len:iov.len);
+              total + iov.len)
+            0 iovecs
+        in
+        Httpun.Server_connection.report_write_result connection (`Ok written);
+        drain ()
+      | `Yield | `Close _ -> ()
+    in
+    drain ();
+    let text = Buffer.contents output in
+    match String.split_on_char ' ' text with
+    | _ :: code :: _ -> (int_of_string code, text)
+    | [] | [ _ ] -> fail ("no HTTP status line: " ^ text)
+  in
+  let asked =
+    [ "keeper", fixture.meta.name; "question", "definition"; "path", "a.py"; "line", "3"
+    ; "symbol", "run" ]
+  in
+  let with_param key value =
+    List.map (fun (k, v) -> if String.equal k key then (k, value) else (k, v)) asked
+  in
+  let code, text = status_of asked in
+  check int ("a well-formed question for an unreachable guest answers 503 -- got: " ^ text) 503 code;
+  check bool "and names the sandbox" true (contains ~sub:"sandbox is not reachable" text);
+  let code, text = status_of (with_param "line" "three") in
+  check int ("a malformed line is refused with 400 before the guest -- got: " ^ text) 400 code;
+  check bool "and names the line" true (contains ~sub:"line must be a whole number" text);
+  let code, text = status_of (asked @ [ "occurrence", "first" ]) in
+  check int ("a malformed occurrence is refused with 400 before the guest -- got: " ^ text) 400
+    code
 
 let () =
   match Array.to_list Sys.argv with
@@ -639,5 +716,7 @@ let () =
                       test_a_relative_server_is_read_from_the_project_root
                   ; test_case "what is refused first" `Quick test_what_is_refused_first ]
       ; "operator route", [ test_case "the operator's route asks in the sandbox" `Quick
-                              test_the_operators_route_asks_in_the_sandbox ] ]
+                              test_the_operators_route_asks_in_the_sandbox
+                          ; test_case "the route refuses a malformed query before the guest"
+                              `Quick test_the_route_refuses_a_malformed_query_before_the_guest ] ]
   | _ -> failwith "expected real masc_exec_shim binary path"

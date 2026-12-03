@@ -9,17 +9,22 @@
     trees are the host's. A microVM guest that is not running is not started
     and the question is refused with 503. *)
 
+val args_of : Uri.t -> (Yojson.Safe.t, string) result
+(** The question in [uri]'s query as [keeper_code_query]'s arguments. [Error]
+    is a [line] or [occurrence] that is not a whole number. The route reads
+    the query before the Keeper and its guest, so such a request is refused
+    with 400 whatever state the guest is in. *)
+
 val answer :
   endpoint:Keeper_sandbox_remote.t ->
   clock:float Eio.Time.clock_ty Eio.Resource.t ->
   servers:Lsp_process_manager.servers ->
   config:Workspace.config ->
   meta:Keeper_meta_contract.keeper_meta ->
-  uri:Uri.t ->
-  (Keeper_tool_execution.t, string) result
-(** The question in [uri]'s query asked on [endpoint], without the Gate: the
-    route's [CanAdmin] has judged the operator. [Error] is a [line] or
-    [occurrence] that is not a whole number. *)
+  args:Yojson.Safe.t ->
+  Keeper_tool_execution.t
+(** The question [args] ({!args_of}) asked on [endpoint], without the Gate:
+    the route's [CanAdmin] has judged the operator. *)
 
 val status_of_failure : Tool_result.tool_failure_class -> Httpun.Status.t
 (** The status a failed question answers with: 503 for the sandbox or the

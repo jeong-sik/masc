@@ -74,19 +74,15 @@ let reply request reqd (execution : Keeper_tool_execution.t) =
    Gate judges what a Keeper asks for (D5, D7). *)
 let run_now ~input:_ ~call_summary:_ ask = ask ()
 
-let answer ~endpoint ~clock ~servers ~config ~meta ~uri =
-  match args_of uri with
-  | Error message -> Error message
-  | Ok args ->
-    Ok
-      (Keeper_tool_code_query.handle_with_endpoint
-         ~endpoint
-         ~clock
-         ~servers
-         ~config
-         ~meta
-         ~authorize:run_now
-         ~args)
+let answer ~endpoint ~clock ~servers ~config ~meta ~args =
+  Keeper_tool_code_query.handle_with_endpoint
+    ~endpoint
+    ~clock
+    ~servers
+    ~config
+    ~meta
+    ~authorize:run_now
+    ~args
 ;;
 
 let host_tree_refusal =
@@ -101,28 +97,31 @@ let handle (state : Server_route.state) (_identity : string) request reqd =
   match Uri.get_query_param uri "keeper", Uri.get_query_param uri "repo_id" with
   | _, Some _ | None, None -> refuse ~status:`Bad_request request reqd host_tree_refusal
   | Some name, None ->
-    (match Keeper_meta_store.read_effective_meta config name with
-     | Error error ->
-       refuse ~status:`Internal_server_error request reqd
-         (Printf.sprintf "the Keeper %s could not be read: %s" name error)
-     | Ok None -> refuse ~status:`Not_found request reqd ("no Keeper is named " ^ name)
-     | Ok (Some meta) ->
-       (match Eio_context.get_clock_opt () with
-        | None ->
-          refuse ~status:`Service_unavailable request reqd
-            "a language server needs the Eio clock, and none is set here"
-        | Some clock ->
-          (* Reached without starting a stopped guest: the guest's life is
-             its Keeper's turn's, and a read from outside does not spend a
-             boot (D6). Docker has no endpoint and is refused here. *)
-          (match Keeper_sandbox_remote_lane.attached_guest_endpoint ~config ~meta () with
-           | Error detail ->
+    (* The query is read first, so a malformed one answers 400 whatever the
+       Keeper's record or its guest say. *)
+    (match args_of uri with
+     | Error message -> refuse ~status:`Bad_request request reqd message
+     | Ok args ->
+       (match Keeper_meta_store.read_effective_meta config name with
+        | Error error ->
+          refuse ~status:`Internal_server_error request reqd
+            (Printf.sprintf "the Keeper %s could not be read: %s" name error)
+        | Ok None -> refuse ~status:`Not_found request reqd ("no Keeper is named " ^ name)
+        | Ok (Some meta) ->
+          (match Eio_context.get_clock_opt () with
+           | None ->
              refuse ~status:`Service_unavailable request reqd
-               ("the Keeper's sandbox is not reachable: " ^ detail)
-           | Ok endpoint ->
-             (match
-                answer ~endpoint ~clock ~servers:(Runtime.lsp_servers ()) ~config ~meta ~uri
-              with
-              | Error message -> refuse ~status:`Bad_request request reqd message
-              | Ok execution -> reply request reqd execution))))
+               "a language server needs the Eio clock, and none is set here"
+           | Some clock ->
+             (* Reached without starting a stopped guest: the guest's life is
+                its Keeper's turn's, and a read from outside does not spend a
+                boot (D6). Docker has no endpoint and is refused here. *)
+             (match Keeper_sandbox_remote_lane.attached_guest_endpoint ~config ~meta () with
+              | Error detail ->
+                refuse ~status:`Service_unavailable request reqd
+                  ("the Keeper's sandbox is not reachable: " ^ detail)
+              | Ok endpoint ->
+                reply request reqd
+                  (answer ~endpoint ~clock ~servers:(Runtime.lsp_servers ()) ~config ~meta
+                     ~args)))))
 ;;

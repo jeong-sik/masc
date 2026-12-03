@@ -1,9 +1,9 @@
 let allow_anonymous_mutations_env = "MASC_ALLOW_ANONYMOUS_MUTATIONS"
-let loopback_dev_mutation_origins_env = "MASC_HTTP_DEV_MUTATION_ORIGINS"
+let loopback_dev_mutation_origins_env = Env_config_runtime.Transport.dev_mutation_origins_env
 
 type raw =
   { allow_anonymous_mutations : string option
-  ; loopback_dev_mutation_origins : string option
+  ; loopback_dev_mutation_origins : string
   }
 
 type resolve_error =
@@ -32,8 +32,7 @@ type t =
 let read_env () : raw =
   { allow_anonymous_mutations =
       Env_config_core.raw_value_opt allow_anonymous_mutations_env
-  ; loopback_dev_mutation_origins =
-      Env_config_core.raw_value_opt loopback_dev_mutation_origins_env
+  ; loopback_dev_mutation_origins = Env_config_runtime.Transport.dev_mutation_origins ()
   }
 ;;
 
@@ -69,12 +68,9 @@ let resolve raw =
       ~name:allow_anonymous_mutations_env
       raw.allow_anonymous_mutations
   in
-  let origin_values =
-    match raw.loopback_dev_mutation_origins with
-    | Some configured -> split_csv_nonempty configured
-    | None -> Masc_network_defaults.vite_dev_default_origins
+  let+ allowlisted_dev_origins =
+    parse_origins (split_csv_nonempty raw.loopback_dev_mutation_origins)
   in
-  let+ allowlisted_dev_origins = parse_origins origin_values in
   { anonymous_mutations_allowed; allowlisted_dev_origins }
 ;;
 
@@ -101,7 +97,9 @@ let resolve_error_to_string = function
       raw
   | Malformed_origin { name; raw } ->
     Printf.sprintf
-      "malformed env %s entry %S (expected serialized HTTP(S) origin)"
+      "malformed %s (%s in runtime.toml) entry %S (expected serialized HTTP(S) \
+       origin)"
       name
+      Env_config_runtime.Transport.dev_mutation_origins_toml_key
       raw
 ;;

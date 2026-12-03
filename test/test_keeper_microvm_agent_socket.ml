@@ -14,7 +14,8 @@ let fixture_size = {Size.memory = value (Size.memory_of_string "2g"); cpus = val
 let fixture_mounts =
   [ Plan.Host_dir {source = "/host/identity"; destination = "/guest/identity"; read_only = true}
   ; Plan.Named_volume {name = "masc-keeper-work-fixture"; destination = Sandbox.work_volume_guest_root}
-  ; Plan.Host_dir {source = "/host/shim"; destination = Sandbox.shim_guest_dir; read_only = true} ]
+  ; Plan.Host_dir {source = "/host/shim"; destination = Sandbox.shim_guest_dir; read_only = true}
+  ; Plan.Host_dir {source = "/host/shim-config/base"; destination = Sandbox.shim_config_guest_dir; read_only = true} ]
 let fixture_environment = ["GH_CONFIG_DIR", "/guest/identity"]
 let fixture_labels = ["masc.mcp.keeper", "fixture"; Sandbox.microvm_backend_label_key, "apple_container"]
 

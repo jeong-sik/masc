@@ -32,6 +32,7 @@ let probe_mount_args =
   [ "-v"; "/base/.masc/config:/tmp/masc-runtime/.masc/config:ro" ]
   @ M.work_volume_mount_args ~volume_name:"masc-keeper-work-probe"
   @ M.shim_mount_args ~host_dir:"/base/.masc/microvm/shim"
+      ~config_host_dir:"/base/.masc/microvm/shim-config/base"
 
 (* Apple's runtime can spell both modes, so a refusal here is a defect in the
    fixture rather than a case the boot argv tests are about. *)
@@ -350,6 +351,13 @@ let temp_dir prefix =
   Unix.mkdir dir 0o755;
   dir
 
+(* The shipped catalog's layouts: a started server writes one shim config
+   for each (RFC guest-shim-config-follows-its-image D3). *)
+let shipped_images () =
+  match Masc.Keeper_sandbox_image_resolver.shipped_layouts () with
+  | Ok images -> images
+  | Error error -> Alcotest.fail (Masc.Keeper_sandbox_image_catalog.load_error_to_string error)
+
 let microvm_meta ~name : Masc.Keeper_meta_contract.keeper_meta =
   let json =
     `Assoc
@@ -365,6 +373,9 @@ let microvm_meta ~name : Masc.Keeper_meta_contract.keeper_meta =
     { meta with
       sandbox_profile = Profile.Micro_vm
     ; microvm_backend = Some Backend.Apple_container
+      (* Booting needs an image name too: the reconcile fills it from the
+         Keeper TOML, and the guest mounts that image's shim config. *)
+    ; sandbox_image = Some "base"
     }
   | Error e -> Alcotest.fail e
 
@@ -482,7 +493,7 @@ let initialize_fixture_shim ~base =
   Out_channel.with_open_bin binary (fun out -> output_string out current_shim_fixture);
   Unix.chmod binary 0o700;
   let fs = match Fs_compat.get_fs_opt () with Some fs -> fs | None -> Alcotest.fail "fixture needs Eio FS" in
-  match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~payload_path:"/usr/bin:/bin" with
+  match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~images:(shipped_images ()) with
   | Ok () -> ()
   | Error error -> Alcotest.fail (Masc.Keeper_microvm_shim_readiness.error_message error)
 ;;
@@ -1018,7 +1029,7 @@ let install_shim ~base =
     Unix.chmod target 0o755;
     let fs = match Fs_compat.get_fs_opt () with Some fs -> fs | None -> Alcotest.fail "fixture needs Eio FS" in
     (match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base
-        ~payload_path:(Env_config_sandbox.Runtime.microvm_payload_path ()) with
+        ~images:(shipped_images ()) with
      | Ok () -> ()
      | Error error -> Alcotest.fail (Masc.Keeper_microvm_shim_readiness.error_message error))
 ;;
@@ -4409,7 +4420,7 @@ esac
     Eio.Switch.run @@ fun sw ->
     Eio_context.set_switch sw;
     let fs = match Fs_compat.get_fs_opt () with Some fs -> fs | None -> Alcotest.fail "fixture needs Eio FS" in
-    (match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~payload_path:"/usr/bin:/bin" with
+    (match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~images:(shipped_images ()) with
      | Ok () -> ()
      | Error error -> Alcotest.fail (Masc.Keeper_microvm_shim_readiness.error_message error));
     let config = Masc.Workspace.default_config base in
@@ -4548,7 +4559,7 @@ esac
   Eio.Switch.run @@ fun sw ->
   Eio_context.set_switch sw;
   let fs = match Fs_compat.get_fs_opt () with Some fs -> fs | None -> Alcotest.fail "fixture needs Eio FS" in
-  (match Ready.initialize ~fs ~base_path:base ~payload_path:"/usr/bin:/bin" with
+  (match Ready.initialize ~fs ~base_path:base ~images:(shipped_images ()) with
    | Ok () -> ()
    | Error error -> Alcotest.fail (Ready.error_message error));
   let calls () = In_channel.with_open_bin log In_channel.input_all |> String.split_on_char '\n' in
@@ -4659,7 +4670,7 @@ esac
     Eio.Switch.run @@ fun sw ->
     Eio_context.set_switch sw;
     let fs = match Fs_compat.get_fs_opt () with Some fs -> fs | None -> Alcotest.fail "fixture needs Eio FS" in
-    (match Ready.initialize ~fs ~base_path:base ~payload_path:"/usr/bin:/bin" with
+    (match Ready.initialize ~fs ~base_path:base ~images:(shipped_images ()) with
      | Ok () -> ()
      | Error error -> Alcotest.fail (Ready.error_message error));
     let calls () =
@@ -4817,44 +4828,59 @@ let test_the_shim_sidecar_decides_the_boot () =
   | Ok _ -> Alcotest.fail "a sidecar without a digest passed"
 ;;
 
+(* A layout as the shipped catalog states one: only the catalog's readers
+   make a layout. *)
+let layout ~path ~read_roots =
+  let list entries = "[" ^ String.concat ", " (List.map (Printf.sprintf "%S") entries) ^ "]" in
+  let shipped =
+    Printf.sprintf "[images.fixture]\npath = %s\nread_roots = %s\n" (list path) (list read_roots)
+  in
+  match Masc.Keeper_sandbox_image_catalog.shipped_layouts ~shipped with
+  | Ok [ (_, layout) ] -> layout
+  | Ok _ -> Alcotest.fail "the fixture catalog holds one image"
+  | Error e -> Alcotest.fail (Masc.Keeper_sandbox_image_catalog.load_error_to_string e)
+;;
+
 let test_shim_travels_read_only_with_its_config () =
-  Alcotest.(check bool)
-    "shim dir is a read-only mount"
-    true
-    (adjacent
-       ~flag:"--volume"
-       ~value:("/host/.masc/microvm/shim:" ^ M.shim_guest_dir ^ ":ro")
-       (M.shim_mount_args ~host_dir:"/host/.masc/microvm/shim"));
+  let args =
+    M.shim_mount_args ~host_dir:"/host/.masc/microvm/shim"
+      ~config_host_dir:"/host/.masc/microvm/shim-config/ocaml"
+  in
+  Alcotest.(check bool) "shim dir is a read-only mount" true
+    (adjacent ~flag:"--volume" ~value:("/host/.masc/microvm/shim:" ^ M.shim_guest_dir ^ ":ro") args);
+  Alcotest.(check bool) "the image's config dir is a read-only mount of its own" true
+    (adjacent ~flag:"--volume"
+       ~value:("/host/.masc/microvm/shim-config/ocaml:" ^ M.shim_config_guest_dir ^ ":ro") args);
   Alcotest.(check string) "shim path" "/opt/masc-exec-shim/masc-exec-shim" M.shim_guest_path;
+  Alcotest.(check string) "config path" "/opt/masc-exec-shim-config/masc-exec-shim.conf"
+    M.shim_config_guest_path;
   (* The allowlist names the config env the endpoint injects: the shim drops
      request env it was not told to accept, and the guest was given the
      config mount, so the names that point at it must get through. The two
      roots are what the guest's Effect box opens besides the work root: the
      image's toolchain, read and run, and the build volume, written (RFC
-     effect-mode-stays-inside-the-keeper-root D6). The read roots follow the
-     payload path, so the whole config is compared for the keeper image
-     alone: a host that states its own payload path or read roots in the
-     environment is only required to get the other lines. *)
-  let payload_path = "/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin" in
-  let content = M.shim_config_content ~payload_path in
-  let stated =
-    Array.exists
-      (fun binding ->
-         String.starts_with ~prefix:"MASC_KEEPER_MICROVM_PAYLOAD_PATH=" binding
-         || String.starts_with ~prefix:"MASC_KEEPER_MICROVM_SHIM_READ_ROOTS=" binding)
-      (Unix.environment ())
+     effect-mode-stays-inside-the-keeper-root D6). The PATH and the read
+     roots are the image's catalog layout, so the config is the same on every
+     host. *)
+  let content =
+    M.shim_config_content
+      (layout
+         ~path:[ "/home/opam/.opam/5.5/bin"; "/usr/local/bin"; "/usr/bin"; "/bin" ]
+         ~read_roots:[ "/home/opam/.opam" ])
   in
-  let lines = String.split_on_char '\n' content in
-  Alcotest.(check bool)
-    "config names the work root, the image's PATH and the config and git credential env"
-    true
-    (String.starts_with
-       ~prefix:"remote_root=/masc-work\npath=/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin\nenv_allowlist=MASC_BASE_PATH,MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL\n"
-       content);
+  Alcotest.(check string) "the whole config for the ocaml layout"
+    "remote_root=/masc-work\n\
+     path=/home/opam/.opam/5.5/bin:/usr/local/bin:/usr/bin:/bin\n\
+     env_allowlist=MASC_BASE_PATH,MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL\n\
+     read_roots=/home/opam/.opam\n\
+     write_roots=/masc-build\n"
+    content;
+  let lines content = String.split_on_char '\n' content in
   Alcotest.(check bool) "and no scratch_root a v2 shim would refuse" false
-    (List.exists (fun line -> String.starts_with ~prefix:"scratch_root=" line) lines);
-  Alcotest.(check bool) "config names the image's toolchain root and the build root" true
-    (stated || String.ends_with ~suffix:"\nread_roots=/home/opam/.opam\nwrite_roots=/masc-build\n" content);
+    (List.exists (fun line -> String.starts_with ~prefix:"scratch_root=" line) (lines content));
+  Alcotest.(check bool) "a layout with no read root writes no read_roots line" false
+    (List.exists (fun line -> String.starts_with ~prefix:"read_roots=" line)
+       (lines (M.shim_config_content (layout ~path:[ "/usr/bin"; "/bin" ] ~read_roots:[]))));
   (* The boot mounts the scratch at the shim's default scratch root: the
      same constant on both sides, so the box the shim builds has a place to
      write on the guest this argv boots. *)
@@ -4862,6 +4888,54 @@ let test_shim_travels_read_only_with_its_config () =
     "the boot mounts an in-memory scratch where the shim config points"
     true
     (adjacent ~flag:"--tmpfs" ~value:Backend.scratch_guest_root (argv ()))
+;;
+
+(* RFC guest-shim-config-follows-its-image D4: a guest mounts its own image's
+   config directory, at the one guest path every image shares, so the config
+   path its agent hands each request does not depend on the image. A Keeper
+   with no image name, or a name that is not one directory, plans no guest. *)
+let test_a_guest_mounts_its_own_images_shim_config () =
+  let base_path = temp_dir "microvm_shim_config_plan_" in
+  let config = Masc.Workspace.default_config base_path in
+  let plan sandbox_image =
+    let meta = { (microvm_meta ~name:"shim-config-plan") with sandbox_image } in
+    let runtime = Masc.Keeper_turn_sandbox_runtime_record.create ~config ~meta ~image:(Ok "fixture:image") () in
+    Masc.Keeper_turn_sandbox_runtime_start_failure.requested_apple_plan runtime ~image:"fixture:image"
+      ~guest_size:(guest_size ~memory:"2g" ~cpus:4) ~identity_host_dir:(Filename.concat base_path "identity")
+      ~environment:[] ~config_mount:None ~stable_labels:[]
+  in
+  let planned image =
+    match plan (Some image) with
+    | Error failure ->
+      Alcotest.fail (Masc.Keeper_turn_sandbox_runtime_start_failure.microvm_start_failure_message failure)
+    | Ok (plan : Masc.Keeper_microvm_boot_plan.t) ->
+      let config_mounts =
+        List.filter_map
+          (function
+            | Masc.Keeper_microvm_boot_plan.Host_dir { source; destination; read_only }
+              when String.equal destination M.shim_config_guest_dir -> Some (source, read_only)
+            | Masc.Keeper_microvm_boot_plan.Host_dir _ | Tmpfs _ | Named_volume _ -> None)
+          plan.mounts
+      in
+      config_mounts, plan.environment
+  in
+  let base_mounts, base_environment = planned "base" in
+  let ocaml_mounts, ocaml_environment = planned "ocaml" in
+  Alcotest.(check (list (pair string bool))) "a base guest mounts base's config, read-only"
+    [ M.shim_config_host_dir ~base_path ~image:"base", true ] base_mounts;
+  Alcotest.(check (list (pair string bool))) "an ocaml guest mounts ocaml's config, read-only"
+    [ M.shim_config_host_dir ~base_path ~image:"ocaml", true ] ocaml_mounts;
+  Alcotest.(check (list (pair string string))) "both guests' requests name the same config path"
+    base_environment ocaml_environment;
+  List.iter
+    (fun (label, sandbox_image) ->
+       match plan sandbox_image with
+       | Error failure ->
+         Alcotest.(check bool) (label ^ " says why") true
+           (Astring.String.is_infix ~affix:"microvm_shim_config_unnamed"
+              (Masc.Keeper_turn_sandbox_runtime_start_failure.microvm_start_failure_message failure))
+       | Ok _ -> Alcotest.fail (label ^ " planned a guest"))
+    [ "no image name", None; "a name with a slash", Some "../base" ]
 ;;
 
 (* Existence is proved by root's mkdir; use only by a write as the keeper's
@@ -6387,7 +6461,7 @@ esac
   Eio.Switch.run @@ fun sw ->
   Eio_context.set_switch sw;
   let fs = match Fs_compat.get_fs_opt () with Some fs -> fs | None -> Alcotest.fail "fixture needs Eio FS" in
-  (match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~payload_path:"/usr/bin:/bin" with
+  (match Masc.Keeper_microvm_shim_readiness.initialize ~fs ~base_path:base ~images:(shipped_images ()) with
    | Ok () -> ()
    | Error error -> Alcotest.fail (Masc.Keeper_microvm_shim_readiness.error_message error));
   let config = Masc.Workspace.default_config base in
@@ -6711,6 +6785,8 @@ let () =
             test_preboot_refusals_retain_durable_identity_and_recheck_shim
         ; Alcotest.test_case "shim travels read-only with its config" `Quick
             test_shim_travels_read_only_with_its_config
+        ; Alcotest.test_case "a guest mounts its own image's shim config" `Quick
+            test_a_guest_mounts_its_own_images_shim_config
         ; Alcotest.test_case "the shim sidecar decides the boot" `Quick
             test_the_shim_sidecar_decides_the_boot
         ; Alcotest.test_case "a shim of another source refuses the replacement" `Quick

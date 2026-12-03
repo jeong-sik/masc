@@ -213,8 +213,12 @@ val constitution_dir : base_path:string -> string
 
 val microvm_shim_dir : base_path:string -> string
 (** [<base_path>/.masc/microvm/shim/]. The static [masc-exec-shim] the
-    operator installs for Apple [container] guests, and the config the
-    runtime writes beside it; mounted read-only into every guest. *)
+    operator installs for microVM guests; mounted read-only into every guest. *)
+
+val microvm_shim_config_dir : base_path:string -> string
+(** [<base_path>/.masc/microvm/shim-config/]. One directory per image name,
+    holding the guest shim config the runtime writes for that image; a guest
+    mounts only its own image's. *)
 
 val microvm_identity_dir : base_path:string -> backend:string -> string
 (** [<base_path>/.masc/microvm/identity/<backend>/]. The caller supplies the

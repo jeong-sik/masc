@@ -14,6 +14,12 @@ open Keeper_turn_sandbox_runtime_record
 val microvm_shim_host_dir :
   t -> string
 
+val microvm_shim_config_host_dir : t -> (string, string) result
+(** The config directory of the image the Keeper's [sandbox_image] names
+    ({!Keeper_sandbox_microvm.shim_config_host_dir}), which the guest mounts
+    read-only. [Error] when the Keeper names no image or a name that is not a
+    catalog name. *)
+
 val verify_microvm_shim :
   base_path:string ->
   backend:Keeper_microvm_backend.t ->
@@ -36,6 +42,9 @@ type microvm_guest_provisions =
         (** [Some] on `Apple_container`; [None] on backends whose
             work volume already returns host disk on a guest delete. *)
   ; shim_host_dir : string
+  ; shim_config_host_dir : string
+        (** The guest's image's config directory
+            ({!microvm_shim_config_host_dir}). *)
   }
 
 val ensure_apple_volume_helpers_absent :

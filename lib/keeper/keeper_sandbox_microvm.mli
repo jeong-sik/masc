@@ -356,8 +356,8 @@ val logs_tail_argv_for :
     [kern.maxvnodes] of 263,168; measured writing 20,000 files on container
     1.3.1: ext4 volume 26 -> 26 host descriptors, virtiofs 26 -> 20,027.
     See the implementation for the panics this prevents. The static
-    [masc-exec-shim] and its config travel in one host directory mounted
-    read-only at {!shim_guest_dir}. *)
+    [masc-exec-shim] is mounted read-only at {!shim_guest_dir}, and the
+    config of the guest's image at {!shim_config_guest_dir}. *)
 
 val work_volume_guest_root : string
 
@@ -539,11 +539,26 @@ val inspect_shim : dir:string -> (shim_inspection, string) result
     [microvm_shim_sidecar_unreadable], [microvm_shim_unreadable]. Never
     raises. *)
 val shim_guest_path : string
-val shim_config_guest_path : string
-val shim_mount_args : host_dir:string -> string list
 
-val shim_config_content : payload_path:string -> string
-(** [remote_root=<work root>], [path=<payload_path>],
+val shim_config_guest_dir : string
+(** [/opt/masc-exec-shim-config]: every guest mounts its own image's config
+    directory here, read-only (RFC guest-shim-config-follows-its-image D4). *)
+
+val shim_config_guest_path : string
+(** The config in {!shim_config_guest_dir}, the same path in every guest. *)
+
+val shim_config_host_dir : base_path:string -> image:string -> string
+(** [<base>/.masc/microvm/shim-config/<image>]: what a guest of the catalog
+    image [image] mounts at {!shim_config_guest_dir}. Outside the shim
+    directory, which every guest mounts whole, so no guest sees another
+    image's config. *)
+
+val shim_mount_args : host_dir:string -> config_host_dir:string -> string list
+(** The shim directory at {!shim_guest_dir} and the image's config directory
+    at {!shim_config_guest_dir}, both read-only. *)
+
+val shim_config_content : Keeper_sandbox_image_catalog.layout -> string
+(** [remote_root=<work root>], [path=] the layout's [path] joined with [':'],
     [env_allowlist=<config env names + GIT_CONFIG_GLOBAL>], and the two roots
     of the guest's Effect box, [read_roots=] and [write_roots=] (RFC
     effect-mode-stays-inside-the-keeper-root D6; see the module that holds
@@ -554,7 +569,10 @@ val shim_config_content : payload_path:string -> string
     on the guest. The same holds for the two roots in the other direction: a
     shim that reads them refuses a [path=] into the opam switch when the
     config has no [read_roots=]. The server that writes these lines and the
-    shim that reads them are replaced in the same window. *)
+    shim that reads them are replaced in the same window. [path] and
+    [read_roots] come from the image's shipped catalog entry
+    ({!Keeper_sandbox_image_catalog.layout}), which refuses an entry holding
+    [':'] or a control character. *)
 
 val remote_env_allowlist : string list
 val remote_connect_timeout_sec : int

@@ -1,7 +1,18 @@
-# Names a Keeper can use in `sandbox_image`. This shipped file contains no
-# host builds. Each host records promoted builds in its config-root
-# `sandbox-image-builds.toml`; `masc sandbox-image promote` rewrites that host file.
+# Names a Keeper can use in `sandbox_image`, and where each image's Dockerfile
+# puts its toolchain. This shipped file contains no host builds. Each host
+# records promoted builds in its config-root `sandbox-image-builds.toml`;
+# `masc sandbox-image promote` rewrites that host file.
+#
+# `path` is the PATH a microVM guest's shim runs commands with. `read_roots`
+# are the directories outside the system's read roots that the guest's Effect
+# box reads and runs; leave it empty when the toolchain is all under the
+# system roots. Both are required. A PR that moves a toolchain in a Dockerfile
+# changes its entry here too, and its changelog says to rebuild and promote.
 
 [images.base]
+path = ["/usr/local/bin", "/usr/bin", "/bin"]
+read_roots = []
 
 [images.ocaml]
+path = ["/home/opam/.opam/5.5/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+read_roots = ["/home/opam/.opam"]

@@ -13,7 +13,6 @@ type verification_failure =
 
 type config_failure =
   | Config_missing
-  | Recovery_context_unavailable
   | Config_inspection_failed of Fs_compat.owned_regular_file_read_error
   | Config_not_canonical
   | Config_owner_or_mode_refused
@@ -35,7 +34,8 @@ and error =
   | Initialization_failed of initialization_failure
   | Verification_failed of verification_failure
   | Verification_invalidated
-  | Config_unavailable of config_failure
+  | Recovery_context_unavailable
+  | Config_unavailable of { image : string; failure : config_failure }
 
 (* These diagnostics cross into Keeper-visible errors. Keep syscall and OS
    cause, but never render the path or arbitrary exception text. *)
@@ -129,7 +129,7 @@ let shim_from_other_source_message ~shim ~server =
 let rec error_message = function
   | Invalid_base_path _ -> "microvm shim base path is invalid"
   | Not_initialized -> "microvm shim startup initialization has not run"
-  | Initialization_conflict -> "microvm shim startup payload PATH differs from this process initialization"
+  | Initialization_conflict -> "microvm shim startup image layouts differ from this process initialization"
   | Initialization_failed (Startup_shim_missing _)
   | Verification_failed (Guest_shim_missing _) ->
     "microvm_shim_missing: install the architecture-matched guest shim for this base"
@@ -137,31 +137,46 @@ let rec error_message = function
   | Verification_failed (Shim_from_other_source {shim; server}) ->
     shim_from_other_source_message ~shim ~server
   | Verification_invalidated -> "microvm shim guest verification was invalidated by guest replacement"
-  | Config_unavailable Config_missing ->
-    "microvm_shim_config_missing: the host shim config disappeared during recovery"
-  | Config_unavailable Recovery_context_unavailable ->
+  | Recovery_context_unavailable ->
     "microvm_shim_recovery_context_unavailable: the current server filesystem is unavailable"
-  | Config_unavailable (Config_not_canonical | Config_owner_or_mode_refused) ->
+  | Config_unavailable {image; failure} ->
+    (* Every image's config is checked for every guest (RFC
+       guest-shim-config-follows-its-image D3), so the refusal names the image
+       whose file is at fault, which may not be the guest's own. *)
+    config_failure_message failure ^ " (image " ^ image ^ ")"
+
+and config_failure_message = function
+  | Config_missing ->
+    "microvm_shim_config_missing: the host shim config disappeared during recovery"
+  | Config_not_canonical | Config_owner_or_mode_refused ->
     "microvm_shim_config_conflict: the existing host shim config is not the expected safe config; it was preserved"
-  | Config_unavailable (Config_inspection_failed error) ->
+  | Config_inspection_failed error ->
     "microvm_shim_config_unreadable: " ^ read_failure error
-  | Config_unavailable (Recovery_sync_failed error) ->
+  | Recovery_sync_failed error ->
     "microvm_shim_config_sync_failed: " ^ read_failure error
-  | Config_unavailable (Recovery_publication_failed error) ->
+  | Recovery_publication_failed error ->
     "microvm_shim_config_publication_failed: " ^ write_failure error
-  | Config_unavailable (Recovery_lane_release_failed {primary; release_failure}) ->
+  | Recovery_lane_release_failed {primary; release_failure} ->
     "microvm_shim_config_recovery_lane_release_failed: "
     ^ Fs_compat.Publication_recovery.safe_lane_release_failure release_failure
-    ^ (match primary with None -> "" | Some error -> "; primary=" ^ error_message error)
-  | Config_unavailable (Recovery_io_failed error) ->
+    ^ (match primary with
+       | None -> ""
+       (* The lane body fails only with its own image's config, which the
+          outer message names. *)
+       | Some (Config_unavailable {image = _; failure}) -> "; primary=" ^ config_failure_message failure
+       | Some
+           (( Invalid_base_path _ | Not_initialized | Initialization_conflict
+            | Initialization_failed _ | Verification_failed _ | Verification_invalidated
+            | Recovery_context_unavailable ) as error) -> "; primary=" ^ error_message error)
+  | Recovery_io_failed error ->
     "microvm_shim_config_recovery_io_failed: " ^ safe_exception error
-  | Config_unavailable (Recovery_registry_failed error) ->
+  | Recovery_registry_failed error ->
     "microvm_shim_config_recovery_registry_failed: "
     ^ Fs_compat.Publication_recovery.safe_registry_error error
-  | Config_unavailable (Recovery_lane_failed error) ->
+  | Recovery_lane_failed error ->
     "microvm_shim_config_recovery_lane_failed: "
     ^ Fs_compat.Publication_recovery.safe_lane_open_error error
-  | Config_unavailable (Recovery_target_invalid _) -> "microvm_shim_config_recovery_target_invalid"
+  | Recovery_target_invalid _ -> "microvm_shim_config_recovery_target_invalid"
 
 open Result.Syntax
 
@@ -176,13 +191,37 @@ let base_key ~base_path =
   Ok (Eio_guard.run_in_systhread ~label:"microvm-shim-base-identity"
     (fun () -> Fs_compat.realpath_lenient base))
 
+(* One image's config: what the host writes for it, and whether its last
+   publication must be reconciled before a matching file can be admitted. *)
+type image_config =
+  { image : string
+  ; content : string
+  ; recovery_required : bool ref
+  }
+
 type initialization =
-  { payload_path : string
+  { images : image_config list
   ; outcome : (unit, error) result option Atomic.t
   ; work : (unit, error) result Eio.Lazy.t
   ; config_lock : Eio.Mutex.t
-  ; recovery_required : bool ref
   }
+
+let unavailable (config : image_config) failure =
+  Config_unavailable {image = config.image; failure}
+
+let config_dir ~base (config : image_config) =
+  Keeper_sandbox_microvm.shim_config_host_dir ~base_path:base ~image:config.image
+
+(* The directories are made here rather than by the installer: an image name
+   can appear in the shipped catalog with any release. One that exists is
+   left alone, so a parent this server may not write is not touched. *)
+let make_config_dir dir =
+  Eio_guard.run_in_systhread ~label:"microvm-shim-config-dir" (fun () ->
+    let mkdir path =
+      if not (Sys.file_exists path) then
+        try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> () in
+    mkdir (Filename.dirname dir);
+    mkdir dir)
 
 let initializations : (string * initialization) list Atomic.t = Atomic.make []
 
@@ -198,52 +237,62 @@ let check_startup_binary ~base =
 let recovery_namespace = "microvm-shim-recovery"
 
 (* Startup replacement and missing-file creation use the same durable owner.
-   A fresh registry is opened for each attempted publication: a cached ready
-   registry cannot discover an obligation created by a failed attempt. *)
-let with_config_lane ~fs ~base f =
-  let dir = Config_dir_resolver.microvm_shim_dir ~base_path:base in
+   Each image's file has its own owner, so a record one image's publication
+   left unresolved blocks only that image, and the refusal names it (RFC
+   guest-shim-config-follows-its-image D3). A fresh registry is opened for
+   each attempted publication: a cached ready registry cannot discover an
+   obligation created by a failed attempt. *)
+let lane_owner config = "microvm-shim-config-" ^ config.image
+
+let with_config_lane ~fs ~base config f =
+  let dir = config_dir ~base config in
   let registry_root = Config_dir_resolver.masc_root ~base_path:base in
   try
+    make_config_dir dir;
     Eio.Switch.run @@ fun sw ->
     Eio.Path.with_open_dir Eio.Path.(fs / dir) (fun parent ->
       let stat = Eio.Path.stat ~follow:true parent in
       let* target = Fs_compat.capability_publication_target
           ~allowed_root_path:dir ~allowed_root_device:stat.dev ~allowed_root_inode:stat.ino
           ~parent_components:[] ~target_leaf:Shim.shim_config_name ~permissions:0o600
-        |> Result.map_error (fun error -> Config_unavailable (Recovery_target_invalid error)) in
+        |> Result.map_error (fun error -> unavailable config (Recovery_target_invalid error)) in
       let* registry = Fs_compat.Publication_recovery.open_namespaced_registry ~sw ~fs
           ~registry_root:Eio.Path.(fs / registry_root) ~namespace:recovery_namespace
-        |> Result.map_error (fun error -> Config_unavailable (Recovery_registry_failed error)) in
-      match Fs_compat.Publication_recovery.with_lane ~registry ~owner:"microvm-shim-config"
+        |> Result.map_error (fun error -> unavailable config (Recovery_registry_failed error)) in
+      match Fs_compat.Publication_recovery.with_lane ~registry ~owner:(lane_owner config)
           (fun recovery -> f ~sw ~parent ~target ~recovery) with
-      | Error error -> Error (Config_unavailable (Recovery_lane_failed error))
+      | Error error -> Error (unavailable config (Recovery_lane_failed error))
       | Ok (Fs_compat.Publication_recovery.Lane_released result) -> result
       | Ok (Fs_compat.Publication_recovery.Lane_release_failed {value; release_failure}) ->
         let primary = match value with Ok () -> None | Error error -> Some error in
-        Error (Config_unavailable (Recovery_lane_release_failed {primary; release_failure})))
+        Error (unavailable config (Recovery_lane_release_failed {primary; release_failure})))
   with
   | Eio.Cancel.Cancelled _ as cancellation -> raise cancellation
   | (Eio.Io _ | Unix.Unix_error _ | Sys_error _ | Invalid_argument _) as error ->
-    Error (Config_unavailable (Recovery_io_failed error))
+    Error (unavailable config (Recovery_io_failed error))
 
 type config_observation = Config_absent | Config_canonical
 
-let inspect_config ~base ~payload_path =
-  let dir = Config_dir_resolver.microvm_shim_dir ~base_path:base in
+(* An image directory nobody has made yet holds no config: it is absent, and
+   recovery makes the directory before it publishes. *)
+let inspect_config ~base config =
+  let dir = config_dir ~base config in
   let path = Filename.concat dir Shim.shim_config_name in
-  let expected = Shim.shim_config_content ~payload_path in
+  let expected = config.content in
   let* observed = Eio_guard.run_in_systhread ~label:"microvm-shim-config-inspect" (fun () ->
-      Fs_compat.load_owned_regular_file_range ~ownership_root:dir ~offset:0
-        ~max_bytes:(String.length expected + 1) path)
-    |> Result.map_error (fun error -> Config_unavailable (Config_inspection_failed error)) in
+      if not (Sys.file_exists dir) then Ok None
+      else
+        Fs_compat.load_owned_regular_file_range ~ownership_root:dir ~offset:0
+          ~max_bytes:(String.length expected + 1) path)
+    |> Result.map_error (fun error -> unavailable config (Config_inspection_failed error)) in
   match observed with
   | None -> Ok Config_absent
   | Some {content; snapshot} ->
     if snapshot.owner_uid <> 0 && snapshot.owner_uid <> Unix.geteuid ()
        || snapshot.permissions land 0o022 <> 0
-    then Error (Config_unavailable Config_owner_or_mode_refused)
+    then Error (unavailable config Config_owner_or_mode_refused)
     else if snapshot.file_size <> String.length expected || not (String.equal content expected)
-    then Error (Config_unavailable Config_not_canonical)
+    then Error (unavailable config Config_not_canonical)
     else Ok Config_canonical
 
 let competing_create (error : Fs_compat.capability_write_error) =
@@ -268,60 +317,78 @@ let same_config_stat (left : Eio.File.Stat.t) (right : Eio.File.Stat.t) =
 (* Reconciliation can preserve an uncertain publication without proving the
    target's directory sync. Read and sync the same owned descriptor, keeping
    the byte comparison bound to its snapshot throughout. *)
-let sync_canonical_config ~sw ~parent ~payload_path =
+let sync_canonical_config ~sw ~parent config =
   let* reader = Fs_compat.open_owned_reader ~sw ~parent ~leaf:Shim.shim_config_name
-    |> Result.map_error (fun error -> Config_unavailable (Recovery_sync_failed error)) in
+    |> Result.map_error (fun error -> unavailable config (Recovery_sync_failed error)) in
   let before = Fs_compat.owned_reader_stat reader in
-  let expected = Shim.shim_config_content ~payload_path in
+  let expected = config.content in
   let content = Fs_compat.owned_reader_pread reader ~offset:0L ~length:(String.length expected + 1) in
   let after_read = Fs_compat.owned_reader_stat reader in
   if not (same_config_stat before after_read) || not (String.equal content expected)
-  then Error (Config_unavailable Config_not_canonical)
+  then Error (unavailable config Config_not_canonical)
   else
     let* () = Fs_compat.sync_owned_reader ~parent ~leaf:Shim.shim_config_name reader
-      |> Result.map_error (fun error -> Config_unavailable (Recovery_sync_failed error)) in
+      |> Result.map_error (fun error -> unavailable config (Recovery_sync_failed error)) in
     let after_sync = Fs_compat.owned_reader_stat reader in
     if same_config_stat before after_sync then Ok ()
-    else Error (Config_unavailable Config_not_canonical)
+    else Error (unavailable config Config_not_canonical)
 
-let ensure_config_in_lane ~base ~payload_path ~sw ~parent ~target ~recovery =
-  let* observed = inspect_config ~base ~payload_path in
+let ensure_config_in_lane ~base config ~sw ~parent ~target ~recovery =
+  let* observed = inspect_config ~base config in
   match observed with
-  | Config_canonical -> sync_canonical_config ~sw ~parent ~payload_path
+  | Config_canonical -> sync_canonical_config ~sw ~parent config
   | Config_absent ->
-    let expected = Shim.shim_config_content ~payload_path in
     let publication = Fs_compat.create_capability_file_exclusive
-        ~recovery ~parent ~target expected in
+        ~recovery ~parent ~target config.content in
     let* () = match publication with
       | Ok () -> Ok ()
       | Error error when competing_create error -> Ok ()
-      | Error error -> Error (Config_unavailable (Recovery_publication_failed error)) in
-    let* observed = inspect_config ~base ~payload_path in
+      | Error error -> Error (unavailable config (Recovery_publication_failed error)) in
+    let* observed = inspect_config ~base config in
     (match observed with
-     | Config_canonical -> sync_canonical_config ~sw ~parent ~payload_path
-     | Config_absent -> Error (Config_unavailable Config_missing))
+     | Config_canonical -> sync_canonical_config ~sw ~parent config
+     | Config_absent -> Error (unavailable config Config_missing))
 
 (* The caller holds [config_lock]. Existing unexpected files are never
    replaced during recovery. A failed publication requires a fresh lane
-   before even an apparently matching target can be admitted. *)
-let ensure_config_locked entry ~fs ~base =
+   before even an apparently matching target can be admitted. Every image's
+   file is checked, in catalog order, and the first one at fault is the
+   answer (RFC guest-shim-config-follows-its-image D3). *)
+let ensure_image_config_locked ~fs ~base config =
   let recover () =
-    entry.recovery_required := true;
-    let result = with_config_lane ~fs ~base
-        (ensure_config_in_lane ~base ~payload_path:entry.payload_path) in
-    (match result with Ok () -> entry.recovery_required := false | Error _ -> ());
+    config.recovery_required := true;
+    let result = with_config_lane ~fs ~base config (ensure_config_in_lane ~base config) in
+    (match result with Ok () -> config.recovery_required := false | Error _ -> ());
     result in
-  if !(entry.recovery_required) then recover ()
+  if !(config.recovery_required) then recover ()
   else
-    let* observed = inspect_config ~base ~payload_path:entry.payload_path in
+    let* observed = inspect_config ~base config in
     match observed with Config_canonical -> Ok () | Config_absent -> recover ()
 
-let initialize_files ~fs ~base ~payload_path =
+let ensure_config_locked entry ~fs ~base =
+  List.fold_left
+    (fun checked config ->
+       let* () = checked in
+       ensure_image_config_locked ~fs ~base config)
+    (Ok ()) entry.images
+
+(* Every image's file is written even when an earlier one fails. Recovery
+   only creates a missing file and never replaces one, so a file this start
+   skipped would keep a previous release's bytes and refuse every guest until
+   the next start. The first failure is the answer. *)
+let initialize_files ~fs ~base images =
   let* () = check_startup_binary ~base in
-  with_config_lane ~fs ~base (fun ~sw:_ ~parent ~target ~recovery ->
-    Fs_compat.replace_capability_file ~recovery ~parent ~target
-      (Shim.shim_config_content ~payload_path)
-    |> Result.map_error (fun error -> Config_unavailable (Recovery_publication_failed error)))
+  let write config =
+    let* () = with_config_lane ~fs ~base config (fun ~sw:_ ~parent ~target ~recovery ->
+        Fs_compat.replace_capability_file ~recovery ~parent ~target config.content
+        |> Result.map_error (fun error -> unavailable config (Recovery_publication_failed error))) in
+    config.recovery_required := false;
+    Ok () in
+  List.fold_left
+    (fun first config ->
+       let written = write config in
+       match first with Error _ -> first | Ok () -> written)
+    (Ok ()) images
 
 (* Hold [config_lock] without Eio.Mutex poisoning while keeping the critical
    section cancel-protected: [Eio.Mutex.use_rw] always poisons the mutex on any
@@ -337,18 +404,20 @@ let with_config_lock mu f =
     ~finally:(fun () -> Eio.Mutex.unlock mu)
     (fun () -> protect_work f)
 
-let new_initialization ~fs ~base ~payload_path =
+let new_initialization ~fs ~base ~configs =
   let outcome = Atomic.make None in
   let config_lock = Eio.Mutex.create () in
-  let recovery_required = ref true in
+  let images = List.map (fun (image, content) ->
+      {image; content; recovery_required = ref true}) configs in
   let work = Eio.Lazy.from_fun ~cancel:`Record (fun () ->
     protect_work (fun () ->
       with_config_lock config_lock (fun () ->
-        let result = initialize_files ~fs ~base ~payload_path in
-        (match result with Ok () -> recovery_required := false | Error _ -> ());
+        let result = initialize_files ~fs ~base images in
         Atomic.set outcome (Some result);
         result))) in
-  {payload_path; outcome; work; config_lock; recovery_required}
+  {images; outcome; work; config_lock}
+
+let configs_of entry = List.map (fun config -> config.image, config.content) entry.images
 
 let recover_initialization entry ~fs ~base =
   with_config_lock entry.config_lock (fun () ->
@@ -361,14 +430,15 @@ let recover_initialization entry ~fs ~base =
       Atomic.set entry.outcome (Some (Ok ()));
       Ok ())
 
-let initialize ~fs ~base_path ~payload_path =
+let initialize ~fs ~base_path ~images =
   Eio_guard.check_if_ready ();
   let* base = base_key ~base_path in
-  let candidate = new_initialization ~fs ~base ~payload_path in
+  let configs = List.map (fun (image, layout) -> image, Shim.shim_config_content layout) images in
+  let candidate = new_initialization ~fs ~base ~configs in
   let rec select () =
     let observed = Atomic.get initializations in
     match List.assoc_opt base observed with
-    | Some entry when not (String.equal entry.payload_path payload_path) -> Error Initialization_conflict
+    | Some entry when configs_of entry <> configs -> Error Initialization_conflict
     | Some entry -> Ok entry
     | None ->
       if Atomic.compare_and_set initializations observed ((base, candidate) :: observed)
@@ -438,7 +508,7 @@ let current_fs () =
   match Fs_compat.execution_context (), Fs_compat.get_fs_opt () with
   | Fs_compat.Eio_fiber, Some fs -> Ok fs
   | Fs_compat.Non_eio, _ | Fs_compat.Eio_fiber, None ->
-    Error (Config_unavailable Recovery_context_unavailable)
+    Error Recovery_context_unavailable
 
 let ensure_entry entry ~fs ~base =
   let* () = match Atomic.get entry.outcome with

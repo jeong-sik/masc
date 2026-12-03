@@ -117,6 +117,20 @@ let microvm_shim_host_dir (t : t) =
   Config_dir_resolver.microvm_shim_dir ~base_path:t.config.base_path
 ;;
 
+(* RFC guest-shim-config-follows-its-image D4: the guest mounts the config
+   of the image it boots from. [t.image] was resolved from this same meta, so
+   a boot that gets here resolved this name. The name check keeps the
+   directory one path component even if that ever stops holding. *)
+let microvm_shim_config_host_dir (t : t) =
+  match t.meta.sandbox_image with
+  | None ->
+    Error "microvm_shim_config_unnamed: the keeper declares no sandbox_image, so no image's shim config can be mounted"
+  | Some image ->
+    (match Keeper_sandbox_image_catalog.name_error ~field:"sandbox_image" image with
+     | Some detail -> Error ("microvm_shim_config_unnamed: " ^ detail)
+     | None -> Ok (Keeper_sandbox_microvm.shim_config_host_dir ~base_path:t.config.base_path ~image))
+;;
+
 let verify_microvm_shim ~base_path ~backend ~guest_name =
   Result.bind (Keeper_microvm_shim_readiness.current_fs ()) (fun fs ->
     Keeper_microvm_shim_readiness.verify ~fs ~base_path ~backend ~guest_name)
@@ -153,6 +167,7 @@ type microvm_guest_provisions =
         (** [Some] on `Apple_container`; [None] on backends whose
             work volume already returns host disk on a guest delete. *)
   ; shim_host_dir : string
+  ; shim_config_host_dir : string
   }
 
 (* Both legacy helper names are shared across workspaces. A complete listing
@@ -252,7 +267,8 @@ let microvm_guest_provisions ?apple_volumes (t : t) ~backend ~(shim : boot_shim)
       microvm_build_volume ~volume_name:build_override ~backend ~keeper_name:t.meta.name ~timeout_sec
     in
     let* shim_host_dir = prepare_microvm_shim_dir t ~backend in
-    Ok { work_volume_name; build_volume_name; shim_host_dir }
+    let* shim_config_host_dir = microvm_shim_config_host_dir t in
+    Ok { work_volume_name; build_volume_name; shim_host_dir; shim_config_host_dir }
 ;;
 
 (** Boot invariant, fail-closed:

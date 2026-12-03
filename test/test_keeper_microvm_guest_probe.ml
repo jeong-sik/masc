@@ -234,6 +234,7 @@ let microvm_meta ~name ~backend : Masc.Keeper_meta_contract.keeper_meta =
       sandbox_profile = Profile.Micro_vm
     ; microvm_backend = Some backend
     ; network_mode = Profile.Network_none
+    ; sandbox_image = Some "base"
     }
   | Error e -> Alcotest.fail e
 ;;

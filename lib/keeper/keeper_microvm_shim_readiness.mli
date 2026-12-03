@@ -22,7 +22,6 @@ type verification_failure =
 
 type config_failure =
   | Config_missing
-  | Recovery_context_unavailable
   | Config_inspection_failed of Fs_compat.owned_regular_file_read_error
   | Config_not_canonical
   | Config_owner_or_mode_refused
@@ -44,20 +43,29 @@ and error =
   | Initialization_failed of initialization_failure
   | Verification_failed of verification_failure
   | Verification_invalidated
-  | Config_unavailable of config_failure
+  | Recovery_context_unavailable
+      (** No current server filesystem to check or recover the configs with. *)
+  | Config_unavailable of { image : string; failure : config_failure }
+      (** [image]'s config: every image's is checked for every guest, so it
+          may not be the guest's own (RFC guest-shim-config-follows-its-image
+          D3). *)
 
 val error_message : error -> string
 (** Safe endpoint diagnostics: no native paths, configured PATH or raw sidecar
     error is rendered. Typed values retain the original diagnostic evidence. *)
 
 val initialize :
-  fs:Eio.Fs.dir_ty Eio.Path.t -> base_path:string -> payload_path:string ->
+  fs:Eio.Fs.dir_ty Eio.Path.t -> base_path:string ->
+  images:(string * Keeper_sandbox_image_catalog.layout) list ->
   (unit, error) result
-(** Write the shared canonical shim config once for a successful process/base
-    initialization. Identical successful calls preserve the existing config;
-    a different payload PATH is a conflict. Concurrent identical initializers
-    share one attempt. After failure, a later call reconciles the actual config
-    without replacing a file that appeared in the meantime.
+(** Write each image's canonical shim config once for a successful
+    process/base initialization, at
+    {!Keeper_sandbox_microvm.shim_config_host_dir}. [images] is the shipped
+    catalog's names and layouts. Identical successful calls preserve the
+    existing configs; different images or layouts are a conflict. Concurrent
+    identical initializers share one attempt. After failure, a later call
+    reconciles the actual configs without replacing a file that appeared in
+    the meantime.
 
     The explicit filesystem is used for config-publication recovery and is not
     taken from the global Fs_compat reference. This is one-server-per-base
@@ -68,8 +76,8 @@ val current_fs : unit -> (Eio.Fs.dir_ty Eio.Path.t, error) result
     server lifetime. Absence or a non-Eio execution context is an error. *)
 
 val ensure_config : fs:Eio.Fs.dir_ty Eio.Path.t -> base_path:string -> (unit, error) result
-(** Reconcile startup and the generated host config without selecting or
-    starting a guest. A captured endpoint calls this before each Read, so it
+(** Reconcile startup and every image's generated host config without
+    selecting or starting a guest. A captured endpoint calls this before each Read, so it
     keeps its original route while observing a deleted config. *)
 
 val verify :
@@ -77,8 +85,8 @@ val verify :
   (unit, error) result
 (** Await or reconcile this base's actual initialization outcome, then verify
     the canonical executable/sidecar once per successful (base, backend, actual
-    guest) key. Check the generated host config on every admission, outside that
-    cache. If absent, publish the canonical file with durable no-replace; an
+    guest) key. Check every image's generated host config on every admission,
+    outside that cache; one image's file at fault refuses every guest. If absent, publish the canonical file with durable no-replace; an
     existing noncanonical or unreadable file is preserved and reported. A
     publication with an uncertain result is reconciled before the next check.
     Missing initialization and a completed startup failure remain distinct.

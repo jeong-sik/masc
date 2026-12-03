@@ -558,6 +558,9 @@ let microvm_dirname = "microvm"
 let microvm_shim_dir ~base_path =
   Filename.concat (Filename.concat (masc_root ~base_path) microvm_dirname) "shim"
 
+let microvm_shim_config_dir ~base_path =
+  Filename.concat (Filename.concat (masc_root ~base_path) microvm_dirname) "shim-config"
+
 let microvm_identity_dir ~base_path ~backend =
   Filename.concat (Filename.concat (Filename.concat (masc_root ~base_path) microvm_dirname) "identity") backend
 

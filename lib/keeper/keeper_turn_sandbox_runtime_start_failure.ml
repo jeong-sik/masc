@@ -195,6 +195,7 @@ let requested_apple_plan ?work_volume_name ?build_volume_name (t : t) ~image ~gu
     | Some name -> Ok name
     | None -> volume_name (Keeper_sandbox_microvm.build_volume_name ~keeper_name:t.meta.name)
   in
+  let* shim_config_host_dir = volume_name (microvm_shim_config_host_dir t) in
   let module Plan = Keeper_microvm_boot_plan in
   let container_masc_dir = Keeper_sandbox_runtime_setup.container_masc_dir ~container_root:t.container_root in
   let identity_destination = Keeper_github_identity.container_config_dir
@@ -207,7 +208,8 @@ let requested_apple_plan ?work_volume_name ?build_volume_name (t : t) ~image ~gu
     @ [Plan.Host_dir {source=identity_host_dir; destination=identity_destination; read_only=true}
       ; Plan.Named_volume {name=work_volume_name; destination=Keeper_sandbox_microvm.work_volume_guest_root}
       ; Plan.Named_volume {name=build_volume_name; destination=Keeper_sandbox_microvm.build_volume_guest_root}
-      ; Plan.Host_dir {source=microvm_shim_host_dir t; destination=Keeper_sandbox_microvm.shim_guest_dir; read_only=true}] in
+      ; Plan.Host_dir {source=microvm_shim_host_dir t; destination=Keeper_sandbox_microvm.shim_guest_dir; read_only=true}
+      ; Plan.Host_dir {source=shim_config_host_dir; destination=Keeper_sandbox_microvm.shim_config_guest_dir; read_only=true}] in
   Ok (Keeper_microvm_agent_socket.plan ~uid:t.uid ~gid:t.gid
         ~host_socket:(Keeper_microvm_agent_socket.host_path ~base_path:t.config.base_path
                         ~guest_name:(keeper_vm_name t))

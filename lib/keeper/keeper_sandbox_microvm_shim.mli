@@ -35,29 +35,33 @@ val inspect_shim : dir:string -> (shim_inspection, string) result
 
 val shim_guest_path : string
 
+val shim_config_guest_dir : string
+(** [/opt/masc-exec-shim-config]: where every guest mounts its own image's
+    config directory, read-only (RFC guest-shim-config-follows-its-image D4). *)
+
 val shim_config_guest_path : string
+(** The config in {!shim_config_guest_dir}: the same path in every guest, so
+    an endpoint names it without knowing the guest's image. *)
 
-val shim_mount_args : host_dir:string -> string list
+val shim_config_host_dir : base_path:string -> image:string -> string
+(** [<base>/.masc/microvm/shim-config/<image>]: the host directory a guest of
+    [image] mounts at {!shim_config_guest_dir}. [image] is a catalog name, so it
+    is one directory name. *)
 
-val shim_config_content : payload_path:string -> string
+val shim_mount_args : host_dir:string -> config_host_dir:string -> string list
+(** The shim directory at {!shim_guest_dir} and the image's config directory
+    at {!shim_config_guest_dir}, both read-only. *)
 
-(** The roots besides the request root that the guest's Effect box opens; both
-    are in the config {!shim_config_content} writes (RFC
-    effect-mode-stays-inside-the-keeper-root D6). *)
-val shim_read_roots : payload_path:string -> string list
+val shim_config_content : Keeper_sandbox_image_catalog.layout -> string
+(** The config for a guest whose image has this layout. Only the catalog's
+    readers make a layout, so its entries fit on the config's lines. *)
 
 val shim_write_roots : string list
-
-(** [shim_read_roots ~payload_path]: what the guest's shim reads and runs for
-    that payload path. The rule of [MASC_KEEPER_MICROVM_SHIM_READ_ROOTS]
-    ({!Env_config_sandbox.Runtime.guest_read_roots}), [:]-separated: what the
-    setting states; by default the keeper image's opam directory while the
-    payload path is its own default; empty when another payload path states
-    nothing.
-
-    [shim_write_roots]: the build volume, which a guest's Effect commands
-    write. A backend that mounts no build volume has no such directory; the
-    shim then gives the entry no rule and the request runs. *)
+(** The roots besides the request root and [read_roots] that the guest's
+    Effect box opens (RFC effect-mode-stays-inside-the-keeper-root D6): the
+    build volume, which a guest's Effect commands write. A backend that mounts
+    no build volume has no such directory; the shim then gives the entry no
+    rule and the request runs. *)
 
 val remote_env_allowlist : string list
 

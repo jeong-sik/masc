@@ -7,10 +7,11 @@ let keeper_work_root ~keeper_name =
   Filename.concat work_volume_guest_root (Playground_paths.sanitize_keeper_name keeper_name)
 ;;
 
-(** Where the guest finds [masc-exec-shim] and its config: one host directory
-    mounted read-only. The guest root is read-only and [/etc] is the image's,
-    so the config travels beside the binary and the transport names it
-    through [MASC_EXEC_SHIM_CONFIG]. *)
+(** Where the guest finds [masc-exec-shim]: the host's shim directory, mounted
+    read-only. The guest root is read-only and [/etc] is the image's, so the
+    config is mounted too, from a directory of its own
+    ({!shim_config_guest_dir}), and the transport names it through
+    [MASC_EXEC_SHIM_CONFIG]. *)
 let shim_guest_dir = "/opt/masc-exec-shim"
 let shim_binary_name = "masc-exec-shim"
 let shim_config_name = "masc-exec-shim.conf"
@@ -86,10 +87,23 @@ let inspect_shim ~dir =
 ;;
 
 let shim_guest_path = Filename.concat shim_guest_dir shim_binary_name
-let shim_config_guest_path = Filename.concat shim_guest_dir shim_config_name
 
-let shim_mount_args ~host_dir =
-  [ "--volume"; host_dir ^ ":" ^ shim_guest_dir ^ ":ro" ]
+(* RFC guest-shim-config-follows-its-image D4. Every guest mounts its own
+   image's config directory here, so the path is the same in every guest and
+   an endpoint names it without knowing the guest's image. The shim directory
+   above is mounted whole into every guest, so the configs live outside it:
+   inside, a guest would see every image's. *)
+let shim_config_guest_dir = "/opt/masc-exec-shim-config"
+let shim_config_guest_path = Filename.concat shim_config_guest_dir shim_config_name
+
+let shim_config_host_dir ~base_path ~image =
+  Filename.concat (Config_dir_resolver.microvm_shim_config_dir ~base_path) image
+;;
+
+let shim_mount_args ~host_dir ~config_host_dir =
+  [ "--volume"; host_dir ^ ":" ^ shim_guest_dir ^ ":ro"
+  ; "--volume"; config_host_dir ^ ":" ^ shim_config_guest_dir ^ ":ro"
+  ]
 ;;
 
 (** Roots the guest's Effect box opens beside the request root (RFC
@@ -106,30 +120,19 @@ let shim_mount_args ~host_dir =
 let shim_write_roots = [ Keeper_microvm_build_plan.build_volume_guest_root ]
 ;;
 
-(* The read roots for a payload path: the setting's rule, applied to the path
-   the config is written for. Read when the config is written: the setting is
-   the host's statement about the image, like the payload path, and both can
-   be set from the environment. [:]-separated there; an empty list says the
-   toolchain is all under the system roots. *)
-let shim_read_roots ~payload_path =
-  Env_config_sandbox.Runtime.guest_read_roots ~payload_path
-    ~stated:(Env_config_sandbox.Runtime.stated_shim_read_roots ())
-  |> String.split_on_char ':'
-  |> List.filter (fun root -> root <> "")
-;;
-
 (** The config the host writes for the guest's shim: the jail root is the
-    work volume, the payload PATH is the image's, and the env allowlist
+    work volume, [path] and [read_roots] are the image's (its shipped catalog
+    entry, {!Keeper_sandbox_image_catalog.layout}), and the env allowlist
     names the config env the endpoint injects with every request
     ({!Keeper_sandbox_runtime.config_env_names}) -- the shim drops any
     request env it was not told to accept, and the guest is given the
     config mount, so it must be told the names that point at it.
-    [read_roots] and [write_roots] are {!shim_read_roots} and
-    {!shim_write_roots}. The shim checks every [path] entry against them and
-    the system's read roots, so the toolchain the [payload_path] names has to
-    lie in one of the two. An image whose toolchain is all under the system
-    roots has no read root, and then there is no [read_roots] line: the shim
-    refuses an empty value, as it refuses every list that names nothing. No
+    [write_roots] is {!shim_write_roots}. The shim checks every [path] entry
+    against the read and write roots and the system's read roots, so the
+    toolchain [path] names has to lie in one of them. An image whose
+    toolchain is all under the system roots has no read root, and then there
+    is no [read_roots] line: the shim refuses an empty value, as it refuses
+    every list that names nothing. No
     [scratch_root] line: the boot mounts the
     guest's in-memory filesystem at the shim's own default
     ({!Backend.scratch_guest_root} is that constant), and a shim one release
@@ -151,13 +154,13 @@ let roots_line key roots =
   | _ -> [ key ^ "=" ^ String.concat ":" roots ]
 ;;
 
-let shim_config_content ~payload_path =
+let shim_config_content (layout : Keeper_sandbox_image_catalog.layout) =
   String.concat "\n"
     ( [ "remote_root=" ^ work_volume_guest_root
-      ; "path=" ^ payload_path
+      ; "path=" ^ String.concat ":" layout.path
       ; "env_allowlist=" ^ String.concat "," shim_env_allowlist
       ]
-    @ roots_line "read_roots" (shim_read_roots ~payload_path)
+    @ roots_line "read_roots" layout.read_roots
     @ roots_line "write_roots" shim_write_roots
     @ [ "" ] )
 ;;

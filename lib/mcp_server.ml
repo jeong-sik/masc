@@ -1243,15 +1243,22 @@ let create_state_eio ~sw ~proc_mgr ~fs ~clock ~mono_clock ~net ~base_path =
         (Board_workspace_binding.rejection_to_string rejection);
       raise (Board_initialization_failed error)
   end;
-  (* Settle the shared mounted shim configuration before this state can be
+  (* Settle each image's mounted shim configuration before this state can be
      returned to a transport and admit an attached endpoint. Verification
-     reads this actual result; the asynchronous startup sweep cannot race it. *)
-  (match Keeper_microvm_shim_readiness.initialize ~fs ~base_path:config.base_path
-      ~payload_path:(Env_config_sandbox.Runtime.microvm_payload_path ()) with
-   | Ok () -> ()
+     reads this actual result; the asynchronous startup sweep cannot race it.
+     The layouts come from the shipped catalog in this binary. If it cannot be
+     read nothing is initialized, and every guest is refused as
+     uninitialized. *)
+  (match Keeper_sandbox_image_resolver.shipped_layouts () with
    | Error error ->
-     Log.Keeper.warn "microvm shim initialization unavailable: %s"
-       (Keeper_microvm_shim_readiness.error_message error));
+     Log.Keeper.error "microvm shim initialization skipped: the shipped image catalog: %s"
+       (Keeper_sandbox_image_catalog.load_error_to_string error)
+   | Ok images ->
+     (match Keeper_microvm_shim_readiness.initialize ~fs ~base_path:config.base_path ~images with
+      | Ok () -> ()
+      | Error error ->
+        Log.Keeper.warn "microvm shim initialization unavailable: %s"
+          (Keeper_microvm_shim_readiness.error_message error)));
   let registry = Session.create () in
   Session.start_loop registry ~sw;
   Subscriptions.set_session_push_fn (fun event ->

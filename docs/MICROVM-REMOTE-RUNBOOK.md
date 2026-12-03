@@ -78,22 +78,28 @@ CLI 문법과 볼륨 동작이 다르므로 `container` 만 다른 이름으로 
 | 3 | 게스트 CPU에 맞는 정적 shim이 `<base>/.masc/microvm/shim/masc-exec-shim`에 있고 실행 가능. `masc-exec-shim.sha256`이 있으면 부팅 전에 해시를 대조함 | shim이 없으면 `microvm_shim_missing`, 해시가 다르면 `microvm_shim_hash_mismatch`, 서버와 소스 신원이 다르거나 없으면 `microvm_shim_other_source`. 마지막 경우 기존 게스트의 상태도 건드리지 않음 |
 | 4 | 디스크 여유. Apple 작업 볼륨은 `MASC_KEEPER_MICROVM_WORK_VOLUME_SIZE` (기본 256g, sparse)를 상한으로 쓰고, Kata 작업 볼륨은 호스트 파일시스템의 용량을 씀 | `microvm_work_volume_create_failed` |
 
-shim 설정(`masc-exec-shim.conf`)은 서버가 시작할 때 같은 디렉터리에 다시
-쓴다. 시작 실패 뒤 shim을 설치하면 다음 endpoint 접속에서 다시 준비한다. 실행 중
+shim 설정(`masc-exec-shim.conf`)은 서버가 시작할 때 이미지마다 하나씩
+`<base>/.masc/microvm/shim-config/<이미지>/`에 쓴다. 게스트는 자기 이미지의
+디렉터리만 `/opt/masc-exec-shim-config`에 읽기 전용으로 붙인다. 그래서
+`MASC_EXEC_SHIM_CONFIG`는 어느 게스트에서나
+`/opt/masc-exec-shim-config/masc-exec-shim.conf`다. 설정을 shim 디렉터리 밖에 두는
+이유는 shim 디렉터리를 모든 게스트가 통째로 붙이기 때문이다.
+시작 실패 뒤 shim을 설치하면 다음 endpoint 접속에서 다시 준비한다. 실행 중
 호스트 설정 파일이 사라지면 다음 endpoint 접속이나 캡처한 Read 전에 기존 파일을
 덮어쓰지 않는 방식으로 다시 만든다. 예상과 다르거나 읽을 수 없는 파일은 보존하고
-오류를 낸다. 호스트의 복구는 guest 마운트나 guest UID의 읽기 성공을 보증하지 않는다.
+그 이미지 이름과 함께 오류를 낸다. 이미지 하나의 파일만 틀려도 모든 게스트가 거절된다.
+호스트의 복구는 guest 마운트나 guest UID의 읽기 성공을 보증하지 않는다.
 미확정 게시를 정리하는 중 `microvm_shim_config_sync_failed`와 `owner_mismatch`가
-나면 shim 디렉터리와 정본 설정의 소유자·권한을 확인한다. 이 동기화는 서버의 유효 UID가
+나면 그 이미지의 설정 디렉터리와 정본 설정의 소유자·권한을 확인한다. 이 동기화는 서버의 유효 UID가
 소유한, 다른 사용자에게 쓰기 권한이 없는 디렉터리와 단일 링크 설정 파일을 요구한다.
-내용은 `remote_root=/masc-work`, `path=<이미지의 PATH>`
-(`MASC_KEEPER_MICROVM_PAYLOAD_PATH`), `env_allowlist=MASC_BASE_PATH,
-MASC_CONFIG_DIR`, `read_roots=<이미지의 toolchain root>`
-(`MASC_KEEPER_MICROVM_SHIM_READ_ROOTS`, `path=` 가 기본값일 때는
-`/home/opam/.opam`), `write_roots=/masc-build` 다. 두 root 는 guest 의 Effect
-상자가 work root 밖에 여는 것이다. `read_roots=` 가 없으면 shim 이 `path=` 의 opam
-경로를 거절한다. `write_roots=` 는 build volume 이 없는 backend 에서는 열 것이 없어
-요청을 막지 않는다. `scratch_root=` 는
+내용은 `remote_root=/masc-work`, `path=<이미지의 PATH>`,
+`env_allowlist=MASC_BASE_PATH,MASC_CONFIG_DIR,GIT_CONFIG_GLOBAL`,
+`read_roots=<이미지의 toolchain root>`, `write_roots=/masc-build` 다. `path=` 와
+`read_roots=` 는 `config/sandbox-images.toml` 의 이미지 항목(`path`, `read_roots`)에서
+온다. 이미지에 읽기 root 가 없으면(`read_roots = []`) `read_roots=` 줄을 쓰지 않는다.
+두 root 는 guest 의 Effect 상자가 work root 밖에 여는 것이다. `path=` 의 항목이 시스템
+읽기 root 나 `read_roots=` 아래에 없으면 shim 이 설정을 거절한다. `write_roots=` 는
+build volume 이 없는 backend 에서는 열 것이 없어 요청을 막지 않는다. `scratch_root=` 는
 쓰지 않는다. shim 은 그 줄이 없으면 `/tmp` 를 쓰고, 부팅은 거기에 tmpfs 를 올린다.
 한 상수를 양쪽이 같이 읽는다.
 서버와 shim 은 따로 배포되므로 한 버전 차이는 서로 참는다. 단, 이 줄 다섯을
@@ -131,7 +137,8 @@ WARN 은 서버를 다시 띄운 뒤에야 새 shim 을 반영한다.
 
 게스트가 마운트하는 것: 설정 디렉터리(읽기 전용, `/tmp/masc-runtime/.masc/config`),
 GitHub identity 스냅샷, 작업 볼륨(`masc-keeper-work-<keeper>` →
-`/masc-work`), shim 디렉터리(읽기 전용, `/opt/masc-exec-shim`), 그리고
+`/masc-work`), shim 디렉터리(읽기 전용, `/opt/masc-exec-shim`), 자기 이미지의
+shim 설정 디렉터리(읽기 전용, `/opt/masc-exec-shim-config`), 그리고
 메모리 파일시스템 `/tmp`(`--tmpfs /tmp`). 마지막 것은 관측 상자가
 쓰는 스크래치 자리다. 루트는 읽기 전용이라 이게 없으면 상자 안의 명령은 아무
 데도 쓸 수 없다. 크기는 커널 기본값(게스트 메모리의 절반, 기본 게스트에서
@@ -295,7 +302,7 @@ container exec masc-keeper-vm-<keeper>-<hash> sh -c 'mount | grep -E "masc-work|
 #  → /masc-work 만 보이고 playground 는 없어야 한다
 
 # shim 이 답하는지
-container exec --env MASC_EXEC_SHIM_CONFIG=/opt/masc-exec-shim/masc-exec-shim.conf \
+container exec --env MASC_EXEC_SHIM_CONFIG=/opt/masc-exec-shim-config/masc-exec-shim.conf \
   masc-keeper-vm-<keeper>-<hash> /opt/masc-exec-shim/masc-exec-shim --probe
 
 # 호스트 fd 가 파일 수를 따라가지 않는지 (게스트 VM 프로세스)

@@ -16,14 +16,22 @@ let store_of_string raw =
 
 type pinned = { reference : string }
 
+type layout =
+  { path : string list
+  ; read_roots : string list
+  }
+
+type builds = (store * pinned) list
+
 type entry =
   { name : string
-  ; promoted : (store * pinned) list
+  ; layout : layout
+  ; promoted : builds
   }
 
 type t =
   { active : entry list
-  ; orphaned_builds : entry list
+  ; orphaned_builds : (string * builds) list
   }
 
 let entries t = t.active
@@ -40,6 +48,22 @@ type parse_error =
   | Invalid_reference of { path : string list; value : string }
   | Shipped_build of { name : string }
   | Host_name_without_build of { name : string }
+  | Expected_string_list of { path : string list; field : string }
+  | Invalid_layout_entry of
+      { path : string list; field : string; value : string; problem : layout_problem }
+  | Empty_path of { path : string list }
+
+and layout_problem =
+  | Not_absolute
+  | Contains_colon
+  | Contains_control_character
+  | Ends_with_space
+
+let layout_problem_to_string = function
+  | Not_absolute -> "is not an absolute path"
+  | Contains_colon -> "contains ':', which separates entries in the guest shim's config"
+  | Contains_control_character -> "contains a control character"
+  | Ends_with_space -> "ends with a space, which the guest shim drops from a line's last entry"
 
 let dotted = function [] -> "the catalog" | path -> String.concat "." path
 
@@ -72,6 +96,14 @@ let parse_error_to_string = function
     Printf.sprintf "shipped image %S contains a host build" name
   | Host_name_without_build { name } ->
     Printf.sprintf "host image %S has no build; names belong in the shipped catalog" name
+  | Expected_string_list { path; field } ->
+    Printf.sprintf "%s.%s is not a list of strings" (dotted path) field
+  | Invalid_layout_entry { path; field; value; problem } ->
+    Printf.sprintf "%s.%s entry %S %s" (dotted path) field value
+      (layout_problem_to_string problem)
+  | Empty_path { path } ->
+    Printf.sprintf "%s.path is empty; the guest shim needs a PATH to run commands with"
+      (dotted path)
 
 open Result.Syntax
 
@@ -156,27 +188,95 @@ let pinned ~path fields =
   checked_pin ~path ~reference
 
 let images_key = "images"
+let path_key = "path"
+let read_roots_key = "read_roots"
 
-let entry (name, value) =
+(* The guest shim's config joins a list's entries with ':' on one line
+   ([Keeper_sandbox_microvm_shim.shim_config_content]). An entry holding ':'
+   would read back as two entries, and one holding a newline would add a line
+   of its own, such as another key. The shim trims each line's value, so a
+   space at the end of the last entry would be dropped without a word. *)
+let layout_entry ~path ~field value =
+  let problem =
+    if String.length value = 0 || value.[0] <> '/' then Some Not_absolute
+    else if String.contains value ':' then Some Contains_colon
+    else if String.exists (fun c -> Char.code c < 0x20 || Char.code c = 0x7f) value
+    then Some Contains_control_character
+    else if value.[String.length value - 1] = ' ' then Some Ends_with_space
+    else None
+  in
+  match problem with
+  | None -> Ok value
+  | Some problem -> Error (Invalid_layout_entry { path; field; value; problem })
+
+let string_list_field ~path ~field fields =
+  match List.assoc_opt field fields with
+  | None -> Error (Missing_field { path; field })
+  | Some (Otoml.TomlArray items) ->
+    List.fold_left
+      (fun acc item ->
+         let* read = acc in
+         match item with
+         | Otoml.TomlString value ->
+           let* value = layout_entry ~path ~field value in
+           Ok (value :: read)
+         | Otoml.TomlInteger _ | Otoml.TomlFloat _ | Otoml.TomlBoolean _
+         | Otoml.TomlOffsetDateTime _ | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+         | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTable _
+         | Otoml.TomlInlineTable _ | Otoml.TomlTableArray _ ->
+           Error (Expected_string_list { path; field }))
+      (Ok []) items
+    |> Result.map List.rev
+  | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
+  | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
+  | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
+  | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _)
+  | Some (Otoml.TomlTableArray _) -> Error (Expected_string_list { path; field })
+
+let checked_name name = if valid_name name then Ok () else Error (Invalid_name name)
+
+(* A shipped name says where its image keeps its toolchain and nothing else.
+   A store table there is a build, which belongs to the host file. *)
+let shipped_entry (name, value) =
   let path = [ images_key; name ] in
-  let* () = if valid_name name then Ok () else Error (Invalid_name name) in
+  let* () = checked_name name in
+  let* fields = table ~path value in
+  let* () =
+    match List.find_opt (fun (key, _) -> Option.is_some (store_of_string key)) fields with
+    | Some _ -> Error (Shipped_build { name })
+    | None -> only_keys ~path ~allowed:[ path_key; read_roots_key ] fields
+  in
+  let* search_path = string_list_field ~path ~field:path_key fields in
+  let* read_roots = string_list_field ~path ~field:read_roots_key fields in
+  if search_path = [] then Error (Empty_path { path })
+  else Ok (name, { path = search_path; read_roots })
+
+(* A host name holds only its builds. The image's layout is the shipped
+   Dockerfile's, so the host file cannot restate it. *)
+let host_entry (name, value) =
+  let path = [ images_key; name ] in
+  let* () = checked_name name in
   let* stores = table ~path value in
   let* promoted =
     List.fold_left
       (fun acc (store_name, store_value) ->
          let* read = acc in
-         match store_of_string store_name with
-         | None -> Error (Unknown_store { image = name; store = store_name })
-         | Some store ->
-           let path = path @ [ store_name ] in
-           let* fields = table ~path store_value in
-           let* pin = pinned ~path fields in
-           Ok ((store, pin) :: read))
+         if List.mem store_name [ path_key; read_roots_key ]
+         then Error (Unknown_key { path; key = store_name })
+         else
+           match store_of_string store_name with
+           | None -> Error (Unknown_store { image = name; store = store_name })
+           | Some store ->
+             let path = path @ [ store_name ] in
+             let* fields = table ~path store_value in
+             let* pin = pinned ~path fields in
+             Ok ((store, pin) :: read))
       (Ok []) stores
   in
-  Ok { name; promoted = List.rev promoted }
+  if promoted = [] then Error (Host_name_without_build { name })
+  else Ok (name, List.rev promoted)
 
-let parse_entries text =
+let parse_images read text =
   let* toml = Result.map_error (fun detail -> Toml_syntax detail) (Otoml.Parser.from_string_result text) in
   let* top = table ~path:[] toml in
   let* () = only_keys ~path:[] ~allowed:[ images_key ] top in
@@ -187,15 +287,12 @@ let parse_entries text =
     let* entries =
       List.fold_left
         (fun acc field ->
-           let* read = acc in
-           let* entry = entry field in
-           Ok (entry :: read))
+           let* read_so_far = acc in
+           let* entry = read field in
+           Ok (entry :: read_so_far))
         (Ok []) named
     in
     Ok (List.rev entries)
-
-let parse text =
-  Result.map (fun active -> { active; orphaned_builds = [] }) (parse_entries text)
 
 type missing =
   | Unknown_image of { name : string; known : string list }
@@ -249,45 +346,39 @@ let read_snapshot_for_load path =
 
 let catalog_path ~config_root = Filename.concat config_root file_name
 
-let parse_at ~path text = Result.map_error (fun error -> Invalid { path; error }) (parse text)
+let shipped_path = "config/sandbox-images.toml (shipped)"
+
+let parse_shipped shipped =
+  Result.map_error
+    (fun error -> Invalid { path = shipped_path; error })
+    (parse_images shipped_entry shipped)
+
+let shipped_layouts ~shipped = parse_shipped shipped
 
 let from_shipped_and_snapshot ~path ~shipped snapshot =
-  let shipped_path = "config/sandbox-images.toml (shipped)" in
-  let* names = Result.map entries (parse_at ~path:shipped_path shipped) in
-  let* () =
-    match List.find_opt (fun entry -> entry.promoted <> []) names with
-    | None -> Ok ()
-    | Some entry -> Error (Invalid { path = shipped_path; error = Shipped_build { name = entry.name } })
-  in
+  let* names = parse_shipped shipped in
   let* host =
     match snapshot with
     | Absent -> Ok []
-    | Read text -> Result.map entries (parse_at ~path text)
-  in
-  let* () =
-    List.fold_left
-      (fun checked entry ->
-         let* () = checked in
-         if entry.promoted = []
-         then Error (Invalid { path; error = Host_name_without_build { name = entry.name } })
-         else Ok ())
-      (Ok ()) host
+    | Read text ->
+      Result.map_error (fun error -> Invalid { path; error }) (parse_images host_entry text)
   in
   let active, orphaned_builds =
-    List.partition
-      (fun entry -> List.exists (fun named -> String.equal named.name entry.name) names)
-      host
+    List.partition (fun (name, _) -> List.mem_assoc name names) host
   in
   Ok
     { active =
         List.map
-          (fun named ->
-             match List.find_opt (fun entry -> String.equal entry.name named.name) active with
-             | None -> named
-             | Some entry -> { named with promoted = entry.promoted })
+          (fun (name, layout) ->
+             { name
+             ; layout
+             ; promoted = Option.value ~default:[] (List.assoc_opt name active)
+             })
           names
     ; orphaned_builds
     }
+
+let parse ~shipped ~host = from_shipped_and_snapshot ~path:file_name ~shipped (Read host)
 
 let load ~config_root ~shipped =
   let path = catalog_path ~config_root in
@@ -349,13 +440,13 @@ let to_toml t =
   let buf = Buffer.create 512 in
   Buffer.add_string buf header;
   List.iter
-    (fun entry ->
+    (fun (name, promoted) ->
        List.iter
          (fun (store, pin) ->
-            Printf.bprintf buf "\n[%s.%s.%s]\n%s = \"%s\"\n" images_key entry.name
+            Printf.bprintf buf "\n[%s.%s.%s]\n%s = \"%s\"\n" images_key name
               (store_to_string store) reference_key pin.reference)
-         entry.promoted)
-    (t.active @ t.orphaned_builds);
+         promoted)
+    (List.map (fun entry -> entry.name, entry.promoted) t.active @ t.orphaned_builds);
   Buffer.contents buf
 
 type save_error =

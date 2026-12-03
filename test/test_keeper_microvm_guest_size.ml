@@ -389,6 +389,7 @@ let test_the_profile_overlay_carries_the_size_to_a_microvm_keeper_only () =
 let reason_label = function
   | Runtime.Boot_not_recorded -> "boot_not_recorded"
   | Runtime.Image_changed _ -> "image"
+  | Runtime.Shim_config_changed -> "shim_config"
   | Runtime.Memory_changed _ -> "memory"
   | Runtime.Cpus_changed _ -> "cpus"
   | Runtime.Policy_route_stale _ -> "policy_route"
@@ -399,15 +400,26 @@ let adoption_labels = function
   | Runtime.Replace_running_guest reasons -> List.map reason_label reasons
 ;;
 
-let booted ?(policy_port = None) ?(image = "keeper:1") ?(memory = "2g") ?(cpus = 4) () =
-  Some { Runtime.policy_port; image; guest_size = size ~memory ~cpus }
+let shim_config_host_dir image =
+  Masc.Keeper_sandbox_microvm.shim_config_host_dir ~base_path:"/workspace" ~image
+;;
+
+let booted ?(policy_port = None) ?(image = "keeper:1") ?(image_name = "base")
+      ?(memory = "2g") ?(cpus = 4) () =
+  Some
+    { Runtime.policy_port
+    ; image
+    ; shim_config_host_dir = shim_config_host_dir image_name
+    ; guest_size = size ~memory ~cpus
+    }
 ;;
 
 let decide ?(network_mode = Profile.Network_none) ?(bound_port = None)
-      ?(image = "keeper:1") ?(memory = "2g") ?(cpus = 4) booted_with =
+      ?(image = "keeper:1") ?(image_name = "base") ?(memory = "2g") ?(cpus = 4) booted_with =
   Runtime.For_testing.microvm_adoption
     ~booted:booted_with
     ~image
+    ~shim_config_host_dir:(shim_config_host_dir image_name)
     ~guest_size:(size ~memory ~cpus)
     ~network_mode
     ~bound_port
@@ -440,6 +452,13 @@ let test_a_changed_image_or_size_replaces_the_guest_and_names_what_changed () =
   check (list string) "all of them at once"
     [ "image"; "memory"; "cpus" ]
     (decide ~image:"keeper:2" ~memory:"8g" ~cpus:6 (booted ()))
+;;
+
+let test_rebinding_a_label_for_the_same_image_replaces_the_shim_mount () =
+  let guest = booted ~image_name:"base" () in
+  check (list string) "same reference and mount" [] (decide ~image_name:"base" guest);
+  check (list string) "same reference, different mount" [ "shim_config" ]
+    (decide ~image_name:"ocaml" guest)
 ;;
 
 (* The policy rule is the one [policy_route_holds] already pins; this says it
@@ -510,6 +529,8 @@ let () =
             test_a_guest_this_process_has_no_record_of_is_replaced
         ; test_case "a changed image or size replaces the guest" `Quick
             test_a_changed_image_or_size_replaces_the_guest_and_names_what_changed
+        ; test_case "rebinding a label for the same image replaces the shim mount" `Quick
+            test_rebinding_a_label_for_the_same_image_replaces_the_shim_mount
         ; test_case "the policy route rule is unchanged" `Quick
             test_the_policy_route_rule_is_unchanged
         ] )

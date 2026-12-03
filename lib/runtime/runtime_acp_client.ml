@@ -1938,79 +1938,20 @@ let parse_session_update ~driver params =
   parse_session_update_with ~driver params
 ;;
 
-let parse_prompt_usage result_json =
-  match json_field "usage" result_json with
+let parse_prompt_usage_for ~channel ~span result_json =
+  let payload =
+    match channel with
+    | Usage_over_acp | Usage_in_muse_session_journal -> json_field "usage" result_json
+    | Usage_in_grok_prompt_meta ->
+      Option.bind (json_field "_meta" result_json) (json_field "usage")
+  in
+  match payload with
   | None -> empty_usage
-  | Some u ->
-    let i k = Option.value (json_int_opt k u) ~default:0 |> nonneg in
-    let input_tokens = i "inputTokens" in
-    let output_tokens = i "outputTokens" in
-    (* The cache counts are optional in the ACP usage object; one the result
-       leaves out stays unreported. *)
-    let cached_read_tokens = Option.map nonneg (json_int_opt "cachedReadTokens" u) in
-    let cached_write_tokens = Option.map nonneg (json_int_opt "cachedWriteTokens" u) in
-    let thought_tokens = i "thoughtTokens" in
-    let total_tokens =
-      match json_int_opt "totalTokens" u with
-      | Some n -> nonneg n
-      | None ->
-        sat_add
-          (sat_add (sat_add input_tokens output_tokens)
-             (sat_add
-                (Option.value cached_read_tokens ~default:0)
-                (Option.value cached_write_tokens ~default:0)))
-          thought_tokens
-    in
-    { input_tokens
-    ; output_tokens
-    ; cached_read_tokens
-    ; cached_write_tokens
-    ; thought_tokens
-    ; total_tokens
-    ; context_used = None
-    ; context_size = None
-    }
-;;
-
-let grok_prompt_usage_payload result_json =
-  Option.bind (json_field "_meta" result_json) (json_field "usage")
-;;
-
-(* Grok Build puts the turn's counts in the prompt result's [_meta.usage],
-   named [cacheCreationTokens] and [reasoningTokens]. *)
-let parse_grok_prompt_usage result_json =
-  match grok_prompt_usage_payload result_json with
-  | None -> empty_usage
-  | Some u ->
-    let i k = Option.value (json_int_opt k u) ~default:0 |> nonneg in
-    let input_tokens = i "inputTokens" in
-    let output_tokens = i "outputTokens" in
-    let total_tokens =
-      match json_int_opt "totalTokens" u with
-      | Some n -> nonneg n
-      | None -> sat_add input_tokens output_tokens
-    in
-    { input_tokens
-    ; output_tokens
-    ; cached_read_tokens = Option.map nonneg (json_int_opt "cachedReadTokens" u)
-    ; cached_write_tokens = Option.map nonneg (json_int_opt "cacheCreationTokens" u)
-    ; thought_tokens = i "reasoningTokens"
-    ; total_tokens
-    ; context_used = None
-    ; context_size = None
-    }
+  | Some fields -> Runtime_acp_usage.decode_payload ~channel ~span fields
 ;;
 
 let parse_prompt_usage_of_profile profile result_json =
-  let payload, parse =
-    match profile.usage_channel with
-    | Usage_over_acp | Usage_in_muse_session_journal -> json_field "usage", parse_prompt_usage
-    | Usage_in_grok_prompt_meta -> grok_prompt_usage_payload, parse_grok_prompt_usage
-  in
-  let count key = Option.bind (payload result_json) (json_int_opt key) in
-  if valid_usage_counts profile.usage_count_span (count "inputTokens") (count "outputTokens")
-  then parse result_json
-  else empty_usage
+  parse_prompt_usage_for ~channel:profile.usage_channel ~span:profile.usage_count_span result_json
 ;;
 
 let capability_present key json =
@@ -5017,8 +4958,9 @@ module For_testing = struct
   let resolve_effort_option_value = resolve_effort_option_value
   let parse_capabilities = parse_capabilities
   let parse_session_update = parse_session_update
-  let parse_prompt_usage = parse_prompt_usage
-  let parse_grok_prompt_usage = parse_grok_prompt_usage
+  let parse_prompt_usage = parse_prompt_usage_for ~channel:Usage_over_acp ~span:Counts_per_prompt
+  let parse_grok_prompt_usage =
+    parse_prompt_usage_for ~channel:Usage_in_grok_prompt_meta ~span:Counts_per_prompt
   let grok_home_environment = grok_home_environment
   let grok_agent_args = grok_agent_args
   let host_saved_image_path = host_saved_image_path

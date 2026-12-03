@@ -27,8 +27,9 @@ import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import {
   authSession,
-  canAccessAdmin,
   canAccessMemberWorkspace,
+  canManageWorkspaceContent,
+  canWriteWorkspaceContent,
   currentSessionEpoch,
   isEpochCurrent,
   type AuthSession,
@@ -269,8 +270,9 @@ function boardCacheKeyFor(
 
 export function BoardTab(props: WorkspaceViewProps) {
   const session = authSession.value
-  const canWriteBoard = canAccessMemberWorkspace(session)
-  const canAdminBoard = canAccessAdmin(session)
+  const canReadBoard = canAccessMemberWorkspace(session)
+  const canWriteBoard = canWriteWorkspaceContent(session)
+  const canAdminBoard = canManageWorkspaceContent(session)
   // Hydrate synchronously from ResourceCache when revisiting Board so frame 1 paints without flicker.
   const initialCached = useMemo(() => {
     const { cacheKey } = boardCacheKeyFor('recent', true, '')
@@ -438,7 +440,7 @@ export function BoardTab(props: WorkspaceViewProps) {
     } else if (obs.kind === 'failed') {
       setLoadError(obs.error.message)
     }
-  }, [sortBy, signalOnly, selectedHearth, props.entityId, canWriteBoard])
+  }, [sortBy, signalOnly, selectedHearth, props.entityId, canReadBoard])
 
   useEffect(() => {
     if (props.entityId) setSelectedPostId(props.entityId)
@@ -818,7 +820,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       detailAbortRef.current?.abort()
       loadMoreAbortRef.current?.abort()
     }
-  }, [selectedPostId, canWriteBoard, loadPostDetail, routedCommentId])
+  }, [selectedPostId, canReadBoard, loadPostDetail, routedCommentId])
 
   const foldedFeed = useMemo<readonly FoldedBoardEntry[]>(() => {
     const q = query.trim().toLowerCase()
@@ -856,6 +858,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   const refreshByHand = () => loadBoard('manual')
 
   const handleToggleCreatePost = () => {
+    if (!canWriteWorkspaceContent(authSession.peek())) return
     if (showCreate) {
       const uploading = postAttachmentsRef.current.filter((item) => item.status === 'uploading')
       if (uploading.length > 0) {
@@ -871,7 +874,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   const handleCreatePost = async (e: Event) => {
     e.preventDefault()
     const cur = authSession.peek()
-    if (!canAccessMemberWorkspace(cur)) return
+    if (!canWriteWorkspaceContent(cur)) return
     if (hasUploadingAttachments(postAttachmentsRef.current)) {
       setFeedback({ kind: 'err', message: '첨부 파일 업로드가 완료된 뒤 게시하세요.' })
       return
@@ -918,7 +921,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   const handleReply = async (e: Event) => {
     e.preventDefault()
     const cur = authSession.peek()
-    if (!canAccessMemberWorkspace(cur)) return
+    if (!canWriteWorkspaceContent(cur)) return
     const view = replyViewRef.current
     if (hasUploadingAttachments(replyAttachmentsRef.current)) {
       setFeedback({ kind: 'err', message: '첨부 파일 업로드가 완료된 뒤 등록하세요.' })
@@ -967,7 +970,7 @@ export function BoardTab(props: WorkspaceViewProps) {
 
   const handleVotePost = async (postId: string, direction: 'up' | 'down') => {
     const cur = authSession.peek()
-    if (!canAccessMemberWorkspace(cur)) return
+    if (!canWriteWorkspaceContent(cur)) return
     const startEpoch = currentSessionEpoch()
     setBusy(true)
     const res = await apiMutate<unknown>('POST', '/api/v1/tools/masc_board_vote', {
@@ -989,7 +992,7 @@ export function BoardTab(props: WorkspaceViewProps) {
 
   const handleVoteComment = async (commentId: string, direction: 'up' | 'down') => {
     const cur = authSession.peek()
-    if (!canAccessMemberWorkspace(cur)) return
+    if (!canWriteWorkspaceContent(cur)) return
     const startEpoch = currentSessionEpoch()
     const targetPostId = selectedPostIdRef.current
     setBusy(true)
@@ -1010,7 +1013,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   }
 
   const handleToggleReaction = async (targetType: 'post' | 'comment', targetId: string, emoji: string) => {
-    if (!canAccessMemberWorkspace(authSession.peek())) return
+    if (!canWriteWorkspaceContent(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     const targetPostId = selectedPostIdRef.current
     setBusy(true)
@@ -1031,7 +1034,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   }
 
   const handlePinPost = async (post: BoardPostItem) => {
-    if (!canAccessAdmin(authSession.peek())) return
+    if (!canManageWorkspaceContent(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     setBusy(true)
     const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/board/pin', {
@@ -1053,7 +1056,7 @@ export function BoardTab(props: WorkspaceViewProps) {
   }
 
   const handleDeletePost = async (postId: string) => {
-    if (!canAccessAdmin(authSession.peek())) return
+    if (!canManageWorkspaceContent(authSession.peek())) return
     const startEpoch = currentSessionEpoch()
     setBusy(true)
     const res = await apiMutate<unknown>('POST', '/api/v1/dashboard/board/delete', { post_id: postId })
@@ -1454,11 +1457,11 @@ export function BoardTab(props: WorkspaceViewProps) {
               <${AttachmentGallery}
                 attachments=${activePost.attachments}
                 workspaceEpoch=${currentSessionEpoch()}
-                originContext=${{
+                originContext=${canWriteBoard ? {
                   kind: 'board',
                   postId: activePost.id,
                   onPosted: () => void refreshActiveDetail(activePost.id),
-                }}
+                } : undefined}
               />
             `}
             <${BoardTypedMediaList} media=${activePost.typedMedia} workspaceEpoch=${currentSessionEpoch()} />
@@ -1527,12 +1530,12 @@ export function BoardTab(props: WorkspaceViewProps) {
                     attachments=${c.attachments}
                     workspaceEpoch=${currentSessionEpoch()}
                     compact=${true}
-                    originContext=${{
+                    originContext=${canWriteBoard ? {
                       kind: 'board',
                       postId: activePost.id,
                       parentCommentId: c.id,
                       onPosted: () => void refreshActiveDetail(activePost.id),
-                    }}
+                    } : undefined}
                   />
                 `}
                 <${ReactionBar}

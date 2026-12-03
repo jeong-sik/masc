@@ -12,6 +12,8 @@ import {
   bumpSessionEpoch,
   canAccessAdmin,
   canAccessMemberWorkspace,
+  canManageWorkspaceContent,
+  canWriteWorkspaceContent,
   currentSessionEpoch,
   getActiveCsrfToken,
   installAuthLifecycleGuards,
@@ -153,29 +155,49 @@ describe('core/auth', () => {
     expect(canAccessMemberWorkspace(out)).toBe(false)
   })
 
-  it('D1: accepts absent or false reads_shared_source and fails closed on true or malformed values', async () => {
-    const answering = (session: Record<string, unknown>): typeof fetch => async (input) => {
+  it('authenticates a shared-source browser session while keeping shared content read-only', async () => {
+    const answering = (session: Record<string, unknown>, role = 'admin'): typeof fetch => async (input) => {
       const url = String(input)
       if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
       if (url === '/auth/session') return jsonResponse(session)
       if (url === '/api/v1/auth/whoami') {
-        return jsonResponse({ principal: { kind: 'human', id: 'usr-1' }, role: 'worker' })
+        return jsonResponse({ principal: { kind: 'human', id: 'usr-1' }, role })
       }
       throw new Error(`unexpected url: ${url}`)
     }
     const base = { user_id: 'usr-1', csrf_token: 'c1' }
 
     const absent = await bootstrapAuthSession({ fetchImpl: answering(base) })
-    expect(absent).toMatchObject({ kind: 'signed_in', accountId: 'usr-1', role: 'worker' })
+    expect(absent).toMatchObject({ kind: 'signed_in', accountId: 'usr-1', role: 'admin' })
+    expect(canManageWorkspaceContent(absent)).toBe(true)
 
-    resetAuthStateForTests()
-    const explicitFalse = await bootstrapAuthSession({ fetchImpl: answering({ ...base, reads_shared_source: false }) })
+    const beforeShared = currentSessionEpoch()
+    const sharedPayload = { ...base, reads_shared_source: true }
+    await refreshSessionCsrf(answering(sharedPayload))
+    const sharedAdmin = authSession.peek()
+    expect(sharedAdmin).toMatchObject({ kind: 'signed_in', accountId: 'usr-1', role: 'admin', contentAccess: 'shared_read_only' })
+    expect(canAccessAdmin(sharedAdmin)).toBe(true)
+    expect(canAccessMemberWorkspace(sharedAdmin)).toBe(true)
+    expect(canWriteWorkspaceContent(sharedAdmin)).toBe(false)
+    expect(canManageWorkspaceContent(sharedAdmin)).toBe(false)
+    expect(currentSessionEpoch()).toBe(beforeShared + 1)
+
+    const sharedWorker = await bootstrapAuthSession({ fetchImpl: answering(sharedPayload, 'worker') })
+    expect(sharedWorker).toMatchObject({ kind: 'signed_in', role: 'worker' })
+    expect(canAccessMemberWorkspace(sharedWorker)).toBe(true)
+    expect(canWriteWorkspaceContent(sharedWorker)).toBe(false)
+
+    const beforeLocal = currentSessionEpoch()
+    const explicitFalse = await bootstrapAuthSession({ fetchImpl: answering({ ...base, reads_shared_source: false }, 'worker') })
     expect(explicitFalse).toMatchObject({ kind: 'signed_in', accountId: 'usr-1', role: 'worker' })
+    expect(canWriteWorkspaceContent(explicitFalse)).toBe(true)
+    expect(canManageWorkspaceContent(explicitFalse)).toBe(false)
+    expect(currentSessionEpoch()).toBe(beforeLocal + 1)
 
     for (const invalid of [
-      { ...base, reads_shared_source: true },
       { ...base, reads_shared_source: 'false' },
       { ...base, reads_shared_source: 1 },
+      { ...base, reads_shared_source: null },
     ]) {
       resetAuthStateForTests()
       const refused = await bootstrapAuthSession({ fetchImpl: answering(invalid) })

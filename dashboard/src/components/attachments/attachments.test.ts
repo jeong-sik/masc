@@ -163,6 +163,18 @@ describe('attachment validation & boundary decoders', () => {
     expect(merged[0]).toMatchObject({ width: 1280, height: 720, filename: 'screenshot.png', bytes: 4096 })
   })
 
+  it('rejects a shared-session upload without making a request', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
+    const fetchImpl = vi.fn<typeof fetch>()
+    const file = new File([PNG_BYTES], 'capture.png', { type: 'image/png' })
+
+    await expect(uploadAttachment(file, { fetchImpl })).resolves.toMatchObject({
+      ok: false,
+      error: { kind: 'forbidden', code: 'shared_workspace_read_only' },
+    })
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
   it('uploads raw binary to POST /api/v1/attachments with Content-Type, encoded X-Filename, and cookie + CSRF auth', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', csrfToken: 'att-csrf-123' })
     const ref = makeAttachmentRef({ filename: '화면캡처.png' })

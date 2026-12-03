@@ -9,6 +9,7 @@ export interface SignedInSessionOverrides {
   readonly role?: UserRole
   readonly csrfToken?: string
   readonly workspaceId?: string
+  readonly contentAccess?: SignedInSession['contentAccess']
   readonly authMethods?: {
     readonly google?: boolean
     readonly github?: boolean
@@ -30,6 +31,7 @@ export function makeSignedInSession(overrides: SignedInSessionOverrides = {}): S
       local_operator: overrides.authMethods?.local_operator ?? false,
     },
     workspaceId: overrides.workspaceId ?? 'default',
+    ...(overrides.contentAccess === undefined ? {} : { contentAccess: overrides.contentAccess }),
   }
 }
 

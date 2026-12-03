@@ -41,8 +41,12 @@ describe('markdown-embed-runtime typed attachment hydration', () => {
     resetAuthStateForTests()
   })
 
-  it('falls back to synthesized typed attachment card when /meta returns 404', async () => {
-    authSession.value = makeSignedInSession({ accountId: 'acc-worker', role: 'worker' })
+  it.each([
+    ['falls back to a typed attachment when local metadata returns 404', false],
+    ['renders a shared attachment from its MIME type without requesting metadata', true],
+  ] as const)('%s', async (_description, sharedReadOnly) => {
+    const session = makeSignedInSession({ accountId: 'acc-worker', role: 'worker' })
+    authSession.value = sharedReadOnly ? { ...session, contentAccess: 'shared_read_only' } : session
     const epoch = bumpSessionEpoch()
 
     const calledUrls: string[] = []
@@ -76,7 +80,7 @@ describe('markdown-embed-runtime typed attachment hydration', () => {
         expect(slot.getAttribute('data-masc-media-state')).toBe('ready')
         expect(slot.getAttribute('data-masc-media-kind')).toBe('document')
       })
-      expect(calledUrls.some((u) => u.endsWith('/meta'))).toBe(true)
+      expect(calledUrls.some((u) => u.endsWith('/meta'))).toBe(!sharedReadOnly)
       expect(slot.textContent).toContain('quarterly-report.pdf')
     } finally {
       dispose()

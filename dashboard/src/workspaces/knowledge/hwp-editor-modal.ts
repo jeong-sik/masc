@@ -25,7 +25,7 @@ import {
 } from '../../api/attachments'
 import { formatAttachmentBytes } from '../../components/attachments/validation'
 import { copyToClipboard } from '../../components/common/copyable-code'
-import { isEpochCurrent, sessionEpoch } from '../../core/auth'
+import { authSession, canWriteWorkspaceContent, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import { apiMutate } from '../../core/transport'
 import { pushShellToast } from '../../shell/shell-state'
 import { describeHwpStudioUrlRejection, resolveSameOriginHwpStudioUrl } from './hwp-studio-config'
@@ -155,6 +155,7 @@ export function HwpEditorModal({
   const editFormat: HwpEditFormat = resolveHwpEditFormat(attachment) ?? 'hwpx'
   const displayName = attachment.filename?.trim() || attachment.attachment_id
   const badgeLabel = editFormat.toUpperCase()
+  const canEdit = canWriteWorkspaceContent(authSession.value)
 
   const [loadState, setLoadState] = useState<EditorLoadState>({ kind: 'loading', stage: 'fetching' })
   const [reloadSeq, setReloadSeq] = useState(0)
@@ -176,7 +177,7 @@ export function HwpEditorModal({
   onCloseRef.current = onClose
 
   const isEditorSessionCurrent = useCallback(
-    () => mountedRef.current && isEpochCurrent(editorEpoch.current),
+    () => mountedRef.current && isEpochCurrent(editorEpoch.current) && canWriteWorkspaceContent(authSession.peek()),
     [],
   )
 
@@ -237,7 +238,7 @@ export function HwpEditorModal({
   // Lazily load `@rhwp/editor`, fetch original bytes, and mount document.
   useEffect(() => {
     const container = hostRef.current
-    if (!container) return undefined
+    if (!canEdit || !container) return undefined
 
     destroyEditorInstance()
     setSaveError(null)
@@ -322,6 +323,7 @@ export function HwpEditorModal({
   }, [
     attachment.attachment_id,
     attachment.url,
+    canEdit,
     displayName,
     destroyEditorInstance,
     fetchImpl,
@@ -459,6 +461,7 @@ export function HwpEditorModal({
           ? 'rhwp 편집기 스튜디오 연결 중…'
           : '문서를 편집기에 여는 중…'
 
+  if (!canEdit) return null
   return html`
     <div
       class="hem-overlay"

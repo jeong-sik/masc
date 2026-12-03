@@ -46,6 +46,7 @@ import {
   canAccessAdmin,
   currentSessionEpoch,
   isEpochCurrent,
+  isSharedWorkspaceReadOnly,
   sessionEpoch,
 } from '../../core/auth'
 import { formatObserved, resourceCache } from '../../core/resource-cache'
@@ -567,6 +568,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
   const canReadPrivateContent = canAccessKeeperPrivateContent(keeper.ownership, discordSession)
   const canRunQueuedNext = canAdminOperatorKeeper(keeper.ownership, discordSession)
   const canTranscribeVoice = canAccessAdmin(discordSession)
+  const canAttach = !isSharedWorkspaceReadOnly(discordSession)
   const canTokenReadChat = canAccessKeeperChat(keeper.ownership, discordSession)
   const turnRecordsCacheKey = keeperTurnRecordsCacheKey(keeper.name, 60)
   const turnRecordsObs = resourceCache.observe<TurnRecordsResponse>(turnRecordsCacheKey).value
@@ -4098,6 +4100,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           className="kp-composer"
           items=${composerAttachments}
           onChange=${setComposerAttachments}
+          disabled=${!canAttach}
           showTrigger=${false}
           pickerRef=${openAttachmentPickerRef}
           onError=${(message: string) => setHistoryError(message)}
@@ -4136,7 +4139,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
             ref=${composerRef}
             class="kp-textarea"
             rows=${3}
-            placeholder=${`${keeper.name}에게 메시지 전송 (Enter: Queue · ⌘↵: Steer · 이미지 붙여넣기/드롭 · /btw <질문>)`}
+            placeholder=${`${keeper.name}에게 메시지 전송 (Enter: Queue · ⌘↵: Steer · ${canAttach ? '이미지 붙여넣기/드롭 · ' : ''}/btw <질문>)`}
             aria-label="Keeper 채팅 입력"
             value=${draft}
             onInput=${(e: Event) => setDraft((e.currentTarget as HTMLTextAreaElement).value)}
@@ -4170,13 +4173,15 @@ function KeeperChatView(props: KeeperChatTabProps) {
                 <span>Ctx ${ctxObs.kind === 'value' ? formatContextDetail(keeper).label : formatObserved(ctxObs, (v) => `${v}%`)}</span>
               </span>
 
-              <button
-                type="button"
-                class="btn-ghost"
-                onClick=${() => openAttachmentPickerRef.current?.()}
-              >
-                첨부
-              </button>
+              ${canAttach && html`
+                <button
+                  type="button"
+                  class="btn-ghost"
+                  onClick=${() => openAttachmentPickerRef.current?.()}
+                >
+                  첨부
+                </button>
+              `}
               ${canTranscribeVoice && html`
                 <button
                   type="button"

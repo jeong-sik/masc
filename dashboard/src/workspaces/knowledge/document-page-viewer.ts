@@ -38,9 +38,10 @@ import {
 import { DocumentAttachmentCopyButtons, documentAttachmentMeta } from '../../components/attachments/document-attachment-controls'
 import {
   authSession,
-  canAccessAdmin,
-  canAccessMemberWorkspace,
+  canManageWorkspaceContent,
+  canWriteWorkspaceContent,
   isEpochCurrent,
+  isSharedWorkspaceReadOnly,
   sessionEpoch,
 } from '../../core/auth'
 import { navigate } from '../../routes/router'
@@ -367,13 +368,14 @@ export function DocumentPreviewCard({
 }: DocumentPreviewCardProps) {
   const importAttachmentId = attachment.attachment_id || attachment.id
   const session = authSession.value
-  const canImportToDraft = canAccessAdmin(session)
+  const canPreview = !isSharedWorkspaceReadOnly(session)
+  const canImportToDraft = canManageWorkspaceContent(session)
   const docFormat = documentFormatOfMime(attachment.mime_type) ?? documentFormatOfFilename(attachment.filename)
-  const isHwpEditable = (docFormat === 'hwp' || docFormat === 'hwpx') && canAccessMemberWorkspace(session)
+  const isHwpEditable = (docFormat === 'hwp' || docFormat === 'hwpx') && canWriteWorkspaceContent(session)
 
   const [hostRef, inView] = useInViewOnce<HTMLElement>()
   const [state, setState] = useState<CardRenditionState>(() =>
-    inView ? { kind: 'loading' } : { kind: 'idle' },
+    canPreview && inView ? { kind: 'loading' } : { kind: 'idle' },
   )
   const [thumbUrl, setThumbUrl] = useState<string | null>(null)
   const [reloadSeq, setReloadSeq] = useState(0)
@@ -424,7 +426,7 @@ export function DocumentPreviewCard({
   }, [isHwpEditable, hwpEditorOpen])
 
   useEffect(() => {
-    if (!inView) {
+    if (!canPreview || !inView) {
       setState({ kind: 'idle' })
       setThumbUrl((prev) => {
         safeRevokeObjectUrl(prev)
@@ -471,12 +473,13 @@ export function DocumentPreviewCard({
       controller.abort()
       safeRevokeObjectUrl(activeThumbUrl)
     }
-  }, [attachment.attachment_id, attachment.url, inView, epoch, reloadSeq, fetchImpl])
+  }, [attachment.attachment_id, attachment.url, canPreview, inView, epoch, reloadSeq, fetchImpl])
 
   const badge = documentFormatBadge(attachment.mime_type, attachment.filename)
   const displayName = attachment.filename?.trim() || attachment.attachment_id
 
   const handleOpen = useCallback(() => {
+    if (isSharedWorkspaceReadOnly(authSession.peek())) return
     if (onOpenViewer) onOpenViewer(attachment)
     else openDocumentPageViewer(attachment)
   }, [attachment, onOpenViewer])
@@ -494,7 +497,7 @@ export function DocumentPreviewCard({
   const handleImportToDraft = useCallback(async () => {
     const canImport = () => {
       const currentSession = authSession.peek()
-      return isEpochCurrent(epoch) && canAccessAdmin(currentSession)
+      return isEpochCurrent(epoch) && canManageWorkspaceContent(currentSession)
     }
     if (draftImportRef.current !== null || !canImport()) return
 
@@ -564,7 +567,7 @@ export function DocumentPreviewCard({
 
   const handleOpenHwpEditor = useCallback(() => {
     const curSession = authSession.peek()
-    if (!canAccessMemberWorkspace(curSession)) return
+    if (!canWriteWorkspaceContent(curSession)) return
     const resolution = resolveSameOriginHwpStudioUrl(hwpStudioUrl)
     if (resolution.kind !== 'same_origin') {
       setHwpEditorOpen(false)
@@ -585,7 +588,7 @@ export function DocumentPreviewCard({
         if (!mountedRef.current) return
         setHwpModalComp(() => mod.HwpEditorModal)
         setHwpEditorLoading(false)
-        setHwpEditorOpen(true)
+        if (isEpochCurrent(epoch) && canWriteWorkspaceContent(authSession.peek())) setHwpEditorOpen(true)
       })
       .catch((cause) => {
         if (!mountedRef.current) return
@@ -594,18 +597,18 @@ export function DocumentPreviewCard({
           cause instanceof Error ? cause.message : 'HWP 편집기 모듈을 불러오지 못했습니다.',
         )
       })
-  }, [HwpModalComp, hwpStudioUrl])
+  }, [HwpModalComp, epoch, hwpStudioUrl])
 
-  const rendered = state.kind === 'outcome' && state.outcome.status === 'rendered'
+  const rendered = canPreview && state.kind === 'outcome' && state.outcome.status === 'rendered'
     ? state.outcome.rendition
     : null
-  const refused = state.kind === 'outcome' && state.outcome.status === 'refused'
+  const refused = canPreview && state.kind === 'outcome' && state.outcome.status === 'refused'
     ? state.outcome.refusal
     : null
-  const unavailable = state.kind === 'outcome' && state.outcome.status === 'unavailable'
+  const unavailable = canPreview && state.kind === 'outcome' && state.outcome.status === 'unavailable'
     ? state.outcome.unavailable
     : null
-  const canOpenViewer = rendered !== null || state.kind === 'idle'
+  const canOpenViewer = canPreview && (rendered !== null || state.kind === 'idle')
 
   return html`
     <article
@@ -618,13 +621,13 @@ export function DocumentPreviewCard({
         <button
           type="button"
           class="dpv-card-thumb-btn"
-          aria-label=${`${displayName} 페이지 보기`}
+          aria-label=${canPreview ? `${displayName} 페이지 보기` : displayName}
           disabled=${!canOpenViewer}
           onClick=${handleOpen}
         >
-          ${thumbUrl
+          ${canPreview && thumbUrl
             ? html`<img class="dpv-card-thumb-img" src=${thumbUrl} alt=${`${displayName} 1쪽 미리보기`} />`
-            : html`<span>${state.kind === 'loading' ? '…' : badge}</span>`}
+            : html`<span>${canPreview && state.kind === 'loading' ? '…' : badge}</span>`}
         </button>
 
         <div class="dpv-card-body">
@@ -636,8 +639,8 @@ export function DocumentPreviewCard({
           <div class="dpv-card-meta">
             <span>${documentAttachmentMeta(attachment)}</span>
             ${rendered && html`<span>${rendered.page_count}쪽</span>`}
-            ${state.kind === 'idle' && html`<span>화면에 보이면 미리보기 준비…</span>`}
-            ${state.kind === 'loading' && html`<span>문서 미리보기 준비 중…</span>`}
+            ${canPreview && state.kind === 'idle' && html`<span>화면에 보이면 미리보기 준비…</span>`}
+            ${canPreview && state.kind === 'loading' && html`<span>문서 미리보기 준비 중…</span>`}
           </div>
 
           <div class="dpv-card-actions">
@@ -677,7 +680,7 @@ export function DocumentPreviewCard({
               ${downloadingOrig ? '다운로드 중…' : '원본 다운로드'}
             </button>
             <${DocumentAttachmentCopyButtons} attachment=${attachment} buttonClass="dpv-btn" />
-            ${(state.kind === 'error' || (unavailable && unavailable.kind !== 'image_missing')) && html`
+            ${canPreview && (state.kind === 'error' || (unavailable && unavailable.kind !== 'image_missing')) && html`
               <button
                 type="button"
                 class="dpv-btn"
@@ -712,7 +715,7 @@ export function DocumentPreviewCard({
         </div>
       `}
 
-      ${state.kind === 'error' && html`
+      ${canPreview && state.kind === 'error' && html`
         <div class="dpv-banner dpv-banner--err" role="alert">
           <div class="dpv-banner-title">문서 변환 상태를 불러오지 못했습니다</div>
           <div class="dpv-banner-detail">${state.message}</div>
@@ -731,28 +734,28 @@ export function DocumentPreviewCard({
         </div>
       `}
 
-      ${importNotice && importNotice.kind === 'image_missing' && html`
+      ${canImportToDraft && importNotice?.kind === 'image_missing' && html`
         <div class="dpv-banner dpv-banner--warn" role="status" data-testid="dpv-import-error">
           <div class="dpv-banner-title">${importNotice.message}</div>
           <${SetupCommandBox} command=${importNotice.setupCommand} />
         </div>
       `}
 
-      ${importNotice && importNotice.kind === 'error' && html`
+      ${canImportToDraft && importNotice?.kind === 'error' && html`
         <div class="dpv-banner dpv-banner--err" role="alert" data-testid="dpv-import-error">
           <div class="dpv-banner-title">초안으로 가져오지 못했습니다</div>
           <div class="dpv-banner-detail">${importNotice.message}</div>
         </div>
       `}
 
-      ${hwpStudioNotice && html`
+      ${isHwpEditable && hwpStudioNotice && html`
         <div class="dpv-banner dpv-banner--warn" role="status" data-testid="hwp-studio-unconfigured-notice">
           <div class="dpv-banner-title">${hwpStudioNotice.title}</div>
           <div class="dpv-banner-detail">${hwpStudioNotice.detail}</div>
         </div>
       `}
 
-      ${hwpEditorError && html`
+      ${isHwpEditable && hwpEditorError && html`
         <div class="dpv-banner dpv-banner--err" role="alert" data-testid="dpv-hwp-editor-error">
           <div class="dpv-banner-detail">${hwpEditorError}</div>
         </div>
@@ -917,6 +920,7 @@ export function DocumentPageViewerModal({
   onClose,
   fetchImpl,
 }: DocumentPageViewerModalProps) {
+  const canPreview = !isSharedWorkspaceReadOnly(authSession.value)
   const [state, setState] = useState<CardRenditionState>({ kind: 'loading' })
   const [reloadSeq, setReloadSeq] = useState(0)
   const [currentPage, setCurrentPage] = useState(1)
@@ -965,6 +969,7 @@ export function DocumentPageViewerModal({
   }, [onClose])
 
   useEffect(() => {
+    if (!canPreview) return undefined
     const controller = new AbortController()
     setState({ kind: 'loading' })
     currentPageRef.current = 1
@@ -989,15 +994,15 @@ export function DocumentPageViewerModal({
     })
 
     return () => controller.abort()
-  }, [attachment.attachment_id, attachment.url, epoch, reloadSeq, fetchImpl])
+  }, [attachment.attachment_id, attachment.url, canPreview, epoch, reloadSeq, fetchImpl])
 
-  const rendered = state.kind === 'outcome' && state.outcome.status === 'rendered'
+  const rendered = canPreview && state.kind === 'outcome' && state.outcome.status === 'rendered'
     ? state.outcome.rendition
     : null
-  const refused = state.kind === 'outcome' && state.outcome.status === 'refused'
+  const refused = canPreview && state.kind === 'outcome' && state.outcome.status === 'refused'
     ? state.outcome.refusal
     : null
-  const unavailable = state.kind === 'outcome' && state.outcome.status === 'unavailable'
+  const unavailable = canPreview && state.kind === 'outcome' && state.outcome.status === 'unavailable'
     ? state.outcome.unavailable
     : null
 
@@ -1158,6 +1163,7 @@ export function DocumentPageViewerModal({
   }, [attachment, fetchImpl])
 
   const handleDownloadPdf = useCallback(() => {
+    if (isSharedWorkspaceReadOnly(authSession.peek())) return
     setActionError(null)
     setDownloadingPdf(true)
     void downloadDocumentRenditionPdf(attachment, { fetchImpl }).then((res) => {
@@ -1273,7 +1279,12 @@ export function DocumentPageViewerModal({
         `}
 
         <div class="dpv-modal-workspace">
-          ${state.kind === 'loading' && html`
+          ${!canPreview && html`
+            <div class="dpv-empty-center">
+              <p>공유 문서는 원본을 내려받아 볼 수 있습니다.</p>
+            </div>
+          `}
+          ${canPreview && state.kind === 'loading' && html`
             <div class="dpv-empty-center">
               <div class="dpv-page-placeholder">문서 페이지를 준비하는 중입니다…</div>
             </div>
@@ -1312,7 +1323,7 @@ export function DocumentPageViewerModal({
             </div>
           `}
 
-          ${state.kind === 'error' && html`
+          ${canPreview && state.kind === 'error' && html`
             <div class="dpv-empty-center">
               <div class="dpv-banner dpv-banner--err" role="alert">
                 <div class="dpv-banner-title">문서를 열 수 없습니다</div>

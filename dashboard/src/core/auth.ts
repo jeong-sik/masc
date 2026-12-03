@@ -2,11 +2,10 @@
  * Core Auth Session, Capability-Gated Bootstrap, Monotonic Epoch Fence & Workspace Registry.
  *
  * Invariants:
- * - Closed 5-variant union `AuthSession` (fail-closed; zero `Single_user` or `readsSharedSource` modes).
- * - `/health`: accepts absent or `"Multi_account"` `account_mode`; rejects `"Single_user"` or unknown
- *   values as `unavailable`. Never probes `/api/v1/dashboard/dev-token` or `?token=` URL params.
- * - `/auth/session`: cookie-authenticated same-origin session with CSRF header protection; tolerates
- *   absent or `false` `reads_shared_source` and rejects `true` fail-closed.
+ * - `AuthSession` has five states.
+ * - `/health` accepts an absent or `"Multi_account"` account mode. Unsupported modes are unavailable.
+ * - `/auth/session` authenticates with a same-origin browser cookie and supplies the CSRF token.
+ *   The Dashboard ignores `?token=` URL parameters.
  * - `/api/v1/auth/whoami`: strict closed `UserRole = 'admin' | 'worker' | 'player'` (unknown roles
  *   fail closed; `player` holds only `CanPlayMachine` and is denied workspace/admin access).
  * - Loopback `POST /api/v1/auth/local-login`: exchanges `local-operator.key` (`{"key": "..."}`) for
@@ -49,6 +48,7 @@ export type AuthSession =
       readonly csrfToken: string
       readonly authMethods: AuthMethods
       readonly workspaceId: string
+      readonly contentAccess?: 'shared_read_only'
     }
   | {
       readonly kind: 'account_changed'
@@ -103,6 +103,19 @@ export function canAccessAdmin(session: AuthSession): boolean {
  */
 export function canAccessMemberWorkspace(session: AuthSession): boolean {
   return session.kind === 'signed_in' && (session.role === 'admin' || session.role === 'worker')
+}
+
+export function isSharedWorkspaceReadOnly(session: AuthSession): boolean {
+  return session.kind === 'signed_in' && session.contentAccess === 'shared_read_only'
+}
+
+/** For write operations absent from the shared account server's route table. */
+export function canWriteWorkspaceContent(session: AuthSession): boolean {
+  return canAccessMemberWorkspace(session) && !isSharedWorkspaceReadOnly(session)
+}
+
+export function canManageWorkspaceContent(session: AuthSession): boolean {
+  return canAccessAdmin(session) && !isSharedWorkspaceReadOnly(session)
 }
 
 export function currentSessionEpoch(): number {
@@ -310,7 +323,7 @@ async function readBrowserSession(
   isCurrent: () => boolean = () => true,
 ): Promise<AuthSession> {
   // 1. Live OCaml Server_login_http route: GET /auth/session
-  //    -> { user_id, expires_at_ms, csrf_token [, reads_shared_source: false] }
+  //    -> { user_id, expires_at_ms, csrf_token [, reads_shared_source] }
   const res = await fetchWithBootstrapTimeout(
     fetchImpl,
     '/auth/session',
@@ -347,11 +360,7 @@ async function readBrowserSession(
     activeCsrfToken = null
     return { kind: 'unavailable', reason: 'GET /auth/session returned malformed payload' }
   }
-  if (rawShared === true) {
-    activeCsrfToken = null
-    return { kind: 'unavailable', reason: 'Shared-source read-only mode is no longer supported' }
-  }
-  if (rawShared !== undefined && rawShared !== false) {
+  if (rawShared !== undefined && typeof rawShared !== 'boolean') {
     activeCsrfToken = null
     return { kind: 'unavailable', reason: 'GET /auth/session returned malformed reads_shared_source' }
   }
@@ -446,6 +455,7 @@ async function readBrowserSession(
     csrfToken,
     authMethods,
     workspaceId,
+    ...(rawShared === true ? { contentAccess: 'shared_read_only' } : {}),
   }
 }
 
@@ -593,7 +603,11 @@ export async function bootstrapAuthSession(
         prev.kind === 'signed_out'
         || prev.kind === 'account_changed'
         || prev.kind === 'unavailable'
-        || (prev.kind === 'signed_in' && (prev.accountId !== next.accountId || prev.role !== next.role))
+        || (prev.kind === 'signed_in' && (
+          prev.accountId !== next.accountId
+          || prev.role !== next.role
+          || prev.contentAccess !== next.contentAccess
+        ))
       ))
     )
 
@@ -631,9 +645,8 @@ function applySessionTransition(
     return
   }
   if (next.kind === 'signed_in') {
-    const roleChanged = cur.role !== next.role
     batch(() => {
-      if (roleChanged) {
+      if (cur.role !== next.role || cur.contentAccess !== next.contentAccess) {
         bumpSessionEpoch()
       }
       authSession.value = next

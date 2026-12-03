@@ -36,6 +36,44 @@ afterEach(() => {
 })
 
 describe('Board attachments decode, upload-first submit, and inline gallery rendering', () => {
+  it('reads and refreshes relayed Board content for a shared-source admin without offering writes', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
+    bumpSessionEpoch()
+
+    const post = {
+      id: 'post-shared', title: '공유 게시글', body: '공유 원본에서 읽은 본문입니다.',
+      author: 'keeper-a', votes_up: 2, is_signal: true,
+    }
+    const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
+      const { pathname } = new URL(String(input), window.location.origin)
+      if ((init?.method ?? 'GET') !== 'GET') throw new Error('unexpected write')
+      const payload = pathname === '/api/v1/dashboard/board' ? { posts: [post] }
+        : pathname === '/api/v1/board/post-shared' ? {
+          post,
+          comments: [{ id: 'comment-shared', post_id: post.id, content: '공유 댓글입니다.', author: 'keeper-a' }],
+          comment_page: { offset: 0, returned: 1, total: 1, next_offset: null },
+        }
+          : pathname === '/api/v1/board/hearths' ? { hearths: [] }
+            : { sub_boards: [] }
+      return new Response(JSON.stringify(payload), { headers: { 'Content-Type': 'application/json' } })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const view = render(html`<${BoardTab} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await view.findByText(post.body)
+    await view.findByText('공유 댓글입니다.')
+    expect(view.queryByRole('button', { name: '+ 새 글' })).toBeNull()
+    expect(view.queryByRole('button', { name: /비추천|답글|고정|삭제|반응 추가/ })).toBeNull()
+    expect(view.queryByTestId('attachment-composer')).toBeNull()
+    expect(view.queryByRole('textbox', { name: /댓글/ })).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.filter(([input]) => String(input).includes('/api/v1/dashboard/board'))).toHaveLength(2)
+    })
+    expect(fetchMock.mock.calls.every(([, init]) => (init?.method ?? 'GET') === 'GET')).toBe(true)
+  })
+
   it('decodes post & comment attachments and drops unsafe external URLs', () => {
     const post = decodeBoardPost({
       id: 'post-att-1',

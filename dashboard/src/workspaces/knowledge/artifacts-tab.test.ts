@@ -443,12 +443,17 @@ describe('ArtifactsTab check toggle and Markdown collaborative draft entrypoint'
 })
 
 describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
-  it('fires zero /published-artifact-checks requests and hides checks, Draft edit, and Import for worker sessions', async () => {
+  it('reads published artifacts without requesting checks or drafts for worker and shared-source admin sessions', async () => {
     const mdId = `artifact-${'5'.repeat(32)}`
+    resetRouterForTests(`/knowledge/artifacts/${mdId}?open_draft=1`)
     const sessions: readonly { readonly label: string; readonly session: AuthSession }[] = [
       {
         label: 'worker session',
         session: makeSignedInSession({ accountId: 'acct-worker', displayName: 'worker', role: 'worker' }),
+      },
+      {
+        label: 'shared-source admin session',
+        session: makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' }),
       },
     ]
 
@@ -490,9 +495,12 @@ describe('ArtifactsTab RBAC Zero-404 Matrix & Document Import to Draft', () => {
       expect(requestedUrls.some((u) => u.includes('/artifact-drafts')), entry.label).toBe(false)
       expect(view.queryByTestId('artifact-check-toggle'), entry.label).toBeNull()
       expect(view.queryByTestId('artifact-open-draft-btn'), entry.label).toBeNull()
+      expect(view.queryByTestId('artifact-draft-editor'), entry.label).toBeNull()
       expect(view.queryByTestId('artifacts-import-btn'), entry.label).toBeNull()
+      expect(view.getByRole('button', { name: '다운로드' }), entry.label).toBeDefined()
       view.unmount()
     }
+    resetRouterForTests('/knowledge/artifacts')
   })
 
   it('fires zero artifact/check/draft fetches for player and signed-out sessions', async () => {

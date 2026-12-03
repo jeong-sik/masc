@@ -9,8 +9,9 @@
     outcome in either an Eio fiber or a system thread. Fiber waiters suspend;
     system-thread waiters use a condition on the same completion promise.
     An ordinary failure is returned as its own error and the parked
-    caller does not prepare the chain again, while a cancelled preparation
-    releases its waiters to prepare it themselves. A caller that claims after
+    caller does not prepare the chain again. When the owner is interrupted by
+    cancellation, [Sys.Break], [Out_of_memory], or [Stack_overflow], waiters
+    can take over after the claim is released. A caller that claims after
     the owner released the chain finds no preparation outstanding and becomes
     the next owner, so an ordinary failure is shared with the callers that
     were already waiting for it -- not with every later one. *)

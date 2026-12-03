@@ -215,8 +215,8 @@ let run_durable_write_stage ~renamed ~before_stage stage f =
     before_stage stage;
     f ()
   with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
     note_durable_write_pressure exn;
     raise
       (Durable_write_failed
@@ -263,9 +263,9 @@ let ensure_dir_durable
 
 let protect_durable_write f =
   try f () with
-  | Eio.Cancel.Cancelled _ as exn -> raise exn
   | Durable_write_failed error -> Error error
   | exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
     note_durable_write_pressure exn;
     Error
       { renamed = false
@@ -534,7 +534,7 @@ let save_encoded_durable_atomic_from_with
               call sites prefer (#25158). Unlike [Executor_pool_ref], a job
               exception re-raises here instead of being conflated with a
               pool failure and re-run inline; [run_durable_write_stage]
-              turns it into a typed [Payload_encode] failure. *)
+              classifies ordinary encoder errors as [Payload_encode] failures. *)
            Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ encoded_source)
     in
     save_pieces_durable_atomic_core

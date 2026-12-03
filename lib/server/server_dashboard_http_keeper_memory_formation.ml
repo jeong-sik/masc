@@ -239,11 +239,19 @@ let captured_search_tool_use_id ~config (manifest : Snapshot.manifest) (part : S
   let* _ = manifest.mf_snapshot.reply_request_node_id in
   let* assistant_index = assistant_index_for_result part.pc_part.part_index manifest in
   let* result = decode_captured_message ~reject_duplicate_fields:true part.pc_text |> Result.to_option in
-  match result.role, result.tool_call_id, result.content with
-  | Message.Tool, Some owner,
-    [ Message.ToolResult { tool_use_id; outcome; content_blocks = None; _ } ]
-    when String.trim tool_use_id <> "" && String.equal owner tool_use_id
-         && not (Message.tool_result_outcome_is_error outcome) ->
+  if result.role <> Message.Tool then None
+  else
+    let* tool_use_id =
+      match result.tool_call_id, result.content with
+      | Some owner, [ Message.ToolResult { tool_use_id; outcome; content_blocks; _ } ]
+        when Option.is_none content_blocks && String.trim tool_use_id <> ""
+             && String.equal owner tool_use_id
+             && not (Message.tool_result_outcome_is_error outcome) -> Some tool_use_id
+      | Some _, [ (Message.ToolResult _ | Message.Text _ | Message.Thinking _
+                  | Message.ReasoningDetails _ | Message.RedactedThinking _ | Message.ToolUse _
+                  | Message.ToolReference _ | Message.Image _ | Message.Document _ | Message.Audio _) ]
+      | Some _, ([] | _ :: _ :: _) | None, _ -> None
+    in
     let* assistant =
       read_captured_message ~reject_duplicate_fields:true ~config ~keeper:part.pc_keeper
         ~turn_ref:part.pc_turn_ref ~index:assistant_index manifest
@@ -251,7 +259,6 @@ let captured_search_tool_use_id ~config (manifest : Snapshot.manifest) (part : S
     in
     let+ _ = captured_tool_input ~descriptor_id:"keeper.memory.search" tool_use_id assistant in
     tool_use_id
-  | _ -> None
 ;;
 
 let verify_capture ~config ~keeper lookup =

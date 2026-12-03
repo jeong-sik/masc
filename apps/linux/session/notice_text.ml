@@ -7,7 +7,7 @@ let interruption : Chat_operation.interruption -> string = function
   | Unreachable message -> Printf.sprintf "서버에 닿지 못했어요(%s)" message
 
 let read_failure : Masc_desktop_net.Server_reads.failure -> string = function
-  | Token_refused -> "토큰이 거절됐어요. 다시 연결해 주세요."
+  | Token_refused -> "서버가 로그인을 받지 않았어요(HTTP 401)."
   | No_answer why -> Printf.sprintf "서버에서 읽지 못했어요. %s." (interruption why)
   | Refused status -> Printf.sprintf "서버가 읽기를 거절했어요(HTTP %d)." status
   | Unreadable message -> Printf.sprintf "서버 답을 읽지 못했어요: %s" message
@@ -26,7 +26,32 @@ let notice : Chat_screen.notice -> string = function
   | Not_saved problem -> Printf.sprintf "보낼 메시지를 저장하지 못해 보내지 않았어요: %s" problem
   | Store_failed problem -> Printf.sprintf "보낸 메시지 기록을 저장하거나 지우지 못했어요: %s" problem
   | Record_unreadable problem -> Printf.sprintf "저장된 메시지 기록을 읽지 못했어요: %s" problem
-  | Token_refused -> "토큰이 거절됐어요. 다시 연결해 주세요."
+  | Token_refused -> "로그인이 거절돼 멈췄어요. 다시 연결되면 이어 받아요."
   | Interrupted why -> Printf.sprintf "%s. 다시 잇는 중이에요." (interruption why)
   | Ended ending_ -> ending ending_
   | Run_stopped problem -> Printf.sprintf "메시지를 이어 받다가 멈췄어요: %s. 앱을 다시 열면 이어 받아요." problem
+
+let sign_in_failure : Masc_desktop_net.Local_login.failure -> string = function
+  | Not_loopback -> "작업 폴더로는 이 컴퓨터의 서버(127.0.0.1, localhost, ::1)에만 연결해요."
+  | Key_missing path -> Printf.sprintf "로그인 키 파일이 없어요: %s" path
+  | Key_unreadable { path; why } -> Printf.sprintf "로그인 키 파일을 쓸 수 없어요(%s): %s" path why
+  | Refused { status; error = Some error } -> Printf.sprintf "서버가 로그인을 거절했어요(HTTP %d): %s" status error
+  | Refused { status; error = None } -> Printf.sprintf "서버가 로그인을 거절했어요(HTTP %d)." status
+  | No_session -> "서버가 로그인 세션을 주지 않았어요."
+  | Unreadable message -> Printf.sprintf "서버의 로그인 답을 읽지 못했어요: %s" message
+  | No_answer why -> Printf.sprintf "서버에 로그인하지 못했어요. %s." (interruption why)
+  | Raised message -> Printf.sprintf "앱 안에서 오류가 나서 로그인하지 못했어요(앱의 결함이에요): %s" message
+
+let identify_failure : Worker.identify_failure -> string = function
+  | Sign_in failure -> sign_in_failure failure
+  | Whoami failure -> read_failure failure
+
+let credential_problem : Masc_desktop_store.Settings.credential_problem -> string = function
+  | Blank_workspace -> "masc 작업 폴더를 넣어 주세요."
+  | Relative_workspace folder -> Printf.sprintf "작업 폴더는 / 로 시작하는 경로로 넣어 주세요: %s" folder
+  | Blank_token -> "토큰을 넣어 주세요."
+
+(* The credential the window used was refused: the form says which. *)
+let credential_refused : Masc_desktop_store.Settings.credential -> string = function
+  | Workspace _ -> "작업 폴더로 로그인한 세션이 거절됐어요. 다시 연결해 주세요."
+  | Token _ -> "토큰이 거절됐어요. 다시 연결해 주세요."

@@ -8,17 +8,24 @@
 open Masc_desktop_net
 open Masc_desktop_store
 
-(** A server and token the window connected with, and whom the token
-    belongs to there. *)
+(** A server and the credential its requests carry, and whom the
+    credential belongs to there. *)
 type connection = {
   server : Http_exchange.server;
   scope : Connection_scope.t;
 }
 
+(** Why [Identify] gave no connection. *)
+type identify_failure =
+  | Sign_in of Local_login.failure  (** A workspace's sign-in gave no session. *)
+  | Whoami of Server_reads.failure  (** The server did not say whom the credential belongs to. *)
+
 type command =
   | Load_settings  (** [Settings_loaded]. *)
   | Connect of Settings.t  (** Save the settings: [Settings_saved]. *)
-  | Identify of Http_exchange.server  (** Ask whom the token belongs to: [Identified]. *)
+  | Identify of Settings.t
+      (** Sign in when the credential is a workspace, then ask whom the
+          credential belongs to: [Identified]. *)
   | Load_records of Connection_scope.t
       (** [Saved_records] of the scope. Each scope's records are in a
           folder of their own, named by [Connection_scope.key], so another
@@ -31,16 +38,13 @@ type command =
 type answer =
   | Settings_loaded of (Settings.t, Settings.problem) result
   | Settings_saved of (Settings.t, string) result
-  | Identified of { server : Http_exchange.server; scope : (Connection_scope.t, Server_reads.failure) result }
+  | Identified of { settings : Settings.t; result : (connection, identify_failure) result }
   | Saved_records of { scope : Connection_scope.t; loaded : (Operation_store.loaded, string) result }
   | Roster of { connection : connection; roster : (Server_reads.roster, Server_reads.failure) result }
   | Chat_reply of { connection : connection; keeper : string; reply : Chat_screen.reply }
       (** A read's and a run's answers name the connection they went with:
-          its scope picks the chat, and its token tells a refusal of the
-          one in use from an older one's. *)
-
-val server_of : Settings.t -> Http_exchange.server
-(** The address and token a command goes with. *)
+          its scope picks the chat, and its credential tells a refusal of
+          the one in use from an older one's. *)
 
 val read_timeout_s : float
 (** 30 s for a whoami, roster or history read, as the lookup's. *)

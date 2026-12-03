@@ -1,10 +1,10 @@
 (** Whom the app is connected as: the server's address and the principal
-    its Worker token belongs to ([GET api/v1/auth/whoami]). A chat, its
+    its credential belongs to ([GET api/v1/auth/whoami]). A chat, its
     draft and the saved records of its messages belong to one scope. So
-    another server, or another account's token on the same server, starts
-    with none of them, and a new token of the same account goes on where
-    the last one stopped, as a sign-in after a refusal does
-    (RFC-native-keeper-chat-clients D3). *)
+    another server, or another account's credential on the same server,
+    starts with none of them, and a new token or a new session of the same
+    account goes on where the last one stopped, as a sign-in after a
+    refusal does (RFC-native-keeper-chat-clients D3). *)
 
 type t
 

@@ -7,10 +7,14 @@ type connection = {
   scope : Connection_scope.t;
 }
 
+type identify_failure =
+  | Sign_in of Local_login.failure
+  | Whoami of Server_reads.failure
+
 type command =
   | Load_settings
   | Connect of Settings.t
-  | Identify of Http_exchange.server
+  | Identify of Settings.t
   | Load_records of Connection_scope.t
   | Read_roster of connection
   | Chat of { connection : connection; keeper : string; request : Chat_screen.request }
@@ -19,14 +23,31 @@ type command =
 type answer =
   | Settings_loaded of (Settings.t, Settings.problem) result
   | Settings_saved of (Settings.t, string) result
-  | Identified of { server : Http_exchange.server; scope : (Connection_scope.t, Server_reads.failure) result }
+  | Identified of { settings : Settings.t; result : (connection, identify_failure) result }
   | Saved_records of { scope : Connection_scope.t; loaded : (Operation_store.loaded, string) result }
   | Roster of { connection : connection; roster : (Server_reads.roster, Server_reads.failure) result }
   | Chat_reply of { connection : connection; keeper : string; reply : Chat_screen.reply }
 
 let read_timeout_s = 30.0
 
-let server_of (settings : Settings.t) : Http_exchange.server = { base_uri = settings.server; credential = Bearer settings.token }
+(* What the requests show the server: the token itself, or a session
+   the local operator's key signs in for (RFC D3). *)
+let credential_of env (settings : Settings.t) =
+  match settings.credential with
+  | Token token -> Ok (Http_exchange.Bearer token)
+  | Workspace workspace ->
+    Result.map_error
+      (fun failure -> Sign_in failure)
+      (Local_login.sign_in env ~timeout_s:read_timeout_s settings.server ~workspace)
+
+let identify env (settings : Settings.t) =
+  let ( let* ) = Result.bind in
+  let* credential = credential_of env settings in
+  let server : Http_exchange.server = { base_uri = settings.server; credential } in
+  let* principal =
+    Result.map_error (fun failure -> Whoami failure) (Server_reads.whoami env ~timeout_s:read_timeout_s server)
+  in
+  Ok { server; scope = Connection_scope.make ~server:server.base_uri principal }
 let store_of records scope = Operation_store.make Eio.Path.(records / Connection_scope.key scope)
 
 (* An exception a run raises would fail the worker's switch and stop
@@ -104,13 +125,7 @@ let run env ~getenv ~config ~records ~commands ~answers =
     let handle = function
       | Load_settings -> post (Settings_loaded (Settings.load ~getenv config))
       | Connect settings -> post (Settings_saved (Result.map (fun () -> settings) (Settings.save config settings)))
-      | Identify server ->
-        Eio.Fiber.fork ~sw (fun () ->
-            let scope =
-              Server_reads.whoami env ~timeout_s:read_timeout_s server
-              |> Result.map (Connection_scope.make ~server:server.base_uri)
-            in
-            post (Identified { server; scope }))
+      | Identify settings -> Eio.Fiber.fork ~sw (fun () -> post (Identified { settings; result = identify env settings }))
       | Load_records scope -> post (Saved_records { scope; loaded = Operation_store.load (store_of records scope) })
       | Read_roster connection ->
         Eio.Fiber.fork ~sw (fun () ->

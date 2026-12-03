@@ -37,12 +37,31 @@ const SEARCH_SCOPES = {
   all: '기억과 대화 전체',
 } as const
 
+const SEARCH_MATCH_REASONS = {
+  unfiltered: '검색어 없이 저장 순서로 조회',
+  whole_query: '검색 문구 전체 일치',
+  indexed_terms: '검색어 일치 · 색인 순위',
+  all_terms: '모든 검색어 일치 · 저장 순서',
+} as const
+
+type SearchMatchReason = keyof typeof SEARCH_MATCH_REASONS
+
+type SearchSelection = {
+  readonly eligibleMatches: number
+  readonly pageOffset: number
+  readonly sourceUnverified: number
+  readonly sourceChanged: number
+  readonly duplicatesRemoved: number
+  readonly reasons: readonly SearchMatchReason[]
+}
+
 type SearchEvidence = {
   readonly query: string
   readonly scope: keyof typeof SEARCH_SCOPES
   readonly matchCount: number
   readonly truncated: boolean
   readonly sourceIncomplete: boolean
+  readonly selection: SearchSelection | null
 }
 
 type ReadableBlock =
@@ -107,6 +126,32 @@ function isSearchScope(value: unknown): value is keyof typeof SEARCH_SCOPES {
   return typeof value === 'string' && Object.hasOwn(SEARCH_SCOPES, value)
 }
 
+function isSearchMatchReason(value: unknown): value is SearchMatchReason {
+  return typeof value === 'string' && Object.hasOwn(SEARCH_MATCH_REASONS, value)
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function readSearchSelection(
+  raw: unknown, query: string, count: number, truncated: unknown, deferredSources: number,
+): SearchSelection | null {
+  if (!isRecord(raw) || Object.keys(raw).length !== 6 || typeof truncated !== 'boolean') return null
+  const {
+    eligible_matches: eligibleMatches, page_offset: pageOffset, source_unverified: sourceUnverified,
+    source_changed: sourceChanged, duplicate_matches_removed: duplicatesRemoved, match_reasons: reasons,
+  } = raw
+  if (!isCount(eligibleMatches) || !isCount(pageOffset) || sourceUnverified !== deferredSources
+    || !isCount(sourceChanged) || !isCount(duplicatesRemoved) || !Array.isArray(reasons)
+    || reasons.length !== count || !reasons.every(isSearchMatchReason)
+    || reasons.some(reason => (reason === 'unfiltered') !== (query === ''))
+    || count > eligibleMatches - pageOffset || (count === 0 && eligibleMatches !== 0)
+    || truncated !== (count < eligibleMatches - pageOffset)) return null
+
+  return { eligibleMatches, pageOffset, sourceUnverified, sourceChanged, duplicatesRemoved, reasons }
+}
+
 function capturedMemorySearch(
   block: Record<string, unknown>, visible: unknown, toolCallId: string,
 ): SearchEvidence | null {
@@ -119,6 +164,8 @@ function capturedMemorySearch(
   const verification = visible.source_verification
   if (verification !== undefined && (!isRecord(verification) || verification.status !== 'incomplete'
     || !Array.isArray(verification.deferred_sources) || verification.deferred_sources.length === 0)) return null
+  const deferredSources = isRecord(verification) && Array.isArray(verification.deferred_sources)
+    ? verification.deferred_sources.length : 0
   try {
     const captured = parseUniqueJson(block.content)
     if (block.tool_result_json != null && JSON.stringify(captured) !== JSON.stringify(block.tool_result_json)) return null
@@ -132,6 +179,9 @@ function capturedMemorySearch(
     matchCount: visible.matches.length,
     truncated: visible.truncated === true,
     sourceIncomplete: verification !== undefined,
+    selection: visible.source === 'current'
+      ? readSearchSelection(visible.selection_evidence, visible.query, visible.matches.length, visible.truncated, deferredSources)
+      : null,
   }
 }
 
@@ -281,6 +331,14 @@ function hasSingleVersionInCapture(match: MemoryMatch, block: Extract<ReadableBl
 }
 
 function CapturedSearchDetails({ search }: { readonly search: SearchEvidence }) {
+  const { selection } = search
+  const pageEnd = selection === null ? 0 : selection.pageOffset + search.matchCount
+  const afterPage = selection === null ? 0 : selection.eligibleMatches - pageEnd
+  const exclusions = selection === null ? [] : [
+    ['검증 보류', selection.sourceUnverified],
+    ['원자료 변경', selection.sourceChanged],
+    ['중복 제외', selection.duplicatesRemoved],
+  ] as const
   return html`
     <dl class="kpt-input-memory-dates">
       <div>
@@ -295,9 +353,36 @@ function CapturedSearchDetails({ search }: { readonly search: SearchEvidence }) 
         <dt>이 요청의 반환 건수</dt>
         <dd>${search.matchCount}건</dd>
       </div>
+      ${selection !== null && search.matchCount > 0 && html`
+        <div>
+          <dt>전체 일치 결과에서의 위치</dt>
+          <dd>${selection.pageOffset + 1}–${pageEnd} / ${selection.eligibleMatches}건</dd>
+        </div>
+      `}
     </dl>
-    ${search.truncated && html`<p class="kpt-formation-note">다음 페이지에 검색 결과가 더 있습니다.</p>`}
-    ${search.sourceIncomplete && html`<p class="kpt-formation-note">일부 원자료를 확인할 수 없어 관련 결과를 반환하지 못했습니다.</p>`}
+    ${selection !== null && (selection.pageOffset > 0 || afterPage > 0) && html`
+      <div class="kpt-search-page">
+        <div class="kpt-search-page-track" aria-hidden="true"
+          style=${{ gridTemplateColumns: `${selection.pageOffset}fr ${search.matchCount}fr ${afterPage}fr` }}>
+          <span></span><span></span><span></span>
+        </div>
+        <p class="kpt-search-page-labels">
+          <span>앞 ${selection.pageOffset}건</span>
+          <span>뒤 ${afterPage}건</span>
+        </p>
+      </div>
+    `}
+    ${exclusions.some(([, count]) => count > 0) && html`
+      <dl class="kpt-input-memory-dates kpt-search-exclusions" aria-label="이번 검색의 보류와 제외">
+        ${exclusions.map(([label, count]) => count > 0 && html`
+          <div key=${label}><dt>${label}</dt><dd>${count}건</dd></div>
+        `)}
+      </dl>
+    `}
+    ${selection === null && search.truncated && html`<p class="kpt-formation-note">다음 페이지에 검색 결과가 더 있습니다.</p>`}
+    ${!selection?.sourceUnverified && search.sourceIncomplete && html`
+      <p class="kpt-formation-note">일부 원자료를 확인할 수 없어 관련 결과를 반환하지 못했습니다.</p>
+    `}
   `
 }
 
@@ -325,12 +410,18 @@ function ReadablePartBlock({ block, capturedReply, index }: {
           <span class="kpt-input-memory-label">기억 검색 결과</span>
           ${block.search !== null && html`<${CapturedSearchDetails} search=${block.search} />`}
           ${block.matches.length > 0 && html`<ol class="kpt-input-memory-matches" role="list" aria-label="기억 검색 반환 순서">
-            ${block.matches.map((match, index) => html`
-              <li key=${index}><${MemorySearchMatch}
-                match=${match}
-                formation=${formation && hasSingleVersionInCapture(match, block) ? formation : null}
-              /></li>
-            `)}
+            ${block.matches.map((match, index) => {
+              const reason = block.search?.selection?.reasons[index]
+              return html`
+                <li key=${index}>
+                  ${reason && html`<div class="kpt-input-memory-label">${SEARCH_MATCH_REASONS[reason]}</div>`}
+                  <${MemorySearchMatch}
+                    match=${match}
+                    formation=${formation && hasSingleVersionInCapture(match, block) ? formation : null}
+                  />
+                </li>
+              `
+            })}
           </ol>`}
         </div>
       `

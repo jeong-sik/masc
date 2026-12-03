@@ -71,6 +71,15 @@ type fact_identity =
       }
   | Source_sha256 of string
 
+type lexical_match = Unfiltered | Whole_query | Indexed_terms | All_terms
+
+let lexical_match_to_string = function
+  | Unfiltered -> "unfiltered"
+  | Whole_query -> "whole_query"
+  | Indexed_terms -> "indexed_terms"
+  | All_terms -> "all_terms"
+;;
+
 (* [first_seen] is the stored insertion time. Every current fact has one, so
    it is a field of the match, not of an identity. *)
 type fact_match =
@@ -80,6 +89,7 @@ type fact_match =
   ; basis : Keeper_memory_os_types.basis
   ; store : fact_store
   ; first_seen : float
+  ; lexical_match : lexical_match
   }
 
 (* The durable stores a search reads. Either failing is the store, not the
@@ -145,9 +155,9 @@ let ranking_failure_logged = Atomic.make false
    second tier keeps store order, the same query matching still answers, and
    the log says so once per process: a host whose SQLite lacks the trigram
    tokenizer (older than 3.34) fails every search the same way. *)
-let answering_with_rank ~rank_fn ~claim_of ~query items =
+let answering_with_rank ~rank_fn ~claim_of ~query ~project items =
   if String.equal query ""
-  then items, []
+  then List.map (project Unfiltered) items, []
   else (
     let scores =
       match rank_fn () with
@@ -172,13 +182,17 @@ let answering_with_rank ~rank_fn ~claim_of ~query items =
       | None, Some _ -> 1
       | None, None -> 0
     in
-    let ordered tier = List.stable_sort best_first tier |> List.map snd in
+    let ordered tier =
+      List.stable_sort best_first tier
+      |> List.map (fun ((_, item) as entry) ->
+        project (if Option.is_some (score entry) then Indexed_terms else All_terms) item)
+    in
     let whole_query, rest =
       List.partition
         (fun (_, item) -> String_util.contains_query_term_ci (claim_of item) query)
         (List.mapi (fun position item -> position, item) items)
     in
-    ( List.map snd whole_query
+    ( List.map (fun (_, item) -> project Whole_query item) whole_query
     , ordered
         (List.filter
            (fun ((_, item) as entry) ->
@@ -187,13 +201,18 @@ let answering_with_rank ~rank_fn ~claim_of ~query items =
            rest) ))
 ;;
 
-let answering ~claim_of ~query items =
+let answering_with_store_index ~claim_of ~query ~project items =
   answering_with_rank
     ~rank_fn:(fun () -> Keeper_memory_search_index.rank ~query (List.map claim_of items))
-    ~claim_of ~query items
+    ~claim_of ~query ~project items
 ;;
 
-let ordinary_match (fact : Keeper_memory_os_types.fact) : fact_match =
+let answering ~claim_of ~query items =
+  if String.equal query "" then items, []
+  else answering_with_store_index ~claim_of ~query ~project:(fun _ item -> item) items
+;;
+
+let ordinary_match lexical_match (fact : Keeper_memory_os_types.fact) : fact_match =
   { claim = fact.claim
   ; identity =
       Ordinary_memory_id
@@ -205,8 +224,18 @@ let ordinary_match (fact : Keeper_memory_os_types.fact) : fact_match =
   ; basis = fact.basis
   ; store = Ordinary_current
   ; first_seen = fact.first_seen
+  ; lexical_match
   }
 ;;
+
+type current_search =
+  { matches : fact_match list
+  ; total_candidates : int
+  ; deferred_sources : Keeper_memory_source_current.file_source list
+  ; changed_sources : int
+  ; duplicates_removed : int
+  ; corpus_revision : unit -> string
+  }
 
 (* The keeper's current facts that answer the query ({!answering}): ordinary
    then source-bound facts holding the whole query, then ordinary then
@@ -218,8 +247,7 @@ let search_durable_facts
       ~(facts : Keeper_memory_os_types.fact list)
       ~(query : string)
       ~(limit : int option)
-  : (fact_match list * int * Keeper_memory_source_current.file_source list * (unit -> string),
-     durable_search_error) result
+  : (current_search, durable_search_error) result
   =
   let selected_sources =
     match Keeper_memory_source_current.read_for_keepers_dir
@@ -227,11 +255,11 @@ let search_durable_facts
     | Error detail -> Error (Source_revalidate_failed detail)
     | Ok None -> Ok ([], [])
     | Ok (Some snapshot) ->
-      Ok (answering
+      Ok (answering_with_store_index
           ~claim_of:(fun (fact : Keeper_memory_source_current.fact) -> fact.claim)
-          ~query snapshot.facts) in
+          ~query ~project:(fun reason fact -> reason, fact) snapshot.facts) in
   match Result.bind selected_sources (fun (whole, fragments) ->
-    let sources = List.map (fun (fact : Keeper_memory_source_current.fact) -> fact.source)
+    let sources = List.map (fun (_, (fact : Keeper_memory_source_current.fact)) -> fact.source)
         (whole @ fragments) in
     Result.map (fun projection -> projection, whole, fragments)
       (Result.map_error (fun detail -> Source_revalidate_failed detail)
@@ -256,6 +284,7 @@ let search_durable_facts
           ~keepers_dir ~keeper_id:meta.name ~query facts)
       ~query
       ~claim_of:(fun (fact : Keeper_memory_os_types.fact) -> fact.claim)
+      ~project:ordinary_match
       facts
   in
   (* Keep the query's ranked order without building a second index. A
@@ -268,43 +297,47 @@ let search_durable_facts
     match StringMap.find_opt fact.source.path current_by_path with
     | Some current -> current = fact
     | None -> false in
-  (* Only query-selected identities count as a deferred lookup. Other
-     unverified paths were deliberately not read and are not search failures. *)
-  let deferred_sources = List.filter_map
-      (fun (fact : Keeper_memory_source_current.fact) ->
-        if StringSet.mem fact.source.path unverified_paths then Some fact.source
-        else None) (source_whole @ source_fragments) in
-  let source_whole = List.filter still_current source_whole in
-  let source_fragments = List.filter still_current source_fragments in
-  let source_match (fact : Keeper_memory_source_current.fact) : fact_match =
-    { identity = Source_sha256 fact.source.sha256
-    ; claim = fact.claim
-    ; category = "fact"
-    ; basis = Keeper_memory_os_types.Observed Keeper_memory_os_types.Transcript
-    ; store = Source_bound_current
-    ; first_seen = fact.first_seen
-    }
+  (* Only query-selected identities count as a deferred lookup. Distinguish
+     those from rows that were removed or changed when their source was read. *)
+  let retain_sources (kept, deferred, changed) (lexical_match, (fact : Keeper_memory_source_current.fact)) =
+    if still_current fact then
+      ( { identity = Source_sha256 fact.source.sha256
+        ; claim = fact.claim
+        ; category = "fact"
+        ; basis = Keeper_memory_os_types.Observed Keeper_memory_os_types.Transcript
+        ; store = Source_bound_current
+        ; first_seen = fact.first_seen
+        ; lexical_match
+        } :: kept
+      , deferred, changed )
+    else if StringSet.mem fact.source.path unverified_paths then
+      kept, fact.source :: deferred, changed
+    else kept, deferred, changed + 1
   in
-  let deduplicate_targets matches =
-    let _, reversed = List.fold_left (fun (seen, kept) (matched : fact_match) ->
+  let whole, deferred, changed = List.fold_left retain_sources ([], [], 0) source_whole in
+  let fragments, deferred, changed_sources = List.fold_left retain_sources ([], deferred, changed) source_fragments in
+  let deferred_sources = List.rev deferred in
+  let _, reversed, duplicates_removed =
+    List.fold_left (fun (seen, kept, duplicates) (matched : fact_match) ->
       match matched.identity with
-      | Source_sha256 _ -> seen, matched :: kept
+      | Source_sha256 _ -> seen, matched :: kept, duplicates
       | Ordinary_memory_id {memory_id; _} ->
-        if StringSet.mem memory_id seen then seen, kept
-        else StringSet.add memory_id seen, matched :: kept) (StringSet.empty, []) matches in
-    List.rev reversed in
+        if StringSet.mem memory_id seen then seen, kept, duplicates + 1
+        else StringSet.add memory_id seen, matched :: kept, duplicates)
+      (StringSet.empty, [], 0)
+      (ordinary_whole @ List.rev_append whole (ordinary_fragments @ List.rev fragments))
+  in
+  let matches = List.rev reversed in
   Ok
-    ( (let matches = deduplicate_targets (List.map ordinary_match ordinary_whole
-           @ List.map source_match source_whole
-           @ List.map ordinary_match ordinary_fragments
-           @ List.map source_match source_fragments) in
-       match limit with None -> matches | Some limit -> take limit matches)
-    , total_candidates
-    , deferred_sources
+    { matches = (match limit with None -> matches | Some limit -> take limit matches)
+    ; total_candidates
+    ; deferred_sources
+    ; changed_sources
+    ; duplicates_removed
     (* Only paged current search needs a corpus revision. Capture this read's
        immutable values; combined all-store search never serializes or hashes
        the corpus merely to discard its revision. *)
-    , (fun () -> Snapshot_protocol.revision_of_json ~namespace:"keeper-current-memory-corpus"
+    ; corpus_revision = (fun () -> Snapshot_protocol.revision_of_json ~namespace:"keeper-current-memory-corpus"
         (`Assoc
            [ "ordinary", `List (List.map Keeper_memory_os_types.fact_to_json facts)
            ; "source", (match source_projection.snapshot with
@@ -312,7 +345,8 @@ let search_durable_facts
                | Some snapshot -> Keeper_memory_source_current.to_json snapshot)
            ; "unverified_paths", `List (List.map (fun path -> `String path)
                source_projection.unverified_paths)
-           ])) )
+           ]))
+    }
 ;;
 
 let search_current ~config ~keepers_dir ~(meta : keeper_meta) ~query ~limit =
@@ -325,8 +359,7 @@ let search_current ~config ~keepers_dir ~(meta : keeper_meta) ~query ~limit =
   | Error _ as error -> error
   | Ok snapshot ->
     Result.map
-      (fun (matches, total, deferred, corpus_revision) ->
-         snapshot, matches, total, deferred, corpus_revision)
+      (fun search -> snapshot, search)
       (search_durable_facts
          ~config ~keepers_dir ~meta ~facts:(current_facts (Option.map fst snapshot)) ~query ~limit)
 ;;
@@ -800,7 +833,9 @@ let keeper_memory_search_with_outcome
     let current_stores cursor =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:None with
       | Error _ as error -> error
-      | Ok (snapshot, matches, fact_total, deferred_sources, corpus_revision) ->
+      | Ok (snapshot, search) ->
+        let { matches; total_candidates; deferred_sources; changed_sources
+            ; duplicates_removed; corpus_revision } = search in
         (* Rank the complete current answer before slicing. The per-page bound
            must not discard the facts later pages need. *)
         let revision = Snapshot_protocol.revision_of_json
@@ -810,15 +845,28 @@ let keeper_memory_search_with_outcome
                     ; "workspace", `String config.base_path
                     ; "query", `String query
                     ; "matches", `List (List.map fact_match_to_json matches) ]) in
-        (match current_page_offset ~revision ~count:(List.length matches) cursor with
+        let eligible_matches = List.length matches in
+        (match current_page_offset ~revision ~count:eligible_matches cursor with
          | Error _ as error -> error
          | Ok offset ->
-           let facts, observations =
-             take limit (List.drop offset matches) |> List.map emitted_fact |> List.split in
+           let page = take limit (List.drop offset matches) in
+           let facts, observations = List.map emitted_fact page |> List.split in
            let next_offset = offset + List.length facts in
-           let truncated = next_offset < List.length matches in
+           let truncated = next_offset < eligible_matches in
+           let selection_evidence =
+             `Assoc
+               [ "eligible_matches", `Int eligible_matches
+               ; "page_offset", `Int offset
+               ; "source_unverified", `Int (List.length deferred_sources)
+               ; "source_changed", `Int changed_sources
+               ; "duplicate_matches_removed", `Int duplicates_removed
+               ; "match_reasons", `List (List.map (fun matched ->
+                 `String (lexical_match_to_string matched.lexical_match)) page)
+               ]
+           in
            let page_fields =
-             [ "truncated", `Bool truncated; "revision", `String revision ]
+             [ "truncated", `Bool truncated; "revision", `String revision
+             ; "selection_evidence", selection_evidence ]
              @ (if truncated then
                   [ "next_cursor", `String (current_page_cursor ~revision ~offset:next_offset) ]
                 else []) in
@@ -826,13 +874,13 @@ let keeper_memory_search_with_outcome
              { output =
                  durable_fields
                    ~fact_jsons:facts
-                   ~fact_total
+                   ~fact_total:total_candidates
                    ~total_matches:(List.length facts)
                    ~extra_matches:[]
                    ~read_errors:(deferred_sources <> [])
                    ~read_error_fields:(page_fields @ source_verification_fields deferred_sources)
              ; match_count = List.length facts
-             ; durable_candidates = Some fact_total
+             ; durable_candidates = Some total_candidates
              ; read_errors = deferred_sources <> []
              ; observed_search = observed_search snapshot observations
              })
@@ -846,7 +894,7 @@ let keeper_memory_search_with_outcome
     let all_stores () =
       match search_current ~config ~keepers_dir ~meta ~query ~limit:(Some limit) with
       | Error _ as error -> error
-      | Ok (snapshot, fact_matches, fact_total, deferred_sources, _corpus_revision) ->
+      | Ok (snapshot, { matches = fact_matches; total_candidates = fact_total; deferred_sources; _ }) ->
         (
            (* An absorbed fact names the claim that now says it. When that
               claim answers this search too, the absorbed fact says the same

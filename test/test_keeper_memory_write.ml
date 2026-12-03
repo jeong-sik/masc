@@ -169,6 +169,38 @@ let match_texts json =
   | _ -> Alcotest.fail "expected matches array"
 ;;
 
+let check_current_search_selection
+    ?(source_unverified = 0)
+    ?(source_changed = 0)
+    ~eligible
+    ~offset
+    ~reasons
+    response
+  =
+  let expected =
+    `Assoc
+      [ "eligible_matches", `Int eligible
+      ; "page_offset", `Int offset
+      ; "source_unverified", `Int source_unverified
+      ; "source_changed", `Int source_changed
+      ; "duplicate_matches_removed", `Int 0
+      ; "match_reasons", `List (List.map (fun reason -> `String reason) reasons)
+      ]
+  in
+  let actual = json_field "selection_evidence" response in
+  if not (Yojson.Safe.equal expected actual)
+  then Alcotest.failf "selection evidence: expected %s, got %s"
+    (Yojson.Safe.to_string expected) (Yojson.Safe.to_string actual)
+;;
+
+let check_no_search_selection response =
+  match response with
+  | `Assoc fields ->
+    Alcotest.(check bool) "scope without current search evidence omits the field" false
+      (List.mem_assoc "selection_evidence" fields)
+  | _ -> Alcotest.fail "memory search result must be an object"
+;;
+
 let contains ~needle haystack =
   let needle_length = String.length needle in
   let haystack_length = String.length haystack in
@@ -726,6 +758,7 @@ let test_retract_cascades_through_public_tool_and_journals_reason () =
       ~args:(`Assoc [ "query", `String ""; "source", `String "dropped"; "limit", `Int 10 ])
     |> Yojson.Safe.from_string
   in
+  check_no_search_selection dropped;
   (match json_field "matches" dropped with
    | `List rows ->
      Alcotest.(check (list (pair string string)))
@@ -1092,8 +1125,11 @@ let test_search_revalidates_query_sources_only () =
       ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
       ~args:(`Assoc ["query", `String query; "limit", `Int limit])
       |> Yojson.Safe.from_string in
+  let response = search "Deployment" 1 in
   Alcotest.(check (list string)) "stale match does not crowd out valid successor"
-    ["Deployment valid candidate."] (match_texts (search "Deployment" 1));
+    ["Deployment valid candidate."] (match_texts response);
+  check_current_search_selection ~source_changed:1 ~eligible:1 ~offset:0
+    ~reasons:["whole_query"] response;
   let after = read () in
   Alcotest.(check (list string)) "only selected changed source is invalidated"
     ["stale.txt"] (List.map (fun (i : Source.invalidation) -> i.source_path) after.invalidations);
@@ -1820,6 +1856,8 @@ let test_one_unreadable_source_does_not_stop_the_pass () =
           ["claim about " ^ unchanged] (match_texts search);
         Alcotest.(check string) "partial search reports incomplete verification" "incomplete"
           (string_field "status" (json_field "source_verification" search));
+        check_current_search_selection ~source_unverified:1 ~eligible:1 ~offset:0
+          ~reasons:["whole_query"] search;
         List.iter (fun scope ->
           let result = Runtime.keeper_memory_search_json ~config ~meta
               ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
@@ -1838,6 +1876,10 @@ let test_one_unreadable_source_does_not_stop_the_pass () =
              | _ -> Alcotest.fail "memory search result must be an object");
           Alcotest.(check string) "current and all expose incomplete verification" "incomplete"
             (string_field "status" (json_field "source_verification" result));
+          (if scope = "current"
+           then check_current_search_selection ~source_unverified:1 ~eligible:0 ~offset:0
+               ~reasons:[] result
+           else check_no_search_selection result);
           Alcotest.(check bool) "deferred identity does not leak withheld claim" false
             (contains ~needle:("claim about " ^ unreadable) (Yojson.Safe.to_string result)))
           ["current"; "all"];
@@ -2330,9 +2372,13 @@ let test_short_acronym_search_does_not_select_word_interiors () =
       (Agent_core.Types.make_message ~role:Agent_core.Types.User [Agent_core.Types.Text text]))
       (Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"") (noise @ useful) in
   List.iter (fun source ->
-    let search query = Runtime.keeper_memory_search_json ~config ~meta ~ctx_work
-      ~args:(`Assoc ["query", `String query; "source", `String source; "limit", `Int 10])
-      |> Yojson.Safe.from_string |> match_texts in
+    let search query =
+      let response = Runtime.keeper_memory_search_json ~config ~meta ~ctx_work
+        ~args:(`Assoc ["query", `String query; "source", `String source; "limit", `Int 10])
+        |> Yojson.Safe.from_string in
+      if source <> "current" then check_no_search_selection response;
+      match_texts response
+    in
     let rc = search "RC" in
     Alcotest.(check bool) (source ^ " finds Korean suffixed acronym") true
       (List.mem "RC는 보류한다" rc);
@@ -2362,23 +2408,31 @@ let test_search_keeps_exact_matches_in_store_order () =
     ~keepers_dir
     ~keeper_id:meta.name
     [ fact "alpha only"; first_match; newer_match ];
-  let response =
+  let search query =
     Runtime.keeper_memory_search_json
       ~config
       ~meta
       ~ctx_work:(Masc.Keeper_context_runtime.create ~eio:false ~system_prompt:"")
       ~args:
         (`Assoc
-           [ "query", `String "alpha beta"
+           [ "query", `String query
            ; "source", `String "current"
            ; "limit", `Int 10
            ])
     |> Yojson.Safe.from_string
   in
+  let response = search "alpha beta" in
   Alcotest.(check (list string))
     "complete-query matches keep store order, and a claim holding one term follows"
     [ first_match.claim; newer_match.claim; "alpha only" ]
     (match_texts response);
+  check_current_search_selection ~eligible:3 ~offset:0
+    ~reasons:["whole_query"; "whole_query"; "indexed_terms"] response;
+  let browse = search "" in
+  Alcotest.(check (list string)) "unfiltered browsing preserves store order"
+    ["alpha only"; first_match.claim; newer_match.claim] (match_texts browse);
+  check_current_search_selection ~eligible:3 ~offset:0
+    ~reasons:["unfiltered"; "unfiltered"; "unfiltered"] browse;
   match json_field "matches" response with
   | `List matches ->
     Alcotest.(check bool)
@@ -2681,11 +2735,13 @@ let test_a_query_of_several_words_is_answered () =
     ; "alpha deploys on a fixed weekday"
     ]
     (texts (search ~source:"all" "tuesday alpha"));
+  let absorbed = search ~source:"absorbed" "alpha tuesday" in
+  check_no_search_selection absorbed;
   Alcotest.(check (list string))
     "the absorbed facts answer by the same rule: the fact holding the whole \
      query comes before the one that left earlier holding only its words"
     [ "the alpha tuesday window moved once"; "tuesday was chosen for alpha after the outage" ]
-    (texts (search ~source:"absorbed" "alpha tuesday"));
+    (texts absorbed);
   Alcotest.(check (list string))
     "and it is the fact holding only the words that the limit cuts"
     [ "the alpha tuesday window moved once" ]
@@ -3100,17 +3156,20 @@ let test_current_search_pages_all_matching_memory () =
   let first = search () in
   Alcotest.(check int) "first page respects existing page size" 10 (int_field "match_count" first);
   let cursor = json_field "next_cursor" first in
-  let rec pages response =
+  let rec pages offset response =
     let matches = match_texts response in
+    let count = List.length matches in
+    check_current_search_selection
+      ~eligible:35 ~offset ~reasons:(List.init count (fun _ -> "whole_query")) response;
     if json_field "truncated" response = `Bool true then
-      matches @ pages (search ~cursor:(json_field "next_cursor" response) ())
+      matches @ pages (offset + count) (search ~cursor:(json_field "next_cursor" response) ())
     else (
       (* The last page leaves the field out; [json_field] fails on a missing
          one, so read it as optional. *)
       Alcotest.(check bool) "last page has no next cursor" true
         (Yojson.Safe.Util.member "next_cursor" response = `Null);
       matches) in
-  let all = pages first in
+  let all = pages 0 first in
   let source_snapshot = match Masc.Keeper_memory_source_current.read_for_keepers_dir
       ~keepers_dir ~keeper_id:meta.name with
     | Ok (Some snapshot) -> snapshot

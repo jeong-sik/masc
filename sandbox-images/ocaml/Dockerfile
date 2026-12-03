@@ -74,6 +74,23 @@ RUN npm install --global --no-fund --no-audit pnpm@10.31.0 \
  && ln -s "$(command -v timeout)" /usr/local/bin/gtimeout \
  && ln -s "$(command -v fdfind)" /usr/local/bin/fd
 
+# Language servers keeper_code_query starts in a session, on the guest PATH of
+# config/sandbox-images.toml (README.md: Language servers).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends clangd libicu74 \
+ && rm -rf /var/lib/apt/lists/* \
+ && npm install --global --no-fund --no-audit pyright@1.1.414 \
+      bash-language-server@5.8.1 typescript-language-server@6.1.0 typescript@6.0.3 \
+      vscode-langservers-extracted@4.10.0 yaml-language-server@2.0.0 \
+ && case "$(dpkg --print-architecture)" in \
+      amd64) m=x64 s=be5098e8213219269c47fc0d916a66fa31ce0602ec967475c722260aabf26087 ;; \
+      arm64) m=arm64 s=db8e124527f7f8048e3e6c91821b9c52ef173d92c01e47d221bf1337afd962fb ;; \
+      *) exit 1 ;; esac \
+ && curl -fsSL -o /usr/local/bin/marksman \
+      "https://github.com/artempyanykh/marksman/releases/download/2026-02-08/marksman-linux-$m" \
+ && echo "$s  /usr/local/bin/marksman" | sha256sum -c - \
+ && chmod 0755 /usr/local/bin/marksman
+
 # Deliberately absent, with the reason, so the next reader does not "fix" them:
 #
 #   docker      A keeper invoked it 11 times. The client is useless without the
@@ -119,6 +136,11 @@ RUN sh /tmp/opam-pin-from-lock.sh /tmp/masc/masc.opam.locked \
  && opam install --deps-only --with-test --yes /tmp/masc/masc.opam \
  && opam clean -a -c -s --logs \
  && rm -rf /tmp/masc /tmp/opam-pin-from-lock.sh
+
+# ocamllsp from this switch's compiler, after the dependency set (README.md:
+# Language servers).
+RUN opam install --yes ocaml-lsp-server.1.28.1 \
+ && opam clean -a -c -s --logs
 
 USER root
 

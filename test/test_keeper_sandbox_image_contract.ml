@@ -165,6 +165,16 @@ let provided =
   ; "dig", "bind9-dnsutils"
   ; "nslookup", "bind9-dnsutils"
   ; "pip3", "python3-pip"
+    (* keeper_code_query's servers (RFC keeper-lsp-runs-inside-the-sandbox D8);
+       the image workflow also looks each up on the guest PATH *)
+  ; "ocamllsp", "ocaml-lsp-server"
+  ; "marksman", "marksman"
+  ; "pyright-langserver", "pyright"
+  ; "bash-language-server", "bash-language-server"
+  ; "typescript-language-server", "typescript-language-server"
+  ; "vscode-json-language-server", "vscode-langservers-extracted"
+  ; "yaml-language-server", "yaml-language-server"
+  ; "clangd", "clangd"
   ]
 ;;
 

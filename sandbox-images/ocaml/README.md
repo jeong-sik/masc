@@ -99,6 +99,49 @@ The commands left out on purpose, with their reasons, stay in the Dockerfile
 next to the package list; `test/test_keeper_sandbox_image_contract.ml` reads
 them from there.
 
+## Language servers
+
+`keeper_code_query` asks a language server about a Keeper's code, and the
+server runs inside the Keeper's sandbox, one session per question (RFC
+keeper-lsp-runs-inside-the-sandbox D1, D2). The image carries the eight servers
+that RFC's D8 counted from Keeper `Read`, `Edit` and `Write` calls between
+2026-11-16 and 2026-11-30: `ocamllsp`, `marksman`, `pyright-langserver`,
+`bash-language-server`, `typescript-language-server`,
+`vscode-json-language-server`, `yaml-language-server` and `clangd`. The `base`
+image does not: toolchains go into language images (operator decision,
+2026-12-01, D8). A `base` Keeper's question ends as `server_unavailable`.
+
+A session runs with an empty environment. Its `PATH` is the guest shim's
+`path=`, which is this image's `path` in `config/sandbox-images.toml`, not the
+`ENV PATH` in the Dockerfile. Each server has to land in one of those
+directories:
+
+- `ocamllsp` comes from opam into the switch's `bin`. It is built by the
+  switch's own compiler, which is what lets it read the `.cmt` files a Keeper's
+  build writes. It has its own layer after the dependency set. opam solves it
+  against the packages already installed; the build log lists any package that
+  solve changes.
+- The npm servers go into nodesource's global prefix, `/usr`, so their
+  commands are in `/usr/bin`. Each starts with `#!/usr/bin/env node`; `node` is
+  in `/usr/bin` too. `typescript-language-server` talks to `tsserver` and finds
+  the global `typescript` beside it. `typescript` is pinned to 6.0.3 because
+  the 7.0 package has no `tsserver` (its `bin` lists only `tsc`, read from the
+  registry on 2026-12-03).
+- `marksman` is the single binary from its GitHub release, checked against
+  the release's sha256 for each architecture. It is a .NET program built
+  without invariant globalization, so it loads ICU when it starts; `libicu74`
+  is that library. An `ENV` setting cannot stand in for it, because the
+  session does not see the image's environment.
+- `clangd` is the distribution package. Without `compile_commands.json` or
+  `compile_flags.txt` it does not know a project's build flags and answers
+  weakly.
+
+Versions are pinned, so a rebuild changes only what the recipe says.
+`.github/workflows/sandbox-image.yml` builds this image and looks every server
+and `node` up as a uid with no account, under exactly the catalog `path`, then
+starts the ones that answer `--version`. A server reachable only through the
+image's `ENV PATH` fails that step.
+
 ## Playground
 
 `MASC_KEEPER_DOCKER_PLAYGROUND_ROOT` defaults to `/home/keeper/playground` and

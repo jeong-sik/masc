@@ -7,4 +7,4 @@
  (deps
   ../../../fixtures/keeper_chat/api_wire.json
   (glob_files ../../../fixtures/keeper_chat/agui_responses/*.sse))
- (libraries masc_desktop_net masc_desktop_chat eio eio.unix eio_main cstruct uri yojson atdgen-runtime alcotest))
+ (libraries masc_desktop_net masc_desktop_chat eio eio.unix eio_posix cstruct uri yojson atdgen-runtime alcotest))

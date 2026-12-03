@@ -5,6 +5,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { randomUUID } from 'node:crypto'
+import * as alphaTab from '@coderline/alphatab'
+import { readScore } from '../engine.mjs'
 import { studioCommand } from '../studio-command.mjs'
 import { exportMidiSource, midiSourceFromEvents, importMidiSource, midiSourcePattern } from '../midi-source.mjs'
 import { loadSubstituted } from './helpers/substituted-module.mjs'
@@ -129,4 +131,184 @@ test('track focus retains notes while applying track controls at compact and wid
     assert.deepEqual(loaded.parts[0].notes, original.parts[0].notes)
     assert.equal(loaded.parts[0].muted, true)
   }
+})
+
+test('step entry writes exact straight, dotted, double-dotted and triplet notes with a rest between attacks', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-step-rhythm-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const project = await studioCommand(root, { op: 'new', title: 'Step phrase' })
+  const positions = new Map()
+  const ui = await editor(t, root, project, positions)
+  ui.press('3'); ui.press('i')
+  ui.press('4'); ui.press('d'); ui.press('i')
+  ui.press('D'); ui.press('i')
+  ui.press('j'); ui.press('r'); ui.press('i')
+  ui.press('j'); ui.press('\r', 'return'); ui.press('\r', 'return')
+  ui.command('midi ' + join(root, 'step.mid'))
+  ui.press('q', 'q'); await ui.done
+  const saved = await studioCommand(root, { op: 'open', id: project.id })
+  const expected = [[0,960], [960,720], [1680,840], [2840,320], [3160,480]]
+  assert.deepEqual(saved.parts[0].notes.map(n => [n.tick, n.duration]), expected)
+  const exported = midiSourcePattern(importMidiSource(await readFile(join(root, 'step.mid'))))
+  assert.deepEqual(exported.notes.map(n => [n.start, n.duration]), expected)
+  assert.equal(positions.get(project.id).tick, 3160)
+})
+
+test('rest from inside a note ends at its original release and keeps the next attack in place', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-rest-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const project = await studioCommand(root, { op: 'new', title: 'Rhythm edit' })
+  const parts = structuredClone(project.parts)
+  parts[0].notes = [{ tick: 0, duration: 400, pitch: 60, velocity: 52 }, { tick: 700, duration: 180, pitch: 60, velocity: 72 }]
+  const before = await studioCommand(root, { op: 'save', id: project.id, revision: project.revision, parts })
+  const ui = await editor(t, root, before)
+  ui.press('', 'right'); ui.press('5')
+  ui.press('r'); ui.press('i'); ui.press('q', 'q'); await ui.done
+  const saved = await studioCommand(root, { op: 'open', id: project.id })
+  const actual = saved.parts[0].notes.map(n => [n.tick, n.duration, n.velocity]).sort((a, b) => a[0] - b[0])
+  assert.deepEqual(actual, [[400,240,96], [700,180,72]])
+})
+
+test('tying an authored part is one undoable edit and a rejected tie leaves the redo entry intact', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-part-tie-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const project = await studioCommand(root, { op: 'new', title: 'Rhythm edit' })
+  const parts = structuredClone(project.parts)
+  parts[0].notes = [
+    { tick: 0, duration: 240, pitch: 60, velocity: 41 },
+    { tick: 240, duration: 120, pitch: 60, velocity: 90 },
+    { tick: 240, duration: 90, pitch: 61, velocity: 81 },
+    { tick: 480, duration: 120, pitch: 60, velocity: 88 },
+  ]
+  const before = await studioCommand(root, { op: 'save', id: project.id, revision: project.revision, parts })
+  const ui = await editor(t, root, before)
+  ui.press('='); ui.press('u', 'u'); ui.command('midi ' + join(root, 'undo.mid'))
+  ui.press('', 'up'); ui.press('='); ui.press('y', 'y'); ui.press('q', 'q'); await ui.done
+  const original = midiSourcePattern(importMidiSource(await readFile(join(root, 'undo.mid'))))
+  original.notes.sort((a, b) => a.start - b.start || a.pitch - b.pitch)
+  assert.deepEqual(original.notes.map(n => [n.start, n.duration, n.pitch, n.velocity]),
+    parts[0].notes.map(n => [n.tick, n.duration, n.pitch, n.velocity]))
+  const saved = await studioCommand(root, { op: 'open', id: project.id })
+  assert.deepEqual(saved.parts[0].notes, [{ ...parts[0].notes[0], duration: 360 }, ...parts[0].notes.slice(2)])
+})
+
+test('source rhythm selectors prepare the next input, a applies explicitly, and one undo restores a tied attack', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-source-tie-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const data = Buffer.from(exportMidiSource(midiSourceFromEvents([
+    { kind: 'channel', tick: 0, bytes: [0x90, 62, 81] },
+    { kind: 'channel', tick: 120, bytes: [0x80, 62, 7] },
+    { kind: 'channel', tick: 120, bytes: [0x90, 62, 66] },
+    { kind: 'channel', tick: 240, bytes: [0x80, 62, 13] },
+    { kind: 'meta', tick: 240, type: 0x2f, data: [] },
+  ], { ppq: 480 }))).toString('base64')
+  const project = await studioCommand(root, { op: 'import', name: 'keys.mid', data })
+  const ui = await editor(t, root, project)
+  ui.command('rhythm 1/32 double-dotted')
+  ui.press('='); ui.press('u', 'u'); ui.command('midi ' + join(root, 'untied.mid'))
+  ui.press('y', 'y'); ui.press('a'); ui.press('q', 'q'); await ui.done
+  const untied = midiSourcePattern(importMidiSource(await readFile(join(root, 'untied.mid'))))
+  assert.deepEqual(untied.notes.map(n => [n.start, n.duration, n.velocity]), [[0,120,81],[120,120,66]])
+  const saved = await studioCommand(root, { op: 'open', id: project.id })
+  assert.deepEqual(saved.tracks[0].notes.map(n => [n.tick, n.duration, n.velocity]), [[0,105,81]])
+  assert.equal((await studioCommand(root, { op: 'export', id: project.id, format: 'original' })).data, data)
+})
+
+test('an unavailable triplet at the source PPQ retains the last exact input length', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-odd-ppq-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const data = Buffer.from(exportMidiSource(midiSourceFromEvents([
+    { kind: 'channel', tick: 0, bytes: [0x90, 60, 71] },
+    { kind: 'channel', tick: 1001, bytes: [0x80, 60, 0] },
+    { kind: 'meta', tick: 1001, type: 0x2f, data: [] },
+  ], { ppq: 1001 }))).toString('base64')
+  const project = await studioCommand(root, { op: 'import', name: 'odd.mid', data })
+  const positions = new Map()
+  const ui = await editor(t, root, project, positions)
+  ui.command('rhythm 1/8 triplet'); ui.press('i'); ui.press('i'); ui.press('q', 'q'); await ui.done
+  const saved = await studioCommand(root, { op: 'open', id: project.id })
+  assert.deepEqual(saved.tracks[0].notes.map(n => [n.tick, n.duration]), [[0,1001],[1001,1001]])
+  assert.equal(positions.get(project.id).tick, 2002)
+})
+
+test('rhythm entry leaves Guitar Pro notes intact while an added part accepts step input', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-gp-rhythm-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const { score } = readScore(String.raw`\track "Guitar" :4 0.6 0.6 r r`)
+  const data = Buffer.from(new alphaTab.exporter.Gp7Exporter().export(score)).toString('base64')
+  const project = await studioCommand(root, { op: 'import', name: 'guitar.gp', data })
+  const positions = new Map()
+  const options = { async studioWorker() { return { lines: ['Guitar'] } } }
+  const ui = await editor(t, root, project, positions, options)
+  for (const key of ['4', 'a', '=', 'i', 'r']) ui.press(key)
+  ui.press('q', 'q'); await ui.done
+  const untouched = await studioCommand(root, { op: 'open', id: project.id })
+  assert.equal(untouched.revision, project.revision)
+  assert.deepEqual(untouched.tracks, project.tracks)
+  assert.equal(positions.get(project.id).tick, 0)
+  const part = await editor(t, root, untouched, positions, options)
+  part.command('bass Bass'); part.press('i'); part.press('q', 'q'); await part.done
+  const saved = await studioCommand(root, { op: 'open', id: project.id })
+  assert.deepEqual(saved.parts[0].notes.map(n => [n.tick, n.duration, n.pitch]), [[0, project.ppq / 2, 40]])
+  assert.equal((await studioCommand(root, { op: 'export', id: project.id, format: 'original' })).data, data)
+})
+
+test('a step crossing the next attack leaves the cursor, editable notes and undo stack intact', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-step-collision-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const project = await studioCommand(root, { op: 'new', title: 'Pickup' })
+  const part = { ...project.parts[0], notes: [{ tick: 480, duration: 120, pitch: 60, velocity: 73 }] }
+  const before = await studioCommand(root, { op: 'save', id: project.id, revision: project.revision, parts: [part] })
+  const positions = new Map()
+  const ui = await editor(t, root, before, positions)
+  ui.press('', 'up'); ui.press('\r', 'return'); ui.press('', 'down')
+  ui.press('3'); ui.press('i'); ui.press('u', 'u'); ui.press('q', 'q'); await ui.done
+  const saved = await studioCommand(root, { op: 'open', id: project.id })
+  assert.deepEqual(saved.parts, before.parts)
+  assert.equal(positions.get(project.id).tick, 0)
+})
+
+test('arrows and note nudges use exact triplets until g changes the straight grid independently', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-triplet-grid-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const project = await studioCommand(root, { op: 'new', title: 'Syncopation' })
+  const positions = new Map()
+  const ui = await editor(t, root, project, positions)
+  ui.command('rhythm 1/8 triplet')
+  ui.press('i'); ui.press('i'); ui.press('', 'left')
+  ui.press('', 'right', { shift: true })
+  ui.press('g', 'g'); ui.press('', 'right')
+  ui.press('q', 'q'); await ui.done
+  const saved = await studioCommand(root, { op: 'open', id: project.id })
+  assert.deepEqual(saved.parts[0].notes.map(n => [n.tick, n.duration]), [[0,320], [640,320]])
+  assert.equal(positions.get(project.id).tick, 880)
+  const reopened = await editor(t, root, saved, positions)
+  reopened.press('', 'right'); reopened.press('i'); reopened.press('q', 'q'); await reopened.done
+  const final = await studioCommand(root, { op: 'open', id: project.id })
+  assert.deepEqual(final.parts[0].notes.map(n => [n.tick, n.duration]), [[0,320], [640,320], [1120,320]])
+})
+
+test('Enter refuses a dotted insertion over a later attack and keeps the cursor for valid inserts', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-dotted-enter-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const events = [
+    { tick: 540, kind: 'channel', bytes: [0x92, 60, 73] },
+    { tick: 960, kind: 'channel', bytes: [0x82, 60, 0] },
+    { tick: 960, kind: 'meta', type: 0x2f, data: [] },
+  ]
+  const data = Buffer.from(exportMidiSource(midiSourceFromEvents(events, { ppq: 960 }))).toString('base64')
+  const before = await studioCommand(root, { op: 'import', name: 'pickup.mid', data })
+  const positions = new Map()
+  const ui = await editor(t, root, before, positions)
+  ui.command('rhythm 1/8 dotted')
+  ui.press('\r', 'return')
+  ui.press('', 'up')
+  ui.press('\r', 'return')
+  ui.press('q', 'q'); await ui.done
+
+  const result = await studioCommand(root, { op: 'export', id: before.id, format: 'midi' })
+  const performance = midiSourcePattern(importMidiSource(Buffer.from(result.data, 'base64')))
+  assert.deepEqual(performance.notes.map(n => [n.start, n.duration, n.pitch]), [[0, 720, 61], [540, 420, 60]])
+  assert.deepEqual(performance.diagnostics, [])
+  assert.equal(positions.get(before.id).tick, 0)
 })

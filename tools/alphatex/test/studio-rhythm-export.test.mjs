@@ -1,0 +1,140 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { exportMidiSource, importMidiSource, midiSourceFromTracks, midiSourcePattern } from '../midi-source.mjs'
+import { studioCommand } from '../studio-command.mjs'
+import { rhythmTicks, tieTarget } from '../studio-web/piano-roll.mjs'
+
+async function workspace(t) {
+  const root = await mkdtemp(join(tmpdir(), 'masc-studio-rhythm-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  return command => studioCommand(root, command)
+}
+
+const message = (tick, ...bytes) => ({ tick, kind: 'channel', bytes })
+const meta = (tick, type, ...data) => ({ tick, kind: 'meta', type, data })
+const bytesOf = tracks => Buffer.from(exportMidiSource(midiSourceFromTracks(tracks, { ppq: 960 })))
+const readPerformance = bytes => midiSourcePattern(importMidiSource(bytes))
+
+async function exported(run, id) {
+  const result = await run({ op: 'export', id, format: 'midi' })
+  return Buffer.from(result.data, 'base64')
+}
+
+test('a dotted entry, a rest, triplets and a tied Studio part survive save, reopen and MIDI import', async t => {
+  const run = await workspace(t)
+  const song = await run({ op: 'new', title: 'Rhythm' })
+  const dotted = rhythmTicks(song.ppq, 8, 'dotted')
+  const rest = rhythmTicks(song.ppq, 16, 'straight')
+  const triplet = rhythmTicks(song.ppq, 8, 'triplet')
+  assert.deepEqual([song.ppq, dotted, rest, triplet], [960, 720, 240, 320])
+  const notes = [
+    { id: 'a', tick: 0, pitch: 60, duration: dotted, velocity: 71 },
+    ...[62, 64, 64].map((pitch, i) => ({
+      id: 'triplet-' + i, tick: dotted + rest + i * triplet, pitch, duration: triplet, velocity: 80 + i,
+    })),
+  ]
+  const first = notes[2]
+  const next = tieTarget(notes, first, 8)
+  assert.equal(next, notes[3])
+  const tied = notes.filter(note => note !== next).map(note => note === first
+    ? { ...first, duration: first.duration + next.duration } : note)
+  const part = { id: 'lead', name: 'Lead', channel: 8, notes: tied }
+  await run({ op: 'save', id: song.id, revision: song.revision, parts: [part] })
+  const reopened = await run({ op: 'open', id: song.id })
+  assert.deepEqual(reopened.parts[0].notes, tied)
+  const midi = await exported(run, song.id)
+  const expected = [[60, 0, 720, 71], [62, 960, 320, 80], [64, 1280, 640, 81]]
+  assert.deepEqual(readPerformance(midi).notes.map(n => [n.pitch, n.start, n.duration, n.velocity]), expected)
+  const imported = await run({ op: 'import', name: 'rhythm.mid', data: midi.toString('base64') })
+  assert.deepEqual(imported.tracks.flatMap(track => track.notes.map(n => [n.pitch, n.tick, n.duration, n.velocity])), expected)
+})
+
+for (const release of [[0x82, 60, 83], [0x92, 60, 0]]) {
+  test('a source tie preserves the actual final release ' + release.join(',') + ' on another track', async t => {
+    const run = await workspace(t)
+    // At the join, two voices use the same track, channel, pitch and onset, on different MIDI ports.
+    const raw = bytesOf([
+      [meta(0, 0x21, 7), message(0, 0x92, 60, 79),
+        message(240, 0x82, 60, 11), meta(240, 0x21, 8), message(240, 0x92, 60, 86),
+        meta(240, 0x21, 7), message(240, 0x92, 60, 101),
+        meta(480, 0x21, 8), message(480, 0x82, 60, 35), meta(480, 0x2f)],
+      [meta(0, 0x21, 7), message(480, 0xb2, 11, 88), message(480, ...release),
+        message(480, 0x92, 60, 65), message(720, 0x92, 60, 0), meta(720, 0x2f)],
+    ])
+    const song = await run({ op: 'import', name: 'ports.mid', data: raw.toString('base64') })
+    const track = song.tracks.find(track => track.index === 0 && track.channel === 2)
+    assert.deepEqual(track.ports.map(({ tick, port }) => [tick, port]), [[0, 7], [240, 8], [240, 7], [480, 8]])
+    const first = track.notes.find(n => n.tick === 0)
+    const otherPort = track.notes.find(n => n.velocity === 86)
+    const second = track.notes.find(n => n.velocity === 101)
+    assert.equal(tieTarget(track.notes, first, track.channel), second)
+    const saveTie = nextId => run({ op: 'save', id: song.id, revision: song.revision,
+      edits: [{ kind: 'tie', id: first.id, nextId }] })
+    await assert.rejects(saveTie(otherPort.id))
+    assert.equal((await run({ op: 'open', id: song.id })).revision, song.revision)
+    await saveTie(second.id)
+    const reopened = await run({ op: 'open', id: song.id })
+    const joined = reopened.tracks.find(t => t.index === 0).notes.find(n => n.id === first.id)
+    assert.deepEqual([joined.tick, joined.duration, joined.velocity], [0, 480, 79])
+    const before = readPerformance(raw)
+    const interiorRelease = before.notes.find(n => n.id === first.id).off
+    const kept = before.events.filter(e => e.id !== interiorRelease && e.id !== second.id)
+    const wire = e => [e.track, e.tick, e.port, e.kind, e.type, e.bytes ?? e.data]
+    assert.deepEqual(readPerformance(await exported(run, song.id)).events.map(wire), kept.map(wire))
+    assert.equal((await run({ op: 'export', id: song.id, format: 'original' })).data, raw.toString('base64'))
+  })
+}
+
+test('a refused tie cannot swap a sibling track’s MIDI release or partially save the project', async t => {
+  const run = await workspace(t)
+  const raw = bytesOf([
+    [message(0, 0x90, 60, 90), message(240, 0x80, 60, 21),
+      message(240, 0x90, 60, 95), message(480, 0x80, 60, 22), meta(480, 0x2f)],
+    [message(120, 0x90, 60, 84), message(360, 0x80, 60, 23), meta(480, 0x2f)],
+  ])
+  const song = await run({ op: 'import', name: 'overlap.mid', data: raw.toString('base64') })
+  const [first, second] = song.tracks.find(track => track.index === 0).notes
+  await assert.rejects(run({ op: 'save', id: song.id, revision: song.revision,
+    edits: [{ kind: 'tie', id: first.id, nextId: second.id }] }))
+  assert.equal((await run({ op: 'open', id: song.id })).revision, song.revision)
+  assert.deepEqual(await exported(run, song.id), raw)
+})
+
+test('a named source insertion can join two imported notes in one save, while a duplicate ID cannot', async t => {
+  const run = await workspace(t)
+  const raw = bytesOf([[
+    meta(0, 0x21, 7), message(0, 0x90, 60, 88), message(240, 0x80, 60, 12),
+    message(480, 0x90, 60, 82), message(720, 0x80, 60, 99), meta(720, 0x2f),
+  ]])
+  const song = await run({ op: 'import', name: 'joined.mid', data: raw.toString('base64') })
+  const [first, last] = song.tracks[0].notes
+  const inserted = { kind: 'insert', id: 'new:' + randomUUID(), track: 0, channel: 0,
+    pitch: 60, tick: 240, duration: 240, velocity: 70 }
+  const save = edits => run({ op: 'save', id: song.id, revision: song.revision, edits })
+  await assert.rejects(save([inserted, { ...inserted, pitch: 63 }]))
+  assert.equal((await run({ op: 'open', id: song.id })).revision, song.revision)
+  const edits = [inserted, { kind: 'tie', id: first.id, nextId: inserted.id },
+    { kind: 'tie', id: first.id, nextId: last.id }]
+  const preview = await run({ op: 'open', id: song.id, revision: song.revision, edits })
+  assert.deepEqual(preview.tracks[0].notes.map(n => [n.id, n.port, n.tick, n.duration]), [[first.id, 7, 0, 720]])
+  await save(edits)
+  assert.deepEqual((await run({ op: 'open', id: song.id })).tracks[0].notes, preview.tracks[0].notes)
+  const performance = readPerformance(await exported(run, song.id))
+  assert.deepEqual(performance.events.filter(e => e.kind === 'channel').map(e => [e.tick, ...e.bytes]),
+    [[0, 0x90, 60, 88], [720, 0x80, 60, 99]])
+})
+
+test('an added part can use the same key as an independent source port', async t => {
+  const run = await workspace(t)
+  const data = bytesOf([[meta(0, 0x21, 7), message(0, 0x90, 52, 90), message(720, 0x80, 52, 0), meta(720, 0x2f)]])
+  const song = await run({op: 'import', name: 'separate-port.mid', data: data.toString('base64')})
+  await run({op: 'save', id: song.id, revision: song.revision, parts: [{
+    id: 'bass', name: 'Bass', channel: 0, notes: [{pitch: 52, velocity: 80, tick: 240, duration: 320}],
+  }]})
+  const notes = readPerformance(await exported(run, song.id)).notes
+  assert.deepEqual(notes.map(n => [n.port, n.start, n.duration]).sort((a, b) => a[0] - b[0]), [[0, 240, 320], [7, 0, 720]])
+})

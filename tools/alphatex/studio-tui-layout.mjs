@@ -16,6 +16,7 @@ export function studioViewport(columns, rows) {
 
 export function musicTime(project) {
   const segments = meterSegments(project.meters)
+  const shortestBeat = segments.reduce((ticks, meter) => Math.min(ticks, 4 * project.ppq / meter.denominator), Infinity)
   const at = tick => {
     const value = barAt(tick, segments, project.ppq)
     let left = 0, right = project.bars.length
@@ -28,7 +29,8 @@ export function musicTime(project) {
     const source = candidate && tick < candidate.end ? candidate : undefined
     return { bar: source ? source.index + 1 : value.bar, beat: value.beat }
   }
-  return { at, label(tick) { const value = at(tick); return `${value.bar}:${beatText(value.beat)}` } }
+  return { at, maxCellTicks: Math.max(1, Math.floor(shortestBeat)),
+    label(tick) { const value = at(tick); return `${value.bar}:${beatText(value.beat)}` } }
 }
 
 export function noteLength(ticks, ppq) {
@@ -52,19 +54,24 @@ export function trackList(all, track, active, muted, solo, height, inspector) {
   return rows
 }
 
-export function pianoRows({ track, width, height, pitch, tick, step, time, playhead, follow, loop, loopStart, loopEnd }) {
+export function pianoRows({ track, width, height, pitch, tick, step: gridTicks, time, playhead, follow, loop, loopStart, loopEnd }) {
+  const step = Math.min(gridTicks, time.maxCellTicks)
   const gutter = track?.channel === 9 ? 9 : 6
   const count = Math.max(1, width - gutter), span = count * step
   const followAt = follow && playhead !== null ? playhead : tick
   const first = Math.floor(followAt / span) * span
   const ruler = Array(count).fill(' '), beat = Array(count).fill(false), measure = Array(count).fill(false)
   let nextLabel = 0
+  let previous = first > 0 ? time.at(first - 1) : null
   for (let x = 0; x < count; x++) {
-    const pos = time.at(first + x * step)
-    measure[x] = pos.beat === 1
-    beat[x] = Number.isInteger(pos.beat)
+    // A column owns every tick in its span. A dotted step can cross a bar
+    // or beat inside that span without ever landing on the boundary.
+    const pos = time.at(first + (x + 1) * step - 1)
+    measure[x] = previous === null || pos.bar !== previous.bar || pos.beat <= previous.beat
+    beat[x] = measure[x] || Math.floor(pos.beat) !== Math.floor(previous.beat)
+    previous = pos
     if (x >= nextLabel && (measure[x] || (!x && beat[x]))) {
-      const label = measure[x] ? String(pos.bar) : `${pos.bar}.${pos.beat}`
+      const label = measure[x] ? String(pos.bar) : `${pos.bar}.${Math.floor(pos.beat)}`
       for (let i = 0; i < label.length && x + i < count; i++) ruler[x + i] = label[i]
       nextLabel = x + label.length + 1
     }

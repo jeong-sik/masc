@@ -150,3 +150,17 @@ describe('Music Studio workspace', () => {
     expect(host.childElementCount).toBe(0)
   })
 })
+
+it('auditions the full written gate across tempo changes at the source MIDI resolution', async () => {
+  const engine = await import('@coderline/alphatab')
+  const { studioNotePreview } = await import('./music-preview')
+  const preview = studioNotePreview(engine, 2, 33, 52, 90, {
+    ppq: 480, tick: 480, duration: 720,
+    tempos: [{ tick: 0, bpm: 120 }, { tick: 480, bpm: 100 }, { tick: 960, bpm: 60 }, { tick: 1200, bpm: 80 }],
+  })
+  expect(preview.division).toBe(480)
+  expect(preview.events.filter(e => e instanceof engine.midi.TempoChangeEvent)
+    .map(e => [e.tick, e.beatsPerMinute])).toEqual([[0, 100], [480, 60]])
+  expect(preview.events.filter(e => e instanceof engine.midi.NoteOnEvent || e instanceof engine.midi.NoteOffEvent)
+    .map(e => e.tick)).toEqual([0, 720])
+})

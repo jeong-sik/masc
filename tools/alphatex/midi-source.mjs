@@ -463,7 +463,7 @@ export function editMidiSourceNotes(source, edits, { pattern } = {}) {
         case 'note-on-zero': releaseBytes = [0x90 | channel, key, 0]; break
         default: throw new Error('Unknown MIDI note release form')
       }
-      const on = insert(track, at, [0x90 | channel, key, vel]), off = insert(track, end, releaseBytes)
+      const on = insert(track, at, [0x90 | channel, key, vel], id), off = insert(track, end, releaseBytes)
       // Insertions follow existing same-tick metadata, so the active port at
       // their start is the source route they must retain through their note-off.
       const port = performance.events.filter(event => event.track === track && event.tick <= at
@@ -473,7 +473,21 @@ export function editMidiSourceNotes(source, edits, { pattern } = {}) {
     const note = notes.get(id)
     if (!note || targets.has(id)) throw new Error('No unique paired MIDI note selected')
     const on = events.get(note.id), off = events.get(note.off)
-    if (kind === 'remove') { place(on, { removed: true }); place(off, { removed: true }); targets.set(id, null) }
+    if (kind === 'tie') {
+      const second = notes.get(edit.nextId)
+      if (!second || targets.has(second.id) || note.track !== second.track || note.port !== second.port
+          || note.channel !== second.channel || note.pitch !== second.pitch || !note.duration || !second.duration
+          || note.start + note.duration !== second.start) throw new Error('Tie two adjacent notes on the same track, MIDI port, channel and pitch')
+      const end = second.start + second.duration
+      if (performance.notes.some(n => n !== note && n !== second && n.pitch === note.pitch && n.channel === note.channel && n.port === note.port
+          && n.start < end && (n.start + n.duration > note.start || n.start === note.start))) {
+        throw new Error('Cannot tie overlapping notes on the same MIDI key')
+      }
+      // Keep the outer events in place, including the final release velocity,
+      // encoding, track and order relative to controllers at the same tick.
+      place(off, { removed: true }); place(events.get(second.id), { removed: true })
+      targets.set(id, { off: second.off, port: note.port }); targets.set(second.id, null)
+    } else if (kind === 'remove') { place(on, { removed: true }); place(off, { removed: true }); targets.set(id, null) }
     else if (kind === 'change') {
       const key = integer(pitch ?? note.pitch, 'MIDI note pitch', 0, 127), vel = integer(velocity ?? note.velocity, 'MIDI note velocity', 1, 127)
       const at = integer(start ?? note.start, 'MIDI note start'), length = integer(duration ?? note.duration, 'MIDI note duration', 0)
@@ -509,12 +523,18 @@ function sourcePatch(source) {
     const order = next.orders?.find(order => order.track === track && order.tick === tick)
     if (order) order.events.push(id)
   }
-  const add = (track, tick, payload) => {
-    while (used.has(`new:${number}`)) number++
-    const id = `new:${number++}`; used.add(id)
+  const add = (track, tick, payload, requestedId) => {
+    let id = requestedId
+    if (id === undefined) {
+      while (used.has(`new:${number}`)) number++
+      id = `new:${number++}`
+    } else if (typeof id !== 'string' || !id.startsWith('new:') || id.length === 4 || used.has(id)) {
+      throw new Error('Expected a unique new MIDI insertion ID')
+    }
+    used.add(id)
     insertions.set(id,{ id, track, tick, ...payload }); append(id, track, tick); return id
   }
-  const insert = (track, tick, bytes) => add(track, tick, { bytes })
+  const insert = (track, tick, bytes, id) => add(track, tick, { bytes }, id)
   const insertMeta = (track, tick, type, data) => add(track, tick, { kind: 'meta', type, data })
   const place = (event, value) => {
     if (value.removed || value.tick !== event.tick) {

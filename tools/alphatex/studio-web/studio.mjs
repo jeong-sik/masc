@@ -1,4 +1,4 @@
-import { pianoRoll, pitchName, arrangementView, trackColor, studioPalette } from './piano-roll.mjs'
+import { pianoRoll, pitchName, arrangementView, trackColor, studioPalette, rhythmTicks, stepOccupancy, editOverlaps, tieTarget } from './piano-roll.mjs'
 
 const decode = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n))
@@ -6,12 +6,12 @@ const fields = ['tick', 'duration', 'pitch', 'velocity']
 function noteValues(note) {
   return Object.fromEntries(fields.map((k) => [k, note[k]]))
 }
-function editList(source, edited) {
-  if (source.kind !== 'midi' && source.kind !== 'dawproject') return []
-  const result = []
-  for (let i = 0; i < source.tracks.length; ++i) {
-    const before = source.tracks[i],
+function editList(original, edited) {
+  const removed = [], result = []
+  for (let i = 0; i < original.length; ++i) {
+    const before = original[i],
       after = edited[i]
+    if (before === after) continue
     const old = new Map(before.notes.map((n) => [n.id, n]))
     for (const n of after.notes) {
       const prev = old.get(n.id)
@@ -21,14 +21,15 @@ function editList(source, edited) {
       } else
         result.push({
           kind: 'insert',
+          id: n.id,
           track: before.index,
           channel: n.channel ?? before.channel,
           ...noteValues(n),
         })
     }
-    for (const id of old.keys()) result.push({ kind: 'remove', id })
+    for (const id of old.keys()) removed.push({ kind: 'remove', id })
   }
-  return result
+  return removed.concat(result)
 }
 function download(file, type) {
   const url = URL.createObjectURL(new Blob([decode(file.data)], { type }))
@@ -49,9 +50,10 @@ function meterAt(song, tick) {
   let start = 0,
     bar = 1,
     n = 4,
-    d = 4
+    d = 4,
+    nextMeter = Infinity
   for (const meter of song.meters) {
-    if (meter.tick > tick) break
+    if (meter.tick > tick) { nextMeter = meter.tick; break }
     bar += Math.ceil((meter.tick - start) / ((song.ppq * 4 * n) / d))
     start = meter.tick
     n = meter.numerator
@@ -66,6 +68,7 @@ function meterAt(song, tick) {
     beat,
     barTicks,
     barStart: start + Math.floor((tick - start) / barTicks) * barTicks,
+    beatTicks: song.ppq * 4 / d, meterStart: start, nextMeter,
     label: bar + '.' + beat,
   }
 }
@@ -128,7 +131,8 @@ export function mountStudio(host, bridge) {
           <h3 data-el="trackName"></h3>
           <div class="ms-view-tabs"><button data-el="rollView" title="MIDI 피아노롤">Key Editor</button><button data-el="scoreView">악보 · TAB</button></div>
           <select data-el="profile" aria-label="악보 형식"><option value="score-tab">악보 + TAB</option><option value="tab">TAB</option><option value="score">오선보</option></select>
-          <div data-el="rollTools" class="ms-tools"><label>Snap <select data-el="snap"><option value="1">1/4</option><option value="2">1/8</option><option value="4" selected>1/16</option></select></label>
+          <div data-el="rollTools" class="ms-tools"><label>음가·Snap <select data-el="snap"><option value="1">1/1</option><option value="2">1/2</option><option value="4">1/4</option><option value="8">1/8</option><option value="16" selected>1/16</option><option value="32">1/32</option><option value="64">1/64</option></select></label>
+            <label>리듬 <select data-el="feel"><option value="straight">기본</option><option value="dotted">점음표</option><option value="double-dotted">겹점음표</option><option value="triplet">셋잇단음표</option></select></label>
             <div class="ms-group"><button data-el="prev" aria-label="이전 구간" title="이전 구간">‹</button><select data-el="zoom" aria-label="피아노롤 표시 범위"><option value="4">4박</option><option value="8">8박</option><option value="16" selected>16박</option><option value="32">32박</option><option value="64">64박</option></select><button data-el="next" aria-label="다음 구간" title="다음 구간">›</button></div>
             <div class="ms-group"><button data-el="down" aria-label="낮은 옥타브" title="낮은 옥타브">−8va</button><button data-el="up" aria-label="높은 옥타브" title="높은 옥타브">+8va</button></div>
             <div class="ms-group"><button data-el="undo" aria-label="실행 취소" title="실행 취소">↶</button><button data-el="redo" aria-label="다시 실행" title="다시 실행">↷</button></div>
@@ -142,7 +146,11 @@ export function mountStudio(host, bridge) {
             <label>시작 박 <input data-el="tick" type="number" min="0" step="any"></label>
             <label>길이(박) <input data-el="duration" type="number" min="0" step="any"></label>
             <label>세기 <input data-el="velocity" type="number" min="1" max="127"></label>
-            <button data-el="insert">음표 입력</button><button data-el="apply">적용</button><button data-el="delete">삭제</button>
+            <button data-el="insert" title="입력 후 다음 위치로 진행 (피아노롤에서 Enter)">음표 입력 ↵</button>
+            <button data-el="rest" title="선택한 음표를 쉼표로 바꾸거나 커서를 한 음가만큼 진행 (피아노롤에서 R)">쉼표 R</button>
+            <button data-el="tie" title="같은 높이의 바로 다음 음표와 연결 (피아노롤에서 T)">붙임줄 T</button>
+            <button data-el="setLength" title="선택한 음표에 현재 음가와 리듬 적용">음가 적용</button>
+            <button data-el="apply">적용</button><button data-el="delete">삭제</button>
           </div>
         </div>
       </section>
@@ -154,6 +162,7 @@ export function mountStudio(host, bridge) {
     baseline,
     selectedTrack,
     selected = -1,
+    entry = null,
     past = [],
     future = [],
     score,
@@ -191,7 +200,22 @@ export function mountStudio(host, bridge) {
   const track = () => all().find((t) => t.id === selectedTrack)
   const writable = () => draft.parts.includes(track()) || ['midi', 'dawproject'].includes(song.kind)
   const dirty = () => draft !== baseline
-  const step = () => Math.max(1, Math.round(song.ppq / Number(ui.snap.value)))
+  const step = () => rhythmTicks(song.ppq, Number(ui.snap.value), ui.feel.value)
+  function configureRhythm() {
+    if (!step()) {
+      ui.feel.value = 'straight'
+      if (!step()) ui.snap.value = '4'
+    }
+    const unavailable = '이 파일의 MIDI 해상도에서 정확히 표현할 수 없는 음가입니다.'
+    for (const option of ui.snap.options) {
+      option.disabled = !rhythmTicks(song.ppq, Number(option.value), ui.feel.value)
+      option.title = option.disabled ? unavailable : ''
+    }
+    for (const option of ui.feel.options) {
+      option.disabled = !rhythmTicks(song.ppq, Number(ui.snap.value), option.value)
+      option.title = option.disabled ? unavailable : ''
+    }
+  }
   const message = (text) => {
     if (active()) ui.message.textContent = text
   }
@@ -258,7 +282,8 @@ export function mountStudio(host, bridge) {
     endPreview()
     if (!n || mute.has(selectedTrack) || (solo.size && !solo.has(selectedTrack))) return
     const token = previewOwner,
-      t = track()
+      t = track(),
+      timing = { ppq: song.ppq, tempos: song.tempos, tick: n.tick ?? insertionPoint().tick, duration: n.duration ?? step() }
     try {
       const synth = bridge.createSynth()
       preview = synth
@@ -268,7 +293,7 @@ export function mountStudio(host, bridge) {
         if (token === previewOwner) endPreview()
       })
       synth.loadSoundFont(font, false)
-      synth.loadMidiFile(bridge.previewMidi(n.channel ?? t.channel, t.program ?? 0, n.pitch, n.velocity))
+      synth.loadMidiFile(bridge.previewMidi(n.channel ?? t.channel, t.program ?? 0, n.pitch, n.velocity, timing))
       if (!synth.play()) throw new Error('음표를 미리 들을 수 없습니다.')
     } catch (e) {
       if (token === previewOwner) {
@@ -278,8 +303,10 @@ export function mountStudio(host, bridge) {
     }
   }
   function seek(value) {
+    entry = null
     if (transport) transport.tickPosition = value
     updateTime(value, true)
+    if (selected < 0) drawRoll()
   }
   function stop(reset = true) {
     ++audioOwner
@@ -316,9 +343,17 @@ export function mountStudio(host, bridge) {
     updateArrangement()
     if (!loop && pendingMidi) usePendingMidi()
   }
+  function sourceEdits() {
+    if (!['midi', 'dawproject'].includes(song.kind)) return []
+    // Coalesce nudges and inspector edits between ties. A tie must observe its two
+    // attacks as they stood at that edit, including notes inserted in this draft.
+    const checkpoint = draft.sourceTie
+    const changes = editList(checkpoint?.tracks ?? song.tracks, draft.tracks)
+    return checkpoint ? checkpoint.edits.concat(changes) : changes
+  }
   function body() {
     if (song.kind === 'audio') return { id: song.id, revision: song.revision, audioEdit: draft.audioEdit }
-    return { id: song.id, revision: song.revision, parts: draft.parts, edits: editList(song, draft.tracks) }
+    return { id: song.id, revision: song.revision, parts: draft.parts, edits: sourceEdits() }
   }
   async function play() {
     if (!song || busy) return
@@ -442,23 +477,29 @@ export function mountStudio(host, bridge) {
     select: (i, audition = true) => {
       if (busy) return
       selected = i
+      entry = null
       drawRoll()
       if (audition) void previewNote(track()?.notes[i])
     },
-    seek,
+    seek: value => { selected = -1; seek(value) },
     move: (dt, dp) => {
-      const n = track()?.notes[selected]
-      if (n && writable())
-        editNote({ ...n, tick: Math.max(0, n.tick + dt), pitch: clamp(n.pitch + dp, 0, 127) })
+      if (busy || !track() || !writable()) return
+      const n = track().notes[selected]
+      if (n) editNote({ ...n, tick: Math.max(0, n.tick + dt), pitch: clamp(n.pitch + dp, 0, 127) })
+      else {
+        const at = insertionPoint()
+        placeEntry(Math.max(0, at.tick + dt), clamp(at.pitch + dp, 0, 127), at.velocity)
+      }
     },
+    enter: () => ui.insert.click(),
+    rest: enterRest,
+    tie: tieNotes,
     remove: removeNote,
     key: (pitch) => {
       if (busy || !track()) return
-      selected = -1
-      drawRoll()
-      ui.pitch.value = pitch
-      ui.noteName.textContent = pitchName(pitch)
-      void previewNote({ pitch, velocity: Number(ui.velocity.value) })
+      const at = insertionPoint()
+      placeEntry(at.tick, pitch, at.velocity)
+      void previewNote({ pitch, velocity: at.velocity })
     },
     velocity: (value) => {
       const n = track()?.notes[selected]
@@ -478,7 +519,7 @@ export function mountStudio(host, bridge) {
     render()
     if (song.kind !== 'audio') refreshSound()
   }
-  function modifyNotes(fn) {
+  function modifyNotes(fn, sourceTie) {
     if (!writable()) {
       message('원본 악보 트랙입니다. 파트를 추가해 MIDI를 입력하세요.')
       return
@@ -489,22 +530,102 @@ export function mountStudio(host, bridge) {
       const notes = [...t.notes]
       fn(notes)
       items[items.indexOf(t)] = { ...t, notes }
+      if (sourceTie && items === next.tracks)
+        next.sourceTie = { tracks: next.tracks, edits: sourceEdits().concat(sourceTie) }
     })
   }
-  function addNote(n) {
+  function insertionPoint() {
+    return entry ?? { tick, pitch: Math.min(high, 60), velocity: 96 }
+  }
+  function placeEntry(at, pitch, velocity) {
+    selected = -1
+    entry = { tick: at, pitch, velocity }
+    const page = song.ppq * span()
+    if (at < first || at >= first + page) first = Math.floor(at / page) * page
+    if (pitch > high || pitch <= high - 25) high = clamp(pitch + 12, 24, 127)
+    drawRoll()
+  }
+  function enterRest() {
+    if (busy || !track() || !writable()) return
+    const n = track().notes[selected]
+    const at = n ?? insertionPoint()
+    if (n) removeNote()
+    placeEntry(at.tick + (n?.duration ?? step()), at.pitch, at.velocity)
+  }
+  function tieNotes() {
+    if (busy || !track() || !writable()) return
+    const t = track(), n = t.notes[selected]
+    const next = n && tieTarget(t.notes, n, t.channel, all())
+    if (!next) {
+      if (n) message('같은 높이의 다음 음이 바로 이어지고 다른 음과 겹치지 않아야 붙임줄을 쓸 수 있습니다.')
+      return
+    }
+    message('')
+    const joined = { ...n, duration: n.duration + next.duration }
+    modifyNotes(notes => {
+      notes[selected] = joined
+      notes.splice(notes.indexOf(next), 1)
+      selected = notes.indexOf(joined)
+    }, { kind: 'tie', id: n.id, nextId: next.id })
+    void previewNote(joined)
+  }
+  function addNote(n, advance = false) {
     if (busy) return
     if (!writable()) {
       message('파트를 추가해 새 음표를 입력하세요.')
       return
     }
+    const t = track()
+    const port = t.ports?.findLast(p => p.tick <= n.tick)?.port ?? 0
+    const selectedNote = t.notes[selected]
+    // A source note can start just before a same-tick MIDI Port change. Step
+    // past the selected note itself when the inspector still addresses it.
+    const routePort = advance && selectedNote?.tick === n.tick && selectedNote.pitch === n.pitch
+      ? selectedNote.port ?? 0 : port
+    const space = stepOccupancy(all(), n, t.channel, routePort)
+    if (space.kind === 'occupied') {
+      if (advance) {
+        placeEntry(space.end, n.pitch, n.velocity)
+        message('')
+      } else message('이 위치에서 같은 음이 이미 재생됩니다.')
+      return
+    }
+    if (space.kind === 'overlap') {
+      message('다음 음표와 겹칩니다. 음가를 줄이거나 시작 박을 옮기세요.')
+      return
+    }
+    if (!Number.isSafeInteger(n.tick + n.duration)) {
+      message('음표 끝이 MIDI 틱 범위를 벗어납니다.')
+      return
+    }
+    message('')
     modifyNotes((notes) => {
       selected = notes.length
-      notes.push(draft.parts.includes(track()) ? { ...n, id: crypto.randomUUID() } : n)
+      notes.push(draft.parts.includes(t)
+        ? { ...n, id: crypto.randomUUID() }
+        : { ...n, id: 'new:' + crypto.randomUUID(), port })
     })
+    if (advance) placeEntry(n.tick + n.duration, n.pitch, n.velocity)
+    else entry = null
     void previewNote(n)
   }
   function editNote(n) {
     if (!busy && selected >= 0 && writable()) {
+      const t = track(), old = t.notes[selected]
+      if (n.tick !== old.tick && draft.tracks.includes(t)) {
+        const savedTracks = draft.sourceTie?.tracks ?? song.tracks
+        if (!savedTracks[draft.tracks.indexOf(t)].notes.some(note => note.id === n.id))
+          n = { ...n, port: t.ports?.findLast(p => p.tick <= n.tick)?.port ?? 0 }
+      }
+      if (!Number.isSafeInteger(n.tick + n.duration)) {
+        message('음표 끝이 MIDI 틱 범위를 벗어납니다.')
+        return
+      }
+      if (editOverlaps(all(), old, n, t.channel)) {
+        message('같은 음과 겹칩니다. 음가를 줄이거나 시작 박을 옮기세요.')
+        return
+      }
+      message('')
       modifyNotes((notes) => {
         notes[selected] = n
       })
@@ -551,16 +672,20 @@ export function mountStudio(host, bridge) {
       notes: t.notes,
       drum: t.channel === 9,
       selected,
+      entry: selected < 0 ? entry : null,
       step: step(),
       meter: (v) => meterAt(song, v),
     })
-    ui.noteName.textContent = n ? pitchName(n.pitch) : 'Note'
-    ui.pitch.value = n?.pitch ?? Math.min(high, 60)
-    ui.tick.value = (n?.tick ?? tick) / song.ppq
-    ui.velocity.value = n?.velocity ?? 96
+    const at = n ?? insertionPoint()
+    ui.noteName.textContent = n || entry ? pitchName(at.pitch) : 'Note'
+    ui.pitch.value = at.pitch
+    ui.tick.value = at.tick / song.ppq
+    ui.velocity.value = at.velocity
     ui.duration.value = (n?.duration ?? step()) / song.ppq
     ui.apply.disabled = ui.delete.disabled = busy || !n || !writable()
-    ui.insert.disabled = busy || !writable()
+    ui.setLength.disabled = ui.apply.disabled || n.duration === step()
+    ui.tie.disabled = ui.apply.disabled || !tieTarget(t.notes, n, t.channel, all())
+    ui.insert.disabled = ui.rest.disabled = busy || !writable()
   }
   function drawScore() {
     if (inspecting || view !== 'score' || !score || !song) return
@@ -578,6 +703,7 @@ export function mountStudio(host, bridge) {
   function chooseTrack(id) {
     selectedTrack = id
     selected = -1
+    entry = null
     if (draft.parts.includes(track()) || song.kind !== 'gp') view = 'roll'
     const n = track()?.notes[0]
     if (track()?.channel === 9) high = 55
@@ -692,6 +818,7 @@ export function mountStudio(host, bridge) {
       render()
       return
     }
+    configureRhythm()
     mute = new Set(
       all()
         .filter((t) => t.muted)
@@ -732,6 +859,7 @@ export function mountStudio(host, bridge) {
       selected,
       noteId: track()?.notes[selected]?.id,
       zoom: ui.zoom.value,
+      snap: ui.snap.value, feel: ui.feel.value, entry,
       first,
       high,
       view,
@@ -756,6 +884,10 @@ export function mountStudio(host, bridge) {
         ? -1
         : (track()?.notes.findIndex((note) => note.id === state.noteId) ?? -1)
     ui.zoom.value = state.zoom ?? '16'
+    if (state.snap) ui.snap.value = state.snap
+    if (state.feel) ui.feel.value = state.feel
+    configureRhythm()
+    entry = state.entry ?? null
     first = state.first
     high = state.high
     view = score && song.tracks.some((t) => t.id === selectedTrack) ? state.view : 'roll'
@@ -888,10 +1020,19 @@ export function mountStudio(host, bridge) {
     remember()
     install(result)
     if (prior?.draft) {
+      // Older Dashboard drafts stored inserted source notes without IDs. An
+      // unsaved note also needs an ID when it participates in a later source tie.
+      const recover = snapshot => {
+        if (!snapshot.tracks?.some(t => t.notes.some(n => n.id == null))) return snapshot
+        return { ...snapshot, tracks: snapshot.tracks.map(t => ({
+          ...t, notes: t.notes.map(n => n.id != null ? n : { ...n, id: 'new:' + crypto.randomUUID(),
+            port: t.ports?.findLast(p => p.tick <= n.tick)?.port ?? 0 }),
+        })) }
+      }
       baseline = prior.baseline
-      draft = prior.draft
-      past = prior.past
-      future = prior.future
+      draft = recover(prior.draft)
+      past = prior.past.map(recover)
+      future = prior.future.map(recover)
     }
     if (prior) restoreView(prior.viewport, !!prior.draft)
     remember()
@@ -1096,12 +1237,18 @@ export function mountStudio(host, bridge) {
     high = Math.max(24, high - 12)
     drawRoll()
   })
-  ui.snap.onchange = drawRoll
+  ui.snap.onchange = ui.feel.onchange = () => {
+    configureRhythm()
+    drawRoll()
+  }
   ui.zoom.onchange = () => {
     first = Math.floor(tick / (song.ppq * span())) * song.ppq * span()
     drawRoll()
   }
-  listen(ui.insert, () => addNote(values()))
+  listen(ui.insert, () => addNote(values(), true))
+  listen(ui.rest, enterRest)
+  listen(ui.tie, tieNotes)
+  listen(ui.setLength, () => editNote({ ...track().notes[selected], duration: step() }))
   listen(ui.apply, () => editNote({ ...track().notes[selected], ...values() }))
   listen(ui.delete, removeNote)
   function undo(from, to) {

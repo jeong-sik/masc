@@ -13,6 +13,8 @@
 MCP_LAST_TIME_TOTAL=""
 
 _HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=scripts/harness/lib/local_operator_transport.sh
+source "$_HARNESS_DIR/lib/local_operator_transport.sh"
 
 mcp_default_auth_token() {
   printf '%s' "${MCP_TOKEN:-}"
@@ -62,15 +64,11 @@ _mcp_auth_header_file() {
   printf '%s\n' "$f"
 }
 
-_mcp_operator_curl() {
-  curl --disable --noproxy '*' --max-redirs 0 "$@"
-}
-
 # Use the same token argument as _mcp_auth_header_file. Only an operator
 # session needs the direct transport to its admitted local origin.
 mcp_curl_command() {
   if [[ -z "${1:-${MCP_TOKEN:-}}" && -n "${MCP_SESSION_HEADER_FILE:-}" ]]; then
-    printf '%s\n' _mcp_operator_curl
+    printf '%s\n' harness_operator_curl
   else
     printf '%s\n' curl
   fi

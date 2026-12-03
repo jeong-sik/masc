@@ -249,6 +249,35 @@ initialize_mcp_session
                 for method in ("initialize", "notifications/initialized")
             ])
 
+    def test_local_contract_bootstrap_uses_direct_transport(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            result = self.driver(root, r'''
+export TMPDIR="$2"
+unset MCP_TOKEN
+MCP_URL=http://127.0.0.1:32100/mcp
+MCP_SESSION_HEADER_FILE="$2/session.headers"
+printf '%s\n' 'Origin: http://127.0.0.1:32100' > "$MCP_SESSION_HEADER_FILE"
+source <(sed -n '/^wait_for_mcp_initialize_ready() {$/,/^}$/p' \
+  "$ROOT_DIR/scripts/harness/contract/run_all.sh")
+curl() {
+  printf '%s\n' "$1" >> "$TMPDIR/transport.argv"
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -D) printf 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n' > "$2"; shift ;;
+      -o) printf '%s\n' '{"jsonrpc":"2.0","id":0,"result":{}}' > "$2"; shift ;;
+      -w) printf '%s' 200; shift ;;
+    esac
+    shift
+  done
+}
+harness_wait_for_health 32100 2
+wait_for_mcp_initialize_ready "$MCP_URL" 2
+''')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = (root / "transport.argv").read_text().splitlines()
+            self.assertEqual(calls, ["--disable", "--disable"])
+
     def test_on_demand_memory_is_visible_only_in_the_admitted_turn(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -712,6 +741,7 @@ run_fixture_episode ollama org-model "$2/case" 1
                 "scripts/harness/lib/coding_eval_evidence.sh", "scripts/harness/lib/coding_eval_inputs.py",
                 "scripts/harness/lib/coding_eval_sandbox.py", "scripts/harness/lib/coding_eval_memory.py",
                 "scripts/harness/lib/server_bootstrap.sh",
+                "scripts/harness/lib/local_operator_transport.sh",
                 "scripts/harness/lib/mcp_call.sh", "scripts/harness/lib/mcp_jsonrpc.sh",
                 "scripts/harness/lib/test_framework.sh", "scripts/lib/mcp_http_wire.py",
                 "scripts/harness/lib/coding_eval_worker_check.py",
@@ -731,7 +761,12 @@ run_fixture_episode ollama org-model "$2/case" 1
             inputs.capture(args)
             args.check = True
             inputs.capture(args)
-            for relative in ("cases/case/case.json", "config/runtime.toml", "runtime.toml", "masc", "scripts/harness/prompts/coding_keeper.txt", "scripts/harness/lib/coding_eval_memory.py"):
+            for relative in (
+                "cases/case/case.json", "config/runtime.toml", "runtime.toml", "masc",
+                "scripts/harness/prompts/coding_keeper.txt",
+                "scripts/harness/lib/coding_eval_memory.py",
+                "scripts/harness/lib/local_operator_transport.sh",
+            ):
                 with self.subTest(changed_input=relative):
                     path = root / relative
                     original = path.read_bytes()

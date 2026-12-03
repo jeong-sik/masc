@@ -15,6 +15,7 @@ interface KeeperComparisonProps {
   readonly participation: ReturnType<typeof indexWorldMemoryParticipation>
   readonly visibleClaimIds?: ReadonlySet<string>
   readonly directRequestAccess: DirectRequestAccess
+  readonly directRequestRefreshVersion: number
   readonly selectedClaimId: string | null
   readonly state: WorldMemoryKeeperComparisonState
   readonly onChange: (update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => void
@@ -160,7 +161,8 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
         <button type="button" class="mg-cat-chip" aria-pressed=${activeView === 'direct'} onClick=${() => chooseView('direct')}>직접 요청</button>
       </div>
       ${activeView === 'direct' ? html`
-        <${WorldMemoryDirectRequestComparison} pair=${directPair ?? pair} onChange=${setDirectPair} access=${props.directRequestAccess} />
+        <${WorldMemoryDirectRequestComparison} pair=${directPair ?? pair} onChange=${setDirectPair}
+          access=${props.directRequestAccess} refreshVersion=${props.directRequestRefreshVersion} />
       ` : !evidence ? html`
         <p class="wk-comparison-empty" role="status">${participation.keepers.length < 2
           ? '공개 기억을 비교할 Keeper가 두 명 이상 필요합니다.'

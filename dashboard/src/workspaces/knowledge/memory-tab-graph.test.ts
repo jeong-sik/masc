@@ -46,7 +46,12 @@ function stubWorldFlowCanvas() {
 const DIRECT_PEERS_PATH = '/api/v1/keeper-relationships/direct-request-peers'
 const PRIVATE_COMPARE = '두 Keeper의 비공개 직접 요청'
 
-function stubDirectPicker(publicKeepers: readonly string[], peers: () => readonly string[] | Promise<readonly string[]>) {
+function stubDirectPicker(
+  publicKeepers: readonly string[],
+  peers: () => readonly string[] | Promise<readonly string[]>,
+  readRequest: () => { state: 'Running' | 'Succeeded'; settled_at: number | null } =
+    () => ({ state: 'Running', settled_at: null }),
+) {
   const roster = vi.fn(peers)
   const requests = vi.fn()
   const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
@@ -65,7 +70,7 @@ function stubDirectPicker(publicKeepers: readonly string[], peers: () => readonl
       requests(receiver, peer)
       return jsonResponse({
         schema: 'masc.keeper_direct_requests.v1', receiver, peer, next_cursor: null,
-        requests: [{ operation_id: `from-${peer}-to-${receiver}`, state: 'Running', created_at: 1_796_200_000, settled_at: null }],
+        requests: [{ operation_id: `from-${peer}-to-${receiver}`, created_at: 1_796_200_000, ...readRequest() }],
       })
     }
     if (url.pathname === '/api/v1/memory/world') {
@@ -361,10 +366,12 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
   })
 
-  it('opens the private roster lazily on an empty World map and reads either direction for a selected pair', async () => {
+  it('opens the private roster lazily and refreshes the selected record before reading the reverse direction', async () => {
     stubWorldFlowCanvas()
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-member' })
-    const { roster, requests } = stubDirectPicker([], () => ['own-birch', 'own-cedar'])
+    let settled = false
+    const { roster, requests } = stubDirectPicker([], () => ['own-birch', 'own-cedar'], () =>
+      settled ? { state: 'Succeeded', settled_at: 1_796_200_020 } : { state: 'Running', settled_at: null })
 
     render(html`<${MemoryTab} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, container)
     const comparison = await openKeeperComparison(container)
@@ -380,12 +387,26 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     chooseComparisonKeeper(privateView, '두 번째 Keeper', 'own-cedar')
     const history = await privateView.findByRole('list', { name: '직접 요청 기록' })
     const record = history.querySelector('details')!
-    fireEvent.click(record.querySelector('summary')!)
+    const summary = record.querySelector('summary')!
+    summary.focus()
+    fireEvent.click(summary)
     expect(record.open).toBe(true)
     expect(record.querySelector('code')?.textContent).toBe('from-own-birch-to-own-cedar')
     expect(requests).toHaveBeenCalledExactlyOnceWith('own-cedar', 'own-birch')
+
+    settled = true
+    fireEvent.click(within(container).getByRole('button', { name: '새로고침' }))
+    await privateView.findByText('완료')
+    expect(roster).toHaveBeenCalledTimes(2)
+    expect(requests.mock.calls).toEqual([['own-cedar', 'own-birch'], ['own-cedar', 'own-birch']])
+    expect(record.isConnected && record.open).toBe(true)
+    expect(record.querySelectorAll('time')[2]?.dateTime).toBe(new Date(1_796_200_020_000).toISOString())
+    expect(document.activeElement).toBe(summary)
+
     fireEvent.click(privateView.getByRole('button', { name: 'own-cedar에서 own-birch(으)로 보낸 요청' }))
-    await vi.waitFor(() => expect(requests.mock.calls).toEqual([['own-cedar', 'own-birch'], ['own-birch', 'own-cedar']]))
+    await vi.waitFor(() => expect(requests.mock.calls).toEqual([
+      ['own-cedar', 'own-birch'], ['own-cedar', 'own-birch'], ['own-birch', 'own-cedar'],
+    ]))
   })
 
   it('seeds only authorized public choices and leaves public comparison independent of the private picker', async () => {

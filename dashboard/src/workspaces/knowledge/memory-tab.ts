@@ -196,6 +196,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
   const [graphScope, setGraphScope] = useState(emptyWorldMemoryScope)
   const [keeperComparison, setKeeperComparison] = useState<WorldMemoryKeeperComparisonState | null>(null)
+  const [directRequestRefreshVersion, setDirectRequestRefreshVersion] = useState(0)
   const [focusClaimReq, setFocusClaimReq] = useState<MemoryGraphFocusRequest | null>(null)
   const [chronologyView, setChronologyView] = useState<WorldMemoryChronologyView>('list')
   const [chronologyRequest, setChronologyRequest] = useState(0)
@@ -262,7 +263,10 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     if (!canAdminRecovery) setActKeeper(null)
   }, [canAdminRecovery])
 
-  const refresh = () => Promise.all([loadWorld('manual'), loadMemoryDiff(timeWindow.peek(), 'manual')])
+  const refresh = () => {
+    setDirectRequestRefreshVersion((version) => version + 1)
+    return Promise.all([loadWorld('manual'), loadMemoryDiff(timeWindow.peek(), 'manual')])
+  }
 
   const executeRecoveryAct = async (
     keeper: string,
@@ -763,6 +767,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
                     participation=${worldParticipation}
                     visibleClaimIds=${graphProjection?.visible}
                     directRequestAccess=${directRequestAccess}
+                    directRequestRefreshVersion=${directRequestRefreshVersion}
                     selectedClaimId=${selectedClaimId}
                     state=${keeperComparison}
                     onChange=${(update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => {

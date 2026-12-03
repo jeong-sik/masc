@@ -15,6 +15,7 @@ import { canFetchPortraitForSession, useAuthenticatedPortrait } from '../../lib/
 import { currentRoute } from '../../routes/router'
 import { KeeperGiftWindows } from './keeper-gift-windows'
 import { kSigil } from '../../components/keeper-badge'
+import { ShopkeeperPortrait } from './shopkeeper-receipts'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import {
@@ -329,6 +330,8 @@ function Wardrobe({ keeper, onOpenChatDraft }: Pick<KeeperPortraitCandleTabProps
           ${loadError && html`
             <div class="ap-error" role="alert">${loadError}</div>
           `}
+
+          <${ShopkeeperPortrait} keeper=${keeper} />
 
           <div class="kp-grid-2">
             <div class="kp-kv-box">

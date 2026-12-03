@@ -1,0 +1,45 @@
+import { apiGet } from '../../core/transport'
+import { isPortraitItem, PORTRAIT_SLOTS, type KeeperEquipment, type PortraitSlot } from '../../lib/keeper-portrait'
+import { Schema } from '../../lib/wire-schema'
+
+const Envelope = Schema.Struct({
+  keeper: Schema.String,
+  receipts: Schema.Array(Schema.Struct({
+    seq: Schema.NonNegativeInt,
+    at: Schema.String,
+    item: Schema.String,
+    amount_milli: Schema.String.pipe(Schema.pattern(/^(0|[1-9][0-9]*)$/)),
+  })),
+})
+
+const decode = Schema.decodeUnknownSync(Envelope, { onExcessProperty: 'error' })
+
+export interface ShopReceipt {
+  readonly seq: number
+  readonly at: string
+  readonly item: KeeperEquipment[PortraitSlot]
+  readonly slot: PortraitSlot
+  readonly amount_milli: string
+}
+
+export function readShopReceipts(keeper: string, signal: AbortSignal) {
+  return apiGet(`/api/v1/keepers/${encodeURIComponent(keeper)}/shop-receipts`, {
+    signal,
+    cache: 'no-store',
+    decode(raw): ShopReceipt[] {
+      const inventory = decode(raw)
+      if (inventory.keeper !== keeper) throw new Error('다른 Keeper의 구매 영수증입니다.')
+      let previous = Infinity
+      return inventory.receipts.map(row => {
+        const slot = PORTRAIT_SLOTS.find(candidate => isPortraitItem(candidate, row.item))
+        if (!slot || !isPortraitItem(slot, row.item)
+          || !Number.isSafeInteger(row.seq) || row.seq < 1 || row.seq >= previous
+          || !Number.isFinite(Date.parse(row.at))) {
+          throw new Error('구매 영수증을 확인할 수 없습니다.')
+        }
+        previous = row.seq
+        return { ...row, slot, item: row.item }
+      })
+    },
+  })
+}

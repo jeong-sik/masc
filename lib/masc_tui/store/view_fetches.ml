@@ -738,6 +738,16 @@ let keeper_tab_fetches ~force ~name ~tab (m : Model.t) =
       |> add_if
            (needs_fetch ~force m.work.schedules)
            (Cmd.Get_schedules { cursor = None })
+      |> (fun requests ->
+          match m.work.receipt_book with
+          | Some book when Model.wardrobe_target ~keeper:name m = Some book.buyer ->
+              let due = match book.receipts with
+                | Observed.Loading _ | Value { reading = Reading _; _ } -> false
+                | (Value _ | Absent | Failed _ | Unreported) as receipts -> needs_fetch ~force receipts
+              in
+              add_if due
+                (Cmd.Get_shop_receipts { target = book.buyer; generation = m.work.receipt_generation + 1 }) requests
+          | None | Some _ -> requests)
       |> (fun requests -> match Model.wardrobe_target ~keeper:name m with
           | None -> requests
           | Some target ->

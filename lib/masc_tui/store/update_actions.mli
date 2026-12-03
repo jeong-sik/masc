@@ -44,3 +44,5 @@ val active_wardrobe_target :
 (** The wardrobe the Keepers work tab shows, if any. *)
 
 val open_wardrobe_gift_windows : Model.t -> Model.t * Cmd.t list
+
+val toggle_shop_receipts : Model.t -> Model.t * Cmd.t list

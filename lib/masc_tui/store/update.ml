@@ -997,6 +997,12 @@ let reserve_work_reads ~now (m : Model.t) flat_cmds =
                  { work with
                    gate_pending = start work.gate_pending;
                    gate_snapshot = start work.gate_snapshot }
+             | Cmd.Get_shop_receipts { target; generation } ->
+                 (match Work_store.receipt_book_for target work with
+                  | None -> work
+                  | Some book ->
+                      { work with receipt_generation = generation; receipt_book =
+                          Some { book with receipts = start book.receipts } })
              | Cmd.Get_keeper_items { target; generation } ->
                  let slot = Work_store.wardrobe_for target work in
                  let work = match work.wardrobe with
@@ -1259,6 +1265,20 @@ let step_unguarded ~now (m : Model.t) msg =
       if Int.equal clamped next0.nav.pane_index then next0
       else { next0 with nav = { next0.nav with pane_index = clamped } }
     else next0
+  in
+  let next0 =
+    match next0.work.receipt_book with
+    | Some book when
+        not (Epoch.equal m.epoch next0.epoch)
+        || m.auth_session <> next0.auth_session
+        || m.server_identity.workspace <> next0.server_identity.workspace
+        || not (Rbac.is_allowed next0.auth_session Rbac.Workspace_read)
+        || not (Nav.equal_workspace next0.nav.workspace Nav.Keepers)
+        || not (Nav.equal_keeper_tab next0.fleet.keeper_dive_tab Nav.Keeper_work_sandbox)
+        || Model.selected_keeper_name next0 <> Some book.buyer.keeper
+        || Board_recovery.shown ~keeper:book.buyer.keeper next0.knowledge.board_recovery ->
+        { next0 with work = { next0.work with receipt_book = None } }
+    | None | Some _ -> next0
   in
   (* After the clamp: it can move the focus this reads. *)
   let next0 =

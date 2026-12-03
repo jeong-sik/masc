@@ -497,6 +497,8 @@ let apply_dataset_invalidation (m : Model.t) ds =
   | Wire_observer.Dataset_candle_ledger ->
       let work =
         { m.work with candle_ledger = Observed.invalidate m.work.candle_ledger;
+          receipt_book = Option.map (fun (book : Work_store.receipt_book) ->
+            { book with receipts = Observed.invalidate book.receipts }) m.work.receipt_book;
           wardrobe = Option.map (fun (target, obs) -> target, Observed.invalidate obs) m.work.wardrobe }
       in
       let cmds =

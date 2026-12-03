@@ -186,6 +186,7 @@ let has_get_health cmds =
               | Cmd.Get_asks _
               | Cmd.Get_tool_approvals
               | Cmd.Get_gate_pending
+              | Cmd.Get_shop_receipts _
               | Cmd.Get_keeper_items _
               | Cmd.Get_candle_ledger _
               | Cmd.Get_board_feed _
@@ -11301,7 +11302,7 @@ let test_context_display_keeps_estimates_and_reasons_apart () =
           { reason = Wire_fleet.Context_cumulative_usage; estimated_ratio = None })
     = Fleet_store.Context_unavailable Wire_fleet.Context_cumulative_usage)
 
-let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
+let keeper_wardrobe_fixture () =
   let keeper = "alpha" in
   let target : Wire_wardrobe.target = { keeper; workspace = "/ws" } in
   let ws : Wire_common.workspace_identity =
@@ -11319,6 +11320,67 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
     catalog = [{ item; price_milli = Some 100 }] } in
   let model = { model with work = { model.work with wardrobe_generation = 2;
     wardrobe = Some (target, Observed.known ~observed_at:t0 (Wire_wardrobe.Ready account)) }} in
+  keeper, target, model, item, account
+
+let test_shop_receipts_follow_the_buyer () =
+  let _, target, model, item, _ = keeper_wardrobe_fixture () in
+  let row seq id amount =
+    `Assoc [ "seq", `Int seq; "at", `String "2026-12-03T14:00:00Z";
+             "item", `String id; "amount_milli", `String amount ] in
+  let decode buyer rows =
+    Wire_wardrobe.decode_receipts target (`Assoc [ "keeper", `String buyer; "receipts", `List rows ]) in
+  let free = row 8 "crown" "0" and paid = row 3 "lantern" "125" in
+  let purchases = Result.get_ok (decode target.keeper [free; paid]) in
+  Alcotest.(check bool) "another buyer or repeated receipt is refused" true
+    (Result.is_error (decode "someone-else" [free]) && Result.is_error (decode target.keeper [paid; paid]));
+  let press m c = Update.step ~now:t1 m (Msg.Key_event (char_key c)) in
+  let model = { model with work = { model.work with preview_item = Some item }} in
+  let open_book model =
+    let opened, commands = press model "%" in
+    let gets = List.filter_map (function
+      | Cmd.Http_get { req = Cmd.Get_shop_receipts { target = asked; generation }; _ } when asked = target -> Some generation
+      | _ -> None) (Cmd.flatten commands) in
+    match gets with [generation] -> opened, generation | _ -> Alcotest.fail "open must request this buyer exactly once"
+  in
+  let opened, generation = open_book model in
+  let reply (m : Model.t) generation result = fst (Update.step ~now:t1 m
+    (Msg.Http_reply { epoch = m.epoch; reply = Msg.Reply_shop_receipts { target; generation; result }})) in
+  let selected (m : Model.t) = Option.bind (Work_store.receipt_book_for target m.work) Work_store.selected_receipt in
+  let loaded = reply opened generation (Ok purchases) in
+  Alcotest.(check bool) "original price, item and newest transaction" true
+    (match selected loaded with Some r -> r.item = item && r.amount_milli = 0 && r.seq = 8 | None -> false);
+  let browsed, cmds = press loaded "<" in
+  Alcotest.(check bool) "browse the older purchase without changing the try-on or sending a purchase" true
+    (match selected browsed with
+     | Some r -> r.seq = 3 && r.amount_milli = 125 && Keeper_portrait_item.id r.item = "lantern"
+                 && browsed.work.preview_item = Some item && Work_store.wardrobe_request target browsed.work = None
+                 && not (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten cmds))
+     | None -> false);
+  let refresh (m : Model.t) =
+    Update.step ~now:t1 m (Msg.Sse_event { epoch = m.epoch; event = Msg.Sse_observer_delivery
+      { cursor = None; decoded = Wire_observer.Event
+          (Wire_observer.Dataset_changed Wire_observer.Dataset_candle_ledger) } }) in
+  let refreshing, commands = refresh browsed in
+  let asking = List.filter_map (function
+    | Cmd.Http_get { req = Cmd.Get_shop_receipts { generation; _ }; _ } -> Some generation
+    | _ -> None) in
+  let refresh_generation = match asking (Cmd.flatten commands) with
+    | [generation] -> generation | _ -> Alcotest.fail "Candle change refreshes open receipt book once" in
+  let _, concurrent = refresh refreshing in
+  Alcotest.(check bool) "same-buyer refresh keeps the selected receipt visible without a second read" true
+    (selected refreshing = selected browsed && asking (Cmd.flatten concurrent) = []);
+  let denied = reply refreshing refresh_generation
+      (Error (Msg.Http_error { status = 403; body = ""; api_error = None })) in
+  Alcotest.(check bool) "private receipt revoked on denial" true (selected denied = None);
+  let closed, _ = press browsed "%" in
+  let reopened, next_generation = open_book closed in
+  Alcotest.(check bool) "reopen reads again, late reply cannot resurrect old purchases" true
+    (next_generation > generation && selected (reply reopened generation (Ok purchases)) = None);
+  let left, _ = press loaded "]" in
+  Alcotest.(check bool) "leaving the wardrobe clears private purchases" true (left.work.receipt_book = None)
+
+let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
+  let keeper, target, model, item, account = keeper_wardrobe_fixture () in
   let gift_commands m =
     let _, commands = Update.step ~now:t1 m (Msg.Key_event (char_key "*")) in
     Cmd.flatten commands |> List.filter_map (function
@@ -30091,6 +30153,7 @@ let () =
             `Quick test_keepers_view_reads_keeper_costs;
           Alcotest.test_case "Context display keeps estimates and reasons apart"
             `Quick test_context_display_keeps_estimates_and_reasons_apart;
+          Alcotest.test_case "Shop receipts follow the buyer and view" `Quick test_shop_receipts_follow_the_buyer;
           Alcotest.test_case "Keeper wardrobe previews are scoped and read-only"
             `Quick test_keeper_wardrobe_previews_are_scoped_and_read_only;
           Alcotest.test_case "Candle ledger failures preserve only observed data"

@@ -66,6 +66,12 @@ type inbox_subview =
   | Inbox_rules
   | Inbox_history
 
+type receipt_book = {
+  buyer : Wire_wardrobe.target;
+  receipts : Wire_wardrobe.receipt list Observed.t;
+  selected_receipt : int option;
+}
+
 type t = {
   active_tab : Nav.work_tab;
   inbox_subview : inbox_subview;
@@ -102,6 +108,8 @@ type t = {
   late_approval_auth_denied : bool;
   recent_decisions_24h : decision_audit_entry list;
   wardrobe : (Wire_wardrobe.target * Wire_wardrobe.t Observed.t) option;
+  receipt_book : receipt_book option;
+  receipt_generation : int;
   wardrobe_generation : int;
   preview_item : Keeper_portrait_item.t option;
   portrait_style : Keeper_portrait_style.t option;
@@ -177,6 +185,8 @@ val apply_asks :
   observed_at:Clock.Mono.t -> Wire_work.ask_row list -> t -> t
 val apply_tool_approvals :
   observed_at:Clock.Mono.t -> Wire_work.held_tool_approval list -> t -> t
+val receipt_book_for : Wire_wardrobe.target -> t -> receipt_book option
+val selected_receipt : receipt_book -> Wire_wardrobe.receipt option
 val wardrobe_for : Wire_wardrobe.target -> t -> Wire_wardrobe.t Observed.t
 val cycle_wardrobe_scene : Wire_wardrobe.target -> t -> t
 val wardrobe_request : Wire_wardrobe.target -> t -> Say.t option

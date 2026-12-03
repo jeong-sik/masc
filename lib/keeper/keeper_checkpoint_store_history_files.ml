@@ -215,7 +215,7 @@ type history_delete_result =
   | History_refused of string
   | History_removal_failed of string
 
-let delete_agent_core_history_files ~(session_dir : string) ~(snapshot_ids : string list)
+let delete_history_files ~remove ~(session_dir : string) ~(snapshot_ids : string list)
     : history_delete_result list =
   List.map
     (fun snapshot_id ->
@@ -230,11 +230,11 @@ let delete_agent_core_history_files ~(session_dir : string) ~(snapshot_ids : str
       let path = agent_core_history_path ~session_dir ~snapshot_id in
       if Fs_compat.file_exists path then (
         try
-          Sys.remove path;
+          remove path;
           History_deleted snapshot_id
         with
-        | Eio.Cancel.Cancelled _ as e -> raise e
         | exn ->
+            Llm_provider.Reserved_exn.reraise_if_reserved exn;
             Log.Keeper.warn "AGENT_CORE snapshot delete failed for %s: %s"
               path (Printexc.to_string exn);
             Otel_metric_store.inc_counter
@@ -246,6 +246,8 @@ let delete_agent_core_history_files ~(session_dir : string) ~(snapshot_ids : str
         History_missing snapshot_id)
     snapshot_ids
 ;;
+
+let delete_agent_core_history_files = delete_history_files ~remove:Sys.remove
 
 type history_cleared =
   { removed : int
@@ -269,3 +271,7 @@ let delete_all_agent_core_history_files ~session_dir =
          (delete_agent_core_history_files ~session_dir ~snapshot_ids)
        |> fun cleared -> { cleared with left = List.rev cleared.left })
 ;;
+
+module For_testing = struct
+  let delete_history_files = delete_history_files
+end

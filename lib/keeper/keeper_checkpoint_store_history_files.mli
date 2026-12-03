@@ -65,3 +65,9 @@ type history_cleared =
 
 val delete_all_agent_core_history_files :
   session_dir:string -> (history_cleared, string) result
+
+module For_testing : sig
+  val delete_history_files :
+    remove:(string -> unit) -> session_dir:string ->
+    snapshot_ids:string list -> history_delete_result list
+end

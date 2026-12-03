@@ -873,6 +873,17 @@ let test_history_delete_preserves_session_files () =
   let failed_id = Store.agent_core_history_snapshot_id_of_checkpoint (checkpoint 4) in
   let path id = Filename.concat session_dir id in
   let canonical = Store.agent_core_checkpoint_path ~session_dir ~session_id:trace_id in
+  let interruption = Fun.Finally_raised Sys.Break in
+  let remove file =
+    if String.equal file (path previous_id) then raise interruption;
+    Sys.remove file
+  in
+  (match Keeper_checkpoint_store_history_files.For_testing.delete_history_files
+           ~remove ~session_dir ~snapshot_ids:[ previous_id; selected_id ] with
+   | exception exn when exn == interruption -> ()
+   | _ -> fail "history deletion returned after an interruption");
+  check bool "the next archive survives the interruption" true
+    (Sys.file_exists (path selected_id));
   check int "selected archive is a hardlink of current canonical"
     (Unix.stat canonical).Unix.st_ino (Unix.stat (path selected_id)).Unix.st_ino;
   let other_files = [ "history.jsonl"; "history.internal.jsonl"; "notes.json"
@@ -891,7 +902,7 @@ let test_history_delete_preserves_session_files () =
       [ failed_id; previous_id ]
       (Store.list_agent_core_history_files ~session_dir) in
   let status, json = post_checkpoint_history state ~keeper_name
-      (selected_id :: rejected @ [ absent_id; failed_id ]) in
+      (failed_id :: rejected @ [ absent_id; selected_id ]) in
   let open Yojson.Safe.Util in
   let ids field json = json |> member field |> to_list |> List.map to_string in
   check int "mixed deletion HTTP status" 200 status;

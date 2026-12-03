@@ -32,7 +32,8 @@ type history_delete_result =
 
 (** Delete AGENT_CORE history archive entries by [snapshot_ids]. The result
     keeps an absent file, a filename outside the exact producer contract, and
-    a failed removal distinct. *)
+    a failed removal distinct. An interruption stops the batch. Files already
+    removed stay removed. *)
 val delete_agent_core_history_files :
   session_dir:string ->
   snapshot_ids:string list ->
@@ -49,7 +50,8 @@ type history_cleared =
     calls it once the purged checkpoint is installed: the entries are heads
     of the checkpoint before it, so while one is there the object sweep keeps
     the content the purge removed. The next save archives
-    again. [Error] when [session_dir] cannot be listed. *)
+    again. [Error] when [session_dir] cannot be listed. An interruption
+    propagates as in {!delete_agent_core_history_files}. *)
 val delete_all_agent_core_history_files :
   session_dir:string -> (history_cleared, string) result
 

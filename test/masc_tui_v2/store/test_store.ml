@@ -187,6 +187,7 @@ let has_get_health cmds =
               | Cmd.Get_tool_approvals
               | Cmd.Get_gate_pending
               | Cmd.Get_shop_receipts _
+              | Cmd.Get_memory_scene _ | Cmd.Get_memory_scene_image _
               | Cmd.Get_keeper_items _
               | Cmd.Get_candle_ledger _
               | Cmd.Get_board_feed _
@@ -2419,6 +2420,7 @@ let test_verifier_regressions () =
         | Cmd.Post_goal_confirmation _
         | Cmd.Post_verification_verdict _
         | Cmd.Post_memory_act _
+        | Cmd.Post_memory_scene _
         | Cmd.Post_keeper_personal_memory_retraction _
         | Cmd.Post_fusion_launch _
         | Cmd.Post_runtime_assignment _
@@ -11551,9 +11553,44 @@ let test_keeper_wardrobe_previews_are_scoped_and_read_only () =
      && eclipse.work.wardrobe = gothic.work.wardrobe);
   Alcotest.(check bool) "changing scene sends no transaction" false
     (List.exists (function Cmd.Http_post _ -> true | _ -> false) (Cmd.flatten commands));
-  Alcotest.(check bool) "changing the style and try-on preserves the scene" true
-    ((style chapel).work.wardrobe_scene = Some Keeper_portrait_scene.Chapel
-     && (fst (step chapel)).work.wardrobe_scene = Some Keeper_portrait_scene.Chapel);
+  Alcotest.(check bool) "styling or trying an item returns to its native portrait" true
+    ((style chapel).work.wardrobe_scene = None && (fst (step chapel)).work.wardrobe_scene = None);
+  let manifest = Cmd.flatten commands |> List.find_map (function
+    | Cmd.Http_get {req = Cmd.Get_memory_scene request; _} -> Some request
+    | _ -> None) |> Option.get in
+  let revision = String.make 64 'a' in
+  let reply current r = Update.step ~now:t1 current (Msg.Http_reply { epoch = current.epoch; reply = r }) in
+  let painting, writes = reply chapel (Msg.Reply_memory_scene (manifest, Ok (Wire_wardrobe.Scene_missing revision))) in
+  Alcotest.(check bool) "a missing revision requests generation with its own workspace" true
+    (List.exists (function Cmd.Http_post { req = Cmd.Post_memory_scene (held, rev); _ } ->
+       held = manifest && rev = revision && held.target = target | _ -> false) (Cmd.flatten writes));
+  let pixels = Masc_tui_term.Png_decode.{width = 1; height = 1; rgba = Bytes.of_string "\050\051\052\255"} in
+  let fetching, pending = reply painting (Msg.Reply_memory_scene (manifest, Ok (Wire_wardrobe.Scene_ready revision))) in
+  Alcotest.(check bool) "the current image alone is fetched" true
+    (List.exists (function Cmd.Http_get {req = Cmd.Get_memory_scene_image (held, rev); _} ->
+       held = manifest && rev = revision | _ -> false) (Cmd.flatten pending));
+  let visible, _ = reply fetching (Msg.Reply_memory_scene_image (manifest, revision, Ok pixels)) in
+  Alcotest.(check bool) "decoded server pixels reach the selected wardrobe" true
+    (visible.work.memory_scene = Some (manifest, Work_store.Painted_scene (revision, pixels)));
+  let refreshed, reads = Update.step ~now:t1 visible (Msg.Sse_event {epoch = visible.epoch;
+    event = Sse_observer_delivery {cursor = None; decoded = Event (Dataset_changed (Dataset_memory_health (Some keeper)))}}) in
+  Alcotest.(check bool) "memory commit revalidates the private image" true
+    (match refreshed.work.memory_scene with
+     | Some (next, Revalidating_scene (r, _)) -> r = revision && next.generation > manifest.generation
+       && List.exists (function Cmd.Http_get {req = Get_memory_scene r; _} -> r = next | _ -> false) (Cmd.flatten reads)
+     | _ -> false);
+  let second_request = Option.get (Option.map fst refreshed.work.memory_scene) in
+  let again, same_reads = reply refreshed (Msg.Reply_memory_scene (second_request, Ok (Wire_wardrobe.Scene_ready revision))) in
+  Alcotest.(check bool) "unchanged revision reuses authorized decoded pixels" true
+    (again.work.memory_scene = Some (second_request, Work_store.Painted_scene (revision, pixels)) &&
+     not (List.exists (function Cmd.Http_get {req = Cmd.Get_memory_scene_image _; _} -> true | _ -> false) (Cmd.flatten same_reads)));
+  let changed, _ = reply refreshed (Msg.Reply_memory_scene (second_request, Ok (Wire_wardrobe.Scene_missing (String.make 64 'b')))) in
+  Alcotest.(check bool) "a different revision discards the previous pixels" true
+    (match changed.work.memory_scene with Some (_, Loading_scene (Drawing _)) -> true | _ -> false);
+  let delayed, _ = reply refreshed (Msg.Reply_memory_scene_image (manifest, revision, Ok pixels)) in
+  Alcotest.(check bool) "late artwork cannot replace a new revision or another Keeper" true
+    (delayed.work.memory_scene = refreshed.work.memory_scene &&
+     (fst (reply eclipse (Msg.Reply_memory_scene_image (manifest, revision, Ok pixels)))).work.memory_scene = eclipse.work.memory_scene);
   Alcotest.(check bool) "another workspace cannot change the current scene" true
     ((Work_store.cycle_wardrobe_scene { target with workspace = "/other" } chapel.work).wardrobe_scene
      = chapel.work.wardrobe_scene);

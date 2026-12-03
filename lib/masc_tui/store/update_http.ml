@@ -2408,6 +2408,8 @@ let apply_http_reply ~now (m : Model.t) reply =
            in
            next, follow_up
        | Some _ | None -> m, [])
+  | Msg.Reply_memory_scene (request, result) -> Memory_scene_view.metadata ~now m request result
+  | Msg.Reply_memory_scene_image (request, revision, result) -> Memory_scene_view.image m request revision result
   | Msg.Reply_keeper_items { target; generation; result } ->
       (match m.work.wardrobe with
        | Some (held, obs) when target = held && generation = m.work.wardrobe_generation

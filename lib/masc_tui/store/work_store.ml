@@ -66,6 +66,16 @@ type receipt_book = {
   next_before_seq : int option;
 }
 
+type scene_loading = Checking | Rechecking of string | Drawing of string | Fetching_image of string
+type scene_result =
+  | Loading_scene of scene_loading
+  | Empty_scene
+  | Other_painter of string * Clock.Mono.t
+  | Uncertain_scene
+  | Scene_error of Say.t
+  | Revalidating_scene of string * Masc_tui_term.Png_decode.rgba_image
+  | Painted_scene of string * Masc_tui_term.Png_decode.rgba_image
+
 type t = {
   active_tab : Nav.work_tab;
   inbox_subview : inbox_subview;
@@ -107,6 +117,8 @@ type t = {
   wardrobe_generation : int;
   preview_item : Keeper_portrait_item.t option;
   portrait_style : Keeper_portrait_style.t option;
+  scene_generation : int;
+  memory_scene : (Wire_wardrobe.scene_request * scene_result) option;
   wardrobe_scene : Keeper_portrait_scene.t option;
   candle_ledger : Wire_work.candle_ledger Observed.t;
   selected_index : int;
@@ -179,6 +191,7 @@ let empty =
     wardrobe_generation = 0;
     preview_item = None;
     portrait_style = None;
+    scene_generation = 0; memory_scene = None;
     wardrobe_scene = None;
     candle_ledger = Observed.unreported;
     selected_index = 0;
@@ -450,7 +463,7 @@ let cycle_wardrobe_style target t =
       | Some Gothic -> Some Gore
       | Some Gore -> None
     in
-    { t with portrait_style }
+    { t with portrait_style; wardrobe_scene = None }
 
 let cycle_wardrobe_scene target t =
   if not (wardrobe_portrait_available target t) then t
@@ -472,7 +485,7 @@ let step_wardrobe_preview target direction t =
       let length = List.length choices in
       let index = List.find_index ((=) t.preview_item) choices |> Option.value ~default:0 in
       let delta = match direction with Keymap.Prev -> -1 | Keymap.Next -> 1 in
-      { t with preview_item = List.nth choices ((index + delta + length) mod length) }
+      { t with preview_item = List.nth choices ((index + delta + length) mod length); wardrobe_scene = None }
   | Observed.Value { data = (Wire_wardrobe.Off _ | Wire_wardrobe.Disabled _); _ }
   | Observed.Value { data = Wire_wardrobe.Ready _; freshness = Observed.Stale; _ }
   | Observed.Failed _ | Observed.Loading _
@@ -1787,6 +1800,7 @@ let mark_stale_all t =
     wardrobe = None;
     preview_item = None;
     portrait_style = None;
+    memory_scene = None;
     wardrobe_scene = None;
     receipt_book = None;
     candle_ledger = Observed.invalidate t.candle_ledger;

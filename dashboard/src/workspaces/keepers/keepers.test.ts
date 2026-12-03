@@ -490,6 +490,101 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     vi.restoreAllMocks()
   })
 
+  it('paints only an opened private memory scene and replaces it after a committed memory change', async () => {
+    const keeper = makeRosterKeeper()
+    const path = `/api/v1/keepers/${keeper.name}/memory-scenes/chapel`
+    const first = 'a'.repeat(64)
+    const next = 'b'.repeat(64)
+    let revision = first
+    const ready = new Set<string>()
+    const writes: string[] = []
+    const reads: string[] = []
+    let observer!: ReadableStreamDefaultController<Uint8Array>
+    let finish!: () => void
+    const waiting = new Promise<void>(resolve => { finish = resolve })
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/auth/events') {
+        return new Response(new ReadableStream({ start: ctrl => { observer = ctrl } }), { headers: observerHeaders })
+      }
+      if (url !== path) return Response.json({})
+      if (init?.method === 'POST') {
+        const submitted = JSON.parse(String(init.body)).revision
+        expect(new Headers(init.headers).get('x-masc-csrf-token')).toBe('csrf-keeper-admin')
+        writes.push(submitted)
+        if (submitted === next) await waiting
+        ready.add(submitted)
+        return Response.json({ state: 'ready', revision: submitted })
+      }
+      reads.push(revision)
+      return Response.json({ state: ready.has(revision) ? 'ready' : 'missing', revision })
+    }))
+    const stream = startObserverStream({ autoReconnect: false })
+    await waitFor(() => expect(observerConnected.value).toBe(true))
+    const props = { keeper, onMutated: vi.fn() }
+    const tab = render(html`<${KeeperPortraitCandleTab} ...${props} />`)
+    const memoryCommit = () => observer.enqueue(new TextEncoder().encode('data: {"type":"keeper_memory_health"}\n\n'))
+    try {
+      expect(reads).toEqual([])
+      fireEvent.click(tab.getByRole('button', { name: '예배당' }))
+      const image = await tab.findByRole('img', { name: `${keeper.name} · 예배당` })
+      expect(image.getAttribute('src')).toBe(path + '/' + first + '/image')
+      revision = next
+      memoryCommit()
+      await waitFor(() => expect(writes).toEqual([first, next]))
+      expect(tab.queryByRole('img', { name: `${keeper.name} · 예배당` })).toBeNull()
+      memoryCommit()
+      await waitFor(() => expect(reads.filter(v => v === next).length).toBeGreaterThan(1))
+      expect(writes).toEqual([first, next])
+      finish()
+      await waitFor(() => expect(tab.getByRole('img', { name: `${keeper.name} · 예배당` }).getAttribute('src'))
+        .toBe(path + '/' + next + '/image'))
+      fireEvent.click(tab.getByRole('button', { name: '초상화' }))
+      fireEvent.click(tab.getByRole('button', { name: '예배당' }))
+      await tab.findByRole('link', { name: '장면 저장' })
+      expect(writes).toEqual([first, next])
+      const before = reads.length
+      tab.rerender(html`<${KeeperPortraitCandleTab} ...${props} keeper=${makeRosterKeeper({
+        ownership: { kind: 'person', ownerAccountId: 'someone-else' },
+      })} />`)
+      expect(tab.queryByRole('link', { name: '장면 저장' })).toBeNull()
+      expect(tab.queryByRole('button', { name: '예배당' })).toBeNull()
+      expect(reads).toHaveLength(before)
+    } finally {
+      finish()
+      observer.close()
+      await stream
+    }
+  })
+
+  it('keeps empty or uncertain memory scenes from dispatching a drawing on refresh', async () => {
+    const keeper = makeRosterKeeper()
+    const revision = 'c'.repeat(64)
+    let metadata: object = { state: 'empty' }
+    const writes: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (!url.includes('/memory-scenes/')) return Response.json({})
+      if (init?.method === 'POST') {
+        writes.push(url)
+        return Response.json({ error: 'generator_unavailable' }, { status: 503 })
+      }
+      return Response.json(metadata)
+    }))
+    const tab = render(html`<${KeeperPortraitCandleTab} keeper=${keeper} onMutated=${vi.fn()} />`)
+    fireEvent.click(tab.getByRole('button', { name: '일식' }))
+    await tab.findByText('장면에 담을 기억이 아직 없습니다.')
+    metadata = { state: 'outcome_unknown', revision }
+    fireEvent(window, new Event('focus'))
+    fireEvent.click(await tab.findByRole('button', { name: '다시 확인' }))
+    await tab.findByText('이미 요청한 그림의 생성 결과를 아직 확인할 수 없습니다.')
+    expect(writes).toEqual([])
+    metadata = { state: 'missing', revision: 'd'.repeat(64) }
+    fireEvent(window, new Event('focus'))
+    await tab.findByText('이 Keeper가 사용할 수 있는 이미지 생성 모델이 없습니다.')
+    expect(writes).toHaveLength(1)
+  })
+
   it('reads only the changed Keeper source, coalesces a burst, and reconciles a removed row', async () => {
     const alpha = makeRosterKeeper({ name: 'alpha' })
     const beta = makeRosterKeeper({ name: 'beta' })
@@ -2687,23 +2782,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       expect(styled.searchParams.get('expected_equipment')).toBe(expectedOutfit)
       expect(image.getAttribute('src')).not.toBe(autoSrc)
     })
-    for (const [label, scene] of [['예배당', 'chapel'], ['일식', 'eclipse']]) {
-      fireEvent.click(pc.getByRole('button', { name: label }))
-      await waitFor(() => {
-        const img = pc.container.querySelector('img.kp-portrait-preview')!
-        const rendered = new URL(img.getAttribute('data-portrait-url')!, 'http://localhost')
-        expect(rendered.searchParams.get('scene')).toBe(scene)
-        expect(rendered.searchParams.get('size')).toBe('960')
-        expect(rendered.searchParams.get('style')).toBe('gothic')
-        expect(rendered.searchParams.get('preview')).toBe('crown')
-        expect(rendered.searchParams.get('expected_equipment')).toBe(expectedOutfit)
-        const save = pc.getByRole('link', { name: '장면 PNG 저장' })
-        expect(save.getAttribute('href')).toBe(img.getAttribute('src'))
-        expect(save.getAttribute('download')).toBe(`code-reviewer-sister-${scene}-gothic-crown.png`)
-      })
-    }
-    fireEvent.click(pc.getByRole('button', { name: '초상화' }))
-    expect(pc.queryByRole('link', { name: '장면 PNG 저장' })).toBeNull()
+    expect(requestedUrls.some(url => url.includes('/memory-scenes/'))).toBe(false)
     fireEvent.click(pc.getByRole('button', { name: '자동' }))
     await waitFor(() => expect(pc.container.querySelector('img.kp-portrait-preview')?.getAttribute('src')).toBe(autoSrc))
     fireEvent.input(pc.getByRole('combobox', { name: '카탈로그 필터' }), { target: { value: 'back' } })

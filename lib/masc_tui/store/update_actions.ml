@@ -6565,6 +6565,7 @@ and execute_action ~now (m : Model.t) action =
                   Update_nav.open_overlay { m with config }
                     (Nav.Settings Nav.Settings_keepers_companies)
               | Nav.Pulse -> Update_nav.open_inline_modal m Nav.Board_new_post)))
+  | Keymap.Refresh when Option.is_some m.work.memory_scene -> Memory_scene_view.refresh m
   | Keymap.Refresh ->
       let on_account_overlay =
         Option.equal Nav.equal_overlay m.nav.overlay (Some Nav.Account)

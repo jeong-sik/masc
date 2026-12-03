@@ -205,7 +205,7 @@ Dashboard의 **Portrait & Candle**에서 상점 주인의 초상화를 누르면
 | GET /api/v1/keepers/{name}/memory-scenes/{scene}/{revision}/image | 현재 판본과 비공개 읽기 권한을 다시 확인. TUI는 `format=png&max_px=320` 사용 | 대시보드와 TUI에 같은 그림 제공 |
 | masc-candle-grant | --keeper, --amount-milli, --reason, 선택적 --base DIR | 로컬 grant와 stdout 영수증. 다른 CLI의 --base-path가 아닌 --base 사용 |
 
-예배당과 일식 전경은 공개 Keeper 이름과 장면 종류로 구도와 빛깔을 정한다. 같은 Keeper의 전경은 옷을 갈아입히거나 화풍을 바꿔도 같은 장소를 보여 준다. 대시보드와 TUI는 같은 렌더러를 사용한다.
+대시보드와 TUI 옷장의 예배당·일식은 `memory-scenes`에서 현재 그림을 연다. 일반 기억의 내용, 실제 착용 장비 또는 이미지 모델이 바뀌면 새 판본을 그린다. 같은 판본을 다시 열 때는 저장한 그림을 읽는다. 현재 일반 기억이 비어 있으면 빈 상태를 표시한다. 기존 `portrait.png?scene=…` 주소는 이름 기반 장비 미리보기용으로 제공된다.
 
 `masc-candle-grant`는 `bin/dune`의 별도 public executable이다. 현재 기본 binary installer의
 동반 실행 파일 목록에는 없으므로 일반 binary 설치만으로 명령이 생긴다고 가정하지 않는다.

@@ -73,6 +73,16 @@ type receipt_book = {
   next_before_seq : int option;
 }
 
+type scene_loading = Checking | Rechecking of string | Drawing of string | Fetching_image of string
+type scene_result =
+  | Loading_scene of scene_loading
+  | Empty_scene
+  | Other_painter of string * Clock.Mono.t
+  | Uncertain_scene
+  | Scene_error of Say.t
+  | Revalidating_scene of string * Masc_tui_term.Png_decode.rgba_image
+  | Painted_scene of string * Masc_tui_term.Png_decode.rgba_image
+
 type t = {
   active_tab : Nav.work_tab;
   inbox_subview : inbox_subview;
@@ -114,6 +124,8 @@ type t = {
   wardrobe_generation : int;
   preview_item : Keeper_portrait_item.t option;
   portrait_style : Keeper_portrait_style.t option;
+  scene_generation : int;
+  memory_scene : (Wire_wardrobe.scene_request * scene_result) option;
   wardrobe_scene : Keeper_portrait_scene.t option;
   candle_ledger : Wire_work.candle_ledger Observed.t;
   selected_index : int;

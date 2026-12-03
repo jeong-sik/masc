@@ -1,5 +1,8 @@
 module Operation = Keeper_chat_operation
 module Rows = Keeper_chat_operation_stored_row
+module Schema = Keeper_chat_operation_schema
+open Keeper_chat_operation_statement
+open Result.Syntax
 module Reducer = Keeper_chat_operation_reducer
 module Id = Operation.Operation_id
 module Semantic = Keeper_semantic_execution
@@ -60,9 +63,10 @@ let path_for_keeper ~keepers_runtime_dir ~keeper_name =
   Filename.concat (Filename.concat keepers_runtime_dir keeper_name) database_file
 ;;
 
-type input_history = Fresh_input_history | Prior_input_history_unavailable
-(** A prior journal cannot prove that a missing trace row never had input.
-    This durable global floor also covers omitted historical traces. *)
+type input_history = Keeper_chat_operation_schema.input_history =
+  | Fresh_input_history
+  | Prior_input_history_unavailable
+
 type input_checkpoint_observation =
   | Input_unobserved
   | Input_observed of Keeper_checkpoint_ref.t
@@ -86,94 +90,7 @@ type native_history =
   { execution_operation_id : Operation.Operation_id.t
   ; calls : Keeper_native_call.history_ref list
   }
-let database_schema = "masc.keeper_chat_operations.v3"
-let database_application_id = 0x4d4b4f50L
-let database_user_version = 3L
 
-let metadata_table_sql =
-  "CREATE TABLE metadata (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), schema TEXT NOT NULL CHECK (schema = 'masc.keeper_chat_operations.v3'), next_sequence INTEGER NOT NULL CHECK (next_sequence >= 0)) STRICT"
-;;
-
-let semantic_table_sql =
-  "CREATE TABLE semantic_executions (scope_key TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK (revision >= 0), phase TEXT NOT NULL CHECK (phase IN ('preparing', 'ready', 'running', 'suspended', 'recovering', 'settled')), record_json TEXT NOT NULL) STRICT"
-;;
-let semantic_running_index_sql =
-  "CREATE UNIQUE INDEX semantic_single_running ON semantic_executions(phase) WHERE phase = 'running'"
-;;
-let semantic_terminal_update_sql =
-  "CREATE TRIGGER semantic_terminal_update_immutable BEFORE UPDATE ON semantic_executions WHEN OLD.phase = 'settled' BEGIN SELECT RAISE(ABORT, 'terminal semantic execution is immutable'); END"
-;;
-let semantic_terminal_delete_sql =
-  "CREATE TRIGGER semantic_terminal_delete_immutable BEFORE DELETE ON semantic_executions WHEN OLD.phase = 'settled' BEGIN SELECT RAISE(ABORT, 'terminal semantic execution is immutable'); END"
-;;
-let semantic_schema_objects =
-  [ "index", "semantic_single_running", semantic_running_index_sql
-  ; "table", "semantic_executions", semantic_table_sql
-  ; "trigger", "semantic_terminal_delete_immutable", semantic_terminal_delete_sql
-  ; "trigger", "semantic_terminal_update_immutable", semantic_terminal_update_sql ]
-;;
-
-let failure_kind_database_values =
-  Operation.all_failure_kinds
-  |> List.map (fun kind -> "'" ^ Operation.failure_kind_to_string kind ^ "'")
-  |> String.concat ", "
-;;
-
-let operations_table_sql =
-  Printf.sprintf
-    "CREATE TABLE operations (operation_id TEXT PRIMARY KEY, admission_digest TEXT NOT NULL CHECK (length(admission_digest) = 64), execution_digest TEXT NOT NULL CHECK (length(execution_digest) = 64), sequence INTEGER NOT NULL UNIQUE CHECK (sequence >= 0), source_json TEXT NOT NULL, input_json TEXT, state TEXT NOT NULL CHECK (state IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')), created_at REAL NOT NULL CHECK (created_at >= 0), started_at REAL, completed_at REAL, outcome_ref TEXT, failure_kind TEXT CHECK (failure_kind IS NULL OR failure_kind IN (%s)), failure_detail TEXT, CHECK ((state = 'queued' AND input_json IS NOT NULL AND started_at IS NULL AND completed_at IS NULL AND outcome_ref IS NULL AND failure_kind IS NULL AND failure_detail IS NULL) OR (state = 'running' AND input_json IS NOT NULL AND started_at IS NOT NULL AND completed_at IS NULL AND outcome_ref IS NULL AND failure_kind IS NULL AND failure_detail IS NULL) OR (state = 'succeeded' AND input_json IS NULL AND started_at IS NOT NULL AND completed_at IS NOT NULL AND outcome_ref IS NOT NULL AND failure_kind IS NULL AND failure_detail IS NULL) OR (state = 'failed' AND input_json IS NULL AND started_at IS NOT NULL AND completed_at IS NOT NULL AND failure_kind IS NOT NULL AND failure_detail IS NOT NULL) OR (state = 'cancelled' AND input_json IS NULL AND started_at IS NULL AND completed_at IS NOT NULL AND outcome_ref IS NULL AND failure_kind IS NULL AND failure_detail IS NULL))) STRICT"
-    failure_kind_database_values
-;;
-
-let operations_state_sequence_index_sql =
-  "CREATE INDEX operations_state_sequence ON operations(state, sequence)"
-;;
-
-let operations_single_running_index_sql =
-  "CREATE UNIQUE INDEX operations_single_running ON operations(state) WHERE state = 'running'"
-;;
-
-let terminal_update_trigger_sql =
-  "CREATE TRIGGER operations_terminal_update_immutable BEFORE UPDATE ON operations WHEN OLD.state IN ('succeeded', 'failed', 'cancelled') BEGIN SELECT RAISE(ABORT, 'terminal operation is immutable'); END"
-;;
-
-let terminal_delete_trigger_sql =
-  "CREATE TRIGGER operations_terminal_delete_immutable BEFORE DELETE ON operations WHEN OLD.state IN ('succeeded', 'failed', 'cancelled') BEGIN SELECT RAISE(ABORT, 'terminal operation is immutable'); END"
-;;
-
-let chat_schema_objects =
-  [ "index", "operations_single_running", operations_single_running_index_sql
-  ; "index", "operations_state_sequence", operations_state_sequence_index_sql
-  ; "table", "metadata", metadata_table_sql
-  ; "table", "operations", operations_table_sql
-  ; "trigger", "operations_terminal_delete_immutable", terminal_delete_trigger_sql
-  ; "trigger", "operations_terminal_update_immutable", terminal_update_trigger_sql
-  ]
-;;
-
-let batch_table_sql =
-  "CREATE TABLE operation_batch_members (operation_id TEXT PRIMARY KEY REFERENCES operations(operation_id), execution_id TEXT NOT NULL REFERENCES operations(operation_id), position INTEGER NOT NULL CHECK (position >= 0), admitted_digest TEXT NOT NULL CHECK (length(admitted_digest) = 64), admitted_input_json TEXT, UNIQUE(execution_id, position)) STRICT"
-;;
-let batch_schema_objects =
-  [ "table", "operation_batch_members", batch_table_sql
-  ; "trigger", "batch_members_update_immutable", "CREATE TRIGGER batch_members_update_immutable BEFORE UPDATE ON operation_batch_members WHEN NEW.operation_id <> OLD.operation_id OR NEW.execution_id <> OLD.execution_id OR NEW.position <> OLD.position OR NEW.admitted_digest <> OLD.admitted_digest OR OLD.admitted_input_json IS NULL OR NEW.admitted_input_json IS NOT NULL OR NOT EXISTS (SELECT 1 FROM operations WHERE operation_id = OLD.execution_id AND state IN ('succeeded', 'failed', 'cancelled')) BEGIN SELECT RAISE(ABORT, 'batch membership is immutable'); END"
-  ; "trigger", "batch_members_delete_immutable", "CREATE TRIGGER batch_members_delete_immutable BEFORE DELETE ON operation_batch_members BEGIN SELECT RAISE(ABORT, 'batch membership is immutable'); END" ]
-let input_checkpoint_table_sql =
-  "CREATE TABLE input_checkpoints (trace_id TEXT PRIMARY KEY, turn_count INTEGER NOT NULL CHECK (turn_count >= 0), sha256 TEXT NOT NULL CHECK (length(sha256) = 64)) STRICT"
-let input_history_table_sql =
-  "CREATE TABLE input_history (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), basis TEXT NOT NULL CHECK (basis IN ('fresh', 'prior_unavailable'))) STRICT"
-let compare_schema_object (t1, n1, s1) (t2, n2, s2) =
-  let c = String.compare t1 t2 in
-  if c <> 0
-  then c
-  else (
-    let c = String.compare n1 n2 in
-    if c <> 0 then c else String.compare s1 s2)
-;;
-let expected_schema_objects =
-  List.sort compare_schema_object (chat_schema_objects @ semantic_schema_objects @ batch_schema_objects
-    @ ["table", "input_checkpoints", input_checkpoint_table_sql;
-       "table", "input_history", input_history_table_sql])
 let table_column_counts =
   [ "metadata", 3; "operations", 13; "semantic_executions", 4
   ; "operation_batch_members", 5; "input_checkpoints", 3; "input_history", 2 ]
@@ -186,104 +103,6 @@ let path store = store.path
 let close_db db =
   let closed = Sqlite3.db_close db in
   closed
-;;
-
-let prepare db ~operation sql =
-  try Ok (Sqlite3.prepare db sql) with
-  | Sqlite3.Error detail -> Error (Store_unavailable (operation ^ ": " ^ detail))
-;;
-
-let finalize db stmt result =
-  let cleanup =
-    try
-      let rc = Sqlite3.finalize stmt in
-      if Sqlite3.Rc.is_success rc
-      then Ok ()
-      else Error (Store_unavailable (sqlite_error db "finalize statement" rc))
-    with
-    | Sqlite3.Error detail ->
-      Error (Store_unavailable ("finalize statement: " ^ detail))
-  in
-  match result, cleanup with
-  | Ok value, Ok () -> Ok value
-  | Error _ as error, Ok () -> error
-  | Ok _, (Error _ as error) -> error
-  | Error first, Error second ->
-    Error (Store_unavailable (error_to_string first ^ "; " ^ error_to_string second))
-;;
-
-let with_statement db ~operation sql f =
-  match prepare db ~operation sql with
-  | Error _ as error -> error
-  | Ok stmt ->
-    (match f stmt with
-     | result -> finalize db stmt result
-     | exception Sqlite3.Error detail ->
-       finalize db stmt (Error (Store_unavailable (operation ^ ": " ^ detail)))
-     | exception exn ->
-       let backtrace = Printexc.get_raw_backtrace () in
-       (try ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t) with
-        | Sqlite3.Error _ -> ());
-       Printexc.raise_with_backtrace exn backtrace)
-;;
-
-let bind db stmt ~operation index data =
-  let rc = Sqlite3.bind stmt index data in
-  if Sqlite3.Rc.is_success rc
-  then Ok ()
-  else Error (Store_unavailable (sqlite_error db operation rc))
-;;
-
-let expect_done db stmt ~operation =
-  let rc = Sqlite3.step stmt in
-  if rc = Sqlite3.Rc.DONE
-  then Ok ()
-  else Error (Store_unavailable (sqlite_error db operation rc))
-;;
-
-open Result.Syntax
-
-let bind_text db stmt ~operation index value =
-  bind db stmt ~operation index (Sqlite3.Data.TEXT value)
-;;
-
-let bind_int64 db stmt ~operation index value =
-  bind db stmt ~operation index (Sqlite3.Data.INT value)
-;;
-
-let bind_float db stmt ~operation index value =
-  bind db stmt ~operation index (Sqlite3.Data.FLOAT value)
-;;
-
-let bind_optional_text db stmt ~operation index = function
-  | None -> bind db stmt ~operation index Sqlite3.Data.NULL
-  | Some value -> bind_text db stmt ~operation index value
-;;
-
-let single_int64 db ~operation sql =
-  with_statement db ~operation sql (fun stmt ->
-    let rc = Sqlite3.step stmt in
-    if rc <> Sqlite3.Rc.ROW
-    then Error (Store_unavailable (sqlite_error db operation rc))
-    else
-      let value = Sqlite3.column_int64 stmt 0 in
-      let rc = Sqlite3.step stmt in
-      if rc = Sqlite3.Rc.DONE
-      then Ok value
-      else Error (Store_unavailable (sqlite_error db (operation ^ " completion") rc)))
-;;
-
-let single_text db ~operation sql =
-  with_statement db ~operation sql (fun stmt ->
-    let rc = Sqlite3.step stmt in
-    if rc <> Sqlite3.Rc.ROW
-    then Error (Store_unavailable (sqlite_error db operation rc))
-    else
-      let value = Sqlite3.column_text stmt 0 in
-      let rc = Sqlite3.step stmt in
-      if rc = Sqlite3.Rc.DONE
-      then Ok value
-      else Error (Store_unavailable (sqlite_error db (operation ^ " completion") rc)))
 ;;
 
 let ensure_open store =
@@ -524,115 +343,6 @@ let inventory store =
       }
 ;;
 
-let read_schema_objects db =
-  with_statement
-    db
-    ~operation:"read operation schema"
-    "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
-    (fun stmt ->
-       let rec loop objects =
-         let rc = Sqlite3.step stmt in
-         if rc = Sqlite3.Rc.DONE
-         then Ok (List.rev objects)
-         else if rc = Sqlite3.Rc.ROW
-         then
-           loop
-             (( Sqlite3.column_text stmt 0
-              , Sqlite3.column_text stmt 1
-              , Sqlite3.column_text stmt 2 )
-              :: objects)
-         else Error (Store_unavailable (sqlite_error db "read operation schema" rc))
-       in
-       loop [])
-;;
-
-let initialize_semantic_schema db =
-  List.fold_left (fun result (_, name, sql) ->
-    let* () = result in exec db ~operation:("create " ^ name) sql)
-    (Ok ())
-    [ "table", "semantic_executions", semantic_table_sql
-    ; "index", "semantic_single_running", semantic_running_index_sql
-    ; "trigger", "semantic_terminal_update_immutable", semantic_terminal_update_sql
-    ; "trigger", "semantic_terminal_delete_immutable", semantic_terminal_delete_sql ]
-;;
-
-let initialize_schema db =
-  let* () = exec db ~operation:"create operation metadata" metadata_table_sql in
-  let* () = exec db ~operation:"create operations" operations_table_sql in
-  let* () = exec db ~operation:"create state sequence index" operations_state_sequence_index_sql in
-  let* () = exec db ~operation:"create single running index" operations_single_running_index_sql in
-  let* () = exec db ~operation:"create terminal update trigger" terminal_update_trigger_sql in
-  let* () = exec db ~operation:"create terminal delete trigger" terminal_delete_trigger_sql in
-  let* () = initialize_semantic_schema db in
-  let* () = List.fold_left (fun result (_, name, sql) ->
-    let* () = result in exec db ~operation:("create " ^ name) sql) (Ok ()) batch_schema_objects in
-  let* () = exec db ~operation:"create input checkpoint ownership" input_checkpoint_table_sql in
-  let* () = exec db ~operation:"create input history floor" input_history_table_sql in
-  let* () = exec db ~operation:"initialize fresh input history"
-    "INSERT INTO input_history(singleton, basis) VALUES (1, 'fresh')" in
-  let* () =
-    exec
-      db
-      ~operation:"initialize operation sequence"
-      "INSERT INTO metadata(singleton, schema, next_sequence) VALUES (1, 'masc.keeper_chat_operations.v3', 0)"
-  in
-  let* () =
-    exec
-      db
-      ~operation:"set operation application id"
-      (Printf.sprintf "PRAGMA application_id=%Ld" database_application_id)
-  in
-  exec
-    db
-    ~operation:"set operation user version"
-    (Printf.sprintf "PRAGMA user_version=%Ld" database_user_version)
-;;
-
-let validate_schema_with ~version ~schema_identity ~objects db =
-  let* application_id = single_int64 db ~operation:"read application id" "PRAGMA application_id" in
-  let* user_version = single_int64 db ~operation:"read user version" "PRAGMA user_version" in
-  if application_id <> database_application_id || user_version <> version then
-    Error (Integrity_error "operation store application_id or user_version mismatch")
-  else
-    let* schema = single_text db ~operation:"read schema identity" "SELECT schema FROM metadata WHERE singleton = 1" in
-    if schema <> schema_identity then Error (Integrity_error "operation store schema identity mismatch")
-    else
-      let* observed = read_schema_objects db in
-      if observed = objects then Ok ()
-      else Error (Integrity_error "operation store schema objects do not exactly match")
-;;
-let input_history_with_db db =
-  let* basis = single_text db ~operation:"read input history floor"
-    "SELECT basis FROM input_history WHERE singleton=1" in
-  match basis with
-  | "fresh" -> Ok Fresh_input_history
-  | "prior_unavailable" -> Ok Prior_input_history_unavailable
-  | _ -> Error (Integrity_error "input history floor is unknown")
-
-let validate_schema db =
-  let* () = validate_schema_with ~version:database_user_version ~schema_identity:database_schema
-    ~objects:expected_schema_objects db in
-  let* _history = input_history_with_db db in
-  Ok ()
-;;
-
-let validate_saved_state db =
-  let* () = validate_schema db in
-  let operation = "validate saved semantic executions" in
-  with_statement db ~operation
-    ("SELECT " ^ Rows.semantic_columns ^ " FROM semantic_executions ORDER BY scope_key")
-    (fun stmt ->
-      let rec loop () =
-        let rc = Sqlite3.step stmt in
-        if rc = Sqlite3.Rc.DONE then Ok ()
-        else if rc = Sqlite3.Rc.ROW then
-          let* _execution = Rows.semantic stmt in
-          loop ()
-        else Error (Store_unavailable (sqlite_error db operation rc))
-      in
-      loop ())
-;;
-
 (* The Owner writes this file and inspections read it with this journal. *)
 let sqlite_journal = Sqlite_file.Delete
 
@@ -663,17 +373,8 @@ let configure db =
       else Error (Store_unavailable "SQLite foreign_keys is not enabled")
 ;;
 
-let validate_open_candidate db =
-  let* count = single_int64 db ~operation:"inspect candidate schema" "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'" in
-  if count = 0L then
-    let* application_id = single_int64 db ~operation:"inspect empty application id" "PRAGMA application_id" in
-    let* version = single_int64 db ~operation:"inspect empty schema version" "PRAGMA user_version" in
-    if application_id = 0L && version = 0L then Ok ()
-    else Error (Integrity_error "empty database has a foreign or damaged identity")
-  else validate_saved_state db
-;;
-
 let open_or_create ~path =
+  let open Schema in
   let db = Sqlite3.db_open path in
   let fail error =
     (* See open failure contract: preserve the typed store error; close is best-effort. *)
@@ -707,7 +408,7 @@ let open_existing ~path =
   | exception Sqlite3.Error detail -> Error (Store_unavailable detail)
   | db ->
     let result =
-      let* () = validate_saved_state db in
+      let* () = Schema.validate_saved_state db in
       let* () = configure db in
       Ok { db; path; closed = Atomic.make false; dropped = Atomic.make []; released = Atomic.make [] }
     in
@@ -837,7 +538,7 @@ let input_checkpoint_with_db db ~trace_id =
 
 let input_observation_with_db db ~trace_id =
   let* reference = input_checkpoint_with_db db ~trace_id in
-  let* history = input_history_with_db db in
+  let* history = Schema.read_input_history db in
   match reference, history with
   | Some reference, (Fresh_input_history | Prior_input_history_unavailable) -> Ok (Input_observed reference)
   | None, Fresh_input_history -> Ok Input_unobserved
@@ -889,7 +590,7 @@ let record_dropped store ~before ~after =
    keeper's executions cannot name the same sha256. The agent name in the
    bytes does not separate keepers; it names the runtime. *)
 let released_by_transaction store =
-  let* history = input_history_with_db store.db in
+  let* history = Schema.read_input_history store.db in
   let dropped = Atomic.exchange store.dropped [] in
   match history, dropped with
   | Prior_input_history_unavailable, _ -> Ok []
@@ -1089,7 +790,7 @@ let inspect_file ~path inspect =
 let inspect_store_with ~scope ~path =
   let inspect db =
     let* () = exec db ~operation:"begin read-only inspection" "BEGIN" in
-    let* () = validate_schema db in
+    let* () = Schema.validate_schema db in
     let* () = match scope with
       | Pending_inputs -> Ok ()
       | Outstanding_integrity_audit | All_durable_records ->
@@ -1123,7 +824,7 @@ let inspect_store_with ~scope ~path =
       | Pending_inputs -> Ok []
       | All_durable_records -> semantic_rows db ~active_only:false
       | Outstanding_integrity_audit -> outstanding_semantic_rows db in
-    let* input_history = input_history_with_db db in
+    let* input_history = Schema.read_input_history db in
     let* input_checkpoints = match scope with
       | Pending_inputs -> Ok []
       | All_durable_records | Outstanding_integrity_audit -> input_checkpoint_rows db in
@@ -1178,7 +879,7 @@ let receipt_owners_of_executions executions =
 let inspect_receipt_owners ~path =
   inspect_file ~path (fun db ->
     let* () = exec db ~operation:"begin read-only inspection" "BEGIN" in
-    let* () = validate_schema db in
+    let* () = Schema.validate_schema db in
     let* executions = semantic_rows db ~active_only:true in
     let* () = exec db ~operation:"end read-only inspection" "COMMIT" in
     let* owners = receipt_owners_of_executions executions in
@@ -1205,7 +906,7 @@ let pending_receipt_requests executions =
 let inspect_pending_receipt_requests ~path =
   inspect_file ~path (fun db ->
     let* () = exec db ~operation:"begin read-only inspection" "BEGIN" in
-    let* () = validate_schema db in
+    let* () = Schema.validate_schema db in
     let* executions = semantic_rows db ~active_only:true in
     let* () = exec db ~operation:"end read-only inspection" "COMMIT" in
     let* _ = receipt_owners_of_executions executions in
@@ -2026,7 +1727,7 @@ let direct_execution_with_db db (operation : Operation.t) =
 let inspect_native_history ~path ~operation_id =
   inspect_file ~path (fun db ->
     let* () = exec db ~operation:"begin native history inspection" "BEGIN" in
-    let* () = validate_schema db in
+    let* () = Schema.validate_schema db in
     let* requested = operation_or_unknown db operation_id in
     let* operation = match requested.batch_membership with
       | Some member when not (Id.equal member.execution_id operation_id) ->
@@ -3376,7 +3077,7 @@ module For_testing = struct
   let fail_next_preparation_retry_read () = Atomic.set next_preparation_retry_read_fault true
   let clear_preparation_retry_read_fault () = Atomic.set next_preparation_retry_read_fault false
   let database_file = database_file
-  let database_application_id = database_application_id
+  let database_application_id = Schema.application_id
   let owning_semantic_executions store =
     let* () = ensure_open store in
     owning_semantic_rows store.db

@@ -56,7 +56,7 @@ let () =
     draw ()
   in
   let on_action : Window.action -> unit = function
-    | Connect_clicked { server_text; token } -> apply (App_screen.connect !app ~server_text ~token)
+    | Connect_clicked { server_text; credential } -> apply (App_screen.connect !app ~server_text ~credential)
     | Refresh_clicked -> apply (App_screen.refresh_roster !app)
     | Disconnect_clicked -> apply (App_screen.disconnect !app)
     | Keeper_selected keeper -> apply (App_screen.select !app keeper)

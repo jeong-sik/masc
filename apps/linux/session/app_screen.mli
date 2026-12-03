@@ -9,15 +9,23 @@
     without the drawing. *)
 
 open Masc_desktop_net
+open Masc_desktop_store
 
 type connection =
   | Loading  (** The settings are being read. *)
   | Disconnected of { problem : string option; server_text : string }
       (** The connect form: the address to show in it, and why it is shown. *)
-  | Identifying of Http_exchange.server  (** Asking the server whom the token belongs to. *)
-  | Unidentified of { server : Http_exchange.server; failure : Server_reads.failure }
-      (** The server did not say; [refresh_roster] asks again. *)
-  | Connected of Worker.connection
+  | Identifying of { settings : Settings.t; after_refusal : bool }
+      (** Signing in when the credential is a workspace, then asking whom
+          it belongs to. [after_refusal]: the server refused the session
+          the window used, and this is its one sign-in again. *)
+  | Unidentified of { settings : Settings.t; failure : Worker.identify_failure }
+      (** The sign-in or the server's answer did not come; [refresh_roster]
+          tries again. *)
+  | Connected of { settings : Settings.t; connection : Worker.connection; after_refusal : bool }
+      (** A refusal (401) of this connection signs in again when the
+          credential is a workspace and [after_refusal] is false; otherwise
+          it goes to the form. *)
 
 type t
 
@@ -39,18 +47,19 @@ val default_server : string
 
 val start : unit -> t * Worker.command list
 
-val connect : t -> server_text:string -> token:string -> t * Worker.command list
-(** The connect form's button. A bad address or a blank token stays on the
-    form with the problem. *)
+val connect : t -> server_text:string -> credential:Settings.credential -> t * Worker.command list
+(** The connect form's button. A bad address, a blank value, a relative
+    workspace folder, or a workspace for an address that is not this
+    computer's stays on the form with the problem. *)
 
 val disconnect : t -> t * Worker.command list
-(** Back to the form. Messages already running go on with the token they
-    started with, and their chats take each reply; what a chat asks for
-    waits until its scope is connected again. *)
+(** Back to the form. Messages already running go on with the credential
+    they started with, and their chats take each reply; what a chat asks
+    for waits until its scope is connected again. *)
 
 val refresh_roster : t -> t * Worker.command list
-(** Reads the Keeper list again, or asks again whom the token belongs to
-    when the server did not say. *)
+(** Reads the Keeper list again, or signs in and asks again whom the
+    credential belongs to when that did not work. *)
 
 val select : t -> string -> t * Worker.command list
 (** Shows a Keeper's chat in the scope connected, opening it on first use. *)

@@ -12,7 +12,10 @@ type t = {
   notice : GMisc.label;
   connect_box : GPack.box;
   server_entry : GEdit.entry;
-  token_entry : GEdit.entry;
+  workspace_choice : GButton.radio_button;
+      (** Active: the value is this computer's masc workspace folder;
+          otherwise a token (RFC-native-keeper-chat-clients D3). *)
+  credential_entry : GEdit.entry;
   connect_problem : GMisc.label;
   main : GPack.paned;
   keepers : GTree.list_store;
@@ -37,7 +40,7 @@ let keeper_pane_width = 240
 
 (* What the user did, for the caller to turn into App_screen calls. *)
 type action =
-  | Connect_clicked of { server_text : string; token : string }
+  | Connect_clicked of { server_text : string; credential : Masc_desktop_store.Settings.credential }
   | Refresh_clicked
   | Disconnect_clicked
   | Keeper_selected of string
@@ -53,8 +56,13 @@ let create ~on_action =
   let connect_box = GPack.vbox ~spacing:8 ~border_width:24 ~packing:(outer#pack ~expand:true) () in
   ignore (GMisc.label ~text:"서버 주소" ~xalign:0. ~packing:(connect_box#pack ~expand:false) ());
   let server_entry = GEdit.entry ~packing:(connect_box#pack ~expand:false) () in
-  ignore (GMisc.label ~text:"Worker 토큰" ~xalign:0. ~packing:(connect_box#pack ~expand:false) ());
-  let token_entry = GEdit.entry ~visibility:false ~packing:(connect_box#pack ~expand:false) () in
+  ignore (GMisc.label ~text:"로그인" ~xalign:0. ~packing:(connect_box#pack ~expand:false) ());
+  let workspace_choice =
+    GButton.radio_button ~label:"이 컴퓨터의 masc 작업 폴더" ~active:true ~packing:(connect_box#pack ~expand:false) ()
+  in
+  ignore
+    (GButton.radio_button ~group:workspace_choice#group ~label:"토큰" ~packing:(connect_box#pack ~expand:false) ());
+  let credential_entry = GEdit.entry ~packing:(connect_box#pack ~expand:false) () in
   let connect_button = GButton.button ~label:"연결" ~packing:(connect_box#pack ~expand:false) () in
   let connect_problem = GMisc.label ~xalign:0. ~packing:(connect_box#pack ~expand:false) () in
   (* The Keeper list and the chat. *)
@@ -89,7 +97,8 @@ let create ~on_action =
       notice;
       connect_box;
       server_entry;
-      token_entry;
+      workspace_choice;
+      credential_entry;
       connect_problem;
       main;
       keepers;
@@ -106,10 +115,23 @@ let create ~on_action =
       drawing = false;
     }
   in
+  (* A token is hidden as it is typed and gone from the entry once sent; a
+     folder stays for the next try. Switching empties the entry, so a
+     token typed is never shown as a folder. *)
+  ignore
+    (workspace_choice#connect#toggled ~callback:(fun () ->
+         credential_entry#set_text "";
+         credential_entry#set_visibility workspace_choice#active));
   ignore
     (connect_button#connect#clicked ~callback:(fun () ->
-         on_action (Connect_clicked { server_text = server_entry#text; token = token_entry#text });
-         token_entry#set_text ""));
+         let value = credential_entry#text in
+         let credential : Masc_desktop_store.Settings.credential =
+           if workspace_choice#active then Workspace value else Token value
+         in
+         on_action (Connect_clicked { server_text = server_entry#text; credential });
+         match credential with
+         | Workspace _ -> ()
+         | Token _ -> credential_entry#set_text ""));
   ignore (refresh_button#connect#clicked ~callback:(fun () -> on_action Refresh_clicked));
   ignore (disconnect_button#connect#clicked ~callback:(fun () -> on_action Disconnect_clicked));
   ignore
@@ -225,15 +247,15 @@ let draw_chat t (app : App_screen.t) =
     t.earlier_button#misc#set_sensitive (Chat_screen.can_load_earlier chat);
     t.send_button#misc#set_sensitive (not (Chat_screen.sending chat))
 
-(* Above the list: a connect still asking whom the token belongs to, or
-   why the server did not say, the scope's own notice, and why a Keeper
-   list did not come. *)
+(* Above the list: a connect still signing in or asking whom the
+   credential belongs to, or why that did not work, the scope's own
+   notice, and why a Keeper list did not come. *)
 let window_notice (app : App_screen.t) =
   let connection =
     match App_screen.connection app with
     | Identifying _ -> Some "서버에 연결하고 있어요."
-    | Unidentified { failure; server = _ } ->
-      Some ("연결 확인: " ^ Notice_text.read_failure failure ^ " 새로고침으로 다시 해 보세요.")
+    | Unidentified { failure; settings = _ } ->
+      Some ("연결 확인: " ^ Notice_text.identify_failure failure ^ " 새로고침으로 다시 해 보세요.")
     | Loading | Disconnected _ | Connected _ -> None
   in
   let roster =

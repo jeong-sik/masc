@@ -4,9 +4,9 @@ open Masc_desktop_store
 type connection =
   | Loading
   | Disconnected of { problem : string option; server_text : string }
-  | Identifying of Http_exchange.server
-  | Unidentified of { server : Http_exchange.server; failure : Server_reads.failure }
-  | Connected of Worker.connection
+  | Identifying of { settings : Settings.t; after_refusal : bool }
+  | Unidentified of { settings : Settings.t; failure : Worker.identify_failure }
+  | Connected of { settings : Settings.t; connection : Worker.connection; after_refusal : bool }
 
 (* What one scope has open. *)
 type desk = {
@@ -41,13 +41,13 @@ let set_desk t desk =
 
 let is_shown t scope =
   match t.connection with
-  | Connected connection -> Connection_scope.equal connection.scope scope
+  | Connected { connection; settings = _; after_refusal = _ } -> Connection_scope.equal connection.scope scope
   | Loading | Disconnected _ | Identifying _ | Unidentified _ -> false
 
 (* The desk of the scope connected now. *)
 let shown t =
   match t.connection with
-  | Connected connection -> Some (desk_of t connection.scope)
+  | Connected { connection; settings = _; after_refusal = _ } -> Some (desk_of t connection.scope)
   | Loading | Disconnected _ | Identifying _ | Unidentified _ -> None
 
 let connection t = t.connection
@@ -58,26 +58,39 @@ let chat t keeper = Option.bind (shown t) (fun desk -> List.assoc_opt keeper des
 
 let server_text t =
   match t.connection with
-  | Connected { server; scope = _ } | Identifying server | Unidentified { server; failure = _ } ->
-    Uri.to_string server.base_uri
+  | Connected { settings; connection = _; after_refusal = _ }
+  | Identifying { settings; after_refusal = _ }
+  | Unidentified { settings; failure = _ } ->
+    Uri.to_string settings.server
   | Disconnected { server_text; problem = _ } -> server_text
   | Loading -> default_server
 
 let disconnected ?problem t = { t with connection = Disconnected { problem; server_text = server_text t } }
 
-let connect t ~server_text ~token =
-  match (Settings.parse_server (String.trim server_text), String.trim token) with
-  | Error _, _ -> ({ t with connection = Disconnected { problem = Some "서버 주소를 읽지 못했어요."; server_text } }, [])
-  | Ok _, "" -> ({ t with connection = Disconnected { problem = Some "Worker 토큰을 넣어 주세요."; server_text } }, [])
-  | Ok server, token -> (t, [ Worker.Connect { server; token } ])
+(* The form checks what it can without the server: the address, a blank
+   or relative value, and a workspace for an address that is not this
+   computer's, whose key Local_login would not send. *)
+let connect t ~server_text ~credential =
+  let stay problem = ({ t with connection = Disconnected { problem = Some problem; server_text } }, []) in
+  match Settings.parse_server (String.trim server_text) with
+  | Error _ -> stay "서버 주소를 읽지 못했어요."
+  | Ok server -> (
+    let save credential = (t, [ Worker.Connect { server; credential } ]) in
+    match Settings.parse_credential credential with
+    | Error problem -> stay (Notice_text.credential_problem problem)
+    | Ok (Workspace _ as credential) ->
+      if Local_login.is_loopback server then save credential else stay (Notice_text.sign_in_failure Not_loopback)
+    | Ok (Token _ as credential) -> save credential)
 
 let disconnect t = (disconnected t, [])
-let identify t server = ({ t with connection = Identifying server }, [ Worker.Identify server ])
+
+let identify ?(after_refusal = false) t settings =
+  ({ t with connection = Identifying { settings; after_refusal } }, [ Worker.Identify settings ])
 
 let refresh_roster t =
   match t.connection with
-  | Connected connection -> (t, [ Worker.Read_roster connection ])
-  | Unidentified { server; failure = _ } -> identify t server
+  | Connected { connection; settings = _; after_refusal = _ } -> (t, [ Worker.Read_roster connection ])
+  | Unidentified { settings; failure = _ } -> identify t settings
   | Loading | Disconnected _ | Identifying _ -> (t, [])
 
 let set_chat desk keeper chat =
@@ -89,7 +102,7 @@ let set_chat desk keeper chat =
    otherwise they wait until that scope is connected again. *)
 let route t desk ~keeper requests =
   match t.connection with
-  | Connected connection when Connection_scope.equal connection.scope desk.scope ->
+  | Connected { connection; settings = _; after_refusal = _ } when Connection_scope.equal connection.scope desk.scope ->
     (desk, List.map (fun request -> Worker.Chat { connection; keeper; request }) requests)
   | Connected _ | Loading | Disconnected _ | Identifying _ | Unidentified _ ->
     ({ desk with waiting = desk.waiting @ List.map (fun request -> (keeper, request)) requests }, [])
@@ -133,18 +146,28 @@ let refusal : Chat_screen.reply -> refusal = function
   | Started _ | Send_refused _ | Store_failed _ | Run_stopped _ ->
     Not_refused
 
-(* The address and token the window uses now. *)
+(* The address and credential the window uses now. *)
 let is_current t server =
   match t.connection with
-  | Connected connection -> Http_exchange.same connection.server server
+  | Connected { connection; settings = _; after_refusal = _ } -> Http_exchange.same connection.server server
   | Loading | Disconnected _ | Identifying _ | Unidentified _ -> false
 
-let is_identifying t server =
+(* The server refused (401) the credential the window uses. A workspace's
+   session signs in again once: sessions end after a week, and a new one
+   comes from the same key. A refusal of the session that sign-in gave,
+   or of a token, goes to the form; so a server that keeps refusing gets
+   one sign-in, not a loop. *)
+let refused t =
+  let to_form (settings : Settings.t) =
+    (disconnected ~problem:(Notice_text.credential_refused settings.credential) t, [])
+  in
   match t.connection with
-  | Identifying identifying -> Http_exchange.same identifying server
-  | Loading | Disconnected _ | Unidentified _ | Connected _ -> false
-
-let token_refused_problem = "토큰이 거절됐어요. 다시 연결해 주세요."
+  | Connected { settings = { credential = Workspace _; server = _ } as settings; after_refusal = false; connection = _ } ->
+    identify ~after_refusal:true t settings
+  | Connected { settings = { credential = Token _; server = _ } as settings; after_refusal = false; connection = _ }
+  | Connected { settings; after_refusal = true; connection = _ } ->
+    to_form settings
+  | Loading | Disconnected _ | Identifying _ | Unidentified _ -> (t, [])
 
 let unreadable_text ({ name; problem } : Operation_store.unreadable) =
   match problem with
@@ -155,10 +178,10 @@ let unreadable_text ({ name; problem } : Operation_store.unreadable) =
 (* The scope's desk, opened on its first connect. What its chats asked for
    meanwhile goes now, and its saved records are read again, so a message
    the app quit during, or one a refused token stopped, resumes. *)
-let connected t (connection : Worker.connection) =
+let connected t ~settings ~after_refusal (connection : Worker.connection) =
   let desk = desk_of t connection.scope in
   let waited = List.map (fun (keeper, request) -> Worker.Chat { connection; keeper; request }) desk.waiting in
-  ( set_desk { t with connection = Connected connection } { desk with waiting = [] },
+  ( set_desk { t with connection = Connected { settings; connection; after_refusal } } { desk with waiting = [] },
     (Worker.Read_roster connection :: waited) @ [ Worker.Load_records connection.scope ] )
 
 let saved_records t scope = function
@@ -193,45 +216,54 @@ let chat_reply t (connection : Worker.connection) keeper reply =
   else
     let desk, commands = with_chat t desk keeper (fun chat -> Chat_screen.handle chat reply) in
     let t = set_desk t desk in
-    (* Only a refusal of the token the window uses sends it back to the
-       form; the chat keeps its notice after a new connect. A run an older
-       token of the scope shown started, and the server stopped for
-       sign-in, resumes with the token the window has now. One of a scope
-       not shown waits for that scope's next connect, which reads its
-       records again. *)
+    (* Only a refusal of the credential the window uses counts (refused);
+       the chat keeps its notice after a new connect. A run an older
+       credential of the scope shown started, and the server stopped for
+       sign-in, resumes with the credential the window has now. One of a
+       scope not shown waits for that scope's next connect, which reads
+       its records again. *)
     match refusal reply with
     | Not_refused -> (t, commands)
     | (Read_refused | Run_refused) when is_current t connection.server ->
-      (disconnected ~problem:token_refused_problem t, commands)
+      let t, more = refused t in
+      (t, commands @ more)
     | Run_refused when is_shown t connection.scope -> (t, commands @ [ Worker.Load_records connection.scope ])
     | Read_refused | Run_refused -> (t, commands)
 
 let answer t (answer : Worker.answer) =
   match answer with
-  | Settings_loaded (Ok settings) | Settings_saved (Ok settings) -> identify t (Worker.server_of settings)
+  | Settings_loaded (Ok settings) | Settings_saved (Ok settings) -> identify t settings
   | Settings_loaded (Error problem) ->
     (* The form shows the saved address when there is one. *)
     let problem, server_text =
       match problem with
       | No_server -> (None, default_server)
-      | No_token server -> (None, Uri.to_string server)
+      | Bad_credential { server; problem = Blank_workspace | Blank_token } -> (None, Uri.to_string server)
+      | Bad_credential { server; problem = Relative_workspace _ as problem } ->
+        (Some (Notice_text.credential_problem problem), Uri.to_string server)
       | Bad_server text -> (Some (Printf.sprintf "저장된 서버 주소 %S 를 읽지 못했어요." text), default_server)
       | Unreadable message -> (Some (Printf.sprintf "설정 파일을 읽지 못했어요: %s" message), default_server)
     in
     ({ t with connection = Disconnected { problem; server_text } }, [])
   | Settings_saved (Error message) -> (disconnected ~problem:(Printf.sprintf "설정을 저장하지 못했어요: %s" message) t, [])
-  | Identified { server; scope = _ } when not (is_identifying t server) ->
-    (* An answer for a connect the window has left. *)
-    (t, [])
-  | Identified { server; scope = Ok scope } -> connected t { server; scope }
-  | Identified { scope = Error Token_refused; server = _ } -> (disconnected ~problem:token_refused_problem t, [])
-  | Identified { server; scope = Error ((No_answer _ | Refused _ | Unreadable _ | Raised _) as failure) } ->
-    ({ t with connection = Unidentified { server; failure } }, [])
+  | Identified { settings; result } -> (
+    match t.connection with
+    | Identifying { settings = asked; after_refusal } when Settings.same asked settings -> (
+      match result with
+      | Ok connection -> connected t ~settings ~after_refusal connection
+      | Error (Whoami Token_refused) ->
+        (* A credential the server refused at once: a new session too. *)
+        (disconnected ~problem:(Notice_text.credential_refused settings.credential) t, [])
+      | Error ((Sign_in _ | Whoami (No_answer _ | Refused _ | Unreadable _ | Raised _)) as failure) ->
+        ({ t with connection = Unidentified { settings; failure } }, []))
+    | Identifying _ | Loading | Disconnected _ | Unidentified _ | Connected _ ->
+      (* An answer for a connect the window has left. *)
+      (t, []))
   | Saved_records { scope; loaded } -> saved_records t scope loaded
   | Roster { connection; roster = _ } when not (is_current t connection.server) ->
     (* A list read for a connection the window has left. *)
     (t, [])
-  | Roster { roster = Error Token_refused; connection = _ } -> (disconnected ~problem:token_refused_problem t, [])
+  | Roster { roster = Error Token_refused; connection = _ } -> refused t
   | Roster { connection; roster = (Ok _ | Error (No_answer _ | Refused _ | Unreadable _ | Raised _)) as roster } ->
     (set_desk t { (desk_of t connection.scope) with roster = Some roster }, [])
   | Chat_reply { connection; keeper; reply } -> chat_reply t connection keeper reply

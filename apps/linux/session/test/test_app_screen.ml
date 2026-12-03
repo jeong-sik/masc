@@ -7,8 +7,15 @@ open Masc_desktop_session
 open Masc_desktop_store
 module A = App_screen
 
-let settings : Settings.t = { server = Uri.of_string "http://127.0.0.1:8935/"; token = "t-1" }
-let server = Worker.server_of settings
+let settings : Settings.t = { server = Uri.of_string "http://127.0.0.1:8935/"; credential = Token "t-1" }
+
+(* What a token's requests carry. A workspace's come from its sign-in. *)
+let server_of (settings : Settings.t) : Http_exchange.server =
+  match settings.credential with
+  | Token token -> { base_uri = settings.server; credential = Bearer token }
+  | Workspace _ -> Alcotest.fail "a workspace's credential comes from its sign-in"
+
+let server = server_of settings
 
 let scope_of (server : Http_exchange.server) id =
   Connection_scope.make ~server:server.base_uri { kind = Human; id }
@@ -41,6 +48,16 @@ let chat_tokens commands =
       | Load_settings | Connect _ | Identify _ | Load_records _ | Read_roster _ | Quit -> None)
     commands
 
+(* What the form saves, as text. *)
+let saved commands =
+  List.filter_map
+    (function
+      | Worker.Connect { server; credential = Workspace folder } ->
+        Some (Printf.sprintf "%s workspace %s" (Uri.to_string server) folder)
+      | Connect { server; credential = Token token } -> Some (Printf.sprintf "%s token %s" (Uri.to_string server) token)
+      | Load_settings | Identify _ | Load_records _ | Read_roster _ | Chat _ | Quit -> None)
+    commands
+
 let check name expected (_, commands) = Alcotest.(check (list string)) name expected (command_names commands)
 
 let state t =
@@ -62,15 +79,15 @@ let problem t =
 let connect_as ?(settings = settings) t id =
   let t, asked = A.answer t (Settings_saved (Ok settings)) in
   Alcotest.(check (list string)) "asks whom the token belongs to" [ "identify" ] (command_names asked);
-  let server = Worker.server_of settings in
-  A.answer t (Identified { server; scope = Ok (scope_of server id) })
+  let server = server_of settings in
+  A.answer t (Identified { settings; result = Ok { server; scope = scope_of server id } })
 
 let connected () =
   let t, first = A.start () in
   Alcotest.(check (list string)) "reads the settings" [ "load settings" ] (command_names first);
   let t, asked = A.answer t (Settings_loaded (Ok settings)) in
   Alcotest.(check (list string)) "asks whom the token belongs to" [ "identify" ] (command_names asked);
-  let t, read = A.answer t (Identified { server; scope = Ok mine.scope }) in
+  let t, read = A.answer t (Identified { settings; result = Ok mine }) in
   Alcotest.(check (list string)) "reads the list and the records" [ "roster"; "load records" ] (command_names read);
   t
 
@@ -79,11 +96,23 @@ let the_form () =
   let t, _ = A.answer t (Settings_loaded (Error No_server)) in
   Alcotest.(check bool) "the form" true (is_form t);
   Alcotest.(check (option string)) "nothing to say the first time" None (problem t);
-  let t', none = A.connect t ~server_text:"ftp://x" ~token:"t" in
+  let t', none = A.connect t ~server_text:"ftp://x" ~credential:(Token "t") in
   Alcotest.(check (list string)) "a bad address" [] (command_names none);
   Alcotest.(check bool) "says so" true (problem t' <> None);
-  check "a blank token" [] (A.connect t ~server_text:"http://h:1" ~token:"  ");
-  check "both" [ "connect" ] (A.connect t ~server_text:" http://h:1 " ~token:" t ");
+  let stays name credential server_text =
+    let t', none = A.connect t ~server_text ~credential in
+    Alcotest.(check (list string)) name [] (command_names none);
+    Alcotest.(check bool) (name ^ ": says so") true (problem t' <> None)
+  in
+  stays "a blank token" (Token "  ") "http://h:1";
+  stays "a blank workspace" (Workspace " ") "http://127.0.0.1:8935";
+  stays "a relative workspace" (Workspace "me/work") "http://127.0.0.1:8935";
+  stays "a workspace for another computer" (Workspace "/w") "http://h:1";
+  let saves name credential server_text expected =
+    Alcotest.(check (list string)) name [ expected ] (saved (snd (A.connect t ~server_text ~credential)))
+  in
+  saves "a token" (Token " t ") " http://h:1 " "http://h:1 token t";
+  saves "a workspace" (Workspace " /home/me/work ") "http://localhost:8935" "http://localhost:8935 workspace /home/me/work";
   let t, _ = connect_as t "u-1" in
   Alcotest.(check string) "connected" "connected" (state t)
 
@@ -92,11 +121,19 @@ let form_address t =
   | Disconnected { server_text; problem = _ } -> Some server_text
   | Loading | Identifying _ | Unidentified _ | Connected _ -> None
 
-(* Without a token the form keeps the address that was saved. *)
+(* Without a usable credential the form keeps the address that was saved. *)
 let saved_address_without_token () =
+  let saved_address = Uri.of_string "https://masc.example:9443/" in
   let t, _ = A.start () in
-  let t, _ = A.answer t (Settings_loaded (Error (No_token (Uri.of_string "https://masc.example:9443/")))) in
+  let t, _ = A.answer t (Settings_loaded (Error (Bad_credential { server = saved_address; problem = Blank_token }))) in
   Alcotest.(check (option string)) "the saved address" (Some "https://masc.example:9443/") (form_address t);
+  Alcotest.(check (option string)) "nothing to say about a blank one" None (problem t);
+  let t, _ = A.start () in
+  let t, _ =
+    A.answer t (Settings_loaded (Error (Bad_credential { server = saved_address; problem = Relative_workspace "w" })))
+  in
+  Alcotest.(check (option string)) "the saved address, again" (Some "https://masc.example:9443/") (form_address t);
+  Alcotest.(check bool) "says why the folder is not used" true (problem t <> None);
   let t, _ = A.start () in
   let t, _ = A.answer t (Settings_loaded (Error No_server)) in
   Alcotest.(check (option string)) "masc's own without one" (Some A.default_server) (form_address t)
@@ -106,17 +143,18 @@ let saved_address_without_token () =
 let identify_failures () =
   let t, _ = A.start () in
   let t, _ = A.answer t (Settings_loaded (Ok settings)) in
-  let t, _ = A.answer t (Identified { server; scope = Error (No_answer Chat_operation.Went_quiet) }) in
+  let t, _ = A.answer t (Identified { settings; result = Error (Whoami (No_answer Chat_operation.Went_quiet)) }) in
   Alcotest.(check string) "the server did not say" "unidentified" (state t);
   Alcotest.(check (option string)) "no list" None (Option.map (fun _ -> "list") (A.roster t));
   let t, again = A.refresh_roster t in
   Alcotest.(check (list string)) "refresh asks again" [ "identify" ] (command_names again);
-  let t, _ = A.answer t (Identified { server; scope = Error Token_refused }) in
+  let t, _ = A.answer t (Identified { settings; result = Error (Whoami Token_refused) }) in
   Alcotest.(check bool) "a refused token goes back to the form" true (is_form t);
-  Alcotest.(check bool) "says why" true (problem t <> None);
-  let other : Settings.t = { server = Uri.of_string "http://127.0.0.1:9935/"; token = "t-9" } in
+  Alcotest.(check (option string)) "says it was the token" (Some (Notice_text.credential_refused settings.credential))
+    (problem t);
+  let other : Settings.t = { server = Uri.of_string "http://127.0.0.1:9935/"; credential = Token "t-9" } in
   let t, _ = A.answer t (Settings_saved (Ok other)) in
-  let t, none = A.answer t (Identified { server; scope = Ok mine.scope }) in
+  let t, none = A.answer t (Identified { settings; result = Ok mine }) in
   Alcotest.(check (list string)) "the old connect's answer" [] (command_names none);
   Alcotest.(check string) "still asking the new server" "identifying" (state t)
 
@@ -187,7 +225,7 @@ let two_refusals () =
 let old_token_refused () =
   let t = streaming (connected ()) "imp" "op-1" in
   let t, _ = A.disconnect t in
-  let newer : Settings.t = { settings with token = "t-2" } in
+  let newer : Settings.t = { settings with credential = Token "t-2" } in
   let t, _ = connect_as ~settings:newer t "u-1" in
   Alcotest.(check string) "the same account's chat" "running op-1" (activity t "imp");
   let t, again = A.answer t (event "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
@@ -195,7 +233,7 @@ let old_token_refused () =
   Alcotest.(check (list string)) "reads the records again" [ "load records" ] (command_names again);
   let t, _ = A.answer t (Roster { connection = mine; roster = Error Token_refused }) in
   Alcotest.(check bool) "an old list read does not either" false (is_form t);
-  let now : Worker.connection = { mine with server = Worker.server_of newer } in
+  let now : Worker.connection = { mine with server = server_of newer } in
   let t, _ = A.answer t (event ~connection:now "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
   Alcotest.(check bool) "the token in use does" true (is_form t)
 
@@ -207,7 +245,7 @@ let another_server () =
   let t = streaming (connected ()) "imp" "op-1" in
   let t, _ = A.act t "imp" (fun chat -> (Chat_screen.edit_draft chat "half typed", [])) in
   let t, _ = A.disconnect t in
-  let elsewhere : Settings.t = { server = Uri.of_string "http://127.0.0.1:9935/"; token = "t-9" } in
+  let elsewhere : Settings.t = { server = Uri.of_string "http://127.0.0.1:9935/"; credential = Token "t-9" } in
   let t, _ = connect_as ~settings:elsewhere t "u-1" in
   Alcotest.(check string) "no chat of the first server" "no chat" (activity t "imp");
   let t, opened = A.select t "imp" in
@@ -233,7 +271,7 @@ let another_server () =
 let another_account () =
   let t = streaming (connected ()) "imp" "op-1" in
   let t, _ = A.disconnect t in
-  let theirs : Settings.t = { settings with token = "t-other" } in
+  let theirs : Settings.t = { settings with credential = Token "t-other" } in
   let t, _ = connect_as ~settings:theirs t "u-2" in
   Alcotest.(check string) "no chat of the first account" "no chat" (activity t "imp");
   let t, none = A.answer t (event "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
@@ -266,6 +304,58 @@ let roster_refused () =
   Alcotest.(check bool) "back to the form" true (is_form t);
   Alcotest.(check bool) "says why" true (problem t <> None)
 
+(* A workspace on this computer: the worker signs in and the requests
+   carry the session it gave. *)
+let workspace : Settings.t = { server = Uri.of_string "http://127.0.0.1:8935/"; credential = Workspace "/home/me/work" }
+
+let session cookie : Worker.connection =
+  let server : Http_exchange.server =
+    { base_uri = workspace.server; credential = Session { cookie; csrf = "x-" ^ cookie } }
+  in
+  { server; scope = scope_of server "u-1" }
+
+let signed_in t cookie =
+  let t, asked = A.answer t (Settings_saved (Ok workspace)) in
+  Alcotest.(check (list string)) "signs in" [ "identify" ] (command_names asked);
+  let t, read = A.answer t (Identified { settings = workspace; result = Ok (session cookie) }) in
+  Alcotest.(check (list string)) "reads the list and the records" [ "roster"; "load records" ] (command_names read);
+  t
+
+(* A session the server refused signs in again once, and the chats stay;
+   a refusal of the new session goes to the form. *)
+let session_refused_signs_in_again () =
+  let t, _ = A.start () in
+  let first = session "c-1" and second = session "c-2" in
+  let t = streaming (signed_in t "c-1") "imp" "op-1" in
+  let t, again = A.answer t (event ~connection:first "imp" "op-1" (Sign_in Chat_operation.nothing_shown)) in
+  Alcotest.(check string) "signs in again, not the form" "identifying" (state t);
+  Alcotest.(check (list string)) "asks the worker" [ "identify" ] (command_names again);
+  let t, read = A.answer t (Identified { settings = workspace; result = Ok second }) in
+  Alcotest.(check (list string)) "the same scope reads its records again" [ "roster"; "load records" ] (command_names read);
+  let t, resumed = A.answer t (records second.scope [ record "imp" "op-1" ]) in
+  Alcotest.(check (list string)) "the stopped run resumes" [ "run imp op-1" ] (command_names resumed);
+  Alcotest.(check (list string)) "with the new session" [ "c-2" ] (chat_tokens resumed);
+  let t, none = A.answer t (Roster { connection = first; roster = Error Token_refused }) in
+  Alcotest.(check (list string)) "the old session's refusal changes nothing" [] (command_names none);
+  Alcotest.(check string) "still connected" "connected" (state t);
+  let t, _ = A.answer t (Roster { connection = second; roster = Error Token_refused }) in
+  Alcotest.(check bool) "a refusal of the new session goes to the form" true (is_form t);
+  Alcotest.(check (option string)) "says it was the workspace's session"
+    (Some (Notice_text.credential_refused workspace.credential))
+    (problem t)
+
+(* A fresh session whoami refuses goes to the form; a sign-in that did not
+   work waits for refresh, which signs in again. *)
+let session_identify_failures () =
+  let t, _ = A.start () in
+  let t, _ = A.answer t (Settings_loaded (Ok workspace)) in
+  let t, _ = A.answer t (Identified { settings = workspace; result = Error (Sign_in (Key_missing "/k")) }) in
+  Alcotest.(check string) "no key" "unidentified" (state t);
+  let t, again = A.refresh_roster t in
+  Alcotest.(check (list string)) "refresh signs in again" [ "identify" ] (command_names again);
+  let t, _ = A.answer t (Identified { settings = workspace; result = Error (Whoami Token_refused) }) in
+  Alcotest.(check bool) "a new session refused goes to the form" true (is_form t)
+
 let not_connected () =
   let t, _ = A.start () in
   check "no chat before connecting" [] (A.select t "imp");
@@ -288,5 +378,7 @@ let () =
           Alcotest.test_case "another account" `Quick another_account;
           Alcotest.test_case "roster refused" `Quick roster_refused;
           Alcotest.test_case "not connected" `Quick not_connected;
+          Alcotest.test_case "a session refused signs in again" `Quick session_refused_signs_in_again;
+          Alcotest.test_case "session identify failures" `Quick session_identify_failures;
         ] );
     ]

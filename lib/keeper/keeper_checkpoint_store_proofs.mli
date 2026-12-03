@@ -1,0 +1,23 @@
+(** The proof ({!Agent_core.Checkpoint_objects.proof}) of the canonical head
+    a Keeper's turn last loaded for its saves or saved, by canonical file.
+    The turn's next save is planned onto the stored head from it
+    ({!Agent_core.Checkpoint_objects.plan_onto}), so that save encodes only
+    the messages after the proven ones.
+
+    A proof holds its messages weakly: a word per message, and no message
+    kept alive. A Keeper has at most one proof here: keeping one drops the
+    Keeper's others, and unregistering the Keeper drops it.
+
+    A proof is a claim about one head, not about the file. The save checks
+    it against the head it reads under the session lock, so a proof another
+    writer made stale costs that save a full plan and nothing else.
+    [Keeper_checkpoint_store] includes this module. *)
+
+val find_turn_proof : canonical_path:string -> Agent_core.Checkpoint_objects.proof option
+
+(** Keep [proof] for [canonical_path], for [keeper_name]'s next save. *)
+val keep_turn_proof :
+  canonical_path:string -> keeper_name:string -> Agent_core.Checkpoint_objects.proof -> unit
+
+(** Drop the proofs of [keeper_name]'s files under [session_root]. *)
+val forget_turn_proofs : session_root:string -> keeper_name:string -> unit

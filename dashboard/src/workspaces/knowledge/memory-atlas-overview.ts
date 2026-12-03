@@ -1,28 +1,185 @@
 import { html } from 'htm/preact'
-import { toneForCategory, type GraphClusterBox, type GraphTone, type MemoryGraphLayout } from './memory-graph-model'
+import {
+  toneForCategory,
+  type GraphBounds,
+  type GraphClusterBox,
+  type GraphEdgePath,
+  type GraphTone,
+  type MemoryGraphLayout,
+} from './memory-graph-model'
 
-export function atlasOverviewPaths(layout: MemoryGraphLayout, matched?: ReadonlySet<string>) {
-  const nodes = new Map<string, { tone: GraphTone; context: boolean; parts: string[] }>()
-  const edges = new Map<string, { tone: GraphTone; dashed: boolean; parts: string[] }>()
-  for (const node of layout.nodes) {
+const CELL_MIN_PX = 24
+const READABLE_TERRITORY_PX = 144
+
+interface TerritoryProjection {
+  readonly cluster: GraphClusterBox
+  readonly width: number
+  readonly centerX: number
+  readonly scaleX: number
+}
+
+export function singleTerritoryOverview(
+  clusters: readonly GraphClusterBox[], viewportWidth: number, zoom: number,
+): TerritoryProjection | null {
+  if (clusters.length !== 1) return null
+  const cluster = clusters[0]!
+  // A single very tall territory can become a narrow stripe when fitted. Spread
+  // its overview horizontally without changing the camera or detail geometry.
+  const width = Math.min(READABLE_TERRITORY_PX, viewportWidth / 2) / zoom
+  return width > cluster.w ? {
+    cluster, width, centerX: cluster.x + cluster.w / 2, scaleX: width / cluster.w,
+  } : null
+}
+
+export function viewportWithinTerritory(
+  bounds: GraphBounds, { centerX, scaleX }: TerritoryProjection,
+): GraphBounds {
+  return {
+    ...bounds,
+    left: centerX + (bounds.left - centerX) / scaleX,
+    right: centerX + (bounds.right - centerX) / scaleX,
+  }
+}
+
+interface ClusterMark {
+  readonly tone: GraphTone
+  readonly context: boolean
+  xSum: number
+  ySum: number
+  count: number
+}
+
+interface OverviewCell {
+  readonly key: string
+  readonly marks: Map<string, ClusterMark>
+  xSum: number
+  ySum: number
+  count: number
+}
+
+interface RelationBand {
+  readonly from: OverviewCell
+  readonly to: OverviewCell
+  readonly tone: GraphTone
+  readonly dashed: boolean
+  count: number
+}
+
+function relationPath({ from, to }: RelationBand, lane: number, zoom: number, stretched: boolean): string {
+  const x = from.xSum / from.count
+  const y = from.ySum / from.count
+  const toX = to.xSum / to.count
+  const toY = to.ySum / to.count
+  const distance = Math.hypot(toX - x, toY - y)
+  const step = 4 / zoom
+  const round = Math.round
+  if (distance === 0) return `M${round(x - step)},${round(y + lane * step)}h${round(2 * step)}`
+  const spanX = Math.abs(toX - x)
+  const spanY = Math.abs(toY - y)
+  if (stretched && spanX > step && spanY > 2 * spanX) {
+    // Stack links sharing a distant column along the same narrow channel.
+    // Direct diagonals would converge into a filled wedge around a busy memory.
+    const sx = Math.sign(toX - x)
+    const sy = Math.sign(toY - y)
+    const radius = Math.min(step * 2, spanX / (3 + 2 * Math.abs(lane)))
+    const spine = (x + toX) / 2 + lane * radius * sx
+    return [
+      `M${round(x)},${round(y)}H${round(spine - radius * sx)}`,
+      `Q${round(spine)},${round(y)} ${round(spine)},${round(y + radius * sy)}`,
+      `V${round(toY - radius * sy)}`,
+      `Q${round(spine)},${round(toY)} ${round(spine + radius * sx)},${round(toY)}H${round(toX)}`,
+    ].join('')
+  }
+  const bend = Math.min(step, distance / 4) * (0.5 + lane)
+  const midX = (x + toX) / 2 - (toY - y) * bend / distance
+  const midY = (y + toY) / 2 + (toX - x) * bend / distance
+  return `M${round(x)},${round(y)}Q${round(midX)},${round(midY)} ${round(toX)},${round(toY)}`
+}
+
+export function atlasOverviewPaths(
+  scene: Pick<MemoryGraphLayout, 'nodes' | 'edges'>,
+  zoom: number,
+  matched?: ReadonlySet<string>,
+  projection?: TerritoryProjection | null,
+) {
+  // Snap grid resolution to powers of two so small zoom and pan changes keep the same groups.
+  const cellSize = CELL_MIN_PX / 2 ** Math.floor(Math.log2(zoom))
+  const cells = new Map<string, OverviewCell>()
+  const cellByNode = new Map<string, OverviewCell>()
+  const projectionCenter = projection?.centerX ?? 0
+  const projectionScale = projection?.scaleX ?? 1
+  for (const node of scene.nodes) {
+    const x = projectionCenter + (node.x + node.w / 2 - projectionCenter) * projectionScale
+    const y = node.y + node.h / 2
+    const cellKey = `${Math.floor(x / cellSize)},${Math.floor(y / cellSize)}:${node.clusterId ?? ''}`
+    let cell = cells.get(cellKey)
+    if (!cell) {
+      cell = { key: cellKey, xSum: 0, ySum: 0, count: 0, marks: new Map() }
+      cells.set(cellKey, cell)
+    }
+    cellByNode.set(node.id, cell)
+    cell.xSum += x
+    cell.ySum += y
+    cell.count++
+
     const tone = toneForCategory(node.category)
     const context = matched !== undefined && !matched.has(node.rawId)
     const key = `${tone}:${context}`
-    let path = nodes.get(key)
-    if (!path) nodes.set(key, path = { tone, context, parts: [] })
-    const x = node.x + node.w * 0.14
-    const y = node.y + node.h * 0.47
-    path.parts.push(`M${x},${y}h${node.w * 0.68}`)
+    let mark = cell.marks.get(key)
+    if (!mark) {
+      mark = { tone, context, xSum: 0, ySum: 0, count: 0 }
+      cell.marks.set(key, mark)
+    }
+    mark.xSum += x
+    mark.ySum += y
+    mark.count++
   }
-  for (const edge of layout.edges) {
-    const key = `${edge.tone}:${edge.dashed}`
-    let path = edges.get(key)
-    if (!path) edges.set(key, path = { tone: edge.tone, dashed: edge.dashed, parts: [] })
-    path.parts.push(edge.pathD)
+
+  const nodes = new Map<string, { tone: GraphTone; context: boolean; parts: string[] }>()
+  const markHalfWidth = 2.5 / zoom
+  for (const { marks } of cells.values()) {
+    for (const [key, { tone, context, xSum, ySum, count }] of marks) {
+      let shape = nodes.get(key)
+      if (!shape) {
+        shape = { tone, context, parts: [] }
+        nodes.set(key, shape)
+      }
+      shape.parts.push(`M${Math.round(xSum / count - markHalfWidth)},${Math.round(ySum / count)}h${Math.round(2 * markHalfWidth)}`)
+    }
   }
+
+  const pairs = new Map<string, Map<GraphEdgePath['kind'], RelationBand>>()
+  let relationCount = 0
+  for (const { fromId, toId, kind, tone, dashed } of scene.edges) {
+    const from = cellByNode.get(fromId)
+    const to = cellByNode.get(toId)
+    if (!from || !to) continue
+    relationCount++
+    const pairKey = JSON.stringify([from.key, to.key])
+    let pair = pairs.get(pairKey)
+    if (!pair) {
+      pair = new Map()
+      pairs.set(pairKey, pair)
+    }
+    const band = pair.get(kind)
+    if (band) band.count++
+    else pair.set(kind, { from, to, tone, dashed, count: 1 })
+  }
+  const edges = [...pairs].flatMap(([key, pair]) =>
+    [...pair].map(([kind, band], index) => ({
+      key: `${key}:${kind}`,
+      kind,
+      tone: band.tone,
+      dashed: band.dashed,
+      count: band.count,
+      path: relationPath(band, index - (pair.size - 1) / 2, zoom, projection != null),
+      width: Math.min(4, 0.8 + Math.log2(band.count) * 0.6),
+    })),
+  )
   return {
+    relationCount,
     nodes: [...nodes].map(([key, { tone, context, parts }]) => ({ key, tone, context, path: parts.join(' ') })),
-    edges: [...edges].map(([key, { tone, dashed, parts }]) => ({ key, tone, dashed, path: parts.join(' ') })),
+    edges,
   }
 }
 
@@ -30,9 +187,10 @@ export function atlasTerritoryLabelFits(cluster: GraphClusterBox, zoom: number):
   return cluster.w * zoom >= 105 && cluster.h * zoom >= 40
 }
 
-export function AtlasTerritory({ cluster, overview, zoom, onEnter }: {
+export function AtlasTerritory({ cluster, overview, overviewWidth, zoom, onEnter }: {
   readonly cluster: GraphClusterBox
   readonly overview: boolean
+  readonly overviewWidth?: number
   readonly zoom: number
   readonly onEnter: (cluster: GraphClusterBox) => void
 }) {
@@ -56,7 +214,8 @@ export function AtlasTerritory({ cluster, overview, zoom, onEnter }: {
         event.stopPropagation()
         onEnter(cluster)
       } : undefined}>
-      <rect class="mg-atlas-territory-box" x=${x} y=${y} width=${w} height=${h} />
+      <rect class="mg-atlas-territory-box" x=${overviewWidth === undefined ? x : x + (w - overviewWidth) / 2}
+        y=${y} width=${overviewWidth ?? w} height=${h} />
       ${canShowTitle && html`
         <circle class="mg-atlas-category-mark" cx=${x + 19} cy=${y + labelY - labelUnits * 0.34}
           r=${labelUnits * 0.15} aria-hidden="true" />

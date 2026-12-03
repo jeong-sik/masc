@@ -1,6 +1,6 @@
 import './world-memory-keeper-comparison.css'
 import { html } from 'htm/preact'
-import { useMemo, useState } from 'preact/hooks'
+import { useMemo } from 'preact/hooks'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { labelForWorldEdgeKind, type WorldMemoryEdge } from './memory-graph-model'
 import { asNonEmptyString, type WorldClaimRow } from './types'
@@ -12,12 +12,20 @@ interface KeeperComparisonProps {
   readonly edges: readonly WorldMemoryEdge[]
   readonly participation: ReturnType<typeof indexWorldMemoryParticipation>
   readonly visibleClaimIds?: ReadonlySet<string>
-  readonly initialKeepers: ReadonlySet<string>
+  readonly state: WorldMemoryKeeperComparisonState
+  readonly onChange: (update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => void
   readonly onOpenClaim: (claimId: string) => void
 }
 
 type KeeperPair = readonly [first: string, second: string]
 type EvidenceView = 'shared' | 'relations'
+
+export interface WorldMemoryKeeperComparisonState {
+  readonly pair: KeeperPair
+  readonly evidenceView: EvidenceView | null
+  readonly page: number
+}
+
 const PAGE_SIZE = 12
 
 function ClaimCard({ claim, pair, onOpenClaim }: {
@@ -72,13 +80,8 @@ function ClaimRelation({ record, claims, pair, onOpenClaim }: {
 }
 
 export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
-  const { participation, edges, visibleClaimIds, claims, onOpenClaim } = props
-  const [pair, setPair] = useState<KeeperPair>(() => {
-    const [first = '', second = ''] = props.initialKeepers
-    return [first, second]
-  })
-  const [evidenceView, setEvidenceView] = useState<EvidenceView | null>(null)
-  const [page, setPage] = useState(0)
+  const { participation, edges, visibleClaimIds, claims, onOpenClaim, onChange, state } = props
+  const { pair, evidenceView, page } = state
   const [first, second] = pair
   const firstAvailable = participation.byKeeper.has(first) ? first : ''
   const secondAvailable = participation.byKeeper.has(second) ? second : ''
@@ -96,14 +99,15 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
   const end = start + PAGE_SIZE
 
   const chooseView = (view: EvidenceView) => {
-    setPage(0)
-    setEvidenceView(view)
+    onChange((current) => ({ ...current, evidenceView: view, page: 0 }))
   }
 
   const chooseKeeper = (index: number, value: string) => {
-    setPage(0)
-    setEvidenceView(null)
-    setPair((current) => index === 0 ? [value, current[1]] : [current[0], value])
+    onChange(({ pair: [first, second] }) => ({
+      pair: index === 0 ? [value, second] : [first, value],
+      evidenceView: null,
+      page: 0,
+    }))
   }
 
   return html`
@@ -153,10 +157,10 @@ export function WorldMemoryKeeperComparison(props: KeeperComparisonProps) {
           ${records > PAGE_SIZE && html`
             <div class="wk-comparison-pages" role="group" aria-label="관계 근거 페이지">
               <button type="button" class="mg-zoom-btn" aria-disabled=${currentPage === 0}
-                onClick=${() => { if (currentPage > 0) setPage(currentPage - 1) }}>이전</button>
+              onClick=${() => { if (currentPage > 0) onChange((current) => ({ ...current, page: currentPage - 1 })) }}>이전</button>
               <span aria-live="polite">${start + 1}–${Math.min(end, records)} / ${records.toLocaleString()}</span>
               <button type="button" class="mg-zoom-btn" aria-disabled=${end >= records}
-                onClick=${() => { if (end < records) setPage(currentPage + 1) }}>다음</button>
+              onClick=${() => { if (end < records) onChange((current) => ({ ...current, page: currentPage + 1 })) }}>다음</button>
             </div>`}
         `}
       `}

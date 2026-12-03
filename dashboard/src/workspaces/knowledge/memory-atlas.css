@@ -136,11 +136,15 @@
   color: var(--fg-2);
 }
 
-.mg-atlas-zoom-hint { margin-inline-start: 0.3rem; color: var(--fg-2); }
-
 .mg-atlas-caption strong {
   font: 650 0.93rem var(--font-mono);
   color: var(--fg-1);
+}
+
+.mg-atlas-caption .mg-atlas-caption-territory {
+  min-width: 0;
+  font-family: inherit;
+  overflow-wrap: anywhere;
 }
 
 .mg-shell--atlas .mg-world-scope {
@@ -211,7 +215,6 @@
 .mg-atlas-overview { pointer-events: none; }
 .mg-atlas-overview-links {
   stroke: currentColor;
-  stroke-width: 0.5px;
   fill: none;
   opacity: 0.66;
   vector-effect: non-scaling-stroke;
@@ -228,7 +231,6 @@
 
 .mg-atlas-overview-marks.is-context { opacity: 0.39; stroke-width: 0.9px; }
 
-.mg-shell--atlas .mg-node-title { font-size: 14px; font-weight: 620; }
 .mg-shell--atlas .mg-node-tag { letter-spacing: 0.03em; }
 .mg-shell--atlas .mg-node.is-dimmed { opacity: 0.46; }
 .mg-shell--atlas .mg-node-rect {

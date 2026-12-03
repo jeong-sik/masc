@@ -948,20 +948,35 @@
   stroke-width: 2;
 }
 
-.mg-world-map .mg-node :is(.mg-node-title, .mg-node-tag) {
+.mg-world-map .mg-node .mg-node-tag {
+  fill: var(--fg-2);
+  letter-spacing: 0;
   stroke: var(--atlas-node-paper, var(--atlas-surface));
   stroke-width: 4px;
   stroke-linejoin: round;
   paint-order: stroke;
 }
 
-.mg-world-map .mg-node .mg-node-tag {
-  fill: var(--fg-2);
-  letter-spacing: 0;
+.mg-atlas-node-title-box {
+  pointer-events: none;
 }
 
-.mg-world-map .mg-node.is-selected .mg-node-title {
-  fill: var(--atlas-blue);
+.mg-atlas-node-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--atlas-ink);
+  font-size: 14px;
+  font-weight: 620;
+  line-height: 16px;
+  -webkit-text-stroke: 3px var(--atlas-node-paper, var(--atlas-surface));
+  paint-order: stroke fill;
+}
+
+.mg-world-map .mg-node.is-selected .mg-atlas-node-title {
+  color: var(--atlas-blue);
   font-weight: 700;
 }
 

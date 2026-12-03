@@ -426,6 +426,14 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(comparison()!.querySelector('[aria-label="출처에서 결과로 종합"]')).not.toBeNull()
       expect(comparison()!.querySelector('.wk-comparison-reason')?.textContent).toContain('Derived UI spec from OKLCH policy')
     })
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-chronology"]')!.click()
+    await vi.waitFor(() => expect(comparison()).toBeNull())
+    container.querySelector<HTMLButtonElement>('[data-testid="mg-tab-categories"]')!.click()
+    await vi.waitFor(() => {
+      const keepers = Array.from(comparison()?.querySelectorAll('select') ?? [], (select) => select.value)
+      expect(keepers).toEqual(['atlas', 'ocaml-dev'])
+      expect(comparison()?.querySelector('.wk-comparison-reason')?.textContent).toContain('Derived UI spec from OKLCH policy')
+    })
     const endpoints = comparison()!.querySelectorAll<HTMLButtonElement>('.wk-comparison-claim')
     expect(endpoints[0]?.textContent).toContain('Use strict OKLCH tokens')
     expect(endpoints[1]?.textContent).toContain('Synthesized multi-node')
@@ -438,6 +446,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
   })
 
   it('combines public World Memory scopes while retaining related claims', async () => {
+    vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1280)
+    vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(650)
     const claims = [
       {
         claim_id: 'wf-shared', claim: 'Shared integration', category: 'validated_approach',

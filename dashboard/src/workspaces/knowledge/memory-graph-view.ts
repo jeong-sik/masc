@@ -20,7 +20,13 @@ import { formatBrushRangeLabel, type UPlotBrushRange } from '../../components/pr
 import { layoutMemoryDependencies } from './memory-dependency-layout'
 import { AtlasIndex } from './memory-atlas-index'
 import { ATLAS_EDGE_LABEL_BASELINE, planAtlasEdgeLabels } from './memory-atlas-edge-labels'
-import { AtlasTerritory, atlasOverviewPaths, atlasTerritoryLabelFits } from './memory-atlas-overview'
+import {
+  AtlasTerritory,
+  atlasOverviewPaths,
+  atlasTerritoryLabelFits,
+  singleTerritoryOverview,
+  viewportWithinTerritory,
+} from './memory-atlas-overview'
 import { prepareMemoryGraph } from './memory-graph-scene'
 import { GraphPageControls, MemoryRelationshipFlow } from './memory-graph-relations'
 import type { WorldMemoryScope } from './world-memory-scope'
@@ -83,7 +89,7 @@ const STAGE_VIEW_W = 920
 const STAGE_VIEW_H = 460
 const READABLE_ZOOM = 0.85
 const CANVAS_OVERSCAN = 80
-const ATLAS_DETAIL_ZOOM = 0.58
+const ATLAS_DETAIL_ZOOM = 0.8
 const ATLAS_COMPACT_WIDTH = 650
 const ATLAS_LABEL_MIN_ZOOM = 0.24
 const NO_NODES: ReadonlyMap<string, GraphNodeBox> = new Map()
@@ -763,6 +769,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     vx: number
     vy: number
   } | null>(null)
+  const draggedAtlasPointer = useRef(false)
   const minimapDraggingRef = useRef(false)
   const minimapDraggedRef = useRef(false)
   const dragFrame = useRef<number | null>(null)
@@ -848,7 +855,6 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     : undefined
   const canvasVisible = graphVisible && !showAtlasIndex
   const atlasOverview = canvasVisible && isAtlas && zoom < ATLAS_DETAIL_ZOOM
-  const drawOverviewPaths = atlasOverview && zoom >= ATLAS_LABEL_MIN_ZOOM
   useLayoutEffect(() => {
     const target = pendingAtlasFocus.current
     if (!graphVisible || !target) return
@@ -1319,8 +1325,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
   const handlePointerDown = (e: PointerEvent) => {
     if (e.button !== 0 || dragOrigin.current) return
+    draggedAtlasPointer.current = false
     const target = e.target as Element | null
-    if (target?.closest('[data-mg-node="true"]')) return
+    const atlasTouch = isAtlas && (e.pointerType === 'touch' || e.pointerType === 'pen')
+    if (!atlasTouch && target?.closest('[data-mg-node="true"]')) return
     cancelMotionRafs()
     const rect = canvasRef.current?.getBoundingClientRect()
     dragOrigin.current = {
@@ -1356,6 +1364,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     if (!origin.moving) {
       if (Math.hypot(dx, dy) < 3) return
       origin.moving = true
+      draggedAtlasPointer.current = isAtlas
       territoryFocus.current = null
       const svg = e.currentTarget as SVGSVGElement
       svg.setPointerCapture?.(e.pointerId)
@@ -1492,18 +1501,21 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     right: (viewport.w - pan.x) / zoom,
     bottom: (viewport.h - pan.y) / zoom,
   }), [pan, viewport, zoom])
+  const overviewProjection = useMemo(() => atlasOverview
+    ? singleTerritoryOverview(activeGraphLayout.clusters, viewport.w, zoom) : null,
+  [atlasOverview, activeGraphLayout.clusters, viewport.w, zoom])
   const visibleScene = useMemo(() => {
     if (!sceneIndex) return activeGraphLayout
+    const bounds = overviewProjection ? viewportWithinTerritory(visibleBounds, overviewProjection) : visibleBounds
     const padding = CANVAS_OVERSCAN / zoom
     const overscan = {
-      left: visibleBounds.left - padding,
-      top: visibleBounds.top - padding,
-      right: visibleBounds.right + padding,
-      bottom: visibleBounds.bottom + padding,
+      left: bounds.left - padding,
+      top: bounds.top - padding,
+      right: bounds.right + padding,
+      bottom: bounds.bottom + padding,
     }
-    if (atlasOverview) return { clusters: sceneIndex.visibleClusters(overscan), nodes: [], edges: [] }
-    return isAtlas ? sceneIndex.visibleWithEndpoints(visibleBounds, overscan) : sceneIndex.visible(overscan)
-  }, [activeGraphLayout, atlasOverview, isAtlas, sceneIndex, visibleBounds, zoom])
+    return isAtlas ? sceneIndex.visibleWithEndpoints(bounds, overscan) : sceneIndex.visible(overscan)
+  }, [activeGraphLayout, isAtlas, sceneIndex, visibleBounds, zoom, overviewProjection])
   const atlasRelationships = useMemo(() => {
     if (!isAtlas || atlasOverview || !sceneIndex || selectedNode === null) return null
     const background: GraphEdgePath[] = []
@@ -1521,8 +1533,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
     }
   }, [isAtlas, atlasOverview, sceneIndex, selectedNode, visibleScene.edges, visibleBounds])
   const overviewPaths = useMemo(
-    () => drawOverviewPaths ? atlasOverviewPaths(activeGraphLayout, props.highlightedClaimIds) : null,
-    [activeGraphLayout, drawOverviewPaths, props.highlightedClaimIds],
+    () => atlasOverview ? atlasOverviewPaths(visibleScene, zoom, props.highlightedClaimIds, overviewProjection) : null,
+    [atlasOverview, visibleScene, zoom, props.highlightedClaimIds, overviewProjection],
   )
   const minimapNodes = canvasVisible && !atlasOverview ? preparedGraph?.minimapPath ?? '' : ''
 
@@ -1532,6 +1544,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
   const focusedTerritory = isAtlas && territoryFocus.current
     ? activeGraphLayout.clusters.find(({ id }) => id === territoryFocus.current)
     : undefined
+  const namedTerritory = focusedTerritory
+    ?? (atlasOverview && visibleScene.clusters.length === 1 ? visibleScene.clusters[0] : undefined)
   const rendererTabs = html`
     <button type="button" role="tab" class="mg-seg-btn" data-testid="mg-tab-mermaid"
       aria-selected=${tab === 'mermaid'} onClick=${() => selectTab('mermaid')}>Pele / Mermaid</button>
@@ -1632,9 +1646,8 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
       ${graphVisible && !showAtlasIndex && html`
         <div class="mg-controls-row">
           ${isAtlas ? html`<span class="mg-atlas-caption">
-            ${focusedTerritory ? html`<strong>${focusedTerritory.label}</strong>` : html`
+            ${namedTerritory ? html`<strong class="mg-atlas-caption-territory">${namedTerritory.label}</strong>` : html`
               기억 묶음 <strong>${activeGraphLayout.clusters.length.toLocaleString()}</strong>`}
-            ${atlasOverview && !drawOverviewPaths && html`<span class="mg-atlas-zoom-hint">확대하면 관계선이 표시됩니다</span>`}
           </span>` : html`
           <div class="mg-cat-chips" role="group" aria-label="카테고리 필터">
             ${props.availableCategories && props.availableCategories.length > 0 && props.onCategoryFilterChange && tab === 'categories' && html`
@@ -1780,6 +1793,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                     data-testid=${atlasOverview ? 'mg-atlas-overview' : undefined}>
                     ${visibleScene.clusters.map((cluster) => isAtlas ? html`
                       <${AtlasTerritory} key=${cluster.id} cluster=${cluster} overview=${atlasOverview}
+                        overviewWidth=${overviewProjection?.cluster === cluster ? overviewProjection.width : undefined}
                         zoom=${zoom} onEnter=${enterTerritory} />
                     ` : html`
                       <g key=${cluster.id} data-testid="mg-cluster">
@@ -1798,9 +1812,10 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
 
                     ${overviewPaths && html`
                       <g class="mg-atlas-overview" aria-hidden="true">
-                        ${overviewPaths.edges.map(({ key, tone, path, dashed }) => html`
+                        ${overviewPaths.edges.map(({ key, tone, path, dashed, count, width }) => html`
                           <path key=${key} d=${path} class=${`mg-edge--${tone} mg-atlas-overview-links`}
-                            stroke-dasharray=${dashed ? '2 3' : undefined} />
+                            data-relations=${count} style=${{ strokeWidth: width }}
+                            stroke-dasharray=${dashed ? '3 3' : undefined} />
                         `)}
                         ${overviewPaths.nodes.map(({ key, tone, path, context }) => html`
                           <path key=${key} d=${path} class=${`mg-atlas-territory--${tone} mg-atlas-overview-marks ${context ? 'is-context' : ''}`} />
@@ -1846,7 +1861,11 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                       const isDimmed = (connectedIds !== null && !connectedIds.has(node.id))
                         || (searchMatchIds !== null && !isSearchMatch)
                       const scopeMatch = props.highlightedClaimIds?.has(node.rawId)
-                      const [titleLine1, titleLine2] = splitNodeTitleLines(node.fullClaim, isAtlas ? 23 : isDependencyMap ? 17 : 34)
+                      const canTabToNode = !isAtlas || (
+                        node.x < visibleBounds.right && node.x + node.w > visibleBounds.left
+                        && node.y < visibleBounds.bottom && node.y + node.h > visibleBounds.top
+                      )
+                      const titleLines = isAtlas ? null : splitNodeTitleLines(node.fullClaim, isDependencyMap ? 17 : 34)
                       const nodeTone = isAtlas ? toneForCategory(node.category) : node.tone
                       const participantCount = props.worldParticipants?.get(node.rawId)?.size ?? new Set(node.keepers).size
                       const heatLabel = node.retrievedCount !== null && node.retrievedCount > 0 ? `×${node.retrievedCount}` : null
@@ -1857,12 +1876,15 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                           data-testid="mg-node"
                           data-scope-match=${scopeMatch === undefined ? undefined : scopeMatch ? 'direct' : 'context'}
                           role="button"
-                          tabindex="0"
-                          aria-label=${`${node.tag} ${node.category}: ${node.title}${isAtlas && participantCount > 1 ? ` · Keeper ${participantCount}명 공동 기여` : ''}${scopeMatch === undefined ? '' : scopeMatch ? ' · 직접 일치' : ' · 연결된 기억'}`}
+                          tabindex=${canTabToNode ? 0 : -1}
+                          aria-label=${`${node.tag} ${node.category}: ${isAtlas ? node.fullClaim : node.title}${isAtlas && participantCount > 1 ? ` · Keeper ${participantCount}명 공동 기여` : ''}${scopeMatch === undefined ? '' : scopeMatch ? ' · 직접 일치' : ' · 연결된 기억'}`}
                           aria-pressed=${isSelected}
                           class=${`mg-node ${isSelected ? 'is-selected' : ''} ${isSearchMatch ? 'is-matched' : ''} ${isDimmed ? 'is-dimmed' : ''}`}
                           transform=${`translate(${node.x}, ${node.y})`}
-                          onClick=${() => toggleNode(node)}
+                          onClick=${(ev: MouseEvent) => {
+                            // A release after panning can still produce a pointer click.
+                            if (ev.detail === 0 || !draggedAtlasPointer.current) toggleNode(node)
+                          }}
                           onKeyDown=${(ev: KeyboardEvent) => {
                             if (ev.key === 'Enter' || ev.key === ' ') {
                               ev.preventDefault()
@@ -1883,8 +1905,15 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                             ${isAtlas ? node.category.replaceAll('_', ' ') : isDependencyMap ? node.category : `${node.tag} · ${node.category}`}
                           </text>
                           ${!isDependencyMap && html`<text x=${node.w - 10} y="20" text-anchor="end" class="mg-node-badge">${node.badge}</text>`}
-                          <text x="14" y=${isDependencyMap ? 33 : 44} class="mg-node-title">${titleLine1}</text>
-                          ${titleLine2 && html`<text x="14" y=${isDependencyMap ? 49 : 62} class="mg-node-title">${titleLine2}</text>`}
+                          ${titleLines ? html`
+                            <text x="14" y=${isDependencyMap ? 33 : 44} class="mg-node-title">${titleLines[0]}</text>
+                            ${titleLines[1] && html`<text x="14" y=${isDependencyMap ? 49 : 62} class="mg-node-title">${titleLines[1]}</text>`}
+                          ` : html`
+                            <foreignObject x="14" y="21" width=${node.w - 28} height=${node.h - 22}
+                              class="mg-atlas-node-title-box" aria-hidden="true">
+                              <div dir="auto" class="mg-atlas-node-title">${node.fullClaim}</div>
+                            </foreignObject>
+                          `}
                           ${!isDependencyMap && html`<text x="14" y="80" class="mg-node-sub">${node.subtitle}</text>`}
                           ${heatLabel && html`<text x=${node.w - 10} y=${isDependencyMap ? 15 : 80} text-anchor="end" class="mg-node-heat">${heatLabel}</text>`}
                         </g>
@@ -1893,7 +1922,7 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   </g>
                 </svg>
 
-                <span class="mg-gesture-hint" aria-hidden="true">스와이프 이동 · 핀치/⌘ 확대</span>
+                <span class="mg-gesture-hint" aria-hidden="true">드래그 이동 · +/− 확대</span>
 
                 ${!atlasOverview && html`<svg
                   class="mg-minimap"
@@ -1941,6 +1970,12 @@ export function MemoryGraphView(props: MemoryGraphViewProps) {
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--gold" /> 종합</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--conflict" /> 충돌</span>
                   <span class="mg-legend-item"><i class="mg-atlas-line mg-atlas-line--people" /> 여러 Keeper 기여</span>
+                  ${overviewPaths && activeGraphLayout.edges.length > 0 && html`
+                    <span class="mg-legend-item mg-atlas-visible-relations" data-testid="mg-overview-relations">
+                      화면 안 관계 ${overviewPaths.relationCount.toLocaleString('ko-KR')} / ${activeGraphLayout.edges.length.toLocaleString('ko-KR')}개
+                      ${overviewPaths.edges.length < overviewPaths.relationCount && ' · 여러 관계가 묶인 선은 굵게 표시'}
+                    </span>
+                  `}
                   ${atlasRelationships && atlasRelationships.direct.length < relatedEdges.length && html`
                     <span class="mg-legend-item mg-atlas-visible-relations" data-testid="mg-visible-relations">
                       선택 관계 화면에 ${atlasRelationships.direct.length.toLocaleString('ko-KR')} / ${relatedEdges.length.toLocaleString('ko-KR')}개

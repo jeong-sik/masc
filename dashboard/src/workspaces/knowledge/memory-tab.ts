@@ -54,7 +54,7 @@ import {
 } from './world-memory-chronology'
 import { buildWorldMemoryChronology, type WorldMemoryChronicleEvent } from './world-memory-chronology-model'
 import { WorldMemoryRelationMatrix } from './world-memory-relation-matrix'
-import { WorldMemoryKeeperComparison } from './world-memory-keeper-comparison'
+import { WorldMemoryKeeperComparison, type WorldMemoryKeeperComparisonState } from './world-memory-keeper-comparison'
 import { indexWorldMemoryParticipation } from './world-memory-participation'
 import {
   emptyWorldMemoryScope,
@@ -171,6 +171,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
   const [diffSubTab, setDiffSubTab] = useState<'added' | 'updated' | 'retracted'>('added')
   const [brushRange, setBrushRange] = useState<UPlotBrushRange | null>(null)
   const [graphScope, setGraphScope] = useState(emptyWorldMemoryScope)
+  const [keeperComparison, setKeeperComparison] = useState<WorldMemoryKeeperComparisonState | null>(null)
   const [focusClaimReq, setFocusClaimReq] = useState<MemoryGraphFocusRequest | null>(null)
   const [chronologyView, setChronologyView] = useState<WorldMemoryChronologyView>('list')
   const [memorySelection, setMemorySelection] = useState<{
@@ -196,6 +197,7 @@ export function MemoryTab(_props: WorkspaceViewProps) {
     setActFeedback(null)
     setActKeeper(null)
     setGraphScope(emptyWorldMemoryScope)
+    setKeeperComparison(null)
     setFocusClaimReq(null)
     setMemorySelection({ claimId: null, dated: null })
     setChronologyView('list')
@@ -638,17 +640,26 @@ export function MemoryTab(_props: WorkspaceViewProps) {
               bundles=${worldBundles.bundles}
               keepers=${worldParticipation.keepers}
               projection=${graphProjection}
-              keeperComparison=${world && worldParticipation.keepers.length > 1 && html`
-                <${WorldMemoryKeeperComparison}
-                  key=${epoch}
-                  claims=${world.claims}
-                  edges=${worldEdges}
-                  participation=${worldParticipation}
-                  visibleClaimIds=${graphProjection?.visible}
-                  initialKeepers=${graphScope.keepers}
-                  onOpenClaim=${openGraphClaim}
-                />
-              `}
+              keeperComparison=${world && worldParticipation.keepers.length > 1 ? {
+                onToggle: () => setKeeperComparison((current) => {
+                  if (current) return null
+                  const [first = '', second = ''] = graphScope.keepers
+                  return { pair: [first, second], evidenceView: null, page: 0 }
+                }),
+                content: keeperComparison && html`
+                  <${WorldMemoryKeeperComparison}
+                    claims=${world.claims}
+                    edges=${worldEdges}
+                    participation=${worldParticipation}
+                    visibleClaimIds=${graphProjection?.visible}
+                    state=${keeperComparison}
+                    onChange=${(update: (state: WorldMemoryKeeperComparisonState) => WorldMemoryKeeperComparisonState) => {
+                      setKeeperComparison((current) => current && update(current))
+                    }}
+                    onOpenClaim=${openGraphClaim}
+                  />
+                `,
+              } : undefined}
             />
           `}
           highlightedClaimIds=${graphProjection?.matched}

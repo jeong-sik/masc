@@ -17,7 +17,6 @@ type component =
   | Execution_refresh
   | Transport_health_refresh
   | Execution_trust_refresh
-  | Mission_refresh
   | Operator_snapshot_refresh
   | Operator_digest_refresh
   | Shell_prewarm
@@ -37,7 +36,6 @@ type starts =
   ; execution_refresh : unit -> unit
   ; transport_health_refresh : unit -> unit
   ; execution_trust_refresh : unit -> unit
-  ; mission_refresh : unit -> unit
   ; operator_snapshot_refresh : unit -> unit
   ; operator_digest_refresh : unit -> unit
   ; shell_prewarm : unit -> unit

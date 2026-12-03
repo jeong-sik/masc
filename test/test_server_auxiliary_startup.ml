@@ -19,7 +19,6 @@ let starts run : Aux.starts =
   ; execution_refresh = (fun () -> run Aux.Execution_refresh)
   ; transport_health_refresh = (fun () -> run Aux.Transport_health_refresh)
   ; execution_trust_refresh = (fun () -> run Aux.Execution_trust_refresh)
-  ; mission_refresh = (fun () -> run Aux.Mission_refresh)
   ; operator_snapshot_refresh = (fun () -> run Aux.Operator_snapshot_refresh)
   ; operator_digest_refresh = (fun () -> run Aux.Operator_digest_refresh)
   ; shell_prewarm = (fun () -> run Aux.Shell_prewarm)
@@ -121,7 +120,7 @@ let test_inflight_and_multiple_failure_evidence () =
       | Full_health_refresh | Heap_roots | Owner_lanes | Discord_gateway
       | Slack_gateway | Slack_poll | Imessage_gateway | Telegram_gateway | Startup_banner
       | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
-      | Mission_refresh | Operator_snapshot_refresh | Operator_digest_refresh -> probe ()))) in
+      | Operator_snapshot_refresh | Operator_digest_refresh -> probe ()))) in
   Eio.Promise.await entered;
   let observed = Aux.snapshot registry in
   (match List.assoc Aux.Scheduler_probe observed with
@@ -168,7 +167,7 @@ let test_actual_cancellation_preserves_provenance_and_stops_new_starts () =
             | Full_health_refresh | Heap_roots | Owner_lanes | Discord_gateway
             | Slack_gateway | Slack_poll | Imessage_gateway | Telegram_gateway | Startup_banner
             | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
-            | Mission_refresh | Operator_snapshot_refresh | Operator_digest_refresh
+            | Operator_snapshot_refresh | Operator_digest_refresh
             | Shell_prewarm -> Alcotest.fail "cancelled sequence started later work"))));
         None
       with
@@ -254,7 +253,7 @@ let test_public_health_projection_and_rollup () =
     | Ready_notification | Scheduler_probe | Full_health_refresh | Heap_roots
     | Owner_lanes | Slack_gateway | Slack_poll | Imessage_gateway | Telegram_gateway | Startup_banner
     | Execution_refresh | Transport_health_refresh | Execution_trust_refresh
-    | Mission_refresh | Operator_snapshot_refresh | Operator_digest_refresh
+    | Operator_snapshot_refresh | Operator_digest_refresh
     | Shell_prewarm -> ())) in
   Alcotest.(check int) "one private failure" 1 (List.length failures);
   let observed = Aux.to_yojson registry in

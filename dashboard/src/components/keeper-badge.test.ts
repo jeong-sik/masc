@@ -133,6 +133,59 @@ describe('KeeperBadge & authenticated portrait cache', () => {
     expect(revokeObjSpy).toHaveBeenCalledWith('blob:keeper-portrait-1')
   })
 
+  it('cancels a shared portrait when its last badge leaves and keeps a replacement request alive', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:current')
+    const requests: Array<{ signal: AbortSignal; respond: (r: Response) => void }> = []
+    globalThis.fetch = (_url, init) => new Promise(resolve => {
+      requests.push({ signal: init!.signal!, respond: resolve })
+    })
+    const badge = (key: string) => h(KeeperBadge, { key, id: 'shared', portrait: true })
+    render(h('div', null, badge('first'), badge('second')), container)
+    await waitFor(() => expect(requests).toHaveLength(1))
+    render(h('div', null, badge('second')), container)
+    expect(requests[0]!.signal.aborted).toBe(false)
+    render(null, container)
+    expect(requests[0]!.signal.aborted).toBe(true)
+
+    render(badge('returning'), container)
+    await waitFor(() => expect(requests).toHaveLength(2))
+    // A transport can complete after cancellation, even after a new visit starts.
+    requests[0]!.respond(new Response(new Blob(['old'], { type: 'image/png' })))
+    const url = keeperPortraitUrl('shared')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(create).not.toHaveBeenCalled()
+    const samePortrait = loadAuthenticatedPortrait(url)
+    expect(requests).toHaveLength(2)
+    requests[1]!.respond(new Response(new Blob(['current'], { type: 'image/png' })))
+    expect(await samePortrait).toBe('blob:current')
+    await waitFor(() => expect(container.querySelector('img')?.src).toBe('blob:current'))
+    expect(create).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts an in-flight body read when the session changes', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    let finishBody!: () => void
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1]))
+        finishBody = () => controller.close()
+      },
+    })
+    let signal: AbortSignal | null | undefined
+    const create = vi.spyOn(URL, 'createObjectURL')
+    const loading = loadAuthenticatedPortrait(keeperPortraitUrl('old-session'), async (_url, init) => {
+      signal = init?.signal
+      return new Response(body, { headers: { 'Content-Type': 'image/png' } })
+    })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    bumpSessionEpoch()
+    expect(signal?.aborted).toBe(true)
+    finishBody()
+    expect(await loading).toBeNull()
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('does not request portraits for player or signed-out sessions', async () => {
     const fetchMock = vi.fn(async () => new Response('not found', { status: 404 }))
     const url = keeperPortraitUrl('codex-mcp-client', 64)

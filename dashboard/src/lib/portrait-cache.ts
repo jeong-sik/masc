@@ -24,7 +24,12 @@ type PortraitCacheEntry =
   | { readonly kind: 'miss' }
 
 const portraitEntries = new Map<string, PortraitCacheEntry>()
-const inFlightPortraits = new Map<string, Promise<string | null>>()
+interface PendingPortrait {
+  readonly controller: AbortController
+  readonly result: Promise<string | null>
+  readers: number
+}
+const inFlightPortraits = new Map<string, PendingPortrait>()
 
 export function canFetchPortraitForSession(session: AuthSession): boolean {
   return canAccessMemberWorkspace(session)
@@ -59,6 +64,7 @@ function revokeAllPortraits(): void {
     }
   }
   portraitEntries.clear()
+  for (const pending of inFlightPortraits.values()) pending.controller.abort()
   inFlightPortraits.clear()
 }
 
@@ -90,68 +96,84 @@ export function getCachedAuthenticatedPortrait(url: string | null): {
   }
 }
 
+async function fetchPortrait(
+  url: string, key: string, epoch: number, signal: AbortSignal, fetchImpl: typeof fetch,
+): Promise<string | null> {
+  try {
+    const response = await fetchImpl(url, {
+      method: 'GET',
+      credentials: 'same-origin',
+      headers: { Accept: 'image/png,image/*;q=0.9,*/*;q=0.1' },
+      signal,
+    })
+    if (signal.aborted || !isEpochCurrent(epoch)) return null
+    if (!response.ok) {
+      if (isTerminalPortraitMissStatus(response.status)) portraitEntries.set(key, { kind: 'miss' })
+      return null
+    }
+    const ct = (response.headers.get('content-type') ?? '').toLowerCase()
+    if (ct && !ct.startsWith('image/')) {
+      portraitEntries.set(key, { kind: 'miss' })
+      return null
+    }
+    const blob = await response.blob()
+    if (signal.aborted || !isEpochCurrent(epoch)) return null
+    if (blob.size === 0) {
+      portraitEntries.set(key, { kind: 'miss' })
+      return null
+    }
+    const blobUrl = URL.createObjectURL(blob)
+    portraitEntries.set(key, { kind: 'ok', blobUrl })
+    return blobUrl
+  } catch {
+    return null
+  }
+}
+
 export async function loadAuthenticatedPortrait(
   url: string,
   fetchImpl: typeof fetch = globalThis.fetch,
+  reader?: AbortSignal,
 ): Promise<string | null> {
-  if (!url) return null
+  if (!url || reader?.aborted) return null
   if (isDirectImageSrc(url)) return url
   if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return null
 
   const session = authSession.peek()
   if (!canFetchPortraitForSession(session)) return null
 
-  const startEpoch = currentSessionEpoch()
+  const epoch = currentSessionEpoch()
   const resolvedUrl = resolveWorkspaceUrl(url)
-  const key = `${startEpoch}:${sessionCacheTag(session)}:${resolvedUrl}`
+  const key = `${epoch}:${sessionCacheTag(session)}:${resolvedUrl}`
+  const cached = portraitEntries.get(key)
+  if (cached) return cached.kind === 'ok' ? cached.blobUrl : null
 
-  const existing = portraitEntries.get(key)
-  if (existing) {
-    return existing.kind === 'ok' ? existing.blobUrl : null
+  let pending = inFlightPortraits.get(key)
+  if (!pending) {
+    const controller = new AbortController()
+    const result = fetchPortrait(resolvedUrl, key, epoch, controller.signal, fetchImpl).finally(() => {
+      if (inFlightPortraits.get(key)?.controller === controller) inFlightPortraits.delete(key)
+    })
+    pending = { controller, result, readers: 0 }
+    inFlightPortraits.set(key, pending)
   }
 
-  const inflight = inFlightPortraits.get(key)
-  if (inflight) return inflight
-
-  const headers: Record<string, string> = { Accept: 'image/png,image/*;q=0.9,*/*;q=0.1' }
-
-  const pending = (async (): Promise<string | null> => {
-    try {
-      const response = await fetchImpl(resolvedUrl, {
-        method: 'GET',
-        credentials: 'same-origin',
-        headers,
-      })
-      if (!isEpochCurrent(startEpoch)) return null
-      if (!response.ok) {
-        if (isTerminalPortraitMissStatus(response.status)) {
-          portraitEntries.set(key, { kind: 'miss' })
-        }
-        return null
-      }
-      const ct = (response.headers.get('content-type') ?? '').toLowerCase()
-      if (ct && !ct.startsWith('image/')) {
-        portraitEntries.set(key, { kind: 'miss' })
-        return null
-      }
-      const blob = await response.blob()
-      if (!isEpochCurrent(startEpoch)) return null
-      if (!blob || blob.size === 0) {
-        portraitEntries.set(key, { kind: 'miss' })
-        return null
-      }
-      const blobUrl = URL.createObjectURL(blob)
-      portraitEntries.set(key, { kind: 'ok', blobUrl })
-      return blobUrl
-    } catch {
-      return null
-    } finally {
+  const flight = pending
+  flight.readers++
+  const leave = () => {
+    if (--flight.readers === 0 && inFlightPortraits.get(key) === flight) {
       inFlightPortraits.delete(key)
+      flight.controller.abort()
     }
-  })()
-
-  inFlightPortraits.set(key, pending)
-  return pending
+  }
+  reader?.addEventListener('abort', leave, { once: true })
+  try {
+    const src = await flight.result
+    return reader?.aborted ? null : src
+  } finally {
+    reader?.removeEventListener('abort', leave)
+    if (!reader?.aborted) leave()
+  }
 }
 
 export function useAuthenticatedPortrait(url: string | null): string | null {
@@ -164,11 +186,11 @@ export function useAuthenticatedPortrait(url: string | null): string | null {
 
   useEffect(() => {
     if (!url || !eligible || getCachedAuthenticatedPortrait(url).hit) return
-    let active = true
-    void loadAuthenticatedPortrait(url).then(blobUrl => {
-      if (active && blobUrl !== null) repaint(revision => revision + 1)
+    const reader = new AbortController()
+    void loadAuthenticatedPortrait(url, globalThis.fetch, reader.signal).then(blobUrl => {
+      if (!reader.signal.aborted && blobUrl !== null) repaint(revision => revision + 1)
     })
-    return () => { active = false }
+    return () => reader.abort()
   }, [url, eligible, epoch, sessionKey])
 
   // Only the current session and requested outfit can supply this frame.

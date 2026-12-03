@@ -9655,8 +9655,8 @@ and execute_action ~now (m : Model.t) action =
                   match Rbac.decide m.auth_session Rbac.Provider_login with
                   | Rbac.Denied reason -> rbac_denied_toast ~now reason m
                   | Rbac.Allowed ->
-                  match m.runtime.setup_login_receipt with
-                  | Some r ->
+                  match m.runtime.setup_login with
+                  | Some { Runtime_store.login_owner; login_receipt = r } ->
                       ( Model.with_toast ~now ~level:Model.Toast_info
                           (Say.make
                              ~ko:("로그인 영수증 상태 조회: " ^ r.login_id)
@@ -9668,7 +9668,7 @@ and execute_action ~now (m : Model.t) action =
                               epoch = m.epoch;
                               req =
                                 Cmd.Get_setup_login_status
-                                  { login_id = r.login_id };
+                                  { owner = login_owner; login_id = r.login_id };
                             };
                         ] )
                   | None -> open_setup_login_modal m ())

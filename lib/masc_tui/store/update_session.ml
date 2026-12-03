@@ -1,9 +1,30 @@
 open Masc_tui_core
 
+let close_setup_login_input ~login_id (m : Model.t) =
+  let form = Nav.Setup_login_input_form { login_id } in
+  match m.inline_modal with
+  | Some modal when Nav.equal_inline_action_kind modal.kind form ->
+      let nav =
+        if Option.equal Nav.equal_overlay m.nav.overlay (Some (Nav.Inline_action form))
+        then { m.nav with overlay = m.nav.return_overlay; return_overlay = None }
+        else m.nav
+      in
+      { m with nav; inline_modal = None }
+  | Some _ | None -> m
+
 let auth_recheck_cooldown_s = 5.0
 
 let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
     Model.t =
+  let m, keep_setup_login =
+    match m.runtime.setup_login with
+    | Some { login_owner = owner; login_receipt = { login_id; _ } }
+      when Rbac_policy.can_fetch_get session (Cmd.Get_setup_login_status { owner; login_id }) ->
+        m, true
+    | Some { login_receipt = { login_id; _ }; _ } ->
+        close_setup_login_input ~login_id m, false
+    | None -> m, false
+  in
   let can_answer_ask =
     match m.ask_modal with
     | Some modal ->
@@ -144,11 +165,11 @@ let purge_disallowed_state ~(session : Rbac.auth_session) (m : Model.t) :
           browser_screenshot = Observed.unreported;
         }
     in
-    if Rbac.is_allowed session Rbac.Provider_login then r2
+    if keep_setup_login then r2
     else
       {
         r2 with
-        setup_login_receipt = None;
+        setup_login = None;
         setup_login_auth_url = None;
         setup_login_device_code = None;
         setup_login_input_ready = false;

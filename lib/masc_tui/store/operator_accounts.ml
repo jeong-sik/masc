@@ -53,6 +53,31 @@ let key_target (acct : Wire_runtime.account_usage) =
 let shares_runtime (acct : Wire_runtime.account_usage) runtime_ids =
   List.exists (fun id -> List.mem id acct.runtime_ids) runtime_ids
 
+type login_target =
+  | Login_integration of string
+  | Login_by_key
+  | Login_inventory_not_loaded
+  | Login_without_integration
+
+let login_target ~(inventory : Wire_runtime.setup_inventory option)
+    (acct : Wire_runtime.account_usage) =
+  match acct.credential_source with
+  | Wire_runtime.Source_env _ | Wire_runtime.Source_file _
+  | Wire_runtime.Source_provider_row _ ->
+      Login_by_key
+  | Wire_runtime.Source_official_client_home _ -> (
+      match inventory with
+      | None -> Login_inventory_not_loaded
+      | Some inventory -> (
+          match
+            List.find_opt
+              (fun (it : Wire_runtime.setup_integration) ->
+                shares_runtime acct it.configured_runtime_ids)
+              inventory.integrations
+          with
+          | Some it -> Login_integration it.id
+          | None -> Login_without_integration))
+
 let keepers_of ~(keepers : Wire_fleet.keeper_summary list)
     ~(lanes : Wire_runtime.failover_lane list) (acct : Wire_runtime.account_usage)
     =
@@ -306,13 +331,13 @@ let footer_hint (m : Model.t) =
   else
     if detail_open m then
       Some
-        (Say.make ~ko:"[j/k] 스크롤 · [u] 운영자 키 · [Esc] 목록"
-           ~en:"[j/k] Scroll · [u] Operator key · [Esc] List")
+        (Say.make ~ko:"[j/k] 스크롤 · [u] 운영자 키 · [o] 운영자 로그인 · [Esc] 목록"
+           ~en:"[j/k] Scroll · [u] Operator key · [o] Operator login · [Esc] List")
     else (
         match accounts m with
         | [] -> None
         | _ :: _ ->
             Some
               (Say.make
-                 ~ko:"[j/k] 계정 · [Enter] 운영자 계정 자세히 · [u] 운영자 키"
-                 ~en:"[j/k] Account · [Enter] Operator account detail · [u] Operator key"))
+                 ~ko:"[j/k] 계정 · [Enter] 운영자 계정 자세히 · [u] 운영자 키 · [o] 운영자 로그인"
+                 ~en:"[j/k] Account · [Enter] Operator account detail · [u] Operator key · [o] Operator login"))

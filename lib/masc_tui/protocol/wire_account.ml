@@ -11,9 +11,6 @@ let setup_accounts_key_path = "/api/v1/setup/accounts/key"
 let setup_accounts_key_entry_path ~provider_account_id =
   "/api/v1/setup/accounts/key/" ^ percent_encode (String.trim provider_account_id)
 
-let setup_accounts_login_cancel_path ~login_id =
-  "/api/v1/setup/accounts/login/" ^ percent_encode (String.trim login_id) ^ "/cancel"
-
 let assoc_member_opt key = function
   | `Assoc fields -> List.assoc_opt key fields
   | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ -> None

@@ -469,7 +469,7 @@ let render grid ~cache ~(rect : Rect.t) ~(theme : Theme.t) ~(model : Model.t) =
                     data.integrations
           end;
           (* Active CLI login status if running *)
-          (match model.runtime.setup_login_receipt with
+          (match Runtime_store.setup_login_receipt model.runtime with
           | Some r when line_ok () ->
               let extra =
                 match model.runtime.setup_login_device_code with

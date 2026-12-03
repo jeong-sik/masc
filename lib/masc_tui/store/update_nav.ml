@@ -6734,7 +6734,13 @@ let submit_inline_modal ~now (m : Model.t) =
                               };
                         };
                     ] ))
-          | Nav.Setup_login_input_form { login_id } ->
+          | Nav.Setup_login_input_form { login_id } -> (
+              (* The input goes to the route that started this login. *)
+              match Runtime_store.setup_login_owner ~login_id m.runtime with
+              | None ->
+                  set_modal_error
+                    "This login is no longer the latest one — start it again"
+              | Some owner ->
               let trimmed =
                 String.trim
                   (Model.modal_field_value ~key:"setup_login_input" modal)
@@ -6765,9 +6771,9 @@ let submit_inline_modal ~now (m : Model.t) =
                   Cmd.Http_post
                     {
                       epoch = m.epoch;
-                      req = Cmd.Post_setup_login_input { login_id; input };
+                      req = Cmd.Post_setup_login_input { owner; login_id; input };
                     };
-                ] )
+                ] ))
           | Nav.Keeper_control_confirm { keeper; action } -> (
               let typed = String.trim (Model.modal_field_value ~key:"confirm" modal) in
               if not (String.equal typed keeper) then
@@ -7289,12 +7295,13 @@ let submit_inline_modal ~now (m : Model.t) =
                 set_modal_error
                   "Leave the account reference blank for own-provider login"
               else
+                let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
                 ( close_with_inflight_toast
                     ~msg:
                       (Say.make
                          ~ko:("계정 로그인 시작 요청 중: " ^ integration_id)
                          ~en:("Starting official CLI login for " ^ integration_id))
-                    m
+                    { m with runtime }
                 , [
                     Cmd.Http_post
                       {
@@ -7302,6 +7309,8 @@ let submit_inline_modal ~now (m : Model.t) =
                         req =
                           Cmd.Post_setup_login_start
                             {
+                              owner = Wire_runtime.Setup_login_person;
+                              attempt;
                               integration_id;
                               account_ref;
                               terminal_size =
@@ -7318,12 +7327,13 @@ let submit_inline_modal ~now (m : Model.t) =
               if String.equal integration_id "" then
                 set_modal_error "Integration ID is required"
               else
+                let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
                 ( close_with_inflight_toast
                     ~msg:
                       (Say.make
                          ~ko:("다중 계정 CLI 로그인 시작 중: " ^ integration_id)
                          ~en:("Starting Multi-Account CLI login for " ^ integration_id))
-                    m
+                    { m with runtime }
                 , [
                     Cmd.Http_post
                       {
@@ -7331,6 +7341,8 @@ let submit_inline_modal ~now (m : Model.t) =
                         req =
                           Cmd.Post_setup_login_start
                             {
+                              owner = Wire_runtime.Setup_login_person;
+                              attempt;
                               integration_id;
                               account_ref = None;
                               terminal_size =

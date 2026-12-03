@@ -1539,6 +1539,341 @@ let test_operator_account_key_in_account_overlay () =
   Alcotest.(check bool) "a worker's [u] opens no setup key form" false
     (form_open m_worker_u)
 
+let test_operator_account_login_in_account_overlay () =
+  let operator = Wire_runtime.Setup_login_operator in
+  let m_admin, _ =
+    Update.step ~now:t0
+      (Model.initial ~auth_session:Rbac.admin_session ())
+      (Msg.Key_event (char_key "@"))
+  in
+  let login =
+    {
+      (operator_account ~scope_id:"client:claude" ~runtime_ids:[ "rt-c" ]) with
+      credential_source =
+        Wire_runtime.Source_official_client_home
+          { client = "claude"; home = "/operator/claude" };
+      credential_state = Some Wire_runtime.Credential_client_managed;
+    }
+  in
+  let keyed = operator_account ~scope_id:"env:FIRST" ~runtime_ids:[ "rt-a" ] in
+  let inventory : Wire_runtime.setup_inventory =
+    {
+      default_runtime_id = None;
+      integrations =
+        [
+          setup_integration ~id:"codex" ~configured_runtime_ids:[ "rt-x" ];
+          setup_integration ~id:"claude" ~configured_runtime_ids:[ "rt-c" ];
+        ];
+      account_emails = [];
+    }
+  in
+  let m =
+    {
+      m_admin with
+      runtime =
+        m_admin.runtime
+        |> Runtime_store.apply_usage_windows ~observed_at:t0
+             { since_unix = 0.0; accounts = [ login; keyed ] }
+        |> Runtime_store.apply_setup_inventory ~observed_at:t0 inventory;
+    }
+  in
+  let is_operator = Wire_runtime.equal_setup_login_owner operator in
+  (* [o] on a login account starts the operator's login for the integration
+     that configures its runtime, through the admin host route. *)
+  let _, start_cmds = Update.step ~now:t0 m (Msg.Key_event (char_key "o")) in
+  let started =
+    List.filter_map
+      (function
+        | Cmd.Http_post { req = (Cmd.Post_setup_login_start { owner; integration_id; account_ref = None; _ } as req); _ }
+          when is_operator owner ->
+            Some (integration_id, Cmd.post_request_path req)
+        | _ -> None)
+      (Cmd.flatten start_cmds)
+  in
+  Alcotest.(check (list (pair string string)))
+    "[o] starts the operator login for the configuring integration"
+    [ ("claude", "/api/v1/setup/host-accounts/login?auth_hints=1") ]
+    started;
+  (* The receipt keeps its owner, so the poll and the cancel use its route. *)
+  let receipt status : Wire_runtime.setup_login_receipt =
+    {
+      login_id = "op-1";
+      integration_id = "claude";
+      status;
+      account = None;
+      account_ref = None;
+      authentication = None;
+    }
+  in
+  let m_running, _ =
+    Update.step ~now:t0 m
+      (Msg.Http_reply
+         {
+           epoch = m.epoch;
+           reply =
+             Msg.Reply_setup_login_receipt
+               {
+                 owner = operator;
+                 origin = Msg.Login_stream { attempt = m.runtime.setup_login_attempt };
+                 result = Ok (receipt "running");
+               };
+         })
+  in
+  Alcotest.(check bool) "the live login is the operator's" true
+    (match Runtime_store.active_setup_login m_running.runtime with
+    | Some (owner, "op-1") -> is_operator owner
+    | Some _ | None -> false);
+  let _, poll_cmds =
+    Update.step ~now:t0 m_running (Msg.Key_event (char_key "L"))
+  in
+  Alcotest.(check (list string)) "[L] polls the operator login's route"
+    [ "/api/v1/setup/host-accounts/login/op-1" ]
+    (List.filter_map
+       (function
+         | Cmd.Http_get { req = (Cmd.Get_setup_login_status { owner; _ } as req); _ }
+           when is_operator owner ->
+             Some (Cmd.get_request_path req)
+         | _ -> None)
+       (Cmd.flatten poll_cmds));
+  let _, cancel_cmds =
+    Update.step ~now:t0 m_running (Msg.Key_event (char_key "x"))
+  in
+  Alcotest.(check (list string)) "[x] cancels on the operator login's route"
+    [ "/api/v1/setup/host-accounts/login/op-1/cancel" ]
+    (List.filter_map
+       (function
+         | Cmd.Http_post { req = (Cmd.Post_setup_login_cancel { owner; _ } as req); _ }
+           when is_operator owner ->
+             Some (Cmd.post_request_path req)
+         | _ -> None)
+       (Cmd.flatten cancel_cmds));
+  let cancel_reply (m : Model.t) owner result =
+    Update.step ~now:t0 m
+      (Msg.Http_reply
+         { epoch = m.epoch;
+           reply = Msg.Reply_setup_login_cancel { owner; login_id = "op-1"; result } })
+  in
+  let refused =
+    Error (Msg.Http_error { status = 403; body = "cancel refused"; api_error = None })
+  in
+  let after_operator_refusal, _ = cancel_reply m_running operator refused in
+  Alcotest.(check (option string)) "operator cancel leaves personal provider access intact"
+    None after_operator_refusal.account.own_provider_forbidden;
+  let after_person_refusal, _ =
+    cancel_reply m_running Wire_runtime.Setup_login_person refused
+  in
+  Alcotest.(check bool) "a personal cancellation refusal can still mark personal access"
+    true (Option.is_some after_person_refusal.account.own_provider_forbidden);
+  let _, acknowledged = cancel_reply m_running operator (Ok ()) in
+  Alcotest.(check bool) "operator cancellation polls the same owner"
+    true
+    (has_get_req
+       (function
+         | Cmd.Get_setup_login_status { owner; login_id = "op-1" } -> is_operator owner
+         | _ -> false)
+       acknowledged);
+  let input, _ =
+    Update_nav.open_inline_modal m_running (Nav.Setup_login_input_form { login_id = "op-1" })
+  in
+  let runtime =
+    input.runtime
+    |> Runtime_store.apply_setup_login_output
+         ~text:"operator output" ~auth_url:(Some "https://fixture.invalid/login")
+         ~device_code:(Some "fixture-code")
+    |> Runtime_store.mark_setup_login_input_ready true
+  in
+  let downgraded =
+    Update_http.purge_disallowed_state ~session:Rbac.worker_session { input with runtime }
+  in
+  Alcotest.(check bool) "downgrade clears the operator receipt, hints, output and form" true
+    (Option.is_none downgraded.runtime.setup_login
+     && Option.is_none downgraded.runtime.setup_login_auth_url
+     && Option.is_none downgraded.runtime.setup_login_device_code
+     && not downgraded.runtime.setup_login_input_ready
+     && downgraded.runtime.setup_login_output_lines = []
+     && Option.is_none downgraded.inline_modal);
+  let personal_runtime =
+    Runtime_store.apply_setup_login_receipt
+      ~owner:Wire_runtime.Setup_login_person (receipt "running") m.runtime
+    |> Runtime_store.mark_setup_login_input_ready true
+  in
+  let personal = { input with runtime = personal_runtime } in
+  let personal_worker =
+    Update_http.purge_disallowed_state ~session:Rbac.worker_session personal
+  in
+  Alcotest.(check bool) "the worker still has the personal login and input form" true
+    (Option.is_some personal_worker.runtime.setup_login
+     && personal_worker.runtime.setup_login_input_ready
+     && Option.is_some personal_worker.inline_modal);
+  let after_stale, stale_cmds = cancel_reply personal operator (Ok ()) in
+  Alcotest.(check bool) "a stale operator cancel does not settle a personal login" true
+    (after_stale.runtime.setup_login_input_ready
+     && Option.is_some after_stale.inline_modal
+     && Cmd.flatten stale_cmds = []);
+  (* A finished operator login rereads the operator accounts. *)
+  let _, done_cmds =
+    Update.step ~now:t0 m_running
+      (Msg.Http_reply
+         {
+           epoch = m_running.epoch;
+           reply =
+             Msg.Reply_setup_login_receipt
+               {
+                 owner = operator;
+                 origin = Msg.Login_status { login_id = "op-1" };
+                 result = Ok (receipt "complete");
+               };
+         })
+  in
+  Alcotest.(check bool) "a finished operator login rereads the accounts" true
+    (has_get_req (function Cmd.Get_runtime_accounts -> true | _ -> false) done_cmds);
+  (* An API key account has no login. *)
+  let m_keyed, _ = Update.step ~now:t0 m (Msg.Key_event (char_key "j")) in
+  let _, keyed_cmds = Update.step ~now:t0 m_keyed (Msg.Key_event (char_key "o")) in
+  Alcotest.(check bool) "[o] on a key account starts no login" false
+    (has_cmd
+       (function Cmd.Http_post { req = Cmd.Post_setup_login_start _; _ } -> true | _ -> false)
+       keyed_cmds);
+  (* Only an admin may start the operator's login. *)
+  let operator_start =
+    Cmd.Post_setup_login_start
+      {
+        owner = operator;
+        attempt = 1;
+        integration_id = "claude";
+        account_ref = None;
+        terminal_size = None;
+      }
+  in
+  Alcotest.(check bool) "a worker may not start an operator login" false
+    (Rbac_policy.can_post Rbac.worker_session operator_start);
+  Alcotest.(check bool) "an admin may start an operator login" true
+    (Rbac_policy.can_post Rbac.admin_session operator_start)
+
+let test_setup_login_reply_for_a_left_login_is_ignored () =
+  (* #56871: a login can change within one epoch. A status reply or a stream
+     message for a login the user has since left used to replace the login
+     now shown. *)
+  let operator = Wire_runtime.Setup_login_operator in
+  let person = Wire_runtime.Setup_login_person in
+  let receipt ~login_id status : Wire_runtime.setup_login_receipt =
+    {
+      login_id;
+      integration_id = "claude";
+      status;
+      account = None;
+      account_ref = None;
+      authentication = None;
+    }
+  in
+  let reply (m : Model.t) owner origin result =
+    fst
+      (Update.step ~now:t0 m
+         (Msg.Http_reply
+            { epoch = m.epoch; reply = Msg.Reply_setup_login_receipt { owner; origin; result } }))
+  in
+  let start (m : Model.t) =
+    let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
+    (attempt, { m with runtime })
+  in
+  let is_current owner login_id (m : Model.t) =
+    match Runtime_store.active_setup_login m.runtime with
+    | Some (o, id) -> Wire_runtime.equal_setup_login_owner o owner && String.equal id login_id
+    | None -> false
+  in
+  (* A reply that is ignored leaves the login state, the toast and the
+     incidents as they were. *)
+  let untouched ~(before : Model.t) (after : Model.t) =
+    after.runtime == before.runtime && after.toast == before.toast
+    && after.incidents == before.incidents
+  in
+  let m0 = Model.initial ~auth_session:Rbac.admin_session () in
+  let operator_attempt, m0 = start m0 in
+  let m1 =
+    reply m0 operator (Msg.Login_stream { attempt = operator_attempt })
+      (Ok (receipt ~login_id:"op-1" "running"))
+  in
+  Alcotest.(check bool) "the operator's stream installs its login" true
+    (is_current operator "op-1" m1);
+  let person_attempt, m1 = start m1 in
+  let m2 =
+    reply m1 person (Msg.Login_stream { attempt = person_attempt })
+      (Ok (receipt ~login_id:"pa-1" "running"))
+  in
+  Alcotest.(check bool) "the person's later start replaces it" true (is_current person "pa-1" m2);
+  let late_poll =
+    reply m2 operator (Msg.Login_status { login_id = "op-1" })
+      (Ok (receipt ~login_id:"op-1" "running"))
+  in
+  Alcotest.(check bool) "an old owner's status reply after the new receipt changes nothing" true
+    (untouched ~before:m2 late_poll);
+  let late_stream =
+    reply m2 operator (Msg.Login_stream { attempt = operator_attempt })
+      (Ok (receipt ~login_id:"op-1" "complete"))
+  in
+  Alcotest.(check bool) "the earlier start's stream receipt changes nothing" true
+    (untouched ~before:m2 late_stream);
+  let late_error =
+    reply m2 operator (Msg.Login_stream { attempt = operator_attempt })
+      (Error (Msg.Decode_error "fixture stream closed"))
+  in
+  Alcotest.(check bool) "the earlier start's stream error changes nothing" true
+    (untouched ~before:m2 late_error);
+  let late_output, _ =
+    Update.step ~now:t0 m2
+      (Msg.Setup_login_output
+         {
+           epoch = m2.epoch;
+           attempt = operator_attempt;
+           text = "operator output";
+           auth_url = Some "https://fixture.invalid/operator";
+           device_code = Some "fixture-code";
+         })
+  in
+  Alcotest.(check bool) "the earlier start's output is not shown" true (untouched ~before:m2 late_output);
+  let late_ready, _ =
+    Update.step ~now:t0 m2
+      (Msg.Setup_login_input_ready
+         { epoch = m2.epoch; attempt = operator_attempt; login_id = Some "op-1" })
+  in
+  Alcotest.(check bool) "the earlier start's input ack is not taken" true (untouched ~before:m2 late_ready);
+  let late_break, _ =
+    Update.step ~now:t0 m2
+      (Msg.Http_reply
+         {
+           epoch = m2.epoch;
+           reply =
+             Msg.Reply_setup_login_interrupted
+               {
+                 attempt = operator_attempt;
+                 login_id = "op-1";
+                 error = Msg.Transport Health.Stream_eof;
+               };
+         })
+  in
+  Alcotest.(check bool) "the earlier start's interruption changes nothing" true (untouched ~before:m2 late_break);
+  let own_poll =
+    reply m2 person (Msg.Login_status { login_id = "pa-1" })
+      (Ok (receipt ~login_id:"pa-1" "complete"))
+  in
+  Alcotest.(check (option string)) "the current login's status reply applies" (Some "complete")
+    (Option.map
+       (fun (r : Wire_runtime.setup_login_receipt) -> r.status)
+       (Runtime_store.setup_login_receipt own_poll.runtime));
+  (* The reverse order: the operator signs in again after the person. *)
+  let operator_again, m2 = start m2 in
+  let m3 =
+    reply m2 operator (Msg.Login_stream { attempt = operator_again })
+      (Ok (receipt ~login_id:"op-2" "running"))
+  in
+  let late_person_poll =
+    reply m3 person (Msg.Login_status { login_id = "pa-1" })
+      (Ok (receipt ~login_id:"pa-1" "running"))
+  in
+  Alcotest.(check bool) "a person's status reply after the operator's new receipt changes nothing"
+    true
+    (untouched ~before:m3 late_person_poll && is_current operator "op-2" m3)
+
 let () =
   Alcotest.run "masc_tui_v2_rbac"
     [
@@ -1571,5 +1906,9 @@ let () =
             test_operator_account_dropped_by_a_refresh;
           Alcotest.test_case "operator account key from the account overlay" `Quick
             test_operator_account_key_in_account_overlay;
+          Alcotest.test_case "operator account login from the account overlay" `Quick
+            test_operator_account_login_in_account_overlay;
+          Alcotest.test_case "setup login reply for a left login is ignored" `Quick
+            test_setup_login_reply_for_a_left_login_is_ignored;
         ] );
     ]

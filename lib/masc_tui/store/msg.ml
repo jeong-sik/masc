@@ -249,6 +249,10 @@ type 'a personal_memory_answer =
       message : string;
     }
 
+type setup_login_origin =
+  | Login_stream of { attempt : int }
+  | Login_status of { login_id : string }
+
 type http_reply =
   | Reply_auth_whoami of (Wire_common.auth_whoami, startup_probe_error) result
   | Reply_auth_provider_accounts of
@@ -272,6 +276,7 @@ type http_reply =
       result : (Wire_account.key_remove_response, http_error) result;
     }
   | Reply_setup_login_cancel of {
+      owner : Wire_runtime.setup_login_owner;
       login_id : string;
       result : (unit, http_error) result;
     }
@@ -589,9 +594,17 @@ type http_reply =
   | Reply_runtime_config_raw of
       (Wire_runtime.runtime_config_raw_meta, http_error) result
   | Reply_setup_inventory of (Wire_runtime.setup_inventory, http_error) result
-  | Reply_setup_login_interrupted of { login_id : string; error : http_error }
-  | Reply_setup_login_receipt of
-      (Wire_runtime.setup_login_receipt, http_error) result
+  | Reply_setup_login_interrupted of {
+      attempt : int;  (** the start whose stream broke *)
+      login_id : string;
+      error : http_error;
+    }
+  | Reply_setup_login_receipt of {
+      owner : Wire_runtime.setup_login_owner;
+          (** the owner of the request that read the receipt *)
+      origin : setup_login_origin;
+      result : (Wire_runtime.setup_login_receipt, http_error) result;
+    }
   | Reply_runtime_assignment of {
       keeper_name : string;
       runtime_id : string option;
@@ -1081,12 +1094,14 @@ type t =
     }
   | Setup_login_output of {
       epoch : Epoch.t;
+      attempt : int;  (** the start whose stream printed it *)
       text : string;
       auth_url : string option;
       device_code : string option;
     }
   | Setup_login_input_ready of {
       epoch : Epoch.t;
+      attempt : int;  (** the start whose stream acknowledged the input *)
       login_id : string option;
     }
   | Attachment_uploaded of {

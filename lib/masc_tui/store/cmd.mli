@@ -125,7 +125,10 @@ type get_request =
       (** The operator's accounts and their usage windows. Admin only. *)
   | Get_runtime_config_raw
   | Get_setup_inventory
-  | Get_setup_login_status of { login_id : string }
+  | Get_setup_login_status of {
+      owner : Wire_runtime.setup_login_owner;
+      login_id : string;
+    }
   | Get_runtime_probe of { force : bool }
   | Get_exact_lane_runs of { lane : string option; limit : int option }
   | Get_fusion_runs
@@ -330,15 +333,23 @@ type post_request =
       model : string;
     }
   | Post_setup_login_start of {
+      owner : Wire_runtime.setup_login_owner;
+      attempt : int;
+          (** this start's number from {!Runtime_store.begin_setup_login};
+              its stream's messages carry it back *)
       integration_id : string;
       account_ref : string option;
       terminal_size : (int * int) option;
     }
   | Post_setup_login_input of {
+      owner : Wire_runtime.setup_login_owner;
       login_id : string;
       input : Wire_runtime.setup_login_input;
     }
-  | Post_setup_login_cancel of { login_id : string }
+  | Post_setup_login_cancel of {
+      owner : Wire_runtime.setup_login_owner;
+      login_id : string;
+    }
   | Post_auth_keeper_create of { keeper_id : string }
   | Post_auth_keeper_assign of {
       keeper_id : string;

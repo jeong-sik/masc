@@ -134,6 +134,13 @@ type machine_view = {
   publication : Wire_machine_stream.publication option;
 }
 
+(** A setup login the TUI started or polled, with whose login it is: its
+    status, input and cancel go to the route that started it. *)
+type setup_login = {
+  login_owner : Wire_runtime.setup_login_owner;
+  login_receipt : Wire_runtime.setup_login_receipt;
+}
+
 type t = {
   active_tab : Nav.runtime_tab;
   usage_windows : Wire_runtime.provider_usage_windows Observed.t;
@@ -147,11 +154,15 @@ type t = {
   runtime_standings_error : string option;
   runtime_config_raw : Wire_runtime.runtime_config_raw_meta Observed.t;
   setup_inventory : Wire_runtime.setup_inventory Observed.t;
-  setup_login_receipt : Wire_runtime.setup_login_receipt option;
+  setup_login : setup_login option;
   setup_login_auth_url : string option;
   setup_login_device_code : string option;
   setup_login_input_ready : bool;
   setup_login_output_lines : string list;
+  setup_login_attempt : int;
+      (** The number of the latest login start this TUI sent. A login stream's
+         receipts, output and input acks count only while they carry it, so a
+         stream the user left behind cannot rewrite the login now shown. *)
   runtime_probe : Wire_runtime.runtime_probe_snapshot Observed.t;
   exact_lane_runs : Wire_runtime.exact_lane_run list Observed.t;
   lanes_inventory : Wire_runtime.lane_inventory_snapshot Observed.t;
@@ -308,7 +319,18 @@ val apply_runtime_config_raw :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_config_raw_meta -> t -> t
 val apply_setup_inventory :
   observed_at:Clock.Mono.t -> Wire_runtime.setup_inventory -> t -> t
-val apply_setup_login_receipt : Wire_runtime.setup_login_receipt -> t -> t
+val setup_login_receipt : t -> Wire_runtime.setup_login_receipt option
+(** The latest setup login receipt, of either owner. *)
+
+val setup_login_owner :
+  login_id:string -> t -> Wire_runtime.setup_login_owner option
+(** Whose login [login_id] is, while it is the latest one. *)
+
+val apply_setup_login_receipt :
+  owner:Wire_runtime.setup_login_owner ->
+  Wire_runtime.setup_login_receipt ->
+  t ->
+  t
 val apply_setup_login_output :
   text:string ->
   auth_url:string option ->
@@ -316,8 +338,21 @@ val apply_setup_login_output :
   t ->
   t
 val mark_setup_login_input_ready : bool -> t -> t
+
+val begin_setup_login : t -> int * t
+(** Number the next login start: its [Cmd.Post_setup_login_start] carries the
+    number and every message of its stream carries it back. *)
+
+val is_current_setup_login_attempt : attempt:int -> t -> bool
+(** Whether [attempt] numbers the latest login start. *)
+
+val active_setup_login :
+  t -> (Wire_runtime.setup_login_owner * string) option
+(** [Some (owner, login_id)] when the latest setup login receipt is
+    non-terminal. *)
+
 val active_setup_login_id : t -> string option
-(** [Some login_id] when the latest setup login receipt is non-terminal. *)
+(** The [login_id] of {!active_setup_login}. *)
 val apply_runtime_probe :
   observed_at:Clock.Mono.t -> Wire_runtime.runtime_probe_snapshot -> t -> t
 val apply_exact_lane_runs :

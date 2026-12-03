@@ -1,13 +1,19 @@
 open Masc_tui_core
 open Masc_tui_keymap
 
+(* A person signs in their own provider account; the operator's login makes an
+   account Keepers run on, through the admin host route. *)
+let setup_login_access = function
+  | Masc_tui_protocol.Wire_runtime.Setup_login_person -> Rbac.Provider_login
+  | Masc_tui_protocol.Wire_runtime.Setup_login_operator -> Rbac.Admin_only
+
 let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   function
   | Cmd.Get_health -> Rbac.Always_public
   | Cmd.Get_host_identity | Cmd.Get_auth_whoami -> Rbac.Identity_probe
   | Cmd.Get_auth_provider_accounts | Cmd.Get_auth_integrations ->
       Rbac.Manage_own_provider
-  | Cmd.Get_setup_login_status _ -> Rbac.Provider_login
+  | Cmd.Get_setup_login_status { owner; _ } -> setup_login_access owner
   | Cmd.Get_setup_inventory -> Rbac.Host_admin
   | Cmd.Get_auth_keepers | Cmd.Get_auth_keeper_conversation _ ->
       Rbac.Manage_own_keeper
@@ -160,9 +166,10 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
 
 let route_access_of_post_request : Cmd.post_request -> Rbac.route_access =
   function
-  | Cmd.Post_setup_login_start _
-  | Cmd.Post_setup_login_input _
-  | Cmd.Post_setup_login_cancel _ -> Rbac.Provider_login
+  | Cmd.Post_setup_login_start { owner; _ }
+  | Cmd.Post_setup_login_input { owner; _ }
+  | Cmd.Post_setup_login_cancel { owner; _ } ->
+      setup_login_access owner
   (* Own-provider management routes (Human Admin | Worker) *)
   | Cmd.Post_ma_setup_account_key _
   | Cmd.Post_setup_account_verify _ ->

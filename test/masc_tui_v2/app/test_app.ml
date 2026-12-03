@@ -3611,10 +3611,12 @@ let test_setup_login_interruption_closes_owned_input () =
   let frames = ref [] in
   let interrupted ~login_id error =
     frames := (login_id, error) :: !frames;
-    reply (Msg.Reply_setup_login_interrupted { login_id; error })
+    reply (Msg.Reply_setup_login_interrupted
+             { attempt = !model.runtime.setup_login_attempt; login_id; error })
   in
   let on_input_ready ~login_id =
-    send (Msg.Setup_login_input_ready { epoch = !model.epoch; login_id })
+    send (Msg.Setup_login_input_ready
+            { epoch = !model.epoch; attempt = !model.runtime.setup_login_attempt; login_id })
   in
   let input_is_open id =
     Option.equal Nav.equal_overlay !model.nav.overlay
@@ -3623,7 +3625,12 @@ let test_setup_login_interruption_closes_owned_input () =
   in
   let event name data = "event: " ^ name ^ "\ndata: " ^ data ^ "\n\n" in
   Cmd_executor.run_setup_login_stream ~on_interrupted:interrupted ~on_input_ready
-    ~publish:(fun result -> reply (Msg.Reply_setup_login_receipt result))
+    ~publish:(fun result ->
+      reply
+        (Msg.Reply_setup_login_receipt
+           { owner = Masc_tui_protocol.Wire_runtime.Setup_login_person;
+             origin = Msg.Login_stream { attempt = !model.runtime.setup_login_attempt };
+             result }))
     ~stream:(fun ~on_chunk ->
       on_chunk (event "started" {|{"login_id":"one","integration_id":"codex_cli","status":"running"}|});
       on_chunk "event: input_";
@@ -3640,7 +3647,8 @@ let test_setup_login_interruption_closes_owned_input () =
     (not !model.runtime.setup_login_input_ready && !model.inline_modal = None && !model.nav.overlay = None);
   Alcotest.(check bool) "EOF preserves the last server receipt" true
     (Option.fold ~none:false ~some:(fun (r : Masc_tui_protocol.Wire_runtime.setup_login_receipt) ->
-      r.login_id = "one" && r.status = "running") !model.runtime.setup_login_receipt)
+      r.login_id = "one" && r.status = "running")
+      (Runtime_store.setup_login_receipt !model.runtime))
 
 let test_setup_login_stream_output_auth_url_input_ready_and_oauth_tick_gate () =
   let sse_event name json = "event: " ^ name ^ "\ndata: " ^ json ^ "\n\n" in

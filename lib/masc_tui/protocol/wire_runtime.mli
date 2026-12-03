@@ -26,9 +26,20 @@ val keeper_board_attention_quarantine_recovery_path :
   keeper:string -> partition_id:string -> string
 val setup_inventory_path : string
 val setup_credential_path : string
-val setup_accounts_login_path : string
-val setup_accounts_login_status_path : login_id:string -> string
-val setup_accounts_login_input_path : login_id:string -> string
+
+(** Whose account a setup login makes. A person's login makes their own
+    provider account ([/api/v1/setup/accounts/login]); an operator's makes an
+    account Keepers run on ([/api/v1/setup/host-accounts/login], admin). A
+    login's status, input and cancel go under the path that started it. *)
+type setup_login_owner = Setup_login_person | Setup_login_operator
+
+val equal_setup_login_owner : setup_login_owner -> setup_login_owner -> bool
+
+val setup_login_start_path : setup_login_owner -> string
+val setup_login_status_path : setup_login_owner -> login_id:string -> string
+val setup_login_input_path : setup_login_owner -> login_id:string -> string
+val setup_login_cancel_path : setup_login_owner -> login_id:string -> string
+
 val runtime_probe_path : ?force:bool -> unit -> string
 val provider_usage_history_path : days:int -> string
 val keeper_costs_path : window_minutes:int -> string

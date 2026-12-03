@@ -2,6 +2,9 @@
 
 open Masc_tui_core
 
+val close_setup_login_input : login_id:string -> Model.t -> Model.t
+(** Close the input form owned by this login and restore its return overlay. *)
+
 val purge_disallowed_state :
   session:Rbac.auth_session -> Model.t -> Model.t
 (** Purge cached slices, active modals, token-editor drafts, and overlays that

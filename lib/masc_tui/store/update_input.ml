@@ -994,6 +994,53 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                 warn ~ko:"이 계정에는 키를 넣을 provider 가 없습니다"
                   ~en:"This account names no provider to put a key on")
       in
+      (* An operator account signs in through the admin host login route
+         ([/api/v1/setup/host-accounts/login]); RFC
+         operator-quota-under-accounts §4.3. *)
+      let start_operator_login (acct : Wire_runtime.account_usage) =
+        let warn ~ko ~en =
+          (Model.with_toast ~now ~level:Model.Toast_warning (Say.make ~ko ~en) m, [])
+        in
+        match
+          Operator_accounts.login_target
+            ~inventory:(Observed.to_option m.runtime.setup_inventory) acct
+        with
+        | Operator_accounts.Login_integration integration_id -> (
+            let attempt, runtime = Runtime_store.begin_setup_login m.runtime in
+            let req =
+              Cmd.Post_setup_login_start
+                {
+                  owner = Wire_runtime.Setup_login_operator;
+                  attempt;
+                  integration_id;
+                  account_ref = None;
+                  terminal_size =
+                    Wire_runtime.clamp_setup_login_terminal_size
+                      ~rows:m.viewport.rows ~columns:m.viewport.cols;
+                }
+            in
+            match Rbac_policy.decide_post m.auth_session req with
+            | Rbac.Denied reason ->
+                ( Model.with_toast ~now ~level:Model.Toast_warning
+                    (Rbac.deny_reason_say reason) m
+                , [] )
+            | Rbac.Allowed ->
+                ( Model.with_toast ~now ~level:Model.Toast_info
+                    (Say.make
+                       ~ko:("운영자 로그인 시작 요청 중: " ^ integration_id)
+                       ~en:("Starting operator login for " ^ integration_id))
+                    { m with runtime }
+                , [ Cmd.Http_post { epoch = m.epoch; req } ] ))
+        | Operator_accounts.Login_by_key ->
+            warn ~ko:"API 키 계정은 로그인하지 않습니다 ([u] 운영자 키)"
+              ~en:"An API key account does not sign in (use [u] for its key)"
+        | Operator_accounts.Login_inventory_not_loaded ->
+            warn ~ko:"setup inventory 를 아직 읽지 못했습니다 ([r] 새로고침)"
+              ~en:"The setup inventory is not loaded yet ([r] to refresh)"
+        | Operator_accounts.Login_without_integration ->
+            warn ~ko:"이 계정의 runtime 을 설정한 로그인 integration 이 없습니다"
+              ~en:"No setup integration configures this account's runtimes"
+      in
       let require_ma_own_provider f =
         match Rbac.decide m.auth_session Rbac.Manage_own_provider with
         | Rbac.Allowed -> f ()
@@ -1001,6 +1048,20 @@ let dispatch_account_overlay_key ~now (m : Model.t)
             ( Model.with_toast ~now ~level:Model.Toast_warning
                 (Rbac.deny_reason_say reason) m
             , [] )
+      in
+      (* The live login's input, cancel and status need what its owner's
+         route needs: a person their own provider access, the operator
+         admin. *)
+      let require_login_owner owner f =
+        match owner with
+        | Wire_runtime.Setup_login_person -> require_ma_own_provider f
+        | Wire_runtime.Setup_login_operator -> (
+            match Rbac.decide m.auth_session Rbac.Admin_only with
+            | Rbac.Allowed -> f ()
+            | Rbac.Denied reason ->
+                ( Model.with_toast ~now ~level:Model.Toast_warning
+                    (Rbac.deny_reason_say reason) m
+                , [] ))
       in
       match norm.key with
       | Keymap.Input.Char "t" when is_printable_key norm ->
@@ -1071,6 +1132,8 @@ let dispatch_account_overlay_key ~now (m : Model.t)
           , [] )
     | Keymap.Input.Char "?" when is_printable_key norm ->
         Some (Update_actions.execute_action ~now m Keymap.Open_help)
+    | Keymap.Input.Char "o" when is_printable_key norm ->
+        Option.map start_operator_login (Operator_accounts.selected m)
     | Keymap.Input.Char "l" when is_printable_key norm ->
         Some
           (require_ma_own_provider (fun () ->
@@ -1149,12 +1212,13 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                    , [] )))
     | Keymap.Input.Char "e" when is_printable_key norm ->
         Some
-          (require_ma_own_provider (fun () ->
-               match Runtime_store.active_setup_login_id m.runtime with
-               | Some login_id ->
+          (match Runtime_store.active_setup_login m.runtime with
+           | Some (owner, login_id) ->
+               require_login_owner owner (fun () ->
                    Update_nav.open_inline_modal m
-                     (Nav.Setup_login_input_form { login_id })
-               | None ->
+                     (Nav.Setup_login_input_form { login_id }))
+           | None ->
+               require_ma_own_provider (fun () ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make ~ko:"진행 중인 CLI 로그인 세션이 없습니다"
                           ~en:"No active CLI login session")
@@ -1162,9 +1226,9 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                    , [] )))
     | Keymap.Input.Char "x" when is_printable_key norm ->
         Some
-          (require_ma_own_provider (fun () ->
-               match Runtime_store.active_setup_login_id m.runtime with
-               | Some login_id ->
+          (match Runtime_store.active_setup_login m.runtime with
+           | Some (owner, login_id) ->
+               require_login_owner owner (fun () ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make
                           ~ko:("CLI 로그인 취소 중: " ^ login_id)
@@ -1174,10 +1238,11 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        Cmd.Http_post
                          {
                            epoch = m.epoch;
-                           req = Cmd.Post_setup_login_cancel { login_id };
+                           req = Cmd.Post_setup_login_cancel { owner; login_id };
                          };
-                     ] )
-               | None ->
+                     ] ))
+           | None ->
+               require_ma_own_provider (fun () ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make ~ko:"취소할 진행 중인 CLI 로그인이 없습니다"
                           ~en:"No active CLI login session to cancel")
@@ -1185,9 +1250,9 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                    , [] )))
     | Keymap.Input.Char "L" when is_printable_key norm ->
         Some
-          (require_ma_own_provider (fun () ->
-               match Runtime_store.active_setup_login_id m.runtime with
-               | Some login_id ->
+          (match Runtime_store.active_setup_login m.runtime with
+           | Some (owner, login_id) ->
+               require_login_owner owner (fun () ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make
                           ~ko:("로그인 상태 조회 중: " ^ login_id)
@@ -1197,10 +1262,11 @@ let dispatch_account_overlay_key ~now (m : Model.t)
                        Cmd.Http_get
                          {
                            epoch = m.epoch;
-                           req = Cmd.Get_setup_login_status { login_id };
+                           req = Cmd.Get_setup_login_status { owner; login_id };
                          };
-                     ] )
-               | None ->
+                     ] ))
+           | None ->
+               require_ma_own_provider (fun () ->
                    ( Model.with_toast ~now ~level:Model.Toast_info
                        (Say.make ~ko:"조회할 진행 중인 CLI 로그인이 없습니다"
                           ~en:"No active CLI login session to poll")

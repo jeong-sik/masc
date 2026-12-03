@@ -65,6 +65,7 @@ describe('workspaces/work', () => {
 
   beforeAll(async () => {
     await Promise.all([
+      preloadWorkSubroute('goals'),
       preloadWorkSubroute('tasks'),
       preloadWorkSubroute('inbox'),
       preloadWorkSubroute('candle'),

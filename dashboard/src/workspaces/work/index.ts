@@ -13,7 +13,6 @@ import { observerConnected } from '../../core/observer'
 import { createPreloadableLazy } from '../../lib/lazy-component'
 import { currentRoute } from '../../routes/router'
 import { registerSubroutePreloader } from '../registry'
-import { GoalsTab } from './goals-tab'
 import { useWorkTaskSources } from './task-sources'
 import type { TasksTabProps } from './tasks-tab'
 import {
@@ -23,6 +22,7 @@ import {
   type WorkspaceViewProps,
 } from './types'
 
+const goalsTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./goals-tab')).GoalsTab)
 const musicTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./music-tab')).MusicTab)
 const tasksTab = createPreloadableLazy<TasksTabProps>(async () => (await import('./tasks-tab')).TasksTab)
 const inboxTab = createPreloadableLazy<WorkspaceViewProps>(async () => (await import('./inbox-tab')).InboxTab)
@@ -38,8 +38,8 @@ export function preloadWorkSubroute(subroute: WorkSubroute | string): Promise<vo
       return inboxTab.preload()
     case 'candle':
       return candleTab.preload()
-    default:
-      return Promise.resolve()
+    case 'goals':
+      return goalsTab.preload()
   }
 }
 
@@ -49,7 +49,7 @@ registerSubroutePreloader('work', (subroute) => {
 
 export type { WorkspaceInspectPayload, WorkspaceViewProps, WorkSubroute }
 export * from './types'
-export { GoalsTab }
+export const GoalsTab = goalsTab.Component
 
 export function WorkWorkspace(props: WorkspaceViewProps) {
   const activeTab = normalizeWorkSubroute(props.subroute)
@@ -66,15 +66,13 @@ export function WorkWorkspace(props: WorkspaceViewProps) {
   return html`
     <section class="wk-root" aria-label="Work workspace">
       <div class="wk-body">
-        ${activeTab === 'goals' && html`<${GoalsTab} key=${epoch} ...${props} />`}
-        ${activeTab !== 'goals' && html`
-          <${Suspense} fallback=${null}>
-            ${activeTab === 'music' && html`<${musicTab.Component} key=${epoch} ...${props} />`}
-            ${activeTab === 'tasks' && html`<${tasksTab.Component} ...${props} readsOwnedByWorkspace=${readsOwnedByWorkspace} />`}
-            ${activeTab === 'inbox' && html`<${inboxTab.Component} ...${props} />`}
-            ${activeTab === 'candle' && html`<${candleTab.Component} ...${props} />`}
-          <//>
-        `}
+        <${Suspense} fallback=${null}>
+          ${activeTab === 'goals' && html`<${GoalsTab} key=${epoch} ...${props} />`}
+          ${activeTab === 'music' && html`<${musicTab.Component} key=${epoch} ...${props} />`}
+          ${activeTab === 'tasks' && html`<${tasksTab.Component} ...${props} readsOwnedByWorkspace=${readsOwnedByWorkspace} />`}
+          ${activeTab === 'inbox' && html`<${inboxTab.Component} ...${props} />`}
+          ${activeTab === 'candle' && html`<${candleTab.Component} ...${props} />`}
+        <//>
       </div>
     </section>
   `

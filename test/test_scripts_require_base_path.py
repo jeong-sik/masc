@@ -388,15 +388,16 @@ class SearxngLocal(Workdir):
                         + "\nprintf '%s\\n' '{\"results\":[{\"title\":\"fixture\",\"url\":\"about:blank\"}]}'\n")
         curl.chmod(0o755)
 
-    def mock_docker(self, *, exists=True, running=False, host="127.0.0.1", port=8888):
+    def mock_docker(self, *, exists=True, running=False, host="127.0.0.1", port=8888, extra_bindings=()):
         docker = self.bin / "docker"
+        binding_lines = " ".join(shlex.quote(f"{ip}|{number}") for ip, number in ((host, port), *extra_bindings))
         docker.write_text(
             "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + shlex.quote(str(self.docker_calls))
             + "\nif [ \"$1\" = inspect ]; then\n"
             + ("  exit 1\n" if not exists else
                "  case \"$2\" in\n"
                + "    -f) echo " + ("true" if running else "false") + " ;;\n"
-               + "    --type) printf '%s\\n' " + self.CONTAINER_ID + " " + shlex.quote(f"{host}|{port}") + " ;;\n"
+               + "    --type) printf '%s\\n' " + self.CONTAINER_ID + " " + binding_lines + " ;;\n"
                + "  esac\n")
             + "fi\n")
         docker.chmod(0o755)
@@ -479,6 +480,24 @@ class SearxngLocal(Workdir):
         self.assertNotIn("start", docker_commands)
         self.assertNotIn("run", docker_commands)
         self.assertFalse(config.exists())
+
+    def test_start_checks_all_bindings_before_starting_the_stopped_container(self):
+        config = self.root / "missing-config"
+        self.mock_docker(extra_bindings=(("0.0.0.0", 18888),))
+        result = self.run_shell(self.SCRIPT, "start", MASC_SEARXNG_CONFIG_DIR=str(config))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("0.0.0.0:18888", result.stderr)
+        self.assertIn("127.0.0.1:8888", result.stderr)
+        commands = [line.split()[0] for line in self.docker_calls.read_text().splitlines()]
+        self.assertNotIn("start", commands)
+        self.assertNotIn("run", commands)
+        self.assertFalse(config.exists())
+
+    def test_status_checks_the_matching_endpoint_on_a_running_container(self):
+        self.mock_docker(running=True, host="0.0.0.0", port=18888, extra_bindings=(("127.0.0.1", 8888),))
+        result = self.run_shell(self.SCRIPT, "status")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("http://127.0.0.1:8888/healthz", self.curl_calls.read_text().splitlines())
 
 
 class BoardSlo(Workdir):

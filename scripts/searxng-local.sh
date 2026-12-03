@@ -176,20 +176,32 @@ container_running() {
 }
 
 require_binding() {
-  local field="$1" format bindings bind_host bind_port container_id
+  local field="$1" format inspection bind_host bind_port container_id matched=false
   format="{{println .Id}}{{with $field}}{{range (index . \"$CONTAINER_PORT/tcp\")}}{{.HostIp}}|{{.HostPort}}{{println}}{{end}}{{end}}"
-  bindings="$(docker inspect --type container --format "$format" "$CONTAINER")" ||
+  inspection="$(docker inspect --type container --format "$format" "$CONTAINER")" ||
     die "could not inspect the Docker binding for $CONTAINER"
-  container_id="${bindings%%$'\n'*}"
-  case "$container_id" in ''|*[!a-f0-9]*) die "could not identify Docker container $CONTAINER" ;; esac
-  [ "${#container_id}" -eq 64 ] || die "could not identify Docker container $CONTAINER"
-  bindings="${bindings#*$'\n'}"
-  while IFS='|' read -r bind_host bind_port; do
-    if [[ "$bind_port" == "$PORT" ]] && same_host "$bind_host" "$HOST"; then
-      printf '%s\n' "$container_id"
-      return 0
-    fi
-  done <<<"$bindings"
+  {
+    IFS= read -r container_id
+    case "$container_id" in ''|*[!a-f0-9]*) die "could not identify Docker container $CONTAINER" ;; esac
+    [ "${#container_id}" -eq 64 ] || die "could not identify Docker container $CONTAINER"
+
+    # Starting a container activates every configured binding for this port.
+    while IFS='|' read -r bind_host bind_port; do
+      if [[ "$bind_port" == "$PORT" ]] && same_host "$bind_host" "$HOST"; then
+        matched=true
+        if [[ "$field" == ".NetworkSettings.Ports" ]]; then
+          break
+        fi
+      elif [[ "$field" == ".HostConfig.PortBindings" ]]; then
+        die "$CONTAINER is configured to publish $CONTAINER_PORT/tcp at $(format_host "${bind_host:-Docker default host}"):${bind_port:-Docker-selected port}." \
+            "Start requires only $(format_host "$HOST"):$PORT. Check docker inspect $CONTAINER."
+      fi
+    done
+  } <<<"$inspection"
+  if [[ "$matched" == true ]]; then
+    printf '%s\n' "$container_id"
+    return 0
+  fi
   die "$CONTAINER does not map $(format_host "$HOST"):$PORT to $CONTAINER_PORT/tcp. Check docker inspect $CONTAINER and set MASC_SEARXNG_HOST and MASC_SEARXNG_PORT to its binding."
 }
 

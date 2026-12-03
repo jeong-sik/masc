@@ -562,21 +562,41 @@ let queue_read_error_rows ~keeper_name errors =
     errors
 ;;
 
+type event_queue_action = Drain_event_queue | Operator_start_keeper
+
+let event_queue_action ~config ~keeper_name owner =
+  let base_path = config.Workspace.base_path in
+  match owner with
+  | Ok owner when not (Keeper_registry.is_registered ~base_path keeper_name)
+                  && Option.is_none (Keeper_owner.shutdown_operation_id owner)
+                  && not (Keeper_owner.meta_write_unsettled owner) ->
+    (match Keeper_meta_store.read_effective_meta_presence config keeper_name with
+     | Ok (Meta_present { activation_mode = Manual; paused = false; _ }) ->
+       (match Runtime_account_access.engine_keeper_admission keeper_name with
+        | Registered_operator_keeper | Active_person_keeper _ -> Operator_start_keeper
+        | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> Drain_event_queue)
+     | Ok (Meta_present _ | Meta_absent | Meta_not_current _) | Error _ -> Drain_event_queue)
+  | Ok _ | Error _ -> Drain_event_queue
+;;
+
 (* One read of the Keeper's durable queue yields both the rows and how long the
    oldest entry has been queued. A row's [since] is the source's own arrival
    time (for an answered ask, the answer time), so it cannot say how long the
    entry has waited in the queue; the residence comes from the durable first
    admission time instead. *)
-let event_queue_observation ~now ~base_path ~keeper_name =
+let event_queue_observation ~now ~config ~keeper_name ~owner =
   let snapshot =
-    Keeper_event_queue_persistence.load_selections_with_errors ~base_path ~keeper_name
+    Keeper_event_queue_persistence.load_selections_with_errors ~base_path:config.Workspace.base_path ~keeper_name
   in
   let rows =
-    rows_for_queue_snapshot
-      ~keeper_name
-      ~source:Event_queue_pending
-      ~next_action:"keeper_drain_event_queue"
-      snapshot.pending
+    (match snapshot.pending with
+     | [] -> []
+     | pending ->
+       let next_action = match event_queue_action ~config ~keeper_name owner with
+         | Drain_event_queue -> "keeper_drain_event_queue"
+         | Operator_start_keeper -> "operator_start_keeper"
+       in
+       rows_for_queue_snapshot ~keeper_name ~source:Event_queue_pending ~next_action pending)
     @ queue_read_error_rows ~keeper_name snapshot.read_errors
   in
   let queue_residence =
@@ -671,9 +691,7 @@ let shutdown_waiting_guidance (operation : Keeper_shutdown_types.t) =
     "종료 기록과 진입 차단 상태 확인 필요", "inspect_keeper_shutdown_fence"
 ;;
 
-let owner_shutdown_rows ~config keeper_name =
-  let base_path = config.Workspace.base_path in
-  match Keeper_owner_registry.get ~base_path ~keeper_name with
+let owner_shutdown_rows ~config keeper_name = function
   | Error error ->
     [ { keeper_name = Some keeper_name
       ; source = Read_error
@@ -1435,13 +1453,14 @@ let keeper_rows ~now ~config ~pending_approvals ~fusion_runs ~pending_confirms k
   let base_path = config.Workspace.base_path in
   keeper_names
   |> List.map (fun keeper_name ->
+    let owner = Keeper_owner_registry.get ~base_path ~keeper_name in
     let queue_rows, queue_residence =
-      event_queue_observation ~now ~base_path ~keeper_name
+      event_queue_observation ~now ~config ~keeper_name ~owner
     in
     let rows =
       queue_rows
       @ chat_operation_rows ~base_path keeper_name
-      @ owner_shutdown_rows ~config keeper_name
+      @ owner_shutdown_rows ~config keeper_name owner
       @ hitl_rows keeper_name pending_approvals
       @ external_attention_store_error_rows ~base_path ~keeper_name
       @ fusion_rows keeper_name fusion_runs

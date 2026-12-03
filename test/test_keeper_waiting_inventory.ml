@@ -217,6 +217,50 @@ let test_settled_composition_row_names_what_finished () =
      | [] -> fail "the settled composition put no row in front of the operator")
 ;;
 
+let check_owner_action_for_pending_queue config keeper_name =
+  let base_path = config.Workspace_utils_backend_setup.base_path in
+  let config_dir = Filename.concat base_path "waiting-inventory-config" in
+  Masc_test_deps.with_process_env Env_config_core.config_dir_env_key (Some config_dir) @@ fun () ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p keepers_dir;
+  let manifest = Filename.concat keepers_dir (keeper_name ^ ".toml") in
+  let declare mode =
+    Fs_compat.save_file manifest
+      (Printf.sprintf
+         "[keeper]\nname = %S\ninstructions = \"test keeper\"\nactivation_mode = %S\nsandbox_profile = \"docker\"\nsandbox_image = \"base\"\n"
+         keeper_name mode);
+    Keeper_types_profile.invalidate_keeper_profile_snapshots ()
+  in
+  let check_action label expected =
+    let json = Server_keeper_waiting_inventory.dashboard_json_for_keeper config ~keeper_name in
+    let actions = U.(json |> member "rows" |> to_list)
+      |> List.filter (fun row -> String.equal (json_string_member "source" row) "event_queue_pending")
+      |> List.map (json_string_member "next_action") in
+    check (list string) label [ expected ] actions
+  in
+  declare "on_demand";
+  check_action "an owner the server starts keeps its queue action" "keeper_drain_event_queue";
+  declare "manual";
+  check_action "an offline manual owner waits for the operator to start it" "operator_start_keeper";
+  let operation_id = Keeper_shutdown_types.Operation_id.generate () in
+  (match Keeper_owner_registry.begin_shutdown ~base_path ~keeper_name ~operation_id with
+   | Ok (Masc.Keeper_owner.Shutdown_reserved _) -> ()
+   | _ -> fail "expected a new shutdown reservation");
+  check_action "a shutdown fence rules out a start" "keeper_drain_event_queue";
+  (match Keeper_owner_registry.rollback_shutdown ~base_path ~keeper_name ~operation_id with
+   | Ok Masc.Keeper_owner.Shutdown_rolled_back -> ()
+   | _ -> fail "expected to release the shutdown reservation");
+  let entry = Keeper_registry.For_testing.register ~base_path keeper_name (keeper_meta_exn config keeper_name) in
+  Fun.protect ~finally:(fun () -> ignore (Keeper_registry.unregister_exact entry))
+    (fun () -> check_action "an already started manual owner drains its queue" "keeper_drain_event_queue");
+  let reason = Masc.Keeper_latched_reason.Operator_paused { operator_actor = Directive } in
+  (match Keeper_owner_registry.apply_meta ~base_path ~keeper_name
+           (Pause { reason; updated_at = Masc_domain.now_iso () }) with
+   | Ok (Some _) -> ()
+   | _ -> fail "expected the operator pause to commit");
+  check_action "a paused manual owner is never told to start" "keeper_drain_event_queue"
+;;
+
 let test_event_queue_pending_is_visible () =
   with_workspace
   @@ fun config ->
@@ -263,7 +307,7 @@ let test_event_queue_pending_is_visible () =
           (List.length rows)));
   check bool "fleet oldest age is positive" true
     (U.(json |> member "oldest_age_seconds" |> to_float) > 0.0);
-  match find_keeper json keeper_name with
+  (match find_keeper json keeper_name with
   | None -> fail "keeper row missing"
   | Some keeper ->
     check string "state" "waiting" (json_string_member "state" keeper);
@@ -317,7 +361,8 @@ let test_event_queue_pending_is_visible () =
             pending.Keeper_event_queue.post_id
             selection.Keeper_event_queue_state.source.Keeper_event_queue.post_id
         | Error detail -> fail ("row address did not resolve: " ^ detail))
-     | rows -> failf "expected one queue row, got %d" (List.length rows))
+     | rows -> failf "expected one queue row, got %d" (List.length rows)));
+  check_owner_action_for_pending_queue config keeper_name
 ;;
 
 let test_pending_connector_rows_follow_reprioritization () =

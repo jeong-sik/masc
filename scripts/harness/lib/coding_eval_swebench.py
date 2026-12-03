@@ -38,7 +38,8 @@ def publish(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent) as tmp:
         digest = hashlib.sha256()
-        for block in (data,) if isinstance(data, bytes) else data:
+        blocks = (data,) if isinstance(data, bytes) else data
+        for block in blocks:
             tmp.write(block)
             digest.update(block)
         tmp.flush()
@@ -233,7 +234,8 @@ def require_settlement(run, op):
     request = read_json(run / "msg-request.json")
     admission = read_json(run / "msg-submit.json")
     final = read_json(run / "operation-final.json")
-    if (request.get("name") != "coding-eval-" + run.name
+    if (not all(isinstance(item, dict) for item in (request, admission, final))
+            or request.get("name") != "coding-eval-" + run.name
             or not isinstance(request.get("message"), str) or not request["message"]
             or not isinstance(op, str) or not op or admission.get("operation_id") != op
             or final.get("operation_id") != op or final.get("state") != "Succeeded"):

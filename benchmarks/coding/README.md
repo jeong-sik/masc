@@ -259,7 +259,7 @@ For a larger cohort pass all instance IDs from its index, including empty
 predictions. The official report supplies the resolved count. A one-instance
 result applies to that instance. [Official evaluation guide](https://www.swebench.com/SWE-bench/guides/evaluation/) · [Pinned dataset](https://huggingface.co/datasets/princeton-nlp/SWE-bench_Verified/tree/c104f840cc67f8b6eec6f759ebc8b2693d585d4a)
 
-The fixture suite exercises preparation, a two-commit checkout, Keeper
-admission failure, patch capture and export through
+The fixture suite exercises preparation, a two-commit checkout, a simulated
+Keeper success and admission failure, patch capture and export through
 `python3 scripts/tests/test_coding_eval_swebench.py`. It needs Python, Git,
 Bash and jq.

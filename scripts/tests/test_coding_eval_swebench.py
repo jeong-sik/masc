@@ -178,8 +178,8 @@ class PublicCodingBoundary(unittest.TestCase):
         with self.assertRaises(ValueError):
             bench.export(self.out)
 
-    def test_normal_runner_retains_an_unadmitted_episode(self):
-        digest, (case,) = self.freeze(1)
+    def test_normal_runner_retains_failed_and_settled_episodes(self):
+        digest, (case,) = self.freeze(1, repeats=2)
         driver = r'''
 source "$1/scripts/harness_coding_eval.sh" --benchmark swebench-verified --models configured:fixture \
   --cases "$2/cases" --out "$2/out"
@@ -187,26 +187,58 @@ trap - EXIT
 TARGET_DIR="$2/runtime"
 CONFIG_DIR="$TARGET_DIR/config"
 EXPERIMENT_DIGEST="$3"
+fixture_root="$2"
 assert_experiment_inputs() { :; }
-coding_keeper_up() { return 1; }
 stop_keeper_best_effort() { :; }
-curl() { return 1; }
+coding_keeper_up() { [[ "$fixture_state" == admitted ]]; }
+curl() { :; }
+python3() {
+  if [[ "$1" == "$SWEBENCH_TOOL" && "$2" == checkout ]]; then
+    mkdir -p "$4"
+  else
+    command python3 "$@"
+  fi
+}
+call_mcp_tool() {
+  local payload
+  case "$2" in
+    masc_keeper_msg)
+      printf '%s' "$3" > "$fixture_root/received.json"
+      printf 'fixture patch\n' > "${workspace%/*}/prediction.patch"
+      payload='{"operation_id":"op_fixture"}' ;;
+    masc_keeper_delegate_status)
+      jq -e '.operation_id == "op_fixture"' <<< "$3" > /dev/null || return 1
+      payload='{"operation_id":"op_fixture","state":"Succeeded"}' ;;
+    *) return 1 ;;
+  esac
+  LAST_TOOL_RAW="$(jq -cn --arg body "$payload" '{result:{content:[{type:"text",text:$body}]}}')"
+}
 case_dir="$(selected_case_dirs)"
 request="$(python3 "$SWEBENCH_TOOL" worker-request "$case_dir" --plan "$OUT_DIR/swebench-plan.json")"
+fixture_state=unavailable
 run_one configured fixture "$case_dir" 1 "$request"
 run_one configured fixture "$case_dir" 1 "$request"
+fixture_state=admitted
+run_one configured fixture "$case_dir" 2 "$request"
 '''
         subprocess.run(["bash", "-c", driver, "fixture", str(ROOT), str(self.root), digest],
                        capture_output=True, text=True, check=True)
         with redirect_stdout(StringIO()):
             bench.export(self.out)
-        receipt, = (self.out / "runs").glob("*/evidence.json")
-        row = bench.read_json(receipt)
+        rows = [bench.read_json(file) for file in (self.out / "runs").glob("*/evidence.json")]
+        receipts = {row["run_index"]: row for row in rows}
+        row = receipts[1]
         self.assertEqual(row["case_id"], case["instance_id"])
         self.assertEqual(row["submission"]["state"], "episode_failed")
         self.assertIsNone(row["operation_id"])
         self.assertIsNone(row["request"])
-        profile, = (self.root / "runtime/config/keepers").glob("*.toml")
+        settled = receipts[2]
+        self.assertEqual(settled["submission"]["model_patch"], "fixture patch\n")
+        self.assertEqual(settled["operation_id"], OPERATION)
+        received = self.root / "received.json"
+        self.assertEqual(settled["request"], inputs.file_identity(received, "msg-request.json"))
+        self.assertIn(case["problem_statement"], bench.read_json(received)["message"])
+        profile = self.root / "runtime/config/keepers" / ("coding-eval-" + settled["run_id"] + ".toml")
         with profile.open("rb") as stream:
             keeper = tomllib.load(stream)["keeper"]
         self.assertEqual(keeper["network_mode"], "none")

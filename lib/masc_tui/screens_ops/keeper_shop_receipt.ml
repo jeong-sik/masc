@@ -39,14 +39,17 @@ let draw grid ~(rect : Rect.t) ~(theme : Theme.t) ~lang (book : Work_store.recei
     Card.draw_hairline ~pad_x:0 ~bg ~label grid ~rect ~y:!y ~theme;
     incr y;
     (match book.receipts with
-     | Observed.Value { data = []; reading = Read_failed failure; _ } ->
-         line (Typography.whisper ~bg theme) failure.reason
-     | Observed.Value { data = []; reading = Reading _; _ }
-     | Observed.Value { data = []; reading = Idle; freshness = Stale; _ } -> ()
-     | Observed.Value { data = []; reading = Idle; freshness = Fresh; _ } ->
-         line (Typography.whisper ~bg theme)
-           (say ~ko:"☠  아직 구매한 아이템이 없습니다." ~en:"☠  No items purchased yet.")
-     | Observed.Value { data; _ } ->
+     | Observed.Value { data = []; reading; freshness; _ } ->
+         (match reading with
+          | Read_failed failure -> line (Typography.whisper ~bg theme) failure.reason
+          | Reading _ -> ()
+          | Idle ->
+              (match freshness with
+               | Stale -> ()
+               | Fresh ->
+                   line (Typography.whisper ~bg theme)
+           (say ~ko:"☠  아직 구매한 아이템이 없습니다." ~en:"☠  No items purchased yet.")))
+     | Observed.Value { data = (_ :: _ as data); _ } ->
          (match Work_store.selected_receipt book with
           | None ->
               line (Typography.whisper ~bg theme)

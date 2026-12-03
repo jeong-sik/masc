@@ -44,7 +44,8 @@ as a draft. Publishing a draft creates a revision in Knowledge → Artifacts.
 To pass a file between Keeper sandboxes, the sender calls
 `keeper_artifact_transfer` with `export` and supplies the returned hash in the
 `artifacts` of a delegation. The receiving Keeper calls `materialize` with
-that hash and a destination path.
+that hash and a destination path relative to its own sandbox, such as
+`reports/summary.md`.
 
 ## Storage and authority
 
@@ -81,11 +82,14 @@ or lost connection, so clients must read back its outcome before retrying.
   body and available revision metadata. Omitted revision means latest.
 - `POST /api/v1/published-artifacts`: same publication request as the tool;
   author is the authenticated actor, never supplied in JSON.
-- Existing dashboard token authentication and admin permission apply to the
-  catalog list, check state and publication routes. Capability-addressed single
-  artifact reads (`GET /api/v1/published-artifacts/<id>`) allow unauthenticated
-  read-only sharing only when external sharing is enabled for that artifact,
-  while still validating any presented token. Responses are private and uncached.
+- Signed-in human workspace members with the Worker or Admin role can list the
+  catalog and read private artifact revisions. Non-admin reads withhold host
+  details. The HTTP routes for publishing,
+  accessing drafts, reading or changing check state, and changing external
+  sharing require admin permission.
+- A reader with a direct link can open a single artifact without signing in
+  when external sharing is enabled for that artifact. The server validates any
+  credential the reader presents. Responses are private and uncached.
   The server selects the requested revision under the same lock as sharing and
   publication. A read already admitted while sharing was on can finish after a
   revocation, but it cannot pick a revision published after that revocation.

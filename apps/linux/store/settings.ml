@@ -1,6 +1,4 @@
 let app_folder = "masc-desktop"
-let server_file = "server"
-let token_file = "worker.token"
 let connection_file = "connection.json"
 let file_perm = 0o600
 
@@ -52,19 +50,6 @@ let parse_server text =
 
 let ( let* ) = Result.bind
 
-let load_split ~env_token folder =
-  let read_file name = Result.map (fun text -> Option.bind text nonblank) (read_contents folder name) in
-  let* server = read_file server_file in
-  let* server = match server with Some text -> parse_server text | None -> Error No_server in
-  let* token =
-    match env_token with
-    | Some token -> Ok (Some token)
-    | None -> read_file token_file
-  in
-  match token with
-  | Some token -> Ok { server; token }
-  | None -> Error (No_token server)
-
 let load_pair ~env_token contents =
   let unreadable = Error (Unreadable "connection.json must contain one server address and one Worker token") in
   match Yojson.Safe.from_string contents with
@@ -82,7 +67,7 @@ let load ~getenv folder =
   let* saved = read_contents folder connection_file in
   match saved with
   | Some contents -> load_pair ~env_token contents
-  | None -> load_split ~env_token folder
+  | None -> Error No_server
 
 let save folder t =
   let contents = `Assoc [ ("server", `String (Uri.to_string t.server)); ("token", `String t.token) ] in

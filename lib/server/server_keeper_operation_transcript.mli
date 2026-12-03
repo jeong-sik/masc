@@ -28,4 +28,7 @@ val persist : base_dir:string -> keeper_name:string ->
   tool_calls:Keeper_chat_store.tool_call list ->
   ?surface:Surface_ref.t -> ?conversation_id:string ->
   ?blocks:Keeper_chat_store.chat_block list -> ?turn_ref:Ids.Turn_ref.t ->
+  ?reply_capture:Keeper_reply_capture.t ->
   ?stream_lifecycle:Keeper_chat_store.stream_lifecycle_event list -> unit -> (unit, string) result
+(** A supplied capture receipt belongs to [Reply] and must match [turn_ref].
+    Invalid combinations fail before any transcript rows are written. *)

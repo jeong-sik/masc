@@ -82,11 +82,6 @@ let event_payload ~event json =
     Error "malformed_responses_lifecycle:event"
 ;;
 
-let same_id prior current = match prior, current with
-  | Some a, Some b -> String.equal a b
-  | None, _ | Some _, None -> true
-;;
-
 let created_id ~prior_id json =
   let open Result.Syntax in
   let* raw, _ = event_payload ~event:"response.created" json in
@@ -94,8 +89,11 @@ let created_id ~prior_id json =
   | `Assoc fields ->
     let* _ = response_object fields in
     let* id = optional_id (member "id" fields) in
-    if same_id prior_id id then Ok (match prior_id with Some _ -> prior_id | None -> id)
-    else Error "malformed_responses_lifecycle:changed_response_id"
+    (match prior_id, id with
+     | Some first, Some next when not (String.equal first next) ->
+       Error "malformed_responses_lifecycle:changed_response_id"
+     | Some _, _ -> Ok prior_id
+     | None, _ -> Ok id)
   | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ | `Null ->
     Error "malformed_responses_lifecycle:response"
 ;;
@@ -104,6 +102,9 @@ let event_response ~event ~prior_id json =
   let open Result.Syntax in
   let* raw, named = event_payload ~event json in
   let* observed = response raw in
-  if same_id prior_id observed.id then Ok (raw, observed, named)
-  else Error "malformed_responses_lifecycle:changed_response_id"
+  match prior_id, observed.id with
+  | Some _, None -> Error "malformed_responses_lifecycle:missing_terminal_response_id"
+  | Some first, Some final when not (String.equal first final) ->
+    Error "malformed_responses_lifecycle:changed_response_id"
+  | None, _ | Some _, Some _ -> Ok (raw, observed, named)
 ;;

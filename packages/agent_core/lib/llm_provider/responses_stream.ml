@@ -577,9 +577,12 @@ let responses_sse_to_events ?on_terminal (state : openai_stream_state) event_typ
         | Ok (_, observed, _) when observed.status <> expected ->
           parse_failed "malformed_responses_lifecycle:event_status"
         | Ok (response, observed, named) ->
-          if named && Option.is_some prior_id && Responses_lifecycle.terminal observed then
-            Option.iter (fun settle -> settle data_str) on_terminal;
-          emit_response response
+          (match on_terminal with
+           | None -> emit_response response
+           | Some settle when named && Option.is_some prior_id && Responses_lifecycle.terminal observed ->
+             settle data_str;
+             emit_response response
+           | Some _ -> parse_failed "malformed_responses_lifecycle:unidentified_shared_terminal")
       in
       (match evt_type with
        | "response.created" ->

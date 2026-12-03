@@ -267,11 +267,13 @@ let parse_sync_response_projected ~project ?generation_dispatch ?(http_status = 
          }))
 ;;
 
-let foreground_response ~http_codec ~http_status json response =
+let foreground_response ~http_codec ~http_status ~shared json response =
   match http_codec with
   | Provider_http_codec.Openai_responses ->
     (match Responses_lifecycle.response json with
-     | Ok { status = Completed | Incomplete; _ } when http_status <> 202 && http_status <> 206 ->
+     | Ok ({ status = Completed | Incomplete; _ } as observed)
+       when http_status <> 202 && http_status <> 206
+            && (not shared || (http_status = 200 && Responses_lifecycle.terminal observed)) ->
        Ok response
      | Ok { status = Completed | Incomplete | Queued | In_progress | Failed | Cancelled | Other _; _ }
      | Error _ ->
@@ -283,7 +285,8 @@ let foreground_response ~http_codec ~http_status json response =
 
 let parse_sync_response_observed ?generation_dispatch ?(http_status = 200) ?content_inline_reasoning
     ~http_codec ~provider_kind body =
-  match parse_sync_response_projected ~project:(foreground_response ~http_codec ~http_status)
+  let project = foreground_response ~http_codec ~http_status ~shared:(Option.is_some generation_dispatch) in
+  match parse_sync_response_projected ~project
           ?generation_dispatch ~http_status ?content_inline_reasoning ~http_codec ~provider_kind body with
   | Ok (Ok response, observation) -> Ok (response, observation)
   | Ok (Error error, observation) | Error (error, observation) -> Error (error, observation)

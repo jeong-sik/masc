@@ -58,7 +58,8 @@ let of_response codec json (response : Types.api_response) =
 
 let parse ?generation_dispatch ?(http_status = 200) ~http_codec ~provider_kind body =
   let project json response =
-    Complete_sync.foreground_response ~http_codec ~http_status json response,
+    Complete_sync.foreground_response ~http_codec ~http_status
+      ~shared:(Option.is_some generation_dispatch) json response,
     of_response http_codec json response in
   match Complete_sync.parse_sync_response_projected ?generation_dispatch ~http_status ~http_codec
           ~provider_kind ~project body with

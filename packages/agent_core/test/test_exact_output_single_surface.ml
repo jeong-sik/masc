@@ -453,9 +453,13 @@ let test_shared_responses_generation_calls () =
     check (list string) "complete native evidence" (Option.to_list evidence) !terminals
   in
   let completed = Yojson.Safe.to_string (response "completed") in
+  let without key value = `Assoc (List.remove_assoc key (Yojson.Safe.Util.to_assoc value)) in
   List.iter (fun mode ->
     exercise mode ~body:completed ~accepted:true ~evidence:(Some completed);
     exercise ~grant:false mode ~body:completed ~accepted:false ~evidence:None;
+    List.iter (fun key ->
+      exercise mode ~body:(Yojson.Safe.to_string (without key (response "completed")))
+        ~accepted:false ~evidence:None) ["id"; "object"];
     List.iter (fun status -> exercise mode ~body:(Yojson.Safe.to_string (response status))
       ~accepted:false ~evidence:None) ["queued"; "in_progress"];
     List.iter (fun status -> exercise ~status mode ~body:completed ~accepted:false ~evidence:None)
@@ -475,6 +479,20 @@ let test_shared_responses_generation_calls () =
   stream final (event final (response "in_progress")) ~accepted:false ~evidence:None;
   stream final (event "response.in_progress" (response "completed")) ~accepted:false ~evidence:None;
   stream final (event final (response ~id:"resp_b" "completed")) ~accepted:false ~evidence:None;
+  let missing_id = event final (without "id" (response "completed")) in
+  stream final missing_id ~accepted:false ~evidence:None;
+  stream final (event final (without "object" (response "completed"))) ~accepted:false ~evidence:None;
+  stream ~prefix:"" final good ~accepted:false ~evidence:None;
+  List.iter (fun shared ->
+    let state = Streaming.create_openai_stream_state () in
+    let evidence = ref [] in
+    let on_terminal = if shared then Some (fun data -> evidence := data :: !evidence) else None in
+    ignore (Streaming.responses_sse_to_events ?on_terminal state (Some created)
+      (event created (response "in_progress")));
+    let events, _ = Streaming.responses_sse_to_events ?on_terminal state (Some final) missing_id in
+    check bool "missing bound ID emits only a parse failure, without answer or MessageStop" true
+      (match events with [Types.SSEParseFailed {raw; _}] -> String.equal raw missing_id | _ -> false);
+    check (list string) "no settlement on ID omission" [] !evidence) [false; true];
   stream ~prefix:(prelude ^ sse created (event created (response ~id:"resp_b" "in_progress")))
     final good ~accepted:false ~evidence:None;
   let failed = event "response.failed" (response "failed") in

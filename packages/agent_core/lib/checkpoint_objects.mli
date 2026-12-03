@@ -203,7 +203,14 @@ val digest_onto_error_to_string : digest_onto_error -> string
     [checkpoint] when [checkpoint] begins with every message [proof] holds.
     The proof's chain covers those messages, so only the messages after them
     are encoded; nothing is read. A refusal stops at the first message that is
-    not the proof's and allocates nothing, so a caller can try several proofs. *)
+    not the proof's, so a caller can try several proofs.
+
+    A load proof's chain is over the digests of the bytes the head names. The
+    two digests agree when those bytes are what this build encodes for the
+    decoded messages, as for objects this build wrote; {!plan_onto} relies on
+    the same. Bytes a build with another encoding of the same
+    [checkpoint_version] wrote can name the same messages under other
+    digests. *)
 val content_digest_onto
   :  proof
   -> Checkpoint_types.t

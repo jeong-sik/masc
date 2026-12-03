@@ -1346,8 +1346,8 @@ let digest_onto_error_to_string = function
    all of them continues that chain over the messages after them. Only those
    are encoded. A shorter proven prefix would need the chain at a position
    inside the proof, which the proof does not hold. The walk stops at the
-   first message that is not the proof's and allocates nothing until the
-   prefix is proven, so a caller can try several proofs. *)
+   first message that is not the proof's, so trying a proof that does not
+   cover the checkpoint costs about one comparison. *)
 let content_digest_onto proof (cp : Checkpoint_types.t) =
   let held = proof_message_count proof in
   let rec after_proven index messages =

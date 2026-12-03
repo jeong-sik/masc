@@ -1256,6 +1256,11 @@ let check_onto_is_a_save ~label ~store ~onto proof boundary (cp : Checkpoint.t) 
       (digests planned.objects);
     write store planned;
     same_messages (label "the head loads back the messages") cp.messages (load_ok store planned);
+    (match O.content_digest_onto planned.written cp with
+     | Ok digest ->
+       Alcotest.(check string) (label "a digest onto the plan's proof") (planned.content :> string)
+         (digest :> string)
+     | Error error -> Alcotest.fail (label (O.digest_onto_error_to_string error)));
     planned
 ;;
 

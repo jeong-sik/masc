@@ -31,7 +31,10 @@ let registry_entries section =
   |> List.filter (fun (row : Keeper_runtime_setting_registry.setting) ->
     registry_section row.category = section)
   |> List.map (fun (row : Keeper_runtime_setting_registry.setting) ->
-    entry ~default:row.default_display row.env_name row.description)
+    entry
+      ~default:(Keeper_runtime_setting_registry.default_display row)
+      row.env_name
+      row.description)
 ;;
 
 (* The port [Env_config_core.masc_http_port] reads when MASC_HTTP_PORT is
@@ -46,14 +49,9 @@ let shipped_http_port =
 let server_entries =
   [
     entry ~default:shipped_http_port Env_config_core.http_port_env_key "HTTP server port";
-    entry ~default:Env_config_core.default_host Env_config_core.host_env_key "Server bind host";
     entry ~default:"(derived)" Env_config_core.mcp_url_env_key
       "MASC MCP endpoint URL (derived from base URL when unset)";
     entry ~default:"(cwd)" Env_config_core.base_path_env_key "Base storage directory";
-    entry ~default:Masc_network_defaults.masc_http_default_host
-      "MASC_HTTP_HOST" "HTTP server listen host";
-    entry ~default:Masc_network_defaults.masc_http_default_max_connections_s
-      "MASC_HTTP_MAX_CONNECTIONS" "HTTP server max connections";
   ]
 
 (* Rows from {!Env_setting} declarations. A knob declared there is reported

@@ -39,3 +39,5 @@ let find accessor key =
 
 let string key = find Otoml.get_string key
 let bool key = find Otoml.get_boolean key
+let int key = find Otoml.get_integer key
+let float key = find Otoml.get_float key

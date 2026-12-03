@@ -14,3 +14,9 @@ val string : string -> string
 
 val bool : string -> bool
 (** As {!string}, for a boolean. *)
+
+val int : string -> int
+(** As {!string}, for an integer. *)
+
+val float : string -> float
+(** As {!string}, for a float. *)

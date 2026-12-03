@@ -565,15 +565,19 @@ let maybe_recheck_auth ~now (m : Model.t) =
 (* The server's own [Retry-After] on a start refusal is one second. *)
 let server_starting_retry_s = 1.0
 
-let retry_server_starting ~now (m : Model.t) =
+let server_starting_retry_deadline (m : Model.t) =
   match m.server_starting_seen_mono, m.auth_session with
-  | None, _ -> (m, [])
+  | None, _ -> None
   | Some seen, Rbac.Auth_unavailable _ ->
-      let deadline = Clock.Mono.after_s seen server_starting_retry_s in
-      if Clock.Mono.compare now deadline < 0 then (m, [])
-      else
-        ( { m with server_starting_seen_mono = None }
-        , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_health } ] )
+      Some (Clock.Mono.after_s seen server_starting_retry_s)
   | Some _, (Rbac.Probing_health | Rbac.Probing_identity _ | Rbac.Signed_out _
-            | Rbac.Signed_in _) ->
-      ({ m with server_starting_seen_mono = None }, [])
+            | Rbac.Signed_in _) -> None
+
+let retry_server_starting ~now (m : Model.t) =
+  match m.server_starting_seen_mono, server_starting_retry_deadline m with
+  | None, _ -> (m, [])
+  | Some _, Some deadline when Clock.Mono.compare now deadline < 0 -> (m, [])
+  | Some _, Some _ ->
+      ( { m with server_starting_seen_mono = None }
+      , [ Cmd.Http_get { epoch = m.epoch; req = Cmd.Get_health } ] )
+  | Some _, None -> ({ m with server_starting_seen_mono = None }, [])

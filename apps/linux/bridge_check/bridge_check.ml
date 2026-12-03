@@ -1,7 +1,10 @@
 (* Hands [-count] frames from an Eio worker domain to the GTK main loop
    through Mailbox, as the app does, at [-rate] a second (0: as fast as it
-   can). The worker decodes each frame, so it allocates and its minor
-   collections need the main domain to stop with it.
+   can). The worker decodes each frame, as the app does, and before every
+   [-collect-every]th frame runs a minor collection, which needs the main
+   domain to stop with it. Left to the allocation alone, when the first
+   collection comes depends on the Eio backend and the minor heap size, so
+   the control could end before one came and pass for the wrong reason.
 
    -loop gmain runs GMain.main, which releases the runtime lock around
    poll() (Glib.Main.wrap_poll_func). -loop raw is the negative control: a
@@ -27,6 +30,7 @@ type item =
 let count = ref 1000
 let rate = ref 50
 let watchdog_s = ref 60
+let collect_every = ref 100
 let raw = ref false
 
 let () =
@@ -35,10 +39,11 @@ let () =
       ("-count", Arg.Set_int count, " frames to hand over");
       ("-rate", Arg.Set_int rate, " frames a second, 0 for as fast as it can");
       ("-watchdog", Arg.Set_int watchdog_s, " seconds before giving up");
+      ("-collect-every", Arg.Set_int collect_every, " frames between minor collections, 0 for none");
       ("-loop", Arg.Symbol ([ "gmain"; "raw" ], fun name -> raw := name = "raw"), " main loop");
     ]
     (fun _ -> ())
-    "bridge_check [-count N] [-rate N] [-watchdog S] [-loop gmain|raw]"
+    "bridge_check [-count N] [-rate N] [-watchdog S] [-collect-every N] [-loop gmain|raw]"
 
 let worker mailbox () =
   Eio_posix.run @@ fun env ->
@@ -49,6 +54,9 @@ let worker mailbox () =
       (if !rate > 0 then
          let due = started +. (float_of_int (seq - 1) /. float_of_int !rate) in
          Eio.Time.sleep_until clock due);
+      (* Right after the sleep the main domain waits in poll() for this
+         frame, so the collection meets it there. *)
+      if !collect_every > 0 && seq mod !collect_every = 0 then Gc.minor ();
       match Masc_desktop_chat.Keeper_chat_wire_j.frame_of_string (frame_json seq) with
       | (_ : Masc_desktop_chat.Keeper_chat_wire_t.frame) ->
         Mailbox.push mailbox (Frame { seq; pushed_at = Unix.gettimeofday () });

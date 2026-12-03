@@ -1926,11 +1926,39 @@ let test_read_and_grep_reach_the_endpoint_the_call_names () =
     (Option.is_some unnamed.file_target);
   Alcotest.(check bool) "the result of a call that names nothing has no endpoint field" true
     (result_endpoint unnamed = `Null);
+  (* #56962: a Read the endpoint answered with a failure names that endpoint
+     too. The wrapper runs [fake-shim] on every call, so swapping its script
+     makes the endpoint answer each read with the given exit. *)
+  let shim_path = Filename.concat base "fake-shim" in
+  let with_read_exit code f =
+    write_file shim_path (fake_ssh_read_status_script code);
+    Fun.protect ~finally:(fun () -> write_file shim_path fake_ssh_success_script) f
+  in
+  let check_failed label ~expected (result : Masc.Keeper_tool_execution.t) =
+    Alcotest.(check bool) (label ^ " failed: " ^ result.raw_output) true
+      (match result.disposition with
+       | Tool_result.Failed _ -> true
+       | Tool_result.Completed () | Tool_result.Deferred () -> false);
+    Alcotest.(check bool) (label ^ " names the endpoint it ran on, if another") true
+      (result_endpoint result = expected)
+  in
+  let missing_exit =
+    Keeper_sandbox_read_backend.confined_open_exit Keeper_sandbox_read_backend.Path_missing
+  in
+  List.iter
+    (fun (label, code) ->
+       with_read_exit code (fun () ->
+         check_failed (label ^ " on a named endpoint") ~expected:(`String "far-root")
+           (read ~meta (named "far-root"));
+         check_failed (label ^ " on the Keeper's own endpoint") ~expected:`Null (read ~meta [])))
+    [ "a Read of a missing file", missing_exit; "a Read that failed", 1 ];
+  ignore (take_argv () : string);
   let check_refused label ~needle (result : Masc.Keeper_tool_execution.t) =
     Alcotest.(check bool) (label ^ " is the caller's refusal: " ^ result.raw_output) true
       (result.disposition = Tool_result.Failed Tool_result.Policy_rejection);
     Alcotest.(check bool) (label ^ " says why: " ^ result.raw_output) true
       (String_util.contains_substring result.raw_output needle);
+    Alcotest.(check bool) (label ^ " names no endpoint") true (result_endpoint result = `Null);
     Alcotest.(check string) (label ^ " started no ssh") "" (take_argv ())
   in
   List.iter

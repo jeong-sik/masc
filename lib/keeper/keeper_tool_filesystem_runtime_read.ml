@@ -306,9 +306,10 @@ let handle_read_file
           ; payload =
               error_json
                 ~fields:
-                  [ "path", `String visible_target
-                  ; "offset", `Int window.start_line
-                  ]
+                  ([ "path", `String visible_target
+                   ; "offset", `Int window.start_line
+                   ]
+                   @ Keeper_tool_call_endpoint.named_result_fields named)
                 (fs_guidance_text
                    (Offset_beyond_window
                       { offset = window.start_line
@@ -349,10 +350,22 @@ let handle_read_file
         ; payload = error_json ~fields:[ "path", `String visible_target ] message
         }
     in
+    (* A failure the endpoint answered names that endpoint, as a result does.
+       A refusal before the read ran keeps its old shape. *)
+    let endpoint_fields = Keeper_tool_call_endpoint.named_result_fields named in
+    let read_failed failure_class message =
+      Read_refused
+        { failure_class
+        ; payload =
+            error_json ~fields:([ "path", `String visible_target ] @ endpoint_fields) message
+        }
+    in
     let missing_file error =
       Read_refused
         { failure_class = Tool_result.Policy_rejection
-        ; payload = missing_file_error_json ~cwd ~raw_path:(Some path) ~target:visible_target ~error
+        ; payload =
+            missing_file_error_json ~cwd ~raw_path:(Some path) ~target:visible_target
+              ~fields:endpoint_fields ~error
         }
     in
     let run_read () =
@@ -388,11 +401,11 @@ let handle_read_file
          with
          | Error (Keeper_sandbox_read_backend.Missing_file error) -> missing_file error
          | Error (Keeper_sandbox_read_backend.Not_a_file detail) ->
-           refused Tool_result.Policy_rejection detail
+           read_failed Tool_result.Policy_rejection detail
          | Error (Keeper_sandbox_read_backend.Read_refused detail) ->
-           refused Tool_result.Policy_rejection detail
+           read_failed Tool_result.Policy_rejection detail
          | Error (Keeper_sandbox_read_backend.Read_failed detail) ->
-           refused Tool_result.Runtime_failure detail
+           read_failed Tool_result.Runtime_failure detail
          | Ok body ->
            payload_of_slice ~scan_complete:(String.length body < max_bytes) body)
     in

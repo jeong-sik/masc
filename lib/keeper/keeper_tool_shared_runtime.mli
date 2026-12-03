@@ -14,8 +14,10 @@ val missing_file_error_json
   :  raw_path:string option
   -> cwd:string option
   -> target:string
+  -> fields:(string * Yojson.Safe.t) list
   -> error:string
   -> string
+(** [fields] follow the standard ones, such as the endpoint a read ran on. *)
 
 (** Replace the [`Assoc] field [key] with [`String value], moving
     it to the front. Non-assoc values pass through unchanged. *)

@@ -1051,10 +1051,31 @@ let test_edit_and_write_reach_the_endpoint_the_call_names () =
     (Option.is_some own_write.file_target);
   check bool "the result of a write that names nothing has no endpoint field" true
     (result_endpoint own_write = `Null);
+  (* #56962: a failure the endpoint answered names it too. With no source
+     file there, the patch source read runs on the endpoint and fails. *)
+  Sys.remove (fx.frame_path ^ ".source");
+  let missing_source fields =
+    call
+      (fields
+       @ [ "path", `String "src/a.ml"; "mode", `String "patch"
+         ; "old_string", `String "before"; "new_string", `String "after" ])
+  in
+  let far_missing = missing_source [ "endpoint", `String "far-root" ] in
+  check bool ("an Edit that failed on a named endpoint failed: " ^ far_missing.raw_output) true
+    (failed_as Tool_result.Workflow_rejection far_missing);
+  check bool "an Edit that failed on a named endpoint names it" true
+    (result_endpoint far_missing = `String "far-root");
+  let own_missing = missing_source [] in
+  check bool ("an Edit that failed on its own endpoint failed: " ^ own_missing.raw_output) true
+    (failed_as Tool_result.Workflow_rejection own_missing);
+  check bool "an Edit that failed on its own endpoint names no other endpoint" true
+    (result_endpoint own_missing = `Null);
+  ignore (take_argv fx : string);
   let check_refused label ~needle (result : Keeper_tool_execution.t) =
     check bool (label ^ " is the caller's refusal: " ^ result.raw_output) true
       (failed_as Tool_result.Policy_rejection result);
     check bool (label ^ " says why: " ^ result.raw_output) true (infix needle result.raw_output);
+    check bool (label ^ " names no endpoint") true (result_endpoint result = `Null);
     check string (label ^ " started no ssh") "" (take_argv fx);
     check bool (label ^ " wrote nothing") true (Option.is_none (take_write fx))
   in

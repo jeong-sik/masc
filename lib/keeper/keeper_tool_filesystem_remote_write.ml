@@ -262,6 +262,14 @@ let handle_content_with_endpoint
     Keeper_tool_execution.failure ~class_ ?effect_disposition
       (error_json ~fields:[ "path", `String target ] message)
   in
+  (* A failure that follows a command run on the endpoint names that endpoint,
+     as a result does. A refusal before anything ran keeps its old shape. *)
+  let ran_failure ~class_ ?effect_disposition ~target message =
+    Keeper_tool_execution.failure ~class_ ?effect_disposition
+      (error_json
+         ~fields:([ "path", `String target ] @ Keeper_tool_call_endpoint.named_result_fields named)
+         message)
+  in
   if String.trim path = ""
   then
     Keeper_tool_execution.failure
@@ -397,7 +405,7 @@ let handle_content_with_endpoint
              in
              match status, declared_roots with
              | Unix.WEXITED code, Some roots when code = declared_root_escape_exit ->
-               failure ~class_:Tool_result.Policy_rejection ~target
+               ran_failure ~class_:Tool_result.Policy_rejection ~target
                  (Printf.sprintf
                     "path_outside_declared_root: on endpoint %s, %s was refused (%s); the \
                      declared roots are %s. Nothing was written"
@@ -424,7 +432,7 @@ let handle_content_with_endpoint
                 | None -> execution)
              | ((Unix.WEXITED _ | Unix.WSIGNALED _ | Unix.WSTOPPED _) as status),
                (None | Some _) ->
-               failure ~class_:Tool_result.Runtime_failure ~target
+               ran_failure ~class_:Tool_result.Runtime_failure ~target
                  (Printf.sprintf
                     "remote write failed (%s) on endpoint %s: %s"
                     (describe_status status)
@@ -510,7 +518,7 @@ let handle_content_with_endpoint
                        ~confined:{ path = remote_path; root = admitting_root } Whole_file
                  in
                  let failure =
-                   failure ~target ~effect_disposition:Tool_result.Proven_pre_effect
+                   ran_failure ~target ~effect_disposition:Tool_result.Proven_pre_effect
                  in
                  let read_failure status stderr =
                    failure ~class_:Tool_result.Runtime_failure

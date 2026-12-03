@@ -11,15 +11,17 @@ let missing_file_error_json
       ~(raw_path : string option)
       ~(cwd : string option)
       ~(target : string)
+      ~(fields : (string * Yojson.Safe.t) list)
       ~(error : string)
   =
   error_json
     ~fields:
-      [ "ok", `Bool false
-      ; "path", `String target
-      ; "input_file_path", Json_util.string_opt_to_json raw_path
-      ; "cwd", Json_util.string_opt_to_json cwd
-      ]
+      ([ "ok", `Bool false
+       ; "path", `String target
+       ; "input_file_path", Json_util.string_opt_to_json raw_path
+       ; "cwd", Json_util.string_opt_to_json cwd
+       ]
+       @ fields)
     error
 ;;
 

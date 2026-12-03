@@ -1,3 +1,4 @@
-; Only the fixtures and the generated wire types here are dune source. The
-; app projects (Xcode, Gradle) keep their build output out of the dune scan.
-(dirs fixtures apple android)
+; Dune source here: the fixtures, the generated wire types, and the Linux
+; app (apps/linux, built only with MASC_DESKTOP=on). The other app projects
+; (Xcode, Gradle) keep their build output out of the dune scan.
+(dirs fixtures apple android linux)

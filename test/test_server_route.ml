@@ -165,8 +165,8 @@ let test_json_shape () =
     {|{"kind":"tool_observation","tool_name":"masc_status"}|};
   expect
     "self_authenticated"
-    (Route_access.Self_authenticated Route_access.Oauth_protocol)
-    {|{"kind":"self_authenticated","reason":"oauth_protocol"}|}
+    (Route_access.Self_authenticated Route_access.Browser_session)
+    {|{"kind":"self_authenticated","reason":"browser_session"}|}
 ;;
 
 (* ---- dispatch ---- *)
@@ -325,7 +325,7 @@ let dispatch_kinds =
   ; ( "self_authenticated"
     , (fun r ->
         Server_route.get
-          (Server_route.Self_authenticated Route_access.Oauth_protocol)
+          (Server_route.Self_authenticated Route_access.Browser_session)
           "/self_authenticated"
           (plain "self_authenticated")
           r)

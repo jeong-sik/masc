@@ -2243,7 +2243,6 @@ let multi_account_health_handler ~base_path ~(login : Login_routes.t) request re
       { Server_health_public.google = Option.is_some login.google
       ; github = Option.is_some login.github
       ; local_operator = Login_routes.local_operator_available login ~base_path
-      ; dev_token = false
       }
   in
   let now_ms = int_of_float (Ptime.to_float_s (login.now ()) *. 1000.) in

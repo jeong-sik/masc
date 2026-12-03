@@ -10,20 +10,18 @@ type auth_methods =
   { google : bool
   ; github : bool
   ; local_operator : bool
-  ; dev_token : bool
   }
 
-let auth_methods_to_json { google; github; local_operator; dev_token } =
+let auth_methods_to_json { google; github; local_operator } =
   `Assoc
     [ "google", `Bool google
     ; "github", `Bool github
     ; "local_operator", `Bool local_operator
-    ; "dev_token", `Bool dev_token
     ]
 ;;
 
 let default_auth_methods =
-  { google = false; github = false; local_operator = false; dev_token = false }
+  { google = false; github = false; local_operator = false }
 ;;
 
 let readiness_fields ~ready ~phase =

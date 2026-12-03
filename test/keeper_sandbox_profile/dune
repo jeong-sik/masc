@@ -1,0 +1,6 @@
+; Standalone alcotest for the Rocq-delegated Keeper sandbox profile policy
+; matrices ([Keeper_types_profile_sandbox]).
+
+(test
+ (name test_keeper_sandbox_profile)
+ (libraries alcotest masc.keeper_types_profile_sandbox))

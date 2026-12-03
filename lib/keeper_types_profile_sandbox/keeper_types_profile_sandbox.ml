@@ -50,17 +50,43 @@ type network_mode =
           listener on the host gateway. *)
 [@@deriving tla]
 
+module Laws = Keeper_sandbox_profile_laws
+
+let profile_to_laws = function
+  | Docker -> Laws.Prof_docker
+  | Micro_vm -> Laws.Prof_micro_vm
+  | Remote_ssh -> Laws.Prof_remote_ssh
+;;
+
+let profile_of_laws = function
+  | Laws.Prof_docker -> Docker
+  | Laws.Prof_micro_vm -> Micro_vm
+  | Laws.Prof_remote_ssh -> Remote_ssh
+;;
+
+let network_mode_to_laws = function
+  | Network_none -> Laws.Net_none
+  | Network_inherit -> Laws.Net_inherit
+  | Network_policy -> Laws.Net_policy
+;;
+
+let network_mode_of_laws = function
+  | Laws.Net_none -> Network_none
+  | Laws.Net_inherit -> Network_inherit
+  | Laws.Net_policy -> Network_policy
+;;
+
 let sandbox_profile_to_string = Keeper_sandbox_config.sandbox_profile_to_string
 
 (** Parse a sandbox profile string. Canonical values are ["docker"],
     ["microvm"] and ["remote_ssh"]. *)
 let sandbox_profile_of_string = Keeper_sandbox_config.sandbox_profile_of_string
 
-(* Issue #8467: Variant SSOT — adding a constructor to [sandbox_profile]
-   forces [sandbox_profile_to_string] exhaustiveness AND extends
-   [valid_sandbox_profile_strings] so [keeper_schema] picks it up via
-   the mirror declared there. *)
-let all_sandbox_profiles = [ Docker; Micro_vm; Remote_ssh ]
+(* Issue #8467: Variant SSOT — sourced from Rocq-proved
+   [Keeper_sandbox_profile_laws.all_sandbox_profiles]; adding a constructor to
+   [sandbox_profile] forces [profile_to_laws] and [sandbox_profile_to_string]
+   exhaustiveness. *)
+let all_sandbox_profiles = List.map profile_of_laws Laws.all_sandbox_profiles
 let valid_sandbox_profile_strings = Keeper_sandbox_config.valid_sandbox_profile_strings
 
 let network_mode_to_string = function
@@ -77,16 +103,13 @@ let network_mode_of_string raw =
   | _ -> None
 ;;
 
-(* Issue #8467: Variant SSOT for [network_mode]. *)
-let all_network_modes = [ Network_none; Network_inherit; Network_policy ]
+(* Issue #8467: Variant SSOT for [network_mode], sourced from Rocq laws. *)
+let all_network_modes = List.map network_mode_of_laws Laws.all_network_modes
 let valid_network_mode_strings = List.map network_mode_to_string all_network_modes
 
-let default_network_mode_for_profile = function
-  | Docker -> Network_none
-  (* Same default as Docker: the guest is a boundary, and opening it is a
-     separate decision the keeper TOML states outright. *)
-  | Micro_vm -> Network_none
-  | Remote_ssh -> Network_inherit
+let default_network_mode_for_profile profile =
+  Laws.default_network_mode_for_profile (profile_to_laws profile)
+  |> network_mode_of_laws
 ;;
 
 (* ── the box ─────────────────────────────────────────────────────────── *)
@@ -94,6 +117,16 @@ let default_network_mode_for_profile = function
 type observation_run =
   | Observe
   | Guest_local
+
+let observation_run_to_laws = function
+  | Observe -> Laws.Obs_observe
+  | Guest_local -> Laws.Obs_guest_local
+;;
+
+let observation_run_of_laws = function
+  | Laws.Obs_observe -> Observe
+  | Laws.Obs_guest_local -> Guest_local
+;;
 
 let observation_run_to_string = function
   | Observe -> "observe"
@@ -107,83 +140,60 @@ let observation_run_of_string raw =
   | _ -> None
 ;;
 
-let all_observation_runs = [ Observe; Guest_local ]
+let all_observation_runs = List.map observation_run_of_laws Laws.all_observation_runs
 let valid_observation_run_strings = List.map observation_run_to_string all_observation_runs
-let default_observation_run = Observe
+let default_observation_run = observation_run_of_laws Laws.default_observation_run
 
-(* Every pair written out, as for [network_mode_rejection]: a new profile or
-   a new box fails to compile here until someone decides its answer. *)
-let observation_run_rejection profile run =
-  match profile, run with
-  (* A Docker guest runs no masc-exec-shim, and the box is the shim's. The
-     key names a choice nothing would read, so it is refused rather than
-     carried. *)
-  | Docker, (Observe | Guest_local) ->
-    Some
-      "docker_no_observation_run: sandbox_profile \"docker\" runs no \
-       masc-exec-shim, so there is no box to choose; remove observation_run \
-       or move the keeper to \"microvm\" or \"remote_ssh\""
-  | Micro_vm, (Observe | Guest_local) -> None
-  | Remote_ssh, Observe -> None
-  (* Allowed by profile; whether this endpoint's account home is private is
-     the endpoint's declaration, read where the route is built. *)
-  | Remote_ssh, Guest_local -> None
+let obs_rejection_message = function
+  | Laws.Rej_docker_no_observation_run ->
+    "docker_no_observation_run: sandbox_profile \"docker\" runs no \
+     masc-exec-shim, so there is no box to choose; remove observation_run \
+     or move the keeper to \"microvm\" or \"remote_ssh\""
 ;;
 
-(* Which profile and network mode may be held together, and the refusal for
-   the pair that may not. One function because the rule had two homes and only
-   one of them ran before a write: the keeper TOML loader refused
-   [remote_ssh] with [network_mode = "none"], while the keeper_up resolver
-   never compared the two at all. A create could therefore write a keeper TOML
-   that the next load of the same file rejected, and the only way out was to
-   hand-edit that file.
+(* Delegated to Rocq-proved [Keeper_sandbox_profile_laws.observation_run_rejection]. *)
+let observation_run_rejection profile run =
+  match
+    Laws.observation_run_rejection
+      (profile_to_laws profile)
+      (observation_run_to_laws run)
+  with
+  | None -> None
+  | Some reason -> Some (obs_rejection_message reason)
+;;
 
-   Every pair is written out rather than closed with a wildcard: a new profile
-   or a new mode fails to compile here until someone decides its answer. *)
+let net_rejection_message = function
+  | Laws.Rej_remote_ssh_no_network_none ->
+    "remote_ssh_no_network_mode: sandbox_profile \"remote_ssh\" does \
+     not support network_mode = \"none\" (only \"inherit\" is \
+     accepted in Phase 1; per-VM egress policy arrives with the \
+     microVM backend)"
+  | Laws.Rej_remote_ssh_no_network_policy ->
+    "remote_ssh_no_network_mode: sandbox_profile \"remote_ssh\" does not \
+     support network_mode = \"policy\" (an endpoint's network is its host's \
+     policy, not something masc sets; only \"inherit\" is accepted)"
+  | Laws.Rej_docker_no_network_policy ->
+    "docker_no_network_policy: sandbox_profile \"docker\" does not support \
+     network_mode = \"policy\" because the Docker egress boundary is \
+     unmeasured (RFC-0415). Use \"microvm\" for a policy lane, or \"none\" / \
+     \"inherit\" here."
+;;
+
+(* Delegated to Rocq-proved [Keeper_sandbox_profile_laws.network_mode_rejection]. *)
 let network_mode_rejection profile mode =
-  match profile, mode with
-  (* Phase 1 SSH lane, Docker-parity hardening table in
-     docs/superpowers/specs/2026-08-27-openssh-microvm-exec-design.md section
-     4.2: [remote_ssh] is transport-only, so the container network knobs are
-     not reproduced and the guest cannot be cut off from the network. Refusing
-     is what says so; accepting the knob would ignore it silently. Per-VM
-     egress policy arrives with the Phase 2 microVM backend. *)
-  | Remote_ssh, Network_none ->
-    Some
-      "remote_ssh_no_network_mode: sandbox_profile \"remote_ssh\" does \
-       not support network_mode = \"none\" (only \"inherit\" is \
-       accepted in Phase 1; per-VM egress policy arrives with the \
-       microVM backend)"
-  | Remote_ssh, Network_inherit -> None
-  (* Same reason as [none], and it does not soften with RFC-0415: an
-     endpoint's network is its own host's policy, so masc has no boundary
-     there to point at a proxy. *)
-  | Remote_ssh, Network_policy ->
-    Some
-      "remote_ssh_no_network_mode: sandbox_profile \"remote_ssh\" does not \
-       support network_mode = \"policy\" (an endpoint's network is its host's \
-       policy, not something masc sets; only \"inherit\" is accepted)"
-  | Docker, (Network_none | Network_inherit) -> None
-  (* Refused at create as well as at boot. Docker can express an internal
-     network, so the shape is plausible and the boundary is unmeasured;
-     saying so while the keeper TOML is being written beats
-     saying it when the keeper first tries to start. *)
-  | Docker, Network_policy ->
-    Some
-      "docker_no_network_policy: sandbox_profile \"docker\" does not support \
-       network_mode = \"policy\" because the Docker egress boundary is \
-       unmeasured (RFC-0415). Use \"microvm\" for a policy lane, or \"none\" / \
-       \"inherit\" here."
-  | Micro_vm, (Network_none | Network_inherit | Network_policy) -> None
+  match
+    Laws.network_mode_rejection
+      (profile_to_laws profile)
+      (network_mode_to_laws mode)
+  with
+  | None -> None
+  | Some reason -> Some (net_rejection_message reason)
 ;;
 
 (* The observation-only gate fast path ({!Keeper_gate_readonly}) keys on this
-   predicate, so a new profile fails to compile here until a human decides
-   whether it is a disposable guest. *)
-let runs_in_disposable_guest = function
-  | Docker -> true
-  | Micro_vm -> true
-  | Remote_ssh -> false
+   predicate, delegated to [Keeper_sandbox_profile_laws.runs_in_disposable_guest]. *)
+let runs_in_disposable_guest profile =
+  Laws.runs_in_disposable_guest (profile_to_laws profile)
 ;;
 
 let backend_unimplemented_message profile =
@@ -197,11 +207,50 @@ type tree_location =
   | Shared_mount
   | Endpoint_owned
 
+let tree_location_to_laws = function
+  | Shared_mount -> Laws.Loc_shared_mount
+  | Endpoint_owned -> Laws.Loc_endpoint_owned
+;;
+
+let tree_location_of_laws = function
+  | Laws.Loc_shared_mount -> Shared_mount
+  | Laws.Loc_endpoint_owned -> Endpoint_owned
+;;
+
 (* A microvm guest's tree is on the named work volume: the host
    never mounts the playground into it, so every consumer that branches on
    the location reaches that tree through the remote lane. *)
-let tree_location_of_profile = function
-  | Docker -> Shared_mount
-  | Micro_vm -> Endpoint_owned
-  | Remote_ssh -> Endpoint_owned
+let tree_location_of_profile profile =
+  Laws.tree_location_of_profile (profile_to_laws profile) |> tree_location_of_laws
+;;
+
+(* Verify once at module load that every OCaml <-> Laws adapter is a true
+   two-way bijection and matches [ppx_tla]'s generated [all_states]. *)
+let () =
+  assert (Sandbox_profile_tla.all_states = all_sandbox_profiles);
+  assert (all_states = all_network_modes);
+  List.iter
+    (fun p -> assert (profile_of_laws (profile_to_laws p) = p))
+    all_sandbox_profiles;
+  List.iter
+    (fun lp -> assert (profile_to_laws (profile_of_laws lp) = lp))
+    Laws.all_sandbox_profiles;
+  List.iter
+    (fun m -> assert (network_mode_of_laws (network_mode_to_laws m) = m))
+    all_network_modes;
+  List.iter
+    (fun lm -> assert (network_mode_to_laws (network_mode_of_laws lm) = lm))
+    Laws.all_network_modes;
+  List.iter
+    (fun r -> assert (observation_run_of_laws (observation_run_to_laws r) = r))
+    all_observation_runs;
+  List.iter
+    (fun lr -> assert (observation_run_to_laws (observation_run_of_laws lr) = lr))
+    Laws.all_observation_runs;
+  List.iter
+    (fun loc -> assert (tree_location_of_laws (tree_location_to_laws loc) = loc))
+    [ Shared_mount; Endpoint_owned ];
+  List.iter
+    (fun lloc -> assert (tree_location_to_laws (tree_location_of_laws lloc) = lloc))
+    [ Laws.Loc_shared_mount; Laws.Loc_endpoint_owned ]
 ;;

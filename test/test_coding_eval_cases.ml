@@ -473,6 +473,29 @@ let report_of_rows rows =
   | Error message -> Alcotest.failf "report refused: %s" message
 ;;
 
+let test_episode_elapsed_time () =
+  let root = source_root () in
+  let fixture = Filename.concat root "test/fixtures/coding_eval_operation_response.sh" in
+  let terminal = {|{"operation_id":"kmsg-accepted","state":"Succeeded"}|} in
+  (* The wall clock jumps forward at the poll and backward by the end. *)
+  List.iter (fun (poll_ns, end_ns, elapsed_ms, expected_status) ->
+    let proof = temp_dir "coding_eval_elapsed_" in
+    Out_channel.with_open_bin (Filename.concat proof "clock-readings") (fun channel ->
+      Printf.fprintf channel "1000000000 1700000001.25\n%Ld 1700010000.0\n%Ld 1700000000.5\n" poll_ns end_ns);
+    let argv = ["bash"; fixture; root; proof; terminal] in
+    check int "driver emits a receipt" 0 (Sys.command (String.concat " " (List.map Filename.quote argv)));
+    match Coding_eval_report.rows_of_jsonl_file (Filename.concat proof "out/runs.jsonl") with
+    | Ok [row] ->
+      check bool "case deadline uses elapsed time" true (row.status = expected_status);
+      check int "elapsed time survives clock changes" elapsed_ms row.duration_ms;
+      check (float 0.) "observed wall start" 1700000001.25 row.started_at;
+      check (float 0.) "observed wall finish" 1700000000.5 row.recorded_at
+    | Ok _ -> fail "expected one episode timing receipt"
+    | Error error -> fail error)
+    [ 1_100_000_000L, 1_275_000_000L, 275, Coding_eval_report.Run_ok
+    ; 61_000_000_000L, 61_275_000_000L, 60_275, Coding_eval_report.Run_timeout ]
+;;
+
 let test_post_edit_check_acceptance () =
   let base n = row_json ~run_index:n ~status:"ok" ~verify_exit:(Some 0)
       ~passed:true ~settled_tokens:(10, 2) ~cost_usd:(Some 0.5) () in
@@ -482,12 +505,13 @@ let test_post_edit_check_acceptance () =
   let ran code = ["state", `String "ran"; "exit_code", `Int code;
                   "tool_use_id", `String "check"; "workspace_version", `String (String.make 64 '0')] in
   let rows = [receipt 1 (ran 0); receipt 2 (ran 1); receipt 3 ["state", `String "not_run"]] in
-  let result rows = report_of_rows (List.map decode_report_row rows)
-    |> Coding_eval_report.report_json in
+  let build rows = report_of_rows (List.map decode_report_row rows) in
+  let result rows = Coding_eval_report.report_json (build rows) in
   let open Yojson.Safe.Util in
   let totals report = report |> member "cohorts" |> to_list |> List.hd
       |> member "acceptance_with_worker_check" in
-  let report = result rows in
+  let full = build rows in
+  let report = Coding_eval_report.report_json full in
   check int "three correct artifacts" 3 (report |> member "passed_runs" |> to_int);
   let measured = totals report in
   check int "one correct artifact with a successful worker check" 1 (measured |> member "accepted" |> to_int);
@@ -496,10 +520,33 @@ let test_post_edit_check_acceptance () =
     (measured |> member "input_tokens_per_accepted_episode" |> to_float);
   check (float 0.) "all three episodes contribute cost" 1.5
     (measured |> member "cost_usd_per_accepted_episode" |> to_float);
+  check int "overlapping episode durations are additive" 3600
+    (measured |> member "total_episode_ms" |> to_int);
+  check (float 0.) "failed and skipped checks contribute elapsed time" 3600.
+    (measured |> member "episode_ms_per_accepted_episode" |> to_float);
+  let markdown = Coding_eval_report.render_report full in
+  check bool "human report assigns all spending to the one accepted episode" true
+    (string_contains markdown "| Cost (USD) | 1.500000 |"
+     && string_contains markdown "USD per passing artifact is 0.500000");
+  let cohort = single_cohort full in
+  check (float 0.000001) "older receipts recover their start from end and duration" 1.2
+    (cohort.suite.ended_at -. cohort.suite.started_at);
+  let skipped = totals (result [receipt 4 ["state", `String "not_run"]]) in
+  check bool "recorded time with zero accepted episodes has no ratio" true
+    (skipped |> member "total_episode_ms" = `Int 1200
+     && skipped |> member "episode_ms_per_accepted_episode" = `Null);
+  let accepted = decode_report_row (receipt 8 (ran 0)) in
+  let unknown_usage = totals (Coding_eval_report.report_json
+    (report_of_rows [{accepted with usage = No_settled_measurement}])) in
+  check bool "missing usage preserves the measured accepted duration" true
+    (unknown_usage |> member "episode_ms_per_accepted_episode" = `Float 1200.
+     && unknown_usage |> member "input_tokens_per_accepted_episode" = `Null
+     && unknown_usage |> member "cost_usd_per_accepted_episode" = `Null);
   let partial = totals (result (base 4 :: receipt 5 ["state", `String "unreported"] :: rows)) in
   check int "an older row and a missing trace have unknown checks" 2 (partial |> member "unreported" |> to_int);
   check bool "unknown acceptance leaves the ratio unknown" true
-    (partial |> member "input_tokens_per_accepted_episode" = `Null);
+    (partial |> member "input_tokens_per_accepted_episode" = `Null
+     && partial |> member "episode_ms_per_accepted_episode" = `Null);
   check bool "receipt without an exit and workspace cannot assert a run" true
     (Result.is_error (Coding_eval_report.row_of_json (receipt 6 ["state", `String "ran"])));
   let row = decode_report_row (receipt 7 ["state", `String "not_required"]) in
@@ -509,6 +556,20 @@ let test_post_edit_check_acceptance () =
   let without_check = { case with worker_check = None } in
   check bool "existing cases without a requested check retain artifact acceptance" true
     (Coding_eval_report.acceptance without_check (decode_report_row (base 8)) = Ok Accepted)
+;;
+
+let test_report_rejects_invalid_timing () =
+  let row n key value =
+    match row_json ~run_index:n ~status:"ok" ~verify_exit:(Some 0) ~passed:true () with
+    | `Assoc fields -> `Assoc ((key, value) :: List.remove_assoc key fields)
+    | _ -> fail "row fixture must be an object"
+  in
+  List.iter (fun (key, value) ->
+    check bool key true (Result.is_error (Coding_eval_report.row_of_json (row 1 key value))))
+    ["duration_ms", `Int (-1); "started_at", `Float infinity; "recorded_at", `Float nan];
+  let rows = List.map decode_report_row [row 1 "duration_ms" (`Int max_int); row 2 "duration_ms" (`Int 1)] in
+  check bool "episode milliseconds cannot wrap to a smaller total" true
+    (Result.is_error (Coding_eval_report.build_suite ~cases:(loaded_cases ()) ~rows ~k:1))
 ;;
 
 let test_report_separates_model_memory_and_experiment () =
@@ -957,6 +1018,8 @@ let () =
             test_failed_admission_is_recorded_without_grading
         ; test_case "status response identifies the admitted operation" `Quick
             test_status_response_must_identify_admitted_operation
+        ; test_case "elapsed time and polling survive wall-clock changes" `Quick test_episode_elapsed_time
+        ; test_case "invalid and overflowing elapsed measurements are refused" `Quick test_report_rejects_invalid_timing
         ; test_case "operation identity is observed, never inferred" `Quick
             test_report_rejects_invalid_operation_identity
         ; test_case "admission must return an operation identity" `Quick

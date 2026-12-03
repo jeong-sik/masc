@@ -604,13 +604,14 @@ server history.
 For a terminal tail of several Keepers, from a MASC checkout use:
 
 ```sh
-MASC_TOKEN="$(cat /path/to/operator-token)" python3 scripts/masc-keeper-output.py \
-  --server http://127.0.0.1:8935 --agent masc-tui \
+MASC_TOKEN="$(cat <base>/.masc/auth/local-operator.pat)" python3 scripts/masc-keeper-output.py \
+  --server http://127.0.0.1:8935 \
   --jsonl ./keeper-output.jsonl wkbl-data wkbl-front
 ```
 
-Use an agent name matching the credential. `MASC_TOKEN` is optional when the
-server accepts an unauthenticated read. `--jsonl` is optional; it appends the
+`MASC_TOKEN` is a PAT from `masc mcp-config`, which saves the last one in
+`.masc/auth/local-operator.pat`. The route answers a request without a
+credential with 401 ([Signing in](../guides/sign-in.md)). `--jsonl` is optional; it appends the
 server's redacted events to a private 0600 file. The live event ring is held
 in the MASC server process and is bounded; it is not a durable transcript. A
 reconnect reads a new snapshot and may show retained lines again. A disconnect

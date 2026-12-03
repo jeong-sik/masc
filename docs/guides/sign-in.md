@@ -127,7 +127,8 @@ belongs in Git or in a message.
 
 | You see | Why | Do this |
 |---|---|---|
-| `401` `multi-account mode refuses a legacy bearer` | An old token: `masc login --agent`, `admin.token`, `?token=` | Use one of the ways above. For an MCP client, run `masc mcp-config` again. |
+| `401` `multi-account mode refuses a legacy bearer` | An old token: `masc login --agent`, `admin.token` | Use one of the ways above. For an MCP client, run `masc mcp-config` again. |
+| `401` `multi-account mode reads no credential from a query string` | A token in the URL (`?token=`) | Send the PAT in the `Authorization` header. |
 | The home page `/` has no 「이 컴퓨터에서 로그인」 (sign in on this computer) card | The request did not come from this computer, or the workspace has no `local-operator.key` | Open `http://127.0.0.1:8935/` on the computer that runs the server. Elsewhere, use an invitation. |
 | `masc dashboard`: `… local-operator.key is missing` | The key file is gone. Only the first start writes it. | Sign in with an invitation from another Admin. |
 | `masc dashboard`: `refused the local operator: it is disabled or no longer an Admin` | The local operator is disabled or lost its Admin role | Another Admin enables it or grants Admin again under Account, Members. |

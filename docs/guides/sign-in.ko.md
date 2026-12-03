@@ -124,7 +124,8 @@ GitHub나 Google 로그인 클라이언트가 있어야 합니다.
 
 | 보이는 것 | 이유 | 할 일 |
 |---|---|---|
-| `401` `multi-account mode refuses a legacy bearer` | 옛 토큰입니다: `masc login --agent`, `admin.token`, `?token=` | 위의 길 중 하나를 씁니다. MCP 클라이언트는 `masc mcp-config`를 다시 실행합니다. |
+| `401` `multi-account mode refuses a legacy bearer` | 옛 토큰입니다: `masc login --agent`, `admin.token` | 위의 길 중 하나를 씁니다. MCP 클라이언트는 `masc mcp-config`를 다시 실행합니다. |
+| `401` `multi-account mode reads no credential from a query string` | 주소에 토큰을 넣었습니다(`?token=`) | PAT를 `Authorization` 헤더로 보냅니다. |
 | 첫 화면 `/`에 「이 컴퓨터에서 로그인」 카드가 없다 | 이 컴퓨터에서 온 요청이 아니거나, 작업 공간에 `local-operator.key`가 없습니다 | 서버를 띄운 컴퓨터에서 `http://127.0.0.1:8935/`를 엽니다. 다른 곳에서는 초대로 들어옵니다. |
 | `masc dashboard`: `… local-operator.key is missing` | 키 파일이 없습니다. 처음 띄울 때만 만들어집니다. | 다른 Admin의 초대로 로그인합니다. |
 | `masc dashboard`: `refused the local operator: it is disabled or no longer an Admin` | 로컬 운영자가 꺼졌거나 Admin이 아닙니다 | 다른 Admin이 Account → Members에서 켜거나 Admin을 다시 줍니다. |

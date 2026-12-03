@@ -1,12 +1,11 @@
 type auth_methods = {
   google : bool;
   github : bool;
-  dev_token : bool;
   local_operator : bool;
 }
 
 let default_auth_methods =
-  { google = false; github = false; dev_token = false; local_operator = false }
+  { google = false; github = false; local_operator = false }
 
 type role =
   | Admin
@@ -347,7 +346,6 @@ let is_privilege_demotion ~prev ~next =
 let equal_auth_methods a b =
   Bool.equal a.google b.google
   && Bool.equal a.github b.github
-  && Bool.equal a.dev_token b.dev_token
   && Bool.equal a.local_operator b.local_operator
 
 let role_rank = function Admin -> 0 | Worker -> 1 | Player -> 2

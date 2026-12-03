@@ -179,10 +179,11 @@ let test_a_burst_is_sent_once_after_the_interval () =
 
 (* A person's Keeper turn tells the account observer stream its progress at
    most once an interval. A change inside the interval waits for a later event
-   of the turn, and the text it tells is the end of the answer. *)
+   of the turn, and the text it tells is the end of the answer. A turn that
+   ends without a row tells that it failed at once. *)
 let test_a_person_turn_tells_its_progress_once_an_interval () =
   Eio_main.run @@ fun _env ->
-  let now = ref 1_000.0 in
+  let elapsed = ref 0.0 in
   let told = ref [] in
   let unsubscribe =
     Sse.subscribe_publication_inputs ~observer_instance_id:"person-turn-progress"
@@ -200,9 +201,13 @@ let test_a_person_turn_tells_its_progress_once_an_interval () =
       | Ok name -> name
       | Error err -> fail (Authz_id.error_to_string err)
     in
-    let progress =
-      Server_preview_keeper_turn_progress.start ~engine_name ~now:(fun () -> !now)
+    let start () =
+      Server_preview_keeper_turn_progress.start
+        ~engine_name
+        ~wall:(fun () -> 1_700_000_000.0)
+        ~elapsed_s:(fun () -> !elapsed)
     in
+    let progress = start () in
     let observe = Server_preview_keeper_turn_progress.observe progress in
     let delta ordinal text =
       Runtime_claude_code.Text_delta
@@ -217,7 +222,7 @@ let test_a_person_turn_tells_its_progress_once_an_interval () =
       List.rev_map (fun fields -> field fields "activity", field fields "text_tail") !told
     in
     let interval = Server_turn_preview_broadcast.post_interval_s in
-    let after seconds = now := !now +. seconds in
+    let after seconds = elapsed := !elapsed +. seconds in
     observe Runtime_claude_code.Conversation_compacted;
     check (list (pair string string)) "nothing before the turn starts" [] (sent ());
     observe (Runtime_claude_code.Turn_started { turn_id = "turn"; model = "model" });
@@ -241,8 +246,15 @@ let test_a_person_turn_tells_its_progress_once_an_interval () =
        check bool "the tail holds at most the preview's bytes" true
          (tail <> "" && String.length tail <= Keeper_turn_preview.tail_bytes);
        check bool "the tail is whole UTF-8" true (String.is_valid_utf_8 tail);
-       check bool "the tail ends the answer" true (String.ends_with ~suffix:tail ("Hello" ^ long))
+       check bool "the tail ends the answer" true (String.ends_with ~suffix:tail ("Hello" ^ long));
+       Server_preview_keeper_turn_progress.failed progress;
+       check (list (pair string string))
+         "a turn that ends without a row tells it at once, inside the interval"
+         [ "waiting", ""; "streaming", "Hello"; "streaming", tail; "failed", tail ]
+         (sent ())
      | sent -> failf "the long text was told as %d progress events" (List.length sent));
+    Server_preview_keeper_turn_progress.failed (start ());
+    check int "a turn that told nothing tells no failure" 4 (List.length (sent ()));
     check bool "every progress names the Keeper's engine" true
       (List.for_all (fun fields -> field fields "name" = "kp-progress") !told))
 ;;

@@ -2,32 +2,35 @@ let changed_event = "person_keeper_turn_changed"
 
 type t =
   { engine_name : string
-  ; now : unit -> float
+  ; wall : unit -> float
+  ; elapsed_s : unit -> float
   ; mutable text_tail : string
   ; mutable unsent : bool
   ; mutable sent_at : float option
   }
 
-let start ~engine_name ~now =
+let start ~engine_name ~wall ~elapsed_s =
   { engine_name = Authz_types.Engine_name.to_string engine_name
-  ; now
+  ; wall
+  ; elapsed_s
   ; text_tail = ""
   ; unsent = false
   ; sent_at = None
   }
 ;;
 
-let to_json t ~at =
-  let activity : Keeper_turn_preview.activity =
-    if String.equal t.text_tail "" then Awaiting_response else Receiving_response
-  in
-  `Assoc
-    [ "type", `String changed_event
-    ; "name", `String t.engine_name
-    ; "ts_unix", `Float at
-    ; "activity", Keeper_turn_preview.activity_to_json activity
-    ; "text_tail", `String t.text_tail
-    ]
+let send t (activity : Keeper_turn_preview.activity) ~elapsed =
+  t.unsent <- false;
+  t.sent_at <- Some elapsed;
+  Sse.broadcast_to
+    Sse.Account_observers
+    (`Assoc
+        [ "type", `String changed_event
+        ; "name", `String t.engine_name
+        ; "ts_unix", `Float (t.wall ())
+        ; "activity", Keeper_turn_preview.activity_to_json activity
+        ; "text_tail", `String t.text_tail
+        ])
 ;;
 
 let observe t (event : Runtime_claude_code.stream_event) =
@@ -53,15 +56,24 @@ let observe t (event : Runtime_claude_code.stream_event) =
    | Conversation_compacted
    | Usage_reported _
    | Turn_finished _ -> ());
-  let at = t.now () in
+  let elapsed = t.elapsed_s () in
   let due =
     match t.sent_at with
     | None -> true
-    | Some sent_at -> at -. sent_at >= Server_turn_preview_broadcast.post_interval_s
+    | Some sent_at -> elapsed -. sent_at >= Server_turn_preview_broadcast.post_interval_s
   in
   if t.unsent && due
-  then (
-    t.unsent <- false;
-    t.sent_at <- Some at;
-    Sse.broadcast_to Sse.Account_observers (to_json t ~at))
+  then
+    send
+      t
+      (if String.equal t.text_tail ""
+       then Keeper_turn_preview.Awaiting_response
+       else Keeper_turn_preview.Receiving_response)
+      ~elapsed
+;;
+
+let failed t =
+  match t.sent_at with
+  | None -> ()
+  | Some (_ : float) -> send t Keeper_turn_preview.Failed ~elapsed:(t.elapsed_s ())
 ;;

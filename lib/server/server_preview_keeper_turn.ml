@@ -10,6 +10,7 @@ let ( let* ) = Result.bind
 let max_message_bytes = 4096
 let turn_timeout_s = 120.0
 let ms_per_second = 1000.
+let ns_per_second = 1e9
 let shape =
   {|Send "keeper_id" and "message" as strings. "expected_conversation_id" may be an id or null.|}
 let unexpected_refusal = "The turn was refused for a reason this preview does not expect."
@@ -347,8 +348,13 @@ let call_claude
       ()
   in
   row_written ();
+  let mono_clock = Eio.Stdenv.mono_clock env in
   let progress =
-    Server_preview_keeper_turn_progress.start ~engine_name ~now:(fun () -> Eio.Time.now clock)
+    Server_preview_keeper_turn_progress.start
+      ~engine_name
+      ~wall:(fun () -> Eio.Time.now clock)
+      ~elapsed_s:(fun () ->
+        Int64.to_float (Mtime.to_uint64_ns (Eio.Time.Mono.now mono_clock)) /. ns_per_second)
   in
   match
     Runtime_claude_code.run_turn
@@ -362,6 +368,11 @@ let call_claude
       ~prompt:message
       ~images:[]
   with
+  | exception exn ->
+    (* No row ends this turn, so its owner's screens hear that it failed. *)
+    let backtrace = Printexc.get_raw_backtrace () in
+    Server_preview_keeper_turn_progress.failed progress;
+    Printexc.raise_with_backtrace exn backtrace
   | Ok (answer : Runtime_claude_code.turn_result) ->
     (* The next turn resumes the session this row names, so an answer that is
        not recorded is not given as the answer of the conversation. *)
@@ -387,6 +398,7 @@ let call_claude
          }
      | Error failure ->
        logged ~keeper_id (Conversation.error_to_string failure);
+       Server_preview_keeper_turn_progress.failed progress;
        Error E.Answer_unrecorded)
   | Error failure ->
     logged ~keeper_id (Runtime_claude_code.error_to_string failure);
@@ -395,7 +407,9 @@ let call_claude
        row alone, which reads as a turn with no recorded answer. *)
     (match Conversation.failed asked kind ~now_ms with
      | Ok () -> row_written ()
-     | Error failure -> logged ~keeper_id (Conversation.error_to_string failure));
+     | Error failure ->
+       logged ~keeper_id (Conversation.error_to_string failure);
+       Server_preview_keeper_turn_progress.failed progress);
     Error (E.of_failure kind ~silent_after_s:turn_timeout_s ~in_conversation:true)
 ;;
 

@@ -6,6 +6,9 @@ export const DEFAULT_MASC_HOST = 'localhost'
 export const DEFAULT_MASC_PORT = 8935
 export const DEFAULT_MASC_ORIGIN = `http://${DEFAULT_MASC_HOST}:${DEFAULT_MASC_PORT}`
 
+// Shared by task and confirmation lists so transport can revalidate the same representation.
+export const WORK_PLANNING_PATH = '/api/v1/dashboard/planning?view=work'
+
 // --- Agent Core event namespace ---
 // SSE event types emitted by the Agent Core keeper runtime are namespaced with this
 // prefix (e.g. "agent_core:turn_completed"). Single source so the prefix string and

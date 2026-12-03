@@ -34,7 +34,7 @@ import {
   subscribeObserverResync,
 } from '../core/observer'
 import { activeContrast, activeTheme, updateUserPrefs } from '../lib/user-prefs'
-import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS } from '../config/constants'
+import { DEFAULT_GET_TIMEOUT_MS, TRANSPORT_RETRY_BASE_MS, TRANSPORT_RETRY_JITTER_MS, TRANSPORT_RETRY_MAX_MS, WORK_PLANNING_PATH } from '../config/constants'
 import type { WorkspaceInspectPayload } from '../workspaces/types'
 
 export {
@@ -1053,7 +1053,7 @@ export async function refreshPendingHitl(
       if (isCurrent()) inflightHitlSources.delete('gate')
     })
 
-    const planningJob = !wantsSource('planning') ? Promise.resolve() : apiGet<unknown>('/api/v1/dashboard/planning', reqOpts).then(async (planRes) => {
+    const planningJob = !wantsSource('planning') ? Promise.resolve() : apiGet<unknown>(WORK_PLANNING_PATH, reqOpts).then(async (planRes) => {
       if (!isCurrent()) return
       const parsersRes = planRes.ok ? await parsersJob : null
       if (!isCurrent()) return

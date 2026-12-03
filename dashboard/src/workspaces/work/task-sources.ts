@@ -1,4 +1,5 @@
 import { useLayoutEffect } from 'preact/hooks'
+import { WORK_PLANNING_PATH } from '../../config/constants'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../../core/auth'
 import {
   extractObserverTopics,
@@ -81,7 +82,7 @@ export function loadTaskSources(reason: FetchReason, selection: 'all' | 'retryab
     return resourceCache.fetch(key, signal => apiGet(url, { signal, decode }), options)
   }
   return Promise.all([
-    read(planningKey, '/api/v1/dashboard/planning?view=work', decodePlanningTasks),
+    read(planningKey, WORK_PLANNING_PATH, decodePlanningTasks),
     read(executionKey, '/api/v1/dashboard/execution?light=true&view=tasks', decodeExecutionTasks),
   ])
 }

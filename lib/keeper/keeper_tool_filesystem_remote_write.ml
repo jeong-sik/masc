@@ -235,6 +235,7 @@ let handle_content_with_endpoint
       ~declared_root_writes
       ~content_source
       ~content
+      ~named
       ~(endpoint : Keeper_sandbox_remote.t)
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
@@ -339,15 +340,17 @@ let handle_content_with_endpoint
            | Keeper_sandbox_remote.Docker_exec _ -> target
          in
          let keeper_root = Keeper_sandbox.host_root_abs_of_meta ~config meta in
-         (* A declared endpoint root lies outside the Keeper's tree, so its
-            write names no file in the Keeper workspace. *)
+         (* A declared endpoint root lies outside the Keeper's tree, and an
+            endpoint the call named holds its own copy of that tree, so
+            neither write names a file in the Keeper workspace. *)
          let with_file_target evidence execution =
-           match remote_target with
-           | Keeper_tree_target { confined; _ } ->
+           match remote_target, named with
+           | Keeper_tree_target { confined; _ }, None ->
              Keeper_tool_execution.with_file_target
                (Keeper_file_target.changed confined evidence)
                execution
-           | Declared_root_target _ -> execution
+           | Keeper_tree_target _, Some (_ : string)
+           | Declared_root_target _, (Some _ | None) -> execution
          in
          (* [extra_fields] carries the patch operation fields the Edit output
             schema advertises — the endpoint lane emits them from the same
@@ -503,7 +506,7 @@ let handle_content_with_endpoint
                          (Exec_policy.truncate_for_log stderr)))))
 ;;
 
-let handle_with_endpoint ~declared_root_writes ~endpoint ~config ~meta ~args =
+let handle_with_endpoint ~declared_root_writes ~named ~endpoint ~config ~meta ~args =
   match Keeper_write_content.of_args args with
   | Error error -> Keeper_write_content.failure error
   | Ok source ->
@@ -511,15 +514,15 @@ let handle_with_endpoint ~declared_root_writes ~endpoint ~config ~meta ~args =
      | Error error -> Keeper_write_content.failure error
      | Ok content ->
        handle_content_with_endpoint ~declared_root_writes ~content_source:source ~content
-         ~endpoint ~config ~meta ~args)
+         ~named ~endpoint ~config ~meta ~args)
 ;;
 
 let handle ~declared_root_writes ~turn_sandbox_factory ~(config : Workspace.config) ~(meta : keeper_meta) ~args =
-  let cwd = Keeper_sandbox.host_root_abs_of_meta ~config meta in
-  match Keeper_sandbox_remote_lane.endpoint ?turn_sandbox_factory ~config ~meta ~cwd () with
-  | Error message ->
+  match Keeper_tool_call_endpoint.write_route ?turn_sandbox_factory ~config ~meta ~args () with
+  | Error { Keeper_tool_call_endpoint.class_; detail } ->
     Keeper_tool_execution.failure
-      ~class_:Tool_result.Dependency_unavailable
-      (error_json ~fields:[ "path", `String (Safe_ops.json_string ~default:"" "path" args) ] message)
-  | Ok endpoint -> handle_with_endpoint ~declared_root_writes ~endpoint ~config ~meta ~args
+      ~class_
+      (error_json ~fields:[ "path", `String (Safe_ops.json_string ~default:"" "path" args) ] detail)
+  | Ok { Keeper_tool_call_endpoint.endpoint; named } ->
+    handle_with_endpoint ~declared_root_writes ~named ~endpoint ~config ~meta ~args
 ;;

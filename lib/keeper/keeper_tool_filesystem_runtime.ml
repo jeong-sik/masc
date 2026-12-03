@@ -1015,6 +1015,10 @@ let handle_file_write_with_outcome ~turn_sandbox_factory ~config ~(meta : Keeper
            ?gate_grant ())
       ~turn_sandbox_factory ~config ~meta ~args
   | Keeper_types_profile_sandbox.Shared_mount ->
+  match Keeper_tool_call_endpoint.host_tree_write ~meta ~args with
+  | Error { Keeper_tool_call_endpoint.class_; detail } ->
+    Keeper_tool_execution.failure ~class_ (error_json detail)
+  | Ok () ->
   match Keeper_write_content.of_args args with
   | Error error -> Keeper_write_content.failure error
   | Ok content_source ->

@@ -762,10 +762,7 @@ let read_meta config name : (Keeper_meta_contract.keeper_meta option, string) re
       requested_name
       path
       (Fs_compat.file_exists path);
-  match read_meta_resolved config requested_name with
-  | Ok (Some (_resolved_name, meta)) -> Ok (Some meta)
-  | Ok None -> Ok None
-  | Error _ as err -> err
+  if requested_name = "" then Ok None else read_meta_file_path path
 ;;
 
 let read_effective_meta_resolved config name

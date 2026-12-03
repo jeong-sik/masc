@@ -541,10 +541,7 @@ type key_replace_response = {
   old_keys_removed : bool;
 }
 
-type key_remove_response = {
-  provider_account_id : string;
-  removed : bool;
-}
+type key_remove_response = { provider_account_id : string }
 
 let encode_key_register ~integration_id ~key =
   `Assoc

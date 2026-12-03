@@ -492,32 +492,14 @@ let run_keeper_cycle
                in
                current_task,skill_snapshot)
                in
-               let task_skill_selection =
-                 Keeper_skill_preparation_runtime_observation.with_turn_result
+               let tool_authority =
+                 Keeper_skill_preparation_runtime_observation.with_turn
                    ~preview
                    ~config ~keeper_name:meta.name
                    ~turn_ref:preparation_turn_ref
-                   ~phase:Keeper_skill_preparation_runtime_observation.Autonomous_task_resolution @@ fun () ->
-                 Keeper_task_skill_turn.resolve_live_observations
-                  ~config:config ~keeper_name:meta.name
-                   ~snapshot:skill_snapshot
-                   ~current_task
-                   ~held_task_skills:observation.held_task_skills
-               in
-               let task_skill_surfaces =
-                 match task_skill_selection with
-                 | Error _ -> []
-                 | Ok merged ->
-                   Keeper_turn_preview.with_preparation ~writer:(Some preview)
-                     ~turn_ref:(Some preparation_turn_ref) ~phase:Keeper_turn_preview.Skill_preparation (fun () ->
-                   Keeper_task_skill_turn.exact_task_surfaces
-                     ~snapshot:skill_snapshot
-                     ~tool_deny:profile_defaults.tool_deny
-                     ~sandbox_profile:meta.sandbox_profile
-                     ~skill_names:profile_defaults.skill_names
-                     ~selection:merged
-                     ~current_task
-                     ~held_task_skills:observation.held_task_skills)
+                   ~phase:Keeper_skill_preparation_runtime_observation.Autonomous_turn_capture @@ fun () ->
+                 Keeper_turn_tool_authority.capture
+                   ~config ~keeper_name:meta.name ~snapshot:skill_snapshot
                in
                let active_goal_summaries =
                  Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name:meta.name
@@ -539,7 +521,6 @@ let run_keeper_cycle
                  let prepared = Keeper_unified_prompt.prepare_prompt
                      ~turn_decision
                      ~current_task
-                     ~task_skill_surfaces
                      ~active_goal_summaries
                      ~workspace_memory
                      ~wiki_contents
@@ -770,7 +751,7 @@ let run_keeper_cycle
                            ; profile_defaults
                            ; publication_recovery
                            ; skill_snapshot
-                           ; task_skill_selection
+                           ; tool_authority
                            ; shared_context
                            ; trajectory_acc
                            ; deferred_runtime_lane

@@ -45,23 +45,10 @@ val autonomous_wake_marker : string
     turn was autonomous: operators can change the value, and that classifier
     would then be wrong for exactly the deployments that configured it. *)
 
-val format_current_task :
-  ?skill_surfaces:Keeper_skill_catalog.exact_surface list ->
-  Masc_domain.task ->
-  string
-
-val format_held_task_skills
-  :  ?skill_surfaces_by_task:
-       (string * Keeper_skill_catalog.exact_surface list) list
-  -> Keeper_world_observation_inputs.held_task_skills list
-  -> string option
-(** One line per other held task that names skills, under its own heading;
-    [None] when there is none. The current task's block carries its own
-    skills, so this covers a keeper holding several tasks (task-364). *)
+val format_current_task : Masc_domain.task -> string
 
 val format_current_task_observation
-  :  ?skill_surfaces:Keeper_skill_catalog.exact_surface list
-  -> Keeper_world_observation_inputs.current_task_observation
+  :  Keeper_world_observation_inputs.current_task_observation
   -> string option
 (** Render one held task as per-turn observation context. The direct-message
     lane reuses this renderer so it sees the same task identity, status,
@@ -217,7 +204,6 @@ type prepared_prompt
 val prepare_prompt :
   turn_decision:Keeper_world_observation.keeper_cycle_decision ->
   current_task:Keeper_world_observation_inputs.current_task_observation ->
-  ?task_skill_surfaces:(string * Keeper_skill_catalog.exact_surface list) list ->
   ?active_goal_summaries:(goal_summary list, Goal_store.unavailable) result ->
   ?workspace_memory:Workspace_memory_ledger.observation ->
   ?wiki_contents:Keeper_wiki_contents.t ->
@@ -252,7 +238,6 @@ val project_prompt :
 val build_prompt :
   turn_decision:Keeper_world_observation.keeper_cycle_decision ->
   current_task:Keeper_world_observation_inputs.current_task_observation ->
-  ?task_skill_surfaces:(string * Keeper_skill_catalog.exact_surface list) list ->
   ?active_goal_summaries:(goal_summary list, Goal_store.unavailable) result ->
   ?workspace_memory:Workspace_memory_ledger.observation ->
   ?workspace_memory_access:Keeper_request_tool_access.t ->
@@ -286,7 +271,6 @@ val build_prompt :
 
 val build_prompt_preview :
   current_task:Keeper_world_observation_inputs.current_task_observation ->
-  ?task_skill_surfaces:(string * Keeper_skill_catalog.exact_surface list) list ->
   ?active_goal_summaries:(goal_summary list, Goal_store.unavailable) result ->
   ?workspace_memory:Workspace_memory_ledger.observation ->
   ?workspace_memory_access:Keeper_request_tool_access.t ->

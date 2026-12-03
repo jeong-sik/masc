@@ -59,13 +59,6 @@ val keeper_observation_current_task_absent : string
 val keeper_observation_current_task_absent_in_recovery : string
 val keeper_observation_current_task_unobservable : string
 
-val keeper_current_task_skills : string
-val keeper_held_task_skills : string
-val keeper_held_task_skills_heading : string
-
-val keeper_skills_unavailable_diagnostic : string
-(** The diagnostic on an [unavailable] Skill catalog row. One sentence, two
-    render sites (current task and other held tasks). *)
 val keeper_observation_rejected_digest_heading : string
 val keeper_observation_rejected_digest_artifact_reference_row : string
 val keeper_observation_rejected_digest_unstated_input_row : string

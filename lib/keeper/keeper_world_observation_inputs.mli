@@ -50,39 +50,12 @@ type claimable_task_identity =
   ; goal_links : task_goal_links
   }
 
-(** One task this keeper holds that declares exact Skill references.
-    [held_task_id] is the task id; [held_skills] preserves source, package,
-    name, and content revision in declaration order. The current task is never
-    listed here: its own block carries its references. *)
-type held_task_skills =
-  { held_task_id : string
-  ; held_skills : Skill_reference.t list
-  }
-
 type backlog_snapshot =
   { unclaimed_count : int
   ; claimable_tasks : claimable_task_identity list
   ; failed_count : int
   ; revision : int option
-  ; held_task_skills : held_task_skills list
-        (** Skills named by the other tasks this keeper holds (Claimed or
-            InProgress), read off the same backlog as the counts. *)
   }
-
-val held_task_skills_of_tasks
-  :  config:Workspace.config
-  -> meta:keeper_meta
-  -> Masc_domain.task list
-  -> held_task_skills list
-(** Pure projection over an already-read task list: the tasks held by
-    [meta] (same actor identity a transition uses) that name a skill, minus
-    [meta.current_task_id]. The tool surface uses it on the tasks it already
-    reads; the observation uses it on the backlog it already reads. *)
-
-val read_held_task_skills : config:Workspace.config -> meta:keeper_meta -> held_task_skills list
-(** {!held_task_skills_of_tasks} over one primary backlog read, for the lane
-    that builds its prompt without a world observation. A failed or recovered
-    read yields [] and counts an observation failure. *)
 
 val in_progress_goal_ids
   :  config:Workspace.config

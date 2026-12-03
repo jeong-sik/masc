@@ -436,7 +436,7 @@ let test_quiet_result_enters_the_actual_cycle_decision () =
         (Option.is_none intake.event_queue_intake_error);
       let observation : Keeper_world_observation.world_observation =
         {pending_messages=[];pending_board_events=[];idle_seconds=0;active_goals=Ok [];
-         unclaimed_task_count=0;claimable_tasks=[];held_task_skills=[];failed_task_count=0;
+         unclaimed_task_count=0;claimable_tasks=[];failed_task_count=0;
          scheduled_automation=Keeper_world_observation.empty_scheduled_automation_observation;
          approval_authority={revision=1;state=Keeper_world_observation.Approval_authority_complete;pending=[]};
          backlog_revision=Some 1;running_keeper_fiber_count=1;connected_surfaces=[];

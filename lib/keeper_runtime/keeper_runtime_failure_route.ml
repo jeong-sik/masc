@@ -462,34 +462,29 @@ let route_of_error_family (err : Agent_core.Error.t) : route =
   | Agent_core.Error.Orchestration _ | Agent_core.Error.Media _ ->
     exhaust Internal_opaque
   | (Agent_core.Error.Internal _ | Agent_core.Error.Internal_carried _) as internal ->
-    (* Unresolved Task Skill pins wait on the operator's Skill configuration,
-       as the turn's terminal reason says (#31131). *)
-    (match Keeper_task_skill_resolution_error.of_core_error internal with
-     | Some (_ : Keeper_task_skill_resolution_error.t) -> exhaust Config_mismatch
+    (* An official-client session refusal routes by what the lane walk
+       does with it (#38402): a task reference this client cannot carry,
+       or a continuation bound to another candidate's runtime, is a fact
+       about this candidate, and the walk moves on; every other refusal is
+       a fact about the durable session, which every candidate that reaches
+       it meets. *)
+    (match Keeper_official_client_session_refusal.of_core_error internal with
+     | Some refusal ->
+       (match Keeper_official_client_session_refusal.lane_step refusal with
+        | Keeper_official_client_session_refusal.Next_candidate -> rotate Admission
+        | Keeper_official_client_session_refusal.Stop_lane ->
+          exhaust Session_claim_refused)
      | None ->
-       (* An official-client session refusal routes by what the lane walk
-          does with it (#38402): a task reference this client cannot carry,
-          or a continuation bound to another candidate's runtime, is a fact
-          about this candidate, and the walk moves on; every other refusal is
-          a fact about the durable session, which every candidate that reaches
-          it meets. *)
-       (match Keeper_official_client_session_refusal.of_core_error internal with
-        | Some refusal ->
-          (match Keeper_official_client_session_refusal.lane_step refusal with
-           | Keeper_official_client_session_refusal.Next_candidate -> rotate Admission
-           | Keeper_official_client_session_refusal.Stop_lane ->
-             exhaust Session_claim_refused)
+       (match Keeper_account_refusal.of_core_error internal with
+        | Some (_ : Keeper_account_refusal.t) -> exhaust Config_mismatch
         | None ->
-          (match Keeper_account_refusal.of_core_error internal with
-           | Some (_ : Keeper_account_refusal.t) -> exhaust Config_mismatch
-           | None ->
-             (match Keeper_provider_refusal.of_core_error internal with
-              | Some (Keeper_provider_refusal.Key_refused _) -> rotate Auth_failed
-              | Some (Keeper_provider_refusal.Spawn_refused _) ->
-                observe_retry Server_error
-              | Some (Keeper_provider_refusal.Account_busy _) ->
-                observe_retry Local_admission_timeout
-              | None -> exhaust Internal_opaque))))
+          (match Keeper_provider_refusal.of_core_error internal with
+           | Some (Keeper_provider_refusal.Key_refused _) -> rotate Auth_failed
+           | Some (Keeper_provider_refusal.Spawn_refused _) ->
+             observe_retry Server_error
+           | Some (Keeper_provider_refusal.Account_busy _) ->
+             observe_retry Local_admission_timeout
+           | None -> exhaust Internal_opaque)))
 ;;
 
 let route_of_error ?(has_backup_candidates = false) ~boundary (err : Agent_core.Error.t) : route =

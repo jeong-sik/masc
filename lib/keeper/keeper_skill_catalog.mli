@@ -56,15 +56,6 @@ type turn_projection = private
   ; unavailable : turn_unavailable list
   }
 
-type exact_surface_availability =
-  | Instruction_tool
-  | Exact_unavailable of { diagnostic : string }
-
-type exact_surface = private
-  { reference : Skill_reference.t
-  ; availability : exact_surface_availability
-  }
-
 val parse_skill : ?descriptors:Keeper_tool_descriptor.t list -> directory:string -> string -> (skill, error) result
 
 type authored_source_error =
@@ -103,15 +94,12 @@ val all_entries_of_snapshot :
 val project_entry_or_fallback :
   ?descriptors:Keeper_tool_descriptor.t list -> Skill_catalog_snapshot.t -> Skill_catalog_snapshot.entry -> entry_projection
 
-val project_turn : names:string list option -> global:t -> task:skill list -> turn_projection
+val project_turn : names:string list option -> global:t -> turn_projection
 
 val turn_unavailable_to_string : turn_unavailable -> string
 val configured_names_unavailable : turn_projection -> configured_name_unavailable list
 val configured_name_unavailable_to_yojson : configured_name_unavailable -> Yojson.Safe.t
 val exact_is_executable : turn_projection -> Skill_reference.t -> bool
-val exact_surfaces : turn_projection -> task:skill list -> exact_surface list
-val exact_surface_to_yojson : exact_surface -> Yojson.Safe.t
-val unprojectable_exact_surface : Skill_reference.t -> diagnostic:string -> exact_surface
 
 val empty : t
 val skills : t -> skill list

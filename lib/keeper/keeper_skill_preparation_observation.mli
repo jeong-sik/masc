@@ -1,8 +1,8 @@
 (** Observations of actual Skill preparation accesses. No admission authority. *)
 
-type component = Projection | Task_product | Retained_turn_surface
+type component = Projection | Catalog_product | Retained_turn_surface
 type decision = Constructed | Reused
-type outcome = In_progress | Returned | Returned_error | Raised | Cancelled
+type outcome = In_progress | Returned | Raised | Cancelled
 type coverage = Fiber_capture | Non_eio_unobserved
 
 type sample = private
@@ -36,12 +36,12 @@ val decided : access -> decision -> unit
     is read. Lock acquisition includes uncontended overhead; it is not proof of
     contention. Missing marks remain absent. *)
 
-val capture_result : on_report:(report -> unit) -> (unit -> ('a, 'e) result) -> ('a, 'e) result
+val capture : on_report:(report -> unit) -> (unit -> 'a) -> 'a
 (** Fiber-owned capture, including nested and parallel accesses. Reports keep
     failed/cancelled and still-open samples; late inherited accesses cannot
     append after closure. Nested captures own their own samples. Non-Eio calls
     explicitly report unobserved coverage. A non-reserved sink failure is logged
-    without replacing the operation result; cancellation/reserved exceptions
+    without replacing the operation's value; cancellation/reserved exceptions
     propagate. No exception text or document body is included in the report. *)
 
 val report_to_json : report -> Yojson.Safe.t

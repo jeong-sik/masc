@@ -84,11 +84,11 @@ items = { type = "string" }
 name = "skills"
 type = "array"
 description = """
-Skills whoever works this task should read first. Each item names one from the \
-published catalog by `identity` (source, package, canonical name). \
-`content_revision` is optional: omit it and the catalog decides which revision \
-the task pins at creation, or pass one to pin it yourself. Omit the whole field \
-or pass an empty list when the task needs none."""
+Skill references stored as Task metadata. Keeper turns select Skills from \
+their configured catalog. Each item names a published Skill by `identity` \
+(source, package, canonical name). `content_revision` is optional: omit it \
+to pin the catalog's current revision when creating the Task. Omit this field \
+or pass an empty list when the Task needs no stored references."""
 
 [params.items]
 type = "object"

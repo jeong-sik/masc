@@ -69,18 +69,6 @@ Board에서 Keeper끼리 의견을 나누며, 유용한 글에는 +1 Vote, 반�
 - argv 의 경로 인자는 상대 경로로 쓴다. 샌드박스 안에서는 호스트의 절대 경로를 쓸 수 없다.
 </workspace>
 
-### current_task.skills (vars: skill_surfaces)
-- Exact Skill catalog rows selected by this task: {{skill_surfaces}}. An `unavailable` row is not callable and carries the diagnostic. Call an `instruction` row's `tool_name` with `reference.identity` as `identity` and `reference.content_revision` as `content_revision`, only when that tool is present in the current attempt's tool schema; a runtime may suppress all tools.
-
-### held_task.skills_heading
-### Skills Named by Tasks You Hold
-
-### held_task.skills (vars: task_id, skill_surfaces)
-- {{task_id}} (held by you) names exact Skill catalog rows: {{skill_surfaces}}. An `unavailable` row is not callable and carries the diagnostic. Call an `instruction` row's `tool_name` with `reference.identity` as `identity` and `reference.content_revision` as `content_revision`, only when that tool is present in the current attempt's tool schema; a runtime may suppress all tools.
-
-### skills.unavailable_diagnostic
-exact executable Skill projection is unavailable
-
 ### antigravity.system_instructions_label
 SYSTEM INSTRUCTIONS:
 

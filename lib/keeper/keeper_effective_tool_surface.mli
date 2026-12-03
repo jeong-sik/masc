@@ -1,5 +1,5 @@
 (** Read-only projection of the Keeper surface implied by current metadata,
-    profile, Task, Skill snapshot, runtime, and native posture. It uses the
+    profile, Skill snapshot, runtime, and native posture. It uses the
     same immutable constructor as a turn but does not claim that a past or
     active turn executed this recomputed value. *)
 
@@ -19,7 +19,6 @@ type tool_delivery =
 type skill_load_reason =
   | Catalog_default
   | Keeper_profile
-  | Task of { task_id : string }
 
 type projection_basis =
   | Computed_current
@@ -41,11 +40,6 @@ type t =
             descriptors were dropped from the capability surface, so they are
             absent from {!tools} rather than marked. *)
   ; unavailable_skill_names : Keeper_skill_catalog.configured_name_unavailable list
-  ; unavailable_task_skills : Keeper_task_skill_turn.unprojectable list
-        (** Exact references a Task pins that the snapshot holds but the
-            catalog could not project, each with the Tasks that pinned it and
-            the catalog error. Each is also named in [skills_left_out], which
-            the renderers draw. *)
   ; current_task_id : string option
   ; skill_snapshot_revision : Skill_catalog_snapshot.snapshot_revision
   ; skill_resource_read_max_bytes : int option
@@ -82,7 +76,6 @@ type outcome =
   | Unavailable of unavailable
 
 type projection_error =
-  | Task_skill_error of Keeper_task_skill_turn.error
   | Tool_schema_error of Tool_bridge.schema_error
 
 val projection_error_to_string : projection_error -> string
@@ -102,11 +95,10 @@ module For_testing : sig
     sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile ->
     skill_names:string list option ->
     current_task_id:string option ->
-    task_skill_references:Skill_reference.t list ->
-    task_selection:Keeper_task_skill_turn.t option ->
+    tool_authority:Keeper_turn_tool_authority.t option ->
     skill_snapshot:Skill_catalog_snapshot.t ->
     (t, projection_error) result
-  (** Pure projection seam over one frozen Task/snapshot pair. *)
+  (** Pure projection seam over one captured turn authority and snapshot. *)
 
   val project_with_masc_enabled :
     masc_enabled:bool ->
@@ -120,8 +112,7 @@ module For_testing : sig
     sandbox_profile:Keeper_types_profile_sandbox.sandbox_profile ->
     skill_names:string list option ->
     current_task_id:string option ->
-    task_skill_references:Skill_reference.t list ->
-    task_selection:Keeper_task_skill_turn.t option ->
+    tool_authority:Keeper_turn_tool_authority.t option ->
     skill_snapshot:Skill_catalog_snapshot.t ->
     (t, projection_error) result
 end

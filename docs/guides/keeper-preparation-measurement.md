@@ -13,29 +13,27 @@ not prove that a model is preparing a task, that a turn is stalled, or that the
 whole task became faster. The result-recovery provider experiments measure a
 different interval after a composition result has already been produced.
 
-Task Skill resolution now groups shared exact references before resolving them
-under the captured Tool descriptors, then reuses that selection when setup has
-the identical immutable inputs. The [Skill flow](../SKILLS-FLOW.md#턴-준비-재사용과-준비-단계-관측)
-records the source call-count scope and changed-input behavior. Measure setup
+A turn captures its Tool descriptors and the Skill catalog preparation over them
+once (`Keeper_turn_tool_authority.capture`), then reuses that preparation when
+setup has the identical immutable inputs. The [Skill flow](../SKILLS-FLOW.md#턴-준비-재사용과-준비-단계-관측)
+records the changed-input behavior. Measure setup
 time separately from first-request bytes, model roundtrips and first useful Tool
 latency; a source lookup reduction does not establish those timing results.
 
-The selection also retains an immutable catalog preparation and its derived
-catalog, diagnostics and inventory. Prompt surfaces, executable setup, effective
-Tool projection and continuation setup consume that product under matching frozen
-snapshot and Tool objects. Another Keeper replacing the existing one-slot global
+The captured value retains an immutable catalog preparation and its derived
+catalog, diagnostics and inventory. Executable setup and effective Tool projection
+consume that product under matching frozen snapshot and Tool objects. Another Keeper replacing the existing one-slot global
 projection cache cannot evict this turn-owned value. Inventory derives rows by a
 direct fold over prepared entries, including shadowed entries and independent
 snapshot rejections, rather than searching the whole projection/effective lists
 again for every item.
 
-Compared with `6633d8223ca8ffe5eff597f3592f518c0cac322a`, `K` consumers of one bound
-selection assemble the catalog/inventory once instead of `K` times. This is a
+Compared with `6633d8223ca8ffe5eff597f3592f518c0cac322a`, `K` consumers of one captured
+preparation assemble the catalog/inventory once instead of `K` times. This is a
 source-path expectation, not an executed count or latency result. Per-turn
 sharing and lookup indexing are separate stages; the entire preparation path is
 not claimed to be linear. Changed source or Tool objects and mixed
-preparations derive a coherent new product, preserving exact Task provenance and
-the existing unreadable-source failure semantics. Feature scenarios for
+preparations derive a coherent new product. Feature scenarios for
 interleaving, source/Tool changes and shadowed/invalid entries are authored but
 unexecuted in this unit. Measure cold and interleaved preparations separately from
 same-binding reuse when collecting native/model Before/After evidence.
@@ -43,9 +41,8 @@ same-binding reuse when collecting native/model Before/After evidence.
 ## Indexed exact lookup and cold projection
 
 Compared with `c7c2194c116f165114f872e68cdef8cd01a53f6b`, immutable snapshot indexes
-replace exact-entry and effective-name list searches. Task resolution uses the
-snapshot's exact index, and catalog projection asks the same snapshot whether an
-exact identity is effective. A retained catalog preparation indexes its projected
+replace exact-entry and effective-name list searches. Catalog projection asks the
+snapshot whether an exact identity is effective. A retained catalog preparation indexes its projected
 entries too, with the original entry-object check before reuse. Same-identity
 entries from another frozen snapshot are projected independently.
 
@@ -195,8 +192,8 @@ Source scenarios were authored, not executed.
 
 The isolated preparation trial's stage journal is experiment evidence, not a
 runtime cache observation. Runtime Skill preparation now emits
-`skill_preparation_observed` manifest rows at the direct and autonomous Task
-resolution boundaries and executable setup. The owner supplies the original
+`skill_preparation_observed` manifest rows at the direct and autonomous turn
+captures and executable setup. The owner supplies the original
 `turn_ref`; the row keeps its Keeper, trace and absolute turn. Autonomous turns
 with a recorded source batch can join that identity to
 `Turn_started.intake_sources`. Existing Tool and Ask links require their own
@@ -249,7 +246,7 @@ Cache instrumentation reads clocks and retains scalar metadata in memory. One
 best-effort manifest append happens after each covered operation settles and
 outside cache locks. That append is outside the measured interval; its overhead,
 clock/Atomic work and public projection cost have not been measured. The scope
-does not include earlier Task/held-task filesystem reads, later provider work,
+does not include earlier Task filesystem reads, later provider work,
 first useful action or whole TUI refresh. Operator inventory reads and continuation
 wakes without a capture stay unobserved; they do not borrow another turn's clock.
 

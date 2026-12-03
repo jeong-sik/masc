@@ -1093,7 +1093,9 @@ description: Keeper refusal fixture
           ~woken_by:[]
           ~turn_kind:Turn_record.Direct
           ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
-          ~task_skill_selection:(Ok Keeper_task_skill_turn.empty)
+          ~tool_authority:
+            (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
+               ~snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture"))
           ~runtime_id:"unconfigured-test-runtime" ()
       in
       (match settlement.Keeper_agent_run.result with
@@ -1157,7 +1159,9 @@ let test_checkpoint_read_error_stops_turn ~io_failure () =
       ~woken_by:[]
       ~turn_kind:Turn_record.Direct
       ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
-      ~task_skill_selection:(Ok Keeper_task_skill_turn.empty)
+      ~tool_authority:
+        (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
+           ~snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture"))
       ~runtime_id:"unconfigured-test-runtime" ()
   in
   let result = result.Keeper_agent_run.result in
@@ -1211,7 +1215,9 @@ let test_unreadable_constitution_stops_turn_and_the_next_tick_resumes () =
       ~woken_by:[]
       ~turn_kind:Turn_record.Direct
       ~skill_snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture")
-      ~task_skill_selection:(Ok Keeper_task_skill_turn.empty)
+      ~tool_authority:
+        (Keeper_turn_tool_authority.capture ~config ~keeper_name:meta.name
+           ~snapshot:(Skill_catalog_snapshot.config_unreadable ~detail:"unused fixture"))
       ~runtime_id:"unconfigured-test-runtime" ()
   in
   (match settlement.Keeper_agent_run.result with

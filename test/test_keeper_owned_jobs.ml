@@ -65,7 +65,7 @@ let frozen_surface_with_observation ~observation ~tool_deny ~tool_descriptors ~b
   check int "frozen skill catalog has no diagnostics" 0 (List.length diagnostics);
   Masc.Keeper_capability_surface.create_with_descriptors ~tool_deny ~tool_descriptors
     ~sandbox_profile ~skill_names:None ~global_skill_catalog
-    ~skill_inventory:(Masc.Keeper_skill_inventory.of_snapshot ~descriptors:tool_descriptors snapshot) ~task_skills:[]
+    ~skill_inventory:(Masc.Keeper_skill_inventory.of_snapshot ~descriptors:tool_descriptors snapshot)
 
 let frozen_surface_with ~tool_deny ~tool_descriptors ~base_path ~sandbox_profile =
   frozen_surface_with_observation
@@ -94,7 +94,7 @@ let _published_surface fixture =
   check int "published skill catalog has no diagnostics" 0 (List.length diagnostics);
   Masc.Keeper_capability_surface.create_with_descriptors ~tool_descriptors:descriptors ~tool_deny:[]
     ~sandbox_profile:fixture.meta.sandbox_profile ~skill_names:None ~global_skill_catalog:catalog
-    ~skill_inventory:(Masc.Keeper_skill_inventory.of_snapshot ~descriptors snapshot) ~task_skills:[]
+    ~skill_inventory:(Masc.Keeper_skill_inventory.of_snapshot ~descriptors snapshot)
 
 let with_environment values f =
   let rec loop = function

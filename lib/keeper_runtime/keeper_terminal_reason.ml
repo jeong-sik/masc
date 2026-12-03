@@ -36,7 +36,6 @@ let wire_provider_error_connect_failed_timeout =
    error two ways. *)
 type internal_cause =
   | Carried_agent of Agent_core.Error.agent_error
-  | Task_skill of Keeper_task_skill_resolution_error.t
   | Session_refused of Keeper_official_client_session_refusal.t
   | Account_refused of Keeper_account_refusal.t
   | Provider_refused of Keeper_provider_refusal.t
@@ -47,25 +46,20 @@ let internal_cause err =
   match Keeper_internal_error.agent_error_of_carried_terminal_effect_failure err with
   | Some agent_error -> Carried_agent agent_error
   | None ->
-    (* A turn whose Task Skill pins could not be resolved ends with that
-       reason, not as an internal error (#31131). *)
-    (match Keeper_task_skill_resolution_error.of_core_error err with
-     | Some error -> Task_skill error
+    (* An official-client session refusal ends with its own code, not as an
+       internal or configuration error (#38402). *)
+    (match Keeper_official_client_session_refusal.of_core_error err with
+     | Some refusal -> Session_refused refusal
      | None ->
-       (* An official-client session refusal ends with its own code, not as an
-          internal or configuration error (#38402). *)
-       (match Keeper_official_client_session_refusal.of_core_error err with
-        | Some refusal -> Session_refused refusal
+       (match Keeper_account_refusal.of_core_error err with
+        | Some refusal -> Account_refused refusal
         | None ->
-          (match Keeper_account_refusal.of_core_error err with
-           | Some refusal -> Account_refused refusal
+          (match Keeper_provider_refusal.of_core_error err with
+           | Some refusal -> Provider_refused refusal
            | None ->
-             (match Keeper_provider_refusal.of_core_error err with
-              | Some refusal -> Provider_refused refusal
-              | None ->
-                (match Keeper_internal_error.classify_masc_internal_error err with
-                 | Some error -> Masc error
-                 | None -> Opaque_internal)))))
+             (match Keeper_internal_error.classify_masc_internal_error err with
+              | Some error -> Masc error
+              | None -> Opaque_internal))))
 ;;
 
 (* ------------------------------------------------------------------ *)
@@ -189,7 +183,6 @@ let code_of_core_error = function
   | (Agent_core.Error.Internal _ | Agent_core.Error.Internal_carried _) as err ->
     (match internal_cause err with
      | Carried_agent agent_error -> agent_error_code agent_error
-     | Task_skill error -> Keeper_task_skill_resolution_error.code error
      | Session_refused refusal -> Keeper_official_client_session_refusal.code refusal
      | Account_refused refusal ->
        "account_refused:" ^ Keeper_account_refusal.to_wire refusal
@@ -340,7 +333,6 @@ let failure_class = function
   | (Agent_core.Error.Internal _ | Agent_core.Error.Internal_carried _) as err ->
     (match internal_cause err with
      | Carried_agent agent_error -> failure_class_of_agent_error agent_error
-     | Task_skill _ -> Config_invalid
      | Session_refused refusal -> Official_client_session_refused refusal
      | Account_refused refusal ->
        (match refusal with

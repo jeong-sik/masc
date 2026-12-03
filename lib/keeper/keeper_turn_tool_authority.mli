@@ -14,28 +14,29 @@ type preparation = private
     cache does not keep that projection alive independently of its actual
     owners. *)
 
-val of_projection : Keeper_skill_catalog.prepared -> preparation
-(** The preparation of [projection], built on first use and reused while the
-    projection is alive. Two callers that ask for the same projection at once
-    build it once. *)
+type t = private
+  { descriptors : Keeper_tool_descriptor.t list
+  ; preparation : preparation
+  }
+(** What one turn captured at its start: the Tool descriptors it offers and the
+    Skill catalog preparation over them. *)
 
-val prepare :
+val capture :
+  config:Workspace.config ->
+  keeper_name:string ->
   snapshot:Skill_catalog_snapshot.t ->
-  descriptors:Keeper_tool_descriptor.t list ->
-  preparation
-(** A fresh projection of [snapshot] over [descriptors], prepared through
-    {!of_projection}. *)
-
-val retain :
-  snapshot:Skill_catalog_snapshot.t ->
-  descriptors:Keeper_tool_descriptor.t list ->
-  preparation ->
-  preparation
-(** Records that a turn reused [preparation] for its surface and returns it
-    unchanged. *)
-
-val live_descriptors :
-  config:Workspace.config -> keeper_name:string -> Keeper_tool_descriptor.t list
+  t
 (** Every built-in Tool descriptor followed by the descriptors of the Lane
-    Add-on exports attached to [keeper_name] now. A turn captures this once for
-    both prompt and execution. *)
+    Add-on exports attached to [keeper_name] now, and the preparation of
+    [snapshot] over them. Two captures of the same projection share one
+    preparation. *)
+
+val bind :
+  descriptors:Keeper_tool_descriptor.t list ->
+  snapshot:Skill_catalog_snapshot.t ->
+  t option ->
+  preparation
+(** The preparation for [descriptors] and [snapshot]: the captured one when
+    it was built over the same descriptor objects and still matches
+    [snapshot], otherwise a fresh one. Either way the turn's reuse is recorded
+    as a [Retained_turn_surface] observation. *)

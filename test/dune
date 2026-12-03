@@ -4011,19 +4011,6 @@
  (libraries alcotest yojson masc masc_test_deps eio eio_main fs_compat unix))
 
 (test
- (name test_keeper_task_skill_block)
- (modules test_keeper_task_skill_block)
- (deps (source_tree %{workspace_root}/config/prompts))
- (libraries
-  alcotest
-  masc
-  masc.prompt_registry
-  masc.skill_config
-  masc.skill_reference
-  masc_types
-  yojson))
-
-(test
  (name test_skill_source_config)
  (modules test_skill_source_config)
  (libraries alcotest masc.skill_config masc.keeper_toml masc.masc_core))
@@ -4061,8 +4048,8 @@
   yojson))
 
 (test
- (name test_keeper_task_skill_turn_exact)
- (modules test_keeper_task_skill_turn_exact)
+ (name test_keeper_skill_exact_reference)
+ (modules test_keeper_skill_exact_reference)
  (deps (source_tree %{workspace_root}/config/prompts))
  (libraries
   alcotest

@@ -590,8 +590,7 @@ let run_turn
       ~(turn_kind : Turn_record.turn_kind)
       ~(approval_admission : Keeper_approval_origin.admission)
       ~(skill_snapshot : Skill_catalog_snapshot.t)
-      ~(task_skill_selection :
-          (Keeper_task_skill_turn.t, Keeper_task_skill_turn.error) result)
+      ~(tool_authority : Keeper_turn_tool_authority.t)
       ?user_blocks
       ~(runtime_id : string)
       ?world_observation
@@ -1051,7 +1050,7 @@ let run_turn
       ~runtime_config_path
       ~skill_snapshot
       ~skill_names:profile_defaults.skill_names
-      ~task_skill_selection
+      ~tool_authority
       ~trajectory_acc
       ~runtime_manifest_context
       ~runtime_manifest_append:

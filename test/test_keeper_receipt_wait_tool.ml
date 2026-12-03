@@ -551,8 +551,9 @@ let test_a_post_cannot_share_a_batch_with_a_wait () =
 ;;
 
 (* Every run is offered the wait, whether or not it serves a chat execution:
-   the tool array is part of the request prefix a provider caches. A run picks
-   its descriptors without the scope ([offered_descriptors]), and the bundle
+   the tool array is part of the request prefix a provider caches. A turn
+   captures its descriptors without the scope
+   ([Keeper_turn_tool_authority.capture]), and the bundle
    hands the scope to the tool handlers only. So a run that serves a chat
    execution and one that does not send the same tool array. A call from a
    run that serves none is refused before anything is read (above). *)
@@ -560,11 +561,8 @@ let test_every_run_is_offered_the_wait () =
   let names descriptors =
     List.map (fun (descriptor : Keeper_tool_descriptor.t) -> descriptor.internal_name) descriptors
   in
-  check bool "a run without a held task skill is offered the wait" true
-    (List.mem "keeper_receipt_wait"
-       (names
-          (Keeper_run_tools_setup.offered_descriptors ~task_skill_descriptors:None
-             ~lane_descriptors:(fun () -> []))));
+  check bool "a turn's captured descriptors offer the wait" true
+    (List.mem "keeper_receipt_wait" (names (Keeper_tool_descriptor.all_descriptors ())));
   with_workspace (fun ~sw:_ ~clock:_ config ->
     let serves_chat = bundle_for config in
     let serves_none = bundle_for ~execution_scope:None config in

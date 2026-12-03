@@ -50,15 +50,6 @@ type turn_projection =
   ; unavailable : turn_unavailable list
   }
 
-type exact_surface_availability =
-  | Instruction_tool
-  | Exact_unavailable of { diagnostic : string }
-
-type exact_surface =
-  { reference : Skill_reference.t
-  ; availability : exact_surface_availability
-  }
-
 let readable_instruction (skill : skill) =
   if Agent_core.Skill_document.is_blank skill.body
   then Error (Body_blank { skill = skill.name })
@@ -322,15 +313,9 @@ let all_entries_of_snapshot
   catalog_of_projected_entries preparation.entries
 ;;
 
-let same_exact_reference (left : skill) (right : skill) =
-  match left.reference, right.reference with
-  | Some left, Some right -> Skill_reference.equal left right
-  | Some _, None | None, Some _ | None, None -> false
-;;
-
-let project_turn ~names ~global ~task =
-  let candidates = task @ skills global in
-  let selected_candidates, configured_unavailable =
+let project_turn ~names ~global =
+  let candidates = skills global in
+  let catalog, unavailable =
     match names with
     | None -> candidates, []
     | Some names ->
@@ -349,16 +334,7 @@ let project_turn ~names ~global ~task =
       in
       selected, unavailable
   in
-  let catalog =
-    List.fold_left
-      (fun selected skill ->
-         if List.exists (same_exact_reference skill) selected
-         then selected
-         else selected @ [ skill ])
-      []
-      selected_candidates
-  in
-  { catalog; unavailable = configured_unavailable }
+  { catalog; unavailable }
 ;;
 
 let turn_unavailable_to_string = function
@@ -393,42 +369,6 @@ let exact_is_executable projection reference =
   Option.is_some (exact_skill projection.catalog reference)
 ;;
 
-let exact_surfaces projection ~task =
-  List.filter_map
-    (fun (skill : skill) ->
-       match skill.reference with
-       | None -> None
-       | Some reference ->
-         let availability =
-           match exact_skill projection.catalog reference with
-           | Some { surface = Instruction; _ } -> Instruction_tool
-           | None ->
-             Exact_unavailable
-               { diagnostic =
-                   Printf.sprintf
-                     "exact Task Skill is unavailable in the executable turn projection: %s"
-                     (Skill_reference.to_yojson reference |> Yojson.Safe.to_string)
-               }
-         in
-         Some { reference; availability })
-    task
-;;
-
-let exact_surface_to_yojson surface =
-  let kind, tool_name, diagnostic =
-    match surface.availability with
-    | Instruction_tool -> "instruction", Some "keeper_skill", None
-    | Exact_unavailable { diagnostic } -> "unavailable", None, Some diagnostic
-  in
-  `Assoc
-    ([ "reference", Skill_reference.to_yojson surface.reference
-     ; "kind", `String kind
-     ]
-     @ Option.to_list (Option.map (fun value -> "tool_name", `String value) tool_name)
-     @ Option.to_list
-         (Option.map (fun value -> "diagnostic", `String value) diagnostic))
-;;
-
 let find catalog name =
   List.find_opt (fun skill -> String.equal skill.name name) catalog
 ;;
@@ -460,8 +400,4 @@ let error_to_string = function
     Printf.sprintf
       "skill %S: body is blank; keeper_skill returns the body as the instruction"
       skill
-;;
-
-let unprojectable_exact_surface reference ~diagnostic =
-  { reference; availability = Exact_unavailable { diagnostic } }
 ;;

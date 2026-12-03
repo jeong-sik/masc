@@ -45,9 +45,7 @@
 
     [Skill_compositions] names the composition Skills carried by this turn's
     tool surface. It exists because nothing else says they are there to a model
-    that does not read tool descriptions: keeper prompt blocks mentioned Skills
-    only through [current_task.skills] / [held_task.skills], which render only
-    when a task names one, and 0 of 292 recorded tasks ever did.
+    that does not read tool descriptions.
     Measured 2026-09, Skills were opened 250 times across 108,185 tool calls,
     and the busiest runtime opened none in 24,041 calls.
 

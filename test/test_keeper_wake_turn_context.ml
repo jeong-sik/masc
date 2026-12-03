@@ -7,27 +7,6 @@ module Prompt = Masc.Keeper_unified_prompt
 module Direct_context = Masc.Keeper_direct_turn_context
 module Inputs = Masc.Keeper_world_observation_inputs
 
-let skill_reference name revision =
-  let source_id =
-    match Skill_source_config.source_id_of_string "project-masc" with
-    | Ok source_id -> source_id
-    | Error detail -> fail detail
-  in
-  let package_id =
-    match Skill_reference.package_id_of_directory name with
-    | Ok package_id -> package_id
-    | Error _ -> failf "invalid Skill package fixture %S" name
-  in
-  let content_revision =
-    match Skill_reference.content_revision_of_string (String.make 64 revision) with
-    | Ok content_revision -> content_revision
-    | Error _ -> fail "invalid Skill revision fixture"
-  in
-  Skill_reference.make
-    ~identity:(Skill_reference.make_identity ~source_id ~package_id ~name)
-    ~content_revision
-;;
-
 (* The prompts these tests render ship inside the binary and reach a config
    directory through [Managed_asset_sync], which is the step the server takes
    at boot. Unpacking them once is the whole of this suite's prompt setup.
@@ -87,7 +66,6 @@ let base_observation : WO.world_observation =
     active_goals = Ok [];
     unclaimed_task_count = 0;
     claimable_tasks = [];
-    held_task_skills = [];
     failed_task_count = 0;
     scheduled_automation = WO.empty_scheduled_automation_observation;
     approval_authority =
@@ -113,8 +91,6 @@ let meta : Masc.Keeper_meta_contract.keeper_meta =
         ("name", `String "wake-context-keeper");
         ("trace_id", `String "test-trace-wake-context");
       ])
-
-let prompt_config = lazy (Masc.Workspace.default_config "/tmp/unused")
 
 (* The autonomous trigger section requires a configured default runtime. *)
 let runtime_toml =
@@ -750,83 +726,6 @@ let test_current_task_section_renders () =
   check bool "no evidence line when the note records no refs" false
     (contains ~needle:"- Handoff evidence:" user)
 
-(* task-364: the other held tasks' skills get their own lines. *)
-let test_held_task_skills_section_renders () =
-  let user =
-    user_message
-      { base_observation with
-        held_task_skills =
-          [ { Inputs.held_task_id = "task-364"
-            ; held_skills =
-                [ skill_reference "prior-art" 'a'
-                ; skill_reference "work-intake" 'b'
-                ]
-            }
-          ]
-      }
-  in
-  check bool "heading" true (contains ~needle:"### Skills Named by Tasks You Hold" user);
-  check bool "line names the task and exact skills" true
-    (contains ~needle:"task-364 (held by you) names exact Skill catalog rows: [{" user
-     && contains ~needle:"\"name\":\"prior-art\"" user
-     && contains ~needle:"\"name\":\"work-intake\"" user);
-  check bool "unprojected refs are explicitly unavailable" true
-    (contains ~needle:"\"kind\":\"unavailable\"" user);
-  check bool "unprojected refs do not invent keeper_skill" false
-    (contains ~needle:"`keeper_skill`" user)
-
-let test_held_task_skills_section_absent_without_held_tasks () =
-  let user = user_message base_observation in
-  check bool "no heading without held skills" false
-    (contains ~needle:"Skills Named by Tasks You Hold" user)
-
-(* The projection reads ownership off the tasks: held by this keeper, naming
-   a skill, and not the current task. *)
-let test_held_task_skills_projection () =
-  let config = Lazy.force prompt_config in
-  let assignee = meta.name in
-  let held id ~by ~skills ~status =
-    let task_status =
-      match status with
-      | `Claimed -> Masc_domain.Claimed { assignee = by; claimed_at = "2026-08-26T00:00:00Z" }
-      | `In_progress -> Masc_domain.InProgress { assignee = by; started_at = "2026-08-26T00:00:00Z" }
-    in
-    { (make_task ~task_status ()) with id; skills }
-  in
-  let tasks =
-    [ held "task-42" ~by:assignee ~skills:[ skill_reference "a" 'a' ] ~status:`In_progress
-    ; held "task-43" ~by:assignee
-        ~skills:[ skill_reference "b" 'b'; skill_reference "c" 'c' ] ~status:`Claimed
-    ; held "task-44" ~by:"someone-else" ~skills:[ skill_reference "d" 'd' ] ~status:`Claimed
-    ; held "task-45" ~by:assignee ~skills:[] ~status:`In_progress
-    ; { (make_task ~task_status:Masc_domain.Todo ()) with
-        id = "task-46"
-      ; skills = [ skill_reference "e" 'e' ]
-      }
-    ]
-  in
-  let meta =
-    { meta with
-      current_task_id = Some (Keeper_id.Task_id.of_string "task-42" |> Result.get_ok) }
-  in
-  let projected = Inputs.held_task_skills_of_tasks ~config ~meta tasks in
-  check (list string) "only the other held task that names skills"
-    [ "task-43" ]
-    (List.map (fun (h : Inputs.held_task_skills) -> h.held_task_id) projected);
-  check (list string) "its skills in declaration order"
-    [ "b"; "c" ]
-    (List.concat_map
-       (fun (h : Inputs.held_task_skills) ->
-         List.map
-           (fun (reference : Skill_reference.t) -> reference.identity.name)
-           h.held_skills)
-       projected);
-  let meta = { meta with current_task_id = None } in
-  check (list string) "without a current task both held tasks project"
-    [ "task-42"; "task-43" ]
-    (List.map (fun (h : Inputs.held_task_skills) -> h.held_task_id)
-       (Inputs.held_task_skills_of_tasks ~config ~meta tasks))
-
 let test_current_task_section_absent_without_task () =
   let user = user_message base_observation in
   check bool "no section without current task" false
@@ -902,14 +801,13 @@ let test_recovered_current_task_is_non_authoritative () =
 
 (* One-shot fixtures use the same public preparation product as the real direct
    producer. The request-reprojection scenario below retains one product. *)
-let render_direct_context ~current_task ~held_task_skills ~task_skill_surfaces
+let render_direct_context ~current_task
     ~workspace_memory ~workspace_memory_access ~wiki_contents ~lane_updates
     ~approval_authority_text ~recent_direct_conversation_text ~worktree_text
     ~telemetry_feedback_text ~turn_instructions_text =
   let prepared =
     Direct_context.prepare ~direct_input_source:None ~active_goal_summaries:(Ok [])
-      ~current_task ~held_task_skills
-      ~task_skill_surfaces ~workspace_memory ~wiki_contents ~lane_updates
+      ~current_task ~workspace_memory ~wiki_contents ~lane_updates
       ~approval_authority_text ~recent_direct_conversation_text ~worktree_text
       ~telemetry_feedback_text ~turn_instructions_text () in
   Direct_context.project prepared ~workspace_memory_access
@@ -940,8 +838,6 @@ let test_direct_turn_reuses_current_task_context () =
       ~lane_updates:(Ok (`List []))
       ~workspace_memory:Masc.Workspace_memory_ledger.Missing
       ~current_task:(Inputs.Current_task task)
-      ~held_task_skills:[]
-      ~task_skill_surfaces:[]
       ~approval_authority_text:"approval authority"
       ~recent_direct_conversation_text:"recent owner message"
       ~worktree_text:"worktree state"
@@ -961,39 +857,6 @@ let test_direct_turn_reuses_current_task_context () =
   check bool "direct reply carries current approval authority" true
     (contains ~needle:"approval authority" context)
 
-(* task-364: the direct-message lane carries the held tasks' skills even when
-   no task is current, so an owner asking the keeper about the work it just
-   claimed gets the same skill lines the scheduled lane renders. *)
-let test_direct_turn_carries_held_task_skills () =
-  let context =
-    render_direct_context
-      ~workspace_memory_access:None
-      ~wiki_contents:Masc.Keeper_wiki_contents.Off
-      ~lane_updates:(Ok (`List []))
-      ~workspace_memory:Masc.Workspace_memory_ledger.Missing
-      ~current_task:Inputs.No_current_task
-      ~held_task_skills:
-        [ { Inputs.held_task_id = "task-364"
-          ; held_skills = [ skill_reference "prior-art" 'a' ]
-          }
-        ]
-      ~task_skill_surfaces:[]
-      ~approval_authority_text:"approval authority"
-      ~recent_direct_conversation_text:"recent owner message"
-      ~worktree_text:""
-      ~telemetry_feedback_text:""
-      ~turn_instructions_text:""
-  in
-  check bool "held skills heading" true
-    (contains ~needle:"### Skills Named by Tasks You Hold" context);
-  check bool "held exact skills line" true
-    (contains ~needle:"task-364 (held by you) names exact Skill catalog rows: [{" context
-     && contains ~needle:"\"name\":\"prior-art\"" context);
-  check bool "catalog row is conditional on this attempt's schema" true
-    (contains ~needle:"only when that tool is present in the current attempt's tool schema" context
-     && contains ~needle:"a runtime may suppress all tools" context);
-  check bool "no synthetic current task" false (contains ~needle:"### Current Task" context)
-
 let test_direct_turn_has_no_synthetic_task_context () =
   let prepared =
     Direct_context.prepare
@@ -1003,8 +866,6 @@ let test_direct_turn_has_no_synthetic_task_context () =
       ~lane_updates:(Ok (`List []))
       ~workspace_memory:Masc.Workspace_memory_ledger.Missing
       ~current_task:Inputs.No_current_task
-      ~held_task_skills:[]
-      ~task_skill_surfaces:[]
       ~approval_authority_text:""
       ~recent_direct_conversation_text:"recent owner message"
       ~worktree_text:""
@@ -1043,7 +904,7 @@ let test_direct_turn_discovers_published_workspace_memory () =
       ~wiki_contents:Masc.Keeper_wiki_contents.Off
       ~lane_updates:(Ok (`List []))
       ~workspace_memory:(Ledger.observe ~base_path)
-      ~current_task:Inputs.No_current_task ~held_task_skills:[] ~task_skill_surfaces:[]
+      ~current_task:Inputs.No_current_task
       ~approval_authority_text:"" ~recent_direct_conversation_text:"owner conversation"
       ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:"" in
     let direct = render () in
@@ -1173,7 +1034,7 @@ let test_wiki_contents_come_from_the_pages_not_index_md () =
       ~wiki_contents
       ~lane_updates:(Ok (`List []))
       ~workspace_memory:Masc.Workspace_memory_ledger.Missing
-      ~current_task:Inputs.No_current_task ~held_task_skills:[] ~task_skill_surfaces:[]
+      ~current_task:Inputs.No_current_task
       ~approval_authority_text:"" ~recent_direct_conversation_text:"owner conversation"
       ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:"" in
     let paragraph =
@@ -1385,8 +1246,6 @@ let direct_context ~lane_updates =
     ~lane_updates
     ~workspace_memory:Masc.Workspace_memory_ledger.Missing
     ~current_task:Inputs.No_current_task
-    ~held_task_skills:[]
-    ~task_skill_surfaces:[]
     ~approval_authority_text:"approval authority"
     ~recent_direct_conversation_text:"recent owner message"
     ~worktree_text:"worktree state"
@@ -1772,10 +1631,7 @@ let test_prepared_direct_context_keeps_original_work_and_request_routes () =
           with id = task_id } in
       Direct_context.prepare ~direct_input_source:None
         ~active_goal_summaries:(Ok []) ~current_task:(Inputs.Current_task task)
-        ~held_task_skills:
-          [{ Inputs.held_task_id = "direct-held-task";
-             held_skills = [skill_reference "direct-held-skill" 'a'] }]
-        ~task_skill_surfaces:[] ~workspace_memory ~wiki_contents
+        ~workspace_memory ~wiki_contents
         ~lane_updates:(Ok (`List [lane_notice]))
         ~approval_authority_text:"ORIGINAL_APPROVAL_OBSERVATION\n"
         ~recent_direct_conversation_text:conversation
@@ -1802,7 +1658,7 @@ let test_prepared_direct_context_keeps_original_work_and_request_routes () =
     List.iter (fun (access, context) ->
       List.iter (fun needle -> check bool "the request retains original work bytes" true
         (contains ~needle context))
-        ["direct-original-task"; "direct-held-task"; "direct-held-skill";
+        ["direct-original-task";
          conversation; "ORIGINAL_APPROVAL_OBSERVATION\n"; "ORIGINAL_WORKTREE\n";
          "ORIGINAL_TELEMETRY\n"; "  ORIGINAL_INSTRUCTIONS  "];
       check_lane_notice_rendered ~lane:"prepared direct request" context;
@@ -1849,12 +1705,6 @@ let () =
             test_current_task_section_renders;
           test_case "absent without a held task" `Quick
             test_current_task_section_absent_without_task;
-          test_case "held task skills section renders" `Quick
-            test_held_task_skills_section_renders;
-          test_case "held task skills section absent without held tasks" `Quick
-            test_held_task_skills_section_absent_without_held_tasks;
-          test_case "held task skills projection" `Quick
-            test_held_task_skills_projection;
           test_case "unavailable backlog remains explicit" `Quick
             test_current_task_unavailable_is_explicit;
           test_case "dangling task id remains explicit" `Quick
@@ -1865,8 +1715,6 @@ let () =
             test_direct_turn_reuses_current_task_context;
           test_case "direct reply invents no task when none is held" `Quick
             test_direct_turn_has_no_synthetic_task_context;
-          test_case "direct turn carries held task skills" `Quick
-            test_direct_turn_carries_held_task_skills;
           test_case "direct reply discovers shared proposal with source uncertainty" `Quick
             test_direct_turn_discovers_published_workspace_memory;
           test_case "workspace memory distinguishes briefing freshness and availability" `Quick

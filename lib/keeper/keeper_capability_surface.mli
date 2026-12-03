@@ -1,6 +1,6 @@
 (** Immutable Tool and Skill authority for one Keeper turn.
 
-    The caller supplies an already-frozen global catalog and Task selection.
+    The caller supplies an already-frozen global catalog.
     This module applies the Keeper's [tool_deny] and Skill-name selections
     once; ordinary Tools, instruction Skills, named compositions, and ad-hoc
     plans must consume this value instead of reopening either catalog. *)
@@ -29,8 +29,8 @@ type capability_availability =
 type skill_exposure =
   | Model_visible
   | Operator_only
-(** Exposure is derived for this Keeper turn after exact name and Task
-    selection. It is not the global catalog's [Effective | Shadowed] status. *)
+(** Exposure is derived for this Keeper turn after exact name selection.
+    It is not the global catalog's [Effective | Shadowed] status. *)
 
 type tool_capability = private
   { descriptor : Keeper_tool_descriptor.t
@@ -64,7 +64,6 @@ val create
   -> skill_names:string list option
   -> global_skill_catalog:Keeper_skill_catalog.t
   -> skill_inventory:Keeper_skill_inventory.t
-  -> task_skills:Keeper_skill_catalog.skill list
   -> t
 
 val create_with_policy
@@ -74,7 +73,6 @@ val create_with_policy
   -> skill_names:string list option
   -> global_skill_catalog:Keeper_skill_catalog.t
   -> skill_inventory:Keeper_skill_inventory.t
-  -> task_skills:Keeper_skill_catalog.skill list
   -> t
 (** [tool_deny] holds model-visible tool names (e.g.
     ["keeper_job_start"; "masc_keeper_delegate"]) the keeper's profile
@@ -97,7 +95,6 @@ val create_with_descriptors
   -> skill_names:string list option
   -> global_skill_catalog:Keeper_skill_catalog.t
   -> skill_inventory:Keeper_skill_inventory.t
-  -> task_skills:Keeper_skill_catalog.skill list
   -> t
 
 val create_with_descriptors_policy
@@ -108,10 +105,9 @@ val create_with_descriptors_policy
   -> skill_names:string list option
   -> global_skill_catalog:Keeper_skill_catalog.t
   -> skill_inventory:Keeper_skill_inventory.t
-  -> task_skills:Keeper_skill_catalog.skill list
   -> t
-(** Use the same frozen descriptor objects that projected the Skill catalog,
-    inventory and Task selection. Profile denial is applied here. *)
+(** Use the same frozen descriptor objects that projected the Skill catalog
+    and inventory. Profile denial is applied here. *)
 
 val masc_enabled : t -> bool
 (** Whether MASC host/built-in tools are permitted on this surface. *)

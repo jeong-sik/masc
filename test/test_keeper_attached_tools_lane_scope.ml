@@ -136,7 +136,6 @@ let with_bundle
       ~skill_names:None
       ~global_skill_catalog:skill_catalog
       ~skill_inventory:(Keeper_skill_inventory.of_snapshot snapshot)
-      ~task_skills:[]
   in
   let context = Agent_core.Context.create_sync () in
   let load_receipts =

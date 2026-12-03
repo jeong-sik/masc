@@ -173,7 +173,6 @@ let capability_surface
     ~skill_names
     ~global_skill_catalog
     ~skill_inventory:(Inventory.of_snapshot ~descriptors:tool_descriptors frozen)
-    ~task_skills:[]
 ;;
 
 let exact_capability_by_reference surface reference =
@@ -604,7 +603,7 @@ let test_shadowed_and_invalid_skills_keep_typed_availability () =
     Masc.Keeper_capability_surface.create_with_descriptors
       ~tool_descriptors:descriptors ~tool_deny:[]
       ~sandbox_profile:Masc.Keeper_types_profile.Docker ~skill_names
-      ~global_skill_catalog:catalog ~skill_inventory:inventory ~task_skills:[] in
+      ~global_skill_catalog:catalog ~skill_inventory:inventory in
   let shadow =
     match
       valid_items inventory

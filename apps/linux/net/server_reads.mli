@@ -32,6 +32,9 @@ val history_path : keeper:string -> string list
 val history_page_limit : int
 (** 40 rows a page, as the Dashboard's keeper-chat-tab.ts and the Swift app. *)
 
+val whoami_path : string list
+(** [api/v1/auth/whoami], by segment. *)
+
 val roster_of_body : string -> (roster, string) result
 (** The list answer is [{count, keepers, items, total, limit, truncated}];
     only [items] has a type in keeper_chat_wire.atd, so only it is read. An
@@ -40,6 +43,9 @@ val roster_of_body : string -> (roster, string) result
 
 val history_page_of_body : string -> (Keeper_chat_wire_t.keeper_chat_history_page, string) result
 (** Exactly one JSON value of the page's shape. *)
+
+val principal_of_body : string -> (Whoami_t.principal, string) result
+(** Exactly one JSON value with a [principal] of a kind whoami.atd names. *)
 
 val catching : (unit -> ('a, failure) result) -> ('a, failure) result
 (** Runs a read; an exception it raises comes back as [Raised], except
@@ -58,3 +64,7 @@ val history_page :
   (Keeper_chat_wire_t.keeper_chat_history_page, failure) result
 (** One page of a Keeper's history, newest last; [cursor] is the
     [next_cursor] of the page after it, to read the one before. *)
+
+val whoami : Eio_unix.Stdenv.base -> timeout_s:float -> Http_exchange.server -> (Whoami_t.principal, failure) result
+(** [GET api/v1/auth/whoami]: whom the token belongs to. The route lets
+    every role that may read through (Read_auth), a Worker included. *)

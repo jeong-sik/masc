@@ -50,6 +50,24 @@ let history_pages () =
   Alcotest.(check int) "rows" 2 (List.length terminal.messages);
   Alcotest.(check int) "message details" 3 (List.length (page "message_details").messages)
 
+(* A whoami answer as lib/auth_preview.ml writes it: principal_json, the
+   role and binding_json. It is not in api_wire.json, which freezes the
+   keeper-chat encoders only. *)
+let whoami_body kind id =
+  Printf.sprintf {|{"principal":{"kind":"%s","id":"%s"},"role":"worker","binding":{"kind":"pat","id":"pat-1"}}|} kind id
+
+let principal_text (principal : Masc_desktop_net.Whoami_t.principal) =
+  (match principal.kind with Human -> "human " | Service -> "service ") ^ principal.id
+
+let whoami_bodies () =
+  let read body = Result.map principal_text (Reads.principal_of_body body) in
+  Alcotest.(check (result string string)) "a person" (Ok "human u-1") (read (whoami_body "human" "u-1"));
+  Alcotest.(check (result string string)) "a service" (Ok "service s-1") (read (whoami_body "service" "s-1"));
+  let refused body = Result.is_error (read body) in
+  Alcotest.(check bool) "a kind the app does not know" true (refused (whoami_body "robot" "r-1"));
+  Alcotest.(check bool) "no principal" true (refused {|{"role":"worker"}|});
+  Alcotest.(check bool) "junk after the value" true (refused (whoami_body "human" "u-1" ^ " x"))
+
 let failure =
   Alcotest.testable
     (fun ppf -> function
@@ -127,6 +145,18 @@ let read_failures () =
   Alcotest.(check (result unit failure)) "403" (Error (Refused 403)) (read ());
   Alcotest.(check (result unit failure)) "not the shape" (Error (Unreadable "")) (read ())
 
+let whoami_over_http () =
+  with_server [ Close (answer "200 OK" (whoami_body "service" "s-1")); Close (answer "401 Unauthorized" "{}") ]
+  @@ fun env server requests _ ->
+  let read () = Result.map principal_text (Reads.whoami env ~timeout_s:5. server) in
+  Alcotest.(check (result string failure)) "the token's principal" (Ok "service s-1") (read ());
+  Alcotest.(check (result string failure)) "401" (Error Token_refused) (read ());
+  match requests () with
+  | request :: _ ->
+    Alcotest.(check string) "request line" "GET /base/api/v1/auth/whoami HTTP/1.1" request.line;
+    Alcotest.(check (option string)) "bearer" (Some "Bearer worker-token") (List.assoc_opt "authorization" request.headers)
+  | [] -> Alcotest.fail "no request"
+
 (* An exception is a defect of the app, said so, and not a network
    failure; cancellation still stops the read. *)
 let raised () =
@@ -145,6 +175,7 @@ let () =
           Alcotest.test_case "roster items" `Quick roster_items;
           Alcotest.test_case "roster refusals" `Quick roster_refusals;
           Alcotest.test_case "history pages" `Quick history_pages;
+          Alcotest.test_case "whoami" `Quick whoami_bodies;
         ] );
       ( "http",
         [
@@ -153,6 +184,7 @@ let () =
           Alcotest.test_case "same server" `Quick same_server;
           Alcotest.test_case "history" `Quick history_over_http;
           Alcotest.test_case "failures" `Quick read_failures;
+          Alcotest.test_case "whoami" `Quick whoami_over_http;
           Alcotest.test_case "raised" `Quick raised;
         ] );
     ]

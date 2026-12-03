@@ -15,6 +15,7 @@ type roster = {
 let roster_path = [ "api"; "v1"; "gate"; "keepers" ]
 let history_path ~keeper = [ "api"; "v1"; "keepers"; keeper; "chat"; "history"; "page" ]
 let history_page_limit = 40
+let whoami_path = [ "api"; "v1"; "auth"; "whoami" ]
 
 (* The key the server writes on a roster item it could not read. *)
 let unreadable_roster_key = "effective_meta_error"
@@ -70,6 +71,10 @@ let roster_of_body body =
 
 let history_page_of_body body = Result.bind (one_value body) (read Keeper_chat_wire_j.keeper_chat_history_page_of_string)
 
+let principal_of_body body =
+  Result.bind (one_value body) (read Whoami_j.whoami_of_string)
+  |> Result.map (fun (whoami : Whoami_t.whoami) -> whoami.principal)
+
 let get_value env ~timeout_s server target of_body =
   match Http_exchange.get env server ~timeout_s target with
   | Error why -> Error (No_answer why)
@@ -102,3 +107,6 @@ let history_page env ~timeout_s server ~keeper ~cursor =
   in
   catching @@ fun () ->
   get_value env ~timeout_s server (Http_exchange.target server ~query (history_path ~keeper)) history_page_of_body
+
+let whoami env ~timeout_s server =
+  catching @@ fun () -> get_value env ~timeout_s server (Http_exchange.target server whoami_path) principal_of_body

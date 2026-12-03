@@ -95,10 +95,8 @@ let set_pinned store ~post_id ~pinned : (unit, board_error) Result.t =
                  | None -> ());
                finish_posts_write outcome))
 
-(** A close must state its successor decision explicitly: [Successor id]
-    continues the thread, [No_successor] says there is none. There is no
-    default -- a caller that names neither is refused, so a missing
-    successor is never silently read as "none". *)
+(** [Successor id] names the post that continues the thread;
+    [No_successor] says none does. *)
 type close_successor =
   | No_successor
   | Successor of string
@@ -117,20 +115,16 @@ let summary_is_blank summary =
     pure check against the current row. Re-closing an already-closed post
     overwrites the previous [closed] value.
 
-    A close must state two things explicitly, and both are enforced here so
-    every surface (the author tool and the operator dashboard route) shares
-    one boundary:
+    Both checks live here so every surface (the author tool and the
+    operator dashboard route) shares one boundary:
 
     - [summary] must be non-empty after trimming. A whitespace-only value is
       refused as [Validation_error]; a close with no reason is not recorded.
-    - [successor] must be [Successor id] or [No_successor]. There is no
-      default: a caller that names neither is refused, so a missing
-      successor is never silently read as "none". A [Successor] id is
-      validated against the live store: it must resolve to an existing post
-      and cannot be [post_id] itself, both refused as [Validation_error]
-      before anything is written -- a nonexistent or self-referential
-      successor pointer would otherwise sit in posts.jsonl forever with no
-      way for a reader to notice. *)
+    - A [Successor] id must resolve to an existing post and cannot be
+      [post_id] itself, both refused as [Validation_error] before anything
+      is written -- a nonexistent or self-referential successor pointer
+      would otherwise sit in posts.jsonl forever with no way for a reader
+      to notice. *)
 let set_closed ?(authorize = fun _ -> Ok ()) store ~post_id ~closed_by ~successor ~summary ()
   : (unit, board_error) Result.t =
   match Post_id.of_string post_id, Agent_id.of_string closed_by with

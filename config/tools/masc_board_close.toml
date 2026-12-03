@@ -1,7 +1,7 @@
 name = "masc_board_close"
 description = """
 Close a Board post you authored or moderate.
-Supply a summary and successor_id or no_successor=true. Operators use the dashboard. New comments stop after closing.
+Supply a summary, and successor_id when another post continues the thread. Operators use the dashboard. New comments stop after closing.
 A post at the comment cap takes no more comments but is not closed, so it names no successor until it is closed with successor_id.
 """
 
@@ -27,14 +27,7 @@ Caller identity, filled automatically. Must be the author or a configured Board 
 name = "successor_id"
 type = "string"
 description = """
-Existing post that continues this thread; cannot be this post. Use instead of no_successor.
-"""
-
-[[params]]
-name = "no_successor"
-type = "boolean"
-description = """
-Set true when there is no successor. Use instead of successor_id.
+Existing post that continues this thread; cannot be this post. Omit when nothing continues it.
 """
 
 [[params]]

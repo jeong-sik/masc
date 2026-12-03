@@ -14,7 +14,7 @@ function json(value: unknown, status = 200) {
 function request(operationId: string, state: string, day: string) {
   const created = Date.parse(day) / 1000
   return { operation_id: operationId, created_at: created, state,
-    settled_at: state === 'Succeeded' ? created + 20 : null,
+    settled_at: state === 'Queued' || state === 'Running' ? null : created + 20,
     private_message: 'private body must not render' }
 }
 
@@ -57,6 +57,7 @@ describe('World Memory Keeper-to-Keeper direct requests', () => {
     const initial = await view.findByRole('list', { name: '직접 요청 기록' })
     const [recent, older] = within(initial).getAllByRole('listitem')
     expect(recent!.querySelector('time')?.dateTime).toBe(now)
+    expect(recent!.textContent).toContain('아직 종료되지 않음')
     expect(older!.querySelectorAll('time')[2]?.dateTime).toBe('2026-12-01T23:00:20.000Z')
     expect(initial.textContent).not.toContain('private body')
     const details = older!.querySelector('details')!

@@ -65,6 +65,9 @@ val get_bool : default:bool -> string -> bool
     Any malformed, non-finite, or wrong-typed value raises {!Config_error}
     (fail-closed, no silent default substitution). *)
 
+val get_bool_opt : string -> bool option
+(** As {!get_bool}, with [None] where {!get_bool} returns its [default]. *)
+
 val get_int_clamped : default:int -> min_v:int -> max_v:int -> string -> int
 (** {!get_int} clamped into [[min_v, max_v]]. Malformed values raise
     {!Config_error}. *)

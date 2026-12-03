@@ -7,7 +7,7 @@ module R = Operation_runner
 
 type script = {
   mutable posts : C.input option list list;  (** One list of pulls per POST, in order. *)
-  mutable lookups : C.input list;
+  mutable lookups : C.lookup list;
   mutable bodies : string list;
   mutable sleeps : int list;
   mutable pulls : int;
@@ -128,7 +128,7 @@ let restore_with_lookups () =
   let script =
     {
       (new_script ()) with
-      lookups = [ C.Lookup_failed; Lookup_failed; Looked_up { known = true } ];
+      lookups = [ C.No_answer; No_answer; Known ];
       posts = [ as_inputs response ];
     }
   in
@@ -141,7 +141,7 @@ let refusal_then_unknown () =
   let response = frames_of "failed_in_turn.sse" in
   let refusal = List.nth response (List.length response - 1) in
   let script =
-    { (new_script ()) with posts = [ [ Some (C.Frame refusal) ] ]; lookups = [ C.Looked_up { known = false } ] }
+    { (new_script ()) with posts = [ [ Some (C.Frame refusal) ] ]; lookups = [ C.Unknown ] }
   in
   let events = run script (C.submit (record ())) in
   Alcotest.(check (list int)) "asked after the first step" [ 1000 ] script.sleeps;

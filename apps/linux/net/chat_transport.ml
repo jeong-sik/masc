@@ -127,7 +127,7 @@ let look_up env ~timeouts server ~keeper ~request_id =
   let clock = Eio.Stdenv.clock env in
   let uri = endpoint server [ "api"; "v1"; "keepers"; keeper; "chat"; "operations"; request_id ] in
   with_connection env ~timeout_s:timeouts.read_s uri @@ function
-  | None -> Chat_operation.Lookup_failed
+  | None -> Chat_operation.No_answer
   | Some client -> (
     let answer =
       Eio.Time.with_timeout clock timeouts.read_s (fun () ->
@@ -141,8 +141,8 @@ let look_up env ~timeouts server ~keeper ~request_id =
             | Ok body -> Ok (Some (Piaf.Status.to_code (Piaf.Response.status response), body))))
     in
     match answer with
-    | Error `Timeout | Ok None -> Chat_operation.Lookup_failed
-    | Ok (Some (status, body)) -> Http_answer.lookup_input ~keeper ~request_id ~status ~body)
+    | Error `Timeout | Ok None -> Chat_operation.No_answer
+    | Ok (Some (status, body)) -> Http_answer.lookup ~keeper ~request_id ~status ~body)
 
 let make ?(timeouts = default_timeouts) env server : Operation_runner.transport =
   {

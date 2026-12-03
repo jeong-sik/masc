@@ -11,9 +11,7 @@ type transport = {
       (** POST chat/stream with [body] and hand the continuation a pull for
           the answer's inputs; [None] after the last one. The POST is closed
           when the continuation returns. *)
-  look_up : keeper:string -> request_id:string -> Chat_operation.input;
-      (** GET the operation; answers [Looked_up], [Lookup_failed],
-          [Unauthorized] or [Refused]. *)
+  look_up : keeper:string -> request_id:string -> Chat_operation.lookup;  (** GET the operation. *)
   sleep_ms : int -> unit;  (** Waits out a command's delay. *)
 }
 

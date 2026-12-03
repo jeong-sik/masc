@@ -89,6 +89,19 @@ type phase =
           app restores it. *)
   | Ended of ending
 
+(** What [GET /api/v1/keepers/:k/chat/operations/:id] answered. A type of
+    its own, so a lookup cannot answer with a frame or a broken stream. *)
+type lookup =
+  | Known  (** 200. *)
+  | Unknown
+      (** 404 with the unknown_operation error naming this Keeper and this
+          operation. *)
+  | No_answer
+      (** No connection, 408, 429, 5xx, or a 404 that names no operation
+          (the server answers so while its Keeper owners start or stop). *)
+  | Token_refused  (** 401. *)
+  | Lookup_refused  (** Another 4xx: the server will not say. *)
+
 type input =
   | Frame of Received_frame.t
   | Unrecognized_frame of Received_frame.unrecognized
@@ -98,18 +111,11 @@ type input =
   | Disconnected
       (** The POST ended without the run's end: the server closed the stream,
           the connection broke, or the server answered 408, 429 or 5xx. *)
-  | Unauthorized  (** 401 on a POST or on the lookup. *)
+  | Unauthorized  (** 401 on the POST. *)
   | Refused
-      (** Another 4xx on a POST or on the lookup: sending the same request
-          again gets the same answer. *)
-  | Looked_up of { known : bool }
-      (** [GET /api/v1/keepers/:k/chat/operations/:id] answered: 200 is known,
-          404 with the unknown_operation error naming this operation is
-          unknown. *)
-  | Lookup_failed
-      (** The lookup got no answer: no connection, 408, 429, 5xx, or a 404
-          that names no operation (the server answers so while its Keeper
-          owners start or stop). *)
+      (** Another 4xx on the POST: sending the same request again gets the
+          same answer. *)
+  | Looked_up of lookup
 
 type command =
   | Post of { since_seq : int option; after_ms : int }

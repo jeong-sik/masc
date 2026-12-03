@@ -2,7 +2,7 @@ module C = Chat_operation
 
 type transport = {
   with_post : 'a. body:string -> ((unit -> C.input option) -> 'a) -> 'a;
-  look_up : keeper:string -> request_id:string -> C.input;
+  look_up : keeper:string -> request_id:string -> C.lookup;
   sleep_ms : int -> unit;
 }
 
@@ -74,10 +74,10 @@ let run transport ~body ~on_event (operation, commands) =
       loop operation next
     | Look_up { after_ms } ->
       if after_ms > 0 then transport.sleep_ms after_ms;
-      let input =
+      let answer =
         transport.look_up ~keeper:operation.record.keeper ~request_id:operation.record.request_id
       in
-      let operation, next = handle operation input in
+      let operation, next = handle operation (Looked_up answer) in
       loop operation next
   in
   loop operation (carry_out ~on_event operation commands)

@@ -208,7 +208,7 @@ let known_operation_after_restart () =
   Alcotest.(check bool) "accepted" true before.record.accepted;
   let operation, first = C.restore before.record in
   check_commands "looks up" [ Look_up { after_ms = 0 } ] first;
-  let operation, post = C.handle operation (Looked_up { known = true }) in
+  let operation, post = C.handle operation (Looked_up Known) in
   check_commands "whole journal" [ Post { since_seq = Some 0; after_ms = 0 } ] post;
   let _, sent = feed operation (replay response ~since:0) in
   Alcotest.check frames "everything shown" (List.map frame_of response) (shown sent)
@@ -222,7 +222,7 @@ let screen_through_sign_in () =
   check_commands "sign in" [ Sign_in ] sign_in;
   let since = max_seq (take 6 response) in
   let operation, _ = C.restore ~shown:before.shown before.record in
-  let operation, post = C.handle operation (Looked_up { known = true }) in
+  let operation, post = C.handle operation (Looked_up Known) in
   check_commands "resumes where it was" [ Post { since_seq = Some since; after_ms = 0 } ] post;
   let _, rest = feed operation (replay response ~since) in
   Alcotest.check frames "each frame once"
@@ -232,18 +232,18 @@ let screen_through_sign_in () =
 let lookups () =
   let forgot, _ = C.restore (new_record ~accepted:true ()) in
   check_commands "accepted, forgotten" [ Reload_history; End Unconfirmed ]
-    (snd (C.handle forgot (Looked_up { known = false })));
+    (snd (C.handle forgot (Looked_up Unknown)));
   let known, _ = C.restore (new_record ()) in
   check_commands "never accepted, known" [ Post { since_seq = Some 0; after_ms = 0 } ]
-    (snd (C.handle known (Looked_up { known = true })));
+    (snd (C.handle known (Looked_up Known)));
   let unknown, _ = C.restore (new_record ()) in
   check_commands "never accepted, unknown" [ End Not_sent ]
-    (snd (C.handle unknown (Looked_up { known = false })));
+    (snd (C.handle unknown (Looked_up Unknown)));
   let front, _ = C.restore (new_record ~accepted:true ()) in
-  let front, a = C.handle front Lookup_failed in
-  let front, b = C.handle front Lookup_failed in
-  let front, c = C.handle front Lookup_failed in
-  let _, d = C.handle front (Looked_up { known = true }) in
+  let front, a = C.handle front (Looked_up No_answer) in
+  let front, b = C.handle front (Looked_up No_answer) in
+  let front, c = C.handle front (Looked_up No_answer) in
+  let _, d = C.handle front (Looked_up Known) in
   check_commands "asked again with growing waits"
     [ Look_up { after_ms = 1000 }; Look_up { after_ms = 2000 }; Look_up { after_ms = 4000 };
       Post { since_seq = Some 0; after_ms = 0 } ]
@@ -251,7 +251,8 @@ let lookups () =
   List.iter
     (fun accepted ->
       let operation, _ = C.restore (new_record ~accepted ()) in
-      check_commands "refused lookup" [ Reload_history; End Unconfirmed ] (snd (C.handle operation Refused)))
+      check_commands "refused lookup" [ Reload_history; End Unconfirmed ]
+        (snd (C.handle operation (Looked_up Lookup_refused))))
     [ false; true ]
 
 (* Row 6: the server answers a resume of a settled operation whose journal
@@ -260,7 +261,7 @@ let journal_gone () =
   let response = frames_of "one_turn.sse" in
   let head = List.hd response and run_end = List.nth response (List.length response - 1) in
   let operation, _ = C.restore (new_record ~accepted:true ()) in
-  let operation, _ = C.handle operation (Looked_up { known = true }) in
+  let operation, _ = C.handle operation (Looked_up Known) in
   let operation, a = C.handle operation (Frame head) in
   check_commands "head" [ Show head.frame ] a;
   check_commands "end reloads history" [ Show run_end.frame; Reload_history; End Finished ]
@@ -280,7 +281,7 @@ let replay_of_shown_frames_only () =
 
 let replay_broken_before_first_frame () =
   let operation, _ = C.restore (new_record ~accepted:true ()) in
-  let operation, _ = C.handle operation (Looked_up { known = true }) in
+  let operation, _ = C.handle operation (Looked_up Known) in
   check_commands "sent again" [ Post { since_seq = Some 0; after_ms = first_retry } ]
     (snd (C.handle operation Disconnected))
 
@@ -316,22 +317,22 @@ let run_error_before_run_started () =
   check_commands "asks" [ Show refusal.frame; Look_up { after_ms = first_retry } ] a;
   let not_taken, b = C.handle not_taken Disconnected in
   check_commands "no POST open" [] b;
-  check_commands "unknown: not sent" [ End Not_sent ] (snd (C.handle not_taken (Looked_up { known = false })));
+  check_commands "unknown: not sent" [ End Not_sent ] (snd (C.handle not_taken (Looked_up Unknown)));
   let taken, _ = C.submit (new_record ()) in
   let taken, _ = C.handle taken (Frame refusal) in
   check_commands "known: resumed" [ Post { since_seq = Some 0; after_ms = 0 } ]
-    (snd (C.handle taken (Looked_up { known = true })));
+    (snd (C.handle taken (Looked_up Known)));
   let resumed, _ = C.restore (new_record ~accepted:true ()) in
-  let resumed, _ = C.handle resumed (Looked_up { known = true }) in
+  let resumed, _ = C.handle resumed (Looked_up Known) in
   let resumed, c = C.handle resumed (Frame refusal) in
   check_commands "resume refused: asks" [ Show refusal.frame; Look_up { after_ms = first_retry } ] c;
   check_commands "accepted, unknown: unconfirmed" [ Reload_history; End Unconfirmed ]
-    (snd (C.handle resumed (Looked_up { known = false })))
+    (snd (C.handle resumed (Looked_up Unknown)))
 
 let resume_refused_again_and_again () =
   let refusal = refusal () in
   let operation, _ = C.restore (new_record ~accepted:true ()) in
-  let operation, _ = C.handle operation (Looked_up { known = true }) in
+  let operation, _ = C.handle operation (Looked_up Known) in
   let _, waits =
     List.fold_left
       (fun (operation, waits) _ ->
@@ -343,7 +344,7 @@ let resume_refused_again_and_again () =
               | Post _ | Show _ | Reload_history | Sign_in | End _ -> false)
             sent
         in
-        let operation, _ = C.handle operation (Looked_up { known = true }) in
+        let operation, _ = C.handle operation (Looked_up Known) in
         (operation, waits @ looks))
       (operation, []) (List.init 6 Fun.id)
   in
@@ -367,7 +368,7 @@ let refused_token () =
   Alcotest.check ended "signed out" Signed_out operation.phase;
   Alcotest.(check bool) "record kept" true (operation.record = record);
   let lookup, _ = C.restore (new_record ()) in
-  check_commands "lookup refused token" [ Sign_in ] (snd (C.handle lookup Unauthorized))
+  check_commands "lookup refused token" [ Sign_in ] (snd (C.handle lookup (Looked_up Token_refused)))
 
 let other_operation () =
   let operation, _ = C.submit (new_record ()) in

@@ -11,8 +11,19 @@ let input =
       | Disconnected -> Format.pp_print_string ppf "Disconnected"
       | Unauthorized -> Format.pp_print_string ppf "Unauthorized"
       | Refused -> Format.pp_print_string ppf "Refused"
-      | Looked_up { known } -> Format.fprintf ppf "Looked_up %b" known
-      | Lookup_failed -> Format.pp_print_string ppf "Lookup_failed")
+      | Looked_up _ -> Format.pp_print_string ppf "Looked_up")
+    ( = )
+
+let lookup =
+  Alcotest.testable
+    (fun ppf answer ->
+      Format.pp_print_string ppf
+        (match answer with
+         | Chat_operation.Known -> "Known"
+         | Unknown -> "Unknown"
+         | No_answer -> "No_answer"
+         | Token_refused -> "Token_refused"
+         | Lookup_refused -> "Lookup_refused"))
     ( = )
 
 let stream_heads () =
@@ -35,23 +46,23 @@ let envelope ?(schema = "masc.keeper_chat_operation.error.v1") ?(error = "unknow
 
 let lookups () =
   let check name expected status body =
-    Alcotest.check input name expected
-      (Http_answer.lookup_input ~keeper:"imp" ~request_id:"op-1" ~status ~body)
+    Alcotest.check lookup name expected
+      (Http_answer.lookup ~keeper:"imp" ~request_id:"op-1" ~status ~body)
   in
-  check "200 known" (Looked_up { known = true }) 200 "{}";
-  check "404 confirmed" (Looked_up { known = false }) 404 (envelope ());
-  check "404 for another operation" Lookup_failed 404 (envelope ~operation:"op-2" ());
-  check "404 for another Keeper" Lookup_failed 404 (envelope ~keeper:"bob" ());
-  check "404 with another code" Lookup_failed 404 (envelope ~error:"not_ready" ());
-  check "404 with another schema" Lookup_failed 404 (envelope ~schema:"x" ());
-  check "404 with a blank message" Lookup_failed 404 (envelope ~message:"  " ());
-  check "404 with a blank incident" Lookup_failed 404 (envelope ~incident_id:"" ());
-  check "404 with error twice" Lookup_failed 404
+  check "200 known" Known 200 "{}";
+  check "404 confirmed" Unknown 404 (envelope ());
+  check "404 for another operation" No_answer 404 (envelope ~operation:"op-2" ());
+  check "404 for another Keeper" No_answer 404 (envelope ~keeper:"bob" ());
+  check "404 with another code" No_answer 404 (envelope ~error:"not_ready" ());
+  check "404 with another schema" No_answer 404 (envelope ~schema:"x" ());
+  check "404 with a blank message" No_answer 404 (envelope ~message:"  " ());
+  check "404 with a blank incident" No_answer 404 (envelope ~incident_id:"" ());
+  check "404 with error twice" No_answer 404
     {|{"absent_operation":{"keeper_name":"imp","operation_id":"op-1"},"schema":"masc.keeper_chat_operation.error.v1","error":"unknown_operation","error":"unknown_operation","message":"m","incident_id":"i"}|};
-  check "404 not JSON" Lookup_failed 404 "not found";
-  check "401" Unauthorized 401 "";
-  check "503" Lookup_failed 503 "";
-  check "403" Refused 403 ""
+  check "404 not JSON" No_answer 404 "not found";
+  check "401" Token_refused 401 "";
+  check "503" No_answer 503 "";
+  check "403" Lookup_refused 403 ""
 
 let () =
   Alcotest.run "http_answer"

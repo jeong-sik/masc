@@ -49,7 +49,7 @@ function partLabel(part: ProviderInputPart): string {
       switch (part.role) {
         case 'system': return '시스템 메시지'
         case 'developer': return '개발자 메시지'
-        case 'user': return '사용자 메시지'
+        case 'user': return '사용자 역할 메시지'
         case 'assistant': return '모델 메시지'
         case 'tool': return '도구 결과'
         default: return `메시지 · ${part.role}`
@@ -57,11 +57,12 @@ function partLabel(part: ProviderInputPart): string {
   }
 }
 
-export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, replyId, onOpenSourceTurn }: {
+export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, replyId, onOpenSourceTurn, onOpenMemory }: {
   readonly snapshot: ProviderInputSnapshot
   readonly showReplyEvidence?: boolean
   readonly replyId?: string
   readonly onOpenSourceTurn?: (turnRef: string) => void
+  readonly onOpenMemory?: (index: number) => void
 }) {
   const inFlight = useRef(new Map<number, AbortController>())
   const [texts, setTexts] = useState<ReadonlyMap<number, PartText>>(new Map())
@@ -135,6 +136,12 @@ export function KeeperProviderInputParts({ snapshot, showReplyEvidence = false, 
                 </span>
                 <span class="tnum kpt-provider-part-size">${part.bytes.toLocaleString('en-US')} B</span>
               </summary>
+              ${openReply && (includesAutomaticWorld || includesAutomaticMemory) && onOpenMemory && html`
+                <button type="button" class="kp-reply-evidence-position" onClick=${() => onOpenMemory(part.index)}>
+                  <span aria-hidden="true">↖</span>
+                  ${includesAutomaticWorld ? '답변 당시 월드 메모리 보기' : '자동 기억 형성 보기'}
+                </button>
+              `}
               ${includesAutomaticWorld ? openReply && html`
                 <${RawSystemContext} state=${state} onRead=${readPart} />
               ` : html`

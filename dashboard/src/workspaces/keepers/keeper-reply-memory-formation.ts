@@ -1,5 +1,5 @@
 import { html } from 'htm/preact'
-import { useEffect, useId, useMemo, useState } from 'preact/hooks'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks'
 import type { AutomaticMemoryDigest } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { apiGet } from '../../core/transport'
@@ -231,20 +231,42 @@ function FormationReadout({ source, onOpenSourceTurn }: {
   `
 }
 
-function FormationDisclosure({ source, onOpenSourceTurn }: {
+export interface MemoryOpenRequest {
+  readonly index: number
+}
+
+export function useMemoryDisclosure(request?: MemoryOpenRequest) {
+  const trigger = useRef<HTMLButtonElement>(null)
+  const reached = useRef<MemoryOpenRequest>()
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (request !== undefined) setOpen(true)
+  }, [request])
+  useLayoutEffect(() => {
+    if (!open || request === undefined || reached.current === request) return
+    reached.current = request
+    trigger.current?.focus({ preventScroll: true })
+    trigger.current?.scrollIntoView?.({ block: 'start', behavior: 'instant' })
+  }, [open, request])
+  return { trigger, open, toggle: () => setOpen((current) => !current) }
+}
+
+function FormationDisclosure({ source, onOpenSourceTurn, openRequest }: {
   readonly source: FormationSource
   readonly onOpenSourceTurn?: CapturedReply['onOpenSourceTurn']
+  readonly openRequest?: MemoryOpenRequest
 }) {
   const regionId = useId()
-  const [open, setOpen] = useState(false)
+  const { trigger, open, toggle } = useMemoryDisclosure(openRequest)
   return html`
     <div class="kpt-formation">
       <button
+        ref=${trigger}
         type="button"
         class="btn-ghost kpt-formation-trigger"
         aria-expanded=${open}
         aria-controls=${regionId}
-        onClick=${() => setOpen(!open)}
+        onClick=${toggle}
       >형성 기록</button>
       <div id=${regionId} hidden=${!open} class="kpt-formation-detail">
         ${open && html`<${FormationReadout} source=${source} onOpenSourceTurn=${onOpenSourceTurn} />`}
@@ -262,14 +284,15 @@ export function KeeperReplyMemoryFormation({ target }: { readonly target: Format
   return html`<${FormationDisclosure} source=${source} onOpenSourceTurn=${onOpenSourceTurn} />`
 }
 
-export function KeeperAutomaticMemoryFormation({ capturedReply, digest }: {
+export function KeeperAutomaticMemoryFormation({ capturedReply, digest, openRequest }: {
   readonly capturedReply: CapturedReply
   readonly digest: AutomaticMemoryDigest
+  readonly openRequest?: MemoryOpenRequest
 }) {
   const { keeper, turnRef, replyId, onOpenSourceTurn } = capturedReply
   const source = useMemo<FormationSource>(
     () => ({ kind: 'automatic', keeper, turnRef, replyId, digest }),
     [keeper, turnRef, replyId, digest],
   )
-  return html`<${FormationDisclosure} source=${source} onOpenSourceTurn=${onOpenSourceTurn} />`
+  return html`<${FormationDisclosure} source=${source} onOpenSourceTurn=${onOpenSourceTurn} openRequest=${openRequest} />`
 }

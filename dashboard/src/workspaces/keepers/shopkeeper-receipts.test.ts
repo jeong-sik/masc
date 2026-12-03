@@ -59,12 +59,39 @@ describe('shopkeeper receipt drawer', () => {
     ['a missing payment', () => reply([{ ...crown, amount_milli: null }])],
     ['an unknown item', () => reply([{ ...crown, item: 'fake' }])],
     ['a duplicate ledger sequence', () => reply([crown, crown])],
+    ['an impossible calendar date', () => reply([{ ...crown, at: '2026-02-31T00:00:00Z' }])],
+    ['a short date', () => reply([{ ...crown, at: '0' }])],
+    ['a UTC offset', () => reply([{ ...crown, at: '2026-11-30T23:09:18+00:00' }])],
+    ['fractional seconds', () => reply([{ ...crown, at: '2026-11-30T23:09:18.250Z' }])],
   ])('withholds an invalid receipt for %s', async (_why, response) => {
     vi.stubGlobal('fetch', () => Promise.resolve(response()))
     const view = render(page())
     fireEvent.click(view.getByRole('button', trigger))
     await view.findByRole('alert')
     expect(view.queryByRole('article')).toBeNull()
+  })
+
+  it('keeps the last receipt during a transient refresh failure and clears it when access is denied', async () => {
+    const receipts = vi.fn()
+      .mockResolvedValueOnce(reply([crown]))
+      .mockResolvedValueOnce(Response.json({ error: 'temporary failure' }, { status: 500 }))
+      .mockResolvedValueOnce(Response.json({ error: 'access denied' }, { status: 403 }))
+    vi.stubGlobal('fetch', (url: string) => url === '/api/v1/auth/whoami'
+      ? Promise.resolve(Response.json({ principal: { kind: 'human', id: 'acct-admin-1' }, role: 'admin' }))
+      : receipts())
+    const view = render(page())
+    fireEvent.click(view.getByRole('button', trigger))
+    await view.findByRole('article', { name: '영수증 7' })
+    view.rerender(html`<${ShopkeeperPortrait} keeper=${{ ...lumen, candle_account_revision: '2' }} />`)
+    const alert = await view.findByRole('alert')
+    expect(alert.textContent).toContain('마지막 조회 표시 중')
+    expect(view.getByRole('article', { name: '영수증 7' })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '구매 영수증 다시 읽기' }))
+    await waitFor(() => {
+      expect(view.getByRole('alert').textContent).not.toContain('마지막 조회 표시 중')
+      expect(view.queryByRole('article')).toBeNull()
+    })
+    expect(receipts).toHaveBeenCalledTimes(3)
   })
 
   it('clears the previous drawer on session change and ignores late reads', async () => {

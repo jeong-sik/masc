@@ -39,7 +39,8 @@ val setup_exporter_with :
 
 (** Setup OTLP exporter using the cohttp-eio HTTP/protobuf backend.
     Forks a 500ms tick fiber under [sw] for periodic batch flush.
-    No-op when OTel is explicitly disabled. *)
+    [endpoint] defaults to {!Otel_config.endpoint}. No-op when OTel is
+    disabled, which it is until {!Otel_config.load} has run. *)
 val setup_exporter
   :  ?endpoint:string
   -> ?probe_interval:float
@@ -47,10 +48,11 @@ val setup_exporter
   -> Eio_unix.Stdenv.base
   -> unit
 
-(** [port_of_uri uri] returns the explicit port of [uri], or the configured
-    OTLP default ([Masc_network_defaults.otel_default_port]) when the URI omits
-    one. Pure; keeps the OTLP port in a single source of truth. *)
-val port_of_uri : Uri.t -> int
+(** [service_of_uri uri] is the service [probe_endpoint] connects to: the
+    port [uri] names, or else its scheme (["http"] when it has none), which
+    getaddrinfo maps to that scheme's port. cohttp-eio, the exporter's HTTP
+    client, picks the port the same way. Pure. *)
+val service_of_uri : Uri.t -> string
 
 (** Why [probe_endpoint] could not reach the collector. [No_address] is a
     host that resolved to nothing, which is also how [Unix.getaddrinfo]

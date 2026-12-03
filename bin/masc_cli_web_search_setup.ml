@@ -249,7 +249,7 @@ let run_through_server ~clock ~refuse ~base_path server changes =
           0))
 
 let run
-    ~base_path ~port ~agent ~searxng_url ~provider ~provider_order ~fallbacks ~timeout_sec
+    ~base_path ~port ~searxng_url ~provider ~provider_order ~fallbacks ~timeout_sec
     ~cache_ttl_sec ~unset =
   let refuse message = prerr_endline message; 1 in
   match
@@ -262,7 +262,7 @@ let run
      | real_base_path ->
        let route =
          Masc_cli_runtime_config_remote.with_client (fun ~clock ->
-           match Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port ~agent with
+           match Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port with
            | Error message -> `Refused message
            | Ok Masc_cli_runtime_config_remote.No_server -> `Local
            | Ok (Masc_cli_runtime_config_remote.Running_server server) ->

@@ -25,6 +25,29 @@ let is_admin_session (caller : Auth_gate.authenticated) =
     false
 ;;
 
+let is_local_operator_session ~state (caller : Auth_gate.authenticated) =
+  is_admin_session caller
+  &&
+  match
+    ( caller.Auth_gate.principal
+    , Authz_principal_state.find_identity
+        state.Authz_state.principals
+        Authz_external_identity.local_operator )
+  with
+  | Authz_types.Principal.Human caller_id, Some local_id ->
+    Authz_types.User_id.equal caller_id local_id
+    &&
+    (match
+       Authz_state.revocation
+         state
+         (Authz_records.Subject.Principal (Authz_types.Principal.Human caller_id))
+     with
+     | Authz_records.Revocation_state.Not_pending -> true
+     | Authz_records.Revocation_state.Pending -> false)
+  | (Authz_types.Principal.Human _ | Authz_types.Principal.Service _), (Some _ | None) ->
+    false
+;;
+
 let effective_tool_role (caller : Auth_gate.authenticated) =
   match caller.Auth_gate.role, caller.Auth_gate.pat_binding with
   | Masc_domain.Admin, Authz_types.Pat_binding.Not_pat -> Masc_domain.Admin

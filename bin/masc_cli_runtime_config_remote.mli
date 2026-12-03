@@ -1,12 +1,12 @@
 (** runtime.toml edits through the running server of the workspace
-    (RFC-0482 §3.2). The server of a single user that the kernel names as
-    lease owner and announcer of the port is the one writer while it runs;
-    the command writes the file itself only when nothing holds the lease. *)
+    (RFC-0482 §3.2). The workspace server that the kernel names as lease owner
+    and announcer of the port is the one writer while it runs; the command
+    writes the file itself only when nothing holds the lease. *)
 
 type server
 (** A server that {!find} named through the kernel. Only {!find} makes one,
     and every request below asks the kernel again right before it sends the
-    bearer. *)
+    local-operator session cookie. *)
 
 type target =
   | Running_server of server
@@ -18,11 +18,11 @@ type saved =
 
 val find :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
-  base_path:string -> port:int -> agent:string -> (target, string) result
+  base_path:string -> port:int -> (target, string) result
 (** [No_server] when nothing holds the lease of [base_path], without any
-    request. [Running_server] when the kernel names the server of a single
-    user as lease owner and announcer of [port], it answers [/health/ready]
-    with 200, and [agent] has a persisted sign-in. Every other answer is an
+    request. [Running_server] when the kernel names the workspace server as
+    lease owner and announcer of [port], it answers [/health/ready] with 200,
+    and a local-operator session is available. Every other answer is an
     [Error] that says what holds the workspace and that nothing was saved. *)
 
 (** The runtime.toml text the server reads, with the revision and path it

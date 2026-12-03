@@ -28,6 +28,12 @@ val with_caller
     non-PAT binding (browser session). Admin PATs always return [false]. *)
 val is_admin_session : Auth_gate.authenticated -> bool
 
+(** [true] ONLY for an active [Admin] browser session belonging to the
+    host-local [Authz_external_identity.local_operator] principal with no
+    pending principal revocation. Remote OAuth Admins and PATs always return
+    [false]. *)
+val is_local_operator_session : state:Authz_state.t -> Auth_gate.authenticated -> bool
+
 (** Canonical actor identifier for audit logs and downstream handlers:
     the verified [User_id] or [Service_id], never a request header hint. *)
 val actor_of_principal : Authz_types.Principal.t -> string

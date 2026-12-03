@@ -19,12 +19,11 @@ val voice_local_setup_exit :
   runtime_config_path_for_base_path:(string -> string)
   -> string
   -> port:int
-  -> agent:string
   -> string option
   -> string option
   -> int
 (** [voice_local_setup_exit ~runtime_config_path_for_base_path base_path ~port
-    ~agent speak_voice hear_model] writes the voice section for a local
+    speak_voice hear_model] writes the voice section for a local
     speaking voice, a local transcription model, or both; returns an exit
     code. While a server holds the workspace and announces [port], the changes
     go through its voice route with the revision they were decided on.

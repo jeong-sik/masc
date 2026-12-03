@@ -68,7 +68,7 @@ let inventory_of_text ~revision text =
 
 (* The inventory is read from the writer the save will go to, so the revision
    it hands out is the one runtime-setup-batch compares (RFC-0482 §3.2). *)
-let inventory ~base_path ~port ~agent =
+let inventory ~base_path ~port =
   let locally () =
     report (let* revision, observation = Batch.observe_inventory ~base_path in
       inventory_of_text ~revision observation.source_text)
@@ -78,7 +78,7 @@ let inventory ~base_path ~port ~agent =
   | real_base_path ->
     let route =
       Masc_cli_runtime_config_remote.with_client (fun ~clock ->
-        match Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port ~agent with
+        match Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port with
         | Error message -> `Refused message
         | Ok Masc_cli_runtime_config_remote.No_server -> `Local
         | Ok (Masc_cli_runtime_config_remote.Running_server server) ->
@@ -126,7 +126,7 @@ let parse_request = function
      | _ -> Error Batch.Invalid_selection)
   | _ -> Error Batch.Invalid_selection
 
-let configure ~base_path ~port ~agent ~request_path =
+let configure ~base_path ~port ~request_path =
   match
     let* json = read_json request_path in
     parse_request json
@@ -155,7 +155,7 @@ let configure ~base_path ~port ~agent ~request_path =
         | real_base_path ->
           Masc_http_client.with_scoped_pool ~sw ~env (fun () ->
             match
-              Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port ~agent
+              Masc_cli_runtime_config_remote.find ~clock ~base_path:real_base_path ~port
             with
             | Error message -> `Refused message
             | Ok Masc_cli_runtime_config_remote.No_server -> `Local

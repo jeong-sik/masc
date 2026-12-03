@@ -49,7 +49,7 @@ async function drainQueue() {
       const reply = canWriteWorkspaceContent(authSession.peek())
         ? await apiMutate<unknown>('POST', '/api/v1/dashboard/link-previews', {
             urls: group.map(({ url }) => url),
-          }, { signal: first.signal, timeoutMs: 4_000 })
+          }, { signal: first.signal, timeoutMs: 4_000 }).catch(() => null)
         : null
       const previews = reply?.ok ? record(record(reply.value)?.previews) : undefined
       for (const { url, finish } of group) {

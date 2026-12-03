@@ -81,12 +81,19 @@ let kept config =
 let answer = result (list int) string
 
 (* The rows the recent activity of the Keeper row shows. *)
+let activity config newest_metrics =
+  match Keeper_status_metrics.recent_activity_rows config ~keeper_name ~newest_metrics with
+  | Ok rows -> rows
+  | Error detail -> fail detail
+;;
+
+let activity_numbers rows =
+  List.map (fun json -> Yojson.Safe.Util.(json |> member "row" |> to_int)) rows
+;;
+
 let shown config =
-  numbers
-    (Keeper_status_metrics.recent_activity_lines
-       config
-       ~keeper_name
-       ~newest_lines:(Keeper_status_metrics.newest_metrics_lines_result config ~keeper_name))
+  let newest_metrics = Keeper_status_metrics.newest_metrics_observation config ~keeper_name in
+  activity_numbers (activity config newest_metrics)
 ;;
 
 let meta =
@@ -183,6 +190,27 @@ let window config =
   | Error error -> fail (Dated_jsonl.read_error_to_string error)
 ;;
 
+let test_recent_activity_follows_its_observation_without_holding_the_response () =
+  with_workspace
+  @@ fun config ->
+  append config (turn 1 "first");
+  let previous = Ok (window config) in
+  let dropped =
+    let rows = activity config previous in
+    check (list int) "first read" [ 1 ] (activity_numbers rows);
+    let weak = Weak.create 1 in
+    Weak.set weak 0 (Some rows);
+    weak
+  in
+  Gc.full_major ();
+  Gc.full_major ();
+  check bool "a held metrics window releases the response" false (Weak.check dropped 0);
+  append config (heartbeat 2);
+  check (list int) "previous window after collection and append" [ 1 ]
+    (activity_numbers (activity config previous));
+  check (list int) "current window after append" [ 1; 2 ] (shown config)
+;;
+
 let test_recent_tools_follow_the_observed_window () =
   with_workspace
   @@ fun config ->
@@ -232,12 +260,16 @@ let test_a_malformed_row_still_warns_on_each_visit () =
          Unix.dup2 (Unix.descr_of_out_channel output) Unix.stderr;
          for _ = 1 to 2 do
            check (list string) "valid rows in their original order" [ "newer"; "older" ]
-             (Keeper_status_metrics.recent_tool_names observation)
+             (Keeper_status_metrics.recent_tool_names observation);
+           check (list int) "recent activity keeps ledger order" [ 1; 2 ]
+             (activity_numbers (activity config (Ok observation)))
          done));
-  let prefix = "[fs_compat] malformed JSONL (operator_tool_audit_keeper_metrics) line 2:" in
   let warnings = In_channel.with_open_bin capture In_channel.input_lines in
-  check int "one warning per visit with the original row number" 2
-    (List.length (List.filter (String.starts_with ~prefix) warnings))
+  List.iter (fun source ->
+    let prefix = Printf.sprintf "[fs_compat] malformed JSONL (%s) line 2:" source in
+    check int ("one warning per visit from " ^ source) 2
+      (List.length (List.filter (String.starts_with ~prefix) warnings)))
+    [ "operator_tool_audit_keeper_metrics"; "operator_recent_keeper_metrics" ]
 ;;
 
 let refused config =
@@ -360,6 +392,10 @@ let () =
             "concurrent readers retain the window they observed"
             `Quick
             test_recent_tools_follow_the_observed_window
+        ; test_case
+            "recent activity follows the window and releases its response"
+            `Quick
+            test_recent_activity_follows_its_observation_without_holding_the_response
         ; test_case
             "a malformed row still warns on every visit"
             `Quick

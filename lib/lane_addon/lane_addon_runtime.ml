@@ -3815,6 +3815,20 @@ let log_manual_attach_refused ~manifest_path ~run_id error =
       "reason", `String reason ])
     (Printf.sprintf "manual Attach %s: %s" outcome reason)
 
+(* One line for each accepted Observe command. The observation itself runs
+   later on the worker fiber, so the line says it was asked for, not that it
+   finished. Scheduled and source-driven observations do not come this way. *)
+let log_observe_requested (e : entry) =
+  Log.LaneAddon.emit Log.Info
+    ~details:(`Assoc [
+      "event", `String "observe";
+      "outcome", `String "requested";
+      "installation_id", installation_field e.configuration;
+      "instance_id", `String e.instance_id;
+      "package_id", `String e.package.id;
+      "run_id", `String e.run_id ])
+    (Printf.sprintf "observe requested for %s instance %s" e.package.id e.instance_id)
+
 let attach_entry ~sw m ~run_id ~package ~binding ~configuration ~source_access ~visibility ~max_exact_in_flight =
   (* An image that is not on the host is not a worker that failed. Creating one
      would fail the same way on every attempt and leave an instance behind each
@@ -4644,7 +4658,7 @@ let dispatch ?caller ?(access = Lane_addon_sources.Unauthenticated) ~config ~ope
       let* e = request_result (find m args) in
       if e.stopping then Error (Request_rejected "instance is stopping or detached")
       else if not e.running then Error (Request_rejected "worker stopped; detach and attach again to restart")
-      else (wake e; Ok (entry_json e))
+      else (log_observe_requested e; wake e; Ok (entry_json e))
   | Retain -> retain_unconfirmed m args
   | Detach ->
       let* id = request_result (text args "instance_id") in

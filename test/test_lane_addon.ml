@@ -311,6 +311,13 @@ let test_attach_and_its_refusal_are_logged () = with_fixture (fun _ _ config dir
       check string "the rejected line keeps the run it was asked for" "refused-run"
         (text "run_id" rejected.details);
       check bool "the rejected line is a warning" true (rejected.level = Log.Warn);
+      ignore (unwrap (dispatch config Runtime.Observe ["instance_id", `String id]));
+      check (list string) "an accepted Observe leaves one line naming its instance" [id]
+        (Log.Ring.recent ~limit:Log.Ring.capacity ~module_filter:"LaneAddon" ~order:`Oldest_first ()
+         |> List.filter_map (fun (entry : Log.Ring.entry) ->
+           if member "event" entry.details = `String "observe"
+              && member "instance_id" entry.details = `String id
+           then Some (text "instance_id" entry.details) else None));
       detach config id
   | [] | [_] | _ :: _ :: _ :: _ -> fail "expected exactly two attach lines")
 

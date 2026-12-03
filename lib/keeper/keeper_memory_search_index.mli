@@ -100,7 +100,9 @@ val search_persistent
   -> (persistent_hit list, error) result
 
 (** Sync-if-needed and rank [facts] against the persistent per-Keeper SQLite
-    WAL FTS5 index, returning [(ordinal, score)] pairs aligned to [facts]. *)
+    WAL FTS5 index, returning [(ordinal, score)] pairs aligned to [facts].
+    If the derived on-disk index cannot answer, rank the same supplied claims
+    with the transient FTS5 index. Return an error if both rankings fail. *)
 val rank_persistent_for_facts
   :  keepers_dir:string
   -> keeper_id:string

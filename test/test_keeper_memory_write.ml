@@ -3235,6 +3235,44 @@ let test_input_and_state_failures_keep_their_own_classes () =
 (* A source path the caller can fix -- missing, outside the read boundary --
    is refused before any store is touched and says so with Policy_rejection;
    only a filesystem that does not answer is a dependency failure. *)
+let test_search_uses_snapshot_when_ranking_cache_is_unavailable () =
+  with_temp_dir @@ fun base_path ->
+  let config = Masc.Workspace.default_config base_path in
+  let meta = make_meta "unavailable-ranking-cache" in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let west = "release west" and east = "another release to east" in
+  let coffee = "coffee at CAFÉ" and id = "ID용 설정" and deployment = "배포 계획" in
+  let claims = [west; east; coffee; id; deployment] in
+  replace_current_facts ~keepers_dir ~keeper_id:meta.name (List.map fact claims);
+  let index = Masc.Keeper_memory_search_index.db_path ~keepers_dir ~keeper_id:meta.name in
+  let search scope query = Runtime.keeper_memory_search_json ~config ~meta ~ctx_work:(empty_ctx ())
+      ~args:(`Assoc ["source", `String scope; "query", `String query])
+      |> Yojson.Safe.from_string in
+  let cases =
+    ["west east", [west; east]; "café absent", [coffee]; "ID nope", [id]; "배포 없음", [deployment]] in
+  let check scope =
+    List.map (fun (query, expected) ->
+      let result = match_texts (search scope query) in
+      Alcotest.(check (list string)) query (List.sort String.compare expected)
+        (List.sort String.compare result);
+      result) cases in
+  let baseline = List.map (fun scope -> scope, check scope) ["current"; "all"] in
+  let saved = index ^ ".saved" in
+  Unix.rename index saved;
+  Unix.mkdir index 0o700;
+  List.iter (fun (scope, expected) ->
+    Alcotest.(check (list (list string))) "same ordered answers while the cache is unavailable"
+      expected (check scope);
+    Alcotest.(check bool) "a complete negative remains conclusive" true
+      (Yojson.Safe.Util.member "no_match" (search scope "astronomy") = `Bool true))
+    baseline;
+  Alcotest.(check bool) "search leaves the unavailable cache in place" true (Sys.is_directory index);
+  Unix.rmdir index;
+  Unix.rename saved index;
+  List.iter (fun (scope, expected) ->
+    Alcotest.(check (list (list string))) "restored cache returns the same ranks" expected (check scope)) baseline
+;;
+
 let test_unreadable_source_path_is_the_callers_to_fix () =
   with_temp_dir
   @@ fun base_path ->
@@ -4262,6 +4300,8 @@ let () =
             (test_history_search_reports_read_errors ~malformed:true)
         ; tool_case "history search reports unreadable files" `Quick
             (test_history_search_reports_read_errors ~malformed:false)
+        ; tool_case "search ranks supplied facts when its derived cache cannot open" `Quick
+            test_search_uses_snapshot_when_ranking_cache_is_unavailable
         ; tool_case "short acronym search keeps Korean suffixes and excludes word interiors" `Quick
             test_short_acronym_search_does_not_select_word_interiors
         ; tool_case

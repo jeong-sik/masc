@@ -365,7 +365,7 @@ let rank_many_with ~queries ~texts =
          in
          search_all [] 0 compiled)
      with
-     | Sqlite3.Error detail -> Error (Index_unavailable detail))
+     | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error (Index_unavailable detail))
 ;;
 
 let rank_many ~queries texts =
@@ -818,31 +818,46 @@ let search_persistent ~keepers_dir ~keeper_id ~query ~limit =
     | Some rows -> Ok (List.map snd rows))
 ;;
 
+let rank_cached_facts ~keepers_dir ~keeper_id ~query (facts : Keeper_memory_os_types.fact list) =
+  let expected_sha = facts_content_sha256 facts in
+  (* Fast path: pure read-only MVCC query inside a single DEFERRED read
+     transaction so [fts_meta] and [keeper_memory_fts] read one consistent
+     snapshot (zero write locks, zero rebuilds). *)
+  let ro_attempt =
+    open_persistent_db_ro ~keepers_dir ~keeper_id (fun db ->
+      with_transaction db ~begin_op:"begin deferred" ~begin_sql:"BEGIN DEFERRED;" (fun () ->
+        let* stored = read_stored_meta db in
+        match stored with
+        | Some (_, sha) when String.equal sha expected_sha ->
+          let* rows = query_persistent_db db ~query ~limit:(List.length facts) in
+          Ok (Some (List.map (fun (ordinal, hit) -> ordinal, hit.score) rows))
+        | Some _ | None -> Ok None))
+  in
+  match ro_attempt with
+  | Ok (Some (Some hits)) -> Ok hits
+  | Ok (Some None) | Ok None | Error _ ->
+    open_persistent_db ~keepers_dir ~keeper_id (fun db ->
+      with_transaction db ~begin_op:"begin immediate" ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
+        let* (_ : int) = sync_facts_in_transaction db ~expected_sha facts in
+        let* rows = query_persistent_db db ~query ~limit:(List.length facts) in
+        Ok (List.map (fun (ordinal, hit) -> ordinal, hit.score) rows)))
+;;
+
 let rank_persistent_for_facts ~keepers_dir ~keeper_id ~query (facts : Keeper_memory_os_types.fact list) =
   match compile_query query, facts with
   | None, _ | _, [] -> Ok []
   | Some _, _ :: _ ->
-    let expected_sha = facts_content_sha256 facts in
-    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-      (* Fast path: pure read-only MVCC query inside a single DEFERRED read
-         transaction so [fts_meta] and [keeper_memory_fts] read one consistent
-         snapshot (zero write locks, zero rebuilds). *)
-      let ro_attempt =
-        open_persistent_db_ro ~keepers_dir ~keeper_id (fun db ->
-          with_transaction db ~begin_op:"begin deferred" ~begin_sql:"BEGIN DEFERRED;" (fun () ->
-            let* stored = read_stored_meta db in
-            match stored with
-            | Some (_, sha) when String.equal sha expected_sha ->
-              let* rows = query_persistent_db db ~query ~limit:(List.length facts) in
-              Ok (Some (List.map (fun (ordinal, hit) -> ordinal, hit.score) rows))
-            | Some _ | None -> Ok None))
-      in
-      match ro_attempt with
-      | Ok (Some (Some hits)) -> Ok hits
-      | Ok (Some None) | Ok None | Error _ ->
-        open_persistent_db ~keepers_dir ~keeper_id (fun db ->
-          with_transaction db ~begin_op:"begin immediate" ~begin_sql:"BEGIN IMMEDIATE;" (fun () ->
-            let* (_ : int) = sync_facts_in_transaction db ~expected_sha facts in
-            let* rows = query_persistent_db db ~query ~limit:(List.length facts) in
-            Ok (List.map (fun (ordinal, hit) -> ordinal, hit.score) rows))))
+    let cached = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      try rank_cached_facts ~keepers_dir ~keeper_id ~query facts with
+      | Sqlite3.Error detail | Sqlite3.SqliteError detail -> Error (Index_unavailable detail)) in
+    match cached with
+    | Ok _ as ranked -> ranked
+    | Error cache_error ->
+      Log.Keeper.debug ~keeper_name:keeper_id "ranking the supplied memory snapshot after cache failure: %s"
+        (error_to_string cache_error);
+      let claims = List.map (fun (fact : Keeper_memory_os_types.fact) -> fact.claim) facts in
+      Result.map_error (fun transient_error ->
+        Index_unavailable (Printf.sprintf "persistent index: %s; transient index: %s"
+          (error_to_string cache_error) (error_to_string transient_error)))
+        (rank ~query claims)
 ;;

@@ -287,3 +287,28 @@ test('arrows and note nudges use exact triplets until g changes the straight gri
   const final = await studioCommand(root, { op: 'open', id: project.id })
   assert.deepEqual(final.parts[0].notes.map(n => [n.tick, n.duration]), [[0,320], [640,320], [1120,320]])
 })
+
+test('Enter refuses a dotted insertion over a later attack and keeps the cursor for valid inserts', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'studio-dotted-enter-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const events = [
+    { tick: 540, kind: 'channel', bytes: [0x92, 60, 73] },
+    { tick: 960, kind: 'channel', bytes: [0x82, 60, 0] },
+    { tick: 960, kind: 'meta', type: 0x2f, data: [] },
+  ]
+  const data = Buffer.from(exportMidiSource(midiSourceFromEvents(events, { ppq: 960 }))).toString('base64')
+  const before = await studioCommand(root, { op: 'import', name: 'pickup.mid', data })
+  const positions = new Map()
+  const ui = await editor(t, root, before, positions)
+  ui.command('rhythm 1/8 dotted')
+  ui.press('\r', 'return')
+  ui.press('', 'up')
+  ui.press('\r', 'return')
+  ui.press('q', 'q'); await ui.done
+
+  const result = await studioCommand(root, { op: 'export', id: before.id, format: 'midi' })
+  const performance = midiSourcePattern(importMidiSource(Buffer.from(result.data, 'base64')))
+  assert.deepEqual(performance.notes.map(n => [n.start, n.duration, n.pitch]), [[0, 720, 61], [540, 420, 60]])
+  assert.deepEqual(performance.diagnostics, [])
+  assert.equal(positions.get(before.id).tick, 0)
+})

@@ -164,6 +164,12 @@ export async function viewStudio(project, options) {
     length = gridTicks = ticks
     status = ''
   }
+  function entrySpace(t) {
+    const port = t.ports?.findLast(p => p.tick <= tick)?.port ?? 0
+    const space = stepOccupancy(tracks(), { tick, pitch, duration: length }, t.channel, port)
+    if (space.kind === 'overlap') throw new Error('A later attack lies inside this step')
+    return space
+  }
   async function stepEntry(rest) {
     const selected = note()
     if (track()) requireEditableTrack()
@@ -171,9 +177,7 @@ export async function viewStudio(project, options) {
     let occupied = Boolean(selected)
     const t = track()
     if (!rest && t && !selected) {
-      const port = t.ports?.findLast(p => p.tick <= tick)?.port ?? 0
-      const space = stepOccupancy(tracks(), { tick, pitch, duration: length }, t.channel, port)
-      if (space.kind === 'overlap') throw new Error('A later attack lies inside this step')
+      const space = entrySpace(t)
       if (space.kind === 'occupied') { occupied = true; end = space.end }
     }
     if (!Number.isSafeInteger(end)) throw new Error('Step exceeds the MIDI tick range')
@@ -505,7 +509,14 @@ export async function viewStudio(project, options) {
       }
       case 'return':
         if (note()) { const selected = note(); auditionNote(selected); pitch = selected.pitch; tick = selected.tick; status = 'Selected note · Shift+arrows move · [ ] length · +/– velocity · x delete' }
-        else await changeNote('insert')
+        else {
+          const t = track()
+          if (t) {
+            requireEditableTrack()
+            if (entrySpace(t).kind === 'occupied') throw new Error('A note already sounds on this MIDI key')
+          }
+          await changeNote('insert')
+        }
         break
       case 'x': case 'delete': await changeNote('remove'); break
       case 'left': case 'right': case 'up': case 'down': {

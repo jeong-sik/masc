@@ -47,8 +47,9 @@ private_home = false
 note = "Linux, x86_64. Docker 가 있다"
 ```
 
-`note` is shown to Keepers as written: `keeper_lane_status` lists the endpoints
-a Keeper can run on, each with its note. MASC does not interpret it, and
+`note` is shown as written to a Keeper whose own sandbox is `remote_ssh`:
+`keeper_lane_status` lists the endpoints that Keeper can run on, each with its
+note. An empty note is shown empty. MASC does not interpret it, and
 editing it does not reset the endpoint's probe observations, its session limit
 or pending approvals.
 

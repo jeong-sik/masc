@@ -226,11 +226,19 @@ let test_note_is_read_beside_the_endpoint () =
   check string "the rendered declaration is the same with a note"
     (Exec_ssh_endpoint.to_toml (endpoint_exn bare "dev"))
     (Exec_ssh_endpoint.to_toml (endpoint_exn noted "dev"));
-  match parse_cfg (endpoint_toml "dev" "note = 3") with
-  | Ok _ -> fail "a number is not a note"
+  (match parse_cfg (endpoint_toml "dev" "note = 3") with
+   | Ok _ -> fail "a number is not a note"
+   | Error errors ->
+     check bool "names the key" true
+       (contains "exec.ssh.endpoints.dev.note" (render_errors errors)));
+  (* A table wrong in both ways reports both: the note's error does not hide
+     the endpoint's, nor the other way round. *)
+  match parse_cfg "[exec.ssh.endpoints.dev]\nhost = \"builder.local\"\nnote = 3\n" with
+  | Ok _ -> fail "a table missing required keys with a numeric note must be rejected"
   | Error errors ->
-    check bool "names the key" true
-      (contains "exec.ssh.endpoints.dev.note" (render_errors errors))
+    let rendered = render_errors errors in
+    check bool "names the note" true (contains "exec.ssh.endpoints.dev.note" rendered);
+    check bool "names a missing required key" true (contains "remote_root" rendered)
 ;;
 
 let test_unknown_key_rejected () =

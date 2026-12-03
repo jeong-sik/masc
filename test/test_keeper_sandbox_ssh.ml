@@ -772,6 +772,15 @@ let test_a_keeper_lists_its_own_endpoint_and_the_ones_it_can_name () =
     ; "other-port", false, None
     ]
     (listed "keeper-b");
+  (* A Keeper whose own endpoint is not registered has no home in the list.
+     The names a call of its may still give are the shared ones. *)
+  save_call_endpoint_home ~base_path "keeper-d" "gone";
+  check rows "an unregistered own endpoint leaves the shared names, none of them home"
+    [ "build-box", false, None
+    ; "mac-builder", false, Some "macOS, arm64"
+    ; "other-port", false, None
+    ]
+    (listed "keeper-d");
   save
     (Filename.concat base_path ".masc/config/keepers/keeper-c.toml")
     "[keeper]\ninstructions = \"remote test keeper\"\nsandbox_profile = \"remote_ssh\"\n";
@@ -790,14 +799,15 @@ let test_lane_status_lists_endpoints_with_their_notes () =
   with_eio @@ fun ~clock:_ ->
   let base_path = call_endpoint_fixture () in
   let config = Workspace.default_config base_path in
-  let meta =
-    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "keeper-a" ]) with
+  let meta_for name =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
     | Error detail -> fail detail
     | Ok meta ->
       { meta with
         Keeper_meta_contract.sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh
       }
   in
+  let meta = meta_for "keeper-a" in
   let member = Yojson.Safe.Util.member in
   let status = Keeper_tool_lane_status.handle ~config ~meta ~args:(`Assoc []) in
   let endpoints =
@@ -819,7 +829,20 @@ let test_lane_status_lists_endpoints_with_their_notes () =
     [ `String "not_asked"; `String "not_asked"; `String "not_asked" ]
     (List.map (fun item -> member "state" (member "probe" item)) endpoints);
   check json "the own-lane view carries no list" `Null
-    (member "endpoints" (Keeper_tool_lane_status.own_lane ~config ~meta))
+    (member "endpoints" (Keeper_tool_lane_status.own_lane ~config ~meta));
+  (* A Keeper with no endpoint of its own is told why it has no list. *)
+  save
+    (Filename.concat base_path ".masc/config/keepers/keeper-c.toml")
+    "[keeper]\ninstructions = \"remote test keeper\"\nsandbox_profile = \"remote_ssh\"\n";
+  let unlisted =
+    Keeper_tool_lane_status.handle ~config ~meta:(meta_for "keeper-c") ~args:(`Assoc [])
+  in
+  check json "no list without an endpoint of its own" `Null (member "endpoints" unlisted);
+  match member "endpoints_unavailable" unlisted with
+  | `String detail ->
+    check bool "the missing endpoint is the reason" true
+      (String.starts_with ~prefix:"remote_ssh_endpoint_missing: " detail)
+  | _ -> fail "endpoints_unavailable is not a string"
 ;;
 
 (* Unchanged bytes are parsed once: the second read answers with the list

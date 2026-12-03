@@ -17,6 +17,6 @@ type error =
 
 val json : config:Workspace.config -> (Yojson.Safe.t, error) result
 (** [server_release], and [keepers]: rows sorted by keeper name, each
-    [keeper] plus {!Keeper_tool_lane_status.handle}'s document for it. *)
+    [keeper] plus {!Keeper_tool_lane_status.own_lane}'s document for it. *)
 
 val error_detail : error -> string

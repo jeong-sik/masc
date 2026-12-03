@@ -1102,9 +1102,9 @@ let start_background_maintenance ~sw ~clock ~env (state : Mcp_server.server_stat
                 (Printexc.to_string exn))
          end;
          (* Periodic orphaned checkpoint object GC: runs hourly off-domain,
-            skipping sessions with active in-flight checkpoint lineage and
-            objects newer than one sweep interval so concurrent saves cannot
-            race with object unlinking. *)
+            skipping sessions with a checkpoint save in flight and objects
+            newer than one sweep interval so concurrent saves cannot race
+            with object unlinking. *)
          if now -. !last_checkpoint_object_sweep >= Masc_time_constants.hour
          then begin
            last_checkpoint_object_sweep := now;

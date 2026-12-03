@@ -208,7 +208,8 @@ let classified_load
     unread (Superseded_version { expected; got })
   | Error error -> unread error
 
-(* A turn saves this lineage next, so its load keeps what it reads. *)
+(* The turn saves this checkpoint next, so its load keeps the proof of the
+   head it read. *)
 let load_context_from_checkpoint_classified ~keeper_name ~trace_id ~base_dir =
   classified_load
     ~load:(Keeper_checkpoint_store.load_agent_core_for_save ~keeper_name)

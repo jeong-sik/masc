@@ -9,9 +9,11 @@ type read_use =
   | Read_for_save of string  (** the Keeper whose turn saves this file next *)
 
 (* A proof names the head the load parsed. It is kept only when the file had
-   the same identity before and after the read, as for the summary, so a
-   load that raced a save does not replace that save's proof with an older
-   one. *)
+   the same identity before and after the read, as for the summary. A save
+   that renames the file after that check and keeps its proof first can still
+   have it replaced by this older one. The next save then reads a head the
+   kept proof does not name and plans in full ([not_proven]); the content
+   digest check in [plan_onto] keeps the written history right either way. *)
 let keep_read_proof ~canonical_path ~identity_before ~keeper_name proof =
   match identity_before, canonical_identity_opt canonical_path with
   | Some before, Some after when canonical_identity_equal before after ->

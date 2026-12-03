@@ -278,9 +278,10 @@ end
 
 (** Drops the proofs the store keeps for [keeper_name]'s checkpoints under
     [session_root], or for every Keeper of that name when [session_root]
-    no longer resolves. The store resolves a session root once per spelling
-    and keys what it keeps under that resolution. A save still running keeps
-    its proof again afterwards, which only names the head it wrote. *)
+    was never resolved by this process and no longer resolves. The store
+    resolves a session root once per spelling and keys what it keeps under
+    that resolution. A save still running keeps its proof again afterwards,
+    which only names the head it wrote. *)
 val forget_turn_proofs : session_root:string -> keeper_name:string -> unit
 
 (** Message count of the canonical checkpoint for [session_id]. Answered

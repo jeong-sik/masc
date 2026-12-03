@@ -3,7 +3,7 @@ import { useEffect, useId, useMemo, useState } from 'preact/hooks'
 import { decodeCapturedWorldFactVersion, type AutomaticWorldRecall, type CapturedWorldFactVersion } from '../../api/dashboard-provider-input'
 import { isRecord } from '../../components/common/normalize'
 import { apiGet } from '../../core/transport'
-import type { CapturedReply } from './keeper-reply-memory-formation'
+import { useMemoryDisclosure, type CapturedReply, type MemoryOpenRequest } from './keeper-reply-memory-formation'
 import { WorldFactActions } from './keeper-reply-world-history'
 
 export interface CapturedWorldFact extends CapturedWorldFactVersion {
@@ -164,14 +164,17 @@ function WorldCaptureReadout({ keeper, turnRef, replyId, source }: ReplyLocation
   }
 }
 
-function WorldEvidenceDisclosure({ keeper, turnRef, replyId, source }: ReplyLocation & { readonly source: WorldSource }) {
+function WorldEvidenceDisclosure({ keeper, turnRef, replyId, source, openRequest }: ReplyLocation & {
+  readonly source: WorldSource
+  readonly openRequest?: MemoryOpenRequest
+}) {
   const regionId = useId()
-  const [open, setOpen] = useState(false)
+  const { trigger, open, toggle } = useMemoryDisclosure(openRequest)
   const label = source.kind === 'lookup' ? WORLD_MEMORY_LABEL : WORLD_RECALL_LABEL
   return html`
     <div class="kpt-world-evidence-disclosure">
-      <button type="button" class="btn-ghost kpt-formation-trigger"
-        aria-expanded=${open} aria-controls=${regionId} onClick=${() => setOpen(!open)}
+      <button ref=${trigger} type="button" class="btn-ghost kpt-formation-trigger"
+        aria-expanded=${open} aria-controls=${regionId} onClick=${toggle}
       >${label}</button>
       <div id=${regionId} hidden=${!open} class="kpt-formation-detail" role="region" aria-label=${label}>
         ${open && html`<${WorldCaptureReadout} keeper=${keeper} turnRef=${turnRef} replyId=${replyId} source=${source} />`}
@@ -192,14 +195,15 @@ export function KeeperReplyWorldMemory({ keeper, turnRef, replyId, index, expect
   return html`<${WorldEvidenceDisclosure} keeper=${keeper} turnRef=${turnRef} replyId=${replyId} source=${source} />`
 }
 
-export function KeeperAutomaticWorldRecall({ keeper, turnRef, replyId, recall }: ReplyLocation & {
+export function KeeperAutomaticWorldRecall({ keeper, turnRef, replyId, recall, openRequest }: ReplyLocation & {
   readonly recall: AutomaticWorldRecall
+  readonly openRequest?: MemoryOpenRequest
 }) {
   const source = useMemo<WorldSource>(
     () => ({ kind: 'recall', index: recall.partIndex, facts: recall.facts }),
     [recall],
   )
   return html`<${WorldEvidenceDisclosure} key=${JSON.stringify([keeper, turnRef, replyId, recall])}
-    keeper=${keeper} turnRef=${turnRef} replyId=${replyId} source=${source}
+    keeper=${keeper} turnRef=${turnRef} replyId=${replyId} source=${source} openRequest=${openRequest}
   />`
 }

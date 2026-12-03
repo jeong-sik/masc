@@ -3,7 +3,7 @@ import { html } from 'htm/preact'
 import { useEffect, useId, useMemo, useRef, useState } from 'preact/hooks'
 import type { ProviderInputPart, ProviderInputSnapshot } from '../../api/dashboard-provider-input'
 import { KeeperProviderInputParts } from './keeper-provider-input-parts'
-import { KeeperAutomaticMemoryFormation } from './keeper-reply-memory-formation'
+import { KeeperAutomaticMemoryFormation, type MemoryOpenRequest } from './keeper-reply-memory-formation'
 import { KeeperAutomaticWorldRecall } from './keeper-reply-world-memory'
 import { fetchKeeperProviderInputApi, fetchKeeperReplyEvidenceApi } from './keepers-api'
 
@@ -31,7 +31,7 @@ const INPUT_LABELS = {
   instructions: '시스템·개발자 지시',
   'private-memory': '자동 기억 포함',
   'world-memory': '월드 메모리 포함',
-  user: '사용자 메시지',
+  user: '사용자 역할 메시지',
   assistant: '모델 메시지',
   'tool-result': '도구 결과',
   'tool-schema': '도구 정의',
@@ -78,9 +78,11 @@ function inputOverview(snapshot: ProviderInputSnapshot) {
   return { groups, bandStyle, toolResultIndices }
 }
 
-function RecordedInputOverview({ snapshot, onOpenInput }: {
+function RecordedInputOverview({ snapshot, selectedIndex, onOpenInput, onOpenMemory }: {
   readonly snapshot: ProviderInputSnapshot
+  readonly selectedIndex: number | undefined
   readonly onOpenInput: (index: number) => void
+  readonly onOpenMemory: (index: number) => void
 }) {
   const captionId = useId()
   const { groups, bandStyle, toolResultIndices } = useMemo(() => inputOverview(snapshot), [snapshot])
@@ -92,19 +94,29 @@ function RecordedInputOverview({ snapshot, onOpenInput }: {
         <span>저장된 입력 구성</span>
         <span class="tnum">${snapshot.parts.length}개 · 저장 순서</span>
       </figcaption>
-      <div class="kp-reply-input-band" aria-hidden="true" style=${bandStyle}></div>
+      <div class="kp-reply-input-band" aria-hidden="true" style=${bandStyle}>
+        ${selectedIndex !== undefined && html`<span class="kp-reply-input-cursor" style=${{
+          left: `${100 * selectedIndex / snapshot.parts.length}%`,
+          width: `${100 / snapshot.parts.length}%`,
+        }}></span>`}
+      </div>
       <ul class="kp-reply-input-legend" role="list" aria-label="입력 유형별 바로 열기">
-        ${Array.from(groups, ([kind, { firstIndex, count }]) => html`
-          <li key=${kind}>
-            <button type="button" data-kind=${kind}
-              aria-label=${`${INPUT_LABELS[kind]} ${count}개 · 입력 ${String(firstIndex + 1).padStart(2, '0')} 열기`}
-              onClick=${() => onOpenInput(firstIndex)}>
-              <span aria-hidden="true" class="kp-reply-input-mark"></span>
-              <span>${INPUT_LABELS[kind]}</span>
-              <span class="tnum">${count}</span>
-            </button>
-          </li>
-        `)}
+        ${Array.from(groups, ([kind, { firstIndex, count }]) => {
+          const opensMemory = kind === 'private-memory' || kind === 'world-memory'
+          const action = kind === 'private-memory' ? '형성 보기' : kind === 'world-memory' ? '기록 보기' : '열기'
+          return html`
+            <li key=${kind}>
+              <button type="button" data-kind=${kind}
+                aria-current=${selectedIndex === firstIndex ? 'true' : undefined}
+                aria-label=${`${INPUT_LABELS[kind]} ${count}개 · 입력 ${String(firstIndex + 1).padStart(2, '0')} ${action}`}
+                onClick=${() => (opensMemory ? onOpenMemory : onOpenInput)(firstIndex)}>
+                <span aria-hidden="true" class="kp-reply-input-mark"></span>
+                <span>${INPUT_LABELS[kind]}</span>
+                <span class="tnum">${count}</span>
+              </button>
+            </li>
+          `
+        })}
       </ul>
       ${toolResultIndices.length > 1 && html`
         <details class="kp-reply-input-tool-results" onToggle=${(event: Event) => {
@@ -114,7 +126,8 @@ function RecordedInputOverview({ snapshot, onOpenInput }: {
           ${showToolResults && html`
             <ul role="list" aria-label="도구 결과의 저장 위치">
               ${toolResultIndices.map((index) => html`
-                <li key=${index}><${InputPosition} index=${index} context="도구 결과" onClick=${() => onOpenInput(index)} /></li>
+                <li key=${index}><${InputPosition} index=${index} context="도구 결과" current=${selectedIndex === index}
+                  onClick=${() => onOpenInput(index)} /></li>
               `)}
             </ul>
           `}
@@ -135,20 +148,23 @@ interface RecordedReplyProps {
   readonly onOpenSourceTurn?: (turnRef: string) => void
 }
 
-function InputPosition({ index, context, onClick }: {
+function InputPosition({ index, context, current, onClick }: {
   readonly index: number
   readonly context?: string
+  readonly current?: boolean
   readonly onClick: () => void
 }) {
   const label = `입력 ${String(index + 1).padStart(2, '0')}`
   return html`<button class="kp-reply-evidence-position tnum" type="button" onClick=${onClick}
-    aria-label=${context === undefined ? undefined : `${context} · ${label}`}>
+    aria-label=${context === undefined ? undefined : `${context} · ${label}`}
+    aria-current=${current ? 'true' : undefined}>
     ${label} <span aria-hidden="true">↘</span>
   </button>`
 }
 
-export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceTurn, onOpenInput }: RecordedReplyProps & {
+export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceTurn, onOpenInput, memoryRequest }: RecordedReplyProps & {
   readonly onOpenInput?: (index: number) => void
+  readonly memoryRequest?: MemoryOpenRequest
 }) {
   const headingId = useId()
   const { automaticMemoryDigest: digest, automaticWorldRecall: recall, keeper, turnRef, replyRequest } = snapshot
@@ -167,7 +183,8 @@ export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceT
                 onClick=${() => onOpenInput(digest.partIndex)} />`}
             </span>
           </header>
-          <${KeeperAutomaticMemoryFormation} capturedReply=${{ keeper, turnRef, replyId, onOpenSourceTurn }} digest=${digest} />
+          <${KeeperAutomaticMemoryFormation} capturedReply=${{ keeper, turnRef, replyId, onOpenSourceTurn }} digest=${digest}
+            openRequest=${memoryRequest?.index === digest.partIndex ? memoryRequest : undefined} />
         </article>
       `}
       ${recall && html`
@@ -180,15 +197,17 @@ export function KeeperCapturedAutomaticMemory({ snapshot, replyId, onOpenSourceT
                 onClick=${() => onOpenInput(recall.partIndex)} />`}
             </span>
           </header>
-          <${KeeperAutomaticWorldRecall} keeper=${keeper} turnRef=${turnRef} replyId=${replyId} recall=${recall} />
+          <${KeeperAutomaticWorldRecall} keeper=${keeper} turnRef=${turnRef} replyId=${replyId} recall=${recall}
+            openRequest=${memoryRequest?.index === recall.partIndex ? memoryRequest : undefined} />
         </article>
       `}
     </section>
   `
 }
 
-function RecordedModelInputs({ snapshot, replyId, onOpenSourceTurn, jump }: RecordedReplyProps & {
+function RecordedModelInputs({ snapshot, replyId, onOpenSourceTurn, jump, onOpenMemory }: RecordedReplyProps & {
   readonly jump: { readonly index: number } | null
+  readonly onOpenMemory: (index: number) => void
 }) {
   const container = useRef<HTMLDetailsElement>(null)
   const reached = useRef<typeof jump>(null)
@@ -215,15 +234,16 @@ function RecordedModelInputs({ snapshot, replyId, onOpenSourceTurn, jump }: Reco
     }}>
       <summary>저장된 모델 입력</summary>
       ${open && html`<${KeeperProviderInputParts} snapshot=${snapshot} replyId=${replyId} showReplyEvidence=${true}
-        onOpenSourceTurn=${onOpenSourceTurn} />`}
+        onOpenSourceTurn=${onOpenSourceTurn} onOpenMemory=${onOpenMemory} />`}
     </details>
   `
 }
 
 function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedReplyProps) {
   const headingId = useId()
-  const [jump, setJump] = useState<{ readonly index: number } | null>(null)
-  const openInput = (index: number) => setJump({ index })
+  const [selection, setSelection] = useState<{ readonly kind: 'input' | 'memory'; readonly index: number } | null>(null)
+  const openInput = (index: number) => setSelection({ kind: 'input', index })
+  const openMemory = (index: number) => setSelection({ kind: 'memory', index })
   const hasAutomaticMemory = snapshot.automaticMemoryDigest !== null || snapshot.automaticWorldRecall !== null
 
   return html`
@@ -256,16 +276,19 @@ function RecordedReplyPath({ snapshot, replyId, onOpenSourceTurn }: RecordedRepl
         </li>
         ${snapshot.parts.length > 0 && html`
           <li class="kp-reply-evidence-stop" data-stop="overview">
-            <${RecordedInputOverview} snapshot=${snapshot} onOpenInput=${openInput} />
+            <${RecordedInputOverview} snapshot=${snapshot} selectedIndex=${selection?.index}
+              onOpenInput=${openInput} onOpenMemory=${openMemory} />
           </li>
         `}
         ${hasAutomaticMemory && html`
           <li class="kp-reply-evidence-stop" data-stop="memory">
-            <${KeeperCapturedAutomaticMemory} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn} onOpenInput=${openInput} />
+            <${KeeperCapturedAutomaticMemory} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn}
+              onOpenInput=${openInput} memoryRequest=${selection?.kind === 'memory' ? selection : undefined} />
           </li>
         `}
         <li class="kp-reply-evidence-stop" data-stop="inputs">
-          <${RecordedModelInputs} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn} jump=${jump} />
+          <${RecordedModelInputs} snapshot=${snapshot} replyId=${replyId} onOpenSourceTurn=${onOpenSourceTurn}
+            jump=${selection?.kind === 'input' ? selection : null} onOpenMemory=${openMemory} />
         </li>
       </ol>
     </section>

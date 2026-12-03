@@ -2921,9 +2921,21 @@ details[open] > .kp-sub-summary::before {
 }
 
 .kp-reply-input-band {
+  position: relative;
   height: 0.44rem;
   margin-block: var(--sp-2) var(--sp-1);
   border-radius: 1px;
+}
+
+.kp-reply-input-cursor {
+  box-sizing: border-box;
+  position: absolute;
+  inset-block: -0.18rem;
+  min-width: 2px;
+  outline: 1px solid var(--bg-1);
+  border: 1px solid var(--fg-1);
+  border-radius: 1px;
+  pointer-events: none;
 }
 
 .kp-reply-input-legend {
@@ -2954,7 +2966,9 @@ details[open] > .kp-sub-summary::before {
 }
 
 .kp-reply-input-legend button:hover,
-.kp-reply-input-legend button:focus-visible {
+.kp-reply-input-legend button:focus-visible,
+.kp-reply-input-legend button[aria-current="true"],
+.kp-reply-evidence-position[aria-current="true"] {
   color: var(--fg-1);
 }
 
@@ -3111,6 +3125,10 @@ details[open] > .kp-sub-summary::before {
 
 .kp-reply-evidence-memory-entry > .kpt-formation {
   margin-top: 0;
+}
+
+.kp-reply-evidence-memory-entry .kpt-formation-trigger {
+  scroll-margin-block-start: var(--sp-2);
 }
 
 .kp-reply-evidence-inputs > summary {

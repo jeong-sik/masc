@@ -14,6 +14,10 @@ MCP_LAST_TIME_TOTAL=""
 
 _HARNESS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
+mcp_default_auth_token() {
+  printf '%s' "${MCP_TOKEN:-}"
+}
+
 mcp_mktemp_file() {
   local prefix="$1"
   local suffix="${2:-}"

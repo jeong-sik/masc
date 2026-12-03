@@ -33,7 +33,6 @@ SERVER_EXE="${BUILD_DIR}/default/bin/main_eio.exe"
 CLI_EXE="${BUILD_DIR}/default/test/coding_eval_report_cli.exe"
 REGISTERED_ASSIGNMENTS=()
 
-MCP_SESSION_HEADER_FILE=""
 SERVER_PID=""
 LIVE_RUN_DIR=""
 TARGET_DIR=""

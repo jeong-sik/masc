@@ -131,9 +131,14 @@ let source name =
   else
     match Sys.getenv_opt name with
     (* The getter reads the variable before the boot value, so the value in
-       effect is the one the process derived. A boot value, if one appeared
-       after the process wrote the variable, waits for a restart. *)
-    | Some value when written_by_this_process name value -> Default
+       effect is the one the process wrote. When that is the boot value, the
+       runtime file supplied it: the listener writes the address it bound,
+       which the workspace's [transport] host named. Any other value the
+       process derived, and a boot value waits for a restart. *)
+    | Some value when written_by_this_process name value ->
+      if Option.equal String.equal (get_opt name) (Some value)
+      then Boot_override
+      else Default
     | Some _ -> Env
     | None -> boot_or_default ()
 ;;

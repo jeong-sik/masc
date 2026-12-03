@@ -58,7 +58,14 @@ let advertised_base_url ~address ~port =
 let make_http_config ~address ~port : Http.config =
   let config = Http.make_config ~port ~host:(Ipaddr.to_string address) in
   let base_url = advertised_base_url ~address ~port in
-  Unix.putenv Env_config_core.host_env_key config.host;
+  (* The bound address, for this process's readers and its children. A shell
+     that exported this very address keeps it as its own. Any other write is
+     recorded as the process's, so the settings panel does not report the
+     workspace's [transport] host, or a --host, as an export of the shell. *)
+  (match Sys.getenv_opt Env_config_core.host_env_key with
+   | Some exported when String.equal exported config.host -> ()
+   | Some (_ : string) | None ->
+     Config_boot_overrides.put_process_env Env_config_core.host_env_key config.host);
   Unix.putenv Env_config_core.http_port_env_key (string_of_int config.port);
   Unix.putenv
     Env_config_core.mcp_url_env_key

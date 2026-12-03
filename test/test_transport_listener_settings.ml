@@ -3,9 +3,11 @@
 
     Without --host, a server binds MASC_HOST, then [transport] host of the
     workspace's runtime.toml, then the runtime.toml this masc build carries
-    ([Server_bootstrap_http.resolve_host]). The workspace's key is read before
-    that file is applied, so a server takes it before the workspace lease and
-    a command that reaches the server finds the same address. *)
+    ([Server_bootstrap_http.resolve_host]). The workspace's key is read
+    without applying that file, so a command resolves the address the way a
+    starting server does. The server writes the address it bound into
+    MASC_HOST, and the settings panel does not report that write as an export
+    of the shell. *)
 
 open Alcotest
 
@@ -164,6 +166,70 @@ let test_the_https_port_comes_from_the_shipped_file () =
       (Keeper_runtime_setting_registry.default_display row)
 ;;
 
+(* The settings panel names the layer in effect from MASC_HOST, which the
+   listener writes after it binds. *)
+let source_label = function
+  | Config_boot_overrides.Env -> "env"
+  | Config_boot_overrides.Boot_override -> "runtime file"
+  | Config_boot_overrides.Default -> "default"
+;;
+
+(* [f] runs with MASC_HOST at [host], the other variables the listener writes
+   unset, and an empty boot store; all of them are restored afterwards. *)
+let with_listener_env ~host f =
+  with_env host_env host
+  @@ fun () ->
+  with_env Env_config_core.http_port_env_key None
+  @@ fun () ->
+  with_env Env_config_core.mcp_url_env_key None
+  @@ fun () ->
+  with_env Env_config_core.http_base_url_env_key None
+  @@ fun () ->
+  with_env Env_config_core.config_dir_env_key None
+  @@ fun () ->
+  Config_boot_overrides.reset_for_tests ();
+  Fun.protect ~finally:Config_boot_overrides.reset_for_tests f
+;;
+
+let load_workspace base_path =
+  match Keeper_runtime_config.load_and_apply ~base_path with
+  | Ok (_ : int) -> ()
+  | Error failure -> fail (Keeper_runtime_config.load_failure_to_string failure)
+;;
+
+let bind host =
+  match Server_bootstrap_http.parse_bind_address host with
+  | Error error -> fail (Server_bootstrap_http.bind_address_error_to_string error)
+  | Ok address -> ignore (Server_bootstrap_http.make_http_config ~address ~port:8935)
+;;
+
+let host_source () = source_label (Config_boot_overrides.source host_env)
+let loopback_workspace = "[transport]\nhost = \"127.0.0.1\"\n"
+
+(* Every workspace made from the shipped file names 127.0.0.1. Reported as the
+   environment's, the row would read as preempted by the shell on every start. *)
+let test_the_bound_workspace_host_is_the_files () =
+  with_workspace (Some loopback_workspace)
+  @@ fun base_path ->
+  with_listener_env ~host:None
+  @@ fun () ->
+  load_workspace base_path;
+  bind "127.0.0.1";
+  check string "the workspace's host, bound" "runtime file" (host_source ());
+  bind "127.0.0.2";
+  check string "an address the file did not name, bound" "default" (host_source ())
+;;
+
+let test_an_exported_host_stays_the_shells () =
+  with_workspace (Some loopback_workspace)
+  @@ fun base_path ->
+  with_listener_env ~host:(Some "127.0.0.1")
+  @@ fun () ->
+  load_workspace base_path;
+  bind "127.0.0.1";
+  check string "MASC_HOST exported by the shell" "env" (host_source ())
+;;
+
 let test_a_ceiling_below_one_refuses () =
   with_env connections_env (Some "0")
   @@ fun () ->
@@ -196,6 +262,16 @@ let () =
             "a host that is not a string refuses"
             `Quick
             test_a_host_that_is_not_a_string_refuses
+        ] )
+    ; ( "bound host"
+      , [ test_case
+            "the bound workspace host is the file's"
+            `Quick
+            test_the_bound_workspace_host_is_the_files
+        ; test_case
+            "an exported host stays the shell's"
+            `Quick
+            test_an_exported_host_stays_the_shells
         ] )
     ; ( "https"
       , [ test_case

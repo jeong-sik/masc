@@ -208,10 +208,14 @@ let endpoint_of_fields ~path fields =
   | Some name -> Ok (Some name)
 ;;
 
+(* Read before anything else is known about the call, so it answers only what
+   it is asked. A call that is not an object named no endpoint; [of_json]
+   refuses that call later, where the refusal can say where it would have
+   run. *)
 let requested_endpoint (json : Yojson.Safe.t) =
-  let open Result.Syntax in
-  let* fields = assoc_fields ~path:"$" json in
-  endpoint_of_fields ~path:"$" fields
+  match json with
+  | `Assoc fields -> endpoint_of_fields ~path:"$" fields
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> Ok None
 ;;
 
 let of_json (json : Yojson.Safe.t) =

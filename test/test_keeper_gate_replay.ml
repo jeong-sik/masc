@@ -309,6 +309,10 @@ let test_execute_gate_input_tells_ssh_endpoints_apart () =
     (fingerprint approved)
     (fingerprint (producer (Some endpoint)));
   Alcotest.(check bool)
+    "an approval or rule stored before the endpoint was recorded is another request"
+    false
+    (String.equal (fingerprint approved) (fingerprint (producer None)));
+  Alcotest.(check bool)
     "another account on the same host is another request"
     false
     (String.equal

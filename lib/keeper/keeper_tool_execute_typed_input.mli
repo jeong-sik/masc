@@ -111,7 +111,8 @@ val requested_endpoint : Yojson.Safe.t -> (string option, string) result
     dispatcher resolves the endpoint before the cwd, and the cwd before the
     rest of the arguments are parsed, so it asks for this field first. An
     argument object {!of_json} would refuse for another reason still answers
-    here; that refusal is {!of_json}'s. *)
+    here; that refusal is {!of_json}'s. Arguments that are not an object name
+    no endpoint and answer [Ok None] for the same reason. *)
 
 val requests_background : Yojson.Safe.t -> bool
 (** [true] iff {!of_json} accepts the arguments and they set

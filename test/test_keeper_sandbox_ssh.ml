@@ -565,6 +565,86 @@ let test_named_endpoint_refuses_delegation_before_preflight () =
       check int "the unqualified call still reaches the current turn's rewrite" 1 !rewrites)
 ;;
 
+(* The endpoint a call names is where the call runs from the first thing the
+   handler says about it: a refusal reports this Keeper's root on the named
+   endpoint, not on its own. What decides the endpoint is refused before
+   anything connects, as the caller's mistake when the caller wrote it and as
+   a dependency failure when the Keeper's own declaration is missing. *)
+let test_a_named_endpoint_is_where_the_call_runs () =
+  with_eio @@ fun ~clock:_ ->
+  let base_path = call_endpoint_fixture () in
+  let config = Workspace.default_config base_path in
+  let runtime_toml = Filename.concat base_path ".masc/config/runtime.toml" in
+  let far_root = "/Users/builder/masc" in
+  save
+    runtime_toml
+    (In_channel.with_open_bin runtime_toml In_channel.input_all
+     ^ Printf.sprintf
+         "\n[exec.ssh.endpoints.far-root]\nhost = \"far.example\"\nuser = \"masc\"\nremote_root = %S\n"
+         far_root);
+  let meta_of ?(sandbox_profile = Keeper_types_profile_sandbox.Remote_ssh) name =
+    match Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String name ]) with
+    | Error detail -> fail detail
+    | Ok meta -> { meta with Keeper_meta_contract.sandbox_profile }
+  in
+  let dispatched = ref 0 in
+  let previous = !(Keeper_tool_execute_runtime.For_testing.dispatch_override) in
+  Fun.protect
+    ~finally:(fun () -> Keeper_tool_execute_runtime.For_testing.dispatch_override := previous)
+    (fun () ->
+      Keeper_tool_execute_runtime.For_testing.dispatch_override := Some (fun () ->
+        incr dispatched;
+        fail "a refused call reached shell dispatch");
+      let refuse ~meta ~class_ fields =
+        let result =
+          Keeper_tool_execute_runtime.handle_tool_execute_with_outcome
+            ~turn_sandbox_factory:None ~config ~meta
+            ~shell_ir_rewrite:Keeper_shell_tool_command.refuse_reserved_command
+            ~result_projection:Tool_output.default_model_projection
+            ~args:(`Assoc fields) ()
+        in
+        (match result.disposition with
+         | Tool_result.Failed actual ->
+           check string ("refusal class: " ^ result.raw_output)
+             (Tool_result.tool_failure_class_to_string class_)
+             (Tool_result.tool_failure_class_to_string actual)
+         | Tool_result.Completed _ | Tool_result.Deferred _ -> fail "the call was not refused");
+        check bool "refused before any effect" true
+          (result.failure_effect_disposition = Tool_result.Proven_pre_effect);
+        check int "no shell dispatch" 0 !dispatched;
+        result.raw_output
+      in
+      let policy = Tool_result.Policy_rejection in
+      let location =
+        refuse ~meta:(meta_of "keeper-a") ~class_:policy
+          [ "argv", `List []; "endpoint", `String "far-root" ]
+        |> Yojson.Safe.from_string
+        |> Yojson.Safe.Util.member "execution_location"
+      in
+      check string "a refusal names this Keeper's root on the named endpoint"
+        (Keeper_sandbox_remote.keeper_root ~remote_root:far_root ~keeper_name:"keeper-a")
+        (Yojson.Safe.Util.member "playground_root" location |> Yojson.Safe.Util.to_string);
+      let uname fields = ("argv", `List [ `String "uname" ]) :: fields in
+      check bool "an unregistered name is the caller's refusal" true
+        (contains "remote_ssh_endpoint_unknown"
+           (refuse ~meta:(meta_of "keeper-a") ~class_:policy
+              (uname [ "endpoint", `String "nowhere" ])));
+      List.iter
+        (fun sandbox_profile ->
+          check bool "only a remote_ssh Keeper names an endpoint" true
+            (contains "endpoint_requires_remote_ssh_sandbox"
+               (refuse ~meta:(meta_of ~sandbox_profile "keeper-a") ~class_:policy
+                  (uname [ "endpoint", `String "far-root" ]))))
+        [ Keeper_types_profile_sandbox.Docker; Keeper_types_profile_sandbox.Micro_vm ];
+      save
+        (Filename.concat base_path ".masc/config/keepers/keeper-c.toml")
+        "[keeper]\ninstructions = \"remote test keeper\"\nsandbox_profile = \"remote_ssh\"\n";
+      check bool "a Keeper with no endpoint of its own is a dependency failure" true
+        (contains "remote_ssh_endpoint_missing"
+           (refuse ~meta:(meta_of "keeper-c") ~class_:Tool_result.Dependency_unavailable
+              (uname [ "endpoint", `String "far-root" ]))))
+;;
+
 let test_a_call_names_another_registered_endpoint () =
   let base_path = call_endpoint_fixture () in
   let resolved = result (pair string string) string in
@@ -859,6 +939,8 @@ let () =
               test_cancellation_kills_local_ssh
           ; test_case "Shell IR target resolves endpoint" `Quick
               test_shell_ir_target_resolves_endpoint
+          ; test_case "a named endpoint is where the call runs" `Quick
+              test_a_named_endpoint_is_where_the_call_runs
           ; test_case "a call names another registered endpoint" `Quick
               test_a_call_names_another_registered_endpoint
           ; test_case "a call cannot name an unknown or private endpoint" `Quick

@@ -76,6 +76,7 @@ let finalize
     ~(acc : Keeper_run_tools_hook_accumulator.hook_accumulator)
     ~(result : Runtime_agent.run_result)
     ~last_persisted_checkpoint
+    ~save_closing_checkpoint
     ~final_agent_core_turn_ordinal
     ~checkpoint_persistence_error
     ~turn_log
@@ -186,43 +187,8 @@ let finalize
          (* This save closes the turn: it writes the open messages as the
             turn's bundle, so it runs even when the pipeline already saved
             these messages. *)
-         let save_outcome =
-             let save_started_at = Time_compat.now () in
-             let save_started_mono = Mtime_clock.now () in
-             let save_result =
-               Keeper_checkpoint_store.save_agent_core_for_keeper
-                 ~keeper_name:meta.name
-                 ~session_dir:session.session_dir
-                 ~history_retained:
-                   (Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
-                 ~boundary:Agent_core.Checkpoint_objects.Turn_closes
-                 patched
-             in
-             let save_finished_mono = Mtime_clock.now () in
-             let save_finished_at = Time_compat.now () in
-             let duration_ms =
-               Mtime.Span.to_float_ns (Mtime.span save_started_mono save_finished_mono)
-               /. 1_000_000.
-             in
-             Log.Keeper.info ~keeper_name:meta.name ~turn_id
-               "checkpoint_save trace_id=%s stage=finalize turn_count=%d start_s=%.6f end_s=%.6f duration_ms=%.3f %s"
-               patched.session_id
-               patched.turn_count
-               save_started_at
-               save_finished_at
-               duration_ms
-               (Keeper_checkpoint_store.save_result_log_fields save_result);
-             save_result
-         in
-         (* What the file holds after this save: the value it wrote, which is
-            not [patched] when the payload had to be recovered. *)
-         let stored_checkpoint =
-           match save_outcome with
-           | Ok (Keeper_checkpoint_store.Saved { checkpoint; _ }) -> Some checkpoint
-           | Ok (Keeper_checkpoint_store.Stale_noop _) | Error _ -> None
-         in
-         (match save_outcome with
-       | Ok (Keeper_checkpoint_store.Saved _) ->
+         (match save_closing_checkpoint patched with
+       | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; _ }) ->
          append_manifest ~site:"checkpoint_saved"
            ~keeper_turn_id:turn_id
            ~agent_core_turn_count:result.turns
@@ -252,7 +218,7 @@ let finalize
                         completion_contract_result) );
                ])
            Keeper_runtime_manifest.Checkpoint_saved;
-         Ok stored_checkpoint
+         Ok (Some stored)
        | Ok (Keeper_checkpoint_store.Stale_noop { incoming_turn_count; known_turn_count }) ->
          Log.Keeper.warn ~keeper_name:meta.name ~turn_id
            "runtime=%s AGENT_CORE checkpoint stale no-op: incoming turn_count=%d, last saved=%d"

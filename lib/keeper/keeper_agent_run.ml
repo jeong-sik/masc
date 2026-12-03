@@ -2089,6 +2089,7 @@ let run_turn
                              ~acc
                              ~result
                              ~last_persisted_checkpoint:(Keeper_turn_checkpoint.last_persisted checkpoints)
+                             ~save_closing_checkpoint:(Keeper_turn_checkpoint.save_closing checkpoints)
                              ~final_agent_core_turn_ordinal
                              ~checkpoint_persistence_error
                              ~turn_log

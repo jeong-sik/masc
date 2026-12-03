@@ -56,14 +56,14 @@ let observe_stop_reason t hooks =
   Agent_core.Hooks.compose
     ~outer:{ Agent_core.Hooks.empty with after_turn = Some after_turn } ~inner:hooks
 
-let persist t ~stage ~stage_label checkpoint =
+let write t ~boundary ~stage_label checkpoint =
   let started_at = Time_compat.now () in
   let started_mono = Mtime_clock.now () in
   let result =
     Keeper_checkpoint_store.save_agent_core_for_keeper
       ~keeper_name:t.keeper_name ~session_dir:t.session_dir
       ~history_retained:(Runtime_params.get Runtime_settings.keeper_checkpoint_history_retained)
-      ~boundary:Agent_core.Checkpoint_objects.Turn_continues checkpoint
+      ~boundary checkpoint
   in
   let finished_mono = Mtime_clock.now () in
   let finished_at = Time_compat.now () in
@@ -72,9 +72,15 @@ let persist t ~stage ~stage_label checkpoint =
   in
   Log.Keeper.info ~keeper_name:t.keeper_name ~turn_id:t.turn_id
     "checkpoint_save trace_id=%s stage=%s turn_count=%d start_s=%.6f end_s=%.6f duration_ms=%.3f %s"
-    (Keeper_id.Trace_id.to_string t.trace_id) stage_label checkpoint.turn_count
+    checkpoint.session_id stage_label checkpoint.turn_count
     started_at finished_at duration_ms (Keeper_checkpoint_store.save_result_log_fields result);
-  match result with
+  result
+
+let save_closing t checkpoint =
+  write t ~boundary:Agent_core.Checkpoint_objects.Turn_closes ~stage_label:"finalize" checkpoint
+
+let persist t ~stage ~stage_label checkpoint =
+  match write t ~boundary:Agent_core.Checkpoint_objects.Turn_continues ~stage_label checkpoint with
   | Ok (Keeper_checkpoint_store.Saved { checkpoint = stored; _ }) ->
       Keeper_turn_log_turn.note_open_save t.turn_log;
       Keeper_checkpoint_cadence.record_persisted t.cadence ~stage ~checkpoint ~now_s:(elapsed_s t);

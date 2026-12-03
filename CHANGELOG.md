@@ -109,6 +109,9 @@
 - Under multi-account access a DOS controller holder with no legacy credential file (an Admin under its User_id, an invited player under its Player credential name) is no longer read as departed, so a caller out of turn can no longer take the controller. The authorization log decides: an active person or Player credential keeps it, an ended credential is `credential_expired`, an unknown name is `no_credential`, and an unreadable zone keeps the holder. `test_lane_addon_live_route` faults on LOADALL instead of `lea ax, ax`, which the 80286 core now handles as INT 6. (#56848)
 - Pick Discord servers when creating connector bindings in the TUI (#56742).
 - Print the listening banner once the account server listeners bind (#56794).
+- Harness and release smoke checks connect directly to the local operator
+  endpoint on hosts with custom HTTP proxy settings (#56901).
+- A Keeper that yields immediately after a tool completes now saves its pending result before finalization, so that result can survive a failed closing write. (#56905)
 
 ### Internal
 
@@ -246,6 +249,7 @@
   line with an `env` option or assignment is not read; the result says
   `interpreter_unchecked` and the question is asked (#56870).
 - A Keeper `checkpoint_save` log line names how the save was planned: `plan=onto_head`, or `plan=full:<reason>` when it encoded every message, from the route the save now returns in its outcome. The `masc_keeper_checkpoint_save_plans_total` counter added in #56787 is removed; no endpoint served it. (#56894)
+- `skill_preparation_observed` manifest rows name the turn's capture phases `direct_turn_capture` and `autonomous_turn_capture` (were `direct_task_resolution` and `autonomous_task_resolution`) and the catalog component `catalog_product` (was `task_product`); the `returned_error` outcome is gone because the capture cannot fail (#56796).
 
 ### Added
 
@@ -294,6 +298,7 @@
   (#56873).
 - Show the time to operator confirmation and measured usage of currently linked Task IDs with `masc-cost --goal`. (#56876)
 - Show how long a Goal took to reach proof and operator confirmation in Work and in the confirmed Goal cost report. (#56882)
+- Run pinned SWE-bench Verified issues through Docker Keepers and export their patches and episode receipts for the official grader (#56903).
 
 ### Removed
 
@@ -313,6 +318,8 @@
 - The `MASC_OAUTH_CODE_TTL_SEC`, `MASC_OAUTH_ACCESS_TOKEN_TTL_SEC`, `MASC_OAUTH_REFRESH_TOKEN_TTL_SEC`, `MASC_OAUTH_MAX_PENDING_CODES` and `MASC_OAUTH_MAX_CLIENTS` settings. The server no longer reads them (#56808).
 - Nothing reads `.masc/auth/oauth/` any more; an operator may delete it (#56808).
 - `Server_auth` checks no route called after RBAC: `verify_mcp_auth`, `verify_seat_mcp_auth`, `verify_mcp_observer_stream_auth`, `verify_operator_mcp_auth`, `authorize_read_request`, `authorize_tool_request`, `authorize_tool_request_with_actor`, `authorize_optional_token_bound_permission_request`, `ensure_same_origin_browser_request`, `ensure_same_origin_if_browser_request`, `http_auth_bind_is_loopback` and `ensure_strict_http_token_auth` (#56831).
+- A Keeper turn no longer resolves the Skills its current and held Tasks pin. The Task Skill prompt blocks (`keeper.current_task.skills`, `keeper.held_task.skills_heading`, `keeper.held_task.skills`, `keeper.skills.unavailable_diagnostic`), the dashboard surface's `unavailable_task_skills`, and the `task_skill_config_rejected`, `task_skill_config_unreadable`, `task_skill_source_unreadable` and `task_skill_entry_unreadable` terminal reasons are gone; the Keeper catalog alone decides which Skills a turn offers. A saved prompt override for one of the removed keys is kept but no longer applied (#56796).
+- `masc_add_task` no longer takes a `skills` argument, its result no longer echoes `skills`, and a Task no longer stores Skill references; a call that still passes `skills` is refused as an unknown argument. A stored Task that carries a `skills` key loads as before and the next backlog write drops the key (#56810).
 
 ### Performance
 

@@ -11,8 +11,11 @@ type call_refusal =
   | Refused of string
   | Seats_unknown of string
 
+type caller_participation = Legacy_or_non_seat | Verified_account_seat
+
 val participation_refusal :
-  transaction:Auth.credential_transaction -> config:Workspace.config -> who:string ->
+  transaction:Auth.credential_transaction -> config:Workspace.config ->
+  participation:caller_participation -> who:string ->
   call_refusal option
 (** Admit the caller's own play session before a controller-taking effect.
     [None] admits; a departed seat is [Refused]; unreadable departure

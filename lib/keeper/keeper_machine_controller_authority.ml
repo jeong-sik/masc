@@ -13,6 +13,88 @@ let auth_mode ~(config : Workspace.config) =
   | exception Auth.Auth_config_error { file; reason } -> Unreadable (file ^ ": " ^ reason)
 ;;
 
+(* Where the published access is multi-account, a holder is a person or an
+   invited player the authorization log knows, not a legacy credential file:
+   an Admin who loaded the machine holds it under its User_id, and a player
+   under the name of its Player credential. Neither has a file, so the file
+   check alone read every account holder as gone and let any caller take the
+   controller from them. *)
+type account_participation = Browser_seat | No_browser_seat
+
+type account_presence =
+  | Not_multi_account
+  | Account_zone_uncertain of string
+  | Account_holder_present of account_participation
+  | Account_holder_expired
+  | Account_holder_absent
+
+let not_revoked (state : Authz_state.t) subject =
+  match Authz_state.revocation state subject with
+  | Authz_records.Revocation_state.Not_pending -> true
+  | Authz_records.Revocation_state.Pending -> false
+;;
+
+let account_presence holder =
+  match Runtime_account_access.current_multi_account_zone () with
+  | None -> Not_multi_account
+  | Some (zone, now_ms) ->
+    (match Authz_zone.read zone with
+     | Error uncertain -> Account_zone_uncertain (Authz_zone.uncertain_to_string uncertain)
+     | Ok trusted ->
+       let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+       let person =
+         match Authz_types.User_id.of_string holder with
+         | Error (_ : Authz_id.error) -> None
+         | Ok user_id ->
+           let principals = state.Authz_state.principals in
+           if Authz_principal_state.is_active principals user_id
+              && not_revoked state
+                   (Authz_records.Subject.Principal (Authz_types.Principal.Human user_id))
+           then
+             Some
+               (if Authz_principal_state.is_admin principals user_id
+                   || Authz_principal_state.is_player principals user_id
+                then Browser_seat
+                else No_browser_seat)
+           else None
+       in
+       match person with
+       | Some participation -> Account_holder_present participation
+       | None ->
+         match Authz_types.Player_name.of_string holder with
+         | Error (_ : Authz_id.error) -> Account_holder_absent
+         | Ok player_name ->
+           let credentials = state.Authz_state.player_credentials in
+           let active =
+             Authz_player_credential_state.active_for_name credentials ~now_ms:(now_ms ())
+               player_name
+             |> List.exists (fun (credential_id, (_ : Authz_player_credential_state.credential)) ->
+               not_revoked state (Authz_records.Subject.Player_credential credential_id))
+           in
+           let open_but_ended =
+             Authz_player_credential_state.bindings credentials
+             |> List.exists (fun (_, (credential : Authz_player_credential_state.credential)) ->
+               Authz_types.Player_name.equal credential.player_name player_name
+               &&
+               match credential.status with
+               | Authz_player_credential_state.Open -> true
+               | Authz_player_credential_state.Revoked -> false)
+           in
+           if active
+           then Account_holder_present Browser_seat
+           else if open_but_ended
+           then Account_holder_expired
+           else Account_holder_absent)
+;;
+
+let participation_departure = function
+  | Ok Play_participation.Departed -> Some Machine_controller_contract.Participant_departed
+  | Ok Play_participation.Connected -> None
+  | Error detail ->
+    Log.Auth.warn "DOS controller participation cannot be read: %s" detail;
+    None
+;;
+
 let credential_departure ~transaction ~(config : Workspace.config) ~now holder =
   let credential =
     try Ok (Auth.load_credential config.base_path holder) with
@@ -39,7 +121,20 @@ let credential_departure ~transaction ~(config : Workspace.config) ~now holder =
     (match auth_mode ~config with
      | Enforced ->
        (match Auth.credential_exists_in_transaction transaction holder with
-        | Ok false -> Some Machine_controller_contract.No_credential
+        | Ok false ->
+          (match account_presence holder with
+           | Not_multi_account | Account_holder_absent ->
+             Some Machine_controller_contract.No_credential
+           | Account_holder_present Browser_seat ->
+             Play_participation.read_for_seat
+               ~transaction ~base_path:config.base_path ~name:holder
+             |> participation_departure
+           | Account_holder_present No_browser_seat -> None
+           | Account_holder_expired -> Some Machine_controller_contract.Credential_expired
+           | Account_zone_uncertain detail ->
+             Log.Auth.warn "DOS controller departure cannot read the account zone for %s: %s"
+               holder detail;
+             None)
         | Ok true -> None
         | Error error ->
           Log.Auth.warn "DOS controller departure cannot check credential file for %s: %s"
@@ -66,12 +161,8 @@ let holder_left ~transaction ~(config : Workspace.config) ~now holder =
     (match auth_mode ~config with
      | Self_declared | Unreadable _ -> None
      | Enforced ->
-       (match Play_participation.current ~transaction ~base_path:config.base_path ~name:holder with
-        | Ok Play_participation.Departed -> Some Machine_controller_contract.Participant_departed
-        | Ok Play_participation.Connected -> None
-        | Error detail ->
-          Log.Auth.warn "DOS controller participation cannot be read: %s" detail;
-          None))
+       Play_participation.current ~transaction ~base_path:config.base_path ~name:holder
+       |> participation_departure)
 ;;
 
 type call_refusal =
@@ -88,12 +179,19 @@ let cannot_read_auth_config detail = "cannot read the auth config: " ^ detail
    say whether seats are checked at all, so it refuses like [pass_refusal].
    Principals without a play session (Keepers, operators, Workers) are always
    connected. *)
-let participation_refusal ~transaction ~(config : Workspace.config) ~who =
+type caller_participation = Legacy_or_non_seat | Verified_account_seat
+
+let participation_refusal ~transaction ~(config : Workspace.config) ~participation ~who =
   match auth_mode ~config with
   | Self_declared -> None
   | Unreadable detail -> Some (Seats_unknown (cannot_read_auth_config detail))
   | Enforced ->
-    (match Play_participation.current ~transaction ~base_path:config.base_path ~name:who with
+    let read =
+      match participation with
+      | Legacy_or_non_seat -> Play_participation.current
+      | Verified_account_seat -> Play_participation.read_for_seat
+    in
+    (match read ~transaction ~base_path:config.base_path ~name:who with
      | Ok Play_participation.Connected -> None
      | Ok Play_participation.Departed ->
        Some (Refused "DOS input after disconnect; reconnect the play session first")

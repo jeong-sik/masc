@@ -8,14 +8,14 @@ let pass_target arguments =
   Machine_controller_contract.pass_target arguments
     ~parse:(fun name -> Validation.Id_shape.parse name |> Result.map (fun _ -> name))
 
-let mediation ~config ~principal ~arguments ~handoff ~release_controller:_ ~snapshot ~invoke =
+let mediation ~config ~principal ~participation ~arguments ~handoff ~release_controller:_ ~snapshot ~invoke =
   match principal with
   | Lane_addon_call_context.Operator | Anonymous ->
       Error (refusal (Authority.Refused "DOS controller calls require a verified named host principal"))
   | Keeper who | Authenticated_agent who | Host_actor who ->
       let admitted = Auth.with_credential_transaction config.Workspace.base_path (fun transaction ->
         let target = if handoff then pass_target arguments else Ok None in
-        let admission = Authority.participation_refusal ~transaction ~config ~who in
+        let admission = Authority.participation_refusal ~transaction ~config ~participation ~who in
         let refused = if handoff then Authority.pass_refusal ~transaction ~config ~target else None in
         match admission, refused with
         | Some reason, _ | None, Some reason -> Error (refusal reason)
@@ -96,14 +96,16 @@ let require_activity machine =
       else Error (Lane_addon_call_context.Host_refusal (Activity_disabled
         ("machines." ^ Machine_lane.to_wire machine ^ " is off; enable it before new machine work")))
 
-let call ~principal ~config ~access ~reserved ~(export : Lane_addon_tool_export.t) ~arguments =
+let call_with_participation ~principal ~config ~participation ~access ~reserved ~(export : Lane_addon_tool_export.t) ~arguments =
   let name = export.tool.name in
   let operation = Tool_schemas_misc.misc_operation_of_tool_name name in
   let authorize = match operation with
     | Some operation ->
         (match Tool_schemas_misc.dos_controller_need operation with
-         | Takes_controller -> Some (mediation ~config ~principal ~arguments ~handoff:false)
-         | Hands_controller -> Some (mediation ~config ~principal ~arguments ~handoff:true)
+         | Takes_controller ->
+             Some (mediation ~config ~principal ~participation ~arguments ~handoff:false)
+         | Hands_controller ->
+             Some (mediation ~config ~principal ~participation ~arguments ~handoff:true)
          | No_controller -> None)
     | None -> None in
   let authorize = match execution_machine operation arguments with
@@ -121,11 +123,13 @@ let call ~principal ~config ~access ~reserved ~(export : Lane_addon_tool_export.
   Machine_addon_events.drain ();
   result
 
+let call = call_with_participation ~participation:Authority.Legacy_or_non_seat
+
 (* Every host tool name: an Add-on export under one of them is never served. *)
 let host_tool_names () = List.map (fun (schema : Masc_domain.tool_schema) -> schema.name)
   Config.raw_all_tool_schemas
 
-let call_shared ~principal ~config ~name ~arguments =
+let call_shared_with_participation ~principal ~config ~participation ~name ~arguments =
   let access = Lane_addon_sources.Unauthenticated in
   let reserved = host_tool_names () in
   let reading = Lane_addon_runtime.tool_export_snapshot ~config ~access ~reserved in
@@ -139,7 +143,16 @@ let call_shared ~principal ~config ~name ~arguments =
           (match Lane_addon_unready.summary (Lane_addon_unready.declaring ~name reading.unready) with
            | Some reason -> reason
            | None -> "No attached shared Add-on provides " ^ name))
-      | Some export -> call ~principal ~config ~access ~reserved ~export ~arguments
+      | Some export ->
+          call_with_participation ~principal ~config ~participation
+            ~access ~reserved ~export ~arguments
+
+let call_shared =
+  call_shared_with_participation ~participation:Authority.Legacy_or_non_seat
+
+let call_shared_for_account_seat ~config ~who ~name ~arguments =
+  call_shared_with_participation ~principal:(Lane_addon_call_context.Host_actor who)
+    ~config ~participation:Authority.Verified_account_seat ~name ~arguments
 
 let shared_skill_owner ~config ~name =
   let snapshot = Lane_addon_runtime.tool_execution_snapshot ~config

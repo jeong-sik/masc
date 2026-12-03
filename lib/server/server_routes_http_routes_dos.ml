@@ -65,8 +65,20 @@ let input_summary args =
   | _ -> ""
 
 let invoke_response ~config ~who ~name ~args =
-  let ((status, _) as response) = match Machine_addon_host.call_shared ~config
-    ~principal:(Lane_addon_call_context.Host_actor who) ~name ~arguments:args with
+  let result =
+    let call_as_actor () =
+      Machine_addon_host.call_shared ~config
+        ~principal:(Lane_addon_call_context.Host_actor who) ~name ~arguments:args
+    in
+    match Server_auth_context.current () with
+    | Some { Server_auth_context.caller; _ } ->
+      (match Server_auth_context.effective_tool_role caller with
+       | Masc_domain.Admin | Masc_domain.Player ->
+         Machine_addon_host.call_shared_for_account_seat ~config ~who ~name ~arguments:args
+       | Masc_domain.Worker -> call_as_actor ())
+    | None -> call_as_actor ()
+  in
+  let ((status, _) as response) = match result with
   | Error (Lane_addon_runtime.Unavailable message
           | Lane_addon_runtime.Host_refusal (Lane_addon_call_context.Unavailable message)) ->
       `Service_unavailable, result_json ~ok:false ~message `Null

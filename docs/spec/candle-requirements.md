@@ -200,6 +200,8 @@ Candle 전용 정책 편집 화면, 환불·재판매·미귀속 판정 재개. 
 | GET /api/v1/keepers/{name}/portrait.png | 정사각 초상화 size(16–512, 기본 160). scene=chapel 또는 eclipse는 16:9 전경이며 size는 너비(64–960, 기본 960). style(classic/gothic/gore, 생략하면 Keeper 이름으로 결정), preview, expected_equipment와 서버 read 정책 | PNG/ETag/304 또는 refusal. Item API와 파라미터·fallback 계약이 다름 |
 | masc-candle-grant | --keeper, --amount-milli, --reason, 선택적 --base DIR | 로컬 grant와 stdout 영수증. 다른 CLI의 --base-path가 아닌 --base 사용 |
 
+예배당과 일식 전경은 공개 Keeper 이름과 장면 종류로 구도와 빛깔을 정한다. 같은 Keeper의 전경은 옷을 갈아입히거나 화풍을 바꿔도 같은 장소를 보여 준다. 대시보드와 TUI는 같은 렌더러를 사용한다.
+
 `masc-candle-grant`는 `bin/dune`의 별도 public executable이다. 현재 기본 binary installer의
 동반 실행 파일 목록에는 없으므로 일반 binary 설치만으로 명령이 생긴다고 가정하지 않는다.
 별도 소스 빌드/설치와 호환성 확인이 필요하다. 또한 gift TOML 도구 설명의 ‘같은 사유’

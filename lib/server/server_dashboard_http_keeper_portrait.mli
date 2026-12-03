@@ -3,7 +3,8 @@
     [style] accepts [classic], [gothic] or [gore]. An omitted style is
     resolved from the Keeper name. Style previews are local to the request.
     [scene=chapel] and [scene=eclipse] frame the same Keeper and outfit in a
-    16:9 landscape. [size] is its width (64–960 pixels, default 960).
+    16:9 landscape whose painting, framing and lighting are derived from the
+    same public Keeper name. [size] is its width (64–960 pixels, default 960).
     Optional [expected_equipment] is the existing strict equipment JSON codec.
     A malformed expectation is 400; a current equipment mismatch is 409 even
     for a held ETag. Dashboard requests always bind their observed equipment.

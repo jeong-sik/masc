@@ -127,13 +127,12 @@ let framing_of_request ~scene ~size =
       |> Option.to_result ~none:(Invalid_scene_width raw)
 
 let draw ~style ~name ~equipment framing =
-  let body = Look.body_of_name name in
   match framing with
   | Portrait size ->
-    let image = Draw.render ~style body equipment size in
+    let image = Draw.render ~style (Look.body_of_name name) equipment size in
     Rgb_png.encode_rgba ~width:image.edge ~height:image.edge ~rgba:image.rgba
   | Landscape (scene, width) ->
-    let image = Scene.render scene ~style body equipment width in
+    let image = Scene.render scene ~style ~name equipment width in
     Rgb_png.encode_rgba ~width:image.width ~height:image.height ~rgba:image.rgba
 
 let png_of cache ~name ~style ~equipment framing =

@@ -486,8 +486,10 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    Candle shortfall. The terminal draws from the selected Keeper’s Items
    response. Press `S` to cycle Auto, Classic, Gothic and Gore. Auto picks the
    Keeper’s name-derived style. Press `w` to switch from the portrait to the
-   chapel or eclipse scene. Each scene shows the Keeper wearing the current
-   outfit or try-on in the selected style. Both controls operate locally.
+   chapel or eclipse scene. One Keeper may stand in a candlelit cloister and
+   another before a stained-glass altar. Under the eclipse you may see an old
+   observatory. Trying on an item or switching portrait styles keeps that
+   Keeper in the same place. Both controls operate locally.
    When an item shows `R  Draft request in Chat`, press `R` to prepare a message
    to the selected Keeper. For a purchase, the draft includes the displayed
    maximum price in milli-Candles and the equipment slot. An owned item only

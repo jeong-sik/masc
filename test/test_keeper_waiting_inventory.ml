@@ -217,6 +217,22 @@ let test_settled_composition_row_names_what_finished () =
      | [] -> fail "the settled composition put no row in front of the operator")
 ;;
 
+let with_shutdown_fence config keeper_name operation_id f =
+  let base_path = config.Masc.Workspace.base_path in
+  (match Keeper_owner_registry.begin_shutdown ~base_path ~keeper_name ~operation_id with
+   | Ok (Masc.Keeper_owner.Shutdown_reserved _) -> ()
+   | Ok (Masc.Keeper_owner.Shutdown_already_reserved _) -> fail "unexpected existing fence"
+   | Error error -> fail (Keeper_owner_registry.command_error_to_string error));
+  Fun.protect
+    ~finally:(fun () ->
+      match Keeper_owner_registry.rollback_shutdown ~base_path ~keeper_name ~operation_id with
+      | Ok Masc.Keeper_owner.Shutdown_rolled_back -> ()
+      | Ok Masc.Keeper_owner.Shutdown_not_reserved
+      | Ok (Masc.Keeper_owner.Shutdown_reserved_by_other _) -> fail "shutdown fence changed"
+      | Error error -> fail (Keeper_owner_registry.command_error_to_string error))
+    f
+;;
+
 let check_owner_action_for_pending_queue config keeper_name =
   let base_path = config.Workspace_utils_backend_setup.base_path in
   let config_dir = Filename.concat base_path "waiting-inventory-config" in
@@ -249,13 +265,8 @@ let check_owner_action_for_pending_queue config keeper_name =
   check_action "an owner the server starts keeps its queue action" "keeper_drain_event_queue";
   declare "manual";
   let operation_id = Keeper_shutdown_types.Operation_id.generate () in
-  (match Keeper_owner_registry.begin_shutdown ~base_path ~keeper_name ~operation_id with
-   | Ok (Masc.Keeper_owner.Shutdown_reserved _) -> ()
-   | _ -> fail "expected a new shutdown reservation");
-  check_action "a shutdown fence rules out a start" "keeper_drain_event_queue";
-  (match Keeper_owner_registry.rollback_shutdown ~base_path ~keeper_name ~operation_id with
-   | Ok Masc.Keeper_owner.Shutdown_rolled_back -> ()
-   | _ -> fail "expected to release the shutdown reservation");
+  with_shutdown_fence config keeper_name operation_id (fun () ->
+    check_action "a shutdown fence rules out a start" "keeper_drain_event_queue");
   let entry = Keeper_registry.For_testing.register ~base_path keeper_name (keeper_meta_exn config keeper_name) in
   Fun.protect ~finally:(fun () -> ignore (Keeper_registry.unregister_exact entry))
     (fun () -> check_action "an already started manual owner drains its queue" "keeper_drain_event_queue");
@@ -263,7 +274,8 @@ let check_owner_action_for_pending_queue config keeper_name =
   (match Keeper_owner_registry.apply_meta ~base_path ~keeper_name
            (Pause { reason; updated_at = Masc_domain.now_iso () }) with
    | Ok (Some _) -> ()
-   | _ -> fail "expected the operator pause to commit");
+   | Ok None -> fail "expected the operator pause to commit"
+   | Error error -> fail (Keeper_owner_registry.command_error_to_string error));
   check_action "a paused manual owner is never told to start" "keeper_drain_event_queue"
 ;;
 
@@ -742,22 +754,6 @@ let test_owner_shutdown_row_is_deferred () =
           (json_string_member "state" keeper);
         check int "rollback removes shutdown row" 0
           (json_int_member "waiting_count" keeper))
-;;
-
-let with_shutdown_fence config keeper_name operation_id f =
-  let base_path = config.Masc.Workspace.base_path in
-  (match Keeper_owner_registry.begin_shutdown ~base_path ~keeper_name ~operation_id with
-   | Ok (Masc.Keeper_owner.Shutdown_reserved _) -> ()
-   | Ok (Masc.Keeper_owner.Shutdown_already_reserved _) -> fail "unexpected existing fence"
-   | Error error -> fail (Keeper_owner_registry.command_error_to_string error));
-  Fun.protect
-    ~finally:(fun () ->
-      match Keeper_owner_registry.rollback_shutdown ~base_path ~keeper_name ~operation_id with
-      | Ok Masc.Keeper_owner.Shutdown_rolled_back -> ()
-      | Ok Masc.Keeper_owner.Shutdown_not_reserved
-      | Ok (Masc.Keeper_owner.Shutdown_reserved_by_other _) -> fail "shutdown fence changed"
-      | Error error -> fail (Keeper_owner_registry.command_error_to_string error))
-    f
 ;;
 
 let test_shutdown_next_action_follows_durable_operation () =

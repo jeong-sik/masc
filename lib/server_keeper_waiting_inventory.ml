@@ -571,11 +571,14 @@ let event_queue_action ~config ~keeper_name owner =
                   && Option.is_none (Keeper_owner.shutdown_operation_id owner)
                   && not (Keeper_owner.meta_write_unsettled owner) ->
     (match Keeper_meta_store.read_effective_meta_presence config keeper_name with
-     | Ok (Meta_present { activation_mode = Manual; paused = false; _ }) ->
-       (match Runtime_account_access.engine_keeper_admission keeper_name with
-        | Registered_operator_keeper | Active_person_keeper _ -> Operator_start_keeper
-        | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> Drain_event_queue)
-     | Ok (Meta_present _ | Meta_absent | Meta_not_current _) | Error _ -> Drain_event_queue)
+     | Ok (Meta_present meta) ->
+       (match meta.activation_mode with
+        | Manual when not meta.paused ->
+          (match Runtime_account_access.engine_keeper_admission keeper_name with
+           | Registered_operator_keeper | Active_person_keeper _ -> Operator_start_keeper
+           | Owner_disabled _ | Unregistered_keeper | Authz_uncertain -> Drain_event_queue)
+        | Manual | On_demand | Autonomous -> Drain_event_queue)
+     | Ok (Meta_absent | Meta_not_current _) | Error _ -> Drain_event_queue)
   | Ok _ | Error _ -> Drain_event_queue
 ;;
 

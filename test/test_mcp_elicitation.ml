@@ -24,7 +24,7 @@ let accept_answer request_id =
   `Assoc
     [
       ( request_id
-      , `Assoc [ ("action", `String "accept"); ("content", `Assoc [ ("approved", `Bool true) ]) ] );
+      , `Assoc [ ("action", `String "accept") ] );
     ]
 
 let test_needs_confirmation_set_is_exact () =

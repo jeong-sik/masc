@@ -71,7 +71,7 @@ let cleanup_is_dry arguments =
 
 let confirmation_message ~tool_name =
   Printf.sprintf "Confirm before running %s: this action cannot be undone \
-                  without recovery. Answer Approved only if you mean it."
+                  without recovery. Accept only if you mean it."
     tool_name
 
 let new_pending ~owner ~tool_name ~arguments =
@@ -123,19 +123,7 @@ let input_requests_json (p : pending) =
               [ "message", `String (confirmation_message ~tool_name:p.tool_name)
               ; ( "requestedSchema"
                 , `Assoc
-                    [ "type", `String "object"
-                    ; "properties",
-                      `Assoc
-                        [
-                          "approved",
-                          `Assoc
-                            [
-                              "type", `String "boolean";
-                              "title", `String "Approved";
-                            ];
-                        ]
-                    ; "required", `List [ `String "approved" ]
-                    ] )
+                    [ "type", `String "object"; "properties", `Assoc [] ] )
               ] )
         ] ]
 
@@ -148,22 +136,7 @@ let decode_responses ~request_id responses =
       | [ (key, (`Assoc fields)) ] when String.equal key request_id -> (
           match List.assoc_opt "action" fields with
           | None -> Error "elicitation answer has no action"
-          | Some (`String action) -> (
-              match decision_of_string action with
-              | Error message -> Error message
-              | Ok (Decline | Cancel as decision) -> Ok decision
-              | Ok Accept -> (
-                  match List.assoc_opt "content" fields with
-                  | Some (`Assoc content) -> (
-                      match List.assoc_opt "approved" content with
-                      | Some (`Bool true) -> Ok Accept
-                      | Some (`Bool false) ->
-                          Error "approved=false is not an approval; declining instead"
-                      | Some _ ->
-                          Error "approved must be a boolean"
-                      | None -> Error "accept answer has no approved field")
-                  | Some _ -> Error "accept answer content must be an object"
-                  | None -> Error "accept answer has no content"))
+          | Some (`String action) -> decision_of_string action
           | Some _ -> Error "elicitation action must be a string")
       | _ -> Error "inputResponses must carry exactly the pending request")
   | Some _ -> Error "inputResponses must be an object"
